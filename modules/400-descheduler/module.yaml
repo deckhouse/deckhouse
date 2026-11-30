@@ -3,8 +3,8 @@ subsystems:
 - cluster
 namespace: d8-descheduler
 descriptions:
-  en: Analyzes the cluster state every 15 minutes and performs pod eviction according to conditions described in active strategies. Evicted pods are rescheduled considering the current cluster state.
-  ru: Анализирует состояние кластера каждые 15 минут и выполняет вытеснение подов согласно условиям, описанным в активных стратегиях. Позволяет перераспределить рабочие нагрузки в соответствии с выбранной стратегией.
+  en: Analyzes the cluster state at a set interval (every 15 minutes by default) and evicts pods according to the conditions of the active strategies. Evicted pods are scheduled again by the current cluster state, which redistributes workloads according to the chosen strategy.
+  ru: Анализирует состояние кластера с заданным интервалом (по умолчанию каждые 15 минут) и вытесняет поды по условиям активных стратегий. Вытесненные поды заново проходят планирование с учётом текущего состояния кластера, и рабочие нагрузки перераспределяются в соответствии с выбранной стратегией.
 stage: General Availability
 accessibility:
   editions:

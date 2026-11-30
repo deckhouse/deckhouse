@@ -1,5 +1,5 @@
 ---
-title: "The descheduler module: Custom Resources"
+title: "Descheduler module: custom resources"
 ---
 
 <!-- SCHEMA -->
