@@ -1,3 +1,86 @@
+diff --git a/fuzz_access_test.go b/fuzz_access_test.go
+new file mode 100644
+index 00000000..a3ec1ba3
+--- /dev/null
++++ b/fuzz_access_test.go
+@@ -0,0 +1,77 @@
++package main
++
++import (
++	"errors"
++	"net/http"
++	"net/http/httptest"
++	"net/url"
++	"strings"
++	"testing"
++
++	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/deckhouse/permission"
++)
++
++// FuzzSignInAccess fuzzes the sign-in page of a client with an access check (Deckhouse patch 021)
++// for a user with a session: whatever the address to go back to, the headers and the outcome of the
++// check, the page answers 302, 403 or 503, and a redirect stays on the hosts of the client or the
++// provider.
++func FuzzSignInAccess(f *testing.F) {
++	for _, seed := range []struct {
++		rd, mode, accept string
++		outcome          uint8
++	}{
++		{"https://app.example.com/page", "navigate", "text/html", 0},
++		{"https://evil.example.org/", "navigate", "text/html", 0},
++		{"//evil.example.org/", "", "", 0},
++		{"/\\evil.example.org", "navigate", "", 0},
++		{"https://app.example.com@evil.example.org/", "navigate", "", 0},
++		{"javascript:alert(1)", "cors", "application/json", 1},
++		{"https://plain.example.com/", "navigate", "text/html", 2},
++	} {
++		f.Add(seed.rd, seed.mode, seed.accept, seed.outcome)
++	}
++
++	f.Fuzz(func(t *testing.T, rd, mode, accept string, outcome uint8) {
++		e := newAccessEnv(t)
++		switch outcome % 3 {
++		case 0:
++			e.reviewer.set(permission.KindPermission, true, nil)
++		case 1:
++			e.reviewer.set(permission.KindPermission, false, nil)
++		default:
++			e.reviewer.set(permission.KindPermission, false, errors.New("no answer"))
++		}
++		cookies := e.jane("app.example.com")
++
++		req := httptest.NewRequest(http.MethodGet, "https://app.example.com/dex-authenticator/sign_in?rd="+url.QueryEscape(rd), nil)
++		req.Header.Set("Sec-Fetch-Mode", mode)
++		req.Header.Set("Accept", accept)
++		for _, cookie := range cookies {
++			req.AddCookie(cookie)
++		}
++		rw := httptest.NewRecorder()
++		e.p.dispatcher.ServeHTTP(rw, req)
++
++		switch rw.Code {
++		case http.StatusFound:
++			raw := rw.Header().Get("Location")
++			location, err := url.Parse(raw)
++			if err != nil {
++				// A path the URL parser refuses, such as "/%", is still a path of this host.
++				if !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") || strings.HasPrefix(raw, "/\\") {
++					t.Fatalf("rd %q: a redirect to %q", rd, raw)
++				}
++				return
++			}
++			if location.Host != "" && location.Host != "app.example.com" && location.Host != "dex.example.com" {
++				t.Fatalf("rd %q: a redirect to the host %q", rd, location.Host)
++			}
++			if location.Host == "" && strings.HasPrefix(location.Path, "//") {
++				t.Fatalf("rd %q: a redirect to %q", rd, location.String())
++			}
++		case http.StatusForbidden, http.StatusServiceUnavailable:
++		default:
++			t.Fatalf("rd %q: status %d", rd, rw.Code)
++		}
++	})
++}
 diff --git a/fuzz_handlers_test.go b/fuzz_handlers_test.go
 new file mode 100644
 index 00000000..f6bfb775

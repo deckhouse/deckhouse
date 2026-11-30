@@ -1,0 +1,54 @@
+{{- /* The access checks of the shared dex-authenticator (requiredPermission of a DexAuthenticator) are
+       SubjectAccessReviews of its ServiceAccounts, one on every miss of the cache of answers of a pod: a burst of
+       requests to applications with the check turns into a burst of reviews. Without a schema of their own the
+       reviews match the default schema of service accounts and wait in workload-low behind every controller of the
+       cluster, and the proxy answers 503 after 500 ms. With it they queue behind the proxy only. The NamespaceAccessReviews
+       of the same ServiceAccounts have a level of their own in user-authz, next to the server that answers them. */}}
+{{- $context := . }}
+apiVersion: flowcontrol.apiserver.k8s.io/v1
+kind: FlowSchema
+metadata:
+  name: d8-user-authn-dex-authenticator-access-reviews
+  {{- include "helm_lib_module_labels" (list $context (dict "app" "shared-dex-authenticator")) | nindent 2 }}
+spec:
+  matchingPrecedence: 1070
+  priorityLevelConfiguration:
+    name: d8-user-authn-dex-authenticator-access-reviews
+  distinguisherMethod:
+    type: ByUser
+  rules:
+  - subjects:
+    {{- range $instance := include "shared_dex_authenticator_instances" $context | fromYamlArray }}
+    - kind: ServiceAccount
+      serviceAccount:
+        name: {{ $instance }}
+        namespace: d8-{{ $context.Chart.Name }}
+    {{- end }}
+    resourceRules:
+    - apiGroups: ["authorization.k8s.io"]
+      resources: ["subjectaccessreviews"]
+      verbs: ["create"]
+      clusterScope: true
+---
+# A review is answered from the memory of the authorizers of the API server, and through the webhook of user-authz in
+# the editions that have it: a few milliseconds a seat. 10 shares are about 19 seats of the 600 a kube-apiserver has
+# with the default limits, next to the levels of Kubernetes and Deckhouse: a few thousand reviews a second, above the
+# 700 a second of 20 000 pairs of a user and an application without the shared cache. Half of them are lent to other
+# levels while the proxy is idle. The two instances are two flows: each waits in the shortest of the 4 queues of its
+# hand, up to 200 reviews, then 429, which the proxy answers as a check that could not be answered.
+apiVersion: flowcontrol.apiserver.k8s.io/v1
+kind: PriorityLevelConfiguration
+metadata:
+  name: d8-user-authn-dex-authenticator-access-reviews
+  {{- include "helm_lib_module_labels" (list $context (dict "app" "shared-dex-authenticator")) | nindent 2 }}
+spec:
+  type: Limited
+  limited:
+    nominalConcurrencyShares: 10
+    lendablePercent: 50
+    limitResponse:
+      type: Queue
+      queuing:
+        queues: 8
+        handSize: 4
+        queueLengthLimit: 50

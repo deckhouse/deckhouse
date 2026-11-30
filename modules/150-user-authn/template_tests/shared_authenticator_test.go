@@ -17,6 +17,7 @@ limitations under the License.
 package template_tests
 
 import (
+	"encoding/base64"
 	"strings"
 
 	. "github.com/onsi/ginkgo"
@@ -55,6 +56,10 @@ var _ = Describe("Module :: user-authn :: helm template :: shared dex authentica
 		hec.ValuesSetFromYaml("userAuthn.internal.sharedDexAuthenticator.redisPasswords", `
 dex-authenticator-system: dh-test-secret-0123456789abcdef0
 dex-authenticator: dh-test-secret-0123456789abcdef1
+`)
+		hec.ValuesSetFromYaml("userAuthn.internal.sharedDexAuthenticator.decisionKeys", `
+dex-authenticator-system: dh-test-secret-0123456789abcdef2
+dex-authenticator: dh-test-secret-0123456789abcdef3
 `)
 	}
 
@@ -95,10 +100,24 @@ dex-authenticator: dh-test-secret-0123456789abcdef1
 		}
 	})
 
+	Context("without the key of the decisions of an instance", func() {
+		BeforeEach(func() {
+			setValues()
+			hec.ValuesSetFromYaml("userAuthn.internal.sharedDexAuthenticator.decisionKeys", `{"dex-authenticator-system": "dh-test-secret-0123456789abcdef2"}`)
+			hec.HelmRender()
+		})
+
+		It("fails the render and names the value", func() {
+			Expect(hec.RenderError).Should(HaveOccurred())
+			Expect(hec.RenderError.Error()).To(ContainSubstring("userAuthn.internal.sharedDexAuthenticator.decisionKeys.dex-authenticator"))
+		})
+	})
+
 	Context("before the hooks have filled the passwords", func() {
 		BeforeEach(func() {
 			setValues()
 			hec.ValuesDelete("userAuthn.internal.sharedDexAuthenticator.redisPasswords")
+			hec.ValuesDelete("userAuthn.internal.sharedDexAuthenticator.decisionKeys")
 			hec.HelmRender()
 		})
 
@@ -278,9 +297,46 @@ dex-authenticator: dh-test-secret-0123456789abcdef1
 					}))
 				}
 
-				// The ServiceAccounts have no other right: no ClusterRole of the instances.
+			})
+
+			It("lets the instances ask the access checks of the clients and nothing else in the cluster", func() {
+				Expect(hec.RenderError).ShouldNot(HaveOccurred())
+
+				role := hec.KubernetesGlobalResource("ClusterRole", "d8:user-authn:shared-dex-authenticator:access-reviews")
+				Expect(role.Exists()).To(BeTrue())
+				Expect(role.Field("rules").String()).To(MatchJSON(`[
+					{"apiGroups":["authorization.k8s.io"],"resources":["subjectaccessreviews"],"verbs":["create"]},
+					{"apiGroups":["authorization.deckhouse.io"],"resources":["namespaceaccessreviews","namespaceaccessreviews/nonself"],"verbs":["create"]}
+				]`))
 				for _, instance := range instances {
-					Expect(hec.KubernetesGlobalResource("ClusterRoleBinding", "d8:user-authn:"+instance).Exists()).To(BeFalse())
+					binding := hec.KubernetesGlobalResource("ClusterRoleBinding", "d8:user-authn:shared-dex-authenticator:access-reviews:"+instance)
+					Expect(binding.Field("roleRef.name").String()).To(Equal("d8:user-authn:shared-dex-authenticator:access-reviews"))
+					Expect(binding.Field("subjects").String()).To(MatchJSON(
+						`[{"kind":"ServiceAccount","name":"` + instance + `","namespace":"d8-user-authn"}]`))
+				}
+
+				// The reviews of both instances queue in a level of their own.
+				schema := hec.KubernetesGlobalResource("FlowSchema", "d8-user-authn-dex-authenticator-access-reviews")
+				Expect(schema.Field("spec.priorityLevelConfiguration.name").String()).To(Equal("d8-user-authn-dex-authenticator-access-reviews"))
+				Expect(schema.Field("spec.rules.0.subjects").String()).To(MatchJSON(`[
+					{"kind":"ServiceAccount","serviceAccount":{"name":"dex-authenticator-system","namespace":"d8-user-authn"}},
+					{"kind":"ServiceAccount","serviceAccount":{"name":"dex-authenticator","namespace":"d8-user-authn"}}
+				]`))
+				Expect(schema.Field("spec.rules.0.resourceRules").String()).To(MatchJSON(
+					`[{"apiGroups":["authorization.k8s.io"],"resources":["subjectaccessreviews"],"verbs":["create"],"clusterScope":true}]`))
+				level := hec.KubernetesGlobalResource("PriorityLevelConfiguration", "d8-user-authn-dex-authenticator-access-reviews")
+				Expect(level.Field("spec.limited.nominalConcurrencyShares").Int()).To(BeEquivalentTo(10))
+
+				// The access checks have no arguments but the key of their shared decisions: their parameters are
+				// constants of the image, so a change of them never restarts the pods of the instances.
+				for _, instance := range instances {
+					for _, arg := range containerArgs(instance, "dex-authenticator") {
+						if arg == "--required-permission-shared-key-file=/opt/dex-authenticator/decisions-key/key" {
+							continue
+						}
+						Expect(arg).NotTo(ContainSubstring("required-permission"))
+						Expect(arg).NotTo(ContainSubstring("access-check"))
+					}
 				}
 			})
 
@@ -389,6 +445,33 @@ dex-authenticator: dh-test-secret-0123456789abcdef1
 
 				for _, instance := range instances {
 					Expect(containerArgs(instance, "dex-authenticator")).To(ContainElement("--cookie-refresh=2m"))
+				}
+			})
+
+			It("signs the shared decisions with a key of the instance apart from the Redis password", func() {
+				Expect(hec.RenderError).ShouldNot(HaveOccurred())
+
+				for i, instance := range instances {
+					key := []string{"dh-test-secret-0123456789abcdef2", "dh-test-secret-0123456789abcdef3"}[i]
+
+					secret := hec.KubernetesResource("Secret", namespace, instance+"-decisions")
+					Expect(secret.Exists()).To(BeTrue(), instance)
+					Expect(secret.Field("data.key").String()).To(Equal(base64.StdEncoding.EncodeToString([]byte(key))))
+
+					Expect(containerArgs(instance, "dex-authenticator")).To(ContainElement("--required-permission-shared-key-file=/opt/dex-authenticator/decisions-key/key"))
+					deployment := hec.KubernetesResource("Deployment", namespace, instance)
+					Expect(deployment.ToYaml()).NotTo(ContainSubstring(key))
+					Expect(deployment.Field("spec.template.metadata.annotations.checksum/decisions").String()).NotTo(BeEmpty())
+					Expect(deployment.Field(`spec.template.spec.volumes.#(name=="decisions-key").secret.secretName`).String()).To(Equal(instance + "-decisions"))
+					for _, c := range deployment.Field("spec.template.spec.containers").Array() {
+						mounted := c.Get(`volumeMounts.#(name=="decisions-key")`)
+						if c.Get("name").String() == "dex-authenticator" {
+							Expect(mounted.Get("mountPath").String()).To(Equal("/opt/dex-authenticator/decisions-key"))
+							Expect(mounted.Get("readOnly").Bool()).To(BeTrue())
+						} else {
+							Expect(mounted.Exists()).To(BeFalse(), "only the proxy mounts the key: %s", c.Get("name").String())
+						}
+					}
 				}
 			})
 

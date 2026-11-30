@@ -1,0 +1,1207 @@
+diff --git a/deckhouse_client_table.go b/deckhouse_client_table.go
+index e339d2c2..e3e5fc0a 100644
+--- a/deckhouse_client_table.go
++++ b/deckhouse_client_table.go
+@@ -34,6 +34,8 @@ import (
+ 	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/proxyhttp"
+ 	requestutil "github.com/oauth2-proxy/oauth2-proxy/v7/pkg/requests/util"
+ 	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/sessions"
++	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/sessions/persistence"
++	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/sessions/redispeers"
+ 	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/util/ptr"
+ 	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/validation"
+ 	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/watcher"
+@@ -650,6 +652,59 @@ func (p *clientTableProxy) serveStatus(next http.Handler) http.Handler {
+ 	})
+ }
+ 
++// shareAccessDecisions makes checker share its decisions with the pods of the instance through the
++// Redis of every pod (Deckhouse patch 022), signed with the key in keyFile, and registers the
++// metrics of that with registerer. Without the file the
++// decisions are not shared: an unsigned decision in Redis would let whoever can write there let a
++// user in. A key that cannot be read or is too short stops the start, as a bad cookie secret does.
++func shareAccessDecisions(checker *permission.Checker, store persistence.Store, keyFile string, registerer prometheus.Registerer) error {
++	if keyFile == "" {
++		logger.Printf("The decisions of the access checks are not shared by the pods of the instance: no --required-permission-shared-key-file")
++		return nil
++	}
++	key, err := os.ReadFile(keyFile) //nolint:gosec // G703: the path is a flag of the process
++	if err != nil {
++		return fmt.Errorf("read the key of the shared decisions of the access checks: %w", err)
++	}
++	if err := checker.SetShared(sharedDecisions(store), key, registerer); err != nil {
++		return fmt.Errorf("share the decisions of the access checks: %w", err)
++	}
++	logger.Printf("The decisions of the access checks are shared by the pods of the instance, signed with the key of %s", keyFile)
++
++	return nil
++}
++
++// sharedDecisions returns the store the access checks share their decisions through (Deckhouse patch
++// 022). The redis-peers session store writes them to Redis only, never to the memory of the process,
++// and tells a key no Redis holds from a Redis that did not answer; the Redis session store writes to
++// Redis only anyway.
++func sharedDecisions(store persistence.Store) permission.SharedStore {
++	peers, ok := store.(*redispeers.Store)
++	if !ok {
++		return store
++	}
++
++	return peerDecisions{store: peers}
++}
++
++// peerDecisions is the redis-peers session store for the decisions of the access checks.
++type peerDecisions struct {
++	store *redispeers.Store
++}
++
++func (p peerDecisions) Save(ctx context.Context, key string, value []byte, expiration time.Duration) error {
++	return p.store.SaveToRedis(ctx, key, value, expiration) //nolint:wrapcheck // the checker counts the error, it does not log it
++}
++
++func (p peerDecisions) Load(ctx context.Context, key string) ([]byte, error) {
++	value, err := p.store.Load(ctx, key)
++	if redispeers.IsNotFound(err) {
++		return nil, fmt.Errorf("%w: %w", permission.ErrNoDecision, err)
++	}
++
++	return value, err //nolint:wrapcheck // the checker counts the error, it does not log it
++}
++
+ // runClientTable serves the table of clients opts.ClientTable names until the process is told to
+ // stop. opts are the options of the process: they name no client.
+ func runClientTable(opts *options.Options, builder *clientBuilder) error {
+@@ -672,6 +727,9 @@ func runClientTable(opts *options.Options, builder *clientBuilder) error {
+ 	if err != nil {
+ 		return err
+ 	}
++	if err := shareAccessDecisions(builder.shared.accessChecker, sessionStore, opts.RequiredPermissionSharedKeyFile, prometheus.DefaultRegisterer); err != nil {
++		return err
++	}
+ 	if opts.RevocationFeedURL != "" && !opts.RevocationFeedDisable {
+ 		builder.shared.revocationFeed, err = revocation.New(revocation.Options{
+ 			URL:       opts.RevocationFeedURL,
+diff --git a/deckhouse_shared_decisions_test.go b/deckhouse_shared_decisions_test.go
+new file mode 100644
+index 00000000..596a99a5
+--- /dev/null
++++ b/deckhouse_shared_decisions_test.go
+@@ -0,0 +1,105 @@
++package main
++
++import (
++	"os"
++	"path/filepath"
++	"testing"
++	"time"
++
++	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/apis/options"
++	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/deckhouse/permission"
++	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/sessions/memory"
++	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/sessions/redispeers"
++	"github.com/prometheus/client_golang/prometheus"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++)
++
++// TestSharedDecisions: the access checks share their decisions through the Redis of the redis-peers
++// session store only (Deckhouse patch 022): without a Redis the write fails, and a Redis that does
++// not answer is not taken for a key it does not hold. Another store is used as it is. The writes,
++// the memory and the answers of Redis are the tests of SaveToRedis in pkg/sessions/redispeers.
++func TestSharedDecisions(t *testing.T) {
++	t.Parallel()
++
++	store, err := redispeers.NewStore(&options.SessionOptions{
++		Type: options.RedisPeersSessionStoreType,
++		// Nothing listens there.
++		Redis:      options.RedisStoreOptions{ConnectionURL: "redis://127.0.0.1:1/"},
++		Memory:     options.MemoryStoreOptions{MaxBytes: 1 << 20},
++		RedisPeers: options.RedisPeersStoreOptions{SeedTimeout: 100 * time.Millisecond, Timeout: 50 * time.Millisecond},
++	})
++	require.NoError(t, err)
++	t.Cleanup(func() { require.NoError(t, store.Close()) })
++	require.Eventually(t, func() bool { return store.VerifyConnection(t.Context()) == nil }, 10*time.Second, 10*time.Millisecond)
++
++	shared := sharedDecisions(store)
++	require.IsType(t, peerDecisions{}, shared)
++	require.Error(t, shared.Save(t.Context(), "access-decision:k", []byte("decision"), time.Minute))
++	_, err = shared.Load(t.Context(), "access-decision:k")
++	require.Error(t, err)
++	assert.NotErrorIs(t, err, permission.ErrNoDecision)
++
++	// A session is still kept in the memory without Redis.
++	require.NoError(t, store.Save(t.Context(), "ticket", []byte("session"), time.Minute))
++	value, err := store.Load(t.Context(), "ticket")
++	require.NoError(t, err)
++	assert.Equal(t, "session", string(value))
++
++	other, err := memory.NewStore(options.MemoryStoreOptions{MaxBytes: 1 << 20})
++	require.NoError(t, err)
++	assert.Same(t, other, sharedDecisions(other))
++}
++
++// TestShareAccessDecisions: the decisions are shared only with a key of at least 32 bytes from
++// --required-permission-shared-key-file; without the flag they are not shared, and a key that cannot
++// be read or is too short stops the start.
++func TestShareAccessDecisions(t *testing.T) {
++	t.Parallel()
++
++	store, err := memory.NewStore(options.MemoryStoreOptions{MaxBytes: 1 << 20})
++	require.NoError(t, err)
++	dir := t.TempDir()
++	write := func(name, key string) string {
++		path := filepath.Join(dir, name)
++		require.NoError(t, os.WriteFile(path, []byte(key), 0o600))
++		return path
++	}
++	// isShared tells whether the checker registered the metrics of the shared decisions.
++	isShared := func(registry *prometheus.Registry) bool {
++		families, err := registry.Gather()
++		require.NoError(t, err)
++		for _, family := range families {
++			if family.GetName() == "oauth2_proxy_required_permission_shared_cache_loads_total" {
++				return true
++			}
++		}
++		return false
++	}
++
++	for name, tt := range map[string]struct {
++		keyFile  string
++		isError  bool
++		isShared bool
++	}{
++		"no flag":            {},
++		"a key":              {keyFile: write("key", "dh-test-secret-0123456789abcdef0"), isShared: true},
++		"a key of 31 bytes":  {keyFile: write("short", "dh-test-secret-0123456789abcdef"), isError: true},
++		"a file that is not": {keyFile: filepath.Join(dir, "missing"), isError: true},
++	} {
++		t.Run(name, func(t *testing.T) {
++			t.Parallel()
++			checker, err := permission.New(&scriptedReviewer{answers: map[permission.Kind]reviewAnswer{}}, nil)
++			require.NoError(t, err)
++			registry := prometheus.NewRegistry()
++
++			err = shareAccessDecisions(checker, store, tt.keyFile, registry)
++			if tt.isError {
++				require.Error(t, err)
++				return
++			}
++			require.NoError(t, err)
++			assert.Equal(t, tt.isShared, isShared(registry))
++		})
++	}
++}
+diff --git a/pkg/apis/options/options.go b/pkg/apis/options/options.go
+index 5b8fa0e6..9f769538 100644
+--- a/pkg/apis/options/options.go
++++ b/pkg/apis/options/options.go
+@@ -89,6 +89,10 @@ type Options struct {
+ 	// API server of the cluster so that a new table is loaded within a second (Deckhouse patch 020).
+ 	ClientTableSecret string `flag:"client-table-secret" cfg:"client_table_secret"`
+ 
++	// The file with the key the decisions of the access checks are signed with when the pods of the
++	// instance share them through Redis (Deckhouse patch 022). Empty: the decisions are not shared.
++	RequiredPermissionSharedKeyFile string `flag:"required-permission-shared-key-file" cfg:"required_permission_shared_key_file"`
++
+ 	// The token revocation endpoint (RFC 7009) of the provider, called on sign-out.
+ 	RevocationURL string `flag:"revocation-url" cfg:"revocation_url"`
+ 
+@@ -204,6 +208,7 @@ func NewFlagSet() *pflag.FlagSet {
+ 	flagSet.Bool("revocation-feed-disable", false, "never subscribe to the revocation feed, even with --revocation-feed-url")
+ 	flagSet.String("revocation-feed-token-file", "", "path to the ServiceAccount token a process with --client-table subscribes to the revocation feed with, once for all its clients; the file is read again for every connection")
+ 	flagSet.String("client-table", "", "path to a JSON file with the table of clients this process serves, each with its own client ID, secrets and hosts; the client of a request is chosen by its host, and the file is read again when it changes. Empty: one client, set by the flags of the process")
++	flagSet.String("required-permission-shared-key-file", "", "path to a file with a secret key of at least 32 bytes, the same in every pod of the instance, read at the start: a process with --client-table shares the decisions of the access checks with the other pods through the Redis of the session store, signed with it, and takes only the decisions signed with it. Empty: the decisions are not shared")
+ 	flagSet.String("client-table-secret", "", "<namespace>/<name> of the Secret the --client-table file comes from: the process also watches it through the API server of the cluster, with the ServiceAccount of the pod, and loads the value under the name of the file; a table older than the one in use is not loaded. Empty: the file only")
+ 	flagSet.String("revocation-url", "", "token revocation endpoint (RFC 7009) of the provider: sign-out revokes the refresh token of the session there. Disabled when empty")
+ 	flagSet.Bool("restart-login-without-csrf-cookie", false, "start the sign-in again, once, for a callback whose CSRF cookie has expired or is gone, instead of the page of an expired sign-in. For a provider whose browser session signs the user in again without a password")
+diff --git a/pkg/deckhouse/permission/checker.go b/pkg/deckhouse/permission/checker.go
+index 1109a3f1..c9f37153 100644
+--- a/pkg/deckhouse/permission/checker.go
++++ b/pkg/deckhouse/permission/checker.go
+@@ -104,6 +104,7 @@ type entry struct {
+ 	key       string
+ 	scope     string
+ 	isAllowed bool
++	decidedAt time.Time
+ 	expiresAt time.Time
+ 	// refreshAt is when a request that finds the allow starts its refresh; zero for a deny.
+ 	refreshAt time.Time
+@@ -120,6 +121,9 @@ type job struct {
+ 	key     string
+ 	scope   string
+ 	subject Subject
++	// minLeft is the time a shared decision must have left to be taken (patch 022): the lead of the
++	// allow a refresh replaces, zero for a miss.
++	minLeft time.Duration
+ }
+ 
+ // Checker answers the checks of the clients and keeps the decisions: an allow for AllowTTL, a deny
+@@ -138,6 +142,15 @@ type Checker struct {
+ 	// refreshing tracks the refreshes in the background, which the requests do not wait for.
+ 	refreshing sync.WaitGroup
+ 
++	// shared are the decisions of the processes of the instance (patch 022); nil without them.
++	shared        SharedStore
++	sharedMetrics *sharedMetrics
++	lookupTimeout time.Duration // sharedLookupTimeout; a test with a clock of its own sets more
++	sharedKey     []byte        // signs the decisions in shared
++	// saving tracks the work with shared the requests do not wait for: the writes of the decisions,
++	// and the lookups given up on after sharedLookupTimeout.
++	saving sync.WaitGroup
++
+ 	mu      sync.Mutex
+ 	entries map[string]*entry
+ 	// order holds the entries from the least recently written.
+@@ -239,14 +252,25 @@ func (c *Checker) decided(flow string, req Request, key string, isAllowed bool)
+ // started it: the other requests of the key wait for it too, and a refresh runs after its request
+ // has been answered.
+ func (c *Checker) decide(ctx context.Context, j *job) (any, error) {
+-	reviewCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.timeout)
++	detached := context.WithoutCancel(ctx)
++	// One deadline covers the lookup in the store and the review: a store that answers slowly takes
++	// the time of the review, not more than the check has.
++	reviewCtx, cancel := context.WithTimeout(detached, c.timeout)
+ 	defer cancel()
+ 
++	isAllowed, ok, isAbsent := c.loadShared(reviewCtx, j.key, j.scope, j.minLeft)
++	if ok {
++		return isAllowed, nil
++	}
+ 	isAllowed, err := c.review(reviewCtx, &j.req, j.subject)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	c.keep(j.key, j.scope, isAllowed)
++	decidedAt, expiresAt := c.keep(j.key, j.scope, isAllowed)
++	if c.shared != nil {
++		decision := sharedDecision{IsAllowed: isAllowed, DecidedAt: decidedAt.UnixMilli(), ExpiresAt: expiresAt.UnixMilli()}
++		c.saving.Go(func() { c.saveShared(detached, j.key, decision, isAbsent) })
++	}
+ 
+ 	return isAllowed, nil
+ }
+@@ -256,8 +280,10 @@ func (c *Checker) decide(ctx context.Context, j *job) (any, error) {
+ // decision replaces the allow, a deny included. After an error the allow is used until it
+ // expires, and the next refresh starts no sooner than refreshRetry.
+ func (c *Checker) refresh(ctx context.Context, j *job) {
++	refresh := *j
++	refresh.minLeft = c.refreshLead(j.key)
+ 	c.refreshing.Go(func() {
+-		answer, err, _ := c.flights.Do(j.key, func() (any, error) { return c.decide(ctx, j) })
++		answer, err, _ := c.flights.Do(j.key, func() (any, error) { return c.decide(ctx, &refresh) })
+ 		result := refreshError
+ 		if isAllowed, ok := answer.(bool); err == nil && ok {
+ 			result = refreshDenied
+@@ -272,6 +298,19 @@ func (c *Checker) refresh(ctx context.Context, j *job) {
+ 	})
+ }
+ 
++// refreshLead returns how long before its expiry the allow of key is refreshed. A shared decision
++// with no more time left than that is not taken by its refresh: it would be refreshed at once.
++func (c *Checker) refreshLead(key string) time.Duration {
++	c.mu.Lock()
++	defer c.mu.Unlock()
++
++	if e := c.entries[key]; e != nil && !e.refreshAt.IsZero() {
++		return e.expiresAt.Sub(e.refreshAt)
++	}
++
++	return refreshMax
++}
++
+ // refreshFailed lets the next refresh of key start refreshRetry from now.
+ func (c *Checker) refreshFailed(key string) {
+ 	c.mu.Lock()
+@@ -491,15 +530,22 @@ func (c *Checker) lookup(key string) (isAllowed, ok, isRefreshDue bool) {
+ 	return e.isAllowed, true, isRefreshDue
+ }
+ 
+-// keep stores the decision of key with the TTL of its kind: DenyTTL for a deny, and for an allow
+-// AllowTTL less a random part of allowSpread, with its refresh point a random lead from refreshMin
+-// to refreshMax before it expires.
+-func (c *Checker) keep(key, scope string, isAllowed bool) {
++// keep stores the decision of key made now, with the TTL of its kind: DenyTTL for a deny, and for an
++// allow AllowTTL less a random part of allowSpread. It returns when the decision was made and when it
++// expires.
++func (c *Checker) keep(key, scope string, isAllowed bool) (decidedAt, expiresAt time.Time) {
+ 	ttl := DenyTTL
+ 	if isAllowed {
+ 		ttl = AllowTTL - c.spread(allowSpread)
+ 	}
++	now := c.now()
++	c.store(key, scope, isAllowed, now, now.Add(ttl))
++
++	return now, now.Add(ttl)
++}
+ 
++// store keeps a decision of key until expiresAt.
++func (c *Checker) store(key, scope string, isAllowed bool, decidedAt, expiresAt time.Time) {
+ 	c.mu.Lock()
+ 	defer c.mu.Unlock()
+ 
+@@ -513,8 +559,8 @@ func (c *Checker) keep(key, scope string, isAllowed bool) {
+ 	} else {
+ 		c.order.MoveToBack(e.element)
+ 	}
+-	e.isAllowed, e.expiresAt = isAllowed, now.Add(ttl)
+-	e.refreshAt, e.isRefreshing, e.retryAt = c.refreshPoint(isAllowed, e.expiresAt), false, time.Time{}
++	e.isAllowed, e.decidedAt, e.expiresAt = isAllowed, decidedAt, expiresAt
++	e.refreshAt, e.isRefreshing, e.retryAt = c.refreshPoint(isAllowed, expiresAt), false, time.Time{}
+ 	c.metrics.entries.Set(float64(len(c.entries)))
+ }
+ 
+diff --git a/pkg/deckhouse/permission/shared.go b/pkg/deckhouse/permission/shared.go
+new file mode 100644
+index 00000000..263d0d4b
+--- /dev/null
++++ b/pkg/deckhouse/permission/shared.go
+@@ -0,0 +1,274 @@
++package permission
++
++import (
++	"context"
++	"crypto/hmac"
++	"crypto/sha256"
++	"encoding/base64"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"strings"
++	"time"
++
++	"github.com/prometheus/client_golang/prometheus"
++)
++
++// The decisions shared by the processes of an instance (Deckhouse patch 022). Each process keeps its
++// decisions in its memory and in the session store of the instance, the Redis of every pod
++// (patch 017): a process that misses its memory takes the decision of its neighbour before it asks
++// the API server. The replicas of an instance then answer one user alike, and one decision costs one
++// review for the instance instead of one per replica.
++//
++// A decision in the store is signed: HMAC-SHA256 with a key of the instance over the key of the
++// store and the decision, so that whoever can write to a Redis of the instance cannot let a user in,
++// nor move the allow of one user to another. A value whose signature does not verify is a miss.
++
++const (
++	// sharedPrefix starts the keys of the decisions in the session store. A key of a session is
++	// "<length of the name>:<name>:<ticket>" (patch 018) and starts with a digit.
++	sharedPrefix = "access-decision:"
++	// sharedLookupTimeout bounds the lookup of a decision in the store, within the Timeout of the
++	// check: a store that answers slowly costs a review, not the time of the request.
++	sharedLookupTimeout = 100 * time.Millisecond
++	// MinSharedKey is the least length of the key the decisions are signed with, the size of the
++	// output of SHA-256.
++	MinSharedKey = sha256.Size
++)
++
++// errShortSharedKey is the error of a key shorter than MinSharedKey.
++var errShortSharedKey = fmt.Errorf("the key of the shared decisions is shorter than %d bytes", MinSharedKey)
++
++// ErrNoDecision is what a SharedStore returns, wrapped, for a key it does not hold: the store
++// answered, so no newer decision hides behind the answer and a write need not look again.
++var ErrNoDecision = errors.New("no shared decision")
++
++// SharedStore is the part of the session store the decisions are shared through. Save writes only
++// where the other processes read, and fails when it cannot. Load returns an error that wraps
++// ErrNoDecision when the store answered that it does not hold the key; any other error means it did
++// not answer.
++type SharedStore interface {
++	Save(ctx context.Context, key string, value []byte, expiration time.Duration) error
++	Load(ctx context.Context, key string) ([]byte, error)
++}
++
++// sharedDecision is a decision as the store keeps it: the times are absolute, so that a decision a
++// neighbour takes expires when it would have expired there, not later.
++type sharedDecision struct {
++	IsAllowed bool  `json:"a"`
++	DecidedAt int64 `json:"d"`
++	ExpiresAt int64 `json:"e"`
++}
++
++// The results of the metrics of the shared decisions.
++const (
++	sharedHit     = "hit"
++	sharedMiss    = "miss"
++	sharedExpired = "expired"
++	sharedInvalid = "invalid"
++	sharedSaved   = "saved"
++	sharedNewer   = "newer"
++	sharedError   = "error"
++
++	// sharedUnverified is a value without a signature or with one the key does not verify: written
++	// with another key, as before a rotation of the key, or by someone else.
++	sharedUnverified = "unverified"
++)
++
++// sharedMetrics count the loads and the saves of the shared decisions.
++type sharedMetrics struct {
++	loads *prometheus.CounterVec
++	saves *prometheus.CounterVec
++}
++
++func newSharedMetrics() *sharedMetrics {
++	m := &sharedMetrics{
++		loads: prometheus.NewCounterVec(prometheus.CounterOpts{
++			Name: "oauth2_proxy_required_permission_shared_cache_loads_total",
++			Help: "Decisions looked for in the Redis of the pods of the instance on a miss of the memory, by result: hit, miss (none, or Redis did not answer), expired, invalid, unverified (the signature does not verify).",
++		}, []string{labelResult}),
++		saves: prometheus.NewCounterVec(prometheus.CounterOpts{
++			Name: "oauth2_proxy_required_permission_shared_cache_saves_total",
++			Help: "Decisions written to the Redis of the pods of the instance, by result: saved, newer (a newer decision was there and stays), error.",
++		}, []string{labelResult}),
++	}
++	for _, result := range []string{sharedHit, sharedMiss, sharedExpired, sharedInvalid, sharedUnverified} {
++		m.loads.WithLabelValues(result)
++	}
++	for _, result := range []string{sharedSaved, sharedNewer, sharedError} {
++		m.saves.WithLabelValues(result)
++	}
++
++	return m
++}
++
++// SetShared makes the checker share its decisions through store, signed with key, and registers the
++// metrics of that with registerer unless it is nil. Every process of the instance has the same key;
++// a process with another one, as during a rotation, takes none of the decisions of the others,
++// which costs reviews and never an access. It is called before the first check.
++func (c *Checker) SetShared(store SharedStore, key []byte, registerer prometheus.Registerer) error {
++	if len(key) < MinSharedKey {
++		return errShortSharedKey
++	}
++	m := newSharedMetrics()
++	if registerer != nil {
++		for _, collector := range []prometheus.Collector{m.loads, m.saves} {
++			if err := registerer.Register(collector); err != nil {
++				return fmt.Errorf("register the metrics of the shared decisions: %w", err)
++			}
++		}
++	}
++	c.shared, c.sharedMetrics, c.sharedKey = store, m, append([]byte(nil), key...)
++	if c.lookupTimeout == 0 {
++		c.lookupTimeout = sharedLookupTimeout
++	}
++
++	return nil
++}
++
++// seal returns the value of a decision under the key of the store: the signature, in base64url, a
++// dot and the decision.
++func (c *Checker) seal(storeKey string, decision []byte) []byte {
++	return []byte(base64.RawURLEncoding.EncodeToString(c.sign(storeKey, decision)) + "." + string(decision))
++}
++
++// open returns the decision of a value under the key of the store when its signature verifies.
++func (c *Checker) open(storeKey string, value []byte) ([]byte, bool) {
++	encoded, decision, ok := strings.Cut(string(value), ".")
++	if !ok {
++		return nil, false
++	}
++	signature, err := base64.RawURLEncoding.DecodeString(encoded)
++	if err != nil || !hmac.Equal(signature, c.sign(storeKey, []byte(decision))) {
++		return nil, false
++	}
++
++	return []byte(decision), true
++}
++
++// sign is HMAC-SHA256 over the key of the store and the decision, each prefixed with its length.
++func (c *Checker) sign(storeKey string, decision []byte) []byte {
++	mac := hmac.New(sha256.New, c.sharedKey)
++	writeFields(mac, storeKey, string(decision))
++
++	return mac.Sum(nil)
++}
++
++// loadShared returns the decision of key a process of the instance has kept, when it has more than
++// minLeft left before it expires, and keeps it in the memory until it expires. A store that does not
++// answer within sharedLookupTimeout is a miss: the process asks the API server itself. isAbsent
++// tells that the store answered it has no decision under key.
++func (c *Checker) loadShared(ctx context.Context, key, scope string, minLeft time.Duration) (isAllowed, ok, isAbsent bool) {
++	if c.shared == nil {
++		return false, false, false
++	}
++	value, err := c.loadWithin(ctx, sharedPrefix+key)
++	if err != nil {
++		c.sharedMetrics.loads.WithLabelValues(sharedMiss).Inc()
++		return false, false, errors.Is(err, ErrNoDecision)
++	}
++	data, ok := c.open(sharedPrefix+key, value)
++	if !ok {
++		c.sharedMetrics.loads.WithLabelValues(sharedUnverified).Inc()
++		return false, false, false
++	}
++	var decision sharedDecision
++	if err := json.Unmarshal(data, &decision); err != nil || decision.ExpiresAt == 0 {
++		c.sharedMetrics.loads.WithLabelValues(sharedInvalid).Inc()
++		return false, false, false
++	}
++	expiresAt := time.UnixMilli(decision.ExpiresAt)
++	if !c.now().Before(expiresAt) {
++		c.sharedMetrics.loads.WithLabelValues(sharedExpired).Inc()
++		return false, false, false
++	}
++	// No decision lives longer than its kind allows from the moment it was made, whatever a store
++	// says; a moment in the future is taken for now.
++	limit := DenyTTL
++	if decision.IsAllowed {
++		limit = AllowTTL
++	}
++	decidedAt := time.UnixMilli(decision.DecidedAt)
++	if decidedAt.After(c.now()) {
++		decidedAt = c.now()
++	}
++	if latest := decidedAt.Add(limit); expiresAt.After(latest) {
++		expiresAt = latest
++	}
++	if expiresAt.Sub(c.now()) <= minLeft {
++		c.sharedMetrics.loads.WithLabelValues(sharedExpired).Inc()
++		return false, false, false
++	}
++	c.sharedMetrics.loads.WithLabelValues(sharedHit).Inc()
++	c.store(key, scope, decision.IsAllowed, decidedAt, expiresAt)
++
++	return decision.IsAllowed, true, false
++}
++
++// loadWithin returns the answer of the store for storeKey, or gives up on it after
++// sharedLookupTimeout whether or not the store minds its context: a store that does not answer in
++// time is a miss, and its answer, when it comes, is dropped.
++func (c *Checker) loadWithin(ctx context.Context, storeKey string) ([]byte, error) {
++	lookupCtx, cancel := context.WithTimeout(ctx, c.lookupTimeout)
++	defer cancel()
++
++	type answer struct {
++		value []byte
++		err   error
++	}
++	answers := make(chan answer, 1)
++	c.saving.Go(func() {
++		value, err := c.shared.Load(lookupCtx, storeKey)
++		answers <- answer{value: value, err: err}
++	})
++
++	select {
++	case a := <-answers:
++		return a.value, a.err
++	case <-lookupCtx.Done():
++		return nil, fmt.Errorf("look up the shared decision: %w", lookupCtx.Err())
++	}
++}
++
++// saveShared writes the decision of key for the other processes of the instance, unless the store
++// already has a newer one: a deny never hides a fresher allow, nor an allow a fresher deny. The store
++// is not asked again when the lookup of the flight has just found nothing under key (isAbsent). Two
++// processes that decide one key within the same moment may still both write; the later write stays
++// for the life of the decision it holds, at most AllowTTL.
++func (c *Checker) saveShared(ctx context.Context, key string, decision sharedDecision, isAbsent bool) {
++	if c.shared == nil {
++		return
++	}
++	if !isAbsent && c.holdsNewer(ctx, key, decision) {
++		c.sharedMetrics.saves.WithLabelValues(sharedNewer).Inc()
++		return
++	}
++	data, err := json.Marshal(decision)
++	if err == nil {
++		err = c.shared.Save(ctx, sharedPrefix+key, c.seal(sharedPrefix+key, data), time.UnixMilli(decision.ExpiresAt).Sub(c.now()))
++	}
++	if err != nil {
++		c.sharedMetrics.saves.WithLabelValues(sharedError).Inc()
++		return
++	}
++	c.sharedMetrics.saves.WithLabelValues(sharedSaved).Inc()
++}
++
++// holdsNewer tells whether the store holds a decision of key, signed with the key of the process,
++// that was made after decision and has not expired. A value that does not verify is no decision.
++func (c *Checker) holdsNewer(ctx context.Context, key string, decision sharedDecision) bool {
++	value, err := c.shared.Load(ctx, sharedPrefix+key)
++	if err != nil {
++		return false
++	}
++	data, ok := c.open(sharedPrefix+key, value)
++	if !ok {
++		return false
++	}
++	var held sharedDecision
++	if json.Unmarshal(data, &held) != nil {
++		return false
++	}
++
++	return held.DecidedAt > decision.DecidedAt && c.now().Before(time.UnixMilli(held.ExpiresAt))
++}
+diff --git a/pkg/deckhouse/permission/shared_test.go b/pkg/deckhouse/permission/shared_test.go
+new file mode 100644
+index 00000000..62c28611
+--- /dev/null
++++ b/pkg/deckhouse/permission/shared_test.go
+@@ -0,0 +1,452 @@
++package permission
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"strings"
++	"sync"
++	"sync/atomic"
++	"testing"
++	"testing/synctest"
++	"time"
++
++	"github.com/alicebob/miniredis/v2"
++	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/apis/options"
++	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/sessions/redis"
++	"github.com/prometheus/client_golang/prometheus"
++	"github.com/prometheus/client_golang/prometheus/testutil"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++)
++
++// mapStore is a SharedStore in memory that can fail, counts its loads and can answer them late.
++type mapStore struct {
++	mu     sync.Mutex
++	values map[string][]byte
++	err    error
++	loads  atomic.Int64
++	delay  time.Duration
++}
++
++func (m *mapStore) Save(_ context.Context, key string, value []byte, _ time.Duration) error {
++	m.mu.Lock()
++	defer m.mu.Unlock()
++	if m.err != nil {
++		return m.err
++	}
++	m.values[key] = value
++	return nil
++}
++
++func (m *mapStore) Load(_ context.Context, key string) ([]byte, error) {
++	m.loads.Add(1)
++	// A store that answers late, whatever its context says.
++	time.Sleep(m.delay)
++	m.mu.Lock()
++	defer m.mu.Unlock()
++	if m.err != nil {
++		return nil, m.err
++	}
++	value, ok := m.values[key]
++	if !ok {
++		return nil, fmt.Errorf("%q: %w", key, ErrNoDecision)
++	}
++	return value, nil
++}
++
++// redisStore is the Redis session store of oauth2-proxy over miniredis: the decisions go through
++// the encoding and the expiration a real Redis applies.
++func redisStore(t *testing.T) (SharedStore, *miniredis.Miniredis) {
++	t.Helper()
++
++	server := miniredis.RunT(t)
++	store, err := redis.NewStore(&options.SessionOptions{
++		Type:  options.RedisSessionStoreType,
++		Redis: options.RedisStoreOptions{ConnectionURL: "redis://" + server.Addr()},
++	})
++	require.NoError(t, err)
++
++	return store, server
++}
++
++// testSharedKey is the key the replicas of the tests sign their decisions with.
++var testSharedKey = []byte("dh-test-secret-0123456789abcdef0")
++
++// replica is a checker of one process of an instance with its own reviewer and clock.
++type replica struct {
++	checker  *Checker
++	reviewer *fakeReviewer
++	now      *time.Time
++}
++
++func newReplica(t *testing.T, store SharedStore, isAllowed bool) replica {
++	t.Helper()
++
++	reviewer := &fakeReviewer{answer: answering(isAllowed, nil)}
++	c, now := newTestChecker(t, reviewer)
++	// The clock of the test does not move the real timer of the lookup, which a loaded run of the
++	// tests could reach: the stores of these tests answer at once.
++	c.lookupTimeout = time.Minute
++	require.NoError(t, c.SetShared(store, testSharedKey, prometheus.NewRegistry()))
++
++	return replica{checker: c, reviewer: reviewer, now: now}
++}
++
++func (r replica) check(t *testing.T, req Request) (bool, error) {
++	t.Helper()
++
++	isAllowed, err := check(t, r.checker, req)
++	r.checker.saving.Wait()
++	return isAllowed, err
++}
++
++// TestShared_OneReplicaAnswersForTheOther: the decision of one replica is the decision of the
++// other, with the same expiry: after a change of the permission both answer alike, and the instance
++// sends one review per key instead of one per replica.
++func TestShared_OneReplicaAnswersForTheOther(t *testing.T) {
++	t.Parallel()
++
++	for name, store := range map[string]func(t *testing.T) SharedStore{
++		"memory": func(*testing.T) SharedStore { return &mapStore{values: map[string][]byte{}} },
++		"redis":  func(t *testing.T) SharedStore { s, _ := redisStore(t); return s },
++	} {
++		t.Run(name, func(t *testing.T) {
++			t.Parallel()
++			shared := store(t)
++			a, b := newReplica(t, shared, true), newReplica(t, shared, false)
++			req := testRequest("jane@example.com", "devs")
++
++			isAllowed, err := a.check(t, req)
++			require.NoError(t, err)
++			require.True(t, isAllowed)
++
++			// b answers 30 seconds later with the decision of a and asks nobody.
++			*b.now = b.now.Add(30 * time.Second)
++			isAllowed, err = b.check(t, req)
++			require.NoError(t, err)
++			assert.True(t, isAllowed, "the allow of a")
++			assert.Zero(t, b.reviewer.calls.Load())
++			assert.InDelta(t, 1, testutil.ToFloat64(b.checker.sharedMetrics.loads.WithLabelValues(sharedHit)), 0)
++
++			// The allow expires on b when it expires on a, not 60 seconds after b took it.
++			*b.now = b.now.Add(AllowTTL - 30*time.Second)
++			isAllowed, err = b.check(t, req)
++			require.NoError(t, err)
++			assert.False(t, isAllowed, "b asks again when the allow of a has expired")
++			assert.EqualValues(t, 1, b.reviewer.calls.Load())
++		})
++	}
++}
++
++// TestShared_ClientsShareTheDecision: the key of a decision has no client, so a replica answers a
++// client by the decision another replica made for another client of the namespace with the same
++// check.
++func TestShared_ClientsShareTheDecision(t *testing.T) {
++	t.Parallel()
++
++	shared := &mapStore{values: map[string][]byte{}}
++	a, b := newReplica(t, shared, true), newReplica(t, shared, false)
++	req := testRequest("jane@example.com", "devs")
++	_, err := a.check(t, req)
++	require.NoError(t, err)
++
++	other := req
++	other.Client = "ns/other"
++	isAllowed, err := b.check(t, other)
++	require.NoError(t, err)
++	assert.True(t, isAllowed, "the allow a made for ns/app")
++	assert.Zero(t, b.reviewer.calls.Load())
++}
++
++// newSyncReplica is newReplica on the clock of a synctest bubble.
++func newSyncReplica(t *testing.T, store SharedStore) replica {
++	t.Helper()
++
++	reviewer := &fakeReviewer{answer: answering(true, nil)}
++	c := newSyncChecker(t, reviewer)
++	require.NoError(t, c.SetShared(store, testSharedKey, prometheus.NewRegistry()))
++
++	return replica{checker: c, reviewer: reviewer}
++}
++
++// TestShared_Refresh: the refresh of an allow takes a shared decision only when it has more than the
++// lead of the refresh left; otherwise it reviews, and its decision answers the refresh of the other
++// replica.
++func TestShared_Refresh(t *testing.T) {
++	t.Parallel()
++
++	synctest.Test(t, func(t *testing.T) {
++		shared := &mapStore{values: map[string][]byte{}}
++		a, b := newSyncReplica(t, shared), newSyncReplica(t, shared)
++		req := testRequest("jane@example.com", "devs")
++		checkAt := func(r replica) {
++			t.Helper()
++			isAllowed, err := check(t, r.checker, req)
++			require.NoError(t, err)
++			require.True(t, isAllowed)
++			synctest.Wait()
++		}
++
++		checkAt(a)
++		time.Sleep(5 * time.Second)
++		checkAt(b)
++		require.Zero(t, b.reviewer.calls.Load(), "b takes the allow of a")
++
++		// At the refresh point the shared allow has no more than the lead left: a reviews.
++		time.Sleep(AllowTTL - refreshMin - 5*time.Second)
++		checkAt(a)
++		assert.EqualValues(t, 2, a.reviewer.calls.Load(), "the refresh of a reviews")
++
++		// b refreshes a second later and takes the fresh allow of a.
++		time.Sleep(time.Second)
++		checkAt(b)
++		assert.Zero(t, b.reviewer.calls.Load(), "the refresh of b takes the decision of a")
++		assert.InDelta(t, 2, testutil.ToFloat64(b.checker.sharedMetrics.loads.WithLabelValues(sharedHit)), 0)
++
++		// The refreshed allow lives past the expiry of the first one on b too.
++		time.Sleep(10 * time.Second)
++		checkAt(b)
++		assert.Zero(t, b.reviewer.calls.Load())
++	})
++}
++
++// TestShared_OneDeadline: the lookup in the store and the review share the Timeout of the check, and
++// the lookup has sharedLookupTimeout of it: a store that answers in a second, whatever its context
++// says, costs the check its lookup, and the check is still reviewed in time.
++func TestShared_OneDeadline(t *testing.T) {
++	t.Parallel()
++
++	synctest.Test(t, func(t *testing.T) {
++		store := &mapStore{values: map[string][]byte{}, delay: time.Second}
++		r := newSyncReplica(t, store)
++
++		start := time.Now()
++		isAllowed, err := check(t, r.checker, testRequest("jane@example.com"))
++		elapsed := time.Since(start)
++		require.NoError(t, err)
++		assert.True(t, isAllowed)
++		assert.EqualValues(t, 1, r.reviewer.calls.Load(), "the check is reviewed")
++		assert.Equal(t, sharedLookupTimeout, elapsed, "the lookup gives up after its part of the Timeout")
++		assert.LessOrEqual(t, elapsed, Timeout)
++		r.checker.saving.Wait()
++	})
++}
++
++// TestShared_SaveAfterALookup: a write does not ask the store again when the lookup of its flight
++// has just found nothing; after a lookup that found a decision it did not take, or that got no
++// answer, it does, so that a deny never hides a fresher allow.
++func TestShared_SaveAfterALookup(t *testing.T) {
++	t.Parallel()
++
++	for name, tt := range map[string]struct {
++		held  string
++		err   error
++		loads int64
++	}{
++		"nothing under the key": {loads: 1},
++		"an expired decision":   {held: `{"a":true,"d":1,"e":1}`, loads: 2},
++		"a store that is down":  {err: errors.New("redis is down"), loads: 2},
++	} {
++		t.Run(name, func(t *testing.T) {
++			t.Parallel()
++			store := &mapStore{values: map[string][]byte{}, err: tt.err}
++			r := newReplica(t, store, true)
++			req := testRequest("jane@example.com")
++			if tt.held != "" {
++				key := req.key(req.scope(), mustNormalize(t, req.Subject))
++				store.values[sharedPrefix+key] = r.checker.seal(sharedPrefix+key, []byte(tt.held))
++			}
++
++			_, err := r.check(t, req)
++			require.NoError(t, err)
++			assert.Equal(t, tt.loads, store.loads.Load())
++		})
++	}
++}
++
++// TestShared_Signed: a decision in the store is taken only when its signature, over the key of the
++// store and the decision, verifies with the key of the process. A forged allow without a signature
++// or with a wrong one, and a signed allow moved to the key of another user, are misses; after a
++// rotation of the key the old decisions are misses too, and the process reviews.
++func TestShared_Signed(t *testing.T) {
++	t.Parallel()
++
++	store := &mapStore{values: map[string][]byte{}}
++	r := newReplica(t, store, false)
++	jane := testRequest("jane@example.com")
++	key := sharedPrefix + jane.key(jane.scope(), mustNormalize(t, jane.Subject))
++	allow := `{"a":true,"d":` + jsonInt(r.now.UnixMilli()) + `,"e":` + jsonInt(r.now.Add(AllowTTL).UnixMilli()) + `}`
++	other, err := New(&fakeReviewer{answer: answering(true, nil)}, nil)
++	require.NoError(t, err)
++	require.NoError(t, other.SetShared(store, []byte("dh-test-secret-0123456789abcdef1"), nil))
++	joe := testRequest("joe@example.com")
++	joeKey := sharedPrefix + joe.key(joe.scope(), mustNormalize(t, joe.Subject))
++
++	for name, value := range map[string][]byte{
++		"no signature":              []byte(allow),
++		"a signature of garbage":    []byte("AAAA." + allow),
++		"another key":               other.seal(key, []byte(allow)),
++		"the allow of another user": r.checker.seal(joeKey, []byte(allow)),
++	} {
++		store.values[key] = value
++		r.checker.mu.Lock()
++		clear(r.checker.entries)
++		r.checker.order.Init()
++		r.checker.mu.Unlock()
++		before := r.reviewer.calls.Load()
++		isAllowed, err := r.check(t, jane)
++		require.NoError(t, err, name)
++		assert.False(t, isAllowed, "%s: the reviewer denies", name)
++		assert.Equal(t, before+1, r.reviewer.calls.Load(), "%s: reviewed", name)
++	}
++	assert.InDelta(t, 4, testutil.ToFloat64(r.checker.sharedMetrics.loads.WithLabelValues(sharedUnverified)), 0)
++
++	// A value signed with the key of the process is taken.
++	*r.now = r.now.Add(DenyTTL)
++	allow = `{"a":true,"d":` + jsonInt(r.now.UnixMilli()) + `,"e":` + jsonInt(r.now.Add(AllowTTL).UnixMilli()) + `}`
++	store.values[key] = r.checker.seal(key, []byte(allow))
++	before := r.reviewer.calls.Load()
++	isAllowed, err := r.check(t, jane)
++	require.NoError(t, err)
++	assert.True(t, isAllowed, "the signed allow")
++	assert.Equal(t, before, r.reviewer.calls.Load())
++
++	// The key rotates: the process with the new key reviews, and its decision replaces the old one.
++	rotated := newReplicaWithKey(t, store, []byte("dh-test-secret-0123456789abcdef2"))
++	*rotated.now = *r.now
++	isAllowed, err = rotated.check(t, jane)
++	require.NoError(t, err)
++	assert.True(t, isAllowed)
++	assert.EqualValues(t, 1, rotated.reviewer.calls.Load(), "a decision of the old key is a miss")
++	_, ok := rotated.checker.open(key, store.values[key])
++	assert.True(t, ok, "the new decision is signed with the new key")
++
++	assert.ErrorIs(t, other.SetShared(store, []byte("short"), nil), errShortSharedKey)
++}
++
++// newReplicaWithKey is newReplica, allowing, with its own key.
++func newReplicaWithKey(t *testing.T, store SharedStore, key []byte) replica {
++	t.Helper()
++
++	reviewer := &fakeReviewer{answer: answering(true, nil)}
++	c, now := newTestChecker(t, reviewer)
++	c.lookupTimeout = time.Minute
++	require.NoError(t, c.SetShared(store, key, prometheus.NewRegistry()))
++
++	return replica{checker: c, reviewer: reviewer, now: now}
++}
++
++// TestShared_StoreThatDoesNotAnswer: a store that fails is a miss: the replica asks the API server
++// itself, and an error of the API server is still an error.
++func TestShared_StoreThatDoesNotAnswer(t *testing.T) {
++	t.Parallel()
++
++	store := &mapStore{values: map[string][]byte{}, err: errors.New("redis is down")}
++	r := newReplica(t, store, true)
++	isAllowed, err := r.check(t, testRequest("jane@example.com"))
++	require.NoError(t, err)
++	assert.True(t, isAllowed)
++	assert.EqualValues(t, 1, r.reviewer.calls.Load())
++	assert.InDelta(t, 1, testutil.ToFloat64(r.checker.sharedMetrics.saves.WithLabelValues(sharedError)), 0)
++
++	r.reviewer.set(answering(false, errors.New("the API server does not answer")))
++	isAllowed, err = r.check(t, testRequest("joe@example.com"))
++	require.Error(t, err)
++	assert.False(t, isAllowed, "no store and no API server is no allow")
++}
++
++// TestShared_NewerDecisionStays: a decision does not replace a newer one in the store, whichever
++// they are.
++func TestShared_NewerDecisionStays(t *testing.T) {
++	t.Parallel()
++
++	store := &mapStore{values: map[string][]byte{}}
++	r := newReplica(t, store, true)
++	req := testRequest("jane@example.com")
++	key := req.key(req.scope(), mustNormalize(t, req.Subject))
++
++	newer, err := json.Marshal(sharedDecision{IsAllowed: false, DecidedAt: r.now.Add(time.Second).UnixMilli(), ExpiresAt: r.now.Add(DenyTTL).UnixMilli()})
++	require.NoError(t, err)
++	require.NoError(t, store.Save(context.Background(), sharedPrefix+key, r.checker.seal(sharedPrefix+key, newer), DenyTTL))
++
++	allow := func() sharedDecision {
++		return sharedDecision{IsAllowed: true, DecidedAt: r.now.UnixMilli(), ExpiresAt: r.now.Add(AllowTTL).UnixMilli()}
++	}
++	r.checker.saveShared(context.Background(), key, allow(), false)
++	got, err := store.Load(context.Background(), sharedPrefix+key)
++	require.NoError(t, err)
++	got, ok := r.checker.open(sharedPrefix+key, got)
++	require.True(t, ok)
++	assert.JSONEq(t, string(newer), string(got), "the newer deny stays")
++	assert.InDelta(t, 1, testutil.ToFloat64(r.checker.sharedMetrics.saves.WithLabelValues(sharedNewer)), 0)
++
++	// An older decision is replaced.
++	*r.now = r.now.Add(2 * time.Second)
++	r.checker.saveShared(context.Background(), key, allow(), false)
++	got, err = store.Load(context.Background(), sharedPrefix+key)
++	require.NoError(t, err)
++	got, ok = r.checker.open(sharedPrefix+key, got)
++	require.True(t, ok)
++	var held sharedDecision
++	require.NoError(t, json.Unmarshal(got, &held))
++	assert.True(t, held.IsAllowed)
++}
++
++// TestShared_WhatAStoreHolds: an expired, a broken or a too long decision in the store is not
++// served as it is; the keys and the values name no user, group or token.
++func TestShared_WhatAStoreHolds(t *testing.T) {
++	t.Parallel()
++
++	store := &mapStore{values: map[string][]byte{}}
++	r := newReplica(t, store, false)
++	req := testRequest("jane@example.com", "secret-group")
++	req.Subject.Extra = map[string][]string{ExtraSub: {"sub-of-jane"}}
++	key := req.key(req.scope(), mustNormalize(t, req.Subject))
++	put := func(value string) {
++		require.NoError(t, store.Save(context.Background(), sharedPrefix+key, r.checker.seal(sharedPrefix+key, []byte(value)), time.Minute))
++	}
++
++	put(`{"a":true,"d":1,"e":1}`)
++	isAllowed, _ := r.check(t, req)
++	assert.False(t, isAllowed, "an expired allow")
++
++	*r.now = r.now.Add(DenyTTL)
++	put(`not a decision`)
++	isAllowed, _ = r.check(t, req)
++	assert.False(t, isAllowed, "a broken value")
++	assert.EqualValues(t, 2, r.reviewer.calls.Load())
++
++	// An allow that claims to live for an hour lives AllowTTL from its decision at most, however
++	// often it is read.
++	*r.now = r.now.Add(DenyTTL)
++	put(`{"a":true,"d":` + jsonInt(r.now.UnixMilli()) + `,"e":` + jsonInt(r.now.Add(time.Hour).UnixMilli()) + `}`)
++	isAllowed, _ = r.check(t, req)
++	require.True(t, isAllowed)
++	*r.now = r.now.Add(AllowTTL - time.Second)
++	r.checker.mu.Lock()
++	clear(r.checker.entries)
++	r.checker.order.Init()
++	r.checker.mu.Unlock()
++	isAllowed, _ = r.check(t, req)
++	require.True(t, isAllowed, "read again from the store")
++	*r.now = r.now.Add(time.Second)
++	isAllowed, _ = r.check(t, req)
++	assert.False(t, isAllowed)
++
++	store.mu.Lock()
++	defer store.mu.Unlock()
++	for k, v := range store.values {
++		assert.True(t, strings.HasPrefix(k, sharedPrefix))
++		for _, secret := range []string{"jane", "secret-group", "sub-of-jane", "applications"} {
++			assert.NotContains(t, k, secret)
++			assert.NotContains(t, string(v), secret)
++		}
++	}
++}
++
++func jsonInt(n int64) string {
++	data, _ := json.Marshal(n)
++	return string(data)
++}
+diff --git a/pkg/sessions/redispeers/decisions.go b/pkg/sessions/redispeers/decisions.go
+new file mode 100644
+index 00000000..e9fa2157
+--- /dev/null
++++ b/pkg/sessions/redispeers/decisions.go
+@@ -0,0 +1,45 @@
++package redispeers
++
++import (
++	"context"
++	"errors"
++	"time"
++)
++
++// The decisions of the access checks of the clients (Deckhouse patch 022), which the processes of an
++// instance share through the Redis of every pod. Unlike a session, a decision is never kept in the
++// memory of the process: no other process reads it there, and it would only take the room of the
++// sessions. A decision no Redis takes is not shared, and the other processes review it themselves.
++
++// errNoRedis is the error of a write no Redis took.
++var errNoRedis = errors.New("no redis took the write")
++
++// SaveToRedis writes value under key as Save does, to the Redis of the replica first and then to the
++// Redis of every neighbour, but never to the memory of the process: it fails when no Redis takes the
++// write.
++func (s *Store) SaveToRedis(ctx context.Context, key string, value []byte, ttl time.Duration) error {
++	set := func(n node) error { return n.Set(ctx, key, value, ttl) }
++
++	isAtOwn, err := s.journalOwn(ctx, key, set, nil)
++	if err != nil {
++		return err
++	}
++	isAtPeer := s.writePeers(ctx, opSave, set)
++
++	switch {
++	case isAtOwn:
++		s.metrics.saves.WithLabelValues(stepOwn).Inc()
++	case isAtPeer:
++		s.metrics.saves.WithLabelValues(stepPeer).Inc()
++	default:
++		return errNoRedis
++	}
++
++	return nil
++}
++
++// IsNotFound reports whether err is the answer of Load for a key no Redis holds: a filled Redis
++// answered that it does not have it, and none failed the request.
++func IsNotFound(err error) bool {
++	return errors.Is(err, errNotFound)
++}
+diff --git a/pkg/sessions/redispeers/decisions_test.go b/pkg/sessions/redispeers/decisions_test.go
+new file mode 100644
+index 00000000..a7a1a1a4
+--- /dev/null
++++ b/pkg/sessions/redispeers/decisions_test.go
+@@ -0,0 +1,59 @@
++package redispeers
++
++import (
++	"testing"
++	"time"
++
++	"github.com/prometheus/client_golang/prometheus/testutil"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++)
++
++// TestStore_SaveToRedis: a decision of the access checks goes to the Redis of the replica and of the
++// neighbour as a session does, but never to the memory of the process: without a Redis that takes
++// it, the write fails, while a session is still kept in the memory.
++func TestStore_SaveToRedis(t *testing.T) {
++	t.Parallel()
++
++	t.Run("to every redis, not to the memory", func(t *testing.T) {
++		t.Parallel()
++		fakes := newFakeNet()
++		a, b := fakes.add(addrA), fakes.add(addrB)
++		store := newTestStore(t, fakes, addrA)
++
++		require.NoError(t, store.SaveToRedis(t.Context(), "access-decision:k", []byte("decision"), time.Minute))
++		for _, redis := range []*fakeNode{a, b} {
++			value, ok := redis.has("access-decision:k")
++			require.True(t, ok, "the redis at %s has the decision", redis.addr)
++			assert.Equal(t, "decision", value)
++		}
++		assert.Empty(t, store.memory.Items())
++		assert.InDelta(t, 1, testutil.ToFloat64(store.metrics.saves.WithLabelValues(stepOwn)), 0)
++
++		value, err := store.Load(t.Context(), "access-decision:k")
++		require.NoError(t, err)
++		assert.Equal(t, "decision", string(value))
++		_, err = store.Load(t.Context(), "access-decision:other")
++		assert.True(t, IsNotFound(err), "a key no redis holds")
++	})
++
++	t.Run("no redis takes it", func(t *testing.T) {
++		t.Parallel()
++		fakes := newFakeNet()
++		a := fakes.add(addrA)
++		store := newTestStore(t, fakes, addrA)
++		a.setDown(true)
++
++		for range failuresToLeave + 1 {
++			require.ErrorIs(t, store.SaveToRedis(t.Context(), "access-decision:k", []byte("decision"), time.Minute), errNoRedis)
++		}
++		assert.Empty(t, store.memory.Items(), "a decision is never kept in the memory")
++		assert.Zero(t, testutil.ToFloat64(store.metrics.saves.WithLabelValues(stepMemory)))
++		_, err := store.Load(t.Context(), "access-decision:k")
++		assert.False(t, IsNotFound(err), "a redis that does not answer is not an answer")
++
++		// A session is still kept in the memory.
++		require.NoError(t, store.Save(t.Context(), "ticket", []byte("session"), time.Minute))
++		assert.Len(t, store.memory.Items(), 1)
++	})
++}

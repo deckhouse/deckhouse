@@ -761,6 +761,201 @@ The security events of `templates/security-events.yaml` are built from these lin
 - **Upstream:** not proposed.
 - **Order:** after 018, whose loading it changes.
 
+### 021-required-permission.patch
+
+- **Zone:** a new package, `pkg/deckhouse/permission` (the checks, their cache and their reviews); a new file,
+  `deckhouse_required_permission.go`; two fields of a record of the table of patch 018 and one field of its status;
+  `AuthOnly`, `Proxy` and the route of `SignIn` in `oauthproxy.go`; the full groups of the user in the session
+  (`pkg/apis/sessions/session_state.go`, `pkg/sessions/cookie/session_store.go`, `providers/oidc.go`,
+  `providers/deckhouse_groups.go`, `pkg/middleware/deckhouse_late_refresh.go`).
+- **Consumer in Deckhouse:** the shared DexAuthenticator: `requiredPermission` of a DexAuthenticator, and
+  `requiredAccess`, the groups of namespaces user-authn-controller computes for the object; the controller puts them
+  into the record of the object once every pod of the instance reports them in `supports`. The pages are `templates/error.html` of the image.
+- **What it does:** a client of the table may restrict its users beyond its lists.
+  - **Fields of a record:** `requiredPermission {group, resource, verb, subresource, name, clusterScoped}`, a
+    permission the user must have in the `namespace` of the record, and `requiredAccess {anyOf: [[ns, ...], ...]}`,
+    groups of namespaces: the user has the access when they have access to every namespace of at least one group, an
+    OR of ANDs. The writer of the table computes the groups; the proxy knows nothing of what they stand for.
+    `anyOf: []` lets nobody in: the controller writes it for an object whose access resolves to no namespace.
+    `unavailable: true` (reported in `supports` as `requiredAccessUnavailable`) tells that the access cannot be
+    checked now, as the cluster has no NamespaceAccessReview API: every request is answered as a check that could
+    not be answered, with no review, whatever the groups and `requiredPermission`. The groups stay the ones the
+    controller resolved, none included, so the record never lets in beyond the object when the API comes back before
+    the controller writes it again; a process without the field refuses the table, and the controller writes the
+    field only when every pod reports it.
+    `clusterScoped`, which the writer of the table sets from the discovery of the API server, tells a
+    resource that is not namespaced: its review goes without the namespace, as the API server authorizes a request
+    to it, so a RoleBinding in the namespace, a rule with `resources: ["*"]` included, grants nothing. A record with
+    a permission the CRD would refuse (a wildcard, a capital letter, a slash, no verb or resource, a name longer than 253 characters, counted as the CRD
+    counts them, not in bytes) is refused. So is a record whose `requiredAccess` has no `anyOf`, an empty group (an
+    AND over nothing would let everyone in), a name that is not a DNS label (RFC 1123, at most 63 characters), or more
+    than 1000 namespaces in all its groups together, which bounds the reviews of one request; a namespace twice in a
+    group is checked once. A record with a field the proxy does not know, `requireNamespaceAccess` included, refuses
+    the whole table (patch 018).
+  - **Checks:** `requiredPermission` is a SubjectAccessReview, the access to each namespace of `requiredAccess` a
+    NamespaceAccessReview of the permission-browser of Deckhouse (`POST /apis/authorization.deckhouse.io/v1alpha1/namespaceaccessreviews`, which
+    needs `create` on `namespaceaccessreviews` and `namespaceaccessreviews/nonself`). All are sent to the API
+    server with the token of the ServiceAccount of the pod (the client of patch 020), for the user as the API server
+    would see a token of Dex for them: the email, all the groups of the user with `system:authenticated`, and the
+    extras `user-authn.deckhouse.io/sub`, `/generation` and `/dex-provider` from the session and its ID token, so
+    that the revocation authorizer of user-authz answers the review as it would answer a request of the user. A user
+    or a group with the `system:` prefix is denied without a review: the API server would not authenticate such a
+    token, and a review takes any group it is given, `system:masters` included. So is a user whose ID token says `email_verified: false`: the API server refuses such a
+    token, and a review would take an email a provider with self-registration lets anyone claim. A token without the
+    claim is reviewed. Both checks must pass; a deny of one
+    wins over an error of the other. `requiredPermission` is checked first, and its deny ends the checks. The namespaces of
+    all the groups of `requiredAccess`, each once and in the order of the groups, are checked at once: 4 at a time in
+    any case, and up to 24 while the process has more than 8 free places of review, so on an idle process 20 groups
+    of one namespace, or a cold group of 20, take about one review and 100 namespaces about five. The checks stop and
+    give up on the ones still running once the outcome is known: a group all of whose namespaces let the user in
+    allows, and once every group has a namespace that denies or cannot be answered no group can pass. A
+    permission-browser that does not answer thus costs one bound of a review (500 ms), not one per namespace; the
+    user may then get the page 503 where another namespace would have denied. The cost: when the first group allows,
+    the reviews of the others have started too, and their decisions are kept.
+    All the checks of one request share 800 ms of the second Envoy ext_authz gives `/auth`: a request that runs
+    out of it is answered as a check that could not be answered, counted as one error of its client and logged once
+    a minute per user, whatever number of checks it gave up on; the reviews it started go on and keep their
+    decisions for the next request. A check given up on is neither counted nor logged. `requiredAccess` is allowed
+    when a group is, denied when every group has a namespace that denies, and unavailable otherwise. A namespace in
+    several groups is reviewed once per request, and a request
+    whose client went away stops. `anyOf: []` denies without a review, of the permission too.
+  - **Full groups:** dex narrows the groups of its tokens to the `allowedGroups` of a client, and a permission of the
+    user depends on all their groups. Dex sends them in the parameter `deckhouse_groups` of its token response to a
+    client that asks for them (patch 460 of the dex image); the proxy keeps them in the session as `FullGroups`, and
+    only for the checks: never in a header, a claim, an answer of `/userinfo` or a cookie. A session without them is
+    checked with the groups of the token: never more than the user has.
+  - **Cache:** an allow is kept for a random time from 54 to 60 seconds, so that the allows made at one moment do not
+    expire together, and a deny for 10, at most 100 000 decisions; a decision that has
+    expired is never used, and an error is never kept. The key is the namespace, the kind of the check, the
+    permission, the user, the groups and the extras, not the client: a review carries no client, so the clients that
+    make one check in one namespace (the clients of a namespace with one permission, every client whose
+    `requiredAccess` lists the namespace) share one review and one decision, which stays while any of them is in the
+    table. A namespace a new version of a record no longer lists loses its decisions unless another client lists it;
+    one it still lists keeps them, whatever groups it is in now. A review is shared by the requests of one key (singleflight), bounded by
+    500 ms, and at most 32 reviews of the process are in flight, as many as the idle connections of the client of patch 020.
+    Each client is sure of 8 of them: beyond 8 it takes a free place only while that leaves 8 free, so a client alone
+    runs at most 24, and a client that comes then finds its 8 at once. The counts and the lines of the reviews waiting
+    for a place, one line per client, change under one lock, so the bounds hold at every moment; a place that frees
+    goes to the client with the fewest reviews in flight among those that may take it, the review waiting the longest
+    when they have as many, and only that one is woken: a client within its share goes before one beyond it, and a
+    client with no review in flight before the lines of the others (a review shared by clients counts for the one
+    that started it); the
+    answer of a review is read to its end, so that its connection is reused. These are constants, not flags: a change of a flag
+    would restart every pod of the instance, the one of the system applications included.
+    An allow in use is refreshed: a request that finds it within a random 8 to 12 seconds of its expiry is answered
+    by it and starts one review in the background, through the same singleflight and with the same bound; the new
+    decision replaces the allow, a deny included. A refresh that fails is not tried again for a second, and the allow
+    is used until it expires, never longer, so a permission taken away stops working within 60 seconds of the last
+    review that allowed it. A deny is not refreshed.
+  - **`/auth`:** a request the checks do not let through is answered 401, as a request without a session, with
+    `X-Auth-Request-Result: Denied` for a user without the access and `Unavailable` for a check that could not be
+    answered. The ingress controller sends the browser to the sign-in page then. A gRPC request
+    (`Content-Type: application/grpc...`) has no browser to follow a redirect: it is answered 403 with
+    `grpc-status: 7` or 503 with `Retry-After: 10` and `grpc-status: 14` at once.
+  - **Sign-in page:** for a client with a check, the route of the page loads the session through the chain of
+    `/auth`, the revocation feed included. A user with a session is answered by the checks: back to the checked `rd`
+    when they pass, the page 403 (with "check again" and "sign in as another user") when they deny, and the page 503
+    with `Retry-After: 10` and a refresh to `rd` after 10 seconds when they could not be answered. A script
+    (`Sec-Fetch-Mode` other than `navigate`) gets the status with an empty JSON body. Without a session the sign-in
+    goes on as before. Two processes may disagree for the time a decision is kept: the page marks the redirect back
+    with a cookie on its path that counts the redirects of the last 10 seconds. A mark from the future is no mark. A browser that comes back with it once
+    while the check passes, as a double click or a second tab does, goes back once more; a second return gets the page
+    503 instead of another redirect, so it never goes round in a loop of more than two redirects.
+  - **`/client-table`** reports `"supports": ["requiredPermission", "requiredAccess"]`. A process without this
+    patch refuses the whole table when a record has a field it does not know, and keeps serving the table it loaded
+    before for every client of the instance, so the writer puts the fields into a record only when every process of
+    the instance reports them.
+  - **Log:** a deny and an error are written once per key and client a minute, and again when the outcome changes, with the
+    client, the permission and the namespace; no token and no group. A deny of `requiredAccess` is written once its
+    groups are all tried and none passed, with every group and the namespace that denied it, when a deny in it is due
+    to be written; the deny of a namespace another group did not need is not written. `anyOf: []` is written once per
+    user and client a minute.
+- **Metrics:** `oauth2_proxy_required_permission_decisions_total` by `flow` (`auth`, `sign_in`), `check`
+  (`permission`, `namespace`: the access to one namespace of `requiredAccess`) and `result` (`allowed`, `denied`, `error`);
+  `oauth2_proxy_required_permission_review_duration_seconds` by `check`;
+  `oauth2_proxy_required_permission_cache_requests_total` by `check` and `result` (`hit`, `miss`);
+  `oauth2_proxy_required_permission_cache_entries`; `oauth2_proxy_required_permission_cache_evictions_total`;
+  `oauth2_proxy_required_permission_refreshes_total` by `check` and `result` (`allowed`, `denied`, `error`);
+  `oauth2_proxy_required_permission_errors_total` by `dex_authenticator_namespace` and `dex_authenticator_name`, the
+  only one that names a client, with a request out of its 800 ms counted once: a series appears with the first error of the client and goes when a load of the
+  table drops the client. A deny of `anyOf: []` makes no review and counts in none of them.
+- **Tests:** `pkg/deckhouse/permission`: the TTL of an allow and of a deny, an error never kept and an expired allow
+  never served, the bound of a review and of the reviews in flight, the share of a client and the places it takes beyond it on an idle process, the bounds under the churn of 200
+  reviews of one client, a client with no review in flight served before the lines of four clients at their share, 20 groups of one namespace answered in one round of reviews, allowed by the last
+  group or denied, a request that ends or
+  runs out of its time while the review it waits for goes on and keeps its decision, counted and logged once, one review per key, the keys, a user and a group
+  with `system:`, the groups and the extras of a review, the capacity, the drop of the decisions and the series of a
+  client that left, the log once per key and client, the decision shared by the clients of a namespace, a group that is not read as an extra, the spread of the TTL of an allow, the refresh on the clock of `testing/synctest` (none before the refresh point, one
+  for all the requests after it, the refreshed decision, a permission taken away, a refresh that fails, a deny); the
+  reviews against a fake API server (the body,
+  `evaluationError`, a status that is not a success, the connection reused after a chunked answer). `deckhouse_required_permission_test.go`: `/auth` with the outcomes, gRPC, no
+  session, a client without a check, a session without full groups, the full groups neither in the headers nor in
+  `/userinfo`, both checks together, `requiredAccess` (one group, a namespace that denies and ends the group, the next
+  group that allows, the first group that allows, an error in one group and an allow in another,
+  an error and no allow, an error that ends its group, an error that ends its group and the next group that allows,
+  a namespace in several groups reviewed once, an error reviewed once across the groups, a cold group of 20
+  namespaces answered in one round of reviews and of 100 in five on an idle process (the tests that measure time run
+  in a `testing/synctest` bubble), a request out of its 800 ms whose reviews keep their decisions and that is
+  one error and one line of the log, 20 cold users of one client with a group of 20 namespaces that leave 10 users
+  of another client let in within two reviews,
+  `anyOf: []` without a review, with `requiredPermission` that allows, denies or cannot be answered, the sign-in page),
+  the scopes of every namespace of every group, the decision of a namespace reused after its list changes and
+  dropped with the namespace, the records refused for `requiredAccess` (no `anyOf`, an empty group, a name that is
+  not a DNS label, of 64 characters, 1001 namespaces) and the table refused for `requireNamespaceAccess` and an
+  unknown field of `requiredAccess`, `anyOf: []` kept a list, the log of a deny of `requiredAccess`, the sign-in page with the outcomes, the language, the redirect back once, the
+  checked `rd`, a script, no session, `supports`, a record that cannot be checked now (`unavailable`: no review, with
+  groups the user has access to, no group or `requiredPermission`, and the record that replaces it), a refused record, the series of a client that left, an unverified email, a name of 253 and of 254 Cyrillic
+  characters, a recheck mark from the future. The tests of
+  the full groups in the session, the cookie and the provider. `template_tests/authenticator_pages_test.go` renders
+  the pages; the fuzz target `FuzzSignInAccess` (patch 999) the sign-in page.
+- **Upstream:** not proposed.
+- **Order:** after 020, whose client of the API server it uses, and 018, whose table it extends.
+
+### 022-shared-permission-cache.patch
+
+- **Zone:** `pkg/deckhouse/permission` (`shared.go`, the lookup and the write in `checker.go`) and one call in
+  `runClientTable`; `pkg/sessions/redispeers/decisions.go` (a write to Redis only); one flag.
+- **Consumer in Deckhouse:** the shared DexAuthenticator, whose two replicas each keep the decisions of patch 021 in
+  their memory; `--required-permission-shared-key-file=/opt/dex-authenticator/decisions-key/key`, a key of the
+  instance from a Secret, the same in every pod.
+- **What it does:** the decisions of the access checks are shared by the processes of an instance through its session
+  store, the Redis of every pod (patch 017). Without it every replica asks the API server for every user on its own,
+  twice the reviews, and after a change of a permission one replica may still allow what the other denies, so a user
+  sees 200 and 403 in turn for up to a minute.
+  - **Write:** a decision a process makes is written under `access-decision:<key>` with the time it was made and the
+    time it expires, both absolute, to the own Redis and the Redis of every neighbour, as a session is, but never to the memory of the process: a decision
+    no Redis takes is not shared; the expiration of the key is the time the decision has left. The request does not wait for the write. A decision
+    does not replace a newer one the store already holds, whichever of them allows; the store is not read again when the lookup of the same review has just
+    found nothing under the key.
+  - **Read:** a process that misses its memory reads the store, the own Redis and then the neighbours, before it asks the
+    API server (one deadline of 500 ms covers the lookup and the review, and a lookup that takes more than 100 ms of
+    it is a miss, whether or not the store minds its context), and keeps what it finds in its memory until it expires where it was made: an allow lives at
+    most 60 seconds and a deny 10 from the moment of the decision, whatever a store says. An expired or broken value is a
+    miss. A refresh takes a decision of the store only when it has more time left than the lead of the refresh;
+    otherwise it reviews.
+  - **Without Redis:** a store that does not answer is a miss: the process asks the API server itself, and an error of
+    the API server is still an error, never an allow.
+  - **Key and value:** the key of patch 021, a hash, the same for the clients that make one check in one namespace; the value is the signature (HMAC-SHA256 with the key of
+    `--required-permission-shared-key-file` over the key of the store and the decision, base64url), a dot and the
+    decision with its two times. A value whose signature does not verify (none, a wrong one, another key, the value
+    of another key moved) is a miss: whoever can write to a Redis of the instance cannot let a user in. Without the
+    flag the decisions are not shared, and the log says so at the start; a key file that cannot be read or holds
+    fewer than 32 bytes stops the start. A new key (the pods restart with it) makes the old decisions misses: it
+    costs reviews for up to a minute, never an access. Neither names a
+    user, a group, a token or a client.
+- **Metrics:** `oauth2_proxy_required_permission_shared_cache_loads_total` by `result` (`hit`, `miss`, `expired`,
+  `invalid`, `unverified`); `oauth2_proxy_required_permission_shared_cache_saves_total` by `result` (`saved`, `newer`, `error`).
+- **Limits:** two processes that decide one key within the same moment may both write, and the later write stays;
+  a neighbour that missed a write answers by its own decisions until they expire.
+- **Tests:** `pkg/deckhouse/permission/shared_test.go`, over a store in memory and the Redis store of oauth2-proxy on
+  miniredis: the decision of one replica answers for the other and expires when it expires there, a store that
+  does not answer, the newer decision stays, an expired, broken or too long decision, keys and values without a user
+  or a group, the clients of a namespace share a decision across the replicas, a store that answers in a second, the write after
+  a lookup, `TestStore_SaveToRedis`, `TestSharedDecisions`, a forged allow without a signature, with a wrong one, with another key,
+  moved to another user, a signed one, a rotation of the key, the flag.
+- **Upstream:** not proposed.
+- **Order:** after 021, whose checker it extends.
+
 ### 998-fix-cve.patch
 
 - **Zone:** `go.mod` and `go.sum`.
@@ -816,7 +1011,10 @@ The security events of `templates/security-events.yaml` are built from these lin
   - the JSON ticket cookie of patch 002 (`decodeTicket`, `decodeTicketFromRequest`);
   - the JWT bearer and basic session loader;
   - the subscriber of the revocation feed of patch 010: the SSE parser, the events, the state they build and the
-    session check.
+    session check;
+  - the sign-in page of a client with an access check of patch 021 for a user with a session (`FuzzSignInAccess`):
+    whatever `rd`, the headers and the outcome of the check, the answer is 302, 403 or 503, and a redirect stays on
+    the hosts of the client or the provider.
 - **Upstream:** not proposed.
 
 Run from a patched source tree:
@@ -826,6 +1024,7 @@ go test -run=^$ -fuzz=FuzzServeHTTP -fuzztime=12h .
 go test -run=^$ -fuzz=FuzzDecodeTicket$ -fuzztime=12h ./pkg/sessions/persistence
 go test -run=^$ -fuzz=FuzzJwtSessionLoader$ -fuzztime=12h ./pkg/middleware
 go test -run=^$ -fuzz=FuzzSSEStream$ -fuzztime=12h ./pkg/deckhouse/revocation
+go test -run=^$ -fuzz=FuzzSignInAccess$ -fuzztime=12h .
 ```
 
 <!-- cvefix:begin -->

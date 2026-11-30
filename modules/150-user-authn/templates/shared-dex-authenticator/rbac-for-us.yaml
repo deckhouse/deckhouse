@@ -2,7 +2,11 @@
        which it watches through the API server (patch 020 of the image). The table holds the secrets of the clients,
        so an instance does not read the table of the other one, and neither get nor list is granted: the proxy only
        watches the Secret with a field selector on the name, which RBAC checks against resourceNames; the first event
-       of the watch brings the Secret. Its token
+       of the watch brings the Secret. It also
+       asks the access checks of the clients (patch 021): SubjectAccessReviews for requiredPermission and
+       NamespaceAccessReviews of permission-browser (user-authz, BE and EE) for requiredAccess, about the user
+       of a request, which the nonself subresource grants. A review grants nothing, and tells only whether a user has
+       a permission. The role of the review of permission-browser is harmless where its API does not exist. Its token
        for the revocation feed tells user-authn-controller which instance subscribes. */}}
 {{- $context := . }}
 {{- range $instance := include "shared_dex_authenticator_instances" . | fromYamlArray }}
@@ -37,6 +41,35 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: shared-dex-authenticator:{{ $instance }}
+subjects:
+- kind: ServiceAccount
+  name: {{ $instance }}
+  namespace: d8-{{ $context.Chart.Name }}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: d8:user-authn:shared-dex-authenticator:access-reviews
+  {{- include "helm_lib_module_labels" (list $context (dict "app" "shared-dex-authenticator")) | nindent 2 }}
+rules:
+- apiGroups: ["authorization.k8s.io"]
+  resources: ["subjectaccessreviews"]
+  verbs: ["create"]
+- apiGroups: ["authorization.deckhouse.io"]
+  resources: ["namespaceaccessreviews", "namespaceaccessreviews/nonself"]
+  verbs: ["create"]
+{{- range $instance := include "shared_dex_authenticator_instances" . | fromYamlArray }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: d8:user-authn:shared-dex-authenticator:access-reviews:{{ $instance }}
+  {{- include "helm_lib_module_labels" (list $context (dict "app" "shared-dex-authenticator" "instance" $instance)) | nindent 2 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: d8:user-authn:shared-dex-authenticator:access-reviews
 subjects:
 - kind: ServiceAccount
   name: {{ $instance }}

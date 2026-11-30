@@ -28,6 +28,7 @@ var _ = Describe("User Authn hooks :: shared dex authenticator ::", func() {
 
 	const (
 		passwordsPath = "userAuthn.internal.sharedDexAuthenticator.redisPasswords"
+		keysPath      = "userAuthn.internal.sharedDexAuthenticator.decisionKeys"
 	)
 
 	Context("While no instance has its Secret yet", func() {
@@ -43,6 +44,16 @@ var _ = Describe("User Authn hooks :: shared dex authenticator ::", func() {
 			Expect(system).To(HaveLen(32))
 			Expect(user).To(HaveLen(32))
 			Expect(system).NotTo(Equal(user))
+		})
+
+		It("Should generate a decision key for each instance, apart from the Redis password", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			system := f.ValuesGet(keysPath + ".dex-authenticator-system").String()
+			user := f.ValuesGet(keysPath + ".dex-authenticator").String()
+			Expect(system).To(HaveLen(64))
+			Expect(user).To(HaveLen(64))
+			Expect(system).NotTo(Equal(user))
+			Expect(system).NotTo(Equal(f.ValuesGet(passwordsPath + ".dex-authenticator-system").String()))
 		})
 	})
 
@@ -64,6 +75,14 @@ metadata:
   name: dex-authenticator-redis
   namespace: d8-user-authn
 data: {}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: dex-authenticator-decisions
+  namespace: d8-user-authn
+data:
+  key: REVG # DEF
 `))
 			f.RunHook()
 		})
@@ -72,6 +91,12 @@ data: {}
 			Expect(f).To(ExecuteSuccessfully())
 			Expect(f.ValuesGet(passwordsPath + ".dex-authenticator-system").String()).To(Equal("ABC"))
 			Expect(f.ValuesGet(passwordsPath + ".dex-authenticator").String()).To(HaveLen(32))
+		})
+
+		It("Should keep the stored decision key and generate the missing one", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet(keysPath + ".dex-authenticator").String()).To(Equal("DEF"))
+			Expect(f.ValuesGet(keysPath + ".dex-authenticator-system").String()).To(HaveLen(64))
 		})
 	})
 })

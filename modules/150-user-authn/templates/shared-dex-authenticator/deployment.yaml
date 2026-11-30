@@ -77,6 +77,8 @@ spec:
         checksum/dex-ca: {{ $context.Values.userAuthn.internal.dexTLS.ca | default "" | sha256sum }}
         checksum/revocation-feed-ca: {{ $revocationFeedCA | sha256sum }}
         checksum/redis: {{ index (dig "sharedDexAuthenticator" "redisPasswords" dict $context.Values.userAuthn.internal) $instance | default "" | sha256sum }}
+        {{- /* The proxy reads the key of the shared decisions once, at startup. */}}
+        checksum/decisions: {{ index (dig "sharedDexAuthenticator" "decisionKeys" dict $context.Values.userAuthn.internal) $instance | default "" | sha256sum }}
     spec:
       {{- include "helm_lib_node_selector" (tuple $context "system") | nindent 6 }}
       {{- include "helm_lib_tolerations" (tuple $context "system") | nindent 6 }}
@@ -124,6 +126,12 @@ spec:
           items:
           - key: redis.conf
             path: redis.conf
+      - name: decisions-key
+        secret:
+          secretName: {{ $instance }}-decisions
+          items:
+          - key: key
+            path: key
       {{- /* The table of clients, which user-authn-controller writes. Optional: the pods start, and are ready, */}}
       {{- /* before the first table. The whole Secret is mounted, not a subPath, which the kubelet never updates. */}}
       - name: client-table
@@ -237,6 +245,9 @@ spec:
         - --redis-connection-url=redis://127.0.0.1:6379/
         - --redis-peers-dns-name={{ $instance }}-redis.d8-{{ $context.Chart.Name }}
         - --redis-peers-self-address=$(POD_IP)
+        # The decisions of the access checks shared through Redis are signed with a key of the instance (patch 022 of the
+        # image), so that whoever can write to Redis cannot let a user in; without the key they are not shared.
+        - --required-permission-shared-key-file=/opt/dex-authenticator/decisions-key/key
         # The application behind the instance sees the cookie, and has no business with the refresh token in it.
         - --cookie-encrypt-refresh-token
         # A session is refreshed once the ID token dex issued for it has expired, so the application never gets
@@ -270,6 +281,9 @@ spec:
           readOnly: true
         - name: revocation-feed-token
           mountPath: "/opt/dex-authenticator/revocation-feed-token"
+          readOnly: true
+        - name: decisions-key
+          mountPath: "/opt/dex-authenticator/decisions-key"
           readOnly: true
         - name: kube-api-access
           mountPath: /var/run/secrets/kubernetes.io/serviceaccount

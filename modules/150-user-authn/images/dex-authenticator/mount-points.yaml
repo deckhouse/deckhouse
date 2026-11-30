@@ -4,4 +4,5 @@ dirs:
 - /opt/dex-authenticator/revocation-feed-ca
 - /opt/dex-authenticator/client-table
 - /opt/dex-authenticator/revocation-feed-token
+- /opt/dex-authenticator/decisions-key
 - /var/run/secrets/kubernetes.io/serviceaccount

@@ -178,6 +178,14 @@ properties:
             x-examples:
             - dex-authenticator-system: plainstring
               dex-authenticator: plainstring
+          decisionKeys:
+            type: object
+            default: {}
+            additionalProperties:
+              type: string
+            x-examples:
+            - dex-authenticator-system: plainstring
+              dex-authenticator: plainstring
       dexUsersCRDs:
         type: array
         default: []

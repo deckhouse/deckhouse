@@ -5,7 +5,10 @@
   --custom-sign-in-logo (patch 015); the logo is off when the module has a custom logo.
   The texts depend on the status: a 403 whose message starts with "Login Failed: The sign-in has expired" is a callback
   without its CSRF cookie (patch 014), another "Login Failed" is a refusal of the identity provider or a state that does
-  not match its cookie; any other 403 is a user without access.
+  not match its cookie; a 403 whose message starts with "Access check denied" is a user without the access the
+  application requires (requiredPermission, requiredAccess, patch 021), and a 503 whose message starts with
+  "Access check unavailable" is a check that could not be answered: that page goes back to the application by itself
+  after 10 seconds, the Retry-After of the answer. Any other 403 is a user without access.
 */ -}}
 {{- define "error.html" -}}
 {{- $ru := eq .Lang "ru" -}}
@@ -13,7 +16,26 @@
 {{- $title := "" -}}
 {{- $text := "" -}}
 {{- $retry := true -}}
-{{- if and (eq $code 403) (HasPrefix .Message "Login Failed: The sign-in has expired") -}}
+{{- $access := "" -}}
+{{- if and (eq $code 403) (HasPrefix .Message "Access check denied") -}}
+  {{- $access = "denied" -}}
+  {{- if $ru -}}
+    {{- $title = "Нет доступа к приложению" -}}
+    {{- $text = "У вашей учётной записи нет доступа, который требуется этому приложению. Попросите его у администратора или войдите под другим пользователем." -}}
+  {{- else -}}
+    {{- $title = "No access to this application" -}}
+    {{- $text = "Your account does not have the access this application requires. Ask your administrator for it, or sign in as another user." -}}
+  {{- end -}}
+{{- else if and (eq $code 503) (HasPrefix .Message "Access check unavailable") -}}
+  {{- $access = "unavailable" -}}
+  {{- if $ru -}}
+    {{- $title = "Проверка доступа временно недоступна" -}}
+    {{- $text = "Проверка доступа к приложению не отвечает. Страница повторит попытку через 10 секунд." -}}
+  {{- else -}}
+    {{- $title = "Access check is temporarily unavailable" -}}
+    {{- $text = "The access check of this application does not respond. The page will try again in 10 seconds." -}}
+  {{- end -}}
+{{- else if and (eq $code 403) (HasPrefix .Message "Login Failed: The sign-in has expired") -}}
   {{- if $ru -}}
     {{- $title = "Время входа истекло" -}}
     {{- $text = "Страница входа была открыта слишком долго. Войдите снова." -}}
@@ -86,6 +108,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="robots" content="noindex, nofollow">
     <title>{{ $title }}</title>
+    {{- if eq $access "unavailable" }}
+    <meta http-equiv="refresh" content="10; url={{ if .Redirect }}{{ .Redirect }}{{ else }}/{{ end }}">
+    {{- end }}
     <link href="{{ .ProxyPrefix }}/static/main.css" rel="stylesheet">
     <link rel="icon" href="{{ .ProxyPrefix }}/static/img/favicon.svg" type="image/svg+xml">
   </head>
@@ -101,7 +126,21 @@
           <h2 class="content-title">{{ $title }}</h2>
           <div class="content-text">{{ $text }}</div>
 
-          {{- if $retry }}
+          {{- if eq $access "denied" }}
+          <form method="GET" action="{{ .ProxyPrefix }}/sign_in" class="login-form">
+            {{- if .Redirect }}
+            <input type="hidden" name="rd" value="{{ .Redirect }}">
+            {{- end }}
+            <button type="submit" class="btn btn-primary">{{ if $ru }}Проверить снова{{ else }}Check again{{ end }}</button>
+          </form>
+          <div class="form-extra">
+            <a href="{{ .ProxyPrefix }}/sign_out" class="btn btn-primary-outline">{{ if $ru }}Войти под другим пользователем{{ else }}Sign in as another user{{ end }}</a>
+          </div>
+          {{- else if eq $access "unavailable" }}
+          <div class="form-extra">
+            <a href="{{ if .Redirect }}{{ .Redirect }}{{ else }}/{{ end }}" class="btn btn-primary">{{ if $ru }}Повторить сейчас{{ else }}Try again now{{ end }}</a>
+          </div>
+          {{- else if $retry }}
           <form method="GET" action="{{ .ProxyPrefix }}/sign_in" class="login-form">
             {{- if .Redirect }}
             <input type="hidden" name="rd" value="{{ .Redirect }}">
