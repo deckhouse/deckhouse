@@ -78,6 +78,20 @@ const (
 	// connection.
 	h2PingAfter   = 15 * time.Second
 	h2PingTimeout = 10 * time.Second
+
+	// transferKeepAliveInterval and transferKeepAliveProbes make a blob connection whose peer
+	// disappeared fail on the same schedule an HTTP/2 connection does: the kernel probes it once it
+	// has been quiet for h2PingAfter and gives up after the probes go unanswered — 25 s in all,
+	// against the two minutes of IdleTimeout. Answered by the peer's kernel, so a slow registry
+	// keeps its connection just as it keeps an HTTP/2 one.
+	transferKeepAliveInterval = 5 * time.Second
+	transferKeepAliveProbes   = 2
+
+	// transferIdleConnsPerHost is how many finished blob connections to one registry are kept for
+	// the next layer. containerd fetches up to eight layers of an image at once (the
+	// max_concurrent_downloads bashible sets), and the standard library's default of two would close
+	// six of them as each image finishes and handshake again for the next one.
+	transferIdleConnsPerHost = 8
 )
 
 // Layout provides the current node layout. An interface so the server does not care
@@ -517,9 +531,17 @@ func (s *Server) failover(target, reason string) {
 func (s *Server) attempt(
 	ctx context.Context, original *http.Request, target *Target,
 ) (*http.Response, error) {
-	client, err := s.client(target.CA)
+	// The challenge and the token are asked over the client every other request uses; only the
+	// transfer itself goes over its own connection — see transfer.
+	client, err := s.client(target.CA, false)
 	if err != nil {
 		return nil, err
+	}
+	sender := client
+	if transfer(original.Method, target.Path) {
+		if sender, err = s.client(target.CA, true); err != nil {
+			return nil, err
+		}
 	}
 
 	// Cancellable but without a deadline of its own. The phase that has to be bounded
@@ -597,10 +619,10 @@ func (s *Server) attempt(
 		}
 	}
 
-	response, err := client.Do(request)
+	response, err := sender.Do(request)
 	if err == nil && target.Auth.IsEmpty() && target.Mirror != "" &&
 		response.StatusCode == http.StatusUnauthorized {
-		response, err = s.retryAnonymously(ctx, client, request, target, response)
+		response, err = s.retryAnonymously(ctx, client, sender, request, target, response)
 	}
 	if err != nil {
 		cancel()
@@ -620,8 +642,11 @@ func (s *Server) attempt(
 // The challenge cannot go to the runtime, as a backend's does: see Target.Mirror. Without this a
 // public project on a registry with token authentication — the usual Harbor proxy cache — refused
 // every request, and the mirror was never used. Any other challenge is left as it is, a refusal.
+//
+// The token is asked for over client, as every authentication exchange is; the request is asked
+// again over sender, the client it was sent with the first time — see transfer.
 func (s *Server) retryAnonymously(
-	ctx context.Context, client *http.Client, request *http.Request, target *Target, response *http.Response,
+	ctx context.Context, client, sender *http.Client, request *http.Request, target *Target, response *http.Response,
 ) (*http.Response, error) {
 	// A token it was sent and refused is not offered again. See authenticator.forget.
 	s.auth.forget(target, request.Header.Get("Authorization"))
@@ -639,7 +664,29 @@ func (s *Server) retryAnonymously(
 
 	retry := request.Clone(ctx)
 	retry.Header.Set("Authorization", "Bearer "+token)
-	return client.Do(retry)
+	return sender.Do(retry)
+}
+
+// transfer reports whether a request fetches a blob — the bytes of an image rather than a
+// question about it — and so goes over a connection of its own, in HTTP/1.1.
+//
+// Over HTTP/2 every blob the node pulls from one registry shares one connection, and a Go
+// registry (distribution, which DVCR and the in-cluster cache both are) hands its connection one
+// 32 KiB write at a time from a single goroutine. That connection is then the ceiling for
+// every layer in flight on the node: through the agent a blob arrived at a third of the speed
+// the runtime gets from the same registry directly, and three layers at once arrived no faster
+// than one. One connection per blob is what the runtime itself does, and it scales with the
+// number of layers.
+//
+// Manifests, tags and the authentication exchange stay on the shared HTTP/2 connection: they
+// are small, and they come first in every pull, so its pings still notice a registry that went
+// away before the transfers do.
+func transfer(method, path string) bool {
+	if method != http.MethodGet {
+		return false
+	}
+	_, remainder, err := splitAPIPath(path)
+	return err == nil && strings.HasPrefix(remainder, "/blobs/")
 }
 
 // responseTimeout is how long a target has to answer, defaulted.
@@ -748,12 +795,17 @@ func (c *clientCache) CloseIdle() {
 // the runtime through one drop-in, so the per-registry configuration the runtime used to
 // hold is gone. Without them a ModuleSource with its own authority cannot be pulled from
 // at all, while its certificate sits on the node's filesystem.
-func (s *Server) client(certificateAuthority string) (*http.Client, error) {
+//
+// `bulk` asks for the client that carries blobs: HTTP/1.1 only — see transfer.
+func (s *Server) client(certificateAuthority string, bulk bool) (*http.Client, error) {
 	staged := s.trust.Load()
 
 	key := certificateAuthority
 	if staged != nil {
 		key = staged.digest + "\x00" + certificateAuthority
+	}
+	if bulk {
+		key += "\x00bulk"
 	}
 
 	cache := s.clients.Load()
@@ -780,6 +832,34 @@ func (s *Server) client(certificateAuthority string) (*http.Client, error) {
 	// Health pings for HTTP/2 — see h2PingAfter. The clone keeps ForceAttemptHTTP2, so a
 	// target that offers HTTP/2 gets it even with the trust configured below.
 	transport.HTTP2 = &http.HTTP2Config{SendPingTimeout: h2PingAfter, PingTimeout: h2PingTimeout}
+	if bulk {
+		protocols := new(http.Protocols)
+		protocols.SetHTTP1(true)
+		transport.Protocols = protocols
+		transport.HTTP2 = nil
+		transport.MaxIdleConnsPerHost = transferIdleConnsPerHost
+		// What the pings do for HTTP/2, done by the kernel — see transferKeepAliveInterval.
+		transport.DialContext = (&net.Dialer{
+			Timeout: s.dialTimeout(),
+			KeepAliveConfig: net.KeepAliveConfig{
+				Enable:   true,
+				Idle:     h2PingAfter,
+				Interval: transferKeepAliveInterval,
+				Count:    transferKeepAliveProbes,
+			},
+		}).DialContext
+	}
+	// The TLS settings are always this client's own, never the clone's. Cloning the default
+	// transport sets the original up for HTTP/2 first, which writes `h2` into its TLS settings,
+	// so a clone offers HTTP/2 to every target whatever its Protocols say. For the client that
+	// carries blobs that is fatal rather than slow: a target that takes the offer answers in
+	// HTTP/2 frames the HTTP/1.1 transport cannot read ("malformed HTTP response"), and no blob
+	// came from a public registry at all — only targets with an authority of their own, which
+	// got settings of their own, worked.
+	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
+	if bulk {
+		tlsConfig.NextProtos = []string{"http/1.1"}
+	}
 	if certificateAuthority != "" || (staged != nil && len(staged.pem) > 0) {
 		pool, err := x509.SystemCertPool()
 		if err != nil || pool == nil {
@@ -800,8 +880,9 @@ func (s *Server) client(certificateAuthority string) (*http.Client, error) {
 				return nil, errors.New("the configured certificate authority is not valid PEM")
 			}
 		}
-		transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+		tlsConfig.RootCAs = pool
 	}
+	transport.TLSClientConfig = tlsConfig
 
 	client := &http.Client{
 		Transport: transport,
