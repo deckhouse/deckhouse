@@ -2,7 +2,7 @@ diff --git a/server/authflow/allowlist.go b/server/authflow/allowlist.go
 index df8c88d..2de1e30 100644
 --- a/server/authflow/allowlist.go
 +++ b/server/authflow/allowlist.go
-@@ -19,22 +19,34 @@ import (
+@@ -19,20 +19,32 @@ import (
  // claims.Groups to the groups they admit (see allowlist.Apply). A refusal is
  // *allowlist.NotAllowedError, logged here; renderNotAllowed renders it.
  //
@@ -42,8 +42,6 @@ index df8c88d..2de1e30 100644
  	}
 -	return err
  }
- 
- // renderNotAllowed renders the page of a login that an allow-list refused and
 @@ -53,3 +65,17 @@ func (h *Handler) renderNotAllowed(r *http.Request, w http.ResponseWriter, err e
  	h.renderError(r, w, http.StatusUnauthorized, ErrMsgAccessDenied)
  	return true

@@ -1,0 +1,392 @@
+diff --git a/server/authflow/dispatch_test.go b/server/authflow/dispatch_test.go
+index e0813f6..d7c9a46 100644
+--- a/server/authflow/dispatch_test.go
++++ b/server/authflow/dispatch_test.go
+@@ -1,6 +1,8 @@
+ package authflow
+ 
+ import (
++	"bytes"
++	"log/slog"
+ 	"net/http"
+ 	"net/http/httptest"
+ 	"testing"
+@@ -15,7 +17,9 @@ import (
+ // TestDispatchRecordsLastLoginAfterSecondFactor checks that a login counts as
+ // the last login only once its second factor is done, and only once.
+ func TestDispatchRecordsLastLoginAfterSecondFactor(t *testing.T) {
++	var logBuf bytes.Buffer
+ 	httpServer, server := newTestHandler(t, func(c *testFlowConfig) {
++		c.Logger = slog.New(slog.NewJSONHandler(&logBuf, nil))
+ 		c.MFAProviders = map[string]mfa.Provider{"totp": mfa.NewTOTPProvider("test-issuer", nil)}
+ 		c.DefaultMFAChain = []string{"totp"}
+ 	})
+@@ -46,12 +50,14 @@ func TestDispatchRecordsLastLoginAfterSecondFactor(t *testing.T) {
+ 	require.Equal(t, http.StatusSeeOther, w.Code)
+ 	require.Contains(t, w.Header().Get("Location"), "/mfa")
+ 	require.True(t, lastLogin().IsZero())
++	require.NotContains(t, logBuf.String(), "browser login completed")
+ 
+ 	// The second factor is done: the login counts from the time the first one passed.
+ 	authReq.MFAValidated = true
+ 	w = httptest.NewRecorder()
+-	server.dispatch(w, httptest.NewRequest(http.MethodGet, "/auth", nil), authReq, false)
++	server.dispatch(w, httptest.NewRequest(http.MethodGet, "/auth", nil), authReq, true)
+ 	require.Equal(t, authTime, lastLogin())
++	require.Contains(t, logBuf.String(), "browser login completed")
+ 
+ 	// A session login continues the login it was issued from and records nothing.
+ 	require.NoError(t, server.Storage.UpdateUserIdentity(ctx, "user-1", "mock", func(u storage.UserIdentity) (storage.UserIdentity, error) {
+diff --git a/server/authflow/response.go b/server/authflow/response.go
+index cf4dcb7..dbcb399 100644
+--- a/server/authflow/response.go
++++ b/server/authflow/response.go
+@@ -121,9 +121,14 @@ func (h *Handler) writeResponse(w http.ResponseWriter, r *http.Request, authReq
+ 		u.RawQuery = q.Encode()
+ 	}
+ 
++	h.logCompletedLogin(ctx, authReq)
+ 	http.Redirect(w, r, u.String(), http.StatusSeeOther)
+ }
+ 
++func (h *Handler) logCompletedLogin(ctx context.Context, req storage.AuthRequest) {
++	h.Logger.InfoContext(ctx, "browser login completed", append(signinlog.Attrs(req.ConnectorID, req.ClientID, signinlog.ClaimsUser(req.Claims)), "groups", signinlog.Groups(req.Claims.Groups))...)
++}
++
+ // checkGeneration refuses the response when the pair was revoked since the login
+ // recorded its generation: the code and the tokens would carry the revoked one.
+ // The auth request is gone already, so the user starts the login again.
+@@ -233,6 +238,8 @@ func (h *Handler) issueCode(ctx context.Context, w http.ResponseWriter, r *http.
+ 	if authReq.RedirectURI == oauth2.RedirectURIOOB {
+ 		if err := h.Templates.OOB(r, w, resp.code.ID); err != nil {
+ 			h.Logger.ErrorContext(r.Context(), "server template error", "err", err)
++		} else {
++			h.logCompletedLogin(ctx, authReq)
+ 		}
+ 		return false // OOB fully rendered the response
+ 	}
+diff --git a/server/grants/grants.go b/server/grants/grants.go
+index d587e68..61d830e 100644
+--- a/server/grants/grants.go
++++ b/server/grants/grants.go
+@@ -364,7 +364,7 @@ func (h *Handler) resolveConnector(ctx context.Context, connID string, client st
+ 	}
+ 
+ 	if !connectors.ConnectorAllowed(client.AllowedConnectors, connID) {
+-		h.Logger.WarnContext(ctx, "connector not allowed for client", "client_id", client.ID, "connector_id", connID)
++		h.Logger.WarnContext(ctx, "connector not allowed for client", "client_id", client.ID, "connector_id", connID, "grant_type", grantType, "reason", "connector_not_allowed")
+ 		return connectors.Connector{}, &oauth2.Error{Type: oauth2.InvalidGrant, Description: "Connector not allowed for this client.", Status: http.StatusBadRequest}
+ 	}
+ 	conn, err := h.Connectors.Get(ctx, connID)
+diff --git a/server/grants/password.go b/server/grants/password.go
+index a030049..e9f30aa 100644
+--- a/server/grants/password.go
++++ b/server/grants/password.go
+@@ -141,7 +141,13 @@ func (g *password) Authorize(ctx context.Context, req *Request, client storage.C
+ 	auth.Claims = issued
+ 	auth.Generation = generation
+ 
+-	return issueTokens(ctx, g.logger, g.issuer, auth, "", shouldIssueRefreshToken(conn, req.Scopes))
++	response, err := issueTokens(ctx, g.logger, g.issuer, auth, "", shouldIssueRefreshToken(conn, req.Scopes))
++	if err != nil {
++		return nil, err
++	}
++	g.logger.InfoContext(ctx, "password grant login successful", append(signinlog.Attrs(g.connectorID, client.ID, signinlog.ClaimsUser(auth.Claims)),
++		"grant_type", oauth2.GrantTypePassword, "groups", signinlog.Groups(auth.Claims.Groups))...)
++	return response, nil
+ }
+ 
+ // invalidCredentials is the answer to a wrong username or password, and to a
+diff --git a/server/grants/refresh.go b/server/grants/refresh.go
+index 29cb9be..65d4610 100644
+--- a/server/grants/refresh.go
++++ b/server/grants/refresh.go
+@@ -69,7 +69,7 @@ func (g *refresh) ConnectorID(ctx context.Context, req *Request, client storage.
+ 		// at the next sweep, so the device of the user goes with it.
+ 		if errors.Is(err, tokens.ErrRefreshTokenExpired) {
+ 			if derr := g.issuer.Refresh.DeleteIfExpired(ctx, token.RefreshId, g.policy); derr != nil {
+-				g.logger.ErrorContext(ctx, "failed to delete an expired refresh token", "token_id", token.RefreshId, "err", derr)
++				g.logger.ErrorContext(ctx, "failed to delete an expired refresh token", "err", derr)
+ 			}
+ 		}
+ 		return "", refreshLookupError(err)
+@@ -362,7 +362,7 @@ func (g *refresh) revoked(ctx context.Context, refreshToken *storage.RefreshToke
+ 	g.logger.WarnContext(ctx, signinlog.RefreshRevoked, signinlog.Refused(signinlog.ReasonRevoked,
+ 		refreshToken.ConnectorID, refreshToken.ClientID, signinlog.ClaimsUser(refreshToken.Claims))...)
+ 	if err := g.issuer.Refresh.RevokeGrant(ctx, refreshToken); err != nil {
+-		g.logger.ErrorContext(ctx, "failed to delete a revoked refresh token", "token_id", refreshToken.ID, "err", err)
++		g.logger.ErrorContext(ctx, "failed to delete a revoked refresh token", "err", err)
+ 	}
+ 	return &oauth2.Error{
+ 		Type:        oauth2.InvalidGrant,
+diff --git a/server/grants/tokenexchange.go b/server/grants/tokenexchange.go
+index 2aaf3bc..640d7a6 100644
+--- a/server/grants/tokenexchange.go
++++ b/server/grants/tokenexchange.go
+@@ -121,7 +121,7 @@ func (g *tokenExchange) authorize(ctx context.Context, req *Request, client stor
+ 	}
+ 	identity, err := teConn.TokenIdentity(ctx, req.SubjectTokenType, req.SubjectToken)
+ 	if err != nil {
+-		g.logger.ErrorContext(ctx, "failed to verify subject token", "err", err)
++		signinlog.ConnectorError(ctx, g.logger, "failed to verify subject token", err, req.ConnectorID, client.ID, signinlog.User{}, "grant_type", oauth2.GrantTypeTokenExchange)
+ 		return nil, &oauth2.Error{Type: oauth2.AccessDenied, Status: http.StatusUnauthorized}
+ 	}
+ 
+@@ -143,10 +143,6 @@ func (g *tokenExchange) authorize(ctx context.Context, req *Request, client stor
+ 		user.Email += " (unverified)"
+ 	}
+ 	reqType := requestedTokenType(req)
+-	g.logger.InfoContext(ctx, "token exchange successful", append(signinlog.Attrs(req.ConnectorID, client.ID, user),
+-		"groups", signinlog.Groups(claims.Groups),
+-		"subject_token_type", req.SubjectTokenType, "requested_token_type", reqType)...)
+-
+ 	auth := tokens.Authorization{
+ 		Client:      client,
+ 		Claims:      claims,
+@@ -173,6 +169,9 @@ func (g *tokenExchange) authorize(ctx context.Context, req *Request, client stor
+ 		g.logger.ErrorContext(ctx, "token exchange failed to create new token", "requested_token_type", reqType, "err", err)
+ 		return nil, &oauth2.Error{Type: oauth2.ServerError, Status: http.StatusInternalServerError}
+ 	}
++	g.logger.InfoContext(ctx, "token exchange successful", append(signinlog.Attrs(req.ConnectorID, client.ID, user),
++		"groups", signinlog.Groups(claims.Groups),
++		"subject_token_type", req.SubjectTokenType, "requested_token_type", reqType)...)
+ 
+ 	return tokens.Response{
+ 		AccessToken:     token,
+diff --git a/server/server.go b/server/server.go
+index 0091d1b..4194458 100644
+--- a/server/server.go
++++ b/server/server.go
+@@ -146,7 +146,7 @@ func newServer(ctx context.Context, c Config) (*Server, error) {
+ 	// the DexAuthenticators on it end within seconds.
+ 	s.issuer.Refresh.OnEvict = func(ctx context.Context, refresh storage.RefreshToken) {
+ 		if err := s.revocations.GrantEvicted(ctx, refresh); err != nil {
+-			s.logger.ErrorContext(ctx, "failed to record an evicted refresh token", "token_id", refresh.ID, "err", err)
++			s.logger.ErrorContext(ctx, "failed to record an evicted refresh token", "err", err)
+ 		}
+ 	}
+ 	if !s.revocations.Enabled() {
+diff --git a/server/server_signinlog_test.go b/server/server_signinlog_test.go
+index c097a0e..3649a2c 100644
+--- a/server/server_signinlog_test.go
++++ b/server/server_signinlog_test.go
+@@ -107,6 +107,10 @@ func TestSignInLogTokenEndpoint(t *testing.T) {
+ 
+ 	rr = passwordGrant(t, s)
+ 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
++	line = logs.last(t, "password grant login successful")
++	assert.Equal(t, "INFO", line["level"])
++	assert.Equal(t, mockUserID, line["user_id"])
++	assert.Equal(t, oauth2.GrantTypePassword, line["grant_type"])
+ 	var issued struct {
+ 		RefreshToken string `json:"refresh_token"`
+ 	}
+diff --git a/server/tokens/refresh_lookup.go b/server/tokens/refresh_lookup.go
+index 5756231..d6288a8 100644
+--- a/server/tokens/refresh_lookup.go
++++ b/server/tokens/refresh_lookup.go
+@@ -36,45 +36,40 @@ func LookupRefreshToken(ctx context.Context, s storage.Storage, strategy *Refres
+ 		}
+ 		// Usually the token was replaced by a newer login of the same user on the
+ 		// same client, so this is logged at info level, not as an error.
+-		logger.InfoContext(ctx, "refresh token not found", "token_id", token.RefreshId)
++		logger.InfoContext(ctx, "refresh token not found")
+ 		return nil, ErrRefreshTokenInvalid
+ 	}
+ 
++	// Keep token comparisons constant time. Only the current and previous
++	// secrets are retained, so an unknown secret for a known refresh grant
++	// is still reported as a signal, with obsolete_token_match=false.
++	obsoleteMatch := refresh.ObsoleteToken != "" && subtle.ConstantTimeCompare([]byte(refresh.ObsoleteToken), []byte(token.Token)) == 1
++
+ 	// Only check the client when one was provided (introspection does not).
+-	// https://datatracker.ietf.org/doc/html/rfc6749#section-5.2
+-	// The levels follow the sign-in log scheme (260, server/signinlog): a token
+-	// refused for what the client sent is a warning, an expired one the normal
+-	// end of its life (info); an error is a failure of dex.
+ 	if clientID != nil && refresh.ClientID != *clientID {
+ 		attrs := signinlog.Attrs(refresh.ConnectorID, refresh.ClientID, signinlog.ClaimsUser(refresh.Claims))
+-		attrs = append(attrs, "token_id", refresh.ID, "presented_client_id", *clientID, "refresh_client_id", refresh.ClientID)
++		attrs = append(attrs, "presented_client_id", *clientID, "refresh_client_id", refresh.ClientID, "obsolete_token_match", obsoleteMatch)
+ 		logger.WarnContext(ctx, "trying to claim token for different client", attrs...)
+ 		return nil, ErrRefreshTokenClaimedByOtherClient
+ 	}
+ 
+-	// Constant-time comparison of the token secret: introspection reaches this
+-	// path unauthenticated, so a byte-by-byte '!=' would leak the secret via
+-	// timing. Matches the client-secret/nonce comparisons elsewhere in the server.
+-	if subtle.ConstantTimeCompare([]byte(refresh.Token), []byte(token.Token)) != 1 {
+-		switch {
+-		case !strategy.AllowedToReuse(refresh.LastUsed):
+-			fallthrough
+-		case subtle.ConstantTimeCompare([]byte(refresh.ObsoleteToken), []byte(token.Token)) != 1:
+-			fallthrough
+-		case refresh.ObsoleteToken == "":
+-			attrs := signinlog.Attrs(refresh.ConnectorID, refresh.ClientID, signinlog.ClaimsUser(refresh.Claims))
+-			attrs = append(attrs, "token_id", refresh.ID, "presented_client_id", refresh.ClientID)
+-			logger.WarnContext(ctx, "refresh token claimed twice", attrs...)
+-			return nil, ErrRefreshTokenInvalid
++	currentMatch := subtle.ConstantTimeCompare([]byte(refresh.Token), []byte(token.Token)) == 1
++	if !currentMatch && !(obsoleteMatch && strategy.AllowedToReuse(refresh.LastUsed)) {
++		attrs := signinlog.Attrs(refresh.ConnectorID, refresh.ClientID, signinlog.ClaimsUser(refresh.Claims))
++		attrs = append(attrs, "refresh_client_id", refresh.ClientID, "obsolete_token_match", obsoleteMatch)
++		if clientID != nil {
++			attrs = append(attrs, "presented_client_id", *clientID)
+ 		}
++		logger.WarnContext(ctx, "refresh token claimed twice", attrs...)
++		return nil, ErrRefreshTokenInvalid
+ 	}
+ 
+ 	if strategy.CompletelyExpired(refresh.CreatedAt) {
+-		logger.InfoContext(ctx, "refresh token expired", "token_id", refresh.ID)
++		logger.InfoContext(ctx, "refresh token expired")
+ 		return nil, ErrRefreshTokenExpired
+ 	}
+ 	if strategy.ExpiredBecauseUnused(refresh.LastUsed) {
+-		logger.InfoContext(ctx, "refresh token expired due to inactivity", "token_id", refresh.ID)
++		logger.InfoContext(ctx, "refresh token expired due to inactivity")
+ 		return nil, ErrRefreshTokenExpired
+ 	}
+ 
+diff --git a/server/tokens/refresh_lookup_test.go b/server/tokens/refresh_lookup_test.go
+index 79847a9..7437ec7 100644
+--- a/server/tokens/refresh_lookup_test.go
++++ b/server/tokens/refresh_lookup_test.go
+@@ -22,15 +22,17 @@ func TestLookupRefreshTokenLogLevels(t *testing.T) {
+ 	now := time.Now()
+ 	other := "other-client"
+ 	tests := []struct {
+-		name      string
+-		strategy  *RefreshStrategy
+-		createdAt time.Time
+-		lastUsed  time.Time
+-		clientID  *string
+-		secret    string
+-		wantErr   error
+-		wantLevel string
+-		wantMsg   string
++		name              string
++		strategy          *RefreshStrategy
++		createdAt         time.Time
++		lastUsed          time.Time
++		clientID          *string
++		secret            string
++		wantErr           error
++		wantLevel         string
++		wantMsg           string
++		refreshID         string
++		wantObsoleteMatch any
+ 	}{
+ 		{
+ 			name:     "past the absolute lifetime",
+@@ -45,12 +47,31 @@ func TestLookupRefreshTokenLogLevels(t *testing.T) {
+ 		{
+ 			name:     "sent by another client",
+ 			strategy: NewRefreshStrategy(true, 0, 0, 0, nil), createdAt: now, lastUsed: now, clientID: &other,
+-			secret: "secret", wantErr: ErrRefreshTokenClaimedByOtherClient, wantLevel: "WARN", wantMsg: "trying to claim token for different client",
++			secret: "secret", wantErr: ErrRefreshTokenClaimedByOtherClient, wantLevel: "WARN", wantMsg: "trying to claim token for different client", wantObsoleteMatch: false,
++		},
++		{
++			name: "known grant with unrecognized secret", strategy: NewRefreshStrategy(true, 0, 0, 0, nil), createdAt: now, lastUsed: now,
++			secret: "unknown", wantErr: ErrRefreshTokenInvalid, wantLevel: "WARN", wantMsg: "refresh token claimed twice", wantObsoleteMatch: false,
++		},
++		{
++			name: "wrong client and unknown secret", strategy: NewRefreshStrategy(true, 0, 0, 0, nil), createdAt: now, lastUsed: now, clientID: &other,
++			secret: "unknown", wantErr: ErrRefreshTokenClaimedByOtherClient, wantLevel: "WARN", wantMsg: "trying to claim token for different client", wantObsoleteMatch: false,
+ 		},
+ 		{
+ 			name:     "reused after rotation",
+ 			strategy: NewRefreshStrategy(true, 0, 0, 0, nil), createdAt: now, lastUsed: now,
+-			secret: "rotated-away", wantErr: ErrRefreshTokenInvalid, wantLevel: "WARN", wantMsg: "refresh token claimed twice",
++			secret: "rotated-away", wantErr: ErrRefreshTokenInvalid, wantLevel: "WARN", wantMsg: "refresh token claimed twice", wantObsoleteMatch: true,
++		},
++		{
++			name:     "wrong client with previous secret",
++			strategy: NewRefreshStrategy(true, 0, 0, 0, nil), createdAt: now, lastUsed: now, clientID: &other,
++			secret: "rotated-away", wantErr: ErrRefreshTokenClaimedByOtherClient, wantLevel: "WARN",
++			wantMsg: "trying to claim token for different client", wantObsoleteMatch: true,
++		},
++		{
++			name: "unknown refresh grant", refreshID: "unknown-grant",
++			strategy: NewRefreshStrategy(true, 0, 0, 0, nil),
++			wantErr:  ErrRefreshTokenInvalid, wantLevel: "INFO", wantMsg: "refresh token not found",
+ 		},
+ 	}
+ 	for _, tt := range tests {
+@@ -58,19 +79,34 @@ func TestLookupRefreshTokenLogLevels(t *testing.T) {
+ 			ctx := t.Context()
+ 			store := memory.New(slog.New(slog.DiscardHandler))
+ 			require.NoError(t, store.CreateRefresh(ctx, storage.RefreshToken{
+-				ID: "r1", Token: "secret", ClientID: "client-1", ConnectorID: "mock",
++				ID: "r1", Token: "secret", ObsoleteToken: "rotated-away", ClientID: "client-1", ConnectorID: "mock",
+ 				Claims: storage.Claims{UserID: "u1"}, CreatedAt: tt.createdAt, LastUsed: tt.lastUsed,
+ 			}))
+ 			var buf bytes.Buffer
+ 			logger := slog.New(slog.NewJSONHandler(&buf, nil))
+ 
+-			_, err := LookupRefreshToken(ctx, store, tt.strategy, logger, tt.clientID, &internal.RefreshToken{RefreshId: "r1", Token: tt.secret})
++			id := tt.refreshID
++			if id == "" {
++				id = "r1"
++			}
++			_, err := LookupRefreshToken(ctx, store, tt.strategy, logger, tt.clientID, &internal.RefreshToken{RefreshId: id, Token: tt.secret})
+ 			require.ErrorIs(t, err, tt.wantErr)
+ 
+ 			var line map[string]any
+ 			require.NoError(t, json.Unmarshal(buf.Bytes(), &line))
+ 			require.Equal(t, tt.wantLevel, line["level"])
+ 			require.Equal(t, tt.wantMsg, line["msg"])
++			require.NotContains(t, line, "token_id")
++			if tt.wantObsoleteMatch == nil {
++				require.NotContains(t, line, "obsolete_token_match")
++			} else {
++				require.Equal(t, tt.wantObsoleteMatch, line["obsolete_token_match"])
++				require.Equal(t, "u1", line["user_id"])
++				require.Equal(t, "client-1", line["refresh_client_id"])
++				if tt.clientID != nil {
++					require.Equal(t, *tt.clientID, line["presented_client_id"])
++				}
++			}
+ 		})
+ 	}
+ }
+diff --git a/server/tokens/refresh_store.go b/server/tokens/refresh_store.go
+index 95d1a07..5c35001 100644
+--- a/server/tokens/refresh_store.go
++++ b/server/tokens/refresh_store.go
+@@ -249,7 +249,7 @@ func (rt *RefreshStore) addGrant(ctx context.Context, refresh storage.RefreshTok
+ func (rt *RefreshStore) deleteReplaced(ctx context.Context, replaced []*storage.RefreshTokenRef) {
+ 	for _, ref := range replaced {
+ 		if err := rt.storage.DeleteRefresh(ctx, ref.ID); err != nil && !errors.Is(err, storage.ErrNotFound) {
+-			rt.logger.ErrorContext(ctx, "failed to delete a replaced refresh token", "token_id", ref.ID, "err", err)
++			rt.logger.ErrorContext(ctx, "failed to delete a replaced refresh token", "err", err)
+ 		}
+ 	}
+ }
+@@ -392,7 +392,7 @@ func (rt *RefreshStore) deleteEvicted(ctx context.Context, evicted []*storage.Re
+ 			}
+ 		}
+ 		if err := rt.storage.DeleteRefresh(ctx, ref.ID); err != nil && !errors.Is(err, storage.ErrNotFound) {
+-			rt.logger.ErrorContext(ctx, "failed to delete an evicted refresh token", "token_id", ref.ID, "err", err)
++			rt.logger.ErrorContext(ctx, "failed to delete an evicted refresh token", "err", err)
+ 		}
+ 		rt.forgetEvictedClient(ctx, ref)
+ 	}
+@@ -693,7 +693,7 @@ func (rt *RefreshStore) DeleteExpired(ctx context.Context, strategy *RefreshStra
+ 			continue
+ 		}
+ 		if err := rt.RevokeGrant(ctx, &refreshes[i]); err != nil {
+-			rt.logger.ErrorContext(ctx, "failed to delete an expired refresh token", "token_id", refreshes[i].ID, "err", err)
++			rt.logger.ErrorContext(ctx, "failed to delete an expired refresh token", "err", err)
+ 			continue
+ 		}
+ 		deleted++
+@@ -789,7 +789,7 @@ func (rt *RefreshStore) revoke(ctx context.Context, userID, connectorID string,
+ 
+ 	for id := range tokenIDs {
+ 		if err := rt.storage.DeleteRefresh(ctx, id); err != nil && !errors.Is(err, storage.ErrNotFound) {
+-			rt.logger.ErrorContext(ctx, "failed to delete refresh token", "token_id", id, "err", err)
++			rt.logger.ErrorContext(ctx, "failed to delete refresh token", "err", err)
+ 		}
+ 	}
+ }
