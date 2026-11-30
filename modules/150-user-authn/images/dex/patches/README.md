@@ -19,9 +19,10 @@ patched source tree (`crds/pull_dex_crds.sh`), and the image build checks it.
 
 **Zone:** storage schema. The patch that adds fields to Dex storage, apart
 from the one prefix of a connector (435), the last use of a WebAuthn
-credential (340, inside the credentials every storage keeps as JSON) and the
+credential (340, inside the credentials every storage keeps as JSON), the
 lease on the upstream credential of an offline session (250,
-`OfflineSessions.upstreamLease`), for
+`OfflineSessions.upstreamLease`) and the full groups flag of a client (460,
+`OAuth2Client.fullGroupsInTokenResponse`), for
 the kubernetes and memory storages only: Deckhouse runs Dex on the kubernetes
 storage and the Dex tests run on the memory one. SQL, ent and etcd ignore these
 fields.
@@ -2068,6 +2069,86 @@ the kubeconfig generator, kubelogin) on the refresh grant;
 **Depends on:** 400 (startup with unopened connectors), 250 (the temporary
 errors of the refresh grant), 130 (the context of the storage request of the
 scrape and the slot of the requests of Dex it does not wait for).
+
+### 460-full-groups-token-response.patch
+
+**Zone:** the groups of the user in the token response of a client that checks
+a permission of the user itself. The allow-list of the client (200) narrows the
+groups of the tokens to its `allowedGroups`, and a permission in the cluster
+depends on every group of the user.
+
+- `Client.FullGroupsInTokenResponse` (`fullGroupsInTokenResponse` on
+  `OAuth2Client`), in the kubernetes and memory storages and the static clients
+  of the config file, like the fields of 100. The CRD keeps
+  `x-kubernetes-preserve-unknown-fields`, so no manifest changes. A client
+  stored without the field reads as `false`.
+- With the flag and the `groups` scope granted, the response of the
+  `authorization_code` and `refresh_token` grants carries the top-level
+  parameter `deckhouse_groups` (RFC 6749 §5.1 allows extra parameters): a JSON
+  array of the groups the connector asserts, with its prefix (435) and within
+  its own `allowedGroups`, before the client's `allowedGroups` narrowed them;
+  `[]` for a user without groups, so the parameter is there whenever it
+  applies. The ID token, the access token and `/userinfo` keep the narrowed
+  groups. Without the flag or the scope the response has no such parameter.
+  Other grants are not changed.
+- Where the groups come from: the `authorization_code` grant reads the stored
+  `UserIdentity` of the pair (210), which the login recorded with the claims of
+  the connector before the code was issued (the code carries the narrowed
+  ones); a pair without an identity gets the groups of the code. The
+  `refresh_token` grant takes what the connector has just answered (stored for
+  the identity, except a local user's, which are read at every refresh), or
+  what another request has just stored for the identity, also when a concurrent
+  refresh of the same token rotated it first and this one is served inside the
+  reuse interval with the token that one minted; otherwise the claims
+  of the stored `UserIdentity`, read at the start of the refresh: while they
+  are fresh (310), inside the reuse interval of the token, and when the
+  connector failed and the stored claims are served. The claims stored on the
+  refresh token are not used while the pair has an identity: inside the reuse
+  interval (`reuseInterval`, 2 minutes in `templates/dex/config.yaml`) the
+  tokens are made from them, and after a login they hold the narrowed groups.
+  Without an identity, the connector's answer, or inside the reuse interval
+  the claims of the refresh token.
+- The groups are computed with `allowlist.FullGroups`: `allowlist.Apply`
+  without the client's `allowedGroups`. A user that the lists of the connector,
+  or the email list of the client, refuse at this point gets `access_denied`
+  (HTTP 401, "User is not allowed."), logged at WARN `token request denied by
+  access filter`; a failure to read the identity or the connector is
+  `server_error` (HTTP 500), logged at ERROR. The `authorization_code` grant
+  decides before the tokens are minted, so a refused user gets no refresh token;
+  the code is spent either way. The `refresh_token` grant decides after the
+  allow-lists of 200 admitted the narrowed groups, which leaves only a
+  connector removed or unreadable in between.
+- Tests: `server/server_full_groups_test.go` (with and without the flag, without
+  the `groups` scope, the narrowed groups kept in the tokens and `/userinfo`,
+  `[]`, the group prefix, a refusal, a refresh from the stored identity, from
+  the connector and inside a reuse interval of 2 minutes, and a refresh
+  overtaken by a concurrent refresh of the same token, under the lease and by a
+  Dex that takes none), `storage/kubernetes/types_test.go` (round trip, the
+  object the controller writes, an object without the field),
+  `cmd/dex/config_test.go` (static clients).
+
+Known limits: the identity keeps the groups of the last sign-in, or read of
+the connector, that asked for the `groups` scope, so a code exchanged after a
+parallel login of the same user gets the groups of that login. A connector that
+does not read the groups again at a refresh may return the groups it was given,
+those of the refresh token, which the client's `allowedGroups` narrowed at the
+first issue. A pair without a stored `UserIdentity` (never recorded, or
+deleted since) gets the claims of the refresh token inside the reuse
+interval, the narrowed groups when the token has not been refreshed since the
+login.
+
+**Consumer in Deckhouse:** the `OAuth2Client` of a DexAuthenticator, which
+user-authn-controller is to write with the flag in a later change; nothing sets
+it yet, so no token response changes. dex-authenticator is to read
+`deckhouse_groups` to check the permission of the user (`requiredPermission`)
+itself.
+
+**Upstream status:** Deckhouse only, not proposed upstream.
+
+**Depends on:** 100 (field pattern), 200 (`allowlist.Apply`, the refusal of the
+grants), 210 (`UserIdentity` at every login), 310 (the stored identity a
+refresh serves while fresh), 435 (group prefix). Numbered after 450, outside
+the 2xx login zone, because it builds on 435; applied before 998.
 
 ### 998-fix-cve.patch
 

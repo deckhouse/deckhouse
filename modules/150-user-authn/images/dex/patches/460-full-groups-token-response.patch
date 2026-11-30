@@ -1,0 +1,1005 @@
+diff --git a/cmd/dex/config_test.go b/cmd/dex/config_test.go
+index 3c0d9649..2014cb1a 100644
+--- a/cmd/dex/config_test.go
++++ b/cmd/dex/config_test.go
+@@ -343,6 +343,28 @@ connectors:
+ 	require.Equal(t, []string{"staff"}, conn.AllowedGroups)
+ }
+ 
++// TestUnmarshalFullGroupsInTokenResponse reads the flag of a static client that
++// gets the groups of the user before its allowedGroups narrowed them in the
++// token response; a client without it gets none.
++func TestUnmarshalFullGroupsInTokenResponse(t *testing.T) {
++	rawConfig := []byte(`
++staticClients:
++- id: app
++  allowedGroups:
++  - admins
++  fullGroupsInTokenResponse: true
++- id: other
++`)
++
++	var c Config
++	require.NoError(t, yaml.Unmarshal(rawConfig, &c))
++
++	require.Len(t, c.StaticClients, 2)
++	require.True(t, c.StaticClients[0].FullGroupsInTokenResponse)
++	require.Equal(t, []string{"admins"}, c.StaticClients[0].AllowedGroups)
++	require.False(t, c.StaticClients[1].FullGroupsInTokenResponse)
++}
++
+ // TestUnmarshalConnectorGroupPrefix reads the prefix a connector puts in front of its groups; a config that
+ // dropped it would let the groups of two connectors meet in one name.
+ func TestUnmarshalConnectorGroupPrefix(t *testing.T) {
+diff --git a/server/allowlist/allowlist.go b/server/allowlist/allowlist.go
+index db3f490f..8dc44478 100644
+--- a/server/allowlist/allowlist.go
++++ b/server/allowlist/allowlist.go
+@@ -121,6 +121,24 @@ func Apply(ctx context.Context, s storage.Storage, client storage.Client, connec
+ 	return nil
+ }
+ 
++// FullGroups returns the groups of the user of claims as Apply gives them to
++// the tokens of client, but without the narrowing of the client's
++// allowedGroups (Deckhouse; Client.FullGroupsInTokenResponse): with the
++// connector's prefix, the reserved prefixes checked, within the connector's
++// allowedGroups. A user Apply refuses for another reason is refused the same
++// way. claims are left as they are; a user without groups gets an empty list.
++func FullGroups(ctx context.Context, s storage.Storage, client storage.Client, connectorID string, claims storage.Claims) ([]string, error) {
++	client.AllowedGroups = nil
++	claims.Groups = slices.Clone(claims.Groups)
++	if err := Apply(ctx, s, client, connectorID, &claims); err != nil {
++		return nil, err
++	}
++	if claims.Groups == nil {
++		return []string{}, nil
++	}
++	return claims.Groups, nil
++}
++
+ // PrefixGroups returns groups with prefix in front of each, or groups as they
+ // are for an empty prefix. A group that starts with the prefix keeps its name,
+ // and an empty one is dropped, which would otherwise become the prefix alone.
+diff --git a/server/grants/authcode.go b/server/grants/authcode.go
+index 32641ff1..50aec0b7 100644
+--- a/server/grants/authcode.go
++++ b/server/grants/authcode.go
+@@ -74,7 +74,28 @@ func (g *authorizationCode) Authorize(ctx context.Context, req *Request, client
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	return issueTokens(ctx, g.logger, g.issuer, auth, authCode.ID, withRefresh)
++	if !wantsFullGroups(client, auth.Scopes) {
++		return issueTokens(ctx, g.logger, g.issuer, auth, authCode.ID, withRefresh)
++	}
++
++	// The groups of the login before the allow-list of the client narrowed them
++	// (Deckhouse), next to the tokens, which keep the narrowed ones. They are
++	// read before the tokens are minted, so a refused user gets no refresh token.
++	claims, oerr := loginClaims(ctx, g.storage, g.logger, authCode)
++	if oerr != nil {
++		return nil, oerr
++	}
++	full, oerr := fullGroups(ctx, g.storage, g.logger, client, authCode.ConnectorID, claims)
++	if oerr != nil {
++		return nil, oerr
++	}
++	resp, err := g.issuer.IssueResponse(ctx, auth, authCode.ID, withRefresh)
++	if err != nil {
++		g.logger.ErrorContext(ctx, "failed to issue tokens", "err", err)
++		return nil, &oauth2.Error{Type: oauth2.ServerError, Status: http.StatusInternalServerError}
++	}
++	resp.DeckhouseGroups = full
++	return resp, nil
+ }
+ 
+ // ExchangeAuthCode consumes a validated authorization code and returns the
+diff --git a/server/grants/fullgroups.go b/server/grants/fullgroups.go
+new file mode 100644
+index 00000000..c5964b3b
+--- /dev/null
++++ b/server/grants/fullgroups.go
+@@ -0,0 +1,58 @@
++package grants
++
++// fullgroups.go adds the groups of the user before the client's allow-list
++// narrowed them to the token response of a client that asks for them
++// (Deckhouse; Client.FullGroupsInTokenResponse): an authenticating proxy that
++// checks a permission of the user in the cluster itself needs every group, and
++// the tokens carry the narrowed ones.
++
++import (
++	"context"
++	"errors"
++	"log/slog"
++	"net/http"
++
++	"github.com/dexidp/dex/server/allowlist"
++	"github.com/dexidp/dex/server/oauth2"
++	"github.com/dexidp/dex/server/signinlog"
++	"github.com/dexidp/dex/server/tokens"
++	"github.com/dexidp/dex/storage"
++)
++
++// wantsFullGroups reports whether the token response for client gets the
++// deckhouse_groups parameter: the client asks for it and the groups scope was
++// granted.
++func wantsFullGroups(client storage.Client, scopes []string) bool {
++	return client.FullGroupsInTokenResponse && tokens.ParseScopes(scopes).Groups
++}
++
++// fullGroups returns the deckhouse_groups of the user of claims, who signed in
++// to client through the connector connectorID (see allowlist.FullGroups), or
++// the token error when the allow-lists refuse the user or cannot be applied.
++func fullGroups(ctx context.Context, s storage.Storage, logger *slog.Logger, client storage.Client, connectorID string, claims storage.Claims) (*[]string, *oauth2.Error) {
++	groups, err := allowlist.FullGroups(ctx, s, client, connectorID, claims)
++	if oerr := allowListError(ctx, logger, err, "token request denied by access filter",
++		connectorID, client.ID, signinlog.ClaimsUser(claims)); oerr != nil {
++		return nil, oerr
++	}
++	return &groups, nil
++}
++
++// loginClaims returns the claims of the login an authorization code was issued
++// for, as the connector gave them: those of the user identity the login
++// recorded (useridentity.Record), which the code does not carry, since its
++// claims are narrowed by the allow-lists. A pair without an identity falls
++// back to the claims of the code.
++func loginClaims(ctx context.Context, s storage.Storage, logger *slog.Logger, authCode storage.AuthCode) (storage.Claims, *oauth2.Error) {
++	ui, err := s.GetUserIdentity(ctx, authCode.Claims.UserID, authCode.ConnectorID)
++	switch {
++	case err == nil:
++		return ui.Claims, nil
++	case errors.Is(err, storage.ErrNotFound):
++		return authCode.Claims, nil
++	default:
++		logger.ErrorContext(ctx, "failed to read the user identity",
++			signinlog.Failed(err, authCode.ConnectorID, authCode.ClientID, signinlog.ClaimsUser(authCode.Claims))...)
++		return storage.Claims{}, &oauth2.Error{Type: oauth2.ServerError, Status: http.StatusInternalServerError}
++	}
++}
+diff --git a/server/grants/refresh.go b/server/grants/refresh.go
+index 51bde508..5267a8ef 100644
+--- a/server/grants/refresh.go
++++ b/server/grants/refresh.go
+@@ -150,10 +150,14 @@ func (g *refresh) Authorize(ctx context.Context, req *Request, client storage.Cl
+ 	var (
+ 		rawNewToken string
+ 		ident       connector.Identity
++		// readClaims are the claims of the identity this request read anew
++		// (Deckhouse), from the connector or from what another request stored;
++		// nil when it read none.
++		readClaims *storage.Claims
+ 	)
+ 	if userIdent != nil {
+ 		var oerr *oauth2.Error
+-		if rawNewToken, ident, oerr = g.rotateStored(ctx, req, refreshToken, *userIdent, conn, scopes); oerr != nil {
++		if rawNewToken, ident, oerr = g.rotateStored(ctx, req, refreshToken, *userIdent, conn, scopes, &readClaims); oerr != nil {
+ 			return nil, oerr
+ 		}
+ 	} else {
+@@ -179,11 +183,35 @@ func (g *refresh) Authorize(ctx context.Context, req *Request, client storage.Cl
+ 
+ 	// The connector may have returned another email or other groups: the
+ 	// allow-lists decide on them too, and the tokens carry the groups they admit.
++	asserted := auth.Claims
+ 	if oerr := g.checkAllowLists(ctx, client, refreshToken, &auth.Claims,
+ 		"refresh denied by access filter after upstream refresh"); oerr != nil {
+ 		return nil, oerr
+ 	}
+ 
++	// The groups of the user before the allow-list of the client narrowed them
++	// (Deckhouse): those of the identity this request read, from the connector
++	// (stored for the identity, except a local user's) or from what another
++	// request stored, otherwise those of the stored identity. While there is an
++	// identity, the claims the rotation returned are not used: a rotation inside
++	// the reuse interval returns those of the refresh token, also when another
++	// request rotated it between this one's read of the identity and its update
++	// of the token, and after a login they are the narrowed groups. Without an
++	// identity, the connector's answer.
++	var full *[]string
++	if wantsFullGroups(client, scopes) {
++		switch {
++		case readClaims != nil:
++			asserted = *readClaims
++		case userIdent != nil:
++			asserted = userIdent.Claims
++		}
++		var oerr *oauth2.Error
++		if full, oerr = fullGroups(ctx, g.storage, g.logger, client, refreshToken.ConnectorID, asserted); oerr != nil {
++			return nil, oerr
++		}
++	}
++
+ 	accessToken, _, err := g.issuer.SignAccessToken(ctx, auth)
+ 	if err != nil {
+ 		g.logger.ErrorContext(ctx, "failed to create new access token", "err", err)
+@@ -204,7 +232,9 @@ func (g *refresh) Authorize(ctx context.Context, req *Request, client storage.Cl
+ 	}
+ 
+ 	ts := tokens.TokenSet{AccessToken: accessToken, IDToken: idToken, RefreshToken: rawNewToken, Expiry: expiry}
+-	return ts.Response(g.now()), nil
++	resp := ts.Response(g.now())
++	resp.DeckhouseGroups = full
++	return resp, nil
+ }
+ 
+ // rotateStored rotates the refresh token of a pair whose identity dex stores.
+@@ -219,7 +249,14 @@ func (g *refresh) Authorize(ctx context.Context, req *Request, client storage.Cl
+ // the stored claims served for the grace period beyond maxAge; after it the refresh
+ // fails with temporarily_unavailable (a server error when the connector does not
+ // explain the failure), and the token is kept for when the provider is back.
+-func (g *refresh) rotateStored(ctx context.Context, req *Request, refreshToken *storage.RefreshToken, ui storage.UserIdentity, conn connectors.Connector, scopes []string) (string, connector.Identity, *oauth2.Error) {
++//
++// readClaims is set to the claims of an identity read anew, from the connector
++// or from what another request stored, rather than served from ui (Deckhouse;
++// see fullGroups). It is set whether or not the rotation then mints a token
++// with it: inside the reuse interval the rotation serves the claims of the
++// refresh token instead. The connector and the store are asked on the calling
++// goroutine, before RotateUpstream returns.
++func (g *refresh) rotateStored(ctx context.Context, req *Request, refreshToken *storage.RefreshToken, ui storage.UserIdentity, conn connectors.Connector, scopes []string, readClaims **storage.Claims) (string, connector.Identity, *oauth2.Error) {
+ 	now := g.now()
+ 	stored := func(context.Context) (connector.Identity, error) { return tokens.IdentityFromClaims(ui.Claims), nil }
+ 	rotateStoredClaims := func() (string, connector.Identity, *oauth2.Error) {
+@@ -245,8 +282,19 @@ func (g *refresh) rotateStored(ctx context.Context, req *Request, refreshToken *
+ 		if err != nil || !g.sessions.ClaimsFresh(fresh, g.now()) {
+ 			return connector.Identity{}, false
+ 		}
++		*readClaims = &fresh.Claims
+ 		return tokens.IdentityFromClaims(fresh.Claims), true
+ 	}
++	if refresh := up.Refresh; refresh != nil {
++		up.Refresh = func(ctx context.Context, ident connector.Identity) (connector.Identity, error) {
++			ident, err := refresh(ctx, ident)
++			if err == nil {
++				claims := tokens.ClaimsFromIdentity(ident)
++				*readClaims = &claims
++			}
++			return ident, err
++		}
++	}
+ 	// A local user's claims are read at every refresh anyway (see
+ 	// session.Manager.ClaimsFresh): storing them would only cost a write.
+ 	if up.Refresh != nil && ui.ConnectorID != connectors.LocalConnector {
+@@ -276,6 +324,8 @@ func (g *refresh) rotateStored(ctx context.Context, req *Request, refreshToken *
+ 		g.logger.WarnContext(ctx, "refresh: the upstream provider did not answer, serving the stored identity",
+ 			"connector_id", refreshToken.ConnectorID, "client_id", refreshToken.ClientID,
+ 			"claims_refreshed_at", ui.ClaimsRefreshedAt, "err", err)
++		// Served ui: whatever an attempt read is not what the tokens carry.
++		*readClaims = nil
+ 		return rotateStoredClaims()
+ 	default:
+ 		return "", ident, g.rotateError(ctx, err, refreshToken)
+diff --git a/server/server_full_groups_test.go b/server/server_full_groups_test.go
+new file mode 100644
+index 00000000..a85f791e
+--- /dev/null
++++ b/server/server_full_groups_test.go
+@@ -0,0 +1,586 @@
++package server
++
++// The groups of the user before the client's allow-list narrowed them in the
++// token response (Deckhouse, Client.FullGroupsInTokenResponse): the
++// authorization_code and refresh_token grants.
++
++import (
++	"context"
++	"encoding/json"
++	"net/http"
++	"net/http/httptest"
++	"net/url"
++	"slices"
++	"sync"
++	"testing"
++	"time"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/dexidp/dex/server/connectors"
++	"github.com/dexidp/dex/server/internal"
++	"github.com/dexidp/dex/server/oauth2"
++	"github.com/dexidp/dex/server/session"
++	"github.com/dexidp/dex/server/tokens"
++	"github.com/dexidp/dex/storage"
++)
++
++var fullGroupsScopes = []string{"openid", "email", "groups", "offline_access"}
++
++// fullGroupsParam returns the deckhouse_groups of a token response and whether
++// the response has the parameter.
++func fullGroupsParam(t *testing.T, rr *httptest.ResponseRecorder) ([]string, bool) {
++	t.Helper()
++	var resp map[string]json.RawMessage
++	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &resp))
++	raw, ok := resp["deckhouse_groups"]
++	if !ok {
++		return nil, false
++	}
++	var groups []string
++	require.NoError(t, json.Unmarshal(raw, &groups))
++	return groups, true
++}
++
++// userinfoGroups returns the groups /userinfo reports for the access token of a
++// token response.
++func userinfoGroups(t *testing.T, s *Server, rr *httptest.ResponseRecorder) []string {
++	t.Helper()
++	var resp struct {
++		AccessToken string `json:"access_token"`
++	}
++	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &resp))
++	req := httptest.NewRequest(http.MethodGet, "/userinfo", nil)
++	req.Header.Set("Authorization", "Bearer "+resp.AccessToken)
++	info := httptest.NewRecorder()
++	s.ServeHTTP(info, req)
++	require.Equal(t, http.StatusOK, info.Code, info.Body.String())
++
++	var claims struct {
++		Groups []string `json:"groups"`
++	}
++	require.NoError(t, json.Unmarshal(info.Body.Bytes(), &claims))
++	return claims.Groups
++}
++
++// requireFullGroups checks a token response: deckhouse_groups is expected (no
++// parameter for nil), and the tokens and /userinfo carry tokenGroups.
++func requireFullGroups(t *testing.T, s *Server, rr *httptest.ResponseRecorder, expected, tokenGroupsExpected []string) {
++	t.Helper()
++	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
++
++	groups, ok := fullGroupsParam(t, rr)
++	if expected == nil {
++		require.False(t, ok, "no deckhouse_groups in %s", rr.Body.String())
++	} else {
++		require.True(t, ok, "deckhouse_groups in %s", rr.Body.String())
++		require.Equal(t, expected, groups)
++	}
++
++	require.Equal(t, tokenGroupsExpected, tokenGroups(t, rr, "id_token"))
++	require.Equal(t, tokenGroupsExpected, tokenGroups(t, rr, "access_token"))
++	require.Equal(t, tokenGroupsExpected, userinfoGroups(t, s, rr))
++}
++
++// storeLoginIdentity stores the identity a login of jane@example.com through
++// "corp" records, with the groups the connector gave.
++func storeLoginIdentity(t *testing.T, s *Server, groups []string) {
++	t.Helper()
++	now := time.Now()
++	require.NoError(t, s.storage.CreateUserIdentity(t.Context(), storage.UserIdentity{
++		UserID:      allowListUserID,
++		ConnectorID: "corp",
++		Claims: storage.Claims{
++			UserID:        allowListUserID,
++			Username:      "jane",
++			Email:         allowListEmail,
++			EmailVerified: true,
++			Groups:        groups,
++		},
++		Consents:          map[string][]string{},
++		CreatedAt:         now,
++		LastLogin:         now,
++		ClaimsRefreshedAt: now,
++	}))
++}
++
++// exchangeFullGroupsCode redeems a code of a login of jane@example.com through
++// "corp" for the client "app"; the code carries codeGroups, the groups the
++// allow-lists admitted at the login.
++func exchangeFullGroupsCode(t *testing.T, s *Server, scopes, codeGroups []string) *httptest.ResponseRecorder {
++	t.Helper()
++	require.NoError(t, s.storage.CreateAuthCode(t.Context(), storage.AuthCode{
++		ID:          "code",
++		ClientID:    "app",
++		ConnectorID: "corp",
++		RedirectURI: "cb",
++		Scopes:      scopes,
++		Claims: storage.Claims{
++			UserID:        allowListUserID,
++			Username:      "jane",
++			Email:         allowListEmail,
++			EmailVerified: true,
++			Groups:        codeGroups,
++		},
++		Expiry: time.Now().Add(time.Minute),
++	}))
++	return postAllowListToken(t, s, url.Values{
++		"grant_type":   {oauth2.GrantTypeAuthorizationCode},
++		"code":         {"code"},
++		"redirect_uri": {"cb"},
++	})
++}
++
++func TestAuthCodeFullGroups(t *testing.T) {
++	tests := []struct {
++		name   string
++		client storage.Client
++		corp   storage.Connector
++		scopes []string
++		// identityGroups are the groups of the stored identity; nil stores none.
++		identityGroups []string
++		// codeGroups are the groups on the code, which the tokens keep.
++		codeGroups []string
++		// expected is the parameter; nil expects none.
++		expected []string
++	}{
++		{
++			name:           "every group of the login",
++			client:         storage.Client{AllowedGroups: []string{"developers"}, FullGroupsInTokenResponse: true},
++			scopes:         fullGroupsScopes,
++			identityGroups: allowListGroups,
++			codeGroups:     []string{"developers"},
++			expected:       allowListGroups,
++		},
++		{
++			name:           "with the prefix and within the lists of the connector",
++			client:         storage.Client{AllowedGroups: []string{"corp:developers"}, FullGroupsInTokenResponse: true},
++			corp:           storage.Connector{GroupPrefix: "corp:", AllowedGroups: []string{"corp:admins", "corp:developers"}},
++			scopes:         fullGroupsScopes,
++			identityGroups: []string{"admins", "developers", "guests"},
++			codeGroups:     []string{"corp:developers"},
++			expected:       []string{"corp:admins", "corp:developers"},
++		},
++		{
++			name:       "without an identity, the groups of the code",
++			client:     storage.Client{AllowedGroups: []string{"developers"}, FullGroupsInTokenResponse: true},
++			scopes:     fullGroupsScopes,
++			codeGroups: []string{"developers"},
++			expected:   []string{"developers"},
++		},
++		{
++			name:           "flag off",
++			client:         storage.Client{AllowedGroups: []string{"developers"}},
++			scopes:         fullGroupsScopes,
++			identityGroups: allowListGroups,
++			codeGroups:     []string{"developers"},
++		},
++		{
++			name:           "flag on, scope without groups",
++			client:         storage.Client{AllowedGroups: []string{"developers"}, FullGroupsInTokenResponse: true},
++			scopes:         []string{"openid", "email", "offline_access"},
++			identityGroups: allowListGroups,
++		},
++	}
++
++	for _, tc := range tests {
++		t.Run(tc.name, func(t *testing.T) {
++			s := newAllowListServer(t, allowListLimits{client: tc.client, corp: tc.corp})
++			if tc.identityGroups != nil {
++				storeLoginIdentity(t, s, tc.identityGroups)
++			}
++
++			rr := exchangeFullGroupsCode(t, s, tc.scopes, tc.codeGroups)
++
++			if tc.codeGroups == nil {
++				// No groups scope: the tokens carry no groups claim either.
++				require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
++				_, ok := fullGroupsParam(t, rr)
++				require.False(t, ok, "no deckhouse_groups in %s", rr.Body.String())
++				return
++			}
++			requireFullGroups(t, s, rr, tc.expected, tc.codeGroups)
++		})
++	}
++}
++
++func TestAuthCodeFullGroupsEmpty(t *testing.T) {
++	s := newAllowListServer(t, allowListLimits{client: storage.Client{FullGroupsInTokenResponse: true}})
++	storeLoginIdentity(t, s, nil)
++
++	rr := exchangeFullGroupsCode(t, s, fullGroupsScopes, nil)
++
++	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
++	require.Contains(t, rr.Body.String(), `"deckhouse_groups":[]`, "a user without groups gets an empty list, not no parameter")
++}
++
++func TestAuthCodeFullGroupsRefused(t *testing.T) {
++	tests := []struct {
++		name string
++		corp storage.Connector
++		// refused: the lists of the connector changed since the login and
++		// refuse the user.
++		refused bool
++	}{
++		{
++			name:    "refused by the lists of the connector",
++			corp:    storage.Connector{AllowedGroups: []string{"guests"}},
++			refused: true,
++		},
++		{
++			name: "admitted",
++		},
++	}
++
++	for _, tc := range tests {
++		t.Run(tc.name, func(t *testing.T) {
++			s := newAllowListServer(t, allowListLimits{client: storage.Client{FullGroupsInTokenResponse: true}, corp: tc.corp})
++			storeLoginIdentity(t, s, allowListGroups)
++
++			rr := exchangeFullGroupsCode(t, s, fullGroupsScopes, allowListGroups)
++
++			refreshTokens, err := s.storage.ListRefreshTokens(t.Context())
++			require.NoError(t, err)
++			if !tc.refused {
++				require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
++				require.Len(t, refreshTokens, 1)
++				return
++			}
++			require.Equal(t, http.StatusUnauthorized, rr.Code)
++			require.JSONEq(t, accessDeniedRefusal, rr.Body.String())
++			require.Empty(t, refreshTokens, "a refused user gets no refresh token")
++		})
++	}
++}
++
++func TestRefreshFullGroups(t *testing.T) {
++	tests := []struct {
++		name   string
++		client storage.Client
++		corp   storage.Connector
++		// identityGroups are the groups of the stored identity; nil stores none,
++		// and the refresh reads the connector.
++		identityGroups []string
++		// fresh serves the stored identity without reading the connector.
++		fresh bool
++		// reuse refreshes inside the reuse interval of the token, which reads no
++		// identity.
++		reuse          bool
++		upstreamGroups []string
++		// expected is the parameter; nil expects none.
++		expected            []string
++		tokenGroupsExpected []string
++	}{
++		{
++			name:                "the groups of the stored identity",
++			client:              storage.Client{AllowedGroups: []string{"developers"}, FullGroupsInTokenResponse: true},
++			identityGroups:      allowListGroups,
++			fresh:               true,
++			upstreamGroups:      []string{"developers"},
++			expected:            allowListGroups,
++			tokenGroupsExpected: []string{"developers"},
++		},
++		{
++			name:                "a stale identity: the groups the connector answers, stored for it",
++			client:              storage.Client{AllowedGroups: []string{"developers"}, FullGroupsInTokenResponse: true},
++			identityGroups:      allowListGroups,
++			upstreamGroups:      []string{"developers", "guests"},
++			expected:            []string{"developers", "guests"},
++			tokenGroupsExpected: []string{"developers"},
++		},
++		{
++			name:                "without an identity, the groups of the connector",
++			client:              storage.Client{AllowedGroups: []string{"developers"}, FullGroupsInTokenResponse: true},
++			upstreamGroups:      []string{"developers", "guests"},
++			expected:            []string{"developers", "guests"},
++			tokenGroupsExpected: []string{"developers"},
++		},
++		{
++			name:                "with the prefix and within the lists of the connector",
++			client:              storage.Client{AllowedGroups: []string{"corp:developers"}, FullGroupsInTokenResponse: true},
++			corp:                storage.Connector{GroupPrefix: "corp:", AllowedGroups: []string{"corp:admins", "corp:developers"}},
++			identityGroups:      []string{"admins", "developers", "guests"},
++			fresh:               true,
++			expected:            []string{"corp:admins", "corp:developers"},
++			tokenGroupsExpected: []string{"corp:developers"},
++		},
++		{
++			name:                "inside the reuse interval, the groups of the stored identity",
++			client:              storage.Client{AllowedGroups: []string{"developers"}, FullGroupsInTokenResponse: true},
++			identityGroups:      allowListGroups,
++			fresh:               true,
++			reuse:               true,
++			expected:            allowListGroups,
++			tokenGroupsExpected: []string{"developers"},
++		},
++		{
++			name:                "inside the reuse interval, a stale identity: its groups",
++			client:              storage.Client{AllowedGroups: []string{"developers"}, FullGroupsInTokenResponse: true},
++			identityGroups:      allowListGroups,
++			reuse:               true,
++			upstreamGroups:      []string{"developers", "guests"},
++			expected:            allowListGroups,
++			tokenGroupsExpected: []string{"developers"},
++		},
++		{
++			name:                "inside the reuse interval without an identity, the groups of the token",
++			client:              storage.Client{AllowedGroups: []string{"developers"}, FullGroupsInTokenResponse: true},
++			reuse:               true,
++			upstreamGroups:      allowListGroups,
++			expected:            []string{"developers"},
++			tokenGroupsExpected: []string{"developers"},
++		},
++		{
++			name:                "flag off",
++			client:              storage.Client{AllowedGroups: []string{"developers"}},
++			identityGroups:      allowListGroups,
++			upstreamGroups:      allowListGroups,
++			tokenGroupsExpected: []string{"developers"},
++		},
++	}
++
++	for _, tc := range tests {
++		t.Run(tc.name, func(t *testing.T) {
++			ctx := t.Context()
++			s := newAllowListServer(t, allowListLimits{client: tc.client, corp: tc.corp}, func(c *Config) {
++				if tc.fresh {
++					c.IdentityRefresh = &session.IdentityRefresh{MaxAge: time.Hour}
++				}
++				if tc.reuse {
++					c.RefreshTokenPolicy = tokens.NewRefreshStrategy(true, 0, 0, 2*time.Minute, time.Now)
++				}
++			})
++			refreshToken := createAllowListRefresh(t, s)
++			if tc.identityGroups != nil {
++				storeLoginIdentity(t, s, tc.identityGroups)
++			}
++			corp, err := s.connectors.Get(ctx, "corp")
++			require.NoError(t, err)
++			var refreshes int
++			s.connectors.Set("corp", connectors.Connector{
++				ResourceVersion: corp.ResourceVersion,
++				Connector:       allowListRefreshConnector{groups: tc.upstreamGroups, refreshes: &refreshes},
++			})
++
++			rr := postAllowListToken(t, s, url.Values{
++				"grant_type":    {oauth2.GrantTypeRefreshToken},
++				"refresh_token": {refreshToken},
++			})
++
++			if tc.fresh || tc.reuse {
++				require.Zero(t, refreshes, "the connector is not read")
++			} else {
++				require.Equal(t, 1, refreshes, "the connector is read")
++			}
++			requireFullGroups(t, s, rr, tc.expected, tc.tokenGroupsExpected)
++		})
++	}
++}
++
++func TestRefreshFullGroupsScopeWithoutGroups(t *testing.T) {
++	ctx := t.Context()
++	s := newAllowListServer(t, allowListLimits{client: storage.Client{FullGroupsInTokenResponse: true}})
++	refreshToken := createAllowListRefresh(t, s)
++	storeLoginIdentity(t, s, allowListGroups)
++	require.NoError(t, s.storage.UpdateRefreshToken(ctx, "refresh", func(r storage.RefreshToken) (storage.RefreshToken, error) {
++		r.Scopes = []string{"openid", "email", "offline_access"}
++		return r, nil
++	}))
++
++	rr := postAllowListToken(t, s, url.Values{
++		"grant_type":    {oauth2.GrantTypeRefreshToken},
++		"refresh_token": {refreshToken},
++	})
++
++	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
++	_, ok := fullGroupsParam(t, rr)
++	require.False(t, ok, "no deckhouse_groups in %s", rr.Body.String())
++}
++
++// concurrentRefreshMoment is the step of request B that a concurrent refresh A
++// of the same token finishes before.
++type concurrentRefreshMoment int
++
++const (
++	// beforeStoredIdentity: A, the holder of the lease B waited for, has read
++	// the connector, stored the identity and rotated the token before B looks
++	// for the stored identity under the lease (tokens.Upstream.Stored).
++	beforeStoredIdentity concurrentRefreshMoment = iota + 1
++	// beforeTokenUpdate: A, a Dex that takes no lease, has rotated the token
++	// after B read it and asked the connector, before B updates it.
++	beforeTokenUpdate
++)
++
++// concurrentRefreshStorage stands for request A, a refresh of the token
++// "refresh" that ends while request B, the one under test, is under way: once
++// armed, A's writes land at the moment of B. A rotates the token, so that B's
++// own token is the obsolete one inside the reuse interval; at
++// beforeStoredIdentity A also stores the identity it read, with groups.
++type concurrentRefreshStorage struct {
++	storage.Storage
++	t      *testing.T
++	moment concurrentRefreshMoment
++	groups []string
++
++	mu            sync.Mutex
++	isArmed       bool
++	isFinished    bool
++	identityReads int
++}
++
++// arm starts counting the reads of B.
++func (s *concurrentRefreshStorage) arm() {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	s.isArmed = true
++}
++
++// finished reports whether A's writes have landed.
++func (s *concurrentRefreshStorage) finished() bool {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	return s.isFinished
++}
++
++// due reports, once, whether A finishes now, at moment of B.
++func (s *concurrentRefreshStorage) due(moment concurrentRefreshMoment) bool {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if !s.isArmed || s.isFinished || s.moment != moment {
++		return false
++	}
++	if moment == beforeStoredIdentity {
++		// The first read is the one of the refresh grant, before the rotation;
++		// the second, under the lease, is the stored identity.
++		s.identityReads++
++		if s.identityReads < 2 {
++			return false
++		}
++	}
++	s.isFinished = true
++	return true
++}
++
++// finishA writes what request A leaves: the identity it read from the
++// connector (beforeStoredIdentity only) and the token it rotated.
++func (s *concurrentRefreshStorage) finishA(ctx context.Context) {
++	now := time.Now()
++	if s.moment == beforeStoredIdentity {
++		require.NoError(s.t, s.Storage.UpdateUserIdentity(ctx, allowListUserID, "corp",
++			func(ui storage.UserIdentity) (storage.UserIdentity, error) {
++				ui.Claims.Groups = slices.Clone(s.groups)
++				ui.ClaimsRefreshedAt = now
++				return ui, nil
++			}))
++	}
++	require.NoError(s.t, s.Storage.UpdateRefreshToken(ctx, "refresh",
++		func(r storage.RefreshToken) (storage.RefreshToken, error) {
++			r.ObsoleteToken, r.Token = r.Token, "token-a"
++			r.LastUsed = now
++			r.Claims.Groups = slices.Clone(s.groups)
++			return r, nil
++		}))
++}
++
++func (s *concurrentRefreshStorage) GetUserIdentity(ctx context.Context, userID, connectorID string) (storage.UserIdentity, error) {
++	if s.due(beforeStoredIdentity) {
++		s.finishA(ctx)
++	}
++	return s.Storage.GetUserIdentity(ctx, userID, connectorID)
++}
++
++func (s *concurrentRefreshStorage) UpdateRefreshToken(ctx context.Context, id string, updater func(storage.RefreshToken) (storage.RefreshToken, error)) error {
++	if s.due(beforeTokenUpdate) {
++		s.finishA(ctx)
++	}
++	return s.Storage.UpdateRefreshToken(ctx, id, updater)
++}
++
++// A refresh that a concurrent refresh of the same token overtakes is served
++// inside the reuse interval with the token the other one minted: the groups of
++// its response are those of the identity it read (from the store or from the
++// connector), never the narrowed ones of the token after a login. The burst of
++// parallel requests of an application after its access token expired.
++func TestRefreshFullGroupsConcurrentRefresh(t *testing.T) {
++	tests := []struct {
++		name   string
++		moment concurrentRefreshMoment
++		// groupsA are the groups request A stores for the identity and on the
++		// token.
++		groupsA []string
++		// upstreamGroups are the groups the connector answers request B.
++		upstreamGroups    []string
++		expectedRefreshes int
++		expected          []string
++	}{
++		{
++			name:     "served the identity the lease holder stored",
++			moment:   beforeStoredIdentity,
++			groupsA:  []string{"admins", "developers", "guests"},
++			expected: []string{"admins", "developers", "guests"},
++		},
++		{
++			name:              "the connector answered, then another dex rotated the token",
++			moment:            beforeTokenUpdate,
++			groupsA:           allowListGroups,
++			upstreamGroups:    []string{"admins", "developers", "guests"},
++			expectedRefreshes: 1,
++			expected:          []string{"admins", "developers", "guests"},
++		},
++	}
++
++	for _, tc := range tests {
++		t.Run(tc.name, func(t *testing.T) {
++			ctx := t.Context()
++			var concurrent *concurrentRefreshStorage
++			s := newAllowListServer(t, allowListLimits{
++				client: storage.Client{AllowedGroups: []string{"developers"}, FullGroupsInTokenResponse: true},
++			}, func(c *Config) {
++				concurrent = &concurrentRefreshStorage{Storage: c.Storage, t: t, moment: tc.moment, groups: tc.groupsA}
++				c.Storage = concurrent
++				c.IdentityRefresh = &session.IdentityRefresh{MaxAge: time.Hour}
++				c.RefreshTokenPolicy = tokens.NewRefreshStrategy(true, 0, 0, 2*time.Minute, time.Now)
++			})
++			refreshToken := createAllowListRefresh(t, s)
++			storeLoginIdentity(t, s, allowListGroups)
++
++			// Past the reuse interval, so B is due a new identity, and the
++			// identity stale, so B goes to the connector under the lease.
++			past := time.Now().Add(-2 * time.Hour)
++			require.NoError(t, s.storage.UpdateRefreshToken(ctx, "refresh", func(r storage.RefreshToken) (storage.RefreshToken, error) {
++				r.LastUsed = past
++				return r, nil
++			}))
++			require.NoError(t, s.storage.UpdateUserIdentity(ctx, allowListUserID, "corp", func(ui storage.UserIdentity) (storage.UserIdentity, error) {
++				ui.ClaimsRefreshedAt = past
++				return ui, nil
++			}))
++
++			corp, err := s.connectors.Get(ctx, "corp")
++			require.NoError(t, err)
++			var refreshes int
++			s.connectors.Set("corp", connectors.Connector{
++				ResourceVersion: corp.ResourceVersion,
++				Connector:       allowListRefreshConnector{groups: tc.upstreamGroups, refreshes: &refreshes},
++			})
++			concurrent.arm()
++
++			rr := postAllowListToken(t, s, url.Values{
++				"grant_type":    {oauth2.GrantTypeRefreshToken},
++				"refresh_token": {refreshToken},
++			})
++
++			require.True(t, concurrent.finished(), "the concurrent refresh landed")
++			require.Equal(t, tc.expectedRefreshes, refreshes)
++			requireFullGroups(t, s, rr, tc.expected, []string{"developers"})
++
++			var resp struct {
++				RefreshToken string `json:"refresh_token"`
++			}
++			require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &resp))
++			var issued internal.RefreshToken
++			require.NoError(t, internal.Unmarshal(resp.RefreshToken, &issued))
++			require.Equal(t, "token-a", issued.GetToken(), "inside the reuse interval, the token the concurrent refresh minted")
++		})
++	}
++}
+diff --git a/server/tokens/authorization.go b/server/tokens/authorization.go
+index 7ab5dde5..5a8655c7 100644
+--- a/server/tokens/authorization.go
++++ b/server/tokens/authorization.go
+@@ -81,6 +81,13 @@ type Response struct {
+ 	RefreshToken    string `json:"refresh_token,omitempty"`
+ 	IDToken         string `json:"id_token,omitempty"`
+ 	Scope           string `json:"scope,omitempty"`
++
++	// DeckhouseGroups are the groups of the user before the client's
++	// allowedGroups narrowed them (Deckhouse; Client.FullGroupsInTokenResponse),
++	// an extra parameter of the response (RFC 6749 §5.1). Nil leaves it out; an
++	// empty list is sent as [], so a client can tell a user without groups from
++	// a response without the parameter.
++	DeckhouseGroups *[]string `json:"deckhouse_groups,omitempty"`
+ }
+ 
+ // Response renders the token set as an OAuth2 token response as of now, filling
+diff --git a/storage/kubernetes/types.go b/storage/kubernetes/types.go
+index 0dc34200..dcd32c50 100644
+--- a/storage/kubernetes/types.go
++++ b/storage/kubernetes/types.go
+@@ -319,6 +319,8 @@ type Client struct {
+ 
+ 	AllowedEmails []string `json:"allowedEmails,omitempty"`
+ 	AllowedGroups []string `json:"allowedGroups,omitempty"`
++
++	FullGroupsInTokenResponse bool `json:"fullGroupsInTokenResponse,omitempty"`
+ }
+ 
+ // ClientList is a list of Clients.
+@@ -354,6 +356,8 @@ func (cli *client) fromStorageClient(c storage.Client) Client {
+ 
+ 		AllowedEmails: c.AllowedEmails,
+ 		AllowedGroups: c.AllowedGroups,
++
++		FullGroupsInTokenResponse: c.FullGroupsInTokenResponse,
+ 	}
+ }
+ 
+@@ -375,6 +379,8 @@ func toStorageClient(c Client) storage.Client {
+ 
+ 		AllowedEmails: c.AllowedEmails,
+ 		AllowedGroups: c.AllowedGroups,
++
++		FullGroupsInTokenResponse: c.FullGroupsInTokenResponse,
+ 	}
+ }
+ 
+diff --git a/storage/kubernetes/types_test.go b/storage/kubernetes/types_test.go
+index e61c36c0..31023786 100644
+--- a/storage/kubernetes/types_test.go
++++ b/storage/kubernetes/types_test.go
+@@ -328,6 +328,69 @@ func TestClientReadsObjectsOfPreviousRelease(t *testing.T) {
+ 	require.Equal(t, []string{"admins"}, got.AllowedGroups)
+ }
+ 
++func TestClientFullGroupsInTokenResponse(t *testing.T) {
++	cli := newTypesTestClient()
++	want := storage.Client{ID: "dex-authenticator-app@ns", Secret: "dh-test-secret-0123456789abcdef", FullGroupsInTokenResponse: true}
++
++	raw, err := json.Marshal(cli.fromStorageClient(want))
++	require.NoError(t, err)
++	require.Contains(t, string(raw), `"fullGroupsInTokenResponse":true`)
++	var decoded Client
++	require.NoError(t, json.Unmarshal(raw, &decoded))
++	require.Equal(t, want, toStorageClient(decoded))
++
++	raw, err = json.Marshal(cli.fromStorageClient(storage.Client{ID: "app"}))
++	require.NoError(t, err)
++	require.NotContains(t, string(raw), "fullGroupsInTokenResponse", "a client without the flag writes none")
++}
++
++// TestClientFullGroupsInTokenResponseObjects reads the flag in the form the
++// user-authn controller writes it, and an OAuth2Client written before the flag
++// existed as a client without it.
++func TestClientFullGroupsInTokenResponseObjects(t *testing.T) {
++	tests := []struct {
++		name     string
++		object   string
++		expected bool
++	}{
++		{
++			name: "flag set",
++			object: `{
++				"apiVersion": "dex.coreos.com/v1",
++				"kind": "OAuth2Client",
++				"metadata": {"name": "nbxwyzlsfzsxqylnobwgkltdn5wsfr4", "namespace": "d8-user-authn"},
++				"id": "dex-authenticator-app@ns",
++				"secret": "dh-test-secret-0123456789abcdef",
++				"allowedGroups": ["admins"],
++				"fullGroupsInTokenResponse": true
++			}`,
++			expected: true,
++		},
++		{
++			name: "object of a previous release",
++			object: `{
++				"apiVersion": "dex.coreos.com/v1",
++				"kind": "OAuth2Client",
++				"metadata": {"name": "nbxwyzlsfzsxqylnobwgkltdn5wsfr4", "namespace": "d8-user-authn"},
++				"id": "dex-authenticator-app@ns",
++				"secret": "dh-test-secret-0123456789abcdef",
++				"allowedGroups": ["admins"]
++			}`,
++		},
++	}
++
++	for _, tc := range tests {
++		t.Run(tc.name, func(t *testing.T) {
++			var c Client
++			require.NoError(t, json.Unmarshal([]byte(tc.object), &c))
++			got := toStorageClient(c)
++
++			require.Equal(t, tc.expected, got.FullGroupsInTokenResponse)
++			require.Equal(t, []string{"admins"}, got.AllowedGroups)
++		})
++	}
++}
++
+ func TestConnectorAllowListsRoundTrip(t *testing.T) {
+ 	cli := newTypesTestClient()
+ 	want := storage.Connector{
+diff --git a/storage/storage.go b/storage/storage.go
+index a9dc911d..8b541f94 100644
+--- a/storage/storage.go
++++ b/storage/storage.go
+@@ -225,6 +225,13 @@ type Client struct {
+ 	// groups is refused. An empty list does not limit that attribute.
+ 	AllowedEmails []string `json:"allowedEmails,omitempty"`
+ 	AllowedGroups []string `json:"allowedGroups,omitempty"`
++
++	// FullGroupsInTokenResponse adds the groups of the user before
++	// AllowedGroups narrowed them to the token endpoint response of the
++	// authorization_code and refresh_token grants (deckhouse_groups), for a
++	// client that checks a permission of the user itself. The tokens keep the
++	// narrowed groups.
++	FullGroupsInTokenResponse bool `json:"fullGroupsInTokenResponse,omitempty"`
+ }
+ 
+ // Refresh token lifetimes, the values Client.RefreshTokenLifetime accepts.
