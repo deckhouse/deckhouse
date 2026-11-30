@@ -766,17 +766,27 @@ func TestChallengeTokenURL(t *testing.T) {
 }
 
 func TestServerClientRejectsABadCertificateAuthority(t *testing.T) {
-	_, err := newServer(nil).client("this is not a certificate")
+	_, err := newServer(nil).client("this is not a certificate", false)
+	require.Error(t, err)
+	_, err = newServer(nil).client("this is not a certificate", true)
 	require.Error(t, err)
 
 	// And a good one is cached, since building it parses a bundle and that would
 	// otherwise happen on every layer of every image.
 	server := newServer(nil)
-	first, err := server.client("")
+	first, err := server.client("", false)
 	require.NoError(t, err)
-	second, err := server.client("")
+	second, err := server.client("", false)
 	require.NoError(t, err)
 	assert.Same(t, first, second)
+
+	// The blob client is a client of its own, cached the same way.
+	bulk, err := server.client("", true)
+	require.NoError(t, err)
+	again, err := server.client("", true)
+	require.NoError(t, err)
+	assert.Same(t, bulk, again)
+	assert.NotSame(t, first, bulk)
 }
 
 func TestServingReportsTheListener(t *testing.T) {

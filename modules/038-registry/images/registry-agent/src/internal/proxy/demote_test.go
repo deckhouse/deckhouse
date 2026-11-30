@@ -616,12 +616,126 @@ func TestServeSpeaksHTTP2ToATargetThatOffersIt(t *testing.T) {
 
 	assert.Equal(t, 2, response.ProtoMajor)
 
-	client, err := server.client(target.CA)
+	client, err := server.client(target.CA, false)
 	require.NoError(t, err)
 	transport := client.Transport.(*http.Transport)
 	require.NotNil(t, transport.HTTP2)
 	assert.Equal(t, h2PingAfter, transport.HTTP2.SendPingTimeout)
 	assert.Equal(t, h2PingTimeout, transport.HTTP2.PingTimeout)
+}
+
+// TestServeFetchesBlobsOverHTTP1: a blob goes over a connection of its own even when the target
+// offers HTTP/2, because one shared HTTP/2 connection caps every layer in flight on the node at
+// the speed of one — see transfer. Everything else keeps HTTP/2 and its pings, the authentication
+// exchange included: a target that wants a token is asked for it over the shared connection.
+func TestServeFetchesBlobsOverHTTP1(t *testing.T) {
+	var mu sync.Mutex
+	protocols := map[string]int{}
+	store := httptest.NewUnstartedServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		mu.Lock()
+		protocols[request.Method+" "+request.URL.Path] = request.ProtoMajor
+		mu.Unlock()
+		switch {
+		case request.URL.Path == "/token":
+			_, _ = io.WriteString(writer, `{"token":"t","expires_in":300}`)
+		case request.Header.Get("Authorization") != "Bearer t":
+			writer.Header().Set("WWW-Authenticate",
+				`Bearer realm="https://`+request.Host+`/token",service="store"`)
+			writer.WriteHeader(http.StatusUnauthorized)
+		default:
+			_, _ = io.WriteString(writer, "content")
+		}
+	}))
+	store.EnableHTTP2 = true
+	store.StartTLS()
+	t.Cleanup(store.Close)
+
+	parsed, err := url.Parse(store.URL)
+	require.NoError(t, err)
+	authority := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: store.Certificate().Raw}))
+
+	server := newServer(nil)
+	get := func(method, path string) int {
+		t.Helper()
+		target := &Target{
+			Name:   string(registryv1alpha1.BackendStorage),
+			Scheme: registryv1alpha1.SchemeHTTPS,
+			Host:   parsed.Host,
+			Path:   path,
+			CA:     authority,
+			Auth:   &registryv1alpha1.Auth{Username: "reader", Password: "dh-test-secret-0123456789abcdef"},
+		}
+		response, err := server.attempt(context.Background(), httptest.NewRequest(method, path, nil), target)
+		require.NoError(t, err)
+		_, _ = io.Copy(io.Discard, response.Body)
+		_ = response.Body.Close()
+		require.Equal(t, http.StatusOK, response.StatusCode)
+		return response.ProtoMajor
+	}
+
+	const blob = "/v2/system/deckhouse/blobs/sha256:0000000000000000000000000000000000000000000000000000000000000000"
+	assert.Equal(t, 1, get(http.MethodGet, blob), "a blob is fetched over HTTP/1.1")
+	assert.Equal(t, 2, get(http.MethodHead, blob), "asking about a blob is not a transfer")
+	assert.Equal(t, 2, get(http.MethodGet, "/v2/system/deckhouse/manifests/v1"))
+
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, 2, protocols["GET /v2/"], "the challenge is asked over the shared connection")
+	assert.Equal(t, 2, protocols["GET /token"], "and so is the token")
+	assert.Equal(t, 1, protocols["GET "+blob])
+}
+
+// TestTheBlobClientNeverOffersHTTP2 is the stand on which no blob came through the agent at all.
+//
+// The clients are clones of the default transport, and cloning it sets the original up for HTTP/2:
+// `h2` lands in its TLS settings, and every clone made after that inherits it. A target with an
+// authority of its own got TLS settings of its own and was fine — which is what the test above and
+// every measurement used. A public registry was not: the blob client offered HTTP/2, the registry
+// took it and answered in frames the HTTP/1.1 transport could not read. So the offer is asserted for
+// every way a client is made, the one with no authority of its own above all.
+func TestTheBlobClientNeverOffersHTTP2(t *testing.T) {
+	store := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(store.Close)
+	authority := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: store.Certificate().Raw}))
+
+	// What a clone inherits is there only once the default transport has been set up, and any use of
+	// it does that — cloning it included.
+	_ = http.DefaultTransport.(*http.Transport).Clone()
+
+	server := newServer(nil)
+	for _, ca := range []string{"", authority} {
+		bulk, err := server.client(ca, true)
+		require.NoError(t, err)
+		settings := bulk.Transport.(*http.Transport).TLSClientConfig
+		require.NotNil(t, settings)
+		assert.Equal(t, []string{"http/1.1"}, settings.NextProtos,
+			"the blob client offers HTTP/2 (own authority: %t)", ca != "")
+
+		shared, err := server.client(ca, false)
+		require.NoError(t, err)
+		transport := shared.Transport.(*http.Transport)
+		assert.True(t, transport.ForceAttemptHTTP2, "everything but blobs stays on HTTP/2 (own authority: %t)", ca != "")
+		assert.NotNil(t, transport.HTTP2, "and keeps its pings (own authority: %t)", ca != "")
+	}
+}
+
+func TestTransfer(t *testing.T) {
+	const digest = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+	for _, c := range []struct {
+		method, path string
+		want         bool
+	}{
+		{http.MethodGet, "/v2/vm/disk/blobs/" + digest, true},
+		{http.MethodHead, "/v2/vm/disk/blobs/" + digest, false},
+		{http.MethodGet, "/v2/vm/disk/manifests/v1", false},
+		{http.MethodGet, "/v2/vm/disk/tags/list", false},
+		// A repository may be called anything, `blobs` included: what counts is the operation.
+		{http.MethodGet, "/v2/blobs/manifests/v1", false},
+		{http.MethodGet, "/v2/a/blobs/b/manifests/" + digest, false},
+		{http.MethodGet, "/v2/", false},
+	} {
+		assert.Equal(t, c.want, transfer(c.method, c.path), "%s %s", c.method, c.path)
+	}
 }
 
 func TestServerDialTimeoutDefaults(t *testing.T) {
