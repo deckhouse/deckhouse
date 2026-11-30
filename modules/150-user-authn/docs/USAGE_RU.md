@@ -713,6 +713,83 @@ Dex скрывает остальных провайдеров на страни
 
 Имя, которому не соответствует ни один DexProvider, принимается с предупреждением. Войти через него никто не сможет, пока провайдер не создан. Поэтому DexAuthenticator или DexClient, которые GitOps-инструмент применил раньше своего провайдера, не приводят к ошибке.
 
+### Доступ к приложению по праву Kubernetes
+
+Доступ к приложению за DexAuthenticator можно ограничить с помощью проверки прав пользователя в Kubernetes. Для этого задайте [`requiredPermission`](cr.html#dexauthenticator-v1-spec-requiredpermission). DexAuthenticator допускает только пользователей, у которых есть это право. Проверка права дополняет ограничения, заданные параметрами `allowedEmails`, `allowedGroups` и `allowedProviders`.
+
+Следующий DexAuthenticator допускает в административную панель приложения `shop` только пользователей, у которых есть право изменять ресурс Application с именем `shop`:
+
+```yaml
+apiVersion: deckhouse.io/v1
+kind: DexAuthenticator
+metadata:
+  name: shop-admin
+  namespace: shop
+spec:
+  applicationDomain: admin.shop.example.com
+  applicationIngressClassName: nginx
+  requiredPermission:
+    group: deckhouse.io
+    resource: applications
+    verb: update
+    name: shop
+```
+
+Для ресурса в неймспейсе право проверяется в неймспейсе DexAuthenticator, для cluster-wide-ресурса — для всего кластера. Исключение — `namespaces` с `name`, равным неймспейсу DexAuthenticator: запрос к этому неймспейсу, к его `status` и `finalize` API Kubernetes проверяет в самом неймспейсе, и роль в нём даёт это право. Так проверяются глаголы `get`, `create`, `update`, `patch`, `delete` и `watch`, а также `proxy` без подресурса. Другие глаголы, например `list`, проверяются для всего кластера. Параметра `namespace` в `requiredPermission` нет. API-сервер отбрасывает такой параметр, а `d8 k apply` по умолчанию отвечает ошибкой.
+
+Владелец DexAuthenticator видит, доходит ли запрос пользователя до приложения, и поэтому узнаёт, есть ли у пользователя это право. Для cluster-wide-ресурса так видно, у каких пользователей приложения есть это право во всём кластере.
+
+Чтобы узнать, пройдёт ли пользователь проверку `requiredPermission`, выполните ту же проверку, что и dex-authenticator:
+
+```shell
+d8 k auth can-i update applications.deckhouse.io/shop -n shop --as <EMAIL> --as-group system:authenticated --as-group <GROUP>
+```
+
+Здесь `<EMAIL>` — email пользователя, `<GROUP>` — группа пользователя. Повторите `--as-group` для каждой группы. Проверка учитывает все группы пользователя, в том числе не входящие в `allowedGroups`.
+
+Чтобы допускать в приложение только пользователей с доступом к неймспейсам кластера, задайте [`requiredAccess`](cr.html#dexauthenticator-v1-spec-requiredaccess). Неймспейсы задаёт `scope`:
+
+* `Namespace` (по умолчанию) — неймспейс DexAuthenticator.
+* `Project` — все неймспейсы проекта, в котором находится DexAuthenticator.
+* `Namespaces` — хотя бы один из неймспейсов, перечисленных в `namespaces`.
+* `Projects` — все неймспейсы хотя бы одного из проектов, перечисленных в `projects`.
+
+Пользователи без RoleBinding в таком неймспейсе, без ClusterRoleBinding и без ClusterAuthorizationRule, которое его покрывает, не допускаются. В примере допускаются только пользователи с доступом ко всем неймспейсам проекта, в который входит `team-a-monitoring`:
+
+```yaml
+apiVersion: deckhouse.io/v1
+kind: DexAuthenticator
+metadata:
+  name: grafana
+  namespace: team-a-monitoring
+spec:
+  applicationDomain: grafana.team-a.example.com
+  applicationIngressClassName: nginx
+  requiredAccess:
+    scope: Project
+```
+
+Неймспейсы, по которым идёт проверка, показаны в `status.requiredAccess` у DexAuthenticator:
+
+```shell
+d8 k -n team-a-monitoring get dexauthenticator grafana -o jsonpath='{.status.requiredAccess}'
+```
+
+`requiredAccess` работает в редакциях с модулем `user-authz` и включённым параметром `enableMultiTenancy`.
+
+Оба поля начинают действовать, когда условие `Served` у DexAuthenticator получает статус `True`. Подробнее — в разделе [«Проверка, что DexAuthenticator обслуживается»](faq.html#проверка-что-dexauthenticator-обслуживается).
+
+#### Переход приложения со списков групп на право Kubernetes
+
+Чтобы перевести приложение с `allowedGroups` и `allowedEmails` на `requiredPermission` без перерыва в доступе, сначала выдайте право:
+
+1. Проверьте, что у каждой группы и пользователя из `allowedGroups` и `allowedEmails` есть право, например с помощью `d8 k auth can-i`.
+1. Выдайте право тем, у кого его нет. Создайте в неймспейсе DexAuthenticator Role с этим правом и RoleBinding на неё. В неймспейсе проекта RoleBinding может ссылаться только на ClusterRole, доступные проекту, поэтому используйте Role.
+1. Задайте `requiredPermission` и дождитесь, когда условие `Served` получит статус `True`.
+1. Уберите `allowedGroups` и `allowedEmails`.
+
+В обратном порядке пользователи теряют доступ к приложению, пока право не выдано.
+
 ## Обмен токенов других издателей
 
 [TokenExchangeProvider](cr.html#tokenexchangeprovider) позволяет Dex обменивать токен другого издателя на свой токен (обмен токенов по RFC 8693). API-сервер Kubernetes принимает токен Dex так же, как токен любого другого пользователя Dex. Типичные издатели — CI-системы, Dex соседнего кластера и издатель токенов ServiceAccount другого кластера.

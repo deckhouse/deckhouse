@@ -713,6 +713,87 @@ The users who signed in to the application through a provider that left the list
 
 A name that matches no DexProvider is accepted with a warning. Nobody can sign in through it until the provider is created. Therefore a DexAuthenticator or DexClient applied before its provider by a GitOps tool does not fail.
 
+### Granting access to an application by a Kubernetes permission
+
+To restrict access to an application behind a DexAuthenticator based on a Kubernetes permission, set
+[`requiredPermission`](cr.html#dexauthenticator-v1-spec-requiredpermission). Only users with that permission can access
+the application. This check applies alongside the restrictions set by `allowedEmails`, `allowedGroups`,
+and `allowedProviders`.
+
+The following DexAuthenticator grants access to the `shop` application's admin panel only to users who have permission
+to update the Application resource named `shop`:
+
+```yaml
+apiVersion: deckhouse.io/v1
+kind: DexAuthenticator
+metadata:
+  name: shop-admin
+  namespace: shop
+spec:
+  applicationDomain: admin.shop.example.com
+  applicationIngressClassName: nginx
+  requiredPermission:
+    group: deckhouse.io
+    resource: applications
+    verb: update
+    name: shop
+```
+
+For a namespaced resource, the permission is checked in the namespace of the DexAuthenticator, and for a cluster-wide resource, for the whole cluster. The exception is `namespaces` with `name` equal to the namespace of the DexAuthenticator: the Kubernetes API checks a request to that namespace, to its `status` and to its `finalize` in the namespace itself, so a role there grants the permission. This holds for the verbs `get`, `create`, `update`, `patch`, `delete` and `watch`, and for `proxy` without a subresource. Any other verb, such as `list`, is checked for the whole cluster. `requiredPermission` has no `namespace` field. The API server drops such a field, and `d8 k apply` rejects it by default.
+
+The owner of the DexAuthenticator sees whether a request of a user reaches the application, so the check tells the owner whether the user has the permission. For a cluster-wide resource, this shows the owner which users of the application have the permission in the whole cluster.
+
+To check whether a user passes `requiredPermission`, run the same check as dex-authenticator:
+
+```shell
+d8 k auth can-i update applications.deckhouse.io/shop -n shop --as <EMAIL> --as-group system:authenticated --as-group <GROUP>
+```
+
+Here `<EMAIL>` is the email of the user and `<GROUP>` is a group of the user. Repeat `--as-group` for every group. The check counts all groups of the user, including the groups outside `allowedGroups`.
+
+To let in only the users who have access to namespaces of the cluster, set [`requiredAccess`](cr.html#dexauthenticator-v1-spec-requiredaccess). Its `scope` sets the namespaces:
+
+* `Namespace` (the default): the namespace of the DexAuthenticator.
+* `Project`: every namespace of the project the DexAuthenticator is in.
+* `Namespaces`: at least one of the namespaces listed in `namespaces`.
+* `Projects`: every namespace of at least one of the projects listed in `projects`.
+
+The users who have no RoleBinding in such a namespace, no ClusterRoleBinding and no ClusterAuthorizationRule that covers it are not let in. In the example, only the users with access to every namespace of the project of `team-a-monitoring` are let in:
+
+```yaml
+apiVersion: deckhouse.io/v1
+kind: DexAuthenticator
+metadata:
+  name: grafana
+  namespace: team-a-monitoring
+spec:
+  applicationDomain: grafana.team-a.example.com
+  applicationIngressClassName: nginx
+  requiredAccess:
+    scope: Project
+```
+
+The namespaces the check uses are shown in `status.requiredAccess` of the DexAuthenticator:
+
+```shell
+d8 k -n team-a-monitoring get dexauthenticator grafana -o jsonpath='{.status.requiredAccess}'
+```
+
+`requiredAccess` works in the editions with the `user-authz` module and its `enableMultiTenancy` parameter enabled.
+
+Both fields take effect once the `Served` condition of the DexAuthenticator has the status `True`. See [Checking that a DexAuthenticator is served](faq.html#checking-that-a-dexauthenticator-is-served).
+
+#### Moving an application from group lists to a permission
+
+To move an application from `allowedGroups` and `allowedEmails` to `requiredPermission` without a break in access, grant the permission first:
+
+1. Check that every group and user of `allowedGroups` and `allowedEmails` has the permission, for example with `d8 k auth can-i`.
+1. Grant the permission to those who do not have it. Create a Role with the permission in the namespace of the DexAuthenticator and a RoleBinding to it. In the namespace of a project, a RoleBinding can refer only to the ClusterRoles available to the project, so use a Role.
+1. Set `requiredPermission` and wait until the `Served` condition has the status `True`.
+1. Remove `allowedGroups` and `allowedEmails`.
+
+In the opposite order, the users lose access to the application until the permission is granted.
+
 ## Exchanging tokens of other issuers
 
 A [TokenExchangeProvider](cr.html#tokenexchangeprovider) lets Dex exchange a token of another issuer for its own token (RFC 8693 token exchange). The Kubernetes API server accepts the Dex token like the token of any other Dex user. Typical issuers are CI systems, the Dex of a neighbouring cluster and the ServiceAccount token issuer of another cluster.

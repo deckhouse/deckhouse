@@ -144,8 +144,6 @@ To allow authentication only from specific networks, list them in [`whitelistSou
 
 ### Checking that a DexAuthenticator is served
 
-The module starts serving a new or changed DexAuthenticator within a few minutes. Until then, requests to the application get an error.
-
 To see whether the module serves the DexAuthenticator on every domain it names, look at the `Served` column of the command output:
 
 ```shell
@@ -174,6 +172,40 @@ spec:
 ```
 
 A DexAuthenticator that stays not served raises the `D8DexAuthenticatorNotServed` alert after 10 minutes.
+
+### When does a permission change take effect?
+
+The result of a check of [`requiredPermission`](cr.html#dexauthenticator-v1-spec-requiredpermission) and [`requiredAccess`](cr.html#dexauthenticator-v1-spec-requiredaccess) is kept by dex-authenticator for a short time:
+
+- Removed access stops letting the user in within 60 seconds.
+- After you grant a permission, the user gains access within 10 seconds without signing in again.
+- A user removed from an identity provider group retains access through that group until Dex reads the groups from the provider again.
+  This takes up to [`sessions.identityRefresh.maxAge`](configuration.html#parameters-sessions-identityrefresh-maxage) plus
+  [`idTokenTTL`](configuration.html#parameters-idtokenttl) and 60 seconds.
+  If the provider does not respond, add [`gracePeriod`](configuration.html#parameters-sessions-identityrefresh-graceperiod).
+  Dex reads a local user's groups on every session refresh, so the delay for a local user is `idTokenTTL` plus 60 seconds.
+
+A user who is locked, signed out by a `Logout` operation, or deleted loses access within seconds, regardless of the check result.
+
+### Pages for denied access and failed access checks
+
+A user who lacks the access required by the application sees a page with HTTP status `403`. On that page,
+the user can check access again or sign in as another user.
+
+If the Kubernetes API or permission-browser does not respond, the user sees a page with HTTP status `503` and
+the `Retry-After: 10` header. The page automatically retries opening the application after 10 seconds.
+Access requires a successful check.
+
+With the NGINX Ingress controller or Application Load Balancer (ALB), the `/dex-authenticator/sign_in` endpoint serves
+both pages. Requests made with `fetch` or `XMLHttpRequest` receive HTTP status `403` or `503` and a `{}` response body.
+
+### Permission granted to all authenticated users
+
+A permission granted to the `system:authenticated` group, for example by a ClusterRoleBinding, lets every signed-in user pass `requiredPermission`. Such grants do not count for `requiredAccess`.
+
+### Permission for a cluster-wide resource
+
+For a cluster-wide resource, such as `nodes`, the permission is checked for the whole cluster, as the Kubernetes API does. A role in the namespace of the DexAuthenticator does not grant it. The exception is `namespaces` with `name` equal to the namespace of the DexAuthenticator: the Kubernetes API checks a request to that namespace, to its `status` and to its `finalize` in the namespace itself, so a role there grants the permission. This holds for the verbs `get`, `create`, `update`, `patch`, `delete` and `watch`, and for `proxy` without a subresource. Any other verb, such as `list`, is checked for the whole cluster. A resource that the Kubernetes API does not serve, for example a resource of a disabled module, is checked as a cluster-wide resource.
 
 ### Updating from a version with a dex-authenticator for every DexAuthenticator
 
@@ -280,7 +312,7 @@ When parsing the token in your application, keep in mind the following:
 
 If the application supports OIDC on its own, use the [DexClient](cr.html#dexclient) resource instead of DexAuthenticator: the application will request the required scope itself and get a `refresh_token` in addition to the `id_token`.
 
-## Authentication flow with DexAuthenticator
+## How does authentication with DexAuthenticator work? {#authentication-flow-with-dexauthenticator}
 
 ![Authentication flow with DexAuthenticator](images/dex_login.svg)
 
