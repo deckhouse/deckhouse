@@ -157,7 +157,7 @@ func clientMetadata(a Authenticator) adoption.Metadata {
 // clientFields are the top-level fields of an OAuth2Client the controller owns.
 var clientFields = []string{
 	"id", "name", "secret", "allowedEmails", "allowedGroups", "allowedConnectors", "redirectURIs",
-	"postLogoutRedirectURIs", "refreshTokenLifetime", "ssoSharedWith",
+	"postLogoutRedirectURIs", "refreshTokenLifetime", "ssoSharedWith", "fullGroupsInTokenResponse",
 }
 
 // clientContent is the content of the Dex client of an object. peers are the clients the object
@@ -192,6 +192,12 @@ func clientContent(a Authenticator, record Record, settings Settings, peers []st
 		"allowedConnectors":      a.AllowedProviders,
 		"redirectURIs":           redirects,
 		"postLogoutRedirectURIs": postLogout,
+	}
+	if record.restricted() {
+		// The access checks of the instance need every group of the user, and Dex gives the tokens
+		// of the client only the groups of allowedGroups: the full ones come in the token response
+		// (patch 460 of the Dex image), and the instance keeps them out of the headers.
+		out["fullGroupsInTokenResponse"] = true
 	}
 	if settings.DexSessions {
 		// The session of the application ends with the session of Dex it signed in through.

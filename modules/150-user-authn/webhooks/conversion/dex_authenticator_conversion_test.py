@@ -195,6 +195,35 @@ class TestRoundTrips(unittest.TestCase):
                 restored = convert("v1_to_v2alpha1", stored)
                 self.assertEqual(restored["spec"]["applications"], apps)
 
+    def test_required_permission_and_required_access_are_carried(self):
+        # Both fields are keys of spec that the conversion moves as they are, in every direction,
+        # with one application and with several.
+        permission = {"group": "deckhouse.io", "resource": "applications", "verb": "update",
+                      "subresource": "status", "name": "my-app"}
+        for apps in (
+            [{"domain": "app.example.com", "ingressClassName": "nginx"}],
+            [{"domain": "app.example.com", "ingressClassName": "nginx"},
+             {"domain": "second.example.com", "ingressClassName": "nginx"}],
+        ):
+            for access in ({"scope": "Namespace"}, {"scope": "Project"}, {"scope": "Namespaces", "namespaces": ["a", "b"]},
+                           {"scope": "Projects", "projects": ["p"]}):
+                with self.subTest(apps=len(apps), access=access):
+                    spec = {"applications": copy.deepcopy(apps), "requiredPermission": copy.deepcopy(permission),
+                            "requiredAccess": copy.deepcopy(access)}
+                    stored = convert("v2alpha1_to_v1", authenticator(V2ALPHA1, spec))
+                    self.assertEqual(stored["spec"]["requiredPermission"], permission)
+                    self.assertEqual(stored["spec"]["requiredAccess"], access)
+
+                    legacy = convert("v1_to_v1alpha1", stored)
+                    self.assertEqual(legacy["spec"]["requiredPermission"], permission)
+                    self.assertEqual(legacy["spec"]["requiredAccess"], access)
+
+                    restored = convert("v1_to_v2alpha1", convert("v1alpha1_to_v1", legacy))
+                    self.assertEqual(restored["spec"]["requiredPermission"], permission)
+                    self.assertEqual(restored["spec"]["requiredAccess"], access)
+                    self.assertEqual([app["domain"] for app in restored["spec"]["applications"]],
+                                     [app["domain"] for app in apps])
+
     def test_v1_and_v1alpha1_differ_in_api_version_only(self):
         obj = authenticator(V1ALPHA1, {"applicationDomain": "a.example.com", "applicationIngressClassName": "nginx"})
         self.assertEqual(convert("v1alpha1_to_v1", obj), dict(obj, apiVersion=V1))

@@ -139,6 +139,119 @@ func TestDecode_DefaultsAndRefusals(t *testing.T) {
 	}
 }
 
+// TestDecode_RequiredPermission: both fields are read, an omitted group is the core group, and a
+// permission the schema would refuse is an error that names the object.
+func TestDecode_RequiredPermission(t *testing.T) {
+	t.Parallel()
+
+	plain, err := Decode(authenticatorObject("shop", "app", 0, "app.example.com"))
+	if err != nil || plain.RequiredPermission != nil || plain.RequiredAccess != nil || plain.restricted() {
+		t.Fatalf("an object without the fields: %+v, %v", plain, err)
+	}
+
+	obj := authenticatorObject("shop", "app", 0, "app.example.com")
+	spec := obj.Object["spec"].(map[string]any)
+	spec["requiredPermission"] = map[string]any{"resource": "applications", "verb": "update", "group": "deckhouse.io", "name": "my-app", "subresource": "status"}
+	spec["requiredAccess"] = map[string]any{"scope": "Namespace"}
+	a, err := Decode(obj)
+	if err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+	want := Permission{Group: "deckhouse.io", Resource: "applications", Verb: "update", Subresource: "status", Name: "my-app"}
+	if a.RequiredPermission == nil || *a.RequiredPermission != want || a.RequiredAccess == nil || !a.restricted() {
+		t.Errorf("decoded: %+v, %v", a.RequiredPermission, a.RequiredAccess)
+	}
+
+	// The scope is the reconciler's: a stored object that carries one does not set it.
+	obj = authenticatorObject("shop", "app", 0, "app.example.com")
+	obj.Object["spec"].(map[string]any)["requiredPermission"] = map[string]any{"resource": "pods", "verb": "get", "clusterScoped": true}
+	if a, err := Decode(obj); err != nil || a.RequiredPermission.ClusterScoped {
+		t.Errorf("clusterScoped from the object: %+v, %v", a.RequiredPermission, err)
+	}
+
+	// Each field alone makes the object restricted.
+	obj = authenticatorObject("shop", "app", 0, "app.example.com")
+	obj.Object["spec"].(map[string]any)["requiredPermission"] = map[string]any{"resource": "pods", "verb": "get"}
+	if a, err := Decode(obj); err != nil || !a.restricted() || a.RequiredPermission.Group != "" {
+		t.Errorf("requiredPermission alone: %+v, %v", a, err)
+	}
+	obj = authenticatorObject("shop", "app", 0, "app.example.com")
+	obj.Object["spec"].(map[string]any)["requiredAccess"] = map[string]any{"scope": "Namespace"}
+	if a, err := Decode(obj); err != nil || !a.restricted() {
+		t.Errorf("requiredAccess alone: %+v, %v", a, err)
+	}
+	// The schema counts characters: 253 letters of two bytes each are a valid name.
+	obj = authenticatorObject("shop", "app", 0, "app.example.com")
+	obj.Object["spec"].(map[string]any)["requiredPermission"] = map[string]any{"resource": "pods", "verb": "get", "name": strings.Repeat("\u044f", 253)}
+	if _, err := Decode(obj); err != nil {
+		t.Errorf("a name of 253 characters in 506 bytes: %v", err)
+	}
+
+	for name, permission := range map[string]map[string]any{
+		"no verb":                     {"resource": "pods"},
+		"no resource":                 {"verb": "get"},
+		"a verb in capitals":          {"resource": "pods", "verb": "GET"},
+		"a wildcard verb":             {"resource": "pods", "verb": "*"},
+		"a wildcard resource":         {"resource": "*", "verb": "get"},
+		"a resource with a slash":     {"resource": "pods/log", "verb": "get"},
+		"a subresource with a slash":  {"resource": "pods", "subresource": "a/b", "verb": "get"},
+		"a resource with its group":   {"resource": "applications.deckhouse.io", "verb": "get"},
+		"a subresource with a dot":    {"resource": "pods", "subresource": "a.b", "verb": "get"},
+		"a wildcard group":            {"resource": "pods", "verb": "get", "group": "*"},
+		"a group in capitals":         {"resource": "pods", "verb": "get", "group": "Apps"},
+		"a name of 254":               {"resource": "pods", "verb": "get", "name": strings.Repeat("a", 254)},
+		"a name of 254 characters":    {"resource": "pods", "verb": "get", "name": strings.Repeat("\u044f", 254)},
+		"a permission of other shape": {"resource": []any{"pods"}, "verb": "get"},
+	} {
+		obj := authenticatorObject("shop", "app", 0, "app.example.com")
+		obj.Object["spec"].(map[string]any)["requiredPermission"] = permission
+		if _, err := Decode(obj); err == nil || !strings.Contains(err.Error(), "shop/app") {
+			t.Errorf("%s: error %v, want one that names the object", name, err)
+		}
+	}
+}
+
+// TestPermission_NamesNamespace: a permission on the namespace of the object is reviewed there only
+// for the requests the API server authorizes in that namespace, the ones with the name in the path.
+func TestPermission_NamesNamespace(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		permission Permission
+		want       bool
+	}{
+		{name: "get", permission: Permission{Resource: "namespaces", Verb: "get", Name: "shop"}, want: true},
+		{name: "create", permission: Permission{Resource: "namespaces", Verb: "create", Name: "shop"}, want: true},
+		{name: "update", permission: Permission{Resource: "namespaces", Verb: "update", Name: "shop"}, want: true},
+		{name: "patch", permission: Permission{Resource: "namespaces", Verb: "patch", Name: "shop"}, want: true},
+		{name: "delete", permission: Permission{Resource: "namespaces", Verb: "delete", Name: "shop"}, want: true},
+		{name: "watch by the prefix", permission: Permission{Resource: "namespaces", Verb: "watch", Name: "shop"}, want: true},
+		{name: "proxy by the prefix", permission: Permission{Resource: "namespaces", Verb: "proxy", Name: "shop"}, want: true},
+		{name: "status", permission: Permission{Resource: "namespaces", Subresource: "status", Verb: "update", Name: "shop"}, want: true},
+		{name: "finalize", permission: Permission{Resource: "namespaces", Subresource: "finalize", Verb: "update", Name: "shop"}, want: true},
+		{name: "watch of status", permission: Permission{Resource: "namespaces", Subresource: "status", Verb: "watch", Name: "shop"}, want: true},
+		{name: "list by a field selector", permission: Permission{Resource: "namespaces", Verb: "list", Name: "shop"}},
+		{name: "deletecollection", permission: Permission{Resource: "namespaces", Verb: "deletecollection", Name: "shop"}},
+		{name: "a verb no request has", permission: Permission{Resource: "namespaces", Verb: "use", Name: "shop"}},
+		{name: "proxy of status", permission: Permission{Resource: "namespaces", Subresource: "status", Verb: "proxy", Name: "shop"}},
+		{name: "a subresource the path makes a resource", permission: Permission{Resource: "namespaces", Subresource: "pods", Verb: "get", Name: "shop"}},
+		{name: "another namespace", permission: Permission{Resource: "namespaces", Verb: "get", Name: "other"}},
+		{name: "no name", permission: Permission{Resource: "namespaces", Verb: "get"}},
+		{name: "another group", permission: Permission{Group: "example.com", Resource: "namespaces", Verb: "get", Name: "shop"}},
+		{name: "another resource", permission: Permission{Resource: "nodes", Verb: "get", Name: "shop"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := tt.permission.namesNamespace("shop"); got != tt.want {
+				t.Errorf("namesNamespace(%+v) = %v, want %v", tt.permission, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestParseSettings(t *testing.T) {
 	t.Parallel()
 

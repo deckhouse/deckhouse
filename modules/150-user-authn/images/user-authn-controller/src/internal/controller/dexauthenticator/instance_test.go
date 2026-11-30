@@ -207,6 +207,41 @@ func TestPodStatus_AnswerBehindTheWantedGeneration(t *testing.T) {
 	}
 }
 
+// TestPodStatus_Supports: the fields every pod asked applies; a pod of an older image reports none.
+func TestPodStatus_Supports(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int64
+	both := statusServer(t, &calls, http.StatusOK, `{"generation":5,"clients":1,"failed":[],"supports":["requiredPermission","requiredAccess"]}`)
+	one := statusServer(t, &calls, http.StatusOK, `{"generation":5,"clients":1,"failed":[],"supports":["requiredPermission"]}`)
+	old := statusServer(t, &calls, http.StatusOK, `{"generation":5,"clients":1,"failed":[]}`)
+
+	for _, tc := range []struct {
+		name                  string
+		pods                  []string
+		permission, namespace bool
+	}{
+		{"every pod applies both", []string{both.URL, both.URL}, true, true},
+		{"a pod applies one", []string{both.URL, one.URL}, true, false},
+		{"a pod of an older image", []string{both.URL, old.URL}, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var pods []client.Object
+			for i, url := range tc.pods {
+				pods = append(pods, instancePod(fmt.Sprintf("pod-%d", i), naming.UserAuthenticatorInstance, url, corev1.PodRunning))
+			}
+			got, err := newTestPodStatus(t, pods...).Loaded(t.Context(), naming.UserAuthenticatorInstance, 0)
+			if err != nil {
+				t.Fatalf("Loaded: %v", err)
+			}
+			if got.supports(fieldRequiredPermission) != tc.permission || got.supports(fieldRequiredPermission, fieldRequiredAccess) != (tc.permission && tc.namespace) {
+				t.Errorf("supports = %v", got.Supports)
+			}
+		})
+	}
+}
+
 func TestPodStatus_InstanceThatHasLoadedNothing(t *testing.T) {
 	t.Parallel()
 

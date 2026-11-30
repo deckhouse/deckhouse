@@ -1902,6 +1902,11 @@ alerts:
         - `ClientNotCreated`: The module cannot register the application in Dex. The message gives the reason.
         - `ForeignObject`: The namespace has a Service, an Ingress or an HTTPRoute with a name the module needs. Rename or delete it.
         - `ObjectsNotWritten`: The API server refused the Service or a route of the object, for example by an admission policy. The message gives its answer.
+        - `NamespaceAccessUnavailable`: The object sets `requiredAccess`, and the cluster has no permission-browser API to check it with. The API needs the [`enableMultiTenancy`](https://deckhouse.io/modules/user-authz/configuration.html#parameters-enablemultitenancy) setting of the `user-authz` module. Nobody is let in through the object. Remove the field, or turn the setting on.
+        - `ProjectNotFound`: `requiredAccess` has the scope `Project`, and the project of the namespace of the object is not found: it is deleted, or the `multitenancy-manager` module is disabled. Nobody is let in through the object. Restore the project, or change `requiredAccess`.
+        - `RequiredAccessNotResolved`: None of the namespaces or projects of `requiredAccess` gives access. Nobody is let in through the object. Fix the list, `status.requiredAccess.unresolved` shows the items that give no access.
+        - `RequiredAccessTooLarge`: The namespaces and projects of `requiredAccess` come to more than 1000 namespaces, more than dex-authenticator checks for one object. Nobody is let in through the object. List fewer projects or namespaces.
+        - `PermissionScopeUnknown`: The Kubernetes API does not tell whether the resource of `requiredPermission` is cluster-wide, because the API of its group does not answer. Check the APIService of the group with `d8 k get apiservices`.
         - `NamespaceShareFull`: The condition has the reason `TableFull`: the namespace has as many DexAuthenticator objects as one namespace may have. Delete the ones that are no longer needed.
       summary: |
         The DexAuthenticator {{ $labels.dex_authenticator_namespace }}/{{ $labels.dex_authenticator_name }} is not served, the reason is {{ $labels.reason }}.
@@ -6328,7 +6333,7 @@ alerts:
       module: user-authn
       edition: ce
       description: |-
-        For more than 3 minutes, the pod `{{ $labels.pod }}` of the shared dex-authenticator instance `{{ $labels.instance_name }}` has not reached a Redis that holds the sessions: neither the Redis in its pod nor that of the other pod answers. The pod answers 503 to every request whose session it cannot find. Signing in again does not help, since the session cookie is kept. Sessions come back once a Redis answers again.
+        For more than 3 minutes, the pod `{{ $labels.pod }}` of the shared dex-authenticator instance `{{ $labels.instance_name }}` cannot reach a Redis that holds the sessions: neither the Redis in its pod nor the Redis in the other pod responds. The pod answers 503 to every request whose session it cannot find. Signing in again does not help because the session cookie is kept. Sessions come back once a Redis answers again.
 
         Check the Redis containers of both pods of the instance and the log of this pod:
 

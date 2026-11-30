@@ -15,8 +15,10 @@
 # limitations under the License.
 
 # Runs before and after a suite, even when it fails: starts the controller replicas a
-# killed destructive test left stopped, restores the settings of every ModuleConfig a test
-# changed with mc-settings.sh and could not restore itself, then the `spec.enabled` value
+# killed destructive test left stopped, creates again the access-reviews ClusterRoleBinding
+# of the shared dex-authenticator a killed destructive test left deleted, restores the
+# settings of every ModuleConfig a test changed with mc-settings.sh and could not restore
+# itself, then the `spec.enabled` value
 # that ensure-module.sh changed (with testing/e2e/lib/module-enabled.sh), and deletes the
 # leftovers of the suite. Every restore is attempted even when another one fails. When one
 # fails, the script fails and keeps its records in E2E_STATE_DIR for a repeated run; the
@@ -34,7 +36,7 @@ rc=0
 delete_leftovers() {
   local kind names
   for kind in users.deckhouse.io groups.deckhouse.io useroperations.deckhouse.io dexproviders.deckhouse.io \
-    dexproviderchecks.deckhouse.io clusterrolebindings.rbac.authorization.k8s.io; do
+    dexproviderchecks.deckhouse.io clusterrolebindings.rbac.authorization.k8s.io clusterroles.rbac.authorization.k8s.io; do
     names="$(kubectl get "${kind}" -o name 2>/dev/null | grep '/e2e-authn-' || true)"
     if [[ -n "${names}" ]]; then
       echo "Deleting leftovers: ${names//$'\n'/ }"
@@ -49,6 +51,9 @@ delete_leftovers() {
 # The restores need the records of the state directory; the leftovers are deleted without them.
 if [[ -d "${state_dir}" ]]; then
   bash "${script_dir}/controller-replicas.sh" restore || rc=1
+  # The right of the shared dex-authenticator to ask the access reviews, which a killed destructive
+  # case left deleted.
+  bash "${script_dir}/access-reviews-binding.sh" restore || rc=1
 
   for spec_file in "${state_dir}"/*.spec.json; do
     [[ -e "${spec_file}" ]] || continue

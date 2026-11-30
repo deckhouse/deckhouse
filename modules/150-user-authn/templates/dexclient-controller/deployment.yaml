@@ -81,6 +81,11 @@ spec:
         - name: REFERENCE_GRANTS
           value: "true"
   {{- end }}
+  {{- if .Values.global.enabledModules | has "multitenancy-manager" }}
+        # requiredAccess of DexAuthenticator objects reads the Projects of multitenancy-manager.
+        - name: MULTITENANCY_PROJECTS
+          value: "true"
+  {{- end }}
         ports:
         - containerPort: 9090
           name: healthz

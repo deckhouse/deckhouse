@@ -9,7 +9,8 @@ spec:
     entry carries the main domain, class, sign-out URL and source ranges; one stored through
     v2alpha1 reads in v1 with the first application in spec and the rest in additionalApplications;
     one stored through v1alpha1 reads unchanged in v1. A DexProvider teamNameField changes case
-    between v1alpha1 (slug) and v1 (Slug).
+    between v1alpha1 (slug) and v1 (Slug). requiredPermission and requiredAccess stored through
+    v1alpha1 and v2alpha1 read intact in the other versions.
   concurrent: false
 
   catch:
@@ -51,6 +52,12 @@ spec:
         - description: Create DexAuthenticator e2e-authn-conv-v1alpha1 through v1alpha1
           create:
             file: manifests/dex-authenticator-v1alpha1.yaml
+        - description: Create DexAuthenticator e2e-authn-conv-rp-v1alpha1 with requiredPermission and requiredAccess through v1alpha1
+          create:
+            file: manifests/dex-authenticator-required-permission-v1alpha1.yaml
+        - description: Create DexAuthenticator e2e-authn-conv-rp-v2 with requiredPermission through v2alpha1
+          create:
+            file: manifests/dex-authenticator-required-permission-v2alpha1.yaml
         - description: Create disabled DexProvider e2e-authn-conv-github through v1alpha1
           create:
             file: manifests/dex-provider-v1alpha1.yaml
@@ -69,7 +76,7 @@ spec:
             timeout: 10m
             content: |
               set -e
-              for name in e2e-authn-conv-v1 e2e-authn-conv-v2 e2e-authn-conv-v1alpha1; do
+              for name in e2e-authn-conv-v1 e2e-authn-conv-v2 e2e-authn-conv-v1alpha1 e2e-authn-conv-rp-v1alpha1 e2e-authn-conv-rp-v2; do
                 bash ../../tests/common/scripts/delete-dex-authenticator.sh "${NS}" "${name}"
               done
 
@@ -143,6 +150,92 @@ spec:
                 applicationDomain: e2e-authn-conv-main.example.com
                 additionalApplications:
                   - domain: e2e-authn-conv-extra.example.com
+
+    - name: dex-authenticator-required-permission
+      description: >-
+        requiredPermission and requiredAccess stored through v1alpha1 read intact in v1 and
+        v2alpha1, and stored through v2alpha1 read intact in v1 and v1alpha1, group defaulted to the core group
+      try:
+        - description: Assert the v1 view of e2e-authn-conv-rp-v1alpha1
+          assert:
+            resource:
+              apiVersion: deckhouse.io/v1
+              kind: DexAuthenticator
+              metadata:
+                name: e2e-authn-conv-rp-v1alpha1
+              spec:
+                applicationDomain: e2e-authn-conv-rp-old.example.com
+                requiredPermission:
+                  group: deckhouse.io
+                  resource: applications
+                  subresource: status
+                  verb: update
+                  name: e2e-authn-conv-app
+                requiredAccess:
+                  scope: Namespaces
+                  namespaces:
+                    - e2e-authn-conv-ns-a
+                    - e2e-authn-conv-ns-b
+        - description: Assert the v2alpha1 view of e2e-authn-conv-rp-v1alpha1
+          assert:
+            resource:
+              apiVersion: deckhouse.io/v2alpha1
+              kind: DexAuthenticator
+              metadata:
+                name: e2e-authn-conv-rp-v1alpha1
+              spec:
+                applications:
+                  - domain: e2e-authn-conv-rp-old.example.com
+                requiredPermission:
+                  group: deckhouse.io
+                  resource: applications
+                  subresource: status
+                  verb: update
+                  name: e2e-authn-conv-app
+                requiredAccess:
+                  scope: Namespaces
+                  namespaces:
+                    - e2e-authn-conv-ns-a
+                    - e2e-authn-conv-ns-b
+        - description: Assert the v1 view of e2e-authn-conv-rp-v2
+          assert:
+            resource:
+              apiVersion: deckhouse.io/v1
+              kind: DexAuthenticator
+              metadata:
+                name: e2e-authn-conv-rp-v2
+              spec:
+                (applications == null): true
+                applicationDomain: e2e-authn-conv-rp-v2-main.example.com
+                additionalApplications:
+                  - domain: e2e-authn-conv-rp-v2-extra.example.com
+                requiredPermission:
+                  group: ""
+                  resource: configmaps
+                  verb: get
+                  (name == null): true
+                  (subresource == null): true
+                requiredAccess:
+                  scope: Projects
+                  projects:
+                    - e2e-authn-conv-project
+        - description: Assert the v1alpha1 view of e2e-authn-conv-rp-v2
+          assert:
+            resource:
+              apiVersion: deckhouse.io/v1alpha1
+              kind: DexAuthenticator
+              metadata:
+                name: e2e-authn-conv-rp-v2
+              spec:
+                applicationDomain: e2e-authn-conv-rp-v2-main.example.com
+                requiredPermission:
+                  group: ""
+                  resource: configmaps
+                  verb: get
+                requiredAccess:
+                  scope: Projects
+                  projects:
+                    - e2e-authn-conv-project
 
     - name: dex-provider-conversion
       description: The case of DexProvider teamNameField changes between v1alpha1 and v1

@@ -93,7 +93,7 @@ spec:
                   description: |-
                     Conditions of the object.
 
-                    The `Served` condition shows whether the dex-authenticator of the module serves the object on every domain set in the object. A new or changed object is served within a few minutes. If the status of the condition is `False`, `reason` is one of the following:
+                    The `Served` condition shows whether the dex-authenticator of the module serves the object on every domain set in the object. A new or changed object is served within seconds. While the pods of dex-authenticator cannot reach the API server, it takes a minute or two. If the status of the condition is `False`, `reason` is one of the following:
 
                     * `WaitingForInstance`: The object is not served yet.
                     * `HostConflict`: A domain of the object belongs to another DexAuthenticator. Change the domain, or the Ingress class if the domain is to be shared. The object is served on its other domains.
@@ -102,6 +102,12 @@ spec:
                     * `ForeignObject`: The namespace has a Service, Ingress or HTTPRoute with a name the module needs. Rename or delete it.
                     * `ObjectsNotWritten`: The API server refused to create the Service or a route of the object, for example, because of an admission policy. `message` gives the answer of the API server.
                     * `TableFull`: The limit of served DexAuthenticator objects is reached in the cluster or in the namespace. `message` gives the details.
+                    * `RequiredPermissionNotSupported`: Not every pod of dex-authenticator applies `requiredPermission` or `requiredAccess` yet, for example during an update of the module. A new object is not served. An object served before is served as it was before these fields were set.
+                    * `NamespaceAccessUnavailable`: `requiredAccess` is set, and the cluster has no permission-browser API to check it. Nobody is let in through the object.
+                    * `ProjectNotFound`: `requiredAccess` has the scope `Project`, and the project of the namespace of the object is not found. Nobody is let in through the object.
+                    * `RequiredAccessNotResolved`: none of the namespaces or projects of `requiredAccess` gives access. Nobody is let in through the object.
+                    * `RequiredAccessTooLarge`: the namespaces and projects of `requiredAccess` come to more than 1000 namespaces in all. Nobody is let in through the object.
+                    * `PermissionScopeUnknown`: The Kubernetes API does not tell whether the resource of `requiredPermission` is cluster-wide, for example because the API of its group is unavailable. A new object is not served. An object served before is served as it was.
                   x-kubernetes-list-type: map
                   x-kubernetes-list-map-keys:
                     - type
@@ -132,6 +138,21 @@ spec:
                         type: integer
                         format: int64
                         description: Generation of the object that the condition was set for.
+                requiredAccess:
+                  type: object
+                  description: |-
+                    The namespaces `requiredAccess` is checked in, as the module resolved them.
+                  properties:
+                    namespaces:
+                      type: array
+                      description: Namespaces the check uses.
+                      items:
+                        type: string
+                    unresolved:
+                      type: array
+                      description: "Namespaces and projects of `requiredAccess` that give no access: they do not exist, are being deleted or are virtual projects."
+                      items:
+                        type: string
             spec:
               type: object
               required:
@@ -272,6 +293,109 @@ spec:
                     type: string
                     maxLength: 253
                     pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
+                requiredPermission:
+                  type: object
+                  required:
+                    - resource
+                    - verb
+                  description: |-
+                    Kubernetes permission the user must have to open the applications of the DexAuthenticator.
+
+                    It is checked by dex-authenticator with a SubjectAccessReview for the email of the user, all groups of the user, including those outside `allowedGroups`, and the `system:authenticated` group. A permission granted to `system:authenticated` lets in every signed-in user.
+
+                    For a namespaced resource, the permission is checked in the namespace of the DexAuthenticator. For a cluster-wide resource, such as `nodes`, the permission is checked for the whole cluster, as the Kubernetes API does. A role in the namespace of the DexAuthenticator does not grant it. The exception is `namespaces` with `name` equal to the namespace of the DexAuthenticator: the Kubernetes API checks a request to that namespace, to its `status` and to its `finalize` in the namespace itself, so a role there grants the permission. This holds for the verbs `get`, `create`, `update`, `patch`, `delete` and `watch`, and for `proxy` without a subresource. Any other verb, such as `list`, is checked for the whole cluster. A resource that the Kubernetes API does not serve, for example a resource of a disabled module, is checked as a cluster-wide resource.
+
+                    The owner of the DexAuthenticator sees whether a request of a user reaches the application, so the check tells the owner whether the user has the permission. For a cluster-wide resource, this shows the owner which users of the application have the permission in the whole cluster.
+
+                    Applies together with `allowedEmails`, `allowedGroups`, `allowedProviders` and `requiredAccess`. The user must pass all of them. Takes effect once the `Served` condition has the status `True`.
+                  x-doc-examples:
+                    - group: deckhouse.io
+                      resource: applications
+                      verb: update
+                      name: my-app
+                  properties:
+                    group:
+                      type: string
+                      default: ""
+                      maxLength: 253
+                      pattern: '^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$'
+                      description: API group of the resource. Empty for the core group, for example for `pods`.
+                    resource:
+                      type: string
+                      minLength: 1
+                      maxLength: 253
+                      pattern: '^[a-z0-9-]+$'
+                      description: Resource name in the plural, in lower case, for example `applications`. Specify a subresource in `subresource`.
+                    subresource:
+                      type: string
+                      maxLength: 253
+                      pattern: '^[a-z0-9-]*$'
+                      description: Subresource, for example `log` for `pods`.
+                    verb:
+                      type: string
+                      minLength: 1
+                      maxLength: 63
+                      pattern: '^[a-z]+$'
+                      description: Verb, for example `get` or `update`. Any verb of Kubernetes RBAC is accepted, including `use` and `impersonate`.
+                    name:
+                      type: string
+                      maxLength: 253
+                      description: Name of one object of the resource. Without it, the permission is checked for every object of the resource.
+                requiredAccess:
+                  type: object
+                  description: |-
+                    Lets in only the users who have access to the namespaces set by `scope`: through a RoleBinding in the namespace, a ClusterRoleBinding or a ClusterAuthorizationRule that covers it.
+
+                    Access through a group every user is in, such as `system:authenticated`, does not count.
+
+                    The namespaces the check uses are shown in `status.requiredAccess`. A namespace that is being deleted is not used. A new namespace of a project is used once the grants of the project are created in it.
+
+                    If the namespaces come to more than 1000 in all, nobody is let in, and the `Served` condition gets the status `False` with the reason `RequiredAccessTooLarge`.
+
+                    Works in the editions with the `user-authz` module and its `enableMultiTenancy` parameter enabled. Elsewhere, nobody is let in, and the `Served` condition gets the status `False` with the reason `NamespaceAccessUnavailable`.
+
+                    Applies together with the other access conditions. The user must pass all of them. Takes effect once the `Served` condition has the status `True`.
+                  x-kubernetes-validations:
+                    - rule: "(has(self.scope) ? self.scope : 'Namespace') == 'Namespaces' ? has(self.namespaces) : !has(self.namespaces)"
+                      message: "requiredAccess.namespaces is required with the scope Namespaces and not allowed with other scopes."
+                    - rule: "(has(self.scope) ? self.scope : 'Namespace') == 'Projects' ? has(self.projects) : !has(self.projects)"
+                      message: "requiredAccess.projects is required with the scope Projects and not allowed with other scopes."
+                  properties:
+                    scope:
+                      type: string
+                      enum: [Namespace, Project, Namespaces, Projects]
+                      default: Namespace
+                      description: |-
+                        The namespaces the user must have access to:
+
+                        * `Namespace`: the namespace of the DexAuthenticator.
+                        * `Project`: every namespace of the project the DexAuthenticator is in. Allowed only for a DexAuthenticator in a project; the virtual projects `deckhouse` and `default` do not count. If the project is not found later, for example because it is deleted or the `multitenancy-manager` module is disabled, nobody is let in, and the `Served` condition gets the status `False` with the reason `ProjectNotFound`.
+                        * `Namespaces`: at least one of the namespaces in `namespaces`.
+                        * `Projects`: every namespace of at least one of the projects in `projects`.
+
+                        When the namespaces of a project change, the check follows them.
+                    namespaces:
+                      type: array
+                      minItems: 1
+                      maxItems: 20
+                      x-kubernetes-list-type: set
+                      description: |-
+                        Namespaces for the `Namespaces` scope, at most 20. Required with it and not allowed with other scopes. A namespace that does not exist gives no access and is listed in `status.requiredAccess.unresolved`. To add a namespace to the list, the author of the change needs the permission to create DexAuthenticator objects in that namespace.
+                      items:
+                        type: string
+                        maxLength: 63
+                        pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
+                    projects:
+                      type: array
+                      minItems: 1
+                      maxItems: 20
+                      x-kubernetes-list-type: set
+                      description: |-
+                        Projects for the `Projects` scope, at most 20. Required with it and not allowed with other scopes. A project that does not exist or is virtual gives no access and is listed in `status.requiredAccess.unresolved`. To add a project to the list, the author of the change needs the permission to create DexAuthenticator objects in the main namespace of the project, which has the name of the project.
+                      items:
+                        type: string
+                        maxLength: 63
+                        pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
                 whitelistSourceRanges:
                   type: array
                   description: |
@@ -498,7 +622,7 @@ spec:
                   description: |-
                     Conditions of the object.
 
-                    The `Served` condition shows whether the dex-authenticator of the module serves the object on every domain set in the object. A new or changed object is served within a few minutes. If the status of the condition is `False`, `reason` is one of the following:
+                    The `Served` condition shows whether the dex-authenticator of the module serves the object on every domain set in the object. A new or changed object is served within seconds. While the pods of dex-authenticator cannot reach the API server, it takes a minute or two. If the status of the condition is `False`, `reason` is one of the following:
 
                     * `WaitingForInstance`: The object is not served yet.
                     * `HostConflict`: A domain of the object belongs to another DexAuthenticator. Change the domain, or the Ingress class if the domain is to be shared. The object is served on its other domains.
@@ -507,6 +631,12 @@ spec:
                     * `ForeignObject`: The namespace has a Service, Ingress or HTTPRoute with a name the module needs. Rename or delete it.
                     * `ObjectsNotWritten`: The API server refused to create the Service or a route of the object, for example, because of an admission policy. `message` gives the answer of the API server.
                     * `TableFull`: The limit of served DexAuthenticator objects is reached in the cluster or in the namespace. `message` gives the details.
+                    * `RequiredPermissionNotSupported`: Not every pod of dex-authenticator applies `requiredPermission` or `requiredAccess` yet, for example during an update of the module. A new object is not served. An object served before is served as it was before these fields were set.
+                    * `NamespaceAccessUnavailable`: `requiredAccess` is set, and the cluster has no permission-browser API to check it. Nobody is let in through the object.
+                    * `ProjectNotFound`: `requiredAccess` has the scope `Project`, and the project of the namespace of the object is not found. Nobody is let in through the object.
+                    * `RequiredAccessNotResolved`: none of the namespaces or projects of `requiredAccess` gives access. Nobody is let in through the object.
+                    * `RequiredAccessTooLarge`: the namespaces and projects of `requiredAccess` come to more than 1000 namespaces in all. Nobody is let in through the object.
+                    * `PermissionScopeUnknown`: The Kubernetes API does not tell whether the resource of `requiredPermission` is cluster-wide, for example because the API of its group is unavailable. A new object is not served. An object served before is served as it was.
                   x-kubernetes-list-type: map
                   x-kubernetes-list-map-keys:
                     - type
@@ -537,6 +667,21 @@ spec:
                         type: integer
                         format: int64
                         description: Generation of the object that the condition was set for.
+                requiredAccess:
+                  type: object
+                  description: |-
+                    The namespaces `requiredAccess` is checked in, as the module resolved them.
+                  properties:
+                    namespaces:
+                      type: array
+                      description: Namespaces the check uses.
+                      items:
+                        type: string
+                    unresolved:
+                      type: array
+                      description: "Namespaces and projects of `requiredAccess` that give no access: they do not exist, are being deleted or are virtual projects."
+                      items:
+                        type: string
             spec:
               type: object
               required:
@@ -690,6 +835,109 @@ spec:
                     type: string
                     maxLength: 253
                     pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
+                requiredPermission:
+                  type: object
+                  required:
+                    - resource
+                    - verb
+                  description: |-
+                    Kubernetes permission the user must have to open the applications of the DexAuthenticator.
+
+                    It is checked by dex-authenticator with a SubjectAccessReview for the email of the user, all groups of the user, including those outside `allowedGroups`, and the `system:authenticated` group. A permission granted to `system:authenticated` lets in every signed-in user.
+
+                    For a namespaced resource, the permission is checked in the namespace of the DexAuthenticator. For a cluster-wide resource, such as `nodes`, the permission is checked for the whole cluster, as the Kubernetes API does. A role in the namespace of the DexAuthenticator does not grant it. The exception is `namespaces` with `name` equal to the namespace of the DexAuthenticator: the Kubernetes API checks a request to that namespace, to its `status` and to its `finalize` in the namespace itself, so a role there grants the permission. This holds for the verbs `get`, `create`, `update`, `patch`, `delete` and `watch`, and for `proxy` without a subresource. Any other verb, such as `list`, is checked for the whole cluster. A resource that the Kubernetes API does not serve, for example a resource of a disabled module, is checked as a cluster-wide resource.
+
+                    The owner of the DexAuthenticator sees whether a request of a user reaches the application, so the check tells the owner whether the user has the permission. For a cluster-wide resource, this shows the owner which users of the application have the permission in the whole cluster.
+
+                    Applies together with `allowedEmails`, `allowedGroups`, `allowedProviders` and `requiredAccess`. The user must pass all of them. Takes effect once the `Served` condition has the status `True`.
+                  x-doc-examples:
+                    - group: deckhouse.io
+                      resource: applications
+                      verb: update
+                      name: my-app
+                  properties:
+                    group:
+                      type: string
+                      default: ""
+                      maxLength: 253
+                      pattern: '^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$'
+                      description: API group of the resource. Empty for the core group, for example for `pods`.
+                    resource:
+                      type: string
+                      minLength: 1
+                      maxLength: 253
+                      pattern: '^[a-z0-9-]+$'
+                      description: Resource name in the plural, in lower case, for example `applications`. Specify a subresource in `subresource`.
+                    subresource:
+                      type: string
+                      maxLength: 253
+                      pattern: '^[a-z0-9-]*$'
+                      description: Subresource, for example `log` for `pods`.
+                    verb:
+                      type: string
+                      minLength: 1
+                      maxLength: 63
+                      pattern: '^[a-z]+$'
+                      description: Verb, for example `get` or `update`. Any verb of Kubernetes RBAC is accepted, including `use` and `impersonate`.
+                    name:
+                      type: string
+                      maxLength: 253
+                      description: Name of one object of the resource. Without it, the permission is checked for every object of the resource.
+                requiredAccess:
+                  type: object
+                  description: |-
+                    Lets in only the users who have access to the namespaces set by `scope`: through a RoleBinding in the namespace, a ClusterRoleBinding or a ClusterAuthorizationRule that covers it.
+
+                    Access through a group every user is in, such as `system:authenticated`, does not count.
+
+                    The namespaces the check uses are shown in `status.requiredAccess`. A namespace that is being deleted is not used. A new namespace of a project is used once the grants of the project are created in it.
+
+                    If the namespaces come to more than 1000 in all, nobody is let in, and the `Served` condition gets the status `False` with the reason `RequiredAccessTooLarge`.
+
+                    Works in the editions with the `user-authz` module and its `enableMultiTenancy` parameter enabled. Elsewhere, nobody is let in, and the `Served` condition gets the status `False` with the reason `NamespaceAccessUnavailable`.
+
+                    Applies together with the other access conditions. The user must pass all of them. Takes effect once the `Served` condition has the status `True`.
+                  x-kubernetes-validations:
+                    - rule: "(has(self.scope) ? self.scope : 'Namespace') == 'Namespaces' ? has(self.namespaces) : !has(self.namespaces)"
+                      message: "requiredAccess.namespaces is required with the scope Namespaces and not allowed with other scopes."
+                    - rule: "(has(self.scope) ? self.scope : 'Namespace') == 'Projects' ? has(self.projects) : !has(self.projects)"
+                      message: "requiredAccess.projects is required with the scope Projects and not allowed with other scopes."
+                  properties:
+                    scope:
+                      type: string
+                      enum: [Namespace, Project, Namespaces, Projects]
+                      default: Namespace
+                      description: |-
+                        The namespaces the user must have access to:
+
+                        * `Namespace`: the namespace of the DexAuthenticator.
+                        * `Project`: every namespace of the project the DexAuthenticator is in. Allowed only for a DexAuthenticator in a project; the virtual projects `deckhouse` and `default` do not count. If the project is not found later, for example because it is deleted or the `multitenancy-manager` module is disabled, nobody is let in, and the `Served` condition gets the status `False` with the reason `ProjectNotFound`.
+                        * `Namespaces`: at least one of the namespaces in `namespaces`.
+                        * `Projects`: every namespace of at least one of the projects in `projects`.
+
+                        When the namespaces of a project change, the check follows them.
+                    namespaces:
+                      type: array
+                      minItems: 1
+                      maxItems: 20
+                      x-kubernetes-list-type: set
+                      description: |-
+                        Namespaces for the `Namespaces` scope, at most 20. Required with it and not allowed with other scopes. A namespace that does not exist gives no access and is listed in `status.requiredAccess.unresolved`. To add a namespace to the list, the author of the change needs the permission to create DexAuthenticator objects in that namespace.
+                      items:
+                        type: string
+                        maxLength: 63
+                        pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
+                    projects:
+                      type: array
+                      minItems: 1
+                      maxItems: 20
+                      x-kubernetes-list-type: set
+                      description: |-
+                        Projects for the `Projects` scope, at most 20. Required with it and not allowed with other scopes. A project that does not exist or is virtual gives no access and is listed in `status.requiredAccess.unresolved`. To add a project to the list, the author of the change needs the permission to create DexAuthenticator objects in the main namespace of the project, which has the name of the project.
+                      items:
+                        type: string
+                        maxLength: 63
+                        pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
                 podMetadata:
                   type: object
                   description: |-

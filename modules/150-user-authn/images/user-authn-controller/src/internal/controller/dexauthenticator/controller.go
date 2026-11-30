@@ -242,11 +242,13 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 		}
 		return reconcile.Result{}, r.setServed(ctx, obj, metav1.ConditionFalse, entry.Reason, entry.Message)
 	}
-	if entry.Reason == ReasonTableFull {
-		// The record the object asks for did not fit, and the object stays on the record it has.
-		// Its objects were made for that record: they stay as they are, since making them anew
-		// from the object as it is now would take away the routes of what it no longer names and
-		// give none to what the record does not have.
+	if entry.Reason == ReasonTableFull || entry.IsPrevious {
+		// The object stays on the record it has: the record it asks for did not fit, or the object
+		// as it is now cannot be served (its checks are not applied yet, the scope of its permission
+		// is not known). Its objects were made for that record: they stay as they are, since making
+		// them anew from the object as it is now would take away the routes of what it no longer
+		// names and give none to what the record does not have, and would give the Dex client the
+		// allowed users of the object as it is now without the checks the record lacks.
 		return reconcile.Result{}, r.setServed(ctx, obj, metav1.ConditionFalse, entry.Reason, entry.Message)
 	}
 
@@ -319,6 +321,9 @@ func (r *Reconciler) apply(ctx context.Context, obj *unstructured.Unstructured, 
 		return reconcile.Result{}, r.setServed(ctx, obj, metav1.ConditionFalse, entry.Reason, entry.Message)
 	}
 	message := fmt.Sprintf("The %s instance serves the object.", entry.Instance)
+	if entry.Warning != "" {
+		message += " " + entry.Warning
+	}
 	return reconcile.Result{}, r.setServed(ctx, obj, metav1.ConditionTrue, ReasonServed, message)
 }
 

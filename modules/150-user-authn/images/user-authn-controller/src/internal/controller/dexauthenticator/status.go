@@ -21,6 +21,7 @@ import (
 	"fmt"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -62,8 +63,9 @@ func (r *Reconciler) setServed(ctx context.Context, obj *unstructured.Unstructur
 		ObservedGeneration: obj.GetGeneration(),
 	})
 	key := client.ObjectKeyFromObject(obj)
-	if !changed {
-		r.observeServed(key, status, reason)
+	access, accessChanged := r.accessStatus(obj)
+	if !changed && !accessChanged {
+		r.observeServed(key, isModuleObject(obj), status, reason)
 		return nil
 	}
 
@@ -71,10 +73,15 @@ func (r *Reconciler) setServed(ctx context.Context, obj *unstructured.Unstructur
 	if err := unstructured.SetNestedSlice(updated.Object, controller.ConditionItems(conditions), "status", "conditions"); err != nil {
 		return fmt.Errorf("set the conditions of DexAuthenticator %s/%s: %w", obj.GetNamespace(), obj.GetName(), err)
 	}
+	if access == nil {
+		unstructured.RemoveNestedField(updated.Object, "status", "requiredAccess")
+	} else if err := unstructured.SetNestedField(updated.Object, access, "status", "requiredAccess"); err != nil {
+		return fmt.Errorf("set status.requiredAccess of DexAuthenticator %s/%s: %w", obj.GetNamespace(), obj.GetName(), err)
+	}
 	if err := r.client.Status().Update(ctx, updated); err != nil {
 		return fmt.Errorf("update the status of DexAuthenticator %s/%s: %w", obj.GetNamespace(), obj.GetName(), err)
 	}
-	r.observeServed(key, status, reason)
+	r.observeServed(key, isModuleObject(obj), status, reason)
 
 	// Waiting for the instance is how every object starts; it is not worth an Event.
 	if r.recorder != nil && status != metav1.ConditionTrue && reason != wasReason && reason != ReasonWaitingForInstance {
@@ -86,7 +93,7 @@ func (r *Reconciler) setServed(ctx context.Context, obj *unstructured.Unstructur
 // observeServed keeps the metric of the objects that are not served in step with the condition
 // the object has: a condition that is already there is observed too, so that the series come
 // back after a start of the controller.
-func (r *Reconciler) observeServed(key types.NamespacedName, status metav1.ConditionStatus, reason string) {
+func (r *Reconciler) observeServed(key types.NamespacedName, module bool, status metav1.ConditionStatus, reason string) {
 	if status == metav1.ConditionTrue {
 		r.metrics.served(key)
 		return
@@ -97,5 +104,30 @@ func (r *Reconciler) observeServed(key types.NamespacedName, status metav1.Condi
 	if entry, known, _ := r.state.Entry(key); known && entry.Reason == reason {
 		reason = metricReason(entry)
 	}
-	r.metrics.notServedBecause(key, reason)
+	r.metrics.notServedBecause(key, originOf(module), reason)
+}
+
+// accessStatus returns status.requiredAccess the object is to have, as the table reconciler
+// resolved it for this very object, nil for none, and whether it differs from what the object has.
+func (r *Reconciler) accessStatus(obj *unstructured.Unstructured) (map[string]any, bool) {
+	var want map[string]any
+	if entry, known, _ := r.state.Entry(client.ObjectKeyFromObject(obj)); known && entry.UID == obj.GetUID() && entry.Access != nil {
+		namespaces := make([]any, 0, len(entry.Access.Namespaces))
+		for _, name := range entry.Access.Namespaces {
+			namespaces = append(namespaces, name)
+		}
+		want = map[string]any{"namespaces": namespaces}
+		if len(entry.Access.Unresolved) > 0 {
+			unresolved := make([]any, 0, len(entry.Access.Unresolved))
+			for _, name := range entry.Access.Unresolved {
+				unresolved = append(unresolved, name)
+			}
+			want["unresolved"] = unresolved
+		}
+	}
+	have, found, _ := unstructured.NestedMap(obj.Object, "status", "requiredAccess")
+	if want == nil {
+		return nil, found
+	}
+	return want, !found || !equality.Semantic.DeepEqual(have, want)
 }

@@ -30,6 +30,7 @@ import (
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/discovery"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -61,6 +62,9 @@ type Options struct {
 	// HTTPRoute objects of every namespace with a served DexAuthenticator the Service of its
 	// instance in d8-user-authn.
 	ReferenceGrants bool
+	// Projects tells that multitenancy-manager is enabled: requiredAccess with the scopes Project
+	// and Projects reads its Projects and the service RoleBindings of their grants, and watches them.
+	Projects bool
 }
 
 // Register wires the two reconcilers onto the manager.
@@ -70,7 +74,8 @@ type Options struct {
 // table of an instance); oauth2clients get, list, watch, create, update, delete in d8-user-authn;
 // services and ingresses, and httproutes with the Gateway API, get, list, watch, create, update,
 // delete cluster-wide; referencegrants list, watch, create, update, delete in d8-user-authn with
-// ReferenceGrants; events create, patch.
+// ReferenceGrants; namespaces get, list, watch; projects (deckhouse.io) and rolebindings get, list,
+// watch with Projects; events create, patch.
 func Register(mgr manager.Manager, opts Options) error {
 	metrics, err := NewMetrics(ctrlmetrics.Registry)
 	if err != nil {
@@ -84,11 +89,21 @@ func Register(mgr manager.Manager, opts Options) error {
 	legacy := migration.NewDexAuthenticatorLegacy(mgr.GetClient(), mgr.GetAPIReader(), log.WithName("legacy"))
 	tables := NewTableReconciler(mgr.GetClient(), mgr.GetAPIReader(), log.WithName("table"), state, events, metrics, legacy, opts.GatewayAPI)
 	tables.referenceGrants = opts.ReferenceGrants
+	discoveryClient, err := discovery.NewDiscoveryClientForConfig(mgr.GetConfig())
+	if err != nil {
+		return fmt.Errorf("build the discovery client: %w", err)
+	}
+	tables.namespaceAccess = NewNamespaceAccessAPI(discoveryClient)
+	tables.scopes = NewResourceScopes(discoveryClient)
+	tables.projects = NewProjectReader(mgr.GetClient(), opts.Projects)
+	tables.watchProjects = opts.Projects
+	instances := NewPodStatus(mgr.GetClient())
+	tables.instances = instances
 	if err := tables.SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("setup dexauthenticator table controller: %w", err)
 	}
 
-	objects := New(mgr.GetClient(), mgr.GetAPIReader(), mgr.GetEventRecorder(recorderName), log, state, NewPodStatus(mgr.GetClient()), metrics, legacy, opts.GatewayAPI)
+	objects := New(mgr.GetClient(), mgr.GetAPIReader(), mgr.GetEventRecorder(recorderName), log, state, instances, metrics, legacy, opts.GatewayAPI)
 	if err := objects.SetupWithManager(mgr, events); err != nil {
 		return fmt.Errorf("setup dexauthenticator controller: %w", err)
 	}
@@ -163,6 +178,17 @@ func InformerCacheByObject(opts Options) map[client.Object]cache.ByObject {
 	if opts.GatewayAPI {
 		byObject[controller.Object(HTTPRouteGVK)] = managedEverywhere
 	}
+	if opts.Projects {
+		// Only the service RoleBindings multitenancy-manager fans the grants of projects out to, by
+		// their metadata: whether a namespace of a project has them is all requiredAccess reads.
+		bindings := &metav1.PartialObjectMetadata{}
+		bindings.SetGroupVersionKind(rbacRoleBindingGVK)
+		byObject[bindings] = cache.ByObject{
+			Namespaces: map[string]cache.Config{cache.AllNamespaces: {
+				LabelSelector: labels.SelectorFromSet(labels.Set{projectHeritageLabel: projectHeritageValue}),
+			}},
+		}
+	}
 	if opts.ReferenceGrants {
 		byObject[controller.Object(ReferenceGrantGVK)] = cache.ByObject{
 			Namespaces: map[string]cache.Config{naming.DexNamespace: {
@@ -228,6 +254,32 @@ func (r *TableReconciler) SetupWithManager(mgr manager.Manager) error {
 	if r.gatewayAPI {
 		b = b.Watches(controller.Object(HTTPRouteGVK), enqueue, deletedRoute)
 	}
+	// requiredAccess: a namespace it names, or one of a project it names, that comes, goes, starts
+	// being deleted or changes its project, and with multitenancy-manager a project it names that
+	// changes and a service RoleBinding of the grants of such a project.
+	namespaces := &metav1.PartialObjectMetadata{}
+	namespaces.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("Namespace"))
+	b = b.Watches(namespaces, handler.EnqueueRequestsFromMapFunc(r.mapNamespace), builder.OnlyMetadata,
+		builder.WithPredicates(namespaceMembershipChanged()))
+	if r.watchProjects {
+		b = b.Watches(controller.Object(ProjectGVK), handler.EnqueueRequestsFromMapFunc(func(_ context.Context, obj client.Object) []reconcile.Request {
+			if !r.refs.project(obj.GetName()) {
+				return nil
+			}
+			return []reconcile.Request{tablesRequest}
+		}))
+		bindings := &metav1.PartialObjectMetadata{}
+		bindings.SetGroupVersionKind(rbacRoleBindingGVK)
+		b = b.Watches(bindings, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, obj client.Object) []reconcile.Request {
+			if !r.refs.project(obj.GetLabels()[projectLabel]) {
+				return nil
+			}
+			return []reconcile.Request{tablesRequest}
+		}), builder.OnlyMetadata, builder.WithPredicates(predicate.Funcs{
+			// Only whether a binding is there counts, not what it grants.
+			UpdateFunc: func(event.UpdateEvent) bool { return false },
+		}))
+	}
 	if r.referenceGrants {
 		b = b.Watches(controller.Object(ReferenceGrantGVK), enqueue, builder.WithPredicates(predicate.Funcs{
 			CreateFunc: func(event.CreateEvent) bool { return false },
@@ -241,6 +293,29 @@ func (r *TableReconciler) SetupWithManager(mgr manager.Manager) error {
 		}))
 	}
 	return b.Complete(r)
+}
+
+// mapNamespace builds the tables again for a namespace requiredAccess of an object refers to: by its
+// name, or as a namespace of a project it names.
+func (r *TableReconciler) mapNamespace(_ context.Context, obj client.Object) []reconcile.Request {
+	if !r.refs.namespace(obj.GetName(), obj.GetLabels()[projectLabel]) {
+		return nil
+	}
+	return []reconcile.Request{tablesRequest}
+}
+
+// namespaceMembershipChanged lets through a namespace that is created or deleted, starts being
+// deleted or moves to another project: what requiredAccess reads of a namespace. The handler maps the
+// new object only; a namespace that leaves a project changes the status of the project, and the event
+// of the project builds the tables again.
+func namespaceMembershipChanged() predicate.Predicate {
+	return predicate.Funcs{
+		UpdateFunc: func(e event.UpdateEvent) bool {
+			oldProject, newProject := e.ObjectOld.GetLabels()[projectLabel], e.ObjectNew.GetLabels()[projectLabel]
+			startsDeleting := e.ObjectOld.GetDeletionTimestamp() == nil && e.ObjectNew.GetDeletionTimestamp() != nil
+			return oldProject != newProject || startsDeleting
+		},
+	}
 }
 
 // mapObject maps a Service, an Ingress or an HTTPRoute of the controller to its DexAuthenticator.

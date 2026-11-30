@@ -30,6 +30,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -70,11 +71,12 @@ const legacyRegistrySecret = "registry-dex-authenticator"
 type fakeInstances struct {
 	generation int64
 	failed     []string
+	supports   []string
 	err        error
 }
 
 func (f *fakeInstances) Loaded(context.Context, string, int64) (LoadStatus, error) {
-	return LoadStatus{Generation: f.generation, Failed: f.failed}, f.err
+	return LoadStatus{Generation: f.generation, Failed: f.failed, Supports: f.supports}, f.err
 }
 
 // waitsForLoad reports whether result looks again later while the instance loads the record.
@@ -166,6 +168,7 @@ func newTestEnvOver(t *testing.T, c client.Client, gatewayAPI bool) *testEnv {
 	legacy := migration.NewDexAuthenticatorLegacy(c, c, logr.Discard())
 	env.tables = NewTableReconciler(c, c, logr.Discard(), state, env.announced, nil, legacy, gatewayAPI)
 	env.tables.now = func() time.Time { return env.now }
+	env.tables.instances = env.instances
 	env.registry = prometheus.NewRegistry()
 	metrics, err := NewMetrics(env.registry)
 	if err != nil {
@@ -226,7 +229,7 @@ func (e *testEnv) setSettings(settings Settings) {
 func (e *testEnv) load() {
 	e.t.Helper()
 
-	*e.instances = fakeInstances{}
+	*e.instances = fakeInstances{supports: e.instances.supports}
 	for _, instance := range naming.AuthenticatorInstances() {
 		e.instances.generation = max(e.instances.generation, e.table(instance).file.Generation)
 	}
@@ -245,7 +248,7 @@ func (e *testEnv) serve(key types.NamespacedName) {
 }
 
 // notServed lists the series of the metric of the objects that are not served, as
-// "namespace/name instance reason".
+// "namespace/name instance reason origin".
 func (e *testEnv) notServed() []string {
 	e.t.Helper()
 
@@ -272,7 +275,7 @@ func notServedSeries(t *testing.T, registry *prometheus.Registry) []string {
 			if value := metric.GetGauge().GetValue(); value != 1 {
 				t.Errorf("the series %v has the value %v, want 1", labels, value)
 			}
-			series = append(series, labels[objectNamespaceLabel]+"/"+labels[objectNameLabel]+" "+labels["instance_name"]+" "+labels["reason"])
+			series = append(series, labels[objectNamespaceLabel]+"/"+labels[objectNameLabel]+" "+labels["instance_name"]+" "+labels["reason"]+" "+labels[originLabel])
 		}
 	}
 	slices.Sort(series)
@@ -356,6 +359,12 @@ func authenticatorObject(namespace, name string, age int, domains ...string) *un
 		spec["additionalApplications"] = additional
 	}
 	obj.Object["spec"] = spec
+	return obj
+}
+
+// moduleObject labels obj as an object of a Deckhouse module.
+func moduleObject(obj *unstructured.Unstructured) *unstructured.Unstructured {
+	obj.SetLabels(map[string]string{labelHeritage: heritageValue})
 	return obj
 }
 
@@ -1463,6 +1472,654 @@ func TestReconcile_InvalidObject(t *testing.T) {
 	}
 	if got := env.condition(shopApp); got.Status != metav1.ConditionFalse || got.Reason != ReasonInvalidRecord || !strings.Contains(got.Message, "keepUsersLoggedInFor") {
 		t.Errorf("condition = %+v", got)
+	}
+}
+
+// restrict sets requiredPermission, requiredAccess or both on the object key.
+func (e *testEnv) restrict(key types.NamespacedName, permission, namespaceAccess bool) {
+	e.t.Helper()
+
+	obj := controller.Object(controller.DexAuthenticatorGVK)
+	if !e.exists(obj, key.Namespace, key.Name) {
+		e.t.Fatalf("%s does not exist", key)
+	}
+	spec := obj.Object["spec"].(map[string]any)
+	if permission {
+		spec["requiredPermission"] = map[string]any{"group": "deckhouse.io", "resource": "applications", "verb": "update"}
+	}
+	if namespaceAccess {
+		spec["requiredAccess"] = map[string]any{"scope": "Namespace"}
+	}
+	obj.SetGeneration(obj.GetGeneration() + 1)
+	if err := e.client.Update(e.t.Context(), obj); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// restrictedObject is a new object with requiredPermission.
+func restrictedObject(namespace, name string, age int, domain string) *unstructured.Unstructured {
+	obj := authenticatorObject(namespace, name, age, domain)
+	obj.Object["spec"].(map[string]any)["requiredPermission"] = map[string]any{"resource": "applications", "verb": "update"}
+	return obj
+}
+
+// TestReconcile_ClusterScopedPermission: the record of an object whose permission is on a
+// cluster-scoped resource says so, a namespaced resource does not, and a resource that changes its
+// scope changes the record and its generation.
+func TestReconcile_ClusterScopedPermission(t *testing.T) {
+	t.Parallel()
+
+	nodes := authenticatorObject("shop", "app", 0, "app.example.com")
+	nodes.Object["spec"].(map[string]any)["requiredPermission"] = map[string]any{"resource": "nodes", "verb": "get", "clusterScoped": false}
+	unknown := authenticatorObject("shop", "plain", 1, "plain.example.com")
+	unknown.Object["spec"].(map[string]any)["requiredPermission"] = map[string]any{"group": "example.com", "resource": "widgets", "verb": "get"}
+	// The API server authorizes a request to the namespace shop in shop, and to the namespace
+	// other, or to all namespaces, in the cluster.
+	ownNamespace := authenticatorObject("shop", "own", 3, "own.example.com")
+	ownNamespace.Object["spec"].(map[string]any)["requiredPermission"] = map[string]any{"resource": "namespaces", "verb": "get", "name": "shop"}
+	ownStatus := authenticatorObject("shop", "status", 4, "status.example.com")
+	ownStatus.Object["spec"].(map[string]any)["requiredPermission"] = map[string]any{"resource": "namespaces", "subresource": "status", "verb": "update", "name": "shop"}
+	otherNamespace := authenticatorObject("shop", "other", 5, "other.example.com")
+	otherNamespace.Object["spec"].(map[string]any)["requiredPermission"] = map[string]any{"resource": "namespaces", "verb": "get", "name": "other"}
+	allNamespaces := authenticatorObject("shop", "all", 6, "all.example.com")
+	allNamespaces.Object["spec"].(map[string]any)["requiredPermission"] = map[string]any{"resource": "namespaces", "verb": "list"}
+	// A list with a field selector on the name carries no namespace.
+	listOwn := authenticatorObject("shop", "list", 7, "list.example.com")
+	listOwn.Object["spec"].(map[string]any)["requiredPermission"] = map[string]any{"resource": "namespaces", "verb": "list", "name": "shop"}
+	env := newTestEnv(t, testSettings, false, nodes, unknown, ownNamespace, ownStatus, otherNamespace, allNamespaces, listOwn)
+	env.instances.supports = []string{fieldRequiredPermission, fieldRequiredAccess}
+	scopes := fakeScopes{"/nodes": "cluster", "example.com/widgets": "namespaced", "/namespaces": "cluster"}
+	env.tables.scopes = scopes
+
+	result, err := env.tables.Reconcile(t.Context(), tablesRequest)
+	if err != nil || result.RequeueAfter != scopeRecheck {
+		t.Errorf("table reconcile: %+v, %v; want a recheck after %v", result, err, scopeRecheck)
+	}
+	written := env.table(naming.UserAuthenticatorInstance)
+	if record, _ := written.record(shopApp); record.RequiredPermission == nil || !record.RequiredPermission.ClusterScoped {
+		t.Errorf("nodes: %+v", record.RequiredPermission)
+	}
+	if record, _ := written.record(keyOf("shop", "plain")); record.RequiredPermission == nil || record.RequiredPermission.ClusterScoped {
+		t.Errorf("a namespaced resource: %+v", record.RequiredPermission)
+	}
+	for name, cluster := range map[string]bool{"own": false, "status": false, "other": true, "all": true, "list": true} {
+		if record, _ := written.record(keyOf("shop", name)); record.RequiredPermission == nil || record.RequiredPermission.ClusterScoped != cluster {
+			t.Errorf("namespaces, %s: %+v, want clusterScoped %v", name, record.RequiredPermission, cluster)
+		}
+	}
+
+	// nodes becomes namespaced (a CRD of that name in another world): the record follows.
+	scopes["/nodes"] = "namespaced"
+	env.now = testNow.Add(time.Hour)
+	env.buildTables()
+	changed := env.table(naming.UserAuthenticatorInstance)
+	if record, _ := changed.record(shopApp); record.RequiredPermission.ClusterScoped {
+		t.Error("the record did not follow the scope")
+	}
+	if changed.file.Generation <= written.file.Generation {
+		t.Errorf("the generation did not grow: %d after %d", changed.file.Generation, written.file.Generation)
+	}
+
+	// The scope is not known (the group does not answer at a cold start): the object stays on the
+	// record it has, and a new one gets none.
+	scopes["/nodes"] = "unknown"
+	fresh := authenticatorObject("shop", "fresh", 2, "fresh.example.com")
+	fresh.Object["spec"].(map[string]any)["requiredPermission"] = map[string]any{"resource": "nodes", "verb": "get"}
+	if err := env.client.Create(t.Context(), fresh); err != nil {
+		t.Fatal(err)
+	}
+	env.now = testNow.Add(2 * time.Hour)
+	env.buildTables()
+	unknownTable := env.table(naming.UserAuthenticatorInstance)
+	if record, found := unknownTable.record(shopApp); !found || record.RequiredPermission.ClusterScoped {
+		t.Errorf("the object did not stay on its record: %+v, %v", record, found)
+	}
+	if _, found := unknownTable.record(keyOf("shop", "fresh")); found {
+		t.Error("a new object with an unknown scope got a record")
+	}
+	env.mustReconcile(keyOf("shop", "fresh"))
+	if c := env.condition(keyOf("shop", "fresh")); c.Status != metav1.ConditionFalse || c.Reason != ReasonPermissionScopeUnknown || !strings.Contains(c.Message, "nodes") {
+		t.Errorf("condition = %+v", c)
+	}
+}
+
+// TestReconcile_UnlistedPermission: a resource of requiredPermission that the discovery does not list,
+// as a typo, is checked as a cluster-wide one, and the object is served with a warning in its
+// condition. The warning goes once the resource is listed, though the record stays the same.
+func TestReconcile_UnlistedPermission(t *testing.T) {
+	t.Parallel()
+
+	obj := authenticatorObject("shop", "app", 0, "app.example.com")
+	obj.Object["spec"].(map[string]any)["requiredPermission"] = map[string]any{"group": "deckhouse.io", "resource": "application", "verb": "get"}
+	env := newTestEnv(t, testSettings, false, obj)
+	env.instances.supports = []string{fieldRequiredPermission, fieldRequiredAccess}
+	scopes := fakeScopes{"deckhouse.io/application": "unlisted"}
+	env.tables.scopes = scopes
+	const warning = "does not list the resource application.deckhouse.io of requiredPermission"
+
+	env.serve(shopApp)
+	if c := env.condition(shopApp); c.Reason != ReasonServed || !strings.Contains(c.Message, warning) {
+		t.Errorf("condition of an unlisted resource = %+v", c)
+	}
+	written := env.table(naming.UserAuthenticatorInstance)
+	if record, _ := written.record(shopApp); record.RequiredPermission == nil || !record.RequiredPermission.ClusterScoped {
+		t.Errorf("an unlisted resource is not checked cluster-wide: %+v", record.RequiredPermission)
+	}
+
+	// A cluster-scoped resource of that name appears: the record is the same, the warning goes.
+	scopes["deckhouse.io/application"] = "cluster"
+	env.now = testNow.Add(time.Hour)
+	if announced := env.buildTables(); !slices.Contains(announced, shopApp) {
+		t.Errorf("the object is not reconciled again: %v", announced)
+	}
+	if changed := env.table(naming.UserAuthenticatorInstance); changed.file.Generation != written.file.Generation {
+		t.Errorf("the generation changed: %d after %d", changed.file.Generation, written.file.Generation)
+	}
+	env.mustReconcile(shopApp)
+	if c := env.condition(shopApp); c.Status != metav1.ConditionTrue || strings.Contains(c.Message, warning) {
+		t.Errorf("condition of a listed resource = %+v", c)
+	}
+}
+
+// TestReconcile_GateWithoutSupport: while the pods of the instance do not report that they apply
+// requiredPermission and requiredAccess, as during an update of the module, no object with
+// them is served wider than it was before. A new object gets no record, no Service and no route; an
+// object that was served keeps its record and its objects as they were, and the condition says the
+// restriction does not apply yet.
+func TestReconcile_GateWithoutSupport(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name                        string
+		permission, namespaceAccess bool
+	}{
+		{"requiredPermission", true, false},
+		{"requiredAccess", false, true},
+		{"both", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			fresh := keyOf("shop", "fresh")
+			env := newTestEnv(t, testSettings, false, authenticatorObject("shop", "app", 0, "app.example.com"),
+				authenticatorObject("shop", "plain", 2, "plain.example.com"))
+			env.tables.namespaceAccess = fakeNamespaceAccess{available: true, known: true}
+			env.serve(shopApp)
+			env.serve(keyOf("shop", "plain"))
+			record := env.table(naming.UserAuthenticatorInstance).file.Clients
+			generation := env.table(naming.UserAuthenticatorInstance).file.Generation
+
+			// The served object gets the fields; a new object comes with them.
+			env.restrict(shopApp, tc.permission, tc.namespaceAccess)
+			newObj := authenticatorObject("shop", "fresh", 1, "fresh.example.com")
+			spec := newObj.Object["spec"].(map[string]any)
+			if tc.permission {
+				spec["requiredPermission"] = map[string]any{"resource": "applications", "verb": "update"}
+			}
+			if tc.namespaceAccess {
+				spec["requiredAccess"] = map[string]any{"scope": "Namespace"}
+			}
+			if err := env.client.Create(t.Context(), newObj); err != nil {
+				t.Fatal(err)
+			}
+			env.now = testNow.Add(time.Hour)
+			env.buildTables()
+			env.load()
+
+			got := env.table(naming.UserAuthenticatorInstance)
+			if len(got.file.Clients) != 2 || got.file.Generation != generation {
+				t.Errorf("the table changed: generation %d (was %d), %d records", got.file.Generation, generation, len(got.file.Clients))
+			}
+			for i := range record {
+				if !recordsEqual(got.file.Clients[i], record[i]) {
+					t.Errorf("the record %s changed", record[i].key())
+				}
+			}
+			if _, found := got.record(fresh); found {
+				t.Error("a new restricted object got a record")
+			}
+
+			if result := env.mustReconcile(shopApp); result != (reconcile.Result{}) {
+				t.Errorf("the served object: %+v", result)
+			}
+			if c := env.condition(shopApp); c.Status != metav1.ConditionFalse || c.Reason != ReasonRequiredPermissionNotSupported ||
+				!strings.Contains(c.Message, "served with its previous settings, without the restriction") || c.ObservedGeneration != 2 {
+				t.Errorf("condition of the served object = %+v", c)
+			}
+			if !env.exists(&corev1.Service{}, "shop", shopService) || !env.exists(&networkingv1.Ingress{}, "shop", shopService) {
+				t.Error("the objects of the served object are gone")
+			}
+
+			env.mustReconcile(fresh)
+			if c := env.condition(fresh); c.Status != metav1.ConditionFalse || c.Reason != ReasonRequiredPermissionNotSupported ||
+				!strings.Contains(c.Message, "is not served") {
+				t.Errorf("condition of the new object = %+v", c)
+			}
+			if env.exists(&corev1.Service{}, "shop", "fresh-dex-authenticator") || env.exists(&networkingv1.Ingress{}, "shop", "fresh-dex-authenticator") {
+				t.Error("the new restricted object got a Service or a route")
+			}
+			if _, found := env.dexClient("fresh", "shop"); found {
+				t.Error("the new restricted object got a Dex client")
+			}
+
+			// The object without the fields is served as before.
+			env.mustReconcile(keyOf("shop", "plain"))
+			if c := env.condition(keyOf("shop", "plain")); c.Status != metav1.ConditionTrue {
+				t.Errorf("condition of the plain object = %+v", c)
+			}
+			if !slices.Contains(env.notServed(), "shop/fresh "+naming.UserAuthenticatorInstance+" "+ReasonRequiredPermissionNotSupported+" user") {
+				t.Errorf("not served: %v", env.notServed())
+			}
+		})
+	}
+}
+
+// TestReconcile_PreviousRecordKeepsTheDexClient: an object that stays on the record it had, because
+// the pods do not apply its checks yet or the scope of its permission is not known, keeps its Dex
+// client as it was made for that record. Made from the object as it is now, the client would let in
+// the users the object no longer limits to its groups, while the record has none of its checks.
+func TestReconcile_PreviousRecordKeepsTheDexClient(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name       string
+		supports   []string
+		scopes     fakeScopes
+		wantReason string
+	}{
+		{name: "the checks are not applied yet", wantReason: ReasonRequiredPermissionNotSupported},
+		{
+			name:       "the scope is not known",
+			supports:   []string{fieldRequiredPermission, fieldRequiredAccess},
+			scopes:     fakeScopes{"deckhouse.io/applications": "unknown"},
+			wantReason: ReasonPermissionScopeUnknown,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			obj := authenticatorObject("shop", "app", 0, "app.example.com")
+			spec := obj.Object["spec"].(map[string]any)
+			spec["allowedGroups"] = []any{"admins"}
+			spec["allowedEmails"] = []any{"boss@example.com"}
+			env := newTestEnv(t, testSettings, false, obj)
+			env.instances.supports = tc.supports
+			if tc.scopes != nil {
+				env.tables.scopes = tc.scopes
+			}
+			env.serve(shopApp)
+			before, found := env.dexClient("app", "shop")
+			if !found {
+				t.Fatal("no Dex client")
+			}
+			routesBefore := ingressNames(t, env)
+
+			// One edit takes the groups and the emails off, puts requiredPermission on and adds an
+			// application.
+			live := controller.Object(controller.DexAuthenticatorGVK)
+			if !env.exists(live, "shop", "app") {
+				t.Fatal("the object is gone")
+			}
+			spec = live.Object["spec"].(map[string]any)
+			delete(spec, "allowedGroups")
+			delete(spec, "allowedEmails")
+			spec["requiredPermission"] = map[string]any{"group": "deckhouse.io", "resource": "applications", "verb": "update"}
+			spec["additionalApplications"] = []any{map[string]any{"domain": "new.example.com", "ingressClassName": "nginx"}}
+			live.SetGeneration(live.GetGeneration() + 1)
+			if err := env.client.Update(t.Context(), live); err != nil {
+				t.Fatal(err)
+			}
+			env.now = testNow.Add(time.Hour)
+			env.buildTables()
+			env.load()
+			env.mustReconcile(shopApp)
+
+			if c := env.condition(shopApp); c.Status != metav1.ConditionFalse || c.Reason != tc.wantReason || c.ObservedGeneration != 2 {
+				t.Errorf("condition = %+v", c)
+			}
+			after, _ := env.dexClient("app", "shop")
+			for _, field := range []string{"allowedGroups", "allowedEmails", "redirectURIs", "postLogoutRedirectURIs", "fullGroupsInTokenResponse"} {
+				if !equality.Semantic.DeepEqual(before.Object[field], after.Object[field]) {
+					t.Errorf("%s of the Dex client: %v, was %v", field, after.Object[field], before.Object[field])
+				}
+			}
+			if got := ingressNames(t, env); !slices.Equal(got, routesBefore) {
+				t.Errorf("the routes changed: %v, were %v", got, routesBefore)
+			}
+
+			// Once the record can carry the check, the client follows the object.
+			env.instances.supports = []string{fieldRequiredPermission, fieldRequiredAccess}
+			env.tables.scopes = fakeScopes{}
+			env.now = testNow.Add(2 * time.Hour)
+			env.buildTables()
+			env.load()
+			env.mustReconcile(shopApp)
+			if c := env.condition(shopApp); c.Status != metav1.ConditionTrue {
+				t.Fatalf("condition with the checks applied = %+v", c)
+			}
+			served, _ := env.dexClient("app", "shop")
+			if served.Object["allowedGroups"] != nil || served.Object["fullGroupsInTokenResponse"] != true {
+				t.Errorf("the Dex client of the restricted record: %v", served.Object)
+			}
+		})
+	}
+}
+
+// ingressNames lists the names of the Ingress objects of the namespace shop, sorted.
+func ingressNames(t *testing.T, env *testEnv) []string {
+	t.Helper()
+
+	var list networkingv1.IngressList
+	if err := env.client.List(t.Context(), &list, client.InNamespace("shop")); err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(list.Items))
+	for i := range list.Items {
+		names = append(names, list.Items[i].Name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// TestReconcile_RestrictedObjectComesBack: an object whose fields are removed is served by a record
+// again, as any object.
+func TestReconcile_RestrictedObjectComesBack(t *testing.T) {
+	t.Parallel()
+
+	env := newTestEnv(t, testSettings, false, restrictedObject("shop", "app", 0, "app.example.com"))
+	env.buildTables()
+	env.mustReconcile(shopApp)
+	if c := env.condition(shopApp); c.Reason != ReasonRequiredPermissionNotSupported {
+		t.Fatalf("condition = %+v", c)
+	}
+
+	obj := controller.Object(controller.DexAuthenticatorGVK)
+	env.exists(obj, "shop", "app")
+	delete(obj.Object["spec"].(map[string]any), "requiredPermission")
+	if err := env.client.Update(t.Context(), obj); err != nil {
+		t.Fatal(err)
+	}
+	env.serve(shopApp)
+}
+
+// TestReconcile_NamespaceAccessUnavailable: requiredAccess in a cluster without the API
+// of permission-browser lets nobody in, the record the object had included; a cluster that cannot
+// tell keeps the object as any restricted one. While an object asks for the field, the tables are
+// built again every namespaceAccessRecheck.
+func TestReconcile_NamespaceAccessUnavailable(t *testing.T) {
+	t.Parallel()
+
+	env := newTestEnv(t, testSettings, false, authenticatorObject("shop", "app", 0, "app.example.com"))
+	env.tables.namespaceAccess = fakeNamespaceAccess{available: false, known: false}
+	env.serve(shopApp)
+
+	// The API does not answer: the object keeps its record.
+	env.restrict(shopApp, true, true)
+	env.now = testNow.Add(time.Hour)
+	result, err := env.tables.Reconcile(t.Context(), tablesRequest)
+	if err != nil || result.RequeueAfter != supportRecheck {
+		t.Errorf("table reconcile: %+v, %v; want a recheck after %v", result, err, supportRecheck)
+	}
+	env.mustReconcile(shopApp)
+	if c := env.condition(shopApp); c.Reason != ReasonRequiredPermissionNotSupported {
+		t.Errorf("an API that cannot tell: condition = %+v", c)
+	}
+	if len(env.table(naming.UserAuthenticatorInstance).file.Clients) != 1 {
+		t.Error("the record is gone while the API cannot tell")
+	}
+
+	// The API is not served: the record goes, and the objects with it.
+	env.tables.namespaceAccess = fakeNamespaceAccess{available: false, known: true}
+	env.now = testNow.Add(2 * time.Hour)
+	env.buildTables()
+	if got := env.table(naming.UserAuthenticatorInstance).file.Clients; len(got) != 0 {
+		t.Errorf("records left: %+v", got)
+	}
+	env.mustReconcile(shopApp)
+	if c := env.condition(shopApp); c.Status != metav1.ConditionFalse || c.Reason != ReasonNamespaceAccessUnavailable ||
+		!strings.Contains(c.Message, "NamespaceAccessReview") {
+		t.Errorf("condition = %+v", c)
+	}
+	if env.exists(&networkingv1.Ingress{}, "shop", shopService) {
+		t.Error("the route of an object nobody may use is left")
+	}
+
+	// requiredPermission alone does not need the API.
+	obj := controller.Object(controller.DexAuthenticatorGVK)
+	env.exists(obj, "shop", "app")
+	delete(obj.Object["spec"].(map[string]any), "requiredAccess")
+	if err := env.client.Update(t.Context(), obj); err != nil {
+		t.Fatal(err)
+	}
+	env.now = testNow.Add(3 * time.Hour)
+	result, err = env.tables.Reconcile(t.Context(), tablesRequest)
+	if err != nil || result.RequeueAfter != supportRecheck {
+		t.Errorf("without requiredAccess: %+v, %v; want the recheck of the support only", result, err)
+	}
+	env.mustReconcile(shopApp)
+	if c := env.condition(shopApp); c.Reason != ReasonRequiredPermissionNotSupported {
+		t.Errorf("requiredPermission alone: condition = %+v", c)
+	}
+}
+
+// TestReconcile_RestrictedObjectIsServedOnceTheInstanceAppliesIt: once every pod of the instance
+// reports it applies the fields, they go into the record, the Dex client of the object asks for the
+// full groups of the user, and the object is served when the pods have loaded the record; the
+// field removed, the record and the client go back.
+func TestReconcile_RestrictedObjectIsServedOnceTheInstanceAppliesIt(t *testing.T) {
+	t.Parallel()
+
+	env := newTestEnv(t, testSettings, false, authenticatorObject("shop", "app", 0, "app.example.com"))
+	env.tables.namespaceAccess = fakeNamespaceAccess{available: true, known: true}
+	env.serve(shopApp)
+	before := env.table(naming.UserAuthenticatorInstance).file.Generation
+
+	// The pods do not apply the fields yet: closed as before.
+	env.restrict(shopApp, true, true)
+	env.now = testNow.Add(time.Hour)
+	env.buildTables()
+	env.mustReconcile(shopApp)
+	if c := env.condition(shopApp); c.Reason != ReasonRequiredPermissionNotSupported || !strings.Contains(c.Message, "Not every pod") {
+		t.Fatalf("condition = %+v", c)
+	}
+
+	// Every pod applies requiredPermission only: an object with both checks still waits.
+	env.instances.supports = []string{fieldRequiredPermission}
+	env.now = testNow.Add(2 * time.Hour)
+	env.buildTables()
+	if record, _ := env.table(naming.UserAuthenticatorInstance).record(shopApp); record.restricted() {
+		t.Fatalf("a field a pod does not apply went into the record: %+v", record)
+	}
+
+	// Every pod applies both.
+	env.instances.supports = []string{fieldRequiredPermission, fieldRequiredAccess}
+	env.now = testNow.Add(3 * time.Hour)
+	env.buildTables()
+	written := env.table(naming.UserAuthenticatorInstance)
+	record, _ := written.record(shopApp)
+	want := &Permission{Group: "deckhouse.io", Resource: "applications", Verb: "update"}
+	if record.RequiredPermission == nil || *record.RequiredPermission != *want || record.RequiredAccess == nil {
+		t.Fatalf("record = %+v", record)
+	}
+	if written.file.Generation <= before {
+		t.Errorf("the generation did not grow: %d after %d", written.file.Generation, before)
+	}
+	// Not served until the pods have loaded the record with the checks.
+	if result := env.mustReconcile(shopApp); !waitsForLoad(result) {
+		t.Errorf("before the load: %+v", result)
+	}
+	if c := env.condition(shopApp); c.Reason != ReasonWaitingForInstance {
+		t.Errorf("before the load: condition = %+v", c)
+	}
+	env.load()
+	env.mustReconcile(shopApp)
+	if c := env.condition(shopApp); c.Status != metav1.ConditionTrue {
+		t.Errorf("after the load: condition = %+v", c)
+	}
+	client, found := env.dexClient("app", "shop")
+	if !found || client.Object["fullGroupsInTokenResponse"] != true {
+		t.Errorf("the Dex client does not ask for the full groups: %v", client)
+	}
+
+	// The same checks again: the record and its generation stay.
+	generation := env.table(naming.UserAuthenticatorInstance).file.Generation
+	env.now = testNow.Add(4 * time.Hour)
+	env.buildTables()
+	if got := env.table(naming.UserAuthenticatorInstance).file.Generation; got != generation {
+		t.Errorf("an unchanged record changed the generation: %d after %d", got, generation)
+	}
+
+	// The checks removed: the record and the client go back to what they were.
+	obj := controller.Object(controller.DexAuthenticatorGVK)
+	env.exists(obj, "shop", "app")
+	spec := obj.Object["spec"].(map[string]any)
+	delete(spec, "requiredPermission")
+	delete(spec, "requiredAccess")
+	obj.SetGeneration(obj.GetGeneration() + 1)
+	if err := env.client.Update(t.Context(), obj); err != nil {
+		t.Fatal(err)
+	}
+	env.now = testNow.Add(5 * time.Hour)
+	env.buildTables()
+	if record, _ := env.table(naming.UserAuthenticatorInstance).record(shopApp); record.restricted() {
+		t.Errorf("the checks stayed in the record: %+v", record)
+	}
+	if got := env.table(naming.UserAuthenticatorInstance).file.Generation; got <= generation {
+		t.Errorf("the generation did not grow when the checks went")
+	}
+	env.load()
+	env.mustReconcile(shopApp)
+	client, _ = env.dexClient("app", "shop")
+	if _, ok := client.Object["fullGroupsInTokenResponse"]; ok {
+		t.Errorf("the Dex client still asks for the full groups: %v", client.Object)
+	}
+}
+
+// TestReconcile_PodsThatDoNotAnswer: pods that do not answer for a while tell nothing about the
+// fields they apply: a served object with checks stays served with them, by the last answer or,
+// after a restart of the controller, by the record it has; an object whose record has no checks yet
+// is not opened by the silence, and the condition of a kept record with checks says so.
+func TestReconcile_PodsThatDoNotAnswer(t *testing.T) {
+	t.Parallel()
+
+	env := newTestEnv(t, testSettings, false, restrictedObject("shop", "app", 0, "app.example.com"),
+		authenticatorObject("shop", "plain", 1, "plain.example.com"))
+	env.tables.namespaceAccess = fakeNamespaceAccess{available: true, known: true}
+	env.instances.supports = []string{fieldRequiredPermission, fieldRequiredAccess}
+	env.serve(shopApp)
+	env.serve(keyOf("shop", "plain"))
+	if record, _ := env.table(naming.UserAuthenticatorInstance).record(shopApp); record.RequiredPermission == nil {
+		t.Fatal("the record has no check")
+	}
+
+	// The pods stop answering; the last answer stands.
+	env.instances.err = errors.New("a pod does not answer")
+	env.now = testNow.Add(time.Hour)
+	env.buildTables()
+	env.mustReconcile(shopApp)
+	if c := env.condition(shopApp); c.Status != metav1.ConditionTrue {
+		t.Errorf("by the last answer: condition = %+v", c)
+	}
+
+	// The controller starts again without an answer: the record with the checks lets the object
+	// keep going, also with a change of its spec.
+	env.tables.supports = map[string][]string{}
+	obj := controller.Object(controller.DexAuthenticatorGVK)
+	env.exists(obj, "shop", "app")
+	obj.Object["spec"].(map[string]any)["keepUsersLoggedInFor"] = "24h"
+	if err := env.client.Update(t.Context(), obj); err != nil {
+		t.Fatal(err)
+	}
+	env.now = testNow.Add(2 * time.Hour)
+	env.buildTables()
+	record, _ := env.table(naming.UserAuthenticatorInstance).record(shopApp)
+	if record.RequiredPermission == nil || record.CookieExpire != "24h" {
+		t.Errorf("by the record it has: %+v", record)
+	}
+
+	// An object that asks for checks its record does not have yet stays closed, and the kept
+	// record of an object that asks for one more check keeps the checks it had.
+	env.restrict(keyOf("shop", "plain"), true, false)
+	env.restrict(shopApp, false, true)
+	env.now = testNow.Add(3 * time.Hour)
+	env.buildTables()
+	if record, _ := env.table(naming.UserAuthenticatorInstance).record(keyOf("shop", "plain")); record.restricted() {
+		t.Errorf("the silence opened a check: %+v", record)
+	}
+	env.mustReconcile(keyOf("shop", "plain"))
+	if c := env.condition(keyOf("shop", "plain")); c.Reason != ReasonRequiredPermissionNotSupported || !strings.Contains(c.Message, "do not answer") {
+		t.Errorf("the pods do not answer: condition = %+v", c)
+	}
+	if record, _ := env.table(naming.UserAuthenticatorInstance).record(shopApp); record.RequiredPermission == nil || (record.RequiredAccess != nil) {
+		t.Errorf("the record of an object that asks for one more check: %+v", record)
+	}
+
+	// The pods answer again, and apply requiredPermission only: the conditions tell what applies.
+	env.instances.err = nil
+	env.instances.supports = []string{fieldRequiredPermission}
+	env.now = testNow.Add(4 * time.Hour)
+	env.buildTables()
+	env.load()
+	env.mustReconcile(shopApp)
+	if c := env.condition(shopApp); c.Reason != ReasonRequiredPermissionNotSupported || !strings.Contains(c.Message, "previous settings and the checks it had") {
+		t.Errorf("a kept record with checks: condition = %+v", c)
+	}
+}
+
+// TestReconcile_NamespaceAccessWithTheInstanceReady: the pods apply the fields; without the API of
+// permission-browser the object lets nobody in: it keeps its record, its secrets and its objects,
+// and the record checks the namespace access, which the instance cannot check and answers with an
+// error. Once the API comes back, the object is served with the same secrets, so no session ends.
+// An API that cannot tell does not keep the check out of the record either.
+func TestReconcile_NamespaceAccessWithTheInstanceReady(t *testing.T) {
+	t.Parallel()
+
+	env := newTestEnv(t, testSettings, false, authenticatorObject("shop", "app", 0, "app.example.com"))
+	env.instances.supports = []string{fieldRequiredPermission, fieldRequiredAccess}
+	env.tables.namespaceAccess = fakeNamespaceAccess{available: false, known: true}
+	env.serve(shopApp)
+	served, _ := env.table(naming.UserAuthenticatorInstance).record(shopApp)
+
+	env.restrict(shopApp, false, true)
+	env.now = testNow.Add(time.Hour)
+	env.buildTables()
+	env.load()
+	env.mustReconcile(shopApp)
+	if c := env.condition(shopApp); c.Status != metav1.ConditionFalse || c.Reason != ReasonNamespaceAccessUnavailable ||
+		!strings.Contains(c.Message, "Nobody is let in through the object.") {
+		t.Errorf("no API: condition = %+v", c)
+	}
+	closed, found := env.table(naming.UserAuthenticatorInstance).record(shopApp)
+	if !found || closed.RequiredAccess == nil {
+		t.Fatalf("no API: the record %+v, %v; want it kept with requiredAccess", closed, found)
+	}
+	if closed.ClientSecret != served.ClientSecret || closed.CookieSecret != served.CookieSecret {
+		t.Error("no API: the secrets of the record changed")
+	}
+	if !env.exists(&corev1.Service{}, "shop", shopService) || !env.exists(&networkingv1.Ingress{}, "shop", shopService) {
+		t.Error("no API: the objects of the object are gone")
+	}
+
+	// The API comes back: the object is served, with the secrets it had.
+	env.tables.namespaceAccess = fakeNamespaceAccess{available: true, known: true}
+	env.now = testNow.Add(90 * time.Minute)
+	env.buildTables()
+	env.load()
+	env.mustReconcile(shopApp)
+	if c := env.condition(shopApp); c.Status != metav1.ConditionTrue {
+		t.Errorf("the API is back: condition = %+v", c)
+	}
+	back, _ := env.table(naming.UserAuthenticatorInstance).record(shopApp)
+	if back.ClientSecret != served.ClientSecret || back.CookieSecret != served.CookieSecret || back.RequiredAccess == nil {
+		t.Errorf("the API is back: the record %+v; want the same secrets and requiredAccess", back)
+	}
+
+	env.tables.namespaceAccess = fakeNamespaceAccess{available: false, known: false}
+	env.now = testNow.Add(2 * time.Hour)
+	env.buildTables()
+	record, found := env.table(naming.UserAuthenticatorInstance).record(shopApp)
+	if !found || record.RequiredAccess == nil {
+		t.Errorf("an API that cannot tell: record %+v, %v", record, found)
 	}
 }
 
@@ -2751,7 +3408,7 @@ func TestReconcile_ServiceRefusedByAdmission(t *testing.T) {
 	if got.Status != metav1.ConditionFalse || got.Reason != ReasonObjectsNotWritten || !strings.Contains(got.Message, "denied the request") {
 		t.Errorf("condition = %+v, want the reason %s with the answer of the API server", got, ReasonObjectsNotWritten)
 	}
-	if series := env.notServed(); !slices.Equal(series, []string{"shop/app dex-authenticator " + ReasonObjectsNotWritten}) {
+	if series := env.notServed(); !slices.Equal(series, []string{"shop/app dex-authenticator " + ReasonObjectsNotWritten + " user"}) {
 		t.Errorf("the series of the objects that are not served = %q", series)
 	}
 	if env.exists(&networkingv1.Ingress{}, "shop", shopService) {
@@ -2832,7 +3489,7 @@ func TestReconcile_RouteRefusedByTheIngressWebhook(t *testing.T) {
 
 // TestReconcile_NotServedMetric checks the metric the alert on an object that is not served is
 // built on: an object has a series while its Served condition is not True, with the reason it has
-// now, and none once it is served or gone.
+// now and the origin label that tells an object of a module, and none once it is served or gone.
 func TestReconcile_NotServedMetric(t *testing.T) {
 	t.Parallel()
 
@@ -2840,7 +3497,7 @@ func TestReconcile_NotServedMetric(t *testing.T) {
 	env := newTestEnv(t, testSettings, false,
 		authenticatorObject("shop", "app", 0, "app.example.com"),
 		authenticatorObject("shop", "second", 1, "app.example.com"),
-		authenticatorObject("d8-monitoring", "grafana", 2, "grafana.example.com"))
+		moduleObject(authenticatorObject("d8-monitoring", "grafana", 2, "grafana.example.com")))
 	grafana := types.NamespacedName{Namespace: "d8-monitoring", Name: "grafana"}
 	expect := func(step string, want ...string) {
 		t.Helper()
@@ -2856,15 +3513,15 @@ func TestReconcile_NotServedMetric(t *testing.T) {
 		env.mustReconcile(key)
 	}
 	expect("the instances have loaded nothing",
-		"d8-monitoring/grafana dex-authenticator-system WaitingForInstance",
-		"shop/app dex-authenticator WaitingForInstance",
-		"shop/second dex-authenticator HostConflict")
+		"d8-monitoring/grafana dex-authenticator-system WaitingForInstance module",
+		"shop/app dex-authenticator WaitingForInstance user",
+		"shop/second dex-authenticator HostConflict user")
 
 	// Served: the series goes, it is not set to zero.
 	env.load()
 	env.mustReconcile(shopApp)
 	env.mustReconcile(grafana)
-	expect("the instances have loaded the records", "shop/second dex-authenticator HostConflict")
+	expect("the instances have loaded the records", "shop/second dex-authenticator HostConflict user")
 
 	// A controller that has just started gets the series from the condition the object has.
 	registry := prometheus.NewRegistry()
@@ -2878,7 +3535,7 @@ func TestReconcile_NotServedMetric(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got, want := notServedSeries(t, registry), []string{"shop/second dex-authenticator HostConflict"}; !slices.Equal(got, want) {
+	if got, want := notServedSeries(t, registry), []string{"shop/second dex-authenticator HostConflict user"}; !slices.Equal(got, want) {
 		t.Errorf("after a restart: the series are %q, want %q", got, want)
 	}
 
@@ -2891,7 +3548,7 @@ func TestReconcile_NotServedMetric(t *testing.T) {
 	env.mustReconcile(shopApp)
 	env.buildTables()
 	env.mustReconcile(second)
-	expect("the domain is free and the record is not loaded yet", "shop/second dex-authenticator WaitingForInstance")
+	expect("the domain is free and the record is not loaded yet", "shop/second dex-authenticator WaitingForInstance user")
 
 	// An object that is deleted while it is not served takes its series with it.
 	env.exists(obj, "shop", "second")
@@ -2918,7 +3575,7 @@ func TestReconcile_NotServedMetricOfTheNamespaceShare(t *testing.T) {
 	if got.Status != metav1.ConditionFalse || got.Reason != ReasonTableFull || !strings.Contains(got.Message, "one namespace may have") {
 		t.Errorf("condition = %+v", got)
 	}
-	if series := env.notServed(); !slices.Contains(series, "shop/app dex-authenticator "+reasonNamespaceShareFull) {
+	if series := env.notServed(); !slices.Contains(series, "shop/app dex-authenticator "+reasonNamespaceShareFull+" user") {
 		t.Errorf("the series of the objects that are not served = %q", series)
 	}
 }

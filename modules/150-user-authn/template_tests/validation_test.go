@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -31,6 +32,7 @@ import (
 	. "github.com/onsi/gomega"
 	admissionv1 "k8s.io/api/admission/v1"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -67,6 +69,12 @@ const (
 	namespaceEditor          = "editor@example.com"
 
 	allowAccessSubresource = "allow-access-to-kubernetes"
+
+	requiredAccessPolicyName = "dexauthenticator-required-access.deckhouse.io"
+	// requiredAccessMaxAdded is how many namespaces and projects one request may add to
+	// spec.requiredAccess: each costs an authorization check, and the policy's cost budget holds 28.
+	requiredAccessMaxAdded = 20
+	projectLabel           = "projects.deckhouse.io/project"
 )
 
 var _ = Describe("Module :: user-authn :: helm template :: validation", func() {
@@ -256,6 +264,232 @@ var _ = Describe("Module :: user-authn :: helm template :: validation", func() {
 				allowed, err := dexProviderAdmitted(policy, tc.username, tc.create, tc.old, tc.new)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(allowed).To(Equal(tc.allowed))
+			}
+		})
+
+		It("Should check spec.requiredAccess of a DexAuthenticator", func() {
+			binding := hec.KubernetesGlobalResource("ValidatingAdmissionPolicyBinding", requiredAccessPolicyName)
+			Expect(binding.Exists()).To(BeTrue())
+			Expect(binding.Field("spec.validationActions").String()).To(MatchJSON(`["Deny"]`))
+			rendered := hec.KubernetesGlobalResource("ValidatingAdmissionPolicy", requiredAccessPolicyName)
+			Expect(rendered.Field("spec.matchConstraints.resourceRules.0.resources").String()).To(MatchJSON(`["dexauthenticators"]`))
+			policy := compileRenderedPolicy(rendered.ToYaml())
+
+			inProject := map[string]string{projectLabel: "prj"}
+			projectScope := map[string]interface{}{"scope": "Project"}
+			namespaces := func(names ...string) map[string]interface{} {
+				return map[string]interface{}{"scope": "Namespaces", "namespaces": toInterfaces(names)}
+			}
+			projects := func(names ...string) map[string]interface{} {
+				return map[string]interface{}{"scope": "Projects", "projects": toInterfaces(names)}
+			}
+			many := func(count int) []string {
+				names := make([]string, 0, count)
+				for i := range count {
+					names = append(names, fmt.Sprintf("ns-%d", i))
+				}
+				return names
+			}
+
+			for _, tc := range []struct {
+				name  string
+				input requiredAccessInput
+				// allowed and message are the decision; message is matched as a substring.
+				allowed bool
+				message string
+				// notInMessage must not appear in the message.
+				notInMessage string
+				// asked lists the namespaces the authorizer has to be asked about, in order.
+				asked []string
+			}{
+				// Scope Project.
+				{
+					name:    "scope Project in a namespace of a project",
+					input:   requiredAccessInput{namespaceLabels: inProject, requiredAccess: projectScope},
+					allowed: true,
+				},
+				{
+					name:    "scope Project in a namespace without a project",
+					input:   requiredAccessInput{requiredAccess: projectScope},
+					message: "namespace " + admissionNamespace + " belongs to no project",
+				},
+				{
+					name:    "scope Project in the virtual project deckhouse",
+					input:   requiredAccessInput{namespaceLabels: map[string]string{projectLabel: "deckhouse"}, requiredAccess: projectScope},
+					message: "belongs to the virtual project deckhouse",
+				},
+				{
+					name:    "scope Project in the virtual project default",
+					input:   requiredAccessInput{namespaceLabels: map[string]string{projectLabel: "default"}, requiredAccess: projectScope},
+					message: "belongs to the virtual project default",
+				},
+				{
+					name:    "scope Namespace in a namespace without a project",
+					input:   requiredAccessInput{requiredAccess: map[string]interface{}{"scope": "Namespace"}},
+					allowed: true,
+				},
+				{
+					name:    "no requiredAccess in a namespace without a project",
+					input:   requiredAccessInput{},
+					allowed: true,
+				},
+				{
+					name: "an object being deleted keeps scope Project outside a project",
+					input: requiredAccessInput{
+						operation: admission.Update, deleting: true,
+						requiredAccess: projectScope, oldRequiredAccess: projectScope,
+					},
+					allowed: true,
+				},
+				{
+					name: "an update keeping scope Project outside a project",
+					input: requiredAccessInput{
+						operation: admission.Update, requiredAccess: projectScope, oldRequiredAccess: projectScope,
+					},
+					message: "belongs to no project",
+				},
+				// Scope Namespaces.
+				{
+					name:    "create naming namespaces the author may create a DexAuthenticator in",
+					input:   requiredAccessInput{requiredAccess: namespaces("a", "b"), creatable: []string{"a", "b"}},
+					allowed: true,
+					asked:   []string{"a", "b"},
+				},
+				{
+					name:         "create naming a namespace the author may not create a DexAuthenticator in",
+					input:        requiredAccessInput{requiredAccess: namespaces("a", "x"), creatable: []string{"a"}},
+					message:      "spec.requiredAccess.namespaces: adding namespace x needs the right to create a DexAuthenticator in it",
+					notInMessage: "namespace a ",
+					asked:        []string{"a", "x"},
+				},
+				{
+					name:    "of two refused namespaces the first is named",
+					input:   requiredAccessInput{requiredAccess: namespaces("x", "z")},
+					message: "adding namespace x needs",
+					asked:   []string{"x", "z"},
+				},
+				{
+					name: "update keeping a namespace the author may not create in and adding one they may",
+					input: requiredAccessInput{
+						operation: admission.Update, creatable: []string{"y"},
+						oldRequiredAccess: namespaces("x"), requiredAccess: namespaces("x", "y"),
+					},
+					allowed: true,
+					asked:   []string{"y"},
+				},
+				{
+					name: "update keeping a namespace and adding one the author may not create in",
+					input: requiredAccessInput{
+						operation: admission.Update, creatable: []string{"y"},
+						oldRequiredAccess: namespaces("x"), requiredAccess: namespaces("x", "z"),
+					},
+					message:      "adding namespace z needs",
+					notInMessage: "namespace x",
+					asked:        []string{"z"},
+				},
+				{
+					name: "update removing a namespace",
+					input: requiredAccessInput{
+						operation: admission.Update, oldRequiredAccess: namespaces("x", "y"), requiredAccess: namespaces("x"),
+					},
+					allowed: true,
+				},
+				// Scope Projects: the authority is asked about the main namespace of the project.
+				{
+					name:    "create naming projects the author may create a DexAuthenticator in",
+					input:   requiredAccessInput{requiredAccess: projects("p1", "p2"), creatable: []string{"p1", "p2"}},
+					allowed: true,
+					asked:   []string{"p1", "p2"},
+				},
+				{
+					name:         "create naming a project the author may not create a DexAuthenticator in",
+					input:        requiredAccessInput{requiredAccess: projects("p1", "q"), creatable: []string{"p1"}},
+					message:      "spec.requiredAccess.projects: adding project q needs the right to create a DexAuthenticator in its main namespace q",
+					notInMessage: "p1",
+					asked:        []string{"p1", "q"},
+				},
+				{
+					name: "update keeping a project the author may not create in and adding one they may",
+					input: requiredAccessInput{
+						operation: admission.Update, creatable: []string{"p1"},
+						oldRequiredAccess: projects("q"), requiredAccess: projects("q", "p1"),
+					},
+					allowed: true,
+					asked:   []string{"p1"},
+				},
+				{
+					name: "update keeping a project and adding one the author may not create in",
+					input: requiredAccessInput{
+						operation: admission.Update, creatable: []string{"p1"},
+						oldRequiredAccess: projects("q"), requiredAccess: projects("q", "r"),
+					},
+					message: "adding project r needs",
+					asked:   []string{"r"},
+				},
+				{
+					name: "a name moved from namespaces to projects is checked again",
+					input: requiredAccessInput{
+						operation: admission.Update, oldRequiredAccess: namespaces("x"), requiredAccess: projects("x"),
+					},
+					message: "adding project x needs",
+					asked:   []string{"x"},
+				},
+				// The cost budget: every added name costs an authorization check.
+				{
+					name:    "create naming as many namespaces as one request may add",
+					input:   requiredAccessInput{requiredAccess: namespaces(many(requiredAccessMaxAdded)...), creatable: many(requiredAccessMaxAdded)},
+					allowed: true,
+					asked:   many(requiredAccessMaxAdded),
+				},
+				{
+					name:    "create naming one namespace more than one request may add",
+					input:   requiredAccessInput{requiredAccess: namespaces(many(requiredAccessMaxAdded + 1)...), creatable: many(64)},
+					message: fmt.Sprintf("a request may add at most %d namespaces and projects, this one adds %d", requiredAccessMaxAdded, requiredAccessMaxAdded+1),
+				},
+				{
+					name:    "create naming as many namespaces as the CRD allows",
+					input:   requiredAccessInput{requiredAccess: namespaces(many(64)...), creatable: many(64)},
+					message: "this one adds 64; add the rest in further updates",
+				},
+				{
+					name: "update growing a full list by as many namespaces as one request may add",
+					input: requiredAccessInput{
+						operation: admission.Update, creatable: many(64),
+						oldRequiredAccess: namespaces(many(64 - requiredAccessMaxAdded)...), requiredAccess: namespaces(many(64)...),
+					},
+					allowed: true,
+					asked:   many(64)[64-requiredAccessMaxAdded:],
+				},
+				// The exclusions of the allow-access-to-kubernetes gate.
+				{
+					name:    "the Deckhouse service account is not checked",
+					input:   requiredAccessInput{username: deckhouseServiceAccount, requiredAccess: namespaces("x")},
+					allowed: true,
+				},
+				{
+					name:    "a tenant service account is checked",
+					input:   requiredAccessInput{username: tenantServiceAccount, requiredAccess: namespaces("x")},
+					message: "adding namespace x needs",
+					asked:   []string{"x"},
+				},
+			} {
+				By(tc.name)
+				decision, err := policy.decideRequiredAccess(tc.input)
+				Expect(err).ToNot(HaveOccurred(), tc.name)
+				Expect(decision.allowed).To(Equal(tc.allowed), tc.name)
+				if tc.allowed {
+					Expect(decision.message).To(BeEmpty(), tc.name)
+				} else {
+					Expect(decision.message).To(ContainSubstring(tc.message), tc.name)
+				}
+				if tc.notInMessage != "" {
+					Expect(decision.message).ToNot(ContainSubstring(tc.notInMessage), tc.name)
+				}
+				if tc.asked == nil {
+					Expect(decision.asked).To(BeEmpty(), tc.name)
+				} else {
+					Expect(decision.asked).To(Equal(tc.asked), tc.name)
+				}
 			}
 		})
 
@@ -635,6 +869,11 @@ var annotationValueCorpus = []string{
 type compiledPolicy struct {
 	matchConditions admissioncel.ConditionEvaluator
 	validations     admissioncel.ConditionEvaluator
+	// messages holds the message expressions, compiled without the authorizer the way
+	// kube-apiserver compiles them, at the indexes of their validations; staticMessages holds the
+	// message fields kube-apiserver falls back to.
+	messages       admissioncel.ConditionEvaluator
+	staticMessages []string
 }
 
 func compileRenderedPolicy(renderedPolicy string) compiledPolicy {
@@ -688,6 +927,8 @@ func compileRenderedPolicy(renderedPolicy string) compiledPolicy {
 	}
 
 	validations := make([]admissioncel.ExpressionAccessor, 0, len(policy.Spec.Validations))
+	messages := make([]admissioncel.ExpressionAccessor, 0, len(policy.Spec.Validations))
+	staticMessages := make([]string, 0, len(policy.Spec.Validations))
 	for _, validation := range policy.Spec.Validations {
 		condition := boolExpression{expression: validation.Expression}
 		Expect(compiler.CompileCELExpression(condition, validationVars, environment.NewExpressions).Error).To(BeNil(),
@@ -698,11 +939,15 @@ func compileRenderedPolicy(renderedPolicy string) compiledPolicy {
 			"message expression %q should compile", validation.MessageExpression)
 
 		validations = append(validations, condition)
+		messages = append(messages, message)
+		staticMessages = append(staticMessages, validation.Message)
 	}
 
 	return compiledPolicy{
 		matchConditions: matchCompiler.CompileCondition(matchConditions, validationVars, environment.NewExpressions),
 		validations:     compiler.CompileCondition(validations, validationVars, environment.NewExpressions),
+		messages:        compiler.CompileCondition(messages, messageVars, environment.NewExpressions),
+		staticMessages:  staticMessages,
 	}
 }
 
@@ -809,6 +1054,179 @@ func (p compiledPolicy) validate(input dexAdmissionInput) (bool, error) {
 	}
 
 	return p.evaluate(p.validations, versionedAttributes, request, bindings)
+}
+
+// requiredAccessInput is a write of a DexAuthenticator in admissionNamespace.
+type requiredAccessInput struct {
+	// operation is admission.Create when empty.
+	operation admission.Operation
+	// username is namespaceEditor when empty.
+	username string
+	// namespaceLabels are the labels of admissionNamespace.
+	namespaceLabels map[string]string
+	// requiredAccess and oldRequiredAccess are spec.requiredAccess of the object and of the old
+	// object; nil leaves it out.
+	requiredAccess    map[string]interface{}
+	oldRequiredAccess map[string]interface{}
+	// deleting sets metadata.deletionTimestamp on both objects.
+	deleting bool
+	// creatable lists the namespaces the requester may create a DexAuthenticator in.
+	creatable []string
+}
+
+type requiredAccessDecision struct {
+	allowed bool
+	// message is the message kube-apiserver returns for the first validation that fails.
+	message string
+	// asked lists the namespaces the authorizer was asked about, in order.
+	asked []string
+}
+
+// decideRequiredAccess evaluates the policy the way kube-apiserver does
+// (k8s.io/apiserver/pkg/admission/plugin/policy/validating/validator.go): match conditions, then
+// the validations with the authorizer and the namespace object, then the message expressions in
+// a fresh activation without the authorizer and with the budget the validations left. The first
+// failing validation decides the message, as the dispatcher reports only the first denial.
+func (p compiledPolicy) decideRequiredAccess(input requiredAccessInput) (requiredAccessDecision, error) {
+	gvk := schema.GroupVersionKind{Group: "deckhouse.io", Version: "v1", Kind: "DexAuthenticator"}
+	gvr := schema.GroupVersionResource{Group: "deckhouse.io", Version: "v1", Resource: "dexauthenticators"}
+
+	operation := input.operation
+	if operation == "" {
+		operation = admission.Create
+	}
+	username := input.username
+	if username == "" {
+		username = namespaceEditor
+	}
+
+	object := requiredAccessObject(gvk, input.requiredAccess, input.deleting)
+	// The old object has to stay a nil interface on create: a typed nil pointer is treated as present.
+	var oldObject runtime.Object
+	if operation == admission.Update {
+		oldObject = requiredAccessObject(gvk, input.oldRequiredAccess, input.deleting)
+	}
+
+	attributes := admission.NewAttributesRecord(
+		object, oldObject, gvk, admissionNamespace, admissionName, gvr, "", operation, nil, false,
+		&user.DefaultInfo{Name: username, Groups: defaultGroups(username)},
+	)
+	versionedAttributes, err := admission.NewVersionedAttributes(attributes, gvk, nil)
+	if err != nil {
+		return requiredAccessDecision{}, err
+	}
+	request := admissioncel.CreateAdmissionRequest(attributes, metav1.GroupVersionResource(gvr), metav1.GroupVersionKind(gvk))
+	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: admissionNamespace, Labels: input.namespaceLabels}}
+
+	authz := &creatableNamespacesAuthorizer{creatable: input.creatable}
+	bindings := admissioncel.OptionalVariableBindings{Authorizer: authz}
+
+	matched, _, err := p.matchConditions.ForInput(
+		context.Background(), versionedAttributes, request, bindings, namespace, celconfig.RuntimeCELCostBudgetMatchConditions,
+	)
+	if err != nil {
+		return requiredAccessDecision{}, err
+	}
+	for _, result := range matched {
+		if result.Error != nil {
+			return requiredAccessDecision{}, result.Error
+		}
+		if result.EvalResult != celtypes.True {
+			return requiredAccessDecision{allowed: true, asked: authz.asked}, nil
+		}
+	}
+
+	results, remainingBudget, err := p.validations.ForInput(
+		context.Background(), versionedAttributes, request, bindings, namespace, celconfig.RuntimeCELCostBudget,
+	)
+	if err != nil {
+		return requiredAccessDecision{}, err
+	}
+	failed := -1
+	for i, result := range results {
+		if result.Error != nil {
+			return requiredAccessDecision{}, result.Error
+		}
+		if result.EvalResult != celtypes.True && failed < 0 {
+			failed = i
+		}
+	}
+	decision := requiredAccessDecision{allowed: failed < 0, asked: authz.asked}
+
+	// A message expression that runs out of budget turns every validation into an error, whether
+	// it failed or not, so the messages are evaluated on every request.
+	messages, _, err := p.messages.ForInput(
+		context.Background(), versionedAttributes, request, admissioncel.OptionalVariableBindings{}, namespace, remainingBudget,
+	)
+	if err != nil {
+		return requiredAccessDecision{}, err
+	}
+	if decision.allowed {
+		return decision, nil
+	}
+
+	if result := messages[failed]; result.Error == nil && result.EvalResult != nil {
+		if message, ok := result.EvalResult.Value().(string); ok {
+			decision.message = strings.TrimSpace(message)
+		}
+	}
+	if strings.ContainsAny(decision.message, "\n") {
+		decision.message = ""
+	}
+	if decision.message == "" {
+		decision.message = strings.TrimSpace(p.staticMessages[failed])
+	}
+
+	return decision, nil
+}
+
+func requiredAccessObject(gvk schema.GroupVersionKind, requiredAccess map[string]interface{}, deleting bool) *unstructured.Unstructured {
+	object := &unstructured.Unstructured{}
+	object.SetGroupVersionKind(gvk)
+	object.SetNamespace(admissionNamespace)
+	object.SetName(admissionName)
+	if deleting {
+		deletedAt := metav1.Now()
+		object.SetDeletionTimestamp(&deletedAt)
+	}
+	spec := map[string]interface{}{"applicationDomain": "app.example.com"}
+	if requiredAccess != nil {
+		spec["requiredAccess"] = requiredAccess
+	}
+	object.Object["spec"] = spec
+
+	return object
+}
+
+// creatableNamespacesAuthorizer mimics RBAC for a subject that may create DexAuthenticators in the
+// listed namespaces and holds nothing else, and records every namespace it is asked about.
+type creatableNamespacesAuthorizer struct {
+	creatable []string
+	asked     []string
+}
+
+func (a *creatableNamespacesAuthorizer) Authorize(_ context.Context, attributes authorizer.Attributes) (authorizer.Decision, string, error) {
+	a.asked = append(a.asked, attributes.GetNamespace())
+
+	allowed := attributes.GetAPIGroup() == "deckhouse.io" &&
+		attributes.GetResource() == "dexauthenticators" &&
+		attributes.GetSubresource() == "" &&
+		attributes.GetVerb() == "create" &&
+		slices.Contains(a.creatable, attributes.GetNamespace())
+	if allowed {
+		return authorizer.DecisionAllow, "", nil
+	}
+
+	return authorizer.DecisionNoOpinion, "", nil
+}
+
+func toInterfaces(values []string) []interface{} {
+	result := make([]interface{}, 0, len(values))
+	for _, value := range values {
+		result = append(result, value)
+	}
+
+	return result
 }
 
 // dexProviderAdmitted reports whether the policy admits the creation (create) or an update of an OIDC

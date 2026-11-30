@@ -73,6 +73,19 @@ type LoadStatus struct {
 	// the pod gives them (statusID): its answer names no object, since every pod of the cluster
 	// reaches the port it answers on.
 	Failed []string
+	// Supports are the fields of a record beyond the first ones that every pod asked applies
+	// (patch 021 of the image): a pod refuses a table with a field it does not know.
+	Supports []string
+}
+
+// supports reports whether every pod asked applies every field of fields.
+func (s LoadStatus) supports(fields ...string) bool {
+	for _, field := range fields {
+		if !slices.Contains(s.Supports, field) {
+			return false
+		}
+	}
+	return true
 }
 
 // statusID is the identifier a pod of an instance gives the record in its answer: the HMAC of
@@ -134,7 +147,11 @@ func NewPodStatus(c client.Client) InstanceStatus {
 			Transport: &http.Transport{
 				// A pod serves a certificate it makes for itself at its start, as the dex-authenticator
 				// of an object did, and the ingress controllers do not check it either. The answer is a
-				// generation number: a forged one makes a route appear early or late, nothing more.
+				// generation number and the fields the pod applies. A forged generation makes a route
+				// appear early or late. A forged list of fields lets the table carry checks a pod does
+				// not apply: such a pod refuses the whole table and keeps serving its previous one, so
+				// it lets in nobody beyond what that table let in. Forging needs the address of a pod
+				// inside the cluster network.
 				TLSClientConfig:     &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}, //nolint:gosec // see above
 				MaxIdleConnsPerHost: 1,
 				IdleConnTimeout:     30 * time.Second,
@@ -191,6 +208,11 @@ func (p *podStatus) ask(ctx context.Context, instance string) (LoadStatus, error
 		if asked == 0 || status.Generation < out.Generation {
 			out.Generation = status.Generation
 		}
+		if asked == 0 {
+			out.Supports = status.Supports
+		} else {
+			out.Supports = slices.DeleteFunc(slices.Clone(out.Supports), func(field string) bool { return !slices.Contains(status.Supports, field) })
+		}
 		for _, key := range status.Failed {
 			if !slices.Contains(out.Failed, key) {
 				out.Failed = append(out.Failed, key)
@@ -230,9 +252,10 @@ func (p *podStatus) askPod(ctx context.Context, ip string) (LoadStatus, error) {
 	var answer struct {
 		Generation int64    `json:"generation"`
 		Failed     []string `json:"failed"`
+		Supports   []string `json:"supports"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, statusBodyLimit)).Decode(&answer); err != nil {
 		return LoadStatus{}, fmt.Errorf("read the answer: %w", err)
 	}
-	return LoadStatus{Generation: answer.Generation, Failed: answer.Failed}, nil
+	return LoadStatus{Generation: answer.Generation, Failed: answer.Failed, Supports: answer.Supports}, nil
 }

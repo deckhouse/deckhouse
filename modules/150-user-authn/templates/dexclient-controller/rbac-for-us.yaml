@@ -166,6 +166,35 @@ rules:
   - get
   - list
   - delete
+# requiredAccess of a DexAuthenticator names namespaces and projects: the controller reads which namespaces exist
+# and are not being deleted, and with multitenancy-manager the Projects and the service RoleBindings of their grants,
+# by which it tells that a new namespace of a project already has the grants of the project.
+- apiGroups:
+  - ""
+  resources:
+  - namespaces
+  verbs:
+  - get
+  - list
+  - watch
+{{- if .Values.global.enabledModules | has "multitenancy-manager" }}
+- apiGroups:
+  - deckhouse.io
+  resources:
+  - projects
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resources:
+  - rolebindings
+  verbs:
+  - get
+  - list
+  - watch
+{{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

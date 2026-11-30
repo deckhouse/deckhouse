@@ -22,6 +22,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -69,6 +70,24 @@ type TableReconciler struct {
 	// referenceGrants tells that the cluster has ReferenceGrant objects: the reconciler keeps the
 	// grants of the namespaces with a served DexAuthenticator (syncReferenceGrants).
 	referenceGrants bool
+	// namespaceAccess tells whether the cluster can check requiredAccess; nil in the tests that do
+	// not set it, where it can.
+	namespaceAccess NamespaceAccessAPI
+	// projects read the namespaces and projects requiredAccess names; nil in the tests that do not
+	// set it, where no namespace and no project is found.
+	projects ProjectReader
+	// watchProjects tells that the Projects of multitenancy-manager and the service RoleBindings
+	// of their grants are watched.
+	watchProjects bool
+	// refs are the namespaces and projects the objects referred to at the last build; the watches
+	// of namespaces, projects and RoleBindings build the tables again only for them.
+	refs refsHolder
+	// instances tell the fields of a record the pods of an instance apply; nil: none. supports is
+	// the last answer of each instance, for the time its pods do not answer.
+	instances InstanceStatus
+	supports  map[string][]string
+	// scopes tell the cluster-scoped resources; nil in the tests that do not set it: namespaced.
+	scopes ResourceScopes
 
 	now func() time.Time
 	// limit is how many bytes the two keys of a table Secret may take, and share how many of them
@@ -100,7 +119,18 @@ func NewTableReconciler(c client.Client, reader client.Reader, log logr.Logger, 
 		limit:       TableLimit,
 		share:       NamespaceShare,
 		generations: map[types.NamespacedName]int64{},
+		supports:    map[string][]string{},
 	}
+}
+
+// hasChecks reports whether the record of the object a in t, made for this very object, carries
+// every check a asks for: the pods of the instance applied them when it was written.
+func hasChecks(t table, a Authenticator) bool {
+	record, found := t.record(a.Key())
+	if !found || t.owners[a.Key().String()] != a.UID {
+		return false
+	}
+	return (a.RequiredPermission == nil || record.RequiredPermission != nil) && (a.RequiredAccess == nil || record.RequiredAccess != nil)
 }
 
 // readSettings returns the settings of the module, and false when the chart does not render them.
@@ -141,6 +171,30 @@ func (r *TableReconciler) Reconcile(ctx context.Context, _ reconcile.Request) (r
 		namespaceShare: r.share,
 	}
 
+	// The tables as they are: the gate of the checks reads the records the objects have.
+	secrets := make(map[string]*corev1.Secret, 2)
+	for _, instance := range naming.AuthenticatorInstances() {
+		secret, previous, err := r.readTable(ctx, instance)
+		if err != nil {
+			return reconcile.Result{}, err
+		}
+		secrets[instance], in.previous[instance] = secret, previous
+	}
+
+	// recheckNamespaceAccess tells that an object asks for requiredAccess: whether the cluster can
+	// check it changes with nothing the reconciler watches.
+	recheckNamespaceAccess := false
+	// recheckSupport tells that an object waits for the pods of its instance to apply its checks:
+	// they report it when they are replaced, which no object of the cluster tells the reconciler.
+	recheckSupport := false
+	// recheckScope tells that an object asks for requiredPermission: the scope of its resource comes
+	// from discovery, which no object of the cluster tells the reconciler about.
+	recheckScope := false
+	projects := r.projects
+	if projects == nil {
+		projects = noProjects{}
+	}
+	resolver := newAccessResolver(projects)
 	list := controller.List(controller.DexAuthenticatorGVK)
 	if err := r.client.List(ctx, list); err != nil {
 		return reconcile.Result{}, fmt.Errorf("list DexAuthenticators: %w", err)
@@ -159,19 +213,42 @@ func (r *TableReconciler) Reconcile(ctx context.Context, _ reconcile.Request) (r
 			in.invalid[key] = invalidObject{uid: obj.GetUID(), generation: obj.GetGeneration(), err: err}
 			continue
 		}
+		if a.RequiredAccess != nil {
+			recheckNamespaceAccess = true
+			if a.Access, err = resolver.resolve(ctx, a); err != nil {
+				return reconcile.Result{}, fmt.Errorf("resolve requiredAccess of DexAuthenticator %s: %w", key, err)
+			}
+		}
+		if a.RequiredPermission != nil && r.scopes != nil {
+			recheckScope = true
+			cluster, known, unlisted := r.scopes.ClusterScoped(a.RequiredPermission.Group, a.RequiredPermission.Resource)
+			if !known {
+				// Checked in the namespace, a cluster-scoped resource would be granted by a
+				// RoleBinding there: the object stays as it was until the scope is known.
+				in.invalid[key] = invalidObject{
+					uid: a.UID, generation: a.Generation, reason: ReasonPermissionScopeUnknown,
+					message: fmt.Sprintf("The discovery of the API server does not answer for the resource %s of requiredPermission, so it is not known whether the resource is cluster-wide.", permissionResource(a.RequiredPermission)),
+				}
+				continue
+			}
+			a.RequiredPermission.ClusterScoped = cluster && !a.RequiredPermission.namesNamespace(a.Namespace)
+			a.PermissionUnlisted = unlisted
+		}
+		if refused, ok := r.refuseRestricted(ctx, a, in.previous); ok {
+			in.invalid[key] = refused
+			if refused.reason == ReasonRequiredPermissionNotSupported {
+				recheckSupport = true
+			}
+			continue
+		}
 		in.authenticators = append(in.authenticators, a)
 	}
 
-	secrets := make(map[string]*corev1.Secret, 2)
+	r.refs.set(resolver.refs)
+
 	var result reconcile.Result
 	for _, instance := range naming.AuthenticatorInstances() {
-		secret, previous, err := r.readTable(ctx, instance)
-		if err != nil {
-			return reconcile.Result{}, err
-		}
-		secrets[instance], in.previous[instance] = secret, previous
-
-		for _, record := range previous.file.Clients {
+		for _, record := range in.previous[instance].file.Clients {
 			key := record.key()
 			if _, isLive := live[key]; isLive {
 				continue
@@ -250,7 +327,92 @@ func (r *TableReconciler) Reconcile(ctx context.Context, _ reconcile.Request) (r
 			return reconcile.Result{}, err
 		}
 	}
+	if recheckNamespaceAccess && (result.RequeueAfter == 0 || result.RequeueAfter > namespaceAccessRecheck) {
+		result.RequeueAfter = namespaceAccessRecheck
+	}
+	if recheckSupport && (result.RequeueAfter == 0 || result.RequeueAfter > supportRecheck) {
+		result.RequeueAfter = supportRecheck
+	}
+	if recheckScope && (result.RequeueAfter == 0 || result.RequeueAfter > scopeRecheck) {
+		result.RequeueAfter = scopeRecheck
+	}
 	return result, nil
+}
+
+// supportRecheck is when the tables are built again while an object waits for the pods of its
+// instance to apply its checks: about the time a pod of a rollout takes to start.
+const supportRecheck = 10 * time.Second
+
+// refuseRestricted returns the decision about an object that asks for a check of the user beyond
+// its lists, requiredPermission or requiredAccess, which its instance cannot apply, and
+// whether there is one. Such a record would let in the users the object keeps out.
+//
+// A field goes into the record only when every pod of the instance reports it applies it: a pod
+// that does not know a field refuses the whole table, and a pod that kept an older table would
+// serve the object without the check. Until then an object that has a record keeps it as it was,
+// so that nobody gets more than before the fields were set, and the condition tells that the
+// restriction does not apply yet; a new object gets none. An API that cannot tell is no reason to
+// refuse: the instance answers a check it cannot make with an error, never with an allow.
+//
+// An object that asks for requiredAccess in a cluster without the API to check it lets nobody in
+// until the field goes or the API comes. It keeps its record, with its secrets, and the record gets
+// requiredAccess, which the instance cannot check and so answers with an
+// error to everybody: a single answer of the discovery that the API is not there, as from an API
+// server that has not registered it yet, ends no session. Only when the instance does not apply
+// the field yet the object loses its record instead.
+//
+// Pods that do not answer tell nothing: the last answer of the instance stands, and with none an
+// object whose record already has its checks keeps going, so that a pod that is slow for a moment
+// does not close the objects it serves.
+func (r *TableReconciler) refuseRestricted(ctx context.Context, a Authenticator, previous map[string]table) (invalidObject, bool) {
+	if !a.restricted() {
+		return invalidObject{}, false
+	}
+	refused := invalidObject{uid: a.UID, generation: a.Generation}
+	applies, answered := r.instanceApplies(ctx, a.Instance(), a.checkFields()...)
+	if a.RequiredAccess != nil && r.namespaceAccess != nil {
+		if available, known := r.namespaceAccess.Available(); known && !available {
+			refused.reason = ReasonNamespaceAccessUnavailable
+			refused.message = fmt.Sprintf("requiredAccess is checked with the NamespaceAccessReview API of %s. The cluster does not serve it. The API needs the enableMultiTenancy setting of the user-authz module.",
+				NamespaceAccessGroupVersion)
+			if appliesAccess, _ := r.instanceApplies(ctx, a.Instance(), fieldRequiredAccess); appliesAccess {
+				flag, _ := r.instanceApplies(ctx, a.Instance(), fieldRequiredAccessUnavailable)
+				refused.denyAll = unavailableAccess(a, flag)
+			} else {
+				refused.dropRecord = true
+			}
+			return refused, true
+		}
+	}
+	switch {
+	case applies:
+		return invalidObject{}, false
+	case !answered && hasChecks(previous[a.Instance()], a):
+		return invalidObject{}, false
+	}
+	refused.reason = ReasonRequiredPermissionNotSupported
+	refused.message = fmt.Sprintf("Not every pod of the %s instance applies requiredPermission and requiredAccess yet.", a.Instance())
+	if !answered {
+		refused.message = fmt.Sprintf("The pods of the %s instance do not answer, so it is not known whether they apply requiredPermission and requiredAccess.", a.Instance())
+	}
+	return refused, true
+}
+
+// instanceApplies tells whether every pod of instance applies fields, by the answer of the pods now
+// or, when they do not answer, by their last one, and whether there is an answer at all.
+func (r *TableReconciler) instanceApplies(ctx context.Context, instance string, fields ...string) (bool, bool) {
+	if r.instances == nil {
+		return false, false
+	}
+	status, err := r.instances.Loaded(ctx, instance, 0)
+	if err == nil {
+		r.supports[instance] = status.Supports
+		return status.supports(fields...), true
+	}
+	if last, known := r.supports[instance]; known {
+		return LoadStatus{Supports: last}.supports(fields...), true
+	}
+	return false, false
 }
 
 // importSecrets reads the secrets of the objects that have no record yet from the Secret of the
@@ -423,3 +585,71 @@ func (r *TableReconciler) announce(ctx context.Context, keys []types.NamespacedN
 		}
 	}
 }
+
+// unavailableAccess is requiredAccess the record of the object gets while the cluster cannot check
+// it: exactly the groups it resolved to, none included, never a group the object does not ask for,
+// so that the record lets nobody in beyond the object once the API comes back before the record
+// changes. With flag, which every pod of the instance applies, the record says so: the instance
+// answers with an error, not a deny, whatever the groups. Without it a pod asks the API for the
+// groups it has, which fails while the API is not there, and denies an access with no group.
+func unavailableAccess(a Authenticator, flag bool) *recordAccess {
+	access := a.Access.record()
+	if access == nil {
+		access = &recordAccess{AnyOf: [][]string{}}
+	}
+	access.Unavailable = flag
+	return access
+}
+
+// refsHolder keeps the namespaces and projects referred to by requiredAccess for the event handlers,
+// which run apart from Reconcile.
+type refsHolder struct {
+	mu   sync.RWMutex
+	refs accessRefs
+}
+
+func (h *refsHolder) set(refs accessRefs) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.refs = refs
+}
+
+// namespace reports whether the namespace is referred to, by itself or as one of a referred project.
+func (h *refsHolder) namespace(name string, projects ...string) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if _, ok := h.refs.namespaces[name]; ok {
+		return true
+	}
+	for _, project := range projects {
+		if _, ok := h.refs.projects[project]; ok && project != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// project reports whether the project is referred to.
+func (h *refsHolder) project(name string) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	_, ok := h.refs.projects[name]
+	return ok
+}
+
+// noProjects finds no namespace and no project.
+type noProjects struct{}
+
+func (noProjects) Namespace(context.Context, string) (*metav1.PartialObjectMetadata, error) {
+	return nil, nil
+}
+
+func (noProjects) Project(context.Context, string) (*unstructured.Unstructured, error) {
+	return nil, nil
+}
+
+func (noProjects) GrantBindings(context.Context, string, string) ([]metav1.PartialObjectMetadata, error) {
+	return nil, nil
+}
+
+func (noProjects) Enabled() bool { return false }

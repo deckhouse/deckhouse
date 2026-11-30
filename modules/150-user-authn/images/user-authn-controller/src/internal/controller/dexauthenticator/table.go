@@ -65,6 +65,17 @@ const (
 	// ReasonObjectsNotWritten: the API server refuses the Service or a route of the object, by
 	// an admission policy or by a right the controller lacks.
 	ReasonObjectsNotWritten = "ObjectsNotWritten"
+	// ReasonRequiredPermissionNotSupported: the object sets requiredPermission or
+	// requiredAccess, and its instance cannot apply them. Its record would let in the users
+	// the fields keep out, so a new object gets none and an object that has one keeps it as it was.
+	ReasonRequiredPermissionNotSupported = "RequiredPermissionNotSupported"
+	// ReasonNamespaceAccessUnavailable: the object sets requiredAccess, and the cluster has
+	// no API to check it with. Nobody is let in.
+	ReasonNamespaceAccessUnavailable = "NamespaceAccessUnavailable"
+	// ReasonPermissionScopeUnknown: the discovery of the API server does not tell whether the
+	// resource of requiredPermission is cluster-scoped, and it never did since the start of the
+	// controller. The object stays as it was: a new one gets no record, one served before keeps it.
+	ReasonPermissionScopeUnknown = "PermissionScopeUnknown"
 )
 
 // TableSecretName is the Secret with the table of the clients of an instance, in the namespace of
@@ -96,6 +107,17 @@ type Record struct {
 	AllowAccessToKubernetes bool     `json:"allowAccessToKubernetes,omitempty"`
 	SendAuthorizationHeader bool     `json:"sendAuthorizationHeader,omitempty"`
 	ProviderLogout          bool     `json:"providerLogout,omitempty"`
+	// RequiredPermission and RequiredAccess are the access checks of the object (patch 021 of the
+	// image), which the instance applies on every request: the permission in the namespace of the
+	// object, the access in the namespaces the reconciler resolved. A record has them only when every
+	// pod of the instance reports it applies them.
+	RequiredPermission *Permission   `json:"requiredPermission,omitempty"`
+	RequiredAccess     *recordAccess `json:"requiredAccess,omitempty"`
+}
+
+// restricted reports whether the record carries an access check.
+func (r Record) restricted() bool {
+	return r.RequiredPermission != nil || r.RequiredAccess != nil
 }
 
 func (r Record) key() types.NamespacedName {
@@ -190,6 +212,14 @@ type Entry struct {
 	// OverNamespaceShare tells that the reason TableFull comes from the share of the namespace of
 	// the object (NamespaceShare), not from the table itself.
 	OverNamespaceShare bool
+	// IsPrevious tells that Record is the record the object had before, kept while the object as it
+	// is now cannot be served (Reason).
+	IsPrevious bool
+	// Warning is what the condition Served of an object that is served adds to its message: a part
+	// of the object the instance applies, but not the way the owner likely meant it.
+	Warning string
+	// Access is status.requiredAccess of the object; nil when it sets no requiredAccess.
+	Access *AccessStatus
 }
 
 // buildInput is what the tables of the instances are built from.
@@ -235,11 +265,49 @@ type buildInput struct {
 	overShare map[types.NamespacedName]struct{}
 }
 
-// invalidObject is an object the reconciler could not decode.
+// invalidObject is an object the reconciler does not write a record for: one it could not decode,
+// or one whose record the instance could not apply as the object asks.
 type invalidObject struct {
 	uid        types.UID
 	generation int64
 	err        error
+	// reason is the reason of the entry; empty means ReasonInvalidRecord. message replaces the
+	// message of an object that could not be read.
+	reason  string
+	message string
+	// dropRecord tells that the object loses the record it has: it lets in users the object keeps
+	// out, and nothing about the cluster is going to change that soon.
+	dropRecord bool
+	// denyAll, when set, is requiredAccess the object keeps its record with: the instance cannot
+	// check it now and answers with an error to everybody.
+	denyAll *recordAccess
+}
+
+// entryReason is the reason of the entry of the object.
+func (o invalidObject) entryReason() string {
+	if o.reason != "" {
+		return o.reason
+	}
+	return ReasonInvalidRecord
+}
+
+// entryMessage is the message of the entry of the object, which is served by its previous record
+// when kept; restricted tells that record carries access checks.
+func (o invalidObject) entryMessage(kept, restricted bool) string {
+	switch {
+	case o.message != "" && kept && o.denyAll != nil:
+		return o.message + " Nobody is let in through the object."
+	case o.message != "" && kept && restricted:
+		return o.message + " The object is served with its previous settings and the checks it had."
+	case o.message != "" && kept:
+		return o.message + " The object is served with its previous settings, without the restriction."
+	case o.message != "":
+		return o.message + " The object is not served."
+	case kept:
+		return "The object cannot be read, it is served by its previous record: " + o.err.Error()
+	default:
+		return "The object cannot be read: " + o.err.Error()
+	}
 }
 
 // builtTable is the next table of an instance.
@@ -283,7 +351,8 @@ type buildResult struct {
 //
 // An object whose record does not fit into the table of its instance (TableLimit) keeps the
 // record it has, with its hosts and its secrets, and is served by it: its objects stay as they
-// were made for that record. An object without a record is not served. Neither keeps a host it is
+// were made for that record. A record that lacks a check the object asks for (keepsChecks) is not
+// kept: it would let in users the object keeps out. An object without a record is not served. Neither keeps a host it is
 // not served on: the tables are built again without the claims of such objects, until every
 // record that is asked for fits.
 //
@@ -306,6 +375,21 @@ func buildTables(in buildInput) (buildResult, error) {
 			}
 		}
 	}
+}
+
+// lacksChecksMessage tells why an object whose record did not fit is not served by the record it has.
+const lacksChecksMessage = "It does not stay on the record it has: that record lacks the checks of requiredPermission " +
+	"or requiredAccess the object asks for and would let in users the object keeps out."
+
+// keepsChecks reports whether the record old carries every check the object a asks for, so that
+// the object may stay on it while the record the object asks for does not fit: the same
+// requiredPermission, with its scope, and the same requiredAccess, with the namespaces it resolved
+// to, when the object sets them. A record with a check the object no longer asks for is stricter
+// than the object, and it may stay.
+func keepsChecks(old Record, a Authenticator) bool {
+	samePermission := a.RequiredPermission == nil || (old.RequiredPermission != nil && *old.RequiredPermission == *a.RequiredPermission)
+	sameAccess := a.RequiredAccess == nil || equalRecordAccess(old.RequiredAccess, a.Access.record())
+	return samePermission && sameAccess
 }
 
 // fullRecord is an object whose record did not fit, and whether it was the share of its
@@ -356,9 +440,12 @@ func buildTablesOnce(in buildInput) (buildResult, []fullRecord, error) {
 			key := record.key()
 			uid := previous.owners[key.String()]
 			broken, isInvalid := in.invalid[key]
-			keep := in.retained[key] || (isInvalid && broken.uid == uid)
+			keep := in.retained[key] || (isInvalid && broken.uid == uid && !broken.dropRecord)
 			if !keep {
 				continue
+			}
+			if isInvalid && broken.denyAll != nil {
+				record.RequiredAccess = cloneRecordAccess(broken.denyAll)
 			}
 			add(instance, record, uid)
 			for _, host := range record.Hosts {
@@ -370,10 +457,10 @@ func buildTablesOnce(in buildInput) (buildResult, []fullRecord, error) {
 			if isInvalid {
 				kept := record
 				result.entries[key] = Entry{
-					UID: uid, ObjectGeneration: broken.generation, Instance: instance, Record: &kept,
+					UID: uid, ObjectGeneration: broken.generation, Instance: instance, Record: &kept, IsPrevious: true,
 					Generation: in.generation(key, previous),
-					Reason:     ReasonInvalidRecord,
-					Message:    "The object cannot be read, it is served by its previous record: " + broken.err.Error(),
+					Reason:     broken.entryReason(),
+					Message:    broken.entryMessage(true, kept.restricted()),
 				}
 			}
 		}
@@ -382,7 +469,7 @@ func buildTablesOnce(in buildInput) (buildResult, []fullRecord, error) {
 		if _, kept := result.entries[key]; !kept {
 			result.entries[key] = Entry{
 				UID: broken.uid, ObjectGeneration: broken.generation, Instance: naming.AuthenticatorInstance(key.Namespace),
-				Reason: ReasonInvalidRecord, Message: "The object cannot be read: " + broken.err.Error(),
+				Reason: broken.entryReason(), Message: broken.entryMessage(false, false),
 			}
 		}
 	}
@@ -420,7 +507,7 @@ func buildTablesOnce(in buildInput) (buildResult, []fullRecord, error) {
 			// The hosts of the record it stays on, whatever the object names now: all of them, or
 			// the record does not stay and holds nothing.
 			named = old.Hosts
-			if slices.ContainsFunc(old.Hosts, func(host string) bool {
+			if !keepsChecks(old, a) || slices.ContainsFunc(old.Hosts, func(host string) bool {
 				_, isTaken := taken[host]
 				return isTaken || in.settings.isInstanceHost(host)
 			}) {
@@ -469,7 +556,10 @@ func buildTablesOnce(in buildInput) (buildResult, []fullRecord, error) {
 		grew bool
 		// onRecord tells that the record of the object did not fit: record is the one the table
 		// has, or an empty one.
-		onRecord      bool
+		onRecord bool
+		// lacksChecks tells that the object did not stay on the record the table has because that
+		// record lacks a check the object asks for.
+		lacksChecks   bool
 		lost, refused []string
 	}
 	candidates := make([]candidate, 0, len(ordered))
@@ -479,8 +569,10 @@ func buildTablesOnce(in buildInput) (buildResult, []fullRecord, error) {
 		old, found := previousOf(a)
 		if _, isOnRecord := in.onRecord[a.Key()]; isOnRecord {
 			c.onRecord = true
-			// The record stays only as it is: with every host the object is chosen by.
-			c.hasPrevious = found && !slices.ContainsFunc(old.Hosts, func(host string) bool { return held[host] != a.Key() })
+			c.lacksChecks = found && !keepsChecks(old, a)
+			// The record stays only as it is: with every host the object is chosen by, and with the
+			// checks the object asks for.
+			c.hasPrevious = found && !c.lacksChecks && !slices.ContainsFunc(old.Hosts, func(host string) bool { return held[host] != a.Key() })
 			if c.hasPrevious {
 				c.record = old
 			}
@@ -528,6 +620,9 @@ func buildTablesOnce(in buildInput) (buildResult, []fullRecord, error) {
 			SendAuthorizationHeader: a.SendAuthorizationHeader,
 			// The client of every object carries the addresses to return to after a sign-out.
 			ProviderLogout: true,
+			// An object whose instance cannot apply its checks does not get here (refuseRestricted).
+			RequiredPermission: clonePermission(a.RequiredPermission),
+			RequiredAccess:     a.Access.record(),
 		}
 		if c.hasPrevious {
 			c.record.ClientSecret, c.record.CookieSecret = old.ClientSecret, old.CookieSecret
@@ -566,6 +661,17 @@ func buildTablesOnce(in buildInput) (buildResult, []fullRecord, error) {
 		key, instance := a.Key(), a.Instance()
 		entry := Entry{UID: a.UID, ObjectGeneration: a.Generation, Instance: instance}
 		entry.Reason, entry.Message = hostsVerdict(c.record.applications(), c.lost, c.refused)
+		if a.PermissionUnlisted {
+			entry.Warning = unlistedPermissionWarning(a.RequiredPermission)
+		}
+		if a.Access != nil {
+			status := a.Access.status
+			entry.Access = &status
+			// The record lets nobody in: the object is not served, whatever its hosts.
+			if a.Access.reason != "" {
+				entry.Reason, entry.Message = a.Access.reason, a.Access.message
+			}
+		}
 		notServed := fmt.Sprintf("The table of the %s instance is full: the object is not served.", instance)
 		_, overShare := in.overShare[key]
 		// overShareServed, when set, ends the message about the share the object gets.
@@ -574,6 +680,12 @@ func buildTablesOnce(in buildInput) (buildResult, []fullRecord, error) {
 			entry.Reason, entry.Message, entry.OverNamespaceShare = ReasonTableFull, notServed, overShare
 			if overShare {
 				overShareServed = "the object is not served."
+			}
+			if c.lacksChecks {
+				entry.Message += " " + lacksChecksMessage
+				if overShare {
+					overShareServed += " " + lacksChecksMessage
+				}
 			}
 		}
 

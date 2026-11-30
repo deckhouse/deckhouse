@@ -35,14 +35,17 @@ const (
 	tableLimitMetric = "d8_user_authn_shared_dex_authenticator_table_limit_bytes"
 	notServedMetric  = "d8_user_authn_shared_dex_authenticator_objects_not_served"
 	// objectNotServedMetric has a series per object whose Served condition is not True, and none
-	// for an object that is served. The alert D8DexAuthenticatorNotServed names the object by it:
+	// for an object that is served. The alert D8DexAuthenticatorNotServed names the object by it,
+	// leaving out the objects of Deckhouse modules by the origin label:
 	//
-	//	max by (dex_authenticator_namespace, dex_authenticator_name, instance_name, reason) (d8_user_authn_dex_authenticator_not_served) > 0
+	//	max by (dex_authenticator_namespace, dex_authenticator_name, instance_name, reason) (d8_user_authn_dex_authenticator_not_served{origin!="module"}) > 0
 	objectNotServedMetric = "d8_user_authn_dex_authenticator_not_served"
 
 	objectNamespaceLabel = "dex_authenticator_namespace"
 	objectNameLabel      = "dex_authenticator_name"
 
+	// originLabel tells an object of a Deckhouse module (originModule) from one of a user (originUser).
+	originLabel  = "origin"
 	originModule = "module"
 	originUser   = "user"
 )
@@ -85,10 +88,11 @@ func NewMetrics(registry prometheus.Registerer) (*Metrics, error) {
 		}, []string{"instance_name", "reason"}),
 		objectNotServed: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: objectNotServedMetric,
-			Help: "DexAuthenticator objects whose Served condition is not True, by the reason of the condition: 1 for " +
-				"such an object, no series for an object that is served; TableFull that comes from the share of the namespace " +
-				"of the object is " + reasonNamespaceShareFull + ". Set by the leader only.",
-		}, []string{objectNamespaceLabel, objectNameLabel, "instance_name", "reason"}),
+			Help: "DexAuthenticator objects whose Served condition is not True, by the reason of the condition and by who " +
+				"created the object (origin: module or user): 1 for such an object, no series for an object that is served; " +
+				"TableFull that comes from the share of the namespace of the object is " + reasonNamespaceShareFull + ". " +
+				"Set by the leader only.",
+		}, []string{objectNamespaceLabel, objectNameLabel, "instance_name", "reason", originLabel}),
 	}
 	for _, collector := range []prometheus.Collector{m.objects, m.applications, m.tableBytes, m.tableLimit, m.notServed, m.objectNotServed} {
 		if err := registry.Register(collector); err != nil {
@@ -108,10 +112,7 @@ func (m *Metrics) observe(authenticators []Authenticator, result buildResult, li
 	objects := make(map[objectKey]float64)
 	applications := map[string]float64{originModule: 0, originUser: 0}
 	for _, a := range authenticators {
-		origin := originUser
-		if a.Module {
-			origin = originModule
-		}
+		origin := originOf(a.Module)
 		highAvailability := "unset"
 		if a.HighAvailability != nil {
 			highAvailability = strconv.FormatBool(*a.HighAvailability)
@@ -162,14 +163,22 @@ func metricReason(entry Entry) string {
 	return entry.Reason
 }
 
-// notServedBecause records that the object key is not served for reason: the object has one
-// series, with the reason it has now.
-func (m *Metrics) notServedBecause(key types.NamespacedName, reason string) {
+// originOf is the origin label of an object of a Deckhouse module (module) or of a user.
+func originOf(module bool) string {
+	if module {
+		return originModule
+	}
+	return originUser
+}
+
+// notServedBecause records that the object key of origin is not served for reason: the object has
+// one series, with the reason and the origin it has now.
+func (m *Metrics) notServedBecause(key types.NamespacedName, origin, reason string) {
 	if m == nil {
 		return
 	}
 	m.served(key)
-	m.objectNotServed.WithLabelValues(key.Namespace, key.Name, naming.AuthenticatorInstance(key.Namespace), reason).Set(1)
+	m.objectNotServed.WithLabelValues(key.Namespace, key.Name, naming.AuthenticatorInstance(key.Namespace), reason, origin).Set(1)
 }
 
 // served records that the object key is served or is gone: it has no series.

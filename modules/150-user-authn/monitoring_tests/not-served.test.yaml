@@ -1,0 +1,31 @@
+rule_files:
+  - shared-dex-authenticator.yaml
+evaluation_interval: 1m
+
+tests:
+  - name: An object of a user that is not served fires; objects of modules and reasons nobody can fix in the cluster do not
+    interval: 1m
+    input_series:
+      - series: 'd8_user_authn_dex_authenticator_not_served{namespace="d8-user-authn", job="dexclient-controller", dex_authenticator_namespace="shop", dex_authenticator_name="app", instance_name="dex-authenticator", reason="HostConflict", origin="user"}'
+        values: '1x20'
+      # An object of a Deckhouse module: the administrator cannot fix it.
+      - series: 'd8_user_authn_dex_authenticator_not_served{namespace="d8-user-authn", job="dexclient-controller", dex_authenticator_namespace="d8-monitoring", dex_authenticator_name="grafana", instance_name="dex-authenticator-system", reason="HostConflict", origin="module"}'
+        values: '1x20'
+      # An update of the module itself: the pods of the instance do not apply the fields yet.
+      - series: 'd8_user_authn_dex_authenticator_not_served{namespace="d8-user-authn", job="dexclient-controller", dex_authenticator_namespace="shop", dex_authenticator_name="restricted", instance_name="dex-authenticator", reason="RequiredPermissionNotSupported", origin="user"}'
+        values: '1x20'
+      # A full table has an alert of its own; waiting for the instance is how every object starts.
+      - series: 'd8_user_authn_dex_authenticator_not_served{namespace="d8-user-authn", job="dexclient-controller", dex_authenticator_namespace="shop", dex_authenticator_name="big", instance_name="dex-authenticator", reason="TableFull", origin="user"}'
+        values: '1x20'
+      - series: 'd8_user_authn_dex_authenticator_not_served{namespace="d8-user-authn", job="dexclient-controller", dex_authenticator_namespace="shop", dex_authenticator_name="new", instance_name="dex-authenticator", reason="WaitingForInstance", origin="user"}'
+        values: '1x20'
+    promql_expr_test:
+      # The alert waits 10 minutes.
+      - expr: ALERTS{alertname="D8DexAuthenticatorNotServed", alertstate="firing"}
+        eval_time: 5m
+        exp_samples: []
+      - expr: ALERTS{alertname="D8DexAuthenticatorNotServed", alertstate="firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="D8DexAuthenticatorNotServed", alertstate="firing", dex_authenticator_namespace="shop", dex_authenticator_name="app", instance_name="dex-authenticator", reason="HostConflict", severity_level="6", tier="cluster", d8_module="user-authn", d8_component="shared-dex-authenticator"}'
+            value: 1

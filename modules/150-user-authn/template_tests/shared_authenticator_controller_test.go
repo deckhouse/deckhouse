@@ -338,6 +338,31 @@ dex-authenticator: dh-test-secret-0123456789abcdef1
 		})
 	})
 
+	Context("while the module renders the shared instances with and without multitenancy-manager", func() {
+		It("reads the namespaces always, and the Projects and RoleBindings only with multitenancy-manager", func() {
+			setValues()
+			hec.HelmRender(WithAPIVersions(policyAPIVersions...))
+			Expect(hec.RenderError).ShouldNot(HaveOccurred())
+			Expect(controllerEnv()).NotTo(HaveKey("MULTITENANCY_PROJECTS"))
+			cluster, _ := grants("namespaces")
+			Expect(cluster).To(ConsistOf("get", "list", "watch"))
+			for _, resource := range []string{"projects", "rolebindings"} {
+				cluster, _ = grants(resource)
+				Expect(cluster).To(BeEmpty(), resource)
+			}
+
+			setValues()
+			hec.ValuesSet("global.enabledModules", []string{"cert-manager", "vertical-pod-autoscaler", "operator-prometheus", "multitenancy-manager"})
+			hec.HelmRender(WithAPIVersions(policyAPIVersions...))
+			Expect(hec.RenderError).ShouldNot(HaveOccurred())
+			Expect(controllerEnv()).To(HaveKeyWithValue("MULTITENANCY_PROJECTS", "true"))
+			for _, resource := range []string{"namespaces", "projects", "rolebindings"} {
+				cluster, _ = grants(resource)
+				Expect(cluster).To(ConsistOf("get", "list", "watch"), resource)
+			}
+		})
+	})
+
 	Context("while the module renders the shared instances in a cluster with the Gateway API and other settings", func() {
 		BeforeEach(func() {
 			setValues()

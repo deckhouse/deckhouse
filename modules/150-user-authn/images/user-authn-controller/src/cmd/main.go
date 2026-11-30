@@ -78,6 +78,9 @@ const (
 	sharedDexAuthenticatorEnv = "SHARED_DEX_AUTHENTICATOR"
 	gatewayAPIEnv             = "GATEWAY_API"
 	referenceGrantsEnv        = "REFERENCE_GRANTS"
+	// projectsEnv tells that multitenancy-manager is enabled: requiredAccess of DexAuthenticator
+	// objects reads its Projects.
+	projectsEnv = "MULTITENANCY_PROJECTS"
 
 	// logLevelEnv selects the zap level (debug, info, warn, error); the default is info, as in
 	// user-authz-controller.
@@ -440,6 +443,7 @@ func sharedDexAuthenticatorOptions() *dexauthenticator.Options {
 	return &dexauthenticator.Options{
 		GatewayAPI:      os.Getenv(gatewayAPIEnv) == "true",
 		ReferenceGrants: os.Getenv(referenceGrantsEnv) == "true",
+		Projects:        os.Getenv(projectsEnv) == "true",
 	}
 }
 

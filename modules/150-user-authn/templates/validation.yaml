@@ -116,6 +116,107 @@ metadata:
 spec:
   policyName: {{ $allowAccessPolicyName }}
   validationActions: [Deny]
+{{- /* spec.requiredAccess of a DexAuthenticator names whose access to which namespaces lets a user
+       through. Scope Project needs a real project around the DexAuthenticator, and a namespace or
+       a project named in the lists needs the author's authority over it: the right to create a
+       DexAuthenticator there, in the main namespace of a project, which has the project's name.
+
+       An authorization check costs 350000 in CEL, one expression may spend 1000000 and one policy
+       10000000 per request (k8s.io/apiserver/pkg/cel/library/cost.go, pkg/apis/cel/config.go),
+       so a request can authorize 28 names at most, and only one expression per name can carry
+       the check. Each added name gets its own validation below, and a request adds at most
+       $requiredAccessMaxAdded names: a larger one is refused before any check runs instead of
+       running out of budget. The policy is separate from the annotation gate so the budgets are
+       not shared. */}}
+{{- $requiredAccessPolicyName := "dexauthenticator-required-access.deckhouse.io" }}
+{{- $requiredAccessMaxAdded := 20 }}
+---
+apiVersion: {{ include "helm_lib_get_api_version_by_kind" (list . "ValidatingAdmissionPolicy") }}
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $requiredAccessPolicyName }}
+  {{- include "helm_lib_module_labels" (list . (dict "app" "deckhouse")) | nindent 2 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups:   ["deckhouse.io"]
+        apiVersions: ["*"]
+        operations:  ["CREATE", "UPDATE"]
+        resources:   ["dexauthenticators"]
+  # The exclusions of dex-allow-access-to-kubernetes.deckhouse.io: the module charts are applied by
+  # the Deckhouse service account and the core namespaces are privileged by construction. The
+  # Commander cluster-manager skip there only covers the history of the annotation.
+  matchConditions:
+    - name: 'exclude-groups'
+      expression: '!(["system:nodes", "system:serviceaccounts:kube-system", "system:serviceaccounts:d8-system"].exists(e, (e in request.userInfo.groups)))'
+    - name: 'exclude-users'
+      expression: '!(["system:sudouser", "system:apiserver", "system:kube-controller-manager", "system:kube-scheduler", "system:volume-scheduler", "dhctl", "observability"].exists(e, (e == request.userInfo.username)))'
+  variables:
+    - name: scope
+      expression: "object.spec.?requiredAccess.?scope.orValue('Namespace')"
+    # The project of the DexAuthenticator's namespace. Only multitenancy-manager sets the label.
+    - name: project
+      expression: "namespaceObject.metadata.?labels[?'projects.deckhouse.io/project'].orValue('')"
+    - name: namespaces
+      expression: "object.spec.?requiredAccess.?namespaces.orValue([])"
+    - name: oldNamespaces
+      expression: "oldObject == null ? [] : oldObject.spec.?requiredAccess.?namespaces.orValue([])"
+    - name: projects
+      expression: "object.spec.?requiredAccess.?projects.orValue([])"
+    - name: oldProjects
+      expression: "oldObject == null ? [] : oldObject.spec.?requiredAccess.?projects.orValue([])"
+    # Names already on the object are not checked again, so an object stays editable by its
+    # owners. A name moved from one list to the other is checked as added.
+    - name: addedNamespaces
+      expression: "variables.namespaces.filter(n, !(n in variables.oldNamespaces))"
+    - name: addedProjects
+      expression: "variables.projects.filter(p, !(p in variables.oldProjects))"
+    # The namespaces whose authority the added names need: a project is checked in its main
+    # namespace, which has the project's name.
+    - name: added
+      expression: "variables.addedNamespaces + variables.addedProjects"
+  validations:
+    # The namespaces of a project are known only inside a project; deckhouse and default are the
+    # virtual projects of the platform. An object being deleted is let through so its finalizers
+    # can still be removed.
+    - expression: >-
+        variables.scope != 'Project' || has(object.metadata.deletionTimestamp) ||
+        !(variables.project in ['', 'deckhouse', 'default'])
+      messageExpression: >-
+        'spec.requiredAccess.scope Project needs a DexAuthenticator in a namespace of a project, and namespace '
+        + request.namespace + (variables.project == '' ? ' belongs to no project' : ' belongs to the virtual project ' + variables.project)
+      message: "spec.requiredAccess.scope Project needs a DexAuthenticator in a namespace of a project"
+      reason: Invalid
+    - expression: "size(variables.added) <= {{ $requiredAccessMaxAdded }}"
+      messageExpression: >-
+        'spec.requiredAccess: a request may add at most {{ $requiredAccessMaxAdded }} namespaces and projects, this one adds '
+        + string(size(variables.added)) + '; add the rest in further updates'
+      message: "spec.requiredAccess: a request may add at most {{ $requiredAccessMaxAdded }} namespaces and projects"
+      reason: Invalid
+    {{- range $i := until $requiredAccessMaxAdded }}
+    - expression: >-
+        size(variables.added) <= {{ $i }} || size(variables.added) > {{ $requiredAccessMaxAdded }} ||
+        authorizer.group('deckhouse.io').resource('dexauthenticators').namespace(variables.added[{{ $i }}]).check('create').allowed()
+      messageExpression: >-
+        size(variables.added) <= {{ $i }} ? '' :
+        {{ $i }} < size(variables.addedNamespaces) ?
+        'spec.requiredAccess.namespaces: adding namespace ' + variables.added[{{ $i }}] +
+        ' needs the right to create a DexAuthenticator in it' :
+        'spec.requiredAccess.projects: adding project ' + variables.added[{{ $i }}] +
+        ' needs the right to create a DexAuthenticator in its main namespace ' + variables.added[{{ $i }}]
+      message: "spec.requiredAccess: adding a namespace or a project needs the right to create a DexAuthenticator in it"
+      reason: Forbidden
+    {{- end }}
+---
+apiVersion: {{ include "helm_lib_get_api_version_by_kind" (list . "ValidatingAdmissionPolicyBinding") }}
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $requiredAccessPolicyName }}
+  {{- include "helm_lib_module_labels" (list . (dict "app" "deckhouse")) | nindent 2 }}
+spec:
+  policyName: {{ $requiredAccessPolicyName }}
+  validationActions: [Deny]
 {{- if .Values.userAuthn.passwordPolicy }}
 {{- $passwordPolicyName := "user-password-immutable.deckhouse.io" }}
 ---

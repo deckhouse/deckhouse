@@ -1,0 +1,21 @@
+# requiredPermission with every key and requiredAccess with a list of namespaces (not the default scope),
+# stored through v1alpha1. Only the spec is asserted: without the API of permission-browser the object is not
+# served, which does not matter here.
+apiVersion: deckhouse.io/v1alpha1
+kind: DexAuthenticator
+metadata:
+  name: e2e-authn-conv-rp-v1alpha1
+spec:
+  applicationDomain: e2e-authn-conv-rp-old.example.com
+  applicationIngressClassName: e2e-authn-unused
+  requiredPermission:
+    group: deckhouse.io
+    resource: applications
+    subresource: status
+    verb: update
+    name: e2e-authn-conv-app
+  requiredAccess:
+    scope: Namespaces
+    namespaces:
+      - e2e-authn-conv-ns-a
+      - e2e-authn-conv-ns-b

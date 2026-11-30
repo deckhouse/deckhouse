@@ -1,0 +1,380 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: user-authn-dex-authenticator-required-permission
+spec:
+  description: >-
+    requiredPermission and requiredAccess of a DexAuthenticator, checked by the shared
+    dex-authenticator on every /auth, seen through ingress-nginx the way a browser sees them. A user
+    without the access gets 401 with X-Auth-Request-Result Denied from /auth, a redirect to the sign-in
+    page from the application and the page 403 in English and in Russian from the sign-in page. A
+    permission in another namespace, on another name or without the subresource does not count; a
+    RoleBinding or a ClusterRoleBinding of the user, a RoleBinding of a group of the user outside
+    allowedGroups and a RoleBinding of system:authenticated do. A revoked permission denies within the
+    time an allow is kept, a granted one allows within the time a deny is kept. The application never
+    sees the group outside allowedGroups. allowedEmails applies together with the permission.
+    requiredAccess is checked where permission-browser serves NamespaceAccessReview and
+    leaves the object unserved (NamespaceAccessUnavailable) elsewhere; the log names the branch. The scopes
+    Namespaces, Project and Projects of requiredAccess are checked with namespaces, with a project of two
+    namespaces and with two projects (scenarios skipped with a log line where multitenancy-manager is not
+    enabled or has no ProjectNamespace); scope Project outside a project is refused when the object is
+    written. An
+    object without the fields lets the user in without any right, before and after. Every assertion
+    waits for Served=True of the generation it depends on. The case needs an IngressNginxController.
+  concurrent: false
+
+  catch:
+    - description: Show the DexAuthenticator, the bindings and the objects of the test on failure
+      script:
+        # Chainsaw runs scripts with /bin/sh (dash on the master); the scripts are bash.
+        shell: bash
+        shellArgs: ["-c"]
+        env:
+          - name: NS
+            value: ($namespace)
+        content: |
+          kubectl -n "${NS}" get dexauthenticators.deckhouse.io e2e-authn-rp -o yaml
+          kubectl -n "${NS}" get pods,services,ingresses,roles,rolebindings -o wide
+          kubectl -n e2e-authn-rp-other get rolebindings -o wide
+          kubectl get clusterrolebindings -o name | grep e2e-authn-rp || true
+          kubectl get users.deckhouse.io e2e-authn-rp-user e2e-authn-rp-member e2e-authn-rp-outsider -o json \
+            | jq -c '.items[] | {name: .metadata.name, groups: .status.groups}'
+    - description: Show events in the test namespace on failure
+      events: {}
+    - description: Show the logs of the shared dex-authenticator on failure
+      podLogs:
+        namespace: d8-user-authn
+        selector: app=shared-dex-authenticator
+        container: dex-authenticator
+        tail: 200
+    - description: Show the logs of user-authn-controller on failure
+      podLogs:
+        namespace: d8-user-authn
+        selector: app=user-authn-controller
+        tail: 100
+
+  steps:
+    - name: prerequisites
+      description: Make sure the module is enabled and converged and Dex answers
+      use:
+        template: ../common/steps/ensure-user-authn.yaml
+
+    - name: ingress-controller-present
+      description: The case needs ingress-nginx; it fails here with an explicit message when there is no controller
+      try:
+        - description: Find an IngressNginxController with a Ready controller pod
+          script:
+            shell: bash
+            shellArgs: ["-c"]
+            content: |
+              set -euo pipefail
+              source ../../tests/common/scripts/lib.sh
+              ingress_discover
+
+    - name: create-objects
+      description: Create the second namespace, the users, the groups, the roles and the echo application
+      try:
+        - description: Create namespace e2e-authn-rp-other for a permission outside the namespace of the object
+          script:
+            shell: bash
+            shellArgs: ["-c"]
+            timeout: 10m
+            content: bash "${E2E_LIB_DIR}/create-namespace.sh" e2e-authn-rp-other
+        - description: Create the users with generated passwords
+          script:
+            shell: bash
+            shellArgs: ["-c"]
+            env:
+              - name: NS
+                value: ($namespace)
+            content: bash scripts/scenarios.sh users
+        - description: Create the groups, the roles and the application
+          create:
+            file: manifests/objects.yaml
+        - description: Assert the application is available
+          assert:
+            timeout: 5m
+            resource:
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: e2e-authn-rp-app
+              status:
+                availableReplicas: 1
+        - description: Wait until the user is in both groups and create the Role of the other namespace
+          script:
+            shell: bash
+            shellArgs: ["-c"]
+            timeout: 4m
+            env:
+              - name: NS
+                value: ($namespace)
+            content: bash scripts/scenarios.sh groups-ready
+      cleanup:
+        - description: Delete the users, the bindings of the case and the other namespace
+          script:
+            shell: bash
+            shellArgs: ["-c"]
+            timeout: 12m
+            env:
+              - name: NS
+                value: ($namespace)
+            content: |
+              bash scripts/scenarios.sh cleanup
+              bash "${E2E_LIB_DIR}/delete-namespace.sh" e2e-authn-rp-other
+
+    - name: protect-app
+      description: Create the Ingress of the application and the DexAuthenticator without the fields
+      try:
+        - description: Apply the Ingress and DexAuthenticator e2e-authn-rp and wait until it is served
+          script:
+            shell: bash
+            shellArgs: ["-c"]
+            timeout: 8m
+            env:
+              - name: NS
+                value: ($namespace)
+            content: bash scripts/scenarios.sh protect
+      cleanup:
+        - description: Delete the DexAuthenticator and wait until the module removes its objects
+          script:
+            shell: bash
+            shellArgs: ["-c"]
+            timeout: 8m
+            env:
+              - name: NS
+                value: ($namespace)
+            content: |
+              kubectl -n "${NS}" delete ingress e2e-authn-rp --ignore-not-found
+              bash ../../tests/common/scripts/delete-dex-authenticator.sh "${NS}" e2e-authn-rp
+
+    - name: without-fields-before
+      description: An object without the fields lets a user of the allowed group in without any right
+      try:
+        - script:
+            shell: bash
+            shellArgs: ["-c"]
+            timeout: 6m
+            env:
+              - name: NS
+                value: ($namespace)
+            content: bash scripts/scenarios.sh without-fields-before
+
+    - name: schema
+      description: The API server refuses a permission without verb and an unknown key of it
+      try:
+        - script:
+            shell: bash
+            shellArgs: ["-c"]
+            timeout: 2m
+            env:
+              - name: NS
+                value: ($namespace)
+            content: bash scripts/scenarios.sh schema
+
+    - name: permission
+      description: >-
+        No permission is a deny with the page 403; a permission in
+        another namespace is a deny; a RoleBinding in the namespace of the object is an allow
+      try:
+        - script:
+            shell: bash
+            shellArgs: ["-c"]
+            timeout: 15m
+            env:
+              - name: NS
+                value: ($namespace)
+            content: bash scripts/scenarios.sh permission
+
+    - name: ttl
+      description: A revoked permission denies within the allow TTL, a granted one allows within the deny TTL
+      try:
+        - script:
+            shell: bash
+            shellArgs: ["-c"]
+            timeout: 8m
+            env:
+              - name: NS
+                value: ($namespace)
+            content: bash scripts/scenarios.sh ttl
+
+    - name: name-subresource
+      description: The name and the subresource of the permission
+      try:
+        - script:
+            shell: bash
+            shellArgs: ["-c"]
+            timeout: 16m
+            env:
+              - name: NS
+                value: ($namespace)
+            content: bash scripts/scenarios.sh name-subresource
+
+    - name: cluster-role-binding
+      description: A ClusterRoleBinding grants the permission
+      try:
+        - script:
+            shell: bash
+            shellArgs: ["-c"]
+            timeout: 9m
+            env:
+              - name: NS
+                value: ($namespace)
+            content: bash scripts/scenarios.sh cluster-role-binding
+
+    - name: groups
+      description: >-
+        The permission of a group outside allowedGroups lets the user in, the
+        application sees only the allowed group, a user of the other group only is refused by Dex
+      try:
+        - script:
+            shell: bash
+            shellArgs: ["-c"]
+            timeout: 16m
+            env:
+              - name: NS
+                value: ($namespace)
+            content: bash scripts/scenarios.sh groups
+
+    - name: system-authenticated
+      description: A permission of system:authenticated lets in every user who signed in
+      try:
+        - script:
+            shell: bash
+            shellArgs: ["-c"]
+            timeout: 12m
+            env:
+              - name: NS
+                value: ($namespace)
+            content: bash scripts/scenarios.sh system-authenticated
+
+    - name: allowed-emails
+      description: allowedEmails and requiredPermission apply together
+      try:
+        - script:
+            shell: bash
+            shellArgs: ["-c"]
+            timeout: 12m
+            env:
+              - name: NS
+                value: ($namespace)
+            content: bash scripts/scenarios.sh allowed-emails
+
+    - name: namespace-access
+      description: >-
+        requiredAccess is checked where permission-browser serves NamespaceAccessReview; elsewhere the
+        object gets Served=False NamespaceAccessUnavailable and lets nobody in. The log names the branch.
+      try:
+        - script:
+            shell: bash
+            shellArgs: ["-c"]
+            timeout: 20m
+            env:
+              - name: NS
+                value: ($namespace)
+            content: bash scripts/scenarios.sh namespace-access
+
+    - name: required-access-namespaces
+      description: >-
+        requiredAccess scope Namespaces: access to one of the listed namespaces is enough, a missing namespace is reported in status.requiredAccess.unresolved and gives no access
+      try:
+        - script:
+            shell: bash
+            shellArgs: ["-c"]
+            timeout: 20m
+            env:
+              - name: NS
+                value: ($namespace)
+            content: bash scripts/scenarios.sh required-access-namespaces
+      cleanup:
+        - description: Delete the namespaces of the scenario
+          script:
+            shell: bash
+            shellArgs: ["-c"]
+            timeout: 12m
+            content: bash "${E2E_LIB_DIR}/delete-namespace.sh" e2e-authn-rp-a e2e-authn-rp-b
+
+    - name: projects-create
+      description: >-
+        Create two projects with an additional namespace each (skipped where multitenancy-manager is not enabled)
+      try:
+        - script:
+            shell: bash
+            shellArgs: ["-c"]
+            timeout: 15m
+            env:
+              - name: NS
+                value: ($namespace)
+            content: bash scripts/scenarios.sh projects-create
+      cleanup:
+        - description: Delete the projects and their namespaces
+          script:
+            shell: bash
+            shellArgs: ["-c"]
+            timeout: 12m
+            env:
+              - name: NS
+                value: ($namespace)
+            content: |
+              bash "${E2E_LIB_DIR}/delete-namespace.sh" e2e-authn-rp-pa e2e-authn-rp-pb
+              bash scripts/scenarios.sh projects-cleanup
+
+    - name: required-access-project
+      description: >-
+        requiredAccess scope Project: access to all namespaces of the project of the DexAuthenticator is needed; a RoleBinding in one namespace is refused, a ProjectRoleBinding passes
+      try:
+        - script:
+            shell: bash
+            shellArgs: ["-c"]
+            timeout: 25m
+            env:
+              - name: NS
+                value: ($namespace)
+            content: bash scripts/scenarios.sh required-access-project
+      cleanup:
+        - description: Delete the DexAuthenticator of the project and wait until the module removes its objects
+          script:
+            shell: bash
+            shellArgs: ["-c"]
+            timeout: 8m
+            content: |
+              kubectl -n e2e-authn-rp-pa delete ingress e2e-authn-rp-pa --ignore-not-found || true
+              bash ../../tests/common/scripts/delete-dex-authenticator.sh e2e-authn-rp-pa e2e-authn-rp-pa
+
+    - name: required-access-projects
+      description: >-
+        requiredAccess scope Projects: access to all namespaces of one listed project is enough, access to one namespace of a project is refused
+      try:
+        - script:
+            shell: bash
+            shellArgs: ["-c"]
+            timeout: 20m
+            env:
+              - name: NS
+                value: ($namespace)
+            content: bash scripts/scenarios.sh required-access-projects
+
+    - name: required-access-outside-project
+      description: >-
+        requiredAccess scope Project in a namespace outside a project is refused when the object is written
+      try:
+        - script:
+            shell: bash
+            shellArgs: ["-c"]
+            timeout: 2m
+            env:
+              - name: NS
+                value: ($namespace)
+            content: bash scripts/scenarios.sh required-access-outside-project
+
+    - name: without-fields-after
+      description: Without the fields the object lets the user in as before
+      try:
+        - script:
+            shell: bash
+            shellArgs: ["-c"]
+            timeout: 10m
+            env:
+              - name: NS
+                value: ($namespace)
+            content: bash scripts/scenarios.sh without-fields-after

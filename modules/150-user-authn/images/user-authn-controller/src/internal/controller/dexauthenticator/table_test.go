@@ -1245,6 +1245,70 @@ func TestBuildTables_NamespaceShare(t *testing.T) {
 		}
 	})
 
+	// The record an object asks for does not fit, and the record it has lacks a check the object
+	// asks for now: the object does not stay on that record, which would let in users the object
+	// keeps out. The same holds for a full table and for the share of a namespace.
+	for _, tc := range []struct {
+		name           string
+		overShare      bool
+		limitToCurrent bool
+	}{
+		{name: "an object that adds a check does not stay on a record without it, over the share", overShare: true},
+		{name: "an object that adds a check does not stay on a record without it, in a full table", limitToCurrent: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			objects := inflated("greedy", 120)
+			changed := &objects[3]
+			changed.RequiredPermission = &Permission{Resource: "pods", Verb: "get"}
+			in := testInput(objects...)
+			in.namespaceShare = TableLimit
+			before := build(t, in)
+
+			grown := slices.Clone(objects)
+			// A permission added, requiredAccess added, a permission changed, a domain added.
+			grown[0].RequiredPermission = &Permission{Group: "deckhouse.io", Resource: "applications", Verb: "update", Name: "shop"}
+			grown[1].RequiredAccess = &RequiredAccess{Scope: AccessScopeNamespace}
+			grown[1].Access = &resolvedAccess{groups: [][]string{{grown[1].Namespace}}}
+			grown[3].RequiredPermission = &Permission{Resource: "pods", Subresource: "log", Verb: "get", Name: "a-longer-name"}
+			grown[2].Applications = append(slices.Clone(grown[2].Applications), Application{Domain: "one-more.example.com", IngressClassName: "nginx"})
+			afterIn := next(before, grown...)
+			if !tc.overShare {
+				afterIn.namespaceShare = TableLimit
+			}
+			if tc.limitToCurrent {
+				// Room for the records that did not change and for the one big-2 has, not more.
+				size := emptyTableSize
+				table := before.tables[naming.UserAuthenticatorInstance].table
+				for _, record := range table.file.Clients {
+					if key := record.key(); key != grown[0].Key() && key != grown[1].Key() && key != grown[3].Key() {
+						size += recordSize(record, table.owners[key.String()])
+					}
+				}
+				afterIn.limit = size
+			}
+			after := build(t, afterIn)
+
+			for _, i := range []int{0, 1, 3} {
+				entry := after.entries[grown[i].Key()]
+				if entry.Record != nil || entry.Reason != ReasonTableFull || entry.OverNamespaceShare != tc.overShare ||
+					!strings.Contains(entry.Message, lacksChecksMessage) {
+					t.Errorf("%s stays on a record without its checks: %+v", grown[i].Key(), entry)
+				}
+				if slices.ContainsFunc(after.tables[naming.UserAuthenticatorInstance].file.Clients, func(r Record) bool { return r.key() == grown[i].Key() }) {
+					t.Errorf("the table keeps the record of %s", grown[i].Key())
+				}
+			}
+			// Growth without a new check: the object stays on the record it has.
+			entry := after.entries[grown[2].Key()]
+			if entry.Record == nil || entry.Reason != ReasonTableFull || strings.Contains(entry.Message, lacksChecksMessage) ||
+				!recordsEqual(*entry.Record, *before.entries[grown[2].Key()].Record) {
+				t.Errorf("the object that grew by a domain: %+v", entry)
+			}
+		})
+	}
+
 	t.Run("the share is per instance", func(t *testing.T) {
 		t.Parallel()
 
