@@ -34,7 +34,10 @@ limitations under the License.
 // that must be fixed. For each of them it moves spec.replicas ownership to
 // "deckhouse-hook" by editing metadata.managedFields directly — dropping only that
 // one field from the legacy manager and leaving the replica value and every other
-// field the legacy manager owns untouched.
+// field the legacy manager owns untouched. Both bindings set KeepManagedFields:
+// otherwise the informers of hooks drop metadata.managedFields
+// (hookcache.StripUnusedFields in deckhouse-controller), the filter sees no legacy
+// owner and the hook silently does nothing.
 //
 // A server-side apply cannot do this: SSA conflict detection is value-based
 // (structured-merge-diff computes conflicts as ownedFields ∩ (Modified ∪ Added)),
@@ -109,6 +112,8 @@ var _ = sdk.RegisterFunc(&go_hook.HookConfig{
 			// The CRD always exists (node-manager/crds, critical module), so the wait
 			// cannot stall the converge.
 			WaitForSynchronization: ptr.To(true),
+			// The filter reads metadata.managedFields.
+			KeepManagedFields: true,
 			NamespaceSelector: &types.NamespaceSelector{
 				NameSelector: &types.NameSelector{
 					MatchNames: []string{machineDeploymentNamespace},
@@ -121,6 +126,7 @@ var _ = sdk.RegisterFunc(&go_hook.HookConfig{
 			ApiVersion:             "cluster.x-k8s.io/v1beta1",
 			Kind:                   "MachineDeployment",
 			WaitForSynchronization: ptr.To(true),
+			KeepManagedFields:      true,
 			NamespaceSelector: &types.NamespaceSelector{
 				NameSelector: &types.NameSelector{
 					MatchNames: []string{machineDeploymentNamespace},

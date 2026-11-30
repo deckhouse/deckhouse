@@ -21,9 +21,10 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-// StripUnusedFields drops the fields that no hook reads before the informers of hooks
-// cache and filter an object: metadata.managedFields of every object and status.images
-// of Nodes. On large clusters these fields take most of the cache.
+// StripUnusedFields drops metadata.managedFields of every object and status.images of
+// Nodes before the informers of hooks cache and filter an object. On large clusters
+// these fields take most of the cache. A binding whose FilterFunc reads managedFields
+// sets KeepManagedFields to keep them.
 //
 // It changes the object in place, is idempotent and returns anything that is not
 // *unstructured.Unstructured, e.g. cache.DeletedFinalStateUnknown, as is.
