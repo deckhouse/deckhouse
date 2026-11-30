@@ -1,3 +1,35 @@
+diff --git a/cmd/dex/signinlog_context_test.go b/cmd/dex/signinlog_context_test.go
+new file mode 100644
+index 0000000..2d85c37
+--- /dev/null
++++ b/cmd/dex/signinlog_context_test.go
+@@ -0,0 +1,26 @@
++package main
++
++import (
++	"bytes"
++	"encoding/json"
++	"log/slog"
++	"testing"
++
++	"github.com/dexidp/dex/server/reqctx"
++	"github.com/dexidp/dex/server/signinlog"
++	"github.com/stretchr/testify/require"
++)
++
++func TestSignInContextFieldsAreLoggedOnce(t *testing.T) {
++	var out bytes.Buffer
++	logger := slog.New(newRequestContextHandler(slog.NewJSONHandler(&out, nil)))
++	ctx := reqctx.WithRemoteIP(reqctx.WithRequestID(t.Context()), "203.0.113.7")
++	logger.WarnContext(ctx, "failed login attempt: Invalid credentials.", signinlog.Refused(signinlog.ReasonInvalidCredentials, "local", "client", signinlog.User{Username: "alice"})...)
++	line := out.String()
++	require.Equal(t, 1, bytes.Count(out.Bytes(), []byte(`"client_remote_addr"`)))
++	require.Equal(t, 1, bytes.Count(out.Bytes(), []byte(`"request_id"`)))
++	var fields map[string]any
++	require.NoError(t, json.Unmarshal([]byte(line), &fields))
++	require.Equal(t, "203.0.113.7", fields["client_remote_addr"])
++	require.NotEmpty(t, fields["request_id"])
++}
 diff --git a/connector/atlassiancrowd/atlassiancrowd.go b/connector/atlassiancrowd/atlassiancrowd.go
 index 4dc4d4af..ddec26ff 100644
 --- a/connector/atlassiancrowd/atlassiancrowd.go
@@ -1448,7 +1480,7 @@ index 40b91ca8..c0fb0ed3 100644
  		})
  	}
 diff --git a/server/authflow/allowlist.go b/server/authflow/allowlist.go
-index 2e258b9b..df8c88d8 100644
+index 2e258b9..df8c88d 100644
 --- a/server/authflow/allowlist.go
 +++ b/server/authflow/allowlist.go
 @@ -10,6 +10,7 @@ import (
@@ -1510,7 +1542,7 @@ index da53ded5..f43e66eb 100644
  	// Connector callbacks don't render the remember_me checkbox, so we use the server default.
  	// The password login handler reads r.FormValue("remember_me") from the submitted form instead.
 diff --git a/server/authflow/finalize.go b/server/authflow/finalize.go
-index 3c300a0e..89f08846 100644
+index 3c300a0..89f0884 100644
 --- a/server/authflow/finalize.go
 +++ b/server/authflow/finalize.go
 @@ -10,7 +10,9 @@ import (
@@ -1539,7 +1571,7 @@ index 3c300a0e..89f08846 100644
  		return storage.AuthRequest{}, err
  	}
  
-@@ -99,17 +102,13 @@ func (h *Handler) finalizeLogin(ctx context.Context, identity connector.Identity
+@@ -99,16 +102,12 @@ func (h *Handler) finalizeLogin(ctx context.Context, identity connector.Identity
  	// (the next-step decision below) see the identity we just stored.
  	authReq, _ = updater(authReq)
  
@@ -1549,18 +1581,17 @@ index 3c300a0e..89f08846 100644
 -		email += " (unverified)"
 +		user.Email += " (unverified)"
  	}
-+	h.Logger.InfoContext(ctx, "login successful", append(signinlog.Attrs(authReq.ConnectorID, authReq.ClientID, user),
-+		"groups", signinlog.Groups(issued.Groups))...)
- 
+-
 -	h.Logger.InfoContext(ctx, "login successful",
 -		"connector_id", authReq.ConnectorID, "client_id", authReq.ClientID,
 -		"user_id", claims.UserID,
 -		"username", claims.Username, "preferred_username", claims.PreferredUsername,
 -		"email", email, "groups", issued.Groups)
--
++	h.Logger.InfoContext(ctx, "login successful", append(signinlog.Attrs(authReq.ConnectorID, authReq.ClientID, user),
++		"groups", signinlog.Groups(issued.Groups))...)
+ 
  	offlineAccessRequested := false
  	for _, scope := range authReq.Scopes {
- 		if scope == tokens.ScopeOfflineAccess {
 @@ -192,3 +191,16 @@ func replacesSharedCredential(conn connector.Connector, data []byte) bool {
  	}
  	return true
@@ -1579,7 +1610,7 @@ index 3c300a0e..89f08846 100644
 +	h.Logger.ErrorContext(ctx, "failed to finalize login", signinlog.Failed(err, authReq.ConnectorID, authReq.ClientID, u)...)
 +}
 diff --git a/server/authflow/lockout.go b/server/authflow/lockout.go
-index 05b74f54..28a6501f 100644
+index 05b74f5..28a6501 100644
 --- a/server/authflow/lockout.go
 +++ b/server/authflow/lockout.go
 @@ -4,19 +4,21 @@ import (
@@ -1608,7 +1639,7 @@ index 05b74f54..28a6501f 100644
  }
  
 diff --git a/server/authflow/password.go b/server/authflow/password.go
-index 9fe04a1f..48ccbb24 100644
+index 9fe04a1..48ccbb2 100644
 --- a/server/authflow/password.go
 +++ b/server/authflow/password.go
 @@ -12,6 +12,7 @@ import (
@@ -1721,7 +1752,7 @@ index 9fe04a1f..48ccbb24 100644
  		rememberMe := r.FormValue("remember_me") == "on"
  		if err := h.Sessions.CreateOrUpdateAuthSession(ctx, r, w, authReq, rememberMe); err != nil {
 diff --git a/server/authflow/passwordchange.go b/server/authflow/passwordchange.go
-index 1e491bc8..7e532765 100644
+index 1e491bc..7e53276 100644
 --- a/server/authflow/passwordchange.go
 +++ b/server/authflow/passwordchange.go
 @@ -53,6 +53,7 @@ import (
@@ -2127,7 +2158,7 @@ index 00000000..6ca92705
 +	logs.requireScheme(t)
 +}
 diff --git a/server/grants/allowlist.go b/server/grants/allowlist.go
-index baf7b016..14c21105 100644
+index baf7b01..14c2110 100644
 --- a/server/grants/allowlist.go
 +++ b/server/grants/allowlist.go
 @@ -8,22 +8,23 @@ import (
@@ -2160,7 +2191,7 @@ index baf7b016..14c21105 100644
  	}
  }
 diff --git a/server/grants/lock.go b/server/grants/lock.go
-index c2d7a1e4..6670e6f5 100644
+index c2d7a1e..6670e6f 100644
 --- a/server/grants/lock.go
 +++ b/server/grants/lock.go
 @@ -7,6 +7,7 @@ import (
@@ -2210,7 +2241,7 @@ index c2d7a1e4..6670e6f5 100644
  // account gets invalid_grant with HTTP 400 in place of access_denied, with the
  // same description: RFC 6749, section 5.2, answers invalid_grant for a refresh
 diff --git a/server/grants/password.go b/server/grants/password.go
-index 2e0572ca..6c4afd2e 100644
+index 2e0572c..6c4afd2 100644
 --- a/server/grants/password.go
 +++ b/server/grants/password.go
 @@ -12,6 +12,7 @@ import (
@@ -2266,7 +2297,7 @@ index 2e0572ca..6c4afd2e 100644
  	}
  	auth.Claims = issued
 diff --git a/server/grants/refresh.go b/server/grants/refresh.go
-index 603a8e1b..a0d971cc 100644
+index 603a8e1..ec5170c 100644
 --- a/server/grants/refresh.go
 +++ b/server/grants/refresh.go
 @@ -14,6 +14,7 @@ import (
@@ -2314,7 +2345,7 @@ index 603a8e1b..a0d971cc 100644
 -		g.logger.InfoContext(ctx, "refresh refused by the upstream provider",
 -			"connector_id", refreshToken.ConnectorID, "client_id", refreshToken.ClientID,
 -			"user_id", refreshToken.Claims.UserID)
-+		g.logger.WarnContext(ctx, "refresh refused by the upstream provider", upstreamRefusal(upstreamErr.Err, refreshToken)...)
++		g.logger.WarnContext(ctx, "refresh refused by the upstream provider", upstreamRefusal(ctx, upstreamErr.Err, refreshToken)...)
  		return &oauth2.Error{
  			Type:        oauth2.InvalidGrant,
  			Description: "The identity provider refused to refresh the identity.",
@@ -2332,7 +2363,7 @@ index 603a8e1b..a0d971cc 100644
 +// upstreamRefusal returns the log attributes of a refresh the upstream provider
 +// refused with err: for the groups the connector requires, the groups;
 +// otherwise the user of the refresh token.
-+func upstreamRefusal(err error, refreshToken *storage.RefreshToken) []any {
++func upstreamRefusal(ctx context.Context, err error, refreshToken *storage.RefreshToken) []any {
 +	if groupsErr, ok := connector.AsUserNotInRequiredGroups(err, tokens.IdentityFromClaims(refreshToken.Claims)); ok {
 +		return append(signinlog.NotInGroups(groupsErr, refreshToken.ConnectorID, refreshToken.ClientID), "err", err)
 +	}
@@ -2448,7 +2479,7 @@ index 00000000..49aca6e4
 +	}
 +	logged := func(err error) map[string]any {
 +		var buf bytes.Buffer
-+		slog.New(slog.NewJSONHandler(&buf, nil)).Warn("refresh refused by the upstream provider", upstreamRefusal(err, token)...)
++		slog.New(slog.NewJSONHandler(&buf, nil)).Warn("refresh refused by the upstream provider", upstreamRefusal(t.Context(), err, token)...)
 +		var line map[string]any
 +		require.NoError(t, json.Unmarshal(buf.Bytes(), &line))
 +		return line
@@ -2471,7 +2502,7 @@ index 00000000..49aca6e4
 +	require.Equal(t, []any{"admins"}, groups["allowed_groups"])
 +}
 diff --git a/server/grants/tokenexchange.go b/server/grants/tokenexchange.go
-index 780dcc53..793a9e3a 100644
+index 780dcc5..793a9e3 100644
 --- a/server/grants/tokenexchange.go
 +++ b/server/grants/tokenexchange.go
 @@ -10,6 +10,7 @@ import (
@@ -2518,7 +2549,7 @@ index 780dcc53..793a9e3a 100644
  	auth := tokens.Authorization{
  		Client:      client,
 diff --git a/server/lockout/lockout.go b/server/lockout/lockout.go
-index c5d6ddec..7d647ca3 100644
+index c5d6dde..7d647ca 100644
 --- a/server/lockout/lockout.go
 +++ b/server/lockout/lockout.go
 @@ -26,6 +26,7 @@ import (
@@ -2599,7 +2630,7 @@ index c5d6ddec..7d647ca3 100644
  	}
  	return true
 diff --git a/server/mfa/totp.go b/server/mfa/totp.go
-index 77379500..7cf94cc4 100644
+index 7737950..7cf94cc 100644
 --- a/server/mfa/totp.go
 +++ b/server/mfa/totp.go
 @@ -14,6 +14,7 @@ import (
@@ -2857,10 +2888,10 @@ index 00000000..c097a0e5
 +}
 diff --git a/server/signinlog/signinlog.go b/server/signinlog/signinlog.go
 new file mode 100644
-index 00000000..ab420c38
+index 0000000..263e2d5
 --- /dev/null
 +++ b/server/signinlog/signinlog.go
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,160 @@
 +// Package signinlog owns the attributes and the levels of the sign-in log lines
 +// of dex (Deckhouse). Every line about a sign-in, whatever the connector or the
 +// flow (login form, connector callback, password change page, second factor,
@@ -2874,7 +2905,8 @@ index 00000000..ab420c38
 +//     a refusal for groups;
 +//   - reason on every refusal, one of the Reason constants; rule with
 +//     ReasonNotAllowed;
-+//   - err when an error caused the line.
++//   - err when an error caused the line;
++//   - client_remote_addr and request_id when the request context has them.
 +//
 +// A refusal caused by the user, the identity provider's answer included, is a
 +// warning; a failure of dex or of the provider is an error; a success is info.
@@ -3022,7 +3054,7 @@ index 00000000..ab420c38
 +}
 diff --git a/server/signinlog/signinlog_test.go b/server/signinlog/signinlog_test.go
 new file mode 100644
-index 00000000..b07c21d9
+index 0000000..b07c21d
 --- /dev/null
 +++ b/server/signinlog/signinlog_test.go
 @@ -0,0 +1,150 @@
@@ -3177,10 +3209,18 @@ index 00000000..b07c21d9
 +	}
 +}
 diff --git a/server/tokens/refresh_lookup.go b/server/tokens/refresh_lookup.go
-index 8ecceb9c..8dc8dd00 100644
+index 8ecceb9..5756231 100644
 --- a/server/tokens/refresh_lookup.go
 +++ b/server/tokens/refresh_lookup.go
-@@ -41,8 +41,11 @@ func LookupRefreshToken(ctx context.Context, s storage.Storage, strategy *Refres
+@@ -8,6 +8,7 @@ import (
+ 	"log/slog"
+ 
+ 	"github.com/dexidp/dex/server/internal"
++	"github.com/dexidp/dex/server/signinlog"
+ 	"github.com/dexidp/dex/storage"
+ )
+ 
+@@ -41,8 +42,13 @@ func LookupRefreshToken(ctx context.Context, s storage.Storage, strategy *Refres
  
  	// Only check the client when one was provided (introspection does not).
  	// https://datatracker.ietf.org/doc/html/rfc6749#section-5.2
@@ -3189,16 +3229,20 @@ index 8ecceb9c..8dc8dd00 100644
 +	// end of its life (info); an error is a failure of dex.
  	if clientID != nil && refresh.ClientID != *clientID {
 -		logger.ErrorContext(ctx, "trying to claim token for different client", "client_id", *clientID, "refresh_client_id", refresh.ClientID)
-+		logger.WarnContext(ctx, "trying to claim token for different client", "client_id", *clientID, "refresh_client_id", refresh.ClientID)
++		attrs := signinlog.Attrs(refresh.ConnectorID, refresh.ClientID, signinlog.ClaimsUser(refresh.Claims))
++		attrs = append(attrs, "token_id", refresh.ID, "presented_client_id", *clientID, "refresh_client_id", refresh.ClientID)
++		logger.WarnContext(ctx, "trying to claim token for different client", attrs...)
  		return nil, ErrRefreshTokenClaimedByOtherClient
  	}
  
-@@ -56,17 +59,17 @@ func LookupRefreshToken(ctx context.Context, s storage.Storage, strategy *Refres
+@@ -56,17 +62,19 @@ func LookupRefreshToken(ctx context.Context, s storage.Storage, strategy *Refres
  		case subtle.ConstantTimeCompare([]byte(refresh.ObsoleteToken), []byte(token.Token)) != 1:
  			fallthrough
  		case refresh.ObsoleteToken == "":
 -			logger.ErrorContext(ctx, "refresh token claimed twice", "token_id", refresh.ID)
-+			logger.WarnContext(ctx, "refresh token claimed twice", "token_id", refresh.ID)
++			attrs := signinlog.Attrs(refresh.ConnectorID, refresh.ClientID, signinlog.ClaimsUser(refresh.Claims))
++			attrs = append(attrs, "token_id", refresh.ID, "presented_client_id", refresh.ClientID)
++			logger.WarnContext(ctx, "refresh token claimed twice", attrs...)
  			return nil, ErrRefreshTokenInvalid
  		}
  	}
@@ -3297,7 +3341,7 @@ index 00000000..79847a96
 +	}
 +}
 diff --git a/server/tokens/refresh_upstream.go b/server/tokens/refresh_upstream.go
-index 2d7b1c87..361b097d 100644
+index 2d7b1c8..361b097 100644
 --- a/server/tokens/refresh_upstream.go
 +++ b/server/tokens/refresh_upstream.go
 @@ -29,6 +29,7 @@ import (

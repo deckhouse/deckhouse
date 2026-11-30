@@ -610,7 +610,7 @@ index 684a0090..03d16861 100644
 +	switch {
 +	case errors.As(err, &upstreamErr) && upstreamErr.Refused && identityGone(upstreamErr.Err):
 +		g.logger.WarnContext(ctx, "refresh refused by the upstream provider, ending the sessions of the user",
-+			upstreamRefusal(upstreamErr.Err, refreshToken)...)
++			upstreamRefusal(ctx, upstreamErr.Err, refreshToken)...)
 +		g.endPair(ctx, refreshToken.Claims.UserID, refreshToken.ConnectorID)
 +		return "", ident, &oauth2.Error{
 +			Type:        oauth2.InvalidGrant,

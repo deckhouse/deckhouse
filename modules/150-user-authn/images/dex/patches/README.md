@@ -852,7 +852,8 @@ between this one and the connector zone.
   `groups` on a success; `user_groups`, `user_groups_count` and
   `allowed_groups` on a refusal for groups; `reason` on every refusal (`rule`
   with `not_allowed`); `err` when an error caused the line; never `user` or
-  `error`. `client_remote_addr` and `request_id` come from the request context.
+  `error`. The request-context log handler adds `client_remote_addr` and
+  `request_id` once when they are present in the request context.
 - Levels: a refusal caused by the user, the identity provider's answer
   included, is `WARN`; a failure of Dex or of the provider is `ERROR`; a
   success is `INFO`.
@@ -881,7 +882,7 @@ between this one and the connector zone.
 
 | Message | Level | Reason |
 |---|---|---|
-| `login successful` | INFO | |
+| `login successful`, `password grant login successful` (455) | INFO | |
 | `failed login attempt: Invalid credentials.` (form; password grant with `grant_type`) | WARN | `invalid_credentials` |
 | `password change refused: request not bound to the login`, `password change refused: the second factor of the login is not done` | WARN | `invalid_credentials` |
 | `failed TOTP attempt: Invalid credentials.` (wrong or reused code, with `authenticator`) | WARN | `invalid_totp` |
@@ -1741,6 +1742,23 @@ connector alone and before its own filters.
 **Depends on:** 100 (the field in storage), 200 (`allowlist.Apply`, the
 connector fields of the config file). 420 adds the reserved prefix check to
 `Apply`, which compares the groups with the prefix as well.
+
+### 455-grant-security-events.patch
+
+**Zone:** grant security events. Log a successful password grant after tokens
+are issued and move the token-exchange success line after signing succeeds.
+Log browser success only after MFA and authorization response issuance, include
+connector access refusals, and avoid recording refresh token identifiers. For a known
+refresh grant, report rejected secrets as replay signals and distinguish matches
+against the stored previous secret without revealing token material.
+This lets the security-event shipper distinguish a successful grant from a
+request whose token issuance failed. The password grant can run repeatedly for
+the same user, so each successful request produces a separate event.
+
+**Upstream:** Deckhouse-specific security-event logging.
+
+**Depends on:** 260 (sign-in attributes), 420 (token exchange), 430 (token-exchange
+metrics).
 
 ### 998-fix-cve.patch
 

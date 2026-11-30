@@ -100,6 +100,8 @@ var _ = Describe("Module :: user-authn :: helm template :: security events", fun
 			Expect(hec.RenderError).ToNot(HaveOccurred())
 			Expect(hec.KubernetesGlobalResource("ClusterSecurityEventShipper", "dex-authenticator").Exists()).To(BeFalse())
 			Expect(hec.KubernetesGlobalResource("SecurityEventDefinition", "dex-authenticator-login-succeeded").Exists()).To(BeFalse())
+			Expect(hec.KubernetesGlobalResource("ClusterSecurityEventShipper", "dex").Exists()).To(BeFalse())
+			Expect(hec.KubernetesGlobalResource("SecurityEventDefinition", "dex-login-succeeded").Exists()).To(BeFalse())
 		})
 	})
 
@@ -110,9 +112,11 @@ var _ = Describe("Module :: user-authn :: helm template :: security events", fun
 		})
 
 		// Without names the namespace selector would match every namespace.
-		It("Should render the definitions but not the shipper", func() {
+		It("Should render Dex events and only omit the DexAuthenticator shipper", func() {
 			Expect(hec.RenderError).ToNot(HaveOccurred())
 			Expect(hec.KubernetesGlobalResource("SecurityEventDefinition", "dex-authenticator-login-succeeded").Exists()).To(BeTrue())
+			Expect(hec.KubernetesGlobalResource("ClusterSecurityEventShipper", "dex").Exists()).To(BeTrue())
+			Expect(hec.KubernetesGlobalResource("SecurityEventDefinition", "dex-login-succeeded").Exists()).To(BeTrue())
 			Expect(hec.KubernetesGlobalResource("ClusterSecurityEventShipper", "dex-authenticator").Exists()).To(BeFalse())
 		})
 	})
@@ -183,6 +187,110 @@ var _ = Describe("Module :: user-authn :: helm template :: security events", fun
 					targets = append(targets, e.Get("target").String())
 				}
 				Expect(targets).To(ContainElements("event.outcome", "source.component", "actor.type", "object.type"), code)
+			}
+		})
+
+		It("Should define and map Dex security events", func() {
+			Expect(hec.RenderError).ToNot(HaveOccurred())
+
+			shipper := hec.KubernetesGlobalResource("ClusterSecurityEventShipper", "dex")
+			Expect(shipper.Exists()).To(BeTrue())
+			Expect(shipper.Field("spec.0.input.kubernetesPods.labelSelector.matchLabels.app").String()).To(Equal("dex"))
+
+			transform := shipper.Field("spec.0.producesDefaults.transform").Array()
+			values := map[string]string{}
+			for _, t := range transform {
+				values[t.Get("key").String()] = t.Get("value").String()
+			}
+			Expect(values).To(HaveKeyWithValue("actor.id", "user_id"))
+			Expect(values).To(HaveKeyWithValue("actor.sourceIP", "client_remote_addr"))
+			Expect(values).To(HaveKeyWithValue("metadata.extra.authInfo.username", "username"))
+			Expect(values).To(HaveKeyWithValue("metadata.extra.authInfo.requestID", "request_id"))
+			Expect(values).To(HaveKeyWithValue("metadata.extra.authInfo.reason", "reason"))
+			Expect(values).To(HaveKeyWithValue("metadata.extra.authInfo.rule", "rule"))
+			Expect(values).To(HaveKeyWithValue("metadata.extra.authInfo.grantType", "grant_type"))
+			Expect(values).To(HaveKeyWithValue("metadata.extra.authInfo.subjectTokenType", "subject_token_type"))
+			Expect(values).To(HaveKeyWithValue("metadata.extra.authInfo.requestedTokenType", "requested_token_type"))
+
+			want := []string{
+				"D8_DEX_LOGIN_SUCCEEDED", "D8_DEX_LOGIN_FAILED", "D8_DEX_ACCOUNT_LOCKED",
+				"D8_DEX_LOGIN_LOCKED", "D8_DEX_ACCESS_DENIED", "D8_DEX_PASSWORD_CHANGED",
+				"D8_DEX_TOTP_FAILED", "D8_DEX_REFRESH_TOKEN_REPLAY",
+			}
+			produces := shipper.Field("spec.0.produces").Array()
+			Expect(produces).To(HaveLen(len(want)))
+			for _, p := range produces {
+				if p.Get("eventCode").String() == "D8_DEX_REFRESH_TOKEN_REPLAY" {
+					transform := p.Get("transform").Array()
+					Expect(transform).To(HaveLen(1))
+					Expect(transform[0].Get("key").String()).To(Equal("metadata.extra.authInfo.obsoleteTokenMatch"))
+					Expect(transform[0].Get("value").String()).To(Equal("obsolete_token_match"))
+				}
+				if p.Get("eventCode").String() == "D8_DEX_LOGIN_FAILED" {
+					transform := p.Get("transform").Array()
+					Expect(transform).To(HaveLen(1))
+					Expect(transform[0].Get("key").String()).To(Equal("actor.id"))
+					Expect(transform[0].Get("value").String()).To(Equal("username"))
+				}
+			}
+			for _, code := range want {
+				definition := hec.KubernetesGlobalResource("SecurityEventDefinition", strings.ReplaceAll(strings.ToLower(strings.TrimPrefix(code, "D8_")), "_", "-"))
+				Expect(definition.Exists()).To(BeTrue(), code)
+				Expect(definition.Field("spec.code").String()).To(Equal(code))
+				Expect(definition.Field("spec.source").String()).To(Equal("dex"), code)
+			}
+
+			lines := map[string]string{
+				`{"level":"INFO","msg":"login successful","user_id":"u1"}`:                                                                            "",
+				`{"level":"WARN","msg":"invalid refresh token"}`:                                                                                      "",
+				`{"level":"WARN","msg":"failed to verify subject token","reason":"not_in_allowed_groups"}`:                                            "D8_DEX_ACCESS_DENIED",
+				`{"level":"WARN","msg":"connector not allowed for client","reason":"connector_not_allowed"}`:                                          "D8_DEX_ACCESS_DENIED",
+				`{"level":"INFO","msg":"browser login completed","user_id":"u1"}`:                                                                     "D8_DEX_LOGIN_SUCCEEDED",
+				`{"level":"INFO","msg":"password grant login successful","user_id":"u1","grant_type":"password"}`:                                     "D8_DEX_LOGIN_SUCCEEDED",
+				`{"level":"INFO","msg":"token exchange successful","user_id":"u1"}`:                                                                   "D8_DEX_LOGIN_SUCCEEDED",
+				`{"level":"WARN","msg":"failed login attempt: Invalid credentials.","reason":"invalid_credentials"}`:                                  "D8_DEX_LOGIN_FAILED",
+				`{"level":"WARN","msg":"account locked due to too many failed attempts","reason":"account_locked"}`:                                   "D8_DEX_ACCOUNT_LOCKED",
+				`{"level":"WARN","msg":"login attempt for locked account","reason":"account_locked"}`:                                                 "D8_DEX_LOGIN_LOCKED",
+				`{"level":"WARN","msg":"login rejected for locked account","reason":"account_locked"}`:                                                "D8_DEX_LOGIN_LOCKED",
+				`{"level":"WARN","msg":"token request for locked account","reason":"account_locked"}`:                                                 "D8_DEX_LOGIN_LOCKED",
+				`{"level":"WARN","msg":"refresh denied: account locked","reason":"account_locked"}`:                                                   "D8_DEX_LOGIN_LOCKED",
+				`{"level":"WARN","msg":"access denied","reason":"not_allowed"}`:                                                                       "D8_DEX_ACCESS_DENIED",
+				`{"level":"WARN","msg":"password grant denied by access filter","reason":"not_allowed"}`:                                              "D8_DEX_ACCESS_DENIED",
+				`{"level":"WARN","msg":"token exchange denied by access filter","reason":"not_allowed"}`:                                              "D8_DEX_ACCESS_DENIED",
+				`{"level":"WARN","msg":"refresh denied by client access filter","reason":"not_allowed"}`:                                              "D8_DEX_ACCESS_DENIED",
+				`{"level":"WARN","msg":"refresh denied by access filter after upstream refresh","reason":"not_allowed"}`:                              "D8_DEX_ACCESS_DENIED",
+				`{"level":"WARN","msg":"failed to authenticate","reason":"not_in_allowed_groups"}`:                                                    "D8_DEX_ACCESS_DENIED",
+				`{"level":"WARN","msg":"failed to login user","reason":"not_in_allowed_groups"}`:                                                      "D8_DEX_ACCESS_DENIED",
+				`{"level":"WARN","msg":"SPNEGO authentication error","reason":"not_in_allowed_groups"}`:                                               "D8_DEX_ACCESS_DENIED",
+				`{"level":"WARN","msg":"refresh refused by the upstream provider, ending the sessions of the user","reason":"not_in_allowed_groups"}`: "D8_DEX_ACCESS_DENIED",
+				`{"level":"WARN","msg":"refresh refused by the upstream provider","reason":"not_in_allowed_groups"}`:                                  "D8_DEX_ACCESS_DENIED",
+				`{"level":"WARN","msg":"token exchange denied: client not allowed by the connector"}`:                                                 "D8_DEX_ACCESS_DENIED",
+				`{"level":"WARN","msg":"token exchange denied: client may not exchange tokens"}`:                                                      "D8_DEX_ACCESS_DENIED",
+				`{"level":"WARN","msg":"access denied after the second factor","reason":"not_allowed"}`:                                               "",
+				`{"level":"ERROR","msg":"failed to authenticate","reason":"upstream_refused"}`:                                                        "",
+				`{"level":"WARN","msg":"refresh refused by the upstream provider","reason":"upstream_refused"}`:                                       "",
+				`{"level":"INFO","msg":"password changed successfully","user_id":"u1"}`:                                                               "D8_DEX_PASSWORD_CHANGED",
+				`{"level":"WARN","msg":"failed TOTP attempt: Invalid credentials.","reason":"invalid_totp"}`:                                          "D8_DEX_TOTP_FAILED",
+				`{"level":"WARN","msg":"refresh token claimed twice","obsolete_token_match":true}`:                                                    "D8_DEX_REFRESH_TOKEN_REPLAY",
+				`{"level":"WARN","msg":"trying to claim token for different client","obsolete_token_match":false}`:                                    "D8_DEX_REFRESH_TOKEN_REPLAY",
+				`{"level":"INFO","msg":"refresh token not found"}`:                                                                                    "",
+				`{"level":"WARN","msg":"refresh token claimed twice","obsolete_token_match":false}`:                                                   "D8_DEX_REFRESH_TOKEN_REPLAY",
+			}
+			for line, expected := range lines {
+				var matched []string
+				for _, p := range produces {
+					for _, v := range p.Get("extract.values").Array() {
+						if regexp.MustCompile(v.String()).MatchString(line) {
+							matched = append(matched, p.Get("eventCode").String())
+							break
+						}
+					}
+				}
+				if expected == "" {
+					Expect(matched).To(BeEmpty(), line)
+				} else {
+					Expect(matched).To(Equal([]string{expected}), line)
+				}
 			}
 		})
 

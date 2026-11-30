@@ -256,6 +256,254 @@ spec:
       required: false
     - name: metadata
       required: false
+---
+apiVersion: security.deckhouse.io/v1alpha1
+kind: SecurityEventDefinition
+metadata:
+  name: dex-login-succeeded
+  {{- include "helm_lib_module_labels" (list .) | nindent 2 }}
+spec:
+  code: D8_DEX_LOGIN_SUCCEEDED
+  category: Auth
+  severity: Low
+  description: User signed in to Dex
+  {{- $ru := index $i18n "dex-login-succeeded" }}
+  descriptionRu: {{ $ru.description | quote }}
+  metadata:
+    docs:
+      desc:
+        en: |
+          A user successfully authenticated in Dex. The event identifies the user, connector, OAuth client, groups and client address when available.
+        ru: {{ $ru.docs | quote }}
+  source: dex
+  fields:
+    - name: event.code
+      required: true
+    - name: source.component
+      required: true
+    - name: actor.id
+      required: true
+    - name: actor.sourceIP
+      required: false
+    - name: metadata
+      required: false
+---
+apiVersion: security.deckhouse.io/v1alpha1
+kind: SecurityEventDefinition
+metadata:
+  name: dex-login-failed
+  {{- include "helm_lib_module_labels" (list .) | nindent 2 }}
+spec:
+  code: D8_DEX_LOGIN_FAILED
+  category: Auth
+  severity: Medium
+  description: Dex refused a login attempt
+  {{- $ru := index $i18n "dex-login-failed" }}
+  descriptionRu: {{ $ru.description | quote }}
+  metadata:
+    docs:
+      desc:
+        en: |
+          Dex refused a login because the supplied credentials were invalid. The event may identify the attempted username when the identity is not known.
+        ru: {{ $ru.docs | quote }}
+  source: dex
+  fields:
+    - name: event.code
+      required: true
+    - name: source.component
+      required: true
+    - name: actor.id
+      required: false
+    - name: actor.sourceIP
+      required: false
+    - name: metadata
+      required: false
+---
+apiVersion: security.deckhouse.io/v1alpha1
+kind: SecurityEventDefinition
+metadata:
+  name: dex-account-locked
+  {{- include "helm_lib_module_labels" (list .) | nindent 2 }}
+spec:
+  code: D8_DEX_ACCOUNT_LOCKED
+  category: Auth
+  severity: High
+  description: Dex locked an account after failed login attempts
+  {{- $ru := index $i18n "dex-account-locked" }}
+  descriptionRu: {{ $ru.description | quote }}
+  metadata:
+    docs:
+      desc:
+        en: |
+          Dex locked a user and records the failed attempt count and lock expiration.
+        ru: {{ $ru.docs | quote }}
+  source: dex
+  fields:
+    - name: event.code
+      required: true
+    - name: source.component
+      required: true
+    - name: actor.id
+      required: true
+    - name: actor.sourceIP
+      required: false
+    - name: metadata
+      required: false
+---
+apiVersion: security.deckhouse.io/v1alpha1
+kind: SecurityEventDefinition
+metadata:
+  name: dex-login-locked
+  {{- include "helm_lib_module_labels" (list .) | nindent 2 }}
+spec:
+  code: D8_DEX_LOGIN_LOCKED
+  category: Auth
+  severity: Medium
+  description: Dex refused access for a locked account
+  {{- $ru := index $i18n "dex-login-locked" }}
+  descriptionRu: {{ $ru.description | quote }}
+  metadata:
+    docs:
+      desc:
+        en: |
+          Dex refused a login, token request or refresh because the account was locked.
+        ru: {{ $ru.docs | quote }}
+  source: dex
+  fields:
+    - name: event.code
+      required: true
+    - name: source.component
+      required: true
+    - name: actor.id
+      required: false
+    - name: actor.sourceIP
+      required: false
+    - name: metadata
+      required: false
+---
+apiVersion: security.deckhouse.io/v1alpha1
+kind: SecurityEventDefinition
+metadata:
+  name: dex-access-denied
+  {{- include "helm_lib_module_labels" (list .) | nindent 2 }}
+spec:
+  code: D8_DEX_ACCESS_DENIED
+  category: Auth
+  severity: Medium
+  description: Dex denied access using an allowlist
+  {{- $ru := index $i18n "dex-access-denied" }}
+  descriptionRu: {{ $ru.description | quote }}
+  metadata:
+    docs:
+      desc:
+        en: |
+          Dex denied a user because the connector or OAuth client allowlist did not admit the user.
+        ru: {{ $ru.docs | quote }}
+  source: dex
+  fields:
+    - name: event.code
+      required: true
+    - name: source.component
+      required: true
+    - name: actor.id
+      required: false
+    - name: actor.sourceIP
+      required: false
+    - name: metadata
+      required: false
+---
+apiVersion: security.deckhouse.io/v1alpha1
+kind: SecurityEventDefinition
+metadata:
+  name: dex-password-changed
+  {{- include "helm_lib_module_labels" (list .) | nindent 2 }}
+spec:
+  code: D8_DEX_PASSWORD_CHANGED
+  category: Auth
+  severity: Medium
+  description: User changed a Dex password
+  {{- $ru := index $i18n "dex-password-changed" }}
+  descriptionRu: {{ $ru.description | quote }}
+  metadata:
+    docs:
+      desc:
+        en: |
+          A user successfully changed a local Dex password.
+        ru: {{ $ru.docs | quote }}
+  source: dex
+  fields:
+    - name: event.code
+      required: true
+    - name: source.component
+      required: true
+    - name: actor.id
+      required: true
+    - name: actor.sourceIP
+      required: false
+    - name: metadata
+      required: false
+---
+apiVersion: security.deckhouse.io/v1alpha1
+kind: SecurityEventDefinition
+metadata:
+  name: dex-totp-failed
+  {{- include "helm_lib_module_labels" (list .) | nindent 2 }}
+spec:
+  code: D8_DEX_TOTP_FAILED
+  category: Auth
+  severity: Medium
+  description: Dex refused a TOTP code
+  {{- $ru := index $i18n "dex-totp-failed" }}
+  descriptionRu: {{ $ru.description | quote }}
+  metadata:
+    docs:
+      desc:
+        en: |
+          Dex refused an invalid or reused TOTP code during multifactor authentication.
+        ru: {{ $ru.docs | quote }}
+  source: dex
+  fields:
+    - name: event.code
+      required: true
+    - name: source.component
+      required: true
+    - name: actor.id
+      required: false
+    - name: actor.sourceIP
+      required: false
+    - name: metadata
+      required: false
+---
+apiVersion: security.deckhouse.io/v1alpha1
+kind: SecurityEventDefinition
+metadata:
+  name: dex-refresh-token-replay
+  {{- include "helm_lib_module_labels" (list .) | nindent 2 }}
+spec:
+  code: D8_DEX_REFRESH_TOKEN_REPLAY
+  category: Auth
+  severity: High
+  description: Dex detected refresh token misuse
+  {{- $ru := index $i18n "dex-refresh-token-replay" }}
+  descriptionRu: {{ $ru.description | quote }}
+  metadata:
+    docs:
+      desc:
+        en: |
+          Dex detected a refresh token used twice or presented by a different OAuth client.
+        ru: {{ $ru.docs | quote }}
+  source: dex
+  fields:
+    - name: event.code
+      required: true
+    - name: source.component
+      required: true
+    - name: actor.id
+      required: false
+    - name: actor.sourceIP
+      required: false
+    - name: metadata
+      required: false
 {{- $namespaces := list }}
 {{- range .Values.userAuthn.internal.dexAuthenticatorCRDs }}
   {{- $namespaces = append $namespaces .namespace }}
@@ -437,4 +685,138 @@ spec:
             value: DexAuthenticator
   {{- end }}
 {{- end }}
+---
+apiVersion: security.deckhouse.io/v1alpha1
+kind: ClusterSecurityEventShipper
+metadata:
+  name: dex
+  {{- include "helm_lib_module_labels" (list .) | nindent 2 }}
+spec:
+  - source: dex
+    input:
+      type: KubernetesPods
+      kubernetesPods:
+        namespaceSelector:
+          matchNames: ["d8-{{ .Chart.Name }}"]
+        labelSelector:
+          matchLabels:
+            app: dex
+    parser:
+      - name: dex
+        parser:
+          type: JSON
+        drop_raw: false
+    producesDefaults:
+      transform:
+        - key: actor.id
+          value: user_id
+        - key: actor.sourceIP
+          value: client_remote_addr
+        - key: metadata.extra.authInfo.connectorID
+          value: connector_id
+        - key: metadata.extra.authInfo.clientID
+          value: client_id
+        - key: metadata.extra.authInfo.username
+          value: username
+        - key: metadata.extra.authInfo.requestID
+          value: request_id
+        - key: metadata.extra.authInfo.reason
+          value: reason
+        - key: metadata.extra.authInfo.rule
+          value: rule
+        - key: metadata.extra.authInfo.flow
+          value: flow
+        - key: metadata.extra.authInfo.grantType
+          value: grant_type
+        - key: metadata.extra.authInfo.subjectTokenType
+          value: subject_token_type
+        - key: metadata.extra.authInfo.requestedTokenType
+          value: requested_token_type
+        - key: metadata.extra.authInfo.groups
+          value: groups
+        - key: metadata.extra.authInfo.userGroups
+          value: user_groups
+        - key: metadata.extra.authInfo.allowedGroups
+          value: allowed_groups
+        - key: metadata.extra.authInfo.attempts
+          value: attempts
+        - key: metadata.extra.authInfo.blockedUntil
+          value: blocked_until
+        - key: metadata.extra.authInfo.authenticator
+          value: authenticator
+        - key: metadata.extra.authInfo.clientPresented
+          value: presented_client_id
+        - key: metadata.extra.authInfo.clientExpected
+          value: refresh_client_id
+        - key: metadata.extra.authInfo.message
+          value: msg
+        - key: metadata.extra.authInfo.pod
+          value: '@root.pod'
+    produces:
+      - eventCode: D8_DEX_LOGIN_SUCCEEDED
+        extract: {field: message, operator: Regex, values: ['^\{.*"msg":"(browser login completed|password grant login successful|token exchange successful)"']}
+        enrich:
+          - {target: event.outcome, source: Static, value: Success}
+          - {target: source.component, source: Static, value: dex}
+          - {target: actor.type, source: Static, value: User}
+          - {target: object.type, source: Static, value: Dex}
+      - eventCode: D8_DEX_LOGIN_FAILED
+        extract: {field: message, operator: Regex, values: ['^\{.*"msg":"failed login attempt: Invalid credentials\."']}
+        # The login is supplied by the requester and is not an authenticated identity.
+        transform:
+          - {key: actor.id, value: username}
+        enrich:
+          - {target: event.outcome, source: Static, value: Denied}
+          - {target: source.component, source: Static, value: dex}
+          - {target: actor.type, source: Static, value: User}
+          - {target: object.type, source: Static, value: Dex}
+      - eventCode: D8_DEX_ACCOUNT_LOCKED
+        extract: {field: message, operator: Regex, values: ['^\{.*"msg":"account locked due to too many failed attempts"']}
+        enrich:
+          - {target: event.outcome, source: Static, value: Failure}
+          - {target: source.component, source: Static, value: dex}
+          - {target: actor.type, source: Static, value: User}
+          - {target: object.type, source: Static, value: Dex}
+      - eventCode: D8_DEX_LOGIN_LOCKED
+        extract: {field: message, operator: Regex, values: ['^\{.*"msg":"(login attempt for locked account|login rejected for locked account|token request for locked account|refresh denied: account locked)"']}
+        enrich:
+          - {target: event.outcome, source: Static, value: Denied}
+          - {target: source.component, source: Static, value: dex}
+          - {target: actor.type, source: Static, value: User}
+          - {target: object.type, source: Static, value: Dex}
+      - eventCode: D8_DEX_ACCESS_DENIED
+        extract:
+          field: message
+          operator: Regex
+          values:
+            - '^\{.*"msg":"(access denied|password grant denied by access filter|token exchange denied by access filter|refresh denied by client access filter|refresh denied by access filter after upstream refresh|token exchange denied: client not allowed by the connector|token exchange denied: client may not exchange tokens)"'
+            - '^\{.*"reason":"(not_in_allowed_groups|connector_not_allowed)"'
+        enrich:
+          - {target: event.outcome, source: Static, value: Denied}
+          - {target: source.component, source: Static, value: dex}
+          - {target: actor.type, source: Static, value: User}
+          - {target: object.type, source: Static, value: Dex}
+      - eventCode: D8_DEX_PASSWORD_CHANGED
+        extract: {field: message, operator: Regex, values: ['^\{.*"msg":"password changed successfully"']}
+        enrich:
+          - {target: event.outcome, source: Static, value: Success}
+          - {target: source.component, source: Static, value: dex}
+          - {target: actor.type, source: Static, value: User}
+          - {target: object.type, source: Static, value: Dex}
+      - eventCode: D8_DEX_TOTP_FAILED
+        extract: {field: message, operator: Regex, values: ['^\{.*"msg":"failed TOTP attempt: Invalid credentials\."']}
+        enrich:
+          - {target: event.outcome, source: Static, value: Denied}
+          - {target: source.component, source: Static, value: dex}
+          - {target: actor.type, source: Static, value: User}
+          - {target: object.type, source: Static, value: Dex}
+      - eventCode: D8_DEX_REFRESH_TOKEN_REPLAY
+        transform:
+          - {key: metadata.extra.authInfo.obsoleteTokenMatch, value: obsolete_token_match}
+        extract: {field: message, operator: Regex, values: ['^\{.*"msg":"(trying to claim token for different client|refresh token claimed twice)"']}
+        enrich:
+          - {target: event.outcome, source: Static, value: Failure}
+          - {target: source.component, source: Static, value: dex}
+          - {target: actor.type, source: Static, value: User}
+          - {target: object.type, source: Static, value: Dex}
 {{- end }}
