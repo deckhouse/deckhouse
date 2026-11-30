@@ -1,9 +1,9 @@
 diff --git a/server/fuzz_handlers_test.go b/server/fuzz_handlers_test.go
 new file mode 100644
-index 0000000..89e28b2
+index 0000000..3141666
 --- /dev/null
 +++ b/server/fuzz_handlers_test.go
-@@ -0,0 +1,561 @@
+@@ -0,0 +1,859 @@
 +package server
 +
 +import (
@@ -351,6 +351,18 @@ index 0000000..89e28b2
 +}
 +
 +func FuzzHandleToken(f *testing.F) {
++	f.Add([]byte("A"))
++	f.Add([]byte("2"))
++	f.Add([]byte("0"))
++	f.Add([]byte("{}\n"))
++	f.Add([]byte("{ }"))
++	f.Add([]byte("0++"))
++	f.Add([]byte("{} "))
++	f.Add([]byte("{}  "))
++	f.Add([]byte("{  }"))
++	f.Add([]byte("0++++"))
++	f.Add([]byte("{    }"))
++
 +	fuzzHandler(f, "FuzzHandleToken", []string{
 +		`{"method":"POST","url":"/token","postForm":{"grant_type":["authorization_code"],"code":["code-1"],"redirect_uri":["http://127.0.0.1/cb"]},"headers":{"Authorization":["Basic Y2xpZW50OnNlY3JldA=="],"Content-Type":["application/x-www-form-urlencoded"]}}`,
 +		`{"method":"POST","url":"/token","postForm":{"grant_type":["authorization_code"],"code":["code-pkce"],"redirect_uri":["http://127.0.0.1/cb"],"code_verifier":["dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]},"headers":{"Authorization":["Basic Y2xpZW50OnNlY3JldA=="]}}`,
@@ -362,6 +374,22 @@ index 0000000..89e28b2
 +}
 +
 +func FuzzHandlePublicKeys(f *testing.F) {
++	f.Add([]byte("A"))
++	f.Add([]byte("0"))
++	f.Add([]byte("z"))
++	f.Add([]byte("{}"))
++	f.Add([]byte("{}\n"))
++	f.Add([]byte("{}\r"))
++	f.Add([]byte("{ }"))
++	f.Add([]byte("{} "))
++	f.Add([]byte("{}\t\r"))
++	f.Add([]byte("{}\r\r"))
++	f.Add([]byte("{}  "))
++	f.Add([]byte("{  }"))
++	f.Add([]byte("{    }"))
++	f.Add([]byte("{}\n\n\n\n"))
++	f.Add([]byte("{}\r\r\r\r"))
++
 +	fuzzHandler(f, "FuzzHandlePublicKeys", []string{
 +		`{"method":"GET","url":"/keys"}`,
 +		`{"method":"HEAD","url":"/keys","headers":{"Accept":["application/jwk-set+json"]}}`,
@@ -369,6 +397,22 @@ index 0000000..89e28b2
 +}
 +
 +func FuzzHandleUserInfo(f *testing.F) {
++	f.Add([]byte("A"))
++	f.Add([]byte("2"))
++	f.Add([]byte("0"))
++	f.Add([]byte("{ }"))
++	f.Add([]byte("{} "))
++	f.Add([]byte("{}\r\r\r"))
++	f.Add([]byte("{}   "))
++	f.Add([]byte("{}\n\n\n"))
++	f.Add([]byte("{    }"))
++	f.Add([]byte("{}    "))
++	f.Add([]byte("{}\n\n\r\r\r\r\n"))
++	f.Add([]byte("{}\t\t\t\t\t\t\t"))
++	f.Add([]byte("{}\t\t\r\t\t\t\t"))
++	f.Add([]byte("{}\n\r\r\r\r\n\n"))
++	f.Add([]byte("{        }"))
++
 +	fuzzHandler(f, "FuzzHandleUserInfo", []string{
 +		`{"method":"GET","url":"/userinfo","headers":{"Authorization":["Bearer x"]}}`,
 +		`{"method":"POST","url":"/userinfo","headers":{"Authorization":["Bearer "]}}`,
@@ -381,6 +425,21 @@ index 0000000..89e28b2
 +}
 +
 +func FuzzHandleAuthorization(f *testing.F) {
++	f.Add([]byte("A"))
++	f.Add([]byte("0"))
++	f.Add([]byte(" "))
++	f.Add([]byte("{ }"))
++	f.Add([]byte("1  "))
++	f.Add([]byte("{} "))
++	f.Add([]byte("1++"))
++	f.Add([]byte("100 "))
++	f.Add([]byte("1  !"))
++	f.Add([]byte("{}\t\t"))
++	f.Add([]byte("{}  "))
++	f.Add([]byte("{  }"))
++	f.Add([]byte("{}\n\n"))
++	f.Add([]byte("{}\n\t"))
++
 +	fuzzHandler(f, "FuzzHandleAuthorization", []string{
 +		`{"method":"GET","url":"/auth?response_type=code&client_id=client&redirect_uri=http://127.0.0.1/cb&scope=openid&state=zzz&nonce=n"}`,
 +		`{"method":"GET","url":"/auth?response_type=token&client_id=client&redirect_uri=http://127.0.0.1/cb&scope=openid"}`,
@@ -389,6 +448,22 @@ index 0000000..89e28b2
 +}
 +
 +func FuzzHandleConnectorLogin(f *testing.F) {
++	f.Add([]byte("A"))
++	f.Add([]byte("2"))
++	f.Add([]byte("0"))
++	f.Add([]byte("X"))
++	f.Add([]byte("{}\r"))
++	f.Add([]byte("{ }"))
++	f.Add([]byte("1++"))
++	f.Add([]byte("{}  "))
++	f.Add([]byte("{  }"))
++	f.Add([]byte("1++++"))
++	f.Add([]byte("{    }"))
++	f.Add([]byte("{}\n\r\n\n"))
++	f.Add([]byte("{}\n\n\n\n"))
++	f.Add([]byte("{}    "))
++	f.Add([]byte("1++++++++"))
++
 +	fuzzHandler(f, "FuzzHandleConnectorLogin", []string{
 +		`{"method":"GET","url":"/auth/mock?state=s"}`,
 +		`{"method":"GET","url":"/auth/missing?state=s"}`,
@@ -398,6 +473,21 @@ index 0000000..89e28b2
 +}
 +
 +func FuzzHandleConnectorCallback(f *testing.F) {
++	f.Add([]byte("A"))
++	f.Add([]byte("2"))
++	f.Add([]byte("0"))
++	f.Add([]byte("{ }"))
++	f.Add([]byte("{} "))
++	f.Add([]byte("1++"))
++	f.Add([]byte("{}  "))
++	f.Add([]byte("{  }"))
++	f.Add([]byte("1++++"))
++	f.Add([]byte("{    }"))
++	f.Add([]byte("{} \n\n "))
++	f.Add([]byte("1++++++++"))
++	f.Add([]byte("{} \n\n \n\n  "))
++	f.Add([]byte("{        }"))
++
 +	fuzzHandler(f, "FuzzHandleConnectorCallback", []string{
 +		`{"method":"GET","url":"/callback?state=s&code=code-1"}`,
 +		`{"method":"GET","url":"/callback?state=","headers":{"X-Remote-User":["admin"]}}`,
@@ -406,6 +496,21 @@ index 0000000..89e28b2
 +}
 +
 +func FuzzHandlePasswordLogin(f *testing.F) {
++	f.Add([]byte("A"))
++	f.Add([]byte("2"))
++	f.Add([]byte("0"))
++	f.Add([]byte("{}"))
++	f.Add([]byte("00+"))
++	f.Add([]byte("{ }"))
++	f.Add([]byte("0++"))
++	f.Add([]byte("{} "))
++	f.Add([]byte("{}  "))
++	f.Add([]byte("0++++"))
++	f.Add([]byte("{}\n\n\n\r"))
++	f.Add([]byte("{}\n\n\n\n"))
++	f.Add([]byte("{  }    "))
++	f.Add([]byte("0++++++++"))
++
 +	fuzzHandler(f, "FuzzHandlePasswordLogin", []string{
 +		`{"method":"POST","url":"/auth/mockpw/login?state=s_pw","postForm":{"login":["u"],"password":["p"]}}`,
 +		`{"method":"POST","url":"/auth/mockpw/login?state=s_pw","postForm":{"login":[""],"password":[""]}}`,
@@ -416,6 +521,21 @@ index 0000000..89e28b2
 +}
 +
 +func FuzzHandleApproval(f *testing.F) {
++	f.Add([]byte("A"))
++	f.Add([]byte("2"))
++	f.Add([]byte("X"))
++	f.Add([]byte("{ }"))
++	f.Add([]byte("0++"))
++	f.Add([]byte("{} "))
++	f.Add([]byte("{}  "))
++	f.Add([]byte("{  }"))
++	f.Add([]byte("0++++"))
++	f.Add([]byte("{    }"))
++	f.Add([]byte("{}    "))
++	f.Add([]byte("{}\r\r\r\r"))
++	f.Add([]byte("0++++++++"))
++	f.Add([]byte("{\"url\":0}"))
++
 +	fuzzHandler(f, "FuzzHandleApproval", []string{
 +		`{"method":"POST","url":"/approval","postForm":{"req":["s"],"approval":["approve"]}}`,
 +		`{"method":"POST","url":"/approval","postForm":{"req":["s"],"approval":["rejected"]}}`,
@@ -424,18 +544,67 @@ index 0000000..89e28b2
 +}
 +
 +func FuzzHandleDeviceToken(f *testing.F) {
++	f.Add([]byte("2"))
++	f.Add([]byte("0"))
++	f.Add([]byte("X"))
++	f.Add([]byte("{ }"))
++	f.Add([]byte("{} "))
++	f.Add([]byte("{}  "))
++	f.Add([]byte("{  }"))
++	f.Add([]byte("{}\n\n"))
++	f.Add([]byte("{    }"))
++	f.Add([]byte("{}\n\n\n\n"))
++	f.Add([]byte("{}    "))
++	f.Add([]byte("{}\r\r\r\r"))
++	f.Add([]byte("{}\n\n\n\n\n\n\n\n"))
++	f.Add([]byte("{}        "))
++	f.Add([]byte("{        }"))
++	f.Add([]byte("{\"FOrm\":{}}"))
++
 +	fuzzHandler(f, "FuzzHandleDeviceToken", []string{
 +		`{"method":"POST","url":"/token","postForm":{"grant_type":["urn:ietf:params:oauth:grant-type:device_code"],"device_code":["d"],"client_id":["client"]}}`,
 +	}, http.MethodPost, "/token", (*Server).handleDeviceToken, nil)
 +}
 +
 +func FuzzHandleDeviceTokenDeprecated(f *testing.F) {
++	f.Add([]byte("A"))
++	f.Add([]byte("2"))
++	f.Add([]byte("0"))
++	f.Add([]byte("X"))
++	f.Add([]byte("{}\n"))
++	f.Add([]byte("{}\r"))
++	f.Add([]byte("0+0"))
++	f.Add([]byte("{ }"))
++	f.Add([]byte("0++"))
++	f.Add([]byte("{} "))
++	f.Add([]byte("{}\r\r"))
++	f.Add([]byte("{}  "))
++	f.Add([]byte("{  }"))
++	f.Add([]byte("{}\n\n"))
++	f.Add([]byte("0++++"))
++	f.Add([]byte("{    }"))
++
 +	fuzzHandler(f, "FuzzHandleDeviceTokenDeprecated", []string{
 +		`{"method":"POST","url":"/device/token","postForm":{"grant_type":["urn:ietf:params:oauth:grant-type:device_code"],"device_code":["d"],"client_id":["client"]}}`,
 +	}, http.MethodPost, "/device/token", (*Server).handleDeviceTokenDeprecated, nil)
 +}
 +
 +func FuzzHandleDeviceExchange(f *testing.F) {
++	f.Add([]byte("A"))
++	f.Add([]byte("2"))
++	f.Add([]byte("0"))
++	f.Add([]byte("X"))
++	f.Add([]byte("{}"))
++	f.Add([]byte("{ }"))
++	f.Add([]byte("{} "))
++	f.Add([]byte("{  }"))
++	f.Add([]byte("{}\n\n"))
++	f.Add([]byte("{}    "))
++	f.Add([]byte("{}\r\r\r\r"))
++	f.Add([]byte("{}\r\t\r\r"))
++	f.Add([]byte("{    }  "))
++	f.Add([]byte("{\"url\":0}"))
++
 +	fuzzHandler(f, "FuzzHandleDeviceExchange", []string{
 +		`{"method":"GET","url":"/device"}`,
 +		`{"method":"POST","url":"/device","postForm":{"user_code":["ABCD-EFGH"]}}`,
@@ -444,6 +613,22 @@ index 0000000..89e28b2
 +}
 +
 +func FuzzVerifyUserCode(f *testing.F) {
++	f.Add([]byte("A"))
++	f.Add([]byte("2"))
++	f.Add([]byte("0"))
++	f.Add([]byte("+"))
++	f.Add([]byte("{}"))
++	f.Add([]byte("{}\n"))
++	f.Add([]byte("{ }"))
++	f.Add([]byte("0++"))
++	f.Add([]byte("{} "))
++	f.Add([]byte("{}  "))
++	f.Add([]byte("{}\n\n"))
++	f.Add([]byte("{}\n\n\n\n"))
++	f.Add([]byte("00++++"))
++	f.Add([]byte("0++++++++"))
++	f.Add([]byte("{\"url\":0}"))
++
 +	fuzzHandler(f, "FuzzVerifyUserCode", []string{
 +		`{"method":"POST","url":"/device/auth/verify_code","postForm":{"user_code":["ABCD-EFGH"]}}`,
 +		`{"method":"POST","url":"/device/auth/verify_code","postForm":{"user_code":[""]}}`,
@@ -451,6 +636,22 @@ index 0000000..89e28b2
 +}
 +
 +func FuzzHandleDeviceCode(f *testing.F) {
++	f.Add([]byte("A"))
++	f.Add([]byte("2"))
++	f.Add([]byte("0"))
++	f.Add([]byte("00+"))
++	f.Add([]byte("{}\n"))
++	f.Add([]byte("{}\r"))
++	f.Add([]byte("0++"))
++	f.Add([]byte("cBZ"))
++	f.Add([]byte("{\r}\r"))
++	f.Add([]byte("{}\r\r"))
++	f.Add([]byte("{}  "))
++	f.Add([]byte("llll"))
++	f.Add([]byte("{  }"))
++	f.Add([]byte("0++++"))
++	f.Add([]byte("{    }"))
++
 +	fuzzHandler(f, "FuzzHandleDeviceCode", []string{
 +		`{"method":"POST","url":"/device/code","postForm":{"client_id":["client"],"scope":["openid"]}}`,
 +		`{"method":"POST","url":"/device/code","postForm":{"client_id":[""]}}`,
@@ -458,12 +659,45 @@ index 0000000..89e28b2
 +}
 +
 +func FuzzHandleDeviceCallback(f *testing.F) {
++	f.Add([]byte("A"))
++	f.Add([]byte("2"))
++	f.Add([]byte("0"))
++	f.Add([]byte("X"))
++	f.Add([]byte("{ }"))
++	f.Add([]byte("{}\t\r"))
++	f.Add([]byte("{}\r\r"))
++	f.Add([]byte("{}\t\t"))
++	f.Add([]byte("{}  "))
++	f.Add([]byte("{  }"))
++	f.Add([]byte("{}\n\n"))
++	f.Add([]byte("{    }"))
++	f.Add([]byte("{}\n\n\n\n"))
++	f.Add([]byte("{}    "))
++	f.Add([]byte("{}\t\t\t\t"))
++	f.Add([]byte("{\"url\":0}"))
++
 +	fuzzHandler(f, "FuzzHandleDeviceCallback", []string{
 +		`{"method":"GET","url":"/device/callback?state=u&code=code-1"}`,
 +	}, http.MethodGet, "/device/callback?state=u&code=code-1", (*Server).handleDeviceCallback, nil)
 +}
 +
 +func FuzzHandleIntrospect(f *testing.F) {
++	f.Add([]byte("A"))
++	f.Add([]byte("2"))
++	f.Add([]byte("0"))
++	f.Add([]byte("+"))
++	f.Add([]byte("00+"))
++	f.Add([]byte("{ }"))
++	f.Add([]byte("{} "))
++	f.Add([]byte("{}  "))
++	f.Add([]byte("{  }"))
++	f.Add([]byte("{}\n\n"))
++	f.Add([]byte("0++++"))
++	f.Add([]byte("{    }"))
++	f.Add([]byte("{}\n\t\t\t"))
++	f.Add([]byte("{}\n\r\n\n"))
++	f.Add([]byte("{}\n\n\n\n"))
++
 +	fuzzHandler(f, "FuzzHandleIntrospect", []string{
 +		`{"method":"POST","url":"/token/introspect","postForm":{"token":["x"],"token_type_hint":["access_token"]},"headers":{"Authorization":["Basic Y2xpZW50OnNlY3JldA=="]}}`,
 +		`{"method":"POST","url":"/token/introspect","postForm":{"token":[""]}}`,
@@ -479,6 +713,21 @@ index 0000000..89e28b2
 +}
 +
 +func FuzzHandleTOTPVerify(f *testing.F) {
++	f.Add([]byte("A"))
++	f.Add([]byte("2"))
++	f.Add([]byte("0"))
++	f.Add([]byte("+"))
++	f.Add([]byte("{}"))
++	f.Add([]byte("{ }"))
++	f.Add([]byte("0++"))
++	f.Add([]byte("{}  "))
++	f.Add([]byte("{  }"))
++	f.Add([]byte("{}\n\n"))
++	f.Add([]byte("0++++"))
++	f.Add([]byte("{}\t\r\r\r"))
++	f.Add([]byte("{}\n\n\n\n"))
++	f.Add([]byte("{}    "))
++
 +	mac := hmac.New(sha256.New, []byte("0123456789abcdef"))
 +	mac.Write([]byte("s_totp"))
 +	hmacVal := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
@@ -490,6 +739,21 @@ index 0000000..89e28b2
 +}
 +
 +func FuzzHandlePasswordChange(f *testing.F) {
++	f.Add([]byte("A"))
++	f.Add([]byte("0"))
++	f.Add([]byte("X"))
++	f.Add([]byte("{}"))
++	f.Add([]byte("{ }"))
++	f.Add([]byte("0++"))
++	f.Add([]byte("{}\r\r"))
++	f.Add([]byte("{}  "))
++	f.Add([]byte("{  }"))
++	f.Add([]byte("{}\r\t"))
++	f.Add([]byte("0++++"))
++	f.Add([]byte("{    }"))
++	f.Add([]byte("{}\r\n\n\r"))
++	f.Add([]byte("{}    "))
++
 +	fuzzHandler(f, "FuzzHandlePasswordChange", []string{
 +		`{"method":"GET","url":"/password/change?username=u%40example.com&changeReason=expired"}`,
 +		`{"method":"POST","url":"/password/change","postForm":{"username":["u@example.com"],"currentPassword":["p"],"newPassword":["Newpass1"],"changeReason":["expired"],"back":["http://127.0.0.1/auth"]}}`,
@@ -509,6 +773,21 @@ index 0000000..89e28b2
 +	} {
 +		f.Add([]byte(seed))
 +	}
++	f.Add([]byte(""))
++	f.Add([]byte("2"))
++	f.Add([]byte("0"))
++	f.Add([]byte("1"))
++	f.Add([]byte("X"))
++	f.Add([]byte("{}\n"))
++	f.Add([]byte("{}\r"))
++	f.Add([]byte("{ }"))
++	f.Add([]byte("{} "))
++	f.Add([]byte("{}\r\r"))
++	f.Add([]byte("{}  "))
++	f.Add([]byte("{  }"))
++	f.Add([]byte("{}\n\n"))
++	f.Add([]byte("{    }"))
++
 +	f.Fuzz(func(t *testing.T, data []byte) {
 +		s, _ := mustFuzzServer(t)
 +		req := newFuzzRequest(t, data, http.MethodGet, "/")
@@ -524,6 +803,25 @@ index 0000000..89e28b2
 +	addDiskSeeds(f, "FuzzHandleToken")
 +	f.Add([]byte(`{"method":"POST","url":"/token","postForm":{"grant_type":["authorization_code"],"code":["code-1"],"redirect_uri":["http://127.0.0.1/cb"]},"headers":{"Authorization":["Basic Y2xpZW50OnNlY3JldA=="]}}`))
 +	f.Add([]byte(`{"method":"GET","url":"/auth?response_type=code&client_id=client&redirect_uri=http://127.0.0.1/cb&scope=openid"}`))
++	f.Add([]byte(""))
++	f.Add([]byte("A"))
++	f.Add([]byte("2"))
++	f.Add([]byte("0"))
++	f.Add([]byte("+"))
++	f.Add([]byte("1"))
++	f.Add([]byte("X"))
++	f.Add([]byte("{}"))
++	f.Add([]byte("{}\n"))
++	f.Add([]byte("{}\r"))
++	f.Add([]byte("{}\t"))
++	f.Add([]byte("{ }"))
++	f.Add([]byte("0++"))
++	f.Add([]byte("1  "))
++	f.Add([]byte("{} "))
++	f.Add([]byte("1 = "))
++	f.Add([]byte("{}  "))
++	f.Add([]byte("{  }"))
++
 +	f.Fuzz(func(t *testing.T, data []byte) {
 +		s, toks := mustFuzzServer(t)
 +		rr := httptest.NewRecorder

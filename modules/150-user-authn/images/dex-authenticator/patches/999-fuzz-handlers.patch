@@ -1,9 +1,9 @@
 diff --git a/fuzz_handlers_test.go b/fuzz_handlers_test.go
 new file mode 100644
-index 0000000..dfffb41
+index 0000000..fa7b2fd
 --- /dev/null
 +++ b/fuzz_handlers_test.go
-@@ -0,0 +1,274 @@
+@@ -0,0 +1,473 @@
 +package main
 +
 +import (
@@ -161,6 +161,12 @@ index 0000000..dfffb41
 +}
 +
 +func FuzzServeHTTP(f *testing.F) {
++	f.Add([]byte("2"))
++	f.Add([]byte("8"))
++	f.Add([]byte("1"))
++	f.Add([]byte("9"))
++	f.Add([]byte("{}"))
++
 +	fuzzProxyHandler(f, []string{
 +		`{"method":"GET","url":"/robots.txt"}`,
 +		`{"method":"GET","url":"/ping"}`,
@@ -179,6 +185,23 @@ index 0000000..dfffb41
 +}
 +
 +func FuzzSignIn(f *testing.F) {
++	f.Add([]byte("2"))
++	f.Add([]byte("8"))
++	f.Add([]byte("1"))
++	f.Add([]byte("9"))
++	f.Add([]byte("{}"))
++	f.Add([]byte("{}\r"))
++	f.Add([]byte("{ }"))
++	f.Add([]byte("{} "))
++	f.Add([]byte("{}\t\t"))
++	f.Add([]byte("{  }"))
++	f.Add([]byte("{    }"))
++	f.Add([]byte("{}\n\n\r\n"))
++	f.Add([]byte("{}\n\n\n\n"))
++	f.Add([]byte("{}\t\t\t\t"))
++	f.Add([]byte("{\"uRL\":0}"))
++	f.Add([]byte("{\"url\":0}"))
++
 +	fuzzProxyHandler(f, []string{
 +		`{"method":"GET","url":"/oauth2/sign_in"}`,
 +		`{"method":"POST","url":"/oauth2/sign_in","postForm":{"username":["u"],"password":["p"]}}`,
@@ -186,6 +209,23 @@ index 0000000..dfffb41
 +}
 +
 +func FuzzSignOut(f *testing.F) {
++	f.Add([]byte("2"))
++	f.Add([]byte("8"))
++	f.Add([]byte("1"))
++	f.Add([]byte("9"))
++	f.Add([]byte("{}"))
++	f.Add([]byte("{}\r"))
++	f.Add([]byte("{ }"))
++	f.Add([]byte("{} "))
++	f.Add([]byte("{}\r\r"))
++	f.Add([]byte("{}  "))
++	f.Add([]byte("{}\t\n"))
++	f.Add([]byte("{  }"))
++	f.Add([]byte("{}\n\n"))
++	f.Add([]byte("{    }"))
++	f.Add([]byte("{}\n\n\n\n"))
++	f.Add([]byte("{\n\n\n\n\n\n}"))
++
 +	fuzzProxyHandler(f, []string{
 +		`{"method":"GET","url":"/oauth2/sign_out"}`,
 +		`{"method":"GET","url":"/oauth2/sign_out?rd=https://evil.example/"}`,
@@ -193,6 +233,23 @@ index 0000000..dfffb41
 +}
 +
 +func FuzzOAuthStart(f *testing.F) {
++	f.Add([]byte("2"))
++	f.Add([]byte("8"))
++	f.Add([]byte("9"))
++	f.Add([]byte("{}"))
++	f.Add([]byte("{ }"))
++	f.Add([]byte("{} "))
++	f.Add([]byte("{}\t\t"))
++	f.Add([]byte("{}  "))
++	f.Add([]byte("{}\t\n"))
++	f.Add([]byte("{  }"))
++	f.Add([]byte("{}\r\n"))
++	f.Add([]byte("{}\n\n"))
++	f.Add([]byte("{    }"))
++	f.Add([]byte("{}\n\n\n\n"))
++	f.Add([]byte("{}\t\t\t\t"))
++	f.Add([]byte("{\t\t\t\t\t\t}"))
++
 +	fuzzProxyHandler(f, []string{
 +		`{"method":"GET","url":"/oauth2/start"}`,
 +		`{"method":"GET","url":"/oauth2/start?rd=/abs"}`,
@@ -200,6 +257,22 @@ index 0000000..dfffb41
 +}
 +
 +func FuzzOAuthCallback(f *testing.F) {
++	f.Add([]byte("2"))
++	f.Add([]byte("0"))
++	f.Add([]byte("1"))
++	f.Add([]byte("9"))
++	f.Add([]byte("{}"))
++	f.Add([]byte("{ }"))
++	f.Add([]byte("{} "))
++	f.Add([]byte("{}\n\r"))
++	f.Add([]byte("{}  "))
++	f.Add([]byte("{  }"))
++	f.Add([]byte("{}\n\n"))
++	f.Add([]byte("{}\n\t"))
++	f.Add([]byte("{    }"))
++	f.Add([]byte("{}\n\n\n\n"))
++	f.Add([]byte("{}    "))
++
 +	fuzzProxyHandler(f, []string{
 +		`{"method":"GET","url":"/oauth2/callback?error=access_denied&error_description=nope"}`,
 +		`{"method":"GET","url":"/oauth2/callback?code=abc&state=xyz"}`,
@@ -208,6 +281,22 @@ index 0000000..dfffb41
 +}
 +
 +func FuzzAuthOnly(f *testing.F) {
++	f.Add([]byte("2"))
++	f.Add([]byte("8"))
++	f.Add([]byte("1"))
++	f.Add([]byte("9"))
++	f.Add([]byte("{}"))
++	f.Add([]byte("{ }"))
++	f.Add([]byte("{} "))
++	f.Add([]byte("{}  "))
++	f.Add([]byte("{  }"))
++	f.Add([]byte("{    }"))
++	f.Add([]byte("{}\n\n\n\r"))
++	f.Add([]byte("{}\n\n\n\n"))
++	f.Add([]byte("{\"url\":0}"))
++	f.Add([]byte("{\"uRl\":\"\"}"))
++	f.Add([]byte("{}\n\n\n\n\n\n\n\n"))
++
 +	fuzzProxyHandler(f, []string{
 +		`{"method":"GET","url":"/oauth2/auth"}`,
 +		`{"method":"GET","url":"/oauth2/auth","headers":{"Authorization":["Bearer x"]}}`,
@@ -216,6 +305,22 @@ index 0000000..dfffb41
 +}
 +
 +func FuzzProxy(f *testing.F) {
++	f.Add([]byte("2"))
++	f.Add([]byte("8"))
++	f.Add([]byte("1"))
++	f.Add([]byte("9"))
++	f.Add([]byte("{}"))
++	f.Add([]byte("{}\n"))
++	f.Add([]byte("{}\t"))
++	f.Add([]byte("{ }"))
++	f.Add([]byte("{} "))
++	f.Add([]byte("{}\t\t"))
++	f.Add([]byte("{}  "))
++	f.Add([]byte("{  }"))
++	f.Add([]byte("{}\n\n"))
++	f.Add([]byte("{    }"))
++	f.Add([]byte("{}\n\n\n\n"))
++
 +	fuzzProxyHandler(f, []string{
 +		`{"method":"GET","url":"/"}`,
 +		`{"method":"GET","url":"/api?q=<script>"}`,
@@ -224,6 +329,23 @@ index 0000000..dfffb41
 +}
 +
 +func FuzzUserInfo(f *testing.F) {
++	f.Add([]byte("2"))
++	f.Add([]byte("8"))
++	f.Add([]byte("1"))
++	f.Add([]byte("9"))
++	f.Add([]byte("{}"))
++	f.Add([]byte("{}\n"))
++	f.Add([]byte("{ }"))
++	f.Add([]byte("{} "))
++	f.Add([]byte("{}\r\r"))
++	f.Add([]byte("{}  "))
++	f.Add([]byte("{  }"))
++	f.Add([]byte("{}\n\n"))
++	f.Add([]byte("{    }"))
++	f.Add([]byte("{}\n\n\n\n"))
++	f.Add([]byte("{}    "))
++	f.Add([]byte("{}\r\r\r\r"))
++
 +	fuzzProxyHandler(f, []string{
 +		`{"method":"GET","url":"/oauth2/userinfo"}`,
 +		`{"method":"GET","url":"/oauth2/userinfo","headers":{"Authorization":["Bearer x"]}}`,
@@ -232,6 +354,26 @@ index 0000000..dfffb41
 +
 +func FuzzManualSignIn(f *testing.F) {
 +	f.Add([]byte(`{"method":"POST","url":"/oauth2/sign_in","postForm":{"username":["u"],"password":["p"]}}`))
++	f.Add([]byte(""))
++	f.Add([]byte("2"))
++	f.Add([]byte("1"))
++	f.Add([]byte("9"))
++	f.Add([]byte("{}"))
++	f.Add([]byte("{ }"))
++	f.Add([]byte("{} "))
++	f.Add([]byte("{}\r\r"))
++	f.Add([]byte("{}  "))
++	f.Add([]byte("{  }"))
++	f.Add([]byte("{    }"))
++	f.Add([]byte("{ \r\r\r}"))
++	f.Add([]byte("{}    "))
++	f.Add([]byte("{}\r\r\r\r"))
++	f.Add([]byte("{\"a\":\"\"}"))
++	f.Add([]byte("{}   \t\t\t\t "))
++	f.Add([]byte("{}\n\n\n\n\n\n\n\n"))
++	f.Add([]byte("{}\r\r\r\r\r\r\r\r"))
++	f.Add([]byte("{        }"))
++
 +	f.Fuzz(func(t *testing.T, data []byte) {
 +		p := mustFuzzProxy(t)
 +		_, _, _ = p.ManualSignIn(newFuzzRequest(t, data, http.MethodPost, "/oauth2/sign_in"))
@@ -241,6 +383,25 @@ index 0000000..dfffb41
 +func FuzzLoadCookiedSession(f *testing.F) {
 +	f.Add([]byte(`{"method":"GET","url":"/","cookie":"_oauth2_proxy=not-valid"}`))
 +	f.Add([]byte(`{"method":"GET","url":"/","cookie":"_oauth2_proxy="}`))
++	f.Add([]byte(""))
++	f.Add([]byte("2"))
++	f.Add([]byte("8"))
++	f.Add([]byte("0"))
++	f.Add([]byte("1"))
++	f.Add([]byte("9"))
++	f.Add([]byte("{}"))
++	f.Add([]byte("{}\n"))
++	f.Add([]byte("{ }"))
++	f.Add([]byte("{} "))
++	f.Add([]byte("{}  "))
++	f.Add([]byte("{  }"))
++	f.Add([]byte("{    }"))
++	f.Add([]byte("{}\n\n\n\n"))
++	f.Add([]byte("{}    "))
++	f.Add([]byte("{}\n\n\n\n\n\n\n\n"))
++	f.Add([]byte("{        }"))
++	f.Add([]byte("{}  \r\r\r\r  "))
++
 +	f.Fuzz(func(t *testing.T, data []byte) {
 +		p := mustFuzzProxy(t)
 +		_, _ = p.LoadCookiedSession(newFuzzRequest(t, data, http.MethodGet, "/"))
@@ -251,6 +412,24 @@ index 0000000..dfffb41
 +	f.Add("code")
 +	f.Add("")
 +	f.Add("../../../etc/passwd")
++	f.Add("!")
++	f.Add("0")
++	f.Add(" ")
++	f.Add(" !")
++	f.Add("0!")
++	f.Add("  ")
++	f.Add(" 0")
++	f.Add("00!")
++	f.Add("  !")
++	f.Add("00 ")
++	f.Add("0!!0")
++	f.Add("    ")
++	f.Add("   ! ")
++	f.Add("000 0")
++	f.Add(" 0000000")
++	f.Add("!!!!!!!!")
++	f.Add("000000!0")
++
 +	f.Fuzz(func(t *testing.T, code string) {
 +		p := mustFuzzProxy(t)
 +		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/oauth2/callback?code="+url.QueryEscape(code), nil)
@@ -260,6 +439,26 @@ index 0000000..dfffb41
 +
 +func FuzzAllHandlers(f *testing.F) {
 +	f.Add([]byte(`{"method":"GET","url":"/oauth2/callback?code=x&state=y"}`))
++	f.Add([]byte(""))
++	f.Add([]byte("2"))
++	f.Add([]byte("1"))
++	f.Add([]byte("9"))
++	f.Add([]byte("{}"))
++	f.Add([]byte("B2"))
++	f.Add([]byte("{ }"))
++	f.Add([]byte("{} "))
++	f.Add([]byte("{}\t\t"))
++	f.Add([]byte("{}  "))
++	f.Add([]byte("{}\n\n"))
++	f.Add([]byte("{    }"))
++	f.Add([]byte("{}\t\t\n\t"))
++	f.Add([]byte("{}\n\n\n\n"))
++	f.Add([]byte("{}    "))
++	f.Add([]byte("{}\t\t\t\t"))
++	f.Add([]byte("{\r\n\r\r\r}"))
++	f.Add([]byte("{\n\n\n\n\n}"))
++	f.Add([]byte("{\t\t\t\t\t}"))
++
 +	f.Fuzz(func(t *testing.T, data []byte) {
 +		p := mustFuzzProxy(t)
 +		for _, path := range []string{
@@ -280,10 +479,10 @@ index 0000000..dfffb41
 +}
 diff --git a/pkg/middleware/fuzz_jwt_session_test.go b/pkg/middleware/fuzz_jwt_session_test.go
 new file mode 100644
-index 0000000..1b4aa4a
+index 0000000..6f9a1f9
 --- /dev/null
 +++ b/pkg/middleware/fuzz_jwt_session_test.go
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,87 @@
 +package middleware
 +
 +import (
@@ -308,6 +507,21 @@ index 0000000..1b4aa4a
 +	f.Add("Bearer ")
 +	f.Add("")
 +	f.Add("NotAScheme token")
++	f.Add("00")
++	f.Add("\t\t")
++	f.Add("\n\n\n\n")
++	f.Add(" \t\t ")
++	f.Add("    ")
++	f.Add("Basic ")
++	f.Add("Basic !")
++	f.Add("Basic =")
++	f.Add("Basic \n")
++	f.Add("Basic 0")
++	f.Add("Basic \n!")
++	f.Add("\n\n\n\n\n\n\n\n")
++	f.Add("Basic \n\n")
++	f.Add("00000000")
++
 +	f.Fuzz(func(t *testing.T, auth string) {
 +		loader := NewJwtSessionLoader([]middlewareapi.TokenToSessionFunc{
 +			func(_ context.Context, token string) (*sessionsapi.SessionState, error) {
@@ -335,16 +549,33 @@ index 0000000..1b4aa4a
 +	f.Add("Basic dXNlcjpwYXNz")
 +	f.Add("")
 +	f.Add("Bearer")
++	f.Add("0")
++	f.Add("00")
++	f.Add("Basic ")
++	f.Add("Basic !")
++	f.Add("Basic =")
++	f.Add("Basic \n")
++	f.Add("Basic 0")
++	f.Add("Basic \n!")
++	f.Add("\t\t\t\t\t\t\t\t")
++	f.Add("Basic 0!")
++	f.Add("Basic 00=")
++	f.Add("Basic 000K")
++	f.Add("Basic 000=")
++	f.Add("Basic 00=0")
++	f.Add("Basic 00==")
++	f.Add("Basic 0000\n")
++
 +	f.Fuzz(func(t *testing.T, header string) {
 +		_, _ = j.findTokenFromHeader(header)
 +	})
 +}
 diff --git a/pkg/sessions/persistence/fuzz_ticket_test.go b/pkg/sessions/persistence/fuzz_ticket_test.go
 new file mode 100644
-index 0000000..c12e14e
+index 0000000..afa5ada
 --- /dev/null
 +++ b/pkg/sessions/persistence/fuzz_ticket_test.go
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,88 @@
 +package persistence
 +
 +import (
@@ -381,6 +612,20 @@ index 0000000..c12e14e
 +	f.Add([]byte(`{}`))
 +	f.Add([]byte(`[]`))
 +	f.Add([]byte(`{"Ticket":null,"RefreshToken":null}`))
++	f.Add([]byte("A"))
++	f.Add([]byte("0"))
++	f.Add([]byte("1"))
++	f.Add([]byte(" "))
++	f.Add([]byte(","))
++	f.Add([]byte("a"))
++	f.Add([]byte("f"))
++	f.Add([]byte("t"))
++	f.Add([]byte("-"))
++	f.Add([]byte(", "))
++	f.Add([]byte("-0"))
++	f.Add([]byte("-A"))
++	f.Add([]byte("1E"))
++
 +	f.Fuzz(func(t *testing.T, data []byte) {
 +		_, _, _ = decodeTicket(string(data), fuzzCookieOpts())
 +	})
@@ -392,6 +637,22 @@ index 0000000..c12e14e
 +	f.Add("other=1")
 +	f.Add("")
 +	f.Add("_oauth2_proxy=" + string([]byte{0xff, 0xfe}))
++	f.Add("0")
++	f.Add(" ")
++	f.Add("=")
++	f.Add(" 0")
++	f.Add("\n0")
++	f.Add("00")
++	f.Add("0 ")
++	f.Add("0  ")
++	f.Add("0 =")
++	f.Add("0\n\n\n")
++	f.Add("\n\n\n0")
++	f.Add("0  =")
++	f.Add("0    ")
++	f.Add("0    =")
++	f.Add("\t\t\t\t\t\t\t\t")
++
 +	f.Fuzz(func(t *testing.T, cookie string) {
 +		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1/", nil)
 +		if err != nil {
