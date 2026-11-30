@@ -1315,6 +1315,31 @@ var _ = Describe("Module :: user-authz :: helm template ::", func() {
 			Expect(level.Field("spec.limited.limitResponse.type").String()).To(Equal("Queue"))
 		})
 
+		It("Should give the NamespaceAccessReviews of the shared dex-authenticator their own API priority level", func() {
+			schema := f.KubernetesGlobalResource("FlowSchema", "d8-user-authz-namespace-access-reviews")
+			Expect(schema.Exists()).To(BeTrue())
+			Expect(schema.Field("spec.matchingPrecedence").Int()).To(BeEquivalentTo(1060))
+			Expect(schema.Field("spec.priorityLevelConfiguration.name").String()).To(Equal("d8-user-authz-namespace-access-reviews"))
+			Expect(schema.Field("spec.distinguisherMethod.type").String()).To(Equal("ByUser"))
+			Expect(schema.Field("spec.rules").String()).To(MatchJSON(`[{
+				"subjects": [
+					{"kind": "ServiceAccount", "serviceAccount": {"name": "dex-authenticator-system", "namespace": "d8-user-authn"}},
+					{"kind": "ServiceAccount", "serviceAccount": {"name": "dex-authenticator", "namespace": "d8-user-authn"}}
+				],
+				"resourceRules": [{"apiGroups": ["authorization.deckhouse.io"], "resources": ["namespaceaccessreviews"], "verbs": ["create"], "clusterScope": true}]
+			}]`))
+
+			level := f.KubernetesGlobalResource("PriorityLevelConfiguration", "d8-user-authz-namespace-access-reviews")
+			Expect(level.Exists()).To(BeTrue())
+			Expect(level.Field("spec.type").String()).To(Equal("Limited"))
+			Expect(level.Field("spec.limited.nominalConcurrencyShares").Int()).To(BeEquivalentTo(10))
+			Expect(level.Field("spec.limited.lendablePercent").Int()).To(BeEquivalentTo(50))
+			Expect(level.Field("spec.limited.limitResponse").String()).To(MatchJSON(`{
+				"type": "Queue",
+				"queuing": {"queues": 8, "handSize": 4, "queueLengthLimit": 50}
+			}`))
+		})
+
 		It("Should configure APIService correctly", func() {
 			apiService := f.KubernetesGlobalResource("APIService", "v1alpha1.authorization.deckhouse.io")
 			Expect(apiService.Field("spec.group").String()).To(Equal("authorization.deckhouse.io"))
