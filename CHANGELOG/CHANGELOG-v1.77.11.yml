@@ -1,0 +1,52 @@
+admission-policy-engine:
+  fixes:
+    - summary: >-
+        Fixed CVE-2026-128085 in `go.opentelemetry.io/otel/sdk` and CVE-2026-128085 in `go.opentelemetry.io/otel/trace`.
+    - summary: Enforce the host-network restriction when allowed host ports are unspecified.
+      impact: >-
+        Before updating, review SecurityPolicy resources that set allowHostNetwork: false without allowedHostPorts.
+
+        In releases 1.77.0–1.77.10, these policies did not reject pods using hostNetwork.
+
+        After updating, creating or recreating such pods is denied. Existing running pods are not evicted.
+
+        Remove hostNetwork from the workloads, or explicitly set allowHostNetwork: true if host networking
+        is intended.
+cert-manager:
+  fixes:
+    - summary: >-
+        Fixed CVE-2026-128085 in `go.opentelemetry.io/otel/sdk` and CVE-2026-128085 in `go.opentelemetry.io/otel/trace`.
+cloud-provider-openstack:
+  fixes:
+    - summary: fix cinder-csi self-deadlock on re-auth after token expiry
+cloud-provider-zvirt:
+  fixes:
+    - summary: zVirt CSI driver NodeUnpublishVolume now verifies that the unmount actually succeeded
+      impact: >-
+        Pods using zVirt CSI volumes could hang in Terminating or Completed forever - the driver reported
+        a successful unmount while the mount point stayed alive, and kubelet waited indefinitely during
+        pod cleanup. The driver now detects a stale mount entry and returns an error so kubelet can retry.
+dhctl:
+  fixes:
+    - summary: >-
+        Destroy no longer deletes the static CAPI Cluster, which made CAPS wipe masters added from StaticInstances
+        and broke etcd quorum before dhctl cleaned them.
+istio:
+  fixes:
+    - summary: Update OpenTelemetry in Istio and Kiali images to fix CVE-2026-128085.
+node-manager:
+  fixes:
+    - summary: A CAPI node no longer boots without a bootstrap token when its NodeGroup is new.
+secret-copier:
+  fixes:
+    - summary: >-
+        The secret-copier hook no longer fails when a copy of a Secret it deletes is already gone, for
+        example together with its namespace.
+user-authn:
+  fixes:
+    - summary: Fixed CVE-2026-128085 in `go.opentelemetry.io/otel/trace`.
+    - summary: Reject newly introduced group membership cycles while allowing existing cycles to be repaired.
+user-authz:
+  fixes:
+    - summary: >-
+        Fixed CVE-2026-128085 in `go.opentelemetry.io/otel/sdk` and CVE-2026-128085 in `go.opentelemetry.io/otel/trace`.
