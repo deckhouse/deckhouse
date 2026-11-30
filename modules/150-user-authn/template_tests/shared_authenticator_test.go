@@ -47,6 +47,10 @@ var _ = Describe("Module :: user-authn :: helm template :: shared dex authentica
 		hec.ValuesSet("userAuthn.internal.dexTLS.crt", "plainstring")
 		hec.ValuesSet("userAuthn.internal.dexTLS.key", "plainstring")
 		hec.ValuesSet("userAuthn.internal.dexTLS.ca", "plainstring")
+		hec.ValuesSetFromYaml("userAuthn.internal.kubernetesApiserverAddresses", `[192.168.1.1, 192.168.1.2]`)
+		hec.ValuesSet("userAuthn.internal.kubernetesApiserverTargetPort", 6443)
+		hec.ValuesSetFromYaml("userAuthn.internal.kubernetesServiceIPs", `[10.222.0.1, "fd00::1"]`)
+		hec.ValuesSet("userAuthn.internal.kubernetesServicePort", 443)
 
 		hec.ValuesSetFromYaml("userAuthn.internal.sharedDexAuthenticator.redisPasswords", `
 dex-authenticator-system: dh-test-secret-0123456789abcdef0
@@ -211,6 +215,72 @@ dex-authenticator: dh-test-secret-0123456789abcdef1
 						Expect(arg).NotTo(HavePrefix("--client-id"), "a client is set by the table, not by a flag")
 						Expect(arg).NotTo(HavePrefix("--whitelist-domain"))
 					}
+				}
+			})
+
+			It("watches the Secret of its own table through the API server, with the right to that Secret only", func() {
+				Expect(hec.RenderError).ShouldNot(HaveOccurred())
+
+				for _, instance := range instances {
+					Expect(containerArgs(instance, "dex-authenticator")).To(ContainElement(
+						"--client-table-secret=d8-user-authn/" + instance + "-clients"))
+
+					// watch on the Secret of the table of the instance, by its name: the table holds the
+					// secrets of the clients, so an instance reads neither the table of the other one nor any
+					// other Secret; the watch brings the Secret, so there is neither get nor list.
+					role := hec.KubernetesResource("Role", namespace, "shared-dex-authenticator:"+instance)
+					Expect(role.Exists()).To(BeTrue())
+					rules := role.Field("rules").Array()
+					Expect(rules).To(HaveLen(1))
+					Expect(rules[0].Get("apiGroups").String()).To(MatchJSON(`[""]`))
+					Expect(rules[0].Get("resources").String()).To(MatchJSON(`["secrets"]`))
+					Expect(rules[0].Get("resourceNames").String()).To(MatchJSON(`["` + instance + `-clients"]`))
+					Expect(rules[0].Get("verbs").String()).To(MatchJSON(`["watch"]`))
+
+					binding := hec.KubernetesResource("RoleBinding", namespace, "shared-dex-authenticator:"+instance)
+					Expect(binding.Field("roleRef.kind").String()).To(Equal("Role"))
+					Expect(binding.Field("roleRef.name").String()).To(Equal("shared-dex-authenticator:" + instance))
+					Expect(binding.Field("subjects").String()).To(MatchJSON(
+						`[{"kind":"ServiceAccount","name":"` + instance + `","namespace":"d8-user-authn"}]`))
+
+					// The token for the API server is projected at the path in-cluster clients read, with the
+					// default audience; the token of the ServiceAccount is not mounted automatically.
+					deployment := hec.KubernetesResource("Deployment", namespace, instance)
+					Expect(deployment.Field("spec.template.spec.automountServiceAccountToken").Bool()).To(BeFalse())
+					var sources string
+					for _, volume := range deployment.Field("spec.template.spec.volumes").Array() {
+						if volume.Get("name").String() == "kube-api-access" {
+							sources = volume.Get("projected.sources").String()
+						}
+					}
+					Expect(sources).To(MatchJSON(`[
+						{"serviceAccountToken":{"expirationSeconds":3600,"path":"token"}},
+						{"configMap":{"name":"kube-root-ca.crt","items":[{"key":"ca.crt","path":"ca.crt"}]}}
+					]`))
+					var mountPath string
+					for _, mount := range deployment.Field("spec.template.spec.containers.0.volumeMounts").Array() {
+						if mount.Get("name").String() == "kube-api-access" {
+							mountPath = mount.Get("mountPath").String()
+							Expect(mount.Get("readOnly").Bool()).To(BeTrue())
+						}
+					}
+					Expect(mountPath).To(Equal("/var/run/secrets/kubernetes.io/serviceaccount"))
+					Expect(deployment.Field("spec.template.spec.containers.0.name").String()).To(Equal("dex-authenticator"))
+
+					// The API server is reached on the addresses and the ports of the kubernetes Service and of
+					// its endpoints only.
+					policy := hec.KubernetesResource("NetworkPolicy", namespace, instance)
+					Expect(apiServerEgress(policy.Field("spec.egress").Array())).To(Equal(map[string]string{
+						"192.168.1.1/32": "6443",
+						"192.168.1.2/32": "6443",
+						"10.222.0.1/32":  "443",
+						"fd00::1/128":    "443",
+					}))
+				}
+
+				// The ServiceAccounts have no other right: no ClusterRole of the instances.
+				for _, instance := range instances {
+					Expect(hec.KubernetesGlobalResource("ClusterRoleBinding", "d8:user-authn:"+instance).Exists()).To(BeFalse())
 				}
 			})
 
@@ -402,6 +472,27 @@ dex-authenticator: dh-test-secret-0123456789abcdef1
 				}
 			})
 
+			It("opens no egress without a destination", func() {
+				for _, withAddresses := range []bool{true, false} {
+					if !withAddresses {
+						// Before the hook has found the API server: no rule rather than one to any address.
+						hec.ValuesDelete("userAuthn.internal.kubernetesApiserverAddresses")
+						hec.ValuesDelete("userAuthn.internal.kubernetesServiceIPs")
+						hec.HelmRender()
+					}
+					Expect(hec.RenderError).ShouldNot(HaveOccurred())
+					for _, instance := range instances {
+						policy := hec.KubernetesResource("NetworkPolicy", namespace, instance)
+						for _, rule := range policy.Field("spec.egress").Array() {
+							Expect(rule.Get("to").Array()).NotTo(BeEmpty(), "%s: %s", instance, rule.String())
+						}
+						if !withAddresses {
+							Expect(apiServerEgress(policy.Field("spec.egress").Array())).To(BeEmpty())
+						}
+					}
+				}
+			})
+
 			It("gives VPA no ceiling of a single small application", func() {
 				Expect(hec.RenderError).ShouldNot(HaveOccurred())
 
@@ -417,3 +508,20 @@ dex-authenticator: dh-test-secret-0123456789abcdef1
 		})
 	})
 })
+
+// apiServerEgress returns the port each address of the egress rules with addresses is open on.
+func apiServerEgress(egress []gjson.Result) map[string]string {
+	ports := map[string]string{}
+	for _, rule := range egress {
+		for _, to := range rule.Get("to").Array() {
+			cidr := to.Get("ipBlock.cidr")
+			if !cidr.Exists() {
+				continue
+			}
+			for _, port := range rule.Get("ports").Array() {
+				ports[cidr.String()] = port.Get("port").String()
+			}
+		}
+	}
+	return ports
+}

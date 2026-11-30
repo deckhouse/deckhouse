@@ -35,8 +35,7 @@ const (
 	tableLimitMetric = "d8_user_authn_shared_dex_authenticator_table_limit_bytes"
 	notServedMetric  = "d8_user_authn_shared_dex_authenticator_objects_not_served"
 	// objectNotServedMetric has a series per object whose Served condition is not True, and none
-	// for an object that is served. The alerts D8DexAuthenticatorNotServed and
-	// D8DexAuthenticatorWaitingForInstance name the object by it:
+	// for an object that is served. The alert D8DexAuthenticatorNotServed names the object by it:
 	//
 	//	max by (dex_authenticator_namespace, dex_authenticator_name, instance_name, reason) (d8_user_authn_dex_authenticator_not_served) > 0
 	objectNotServedMetric = "d8_user_authn_dex_authenticator_not_served"

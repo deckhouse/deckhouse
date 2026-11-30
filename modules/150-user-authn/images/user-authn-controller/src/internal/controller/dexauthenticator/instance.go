@@ -51,8 +51,11 @@ const (
 
 	statusTimeout = 3 * time.Second
 	// statusTTL is how long an answer of the pods is used: the objects of one instance are
-	// reconciled in a row, and one question answers them all.
+	// reconciled in a row, and one question answers them all. An answer that does not show the
+	// generation a question wants is used for behindTTL only: the pods load a new table within a
+	// second (patch 020 of the image), and the object that waits for it looks again a second later.
 	statusTTL = 2 * time.Second
+	behindTTL = 500 * time.Millisecond
 	// statusBodyLimit bounds the answer of a pod: the identifiers of the refused records of a
 	// full table.
 	statusBodyLimit = 4 << 20
@@ -88,15 +91,19 @@ func (s LoadStatus) refused(record *Record) bool {
 
 // InstanceStatus tells which table an instance serves.
 type InstanceStatus interface {
-	Loaded(ctx context.Context, instance string) (LoadStatus, error)
+	// Loaded tells the table the pods of instance serve; want is the generation the caller waits
+	// for, which an answer kept from an earlier question has to show to be used for long.
+	Loaded(ctx context.Context, instance string, want int64) (LoadStatus, error)
 }
 
 // errNoPods tells that an instance has no pod that could have loaded a table.
 var errNoPods = errors.New("the instance has no running pod")
 
-// podStatus asks the pods of an instance. A table gets to a pod when kubelet syncs the volume of
-// its Secret, up to a minute and more after the write, and the controller has no right to change
-// the pods to hurry it: such a right would let it replace the image of any pod of the module.
+// podStatus asks the pods of an instance. A pod watches the Secret of its table and loads a new
+// one within a second (patch 020 of the image); while the API server does not answer it, the table
+// gets to the pod when kubelet syncs the volume of the Secret, up to a minute and more after the
+// write. The controller has no right to change the pods to hurry it: such a right would let it
+// replace the image of any pod of the module.
 type podStatus struct {
 	client client.Client
 	http   *http.Client
@@ -142,12 +149,16 @@ func NewPodStatus(c client.Client) InstanceStatus {
 // instance without a pod that answers, or with a ready pod that does not, has loaded nothing. A
 // pod that is not ready and does not answer is left out: the Service of the instance sends it
 // nothing.
-func (p *podStatus) Loaded(ctx context.Context, instance string) (LoadStatus, error) {
+func (p *podStatus) Loaded(ctx context.Context, instance string, want int64) (LoadStatus, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	if cached, ok := p.cached[instance]; ok && p.now().Sub(cached.at) < statusTTL {
-		return cached.status, cached.err
+	if cached, ok := p.cached[instance]; ok {
+		age := p.now().Sub(cached.at)
+		ahead := cached.err == nil && cached.status.Generation >= want
+		if age < behindTTL || (ahead && age < statusTTL) {
+			return cached.status, cached.err
+		}
 	}
 	status, err := p.ask(ctx, instance)
 	p.cached[instance] = cachedStatus{status: status, err: err, at: p.now()}

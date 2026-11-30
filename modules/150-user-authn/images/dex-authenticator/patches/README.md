@@ -699,6 +699,67 @@ The security events of `templates/security-events.yaml` are built from these lin
   both transports.
 - **Upstream:** not proposed.
 - **Order:** after 018, whose `configureProviderTransport` it changes.
+### 020-client-table-watch.patch
+
+- **Zone:** a new package, `pkg/deckhouse/kubeapi` (a client of the API server of the cluster and the watch of one
+  Secret); the loading of the table of patch 018 (`deckhouse_client_table.go`); one flag.
+- **Consumer in Deckhouse:** the shared DexAuthenticator: `--client-table-secret=d8-user-authn/<instance>-clients`.
+- **What it does:** the kubelet updates the file of a Secret volume a minute and more after the Secret, and a change
+  of a DexAuthenticator reached the pods that late. With `--client-table-secret=<namespace>/<name>` the process also
+  follows that Secret through the API server and loads a new table within a second; the file stays as it was.
+  - **Watch:** the Secret is watched with the field selector `metadata.name=<name>`, first from the watch cache
+    (`resourceVersion=0`), which sends it as `ADDED`; there is no separate read of it. The API server checks such a
+    watch against `resourceNames`, so the ServiceAccount needs `watch` on that one Secret and no `list`. The version
+    of that first `ADDED` is the version of the Secret, older than the window of the watch cache when the Secret has
+    not changed for a while: it is not watched from, and the next watch starts from a bookmark, a later event or the
+    watch cache again; reading the Secret again would give the same version, and its watch a `410 Gone` at once, a
+    loop of reads of the whole Secret. A watch the API server ends at its
+    `timeoutSeconds` (5 to 10 minutes, at random) is opened again from the last version at once, bookmarks
+    included; a watch answered 200 that ends within a second without an event, as a load balancer, a proxy or a
+    stopping API server may close it, is an error and waits for the delay below, which grows until a watch brings
+    an event or stays open; a version the API server no longer has (`410 Gone`, as the answer or as an `ERROR` event) makes the process watch
+    from the watch cache again at once, and a second `410` before a watch works waits for the delay below; any other error is tried again after a delay from 0.5 to 30 seconds, exponential with full
+    jitter, and the version seen is kept. A watch that brings neither an event nor a bookmark for 90 seconds is
+    taken for a dead connection and opened again at once from the last version: the API server sends a watch that
+    allows bookmarks one about every minute, and a connection whose packets are dropped without a reset would
+    otherwise keep the watch up with nothing in it until 30 seconds past its timeout. A Secret that does not exist is watched from the present. A removed
+    Secret leaves the table in use, as a file that goes away does. The value is the one under the name of the
+    `--client-table` file, the key the Secret volume makes that file of.
+  - **Client of the API server:** the address from `KUBERNETES_SERVICE_HOST` and `KUBERNETES_SERVICE_PORT`, the token
+    and the CA from `/var/run/secrets/kubernetes.io/serviceaccount`; the token is read for every request, as the
+    kubelet replaces it, and the CA once it can be read. Redirects are not followed: they would carry the token
+    elsewhere. A process outside a cluster refuses to start with the flag. Up to 32 idle connections are kept,
+    so that a burst of requests reuses them. TCP keepalive probes a connection after 15 seconds with nothing
+    received, then every 5 seconds, and drops it after 3 probes without an answer: a dead connection fails in about
+    30 seconds instead of the 5 minutes and more of the defaults.
+  - **Two sources, one table:** the file is still read at the start, before the servers, on its events and every
+    10 seconds, so the pod starts and is ready with the table of the volume, and keeps up while the API server
+    does not answer. Both sources go through one loop and one load. A table is loaded when its content is new and
+    its generation is not older than the one in use: the file lags behind the watch, and loading it would undo a
+    change until the kubelet catches up. The writer gives every version a higher generation (also after a restart
+    or a lost Secret), so the rule drops only old versions. The content of each source is compared with what that
+    source gave last and with the table in use, so a table the other source has given is not built again.
+  - **Readiness** does not depend on the API server or on the watch, as it does not depend on the table.
+- **Metrics:** `oauth2_proxy_client_table_source_loads_total` by `source` (`file`, `secret`): the tables loaded;
+  `oauth2_proxy_client_table_stale_total` by `source`: the tables not loaded because they were older than the one
+  in use; `oauth2_proxy_client_table_secret_watch_up`: 1 while the watch is open.
+- **Log:** the line of a load names its source; an error of the watch is written once, and again when it changes or
+  once a minute; a table that is older than the one in use is written with both generations.
+- **Tests:** `pkg/deckhouse/kubeapi`: the address of the API server in the cluster and out of it, the token read for
+  every request, the Status of an error, no redirect followed, a CA that cannot be read yet; the watch against a
+  fake API server: the first watch from the watch cache and the field selector, the version of the last event and of
+  a bookmark, the version of the first `ADDED` not watched from, `410 Gone` both ways, an old Secret that the API
+  server answers with `410` at any other version (one watch, not a loop), `410` again and again with the delay
+  between the tries, errors and garbage in the stream, a Secret that does not exist, a removed Secret and another Secret, a
+  watch that ends at once without an event, and one that stayed open; in a `testing/synctest` bubble, a watch that
+  goes quiet after a bookmark is opened again 90 seconds after it from the version of the bookmark, and bookmarks a
+  minute apart keep a watch; the keepalive drops a dead connection before the watch would.
+  `deckhouse_client_table_secret_test.go`: a table of the Secret is loaded at once and the older file does not undo
+  it, the same table from both sources is built once, a newer file is loaded when the watch is lost, a late old
+  version of the watch is not loaded, only the last delivered table counts, a refused table of the Secret, the whole
+  path from a fake API server. `TestCheckClientTableOptions`: the form of the flag.
+- **Upstream:** not proposed.
+- **Order:** after 018, whose loading it changes.
 
 ### 998-fix-cve.patch
 

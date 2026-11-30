@@ -69,11 +69,14 @@ const (
 	recorderName = "dexclient-controller"
 
 	// notReadyRecheck is when an object is looked at again while the table reconciler has not
-	// decided about it, loadRecheck while its instance has not loaded its record, and
-	// refusedRecheck while the instance or the name of an object keeps it from being served.
-	notReadyRecheck = 2 * time.Second
-	loadRecheck     = 5 * time.Second
-	refusedRecheck  = time.Minute
+	// decided about it, and refusedRecheck while the instance or the name of an object keeps it
+	// from being served. While its instance has not loaded its record, the object is looked at
+	// again after firstLoadRecheck, then after twice as long up to loadRecheck: the pods load a
+	// new table within a second, and the Service and the routes of the object wait for it.
+	notReadyRecheck  = 2 * time.Second
+	firstLoadRecheck = time.Second
+	loadRecheck      = 5 * time.Second
+	refusedRecheck   = time.Minute
 )
 
 // Reconciler keeps the objects of a DexAuthenticator: its Dex client, its Service and its routes.
@@ -96,6 +99,9 @@ type Reconciler struct {
 	// that does not answer for a while does not hold the objects it already serves.
 	loadedMu sync.Mutex
 	loaded   map[types.NamespacedName]loadedRecord
+	// waits are the objects that wait for their instance to load their record, with how many
+	// times they have looked.
+	waits map[types.NamespacedName]loadWait
 	// gatewayAPI tells that the cluster has HTTPRoute objects: they are read and removed then.
 	// Whether new ones are made is a setting of the module.
 	gatewayAPI bool
@@ -105,6 +111,12 @@ type Reconciler struct {
 type loadedRecord struct {
 	uid        types.UID
 	generation int64
+}
+
+// loadWait is an object that waits for the record of generation.
+type loadWait struct {
+	generation int64
+	looks      int
 }
 
 // New constructs a Reconciler that acts on the decisions of the table reconciler in state.
@@ -120,6 +132,7 @@ func New(c client.Client, reader client.Reader, recorder events.EventRecorder, l
 		legacy:     legacy,
 		gatewayAPI: gatewayAPI,
 		loaded:     map[types.NamespacedName]loadedRecord{},
+		waits:      map[types.NamespacedName]loadWait{},
 	}
 }
 
@@ -137,6 +150,7 @@ func (r *Reconciler) setLoaded(key types.NamespacedName, entry Entry) {
 	defer r.loadedMu.Unlock()
 
 	r.loaded[key] = loadedRecord{uid: entry.UID, generation: entry.Generation}
+	delete(r.waits, key)
 }
 
 func (r *Reconciler) forgetLoaded(key types.NamespacedName) {
@@ -144,6 +158,28 @@ func (r *Reconciler) forgetLoaded(key types.NamespacedName) {
 	defer r.loadedMu.Unlock()
 
 	delete(r.loaded, key)
+	delete(r.waits, key)
+}
+
+// loadRecheckAfter returns when the object of key, which waits for its instance to load the
+// record of entry, looks again: firstLoadRecheck for a record it has not waited for yet, then
+// twice as long each time up to loadRecheck.
+func (r *Reconciler) loadRecheckAfter(key types.NamespacedName, entry Entry) time.Duration {
+	r.loadedMu.Lock()
+	defer r.loadedMu.Unlock()
+
+	wait := r.waits[key]
+	if wait.generation != entry.Generation {
+		wait = loadWait{generation: entry.Generation}
+	}
+	after := loadRecheck
+	if wait.looks < 3 {
+		after = min(loadRecheck, firstLoadRecheck<<wait.looks)
+	}
+	wait.looks++
+	r.waits[key] = wait
+
+	return after
 }
 
 // Reconcile brings the objects of the DexAuthenticator named in req to the desired state, or
@@ -293,14 +329,14 @@ func (r *Reconciler) waitForInstance(ctx context.Context, obj *unstructured.Unst
 		return reconcile.Result{}, false, nil
 	}
 
-	status, err := r.instances.Loaded(ctx, entry.Instance)
+	status, err := r.instances.Loaded(ctx, entry.Instance, entry.Generation)
 	switch {
 	case err != nil:
 		r.writer.Log.Info("the instance does not tell which table it serves", "instance", entry.Instance, "error", err.Error())
 		// Nothing is known, which is not a reason to call an object that is served not served: the
 		// controller has just started, or a pod of the instance is restarting.
 		if served := meta.FindStatusCondition(controller.ReadConditions(obj), ConditionServed); served != nil && served.Status == metav1.ConditionTrue {
-			return reconcile.Result{RequeueAfter: loadRecheck}, true, nil
+			return reconcile.Result{RequeueAfter: r.loadRecheckAfter(key, entry)}, true, nil
 		}
 	case status.refused(entry.Record) && status.Generation >= entry.Generation:
 		// Only when every pod has the table of the record: a pod that still serves an older table
@@ -319,7 +355,7 @@ func (r *Reconciler) waitForInstance(ctx context.Context, obj *unstructured.Unst
 	if err := r.setServed(ctx, obj, metav1.ConditionFalse, ReasonWaitingForInstance, message); err != nil {
 		return reconcile.Result{}, true, err
 	}
-	return reconcile.Result{RequeueAfter: loadRecheck}, true, nil
+	return reconcile.Result{RequeueAfter: r.loadRecheckAfter(key, entry)}, true, nil
 }
 
 // refused records why an object of the DexAuthenticator could not be written. A name taken by

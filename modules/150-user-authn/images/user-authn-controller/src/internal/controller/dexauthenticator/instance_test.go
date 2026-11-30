@@ -109,7 +109,7 @@ func TestPodStatus_OldestGenerationOfTheRunningPods(t *testing.T) {
 		instancePod("system", naming.SystemAuthenticatorInstance, other.URL, corev1.PodRunning),
 	)
 
-	got, err := status.Loaded(t.Context(), naming.UserAuthenticatorInstance)
+	got, err := status.Loaded(t.Context(), naming.UserAuthenticatorInstance, 0)
 	if err != nil {
 		t.Fatalf("Loaded: %v", err)
 	}
@@ -132,11 +132,11 @@ func TestPodStatus_OldestGenerationOfTheRunningPods(t *testing.T) {
 	}
 
 	// The answer is used for a while: the objects of an instance are reconciled in a row.
-	if _, err := status.Loaded(t.Context(), naming.UserAuthenticatorInstance); err != nil || calls.Load() != 2 {
+	if _, err := status.Loaded(t.Context(), naming.UserAuthenticatorInstance, 0); err != nil || calls.Load() != 2 {
 		t.Errorf("a second question made %d calls, error %v; want the first answer", calls.Load(), err)
 	}
 	status.now = func() time.Time { return time.Now().Add(statusTTL) }
-	if _, err := status.Loaded(t.Context(), naming.UserAuthenticatorInstance); err != nil || calls.Load() != 4 {
+	if _, err := status.Loaded(t.Context(), naming.UserAuthenticatorInstance, 0); err != nil || calls.Load() != 4 {
 		t.Errorf("a question after %v made %d calls, error %v; want the pods asked again", statusTTL, calls.Load(), err)
 	}
 
@@ -151,13 +151,59 @@ func TestPodStatus_OldestGenerationOfTheRunningPods(t *testing.T) {
 		notReady(instancePod("crashed", naming.UserAuthenticatorInstance, crashed.URL, corev1.PodRunning)),
 		instancePod("system", naming.SystemAuthenticatorInstance, other.URL, corev1.PodRunning),
 	)
-	if got, err := status.Loaded(t.Context(), naming.UserAuthenticatorInstance); err != nil || got.Generation != 3 {
+	if got, err := status.Loaded(t.Context(), naming.UserAuthenticatorInstance, 0); err != nil || got.Generation != 3 {
 		t.Errorf("with a pod that starts and one that crashed: %+v, %v; want generation 3", got, err)
 	}
 
-	system, err := status.Loaded(t.Context(), naming.SystemAuthenticatorInstance)
+	system, err := status.Loaded(t.Context(), naming.SystemAuthenticatorInstance, 0)
 	if err != nil || system.Generation != 1 || len(system.Failed) != 0 {
 		t.Errorf("the other instance: %+v, %v", system, err)
+	}
+}
+
+// TestPodStatus_AnswerBehindTheWantedGeneration: an answer that shows the generation a question
+// waits for is used for statusTTL, one that does not for behindTTL only: an object that waits for
+// its record looks again a second later and must see a table the pods have loaded meanwhile.
+func TestPodStatus_AnswerBehindTheWantedGeneration(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int64
+	pod := statusServer(t, &calls, http.StatusOK, `{"generation":5,"clients":1,"failed":[]}`)
+	status := newTestPodStatus(t, instancePod("pod", naming.UserAuthenticatorInstance, pod.URL, corev1.PodRunning))
+	start := time.Now()
+	at := func(d time.Duration) { status.now = func() time.Time { return start.Add(d) } }
+	ask := func(want int64) {
+		t.Helper()
+		if _, err := status.Loaded(t.Context(), naming.UserAuthenticatorInstance, want); err != nil {
+			t.Fatalf("Loaded: %v", err)
+		}
+	}
+
+	at(0)
+	ask(6)
+	at(behindTTL - time.Millisecond)
+	ask(6)
+	if calls.Load() != 1 {
+		t.Fatalf("%d calls within %v; want one question for the objects reconciled in a row", calls.Load(), behindTTL)
+	}
+	at(behindTTL)
+	ask(6)
+	if calls.Load() != 2 {
+		t.Fatalf("%d calls; want the pods asked again for a generation they had not shown", calls.Load())
+	}
+
+	// An answer that shows the generation serves the whole statusTTL, for an older one too.
+	at(behindTTL + statusTTL - time.Millisecond)
+	ask(5)
+	ask(4)
+	if calls.Load() != 2 {
+		t.Fatalf("%d calls; want the answer that shows the generation used", calls.Load())
+	}
+	// And a question for a newer generation does not take it for long.
+	at(2*behindTTL + time.Millisecond)
+	ask(6)
+	if calls.Load() != 3 {
+		t.Fatalf("%d calls; want the pods asked for the newer generation", calls.Load())
 	}
 }
 
@@ -213,7 +259,7 @@ func TestPodStatus_InstanceThatHasLoadedNothing(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := newTestPodStatus(t, tt.pods...).Loaded(t.Context(), naming.UserAuthenticatorInstance)
+			got, err := newTestPodStatus(t, tt.pods...).Loaded(t.Context(), naming.UserAuthenticatorInstance, 0)
 			if err == nil {
 				t.Fatalf("status = %+v, want an error", got)
 			}

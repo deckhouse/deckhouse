@@ -61,6 +61,12 @@ properties:
       kubernetesApiserverAddresses:
         type: array
         items: strings
+      kubernetesServicePort:
+        type: integer
+      kubernetesServiceIPs:
+        type: array
+        items:
+          type: string
       basicAuthProxyCert:
         type: string
       basicAuthProxyKey:

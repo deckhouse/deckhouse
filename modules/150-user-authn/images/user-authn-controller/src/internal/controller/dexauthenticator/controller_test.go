@@ -73,8 +73,13 @@ type fakeInstances struct {
 	err        error
 }
 
-func (f *fakeInstances) Loaded(context.Context, string) (LoadStatus, error) {
+func (f *fakeInstances) Loaded(context.Context, string, int64) (LoadStatus, error) {
 	return LoadStatus{Generation: f.generation, Failed: f.failed}, f.err
+}
+
+// waitsForLoad reports whether result looks again later while the instance loads the record.
+func waitsForLoad(result reconcile.Result) bool {
+	return result.RequeueAfter >= firstLoadRecheck && result.RequeueAfter <= loadRecheck
 }
 
 // testEnv is the two reconcilers over one fake cluster.
@@ -514,7 +519,7 @@ func TestOrder_RouteAfterTheRecordIsLoaded(t *testing.T) {
 		{generation: testNow.Unix(), err: errors.New("a pod does not answer")},
 	} {
 		*env.instances = instances
-		if result := env.mustReconcile(shopApp); result.RequeueAfter != loadRecheck {
+		if result := env.mustReconcile(shopApp); !waitsForLoad(result) {
 			t.Errorf("not loaded: requeue after %v, want %v", result.RequeueAfter, loadRecheck)
 		}
 		dexClient, found := env.dexClient("app", "shop")
@@ -1049,7 +1054,7 @@ func TestReconcile_InstanceRefusedTheRecord(t *testing.T) {
 	}
 	env.now = testNow.Add(time.Hour)
 	env.buildTables()
-	if result := env.mustReconcile(shopApp); result.RequeueAfter != loadRecheck {
+	if result := env.mustReconcile(shopApp); !waitsForLoad(result) {
 		t.Errorf("requeue after %v, want %v", result.RequeueAfter, loadRecheck)
 	}
 	if got := env.condition(shopApp); got.Reason != ReasonWaitingForInstance {
@@ -1517,7 +1522,7 @@ func TestTableReconciler_FailedWrite(t *testing.T) {
 		if entry.Generation != written {
 			t.Errorf("%s: the record has generation %d in a table of generation %d", key, entry.Generation, written)
 		}
-		if result := env.mustReconcile(key); result.RequeueAfter != loadRecheck {
+		if result := env.mustReconcile(key); !waitsForLoad(result) {
 			t.Errorf("%s: requeue after %v, want to wait for the instance", key, result.RequeueAfter)
 		}
 		if env.exists(&networkingv1.Ingress{}, key.Namespace, routeName(key.Name, 1, "more."+key.Name+".example.com").name) {
@@ -1548,7 +1553,7 @@ func TestOrder_RouteOfARemovedHostGoesAtOnce(t *testing.T) {
 	env.buildTables()
 
 	// The pods have not loaded the new record.
-	if result := env.mustReconcile(shopApp); result.RequeueAfter != loadRecheck {
+	if result := env.mustReconcile(shopApp); !waitsForLoad(result) {
 		t.Errorf("requeue after %v, want to wait for the instance", result.RequeueAfter)
 	}
 	if env.exists(&networkingv1.Ingress{}, "shop", second) {
@@ -1565,6 +1570,55 @@ func TestOrder_RouteOfARemovedHostGoesAtOnce(t *testing.T) {
 	env.mustReconcile(shopApp)
 	if !env.exists(&networkingv1.Ingress{}, "shop", routeName("app", 1, "new.example.com").name) {
 		t.Error("no route of the new domain after the instance loaded the record")
+	}
+}
+
+// TestReconcile_WaitForInstanceLooksSoon: an object whose record the instance has not loaded looks
+// again after a second, then after twice as long up to loadRecheck; a new record of the object
+// starts from a second again, and it is served once the pods have loaded its record.
+func TestReconcile_WaitForInstanceLooksSoon(t *testing.T) {
+	t.Parallel()
+
+	env := newTestEnv(t, testSettings, false, authenticatorObject("shop", "app", 0, "app.example.com"))
+	env.buildTables()
+
+	var got []time.Duration
+	for range 5 {
+		got = append(got, env.mustReconcile(shopApp).RequeueAfter)
+	}
+	want := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, loadRecheck, loadRecheck}
+	if !slices.Equal(got, want) {
+		t.Errorf("rechecks = %v, want %v", got, want)
+	}
+	if c := env.condition(shopApp); c.Status != metav1.ConditionFalse || c.Reason != ReasonWaitingForInstance {
+		t.Errorf("condition = %+v", c)
+	}
+
+	// The object changes: its new record is waited for from a second again.
+	obj := controller.Object(controller.DexAuthenticatorGVK)
+	env.exists(obj, "shop", "app")
+	obj.Object["spec"] = map[string]any{"applicationDomain": "other.example.com", "applicationIngressClassName": "nginx"}
+	if err := env.client.Update(t.Context(), obj); err != nil {
+		t.Fatal(err)
+	}
+	env.now = testNow.Add(time.Hour)
+	env.buildTables()
+	if after := env.mustReconcile(shopApp).RequeueAfter; after != firstLoadRecheck {
+		t.Errorf("a new record: recheck after %v, want %v", after, firstLoadRecheck)
+	}
+
+	// The pods load it: served, and nothing is left to wait for.
+	env.load()
+	if result := env.mustReconcile(shopApp); result != (reconcile.Result{}) {
+		t.Errorf("after the load: %+v", result)
+	}
+	if c := env.condition(shopApp); c.Status != metav1.ConditionTrue {
+		t.Errorf("condition after the load = %+v", c)
+	}
+	env.objects.loadedMu.Lock()
+	defer env.objects.loadedMu.Unlock()
+	if len(env.objects.waits) != 0 {
+		t.Errorf("waits left: %v", env.objects.waits)
 	}
 }
 
@@ -1588,7 +1642,7 @@ func TestReconcile_InstanceThatDoesNotAnswer(t *testing.T) {
 	// The controller starts again and remembers nothing: the object is still not called unserved.
 	restarted := New(env.client, env.client, env.recorder, logr.Discard(), env.objects.state, env.instances, env.objects.metrics, env.objects.legacy, false)
 	result, err := restarted.Reconcile(t.Context(), reconcile.Request{NamespacedName: shopApp})
-	if err != nil || result.RequeueAfter != loadRecheck {
+	if err != nil || !waitsForLoad(result) {
 		t.Errorf("after a restart: %+v, %v; want a later look", result, err)
 	}
 	if got := env.condition(shopApp); got.Status != metav1.ConditionTrue {
@@ -1597,7 +1651,7 @@ func TestReconcile_InstanceThatDoesNotAnswer(t *testing.T) {
 
 	// An object that was never served waits, and says so.
 	fresh := keyOf("shop", "fresh")
-	if result := env.mustReconcile(fresh); result.RequeueAfter != loadRecheck {
+	if result := env.mustReconcile(fresh); !waitsForLoad(result) {
 		t.Errorf("a new object: %+v", result)
 	}
 	if got := env.condition(fresh); got.Status != metav1.ConditionFalse || got.Reason != ReasonWaitingForInstance {

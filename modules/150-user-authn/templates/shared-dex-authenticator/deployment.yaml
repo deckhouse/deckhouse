@@ -130,6 +130,19 @@ spec:
         secret:
           secretName: {{ $instance }}-clients
           optional: true
+      {{- /* A token for the API server, at the path in-cluster clients read: the proxy watches the Secret of its */}}
+      {{- /* table with it (patch 020 of the image), the only right of the ServiceAccount there. */}}
+      - name: kube-api-access
+        projected:
+          sources:
+          - serviceAccountToken:
+              expirationSeconds: 3600
+              path: token
+          - configMap:
+              name: kube-root-ca.crt
+              items:
+              - key: ca.crt
+                path: ca.crt
       {{- /* A token for the revocation feed only: the API server would refuse it, and the feed refuses any other. */}}
       - name: revocation-feed-token
         projected:
@@ -164,6 +177,10 @@ spec:
         - --provider=oidc
         {{- /* The clients, one per DexAuthenticator object, with their client IDs, secrets and hosts. */}}
         - --client-table=/opt/dex-authenticator/client-table/clients.json
+        # The same Secret through the API server: a new table is loaded within a second, while the kubelet updates
+        # the volume a minute and more later. The volume stays for the start and for the time the API server does
+        # not answer; a table older than the one in use is not loaded from either.
+        - --client-table-secret=d8-{{ $context.Chart.Name }}/{{ $instance }}-clients
     {{- if not $isHTTPS }}
         - --cookie-secure=false
     {{- end }}
@@ -253,6 +270,9 @@ spec:
           readOnly: true
         - name: revocation-feed-token
           mountPath: "/opt/dex-authenticator/revocation-feed-token"
+          readOnly: true
+        - name: kube-api-access
+          mountPath: /var/run/secrets/kubernetes.io/serviceaccount
           readOnly: true
         # Readiness checks the proxy and its session store, not dex and not the table: a pod is ready with an
         # empty table, and is not ready until its Redis is filled from a neighbour or the time for that is out.

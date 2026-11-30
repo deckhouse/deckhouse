@@ -32,6 +32,14 @@ import (
 
 type KubernetesServicePort intstr.IntOrString
 
+// kubernetesService is the part of the kubernetes Service the hook keeps: its port, the port of its
+// endpoints and its addresses.
+type kubernetesService struct {
+	Port       int32    `json:"port"`
+	TargetPort int32    `json:"targetPort"`
+	ClusterIPs []string `json:"clusterIPs"`
+}
+
 func applyKubernetesServicePortFilter(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
 	service := &v1.Service{}
 	err := sdk.FromUnstructured(obj, service)
@@ -44,7 +52,11 @@ func applyKubernetesServicePortFilter(obj *unstructured.Unstructured) (go_hook.F
 		return nil, fmt.Errorf("expected only one port for kubernetes service, got: %v", ports)
 	}
 
-	return ports[0].TargetPort.IntVal, nil
+	return kubernetesService{
+		Port:       ports[0].Port,
+		TargetPort: ports[0].TargetPort.IntVal,
+		ClusterIPs: service.Spec.ClusterIPs,
+	}, nil
 }
 
 type kubernetesEndpoints []string
@@ -103,18 +115,16 @@ var _ = sdk.RegisterFunc(&go_hook.HookConfig{
 	},
 }, discoverApiserverEndpoints)
 
+// discoverApiserverEndpoints keeps the addresses and the ports of the API server: the NetworkPolicy of
+// the shared dex-authenticator lets its pods reach only them, and the module always has the shared
+// dex-authenticator.
 func discoverApiserverEndpoints(_ context.Context, input *go_hook.HookInput) error {
 	const (
-		addressesPath  = "userAuthn.internal.kubernetesApiserverAddresses"
-		targetPortPath = "userAuthn.internal.kubernetesApiserverTargetPort"
+		addressesPath   = "userAuthn.internal.kubernetesApiserverAddresses"
+		targetPortPath  = "userAuthn.internal.kubernetesApiserverTargetPort"
+		serviceIPsPath  = "userAuthn.internal.kubernetesServiceIPs"
+		servicePortPath = "userAuthn.internal.kubernetesServicePort"
 	)
-
-	publishAPIEnabled := input.Values.Get("userAuthn.publishAPI.enabled").Bool()
-	if !publishAPIEnabled {
-		input.Values.Remove(addressesPath)
-		input.Values.Remove(targetPortPath)
-		return nil
-	}
 
 	ports := input.Snapshots.Get("port")
 	if len(ports) == 0 {
@@ -126,8 +136,8 @@ func discoverApiserverEndpoints(_ context.Context, input *go_hook.HookInput) err
 		return fmt.Errorf("kubernetes service endpoints was not discovered")
 	}
 
-	var portData int32
-	err := ports[0].UnmarshalTo(&portData)
+	var service kubernetesService
+	err := ports[0].UnmarshalTo(&service)
 	if err != nil {
 		return fmt.Errorf("failed to unmarshal 'port' snapshot: %w", err)
 	}
@@ -149,7 +159,9 @@ func discoverApiserverEndpoints(_ context.Context, input *go_hook.HookInput) err
 		}
 	}
 
-	input.Values.Set(targetPortPath, portData)
+	input.Values.Set(targetPortPath, service.TargetPort)
 	input.Values.Set(addressesPath, mergedAddresses)
+	input.Values.Set(servicePortPath, service.Port)
+	input.Values.Set(serviceIPsPath, service.ClusterIPs)
 	return nil
 }

@@ -24,7 +24,8 @@ import (
 )
 
 var _ = Describe("User Authn hooks :: discover apiserver endpoints ::", func() {
-	f := HookExecutionConfigInit(`{"userAuthn":{"publishAPI":{"enabled": true},"internal": {}}}`, "")
+	// The NetworkPolicy of the shared dex-authenticator needs the addresses with publishAPI off too.
+	f := HookExecutionConfigInit(`{"userAuthn":{"internal": {}}}`, "")
 
 	Context("Fresh cluster", func() {
 		BeforeEach(func() {
@@ -35,8 +36,12 @@ metadata:
   name: kubernetes
   namespace: default
 spec:
+  clusterIP: 10.222.0.1
+  clusterIPs:
+  - 10.222.0.1
   ports:
-  - targetPort: 6443
+  - port: 443
+    targetPort: 6443
 ---
 apiVersion: discovery.k8s.io/v1
 kind: EndpointSlice
@@ -59,6 +64,8 @@ endpoints:
 
 			Expect(f.ValuesGet("userAuthn.internal.kubernetesApiserverTargetPort").String()).To(Equal("6443"))
 			Expect(f.ValuesGet("userAuthn.internal.kubernetesApiserverAddresses").String()).To(Equal(`["192.168.1.1"]`))
+			Expect(f.ValuesGet("userAuthn.internal.kubernetesServicePort").String()).To(Equal("443"))
+			Expect(f.ValuesGet("userAuthn.internal.kubernetesServiceIPs").String()).To(MatchJSON(`["10.222.0.1"]`))
 		})
 
 		Context("Change to multi-master and change apiserver targetPort", func() {
@@ -70,8 +77,12 @@ metadata:
   name: kubernetes
   namespace: default
 spec:
+  clusterIP: 10.222.0.1
+  clusterIPs:
+  - 10.222.0.1
   ports:
-  - targetPort: 443
+  - port: 443
+    targetPort: 443
 ---
 apiVersion: discovery.k8s.io/v1
 kind: EndpointSlice
@@ -123,8 +134,12 @@ metadata:
   name: kubernetes
   namespace: default
 spec:
+  clusterIP: 10.222.0.1
+  clusterIPs:
+  - 10.222.0.1
   ports:
-  - targetPort: 6443
+  - port: 443
+    targetPort: 6443
 ---
 apiVersion: discovery.k8s.io/v1
 kind: EndpointSlice

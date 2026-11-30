@@ -1,0 +1,1956 @@
+diff --git a/deckhouse_client_table.go b/deckhouse_client_table.go
+index d9dd9fc2..86fc7726 100644
+--- a/deckhouse_client_table.go
++++ b/deckhouse_client_table.go
+@@ -13,15 +13,18 @@ import (
+ 	"net/http"
+ 	"os"
+ 	"os/signal"
++	"path/filepath"
+ 	"slices"
+ 	"strconv"
+ 	"strings"
++	"sync"
+ 	"sync/atomic"
+ 	"syscall"
+ 	"time"
+ 
+ 	"github.com/justinas/alice"
+ 	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/apis/options"
++	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/deckhouse/kubeapi"
+ 	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/deckhouse/revocation"
+ 	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/encryption"
+ 	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/logger"
+@@ -535,13 +538,22 @@ type clientTableProxy struct {
+ 	metrics        *clientTableMetrics
+ 	server         proxyhttp.Server
+ 
+-	// The state of the table file. Only one goroutine reloads: main before the servers start,
+-	// the watcher after that.
+-	hasSeen bool
+-	seen    [sha256.Size]byte
+-	// seenRefused is why the content of seen was refused as a whole; empty when it is a table.
+-	seenRefused string
+-	lastErr     string
++	// secretWatch follows the Secret the file comes from through the API server (Deckhouse patch
++	// 020), and gives what it sees to deliver; nil without --client-table-secret.
++	secretWatch func(ctx context.Context, deliver func(data []byte))
++	// fromSecret is the last table the watch of the Secret delivered, taken by the loop of watch.
++	fromSecret     chan []byte
++	fromSecretMu   sync.Mutex
++	fromSecretData []byte
++
++	// The state of the tables read. Only one goroutine loads: main before the servers start, the
++	// loop of watch after that.
++	seen map[string]seenTable
++	// hasTable tells that a table is in use; served is the generation and the content of it.
++	hasTable         bool
++	servedGeneration int64
++	served           [sha256.Size]byte
++	lastErr          string
+ 
+ 	// status is what the process reports of the table it serves.
+ 	status atomic.Pointer[clientTableStatus]
+@@ -560,6 +572,21 @@ type clientTableStatus struct {
+ 	Failed     []string `json:"failed"`
+ }
+ 
++// seenTable is the last content a source of the table gave.
++type seenTable struct {
++	sum [sha256.Size]byte
++	// refused is why the content was refused as a whole; empty when it is a table.
++	refused string
++}
++
++// The sources of the table: the file of the Secret volume, and the watch of the Secret through the
++// API server (Deckhouse patch 020). The kubelet updates the volume a minute and more after the
++// Secret, the watch within a second.
++const (
++	sourceFile   = "file"
++	sourceSecret = "secret"
++)
++
+ // clientTableStatusPath is where the process reports the table it serves. It is not under the
+ // proxy prefix, so the routes of the applications do not lead to it.
+ const clientTableStatusPath = "/client-table"
+@@ -634,6 +661,13 @@ func runClientTable(opts *options.Options, builder *clientBuilder) error {
+ 	p := newClientTableProxy(opts.ClientTable, opts.ProxyPrefix, builder.build, metrics)
+ 	p.revocationFeed = builder.shared.revocationFeed
+ 	p.needsProviderLogout = opts.ProviderLogoutURL != ""
++	if opts.ClientTableSecret != "" {
++		p.secretWatch, err = newSecretWatch(kubeapi.Options{}, opts.ClientTableSecret, filepath.Base(opts.ClientTable), metrics)
++		if err != nil {
++			return err
++		}
++		logger.Printf("Watching the Secret %s for the client table", opts.ClientTableSecret)
++	}
+ 
+ 	// The process answers the health checks itself: they name no client. It is ready with an
+ 	// empty table too, so that it does not wait for the first client to appear.
+@@ -660,6 +694,8 @@ func newClientTableProxy(path, proxyPrefix string, build func(clientSpec) (http.
+ 		build:        build,
+ 		dispatcher:   newDispatcher(proxyPrefix, metrics),
+ 		metrics:      metrics,
++		fromSecret:   make(chan []byte, 1),
++		seen:         map[string]seenTable{},
+ 	}
+ 	p.status.Store(&clientTableStatus{Failed: []string{}})
+ 
+@@ -679,6 +715,8 @@ func checkClientTableOptions(opts *options.Options) error {
+ 		// A client is built while the table is loaded: a provider that is asked for its
+ 		// configuration and does not answer would hold the load, and every later one.
+ 		return errors.New("--client-table needs --skip-oidc-discovery")
++	case opts.ClientTableSecret != "" && !isSecretName(opts.ClientTableSecret):
++		return fmt.Errorf("--client-table-secret %q is not <namespace>/<name>", opts.ClientTableSecret)
+ 	case opts.Cookie.Refresh <= 0:
+ 		// Without a refresh period the stub of a session restored from its cookie is trusted as
+ 		// it is (patch 002). With it the stub is refreshed through the provider, which refuses
+@@ -695,6 +733,9 @@ func (p *clientTableProxy) start() error {
+ 	defer stop()
+ 
+ 	go p.watch(ctx)
++	if p.secretWatch != nil {
++		go p.secretWatch(ctx, p.deliver)
++	}
+ 	if p.revocationFeed != nil {
+ 		go p.revocationFeed.Run(ctx)
+ 	}
+@@ -734,12 +775,40 @@ func (p *clientTableProxy) watch(ctx context.Context) {
+ 			return
+ 		case <-changed:
+ 		case <-ticker.C:
++		case <-p.fromSecret:
++			p.loadFromSecret()
++			continue
+ 		}
+ 
+ 		p.reload()
+ 	}
+ }
+ 
++// deliver hands a table the watch of the Secret has seen to the loop of watch. Only the last one
++// counts: one that the loop has not taken yet is replaced.
++func (p *clientTableProxy) deliver(data []byte) {
++	p.fromSecretMu.Lock()
++	p.fromSecretData = data
++	p.fromSecretMu.Unlock()
++
++	select {
++	case p.fromSecret <- data:
++	default:
++	}
++}
++
++// loadFromSecret loads the last table the watch of the Secret delivered.
++func (p *clientTableProxy) loadFromSecret() {
++	p.fromSecretMu.Lock()
++	data := p.fromSecretData
++	p.fromSecretData = nil
++	p.fromSecretMu.Unlock()
++
++	if data != nil {
++		p.load(sourceSecret, data, time.Now())
++	}
++}
++
+ func fileExists(path string) bool {
+ 	_, err := os.Stat(path)
+ 	return err == nil
+@@ -759,28 +828,50 @@ func (p *clientTableProxy) reload() {
+ 		return
+ 	}
+ 
++	p.load(sourceFile, data, start)
++}
++
++// load applies a table a source gave, when its content is new for that source and it is not older
++// than the table in use.
++//
++// The generation of the table in use never goes back. The file of a Secret volume lags behind the
++// Secret by a minute and more: after the watch has delivered a version, the file still has the one
++// before, and loading it would undo the change until the kubelet catches up. A table of the same
++// generation is loaded: the writer gives every version a new one, and the tests write one
++// generation.
++func (p *clientTableProxy) load(source string, data []byte, start time.Time) {
+ 	sum := sha256.Sum256(data)
+-	if p.hasSeen && sum == p.seen {
+-		if p.seenRefused != "" {
++	if seen, ok := p.seen[source]; ok && sum == seen.sum {
++		if seen.refused != "" {
+ 			// A file that stays refused is a point of the metric on every read, as a file that
+ 			// stays missing is: a single point would be gone before an alert could fire on it.
+ 			// The log has the reason again when something else was reported since.
+ 			p.metrics.reloads.WithLabelValues(reloadError).Observe(time.Since(start).Seconds())
+-			p.reportError(p.seenRefused)
++			p.reportError(seen.refused)
+ 		}
+ 		return
+ 	}
+-	p.hasSeen, p.seen = true, sum
++	p.seen[source] = seenTable{sum: sum}
++	if p.hasTable && sum == p.served {
++		// The table in use, given by the other source or by this one before something else.
++		p.lastErr = ""
++		return
++	}
+ 
+ 	table, err := parseClientTable(data, p.needsProviderLogout, namesServedBy(p.dispatcher.table.Load()))
+-	p.seenRefused = ""
+ 	if err != nil {
+-		p.seenRefused = err.Error()
++		p.seen[source] = seenTable{sum: sum, refused: err.Error()}
+ 		p.metrics.reloads.WithLabelValues(reloadError).Observe(time.Since(start).Seconds())
+ 		p.reportError(err.Error())
+ 		return
+ 	}
+ 	p.lastErr = ""
++	if p.hasTable && table.generation < p.servedGeneration {
++		p.metrics.stale.WithLabelValues(source).Inc()
++		logger.Printf("Client table of generation %d from the %s is older than the generation %d in use, not loaded",
++			table.generation, source, p.servedGeneration)
++		return
++	}
+ 
+ 	changes := p.apply(table)
+ 
+@@ -791,12 +882,51 @@ func (p *clientTableProxy) reload() {
+ 	p.metrics.reloads.WithLabelValues(result).Observe(time.Since(start).Seconds())
+ 	p.metrics.lastReload.SetToCurrentTime()
+ 	p.metrics.generation.Set(float64(table.generation))
++	p.metrics.loads.WithLabelValues(source).Inc()
++	p.hasTable, p.servedGeneration, p.served = true, table.generation, sum
+ 
+-	logger.Printf("Client table of generation %d loaded in %s: %d clients, %d hosts; built %d, kept %d, failed %d, removed %d",
+-		table.generation, time.Since(start).Round(time.Millisecond), changes.clients, changes.hosts,
++	logger.Printf("Client table of generation %d loaded from the %s in %s: %d clients, %d hosts; built %d, kept %d, failed %d, removed %d",
++		table.generation, source, time.Since(start).Round(time.Millisecond), changes.clients, changes.hosts,
+ 		changes.built, changes.reused, changes.failed, changes.removed)
+ }
+ 
++// newSecretWatch returns the watch of the Secret namespacedName through the API server api names,
++// the one of the cluster for the zero value, which delivers the value of key: the name of the table file in the Secret volume.
++func newSecretWatch(api kubeapi.Options, namespacedName, key string, metrics *clientTableMetrics) (func(context.Context, func([]byte)), error) {
++	client, err := kubeapi.New(api)
++	if err != nil {
++		return nil, fmt.Errorf("--client-table-secret needs the API server of the cluster: %w", err)
++	}
++	namespace, name, _ := strings.Cut(namespacedName, "/")
++
++	return func(ctx context.Context, deliver func([]byte)) {
++		w := &kubeapi.SecretWatch{
++			Client:    client,
++			Namespace: namespace,
++			Name:      name,
++			OnUpdate: func(data map[string][]byte) {
++				if table, ok := data[key]; ok {
++					deliver(table)
++				}
++			},
++			OnState: func(watching bool) {
++				if watching {
++					metrics.watching.Set(1)
++				} else {
++					metrics.watching.Set(0)
++				}
++			},
++		}
++		w.Run(ctx)
++	}, nil
++}
++
++// isSecretName reports whether s is <namespace>/<name> of an object.
++func isSecretName(s string) bool {
++	namespace, name, ok := strings.Cut(s, "/")
++	return ok && namespace != "" && name != "" && !strings.Contains(name, "/") && !strings.ContainsAny(s, "?#%&= ")
++}
++
+ // reportError logs a failure to load the table once, not on every poll.
+ func (p *clientTableProxy) reportError(msg string) {
+ 	if msg == p.lastErr {
+@@ -985,6 +1115,10 @@ type clientTableMetrics struct {
+ 	changes    *prometheus.CounterVec
+ 	lastReload prometheus.Gauge
+ 	generation prometheus.Gauge
++	// loads, stale and watching are of the sources of the table (Deckhouse patch 020).
++	loads    *prometheus.CounterVec
++	stale    *prometheus.CounterVec
++	watching prometheus.Gauge
+ }
+ 
+ func newClientTableMetrics(registerer prometheus.Registerer) (*clientTableMetrics, error) {
+@@ -1030,9 +1164,31 @@ func newClientTableMetrics(registerer prometheus.Registerer) (*clientTableMetric
+ 			Name: "oauth2_proxy_client_table_generation",
+ 			Help: "Generation of the client table in use, as its writer numbered it.",
+ 		}),
++		loads: prometheus.NewCounterVec(
++			prometheus.CounterOpts{
++				Name: "oauth2_proxy_client_table_source_loads_total",
++				Help: "New client tables loaded by their source: file (the Secret volume) or secret (the watch of the Secret through the API server).",
++			},
++			[]string{"source"},
++		),
++		stale: prometheus.NewCounterVec(
++			prometheus.CounterOpts{
++				Name: "oauth2_proxy_client_table_stale_total",
++				Help: "Client tables not loaded by their source because their generation is older than the one in use.",
++			},
++			[]string{"source"},
++		),
++		watching: prometheus.NewGauge(prometheus.GaugeOpts{
++			Name: "oauth2_proxy_client_table_secret_watch_up",
++			Help: "1 while the watch of the Secret of the client table through the API server is open, 0 otherwise.",
++		}),
++	}
++	for _, source := range []string{sourceFile, sourceSecret} {
++		m.loads.WithLabelValues(source)
++		m.stale.WithLabelValues(source)
+ 	}
+ 
+-	for _, collector := range []prometheus.Collector{requests, m.clients, m.hosts, m.reloads, m.changes, m.lastReload, m.generation} {
++	for _, collector := range []prometheus.Collector{requests, m.clients, m.hosts, m.reloads, m.changes, m.lastReload, m.generation, m.loads, m.stale, m.watching} {
+ 		if err := registerer.Register(collector); err != nil {
+ 			return nil, fmt.Errorf("could not register the metrics of the client table: %w", err)
+ 		}
+diff --git a/deckhouse_client_table_secret_test.go b/deckhouse_client_table_secret_test.go
+new file mode 100644
+index 00000000..cc5ad0bc
+--- /dev/null
++++ b/deckhouse_client_table_secret_test.go
+@@ -0,0 +1,220 @@
++package main
++
++import (
++	"context"
++	"encoding/base64"
++	"encoding/pem"
++	"fmt"
++	"net/http"
++	"net/http/httptest"
++	"os"
++	"path/filepath"
++	"testing"
++	"time"
++
++	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/deckhouse/kubeapi"
++	"github.com/prometheus/client_golang/prometheus/testutil"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++)
++
++// The tests of the watch of the Secret of the table (Deckhouse patch 020).
++
++// runTableLoop runs the loop of p until the test ends.
++func runTableLoop(t *testing.T, p *clientTableProxy) {
++	t.Helper()
++
++	ctx, cancel := context.WithCancel(context.Background())
++	done := make(chan struct{})
++	go func() {
++		defer close(done)
++		p.watch(ctx)
++	}()
++	t.Cleanup(func() {
++		cancel()
++		<-done
++	})
++}
++
++func waitServed(t *testing.T, p *clientTableProxy, host, expect string) {
++	t.Helper()
++
++	require.Eventually(t, func() bool {
++		_, body := get(t, p.dispatcher, host)
++		return body == expect
++	}, 10*time.Second, 5*time.Millisecond, "%s must be served as %s", host, expect)
++}
++
++func TestClientTableProxy_twoSources(t *testing.T) {
++	t.Parallel()
++
++	a, b, c := testSpec("a", "a.example.com"), testSpec("b", "b.example.com"), testSpec("c", "c.example.com")
++
++	t.Run("the table of the Secret is loaded at once, and the older file does not undo it", func(t *testing.T) {
++		t.Parallel()
++		builder := newStubBuilder()
++		p := newTestTableProxy(t, builder.build)
++		p.pollInterval = 10 * time.Millisecond
++		require.NoError(t, os.WriteFile(p.path, encodeTableGeneration(t, 5, a), 0o600))
++		p.reload()
++		runTableLoop(t, p)
++
++		p.deliver(encodeTableGeneration(t, 6, a, b))
++		waitServed(t, p, "b.example.com", "b#1")
++		assert.EqualValues(t, 6, p.status.Load().Generation)
++		p.deliver(encodeTableGeneration(t, 7, a, b, c))
++		waitServed(t, p, "c.example.com", "c#1")
++
++		// The file of the volume, read again and again, is behind: an unchanged file is not
++		// parsed again, and the version the kubelet writes next, 6, is older than the one in use.
++		time.Sleep(50 * time.Millisecond)
++		assert.InDelta(t, 0, testutil.ToFloat64(p.metrics.stale.WithLabelValues(sourceFile)), 0)
++		require.NoError(t, os.WriteFile(p.path, encodeTableGeneration(t, 6, a, b), 0o600))
++		require.Eventually(t, func() bool {
++			return testutil.ToFloat64(p.metrics.stale.WithLabelValues(sourceFile)) == 1
++		}, 10*time.Second, 5*time.Millisecond)
++		_, body := get(t, p.dispatcher, "c.example.com")
++		assert.Equal(t, "c#1", body, "the older file does not take the client of the newer table away")
++		assert.EqualValues(t, 7, p.status.Load().Generation)
++
++		// The kubelet catches up: the same table, nothing is built again.
++		require.NoError(t, os.WriteFile(p.path, encodeTableGeneration(t, 7, a, b, c), 0o600))
++		time.Sleep(50 * time.Millisecond)
++		assert.Equal(t, 1, builder.count("a"))
++		assert.Equal(t, 1, builder.count("c"))
++		assert.InDelta(t, 2, testutil.ToFloat64(p.metrics.loads.WithLabelValues(sourceSecret)), 0)
++		assert.InDelta(t, 1, testutil.ToFloat64(p.metrics.loads.WithLabelValues(sourceFile)), 0, "only the first table came from the file")
++
++		// The watch is lost: a newer file is loaded as before.
++		require.NoError(t, os.WriteFile(p.path, encodeTableGeneration(t, 8, a), 0o600))
++		require.Eventually(t, func() bool { return p.status.Load().Generation == 8 }, 10*time.Second, 5*time.Millisecond)
++		code, _ := get(t, p.dispatcher, "c.example.com")
++		assert.Equal(t, http.StatusNotFound, code)
++
++		// And an old version the watch delivers late is not loaded either.
++		p.deliver(encodeTableGeneration(t, 6, a, b, c))
++		require.Eventually(t, func() bool {
++			return testutil.ToFloat64(p.metrics.stale.WithLabelValues(sourceSecret)) == 1
++		}, 10*time.Second, 5*time.Millisecond)
++		code, _ = get(t, p.dispatcher, "c.example.com")
++		assert.Equal(t, http.StatusNotFound, code)
++	})
++
++	t.Run("only the last table the watch delivers counts", func(t *testing.T) {
++		t.Parallel()
++		builder := newStubBuilder()
++		p := newTestTableProxy(t, builder.build)
++
++		// The loop is not running: the two tables wait, the second replaces the first.
++		p.deliver(encodeTableGeneration(t, 1, a))
++		p.deliver(encodeTableGeneration(t, 2, b))
++		<-p.fromSecret
++		p.loadFromSecret()
++		code, _ := get(t, p.dispatcher, "a.example.com")
++		assert.Equal(t, http.StatusNotFound, code)
++		_, body := get(t, p.dispatcher, "b.example.com")
++		assert.Equal(t, "b#1", body)
++
++		// A notice without a table left loads nothing.
++		p.loadFromSecret()
++		assert.Equal(t, 1, builder.count("b"))
++	})
++
++	t.Run("a table the Secret gives that is refused leaves the table in use", func(t *testing.T) {
++		t.Parallel()
++		builder := newStubBuilder()
++		p := newTestTableProxy(t, builder.build)
++		p.load(sourceSecret, encodeTableGeneration(t, 1, a), time.Now())
++		before := p.dispatcher.table.Load()
++
++		p.load(sourceSecret, []byte(`{"generation":2,"clients":[{"name":`), time.Now())
++		assert.Same(t, before, p.dispatcher.table.Load())
++		assert.Contains(t, p.lastErr, "could not decode")
++		assert.EqualValues(t, 1, reloadCount(t, p, reloadError))
++		assert.EqualValues(t, 1, p.status.Load().Generation)
++	})
++
++	t.Run("a table of the generation in use is loaded", func(t *testing.T) {
++		t.Parallel()
++		builder := newStubBuilder()
++		p := newTestTableProxy(t, builder.build)
++		p.load(sourceFile, encodeTableGeneration(t, 3, a), time.Now())
++		p.load(sourceSecret, encodeTableGeneration(t, 3, b), time.Now())
++
++		_, body := get(t, p.dispatcher, "b.example.com")
++		assert.Equal(t, "b#1", body, "the writer gives every version a new generation; one generation is not a reason to refuse")
++	})
++}
++
++// fakeSecretAPI is an API server that has the Secret d8-user-authn/dex-authenticator-clients with
++// the table: a watch gets it as ADDED, as from the watch cache, and stays open after it.
++func fakeSecretAPI(t *testing.T, table []byte) (*httptest.Server, chan string) {
++	t.Helper()
++
++	seen := make(chan string, 10)
++	done := make(chan struct{})
++	data := base64.StdEncoding.EncodeToString(table)
++	server := httptest.NewTLSServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++		seen <- req.Method + " " + req.URL.Path + " " + req.Header.Get("Authorization")
++		if req.URL.Query().Get("watch") == "" {
++			rw.WriteHeader(http.StatusMethodNotAllowed)
++			return
++		}
++		rw.WriteHeader(http.StatusOK)
++		_, _ = fmt.Fprintf(rw, `{"type":"ADDED","object":{"metadata":{"name":"dex-authenticator-clients","resourceVersion":"7"},"data":{"clients.json":%q}}}`+"\n", data)
++		rw.(http.Flusher).Flush()
++		select {
++		case <-done:
++		case <-req.Context().Done():
++		}
++	}))
++	t.Cleanup(func() {
++		close(done)
++		server.Close()
++	})
++
++	return server, seen
++}
++
++func TestNewSecretWatch(t *testing.T) {
++	t.Parallel()
++
++	server, seen := fakeSecretAPI(t, encodeTableGeneration(t, 9, testSpec("a", "a.example.com")))
++	dir := t.TempDir()
++	caFile, tokenFile := filepath.Join(dir, "ca.crt"), filepath.Join(dir, "token")
++	require.NoError(t, os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0o600))
++	require.NoError(t, os.WriteFile(tokenFile, []byte("dh-test-secret-0123456789abcdef"), 0o600))
++
++	builder := newStubBuilder()
++	p := newTestTableProxy(t, builder.build)
++	p.pollInterval = time.Hour
++	var err error
++	p.secretWatch, err = newSecretWatch(kubeapi.Options{Server: server.URL, TokenFile: tokenFile, CAFile: caFile},
++		"d8-user-authn/dex-authenticator-clients", "clients.json", p.metrics)
++	require.NoError(t, err)
++
++	runTableLoop(t, p)
++	ctx, cancel := context.WithCancel(context.Background())
++	done := make(chan struct{})
++	go func() {
++		defer close(done)
++		p.secretWatch(ctx, p.deliver)
++	}()
++	t.Cleanup(func() {
++		cancel()
++		<-done
++	})
++
++	waitServed(t, p, "a.example.com", "a#1")
++	assert.Equal(t, "GET /api/v1/namespaces/d8-user-authn/secrets Bearer dh-test-secret-0123456789abcdef", <-seen, "a watch, no read of the Secret")
++	require.Eventually(t, func() bool { return testutil.ToFloat64(p.metrics.watching) == 1 }, 10*time.Second, 5*time.Millisecond)
++	assert.EqualValues(t, 9, p.status.Load().Generation)
++}
++
++func TestNewSecretWatch_notInCluster(t *testing.T) {
++	t.Setenv("KUBERNETES_SERVICE_HOST", "")
++	t.Setenv("KUBERNETES_SERVICE_PORT", "")
++
++	_, err := newSecretWatch(kubeapi.Options{}, "d8-user-authn/dex-authenticator-clients", "clients.json", newTestMetrics(t))
++	require.ErrorIs(t, err, kubeapi.ErrNotInCluster)
++}
+diff --git a/deckhouse_client_table_test.go b/deckhouse_client_table_test.go
+index 7af1d4e2..b88d0908 100644
+--- a/deckhouse_client_table_test.go
++++ b/deckhouse_client_table_test.go
+@@ -83,7 +83,13 @@ func statusIDs(specs ...clientSpec) []string {
+ func encodeTable(t *testing.T, specs ...clientSpec) []byte {
+ 	t.Helper()
+ 
+-	data, err := json.Marshal(clientTableFile{Clients: specs})
++	return encodeTableGeneration(t, 0, specs...)
++}
++
++func encodeTableGeneration(t *testing.T, generation int64, specs ...clientSpec) []byte {
++	t.Helper()
++
++	data, err := json.Marshal(clientTableFile{Generation: generation, Clients: specs})
+ 	require.NoError(t, err)
+ 
+ 	return data
+@@ -415,6 +421,11 @@ func TestCheckClientTableOptions(t *testing.T) {
+ 		}},
+ 		{name: "emails file", modify: func(o *options.Options) { o.AuthenticatedEmailsFile = "/emails" }, expectErr: "not supported"},
+ 		{name: "htpasswd file", modify: func(o *options.Options) { o.HtpasswdFile = "/htpasswd" }, expectErr: "not supported"},
++		{name: "secret of the table", modify: func(o *options.Options) { o.ClientTableSecret = "d8-user-authn/dex-authenticator-clients" }},
++		{name: "secret without a namespace", modify: func(o *options.Options) { o.ClientTableSecret = "dex-authenticator-clients" }, expectErr: "is not <namespace>/<name>"},
++		{name: "secret with an empty name", modify: func(o *options.Options) { o.ClientTableSecret = "d8-user-authn/" }, expectErr: "is not <namespace>/<name>"},
++		{name: "secret with a path", modify: func(o *options.Options) { o.ClientTableSecret = "d8-user-authn/a/b" }, expectErr: "is not <namespace>/<name>"},
++		{name: "secret with a query", modify: func(o *options.Options) { o.ClientTableSecret = "d8-user-authn/a?watch=1" }, expectErr: "is not <namespace>/<name>"},
+ 	}
+ 
+ 	for _, tt := range tests {
+@@ -993,11 +1004,9 @@ func TestClientTableProxy_reload(t *testing.T) {
+ 
+ 		// The same client with the name of its Service in a newer table: the record changed, so
+ 		// the client is built again, and it is chosen both ways.
+-		writeTable(t, p, func() clientSpec {
+-			spec := testServiceSpec("old", "old.example.com")
+-			spec.CookieSecret = testCookieSecretA
+-			return spec
+-		}())
++		spec := testServiceSpec("old", "old.example.com")
++		spec.CookieSecret = testCookieSecretA
++		require.NoError(t, os.WriteFile(p.path, encodeTableGeneration(t, 4, spec), 0o600))
+ 		p.reload()
+ 		_, body = get(t, p.dispatcher, "old.example.com")
+ 		assert.Equal(t, "old#2", body)
+@@ -1136,7 +1145,7 @@ func TestClientTableProxy_reload(t *testing.T) {
+ 		for i, specs := range [][]clientSpec{{brokenA, brokenB}, {brokenB, brokenA}, {brokenA, brokenB, testSpec("c", "c.example.com")}} {
+ 			for range 10 {
+ 				writeTable(t, p, append(specs, testSpec("x", fmt.Sprintf("x%d.example.com", i)))...)
+-				p.hasSeen = false
++				p.seen, p.hasTable = map[string]seenTable{}, false
+ 				p.reload()
+ 				_, body := get(t, p.dispatcher, "h.example.com")
+ 				require.Equal(t, "a#1", body)
+@@ -1147,7 +1156,7 @@ func TestClientTableProxy_reload(t *testing.T) {
+ 		changedB.CookieExpire = "1h"
+ 		for range 10 {
+ 			writeTable(t, p, changedB, brokenA)
+-			p.hasSeen = false
++			p.seen, p.hasTable = map[string]seenTable{}, false
+ 			p.reload()
+ 			_, body := get(t, p.dispatcher, "h.example.com")
+ 			require.Equal(t, "a#1", body, "a client that cannot be built is kept in the same order")
+diff --git a/pkg/apis/options/options.go b/pkg/apis/options/options.go
+index ef5ae8d3..5b8fa0e6 100644
+--- a/pkg/apis/options/options.go
++++ b/pkg/apis/options/options.go
+@@ -85,6 +85,10 @@ type Options struct {
+ 	// request (Deckhouse patch 018). Empty: one client, set by the options of the process.
+ 	ClientTable string `flag:"client-table" cfg:"client_table"`
+ 
++	// The <namespace>/<name> of the Secret the file of ClientTable comes from, watched through the
++	// API server of the cluster so that a new table is loaded within a second (Deckhouse patch 020).
++	ClientTableSecret string `flag:"client-table-secret" cfg:"client_table_secret"`
++
+ 	// The token revocation endpoint (RFC 7009) of the provider, called on sign-out.
+ 	RevocationURL string `flag:"revocation-url" cfg:"revocation_url"`
+ 
+@@ -200,6 +204,7 @@ func NewFlagSet() *pflag.FlagSet {
+ 	flagSet.Bool("revocation-feed-disable", false, "never subscribe to the revocation feed, even with --revocation-feed-url")
+ 	flagSet.String("revocation-feed-token-file", "", "path to the ServiceAccount token a process with --client-table subscribes to the revocation feed with, once for all its clients; the file is read again for every connection")
+ 	flagSet.String("client-table", "", "path to a JSON file with the table of clients this process serves, each with its own client ID, secrets and hosts; the client of a request is chosen by its host, and the file is read again when it changes. Empty: one client, set by the flags of the process")
++	flagSet.String("client-table-secret", "", "<namespace>/<name> of the Secret the --client-table file comes from: the process also watches it through the API server of the cluster, with the ServiceAccount of the pod, and loads the value under the name of the file; a table older than the one in use is not loaded. Empty: the file only")
+ 	flagSet.String("revocation-url", "", "token revocation endpoint (RFC 7009) of the provider: sign-out revokes the refresh token of the session there. Disabled when empty")
+ 	flagSet.Bool("restart-login-without-csrf-cookie", false, "start the sign-in again, once, for a callback whose CSRF cookie has expired or is gone, instead of the page of an expired sign-in. For a provider whose browser session signs the user in again without a password")
+ 	flagSet.String("provider-logout-url", "", "https URL of the RP-initiated logout endpoint of the provider: sign-out sends the browser there by client_id, to return to the root of the host. Disabled when empty")
+diff --git a/pkg/deckhouse/kubeapi/client.go b/pkg/deckhouse/kubeapi/client.go
+new file mode 100644
+index 00000000..c18aa00e
+--- /dev/null
++++ b/pkg/deckhouse/kubeapi/client.go
+@@ -0,0 +1,218 @@
++// Package kubeapi is a small client of the API server of the cluster the proxy runs in (Deckhouse
++// patch 020): the requests a Deckhouse dex-authenticator sends there, without the dependencies of
++// client-go. It authenticates with the ServiceAccount token of the pod and checks the API server
++// against the CA of the cluster.
++package kubeapi
++
++import (
++	"context"
++	"crypto/tls"
++	"crypto/x509"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"io"
++	"net"
++	"net/http"
++	"net/url"
++	"os"
++	"strings"
++	"sync"
++	"time"
++)
++
++const (
++	// ServiceAccountDir is where the token and the CA of the ServiceAccount of the pod are mounted.
++	ServiceAccountDir = "/var/run/secrets/kubernetes.io/serviceaccount"
++
++	// maxErrorBody bounds the part of an error answer that is read.
++	maxErrorBody = 64 << 10
++	// dialTimeout and headerTimeout bound the connection to the API server and the wait for the
++	// headers of its answer. A watch streams its body for minutes after its headers.
++	dialTimeout   = 5 * time.Second
++	headerTimeout = 10 * time.Second
++
++	// MaxIdleConnsPerHost is how many connections to the API server stay open between requests, so
++	// that a burst of requests reuses its connections instead of opening new TLS connections and
++	// closing them after one request. A user of the client that sends requests at once keeps their
++	// number within it.
++	MaxIdleConnsPerHost = 32
++)
++
++// keepAlive probes a connection to the API server after 15 s with nothing received, then every 5 s,
++// and drops it after 3 probes without an answer: a connection whose packets are dropped without a
++// reset, as a watch is while it waits for an event, fails in about 30 s instead of the 5 minutes of
++// the defaults of Linux and Go (an idle time of 30 s, then 9 probes 30 s apart).
++var keepAlive = net.KeepAliveConfig{Enable: true, Idle: 15 * time.Second, Interval: 5 * time.Second, Count: 3}
++
++// ErrNotInCluster is the error of a client of a process that has no API server to ask.
++var ErrNotInCluster = errors.New("KUBERNETES_SERVICE_HOST and KUBERNETES_SERVICE_PORT are not set")
++
++// Options configure a Client. The zero value is the API server of the cluster the pod runs in.
++type Options struct {
++	// Server is the https URL of the API server; empty means the one of the cluster the pod runs
++	// in, from KUBERNETES_SERVICE_HOST and KUBERNETES_SERVICE_PORT.
++	Server string
++	// TokenFile and CAFile default to those of the ServiceAccount of the pod.
++	TokenFile string
++	CAFile    string
++}
++
++// Client sends requests to the API server. It is safe for concurrent use.
++type Client struct {
++	server    string
++	tokenFile string
++	caFile    string
++
++	mu   sync.Mutex
++	http *http.Client
++}
++
++// New returns a client of the API server opts name.
++func New(opts Options) (*Client, error) {
++	c := &Client{
++		server:    strings.TrimSuffix(opts.Server, "/"),
++		tokenFile: opts.TokenFile,
++		caFile:    opts.CAFile,
++	}
++	if c.server == "" {
++		host, port := os.Getenv("KUBERNETES_SERVICE_HOST"), os.Getenv("KUBERNETES_SERVICE_PORT")
++		if host == "" || port == "" {
++			return nil, ErrNotInCluster
++		}
++		c.server = "https://" + net.JoinHostPort(host, port)
++	}
++	if !strings.HasPrefix(c.server, "https://") {
++		return nil, fmt.Errorf("the API server %q is not an https URL", c.server)
++	}
++	if c.tokenFile == "" {
++		c.tokenFile = ServiceAccountDir + "/token"
++	}
++	if c.caFile == "" {
++		c.caFile = ServiceAccountDir + "/ca.crt"
++	}
++
++	return c, nil
++}
++
++// httpClient returns the client that trusts the CA of the API server. The CA is read once it can
++// be: a CA that cannot be read yet is tried again by the next request.
++func (c *Client) httpClient() (*http.Client, error) {
++	c.mu.Lock()
++	defer c.mu.Unlock()
++
++	if c.http != nil {
++		return c.http, nil
++	}
++	ca, err := os.ReadFile(c.caFile)
++	if err != nil {
++		return nil, fmt.Errorf("read the CA of the API server: %w", err)
++	}
++	pool := x509.NewCertPool()
++	if !pool.AppendCertsFromPEM(ca) {
++		return nil, fmt.Errorf("no certificate in the CA file %s", c.caFile)
++	}
++	c.http = &http.Client{
++		Transport: &http.Transport{
++			Proxy:                 nil,
++			DialContext:           (&net.Dialer{Timeout: dialTimeout, KeepAliveConfig: keepAlive}).DialContext,
++			TLSClientConfig:       &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12},
++			TLSHandshakeTimeout:   dialTimeout,
++			ResponseHeaderTimeout: headerTimeout,
++			// HTTP/1.1 on purpose: the connections of a pod spread over the API servers behind the
++			// kubernetes Service, and a connection to an API server that died without a word fails
++			// its requests one by one instead of taking every review of the pod with it.
++			MaxIdleConnsPerHost: MaxIdleConnsPerHost,
++			IdleConnTimeout:     90 * time.Second,
++		},
++		// The API server does not redirect these requests; a redirect would carry the token elsewhere.
++		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
++	}
++
++	return c.http, nil
++}
++
++// Do sends a request for path, with the query and the JSON body if they are not empty, and returns
++// the answer when its status is 2xx; any other status is a *StatusError. The caller closes the body
++// of the answer. The token is read for every request: the kubelet replaces it before it expires.
++func (c *Client) Do(ctx context.Context, method, path string, query url.Values, body io.Reader) (*http.Response, error) {
++	client, err := c.httpClient()
++	if err != nil {
++		return nil, err
++	}
++	token, err := os.ReadFile(c.tokenFile)
++	if err != nil {
++		return nil, fmt.Errorf("read the ServiceAccount token: %w", err)
++	}
++
++	target := c.server + path
++	if len(query) > 0 {
++		target += "?" + query.Encode()
++	}
++	req, err := http.NewRequestWithContext(ctx, method, target, body)
++	if err != nil {
++		return nil, fmt.Errorf("build the request: %w", err)
++	}
++	if body != nil {
++		req.Header.Set("Content-Type", "application/json")
++	}
++	req.Header.Set("Accept", "application/json")
++	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
++
++	resp, err := client.Do(req)
++	if err != nil {
++		return nil, fmt.Errorf("%s %s: %w", method, path, err)
++	}
++	if resp.StatusCode < 200 || resp.StatusCode > 299 {
++		defer resp.Body.Close()
++		return nil, readStatusError(resp)
++	}
++
++	return resp, nil
++}
++
++// StatusError is an answer of the API server that is not a success: its HTTP status, or the code
++// of a Status object a watch sends as an ERROR event.
++type StatusError struct {
++	Code    int
++	Reason  string
++	Message string
++}
++
++func (e *StatusError) Error() string {
++	if e.Message != "" {
++		return fmt.Sprintf("the API server answered %d %s: %s", e.Code, e.Reason, e.Message)
++	}
++
++	return fmt.Sprintf("the API server answered %d %s", e.Code, e.Reason)
++}
++
++// IsStatus reports whether err is a StatusError with code.
++func IsStatus(err error, code int) bool {
++	var statusErr *StatusError
++	return errors.As(err, &statusErr) && statusErr.Code == code
++}
++
++// status is the Status object of the API server, the fields the client reads.
++type status struct {
++	Code    int    `json:"code"`
++	Reason  string `json:"reason"`
++	Message string `json:"message"`
++}
++
++func readStatusError(resp *http.Response) error {
++	out := &StatusError{Code: resp.StatusCode, Reason: http.StatusText(resp.StatusCode)}
++	data, err := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
++	if err != nil {
++		return out
++	}
++	var answer status
++	if json.Unmarshal(data, &answer) == nil {
++		if answer.Reason != "" {
++			out.Reason = answer.Reason
++		}
++		out.Message = answer.Message
++	}
++
++	return out
++}
+diff --git a/pkg/deckhouse/kubeapi/client_test.go b/pkg/deckhouse/kubeapi/client_test.go
+new file mode 100644
+index 00000000..4abbc7c9
+--- /dev/null
++++ b/pkg/deckhouse/kubeapi/client_test.go
+@@ -0,0 +1,178 @@
++package kubeapi
++
++import (
++	"context"
++	"encoding/pem"
++	"net/http"
++	"net/http/httptest"
++	"os"
++	"path/filepath"
++	"sync"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++)
++
++// newTestClient returns a client of server with a token file and the CA of server; the token is
++// written to the returned path.
++func newTestClient(t *testing.T, server *httptest.Server) (*Client, string) {
++	t.Helper()
++
++	dir := t.TempDir()
++	caFile := filepath.Join(dir, "ca.crt")
++	tokenFile := filepath.Join(dir, "token")
++	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
++	require.NoError(t, os.WriteFile(caFile, ca, 0o600))
++	require.NoError(t, os.WriteFile(tokenFile, []byte("dh-test-secret-0123456789abcde1\n"), 0o600))
++
++	client, err := New(Options{Server: server.URL, TokenFile: tokenFile, CAFile: caFile})
++	require.NoError(t, err)
++
++	return client, tokenFile
++}
++
++func TestNew(t *testing.T) {
++	t.Run("in the cluster", func(t *testing.T) {
++		t.Setenv("KUBERNETES_SERVICE_HOST", "10.0.0.1")
++		t.Setenv("KUBERNETES_SERVICE_PORT", "443")
++
++		client, err := New(Options{})
++		require.NoError(t, err)
++		assert.Equal(t, "https://10.0.0.1:443", client.server)
++		assert.Equal(t, ServiceAccountDir+"/token", client.tokenFile)
++		assert.Equal(t, ServiceAccountDir+"/ca.crt", client.caFile)
++	})
++
++	t.Run("an IPv6 address", func(t *testing.T) {
++		t.Setenv("KUBERNETES_SERVICE_HOST", "fd00::1")
++		t.Setenv("KUBERNETES_SERVICE_PORT", "443")
++
++		client, err := New(Options{})
++		require.NoError(t, err)
++		assert.Equal(t, "https://[fd00::1]:443", client.server)
++	})
++
++	t.Run("not in a cluster", func(t *testing.T) {
++		t.Setenv("KUBERNETES_SERVICE_HOST", "")
++		t.Setenv("KUBERNETES_SERVICE_PORT", "")
++
++		_, err := New(Options{})
++		require.ErrorIs(t, err, ErrNotInCluster)
++	})
++
++	t.Run("not https", func(t *testing.T) {
++		t.Parallel()
++
++		_, err := New(Options{Server: "http://10.0.0.1"})
++		require.Error(t, err)
++	})
++}
++
++func TestClient_Do(t *testing.T) {
++	t.Parallel()
++
++	t.Run("sends the token, read for every request", func(t *testing.T) {
++		t.Parallel()
++		var (
++			mu   sync.Mutex
++			seen []string
++		)
++		server := httptest.NewTLSServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++			mu.Lock()
++			defer mu.Unlock()
++			seen = append(seen, req.Header.Get("Authorization"))
++			rw.WriteHeader(http.StatusOK)
++		}))
++		t.Cleanup(server.Close)
++		client, tokenFile := newTestClient(t, server)
++
++		resp, err := client.Do(context.Background(), http.MethodGet, "/api", nil, nil)
++		require.NoError(t, err)
++		resp.Body.Close()
++		require.NoError(t, os.WriteFile(tokenFile, []byte("dh-test-secret-0123456789abcde2"), 0o600))
++		resp, err = client.Do(context.Background(), http.MethodGet, "/api", nil, nil)
++		require.NoError(t, err)
++		resp.Body.Close()
++
++		mu.Lock()
++		defer mu.Unlock()
++		assert.Equal(t, []string{"Bearer dh-test-secret-0123456789abcde1", "Bearer dh-test-secret-0123456789abcde2"}, seen)
++	})
++
++	t.Run("an answer that is not a success is a StatusError with the Status of the API server", func(t *testing.T) {
++		t.Parallel()
++		server := httptest.NewTLSServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
++			rw.WriteHeader(http.StatusForbidden)
++			_, _ = rw.Write([]byte(`{"kind":"Status","code":403,"reason":"Forbidden","message":"secrets is forbidden"}`))
++		}))
++		t.Cleanup(server.Close)
++		client, _ := newTestClient(t, server)
++
++		_, err := client.Do(context.Background(), http.MethodGet, "/api", nil, nil)
++		require.Error(t, err)
++		assert.True(t, IsStatus(err, http.StatusForbidden))
++		assert.Contains(t, err.Error(), "secrets is forbidden")
++	})
++
++	t.Run("a redirect is not followed", func(t *testing.T) {
++		t.Parallel()
++		var elsewhere atomic.Bool
++		server := httptest.NewTLSServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++			if req.URL.Path == "/elsewhere" {
++				elsewhere.Store(true)
++			}
++			http.Redirect(rw, req, "/elsewhere", http.StatusFound)
++		}))
++		t.Cleanup(server.Close)
++		client, _ := newTestClient(t, server)
++
++		_, err := client.Do(context.Background(), http.MethodGet, "/api", nil, nil)
++		require.Error(t, err)
++		assert.True(t, IsStatus(err, http.StatusFound))
++		assert.False(t, elsewhere.Load(), "the token must not follow a redirect")
++	})
++
++	t.Run("a CA file without a certificate is an error", func(t *testing.T) {
++		t.Parallel()
++		server := httptest.NewTLSServer(http.NotFoundHandler())
++		t.Cleanup(server.Close)
++		client, _ := newTestClient(t, server)
++		require.NoError(t, os.WriteFile(client.caFile, []byte("not a certificate"), 0o600))
++
++		_, err := client.Do(context.Background(), http.MethodGet, "/api", nil, nil)
++		require.ErrorContains(t, err, "no certificate")
++	})
++
++	t.Run("a CA that cannot be read yet is read by a later request", func(t *testing.T) {
++		t.Parallel()
++		server := httptest.NewTLSServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
++			rw.WriteHeader(http.StatusOK)
++		}))
++		t.Cleanup(server.Close)
++		client, _ := newTestClient(t, server)
++		caFile := client.caFile
++		client.caFile = caFile + ".missing"
++
++		_, err := client.Do(context.Background(), http.MethodGet, "/api", nil, nil)
++		require.Error(t, err)
++
++		client.caFile = caFile
++		resp, err := client.Do(context.Background(), http.MethodGet, "/api", nil, nil)
++		require.NoError(t, err)
++		resp.Body.Close()
++	})
++}
++
++func TestKeepAlive(t *testing.T) {
++	t.Parallel()
++
++	// A connection that went quiet without a reset is dropped by its probes before the watch would
++	// take it for dead by itself: the keepalive is what ends a dead watch in tens of seconds.
++	dead := keepAlive.Idle + keepAlive.Interval*time.Duration(keepAlive.Count)
++	assert.True(t, keepAlive.Enable)
++	assert.LessOrEqual(t, dead, 45*time.Second)
++	assert.Less(t, dead, maxWatchIdle)
++}
+diff --git a/pkg/deckhouse/kubeapi/secret_watch.go b/pkg/deckhouse/kubeapi/secret_watch.go
+new file mode 100644
+index 00000000..595a5938
+--- /dev/null
++++ b/pkg/deckhouse/kubeapi/secret_watch.go
+@@ -0,0 +1,305 @@
++package kubeapi
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"io"
++	"math/rand/v2"
++	"net/http"
++	"net/url"
++	"strconv"
++	"time"
++
++	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/logger"
++)
++
++const (
++	// minBackoff and maxBackoff bound the delay before the next try after an error, exponential
++	// with full jitter.
++	minBackoff = 500 * time.Millisecond
++	maxBackoff = 30 * time.Second
++	// anyVersion is the resourceVersion of a watch that starts from what the watch cache of the API
++	// server has now: it sends the Secret as ADDED, and never answers 410 Gone.
++	anyVersion = "0"
++	// minWatch and maxWatch bound the time the API server keeps a watch open (timeoutSeconds),
++	// chosen at random so that the pods do not reconnect together. The client gives up on a watch
++	// watchGrace after that, in case the connection died without a word.
++	minWatch   = 5 * time.Minute
++	maxWatch   = 10 * time.Minute
++	watchGrace = 30 * time.Second
++	// minWatchLife is how long a watch that brings no event must stay open to count as one the API
++	// server ended at its timeout. A watch that is answered 200 and ends at once with nothing in it,
++	// as a load balancer, a proxy or an API server that is stopping may close it, is an error and
++	// waits for the backoff: opened again at once, it would be a loop of requests to the API server.
++	minWatchLife = time.Second
++	// maxWatchIdle is how long a watch may bring neither an event nor a bookmark before the client
++	// takes its connection for dead and opens the watch again from the last version seen. The watch
++	// cache of the API server sends a watch that allows bookmarks and has a deadline (timeoutSeconds)
++	// a bookmark about once a minute (defaultBookmarkFrequency of k8s.io/apiserver, sent from
++	// buckets of one second), and one 2 s before the deadline; 30 s more leave room for an API server
++	// under load. Without it a connection whose packets are dropped without a reset keeps the watch
++	// up with nothing in it until watchGrace past the deadline, 5 to 10 minutes later.
++	maxWatchIdle = 90 * time.Second
++	// maxEvent bounds an event of the watch: a Secret is at most 1 MiB, base64 makes it 4/3 of that.
++	maxEvent = 2 << 20
++	// errorLogInterval limits the logs of the same error.
++	errorLogInterval = time.Minute
++)
++
++var (
++	// errShortWatch is the error of a watch that ended before minWatchLife without an event.
++	errShortWatch = errors.New("the API server ended the watch at once, without an event")
++	// errIdleWatch is the error of a watch that brought neither an event nor a bookmark for
++	// maxWatchIdle.
++	errIdleWatch = fmt.Errorf("no event and no bookmark in the watch for %s", maxWatchIdle)
++)
++
++// SecretWatch follows one Secret by its name: it watches it with a field selector on its name, so
++// that the ServiceAccount needs watch on that one Secret (resourceNames) and no list. The first
++// watch starts from the watch cache of the API server (resourceVersion 0), which sends the Secret
++// as ADDED; every version of the Secret it sees is given to OnUpdate. A Secret that does not exist
++// is not reported.
++type SecretWatch struct {
++	Client    *Client
++	Namespace string
++	Name      string
++	// OnUpdate gets the data of every version of the Secret seen, in the order of the API server.
++	// It is called from the goroutine of Run.
++	OnUpdate func(data map[string][]byte)
++	// OnState is told when the watch is established (true) and when it is lost (false). Optional.
++	OnState func(watching bool)
++
++	// minLife is minWatchLife; a test sets it.
++	minLife time.Duration
++
++	attempt  int
++	lastErr  string
++	loggedAt time.Time
++	// gone counts the answers 410 Gone since the last watch that worked.
++	gone int
++}
++
++// Run follows the Secret until ctx is done. A watch that ends is opened again from the last version
++// seen, which bookmarks keep moving while the Secret does not change. A version the API server no
++// longer has (410 Gone) makes it start from the watch cache again; a second 410 before a watch
++// works waits for the backoff, so that nothing is asked in a loop.
++//
++// It never watches from the version of the Secret itself as it was read: a Secret that has not
++// changed for longer than the window of the watch cache has a version the API server answers with
++// 410 at once, and reading the Secret again gives the same version.
++func (w *SecretWatch) Run(ctx context.Context) {
++	resourceVersion := anyVersion
++	for ctx.Err() == nil {
++		var err error
++		resourceVersion, err = w.watch(ctx, resourceVersion)
++		if ctx.Err() != nil {
++			return
++		}
++		if err == nil {
++			// The API server closed the watch at its timeout: open it again at once.
++			w.healthy()
++			continue
++		}
++		if errors.Is(err, errIdleWatch) {
++			// The connection is taken for dead: open the watch again at once, from the version seen.
++			w.report(err)
++			continue
++		}
++		if IsStatus(err, http.StatusGone) {
++			gone := resourceVersion
++			resourceVersion = anyVersion
++			w.gone++
++			if w.gone == 1 {
++				logger.Printf("Watch of the Secret %s/%s: the version %s is gone, watching from the watch cache again", w.Namespace, w.Name, gone)
++				continue
++			}
++			// Gone again before a watch worked: wait, as for any other error.
++		}
++		w.report(err)
++		if !sleep(ctx, w.backoff()) {
++			return
++		}
++	}
++}
++
++// secret is a Secret, the fields the watch reads.
++type secret struct {
++	Metadata struct {
++		Name            string `json:"name"`
++		ResourceVersion string `json:"resourceVersion"`
++	} `json:"metadata"`
++	Data map[string][]byte `json:"data"`
++}
++
++// event is an event of a watch. Object is a Secret, or a Status for an ERROR.
++type event struct {
++	Type   string          `json:"type"`
++	Object json.RawMessage `json:"object"`
++}
++
++func (w *SecretWatch) path() string {
++	return "/api/v1/namespaces/" + url.PathEscape(w.Namespace) + "/secrets"
++}
++
++// watch watches the Secret from resourceVersion until the API server ends the watch, and returns
++// the last version seen. anyVersion starts from the watch cache: the API server first sends the
++// Secret as ADDED if it exists, with the version of the Secret, which may be older than the window
++// of the watch cache; that version is not taken, and the next watch starts from a bookmark, a later
++// event or the watch cache again.
++func (w *SecretWatch) watch(ctx context.Context, resourceVersion string) (string, error) {
++	timeout := minWatch + rand.N(maxWatch-minWatch) //nolint:gosec // G404: the spread of the reconnections, not a secret
++	ctx, cancel := context.WithTimeout(ctx, timeout+watchGrace)
++	defer cancel()
++
++	// A watch that says nothing for maxWatchIdle is cancelled; every event and bookmark puts the
++	// limit off.
++	ctx, cancelIdle := context.WithCancelCause(ctx)
++	defer cancelIdle(nil)
++	idle := time.AfterFunc(maxWatchIdle, func() { cancelIdle(errIdleWatch) })
++	defer idle.Stop()
++
++	query := url.Values{
++		"watch":               {"true"},
++		"fieldSelector":       {"metadata.name=" + w.Name},
++		"allowWatchBookmarks": {"true"},
++		"timeoutSeconds":      {strconv.Itoa(int(timeout.Seconds()))},
++	}
++	query.Set("resourceVersion", resourceVersion)
++	fromCache := resourceVersion == anyVersion
++	resp, err := w.Client.Do(ctx, http.MethodGet, w.path(), query, nil)
++	if err != nil {
++		return resourceVersion, fmt.Errorf("watch the Secret %s/%s: %w", w.Namespace, w.Name, err)
++	}
++	defer resp.Body.Close()
++
++	w.setState(true)
++	defer w.setState(false)
++	// The backoff starts again only after a watch that worked: an event came, or the API server kept
++	// the watch open long enough. An answer 200 alone proves nothing about the watch.
++	openedAt := time.Now()
++	hasEvent := false
++
++	decoder := json.NewDecoder(resp.Body)
++	for {
++		var e event
++		if err := decodeEvent(decoder, &e); err != nil {
++			if errors.Is(err, io.EOF) {
++				if !hasEvent && time.Since(openedAt) < w.minWatchLife() {
++					return resourceVersion, fmt.Errorf("watch the Secret %s/%s: %w", w.Namespace, w.Name, errShortWatch)
++				}
++				return resourceVersion, nil
++			}
++			if errors.Is(context.Cause(ctx), errIdleWatch) {
++				return resourceVersion, fmt.Errorf("watch the Secret %s/%s: %w", w.Namespace, w.Name, errIdleWatch)
++			}
++			if ctx.Err() != nil {
++				// The client gave up on a watch that said nothing: open it again.
++				return resourceVersion, nil
++			}
++			return resourceVersion, fmt.Errorf("read the watch of the Secret %s/%s: %w", w.Namespace, w.Name, err)
++		}
++
++		idle.Reset(maxWatchIdle)
++
++		switch e.Type {
++		case "ERROR":
++			var s status
++			if err := json.Unmarshal(e.Object, &s); err != nil {
++				return resourceVersion, fmt.Errorf("decode an error of the watch: %w", err)
++			}
++			return resourceVersion, &StatusError{Code: s.Code, Reason: s.Reason, Message: s.Message}
++		case "ADDED", "MODIFIED", "DELETED", "BOOKMARK":
++			var s secret
++			if err := json.Unmarshal(e.Object, &s); err != nil {
++				return resourceVersion, fmt.Errorf("decode an event of the watch: %w", err)
++			}
++			if s.Metadata.ResourceVersion != "" && (e.Type != "ADDED" || !fromCache) {
++				resourceVersion = s.Metadata.ResourceVersion
++			}
++			if !hasEvent {
++				hasEvent = true
++				w.healthy()
++			}
++			// A field selector on the name lets through no other Secret; the check costs nothing.
++			if (e.Type == "ADDED" || e.Type == "MODIFIED") && s.Metadata.Name == w.Name {
++				w.OnUpdate(s.Data)
++			}
++			// A Secret that is removed leaves the last version where it was given: the consumer
++			// keeps what it has, as it does when the file of a Secret volume goes away.
++		default:
++			return resourceVersion, fmt.Errorf("unknown event %q in the watch of the Secret %s/%s", e.Type, w.Namespace, w.Name)
++		}
++	}
++}
++
++// decodeEvent reads the next event, bounded by maxEvent.
++func decodeEvent(decoder *json.Decoder, e *event) error {
++	var raw json.RawMessage
++	if err := decoder.Decode(&raw); err != nil {
++		return err //nolint:wrapcheck // io.EOF is checked by the caller
++	}
++	if len(raw) > maxEvent {
++		return fmt.Errorf("an event of %d bytes is over the limit of %d", len(raw), maxEvent)
++	}
++
++	return json.Unmarshal(raw, e)
++}
++
++func (w *SecretWatch) minWatchLife() time.Duration {
++	if w.minLife > 0 {
++		return w.minLife
++	}
++
++	return minWatchLife
++}
++
++// healthy starts the backoff and the log of the errors again after a watch that worked.
++func (w *SecretWatch) healthy() {
++	w.attempt = 0
++	w.lastErr = ""
++	w.gone = 0
++}
++
++func (w *SecretWatch) setState(watching bool) {
++	if w.OnState != nil {
++		w.OnState(watching)
++	}
++}
++
++// backoff returns the delay before the next try, exponential from minBackoff to maxBackoff with
++// full jitter.
++func (w *SecretWatch) backoff() time.Duration {
++	ceiling := maxBackoff
++	if w.attempt < 16 {
++		ceiling = min(maxBackoff, minBackoff<<w.attempt)
++	}
++	w.attempt++
++
++	return minBackoff/2 + rand.N(ceiling) //nolint:gosec // G404: the jitter of a retry, not a secret
++}
++
++// report logs an error once, and again when it changes or once a minute while it lasts.
++func (w *SecretWatch) report(err error) {
++	msg := err.Error()
++	now := time.Now()
++	if msg == w.lastErr && now.Sub(w.loggedAt) < errorLogInterval {
++		return
++	}
++	w.lastErr, w.loggedAt = msg, now
++	logger.Errorf("Watch of the Secret %s/%s failed, trying again: %v", w.Namespace, w.Name, err)
++}
++
++// sleep waits for d or until ctx is done, and reports whether the wait was not cut.
++func sleep(ctx context.Context, d time.Duration) bool {
++	timer := time.NewTimer(d)
++	defer timer.Stop()
++
++	select {
++	case <-ctx.Done():
++		return false
++	case <-timer.C:
++		return true
++	}
++}
+diff --git a/pkg/deckhouse/kubeapi/secret_watch_test.go b/pkg/deckhouse/kubeapi/secret_watch_test.go
+new file mode 100644
+index 00000000..838c09aa
+--- /dev/null
++++ b/pkg/deckhouse/kubeapi/secret_watch_test.go
+@@ -0,0 +1,605 @@
++package kubeapi
++
++import (
++	"context"
++	"encoding/base64"
++	"fmt"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"net/url"
++	"os"
++	"path/filepath"
++	"strings"
++	"sync"
++	"sync/atomic"
++	"testing"
++	"testing/synctest"
++	"time"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++)
++
++// fakeAPIServer answers the requests of a SecretWatch from a script, one step per request, and
++// records the requests. A request past the script is a watch that stays open until the test ends.
++type fakeAPIServer struct {
++	t      *testing.T
++	server *httptest.Server
++	done   chan struct{}
++
++	mu       sync.Mutex
++	steps    []http.HandlerFunc
++	requests []*url.URL
++}
++
++func newFakeAPIServer(t *testing.T, steps ...http.HandlerFunc) *fakeAPIServer {
++	t.Helper()
++
++	f := &fakeAPIServer{t: t, steps: steps, done: make(chan struct{})}
++	f.server = httptest.NewTLSServer(http.HandlerFunc(f.serve))
++	t.Cleanup(func() {
++		close(f.done)
++		f.server.Close()
++	})
++
++	return f
++}
++
++func (f *fakeAPIServer) serve(rw http.ResponseWriter, req *http.Request) {
++	f.mu.Lock()
++	f.requests = append(f.requests, req.URL)
++	var step http.HandlerFunc
++	if len(f.steps) > 0 {
++		step, f.steps = f.steps[0], f.steps[1:]
++	}
++	f.mu.Unlock()
++
++	if step == nil {
++		// A watch that stays open with nothing to say.
++		rw.WriteHeader(http.StatusOK)
++		rw.(http.Flusher).Flush()
++		select {
++		case <-f.done:
++		case <-req.Context().Done():
++		}
++		return
++	}
++	step(rw, req)
++}
++
++func (f *fakeAPIServer) seen() []*url.URL {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++
++	return append([]*url.URL(nil), f.requests...)
++}
++
++func secretJSON(resourceVersion, table string) string {
++	return fmt.Sprintf(`{"kind":"Secret","apiVersion":"v1","metadata":{"name":"clients","namespace":"ns","resourceVersion":%q},"data":{"clients.json":%q,"other":"eA=="}}`,
++		resourceVersion, base64.StdEncoding.EncodeToString([]byte(table)))
++}
++
++func added(resourceVersion, table string) string {
++	return `{"type":"ADDED","object":` + secretJSON(resourceVersion, table) + `}`
++}
++
++func bookmark(resourceVersion string) string {
++	return `{"type":"BOOKMARK","object":{"kind":"Secret","metadata":{"resourceVersion":"` + resourceVersion + `"}}}`
++}
++
++func answer(code int, reason string) http.HandlerFunc {
++	return func(rw http.ResponseWriter, _ *http.Request) {
++		rw.WriteHeader(code)
++		_, _ = fmt.Fprintf(rw, `{"kind":"Status","code":%d,"reason":%q}`, code, reason)
++	}
++}
++
++// stream answers a watch with the events and ends it, as the API server does at timeoutSeconds.
++func stream(events ...string) http.HandlerFunc {
++	return func(rw http.ResponseWriter, _ *http.Request) {
++		rw.Header().Set("Content-Type", "application/json")
++		rw.WriteHeader(http.StatusOK)
++		for _, e := range events {
++			_, _ = rw.Write([]byte(e + "\n"))
++			rw.(http.Flusher).Flush()
++		}
++	}
++}
++
++func modified(resourceVersion, table string) string {
++	return `{"type":"MODIFIED","object":` + secretJSON(resourceVersion, table) + `}`
++}
++
++// update is what OnUpdate was given: the value of clients.json.
++type updates struct {
++	mu   sync.Mutex
++	list []string
++}
++
++func (u *updates) add(data map[string][]byte) {
++	u.mu.Lock()
++	defer u.mu.Unlock()
++	u.list = append(u.list, string(data["clients.json"]))
++}
++
++func (u *updates) get() []string {
++	u.mu.Lock()
++	defer u.mu.Unlock()
++	return append([]string(nil), u.list...)
++}
++
++// runWatch runs a SecretWatch of the Secret ns/clients against f until the test ends.
++func runWatch(t *testing.T, f *fakeAPIServer) *updates {
++	t.Helper()
++
++	client, _ := newTestClient(t, f.server)
++	got := &updates{}
++	w := &SecretWatch{Client: client, Namespace: "ns", Name: "clients", OnUpdate: got.add}
++
++	ctx, cancel := context.WithCancel(context.Background())
++	done := make(chan struct{})
++	go func() {
++		defer close(done)
++		w.Run(ctx)
++	}()
++	t.Cleanup(func() {
++		cancel()
++		<-done
++	})
++
++	return got
++}
++
++func waitRequests(t *testing.T, f *fakeAPIServer, n int) []*url.URL {
++	t.Helper()
++
++	require.Eventually(t, func() bool { return len(f.seen()) >= n }, 10*time.Second, 5*time.Millisecond)
++	return f.seen()
++}
++
++func versions(requests []*url.URL) []string {
++	out := make([]string, 0, len(requests))
++	for _, r := range requests {
++		out = append(out, r.Query().Get("resourceVersion"))
++	}
++	return out
++}
++
++func TestSecretWatch_Run(t *testing.T) {
++	t.Parallel()
++
++	t.Run("watches the Secret by its name from the watch cache, then from the version of a bookmark", func(t *testing.T) {
++		t.Parallel()
++		f := newFakeAPIServer(t,
++			stream(added("10", "v1"), modified("11", "v2"), bookmark("12")),
++		)
++		got := runWatch(t, f)
++
++		requests := waitRequests(t, f, 2)
++		watch := requests[0]
++		assert.Equal(t, "/api/v1/namespaces/ns/secrets", watch.Path)
++		assert.Equal(t, "true", watch.Query().Get("watch"))
++		assert.Equal(t, "metadata.name=clients", watch.Query().Get("fieldSelector"), "the field selector is what lets RBAC check resourceNames")
++		assert.Equal(t, "0", watch.Query().Get("resourceVersion"))
++		assert.Equal(t, "true", watch.Query().Get("allowWatchBookmarks"))
++		assert.NotEmpty(t, watch.Query().Get("timeoutSeconds"))
++
++		// The watch ended at its timeout: the next one starts from the last version, the one of
++		// the bookmark.
++		assert.Equal(t, "12", requests[1].Query().Get("resourceVersion"))
++		assert.Equal(t, []string{"v1", "v2"}, got.get())
++	})
++
++	t.Run("the version of the Secret as the watch cache sends it is not watched from", func(t *testing.T) {
++		t.Parallel()
++		// The first ADDED has the version of the Secret, which may be older than the window of
++		// the watch cache: the next watch starts from the watch cache again.
++		f := newFakeAPIServer(t,
++			stream(added("10", "v1")),
++			stream(added("10", "v1"), bookmark("50")),
++		)
++		got := runWatch(t, f)
++
++		requests := waitRequests(t, f, 3)
++		assert.Equal(t, []string{"0", "0", "50"}, versions(requests[:3]))
++		assert.Equal(t, []string{"v1", "v1"}, got.get())
++	})
++
++	t.Run("a Secret that does not exist is given when it appears", func(t *testing.T) {
++		t.Parallel()
++		f := newFakeAPIServer(t,
++			stream(bookmark("19"), added("20", "v1"), bookmark("21")),
++		)
++		got := runWatch(t, f)
++
++		requests := waitRequests(t, f, 2)
++		assert.Equal(t, []string{"0", "21"}, versions(requests[:2]))
++		assert.Equal(t, []string{"v1"}, got.get())
++	})
++
++	t.Run("a version the API server no longer has starts from the watch cache again, at once", func(t *testing.T) {
++		t.Parallel()
++		f := newFakeAPIServer(t,
++			// 410 as an ERROR event of the watch...
++			stream(added("10", "v1"), modified("11", "v2"), `{"type":"ERROR","object":{"kind":"Status","code":410,"reason":"Expired","message":"too old resource version"}}`),
++			stream(added("11", "v2"), modified("30", "v3")),
++			// ... and as the answer to the request.
++			answer(http.StatusGone, "Gone"),
++			stream(added("30", "v3"), modified("40", "v4")),
++		)
++		got := runWatch(t, f)
++
++		requests := waitRequests(t, f, 5)
++		assert.Equal(t, []string{"0", "0", "30", "0", "40"}, versions(requests[:5]))
++		assert.Equal(t, []string{"v1", "v2", "v2", "v3", "v3", "v4"}, got.get())
++	})
++
++	t.Run("an error is tried again and the version is kept", func(t *testing.T) {
++		t.Parallel()
++		f := newFakeAPIServer(t,
++			stream(added("10", "v1"), bookmark("10")),
++			answer(http.StatusServiceUnavailable, "ServiceUnavailable"),
++			answer(http.StatusForbidden, "Forbidden"),
++			stream(modified("11", "v2")),
++		)
++		got := runWatch(t, f)
++
++		requests := waitRequests(t, f, 5)
++		assert.Equal(t, []string{"0", "10", "10", "10", "11"}, versions(requests[:5]), "an error does not lose the version")
++		assert.Equal(t, []string{"v1", "v2"}, got.get())
++	})
++
++	t.Run("a removed Secret and another Secret are not given", func(t *testing.T) {
++		t.Parallel()
++		other := `{"kind":"Secret","metadata":{"name":"other","resourceVersion":"12"},"data":{"clients.json":"eA=="}}`
++		f := newFakeAPIServer(t,
++			stream(added("10", "v1"), `{"type":"DELETED","object":`+secretJSON("11", "v1")+`}`, `{"type":"MODIFIED","object":`+other+`}`),
++		)
++		got := runWatch(t, f)
++
++		requests := waitRequests(t, f, 2)
++		assert.Equal(t, "12", requests[1].Query().Get("resourceVersion"))
++		assert.Equal(t, []string{"v1"}, got.get())
++	})
++
++	t.Run("a watch that sends garbage is opened again from the last version", func(t *testing.T) {
++		t.Parallel()
++		f := newFakeAPIServer(t,
++			stream(added("10", "v1"), modified("11", "v2"), `{"type":`),
++			stream(`{"type":"WHAT","object":{}}`),
++		)
++		got := runWatch(t, f)
++
++		requests := waitRequests(t, f, 3)
++		assert.Equal(t, []string{"0", "11", "11"}, versions(requests[:3]))
++		assert.Equal(t, []string{"v1", "v2"}, got.get())
++	})
++}
++
++// TestSecretWatch_gone: a Secret that has not changed for longer than the window of the watch cache
++// has a version the API server answers with 410 at once. Neither its version nor a read of it
++// makes a loop of requests: the watch starts from the watch cache and stays; and an API server that
++// answers every watch with 410 gets a few requests a second, with the backoff between them.
++func TestSecretWatch_gone(t *testing.T) {
++	t.Parallel()
++
++	t.Run("an old Secret: one watch, no loop", func(t *testing.T) {
++		t.Parallel()
++
++		var requests atomic.Int64
++		server := httptest.NewTLSServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++			requests.Add(1)
++			if req.URL.Query().Get("watch") == "true" && req.URL.Query().Get("resourceVersion") == "0" {
++				// The watch cache sends the Secret with its old version and keeps the watch open.
++				rw.WriteHeader(http.StatusOK)
++				_, _ = rw.Write([]byte(added("10", "v1") + "\n"))
++				rw.(http.Flusher).Flush()
++				<-req.Context().Done()
++				return
++			}
++			if req.URL.Query().Get("watch") == "true" {
++				answer(http.StatusGone, "Expired")(rw, req)
++				return
++			}
++			_, _ = rw.Write([]byte(secretJSON("10", "v1")))
++		}))
++		t.Cleanup(server.Close)
++		client, _ := newTestClient(t, server)
++		got := &updates{}
++		w := &SecretWatch{Client: client, Namespace: "ns", Name: "clients", OnUpdate: got.add}
++
++		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
++		defer cancel()
++		w.Run(ctx)
++
++		assert.EqualValues(t, 1, requests.Load(), "one watch that stays")
++		assert.Equal(t, []string{"v1"}, got.get())
++	})
++
++	t.Run("410 again and again waits for the backoff", func(t *testing.T) {
++		t.Parallel()
++
++		var (
++			mu    sync.Mutex
++			times []time.Time
++		)
++		server := httptest.NewTLSServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++			mu.Lock()
++			times = append(times, time.Now())
++			mu.Unlock()
++			answer(http.StatusGone, "Expired")(rw, req)
++		}))
++		t.Cleanup(server.Close)
++		client, _ := newTestClient(t, server)
++		w := &SecretWatch{Client: client, Namespace: "ns", Name: "clients", OnUpdate: func(map[string][]byte) {}}
++
++		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
++		defer cancel()
++		w.Run(ctx)
++
++		mu.Lock()
++		defer mu.Unlock()
++		// The first 410 is tried again at once, the next ones after 0.25 s and more.
++		assert.GreaterOrEqual(t, len(times), 2)
++		assert.LessOrEqual(t, len(times), 7, "a few requests, not a loop of hundreds")
++		for i := 2; i < len(times); i++ {
++			assert.GreaterOrEqual(t, times[i].Sub(times[i-1]), minBackoff/2, "the pause before request %d", i)
++		}
++	})
++}
++
++// TestSecretWatch_shortWatch: a watch the API server answers 200 and ends at once without an event,
++// as a load balancer or an API server that is stopping may, waits for the backoff instead of a loop
++// of requests; a watch that stayed open for minWatchLife and ended is opened again at once.
++func TestSecretWatch_shortWatch(t *testing.T) {
++	t.Parallel()
++
++	t.Run("an empty watch that ends at once waits for the backoff", func(t *testing.T) {
++		t.Parallel()
++
++		var watches atomic.Int64
++		server := httptest.NewTLSServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++			if req.URL.Query().Get("watch") == "" {
++				_, _ = rw.Write([]byte(secretJSON("10", "v1")))
++				return
++			}
++			watches.Add(1)
++			rw.WriteHeader(http.StatusOK)
++		}))
++		t.Cleanup(server.Close)
++		client, _ := newTestClient(t, server)
++		w := &SecretWatch{Client: client, Namespace: "ns", Name: "clients", OnUpdate: func(map[string][]byte) {}}
++
++		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
++		defer cancel()
++		w.Run(ctx)
++
++		// The delays grow from 0.25-0.75 s: a few watches in 1.5 s, not a loop of hundreds.
++		n := watches.Load()
++		assert.GreaterOrEqual(t, n, int64(2), "the watch is tried again")
++		assert.LessOrEqual(t, n, int64(7), "the watch waits for the backoff between the tries")
++		assert.Positive(t, w.attempt, "the backoff grows")
++	})
++
++	t.Run("an empty watch that stayed open is opened again at once", func(t *testing.T) {
++		t.Parallel()
++
++		var (
++			mu    sync.Mutex
++			times []time.Time
++		)
++		server := httptest.NewTLSServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
++			if req.URL.Query().Get("watch") == "" {
++				_, _ = rw.Write([]byte(secretJSON("10", "v1")))
++				return
++			}
++			mu.Lock()
++			times = append(times, time.Now())
++			mu.Unlock()
++			rw.WriteHeader(http.StatusOK)
++			rw.(http.Flusher).Flush()
++			// The API server ends the watch at its timeoutSeconds, with nothing to say.
++			time.Sleep(100 * time.Millisecond)
++		}))
++		t.Cleanup(server.Close)
++		client, _ := newTestClient(t, server)
++		w := &SecretWatch{
++			Client: client, Namespace: "ns", Name: "clients", OnUpdate: func(map[string][]byte) {},
++			minLife: 50 * time.Millisecond,
++		}
++
++		ctx, cancel := context.WithCancel(context.Background())
++		done := make(chan struct{})
++		go func() {
++			defer close(done)
++			w.Run(ctx)
++		}()
++		require.Eventually(t, func() bool {
++			mu.Lock()
++			defer mu.Unlock()
++			return len(times) >= 4
++		}, 10*time.Second, 5*time.Millisecond)
++		cancel()
++		<-done
++
++		mu.Lock()
++		defer mu.Unlock()
++		for i := 1; i < 4; i++ {
++			// The watch held 100 ms; a backoff would add at least minBackoff/2 = 250 ms.
++			assert.Less(t, times[i].Sub(times[i-1]), 100*time.Millisecond+minBackoff/2, "watch %d", i)
++		}
++		assert.Zero(t, w.attempt)
++	})
++}
++
++// silentTransport is an API server behind a connection that goes quiet: it answers the read of the
++// Secret, and every watch with 200 and then, past the bookmarks it is given, nothing until the
++// request is cancelled. It needs no network, so that it runs in a synctest bubble.
++type silentTransport struct {
++	// bookmarks is how many bookmarks a watch sends, bookmarkEvery apart, before it goes quiet.
++	bookmarks     int
++	bookmarkEvery time.Duration
++
++	mu      sync.Mutex
++	watches []time.Time
++	query   []url.Values
++}
++
++func (s *silentTransport) RoundTrip(req *http.Request) (*http.Response, error) {
++	if req.URL.Query().Get("watch") != "true" {
++		return &http.Response{
++			StatusCode: http.StatusOK,
++			Body:       io.NopCloser(strings.NewReader(secretJSON("10", "v1"))),
++		}, nil
++	}
++
++	s.mu.Lock()
++	s.watches = append(s.watches, time.Now())
++	s.query = append(s.query, req.URL.Query())
++	s.mu.Unlock()
++
++	body, write := io.Pipe()
++	go func() {
++		for i := range s.bookmarks {
++			select {
++			case <-req.Context().Done():
++			case <-time.After(s.bookmarkEvery):
++				_, _ = fmt.Fprintf(write, `{"type":"BOOKMARK","object":{"kind":"Secret","metadata":{"resourceVersion":"%d"}}}`+"\n", 20+i)
++				continue
++			}
++			break
++		}
++		<-req.Context().Done()
++		write.CloseWithError(req.Context().Err())
++	}()
++
++	return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
++}
++
++func (s *silentTransport) seen() ([]time.Time, []url.Values) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++
++	return append([]time.Time(nil), s.watches...), append([]url.Values(nil), s.query...)
++}
++
++// runSilentWatch runs a SecretWatch against rt in the bubble of the test until stop is called.
++func runSilentWatch(t *testing.T, rt *silentTransport) (stop func()) {
++	t.Helper()
++
++	tokenFile := filepath.Join(t.TempDir(), "token")
++	require.NoError(t, os.WriteFile(tokenFile, []byte("dh-test-secret-0123456789abcde1\n"), 0o600))
++	client, err := New(Options{Server: "https://api.test", TokenFile: tokenFile})
++	require.NoError(t, err)
++	client.http = &http.Client{Transport: rt}
++
++	w := &SecretWatch{Client: client, Namespace: "ns", Name: "clients", OnUpdate: func(map[string][]byte) {}}
++	ctx, cancel := context.WithCancel(t.Context())
++	done := make(chan struct{})
++	go func() {
++		defer close(done)
++		w.Run(ctx)
++	}()
++
++	return func() {
++		cancel()
++		<-done
++	}
++}
++
++func TestSecretWatch_idle(t *testing.T) {
++	t.Parallel()
++
++	t.Run("a watch that goes quiet is opened again after maxWatchIdle, from the version seen", func(t *testing.T) {
++		t.Parallel()
++		synctest.Test(t, func(t *testing.T) {
++			rt := &silentTransport{bookmarks: 1, bookmarkEvery: time.Minute}
++			stop := runSilentWatch(t, rt)
++			defer stop()
++
++			start := time.Now()
++			// The bookmark at a minute puts the limit off: the watch is still the first one just
++			// before a minute plus maxWatchIdle.
++			time.Sleep(time.Minute + maxWatchIdle - time.Second)
++			synctest.Wait()
++			watches, _ := rt.seen()
++			require.Len(t, watches, 1)
++
++			time.Sleep(2 * time.Second)
++			synctest.Wait()
++			watches, query := rt.seen()
++			require.Len(t, watches, 2)
++			assert.Equal(t, time.Minute+maxWatchIdle, watches[1].Sub(start), "opened again with no backoff")
++			assert.Equal(t, "0", query[0].Get("resourceVersion"))
++			assert.Equal(t, "20", query[1].Get("resourceVersion"), "from the version of the bookmark")
++			assert.Equal(t, "true", query[1].Get("allowWatchBookmarks"))
++		})
++	})
++
++	t.Run("bookmarks a minute apart keep the watch", func(t *testing.T) {
++		t.Parallel()
++		synctest.Test(t, func(t *testing.T) {
++			rt := &silentTransport{bookmarks: 4, bookmarkEvery: time.Minute}
++			stop := runSilentWatch(t, rt)
++			defer stop()
++
++			time.Sleep(4*time.Minute + maxWatchIdle - time.Second)
++			synctest.Wait()
++			watches, _ := rt.seen()
++			assert.Len(t, watches, 1)
++		})
++	})
++}
++
++func TestSecretWatch_state(t *testing.T) {
++	t.Parallel()
++
++	f := newFakeAPIServer(t, stream(added("10", "v1"), modified("11", "v2")))
++	client, _ := newTestClient(t, f.server)
++
++	var (
++		mu     sync.Mutex
++		states []bool
++	)
++	w := &SecretWatch{
++		Client: client, Namespace: "ns", Name: "clients",
++		OnUpdate: func(map[string][]byte) {},
++		OnState: func(watching bool) {
++			mu.Lock()
++			defer mu.Unlock()
++			states = append(states, watching)
++		},
++	}
++	ctx, cancel := context.WithCancel(context.Background())
++	done := make(chan struct{})
++	go func() {
++		defer close(done)
++		w.Run(ctx)
++	}()
++
++	// The first watch ends, the second waits until the end of the test.
++	waitRequests(t, f, 2)
++	require.Eventually(t, func() bool {
++		mu.Lock()
++		defer mu.Unlock()
++		return len(states) == 3
++	}, 10*time.Second, 5*time.Millisecond)
++	cancel()
++	<-done
++
++	mu.Lock()
++	defer mu.Unlock()
++	assert.Equal(t, []bool{true, false, true, false}, states)
++}
++
++func TestSecretWatch_backoff(t *testing.T) {
++	t.Parallel()
++
++	w := &SecretWatch{}
++	for range 40 {
++		d := w.backoff()
++		assert.GreaterOrEqual(t, d, minBackoff/2)
++		assert.Less(t, d, maxBackoff+minBackoff/2)
++	}
++}
