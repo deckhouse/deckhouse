@@ -33,25 +33,32 @@ spec:
               description: Defines the behavior of a descheduler instance.
               properties:
                 deploymentTemplate:
-                  description: Defines Template of a descheduler Deployment.
+                  description: Template of the descheduler Deployment.
                   properties:
                     nodeSelector:
+                      description: Node selector of the descheduler pods.
                       additionalProperties:
                         type: string
                       type: object
                     tolerations:
+                      description: Tolerations of the descheduler pods.
                       items:
                         properties:
                           effect:
+                            description: Taint effect to match.
                             type: string
                           key:
+                            description: Taint key that the toleration applies to.
                             type: string
                           operator:
+                            description: Relationship of the key to the value.
                             type: string
                           tolerationSeconds:
+                            description: Period in seconds during which the toleration tolerates the taint.
                             format: int64
                             type: integer
                           value:
+                            description: Taint value that the toleration matches.
                             type: string
                         type: object
                       type: array
@@ -64,53 +71,55 @@ spec:
                       description: Parameters that apply to all policies.
                       properties:
                         evictFailedBarePods:
-                          description: Allows Pods without `ownerReferences` and in `failed` phase to be evicted.
+                          description: Allows pods without `ownerReferences` and in `failed` phase to be evicted.
                           type: boolean
                         evictLocalStoragePods:
-                          description: Allows Pods using local storage to be evicted.
+                          description: Allows pods using local storage to be evicted.
                           type: boolean
                         evictSystemCriticalPods:
-                          description: Allows eviction of Pods of any priority (including Kubernetes system Pods).
+                          description: Allows eviction of pods of any priority (including Kubernetes system pods).
                           type: boolean
                         ignorePvcPods:
-                          description: Prevents Pods with PVCs from being evicted.
+                          description: Prevents pods with PVCs from being evicted.
                           type: boolean
                         maxNoOfPodsToEvictPerNamespace:
-                          description: Restricts maximum of Pods to be evicted per namespace.
+                          description: Restricts maximum of pods to be evicted per namespace.
                           type: integer
                         maxNoOfPodsToEvictPerNode:
-                          description: Restricts maximum of Pods to be evicted per node.
+                          description: Restricts maximum of pods to be evicted per node.
                           type: integer
                         nodeSelector:
+                          description: Selects by label the nodes that Descheduler checks for pod fit before eviction. A pod on a node outside the selector can still be evicted if it fits on a selected node and passes the other eviction checks.
                           type: string
                       type: object
                     strategies:
-                      description: List of strategies with corresponding parameters for a given Descheduler instances.
+                      description: List of strategies with their parameters for the Descheduler.
                       properties:
                         highNodeUtilization:
                           required: [ enabled ]
                           description: >
-                            This strategy finds nodes that are under utilized and evicts Pods from the nodes in the hope
-                            that these Pods will be scheduled compactly into fewer nodes.
+                            This strategy finds nodes that are underutilized and evicts pods from the nodes in the hope
+                            that these pods will be scheduled compactly into fewer nodes.
                           properties:
                             enabled:
+                              description: Makes the strategy active.
                               type: boolean
                             nodeFilter: &node-filter
-                              description: Filters Nodes to which the strategy applies.
+                              description: Filters nodes to which the strategy applies.
                               properties:
                                 labelSelector:
                                   properties:
                                     matchExpressions:
                                       type: array
-                                      description: List of label expressions that a node should have to qualify for the filter condition.
+                                      description: List of label expressions that a node must match.
                                       items:
                                         properties:
                                           key:
                                             type: string
-                                            description: A label name.
+                                            description: Label name.
                                           operator:
                                             type: string
-                                            description: A comparison operator.
+                                            description: Comparison operator.
                                             enum:
                                               - In
                                               - NotIn
@@ -118,7 +127,7 @@ spec:
                                               - DoesNotExist
                                           values:
                                             type: array
-                                            description: A label value.
+                                            description: Label values.
                                             items:
                                               type: string
                                               pattern: '[a-z0-9]([-a-z0-9]*[a-z0-9])?'
@@ -152,7 +161,7 @@ spec:
                                   type: object
                               type: object
                             priorityFilter: &priority-filter
-                              description: Only Pods with priority lower than this will be descheduled.
+                              description: Only pods with priority lower than this will be descheduled.
                               thresholdPriority:
                                 format: int32
                                 type: integer
@@ -160,7 +169,7 @@ spec:
                                 type: string
                               type: object
                             namespaceFilter: &namespace-filter
-                              description: Restricts Namespaces to which this strategy applies.
+                              description: Restricts namespaces to which this strategy applies.
                               namespaces:
                                 properties:
                                   exclude:
@@ -175,17 +184,18 @@ spec:
                               type: object
                             nodeFit: &node-fit
                               description: |-
-                                If set to `true`, the descheduler will consider whether or not the Pods
+                                If set to `true`, the descheduler will consider whether or not the pods
                                 that meet eviction criteria will fit on other nodes before evicting them.
                               type: boolean
                           type: object
                         lowNodeUtilization:
                           required: [ enabled ]
                           description: >
-                            This strategy finds nodes that are under utilized and evicts Pods, if possible, from other nodes in the hope
-                            that recreation of evicted Pods will be scheduled on these underutilized nodes.
+                            This strategy finds nodes that are underutilized and evicts pods, if possible, from other nodes in the hope
+                            that recreation of evicted pods will be scheduled on these underutilized nodes.
                           properties:
                             enabled:
+                              description: Makes the strategy active.
                               type: boolean
                             nodeFilter: *node-filter
                             priorityFilter: *priority-filter
@@ -199,6 +209,7 @@ spec:
                             a ReplicaSet (RS), ReplicationController (RC), StatefulSet, or Job running on the same node.
                           properties:
                             enabled:
+                              description: Makes the strategy active.
                               type: boolean
                             nodeFilter: *node-filter
                             priorityFilter: *priority-filter
@@ -207,9 +218,10 @@ spec:
                           type: object
                         removeFailedPods:
                           required: [ enabled ]
-                          description: This strategy evicts Pods that are in `failed` status phase.
+                          description: This strategy evicts pods that are in `failed` status phase.
                           properties:
                             enabled:
+                              description: Makes the strategy active.
                               type: boolean
                             nodeFilter: *node-filter
                             priorityFilter: *priority-filter
@@ -218,9 +230,10 @@ spec:
                           type: object
                         removePodsHavingTooManyRestarts:
                           required: [ enabled ]
-                          description: This strategy makes sure that Pods having too many restarts are removed from nodes.
+                          description: This strategy makes sure that pods having too many restarts are removed from nodes.
                           properties:
                             enabled:
+                              description: Makes the strategy active.
                               type: boolean
                             nodeFilter: *node-filter
                             priorityFilter: *priority-filter
@@ -229,9 +242,10 @@ spec:
                           type: object
                         removePodsViolatingInterPodAntiAffinity:
                           required: [ enabled ]
-                          description: This strategy makes sure that Pods violating interpod anti-affinity are removed from nodes.
+                          description: This strategy makes sure that pods violating interpod anti-affinity are removed from nodes.
                           properties:
                             enabled:
+                              description: Makes the strategy active.
                               type: boolean
                             nodeFilter: *node-filter
                             priorityFilter: *priority-filter
@@ -240,9 +254,10 @@ spec:
                           type: object
                         removePodsViolatingNodeAffinity:
                           required: [ enabled ]
-                          description: This strategy makes sure all Pods violating node affinity are eventually removed from nodes.
+                          description: This strategy makes sure all pods violating node affinity are eventually removed from nodes.
                           properties:
                             enabled:
+                              description: Makes the strategy active.
                               type: boolean
                             nodeFilter: *node-filter
                             priorityFilter: *priority-filter
@@ -251,9 +266,10 @@ spec:
                           type: object
                         removePodsViolatingNodeTaints:
                           required: [ enabled ]
-                          description: This strategy makes sure that Pods violating `NoSchedule` taints on nodes are removed.
+                          description: This strategy makes sure that pods violating `NoSchedule` taints on nodes are removed.
                           properties:
                             enabled:
+                              description: Makes the strategy active.
                               type: boolean
                             nodeFilter: *node-filter
                             priorityFilter: *priority-filter
@@ -262,9 +278,10 @@ spec:
                           type: object
                         removePodsViolatingTopologySpreadConstraint:
                           required: [ enabled ]
-                          description: This strategy makes sure that Pods violating topology spread constraints are evicted from nodes.
+                          description: This strategy makes sure that pods violating topology spread constraints are evicted from nodes.
                           properties:
                             enabled:
+                              description: Makes the strategy active.
                               type: boolean
                             nodeFilter: *node-filter
                             priorityFilter: *priority-filter
@@ -279,6 +296,7 @@ spec:
               properties:
                 ready:
                   type: boolean
+                  description: Readiness of the descheduler instance.
               required:
                 - ready
               type: object
@@ -309,22 +327,21 @@ spec:
               properties:
                 nodeLabelSelector:
                   description: |
-                    Limiting the pods which are processed to fit evicted pods by labels in set representation.
-                    If set, `nodeSelector` must not be set.
+                    Selects by label the nodes that Descheduler checks for pod fit before eviction. A pod on a node outside the selector can still be evicted if it fits on a selected node and passes the other eviction checks.
                   type: object
                   properties:
                     matchExpressions:
                       type: array
-                      description: List of label expressions that a node should have to qualify for the filter condition.
+                      description: List of label expressions that a node must match.
                       items:
                         type: object
                         properties:
                           key:
                             type: string
-                            description: A label name.
+                            description: Label name.
                           operator:
                             type: string
-                            description: A comparison operator.
+                            description: Comparison operator.
                             enum:
                               - In
                               - NotIn
@@ -332,7 +349,7 @@ spec:
                               - DoesNotExist
                           values:
                             type: array
-                            description: A label value.
+                            description: Label values.
                             items:
                               type: string
                               pattern: '[a-z0-9]([-a-z0-9]*[a-z0-9])?'
@@ -360,24 +377,25 @@ spec:
                             values: [ production ]
                     matchLabels:
                       type: object
+                      description: Labels that a node must have.
                       additionalProperties:
                         type: string
                 podLabelSelector:
                   type: object
-                  description: Limiting the pods which are processed by labels.
+                  description: Limits the processed pods by labels.
                   properties:
                     matchExpressions:
                       type: array
-                      description: List of label expressions that a node should have to qualify for the filter condition.
+                      description: List of label expressions that a pod must match.
                       items:
                         type: object
                         properties:
                           key:
                             type: string
-                            description: A label name.
+                            description: Label name.
                           operator:
                             type: string
-                            description: A comparison operator.
+                            description: Comparison operator.
                             enum:
                               - In
                               - NotIn
@@ -385,7 +403,7 @@ spec:
                               - DoesNotExist
                           values:
                             type: array
-                            description: A label value.
+                            description: Label values.
                             items:
                               type: string
                               pattern: '[a-z0-9]([-a-z0-9]*[a-z0-9])?'
@@ -413,24 +431,25 @@ spec:
                             values: [ production ]
                     matchLabels:
                       type: object
+                      description: Labels that a pod must have.
                       additionalProperties:
                         type: string
                 namespaceLabelSelector:
                   type: object
-                  description: Limiting the pods which are processed by namespace labels.
+                  description: Limits the processed pods by the labels of their namespaces.
                   properties:
                     matchExpressions:
                       type: array
-                      description: List of label expressions that a node should have to qualify for the filter condition.
+                      description: List of label expressions that a namespace must match.
                       items:
                         type: object
                         properties:
                           key:
                             type: string
-                            description: A label name.
+                            description: Label name.
                           operator:
                             type: string
-                            description: A comparison operator.
+                            description: Comparison operator.
                             enum:
                               - In
                               - NotIn
@@ -438,7 +457,7 @@ spec:
                               - DoesNotExist
                           values:
                             type: array
-                            description: A label value.
+                            description: Label values.
                             items:
                               type: string
                               pattern: '[a-z0-9]([-a-z0-9]*[a-z0-9])?'
@@ -466,17 +485,19 @@ spec:
                             values: [ production ]
                     matchLabels:
                       type: object
+                      description: Labels that a namespace must have.
                       additionalProperties:
                         type: string
                 priorityClassThreshold:
                   type: object
                   description: |
-                    Limiting the pods which are processed by priority class.
-                    Only pods under the threshold can be evicted.
+                    Limits the processed pods by priority class.
 
-                    You can specify either the name of the priority class ([priorityClassThreshold.name](#descheduler-v1alpha2-spec-priorityclassthreshold-name)), or the actual value of the priority class ([priorityThreshold.value](#descheduler-v1alpha2-spec-priorityclassthreshold-value)).
+                    Only the pods whose priority is lower than the threshold can be evicted.
 
-                    By default, this threshold is set to the value of `system-cluster-critical` priority class.
+                    You can specify either the name of the priority class ([priorityClassThreshold.name](#descheduler-v1alpha2-spec-priorityclassthreshold-name)), or the actual value of the priority class ([priorityClassThreshold.value](#descheduler-v1alpha2-spec-priorityclassthreshold-value)).
+
+                    By default, the threshold is the value of the `system-cluster-critical` priority class.
                   properties:
                     name:
                       type: string
@@ -490,22 +511,21 @@ spec:
                 evictLocalStoragePods:
                   type: boolean
                   default: false
-                  description: Allows Pods using local storage to be evicted.
+                  description: |-
+                    Allows evicting pods that use local storage: `emptyDir` or `hostPath` volumes.
+
+                    Without this parameter, a Descheduler does not process pods of virtual machines.
                 protectedStorageClasses:
                   type: array
                   description: |-
-                    A list of StorageClass names whose Pods must not be evicted.
+                    List of StorageClass names whose pods must not be evicted.
 
-                    If a Pod refers to a PersistentVolumeClaim provisioned by one of the listed StorageClasses,
-                    the descheduler will never evict such a Pod.
+                    A pod that uses a PersistentVolumeClaim of one of the listed StorageClasses is not evicted. A pod whose PersistentVolumeClaim cannot be resolved (the PersistentVolumeClaim is missing or has an empty `storageClassName`) is protected as well.
 
-                    Note the following:
-                    - An empty list (or an omitted parameter) keeps the current behavior: Pods with PVCs are evicted as usual.
-                    - A Pod whose PersistentVolumeClaim cannot be resolved (the PVC is missing or has an empty `storageClassName`)
-                      is considered protected as well.
+                    If the parameter is not set, pods with PersistentVolumeClaims are evicted as usual.
                   items:
                     type: string
-                    description: A StorageClass name.
+                    description: StorageClass name.
                     minLength: 1
                     maxLength: 253
                     pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
@@ -516,7 +536,7 @@ spec:
                       - local-storage-class
                 strategies:
                   type: object
-                  description: Settings of strategies for the Descheduler instances.
+                  description: Strategy settings.
                   properties:
                     lowNodeUtilization:
                       type: object
@@ -524,11 +544,11 @@ spec:
                         - rule: "!has(self.enabled) || !self.enabled || !has(self.metricsSource) || self.metricsSource != 'Prometheus' || (has(self.thresholds) && has(self.thresholds.cpu) && has(self.targetThresholds) && has(self.targetThresholds.cpu))"
                           message: "an enabled strategy with metricsSource Prometheus requires the cpu key in both thresholds and targetThresholds."
                       description: |-
-                        The strategy evicts pods from over utilized nodes, assuming they will be rescheduled on under utilized nodes.
+                        Evicts pods from overutilized nodes, assuming they will be rescheduled on underutilized nodes.
 
-                        By default, a node is under utilized when its resource usage is below all values in `thresholds`, and over utilized when it exceeds at least one value in `targetThresholds`.
+                        By default, a node is underutilized when its resource usage is at or below all values in `thresholds`, and overutilized when it exceeds at least one value in `targetThresholds`.
 
-                        Node resource usage takes into account [extended resources](https://kubernetes.io/docs/tasks/configure-pod-container/extended-resource/) and is based on pod requests and limits, not actual consumption.
+                        Node resource usage takes into account [extended resources](https://kubernetes.io/docs/tasks/configure-pod-container/extended-resource/) and is based on pod requests, not actual consumption. Limits are ignored.
 
                         The utilization data source is determined by `metricsSource`.
 
@@ -540,12 +560,13 @@ spec:
                           description: Makes the strategy active.
                         thresholds:
                           description: |-
-                            Sets threshold values to identify to identify under utilized nodes.
+                            Threshold values to identify underutilized nodes.
 
-                            If the resource usage of the node is below **all** threshold values, then the node is considered under utilized.
+                            If the resource usage of the node is at or below **all** threshold values, then the node is considered underutilized.
 
-                            If a resource threshold is not specified, it is treated as 100% and does not
-                            participate in node utilization calculations.
+                            If the threshold of a resource is not specified, it is treated as 100%, and the resource does not participate in identifying underutilized and overutilized nodes.
+
+                            The `thresholds` and `targetThresholds` sections must not be empty and must list the same resources. Without `useDeviationThresholds`, the `thresholds` value of each resource must not exceed its `targetThresholds` value.
                           type: object
                           default: {}
                           properties:
@@ -553,26 +574,25 @@ spec:
                               type: integer
                               minimum: 0
                               maximum: 100
-                              description: CPU fraction in percents
+                              description: Percentage of the CPU used on the node relative to the available CPU (by pod requests or, if the `metrics.k8s.io` API group is registered in the cluster, by actual consumption).
                             memory:
                               type: integer
                               minimum: 0
                               maximum: 100
-                              description: Memory fraction in percents
+                              description: Percentage of the memory used on the node relative to the available memory (by pod requests or, if the `metrics.k8s.io` API group is registered in the cluster, by actual consumption).
                             pods:
                               type: integer
                               minimum: 0
                               maximum: 100
-                              description: Pods count in percents
+                              description: Percentage of the number of pods relative to the pod capacity of the node.
                           additionalProperties: true
                         targetThresholds:
                           description: |-
-                            Sets threshold values to identify to identify over utilized nodes.
+                            Threshold values to identify overutilized nodes.
 
-                            If the resource usage of the node exceeds at least one of the threshold values, then the node is considered over utilized.
+                            If the resource usage of the node exceeds at least one of the threshold values, then the node is considered overutilized.
 
-                            If a resource threshold is not specified, it is treated as 100% and does not
-                            participate in node utilization calculations.
+                            If the threshold of a resource is not specified, it is treated as 100%, and the resource does not participate in identifying underutilized and overutilized nodes.
                           type: object
                           default: {}
                           properties:
@@ -580,17 +600,17 @@ spec:
                               type: integer
                               minimum: 0
                               maximum: 100
-                              description: CPU fraction in percents
+                              description: Percentage of the CPU used on the node relative to the available CPU (by pod requests or, if the `metrics.k8s.io` API group is registered in the cluster, by actual consumption).
                             memory:
                               type: integer
                               minimum: 0
                               maximum: 100
-                              description: Memory fraction in percents
+                              description: Percentage of the memory used on the node relative to the available memory (by pod requests or, if the `metrics.k8s.io` API group is registered in the cluster, by actual consumption).
                             pods:
                               type: integer
                               minimum: 0
                               maximum: 100
-                              description: Pods count in percents
+                              description: Percentage of the number of pods relative to the pod capacity of the node.
                           additionalProperties: true
                         useDeviationThresholds:
                           type: boolean
@@ -600,7 +620,7 @@ spec:
 
                             The average is calculated over all Ready nodes of the cluster for every resource listed in `thresholds`, regardless of [nodeLabelSelector](#descheduler-v1alpha2-spec-nodelabelselector).
 
-                            A node is considered under utilized if its usage of **all** listed resources is at or below the average minus the `thresholds` value. A node is considered over utilized if its usage of **at least one** listed resource is above the average plus the `targetThresholds` value. The resulting bounds are limited to the range from 0 to 100%.
+                            A node is considered underutilized if its usage of **all** listed resources is at or below the average minus the `thresholds` value. A node is considered overutilized if its usage of **at least one** listed resource is above the average plus the `targetThresholds` value. The resulting bounds are limited to the range from 0 to 100%.
 
                             In this mode, a `thresholds` value may be greater than the `targetThresholds` value of the same resource. Both sections must still list the same resources.
 
@@ -613,13 +633,13 @@ spec:
                               type: integer
                               minimum: 1
                               description: |-
-                                The maximum number of pods the strategy evicts from one node in one descheduling cycle.
+                                Maximum number of pods the strategy evicts from one node in one descheduling cycle.
 
-                                The limit also counts pods evicted in the background, such as a virtual machine pod that leaves the node through a live migration. Such a pod takes a place in the limit in every cycle until it leaves the node, and no new eviction request is sent for it. So for virtual machines the parameter effectively limits how many of them migrate from one node at the same time.
+                                The limit also counts pods evicted in the background, such as a virtual machine pod that leaves the node through a live migration. Such a pod takes a place in the limit in every cycle until it leaves the node, and no new eviction request is sent for it. So for virtual machines the parameter limits how many of them migrate from one node at the same time.
 
-                                If the parameter is not set, the strategy evicts pods from a node until the node stops being over utilized or the under utilized nodes run out of free resources.
+                                If the parameter is not set, the strategy evicts pods from a node until the node stops being overutilized or the underutilized nodes run out of free resources.
 
-                                With [metricsSource](#descheduler-v1alpha2-spec-strategies-lownodeutilization-metricssource) `Prometheus` the strategy evicts one pod from each over utilized node in a cycle without the parameter and up to the set number of pods with it, so in that mode the parameter raises the number of evictions instead of limiting it.
+                                With [metricsSource](#descheduler-v1alpha2-spec-strategies-lownodeutilization-metricssource) `Prometheus` the strategy evicts one pod from each overutilized node in a cycle without the parameter and up to the set number of pods with it, so in that mode the parameter raises the number of evictions.
                           x-doc-examples:
                             - node: 2
                         metricsSource:
@@ -629,10 +649,10 @@ spec:
                           description: |-
                             Source of node utilization data for the strategy.
 
-                            - `Default` — Pod resource requests or actual consumption from the Metrics API if the `metrics.k8s.io` API group is registered in the cluster.
-                            - `Prometheus` — node CPU utilization averaged over 15 minutes using cluster Prometheus data (node-exporter).
+                            - `Default`: Pod resource requests or actual consumption from the Metrics API if the `metrics.k8s.io` API group is registered in the cluster.
+                            - `Prometheus`: Node CPU utilization averaged over 15 minutes using cluster Prometheus data (node-exporter).
 
-                            With `Prometheus`, the `cpu` key is required in both [thresholds](#descheduler-v1alpha2-spec-strategies-lownodeutilization-thresholds) and [targetThresholds](#descheduler-v1alpha2-spec-strategies-lownodeutilization-targetthresholds); other keys are ignored. The `prometheus` module must be enabled. Otherwise, the strategy uses `Default`, and the Deckhouse log shows a warning.
+                            With `Prometheus`, the `cpu` key is required in both [thresholds](#descheduler-v1alpha2-spec-strategies-lownodeutilization-thresholds) and [targetThresholds](#descheduler-v1alpha2-spec-strategies-lownodeutilization-targetthresholds); other keys are ignored. The `prometheus` module must be enabled. Otherwise, the strategy uses `Default`, and a warning is written to the Deckhouse Platform log.
 
                             Together with [useDeviationThresholds](#descheduler-v1alpha2-spec-strategies-lownodeutilization-usedeviationthresholds), the strategy keeps nodes within a corridor around the 15-minute average CPU utilization of the cluster. If [evictionLimits.node](#descheduler-v1alpha2-spec-strategies-lownodeutilization-evictionlimits-node) is set, the parameter increases the number of evictions in this mode instead of limiting it.
 
@@ -642,9 +662,11 @@ spec:
                     highNodeUtilization:
                       type: object
                       description: |-
-                        The strategy evicts pods from under utilized nodes to concentrate workloads on fewer nodes. It is intended for use with node autoscaling and a scheduler using `MostAllocated`.
+                        Evicts pods from underutilized nodes to concentrate workloads on fewer nodes. It is intended for use with node autoscaling and a scheduler using `MostAllocated`.
 
-                        Node resource usage takes into account [extended resources](https://kubernetes.io/docs/tasks/configure-pod-container/extended-resource/) and is based on pod requests and limits, not actual consumption.
+                        > **Warning.** In GKE, you cannot configure the default scheduler, but you can use the `optimize-utilization` strategy or deploy a second custom scheduler.
+
+                        Node resource usage takes into account [extended resources](https://kubernetes.io/docs/tasks/configure-pod-container/extended-resource/) and is based on pod requests, not actual consumption. Limits are ignored.
 
                         Detailed description of the strategy is provided in the [HighNodeUtilization section](./#highnodeutilization).
                       properties:
@@ -654,12 +676,11 @@ spec:
                           description: Makes the strategy active.
                         thresholds:
                           description: |-
-                            Sets threshold values to identify to identify under utilized nodes.
+                            Threshold values to identify underutilized nodes.
 
-                            If the resource usage of the node is below **all** threshold values, then the node is considered under utilized.
+                            If the resource usage of the node is at or below **all** threshold values, then the node is considered underutilized.
 
-                            If a resource threshold is not specified, it is treated as 100% and does not
-                            participate in node utilization calculations.
+                            If the threshold of a resource is not specified, it is treated as 100%, and the resource does not participate in identifying underutilized and overutilized nodes.
                           type: object
                           default: {}
                           properties:
@@ -667,22 +688,22 @@ spec:
                               type: integer
                               minimum: 0
                               maximum: 100
-                              description: CPU fraction in percents
+                              description: Percentage of the CPU requested on the node relative to the available CPU.
                             memory:
                               type: integer
                               minimum: 0
                               maximum: 100
-                              description: Memory fraction in percents
+                              description: Percentage of the memory requested on the node relative to the available memory.
                             pods:
                               type: integer
                               minimum: 0
                               maximum: 100
-                              description: Pods count in percents
+                              description: Percentage of the number of pods relative to the pod capacity of the node.
                           additionalProperties: true
                     removeDuplicates:
                       type: object
                       description: |
-                        The strategy ensures that no more than one pod of a ReplicaSet, ReplicationController, StatefulSet, or pods of a single Job is running on the same node. If there are two or more such pods, the module evicts the excess pods so that they are better distributed across the cluster.
+                        Prevents several duplicate pods from running on the same node. Pods are duplicates if they belong to one controller (ReplicaSet, ReplicationController, StatefulSet) or to one Job, are in the same namespace and have the same container images. If a node runs two or more duplicates, the module evicts the excess pods so that they are better distributed across the cluster.
                       properties:
                         enabled:
                           type: boolean
@@ -691,7 +712,7 @@ spec:
                     removePodsViolatingNodeAffinity:
                       type: object
                       description: |-
-                        The strategy evicts pods that violate [node affinity](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/#node-affinity) rules according to the configured [nodeAffinityType](#descheduler-v1alpha2-spec-strategies-removepodsviolatingnodeaffinity-nodeaffinitytype).
+                        Evicts pods that violate [node affinity](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/#node-affinity) rules according to the configured [nodeAffinityType](#descheduler-v1alpha2-spec-strategies-removepodsviolatingnodeaffinity-nodeaffinitytype).
                       properties:
                         enabled:
                           type: boolean
@@ -699,7 +720,11 @@ spec:
                           description: Makes the strategy active.
                         nodeAffinityType:
                           type: array
-                          description: Defines the list of node affinity rules used.
+                          description: |
+                            List of node affinity rule types that the strategy checks.
+
+                            - `requiredDuringSchedulingIgnoredDuringExecution`: Evicts a pod if its node stops satisfying the required node affinity rule and another available node satisfies it.
+                            - `preferredDuringSchedulingIgnoredDuringExecution`: Evicts a pod if an available node that satisfies the preferred node affinity rule appears.
                           items:
                             type: string
                             enum: ["requiredDuringSchedulingIgnoredDuringExecution", "preferredDuringSchedulingIgnoredDuringExecution"]
@@ -707,7 +732,7 @@ spec:
                     removePodsViolatingInterPodAntiAffinity:
                       type: object
                       description: |-
-                        The strategy ensures that pods violating [inter-pod affinity and anti-affinity rules](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/#inter-pod-affinity-and-anti-affinity) are evicted from nodes.
+                        Evicts pods that violate [inter-pod anti-affinity rules](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/#inter-pod-affinity-and-anti-affinity).
                       properties:
                         enabled:
                           type: boolean
@@ -716,9 +741,9 @@ spec:
                     removePodsViolatingTopologySpreadConstraint:
                       type: object
                       description: |-
-                        The strategy ensures that pods violating [topology spread constraints](https://kubernetes.io/docs/concepts/workloads/pods/pod-topology-spread-constraints/) are evicted from nodes. It evicts the minimum number of pods required to balance topology domains to within each constraint's `maxSkew`.
+                        Evicts pods that violate [topology spread constraints](https://kubernetes.io/docs/concepts/workloads/pods/pod-topology-spread-constraints/). It evicts the minimum number of pods required to balance the topology domains to within the `maxSkew` of each constraint.
 
-                        This is useful for rebalancing pods across zones after a zone outage recovery.
+                        For example, the strategy rebalances pods across availability zones after a zone recovers from an outage.
                       properties:
                         enabled:
                           type: boolean
@@ -727,22 +752,10 @@ spec:
                         constraints:
                           type: array
                           description: |-
-                            List of topology spread constraint types to consider when deciding which pods to evict.
+                            List of topology spread constraint types that the strategy checks.
 
-                            Topology spread constraints control how pods are distributed across your cluster
-                            topology (e.g. regions, zones, nodes).
-
-                            By default, only `DoNotSchedule` (hard constraints) are considered — these are
-                            constraints that the scheduler strictly enforces: a pod will NOT be placed if
-                            doing so would violate the constraint. `Descheduler` will evict pods that are
-                            currently violating such constraints (e.g. due to node failures or cluster
-                            topology changes after initial scheduling).
-
-                            Optionally, `ScheduleAnyway` (soft constraints) can also be included — these are
-                            constraints that the scheduler tries to satisfy but does not strictly enforce:
-                            a pod WILL be placed even if the constraint cannot be satisfied, though the
-                            scheduler will attempt to minimize the imbalance. Including this type causes
-                            `descheduler` to also evict pods that violate soft constraints.
+                            - `DoNotSchedule`: Hard constraints. The scheduler does not place a pod if this violates the constraint. The strategy evicts the pods that violate such constraints, for example, after node failures or changes of the cluster topology.
+                            - `ScheduleAnyway`: Soft constraints. The scheduler places a pod even if the constraint cannot be satisfied and minimizes the imbalance. With this value, the strategy also evicts the pods that violate soft constraints.
                           items:
                             type: string
                             enum: ["DoNotSchedule", "ScheduleAnyway"]
@@ -751,16 +764,15 @@ spec:
                           type: boolean
                           default: true
                           description: |-
-                            If set to `true`, the strategy will consider whether the pods can fit on other nodes
-                            when balancing topology domains.
+                            If set to `true`, the strategy checks whether the pods fit on other nodes when it balances the topology domains.
                     removePodsHavingTooManyRestarts:
                       type: object
                       description: |-
-                        The strategy evicts pods having too many restarts from nodes.
+                        Evicts pods with too many restarts.
 
-                        Pods become eviction candidates when the total number of restarts across all containers, including init containers, exceeds the `podRestartThreshold` threshold.
-                        
-                        This strategy is useful for evicting pods in the `CrashLoopBackOff` state or with repeated failures, as well as for freeing up resources and allowing fresh pods to be scheduled on potentially healthier nodes.
+                        A pod becomes an eviction candidate when the total number of restarts of its containers reaches the `podRestartThreshold` threshold. Restarts of init containers are not counted.
+
+                        `CrashLoopBackOff` is one possible symptom. A pod in the `Running` phase can also be an eviction candidate when its restart count has reached the threshold.
                       properties:
                         enabled:
                           type: boolean
@@ -772,9 +784,9 @@ spec:
                           minimum: 1
                           default: 100
                           description: |-
-                            Threshold for the total number of restarts across all pod containers, including init containers.
+                            Threshold for the total number of restarts of the pod containers. Restarts of init containers are not counted.
 
-                            If the number of restarts exceeds this value, the pod is considered unhealthy and becomes a candidate for eviction.
+                            If the number of restarts reaches this value, the pod is considered unhealthy and becomes a candidate for eviction.
                   anyOf:
                     - required: ["lowNodeUtilization"]
                     - required: ["highNodeUtilization"]

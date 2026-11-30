@@ -1,5 +1,5 @@
 ---
-title: "Модуль descheduler: Custom Resources"
+title: "Модуль descheduler: кастомные ресурсы"
 ---
 
 <!-- SCHEMA -->
