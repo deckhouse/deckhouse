@@ -16,10 +16,13 @@ package v1
 
 import (
 	"io"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/deckhouse/deckhouse/pkg/log"
 
 	"github.com/flant/docs-builder/internal/docs"
 )
@@ -114,7 +117,7 @@ func (h *DocsBuilderHandler) handleModulePage(w http.ResponseWriter, r *http.Req
 	target, ok := h.onDemand.Store.Target(module)
 	if !ok {
 		if !h.onDemand.Store.Pending(module) {
-			http.NotFound(w, r)
+			h.handleEmbeddedModulePage(w, r, lang, module, page)
 			return
 		}
 		t := textsIn(lang).ModulesList
@@ -147,6 +150,32 @@ func (h *DocsBuilderHandler) handleModulePage(w http.ResponseWriter, r *http.Req
 
 	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, urls{site: h.onDemand.Site}.version(lang, module, target.Version)+page, http.StatusFound)
+}
+
+// handleEmbeddedModulePage answers for the address without a version of a
+// module that has no registry source. On the public site nginx serves such
+// an address from the version of the Stable channel of Deckhouse, so it gets
+// here when that version has no such module. A module embedded into a newer
+// version leads to the same page of the most stable of such versions; a
+// module Deckhouse has no longer is not found.
+func (h *DocsBuilderHandler) handleEmbeddedModulePage(w http.ResponseWriter, r *http.Request, lang, module, page string) {
+	if h.onDemand.Embedded == nil {
+		http.NotFound(w, r)
+		return
+	}
+	version, err := h.onDemand.Embedded.MostStable(module)
+	if err != nil {
+		h.logger.Error("read the history of the embedded modules", slog.String("module", module), log.Err(err))
+		http.Error(w, "cannot read the history of the embedded modules", http.StatusBadGateway)
+		return
+	}
+	if version == "" {
+		http.NotFound(w, r)
+		return
+	}
+
+	w.Header().Set("Cache-Control", "no-store")
+	http.Redirect(w, r, urls{site: h.onDemand.Site}.version(lang, module, version)+page, http.StatusFound)
 }
 
 // modulePage is the page of a module address after the module, without the

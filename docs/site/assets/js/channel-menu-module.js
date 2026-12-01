@@ -1,6 +1,58 @@
+// An embedded module comes with Deckhouse: its page has the versions of the
+// release channels of Deckhouse, not of its own.
+function isEmbeddedModulePage() {
+    const pageModuleType = document.querySelector('meta[name="page:module:type"]');
+    return Boolean(pageModuleType) && pageModuleType.getAttribute('content') === 'embedded';
+}
+
+// The module of the page: /modules/MODULE/.
+function pageModule() {
+    const match = window.location.pathname.match(/\/modules\/([^\/]+)\//);
+    return match ? match[1] : '';
+}
+
+// The minor versions of Deckhouse that have the embedded module, listed by
+// docs-builder from the history of the embedded modules. One request serves
+// the menu and the versions dialog; a failed one is made again.
+let embeddedVersionsRequest = null;
+function loadEmbeddedVersions(module) {
+    if (!embeddedVersionsRequest) {
+        const request = fetch(`/modules/.versions/${module}`, { headers: { Accept: 'application/json' } })
+            // 404: no minor version kept the module yet, latest only.
+            .then(response => (response.ok ? response.json() : response.status === 404 ? { versions: [] } : Promise.reject(response.status)));
+        request.catch(() => {
+            if (embeddedVersionsRequest === request) {
+                embeddedVersionsRequest = null;
+            }
+        });
+        embeddedVersionsRequest = request;
+    }
+    return embeddedVersionsRequest;
+}
+
+// The versions of Deckhouse that have the embedded module of the page, or
+// null when they are not known: a module from a source, or a failed request.
+// The menu then links every channel, as it did before.
+async function moduleVersionsOfPage() {
+    const module = pageModule();
+    if (!isEmbeddedModulePage() || !module) {
+        return null;
+    }
+    try {
+        const data = await loadEmbeddedVersions(module);
+        return new Set((data && data.versions) || []);
+    } catch (error) {
+        console.warn('Failed to load the versions of the module:', error);
+        return null;
+    }
+}
+
 async function initializeChannelMenu() {
     try {
-        const yamlText = await loadYAMLFile('/includes/release-channels/channels.yaml');
+        const [yamlText, moduleVersions] = await Promise.all([
+            loadYAMLFile('/includes/release-channels/channels.yaml'),
+            moduleVersionsOfPage(),
+        ]);
         const appData = jsyaml.load(yamlText);
 
         // Replace 'ea' with 'early-access' when loading data
@@ -16,7 +68,7 @@ async function initializeChannelMenu() {
         // Store channels data globally for use in updateCurrentVersion
         window.channelsData = appData.groups[0].channels;
 
-        renderMenu(appData.groups[0]);
+        renderMenu(appData.groups[0], moduleVersions);
         updateCurrentVersion();
     } catch (error) {
         console.error('Failed to initialize app:', error);
@@ -110,11 +162,15 @@ function updateCurrentVersion() {
     currentVersionElement.textContent = formattedChannel;
 }
 
-function renderMenu(settings) {
+// moduleVersions are the versions of Deckhouse that have the embedded module
+// of the page (a Set), or null when they are not known. A channel whose
+// version has no such module is shown without a link, with a hint.
+function renderMenu(settings, moduleVersions) {
     const menuContainer = document.getElementById('doc-versions-menu');
-    const pageModuleType = document.querySelector('meta[name="page:module:type"]');
     // isEmbeddedModule is true for embedded modules, false for modules from source
-    const isEmbeddedModule = pageModuleType && pageModuleType.getAttribute('content') === 'embedded';
+    const isEmbeddedModule = isEmbeddedModulePage();
+    const lang = (document.documentElement.lang || '').startsWith('ru') ? 'ru' : 'en';
+    const unavailableHint = ((window.versionDialogTexts || {})[lang] || {}).unavailable || '';
 
     if (!menuContainer) {
         console.error('Channel menu container not found');
@@ -157,23 +213,37 @@ function renderMenu(settings) {
         const submenuItem = document.createElement('li');
         submenuItem.className = 'submenu-item';
 
-        const submenuItemLink = document.createElement('a');
+        // latest is the main branch: the history has minor versions only.
+        const unavailable = isEmbeddedModule && Boolean(moduleVersions) && Boolean(channel.version)
+            && channel.name !== 'latest' && !moduleVersions.has(channel.version);
 
-        let channelUrl = '#';
+        // Not a link: nothing to follow, and doc-version-link-resolver.js
+        // takes the links of the menu only.
+        const submenuItemLink = document.createElement(unavailable ? 'span' : 'a');
 
-        if (channel.version) {
-            // Embedded modules link the version of the channel, modules from
-            // sources the channel itself.
-            channelUrl = versionHref(window.location.pathname, isEmbeddedModule ? channel.version : channel.name);
+        if (unavailable) {
+            submenuItemLink.className = 'submenu-item-link submenu-item-link_unavailable';
+            submenuItemLink.setAttribute('aria-disabled', 'true');
+            if (unavailableHint) {
+                submenuItemLink.title = unavailableHint;
+            }
         } else {
-            // No version available, use current URL
-            channelUrl = window.location.pathname;
-            console.warn("Channel version not specified");
-        }
+            let channelUrl = '#';
 
-        submenuItemLink.href = channelUrl;
-        submenuItemLink.className = 'submenu-item-link';
-        submenuItemLink.setAttribute('data-proofer-ignore', '');
+            if (channel.version) {
+                // Embedded modules link the version of the channel, modules from
+                // sources the channel itself.
+                channelUrl = versionHref(window.location.pathname, isEmbeddedModule ? channel.version : channel.name);
+            } else {
+                // No version available, use current URL
+                channelUrl = window.location.pathname;
+                console.warn("Channel version not specified");
+            }
+
+            submenuItemLink.href = channelUrl;
+            submenuItemLink.className = 'submenu-item-link';
+            submenuItemLink.setAttribute('data-proofer-ignore', '');
+        }
 
         // Create channel name span
         const channelSpan = document.createElement('span');
@@ -213,16 +283,15 @@ function renderMenu(settings) {
 // of the module the site keeps; docs-builder lists them from the history of
 // the embedded modules. The texts are in version-dialog-i18n.js.
 function addOtherVersions(submenu) {
-    const moduleMatch = window.location.pathname.match(/\/modules\/([^\/]+)\//);
+    const module = pageModule();
     const lang = (document.documentElement.lang || '').startsWith('ru') ? 'ru' : 'en';
     const t = (window.versionDialogTexts || {})[lang];
     if (!t || typeof window.createVersionDialog !== 'function') {
         console.warn('versions dialog: version-dialog-i18n.js or version-dialog.js is not loaded');
     }
-    if (!moduleMatch || !t || typeof window.createVersionDialog !== 'function') {
+    if (!module || !t || typeof window.createVersionDialog !== 'function') {
         return;
     }
-    const module = moduleMatch[1];
 
     // The version of the page: in the address, or that of its channel.
     const segment = (window.location.pathname.match(versionSegment) || [])[2] || 'stable';
@@ -236,9 +305,7 @@ function addOtherVersions(submenu) {
         shownVersion,
         embedded: true,
         href: version => versionHref(window.location.pathname, version),
-        load: () => fetch(`/modules/.versions/${module}`, { headers: { Accept: 'application/json' } })
-            // 404: no minor version kept the module yet, latest only.
-            .then(response => (response.ok ? response.json() : response.status === 404 ? { versions: [] } : Promise.reject(response.status))),
+        load: () => loadEmbeddedVersions(module),
         badges: version => channels.filter(channel => channel.version === version)
             .map(channel => [formatChannelName(channel.name), '']),
     });

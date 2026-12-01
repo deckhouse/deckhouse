@@ -1,5 +1,5 @@
-// The interface texts of the version dialog of an embedded module
-// (channel-menu-module.js), loaded before it.
+// The interface texts of the version menu and the version dialog of an
+// embedded module (channel-menu-module.js), loaded before it.
 window.versionDialogTexts = {
     ru: {
         other: 'Показать другие версии',
@@ -17,6 +17,7 @@ window.versionDialogTexts = {
         failed: 'Не удалось получить список версий. Повторите позже.',
         incomplete: 'Список может быть неполным: не удалось получить версии из registry. Повторите позже.',
         shown: 'Показывается сейчас',
+        unavailable: 'Модуля нет в этой версии Deckhouse Platform',
     },
     en: {
         other: 'Show other versions',
@@ -34,5 +35,6 @@ window.versionDialogTexts = {
         failed: 'Could not get the versions. Try again later.',
         incomplete: 'The list may be incomplete: the registry did not give all the versions. Try again later.',
         shown: 'Currently shown',
+        unavailable: 'The module is not in this version of Deckhouse Platform',
     },
 };

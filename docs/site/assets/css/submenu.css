@@ -42,6 +42,15 @@
     color: #0066FF !important;
 }
 
+/* A release channel whose version of Deckhouse has no such embedded module:
+   not a link, the hint is in its title. */
+.submenu-item-link_unavailable,
+.submenu-item-link_unavailable:hover,
+.submenu-item-link_unavailable:hover .submenu-item-channel {
+    color: #939FB1 !important;
+    cursor: not-allowed;
+}
+
 .submenu-item:first-child .submenu-item-link {
     margin-top: 0px;
 }

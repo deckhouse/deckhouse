@@ -799,6 +799,24 @@ Changing the text of a term needs no other action. Removing a term breaks the li
 
 `make docs-glossary-check` (`tools/docs/glossary/check.sh`) verifies that every term has both language files with non-empty `title` and `description`, that ids are kebab-case and that every `glossary.html#<anchor>` in the documentation, module docs, CRDs and OpenAPI schemas points to an existing term. Term files are also covered by `make lint-markdown`.
 
+## Version menu of an embedded module
+
+The page of a module embedded into Deckhouse Platform has a version menu in the breadcrumbs. The menu is built in the browser by `assets/js/channel-menu-module.js`, which every page takes from the site with the `/includes/channel-menu-module.html` include. A change of the script therefore reaches the pages of all the versions without rebuilding them.
+
+The menu lists the release channels of Deckhouse Platform from `/includes/release-channels/channels.yaml`, from Rock Solid to Alpha, and then `latest` (the `main` branch). A channel links the same page in the version of the channel: `/modules/<module>/v1.NN/`.
+
+A module may be missing from the version of a channel: a new module has not reached the more stable channels yet. The script asks docs-builder for the minor versions that have the module (`/modules/.versions/<module>`, built from the history of the embedded modules) and treats the channels as follows:
+
+- A channel whose version has the module is a link.
+- A channel whose version has no such module is shown gray, without a link, and with a hint in its `title` (`unavailable` in `assets/js/version-dialog-i18n.js`).
+- `latest` is always a link: the history has minor versions only.
+- A module that is only in the `main` branch (docs-builder answers 404) has all the channels gray and `latest` as the only link.
+- When the list of versions cannot be loaded, every channel is a link, as if the list were not used. The same happens in a cluster, where there is no such address.
+
+"Show other versions" opens the dialog of `assets/js/version-dialog.js` with every minor version that has the module. The dialog takes the same answer of docs-builder as the menu, so the list is requested once per page.
+
+The address of the module without a version (`/modules/<module>/`) is described in the [README of docs-builder](backends/docs-builder/README.md).
+
 ## Search
 
 This feature allows you to display a contextual message above the "ready" search message to inform users about what they're searching in.

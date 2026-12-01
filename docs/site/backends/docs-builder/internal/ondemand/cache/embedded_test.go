@@ -41,6 +41,32 @@ func TestEmbeddedVersions(t *testing.T) {
 		t.Fatalf("a module never embedded = %v, %v", got, err)
 	}
 
+	// The most stable version: the one a module Deckhouse still has appeared
+	// in; none of a module it has no longer.
+	e = NewEmbeddedVersions(history(t, `{
+		"latest": ["fresh", "kept", "back", "main-only"],
+		"v1.10": ["fresh", "kept", "back"],
+		"v1.9":  ["fresh", "kept", "back"],
+		"v1.8":  ["kept", "gone"],
+		"v1.7":  ["kept", "gone", "back"],
+		"v1.6":  ["kept"]
+	}`))
+	for module, want := range map[string]string{
+		"fresh":     "v1.9",
+		"kept":      "v1.6",
+		"back":      "v1.9",
+		"gone":      "",
+		"main-only": "",
+		"none":      "",
+	} {
+		if got, err := e.MostStable(module); err != nil || got != want {
+			t.Errorf("the most stable version of %s = %q, %v, want %q", module, got, err, want)
+		}
+	}
+
+	if _, err := NewEmbeddedVersions(history(t, `{"v1.9":`)).MostStable("echo"); err == nil {
+		t.Fatal("no error of the most stable version with a corrupt history file")
+	}
 	if _, err := NewEmbeddedVersions(history(t, `{"v1.9":`)).List("echo"); err == nil {
 		t.Fatal("no error with a corrupt history file")
 	}

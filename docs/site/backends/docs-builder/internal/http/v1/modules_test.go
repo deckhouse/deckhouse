@@ -18,6 +18,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -90,6 +92,52 @@ func TestModuleAddressLeadsToTarget(t *testing.T) {
 	h.onDemand.Site = true
 	if rec := get(h, "/en/modules/echo/stable/faq.html"); rec.Header().Get("Location") != "/modules/echo/v1.0.0/faq.html" {
 		t.Errorf("site: location %q", rec.Header().Get("Location"))
+	}
+}
+
+// On the public site nginx serves the address of an embedded module from the
+// version of the Stable channel of Deckhouse. A module that version does not
+// have gets to docs-builder, which leads to the most stable of the newer
+// versions with it.
+func TestModuleAddressLeadsToEmbeddedVersion(t *testing.T) {
+	history := func(body string) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "embedded_modules_list.json")
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	h := newOnDemandHandler(t)
+	h.onDemand.Site = true
+	h.onDemand.Embedded = cache.NewEmbeddedVersions(history(`{"latest":["fresh","main-only"],"v1.10":["fresh"],"v1.9":["fresh"],"v1.8":["gone"]}`))
+	h.onDemand.Store.(*cache.Store).SetTargets([]ondemand.Target{{Module: "echo", Version: "v1.0.0"}})
+
+	for path, want := range map[string]string{
+		"/en/modules/fresh/":                    "/modules/fresh/v1.9/",
+		"/ru/modules/fresh/configuration.html":  "/modules/fresh/v1.9/configuration.html",
+		"/en/modules/fresh/guides/install.html": "/modules/fresh/v1.9/guides/install.html",
+		// A module of a registry leads to its target, embedded or not.
+		"/en/modules/echo/": "/modules/echo/v1.0.0/",
+	} {
+		rec := get(h, path)
+		if rec.Code != http.StatusFound || rec.Header().Get("Location") != want {
+			t.Errorf("%s: code %d, location %q, want 302 to %q", path, rec.Code, rec.Header().Get("Location"), want)
+		}
+	}
+
+	// Only in the main branch, only in the versions before that of the
+	// Stable channel, or never embedded.
+	for _, path := range []string{"/en/modules/main-only/", "/en/modules/gone/", "/en/modules/none/"} {
+		if code := get(h, path).Code; code != http.StatusNotFound {
+			t.Errorf("%s: code %d, want 404", path, code)
+		}
+	}
+
+	h.onDemand.Embedded = cache.NewEmbeddedVersions(history(`{"v1.9":`))
+	if code := get(h, "/en/modules/fresh/").Code; code != http.StatusBadGateway {
+		t.Errorf("corrupt history: code %d, want 502", code)
 	}
 }
 
