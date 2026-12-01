@@ -1590,9 +1590,10 @@ The method works as follows:
 
 #### Several methods
 
-If two methods are specified in the `methods` parameter, the `require` parameter defines how they are combined.
-With `Any`, the user passes one of them. At the first sign-in the user chooses the method and registers it. Later Dex asks for a registered method, the one used last first, and a user who has registered both can sign in another way. A user who has registered one method cannot register the other at a sign-in, because otherwise anyone who knows the password could add a method of their own. To let a user switch, remove the registered method with a `Reset2FA` operation.
-With `All`, the user passes both, the code first and then the key. A user who has only one of them confirms the sign-in with it first and only then registers the other.
+If two methods are specified in the `methods` parameter, the `require` parameter defines how they are combined:
+
+- If the `require` parameter is set to `Any`, the user passes one of them. At the first sign-in the user chooses the method and registers it. Later Dex asks for a registered method, the one used last first, and a user who has registered both can sign in another way. A user who has registered one method cannot register the other at a sign-in, because otherwise anyone who knows the password could add a method of their own. To let a user switch, remove the registered method with a `Reset2FA` operation.
+- If the `require` parameter is set to `All`, the user passes both methods, the code first and then the key. A user who has only one of them confirms the sign-in with it first and only then registers the other.
 
 The following settings let each user choose a code or a key:
 

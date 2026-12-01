@@ -30,6 +30,25 @@ Example of DP authentication interface with username and password input:
 
 ![Example login/password interface](../../images/user/access/authentication/web-auth-example2.png)
 
+### Sign-in timeout
+
+The system stores temporary sign-in state (a one-time authentication request) for 10 minutes.
+If the sign-in does not complete within this time, start again. For example, this can happen if entering credentials at the external provider, waiting for an MFA code, or recovering a forgotten password takes too long.
+
+### Confirming sign-in with a second factor
+
+If an administrator has enabled two-factor authentication (2FA), Dex asks for a code from an authenticator application (TOTP), a security key (WebAuthn), or both after checking the password.
+This applies to local users and users of LDAP and Atlassian Crowd. For other providers, the second factor is configured in the identity provider.
+
+Enroll the offered method at your first sign-in. For WebAuthn, use a security key or Touch ID or Windows Hello supported by your browser.
+If you can choose a method, select a code or a key. At subsequent sign-ins, Dex offers the last used method first.
+If you have enrolled both methods, you can choose the other one. If both are required, enter the code first, then confirm the sign-in with the key.
+
+To add a backup key, confirm the sign-in with an already registered key and click "Add a key" on the sign-in confirmation page.
+The administrator limits the number of keys; the default is up to three keys.
+If you lose a key, ask the administrator to reset the WebAuthn method: the reset removes all keys from your account.
+Enroll a key again at your next sign-in. To switch methods when you have enrolled only one of the offered methods, also contact the administrator.
+
 ## Changing and resetting a local user's password
 
 If [local authentication](../../admin/configuration/access/authentication/local.html) is configured in the cluster, a user can change their password on their own.
@@ -213,3 +232,38 @@ To enable authentication for such an application, follow these steps:
    ```console
    d8 k -n d8-user-authn get ingress dex -o jsonpath="{.spec.rules[*].host}"
    ```
+
+In the authorization code flow, Dex accepts only the `S256` method of Proof Key for Code Exchange (PKCE).
+If your application sends `code_challenge`, set `code_challenge_method=S256`.
+With `plain` or no `code_challenge_method`, Dex redirects to the application's redirect URI with the `invalid_request` error and the message `Unsupported PKCE challenge method`.
+PKCE is optional: an application without `code_challenge` authenticates without it.
+This restriction does not apply to the device flow (`/device/code`).
+
+### Limiting application providers
+
+By default, the sign-in page of an application offers every DexProvider of the cluster and the built-in users ([User](/modules/user-authn/cr.html#user)). To offer only some of them, list their names in `spec.allowedProviders` of the [DexClient](/modules/user-authn/cr.html#dexclient-v1-spec-allowedproviders) or the [DexAuthenticator](/modules/user-authn/cr.html#dexauthenticator-v1-spec-allowedproviders). The name of a DexProvider is its `metadata.name`. The built-in users are `local`.
+
+The following DexAuthenticator lets users sign in to the application only through the `corp-ldap` provider and as built-in users:
+
+```yaml
+apiVersion: deckhouse.io/v1
+kind: DexAuthenticator
+metadata:
+  name: admin-panel
+  namespace: team
+spec:
+  applicationDomain: panel.example.com
+  applicationIngressClassName: nginx
+  allowedProviders:
+    - corp-ldap
+    - local
+```
+
+Dex hides the other providers on the sign-in page and refuses a sign-in through them even when the user opens the address of the provider directly. If the list holds one provider, the user goes straight to it, without the choice page. Dex also checks the provider at every refresh-token request and token exchange of the application, so a token issued through a provider that is no longer in the list stops refreshing, and its user has to sign in again.
+
+The list works together with the other limits: `allowedEmails` and `allowedGroups` of the application, and `allowedIdentities` of the provider. A user has to pass all of them. An empty or missing list allows every provider.
+`trustedPeers` is the exception. A peer client can ask for a token whose audience is this client through a provider the peer itself allows, and this client's `allowedProviders` is not checked for that token. The same exception applies to `allowedEmails` and `allowedGroups`.
+
+The users who signed in to the application through a provider that left the list have to sign in again even if the provider is added back. With [`sessions.enabled`](/modules/user-authn/configuration.html#parameters-sessions-enabled), Dex keeps the browser session of such a user. Once the provider is back in the list, the user can be signed in by that session without entering the credentials until the session ends.
+
+A name that matches no DexProvider is accepted with a warning. Nobody can sign in through it until the provider is created. Therefore a DexAuthenticator or DexClient applied before its provider by a GitOps tool does not fail.

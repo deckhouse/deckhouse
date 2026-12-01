@@ -138,6 +138,13 @@ Enabling Kerberos (SPNEGO) SSO for LDAP:
 
 Dex will mount the keytab automatically and start accepting SPNEGO. A server‑side `krb5.conf` is not required — tickets are validated using the keytab.
 
+The principal mapped to the username is compared against all attributes in `userSearch.usernames`, or against `userSearch.username` if that parameter is set.
+With `usernameFromPrincipal: UserPrincipalName`, the compared value is `user@REALM`; with `Localpart` or `SAMAccountName`, it is the part before `@`.
+List only attributes whose values are unique in the directory and match the `usernameFromPrincipal` setting.
+If the value matches multiple entries, SSO fails with `multiple results`.
+If the value matches only another user's entry, the sign-in uses that user's identity: Kerberos authentication does not check a password.
+For the configuration procedure, see [Signing in with multiple LDAP attributes](external-authentication-providers.html#signing-in-with-multiple-ldap-attributes).
+
 Example of configuring SSO via Kerberos (SPNEGO) for LDAP (extension of the LDAP provider specification):
 
 ```yaml

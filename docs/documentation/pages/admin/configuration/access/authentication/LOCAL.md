@@ -194,7 +194,7 @@ spec:
     newPasswordHash: "$2y$10$..."
 ```
 
-For users of external providers of any type (LDAP, Atlassian Crowd, OIDC, SAML, GitHub, GitLab, Bitbucket Cloud), use [`spec.target`](/modules/user-authn/cr.html#useroperation-v1-spec-target) instead of `spec.user`. The `Lock`, `Unlock` and `Logout` operations are supported for external users. Example — lock an external user for 30 minutes:
+For users of external providers of any type (LDAP, Atlassian Crowd, OIDC, SAML, GitHub, GitLab, Bitbucket Cloud), use [`spec.target`](/modules/user-authn/cr.html#useroperation-v1-spec-target) instead of `spec.user`. The `Lock`, `Unlock` and `Logout` operations are supported for external users, and `Reset2FA` is also supported for LDAP and Atlassian Crowd users. Example — lock an external user for 30 minutes:
 
 ```yaml
 apiVersion: deckhouse.io/v1
@@ -348,9 +348,12 @@ spec:
 
 ## Configuring two-factor authentication (2FA)
 
-2FA increases security by requiring a code from a TOTP authenticator application (for example, Google Authenticator) during login.
+Two-factor authentication (2FA) requires a code from a TOTP authenticator application (for example, Google Authenticator) or confirmation with a WebAuthn security key at sign-in.
+You can enable it for local users and users of LDAP and Atlassian Crowd providers.
 
-To set up 2FA, use the [`twoFactor`](/modules/user-authn/configuration.html#parameters-twofactor) field in the configuration of the `user-authn` module:
+To configure 2FA, use the [`twoFactor`](/modules/user-authn/configuration.html#parameters-twofactor) field in the `user-authn` module configuration:
+
+{% raw %}
 
 ```yaml
 apiVersion: deckhouse.io/v1alpha1
@@ -364,13 +367,140 @@ spec:
     twoFactor:
       enabled: true
       issuerName: "awesome-app"
+      providerTypes: [Local, LDAP]
 ```
+
+{% endraw %}
 
 Field description:
 
-* `enabled`: Enables or disables 2FA for all [static users](../../../../glossary.html#static-user).
-* `issuerName`: Name displayed in the authenticator application when adding an account.
+* `enabled`: Enables or disables 2FA.
+* `issuerName`: Name displayed in the authenticator application when adding an account (with `WebAuthn`, in the dialog of the browser that registers the key).
+* `methods`: The second factors: `TOTP` (the default), `WebAuthn`, or both, see [Multiple methods](#multiple-methods).
+* `require`: How two `methods` combine. Required with two methods, not allowed with one.
+* `providerTypeOverrides`: Other `methods` for one type of provider, see [Multiple methods](#multiple-methods).
+* `webAuthn`: Parameters of the `WebAuthn` method, see [Security keys](#security-keys-webauthn).
+* `providerTypes`: Provider types (default: `[Local]`) whose users have to pass the second factor: `Local` (the built-in users), `LDAP` and `Crowd`. The users of every provider of a listed type are asked for it. The OIDC, SAML, GitHub, GitLab and Bitbucket Cloud providers are not on the list. The identity provider handles the second factor for them.
 
 {% alert level="info" %}
-After enabling 2FA, each user must register in the authenticator application during their first login.
+After enabling 2FA, each user must register in the authenticator application during their first login. Until then, anyone who knows the password can register their own device, so ask the users to sign in right after you turn 2FA on.
 {% endalert %}
+
+Dex asks the user for the code (or the key) at a sign-in through a provider of a listed type, except while a browser session of Dex is valid. Sign-ins through the other providers go without it.
+Turning 2FA on for a provider type does not end the refresh tokens or the Dex browser sessions issued before. A refresh token keeps issuing tokens without the code until it expires (by default, up to `refreshTokenAbsoluteLifetime`, 4380h), and a browser session created before the change passes without the code.
+After enabling 2FA, run a [UserOperation](/modules/user-authn/cr.html#useroperation) of type `Logout` for the users of the providers of the listed types.
+
+Basic Authentication to the Kubernetes API (`enableBasicAuth` of an LDAP or Crowd provider) has no page for a code, so it is not possible for a provider of a listed type. The module refuses the settings that turn 2FA on while such a provider exists, and a provider that turns `enableBasicAuth` on while 2FA covers its type. To use 2FA together with Kubernetes API access, issue kubeconfig files through the web UI instead of using Basic Authentication.
+
+### Security keys (WebAuthn)
+
+With `methods: [WebAuthn]`, Dex asks the user to touch a security key (for example, a YubiKey) or to confirm the sign-in with the Touch ID or Windows Hello of the device, instead of entering a code. The key confirms a sign-in only for the domain it is bound to, so a fake sign-in page on another domain gets no response it can reuse.
+
+The following settings ask the users for a security key:
+
+```yaml
+apiVersion: deckhouse.io/v1alpha1
+kind: ModuleConfig
+metadata:
+  name: user-authn
+spec:
+  version: 4
+  enabled: true
+  settings:
+    twoFactor:
+      enabled: true
+      methods: [WebAuthn]
+      issuerName: "Example"
+      webAuthn:
+        rpID: example.com
+```
+
+The method works as follows:
+
+* A key is bound to the domain set by the [`rpID`](/modules/user-authn/configuration.html#parameters-twofactor-webauthn-rpid) parameter. By default, it is the domain of the Dex address (`dex.<PUBLIC_DOMAIN>`). To keep the keys through a change of `publicDomainTemplate`, set `rpID` to the stable parent domain of the Dex address, for example `example.com` for `dex.example.com`.
+  A change of `rpID`, or of `publicDomainTemplate` while `rpID` is not set, makes every registered key unusable. A user with such a key can neither sign in nor register a new one. Reset the second factor of the user with a [UserOperation](/modules/user-authn/cr.html#useroperation) of type `Reset2FA`, and the user registers a key again at the next sign-in.
+* Dex accepts a security key of any make and model and does not check which key it is.
+* The browser has to support WebAuthn.
+* The user registers the key at the first sign-in after the method is turned on, as the user of TOTP registers the application.
+  The maximum number of keys that a user can have is specified in the [`webAuthn.maxCredentials`](/modules/user-authn/configuration.html#parameters-twofactor-webauthn-maxcredentials) parameter (from 1 to 10, default: 3).
+  Lowering the limit preserves existing keys but prevents users from adding keys until their number is below the limit.
+  A user adds one with the "Add a key" button on the page that confirms a sign-in with a key, after a registered key has confirmed it.
+  Until the registration, anyone who knows the password can register their own key, so ask the users to sign in right after the switch.
+* A single key cannot be removed. If any of the keys has been lost or compromised, reset the user's `WebAuthn` method with a [`Reset2FA` operation](#account-second-factors). Until then, such a key still confirms a sign-in for whoever knows the password. The operation removes every key of the user, and the user registers the keys again at the next sign-in.
+* When the methods change, the TOTP secret and the keys the user had stay until a `Reset2FA`, so asking for a method again brings them back.
+
+### Multiple methods
+
+If two methods are specified in the `methods` parameter, the [`require`](/modules/user-authn/configuration.html#parameters-twofactor-require) parameter defines how they are combined:
+
+- If the `require` parameter is set to `Any`, the user completes one method. At the first sign-in, the user chooses and enrolls a method. At subsequent sign-ins, Dex requests an enrolled method, offering the last used method first. A user who has enrolled both methods can choose the other one. A user who has enrolled only one method cannot enroll the other during sign-in: otherwise, anyone who knows the password could add their own method. To let a user switch methods, reset the enrolled method with a `Reset2FA` operation.
+- If the `require` parameter is set to `All`, the user passes both methods, the code first and then the key. A user who has only one of them confirms the sign-in with it first and only then registers the other.
+
+The following settings let each user choose a code or a key:
+
+```yaml
+apiVersion: deckhouse.io/v1alpha1
+kind: ModuleConfig
+metadata:
+  name: user-authn
+spec:
+  version: 4
+  enabled: true
+  settings:
+    twoFactor:
+      enabled: true
+      methods: [TOTP, WebAuthn]
+      require: Any
+      webAuthn:
+        rpID: example.com
+```
+
+The `providerTypeOverrides` field sets other methods for one type of provider from `providerTypes`, for example a key for the users of the LDAP providers and a code for the local users:
+
+```yaml
+apiVersion: deckhouse.io/v1alpha1
+kind: ModuleConfig
+metadata:
+  name: user-authn
+spec:
+  version: 4
+  enabled: true
+  settings:
+    twoFactor:
+      enabled: true
+      methods: [TOTP]
+      providerTypes: [Local, LDAP, Crowd]
+      providerTypeOverrides:
+        - providerType: LDAP
+          methods: [WebAuthn]
+        - providerType: Crowd
+          methods: [TOTP, WebAuthn]
+          require: All
+      webAuthn:
+        rpID: example.com
+```
+
+A provider type without an override uses `methods` and `require`. Each type can appear only once and must be listed in `providerTypes`.
+
+### Account second factors
+
+[UserAccount](/modules/user-authn/cr.html#useraccount) shows the `methods` and `require` settings for its provider type in `status.twoFactor`.
+The `enrolled` field indicates whether the account has the required second factors. Values in `totp` and `webAuthn` show whether a TOTP secret is present and how many keys the account has, including those of methods that are no longer required. These do not count towards `enrolled`.
+
+To make a user register the second factor again, for example after losing the device, reset the user's 2FA.
+For a local user, use `d8 iam user reset2fa <USERNAME>` or a UserOperation of the `Reset2FA` type with `spec.user`. For a user of an external provider, use a UserOperation of the `Reset2FA` type with [`spec.target`](/modules/user-authn/cr.html#useroperation-v1-spec-target). Without other parameters the operation removes every method. To remove one, list it in `spec.reset2FA.methods`:
+
+```yaml
+apiVersion: deckhouse.io/v1
+kind: UserOperation
+metadata:
+  name: reset-key-jane
+spec:
+  type: Reset2FA
+  initiatorType: admin
+  user: jane
+  reset2FA:
+    methods: [WebAuthn]
+```
+
+The operation also ends the sessions of the user. Other operations, including `Lock` and `ResetPassword`, keep the second factor.
