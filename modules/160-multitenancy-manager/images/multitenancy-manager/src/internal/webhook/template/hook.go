@@ -95,8 +95,12 @@ func (v *validator) Handle(ctx context.Context, req admission.Request) admission
 			return resp
 		}
 
-		if resp := newResourcesTemplate(req, template); !resp.Allowed {
-			return resp
+		switch added, err := newResourcesTemplate(req, template); {
+		case err != nil:
+			return admission.Errored(http.StatusBadRequest, err)
+		case added:
+			warnings = append(warnings, fmt.Sprintf("the '%s' project template gets a resourcesTemplate, which is deprecated and goes away in the next release; "+
+				"describe the objects with the structured fields and manifests", template.Name))
 		}
 
 		// A template renders from its Helm text or from its structured fields and manifests, never from
@@ -294,32 +298,26 @@ func throughVersion(req admission.Request, version schema.GroupVersion) bool {
 	return kind.Group == version.Group && kind.Version == version.Version
 }
 
-// newResourcesTemplate refuses a request that gives a template a resourcesTemplate it did not have,
+// newResourcesTemplate reports a request that gives a template a resourcesTemplate it did not have,
 // through either version: a create with a non-blank one, and an update that sets one on a template
-// whose stored resourcesTemplate is blank. The field is deprecated and stays for the templates that
-// have one, which work as before: their text can be changed through either version. A create through
-// deckhouse.io/v1alpha1 is refused before this check, by the
-// d8-multitenancy-manager-v1alpha1-template-create admission policy, so a template with a Helm text
-// cannot be created at all, a backup restore or a GitOps bootstrap included. For an update, oldObject
-// is the stored template, which has the field in both versions.
-func newResourcesTemplate(req admission.Request, template *v1alpha2.ProjectTemplate) admission.Response {
+// whose stored resourcesTemplate is blank. The field is deprecated; such a request passes with a
+// warning, so that a GitOps tool or a backup restore can still create a template with a Helm text
+// until the field goes. For an update, oldObject is the stored template, which has the field in both
+// versions.
+func newResourcesTemplate(req admission.Request, template *v1alpha2.ProjectTemplate) (bool, error) {
 	if !template.Spec.HasResourcesTemplate() {
-		return admission.Allowed("")
+		return false, nil
 	}
 	if req.Operation == admissionv1.Update {
 		old := new(v1alpha2.ProjectTemplate)
 		if err := yaml.Unmarshal(req.OldObject.Raw, old); err != nil {
-			return admission.Errored(http.StatusBadRequest, fmt.Errorf("decode the old project template: %w", err))
+			return false, fmt.Errorf("decode the old project template: %w", err)
 		}
 		if old.Spec.HasResourcesTemplate() {
-			return admission.Allowed("")
+			return false, nil
 		}
 	}
-	return admission.Denied(fmt.Sprintf(
-		"the '%s' project template cannot get a new resourcesTemplate: the field is deprecated and stays only for the "+
-			"templates that have one, so describe the objects with the structured fields, and the ones no field "+
-			"describes with manifests",
-		template.Name))
+	return true, nil
 }
 
 // authorizationRuleKind finds the kind of an AuthorizationRule in a text of manifests, in YAML or in

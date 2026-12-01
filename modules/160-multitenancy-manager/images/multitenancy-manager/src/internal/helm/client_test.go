@@ -571,6 +571,43 @@ func TestHelmTextsGetWhatTheConversionLeavesInTheParameters(t *testing.T) {
 	}
 }
 
+// A text of its own may give a key of its resourceQuota parameter a meaning of its own, such as
+// requests.loadbalancers, which it turns into services.loadbalancers. The conversion lifts the key into
+// spec.quota, and the text renders its quota from it as in release 1.77; in spec.quota the key is an
+// alias of services.loadbalancers.
+func TestHelmTextGivesAQuotaKeyAMeaningOfItsOwn(t *testing.T) {
+	t.Parallel()
+
+	templates, err := parseHelmTemplates("../../helmlib")
+	require.NoError(t, err)
+	path := filepath.Join("testdata", "compat177", "loadbalancers-from-requests.yaml")
+	template, err := read[v1alpha1.ProjectTemplate](path)
+	require.NoError(t, err)
+	schemaTemplate, err := read[v1alpha2.ProjectTemplate](path)
+	require.NoError(t, err)
+
+	project := &v1alpha3.Project{}
+	project.Name = "team"
+	project.Spec.ProjectTemplateName = "loadbalancers-from-requests"
+	// the project as the conversion makes it of a v1alpha2 manifest with the quota in the parameters
+	project.Spec.Quota = corev1.ResourceList{"requests.cpu": resource.MustParse("4"), "requests.memory": resource.MustParse("8Gi"),
+		"requests.loadbalancers": resource.MustParse("10")}
+	require.NoError(t, validate.Project(project, schemaTemplate))
+	buf, err := render(templates, project, template, true)
+	require.NoError(t, err)
+	canonical, err := canonicalObjects(buf.String())
+	require.NoError(t, err)
+
+	objects := slices.Sorted(maps.Keys(canonical))
+	quota := slices.IndexFunc(objects, func(object string) bool {
+		return strings.Contains(object, "kind: ResourceQuota") && strings.Contains(object, "name: p-team")
+	})
+	require.GreaterOrEqual(t, quota, 0, "the text renders its quota: %v", objects)
+	assert.Contains(t, objects[quota], "services.loadbalancers: \"10\"")
+	assert.Contains(t, objects[quota], "requests.cpu: \"4\"")
+	assert.NotContains(t, objects[quota], "requests.loadbalancers")
+}
+
 // TestListItemsArePostRendered guards the List expansion: Helm flattens a kind: List only after the
 // post-renderer, so every item has to get the project labels and the project namespace here, or it
 // would be applied without them. A ResourceQuota inside is an object like any other.

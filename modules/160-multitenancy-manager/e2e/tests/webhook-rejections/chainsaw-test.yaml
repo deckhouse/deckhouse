@@ -348,11 +348,11 @@ spec:
             check:
               ($error != null): true
               (contains($stderr, $expected)): true
-        - description: Assert admission refuses a new Helm resourcesTemplate
+        - description: Assert admission warns of a new Helm resourcesTemplate
           script:
             bindings:
               - name: expected
-                value: 'the ''e2e-mtm-rej-tpl'' project template cannot get a new resourcesTemplate: the field is deprecated'
+                value: 'the ''e2e-mtm-rej-tpl'' project template gets a resourcesTemplate, which is deprecated and goes away in the next release'
             content: |
               kubectl create --dry-run=server -f - <<'YAML'
               apiVersion: deckhouse.io/v1alpha2
@@ -373,13 +373,13 @@ spec:
                     name: e2e-mtm
               YAML
             check:
-              ($error != null): true
+              ($error == null): true
               (contains($stderr, $expected)): true
-        - description: Assert admission refuses a create through deckhouse.io/v1alpha1
+        - description: Assert admission warns of a create through deckhouse.io/v1alpha1
           script:
             bindings:
               - name: expected
-                value: 'A ProjectTemplate is created through deckhouse.io/v1alpha2. deckhouse.io/v1alpha1 is deprecated and serves only the templates created through it.'
+                value: 'Creating a ProjectTemplate through deckhouse.io/v1alpha1 is deprecated and stops working in the next release.'
             content: |
               kubectl create --dry-run=server -f - <<'YAML'
               apiVersion: deckhouse.io/v1alpha1
@@ -400,7 +400,7 @@ spec:
                     name: e2e-mtm
               YAML
             check:
-              ($error != null): true
+              ($error == null): true
               (contains($stderr, $expected)): true
         - description: Assert admission refuses a reference to a grant policy that does not exist
           script:

@@ -376,9 +376,10 @@ func isAdminLevelRule(rule *unstructured.Unstructured) bool {
 }
 
 // coveredByProjectQuota reports whether d8-project-quota is at least as tight as a ResourceQuota of
-// the main namespace: the quota has no scopes and no scope selector, and spec.quota sets every limit
-// it has to the same value or a lower one. A quota without limits limits nothing.
+// the main namespace: the quota has no scopes and no scope selector, and d8-project-quota sets every
+// limit it has to the same value or a lower one. A quota without limits limits nothing.
 func coveredByProjectQuota(project *v1alpha3.Project, live *unstructured.Unstructured) bool {
+	projectHard := projectquota.ResourceQuotaHard(projectquota.Canonical(project.Spec.Quota))
 	quota := new(corev1.ResourceQuota)
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(live.Object, quota); err != nil {
 		return false
@@ -387,7 +388,7 @@ func coveredByProjectQuota(project *v1alpha3.Project, live *unstructured.Unstruc
 		return false
 	}
 	for name, limit := range quota.Spec.Hard {
-		own, ok := project.Spec.Quota[name]
+		own, ok := projectHard[name]
 		if !ok || own.Cmp(limit) > 0 {
 			return false
 		}

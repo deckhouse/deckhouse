@@ -97,18 +97,27 @@ func TestReconcileQuotaHoldsTheMainNamespace(t *testing.T) {
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "failing", CreationTimestamp: anHourAgo}},
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "done", Labels: map[string]string{quota.NamespaceLabel: quota.LabelEnforced}}},
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "live", CreationTimestamp: anHourAgo}},
-		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "live", Name: "app"}})
+		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "live", Name: "app"}},
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "applied", CreationTimestamp: anHourAgo}},
+		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "applied", Name: "app"}})
 	quotaOf := corev1.ResourceList{"pods": resource.MustParse("10")}
 	failing := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "failing"}, Spec: v1alpha3.ProjectSpec{Quota: quotaOf}}
 	failing.SetState(v1alpha3.ProjectStateError)
 	live := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "live"}, Spec: v1alpha3.ProjectSpec{Quota: quotaOf}}
 	live.SetState(v1alpha3.ProjectStateDeployed)
+	// in Error after its resources were applied, as a project whose template binds a role forbidden
+	// later: it runs workloads, so it is not held either
+	applied := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "applied"}, Spec: v1alpha3.ProjectSpec{Quota: quotaOf}}
+	applied.SetConditionTrue(v1alpha3.ProjectConditionProjectResourcesUpgraded)
+	applied.SetConditionFalse(v1alpha3.ProjectConditionTemplateRolesAllowed, "forbidden role")
+	applied.SetState(v1alpha3.ProjectStateError)
 
 	requireQuotaReconciled(t, m, &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "proj"}, Spec: v1alpha3.ProjectSpec{Quota: quotaOf}})
 	requireQuotaReconciled(t, m, failing)
 	requireQuotaReconciled(t, m, &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "done"}, Spec: v1alpha3.ProjectSpec{Quota: quotaOf}})
 	requireQuotaReconciled(t, m, &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "none"}})
 	requireQuotaReconciled(t, m, live)
+	requireQuotaReconciled(t, m, applied)
 
 	ns := new(corev1.Namespace)
 	require.NoError(t, c.Get(ctx, client.ObjectKey{Name: "proj"}, ns))
@@ -121,6 +130,9 @@ func TestReconcileQuotaHoldsTheMainNamespace(t *testing.T) {
 	require.NoError(t, c.Get(ctx, client.ObjectKey{Name: "live"}, ns))
 	assert.NotContains(t, ns.Labels, quota.NamespaceLabel,
 		"a deployed project with workloads that gets a quota, as on an upgrade, is not held")
+	require.NoError(t, c.Get(ctx, client.ObjectKey{Name: "applied"}, ns))
+	assert.NotContains(t, ns.Labels, quota.NamespaceLabel,
+		"a project in Error whose resources were applied runs workloads and is not held")
 }
 
 // Clearing spec.quota deletes the ProjectQuotaStatus of the project, whoever made it.

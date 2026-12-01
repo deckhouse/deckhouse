@@ -54,6 +54,9 @@ type Namespace struct {
 	Labelled bool
 	// Problem is why the controller could not set the quota up in the namespace, empty when it could.
 	Problem string
+	// Refused are the limits of the quota that ResourceQuotaHard kept and the API server refused, which
+	// the controller left out of the d8-project-quota of the namespace.
+	Refused []Refusal
 }
 
 // AllCalculated reports whether every namespace has its quota calculated.
@@ -218,7 +221,10 @@ func overshootMessage(message, previous string) string {
 
 // EnforcedInput is what the Enforced condition depends on.
 type EnforcedInput struct {
-	Config    Config
+	Config Config
+	// Refused are the keys the API server would refuse in a ResourceQuota, which the d8-project-quota
+	// ResourceQuota objects leave out (see ResourceQuotaRefusals).
+	Refused   []Refusal
 	NotServed []string
 	// NotCounted are keys of a family the ledger does not count, as its module is disabled.
 	NotCounted []string
@@ -230,6 +236,15 @@ type EnforcedInput struct {
 func EnforcedCondition(in EnforcedInput) metav1.Condition {
 	condition := func(reason, message string) metav1.Condition {
 		return metav1.Condition{Type: v1alpha1.ProjectQuotaConditionEnforced, Status: metav1.ConditionFalse, Reason: reason, Message: message}
+	}
+	rollout := rolloutMessage(in.Namespaces)
+	if refused := RefusedKeys(in.Refused, in.Namespaces); len(refused) > 0 {
+		// first: the keys are left out wherever the quota applies, and only the quota can change that
+		message := KeyNotAdmittedMessage(refused)
+		if rollout != "" {
+			message += " " + rollout
+		}
+		return condition(v1alpha1.ProjectQuotaReasonKeyNotAdmitted, message)
 	}
 	switch {
 	case !in.Config.ControlPlaneManaged:
@@ -258,8 +273,18 @@ func EnforcedCondition(in EnforcedInput) metav1.Condition {
 			"Nothing counts these keys because the module that serves their resources is disabled: "+strings.Join(in.NotCounted, ", ")+".")
 	}
 
+	if rollout != "" {
+		return condition(v1alpha1.ProjectQuotaReasonKeyRollout, rollout)
+	}
+	return metav1.Condition{Type: v1alpha1.ProjectQuotaConditionEnforced, Status: metav1.ConditionTrue, Reason: v1alpha1.ProjectQuotaReasonEnforced,
+		Message: "The quota applies in every namespace of the project."}
+}
+
+// rolloutMessage says in which namespaces the quota is not applied yet, empty when it is applied in
+// every one.
+func rolloutMessage(namespaces []Namespace) string {
 	var pending, problems []string
-	for _, ns := range in.Namespaces {
+	for _, ns := range namespaces {
 		if !ns.Calculated || !ns.Labelled {
 			pending = append(pending, ns.Name)
 		}
@@ -267,22 +292,58 @@ func EnforcedCondition(in EnforcedInput) metav1.Condition {
 			problems = append(problems, ns.Name+": "+ns.Problem)
 		}
 	}
-	if len(pending) > 0 {
-		slices.Sort(pending)
-		slices.Sort(problems)
-		shown := pending[:min(rolloutNamespacesShown, len(pending))]
-		message := "The quota is not applied yet in " + strings.Join(shown, ", ")
-		if len(pending) > len(shown) {
-			message += fmt.Sprintf(" and %d more namespaces", len(pending)-len(shown))
-		}
-		message += ": their d8-project-quota ResourceQuota is not there or not calculated with every limit of the quota yet."
-		if len(problems) > 0 {
-			message += " The controller fails to set it up in " + strings.Join(problems[:min(rolloutNamespacesShown, len(problems))], "; ") + "."
-		}
-		return condition(v1alpha1.ProjectQuotaReasonKeyRollout, message)
+	if len(pending) == 0 {
+		return ""
 	}
-	return metav1.Condition{Type: v1alpha1.ProjectQuotaConditionEnforced, Status: metav1.ConditionTrue, Reason: v1alpha1.ProjectQuotaReasonEnforced,
-		Message: "The quota applies in every namespace of the project."}
+	slices.Sort(pending)
+	slices.Sort(problems)
+	shown := pending[:min(rolloutNamespacesShown, len(pending))]
+	message := "The quota is not applied yet in " + strings.Join(shown, ", ")
+	if len(pending) > len(shown) {
+		message += fmt.Sprintf(" and %d more namespaces", len(pending)-len(shown))
+	}
+	message += ": their d8-project-quota ResourceQuota is not there or not calculated with every limit of the quota yet."
+	if len(problems) > 0 {
+		message += " The controller fails to set it up in " + strings.Join(problems[:min(rolloutNamespacesShown, len(problems))], "; ") + "."
+	}
+	return message
+}
+
+// KeyNotAdmittedMessage says which keys of the quota the d8-project-quota ResourceQuota objects leave out
+// and why (see RefusedKeys).
+func KeyNotAdmittedMessage(refused []Refusal) string {
+	parts := make([]string, 0, len(refused))
+	for _, refusal := range refused {
+		parts = append(parts, string(refusal.Key)+": "+refusal.Reason)
+	}
+	return "The d8-project-quota ResourceQuota objects leave out keys that a ResourceQuota does not accept, so the project quota does not limit them: " +
+		strings.Join(parts, "; ") + "."
+}
+
+// RefusedKeys returns, sorted by key, the keys of the quota that no d8-project-quota holds: refused,
+// the ones the API server would refuse (ResourceQuotaRefusals), and the ones it refused in some
+// namespace, each key once.
+func RefusedKeys(refused []Refusal, namespaces []Namespace) []Refusal {
+	seen := map[corev1.ResourceName]bool{}
+	var out []Refusal
+	add := func(refusal Refusal) {
+		if !seen[refusal.Key] {
+			seen[refusal.Key] = true
+			out = append(out, refusal)
+		}
+	}
+	for _, refusal := range refused {
+		add(refusal)
+	}
+	sorted := slices.Clone(namespaces)
+	slices.SortFunc(sorted, func(a, b Namespace) int { return strings.Compare(a.Name, b.Name) })
+	for _, ns := range sorted {
+		for _, refusal := range ns.Refused {
+			add(Refusal{Key: refusal.Key, Reason: "the API server refused it in the " + ns.Name + " namespace: " + refusal.Reason})
+		}
+	}
+	slices.SortFunc(out, func(a, b Refusal) int { return strings.Compare(string(a.Key), string(b.Key)) })
+	return out
 }
 
 // WriteDue tells whether the status should be written now and, when only the usage moved too little

@@ -446,12 +446,10 @@ spec:
   validationActions: [Deny, Audit]
 ---
 # ProjectTemplate deckhouse.io/v1alpha1 is deprecated, and it is served for the templates created
-# through it: they are still read, changed and deleted through it. A new template is created through
-# deckhouse.io/v1alpha2, which cannot give a template a new resourcesTemplate (the template webhook
-# refuses it), so no new template renders from a Helm text, short of the requesters the template
-# webhook skips, system:sudouser among them. A backup restore or a GitOps bootstrap of a template with
-# a Helm text is refused through either version; the template has to move to the structured fields and
-# manifests first. Nobody is exempt here: the controller and Deckhouse write templates through
+# through it: they are still read, changed and deleted through it. A create through it passes with a
+# warning, as a new resourcesTemplate through deckhouse.io/v1alpha2 does (the template webhook warns of
+# it), so a backup restore or a GitOps bootstrap of a template with a Helm text keeps working until
+# the field is removed. Nobody is exempt here: the controller and Deckhouse write templates through
 # deckhouse.io/v1alpha2.
 #
 # matchPolicy: Exact keeps the requests through deckhouse.io/v1alpha2 out. With Equivalent, the API
@@ -473,7 +471,7 @@ spec:
   validations:
     - expression: 'false'
       reason: Forbidden
-      message: 'A ProjectTemplate is created through deckhouse.io/v1alpha2. deckhouse.io/v1alpha1 is deprecated and serves only the templates created through it. Describe the objects of a new template with the structured fields and manifests of deckhouse.io/v1alpha2.'
+      message: 'Creating a ProjectTemplate through deckhouse.io/v1alpha1 is deprecated and stops working in the next release. Create templates through deckhouse.io/v1alpha2 and describe their objects with the structured fields and manifests.'
 ---
 apiVersion: {{ include "helm_lib_get_api_version_by_kind" (list . "ValidatingAdmissionPolicyBinding") }}
 kind: ValidatingAdmissionPolicyBinding
@@ -482,5 +480,5 @@ metadata:
   {{- include "helm_lib_module_labels" (list . (dict "app" "multitenancy-manager") ) | nindent 2 }}
 spec:
   policyName: {{ $policyName }}-v1alpha1-template-create
-  validationActions: [Deny, Audit]
+  validationActions: [Warn, Audit]
 {{- end }}

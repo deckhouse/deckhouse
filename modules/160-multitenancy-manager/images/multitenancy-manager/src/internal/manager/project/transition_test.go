@@ -685,6 +685,30 @@ func TestReplacedByStandardFields(t *testing.T) {
 		"nothing else is replaced")
 }
 
+// The quota of a template that turns requests.loadbalancers into services.loadbalancers is covered by
+// a spec.quota that holds the alias: d8-project-quota has services.loadbalancers. A key a
+// ResourceQuota does not accept covers nothing, as d8-project-quota leaves it out.
+func TestReplacedByStandardFieldsWithTheAliasOfLoadBalancers(t *testing.T) {
+	project := helmProject()
+	project.Spec.Quota = corev1.ResourceList{"requests.cpu": resource.MustParse("2"), "requests.loadbalancers": resource.MustParse("3"),
+		"requests.widgets": resource.MustParse("5")}
+	administrators := handoverAdministrators(project, helmTextRevision())
+	quota := func(hard corev1.ResourceList) *unstructured.Unstructured {
+		object, err := runtime.DefaultUnstructuredConverter.ToUnstructured(liveQuota(hard))
+		require.NoError(t, err)
+		live := &unstructured.Unstructured{Object: object}
+		live.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("ResourceQuota"))
+		return live
+	}
+	key := func(live *unstructured.Unstructured) releaseKey {
+		return releaseKey{kind: "ResourceQuota", namespace: live.GetNamespace(), name: live.GetName()}
+	}
+	covered := quota(corev1.ResourceList{"requests.cpu": resource.MustParse("2"), "services.loadbalancers": resource.MustParse("3")})
+	assert.True(t, replacedByStandardFields(project, key(covered), covered, administrators))
+	refused := quota(corev1.ResourceList{"requests.cpu": resource.MustParse("2"), "requests.widgets": resource.MustParse("5")})
+	assert.False(t, replacedByStandardFields(project, key(refused), refused, administrators))
+}
+
 // assertKeptForHandover checks that the object is kept for the handover: the upgrade keeps it, and
 // the cleanup deletes it once its replacement works.
 func assertKeptForHandover(t *testing.T, c client.Client, object client.Object) {

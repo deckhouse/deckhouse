@@ -409,7 +409,7 @@ var _ = Describe("Module :: multitenancy-manager :: helm template :: v1alpha1 te
 		renderPolicies(hec)
 	})
 
-	It("refuses every create of a ProjectTemplate through deckhouse.io/v1alpha1 and nothing else", func() {
+	It("warns of every create of a ProjectTemplate through deckhouse.io/v1alpha1 and of nothing else", func() {
 		Expect(hec.RenderError).ShouldNot(HaveOccurred())
 
 		policy := hec.KubernetesGlobalResource("ValidatingAdmissionPolicy", v1alpha1TemplateCreatePolicy)
@@ -424,7 +424,8 @@ var _ = Describe("Module :: multitenancy-manager :: helm template :: v1alpha1 te
 		binding := hec.KubernetesGlobalResource("ValidatingAdmissionPolicyBinding", v1alpha1TemplateCreatePolicy)
 		Expect(binding.Exists()).To(BeTrue())
 		Expect(binding.Field("spec.policyName").String()).To(Equal(v1alpha1TemplateCreatePolicy))
-		Expect(binding.Field("spec.validationActions").String()).To(MatchJSON(`["Deny","Audit"]`))
+		// a warning, not a refusal: a GitOps tool or a backup restore still creates a template through it
+		Expect(binding.Field("spec.validationActions").String()).To(MatchJSON(`["Warn","Audit"]`))
 
 		compiled := compileRenderedPolicy(policy.ToYaml())
 		template := bindingKind{
@@ -435,7 +436,8 @@ var _ = Describe("Module :: multitenancy-manager :: helm template :: v1alpha1 te
 			allowed, message, err := compiled.validate(template, admission.Create, username, nil, nil)
 			Expect(err).ToNot(HaveOccurred(), username)
 			Expect(allowed).To(BeFalse(), username)
-			Expect(message).To(HavePrefix("A ProjectTemplate is created through deckhouse.io/v1alpha2."), username)
+			Expect(message).To(Equal("Creating a ProjectTemplate through deckhouse.io/v1alpha1 is deprecated and stops working in the next release. "+
+				"Create templates through deckhouse.io/v1alpha2 and describe their objects with the structured fields and manifests."), username)
 		}
 	})
 })
