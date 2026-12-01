@@ -53,6 +53,10 @@ func (s *syncer) syncModules(ctx context.Context) error {
 	// the released modules the passes below place; syncModuleConfigs gives them their channel
 	s.placed = make(map[string]bool)
 
+	if err := s.deleteUnresolvableModules(ctx); err != nil {
+		return fmt.Errorf("delete unresolvable modules: %w", err)
+	}
+
 	if err := s.syncDeployedModules(ctx); err != nil {
 		return fmt.Errorf("sync deployed modules: %w", err)
 	}
@@ -67,10 +71,6 @@ func (s *syncer) syncModules(ctx context.Context) error {
 
 	if err := s.syncDevModules(ctx); err != nil {
 		return fmt.Errorf("sync dev modules: %w", err)
-	}
-
-	if err := s.deleteUnresolvableModules(ctx); err != nil {
-		return fmt.Errorf("delete unresolvable modules: %w", err)
 	}
 
 	if err := s.syncModuleConfigs(ctx); err != nil {
@@ -690,10 +690,9 @@ func applyModuleConfig(module *v1beta1.Module, config *v1alpha1.ModuleConfig) {
 	module.Spec.Maintenance = config.Spec.Maintenance
 }
 
-// deleteUnresolvableModules deletes the modules no pass above placed and that name no package: no
-// repository and no version, left by the old module stack for a module never downloaded. Nothing
-// can install one, and the schema rejects every write to it (packageVersion is required), so the
-// Module controller would fail on it forever. The global and the embedded modules are never touched.
+// deleteUnresolvableModules deletes the modules the old module stack left without a package: no
+// repository and no version. It runs before the passes that place modules, so a shipped or released
+// module is recreated with its coordinates, and one never downloaded is gone: nothing can install it.
 func (s *syncer) deleteUnresolvableModules(ctx context.Context) error {
 	modules := new(v1beta1.ModuleList)
 	if err := s.reader.List(ctx, modules); err != nil {
@@ -702,7 +701,7 @@ func (s *syncer) deleteUnresolvableModules(ctx context.Context) error {
 
 	for i := range modules.Items {
 		module := &modules.Items[i]
-		if module.Name == packageNameGlobal || module.IsEmbedded() ||
+		if module.Name == packageNameGlobal ||
 			module.Spec.PackageRepositoryName != "" || module.Spec.PackageVersion != "" {
 			continue
 		}

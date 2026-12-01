@@ -368,6 +368,25 @@ func TestDeleteUnresolvableModules(t *testing.T) {
 		assert.Equal(t, []string{"echo", "pinned"}, listModuleNamesExceptGlobal(t, cl))
 	})
 
+	t.Run("a module the old stack left for a shipped module is recreated as embedded", func(t *testing.T) {
+		dir := t.TempDir()
+		writeModuleYAML(t, filepath.Join(dir, "900-echo"), "name: echo\n")
+
+		legacy := &v1beta1.Module{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:   "echo",
+				Labels: map[string]string{"modules.deckhouse.io/embedded": "true"},
+			},
+		}
+
+		s, cl := newTestSyncer(t, "v1.80.0", dir, legacy)
+		require.NoError(t, s.sync(ctx))
+
+		module := getModule(t, cl, "echo")
+		assert.True(t, module.IsEmbedded())
+		assert.Equal(t, "v1.80.0", module.Spec.PackageVersion)
+	})
+
 	t.Run("an embedded module is kept", func(t *testing.T) {
 		embedded := &v1beta1.Module{
 			ObjectMeta: metav1.ObjectMeta{Name: "shipped"},
