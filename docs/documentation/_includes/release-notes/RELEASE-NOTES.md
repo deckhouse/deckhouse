@@ -73,6 +73,9 @@ Perform the checks and actions that apply to your configuration so that componen
 
 Check firewall rules, NetworkPolicy objects, and proxy settings:
 
+- Updated the information on the ["Network interaction between platform components"](https://deckhouse.io/products/kubernetes-platform/documentation/v1.78/reference/network_interaction.html) page.
+  The changes are listed in ["Platform network ports"](#platform-network-ports).
+
 - If traffic to master nodes is restricted by a firewall, open ports `4281/TCP` and `4283/TCP` for the container registry instead of `5001` and `5003`. For details, see [container registry ports](#release-1-78-registry-ports).
 
 - If traffic in the DexAuthenticator namespace is restricted by a NetworkPolicy, allow traffic from DexAuthenticator to the `revocation-feed` service (`user-authn-controller` pods, port `8443/TCP`) in the `d8-user-authn` namespace. For details, see [DexAuthenticator requests to `revocation-feed`](#release-1-78-revocation-feed).
@@ -512,7 +515,7 @@ Changes in the access of applications and external systems to the Kubernetes API
 
 - <a id="release-1-78-kubeconfig-token-exchange"></a>kubeconfig clients can no longer exchange tokens of an external provider for Dex tokens.
 
-- <a id="release-1-78-legacy-token-exchange"></a>Token exchange through DexProvider is deprecated. In existing clusters that have a DexClient with the `dexclient.deckhouse.io/allow-access-to-kubernetes` annotation, the exchange through OIDC and GitLab DexProvider objects stays enabled with the `spec.tokenExchange.enabled` parameter, and it can only be disabled. When a token has been exchanged through a DexProvider during the last 24 hours, the [D8UserAuthnDexProviderTokenExchangeDeprecated](https://deckhouse.io/products/kubernetes-platform/documentation/v1.78/reference/alerts.html#user-authn-d8userauthndexprovidertokenexchangedeprecated) alert fires. Move the exchange to TokenExchangeProvider before this feature is removed after the next LTS release. The restriction for kubeconfig clients is already in effect in 1.78 regardless of the DexProvider setting. For details, see [TokenExchangeProvider](#release-1-78-token-exchange).
+- <a id="release-1-78-legacy-token-exchange"></a>Token exchange through DexProvider is deprecated. In existing clusters that have a DexClient with the `dexclient.deckhouse.io/allow-access-to-kubernetes` annotation, the exchange through OIDC and GitLab DexProvider objects stays enabled with the `spec.tokenExchange.enabled` parameter, and it can only be disabled. When a token has been exchanged through a DexProvider during the last 24 hours, the [D8UserAuthnDexProviderTokenExchangeDeprecated](https://deckhouse.io/products/kubernetes-platform/documentation/v1.78/reference/alerts.html#user-authn-d8userauthndexprovidertokenexchangedeprecated) alert fires. Migrate to TokenExchangeProvider before support for the deprecated token exchange mechanism is removed in a future release. The restriction for kubeconfig clients is already in effect in 1.78 regardless of the DexProvider setting. For details, see [TokenExchangeProvider](#release-1-78-token-exchange).
 
 ##### Authentication for applications
 
@@ -625,7 +628,45 @@ Changes in the [`cert-manager`](https://deckhouse.io/modules/cert-manager/v1.78/
 
 #### Network and cross-cluster communication {#release-1-78-network}
 
-Changes in the publishing of system interfaces, Istio, and pod communication between clusters.
+Changes in platform network ports, the publishing of system interfaces, Istio, and pod communication between clusters.
+
+##### Platform network ports
+
+Updated the list of [network ports used by the platform](https://deckhouse.io/products/kubernetes-platform/documentation/v1.78/reference/network_interaction.html).
+
+- Added entries:
+
+  - `4102/TCP`: API of the `virt-synchronization-controller` component of the `virtualization` module for synchronizing VM migration state between clusters.
+    Used only when the `Peering` feature gate is enabled; nodes of the other cluster connect to this port.
+  - `4103/TCP`: Health check of the `virt-synchronization-controller` component of the `virtualization` module. Used only when the `Peering` feature gate is enabled.
+  - `4233/TCP`: Metrics of the authorization webhook of the `user-authz` module.
+  - `4243/TCP`: Metrics of the authorization webhook of the `user-authz` module (a local port on `127.0.0.1` accessed by `kube-rbac-proxy`).
+    The port is occupied on every master node, but carries no traffic between nodes and requires no firewall rule.
+  - `4250/TCP`: Metrics of the `fencing-agent` components of the `node-manager` module.
+    The port is occupied on every cluster node if [fencing](../glossary.html#fencing) is enabled for at least one node group. The agent also serves health probes on this port on `127.0.0.1`.
+  - `4271/TCP`: Metrics of the `fencing-controller` component of the `node-manager` module on master nodes. The controller also serves health probes on this port on `127.0.0.1`.
+  - `4281/TCP`: Storage of the `registry` module: image replication between master nodes and reads by `registry-packages-proxy` on a master node that does not yet have `registry-agent`.
+    Also used for image pulls by `registry-agent` on all nodes and reads by `terraform-manager` pods from the pod network in air-gapped clusters.
+  - `4283/TCP`: Publishing images to the `registry` module storage through the `registry-push` Ingress (`d8 mirror push`). Nodes running the Ingress controller connect to this port.
+  - `4294/TCP`: CNI Cilium ClusterMesh etcd on control plane nodes. The `kvstoremesh` component on control plane nodes of peer clusters connects to this port.
+  - `5001/TCP`: Local port of `registry-agent` on `127.0.0.1`, through which the container runtime and Deckhouse Platform pull images.
+    The port is occupied on every node, but carries no traffic between nodes and requires no firewall rule.
+  - `5002/TCP`: Metrics and debugging of the `registry` module storage.
+  - `5004/TCP`: Internal upstream of the `registry` module storage.
+  - `5051/TCP`: Token service of the `registry` module storage.
+    Ports `5002/TCP`, `5004/TCP`, and `5051/TCP` are occupied on `127.0.0.1` of every master node. They carry no traffic between nodes and require no firewall rules.
+  - `8500/TCP` and `8500/UDP`: State exchange between the `fencing-agent` components of the `node-manager` module using the memberlist protocol.
+    If [fencing](../glossary.html#fencing) is enabled for at least one node group, both ports must be open between the InternalIP addresses of all cluster nodes. If the second fencing network (SystemNetwork) is configured, also open `8500/UDP` between the addresses on that network.
+  - `50000/TCP`: Passing the Deckhouse Engine node configuration from `dhctl` or `d8 node add` and accessing the node maintenance portal.
+    Access is needed from the host running the utility. The installer does not verify who provides the configuration, so allow access only from a trusted network.
+  - `50001/TCP`: Passing cluster access to `dhctl` when installing the first Deckhouse Engine master nodes. Access is needed only during their installation, from the host running `dhctl`.
+
+- Removed entries:
+
+  - `4105/TCP`: Liveness and readiness probes of the `vm-route-forge` component of the `virtualization` module.
+  - `4107/TCP`: gRPC liveness and readiness probes of the `virtualization-dra` component of the `virtualization` module.
+  - `5001/TCP`: Image transfer between nodes by the `registry` module. The port was used for this purpose in Deckhouse Platform 1.75–1.77; starting with version 1.78, storage traffic between nodes uses `4281/TCP` and `4283/TCP`.
+    The local `registry-agent` port on `127.0.0.1:5001` is retained.
 
 ##### Publishing system interfaces
 
@@ -851,6 +892,9 @@ The full list of changes is available in the [changelog for version 1.78](https:
 - The `monitoring-kubernetes-control-plane` module has been merged into the `control-plane-manager` module.
   Monitoring of control plane components is now performed by the `control-plane-manager` module.
 
+- The information on the ["Network interaction of the platform components"](https://deckhouse.io/products/kubernetes-platform/documentation/v1.77/reference/network_interaction.html) page has been updated.
+  The changes are listed in ["Network subsystem"](#network-subsystem).
+
 ### Deckhouse subsystem
 
 - A policy has been added to the [`deckhouse`](https://deckhouse.io/modules/deckhouse/v1.77/) module that prevents non-system users from setting or modifying the `heritage` label.
@@ -1064,6 +1108,38 @@ The full list of changes is available in the [changelog for version 1.78](https:
   If both the annotation and the `spec.loadBalancerIP` field are specified, the annotation takes precedence.
 
 ### Network subsystem
+
+- Updated the list of [network ports used by the platform](https://deckhouse.io/products/kubernetes-platform/documentation/v1.77/reference/network_interaction.html).
+
+  - Added entries:
+
+    - `4217/TCP`: Metrics of the `storage-status` module agent.
+    - `4264/TCP`: Health check of the `safe-updater` component of the `node-local-dns` module.
+    - `4265/TCP`: Profiling of the `safe-updater` component of the `node-local-dns` module using pprof.
+    - `4266/TCP`: Metrics of the CSI controller of the `csi-scsi-generic` module.
+    - `4267/TCP`: Metrics of the CSI node agents of the `csi-scsi-generic` module.
+    - `4268/TCP`: Metrics of the CSI node agents of the `sds-replicated-volume` module.
+    - `4273/TCP`: DRBD metrics of the `sds-replicated-volume` module agent.
+    - `4274/TCP`: DRBD metrics of the `sds-replicated-volume` module agent (the port to which the proxy forwards requests).
+    - `4275/TCP`: Health check of the `agent` component of the `sdn` module.
+    - `4276/TCP`: Metrics of the Permission Browser API server of the `user-authz` module.
+    - `4278/TCP`: Health checks of the CSI node agents of the `csi-mind-ustor` module.
+    - `4279/TCP`: Health check of the CSI controller of the `csi-hitachi` module.
+    - `4282/TCP`: Downloading the `rpp-get` utility from `registry-packages-proxy`.
+    - `4284/TCP`: Metrics of the `registry` module storage (a local port on `127.0.0.1` accessed by `kube-rbac-proxy`).
+      The port is occupied on every master node, but carries no traffic between nodes and requires no firewall rule.
+    - `4285/TCP`: Metrics of the `registry` module storage.
+    - `4290/TCP`: Webhook handler of the `node-controller` component of the `node-manager` module.
+    - `4291/TCP`: Metrics of the `node-controller` component of the `node-manager` module.
+    - `4292/TCP`: Health check of the `node-controller` component of the `node-manager` module.
+    - `4296/TCP`: Metrics of the `control-plane-manager` component.
+
+  - Removed entries:
+
+    - `4250/TCP`: Health check of the CSI controller of the `sds-local-volume` module.
+    - `4271/TCP`: Health check of the CSI controller of the `sds-replicated-volume` module.
+    - `4272/TCP`: Metrics of the CSI controller of the `sds-replicated-volume` module.
+    - `4294/TCP`: Metrics of `ipv4-options-guard` in the agents of the `cni-flannel` and `cni-simple-bridge` modules.
 
 - Changes in the [`istio`](https://deckhouse.io/modules/istio/v1.77/) module:
 

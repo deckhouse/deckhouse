@@ -73,6 +73,9 @@
 
 Проверьте правила файрволов, NetworkPolicy и настройки прокси:
 
+- Обновлены данные [на странице «Сетевое взаимодействие компонентов платформы»](https://deckhouse.ru/products/kubernetes-platform/documentation/v1.78/reference/network_interaction.html).
+  Перечень изменений приведён [в подразделе «Сетевые порты платформы»](#сетевые-порты-платформы).
+
 - Если трафик к master-узлам ограничен файрволом, откройте для хранилища образов registry порты `4281/TCP` и `4283/TCP` вместо `5001` и `5003`. Подробнее — [о портах хранилища образов](#release-1-78-registry-ports).
 
 - Если в неймспейсе DexAuthenticator трафик ограничен NetworkPolicy, разрешите трафик от DexAuthenticator к сервису `revocation-feed` (поды `user-authn-controller`, порт `8443/TCP`) в неймспейсе `d8-user-authn`. Подробнее — [об обращении DexAuthenticator к `revocation-feed`](#release-1-78-revocation-feed).
@@ -512,7 +515,7 @@ Deckhouse Engine — гипервизор первого типа для узл�
 
 - <a id="release-1-78-kubeconfig-token-exchange"></a>Клиенты kubeconfig больше не могут обменивать токены внешнего провайдера на токены Dex.
 
-- <a id="release-1-78-legacy-token-exchange"></a>Обмен токенов через DexProvider устарел. В существующих кластерах с DexClient с аннотацией `dexclient.deckhouse.io/allow-access-to-kubernetes` обмен через OIDC- и GitLab-DexProvider остаётся включённым параметром `spec.tokenExchange.enabled`, его можно только выключить. Если за последние 24 часа токен обменивался через DexProvider, срабатывает алерт [D8UserAuthnDexProviderTokenExchangeDeprecated](https://deckhouse.ru/products/kubernetes-platform/documentation/v1.78/reference/alerts.html#user-authn-d8userauthndexprovidertokenexchangedeprecated). Переведите обмен на TokenExchangeProvider до удаления этой возможности после следующего LTS-релиза. Ограничение клиентов kubeconfig действует уже в 1.78 независимо от настройки DexProvider. Подробнее — [о TokenExchangeProvider](#release-1-78-token-exchange).
+- <a id="release-1-78-legacy-token-exchange"></a>Обмен токенов через DexProvider устарел. В существующих кластерах с DexClient с аннотацией `dexclient.deckhouse.io/allow-access-to-kubernetes` обмен через OIDC- и GitLab-DexProvider остаётся включённым параметром `spec.tokenExchange.enabled`, его можно только выключить. Если за последние 24 часа токен обменивался через DexProvider, срабатывает алерт [D8UserAuthnDexProviderTokenExchangeDeprecated](https://deckhouse.ru/products/kubernetes-platform/documentation/v1.78/reference/alerts.html#user-authn-d8userauthndexprovidertokenexchangedeprecated). Перейдите на использование TokenExchangeProvider до удаления поддержки устаревшего механизма обмена токенов в одном из следующих релизов. Ограничение клиентов kubeconfig действует уже в 1.78 независимо от настройки DexProvider. Подробнее — [о TokenExchangeProvider](#release-1-78-token-exchange).
 
 ##### Аутентификация для приложений
 
@@ -625,7 +628,45 @@ Deckhouse Engine — гипервизор первого типа для узл�
 
 #### Сеть и межкластерное взаимодействие {#release-1-78-network}
 
-Изменения в публикации системных интерфейсов, Istio и взаимодействии подов между кластерами.
+Изменения в сетевых портах платформы, публикации системных интерфейсов, Istio и взаимодействии подов между кластерами.
+
+##### Сетевые порты платформы
+
+Обновлён состав [сетевых портов, используемых платформой](https://deckhouse.ru/products/kubernetes-platform/documentation/v1.78/reference/network_interaction.html).
+
+- Добавлены записи:
+
+  - `4102/TCP` — API компонента `virt-synchronization-controller` модуля `virtualization` для синхронизации состояния миграции ВМ между кластерами.
+    Используется только при включённом feature gate `Peering`; к порту подключаются узлы другого кластера;
+  - `4103/TCP` — проверка работоспособности компонента `virt-synchronization-controller` модуля `virtualization`. Используется только при включённом feature gate `Peering`;
+  - `4233/TCP` — метрики вебхука авторизации модуля `user-authz`;
+  - `4243/TCP` — метрики вебхука авторизации модуля `user-authz` (локальный порт на `127.0.0.1`, к которому обращается `kube-rbac-proxy`).
+    Порт занят на каждом master-узле, но трафик между узлами через него не идёт и правило файрвола для него не требуется;
+  - `4250/TCP` — метрики компонентов `fencing-agent` модуля `node-manager`.
+    Порт занят на каждом узле кластера, если [fencing](../glossary.html#fencing) включён хотя бы на одной группе узлов. На этом же порту агент отвечает на пробы работоспособности на `127.0.0.1`;
+  - `4271/TCP` — метрики компонента `fencing-controller` модуля `node-manager` на master-узлах. На этом же порту контроллер отвечает на пробы работоспособности на `127.0.0.1`;
+  - `4281/TCP` — хранилище модуля `registry`: репликация образов между master-узлами и чтение компонентом `registry-packages-proxy` на master-узле, где ещё нет `registry-agent`.
+    Также используется для загрузки образов агентами `registry-agent` всех узлов и чтения подами `terraform-manager` из сети подов в кластерах в закрытом окружении;
+  - `4283/TCP` — публикация образов в хранилище модуля `registry` через Ingress `registry-push` (`d8 mirror push`). К порту подключаются узлы, на которых работает Ingress-контроллер;
+  - `4294/TCP` — etcd ClusterMesh CNI Cilium на узлах control plane. К порту подключается компонент `kvstoremesh` с узлов control plane соседних кластеров;
+  - `5001/TCP` — локальный порт агента `registry-agent` на `127.0.0.1`, через который образы загружают container runtime и Deckhouse Platform.
+    Порт занят на каждом узле, но трафик между узлами через него не идёт и правило файрвола для него не требуется;
+  - `5002/TCP` — метрики и отладка хранилища модуля `registry`;
+  - `5004/TCP` — внутренний upstream хранилища модуля `registry`;
+  - `5051/TCP` — сервис токенов хранилища модуля `registry`.
+    Порты `5002/TCP`, `5004/TCP` и `5051/TCP` заняты на `127.0.0.1` каждого master-узла. Трафик между узлами через них не идёт и правила файрвола для них не требуются;
+  - `8500/TCP` и `8500/UDP` — обмен состоянием между компонентами `fencing-agent` модуля `node-manager` по протоколу memberlist.
+    Если [fencing](../glossary.html#fencing) включён хотя бы на одной группе узлов, оба порта должны быть открыты между InternalIP-адресами всех узлов кластера. Если задана вторая сеть fencing (SystemNetwork), откройте также `8500/UDP` между адресами этой сети;
+  - `50000/TCP` — передача конфигурации узла Deckhouse Engine из `dhctl` или `d8 node add` и портал обслуживания узла.
+    Доступ нужен с хоста, где запускается утилита. Установщик не проверяет, кто передаёт конфигурацию, поэтому разрешайте доступ только из доверенной сети;
+  - `50001/TCP` — передача доступа к кластеру в `dhctl` при установке первых master-узлов Deckhouse Engine. Доступ нужен только при их установке, с хоста, где запускается `dhctl`.
+
+- Удалены записи:
+
+  - `4105/TCP` — пробы liveness и readiness компонента `vm-route-forge` модуля `virtualization`;
+  - `4107/TCP` — gRPC-пробы liveness и readiness компонента `virtualization-dra` модуля `virtualization`;
+  - `5001/TCP` — передача образов между узлами модулем `registry`. Порт использовался для этого в Deckhouse Platform 1.75–1.77; начиная с версии 1.78 межузловой трафик хранилища использует `4281/TCP` и `4283/TCP`.
+    Локальный порт `registry-agent` на `127.0.0.1:5001` сохраняется.
 
 ##### Публикация системных интерфейсов
 
@@ -848,6 +889,9 @@ ClusterMesh в модуле `cni-cilium` (доступен в редакциях
 - Модуль `monitoring-kubernetes-control-plane` был объединён с модулем `control-plane-manager`.
   Мониторинг компонентов control plane теперь осуществляется модулем `control-plane-manager`.
 
+- Обновлены данные [на странице «Сетевое взаимодействие компонентов платформы»](https://deckhouse.ru/products/kubernetes-platform/documentation/v1.77/reference/network_interaction.html).
+  Перечень изменений приведён [в разделе «Подсистема Network»](#подсистема-network).
+
 ### Подсистема Deckhouse
 
 - [В модуль `deckhouse`](https://deckhouse.ru/modules/deckhouse/v1.77/) добавлена политика,
@@ -1069,6 +1113,38 @@ ClusterMesh в модуле `cni-cilium` (доступен в редакциях
   Если одновременно указаны аннотация и поле `spec.loadBalancerIP`, приоритет имеет аннотация.
 
 ### Подсистема Network
+
+- Обновлён состав [сетевых портов, используемых платформой](https://deckhouse.ru/products/kubernetes-platform/documentation/v1.77/reference/network_interaction.html).
+
+  - Добавлены записи:
+
+    - `4217/TCP` — метрики агента модуля `storage-status`;
+    - `4264/TCP` — проверка работоспособности компонента `safe-updater` модуля `node-local-dns`;
+    - `4265/TCP` — профилирование работы компонента `safe-updater` модуля `node-local-dns` с помощью pprof;
+    - `4266/TCP` — метрики CSI-контроллера модуля `csi-scsi-generic`;
+    - `4267/TCP` — метрики CSI-агентов модуля `csi-scsi-generic`;
+    - `4268/TCP` — метрики CSI-агентов модуля `sds-replicated-volume`;
+    - `4273/TCP` — метрики DRBD агента модуля `sds-replicated-volume`;
+    - `4274/TCP` — метрики DRBD агента модуля `sds-replicated-volume` (порт, на который прокси перенаправляет запросы);
+    - `4275/TCP` — проверка работоспособности компонента `agent` модуля `sdn`;
+    - `4276/TCP` — метрики API-сервера Permission Browser модуля `user-authz`;
+    - `4278/TCP` — проверка работоспособности CSI-агентов модуля `csi-mind-ustor`;
+    - `4279/TCP` — проверка работоспособности CSI-контроллера модуля `csi-hitachi`;
+    - `4282/TCP` — скачивание утилиты `rpp-get` из `registry-packages-proxy`;
+    - `4284/TCP` — метрики хранилища модуля `registry` (локальный порт на `127.0.0.1`, к которому обращается `kube-rbac-proxy`).
+      Порт занят на каждом master-узле, но трафик между узлами через него не идёт и правило файрвола для него не требуется;
+    - `4285/TCP` — метрики хранилища модуля `registry`;
+    - `4290/TCP` — вебхук-обработчик компонента `node-controller` модуля `node-manager`;
+    - `4291/TCP` — метрики компонента `node-controller` модуля `node-manager`;
+    - `4292/TCP` — проверка работоспособности компонента `node-controller` модуля `node-manager`;
+    - `4296/TCP` — метрики компонента `control-plane-manager`.
+
+  - Удалены записи:
+
+    - `4250/TCP` — проверка работоспособности CSI-контроллера модуля `sds-local-volume`;
+    - `4271/TCP` — проверка работоспособности CSI-контроллера модуля `sds-replicated-volume`;
+    - `4272/TCP` — метрики CSI-контроллера модуля `sds-replicated-volume`;
+    - `4294/TCP` — метрики `ipv4-options-guard` агентов модулей `cni-flannel` и `cni-simple-bridge`.
 
 - Изменения [в модуле `istio`](https://deckhouse.ru/modules/istio/v1.77/):
 
