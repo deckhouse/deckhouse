@@ -203,7 +203,7 @@ d8 k get project my-project -o jsonpath='{range .status.conditions[*]}{.type}={.
 - `.status.namespaces` — все неймспейсы проекта с указанием их типа (`Main`/`Additional`);
 - `.status.usage` — текущее потребление квоты (заполняется при заданном `.spec.quota`);
 - `.status.resources` — состояние отдельных ресурсов, созданных из шаблона;
-- `.status.keptObjects` — объекты Helm-текста, которые [остались на месте](/modules/multitenancy-manager/usage.html#переход-проекта-с-helm-текста) вместо удаления;
+- `.status.keptObjects` — объекты Helm-текста и релиза структурированных полей, которые релиз [оставил на месте](/modules/multitenancy-manager/usage.html#переход-проекта-с-helm-текста), пока их не заберут [`manifests`](/modules/multitenancy-manager/usage.html#перенос-объекта-релиза-в-manifests);
 - `.status.manifestObjects` — объекты, применённые из [`manifests`](/modules/multitenancy-manager/usage.html#описание-других-объектов-в-manifests) шаблона.
 
 ### Служебные объекты проекта
@@ -398,7 +398,8 @@ d8 k label clusterrole d8:custom:namespace:developer rbac.deckhouse.io/delegatab
 
 ## Структурированные шаблоны
 
-Начиная с API-версии `deckhouse.io/v1alpha2`, шаблон проекта описывается **структурированными полями** — вместо текстового Helm-шаблона вы декларативно указываете, какие настройки получат неймспейсы проекта. Контроллер сам создаёт из этих полей нужные объекты ([сетевые политики](../../glossary.html#network-policy), политики безопасности, настройки сбора логов и т. д.) в каждом неймспейсе проекта и поддерживает их в актуальном состоянии. Другие объекты неймспейсов проекта описываются в [`manifests`](/modules/multitenancy-manager/usage.html#описание-других-объектов-в-manifests).
+Начиная с API-версии `deckhouse.io/v1alpha2`, шаблон проекта описывается **структурированными полями** — вместо текстового Helm-шаблона вы декларативно указываете, какие настройки получат неймспейсы проекта.
+Контроллер сам создаёт из этих полей нужные объекты ([сетевые политики](../../glossary.html#network-policy), политики безопасности, настройки сбора логов и т. д.) в каждом неймспейсе проекта и поддерживает их в актуальном состоянии. Другие объекты неймспейсов проекта описываются в [`manifests`](/modules/multitenancy-manager/usage.html#описание-других-объектов-в-manifests).
 
 Доступные поля (все — необязательные; полный справочник — [в описании ресурса ProjectTemplate](/modules/multitenancy-manager/cr.html#projecttemplate)):
 

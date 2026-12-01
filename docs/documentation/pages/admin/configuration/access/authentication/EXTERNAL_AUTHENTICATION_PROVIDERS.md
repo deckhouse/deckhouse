@@ -17,8 +17,8 @@ DP supports integration with the following external authentication providers and
 - [Bitbucket Cloud integration](#bitbucketcloud-integration).
 
 {% alert level="info" %}
-Password policies (such as complexity requirements, expiration, history, two-factor authentication, etc.) are fully controlled by the external authentication provider.  
-DP does not manage passwords or interfere with policy enforcement on the provider side.
+Configure the password policy for external users in the identity provider.
+For LDAP and Atlassian Crowd users, Deckhouse Platform also supports [two-factor authentication](local.html#configuring-two-factor-authentication-2fa) through Dex.
 {% endalert %}
 
 ## General integration workflow
@@ -163,6 +163,57 @@ If the check fails, the error lists the roles that the provider could receive, f
 dexproviders.deckhouse.io "corp": the provider can assert identities that already carry roles [user-authz:super-admin]; the requester's can-assign range is basic<=ClusterAdmin and does not cover them. Narrow spec.allowedIdentities (emails, emailDomains, groups) or ask a SuperAdmin
 ```
 
+### Prefixing provider groups
+
+The cluster determines the groups a provider reports by their names, so a rule for the group `admins` applies to every member of any group with that name. When two providers report a group of the same name, for example an LDAP directory and GitLab, the members of both get the rights of the rule.
+
+The [`spec.groupPrefix`](/modules/user-authn/cr.html#dexprovider-v1-spec-groupprefix) field of a DexProvider puts a prefix in front of every group the provider asserts, regardless of its type. With `groupPrefix: corp-ldap:`, the group `admins` of the directory is `corp-ldap:admins` in the tokens, in the rules (the subjects of the AuthorizationRule objects) and in the `allowedGroups` of DexClient and DexAuthenticator.
+A prefix keeps the groups of the providers apart only when every provider that can emit such names has its own prefix. A provider without a prefix passes the group names as they are (OIDC, a GitHub team named `org:team`, GitLab, SAML and the local groups) and can emit a name that starts with the prefix. When the rules rely on prefixed groups, set a prefix on every provider.
+
+The following provider prefixes the groups of an LDAP directory with `corp-ldap:`:
+
+```yaml
+apiVersion: deckhouse.io/v1
+kind: DexProvider
+metadata:
+  name: corp-ldap
+spec:
+  type: LDAP
+  displayName: Corp
+  groupPrefix: "corp-ldap:"
+  allowedIdentities:
+    groups:
+      - "corp-ldap:admins"
+      - "corp-ldap:developers"
+  ldap:
+    host: ldap.example.com:636
+    userSearch:
+      baseDN: ou=people,dc=example,dc=com
+      username: mail
+      idAttr: DN
+      emailAttr: mail
+```
+
+When configuring a prefix, observe the following rules:
+
+* There is no prefix by default. The prefix renames the groups, and the rules written for the old names stop applying to the users of the provider and so would lock them out. An existing provider takes the prefix only when you set it. Rewrite the rules first, then set the prefix.
+* Rewrite the subjects of ClusterAuthorizationRule and AuthorizationRule, the groups of ClusterRoleBinding and RoleBinding, `auth.allowedUserGroups` in the ModuleConfig of `openvpn`, `documentation`, `istio`, `cilium-hubble` and `deckhouse-tools` (those modules render a DexAuthenticator from the setting), `allowedIdentities.groups` of the DexProvider and `allowedGroups` of DexAuthenticator and DexClient.
+* After the prefix is set or changed, the users of the provider sign in again, and the new tokens carry the prefix.
+* The access and ID tokens already issued keep the old names only until they expire. A rule that still names a group without the prefix, including a `cluster-admin` rule, stops matching as soon as those tokens are gone.
+* A token that a Dex pod still running the old configuration issues later than 30 minutes after the change can keep the old names. The rules rewritten for the prefix do not match them.
+* The lists that name the groups of Dex take the names with the prefix: `allowedIdentities.groups` of the provider, and `allowedGroups` of a DexClient or a DexAuthenticator. Every name in `allowedIdentities.groups` must start with `groupPrefix`, otherwise the API refuses the manifest, because Dex adds the prefix before it compares.
+* The group settings of the provider type (for example, `oidc.allowedGroups`, `gitlab.groups`, `crowd.groups` and `ldap.groupSearch`) are about the groups of the identity provider and take its names, without the prefix.
+* A group that already starts with the prefix keeps its name.
+* The prefix ends with a colon, as in `corp-ldap:`, and differs from the prefix of every other DexProvider and from the group prefixes of every TokenExchangeProvider. Neither of two prefixes may start with the other. The admission webhooks refuse a prefix that breaks this, whichever of the objects is created or changed last.
+* The prefix cannot start with `system:`, which the Kubernetes API server reserves, or with `peering:`, which is reserved for the ServiceAccounts of the `d8-peering` namespace. It cannot be set together with `enableBasicAuth` of an `OIDC` or `Crowd` provider, because basic-auth-proxy checks the credentials with such a provider directly and passes its groups as they are, so the prefix would not apply to them. Basic Authentication of an `LDAP` provider goes through Dex and gets the prefix.
+* With a prefix, the provider can assert only groups that start with it. When checking who can create or modify the provider, only roles granted to groups with this prefix are considered among group-based grants. See [Limiting the identities of a provider](#limiting-the-identities-of-a-provider).
+
+### Users of a deleted provider
+
+If you delete a DexProvider and recreate it with the same name within 30 days, its users retain their second factors and locks.
+If you recreate the provider later, a user who has not signed in for 30 days and whose data has been deleted must enroll a second factor again.
+An account with an active lock retains the lock and its second factor until the lock expires.
+
 ### Checking provider connectivity
 
 The provider page of the [DP web UI](../../../../glossary.html#web-ui) has the "Check connection" action. It creates a [DexProviderCheck](/modules/user-authn/cr.html#dexprovidercheck) resource and waits until the `user-authn` controller writes the check result to its `status`.
@@ -191,6 +242,12 @@ Then read its status:
 ```shell
 d8 k get dexproviderchecks check-github -o yaml
 ```
+
+### Diagnosing expired sign-in requests
+
+In the Dex log, `reason: login_expired` means that a sign-in request has expired, has already completed, or cannot be found, including when `state` is submitted again.
+Instead of the client and user, this entry contains the request path in `path` and the provider ID in `connector_id` if the path includes it.
+A sign-in must complete within 10 minutes. Ask the user to [start signing in again](../../../../user/access/authentication.html#sign-in-timeout).
 
 ### OIDC (OpenID Connect) integration
 
@@ -441,6 +498,46 @@ spec:
       userMatchers:
       - userAttr: DN
         groupAttr: member
+      nameAttr: cn
+```
+
+#### Nested LDAP groups
+
+By default, Dex adds to the token only the groups of which the user is a direct member.
+A group that contains the user's group is not added.
+To add the groups of the higher levels, set [`recursionGroupAttr`](/modules/user-authn/cr.html#dexprovider-v1-spec-ldap-groupsearch-usermatchers-recursiongroupattr) in `userMatchers` to the attribute of a group that stores its members.
+Dex then looks for the groups that contain each found group, level by level, and adds them to the groups of the user.
+The search stops when it encounters a cycle of groups.
+
+The following [`groupSearch`](/modules/user-authn/cr.html#dexprovider-v1-spec-ldap-groupsearch) configuration adds the groups of every level through the `member` attribute:
+
+```yaml
+    groupSearch:
+      baseDN: cn=Users,dc=example,dc=com
+      filter: "(objectClass=group)"
+      userMatchers:
+        - userAttr: DN
+          groupAttr: member
+          recursionGroupAttr: member
+      nameAttr: cn
+```
+
+Dex performs an additional search for each group at each level on every sign-in and token refresh.
+Limit the scope of `groupSearch` using `baseDN` and `filter`. Deep group hierarchies can increase sign-in time.
+
+#### Signing in with multiple LDAP attributes
+
+The `userSearch.username` field names one attribute that the entered username is compared with. To let users sign in with a login or an email, list the attributes in [`userSearch.usernames`](/modules/user-authn/cr.html#dexprovider-v1-spec-ldap-usersearch-usernames) instead of `username` (set one of the two parameters). Dex searches for an entry in which any of them matches. A sign-in is refused if the username matches more than one entry.
+
+The following [`userSearch`](/modules/user-authn/cr.html#dexprovider-v1-spec-ldap-usersearch) configuration lets users sign in with `sAMAccountName` or `userPrincipalName`:
+
+```yaml
+    userSearch:
+      baseDN: cn=Users,dc=example,dc=com
+      filter: "(objectClass=person)"
+      usernames: [sAMAccountName, userPrincipalName]
+      idAttr: DN
+      emailAttr: userPrincipalName
       nameAttr: cn
 ```
 

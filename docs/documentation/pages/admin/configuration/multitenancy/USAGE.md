@@ -202,7 +202,7 @@ Other useful status fields:
 - `.status.namespaces` — all namespaces of the project with their kind (`Main`/`Additional`);
 - `.status.usage` — the current quota usage (populated when `.spec.quota` is set);
 - `.status.resources` — the state of the individual resources created from the template;
-- `.status.keptObjects` — the objects of a Helm text that were [left in place](/modules/multitenancy-manager/usage.html#switching-a-project-from-a-helm-text) instead of being deleted;
+- `.status.keptObjects` — objects from a Helm text or a structured-field release that the release [left in place](/modules/multitenancy-manager/usage.html#switching-a-project-from-a-helm-text) until [`manifests`](/modules/multitenancy-manager/usage.html#moving-an-object-of-the-release-to-manifests) takes them over;
 - `.status.manifestObjects` — the objects applied from the template's [`manifests`](/modules/multitenancy-manager/usage.html#describing-other-objects-in-manifests).
 
 ### Service objects of a project
@@ -397,7 +397,8 @@ The restriction applies in the namespaces of every project, including the ones a
 
 ## Structured templates
 
-Starting with the `deckhouse.io/v1alpha2` API version, a project template is described by **structured fields** — instead of a text Helm template, you declaratively specify which settings the project namespaces get. The controller itself creates the corresponding objects ([network policies](../../glossary.html#network-policy), security policies, log collection settings, etc.) from these fields in every namespace of the project and keeps them up to date. Other objects of the project namespaces are described in [`manifests`](/modules/multitenancy-manager/usage.html#describing-other-objects-in-manifests).
+Starting with the `deckhouse.io/v1alpha2` API version, a project template is described by **structured fields** — instead of a text Helm template, you declaratively specify which settings the project namespaces get.
+The controller itself creates the corresponding objects ([network policies](../../glossary.html#network-policy), security policies, log collection settings, etc.) from these fields in every namespace of the project and keeps them up to date. Other objects of the project namespaces are described in [`manifests`](/modules/multitenancy-manager/usage.html#describing-other-objects-in-manifests).
 
 Available fields (all optional; the complete reference is [in the ProjectTemplate resource description](/modules/multitenancy-manager/cr.html#projecttemplate)):
 
