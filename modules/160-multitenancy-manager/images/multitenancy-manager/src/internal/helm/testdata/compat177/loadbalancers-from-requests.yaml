@@ -1,0 +1,47 @@
+# A text of its own: its resourceQuota parameter takes the number of load balancers under requests,
+# as requests.loadbalancers, and the text turns it into services.loadbalancers, the key a
+# ResourceQuota has for it. The conversion lifts the key into spec.quota, which the text reads laid out
+# as the parameter; there the key is an alias of services.loadbalancers.
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: ProjectTemplate
+metadata:
+  name: loadbalancers-from-requests
+spec:
+  parametersSchema:
+    openAPIV3Schema:
+      type: object
+      properties:
+        resourceQuota:
+          type: object
+          properties:
+            requests:
+              type: object
+              properties:
+                cpu:
+                  anyOf: [{type: integer}, {type: string}]
+                memory:
+                  anyOf: [{type: integer}, {type: string}]
+                loadbalancers:
+                  anyOf: [{type: integer}, {type: string}]
+  resourcesTemplate: |
+    {{- with .parameters.resourceQuota }}
+    ---
+    apiVersion: v1
+    kind: ResourceQuota
+    metadata:
+      name: p-{{ $.projectName }}
+    spec:
+      hard:
+      {{- with .requests }}
+        {{- with .cpu }}
+        requests.cpu: {{ . | quote }}
+        {{- end }}
+        {{- with .memory }}
+        requests.memory: {{ . | quote }}
+        {{- end }}
+        {{- with .loadbalancers }}
+        services.loadbalancers: {{ . | quote }}
+        {{- end }}
+      {{- end }}
+    {{- end }}

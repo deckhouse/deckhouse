@@ -412,3 +412,18 @@ func TestResolveWithoutSettleKeepsAWriteNotLanded(t *testing.T) {
 
 	assert.Equal(t, 1, s.Resolve(rq("a", 11, rl("pods", "8")), 10, testNow, false), "a newer version settles it")
 }
+
+// requests.loadbalancers, which the resourceQuota parameter of deckhouse.io/v1alpha2 took, is an alias
+// of services.loadbalancers: the sum of the project is checked against it.
+func TestTheAliasOfLoadBalancersLimitsTheSum(t *testing.T) {
+	s := NewState()
+	s.SetProjectQuota(pq("p", rl("requests.loadbalancers", "3")))
+	s.SetNamespace(ns("a", "p"))
+	s.SetNamespace(ns("b", "p"))
+	for _, quota := range []*corev1.ResourceQuota{rq("a", 10, rl("services.loadbalancers", "2")), rq("b", 20, rl("services.loadbalancers", "1"))} {
+		quota.Status.Hard = rl("services.loadbalancers", "3")
+		s.SetQuota(quota)
+	}
+	assert.Equal(t, ResultExceeded, s.Decide(write("b", 20, rl("services.loadbalancers", "1"), rl("services.loadbalancers", "2")), testNow, always).Result)
+	assert.True(t, s.Decide(write("b", 20, rl("services.loadbalancers", "1"), rl("services.loadbalancers", "1")), testNow, always).Allowed)
+}

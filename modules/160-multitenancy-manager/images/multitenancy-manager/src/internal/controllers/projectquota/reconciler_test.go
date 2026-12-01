@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -34,6 +35,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation/field"
 	"k8s.io/client-go/tools/record"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -1000,4 +1002,212 @@ func TestProjectDeletionStarted(t *testing.T) {
 			}))
 		})
 	}
+}
+
+// refusingResourceQuotas plays the validation of the API server: it refuses a ResourceQuota that holds
+// one of the keys, with a cause for each, as ValidateResourceQuotaSpec does.
+func refusingResourceQuotas(keys ...string) interceptor.Funcs {
+	validate := func(obj client.Object) error {
+		rq, ok := obj.(*corev1.ResourceQuota)
+		if !ok {
+			return nil
+		}
+		var causes field.ErrorList
+		for _, key := range keys {
+			if _, held := rq.Spec.Hard[corev1.ResourceName(key)]; held {
+				causes = append(causes, field.Invalid(field.NewPath("spec", "hard").Key(key), key, "must be a standard resource for quota"))
+			}
+		}
+		if len(causes) == 0 {
+			return nil
+		}
+		return apierrors.NewInvalid(corev1.SchemeGroupVersion.WithKind("ResourceQuota").GroupKind(), rq.Name, causes)
+	}
+	return interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if err := validate(obj); err != nil {
+				return err
+			}
+			return c.Create(ctx, obj, opts...)
+		},
+		Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+			if err := validate(obj); err != nil {
+				return err
+			}
+			return c.Update(ctx, obj, opts...)
+		},
+	}
+}
+
+// events drains the events the reconciler recorded.
+func (f *fixture) events() []string {
+	f.t.Helper()
+	recorder, ok := f.r.Recorder.(*record.FakeRecorder)
+	require.True(f.t, ok)
+	var events []string
+	for {
+		select {
+		case e := <-recorder.Events:
+			events = append(events, e)
+		default:
+			return events
+		}
+	}
+}
+
+// A project of an earlier release, applied through deckhouse.io/v1alpha2, got requests.loadbalancers in
+// spec.quota from the conversion, a key its own template turned into services.loadbalancers. The API
+// server refuses the key in a ResourceQuota, and the namespace, labelled pending at birth or by the
+// project, waited for d8-project-quota for good while the guard policy refused every object in it.
+// The key is an alias of services.loadbalancers: the quota is made with that key, and the namespace is
+// enforced.
+func TestReconcileTakesRequestsLoadBalancersForServicesLoadBalancers(t *testing.T) {
+	f := newFixture(t, "true", project(),
+		projectNamespace(projectName, map[string]string{quota.NamespaceLabel: quota.LabelPending}),
+		projectQuota(rl("requests.cpu", "4", "requests.loadbalancers", "10")))
+	f.r.Client = interceptor.NewClient(f.client.(client.WithWatch), refusingResourceQuotas("requests.loadbalancers"))
+
+	f.reconcile()
+	assert.Equal(t, rl("requests.cpu", "4", "services.loadbalancers", "10"), f.resourceQuota(projectName).Spec.Hard)
+	f.count(projectName, rl("requests.cpu", "0", "services.loadbalancers", "1"))
+	f.reconcile()
+
+	assert.Equal(t, quota.LabelEnforced, f.namespace(projectName).Labels[quota.NamespaceLabel], "the namespace is not held for good")
+	pq := f.quota()
+	assert.Equal(t, rl("requests.cpu", "4", "services.loadbalancers", "10"), pq.Status.Hard)
+	assert.Equal(t, rl("requests.cpu", "0", "services.loadbalancers", "1"), pq.Status.Used, "the sum of the project counts the load balancers")
+	assert.Equal(t, metav1.ConditionTrue, condition(pq, v1alpha1.ProjectQuotaConditionEnforced).Status)
+	assert.Empty(t, f.events())
+}
+
+// Another key the API server refuses in a ResourceQuota, which an object stored before may hold, is
+// left out of d8-project-quota, and the namespace is not held. The Enforced condition, an event and the
+// metric of the alert of a quota not enforced name the key.
+func TestReconcileThawsANamespaceHeldByAKeyAResourceQuotaRefuses(t *testing.T) {
+	f := newFixture(t, "true", project(),
+		projectNamespace(projectName, map[string]string{quota.NamespaceLabel: quota.LabelPending}),
+		projectQuota(rl("requests.cpu", "4", "requests.memory", "8Gi", "requests.widgets", "10")))
+	f.r.Client = interceptor.NewClient(f.client.(client.WithWatch), refusingResourceQuotas("requests.widgets"))
+
+	f.reconcile()
+	assert.Equal(t, rl("requests.cpu", "4", "requests.memory", "8Gi"), f.resourceQuota(projectName).Spec.Hard)
+	rollout := condition(f.quota(), v1alpha1.ProjectQuotaConditionEnforced)
+	assert.Equal(t, v1alpha1.ProjectQuotaReasonKeyNotAdmitted, rollout.Reason)
+	assert.Contains(t, rollout.Message, "The quota is not applied yet in team: ", "the condition does not claim a quota that is not calculated")
+	f.count(projectName, rl("requests.cpu", "0", "requests.memory", "0"))
+	f.reconcile()
+
+	assert.Equal(t, quota.LabelEnforced, f.namespace(projectName).Labels[quota.NamespaceLabel], "the namespace is not held for good")
+	pq := f.quota()
+	assert.Equal(t, rl("requests.cpu", "4", "requests.memory", "8Gi", "requests.widgets", "10"), pq.Status.Hard, "the status shows the quota as it is set")
+	enforced := condition(pq, v1alpha1.ProjectQuotaConditionEnforced)
+	assert.Equal(t, metav1.ConditionFalse, enforced.Status)
+	assert.Equal(t, v1alpha1.ProjectQuotaReasonKeyNotAdmitted, enforced.Reason)
+	assert.Equal(t, "The d8-project-quota ResourceQuota objects leave out keys that a ResourceQuota does not accept, so the project quota does not limit them: "+
+		"requests.widgets: a ResourceQuota does not accept this key.", enforced.Message)
+	assert.Equal(t, []string{"Warning KeyNotAdmitted " + enforced.Message}, f.events(), "one event, not one per reconcile or per step of the rollout")
+	assert.InDelta(t, 1, testutil.ToFloat64(quotaState.WithLabelValues(projectName, stateNotEnforced)), 0, "the alert of a quota not enforced fires")
+
+	// spec.quota fixed: the key goes, and so do the condition and the metric
+	pq.Spec.Hard = rl("requests.cpu", "4", "requests.memory", "8Gi")
+	pq.Generation++
+	require.NoError(t, f.client.Update(context.Background(), pq))
+	f.reconcile()
+	assert.Equal(t, metav1.ConditionTrue, condition(f.quota(), v1alpha1.ProjectQuotaConditionEnforced).Status)
+	assert.Equal(t, 0, testutil.CollectAndCount(quotaState.MustCurryWith(prometheus.Labels{"project": projectName})), "the alert resolves")
+}
+
+// A limit the API server refuses although ResourceQuotaHard kept it, as a later Kubernetes may refuse
+// more, is left out of the quota of that namespace rather than hold the namespace pending.
+func TestReconcileLeavesOutALimitTheAPIServerRefuses(t *testing.T) {
+	f := newFixture(t, "true", project(),
+		projectNamespace(projectName, map[string]string{quota.NamespaceLabel: quota.LabelPending}),
+		projectQuota(rl("pods", "10", "example.com/widgets", "5")))
+	f.r.Client = interceptor.NewClient(f.client.(client.WithWatch), refusingResourceQuotas("example.com/widgets"))
+
+	f.reconcile()
+	assert.Equal(t, rl("pods", "10"), f.resourceQuota(projectName).Spec.Hard)
+	f.count(projectName, rl("pods", "0"))
+	f.reconcile()
+
+	assert.Equal(t, quota.LabelEnforced, f.namespace(projectName).Labels[quota.NamespaceLabel])
+	enforced := condition(f.quota(), v1alpha1.ProjectQuotaConditionEnforced)
+	assert.Equal(t, v1alpha1.ProjectQuotaReasonKeyNotAdmitted, enforced.Reason)
+	assert.Contains(t, enforced.Message, "the project quota does not limit them: example.com/widgets: the API server refused it in the team namespace: "+
+		"Invalid value: \"example.com/widgets\": must be a standard resource for quota.")
+}
+
+// An invalid quota whose causes name none of its limits is made without limits: the namespace is not
+// held, and the condition carries the refusal of the API server.
+func TestReconcileMakesAQuotaWithoutLimitsWhenTheRefusalNamesNone(t *testing.T) {
+	f := newFixture(t, "true", project(),
+		projectNamespace(projectName, map[string]string{quota.NamespaceLabel: quota.LabelPending}),
+		projectQuota(rl("pods", "10")))
+	f.r.Client = interceptor.NewClient(f.client.(client.WithWatch), interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if rq, ok := obj.(*corev1.ResourceQuota); ok && len(rq.Spec.Hard) > 0 {
+				return apierrors.NewInvalid(corev1.SchemeGroupVersion.WithKind("ResourceQuota").GroupKind(), rq.Name,
+					field.ErrorList{field.Forbidden(field.NewPath("spec"), "refused by a newer API server")})
+			}
+			return c.Create(ctx, obj, opts...)
+		},
+	})
+
+	f.reconcile()
+	assert.Empty(t, f.resourceQuota(projectName).Spec.Hard)
+	assert.Equal(t, quota.LabelEnforced, f.namespace(projectName).Labels[quota.NamespaceLabel])
+	enforced := condition(f.quota(), v1alpha1.ProjectQuotaConditionEnforced)
+	assert.Equal(t, v1alpha1.ProjectQuotaReasonKeyNotAdmitted, enforced.Reason)
+	assert.Contains(t, enforced.Message, "pods: the API server refused it in the team namespace: ")
+	assert.Contains(t, enforced.Message, "refused by a newer API server")
+}
+
+// An invalid update of a quota the namespace has, whose causes name none of its limits, may come from
+// an admission policy rather than from the limits: the quota is left as it is, not emptied.
+func TestReconcileKeepsAQuotaWhenTheRefusalOfAnUpdateNamesNoLimit(t *testing.T) {
+	f := newFixture(t, "true", project(),
+		projectNamespace(projectName, map[string]string{quota.NamespaceLabel: quota.LabelEnforced}),
+		projectQuota(rl("pods", "10")))
+	f.reconcile()
+	f.count(projectName, rl("pods", "0"))
+	f.reconcile()
+	require.Equal(t, quota.LabelEnforced, f.namespace(projectName).Labels[quota.NamespaceLabel])
+
+	pq := f.quota()
+	pq.Spec.Hard = rl("pods", "20")
+	pq.Generation++
+	require.NoError(t, f.client.Update(context.Background(), pq))
+	f.r.Client = interceptor.NewClient(f.client.(client.WithWatch), interceptor.Funcs{
+		Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+			// a policy that would let a quota without limits through
+			if rq, ok := obj.(*corev1.ResourceQuota); ok && len(rq.Spec.Hard) > 0 {
+				return apierrors.NewInvalid(corev1.SchemeGroupVersion.WithKind("ResourceQuota").GroupKind(), rq.Name,
+					field.ErrorList{field.Forbidden(field.NewPath("metadata", "labels"), "refused by an admission policy")})
+			}
+			return c.Update(ctx, obj, opts...)
+		},
+	})
+	_, err := f.r.Reconcile(context.Background(), reconcile.Request{NamespacedName: types.NamespacedName{Name: projectName}})
+	require.Error(t, err)
+	assert.Equal(t, rl("pods", "10"), f.resourceQuota(projectName).Spec.Hard, "the quota keeps its limits")
+	assert.Equal(t, quota.LabelEnforced, f.namespace(projectName).Labels[quota.NamespaceLabel])
+}
+
+// A refusal that may pass with time is not taken for an invalid quota: the namespace stays held.
+func TestReconcileKeepsTheLimitsOnAnotherRefusal(t *testing.T) {
+	f := newFixture(t, "true", project(),
+		projectNamespace(projectName, map[string]string{quota.NamespaceLabel: quota.LabelPending}),
+		projectQuota(rl("pods", "10")))
+	f.r.Client = interceptor.NewClient(f.client.(client.WithWatch), interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if _, ok := obj.(*corev1.ResourceQuota); ok {
+				return apierrors.NewServiceUnavailable("the API server is starting")
+			}
+			return c.Create(ctx, obj, opts...)
+		},
+	})
+	_, err := f.r.Reconcile(context.Background(), reconcile.Request{NamespacedName: types.NamespacedName{Name: projectName}})
+	require.Error(t, err)
+	assert.Equal(t, quota.LabelPending, f.namespace(projectName).Labels[quota.NamespaceLabel])
+	assert.Equal(t, v1alpha1.ProjectQuotaReasonKeyRollout, condition(f.quota(), v1alpha1.ProjectQuotaConditionEnforced).Reason)
 }

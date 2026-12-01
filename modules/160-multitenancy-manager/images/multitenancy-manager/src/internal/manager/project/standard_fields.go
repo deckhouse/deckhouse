@@ -105,8 +105,10 @@ func (m *Manager) reconcileQuota(ctx context.Context, project *v1alpha3.Project)
 // has deployed once, however long its first passes fail. The namespace of a deployed project, which
 // runs workloads already, an upgrade of the module or a quota set on a running project included, is
 // left as it is: holding it would refuse the pods its controllers create until the quota is calculated.
+// A project has deployed once when it is Deployed or its resources were applied: a project in Error
+// for a reason found after the apply, such as a forbidden role in its template, runs workloads too.
 func (m *Manager) holdMainNamespace(ctx context.Context, project *v1alpha3.Project) error {
-	if project.Status.State == v1alpha3.ProjectStateDeployed {
+	if project.Status.State == v1alpha3.ProjectStateDeployed || project.IsConditionTrue(v1alpha3.ProjectConditionProjectResourcesUpgraded) {
 		return nil
 	}
 	ns := new(corev1.Namespace)

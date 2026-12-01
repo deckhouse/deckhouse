@@ -223,6 +223,11 @@ class TestQuotaRoundTrip(unittest.TestCase):
         ("a key with no nesting at all", {"pods": "10", "count/deployments.apps": "5"}, None),
         ("a resource name that itself contains a dot", {"requests.nvidia.com/gpu": "2"}, None),
         ("nesting and flat keys together", {"requests.cpu": "1", "pods": "10", "services.loadbalancers": "2"}, None),
+        # The webhook of the Project checks a write through v1alpha2 against the stored project after
+        # this round trip: a key the conversion did not give back would read as a quota that did not
+        # change. TestHandle_AQuotaKeyAResourceQuotaRefuses of the webhook takes this quota.
+        ("requests.loadbalancers, which a template of its own reads",
+         {"requests.cpu": "4", "requests.memory": "8Gi", "requests.loadbalancers": "10"}, None),
         ("a bare requests key", {"requests": "5", "limits": "7"}, None),
         # v1alpha2 has one key for the two; the nested form wins, whatever the order of the keys.
         ("a bare requests key next to a nested one", {"requests": "5", "requests.cpu": "1"}, {"requests.cpu": "1"}),
@@ -260,6 +265,29 @@ class TestQuotaRoundTrip(unittest.TestCase):
         got = convert("v1alpha3_to_v1alpha2", project("v1alpha3", {"administrators": [], "quota": {},
                                                                    "parameters": {"administrators": [ADMIN], "x": 1}}))
         self.assertEqual(got["spec"], {"parameters": {"administrators": [], "x": 1, "resourceQuota": {}}})
+
+
+class TestQuotaKeys(unittest.TestCase):
+    """Every key and value spec.quota may hold comes back as it was from the round trip through
+    v1alpha2, which a write of the v1alpha2 view of the project, its status included, makes of the
+    stored project. The Go tests of the controller read the same list."""
+
+    def test_round_trip(self):
+        module = module_dir()
+        if module is None:
+            self.skipTest("the list of keys is in the repository, which is not around")
+        path = module / "images" / "multitenancy-manager" / "src" / "internal" / "quota" / "testdata" / "spec_quota_keys.yaml"
+        keys = yaml.safe_load(path.read_text())
+        for group in ("accepted", "refusedByResourceQuota", "refusedByProjectQuota"):
+            self.assertTrue(keys[group], group)
+            for entry in keys[group]:
+                with self.subTest(group=group, entry=entry):
+                    value = entry.get("value", 1)
+                    # spec.quota holds an integer or a string
+                    quota = {entry["key"]: value if isinstance(value, int) else str(value)}
+                    stored = project("v1alpha3", {"projectTemplateName": "custom", "quota": quota})
+                    back = convert("v1alpha2_to_v1alpha3", convert("v1alpha3_to_v1alpha2", stored))
+                    self.assertEqual(back["spec"].get("quota"), quota)
 
 
 class TestStatus(unittest.TestCase):

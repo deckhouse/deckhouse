@@ -224,6 +224,14 @@ func disabledRole(name string) *rbacv1.ClusterRole {
 	}
 }
 
+// deprecatedAlias is a d8:use:role:* alias as user-authz renders it: disabled for project bindings and
+// naming the role that replaced it.
+func deprecatedAlias(name, replacedBy string) *rbacv1.ClusterRole {
+	role := disabledRole(name)
+	role.Annotations[rolebinding.AnnotationDeprecatedReplacedBy] = replacedBy
+	return role
+}
+
 // TestHandleTemplateRendersOntoTheLiveNamespace: the release is rendered onto the project namespace
 // as it is in the cluster, so a feature label the namespace already carries keeps its value, and a
 // project whose namespace does not exist yet still renders.
@@ -309,6 +317,7 @@ func conditionByType(project *v1alpha3.Project, condName string) *v1alpha3.Condi
 func TestRoleViolation(t *testing.T) {
 	m, _ := newManager(t,
 		disabledRole("d8:project:secret-reader"),
+		deprecatedAlias("d8:use:role:admin", "d8:namespace:admin"),
 		&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "d8:project:admin"}},
 		&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "view"}},
 	)
@@ -333,6 +342,10 @@ func TestRoleViolation(t *testing.T) {
 
 	// a missing role is not flagged here; existence is enforced by the binding webhook
 	assert.Empty(t, reason("d8:project:ghost", false))
+
+	// a deprecated alias keeps working through a native binding, but not through a project binding
+	assert.Empty(t, reason("d8:use:role:admin", false))
+	assert.Contains(t, reason("d8:use:role:admin", true), "allowed project role list")
 }
 
 // TestHandlePreCollectsNamespacesBeforeRender pins the reconcile ordering fix: Handle must refresh
@@ -408,6 +421,7 @@ func TestRoleViolationFailsClosed(t *testing.T) {
 func TestApplyTemplateRolesCondition(t *testing.T) {
 	m, _ := newManager(t,
 		disabledRole("d8:project:secret-reader"),
+		deprecatedAlias("d8:use:role:admin", "d8:namespace:admin"),
 		&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "d8:project:admin"}},
 	)
 	ctx := context.Background()
@@ -448,6 +462,16 @@ func TestApplyTemplateRolesCondition(t *testing.T) {
 		project := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "proj"}}
 		require.NoError(t, m.applyTemplateRolesCondition(ctx, project, []helm.BindingRoleRef{
 			{BindingKind: "ClusterRoleBinding", BindingName: "crb", RoleKind: "ClusterRole", RoleName: "cluster-admin"},
+		}))
+		assert.False(t, project.IsConditionFalse(v1alpha3.ProjectConditionTemplateRolesAllowed))
+	})
+
+	t.Run("native binding to a deprecated alias keeps the project deployed", func(t *testing.T) {
+		// a template written for an earlier release binds d8:use:role:admin with a plain RoleBinding;
+		// user-authz keeps the alias for that, so the project must not turn Error
+		project := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "proj"}}
+		require.NoError(t, m.applyTemplateRolesCondition(ctx, project, []helm.BindingRoleRef{
+			{BindingKind: "RoleBinding", BindingName: "p-proj", RoleKind: "ClusterRole", RoleName: "d8:use:role:admin"},
 		}))
 		assert.False(t, project.IsConditionFalse(v1alpha3.ProjectConditionTemplateRolesAllowed))
 	})

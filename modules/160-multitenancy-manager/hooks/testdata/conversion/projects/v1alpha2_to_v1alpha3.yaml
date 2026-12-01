@@ -201,6 +201,37 @@
           count/secrets: "1000000000000000000000000000000000000000000000000000000000000000"
         parameters: {}
 
+# A template of its own may give a key of the resourceQuota parameter a meaning of its own, such as
+# requests.loadbalancers turned into services.loadbalancers. The key is lifted as any other: the round
+# trip through v1alpha2 gives it back, so the webhook of the Project sees what a write through v1alpha2
+# changes in the quota. In spec.quota the key is an alias of services.loadbalancers.
+- name: lifts requests.loadbalancers
+  objects:
+    - apiVersion: deckhouse.io/v1alpha2
+      kind: Project
+      metadata:
+        name: loadbalancers
+      spec:
+        projectTemplateName: loadbalancers-from-requests
+        parameters:
+          resourceQuota:
+            requests:
+              cpu: 4
+              memory: 8Gi
+              loadbalancers: 10
+  converted:
+    - apiVersion: deckhouse.io/v1alpha3
+      kind: Project
+      metadata:
+        name: loadbalancers
+      spec:
+        projectTemplateName: loadbalancers-from-requests
+        quota:
+          requests.cpu: 4
+          requests.memory: 8Gi
+          requests.loadbalancers: 10
+        parameters: {}
+
 - name: takes a scalar requests for a key and not for nesting
   objects:
     - apiVersion: deckhouse.io/v1alpha2

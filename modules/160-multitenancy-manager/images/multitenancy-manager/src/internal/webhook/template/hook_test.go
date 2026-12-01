@@ -754,10 +754,10 @@ func TestHandle_ResourcesTemplateWithStructuredFields(t *testing.T) {
 	require.False(t, resp.Allowed)
 	assert.Contains(t, resp.Result.Message, "resourcesTemplate together with fields that render objects: podSecurityStandard, networkPolicy")
 
-	// no template is created with a Helm text, with the fields or without them
+	// a create with the text and the fields is refused for the two together
 	resp = v.Handle(ctx, createRequest(t, both))
 	require.False(t, resp.Allowed)
-	assert.Contains(t, resp.Result.Message, "cannot get a new resourcesTemplate", "a create is refused for the text alone")
+	assert.Contains(t, resp.Result.Message, "resourcesTemplate together with fields that render objects")
 
 	// manifests renders objects too, and next to a Helm text it would go unused
 	withManifests := helmTemplate("manifests")
@@ -954,9 +954,9 @@ func TestHandle_V1alpha1Erasure(t *testing.T) {
 		assert.True(t, resp.Allowed, resp.Result)
 	})
 
-	// There is no stored template to read yet, and nothing to erase. The API server refuses such a
-	// create through the d8-multitenancy-manager-v1alpha1-template-create admission policy before the
-	// webhook sees it; the webhook alone lets it through.
+	// There is no stored template to read yet, and nothing to erase. The
+	// d8-multitenancy-manager-v1alpha1-template-create admission policy warns of such a create; the
+	// webhook lets it through.
 	t.Run("a template is created through v1alpha1", func(t *testing.T) {
 		req := createRequest(t, &v1alpha2.ProjectTemplate{
 			ObjectMeta: metav1.ObjectMeta{Name: "new"},
@@ -968,10 +968,10 @@ func TestHandle_V1alpha1Erasure(t *testing.T) {
 	})
 }
 
-// No template gets a new resourcesTemplate. A create with one and an update that sets one where the
-// stored template has none are refused through either version, and the refusal says where the
-// objects go instead. A template that has one keeps it and can change it through either version, and
-// a blank one counts as none.
+// A template that gets a new resourcesTemplate, by a create with one or an update that sets one where
+// the stored template has none, passes with a warning through either version, so that a GitOps tool or
+// a backup restore can still create a template with a Helm text until the field goes. A template that
+// has one changes it without a warning, and a blank one counts as none.
 func TestHandle_NewResourcesTemplate(t *testing.T) {
 	ctx := context.Background()
 	blank := helmTemplate("blank")
@@ -990,32 +990,44 @@ func TestHandle_NewResourcesTemplate(t *testing.T) {
 		changed.Spec.ResourcesTemplate = text
 		return changed
 	}
+	through := func(req admission.Request, version string) admission.Request {
+		if version == "v1alpha1" {
+			req.RequestKind = v1alpha1Kind.DeepCopy()
+		}
+		return req
+	}
 	const text = "---\napiVersion: v1\nkind: Secret\nmetadata:\n  name: s\n"
+	warning := func(name string) string {
+		return "the '" + name + "' project template gets a resourcesTemplate, which is deprecated and goes away in the next release; " +
+			"describe the objects with the structured fields and manifests"
+	}
 
-	t.Run("a create through v1alpha2 with a text is refused", func(t *testing.T) {
-		resp := v.Handle(ctx, createRequest(t, helmTemplate("new")))
-		require.False(t, resp.Allowed)
-		assert.Equal(t, "the 'new' project template cannot get a new resourcesTemplate: the field is deprecated and stays only for the "+
-			"templates that have one, so describe the objects with the structured fields, and the ones no field describes with manifests",
-			resp.Result.Message)
-	})
+	for _, version := range []string{"v1alpha1", "v1alpha2"} {
+		t.Run("a create through "+version+" with a text passes with a warning", func(t *testing.T) {
+			resp := v.Handle(ctx, through(createRequest(t, helmTemplate("new")), version))
+			require.True(t, resp.Allowed, resp.Result)
+			assert.Equal(t, []string{warning("new")}, resp.Warnings)
+		})
+
+		t.Run("an update through "+version+" that sets a text where there was none passes with a warning", func(t *testing.T) {
+			old := stored(t, "blank")
+			resp := v.Handle(ctx, through(updateRequest(t, old, withText(old, text)), version))
+			require.True(t, resp.Allowed, resp.Result)
+			assert.Equal(t, []string{warning("blank")}, resp.Warnings)
+		})
+
+		t.Run("an update through "+version+" changes the text a template has", func(t *testing.T) {
+			old := stored(t, "helm")
+			resp := v.Handle(ctx, through(updateRequest(t, old, withText(old, old.Spec.ResourcesTemplate+text)), version))
+			assert.True(t, resp.Allowed, resp.Result)
+			assert.Empty(t, resp.Warnings)
+		})
+	}
 
 	t.Run("a create through v1alpha2 with a blank text passes", func(t *testing.T) {
 		resp := v.Handle(ctx, createRequest(t, withText(helmTemplate("new"), " \n")))
 		assert.True(t, resp.Allowed, resp.Result)
-	})
-
-	t.Run("an update through v1alpha2 that sets a text where there was none is refused", func(t *testing.T) {
-		old := stored(t, "blank")
-		resp := v.Handle(ctx, updateRequest(t, old, withText(old, text)))
-		require.False(t, resp.Allowed)
-		assert.Contains(t, resp.Result.Message, "cannot get a new resourcesTemplate")
-	})
-
-	t.Run("an update through v1alpha2 changes the text a template has", func(t *testing.T) {
-		old := stored(t, "helm")
-		resp := v.Handle(ctx, updateRequest(t, old, withText(old, old.Spec.ResourcesTemplate+text)))
-		assert.True(t, resp.Allowed, resp.Result)
+		assert.Empty(t, resp.Warnings)
 	})
 
 	t.Run("an update through v1alpha2 that keeps the text passes", func(t *testing.T) {
@@ -1024,31 +1036,7 @@ func TestHandle_NewResourcesTemplate(t *testing.T) {
 		labelled.Labels = map[string]string{"team": "platform"}
 		resp := v.Handle(ctx, updateRequest(t, old, labelled))
 		assert.True(t, resp.Allowed, resp.Result)
-	})
-
-	t.Run("a create through v1alpha1 with a text is refused", func(t *testing.T) {
-		req := createRequest(t, helmTemplate("new"))
-		req.RequestKind = v1alpha1Kind.DeepCopy()
-		resp := v.Handle(ctx, req)
-		require.False(t, resp.Allowed)
-		assert.Contains(t, resp.Result.Message, "cannot get a new resourcesTemplate")
-	})
-
-	t.Run("an update through v1alpha1 that sets a text where there was none is refused", func(t *testing.T) {
-		old := stored(t, "blank")
-		req := updateRequest(t, old, withText(old, text))
-		req.RequestKind = v1alpha1Kind.DeepCopy()
-		resp := v.Handle(ctx, req)
-		require.False(t, resp.Allowed)
-		assert.Contains(t, resp.Result.Message, "cannot get a new resourcesTemplate")
-	})
-
-	t.Run("an update through v1alpha1 changes the text a template has", func(t *testing.T) {
-		old := stored(t, "helm")
-		req := updateRequest(t, old, withText(old, old.Spec.ResourcesTemplate+text))
-		req.RequestKind = v1alpha1Kind.DeepCopy()
-		resp := v.Handle(ctx, req)
-		assert.True(t, resp.Allowed, resp.Result)
+		assert.Empty(t, resp.Warnings)
 	})
 }
 

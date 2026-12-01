@@ -21,22 +21,31 @@ package quota
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/apimachinery/pkg/util/validation"
 
+	"controller/apis/deckhouse.io/v1alpha3"
 	"controller/internal/quota/evaluator"
 )
 
 const (
-	// ProjectNamespacesAlias is the one alias a quota accepts. The controller expands it into
-	// ProjectNamespacesKey when it writes the ResourceQuota objects and leaves the object as written,
-	// so a GitOps tool does not see a difference to sync.
+	// ProjectNamespacesAlias is an alias of ProjectNamespacesKey. The controller expands an alias when
+	// it writes the ResourceQuota objects and leaves the object as written, so a GitOps tool does not see
+	// a difference to sync.
 	ProjectNamespacesAlias corev1.ResourceName = "projectNamespaces"
 	// ProjectNamespacesKey counts the ProjectNamespace objects of the project. They live in the main
 	// namespace only, so the usage of the project is that of its main namespace.
 	ProjectNamespacesKey corev1.ResourceName = "count/projectnamespaces.deckhouse.io"
+
+	// LoadBalancersAlias is an alias of services.loadbalancers kept for the projects of an earlier
+	// release: the resourceQuota parameter of deckhouse.io/v1alpha2 took it, and the templates of their
+	// own that turned it into services.loadbalancers still read it. A ResourceQuota does not accept it.
+	LoadBalancersAlias corev1.ResourceName = "requests.loadbalancers"
 
 	// ReservedPrefix is kept for the project-level keys that no ResourceQuota counts.
 	ReservedPrefix = "projectquota.deckhouse.io/"
@@ -113,15 +122,32 @@ type KeyCheck struct {
 	NotServed []string
 }
 
+// aliases are the keys a quota accepts for others, and the keys they stand for.
+var aliases = map[corev1.ResourceName]corev1.ResourceName{
+	ProjectNamespacesAlias: ProjectNamespacesKey,
+	LoadBalancersAlias:     corev1.ResourceServicesLoadBalancers,
+}
+
 // CheckKeys checks the keys of hard. A key that old has already is kept with a warning when it would
 // be refused now, so that an object accepted by an earlier release stays writable; only a key the
 // write adds is checked strictly. A nil discovery skips the checks of count/ keys.
 func CheckKeys(hard, old corev1.ResourceList, discovery Discovery) (KeyCheck, error) {
 	var check KeyCheck
-	if _, alias := hard[ProjectNamespacesAlias]; alias {
-		if _, canonical := hard[ProjectNamespacesKey]; canonical {
-			check.Denied = append(check.Denied, fmt.Sprintf("%s and %s are the same limit; set one of them", ProjectNamespacesAlias, ProjectNamespacesKey))
+	for _, alias := range slices.Sorted(maps.Keys(aliases)) {
+		key := aliases[alias]
+		_, hasAlias := hard[alias]
+		_, hasKey := hard[key]
+		if !hasAlias || !hasKey {
+			continue
 		}
+		_, hadAlias := old[alias]
+		_, hadKey := old[key]
+		if hadAlias && hadKey {
+			// Canonical takes the lower of the two
+			check.Warnings = append(check.Warnings, fmt.Sprintf("%s and %s are the same limit, and the lower one applies; set one of them", alias, key))
+			continue
+		}
+		check.Denied = append(check.Denied, fmt.Sprintf("%s and %s are the same limit; set one of them", alias, key))
 	}
 
 	keys := make([]corev1.ResourceName, 0, len(hard))
@@ -131,6 +157,20 @@ func CheckKeys(hard, old corev1.ResourceList, discovery Discovery) (KeyCheck, er
 	slices.Sort(keys)
 
 	for _, key := range keys {
+		if key == LoadBalancersAlias {
+			check.Warnings = append(check.Warnings, fmt.Sprintf("%s: use %s", key, corev1.ResourceServicesLoadBalancers))
+		}
+		// The API server refuses such a key or value in d8-project-quota, so the controller leaves it
+		// out of the quota and the project quota does not limit it.
+		if refusals := ResourceQuotaRefusals(Canonical(corev1.ResourceList{key: hard[key]})); len(refusals) > 0 {
+			if _, kept := old[key]; kept {
+				check.Warnings = append(check.Warnings, fmt.Sprintf("%s: %s; kept because the object already has it, but left out of the %s ResourceQuota",
+					key, refusals[0].Reason, v1alpha3.ProjectQuotaName))
+				continue
+			}
+			check.Denied = append(check.Denied, fmt.Sprintf("%s: %s", key, refusals[0].Reason))
+			continue
+		}
 		reason, served, err := keyRefusal(key, discovery)
 		if err != nil {
 			return KeyCheck{}, err
@@ -204,7 +244,7 @@ func VMHard(canonical corev1.ResourceList) corev1.ResourceList {
 func keyRefusal(key corev1.ResourceName, discovery Discovery) (string, Served, error) {
 	name := string(key)
 	switch {
-	case key == ProjectNamespacesAlias:
+	case key == ProjectNamespacesAlias, key == LoadBalancersAlias:
 		return "", ServedUnknown, nil
 	case name == "resourcequotas" || name == "count/resourcequotas":
 		return "the d8-project-quota ResourceQuota takes one in every namespace of the project by itself; this key cannot be limited", ServedUnknown, nil
@@ -280,28 +320,116 @@ func isDeviceClassKey(name string) bool {
 	return ok && class != "" && limit == "devices"
 }
 
-// Canonical returns hard with the alias expanded.
+// Canonical returns hard with the aliases expanded. Of an alias and the key it stands for, which a
+// stored object may hold both, the lower limit is taken.
 func Canonical(hard corev1.ResourceList) corev1.ResourceList {
 	out := make(corev1.ResourceList, len(hard))
 	for key, value := range hard {
-		if key == ProjectNamespacesAlias {
-			key = ProjectNamespacesKey
+		if canonical, ok := aliases[key]; ok {
+			key = canonical
+		}
+		if other, ok := out[key]; ok && other.Cmp(value) <= 0 {
+			continue
 		}
 		out[key] = value.DeepCopy()
 	}
 	return out
 }
 
-// ResourceQuotaHard returns the limits of a canonical quota that a ResourceQuota counts: everything
-// but the project-level keys, which never go into one.
+// ResourceQuotaHard returns the limits of a canonical quota that go into the d8-project-quota
+// ResourceQuota: everything but the project-level keys, which never go into one, and the keys and
+// values the API server refuses in a ResourceQuota (see ResourceQuotaRefusals).
 func ResourceQuotaHard(canonical corev1.ResourceList) corev1.ResourceList {
 	out := make(corev1.ResourceList, len(canonical))
 	for key, value := range canonical {
-		name := string(key)
-		if strings.HasPrefix(name, ReservedPrefix) || !strings.HasPrefix(name, "count/") && isFutureFamily(name) {
+		if !inResourceQuota(key) || resourceQuotaRefusal(key, value) != "" {
 			continue
 		}
 		out[key] = value.DeepCopy()
 	}
 	return out
+}
+
+// Refusal is a key of a quota that the API server refuses, with its value, in a ResourceQuota, and why.
+type Refusal struct {
+	Key    corev1.ResourceName
+	Reason string
+}
+
+// ResourceQuotaRefusals returns, sorted by key, the keys of a canonical quota that go into the
+// d8-project-quota ResourceQuota and that the API server would refuse there, with their values.
+// ResourceQuotaHard leaves these keys out.
+func ResourceQuotaRefusals(canonical corev1.ResourceList) []Refusal {
+	var refusals []Refusal
+	for key, value := range canonical {
+		if !inResourceQuota(key) {
+			continue
+		}
+		if reason := resourceQuotaRefusal(key, value); reason != "" {
+			refusals = append(refusals, Refusal{Key: key, Reason: reason})
+		}
+	}
+	slices.SortFunc(refusals, func(a, b Refusal) int { return strings.Compare(string(a.Key), string(b.Key)) })
+	return refusals
+}
+
+// inResourceQuota reports whether a key of a canonical quota goes into the ResourceQuota objects.
+func inResourceQuota(key corev1.ResourceName) bool {
+	name := string(key)
+	return !strings.HasPrefix(name, ReservedPrefix) && (strings.HasPrefix(name, "count/") || !isFutureFamily(name))
+}
+
+// resourceQuotaKeys are the names without a slash a ResourceQuota accepts, beside the ones of huge
+// pages: IsStandardQuotaResourceName of the API server.
+var resourceQuotaKeys = append(slices.Clone(standardKeys), corev1.ResourceQuotas)
+
+// wholeResourceQuotaKeys are the names without a slash whose limit must be a whole number:
+// IsIntegerResourceName of the API server.
+var wholeResourceQuotaKeys = []corev1.ResourceName{
+	corev1.ResourcePods,
+	corev1.ResourceQuotas,
+	corev1.ResourceServices,
+	corev1.ResourceReplicationControllers,
+	corev1.ResourceSecrets,
+	corev1.ResourceConfigMaps,
+	corev1.ResourcePersistentVolumeClaims,
+	corev1.ResourceServicesNodePorts,
+	corev1.ResourceServicesLoadBalancers,
+}
+
+// resourceQuotaRefusal returns why the API server refuses the key with the value in spec.hard of a
+// ResourceQuota, empty when it accepts them. It follows ValidateResourceQuotaSpec of the API server:
+// the key is a qualified name, a key without a slash is a standard resource name of a quota, the value
+// is not negative, and the value of a key that counts objects or devices is a whole number. Such a
+// d8-project-quota cannot be made at all, and the namespaces of the project would wait for it.
+func resourceQuotaRefusal(key corev1.ResourceName, value resource.Quantity) string {
+	name := string(key)
+	if len(validation.IsQualifiedName(name)) > 0 {
+		return "a ResourceQuota does not accept this key"
+	}
+	if !strings.Contains(name, "/") && !slices.Contains(resourceQuotaKeys, key) &&
+		!strings.HasPrefix(name, corev1.ResourceHugePagesPrefix) && !strings.HasPrefix(name, corev1.ResourceRequestsHugePagesPrefix) {
+		return "a ResourceQuota does not accept this key"
+	}
+	if value.Sign() < 0 {
+		return "a ResourceQuota does not accept a negative limit"
+	}
+	if wholeResourceQuotaKey(name) && value.MilliValue()%1000 != 0 {
+		return "a ResourceQuota accepts only a whole number"
+	}
+	return ""
+}
+
+// wholeResourceQuotaKey reports a key whose limit must be a whole number: one of
+// wholeResourceQuotaKeys, or an extended resource of the API server, a key with a slash outside the
+// kubernetes.io domains and without the requests. prefix, such as count/deployments.apps.
+func wholeResourceQuotaKey(name string) bool {
+	if slices.Contains(wholeResourceQuotaKeys, corev1.ResourceName(name)) {
+		return true
+	}
+	if !strings.Contains(name, "/") || strings.Contains(name, corev1.ResourceDefaultNamespacePrefix) ||
+		strings.HasPrefix(name, corev1.DefaultResourceRequestsPrefix) {
+		return false
+	}
+	return len(validation.IsQualifiedName(corev1.DefaultResourceRequestsPrefix+name)) == 0
 }

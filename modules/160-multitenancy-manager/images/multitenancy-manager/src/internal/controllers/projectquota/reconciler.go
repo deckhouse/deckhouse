@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -181,7 +182,10 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 	}
 
 	hard := quota.Canonical(pq.Spec.Hard)
+	// the keys and values the API server refuses in a ResourceQuota are left out of d8-project-quota:
+	// with them it could not be made at all, and the namespaces would wait for it for good
 	rqHard := quota.ResourceQuotaHard(hard)
+	refused := quota.ResourceQuotaRefusals(hard)
 
 	var notServed []string
 	if r.Discovery != nil {
@@ -218,8 +222,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 		return reconcile.Result{}, namespacesErr
 	}
 
-	desired := r.desiredStatus(pq, cfg, hard, namespaces, notServed, notCounted)
+	desired := r.desiredStatus(pq, cfg, hard, namespaces, refused, notServed, notCounted)
 	r.publishState(pq.Name, desired.Conditions)
+	leftOut := quota.RefusedKeys(refused, namespaces)
 
 	now := r.now()
 	r.mu.Lock()
@@ -227,12 +232,15 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 	r.mu.Unlock()
 	due, wait := quota.WriteDue(&pq.Status, desired, last, now)
 	if due {
+		// writeStatus puts the desired status into pq
+		previous := quota.FindCondition(pq.Status.Conditions, v1alpha1.ProjectQuotaConditionEnforced).DeepCopy()
 		if err := r.writeStatus(ctx, pq, desired); err != nil {
 			return reconcile.Result{}, errors.Join(namespacesErr, err)
 		}
 		r.mu.Lock()
 		r.lastWrite[pq.Name] = now
 		r.mu.Unlock()
+		r.reportKeyNotAdmitted(pq, previous, leftOut)
 	}
 	if namespacesErr != nil {
 		return reconcile.Result{}, namespacesErr
@@ -370,14 +378,16 @@ func (r *Reconciler) reconcileNamespace(ctx context.Context, pq *v1alpha1.Projec
 	plan families,
 ) (quota.Namespace, error) {
 	found := quota.Namespace{Name: ns.Name}
-	rq, err := r.ensureResourceQuota(ctx, pq, ns, rqHard)
+	rq, applied, refused, err := r.ensureResourceQuota(ctx, pq, ns, rqHard)
 	// ensureResourceQuota may have labelled the namespace pending
 	found.Labelled = ns.Labels[quota.NamespaceLabel] == quota.LabelEnforced
 	if err != nil {
 		return found, err
 	}
+	found.Refused = refused
 	found.Used = rq.Status.Used.DeepCopy()
-	found.Calculated = quota.Calculated(rq, rqHard)
+	// the quota is calculated for the limits it holds: the ones the API server refused never will be
+	found.Calculated = quota.Calculated(rq, applied)
 	// the webhooks of the families select the namespace before it turns enforced: the pending guard
 	// holds the creates until then, and an object made between the two labels would not be checked
 	if err := r.ensureFamilyLabel(ctx, ns, quota.VMLabel, plan.vm.label); err != nil {
@@ -468,23 +478,33 @@ func (r *Reconciler) virtualMachineUsage(ctx context.Context, namespace string) 
 
 // ensureResourceQuota creates or updates d8-project-quota in the namespace. A ResourceQuota of that
 // name that the controller did not make, or one with scopes, which cannot be removed from a quota, is
-// deleted and made anew: it would count only part of the objects.
-func (r *Reconciler) ensureResourceQuota(ctx context.Context, pq *v1alpha1.ProjectQuotaStatus, ns *corev1.Namespace, hard corev1.ResourceList) (*corev1.ResourceQuota, error) {
+// deleted and made anew: it would count only part of the objects. It returns the quota, the limits it
+// holds and why the API server refused the limits it left out, empty when it took them all.
+//
+// ResourceQuotaHard leaves out the keys and values the API server refuses in a ResourceQuota. Should
+// the API server still refuse the quota as invalid, a refusal that does not pass with time, the quota
+// is written without the limits the causes of the refusal name: the namespace would otherwise stay
+// pending, and the guard policy would refuse every object in it, for good. A quota the namespace does
+// not have yet is made without any limit when the causes name none of them; one it has is left as it
+// is, since such a refusal may come from an admission policy rather than from the limits. The Enforced
+// condition says which limits are left out.
+func (r *Reconciler) ensureResourceQuota(ctx context.Context, pq *v1alpha1.ProjectQuotaStatus, ns *corev1.Namespace, hard corev1.ResourceList,
+) (*corev1.ResourceQuota, corev1.ResourceList, []quota.Refusal, error) {
 	namespace := ns.Name
 	rq := &corev1.ResourceQuota{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: v1alpha3.ProjectQuotaName}}
 	switch err := r.Get(ctx, client.ObjectKeyFromObject(rq), rq); {
 	case apierrors.IsNotFound(err):
 		if err := r.holdNamespace(ctx, ns); err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		}
 	case err != nil:
-		return nil, fmt.Errorf("get the ResourceQuota of the %s namespace: %w", namespace, err)
+		return nil, nil, nil, fmt.Errorf("get the ResourceQuota of the %s namespace: %w", namespace, err)
 	case foreign(rq):
 		if err := r.holdNamespace(ctx, ns); err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		}
 		if err := r.Delete(ctx, rq, client.Preconditions{UID: &rq.UID}); err != nil && !apierrors.IsNotFound(err) {
-			return nil, fmt.Errorf("delete the foreign ResourceQuota of the %s namespace: %w", namespace, err)
+			return nil, nil, nil, fmt.Errorf("delete the foreign ResourceQuota of the %s namespace: %w", namespace, err)
 		}
 		if r.Recorder != nil {
 			r.Recorder.Eventf(pq, corev1.EventTypeWarning, "ResourceQuotaReplaced",
@@ -493,6 +513,27 @@ func (r *Reconciler) ensureResourceQuota(ctx context.Context, pq *v1alpha1.Proje
 		rq = &corev1.ResourceQuota{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: v1alpha3.ProjectQuotaName}}
 	}
 
+	existing := rq.ResourceVersion != ""
+	err := r.upsertResourceQuota(ctx, pq, rq, hard)
+	if err == nil {
+		return rq, hard, nil, nil
+	}
+	if !apierrors.IsInvalid(err) {
+		return nil, nil, nil, fmt.Errorf("upsert the ResourceQuota of the %s namespace: %w", namespace, err)
+	}
+	reduced, refused, named := withoutRefusedLimits(hard, err)
+	if !named && existing {
+		return nil, nil, nil, fmt.Errorf("upsert the ResourceQuota of the %s namespace: %w", namespace, err)
+	}
+	rq = &corev1.ResourceQuota{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: v1alpha3.ProjectQuotaName}}
+	if err := r.upsertResourceQuota(ctx, pq, rq, reduced); err != nil {
+		return nil, nil, nil, fmt.Errorf("upsert the ResourceQuota of the %s namespace without the limits the API server refused: %w", namespace, err)
+	}
+	return rq, reduced, refused, nil
+}
+
+// upsertResourceQuota writes the limits, the labels and the owners of d8-project-quota.
+func (r *Reconciler) upsertResourceQuota(ctx context.Context, pq *v1alpha1.ProjectQuotaStatus, rq *corev1.ResourceQuota, hard corev1.ResourceList) error {
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, rq, func() error {
 		if rq.Labels == nil {
 			rq.Labels = map[string]string{}
@@ -512,10 +553,45 @@ func (r *Reconciler) ensureResourceQuota(ctx context.Context, pq *v1alpha1.Proje
 		})
 		return nil
 	})
-	if err != nil {
-		return nil, fmt.Errorf("upsert the ResourceQuota of the %s namespace: %w", namespace, err)
+	return err
+}
+
+// hardFieldPrefix starts the field of a limit in the causes of an invalid ResourceQuota:
+// spec.hard[<key>].
+const hardFieldPrefix = "spec.hard["
+
+// withoutRefusedLimits returns the limits without the ones the causes of an invalid error name, the
+// refused ones with the message of their cause, and whether the causes named any. When they name none
+// of the limits, it returns no limits at all, and every limit as refused with the message of the error.
+func withoutRefusedLimits(hard corev1.ResourceList, err error) (corev1.ResourceList, []quota.Refusal, bool) {
+	var causes []metav1.StatusCause
+	var status apierrors.APIStatus
+	if errors.As(err, &status) && status.Status().Details != nil {
+		causes = status.Status().Details.Causes
 	}
-	return rq, nil
+	reduced := hard.DeepCopy()
+	var refused []quota.Refusal
+	for _, cause := range causes {
+		key, prefixed := strings.CutPrefix(cause.Field, hardFieldPrefix)
+		key, closed := strings.CutSuffix(key, "]")
+		if !prefixed || !closed {
+			continue
+		}
+		if _, held := reduced[corev1.ResourceName(key)]; !held {
+			continue
+		}
+		delete(reduced, corev1.ResourceName(key))
+		refused = append(refused, quota.Refusal{Key: corev1.ResourceName(key), Reason: cause.Message})
+	}
+	named := len(refused) > 0
+	if !named {
+		for key := range hard {
+			refused = append(refused, quota.Refusal{Key: key, Reason: err.Error()})
+		}
+		reduced = corev1.ResourceList{}
+	}
+	slices.SortFunc(refused, func(a, b quota.Refusal) int { return strings.Compare(string(a.Key), string(b.Key)) })
+	return reduced, refused, named
 }
 
 // foreign reports a d8-project-quota the controller did not make or one that counts only part of the
@@ -625,7 +701,7 @@ func (r *Reconciler) releaseNamespace(ctx context.Context, ns *corev1.Namespace)
 
 // desiredStatus is the status the quota should have.
 func (r *Reconciler) desiredStatus(pq *v1alpha1.ProjectQuotaStatus, cfg quota.Config, hard corev1.ResourceList, namespaces []quota.Namespace,
-	notServed, notCounted []string,
+	refused []quota.Refusal, notServed, notCounted []string,
 ) *v1alpha1.ProjectQuotaStatusStatus {
 	used := quota.Sum(hard, namespaces)
 	status := &v1alpha1.ProjectQuotaStatusStatus{
@@ -639,6 +715,7 @@ func (r *Reconciler) desiredStatus(pq *v1alpha1.ProjectQuotaStatus, cfg quota.Co
 
 	enforced := quota.EnforcedCondition(quota.EnforcedInput{
 		Config:     cfg,
+		Refused:    refused,
 		NotServed:  notServed,
 		NotCounted: notCounted,
 		Namespaces: namespaces,
@@ -723,6 +800,21 @@ func (r *Reconciler) writeStatus(ctx context.Context, pq *v1alpha1.ProjectQuotaS
 	return nil
 }
 
+// reportKeyNotAdmitted reports the keys left out of the quota in an event when the Enforced condition
+// comes to name them, or names other ones: the condition is where they stay, and the event reaches
+// whoever follows the events of the object. refused is RefusedKeys of the quota. The rollout the
+// condition may add to its message does not count.
+func (r *Reconciler) reportKeyNotAdmitted(pq *v1alpha1.ProjectQuotaStatus, previous *metav1.Condition, refused []quota.Refusal) {
+	if r.Recorder == nil || len(refused) == 0 {
+		return
+	}
+	message := quota.KeyNotAdmittedMessage(refused)
+	if previous != nil && previous.Reason == v1alpha1.ProjectQuotaReasonKeyNotAdmitted && strings.HasPrefix(previous.Message, message) {
+		return
+	}
+	r.Recorder.Event(pq, corev1.EventTypeWarning, v1alpha1.ProjectQuotaReasonKeyNotAdmitted, message)
+}
+
 func (r *Reconciler) publishEnforcement(cfg quota.Config) {
 	enforcementMode.Reset()
 	enforcementMode.WithLabelValues(cfg.MetricMode()).Set(1)
@@ -740,7 +832,7 @@ func (r *Reconciler) publishState(name string, conditions []metav1.Condition) {
 	}
 	if c := quota.FindCondition(conditions, v1alpha1.ProjectQuotaConditionEnforced); c != nil && c.Status == metav1.ConditionFalse {
 		switch c.Reason {
-		case v1alpha1.ProjectQuotaReasonKeyRollout, v1alpha1.ProjectQuotaReasonKeyNotServed,
+		case v1alpha1.ProjectQuotaReasonKeyRollout, v1alpha1.ProjectQuotaReasonKeyNotServed, v1alpha1.ProjectQuotaReasonKeyNotAdmitted,
 			v1alpha1.ProjectQuotaReasonWebhookMissing, v1alpha1.ProjectQuotaReasonWebhookMisconfigured, v1alpha1.ProjectQuotaReasonWebhookNotCalled:
 			states[stateNotEnforced] = true
 		}

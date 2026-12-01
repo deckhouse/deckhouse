@@ -506,7 +506,10 @@ func (m *Manager) applyTemplateRolesCondition(ctx context.Context, project *v1al
 // roleViolation returns a non-empty reason when a ClusterRole must not be granted via a project
 // binding. enforceAllowList is set for ProjectRoleBinding/ClusterProjectRoleBinding references,
 // which are restricted to the PRB/CPRB allow-list; native RoleBinding/ClusterRoleBinding references
-// are only checked for the disabled annotation.
+// are only checked for the disabled annotation. A native binding to a deprecated alias, a role with
+// the deprecated-replaced-by annotation such as d8:use:role:admin, is allowed: user-authz keeps these
+// aliases so that the plain RoleBindings made before keep working, the ones a template renders
+// included, and only a new ProjectRoleBinding or ClusterProjectRoleBinding to one is refused.
 func (m *Manager) roleViolation(ctx context.Context, name string, enforceAllowList bool) (string, error) {
 	if enforceAllowList && !rolebinding.IsRoleAllowed(name) {
 		return "not in the allowed project role list: d8:project:*, d8:namespace:*, their capabilities and d8:custom:*", nil
@@ -523,10 +526,14 @@ func (m *Manager) roleViolation(ctx context.Context, name string, enforceAllowLi
 		return "", fmt.Errorf("get cluster role %q: %w", name, err)
 	}
 
-	if clusterRole.Annotations[rolebinding.AnnotationDisabledForProjects] == "true" {
-		return "disabled for direct use in projects", nil
+	if clusterRole.Annotations[rolebinding.AnnotationDisabledForProjects] != "true" {
+		return "", nil
 	}
-	return "", nil
+	if replacedBy := clusterRole.Annotations[rolebinding.AnnotationDeprecatedReplacedBy]; !enforceAllowList && replacedBy != "" {
+		m.logger.Info("a template binds a deprecated role; bind the role that replaced it", "role", name, "replacedBy", replacedBy)
+		return "", nil
+	}
+	return "disabled for direct use in projects", nil
 }
 
 // HandleVirtual inventories unowned namespaces onto a virtual project. It does

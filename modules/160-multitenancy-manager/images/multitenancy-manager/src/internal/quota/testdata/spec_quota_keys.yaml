@@ -1,0 +1,77 @@
+# Keys and values of spec.quota of a Project, without looking up the resources the count/ keys name:
+# the ones the project quota takes, the aliases among them, the ones the API server refuses in a
+# ResourceQuota, which the d8-project-quota ResourceQuota objects leave out, and the ones the project
+# quota alone refuses. The tests of internal/quota check every entry
+# against CheckKeys and ResourceQuotaRefusals. The tests of the conversion webhook
+# (webhooks/conversion/projects_test.py) check that every entry comes back as it was from the round trip
+# v1alpha3 -> v1alpha2 -> v1alpha3, which a write through v1alpha2, of the status as well, makes of the
+# stored project; the Project webhook sees spec.quota of the stored project then.
+# A value is 1 unless the entry gives one.
+accepted:
+  - key: cpu
+  - key: memory
+  - key: ephemeral-storage
+  - key: pods
+  - key: requests.cpu
+  - key: requests.memory
+  - key: requests.storage
+  - key: requests.ephemeral-storage
+  - key: limits.cpu
+  - key: limits.memory
+  - key: limits.ephemeral-storage
+  - key: services
+  - key: services.loadbalancers
+  - key: services.nodeports
+  - key: persistentvolumeclaims
+  - key: configmaps
+  - key: secrets
+  - key: replicationcontrollers
+  - key: requests.hugepages-2Mi
+  - key: requests.nvidia.com/gpu
+  - key: fast.storageclass.storage.k8s.io/requests.storage
+  - key: fast.storageclass.storage.k8s.io/persistentvolumeclaims
+  - key: gpu.deviceclass.resource.k8s.io/devices
+  - key: count/pods
+  - key: count/deployments.apps
+  - key: projectNamespaces
+  - key: requests.loadbalancers
+  - key: virtualmachines.virtualization.deckhouse.io/cores
+  - key: virtualmachines.virtualization.deckhouse.io/cpu
+  - key: virtualmachines.virtualization.deckhouse.io/memory
+  - key: virtualmachines.virtualization.deckhouse.io/gpus
+  - key: h100.gpuclass.virtualization.deckhouse.io/gpus
+  - key: loadbalancers.network.deckhouse.io/addresses
+  - key: default.loadbalancerclass.network.deckhouse.io/services
+  - key: l2.loadbalancerclass.network.deckhouse.io/addresses
+  - key: bgp.loadbalancerpool.network.deckhouse.io/addresses
+  - {key: requests.cpu, value: 500m}
+  - {key: requests.memory, value: 1.5Gi}
+  - {key: pods, value: "0"}
+  - {key: pods, value: 2000m}
+  - {key: count/deployments.apps, value: 1k}
+refusedByResourceQuota:
+  # The API server refuses these keys in a ResourceQuota.
+  - key: requests.nodeports
+  - key: loadbalancers
+  - key: storage
+  - key: requests
+  - key: count/
+  - key: count/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  - key: Fast.storageclass.storage.k8s.io/requests.storage
+  - key: requests.nvidia.com/gpu/a100
+  # The API server refuses these values in a ResourceQuota.
+  - {key: requests.cpu, value: "-1"}
+  - {key: pods, value: 1500m}
+  - {key: services.loadbalancers, value: 0.5}
+  - {key: count/deployments.apps, value: 100m}
+  - {key: requests.nvidia.com/gpu, value: "-2"}
+refusedByProjectQuota:
+  # The project quota refuses these keys, and the API server takes them in a ResourceQuota.
+  - key: resourcequotas
+  - key: count/resourcequotas
+  - key: hugepages-2Mi
+  - key: projectquota.deckhouse.io/anything
+  - key: virtualmachines.virtualization.deckhouse.io/disks
+  - key: default.loadbalancerclass.network.deckhouse.io/ports
+  - key: example.com/widgets
+  - key: limits.nvidia.com/gpu

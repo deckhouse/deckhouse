@@ -52,6 +52,10 @@ const (
 	ProjectQuotaReasonWebhookMissing         = "WebhookMissing"
 	ProjectQuotaReasonWebhookMisconfigured   = "WebhookMisconfigured"
 	ProjectQuotaReasonWebhookNotCalled       = "WebhookNotCalled"
+
+	// ProjectQuotaReasonKeyNotAdmitted: the API server does not accept some keys or values of the quota
+	// in a ResourceQuota, so the d8-project-quota ResourceQuota objects leave them out.
+	ProjectQuotaReasonKeyNotAdmitted = "KeyNotAdmitted"
 )
 
 // Reasons of the Exceeded condition.
