@@ -99,8 +99,10 @@ func (c *DeckhouseSettingsContainer) Set(settings *DeckhouseSettings) {
 		close(c.inited)
 	}
 
-	// Every field of the update settings is copied below, so this is whether the copy changes them.
-	updateChanged := !inited || !reflect.DeepEqual(c.settings.Update, settings.Update)
+	// Every field of the update settings is copied below, so this is whether the copy changes them. The release
+	// channel counts too: a module without its own channel follows the Deckhouse one.
+	updateChanged := !inited || !reflect.DeepEqual(c.settings.Update, settings.Update) ||
+		c.settings.ReleaseChannel != settings.ReleaseChannel
 
 	c.settings.ReleaseChannel = settings.ReleaseChannel
 	c.settings.AllowExperimentalModules = settings.AllowExperimentalModules
@@ -130,7 +132,7 @@ func (c *DeckhouseSettingsContainer) Set(settings *DeckhouseSettings) {
 	c.metricStorage.GaugeSet(telemetry.WrapName(metrics.ExperimentalModulesAreAllowedMetricName), allowExperimentalModules, map[string]string{metrics.LabelModule: "deckhouse-controller"})
 }
 
-// SubscribeUpdate returns a channel signalled whenever Set changes the update settings, the first
+// SubscribeUpdate returns a channel signalled whenever Set changes the update settings or the release channel, the first
 // Set included. Signals do not queue up: a subscriber that reads late gets one for all the
 // changes in between, so it has to read the settings back rather than count the signals.
 func (c *DeckhouseSettingsContainer) SubscribeUpdate() <-chan struct{} {
@@ -163,6 +165,28 @@ func (c *DeckhouseSettingsContainer) GetUpdateSettings() releaseUpdater.Settings
 		Mode:                   v1alpha2.ParseUpdateMode(c.settings.Update.Mode),
 		Windows:                c.settings.Update.Windows,
 	}
+}
+
+// Ready reports whether the settings were set, so the getters return at once.
+func (c *DeckhouseSettingsContainer) Ready() bool {
+	c.lock.Lock()
+	defer c.lock.Unlock()
+
+	return c.settings != nil
+}
+
+// GetReleaseChannel returns the release channel of Deckhouse, read under the lock; it blocks until the settings are
+// first set, the same as Get.
+func (c *DeckhouseSettingsContainer) GetReleaseChannel() string {
+	c.lock.Lock()
+	if c.settings == nil {
+		c.lock.Unlock()
+		<-c.inited
+		c.lock.Lock()
+	}
+	defer c.lock.Unlock()
+
+	return c.settings.ReleaseChannel
 }
 
 func (c *DeckhouseSettingsContainer) Get() *DeckhouseSettings {

@@ -548,16 +548,16 @@ func TestSyncModulesReleaseChannel(t *testing.T) {
 		assert.Equal(t, "Alpha", getModule(t, cl, "echo").Spec.ReleaseChannel)
 	})
 
-	t.Run("a released module with no update policy follows Deckhouse", func(t *testing.T) {
+	t.Run("a released module with no update policy gets no channel of its own", func(t *testing.T) {
 		s, cl := newTestSyncer(t, "v1.80.0", t.TempDir(), deckhouseConfig("EarlyAccess"),
 			testModuleRelease("echo", "example", "1.2.3", v1alpha1.ModuleReleasePhaseDeployed))
 		require.NoError(t, s.sync(ctx))
 
-		assert.Equal(t, "EarlyAccess", getModule(t, cl, "echo").Spec.ReleaseChannel,
-			"naming no policy means the channel of Deckhouse, not the absence of one")
+		assert.Empty(t, getModule(t, cl, "echo").Spec.ReleaseChannel,
+			"the module controller follows the channel of Deckhouse as it changes, so none is copied")
 	})
 
-	t.Run("a released module naming a policy the cluster lost follows Deckhouse", func(t *testing.T) {
+	t.Run("a released module naming a policy the cluster lost gets no channel of its own", func(t *testing.T) {
 		moduleConfig := testModuleConfig("echo")
 		moduleConfig.Spec.UpdatePolicy = "gone"
 
@@ -565,7 +565,20 @@ func TestSyncModulesReleaseChannel(t *testing.T) {
 			testModuleRelease("echo", "example", "1.2.3", v1alpha1.ModuleReleasePhaseDeployed))
 		require.NoError(t, s.sync(ctx))
 
-		assert.Equal(t, "EarlyAccess", getModule(t, cl, "echo").Spec.ReleaseChannel)
+		assert.Empty(t, getModule(t, cl, "echo").Spec.ReleaseChannel)
+	})
+
+	t.Run("a released module that lost its update policy drops the channel copied from it", func(t *testing.T) {
+		existing := &v1beta1.Module{
+			ObjectMeta: metav1.ObjectMeta{Name: "echo"},
+			Spec:       v1beta1.ModuleSpec{PackageRepositoryName: "example", PackageVersion: "1.2.3", ReleaseChannel: "Stable"},
+		}
+
+		s, cl := newTestSyncer(t, "v1.80.0", t.TempDir(), deckhouseConfig("EarlyAccess"), existing,
+			testModuleRelease("echo", "example", "1.2.3", v1alpha1.ModuleReleasePhaseDeployed))
+		require.NoError(t, s.sync(ctx))
+
+		assert.Empty(t, getModule(t, cl, "echo").Spec.ReleaseChannel)
 	})
 }
 

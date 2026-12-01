@@ -24,9 +24,12 @@ import (
 	kwhhttp "github.com/slok/kubewebhook/v2/pkg/http"
 	kwhmodel "github.com/slok/kubewebhook/v2/pkg/model"
 	kwhvalidating "github.com/slok/kubewebhook/v2/pkg/webhook/validating"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/registry"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1beta1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/helpers"
 	metricsstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
@@ -125,7 +128,79 @@ func (v *moduleValidatorV2Handler) validate(ctx context.Context, review *kwhmode
 		return res, err
 	}
 
+	if res, err := v.validateVersionChange(ctx, module, oldModule, version); res != nil || err != nil {
+		return res, err
+	}
+
 	return allowResult(warnings)
+}
+
+// validateVersionChange gates a change of spec.packageVersion by the compatibility rules of every version the engine
+// may leave for the one it is to run, in either direction; an upgrade to a version whose rules set upgrade.from is
+// gated by that constraint instead, as the automatic update is. An embedded module has no version to choose.
+func (v *moduleValidatorV2Handler) validateVersionChange(ctx context.Context, module, oldModule *v1beta1.Module, target *v1alpha1.ModulePackageVersion) (*kwhvalidating.ValidatorResult, error) {
+	if oldModule == nil || module.IsEmbedded() || oldModule.IsEmbedded() ||
+		(oldModule.Spec.PackageVersion == module.Spec.PackageVersion && oldModule.Spec.PackageRepositoryName == module.Spec.PackageRepositoryName) {
+		return nil, nil
+	}
+
+	var rules *v1alpha1.PackageVersionCompatibilityRules
+	if target.Status.PackageMetadata != nil {
+		rules = target.Status.PackageMetadata.Compatibility
+	}
+
+	wanted := module.TargetVersion()
+
+	for _, current := range moduleLeftVersions(module, oldModule) {
+		if current == wanted {
+			continue
+		}
+
+		previous, err := v.previousModuleCompatibility(ctx, oldModule, current)
+		if err != nil {
+			return nil, err
+		}
+
+		if !previous.IsCompatibleWith(current, wanted, rules) {
+			return rejectResult(fmt.Sprintf("incompatible version: current=%s target=%s", current, wanted))
+		}
+	}
+
+	return nil, nil
+}
+
+// moduleLeftVersions returns the versions the engine may move from: the running one, unless a dev build, and the one
+// it was heading to, which may be activated before the status shows it.
+func moduleLeftVersions(module, oldModule *v1beta1.Module) []string {
+	heading := oldModule.TargetVersion()
+
+	running := module.Status.CurrentVersion
+	if running == nil || running.Version == "" || running.Version == heading || registry.IsDevVersion(running.Version) {
+		return []string{heading}
+	}
+
+	return []string{running.Version, heading}
+}
+
+// previousModuleCompatibility reads the rules of a version the request leaves, from the repository the previous spec
+// named; a vanished version yields nil, so the defaults apply.
+func (v *moduleValidatorV2Handler) previousModuleCompatibility(ctx context.Context, oldModule *v1beta1.Module, previous string) (*v1alpha1.PackageVersionCompatibilityRules, error) {
+	name := v1alpha1.MakeModulePackageVersionName(oldModule.Spec.PackageRepositoryName, oldModule.Name, previous)
+
+	mpv := new(v1alpha1.ModulePackageVersion)
+	if err := v.client.Get(ctx, client.ObjectKey{Name: name}, mpv); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, nil
+		}
+
+		return nil, fmt.Errorf("get previous module package version '%s': %w", name, err)
+	}
+
+	if mpv.Status.PackageMetadata == nil {
+		return nil, nil
+	}
+
+	return mpv.Status.PackageMetadata.Compatibility, nil
 }
 
 // validateDelete runs the control-plane-manager guards and the disable confirmation.

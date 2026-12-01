@@ -49,8 +49,11 @@ import (
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/observed"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/registry"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha2"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1beta1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/packages/module"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/helpers"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/releaseupdater"
 	"github.com/deckhouse/deckhouse/go_lib/dependency"
 	"github.com/deckhouse/deckhouse/go_lib/project"
 	"github.com/deckhouse/deckhouse/pkg/log"
@@ -63,6 +66,12 @@ const (
 	versionName     = "deckhouse-test-module-v1.0.1"
 	nextVersionName = "deckhouse-test-module-v1.0.2"
 )
+
+// deckhouseUpdateSettings are the update settings of a module without spec.update: the deckhouse defaults.
+var deckhouseUpdateSettings = releaseupdater.Settings{
+	Mode:          v1alpha2.UpdateModeAutoPatch,
+	BlockOnAlerts: releaseupdater.BlockOnAlerts{Severity: helpers.DefaultBlockOnAlertsSeverity},
+}
 
 // noRequirements are the constraints of a version that publishes no requirements.
 var noRequirements = schedule.Constraints{Order: schedule.FunctionalOrder}
@@ -133,7 +142,8 @@ func registerController(
 
 	dc := dependency.NewMockedContainer()
 	mgr := &managerStub{scheme: testScheme(t), client: cl}
-	require.NoError(t, module.RegisterController(init, mgr, manager, dc, log.NewNop()))
+	settings := helpers.NewDeckhouseSettingsContainer(helpers.DefaultDeckhouseSettings(), nil)
+	require.NoError(t, module.RegisterController(init, mgr, manager, dc, settings, log.NewNop()))
 
 	require.Len(t, mgr.runnables, 2, "the controller and the status runnable must be registered")
 
@@ -214,6 +224,7 @@ func (suite *ControllerTestSuite) TestReconcile() {
 			SettingsVersion: 2,
 			Maintenance:     "NoResourceReconciliation",
 			Enabled:         ptr.To(true),
+			UpdateSettings:  deckhouseUpdateSettings,
 			Requirements:    noRequirements,
 		}, suite.manager.updated[0])
 

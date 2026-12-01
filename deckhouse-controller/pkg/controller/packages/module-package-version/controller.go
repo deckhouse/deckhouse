@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/iancoleman/strcase"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metautils "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -337,7 +338,8 @@ func (r *reconciler) isReleaseVersion(ctx context.Context, mpv *v1alpha1.ModuleP
 		return false, fmt.Errorf("get deckhouse release channel: %w", err)
 	}
 
-	releaseChannel = strings.ToLower(releaseChannel)
+	// Channels are published as kebab-case tags: EarlyAccess is early-access.
+	releaseChannel = strcase.ToKebab(releaseChannel)
 
 	versionPath := fmt.Sprintf("%s/version", mpv.Spec.PackageName)
 	if mpv.IsLegacy() {

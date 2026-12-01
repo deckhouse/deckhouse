@@ -102,7 +102,7 @@ func (r *moduleRequest) rawSettings() map[string]any {
 	return settings
 }
 
-// moduleTarget is the Module a request is about and the package version that Module selects.
+// moduleTarget is the Module a request is about and the package version the engine runs it at (Module.TargetVersion).
 type moduleTarget struct {
 	module  *v1beta1.Module
 	version *v1alpha1.ModulePackageVersion
@@ -113,7 +113,7 @@ type moduleTarget struct {
 func (t *moduleTarget) installed() bool {
 	current := t.module.Status.CurrentVersion
 
-	return current != nil && current.Version != "" && current.Version == t.module.Spec.PackageVersion
+	return current != nil && current.Version != "" && current.Version == t.module.TargetVersion()
 }
 
 // dev reports whether the activated version is a dev build (registry.DevVersion): no package version
@@ -262,12 +262,13 @@ func (v *moduleValidatorV2) resolveTarget(ctx context.Context, name string) (*mo
 	return &moduleTarget{module: module, version: version}, "", nil
 }
 
-// versionFor finds the package version a Module selects; a nil version comes with the reason it is missing.
+// versionFor finds the package version the engine runs the Module at: spec.packageVersion, or the newer
+// automatic version; a nil version comes with the reason it is missing.
 func (v *moduleValidatorV2) versionFor(ctx context.Context, module *v1beta1.Module) (*v1alpha1.ModulePackageVersion, string, error) {
 	// named as the module controller names it: the embedded repository keeps one version object
 	versionName := fmt.Sprintf("%s-%s", module.Spec.PackageRepositoryName, module.Name)
 	if !module.IsEmbedded() {
-		versionName = fmt.Sprintf("%s-%s", versionName, module.Spec.PackageVersion)
+		versionName = fmt.Sprintf("%s-%s", versionName, module.TargetVersion())
 	}
 
 	version := new(v1alpha1.ModulePackageVersion)

@@ -303,7 +303,7 @@ func (r *reconciler) handleCreateOrUpdate(ctx context.Context, app *v1alpha1.App
 		Maintenance:      app.Spec.Maintenance,
 		ResourceRequests: toResourceRequests(app.Spec.ResourceRequests),
 		UpdateSettings:   r.updateSettings(app),
-		ApplyNow:         applyNow(app),
+		ApplyNow:         app.ApplyNow(),
 		Requirements:     requirements,
 	})
 

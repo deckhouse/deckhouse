@@ -25,9 +25,11 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	ctrlmanager "sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
@@ -41,6 +43,7 @@ import (
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1beta1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/ctrlutils"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/packages/module/status"
+	modupdate "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/packages/module/update"
 	"github.com/deckhouse/deckhouse/go_lib/dependency"
 	"github.com/deckhouse/deckhouse/pkg/log"
 )
@@ -74,15 +77,18 @@ func RegisterController(
 	runtime ctrlmanager.Manager,
 	manager packageManager,
 	dc dependency.Container,
+	deckhouseSettings deckhouseSettings,
 	logger *log.Logger,
 ) error {
 	r := &reconciler{
-		init:     sync,
-		client:   runtime.GetClient(),
-		manager:  manager,
-		registry: registry.NewService(dc, logger),
-		status:   status.NewService(runtime.GetClient(), manager, logger),
-		logger:   logger.Named(controllerName),
+		init:              sync,
+		client:            runtime.GetClient(),
+		manager:           manager,
+		registry:          registry.NewService(dc, logger),
+		status:            status.NewService(runtime.GetClient(), manager, logger),
+		updater:           modupdate.NewUpdater(runtime.GetClient()),
+		deckhouseSettings: deckhouseSettings,
+		logger:            logger.Named(controllerName),
 	}
 
 	if err := runtime.Add(ctrlmanager.RunnableFunc(func(ctx context.Context) error {
@@ -94,8 +100,18 @@ func RegisterController(
 
 	if err := ctrl.NewControllerManagedBy(runtime).
 		Named(controllerName).
-		For(&v1beta1.Module{}).
-		WithEventFilter(predicate.Or(predicate.GenerationChangedPredicate{}, predicate.AnnotationChangedPredicate{})).
+		// The automatic update steps on the installed version, UpdateInstalled and Ready, which bump no generation.
+		For(&v1beta1.Module{}, builder.WithPredicates(
+			predicate.Or(predicate.GenerationChangedPredicate{}, predicate.AnnotationChangedPredicate{}, updateInputChanged()))).
+		// A module without its own update settings or channel follows the deckhouse ones.
+		WatchesRawSource(r.requeueOnSettingsChange(deckhouseSettings.SubscribeUpdate())).
+		// A new version of the package, or a change of its rules, moves the update plan; a global event filter
+		// would drop these, since status and labels bump no generation.
+		Watches(&v1alpha1.ModulePackageVersion{}, handler.EnqueueRequestsFromMapFunc(r.requestForVersion),
+			builder.WithPredicates(planInputChanged())).
+		// A release channel pointing to another version moves the end of the plan.
+		Watches(&v1alpha1.ModulePackage{}, handler.EnqueueRequestsFromMapFunc(r.requestForPackage),
+			builder.WithPredicates(channelsChanged())).
 		WithOptions(controller.Options{
 			MaxConcurrentReconciles: maxConcurrentReconciles,
 			CacheSyncTimeout:        cacheSyncTimeout,
@@ -109,12 +125,14 @@ func RegisterController(
 
 // reconciler reconciles Module objects.
 type reconciler struct {
-	init     *sync.WaitGroup
-	client   client.Client
-	manager  packageManager
-	registry *registry.Service
-	status   *status.Service
-	logger   *log.Logger
+	init              *sync.WaitGroup
+	client            client.Client
+	manager           packageManager
+	registry          *registry.Service
+	status            *status.Service
+	updater           *modupdate.Updater
+	deckhouseSettings deckhouseSettings
+	logger            *log.Logger
 }
 
 // packageManager hands modules and Global's settings to the package engine (engine.Engine).
@@ -196,6 +214,24 @@ func (r *reconciler) handleCreateOrUpdate(ctx context.Context, module *v1beta1.M
 		original = module.DeepCopy()
 	}
 
+	// status.update goes before the package: the version a released module resolves is the one it moves to.
+	if isReleased(module) {
+		// the deckhouse settings come once the deckhouse module, which this controller hands over, accepts its
+		// configuration: waiting here would block the only worker before it gets there (SubscribeUpdate requeues)
+		if !r.deckhouseSettings.Ready() {
+			logger.Debug("wait for the deckhouse settings")
+			return nil
+		}
+
+		if err := r.updater.Update(ctx, module, r.updateSettings(module).Mode, r.releaseChannel(module)); err != nil {
+			logger.Error("failed to update the automatic update status", log.Err(err))
+			return fmt.Errorf("update status of module '%s': %w", module.Name, err)
+		}
+
+		// the status patch above is not a change the spec patch in commit may carry
+		original = module.DeepCopy()
+	}
+
 	// The global module is routed ahead of every annotation: the engine holds the module
 	// itself, so nothing about it is ever loaded, deployed or removed.
 	if module.Name == globalModuleName {
@@ -220,7 +256,10 @@ func (r *reconciler) handleCreateOrUpdate(ctx context.Context, module *v1beta1.M
 func (r *reconciler) handleDefault(ctx context.Context, module, original *v1beta1.Module) error {
 	logger := r.logger.With(slog.String("name", module.Name))
 
-	pkg, mpv, err := r.resolvePackage(ctx, module)
+	settings := r.updateSettings(module)
+	version := module.TargetVersion()
+
+	pkg, mpv, err := r.resolvePackage(ctx, module, version)
 	if err != nil {
 		return err
 	}
@@ -239,19 +278,23 @@ func (r *reconciler) handleDefault(ctx context.Context, module, original *v1beta
 		return fmt.Errorf("parse requirements of module package version '%s': %w", mpv.Name, err)
 	}
 
-	if err := r.relink(ctx, module, pkg, mpv); err != nil {
+	if err := r.relink(ctx, module, pkg, mpv, version); err != nil {
 		logger.Error("failed to relink the module", log.Err(err))
 		return err
 	}
 
+	// In an automatic mode the update windows hold the switch to a new version, also of a version the user set,
+	// unless the apply-now annotation names the version the engine runs.
 	r.manager.ApplyModule(engine.Module{
 		Name:            module.Name,
-		Version:         module.Spec.PackageVersion,
+		Version:         version,
 		Repository:      registry.BuildRemote(repo),
 		Settings:        module.Spec.Settings.GetMap(),
 		SettingsVersion: module.Spec.SettingsVersion,
 		Maintenance:     module.Spec.Maintenance,
 		Enabled:         module.Spec.Enabled,
+		UpdateSettings:  settings,
+		ApplyNow:        module.ApplyNow(),
 		Requirements:    requirements,
 	})
 
@@ -268,7 +311,7 @@ func (r *reconciler) handleDefault(ctx context.Context, module, original *v1beta
 func (r *reconciler) handleDev(ctx context.Context, module, original *v1beta1.Module) error {
 	logger := r.logger.With(slog.String("name", module.Name))
 
-	pkg, mpv, err := r.resolvePackage(ctx, module)
+	pkg, mpv, err := r.resolvePackage(ctx, module, module.Spec.PackageVersion)
 	if err != nil {
 		return err
 	}
@@ -286,7 +329,7 @@ func (r *reconciler) handleDev(ctx context.Context, module, original *v1beta1.Mo
 		return err
 	}
 
-	if err := r.relink(ctx, module, pkg, mpv); err != nil {
+	if err := r.relink(ctx, module, pkg, mpv, module.Spec.PackageVersion); err != nil {
 		logger.Error("failed to relink the module", log.Err(err))
 		return err
 	}
@@ -328,6 +371,11 @@ func (r *reconciler) resolveDevDigest(ctx context.Context, module *v1beta1.Modul
 	return pinned, nil
 }
 
+// isReleased reports whether the module runs a version of its repository: not global, embedded or dev.
+func isReleased(module *v1beta1.Module) bool {
+	return module.Name != globalModuleName && !module.IsEmbedded() && !isDev(module)
+}
+
 // isDev reports whether the module runs from a dev tag; an embedded module never does.
 func isDev(module *v1beta1.Module) bool {
 	return !module.IsEmbedded() && module.Name != globalModuleName && module.Annotations[v1alpha1.PackageAnnotationDevTag] != ""
@@ -342,7 +390,7 @@ func (r *reconciler) handleEmbedded(ctx context.Context, module, original *v1bet
 
 	logger.Debug("handle embedded module")
 
-	pkg, mpv, err := r.resolvePackage(ctx, module)
+	pkg, mpv, err := r.resolvePackage(ctx, module, module.Spec.PackageVersion)
 	if err != nil {
 		return err
 	}
@@ -355,7 +403,7 @@ func (r *reconciler) handleEmbedded(ctx context.Context, module, original *v1bet
 
 	// relink drops the downloaded version a module the image started shipping after it had
 	// already been released still points at.
-	if err := r.relink(ctx, module, pkg, mpv); err != nil {
+	if err := r.relink(ctx, module, pkg, mpv, module.Spec.PackageVersion); err != nil {
 		logger.Error("failed to relink the module", log.Err(err))
 		return err
 	}
@@ -383,12 +431,12 @@ func (r *reconciler) handleGlobal(ctx context.Context, module, original *v1beta1
 
 	logger.Debug("handle global module")
 
-	pkg, mpv, err := r.resolvePackage(ctx, module)
+	pkg, mpv, err := r.resolvePackage(ctx, module, module.Spec.PackageVersion)
 	if err != nil {
 		return err
 	}
 
-	if err := r.relink(ctx, module, pkg, mpv); err != nil {
+	if err := r.relink(ctx, module, pkg, mpv, module.Spec.PackageVersion); err != nil {
 		logger.Error("failed to relink the module", log.Err(err))
 		return err
 	}
@@ -398,9 +446,9 @@ func (r *reconciler) handleGlobal(ctx context.Context, module, original *v1beta1
 	return r.commit(ctx, module, original, pkg, mpv)
 }
 
-// resolvePackage reads the module's package and the version its spec names. A version still in
-// draft is not published, so its metadata must never reach the engine.
-func (r *reconciler) resolvePackage(ctx context.Context, module *v1beta1.Module) (*v1alpha1.ModulePackage, *v1alpha1.ModulePackageVersion, error) {
+// resolvePackage reads the module's package and the given version of it; an embedded module has one version only. A
+// version still in draft is not published, so its metadata must never reach the engine.
+func (r *reconciler) resolvePackage(ctx context.Context, module *v1beta1.Module, version string) (*v1alpha1.ModulePackage, *v1alpha1.ModulePackageVersion, error) {
 	logger := r.logger.With(slog.String("name", module.Name))
 
 	mp := new(v1alpha1.ModulePackage)
@@ -412,7 +460,7 @@ func (r *reconciler) resolvePackage(ctx context.Context, module *v1beta1.Module)
 
 	versionName := fmt.Sprintf("%s-%s", module.Spec.PackageRepositoryName, module.Name)
 	if !module.IsEmbedded() {
-		versionName = fmt.Sprintf("%s-%s", versionName, module.Spec.PackageVersion)
+		versionName = fmt.Sprintf("%s-%s", versionName, version)
 	}
 
 	mpv := new(v1alpha1.ModulePackageVersion)
@@ -522,7 +570,7 @@ func (r *reconciler) handleDelete(ctx context.Context, module *v1beta1.Module) (
 //
 // Only the version is ever switched away from: a module package is named after its module, so the
 // module cannot move to another one and there is no old package to release here.
-func (r *reconciler) relink(ctx context.Context, module *v1beta1.Module, pkg *v1alpha1.ModulePackage, mpv *v1alpha1.ModulePackageVersion) error {
+func (r *reconciler) relink(ctx context.Context, module *v1beta1.Module, pkg *v1alpha1.ModulePackage, mpv *v1alpha1.ModulePackageVersion, version string) error {
 	if old := ctrlutils.OwnerRefName(module, v1alpha1.ModulePackageVersionKind); old != "" && old != mpv.Name {
 		if err := r.detachVersion(ctx, old); err != nil {
 			return err
@@ -533,7 +581,7 @@ func (r *reconciler) relink(ctx context.Context, module *v1beta1.Module, pkg *v1
 		return err
 	}
 
-	return r.attachPackage(ctx, module, pkg)
+	return r.attachPackage(ctx, module, pkg, version)
 }
 
 // attachVersion marks the version as used, so it cannot be deleted under the module.
@@ -554,10 +602,10 @@ func (r *reconciler) attachVersion(ctx context.Context, mpv *v1alpha1.ModulePack
 
 // attachPackage records the module and the version it runs on in the package status, so a
 // reader of the package can tell which version is in use without listing modules.
-func (r *reconciler) attachPackage(ctx context.Context, module *v1beta1.Module, pkg *v1alpha1.ModulePackage) error {
+func (r *reconciler) attachPackage(ctx context.Context, module *v1beta1.Module, pkg *v1alpha1.ModulePackage, version string) error {
 	patch := client.MergeFrom(pkg.DeepCopy())
 
-	if !pkg.AddInstalledModule(module.Spec.PackageVersion, module.Spec.PackageRepositoryName) {
+	if !pkg.AddInstalledModule(version, module.Spec.PackageRepositoryName) {
 		return nil
 	}
 

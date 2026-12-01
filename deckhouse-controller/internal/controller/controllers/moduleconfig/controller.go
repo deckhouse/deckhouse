@@ -20,10 +20,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"sync"
 	"time"
 
+	"github.com/iancoleman/strcase"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -185,11 +185,19 @@ func (r *reconciler) createModule(ctx context.Context, config *v1alpha1.ModuleCo
 		},
 	}
 
-	if err := r.setModuleVersion(ctx, module); err != nil {
+	// A module without a channel of its own starts at the version of the Deckhouse one.
+	versionChannel := channel
+	if versionChannel == "" {
+		if versionChannel, err = r.getDeckhouseReleaseChannel(ctx); err != nil {
+			return ctrl.Result{}, fmt.Errorf("get deckhouse release channel: %w", err)
+		}
+	}
+
+	if err := r.setModuleVersion(ctx, module, versionChannel); err != nil {
 		r.logger.Error("failed to get the module version from the registry",
 			slog.String("name", module.Name),
 			slog.String("repository", repository),
-			slog.String("channel", channel),
+			slog.String("channel", versionChannel),
 			log.Err(err))
 		return ctrl.Result{}, fmt.Errorf("get module version: %w", err)
 	}
@@ -252,21 +260,22 @@ func isMigrated(config *v1alpha1.ModuleConfig) bool {
 	return ok
 }
 
-// setModuleVersion reads the module version from the registry and writes it into the module spec.
-func (r *reconciler) setModuleVersion(ctx context.Context, module *v1beta1.Module) error {
+// setModuleVersion reads the version the channel points to from the registry and writes it into the module spec.
+func (r *reconciler) setModuleVersion(ctx context.Context, module *v1beta1.Module, channel string) error {
 	repo := new(v1alpha1.PackageRepository)
 	if err := r.client.Get(ctx, client.ObjectKey{Name: module.Spec.PackageRepositoryName}, repo); err != nil {
 		return fmt.Errorf("get package repository: %w", err)
 	}
 
+	// Channels are published as kebab-case tags: EarlyAccess is early-access.
+	releaseChannel := strcase.ToKebab(channel)
+
 	versionPath := fmt.Sprintf("%s/version", module.Name)
 
-	err := r.registry.ImageExists(ctx, registry.BuildRemote(repo), versionPath, module.Spec.ReleaseChannel)
+	err := r.registry.ImageExists(ctx, registry.BuildRemote(repo), versionPath, releaseChannel)
 	if err != nil {
 		versionPath = fmt.Sprintf("%s/release", module.Name)
 	}
-
-	releaseChannel := strings.ToLower(module.Spec.ReleaseChannel)
 
 	raw, err := r.registry.GetFileContent(ctx, registry.BuildRemote(repo), versionPath, releaseChannel, "version.json")
 	if err != nil {
@@ -287,11 +296,10 @@ func (r *reconciler) setModuleVersion(ctx context.Context, module *v1beta1.Modul
 }
 
 // getModuleUpdate reads the channel and the update settings from the update policy the config names;
-// with none, or one the cluster has lost, the Deckhouse channel applies with no update settings.
+// with none, or one the cluster has lost, none, so the module follows the Deckhouse ones as they change.
 func (r *reconciler) getModuleUpdate(ctx context.Context, config *v1alpha1.ModuleConfig) (string, *v1beta1.ModuleUpdate, error) {
 	if config.Spec.UpdatePolicy == "" {
-		channel, err := r.getDeckhouseReleaseChannel(ctx)
-		return channel, nil, err
+		return "", nil, nil
 	}
 
 	policy := new(v1alpha2.ModuleUpdatePolicy)
@@ -300,8 +308,7 @@ func (r *reconciler) getModuleUpdate(ctx context.Context, config *v1alpha1.Modul
 			return "", nil, fmt.Errorf("get module update policy '%s': %w", config.Spec.UpdatePolicy, err)
 		}
 
-		channel, err := r.getDeckhouseReleaseChannel(ctx)
-		return channel, nil, err
+		return "", nil, nil
 	}
 
 	return policy.Spec.ReleaseChannel, moduleUpdateFromPolicy(policy), nil

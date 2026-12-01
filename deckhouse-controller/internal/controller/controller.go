@@ -47,6 +47,7 @@ import (
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/controller/pkgsync"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/disk"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/model"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/registry"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/addonutils"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
@@ -178,7 +179,7 @@ func Build(ctx context.Context, client *klient.Client, ms metricsstorage.Storage
 		return nil, fmt.Errorf("register module package version controller: %w", err)
 	}
 
-	err = module.RegisterController(synced, runtime, pkgengine, dc, logger)
+	err = module.RegisterController(synced, runtime, pkgengine, dc, deckhouseSettings, logger)
 	if err != nil {
 		return nil, fmt.Errorf("register module controller: %w", err)
 	}
@@ -524,6 +525,11 @@ func (c *Controller) bootPackages(ctx context.Context, applications []v1alpha1.A
 			boot.CurrentVersion = module.Status.CurrentVersion.Version
 		}
 
+		// the notification already sent for the pending update is not sent again after the restart
+		if u := module.Status.Update; u != nil && u.Notified != nil {
+			boot.Notified = model.Notified{Version: u.Notified.Version, At: u.Notified.Time.Time}
+		}
+
 		// an embedded module is in the image and its repository resolves to nothing
 		if !boot.Embedded && boot.CurrentVersion != "" {
 			remote, ok := remotes[module.Spec.PackageRepositoryName]
@@ -575,7 +581,7 @@ func (c *Controller) cleanupDisks(ctx context.Context, applications []v1alpha1.A
 		}
 
 		preserveModules = append(preserveModules, disk.PreservePackage{
-			Name: module.Name, Repository: module.Spec.PackageRepositoryName, Version: module.Spec.PackageVersion,
+			Name: module.Name, Repository: module.Spec.PackageRepositoryName, Version: module.TargetVersion(),
 		})
 
 		if module.Status.CurrentVersion != nil {

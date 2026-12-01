@@ -62,14 +62,6 @@ func (r *reconciler) updateSettings(app *v1alpha1.Application) releaseupdater.Se
 	return settings
 }
 
-// applyNow reports whether the application asks to skip the update windows for the version the engine runs
-// (v1alpha1.ApplicationAnnotationApplyNow).
-func applyNow(app *v1alpha1.Application) bool {
-	version := app.Annotations[v1alpha1.ApplicationAnnotationApplyNow]
-
-	return version != "" && version == app.TargetVersion()
-}
-
 // updateInputChanged passes an update of the status the automatic update steps on: the installed version,
 // UpdateInstalled or Ready, which the status service writes and which bump no generation.
 func updateInputChanged() predicate.Funcs {

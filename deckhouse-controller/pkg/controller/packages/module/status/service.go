@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"time"
 
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -173,6 +174,9 @@ func (s *Service) computeAndApplyConditions(name string, module *v1beta1.Module)
 			module.Status.CurrentVersion.Version = report.CurrentVersion
 		}
 
+		// The notified mark Boot restores; cleared once a new version is installed or the update is cancelled.
+		setNotified(module, report.Notified)
+
 		// The settings checkpoint Boot restores, as effective values.
 		if values := report.Current.AppliedValues; values != nil {
 			if raw, err := json.Marshal(values); err == nil {
@@ -198,5 +202,31 @@ func (s *Service) computeAndApplyConditions(name string, module *v1beta1.Module)
 		State:   summary.state,
 		Message: summary.message,
 		Tip:     summary.tip,
+	}
+}
+
+// setNotified writes status.update.notified from the engine's notified mark; a status.update left empty is removed.
+// The time is kept in seconds, as the resource stores it, so an unchanged mark patches nothing.
+func setNotified(module *v1beta1.Module, notified model.Notified) {
+	var mark *v1beta1.ModuleStatusUpdateNotified
+	if !notified.IsZero() {
+		mark = &v1beta1.ModuleStatusUpdateNotified{
+			Version: notified.Version,
+			Time:    metav1.NewTime(notified.At.UTC().Truncate(time.Second)),
+		}
+	}
+
+	if module.Status.Update == nil {
+		if mark == nil {
+			return
+		}
+
+		module.Status.Update = new(v1beta1.ModuleStatusUpdate)
+	}
+
+	module.Status.Update.Notified = mark
+
+	if u := module.Status.Update; len(u.Plan) == 0 && u.AutomaticVersion == "" && u.Notified == nil {
+		module.Status.Update = nil
 	}
 }

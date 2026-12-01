@@ -481,9 +481,6 @@ spec:
               currentVersion:
                 description: Information about the currently installed version.
                 properties:
-                  channel:
-                    description: Release channel from which the version was installed.
-                    type: string
                   version:
                     description: Semantic version of the installed module.
                     type: string
@@ -538,6 +535,50 @@ spec:
                 description: Nelm tracking.
                 type: object
                 x-kubernetes-preserve-unknown-fields: true
+              update:
+                description: |-
+                  Module update status: the update plan, the version selected for automatic installation, and the notification sent for a pending update.
+
+                  Set after the first version is installed.
+                properties:
+                  automaticVersion:
+                    description: |-
+                      Module package version selected for automatic installation.
+
+                      Retains the selected version until it is installed and the module is ready for the next update step.
+
+                      Not set in `Manual` mode.
+                    type: string
+                  notified:
+                    description: |-
+                      Record of a sent notification about a pending module update.
+
+                      Notifications use the webhook configured in [`update.notification`](/modules/deckhouse/configuration.html#parameters-update-notification) of the `deckhouse` module. The update waits at least `minimalNotificationTime` after the notification is sent before it can be installed.
+
+                      Cleared when the new version is installed or the update is cancelled.
+                    properties:
+                      time:
+                        description: Date and time when the notification was sent.
+                        format: date-time
+                        type: string
+                      version:
+                        description: Module package version announced in the notification.
+                        type: string
+                    required:
+                    - time
+                    - version
+                    type: object
+                  plan:
+                    description: |-
+                      List of remaining versions in the update plan.
+
+                      Doesn't include the installed version and the version selected in `automaticVersion`.
+
+                      The plan follows the package compatibility rules to the version in the module's release channel, or to the newest reachable version below it. Each step selects the newest compatible version that still allows reaching the final version in the plan.
+                    items:
+                      type: string
+                    type: array
+                type: object
             type: object
         required:
         - spec

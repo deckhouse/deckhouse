@@ -17,6 +17,7 @@ package status
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,6 +28,7 @@ import (
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/model"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/schedule"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/observed"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1beta1"
 	"github.com/deckhouse/deckhouse/testing/controller/reconcilertest"
 )
 
@@ -52,6 +54,31 @@ func TestLastAppliedConfigurationIsTheCheckpoint(t *testing.T) {
 	// No checkpoint yet: the field is left as it is.
 	module = project(t, projection{source: fakeSource{report: model.Report{CurrentVersion: v1}, known: true}})
 	assert.Empty(t, module.Status.LastAppliedConfiguration.Raw)
+}
+
+func TestNotifiedFollowsTheReport(t *testing.T) {
+	sent := time.Date(2026, 11, 12, 10, 0, 0, 500, time.UTC)
+
+	report := running(v1)
+	report.Notified = model.Notified{Version: v2, At: sent}
+
+	module := project(t, projection{source: fakeSource{report: report, known: true, obs: ready}})
+	require.NotNil(t, module.Status.Update)
+	assert.Equal(t, &v1beta1.ModuleStatusUpdateNotified{
+		Version: v2,
+		Time:    metav1.NewTime(sent.Truncate(time.Second)),
+	}, module.Status.Update.Notified, "kept in seconds, as the resource stores it")
+
+	// Cleared once the new version is installed; the plan, the Updater's, stays.
+	module.Status.Update.Plan = []string{v2}
+	svc := &Service{source: fakeSource{report: running(v2), known: true, obs: ready}}
+	svc.computeAndApplyConditions(moduleName, module)
+	assert.Equal(t, &v1beta1.ModuleStatusUpdate{Plan: []string{v2}}, module.Status.Update)
+
+	// A status.update holding only the mark goes with it.
+	module.Status.Update = &v1beta1.ModuleStatusUpdate{Notified: &v1beta1.ModuleStatusUpdateNotified{Version: v2}}
+	svc.computeAndApplyConditions(moduleName, module)
+	assert.Nil(t, module.Status.Update)
 }
 
 func TestEnabledIsTheSchedulerDecision(t *testing.T) {

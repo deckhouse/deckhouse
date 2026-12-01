@@ -17,6 +17,7 @@ limitations under the License.
 package v1beta1
 
 import (
+	"github.com/Masterminds/semver/v3"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -220,6 +221,12 @@ type ModuleStatus struct {
 	// +optional
 	CurrentVersion *ModuleStatusVersion `json:"currentVersion,omitempty"`
 
+	// Module update status: the update plan, the version selected for automatic installation, and the notification sent for a pending update.
+	//
+	// Set after the first version is installed.
+	// +optional
+	Update *ModuleStatusUpdate `json:"update,omitempty"`
+
 	// Nelm tracking.
 	// +kubebuilder:pruning:PreserveUnknownFields
 	// +optional
@@ -265,10 +272,42 @@ type ModuleStatusVersion struct {
 	// Semantic version of the installed module.
 	// +optional
 	Version string `json:"version,omitempty"`
+}
 
-	// Release channel from which the version was installed.
+// ModuleStatusUpdate is the automatic update of the module.
+type ModuleStatusUpdate struct {
+	// List of remaining versions in the update plan.
+	//
+	// Doesn't include the installed version and the version selected in `automaticVersion`.
+	//
+	// The plan follows the package compatibility rules to the version in the module's release channel, or to the newest reachable version below it. Each step selects the newest compatible version that still allows reaching the final version in the plan.
 	// +optional
-	Channel string `json:"channel,omitempty"`
+	Plan []string `json:"plan,omitempty"`
+
+	// Module package version selected for automatic installation.
+	//
+	// Retains the selected version until it is installed and the module is ready for the next update step.
+	//
+	// Not set in `Manual` mode.
+	// +optional
+	AutomaticVersion string `json:"automaticVersion,omitempty"`
+
+	// Record of a sent notification about a pending module update.
+	//
+	// Notifications use the webhook configured in [`update.notification`](/modules/deckhouse/configuration.html#parameters-update-notification) of the `deckhouse` module. The update waits at least `minimalNotificationTime` after the notification is sent before it can be installed.
+	//
+	// Cleared when the new version is installed or the update is cancelled.
+	// +optional
+	Notified *ModuleStatusUpdateNotified `json:"notified,omitempty"`
+}
+
+// ModuleStatusUpdateNotified is the update notification sent for the pending update.
+type ModuleStatusUpdateNotified struct {
+	// Module package version announced in the notification.
+	Version string `json:"version"`
+
+	// Date and time when the notification was sent.
+	Time metav1.Time `json:"time"`
 }
 
 // +kubebuilder:object:root=true
@@ -284,4 +323,41 @@ type ModuleList struct {
 // IsEmbedded returns true if the module is embedded in the Deckhouse image.
 func (m *Module) IsEmbedded() bool {
 	return m.Spec.PackageRepositoryName == "embedded"
+}
+
+// ApplyNow reports whether the module asks to skip the update windows for the version the engine runs
+// (v1alpha1.PackageAnnotationApplyNow).
+func (m *Module) ApplyNow() bool {
+	version := m.Annotations[v1alpha1.PackageAnnotationApplyNow]
+
+	return version != "" && version == m.TargetVersion()
+}
+
+// TargetVersion returns the version the engine runs: the newer of spec.packageVersion and
+// status.update.automaticVersion. The updater keeps automaticVersion empty in the Manual mode.
+func (m *Module) TargetVersion() string {
+	if m.Status.Update == nil {
+		return m.Spec.PackageVersion
+	}
+
+	if newerVersion(m.Status.Update.AutomaticVersion, m.Spec.PackageVersion) {
+		return m.Status.Update.AutomaticVersion
+	}
+
+	return m.Spec.PackageVersion
+}
+
+// newerVersion reports whether version is greater than current; unparsable versions are not.
+func newerVersion(version, current string) bool {
+	v, err := semver.NewVersion(version)
+	if err != nil {
+		return false
+	}
+
+	c, err := semver.NewVersion(current)
+	if err != nil {
+		return false
+	}
+
+	return v.GreaterThan(c)
 }

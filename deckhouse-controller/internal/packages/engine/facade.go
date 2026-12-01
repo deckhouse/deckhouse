@@ -90,8 +90,8 @@ type Module struct {
 	Maintenance     string
 	// Enabled is Module.spec.enabled, the module's enable intent; nil means none.
 	Enabled *bool
-	// UpdateSettings and ApplyNow are Application's for a module. No controller sets them yet, so
-	// a module follows no update window: modules get them with the module update work.
+	// UpdateSettings and ApplyNow are Application's for a module: the Module controller merges spec.update
+	// with the deckhouse settings and sets ApplyNow from the apply-now annotation (released modules only).
 	UpdateSettings releaseupdater.Settings
 	ApplyNow       bool
 	// Requirements of the ModulePackageVersion of Version.
@@ -130,6 +130,8 @@ type BootModule struct {
 	Enabled *bool
 	// Removing: the Module is being deleted and has a CurrentVersion (BootApplication.Removing).
 	Removing bool
+	// Notified is status.update.notified (model.BootPackage.Notified).
+	Notified model.Notified
 }
 
 // DiskCleanup brings the disks to a consistent state before Boot: each removes the images and mounts
@@ -206,6 +208,7 @@ func (e *Engine) Boot(ctx context.Context, global []byte, bootApps []BootApplica
 			Source:      model.Source{Repository: m.Repository, Package: m.Name},
 			Embedded:    m.Embedded,
 			Removing:    m.Removing,
+			Notified:    m.Notified,
 		})
 	}
 

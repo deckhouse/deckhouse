@@ -16,7 +16,6 @@ package pkgsync
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
@@ -456,33 +455,6 @@ func (s *syncer) dropModuleReleaseFinalizers(ctx context.Context, release *v1alp
 	return nil
 }
 
-// getDeckhouseReleaseChannel reads the channel Deckhouse itself follows, the one a released module
-// naming no update policy follows. It lives in the deckhouse module config; with none set the build
-// default applies.
-func (s *syncer) getDeckhouseReleaseChannel(configs map[string]*v1alpha1.ModuleConfig) string {
-	deckhouseConfig, ok := configs[packageNameDeckhouse]
-	if !ok || deckhouseConfig.Spec.Settings == nil {
-		return app.DefaultReleaseChannel
-	}
-
-	settings := struct {
-		ReleaseChannel string `json:"releaseChannel"`
-	}{}
-
-	if err := json.Unmarshal(deckhouseConfig.Spec.Settings.Raw, &settings); err != nil {
-		s.logger.Warn("the deckhouse module config settings do not parse, fall back to the build release channel",
-			log.Err(err))
-
-		return app.DefaultReleaseChannel
-	}
-
-	if settings.ReleaseChannel == "" {
-		return app.DefaultReleaseChannel
-	}
-
-	return settings.ReleaseChannel
-}
-
 // getUpdatePolicies reads the module update policies by name.
 // A module naming no policy, or one the cluster has lost, falls back to the settings of Deckhouse.
 func (s *syncer) getUpdatePolicies(ctx context.Context) (map[string]*v1alpha2.ModuleUpdatePolicy, error) {
@@ -502,15 +474,15 @@ func (s *syncer) getUpdatePolicies(ctx context.Context) (map[string]*v1alpha2.Mo
 }
 
 // moduleUpdateOf returns the channel and the update settings of the policy the config names; with no
-// config or policy, the Deckhouse channel and no update settings.
-func moduleUpdateOf(config *v1alpha1.ModuleConfig, policies map[string]*v1alpha2.ModuleUpdatePolicy, deckhouseChannel string) (string, *v1beta1.ModuleUpdate) {
+// config or policy, none, so the module follows the Deckhouse ones as they change.
+func moduleUpdateOf(config *v1alpha1.ModuleConfig, policies map[string]*v1alpha2.ModuleUpdatePolicy) (string, *v1beta1.ModuleUpdate) {
 	if config == nil {
-		return deckhouseChannel, nil
+		return "", nil
 	}
 
 	policy, ok := policies[config.Spec.UpdatePolicy]
 	if !ok {
-		return deckhouseChannel, nil
+		return "", nil
 	}
 
 	return policy.Spec.ReleaseChannel, moduleUpdateFromPolicy(policy)
@@ -604,7 +576,7 @@ func setModuleAnnotation(module *v1beta1.Module, key string) {
 // syncModuleConfigs carries what the module configs decide into the modules, after the passes above
 // created and deleted them; it is the only pass that reads the configs. A released module the sync
 // placed (from its release or out of the image) follows the channel and the update settings of the
-// update policy its config names; with none, the Deckhouse channel. A config not migrated yet is
+// update policy its config names; with none, no channel of its own, so it follows Deckhouse. A config not migrated yet is
 // migrated into the module of the same name. The config is not written here: the ModuleConfig
 // controller marks it migrated when it first mirrors the module, so the start never waits on the
 // ModuleConfig webhook. A module being deleted is left as is.
@@ -624,8 +596,6 @@ func (s *syncer) syncModuleConfigs(ctx context.Context) error {
 		return fmt.Errorf("get update policies: %w", err)
 	}
 
-	deckhouseReleaseChannel := s.getDeckhouseReleaseChannel(configs)
-
 	for i := range modules.Items {
 		module := &modules.Items[i]
 		if !module.DeletionTimestamp.IsZero() {
@@ -635,7 +605,7 @@ func (s *syncer) syncModuleConfigs(ctx context.Context) error {
 		config, ok := configs[module.Name]
 
 		if s.placed[module.Name] {
-			channel, update := moduleUpdateOf(config, updatePolicies, deckhouseReleaseChannel)
+			channel, update := moduleUpdateOf(config, updatePolicies)
 			if err := s.patchModule(ctx, module, func() { module.Spec.ReleaseChannel, module.Spec.Update = channel, update }); err != nil {
 				return fmt.Errorf("set the channel of the '%s' module: %w", module.Name, err)
 			}

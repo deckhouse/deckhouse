@@ -331,6 +331,113 @@ func TestModuleValidationHandlerV2_VersionChange(t *testing.T) {
 	assertResponse(t, resp, false, v1alpha1.MakeModulePackageVersionName(v2Repository, v2ModuleName, "v1.3.0"))
 }
 
+// TestModuleValidationHandlerV2_AutomaticVersion confirms a module the automatic update moved past its spec is checked
+// against the version the engine runs.
+func TestModuleValidationHandlerV2_AutomaticVersion(t *testing.T) {
+	const automatic = "v1.3.0"
+
+	mpv := newMPV(nil, v2SettingsSchema())
+	mpv.Name = v1alpha1.MakeModulePackageVersionName(v2Repository, v2ModuleName, automatic)
+
+	module := newModuleV2(false)
+	module.Status.CurrentVersion = &v1beta1.ModuleStatusVersion{Version: automatic}
+	module.Status.Update = &v1beta1.ModuleStatusUpdate{AutomaticVersion: automatic}
+
+	manager := &fakeModulePackageManager{validateResult: settingscheck.Result{Valid: true}}
+	req := newModuleRequestV2(module.DeepCopy(), nil, map[string]any{"replicas": "2"}, nil)
+
+	resp := callHandler(t, newModuleHandlerV2(t, manager, false, mpv), newModuleV2AdmissionReview("UPDATE", moduleUser, req, module))
+
+	assertResponse(t, resp, true, "")
+	assert.True(t, manager.validateCalled, "the automatic version is installed, so its object validates the settings")
+}
+
+// TestModuleValidationHandlerV2_Compatibility covers the gate on a spec.packageVersion change: the rules of every
+// version the engine may leave, or the upgrade.from of the version it is to run.
+func TestModuleValidationHandlerV2_Compatibility(t *testing.T) {
+	tests := []struct {
+		name        string
+		wanted      string
+		upgradeFrom string
+		automatic   string
+		wantAllowed bool
+		wantMessage string
+	}{
+		{
+			name:        "the next minor is allowed by the default step",
+			wanted:      "v1.3.0",
+			wantAllowed: true,
+		},
+		{
+			name:        "a jump of two minors is rejected by the default step",
+			wanted:      "v1.4.0",
+			wantMessage: "incompatible version: current=v1.2.0 target=v1.4.0",
+		},
+		{
+			name:        "upgrade.from of the target accepts the jump",
+			wanted:      "v1.4.0",
+			upgradeFrom: ">=1.2.0",
+			wantAllowed: true,
+		},
+		{
+			name:        "a downgrade of a minor is rejected by the default step",
+			wanted:      "v1.1.0",
+			wantMessage: "incompatible version: current=v1.2.0 target=v1.1.0",
+		},
+		{
+			name:        "the version on its way is left too",
+			wanted:      "v1.4.0",
+			upgradeFrom: "~1.3.0",
+			automatic:   "v1.3.0",
+			wantMessage: "incompatible version: current=v1.2.0 target=v1.4.0",
+		},
+		{
+			name:        "a spec below the automatic version moves nothing",
+			wanted:      "v1.1.0",
+			automatic:   "v1.3.0",
+			wantAllowed: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			oldModule := newModuleV2(true)
+			if tt.automatic != "" {
+				oldModule.Status.Update = &v1beta1.ModuleStatusUpdate{AutomaticVersion: tt.automatic}
+			}
+
+			module := oldModule.DeepCopy()
+			module.Spec.PackageVersion = tt.wanted
+
+			objs := []client.Object{newMPVAt(v2Version, ""), newMPVAt(tt.wanted, tt.upgradeFrom)}
+			if tt.automatic != "" {
+				objs = append(objs, newMPVAt(tt.automatic, ""))
+			}
+
+			manager := &fakeModulePackageManager{validateResult: settingscheck.Result{Valid: true}}
+			resp := callHandler(t, newModuleHandlerV2(t, manager, false, objs...), newModuleV2AdmissionReview("UPDATE", moduleUser, module, oldModule))
+
+			assertResponse(t, resp, tt.wantAllowed, tt.wantMessage)
+		})
+	}
+}
+
+// newMPVAt builds the package version of the v2 module at version, accepting upgrades from upgradeFrom when set.
+func newMPVAt(version, upgradeFrom string) *v1alpha1.ModulePackageVersion {
+	mpv := newMPV(nil, nil)
+	mpv.Name = v1alpha1.MakeModulePackageVersionName(v2Repository, v2ModuleName, version)
+
+	if upgradeFrom != "" {
+		mpv.Status.PackageMetadata = &v1alpha1.ModulePackageVersionStatusMetadata{
+			Compatibility: &v1alpha1.PackageVersionCompatibilityRules{
+				Upgrade: &v1alpha1.PackageVersionUpgradeRule{From: upgradeFrom},
+			},
+		}
+	}
+
+	return mpv
+}
+
 // withSettings returns the Module with spec.settings set, written for settings version 1.
 func withSettings(module *v1beta1.Module, settings map[string]any) *v1beta1.Module {
 	module.Spec.SettingsVersion = 1

@@ -70,7 +70,9 @@ func TestDeckhouseSettingsSubscribeUpdate(t *testing.T) {
 	settings := DefaultDeckhouseSettings()
 	settings.ReleaseChannel = "Stable"
 	container.Set(settings)
-	require.Empty(t, changes, "a change of the release channel alone must not be signalled")
+	require.Len(t, changes, 1, "a change of the release channel must be signalled: modules without their own follow it")
+	<-changes
+	require.Equal(t, "Stable", container.GetReleaseChannel())
 
 	settings = DefaultDeckhouseSettings()
 	settings.Update.Mode = v1alpha2.UpdateModeManual.String()
