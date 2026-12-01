@@ -106,41 +106,9 @@ func RegisterController(
 
 	if err := ctrl.NewControllerManagedBy(runtimeManager).
 		Named(controllerName).
-		For(&v1alpha1.ModuleSource{}).
-		Watches(&v1alpha1.Module{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, obj client.Object) []reconcile.Request {
-			return []reconcile.Request{{NamespacedName: client.ObjectKey{Name: obj.(*v1alpha1.Module).Properties.Source}}}
-		}), builder.WithPredicates(predicate.Funcs{
-			CreateFunc: func(_ event.CreateEvent) bool {
-				return false
-			},
-			UpdateFunc: func(updateEvent event.UpdateEvent) bool {
-				oldMod := updateEvent.ObjectOld.(*v1alpha1.Module)
-				newMod := updateEvent.ObjectNew.(*v1alpha1.Module)
-				// handle change source
-				if oldMod.Properties.Source != newMod.Properties.Source {
-					return true
-				}
-				// handle change policy
-				if oldMod.Properties.UpdatePolicy != newMod.Properties.UpdatePolicy {
-					return true
-				}
-				// handle enable
-				// not found or !true -> true
-				if !oldMod.HasCondition(v1alpha1.ModuleConditionEnabledByModuleConfig) ||
-					!oldMod.IsCondition(v1alpha1.ModuleConditionEnabledByModuleConfig, corev1.ConditionTrue) &&
-						newMod.IsCondition(v1alpha1.ModuleConditionEnabledByModuleConfig, corev1.ConditionTrue) {
-					return true
-				}
-				return false
-			},
-			DeleteFunc: func(_ event.DeleteEvent) bool {
-				return false
-			},
-			GenericFunc: func(_ event.GenericEvent) bool {
-				return false
-			},
-		})).
-		WithEventFilter(predicate.GenerationChangedPredicate{}).
+		// generation filter only on the source: the enable condition lives in the Module status
+		For(&v1alpha1.ModuleSource{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		Watches(&v1alpha1.Module{}, handler.EnqueueRequestsFromMapFunc(sourcesForModule), builder.WithPredicates(moduleEnabledPredicate())).
 		WithOptions(controller.Options{
 			MaxConcurrentReconciles: maxConcurrentReconciles,
 			CacheSyncTimeout:        cacheSyncTimeout,
@@ -150,6 +118,59 @@ func RegisterController(
 		return fmt.Errorf("complete: %w", err)
 	}
 	return nil
+}
+
+// moduleEnabledPredicate passes Module updates that can make a source create releases: source, policy or enable change.
+func moduleEnabledPredicate() predicate.Funcs {
+	return predicate.Funcs{
+		CreateFunc: func(_ event.CreateEvent) bool {
+			return false
+		},
+		UpdateFunc: func(updateEvent event.UpdateEvent) bool {
+			oldMod := updateEvent.ObjectOld.(*v1alpha1.Module)
+			newMod := updateEvent.ObjectNew.(*v1alpha1.Module)
+			// handle change source
+			if oldMod.Properties.Source != newMod.Properties.Source {
+				return true
+			}
+			// handle change policy
+			if oldMod.Properties.UpdatePolicy != newMod.Properties.UpdatePolicy {
+				return true
+			}
+			// handle enable
+			// not found or !true -> true
+			if !oldMod.HasCondition(v1alpha1.ModuleConditionEnabledByModuleConfig) ||
+				!oldMod.IsCondition(v1alpha1.ModuleConditionEnabledByModuleConfig, corev1.ConditionTrue) &&
+					newMod.IsCondition(v1alpha1.ModuleConditionEnabledByModuleConfig, corev1.ConditionTrue) {
+				return true
+			}
+			return false
+		},
+		DeleteFunc: func(_ event.DeleteEvent) bool {
+			return false
+		},
+		GenericFunc: func(_ event.GenericEvent) bool {
+			return false
+		},
+	}
+}
+
+// sourcesForModule enqueues the module's chosen source, or every available one while none is chosen.
+func sourcesForModule(_ context.Context, obj client.Object) []reconcile.Request {
+	module := obj.(*v1alpha1.Module)
+	if source := module.Properties.Source; source != "" && source != v1alpha1.ModuleSourceEmbedded {
+		return []reconcile.Request{{NamespacedName: client.ObjectKey{Name: source}}}
+	}
+
+	requests := make([]reconcile.Request, 0, len(module.Properties.AvailableSources))
+	for _, source := range module.Properties.AvailableSources {
+		if source == "" || source == v1alpha1.ModuleSourceEmbedded {
+			continue
+		}
+		requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKey{Name: source}})
+	}
+
+	return requests
 }
 
 type reconciler struct {
