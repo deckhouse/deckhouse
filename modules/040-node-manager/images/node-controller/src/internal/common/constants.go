@@ -16,8 +16,12 @@ limitations under the License.
 
 package common
 
+import "github.com/deckhouse/deckhouse/go_lib/machinetemplate/cluster"
+
 const (
-	MachineNamespace                 = "d8-cloud-instance-manager"
+	// MachineNamespace is the namespace every cluster-api object lives in. The cluster contract
+	// checks rendered objects against it, so the value is owned by go_lib.
+	MachineNamespace                 = cluster.Namespace
 	ConfigurationChecksumsSecretName = "configuration-checksums"
 
 	// KubeSystemNamespace holds the cluster-wide objects a node is built from:

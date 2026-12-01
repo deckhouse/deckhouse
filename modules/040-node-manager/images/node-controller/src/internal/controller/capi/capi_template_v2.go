@@ -32,11 +32,13 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
+	"github.com/deckhouse/deckhouse/go_lib/machinetemplate"
+
 	deckhousev1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
 	"github.com/deckhouse/node-controller/internal/cloudprovider"
 	"github.com/deckhouse/node-controller/internal/common"
 	ngcommon "github.com/deckhouse/node-controller/internal/controller/nodegroup/common"
-	"github.com/deckhouse/node-controller/internal/machinetemplate"
+	"github.com/deckhouse/node-controller/internal/templatesnapshot"
 )
 
 const (
@@ -147,7 +149,7 @@ func (r *MachineDeploymentReconciler) ensureMachineTemplateGeneration(ctx contex
 			return in.currentName, nil
 		}
 
-		snapshot, hasSnapshot := machinetemplate.DecodeSnapshot(current.GetAnnotations())
+		snapshot, hasSnapshot := templatesnapshot.Decode(current.GetAnnotations())
 		if !hasSnapshot {
 			// First v2 reconcile of a cluster whose templates were named by the v1 checksum. The
 			// object is adopted as the current generation by writing the snapshot into its
@@ -198,7 +200,7 @@ func (r *MachineDeploymentReconciler) ensureMachineTemplateGeneration(ctx contex
 // Both inputs the template renders from are compared. The provider config is the second one: most
 // providers declare no providerRolloutFields, but vcd's cluster-wide `metadata` is documented to
 // recreate CloudEphemeral nodes.
-func rolloutReasonFor(snapshot machinetemplate.Snapshot, in machineTemplateGeneration) (string, error) {
+func rolloutReasonFor(snapshot templatesnapshot.Snapshot, in machineTemplateGeneration) (string, error) {
 	changes, err := machinetemplate.Changes(snapshot.InstanceClass, in.data.InstanceClass, in.template.Contract.RolloutFields)
 	if err != nil {
 		return "", fmt.Errorf("compare InstanceClass for NodeGroup %s: %w", in.ng.Name, err)
@@ -264,7 +266,7 @@ func (r *MachineDeploymentReconciler) holdsDesiredSnapshot(ctx context.Context, 
 	if err != nil || existing == nil {
 		return false, err
 	}
-	snapshot, hasSnapshot := machinetemplate.DecodeSnapshot(existing.GetAnnotations())
+	snapshot, hasSnapshot := templatesnapshot.Decode(existing.GetAnnotations())
 	if !hasSnapshot {
 		return false, nil
 	}
@@ -277,12 +279,12 @@ func (r *MachineDeploymentReconciler) holdsDesiredSnapshot(ctx context.Context, 
 
 // newSnapshot records what a generation was built from. Both callers go through it so that an
 // adopted object and a created one carry the same shape — they are later compared by one rule.
-func newSnapshot(in machineTemplateGeneration, generation int) (machinetemplate.Snapshot, error) {
-	provider, err := machinetemplate.PickFields(in.data.Provider, in.template.Contract.ProviderRolloutFields)
+func newSnapshot(in machineTemplateGeneration, generation int) (templatesnapshot.Snapshot, error) {
+	provider, err := templatesnapshot.PickFields(in.data.Provider, in.template.Contract.ProviderRolloutFields)
 	if err != nil {
-		return machinetemplate.Snapshot{}, fmt.Errorf("snapshot provider config for NodeGroup %s: %w", in.ng.Name, err)
+		return templatesnapshot.Snapshot{}, fmt.Errorf("snapshot provider config for NodeGroup %s: %w", in.ng.Name, err)
 	}
-	return machinetemplate.Snapshot{
+	return templatesnapshot.Snapshot{
 		InstanceClass: in.data.InstanceClass,
 		Provider:      provider,
 		RolloutID:     in.rolloutID,
@@ -311,7 +313,7 @@ func (r *MachineDeploymentReconciler) buildMachineTemplate(in machineTemplateGen
 	if err != nil {
 		return nil, err
 	}
-	annotations, err := machinetemplate.EncodeSnapshot(snapshot)
+	annotations, err := templatesnapshot.Encode(snapshot)
 	if err != nil {
 		return nil, err
 	}
@@ -332,7 +334,7 @@ func (r *MachineDeploymentReconciler) adoptMachineTemplate(ctx context.Context, 
 	if err != nil {
 		return err
 	}
-	snapshotAnnotations, err := machinetemplate.EncodeSnapshot(snapshot)
+	snapshotAnnotations, err := templatesnapshot.Encode(snapshot)
 	if err != nil {
 		return err
 	}

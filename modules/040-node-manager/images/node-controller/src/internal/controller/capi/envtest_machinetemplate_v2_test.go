@@ -33,7 +33,7 @@ import (
 	deckhousev1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
 	"github.com/deckhouse/node-controller/internal/cloudprovider"
 	"github.com/deckhouse/node-controller/internal/common"
-	"github.com/deckhouse/node-controller/internal/machinetemplate"
+	"github.com/deckhouse/node-controller/internal/templatesnapshot"
 	"github.com/deckhouse/node-controller/internal/testenv"
 )
 
@@ -218,9 +218,9 @@ template: |
 
 		By("the snapshot holds the whole InstanceClass spec, not just the rolloutFields")
 		snapshot := map[string]any{}
-		Expect(json.Unmarshal([]byte(template.GetAnnotations()[machinetemplate.AppliedInstanceClassAnnotation]), &snapshot)).To(Succeed())
+		Expect(json.Unmarshal([]byte(template.GetAnnotations()[templatesnapshot.AppliedInstanceClassAnnotation]), &snapshot)).To(Succeed())
 		Expect(snapshot).To(Equal(map[string]any{"vmClassName": "generic"}))
-		Expect(template.GetAnnotations()).To(HaveKey(machinetemplate.AppliedRolloutIDAnnotation))
+		Expect(template.GetAnnotations()).To(HaveKey(templatesnapshot.AppliedRolloutIDAnnotation))
 
 		By("the template renders no metadata of its own: node-controller owns it")
 		Expect(template.GetLabels()).To(HaveKeyWithValue("node-group", ng.Name))
@@ -321,7 +321,7 @@ rolloutFields:
 				g.Expect(templates).To(HaveLen(1))
 				snapshot := map[string]any{}
 				g.Expect(json.Unmarshal(
-					[]byte(templates[0].GetAnnotations()[machinetemplate.AppliedProviderConfigAnnotation]),
+					[]byte(templates[0].GetAnnotations()[templatesnapshot.AppliedProviderConfigAnnotation]),
 					&snapshot)).To(Succeed())
 				return snapshot
 			}, eventually, poll).Should(Equal(map[string]any{"datacenter": "dc-1"}))
@@ -411,7 +411,7 @@ rolloutFields:
 				g.Expect(k8sClient.Get(suiteCtx, types.NamespacedName{
 					Name: legacyName, Namespace: common.MachineNamespace,
 				}, adopted)).To(Succeed())
-				raw, ok := adopted.GetAnnotations()[machinetemplate.AppliedProviderConfigAnnotation]
+				raw, ok := adopted.GetAnnotations()[templatesnapshot.AppliedProviderConfigAnnotation]
 				g.Expect(ok).To(BeTrue())
 				snapshot := map[string]any{}
 				g.Expect(json.Unmarshal([]byte(raw), &snapshot)).To(Succeed())
@@ -433,7 +433,7 @@ rolloutFields:
 				g.Expect(templates).To(HaveLen(1))
 				snapshot := map[string]any{}
 				g.Expect(json.Unmarshal(
-					[]byte(templates[0].GetAnnotations()[machinetemplate.AppliedProviderConfigAnnotation]),
+					[]byte(templates[0].GetAnnotations()[templatesnapshot.AppliedProviderConfigAnnotation]),
 					&snapshot)).To(Succeed())
 				return snapshot
 			}, eventually, poll).Should(Equal(map[string]any{"datacenter": "dc-1"}))
@@ -513,7 +513,7 @@ rolloutFields:
 			g.Expect(k8sClient.Get(suiteCtx, types.NamespacedName{
 				Namespace: common.MachineNamespace, Name: legacyName,
 			}, adopted)).To(Succeed())
-			g.Expect(adopted.GetAnnotations()).To(HaveKey(machinetemplate.AppliedInstanceClassAnnotation))
+			g.Expect(adopted.GetAnnotations()).To(HaveKey(templatesnapshot.AppliedInstanceClassAnnotation))
 			g.Expect(adopted.GetUID()).To(Equal(legacy.GetUID()), "adoption must not recreate the object")
 		}, eventually, poll).Should(Succeed())
 
@@ -673,7 +673,7 @@ template: |
 			for _, template := range machineTemplates(g, ng.Name) {
 				name := template.GetName()
 				suffixes = append(suffixes, name[strings.LastIndex(name, "-gen"):])
-				g.Expect(template.GetAnnotations()).To(HaveKey(machinetemplate.AppliedInstanceClassAnnotation))
+				g.Expect(template.GetAnnotations()).To(HaveKey(templatesnapshot.AppliedInstanceClassAnnotation))
 			}
 			return suffixes
 		}, eventually, poll).Should(ConsistOf("-gen2", "-gen3", "-gen4"))

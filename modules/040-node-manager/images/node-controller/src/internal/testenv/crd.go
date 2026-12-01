@@ -103,10 +103,24 @@ func ShippedCRDSchema(t *testing.T, file NodeManagerCRDFile) map[string]any {
 }
 
 // ModuleCRDPaths resolves CRD files under the repo's modules directory (e.g.
-// "030-cloud-provider-yandex/crds/instance_class.yaml") for suites that
-// exercise another module's CRD against the real apiserver.
+// "nodemanager/crds/node_config.yaml") for suites that read another module's
+// file rather than the apiserver.
 func ModuleCRDPaths(paths ...string) []string {
 	return resolveUpPaths("modules", paths)
+}
+
+// ExampleInstanceClass is the InstanceClass kind the envtest suites install instead of a cloud
+// provider's own: node-controller handles any InstanceClass the same way, so the image neither
+// ships nor names a provider's CRD. InstanceClassCRDPath serves this kind, cluster-scoped and
+// schema-free, with no status subresource, so a spec can set status inline the way the shell
+// hooks did.
+const (
+	ExampleInstanceClassKind    = "ExampleInstanceClass"
+	ExampleInstanceClassVersion = "v1"
+)
+
+func InstanceClassCRDPath() string {
+	return testdataPath("exampleinstanceclass-crd.yaml")
 }
 
 type crdSet struct {

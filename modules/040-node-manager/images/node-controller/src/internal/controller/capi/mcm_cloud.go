@@ -31,6 +31,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	sigsyaml "sigs.k8s.io/yaml"
 
+	"github.com/deckhouse/deckhouse/go_lib/machinetemplate/machineclass"
+
 	deckhousev1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
 	"github.com/deckhouse/node-controller/internal/bootstrap"
 	"github.com/deckhouse/node-controller/internal/cloudprovider"
@@ -39,7 +41,6 @@ import (
 	"github.com/deckhouse/node-controller/internal/controller/nodegroup/bashiblecontext"
 	ngcommon "github.com/deckhouse/node-controller/internal/controller/nodegroup/common"
 	"github.com/deckhouse/node-controller/internal/controller/nodegroup/derived_status"
-	"github.com/deckhouse/node-controller/internal/controller/nodegroup/machineclass"
 )
 
 func (r *MachineDeploymentReconciler) reconcileCloudMCMs(

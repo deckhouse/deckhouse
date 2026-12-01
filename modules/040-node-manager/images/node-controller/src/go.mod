@@ -3,10 +3,9 @@ module github.com/deckhouse/node-controller
 go 1.26.0
 
 require (
-	github.com/BurntSushi/toml v1.6.0
 	github.com/Masterminds/semver/v3 v3.4.0
-	github.com/Masterminds/sprig/v3 v3.3.0
 	github.com/deckhouse/deckhouse/go_lib/dependency/k8s/drain v0.0.0-00010101000000-000000000000
+	github.com/deckhouse/deckhouse/go_lib/machinetemplate v0.0.0-00010101000000-000000000000
 	github.com/deckhouse/deckhouse/pkg/registry v0.0.0-00010101000000-000000000000
 	github.com/go-logr/logr v1.4.4
 	github.com/google/go-containerregistry v0.20.6
@@ -31,7 +30,14 @@ require (
 	sigs.k8s.io/yaml v1.6.0
 )
 
+require (
+	github.com/BurntSushi/toml v1.6.0 // indirect
+	github.com/Masterminds/sprig/v3 v3.3.0 // indirect
+)
+
 replace github.com/deckhouse/deckhouse/go_lib/dependency/k8s/drain => ../../../../../go_lib/dependency/k8s/drain
+
+replace github.com/deckhouse/deckhouse/go_lib/machinetemplate => ../../../../../go_lib/machinetemplate
 
 replace github.com/deckhouse/deckhouse/pkg/registry => ../../../../../pkg/registry
 

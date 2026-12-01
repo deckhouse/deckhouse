@@ -23,7 +23,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/deckhouse/node-controller/internal/controller/nodegroup/machineclass"
+	"github.com/deckhouse/deckhouse/go_lib/machinetemplate/machineclass"
 )
 
 // TestResolvedNodeGroup_ChecksumGoldens renders real provider checksum templates over the

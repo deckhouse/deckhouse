@@ -55,7 +55,7 @@ func makeInstanceClassDeleteRequest(t *testing.T, kind, name string, consumers [
 
 func TestInstanceClassDelete_DenyWhenHasNodeGroupConsumers(t *testing.T) {
 	w := &InstanceClassDeleteValidator{}
-	for _, kind := range []string{"YandexInstanceClass", "AWSInstanceClass", "GCPInstanceClass", "AzureInstanceClass", "OpenstackInstanceClass"} {
+	for _, kind := range []string{"ExampleInstanceClass", "OtherInstanceClass"} {
 		t.Run(kind, func(t *testing.T) {
 			req := makeInstanceClassDeleteRequest(t, kind, "worker-test", []string{"nodegroup1", "nodegroup2"}, true)
 			resp := w.Handle(t.Context(), req)
@@ -72,7 +72,7 @@ func TestInstanceClassDelete_DenyWhenHasNodeGroupConsumers(t *testing.T) {
 
 func TestInstanceClassDelete_AllowWhenNoConsumers(t *testing.T) {
 	w := &InstanceClassDeleteValidator{}
-	req := makeInstanceClassDeleteRequest(t, "YandexInstanceClass", "worker-test", []string{}, true)
+	req := makeInstanceClassDeleteRequest(t, "ExampleInstanceClass", "worker-test", []string{}, true)
 	resp := w.Handle(t.Context(), req)
 	if !resp.Allowed {
 		t.Fatalf("expected allowed for empty nodeGroupConsumers, got: %v", resp.Result)
@@ -81,7 +81,7 @@ func TestInstanceClassDelete_AllowWhenNoConsumers(t *testing.T) {
 
 func TestInstanceClassDelete_AllowWhenStatusMissing(t *testing.T) {
 	w := &InstanceClassDeleteValidator{}
-	req := makeInstanceClassDeleteRequest(t, "YandexInstanceClass", "worker-test", nil, false)
+	req := makeInstanceClassDeleteRequest(t, "ExampleInstanceClass", "worker-test", nil, false)
 	resp := w.Handle(t.Context(), req)
 	if !resp.Allowed {
 		t.Fatalf("expected allowed when status is absent, got: %v", resp.Result)
@@ -94,7 +94,7 @@ func TestInstanceClassDelete_AllowWhenOldObjectMissing(t *testing.T) {
 		AdmissionRequest: admissionv1.AdmissionRequest{
 			Operation: admissionv1.Delete,
 			Name:      "worker-test",
-			Kind:      metav1.GroupVersionKind{Group: "deckhouse.io", Version: "v1", Kind: "YandexInstanceClass"},
+			Kind:      metav1.GroupVersionKind{Group: "deckhouse.io", Version: "v1", Kind: "ExampleInstanceClass"},
 		},
 	}
 	resp := w.Handle(t.Context(), req)
@@ -105,7 +105,7 @@ func TestInstanceClassDelete_AllowWhenOldObjectMissing(t *testing.T) {
 
 func TestInstanceClassDelete_NonDeleteOperationErrored(t *testing.T) {
 	w := &InstanceClassDeleteValidator{}
-	req := makeInstanceClassDeleteRequest(t, "YandexInstanceClass", "worker-test", nil, true)
+	req := makeInstanceClassDeleteRequest(t, "ExampleInstanceClass", "worker-test", nil, true)
 	req.Operation = admissionv1.Create
 	resp := w.Handle(t.Context(), req)
 	if resp.Allowed {

@@ -405,7 +405,7 @@ CAPI secret:
 | "Did anything change?" | declared fields, compared **by value** against a snapshot on the object | sha256 over the **bytes** of a rendered checksum template |
 | Object name | `<ng>-<zone-hash>-gen<N>` | `<ng>-<sha(clusterUUID+zone+checksum)>` |
 | Writes to an existing object | never (create-only) | SSA apply on every reconcile |
-| Code | `internal/machinetemplate` + `capi/capi_template_v2.go` | `nodegroup/machineclass` + `capi/capi_template.go` |
+| Code | `go_lib/machinetemplate` + `capi/capi_template_v2.go` | `nodegroup/machineclass` + `capi/capi_template.go` |
 
 The contract for provider teams is documented in
 `modules/040-node-manager/docs/internal/MACHINE_TEMPLATE_CONTRACT.md`.
@@ -425,8 +425,9 @@ v2. The v1 path is nevertheless kept, for two reasons that are not about them:
 What the legacy path costs is bounded and understood: it is not on the v2 code path (the two
 branch once, in `reconcileCloudMDsRendered`), it has no shared state with v2, and its guarantee —
 that a v2 provider file behaves exactly like the v1 file it replaced — is enforced by the parity
-harness in `internal/machinetemplate/provider_parity_test.go`, which renders archived copies of the
-v1 files (`internal/machinetemplate/testdata/v1/`) and compares both the rendered object and the
+harness in `go_lib/machinetemplate/providertest/migration`, run from each provider module's
+`template_tests/migration_test.go`, which renders archived copies of the v1 files
+(`<module>/template_tests/testdata/v1/`) and compares both the rendered object and the
 rollout decision, field by field.
 
 ### Old generations are kept for a while

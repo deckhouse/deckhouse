@@ -28,10 +28,11 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	sigsyaml "sigs.k8s.io/yaml"
 
+	"github.com/deckhouse/deckhouse/go_lib/machinetemplate/machineclass"
+
 	"github.com/deckhouse/node-controller/internal/cloudprovider"
 	"github.com/deckhouse/node-controller/internal/common"
 	ngcommon "github.com/deckhouse/node-controller/internal/controller/nodegroup/common"
-	"github.com/deckhouse/node-controller/internal/controller/nodegroup/machineclass"
 )
 
 // applyCAPIMachineTemplate renders the provider CAPI machine-template.yaml (from the

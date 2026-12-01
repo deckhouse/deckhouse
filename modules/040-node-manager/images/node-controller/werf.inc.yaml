@@ -32,6 +32,12 @@ git:
   - '**/*.go'
   - '**/*.mod'
   - '**/*.sum'
+- add: /{{ $.ModulePath }}go_lib/machinetemplate
+  to: /go_lib/machinetemplate
+  includePaths:
+  - '**/*.go'
+  - '**/*.mod'
+  - '**/*.sum'
 # The registry client the OS image root hash is read with. It is a separate module
 # replaced by a relative path, so the build needs the sources here: the destination
 # matches what that path resolves to from /src, the same way the drain module above
@@ -62,6 +68,10 @@ import:
 - from: {{ .ModuleName }}/{{ $.ImageName }}-src-artifact
   add: /go_lib/dependency/k8s/drain
   to: /go_lib/dependency/k8s/drain
+  before: install
+- from: {{ .ModuleName }}/{{ $.ImageName }}-src-artifact
+  add: /go_lib/machinetemplate
+  to: /go_lib/machinetemplate
   before: install
 - from: {{ .ModuleName }}/{{ $.ImageName }}-src-artifact
   add: /pkg/registry

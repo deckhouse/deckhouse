@@ -61,7 +61,7 @@ var _ = BeforeSuite(func() {
 
 	crds := slices.Concat(
 		testenv.CRDPaths(testenv.WithNodeManager(testenv.NodeUserCRDFile, testenv.StaticInstanceCRDFile)),
-		testenv.ModuleCRDPaths("030-cloud-provider-yandex/crds/instance_class.yaml"),
+		[]string{testenv.InstanceClassCRDPath()},
 	)
 	var err error
 	testEnv, cfg, k8sClient, err = testenv.StartWithWebhooks(scheme, validatingWebhookConfigurations(), crds...)
@@ -136,7 +136,7 @@ func validatingWebhookConfigurations() []*admissionregistrationv1.ValidatingWebh
 				"validate-deckhouse-io-v1alpha1-staticinstance", createUpdate, "*", "staticinstances"),
 			newWebhook("instanceclass.validation.node-controller.deckhouse.io",
 				"validate-instanceclass-delete",
-				[]admissionregistrationv1.OperationType{admissionregistrationv1.Delete}, "*", "yandexinstanceclasses"),
+				[]admissionregistrationv1.OperationType{admissionregistrationv1.Delete}, "*", "exampleinstanceclasses"),
 		},
 	}}
 }

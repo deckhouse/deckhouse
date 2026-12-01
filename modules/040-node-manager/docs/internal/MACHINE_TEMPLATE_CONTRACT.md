@@ -182,7 +182,7 @@ The sandbox is [sprig](https://masterminds.github.io/sprig/) plus helm's `toYaml
 | helm-only | `include`, `tpl`, `lookup` |
 
 Using one is a parse error, so it can never reach a cluster. The exact function set is pinned by
-a golden test (`internal/machinetemplate/testdata/sandbox_functions.txt`), so a sprig upgrade
+a golden test (`go_lib/machinetemplate/testdata/sandbox_functions.txt`), so a sprig upgrade
 that adds a function is reviewed rather than silently accepted.
 
 Traps worth knowing:
@@ -299,23 +299,23 @@ the snapshot into its annotations and adopts it as the current generation. Gener
 
 ## Checking your template
 
-Every `capi/template.yaml` in the repository is picked up by a globbing test, so a new provider
-gets contract validation the moment the file ships. Beyond that, the parity harness in
-`modules/040-node-manager/images/node-controller/src/internal/machinetemplate/provider_parity_test.go`
-takes one fixture per provider and requires:
+A provider module validates its own `capi/template.yaml` in `<module>/template_tests`, with the kits in
+`go_lib/machinetemplate/providertest` (`capitemplate.Run`; see its README). On top of that, the parity
+harness `go_lib/machinetemplate/providertest/migration` (`migration.RunTemplate`, called from the
+module's `template_tests/migration_test.go`) takes one fixture per provider and requires:
 
 1. the v2 template to render exactly what the archived v1 template rendered, and
 2. the `rolloutFields` decision to match the v1 checksum decision for every mutated field, with
    every deliberate difference listed and justified in the test.
 
-Add your provider there before merging a migration.
+Add `template_tests` with both kits to your provider module before merging a migration.
 
 **Adding a field after the migration.** The v1 side is a frozen snapshot, so it has no answer about
 a field that did not exist when it was taken: the archived template cannot render it and the
 archived checksum cannot hash it, and every comparison reports the new field itself as a
-difference. Name such a path in the fixture's `postV1Fields`, with the reason — one entry per axis
+difference. Name such a path in the fixture's `PostV1Fields`, with the reason — one entry per axis
 it appears on (`instanceClass.`, `provider.`, `rendered.`), and nothing else about your provider
-stops being compared. The claim is verified, not taken on trust: `TestPostV1FieldsAreReal` reads the
+stops being compared. The claim is verified, not taken on trust: `post-v1-fields-are-real` reads the
 archived files and fails if the v1 checksum does react to the field or the v1 template does render
 it, so an entry cannot switch off a comparison v1 could have answered. Do not edit the v1 snapshot
 to match: it exists to outlive the v1 files, and mirroring the change into it would make parity pass
@@ -331,4 +331,4 @@ Self-check list:
 - [ ] `rolloutFields` covers everything the cloud cannot change on a live VM, and nothing that
       is not a property of the VM.
 - [ ] Parity fixture added, both parity tests green.
-- [ ] Every `postV1Fields` entry carries a reason, and `TestPostV1FieldsAreReal` is green.
+- [ ] Every `PostV1Fields` entry carries a reason, and `post-v1-fields-are-real` is green.

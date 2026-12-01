@@ -22,7 +22,7 @@ import (
 	"regexp"
 	"text/template"
 
-	"github.com/deckhouse/node-controller/internal/controller/nodegroup/machineclass"
+	"github.com/deckhouse/deckhouse/go_lib/machinetemplate/machineclass"
 )
 
 const (

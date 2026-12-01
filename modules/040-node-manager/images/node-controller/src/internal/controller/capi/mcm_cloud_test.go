@@ -32,11 +32,11 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	sigsyaml "sigs.k8s.io/yaml"
 
+	"github.com/deckhouse/deckhouse/go_lib/machinetemplate/machineclass"
 	deckhousev1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
 	"github.com/deckhouse/node-controller/internal/cloudprovider"
 	"github.com/deckhouse/node-controller/internal/common"
 	"github.com/deckhouse/node-controller/internal/controller/nodegroup/derived_status"
-	"github.com/deckhouse/node-controller/internal/controller/nodegroup/machineclass"
 	"github.com/deckhouse/node-controller/internal/testenv"
 )
 

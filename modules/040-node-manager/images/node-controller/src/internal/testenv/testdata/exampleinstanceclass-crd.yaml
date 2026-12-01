@@ -1,0 +1,25 @@
+# The InstanceClass kind the envtest suites install instead of borrowing a cloud provider's own
+# CRD. Schema-free on purpose: what the suites exercise is node-controller's handling of any
+# InstanceClass, so the image keeps no provider file and no provider kind.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: exampleinstanceclasses.deckhouse.io
+spec:
+  group: deckhouse.io
+  names:
+    kind: ExampleInstanceClass
+    listKind: ExampleInstanceClassList
+    plural: exampleinstanceclasses
+    singular: exampleinstanceclass
+  scope: Cluster
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      # No status subresource: the suites set status inline, the way the shell hooks did.
+      subresources: {}
+      schema:
+        openAPIV3Schema:
+          type: object
+          x-kubernetes-preserve-unknown-fields: true

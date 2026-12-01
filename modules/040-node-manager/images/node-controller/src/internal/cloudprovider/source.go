@@ -25,9 +25,11 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/deckhouse/deckhouse/go_lib/machinetemplate"
+	"github.com/deckhouse/deckhouse/go_lib/machinetemplate/cluster"
+
 	"github.com/deckhouse/node-controller/internal/clusterprefix"
 	"github.com/deckhouse/node-controller/internal/common"
-	"github.com/deckhouse/node-controller/internal/machinetemplate"
 )
 
 const (
@@ -35,7 +37,7 @@ const (
 	CAPIMachineTemplateKey           = "template.yaml"
 	CAPIClusterTemplateKey           = "cluster.yaml"
 	CAPICredentialsTemplateKey       = "credentials.yaml"
-	CAPIClusterCredentialsSecretName = "capi-user-credentials"
+	CAPIClusterCredentialsSecretName = cluster.CredentialsSecretName
 
 	engineCAPI = "capi"
 	engineMCM  = "mcm"

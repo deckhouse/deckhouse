@@ -18,7 +18,6 @@ package derived_status
 
 import (
 	"encoding/json"
-	"os"
 	"sort"
 	"testing"
 
@@ -27,8 +26,8 @@ import (
 
 	sigsyaml "sigs.k8s.io/yaml"
 
+	"github.com/deckhouse/deckhouse/go_lib/machinetemplate/machineclass"
 	v1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
-	"github.com/deckhouse/node-controller/internal/controller/nodegroup/machineclass"
 )
 
 // Inputs and expected output captured from a running cluster (a DVP/CAPI cluster on Deckhouse
@@ -222,10 +221,28 @@ func TestResolvedNodeGroup_MatchesLiveClusterElements(t *testing.T) {
 // The DVP template reads only .nodeGroup.instanceClass, so no cluster credentials are involved.
 const liveInstanceClassChecksum = "3040a219bf773e7f8d8926575bbb4beb339c7c4ca000758d39a7d0d1be629172"
 
-func TestResolvedNodeGroup_ReproducesLiveInstanceClassChecksum(t *testing.T) {
-	template, err := os.ReadFile("../../../machinetemplate/testdata/v1/dvp/instance-class.checksum")
-	require.NoError(t, err, "DVP instance-class checksum template")
+// dvpV1InstanceClassChecksumTemplate is the v1 checksum template the deployed DVP module rendered
+// the live checksum from. The archived copy lives with the module, in cloud-provider-dvp
+// template_tests/testdata/v1/instance-class.checksum; it is inlined here because this test must
+// not read a file of a provider module.
+const dvpV1InstanceClassChecksumTemplate = `{{- $options := dict -}}
 
+{{- $_ := set $options "vmClassName" .nodeGroup.instanceClass.virtualMachine.virtualMachineClassName -}}
+{{- $_ := set $options "bootloader" .nodeGroup.instanceClass.virtualMachine.bootloader -}}
+{{- $_ := set $options "memory" .nodeGroup.instanceClass.virtualMachine.memory.size -}}
+{{- $_ := set $options "rootDiskSize" .nodeGroup.instanceClass.rootDisk.size -}}
+{{- $_ := set $options "rootDiskStorageClass" .nodeGroup.instanceClass.rootDisk.storageClass -}}
+{{- $_ := set $options "vmBootloader" .nodeGroup.instanceClass.virtualMachine.bootloader -}}
+{{- $_ := set $options "cores" .nodeGroup.instanceClass.virtualMachine.cpu.cores -}}
+{{- $_ := set $options "coreFraction" .nodeGroup.instanceClass.virtualMachine.cpu.coreFraction -}}
+{{- $_ := set $options "osImageRefKind" .nodeGroup.instanceClass.rootDisk.image.kind -}}
+{{- $_ := set $options "rootDiskImageName" .nodeGroup.instanceClass.rootDisk.image.name -}}
+{{- $_ := set $options "additionalDisks" .nodeGroup.instanceClass.additionalDisks -}}
+
+{{- $options | toYaml | trimSuffix "\n" | printf "%s\n" | sha256sum -}}
+`
+
+func TestResolvedNodeGroup_ReproducesLiveInstanceClassChecksum(t *testing.T) {
 	var rawSpec map[string]interface{}
 	require.NoError(t, json.Unmarshal([]byte(liveWorkerSpecJSON), &rawSpec))
 
@@ -244,7 +261,7 @@ func TestResolvedNodeGroup_ReproducesLiveInstanceClassChecksum(t *testing.T) {
 
 	nodeGroupValues := ResolveNodeGroup(in, result).ToMap()
 
-	got, err := machineclass.RenderChecksum(template, nodeGroupValues, map[string]interface{}{})
+	got, err := machineclass.RenderChecksum([]byte(dvpV1InstanceClassChecksumTemplate), nodeGroupValues, map[string]interface{}{})
 	require.NoError(t, err)
 	require.Equal(t, liveInstanceClassChecksum, got,
 		"the published element must hash to what the deployed controller hashed; a mismatch renames "+

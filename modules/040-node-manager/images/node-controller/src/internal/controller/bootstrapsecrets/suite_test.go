@@ -49,9 +49,8 @@ const (
 	clusterUUIDConfigMapName = "d8-cluster-uuid"
 	clusterUUIDKey           = "cluster-uuid"
 
-	yandexInstanceClassCRDPath = "030-cloud-provider-yandex/crds/instance_class.yaml"
-	yandexInstanceClassKind    = "YandexInstanceClass"
-	yandexInstanceClassVersion = "v1"
+	instanceClassKind    = testenv.ExampleInstanceClassKind
+	instanceClassVersion = testenv.ExampleInstanceClassVersion
 )
 
 var (
@@ -88,11 +87,11 @@ var _ = BeforeSuite(func() {
 
 	By("bootstrapping the envtest environment with the NodeGroup CRD")
 	// The InstanceClass CRD is not decoration: a CAPI bootstrap Secret is written only for a
-	// group whose cloud checks passed, and check #2 resolves a real class of the kind the
-	// provider registered. Yandex is the shipped kind whose schema asks for the least.
+	// group whose cloud checks passed, and check #2 resolves a class of the kind the provider
+	// registered. The kind is the envtest suite's own, so the image names no provider's file.
 	crds := slices.Concat(
 		testenv.CRDPaths(testenv.WithNodeGroupCRDFile()),
-		testenv.ModuleCRDPaths(yandexInstanceClassCRDPath),
+		[]string{testenv.InstanceClassCRDPath()},
 	)
 	var err error
 	testEnv, _, k8sClient, err = testenv.Start(scheme, crds...)

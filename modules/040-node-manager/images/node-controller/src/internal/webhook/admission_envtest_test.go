@@ -29,11 +29,15 @@ import (
 	"github.com/deckhouse/node-controller/internal/testenv"
 )
 
-func envYandexInstanceClass(name string, consumers []string) *unstructured.Unstructured {
+func envInstanceClass(name string, consumers []string) *unstructured.Unstructured {
 	u := &unstructured.Unstructured{}
-	u.SetGroupVersionKind(schema.GroupVersionKind{Group: "deckhouse.io", Version: "v1", Kind: "YandexInstanceClass"})
+	u.SetGroupVersionKind(schema.GroupVersionKind{
+		Group:   "deckhouse.io",
+		Version: testenv.ExampleInstanceClassVersion,
+		Kind:    testenv.ExampleInstanceClassKind,
+	})
 	u.SetName(name)
-	u.Object["spec"] = map[string]any{"cores": int64(2), "memory": int64(4096)}
+	u.Object["spec"] = map[string]any{"size": int64(2)}
 	if len(consumers) > 0 {
 		groups := make([]any, 0, len(consumers))
 		for _, c := range consumers {
@@ -158,24 +162,24 @@ var _ = Describe("migrated validating webhooks", func() {
 	Context("InstanceClass", func() {
 		It("rejects deleting an InstanceClass that NodeGroups still use", func() {
 			name := testenv.UniqueName("ic")
-			ic := envYandexInstanceClass(name, []string{"ng1", "ng2"})
+			ic := envInstanceClass(name, []string{"ng1", "ng2"})
 			Expect(k8sClient.Create(suiteCtx, ic)).To(Succeed())
 			DeferCleanup(cleanupObject, ic)
 
 			err := k8sClient.Delete(suiteCtx, ic)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring(fmt.Sprintf(
-				"YandexInstanceClass/%s cannot be deleted because it is being used by NodeGroup: ng1, ng2", name)))
+				"ExampleInstanceClass/%s cannot be deleted because it is being used by NodeGroup: ng1, ng2", name)))
 		})
 
 		It("allows deleting an InstanceClass without consumers", func() {
-			ic := envYandexInstanceClass(testenv.UniqueName("ic"), nil)
+			ic := envInstanceClass(testenv.UniqueName("ic"), nil)
 			Expect(k8sClient.Create(suiteCtx, ic)).To(Succeed())
 			Expect(k8sClient.Delete(suiteCtx, ic)).To(Succeed())
 		})
 
 		It("allows deleting an InstanceClass after its consumers are gone", func() {
-			ic := envYandexInstanceClass(testenv.UniqueName("ic"), []string{"ng1"})
+			ic := envInstanceClass(testenv.UniqueName("ic"), []string{"ng1"})
 			Expect(k8sClient.Create(suiteCtx, ic)).To(Succeed())
 
 			Expect(k8sClient.Delete(suiteCtx, ic)).NotTo(Succeed())

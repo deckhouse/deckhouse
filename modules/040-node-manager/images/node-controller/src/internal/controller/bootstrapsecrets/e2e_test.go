@@ -463,10 +463,10 @@ func rejectingRegistration() map[string][]byte {
 // follows from the registration alone — and publishes the given JSON list of zones.
 func capiRegistration(zonesJSON string) map[string][]byte {
 	return map[string][]byte{
-		"type":                                   []byte(`"yandex"`),
-		"capiClusterKind":                        []byte("YandexCluster"),
-		cloudprovider.InstanceClassKindKey:       []byte(yandexInstanceClassKind),
-		cloudprovider.InstanceClassAPIVersionKey: []byte(yandexInstanceClassVersion),
+		"type":                                   []byte(`"example"`),
+		"capiClusterKind":                        []byte("ExampleCluster"),
+		cloudprovider.InstanceClassKindKey:       []byte(instanceClassKind),
+		cloudprovider.InstanceClassAPIVersionKey: []byte(instanceClassVersion),
 		"zones":                                  []byte(zonesJSON),
 	}
 }
@@ -474,10 +474,10 @@ func capiRegistration(zonesJSON string) map[string][]byte {
 func createInstanceClass(name string) {
 	GinkgoHelper()
 	ic := &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": deckhousev1.GroupVersion.Group + "/" + yandexInstanceClassVersion,
-		"kind":       yandexInstanceClassKind,
+		"apiVersion": deckhousev1.GroupVersion.Group + "/" + instanceClassVersion,
+		"kind":       instanceClassKind,
 		"metadata":   map[string]any{"name": name},
-		"spec":       map[string]any{"cores": int64(2), "memory": int64(4096)},
+		"spec":       map[string]any{"size": int64(2)},
 	}}
 	Expect(k8sClient.Create(suiteCtx, ic)).To(Succeed())
 	DeferCleanup(func() {
@@ -490,7 +490,7 @@ func capiCloudNodeGroup(name, className string) *deckhousev1.NodeGroup {
 	ng.Spec.NodeType = deckhousev1.NodeTypeCloudEphemeral
 	// No spec zones: the group must take the provider's, which is what this exercises.
 	ng.Spec.CloudInstances = &deckhousev1.CloudInstancesSpec{
-		ClassReference: deckhousev1.ClassReference{Kind: yandexInstanceClassKind, Name: className},
+		ClassReference: deckhousev1.ClassReference{Kind: instanceClassKind, Name: className},
 		MinPerZone:     1,
 		MaxPerZone:     1,
 	}
