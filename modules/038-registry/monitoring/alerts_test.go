@@ -24,7 +24,7 @@ limitations under the License.
 // does not depend on. Those semantics are covered on a cluster, by scenario-alerts.sh.
 //
 // Why it matters: an alert can be inert for reasons no expression review would catch — almost every
-// expression here opens with `max(d8_registry_managed) > 0`, so a component whose kube-rbac-proxy
+// expression here opens with `max(d8_registry_managed) > 0`, so a component whose auth middleware
 // cannot create a TokenReview publishes no series and nothing ever fires, with nothing looking
 // broken. An alert that never fires is indistinguishable from a problem that never happened, so what
 // it depends on needs checking by something other than the absence of complaints. The exceptions

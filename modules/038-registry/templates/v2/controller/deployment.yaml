@@ -30,10 +30,6 @@ spec:
         # The aggregated API of registry.deckhouse.io runs in the same process, and assembling the
         # images of a cache holds the indexes of every replica in memory for the request.
         memory: 256Mi
-    # Every container of the pod, the proxy included. A container the autoscaler has no policy for
-    # is still one it manages, only with no bounds: the proxy started with no requests at all, since
-    # the template leaves them to the autoscaler, and nothing capped what it would recommend.
-    {{- include "helm_lib_vpa_kube_rbac_proxy_resources" $ | nindent 4 }}
 {{- end }}
 ---
 apiVersion: policy/v1
@@ -137,8 +133,8 @@ spec:
             fieldRef:
               fieldPath: metadata.namespace
         ports:
-        # The metrics listener binds the loopback address, so it is not published here:
-        # nothing reaches it but the kube-rbac-proxy in the same pod.
+        - name: https-metrics
+          containerPort: 4283
         - name: healthz
           containerPort: 4282
         # The aggregated API of registry.deckhouse.io — the images of the cache — which the
@@ -166,44 +162,5 @@ spec:
             {{- include "helm_lib_module_ephemeral_storage_only_logs" $ | nindent 12 }}
             {{- if not ($.Values.global.enabledModules | has "vertical-pod-autoscaler") }}
             {{- include "registry_controller_resources" $ | nindent 12 }}
-            {{- end }}
-      # What the cluster scrapes. The controller's own listener is on loopback and
-      # authenticates nobody; this decides who may read it, against the same API server
-      # that decides everything else.
-      - name: kube-rbac-proxy
-        {{- include "helm_lib_module_container_security_context_read_only_root_filesystem_capabilities_drop_all_pss_restricted" $ | nindent 8 }}
-        image: {{ include "helm_lib_module_common_image" (list $ "kubeRbacProxy") }}
-        imagePullPolicy: IfNotPresent
-        args:
-        - "--secure-listen-address=$(KUBE_RBAC_PROXY_LISTEN_ADDRESS):4283"
-        - "--v=2"
-        - "--logtostderr=true"
-        - "--stale-cache-interval=1h30m"
-        env:
-        - name: KUBE_RBAC_PROXY_LISTEN_ADDRESS
-          valueFrom:
-            fieldRef:
-              fieldPath: status.podIP
-        - name: KUBE_RBAC_PROXY_CONFIG
-          value: |
-            upstreams:
-            - upstream: http://127.0.0.1:4281/metrics
-              path: /metrics
-              authorization:
-                resourceAttributes:
-                  namespace: d8-system
-                  apiGroup: apps
-                  apiVersion: v1
-                  resource: deployments
-                  subresource: prometheus-metrics
-                  name: registry-controller
-        ports:
-        - name: https-metrics
-          containerPort: 4283
-        resources:
-          requests:
-            {{- include "helm_lib_module_ephemeral_storage_only_logs" $ | nindent 12 }}
-            {{- if not ($.Values.global.enabledModules | has "vertical-pod-autoscaler") }}
-            {{- include "helm_lib_container_kube_rbac_proxy_resources" $ | nindent 12 }}
             {{- end }}
 {{- end }}

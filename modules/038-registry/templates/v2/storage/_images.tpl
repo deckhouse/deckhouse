@@ -14,6 +14,5 @@
 {{- define "registry_storage_images" -}}
 distribution: {{ include "helm_lib_module_image" (list . "dockerDistribution") | quote }}
 auth: {{ include "helm_lib_module_image" (list . "dockerAuth") | quote }}
-kube-rbac-proxy: {{ include "helm_lib_module_common_image" (list . "kubeRbacProxy") | quote }}
 syncer: {{ include "helm_lib_module_image" (list . "registrySyncer") | quote }}
 {{- end -}}

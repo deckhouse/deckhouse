@@ -481,7 +481,7 @@ a state that is easy to miss otherwise.
   slower, in an air-gapped cluster images the nodes do not already hold cannot be pulled. If
   the Lease `registry-storage` in `d8-system` keeps being renewed, the leader is alive but its
   report is not scraped: either its pod is not ready, then find out which of its containers is
-  not ready, or the scrape of that pod fails, then look at the log of its `kube-rbac-proxy`
+  not ready, or the scrape of that pod fails, then look at the log of its `syncer`
   container. If the master that held the lease is lost and is not coming back, delete its Node
   object; otherwise look at the `error` the replicas report in the RegistryStorage status and
   at their `syncer` logs. A cache replica that is merely not ready is reported by

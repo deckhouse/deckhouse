@@ -111,11 +111,6 @@ groups:
     description:
       en: "`registry` storage: publishing images through the `registry-push` Ingress (`d8 mirror push`); reached from the nodes running the Ingress controller"
       ru: "Хранилище модуля `registry`: публикация образов через Ingress `registry-push` (`d8 mirror push`); к порту подключаются узлы, на которых работает Ingress-контроллер"
-  - ports: "4284"
-    protocol: TCP
-    description:
-      en: "`registry` storage metrics, the 127.0.0.1 upstream of its kube-rbac-proxy. The port carries no traffic between nodes and needs no firewall rule; it is listed because the storage runs on the host network and occupies this port on every master node"
-      ru: "Метрики хранилища модуля `registry`, upstream на 127.0.0.1 для его kube-rbac-proxy. Трафик между узлами через этот порт не идёт, правило firewall для него не нужно; порт указан, потому что хранилище работает в сетевом пространстве имён узла и занимает этот порт на каждом master-узле"
   - ports: "4285"
     protocol: TCP
     description:

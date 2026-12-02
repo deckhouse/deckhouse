@@ -21,11 +21,13 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -54,6 +56,7 @@ import (
 	registryv1alpha1 "github.com/deckhouse/deckhouse/go_lib/registry/apis/deckhouse.io/v1alpha1"
 	registryimagev1alpha1 "github.com/deckhouse/deckhouse/go_lib/registry/apis/registry.deckhouse.io/v1alpha1"
 	constant "github.com/deckhouse/deckhouse/go_lib/registry/const"
+	kuberbacauth "github.com/deckhouse/deckhouse/pkg/kube-rbac-auth"
 
 	"github.com/deckhouse/registry-syncer/internal/distribution"
 	"github.com/deckhouse/registry-syncer/internal/fill"
@@ -252,8 +255,8 @@ func main() {
 		"The lease that serialises garbage collection, so at most one replica collects at a time.")
 	flag.StringVar(&registryBinary, "registry-binary", "/registry",
 		"The registry binary, used to reclaim blobs the deleted manifests left unreachable.")
-	flag.StringVar(&metricsAddress, "metrics-address", "127.0.0.1:4284",
-		"Where to serve metrics. Loopback, because a kube-rbac-proxy beside it is what the cluster scrapes.")
+	flag.StringVar(&metricsAddress, "metrics-address", "",
+		"Where to serve the authenticated HTTPS metrics and image index. Defaults to NODE_IP:4285.")
 	flag.StringVar(&listenAddress, "listen-address", "",
 		"The address the registry serves on. Defaults to the node address from the environment.")
 	flag.StringVar(&localAddress, "local-address", loopbackRegistry,
@@ -304,6 +307,9 @@ func main() {
 	}
 
 	localAddress = resolveLocalAddress(localAddress, listenAddress)
+	if metricsAddress == "" {
+		metricsAddress = net.JoinHostPort(listenAddress, "4285")
+	}
 
 	ctx := signalContext()
 
@@ -456,18 +462,17 @@ func serve(ctx context.Context, log *slog.Logger, opts options) error {
 		},
 	}
 
-	// Built before the loop starts, which reads the lease through it — see followTheLease.
-	var clientset kubernetes.Interface
+	clientset, err := kubernetes.NewForConfig(restConfig)
+	if err != nil {
+		return fmt.Errorf("building the clientset: %w", err)
+	}
 	if opts.namespace != "" {
-		if clientset, err = kubernetes.NewForConfig(restConfig); err != nil {
-			return fmt.Errorf("building the clientset for the lease: %w", err)
-		}
 		followTheLease(loop, clientset, opts.namespace, opts.nodeName, opts.leaseName)
 	}
 
-	// Metrics about this replica's own work. Served on loopback: what the cluster scrapes
-	// is the kube-rbac-proxy beside it, so this listener never needs to authenticate
-	// anyone and never has to be reachable from off the node.
+	serveCtx, cancelServe := context.WithCancel(ctx)
+	defer cancelServe()
+
 	registry := prometheus.NewRegistry()
 	registry.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	collected := metrics.New(registry)
@@ -479,17 +484,14 @@ func serve(ctx context.Context, log *slog.Logger, opts options) error {
 	// The checks of the store and the index of its images. Started before the loop, which asks the
 	// ledger what is broken on its first pass.
 	checks := newIntegrityParts(log, opts.nodeName, loop, loop.Publisher, collected)
-	checks.start(ctx, kubeClient, opts)
+	checks.start(serveCtx, kubeClient, opts)
 
-	go func() {
-		if err := serveMetrics(ctx, opts.metricsAddress, registry, checks.indexer); err != nil {
-			// Never fatal. Filling a cache must not depend on whether anyone is watching.
-			log.Error("the metrics listener stopped", "error", err.Error())
-		}
-	}()
+	metricsErrCh := startMetricsServer(serveCtx, cancelServe, func(ctx context.Context) error {
+		return serveMetrics(ctx, log, opts.metricsAddress, clientset, registry, checks.indexer)
+	})
 
 	var candidacy *election
-	if clientset != nil {
+	if opts.namespace != "" {
 		candidacy = &election{
 			log:        log,
 			kubeClient: kubeClient,
@@ -505,21 +507,26 @@ func serve(ctx context.Context, log *slog.Logger, opts options) error {
 		// Before the loop's first pass, which writes the registry's configuration: a leader recreated over
 		// a lost store takes its report back before its registry serves anything, and as soon as this
 		// process can — the controller reads the report without waiting for the pod.
-		candidacy.stepDownAtStart(ctx)
+		candidacy.stepDownAtStart(serveCtx)
 	}
 
 	// The loop runs regardless of the election. Configuring the serving process is
 	// every replica's job, and it must not wait for a lease: a replica that cannot
 	// win an election still has to pick up a credential change.
 	go func() {
-		if err := loop.Run(ctx); err != nil {
+		if err := loop.Run(serveCtx); err != nil {
 			log.Error("the loop stopped", "error", err.Error())
 		}
 	}()
 
 	if opts.namespace == "" {
 		log.Warn("no namespace, so no leader election; this replica will never fill from the upstream")
-		<-ctx.Done()
+		<-serveCtx.Done()
+
+		if err := <-metricsErrCh; err != nil {
+			return fmt.Errorf("serving metrics: %w", err)
+		}
+
 		return nil
 	}
 
@@ -573,10 +580,16 @@ func serve(ctx context.Context, log *slog.Logger, opts options) error {
 	// A second lease, separate from the one above: the replica filling the cache is the last
 	// one that should pause its writes, so "who fills" and "whose turn is it to collect" must be
 	// free to be different replicas.
-	go startCollector(ctx, log, opts, kubeClient, clientset, loop, collected, checks)
+	go startCollector(serveCtx, log, opts, kubeClient, clientset, loop, collected, checks)
 
 	candidate := &run.Candidate{Log: log, Eligible: candidacy.eligible, Elect: elect}
-	candidate.Run(ctx)
+	candidate.Run(serveCtx)
+	cancelServe()
+
+	if err := <-metricsErrCh; err != nil {
+		return fmt.Errorf("serving metrics: %w", err)
+	}
+
 	return nil
 }
 
@@ -1255,34 +1268,89 @@ func newCollector(
 	}, nil
 }
 
-// serveMetrics answers the scraper beside it, and nothing else.
-//
-// And the index of the store's images, which registry-controller reads through the same proxy — see
-// images.Indexer. Never read from the disk on a request.
-func serveMetrics(ctx context.Context, address string, registry *prometheus.Registry, index http.Handler) error {
+func startMetricsServer(
+	ctx context.Context,
+	cancel context.CancelFunc,
+	serveFn func(context.Context) error,
+) <-chan error {
+	errCh := make(chan error, 1)
+
+	go func() {
+		err := serveFn(ctx)
+		errCh <- err
+
+		if err != nil {
+			cancel()
+		}
+	}()
+
+	return errCh
+}
+
+func serveMetrics(
+	ctx context.Context,
+	log *slog.Logger,
+	address string,
+	client kubernetes.Interface,
+	registry *prometheus.Registry,
+	index http.Handler,
+) error {
+	handler, err := newMetricsHandler(client, registry, index, "http://127.0.0.1:5002")
+	if err != nil {
+		return err
+	}
+
+	return kuberbacauth.ListenAndServeTLS(ctx, kuberbacauth.ServerConfig{
+		Address:  address,
+		Handler:  handler,
+		CertFile: distribution.CertificateFile,
+		KeyFile:  distribution.KeyFile,
+		Logger:   log,
+	})
+}
+
+func newMetricsHandler(
+	client kubernetes.Interface,
+	registry *prometheus.Registry,
+	index http.Handler,
+	distributionURL string,
+) (http.Handler, error) {
+	metricsAttributes := kuberbacauth.ResourceAttributes{
+		Namespace:   "d8-system",
+		APIGroup:    "apps",
+		APIVersion:  "v1",
+		Resource:    "statefulsets",
+		Subresource: "prometheus-metrics",
+		Name:        "registry-storage",
+	}
+	imagesAttributes := metricsAttributes
+	imagesAttributes.Subresource = "images"
+
+	middleware, err := kuberbacauth.New(client, kuberbacauth.Config{
+		Rules: []kuberbacauth.Rule{
+			{Path: "/metrics", ResourceAttributes: metricsAttributes},
+			{Path: "/registry/metrics", ResourceAttributes: metricsAttributes},
+			{Path: registryimagev1alpha1.IndexPath, ResourceAttributes: imagesAttributes},
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("configuring metrics authentication: %w", err)
+	}
+
+	upstream, err := url.Parse(distributionURL)
+	if err != nil {
+		return nil, fmt.Errorf("parsing distribution metrics address: %w", err)
+	}
+
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.HandlerFor(registry, promhttp.HandlerOpts{}))
+	mux.Handle("/registry/metrics", http.StripPrefix("/registry", httputil.NewSingleHostReverseProxy(upstream)))
+
 	if index != nil {
 		mux.Handle(registryimagev1alpha1.IndexPath, index)
 	}
 
-	server := &http.Server{
-		Addr:              address,
-		Handler:           mux,
-		ReadHeaderTimeout: 10 * time.Second,
-	}
-
-	go func() {
-		<-ctx.Done()
-		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = server.Shutdown(shutdown)
-	}()
-
-	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return err
-	}
-	return nil
+	return middleware.Handler(mux), nil
 }
 
 func newLogger(level string) *slog.Logger {

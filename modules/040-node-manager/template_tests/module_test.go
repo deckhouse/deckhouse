@@ -1330,10 +1330,7 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 		})
 	})
 
-	// A hostNetwork pod gets status.podIP from the node addresses, and kubelet resolves it to ""
-	// while the node has none yet. kube-rbac-proxy then binds 0.0.0.0 and takes the port the
-	// controller binds on 127.0.0.1. status.hostIP fails instead, so the container waits.
-	Context("Node-controller kube-rbac-proxy listen address", func() {
+	Context("Node-controller metrics", func() {
 		BeforeEach(func() {
 			f.ValuesSetFromYaml("nodeManager", nodeManagerConfigValues+nodeManagerStatic)
 			setBashibleAPIServerTLSValues(f)
@@ -1345,17 +1342,22 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 
 			deploy := f.KubernetesResource("Deployment", "d8-cloud-instance-manager", "node-controller")
 			Expect(deploy.Field("spec.template.spec.hostNetwork").Bool()).To(BeTrue())
-			Expect(deploy.Field(rbacProxyListenAddressFieldPath).String()).To(Equal("status.hostIP"))
+			Expect(deploy.Field(`spec.template.spec.containers.#(name=="node-controller").env.#(name=="METRICS_BIND_ADDRESS").valueFrom.fieldRef.fieldPath`).String()).To(Equal("status.hostIP"))
 		})
 
-		It("uses status.podIP on the pod network after bootstrap", func() {
+		It("uses status.podIP and no proxy container after bootstrap", func() {
 			f.ValuesSet("global.clusterIsBootstrapped", true)
 			f.HelmRender()
 			Expect(f.RenderError).ShouldNot(HaveOccurred())
 
 			deploy := f.KubernetesResource("Deployment", "d8-cloud-instance-manager", "node-controller")
 			Expect(deploy.Field("spec.template.spec.hostNetwork").Exists()).To(BeFalse())
-			Expect(deploy.Field(rbacProxyListenAddressFieldPath).String()).To(Equal("status.podIP"))
+			Expect(deploy.Field(`spec.template.spec.containers.#(name=="kube-rbac-proxy")`).Exists()).To(BeFalse())
+
+			controller := deploy.Field(`spec.template.spec.containers.#(name=="node-controller")`)
+			Expect(controller.Get(`env.#(name=="METRICS_BIND_ADDRESS").valueFrom.fieldRef.fieldPath`).String()).To(Equal("status.podIP"))
+			Expect(controller.Get("args").String()).To(ContainSubstring("--metrics-bind-address=$(METRICS_BIND_ADDRESS):4291"))
+			Expect(controller.Get(`ports.#(name=="https-metrics").containerPort`).Int()).To(BeEquivalentTo(4291))
 		})
 	})
 

@@ -88,7 +88,7 @@ spec:
     - sourceLabels: [__meta_kubernetes_pod_ready]
       regex: "true"
       action: keep
-  # The registry itself, behind the same proxy under a second path. Its metrics are the
+  # The registry itself, behind the same syncer listener under a second path. Its metrics are the
   # ones that say whether pulls are actually being served, which no amount of our own
   # accounting can substitute for.
   - port: https-metrics

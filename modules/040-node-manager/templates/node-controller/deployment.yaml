@@ -26,7 +26,6 @@ spec:
       maxAllowed:
         cpu: 50m
         memory: 128Mi
-    {{- include "helm_lib_vpa_kube_rbac_proxy_resources" . | nindent 4 }}
 {{- end }}
 ---
 apiVersion: policy/v1
@@ -90,7 +89,7 @@ spec:
         command:
         - /node-controller
         args:
-        - --metrics-bind-address=127.0.0.1:4291
+        - --metrics-bind-address=$(METRICS_BIND_ADDRESS):4291
         - --health-probe-bind-address=0.0.0.0:4292
         - --webhook-port=4290
         {{- /* bashible-context rebuilds the single shared context (all NodeGroups → one
@@ -130,6 +129,10 @@ spec:
         - name: KUBERNETES_SERVICE_PORT
           value: "6445"
   {{- end }}
+        - name: METRICS_BIND_ADDRESS
+          valueFrom:
+            fieldRef:
+              fieldPath: {{ if .Values.global.clusterIsBootstrapped }}status.podIP{{ else }}status.hostIP{{ end }}
         - name: POD_NAMESPACE
           valueFrom:
             fieldRef:
@@ -147,6 +150,9 @@ spec:
         - containerPort: 4290
           name: webhook-server
           protocol: TCP
+        - containerPort: 4291
+          name: https-metrics
+          protocol: TCP
         - containerPort: 4293
           name: apiserver
           protocol: TCP
@@ -154,52 +160,6 @@ spec:
         - mountPath: /tmp/k8s-webhook-server/serving-certs
           name: cert
           readOnly: true
-      - name: kube-rbac-proxy
-        {{- include "helm_lib_module_container_security_context_pss_restricted_flexible" dict | nindent 8 }}
-        image: {{ include "helm_lib_module_common_image" (list . "kubeRbacProxy") }}
-        args:
-        - "--secure-listen-address=$(KUBE_RBAC_PROXY_LISTEN_ADDRESS):4291"
-        - "--v=2"
-        - "--logtostderr=true"
-        - "--stale-cache-interval=1h30m"
-        - "--livez-path=/livez"
-        env:
-        - name: KUBE_RBAC_PROXY_LISTEN_ADDRESS
-          valueFrom:
-            fieldRef:
-              fieldPath: {{ if .Values.global.clusterIsBootstrapped }}status.podIP{{ else }}status.hostIP{{ end }}
-        - name: KUBE_RBAC_PROXY_CONFIG
-          value: |
-            excludePaths:
-            - /healthz
-            upstreams:
-            - upstream: http://127.0.0.1:4291/
-              path: /
-              authorization:
-                resourceAttributes:
-                  namespace: d8-cloud-instance-manager
-                  apiGroup: apps
-                  apiVersion: v1
-                  resource: deployments
-                  subresource: prometheus-metrics
-                  name: node-controller
-        ports:
-        - containerPort: 4291
-          name: https-metrics
-        livenessProbe:
-          httpGet:
-            path: /livez
-            port: 4291
-            scheme: HTTPS
-        readinessProbe:
-          httpGet:
-            path: /livez
-            port: 4291
-            scheme: HTTPS
-        resources:
-          requests:
-            {{- include "helm_lib_module_ephemeral_storage_only_logs" . | nindent 12 }}
-            {{- include "helm_lib_container_kube_rbac_proxy_resources" . | nindent 12 }}
       volumes:
       - name: cert
         secret:

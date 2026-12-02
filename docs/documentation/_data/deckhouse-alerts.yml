@@ -5493,7 +5493,7 @@ alerts:
       description: |-
         No replica of `registry-controller` in `d8-system` is both ready and answering Prometheus.
         Either every replica is down or not ready, or they run and their metrics cannot be read —
-        through `kube-rbac-proxy`, which needs a TokenReview to let Prometheus in.
+        through its authentication middleware, which needs a TokenReview to let Prometheus in.
 
         Pulls are not affected: every node keeps pulling the way its agent was last told. What
         stops is everything that changes that. A change to the `registry` ModuleConfig, a new
@@ -5517,7 +5517,7 @@ alerts:
         d8 k -n d8-monitoring get podmonitor registry-controller
         ```
 
-        If the pods are ready, the problem is in the scrape: look at the `kube-rbac-proxy`
+        If the pods are ready, the problem is in the scrape: look at the `registry-controller`
         container's log for authentication errors.
       summary: |
         The registry controller is down or cannot be scraped.
@@ -5920,7 +5920,7 @@ alerts:
           `syncer` has no readiness probe; it is usually the `distribution` or `auth` container
           that is not ready, and a leader with either of them not ready serves pulls badly or not
           at all. Find out which one fails and why. If the pod is ready, its scrape fails while
-          the others' do not: look at its `kube-rbac-proxy` container's log for errors.
+          the others' do not: look at its `syncer` container's log for authentication errors.
 
         - The Lease's `renewTime` has stopped while other replicas are ready: nobody leads. First
           rule out a master that has gone down: the Lease's `holderIdentity` above is the node the
@@ -5941,7 +5941,7 @@ alerts:
 
         - No replica is ready, or none can be scraped. Then this is not about the election: the
           pods are down or not ready (where the `extended-monitoring` module is enabled,
-          `KubernetesStatefulSetReplicasUnavailable` says so as well), or Prometheus cannot read them through `kube-rbac-proxy`, and the leader may well be
+          `KubernetesStatefulSetReplicasUnavailable` says so as well), or Prometheus cannot read them through the syncer's authentication middleware, and the leader may well be
           alive. The Lease above tells it: a `renewTime` that keeps moving means somebody holds it.
       summary: |
         The registry cache has no leader.

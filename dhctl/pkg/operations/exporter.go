@@ -18,12 +18,13 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"os"
 	"time"
 
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+
+	kuberbacauth "github.com/deckhouse/deckhouse/pkg/kube-rbac-auth"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
@@ -202,24 +203,56 @@ func (c *ConvergeExporter) registerMetrics() {
 	c.CounterMetrics["errors"] = errorsVec
 }
 
-// false positive linter issue: cancel() called exactly before os.Exit(1), so there's no context leak
-//
-//nolint:gocritic
-func (c *ConvergeExporter) Start(ctx context.Context) {
+func (c *ConvergeExporter) Start(ctx context.Context) error {
 	dhlog.FromContext(ctx).InfoContext(ctx, "Starting exporter")
 	dhlog.FromContext(ctx).InfoContext(ctx, fmt.Sprint("Address: ", c.ListenAddress))
 	dhlog.FromContext(ctx).InfoContext(ctx, fmt.Sprint("Metrics path: ", c.MetricsPath))
 	dhlog.FromContext(ctx).InfoContext(ctx, fmt.Sprint("Checks interval: ", c.CheckInterval))
 	c.registerMetrics()
 
+	handler, err := c.httpHandler()
+	if err != nil {
+		return fmt.Errorf("configure metrics authentication: %w", err)
+	}
+
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	go c.convergeLoop(ctx)
 
-	http.Handle(c.MetricsPath, promhttp.Handler())
-	http.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok")) })
-	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	if err := kuberbacauth.ListenAndServeTLS(ctx, kuberbacauth.ServerConfig{
+		Address: c.ListenAddress,
+		Handler: handler,
+	}); err != nil {
+		return fmt.Errorf("serve converge exporter: %w", err)
+	}
+
+	return nil
+}
+
+func (c *ConvergeExporter) httpHandler() (http.Handler, error) {
+	middleware, err := kuberbacauth.New(c.kubeCl, kuberbacauth.Config{
+		Rules: []kuberbacauth.Rule{{
+			Path: "/",
+			ResourceAttributes: kuberbacauth.ResourceAttributes{
+				Namespace:   "d8-system",
+				APIGroup:    "apps",
+				APIVersion:  "v1",
+				Resource:    "deployments",
+				Subresource: "prometheus-metrics",
+				Name:        "terraform-state-exporter",
+			},
+		}},
+		ExcludePaths: []string{"/healthz"},
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	mux := http.NewServeMux()
+	mux.Handle(c.MetricsPath, promhttp.Handler())
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`<html>
              <head><title>CandI Converge Exporter</title></head>
              <body>
@@ -229,11 +262,7 @@ func (c *ConvergeExporter) Start(ctx context.Context) {
              </html>`))
 	})
 
-	if err := http.ListenAndServe(c.ListenAddress, nil); err != nil {
-		dhlog.FromContext(ctx).ErrorContext(ctx, fmt.Sprintf("Error starting HTTP server: %v", err))
-		cancel()
-		os.Exit(1)
-	}
+	return middleware.Handler(mux), nil
 }
 
 func (c *ConvergeExporter) convergeLoop(ctx context.Context) {

@@ -35,7 +35,7 @@ type ConvergeOptions struct {
 func NewConvergeOptions() ConvergeOptions {
 	return ConvergeOptions{
 		MetricsPath:   "/metrics",
-		ListenAddress: ":9101",
+		ListenAddress: ":9100",
 		CheckInterval: time.Minute,
 		OutputFormat:  "yaml",
 	}
@@ -62,7 +62,7 @@ type AutoConvergeOptions struct {
 func NewAutoConvergeOptions() AutoConvergeOptions {
 	return AutoConvergeOptions{
 		ApplyInterval: 30 * time.Minute,
-		ListenAddress: ":9101",
+		ListenAddress: ":9100",
 	}
 }
 

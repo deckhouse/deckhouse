@@ -371,22 +371,17 @@ var _ = Describe("Module :: registry :: helm template :: v2 vertical pod autosca
 			Expect(f.RenderError).ShouldNot(HaveOccurred())
 		})
 
-		It("bounds the proxy the way every other module's is bounded", func() {
+		It("bounds only the controller container", func() {
 			vpa := f.KubernetesResource("VerticalPodAutoscaler", "d8-system", "registry-controller")
 			Expect(vpa.Exists()).To(BeTrue())
 			Expect(vpa.Field(`metadata.labels.workload-resource-policy\.deckhouse\.io`).String()).To(Equal("master"))
 
-			var proxy gjson.Result
+			var containers []string
 			for _, policy := range vpa.Field("spec.resourcePolicy.containerPolicies").Array() {
-				if policy.Get("containerName").String() == "kube-rbac-proxy" {
-					proxy = policy
-				}
+				containers = append(containers, policy.Get("containerName").String())
 			}
-			Expect(proxy.Exists()).To(BeTrue())
-			Expect(proxy.Get("minAllowed.cpu").String()).To(Equal("10m"))
-			Expect(proxy.Get("minAllowed.memory").String()).To(Equal("25Mi"))
-			Expect(proxy.Get("maxAllowed.cpu").String()).To(Equal("25m"))
-			Expect(proxy.Get("maxAllowed.memory").String()).To(Equal("64Mi"))
+
+			Expect(containers).To(ConsistOf("registry-controller"))
 		})
 	})
 
@@ -416,9 +411,6 @@ var _ = Describe("Module :: registry :: helm template :: v2 vertical pod autosca
 				}
 			}
 
-			proxy := storagePodContainer(f.KubernetesResource("Deployment", "d8-system", "registry-controller"), "kube-rbac-proxy")
-			Expect(proxy.Get("resources.requests.cpu").String()).To(Equal("10m"))
-			Expect(proxy.Get("resources.requests.memory").String()).To(Equal("25Mi"))
 		})
 	})
 })

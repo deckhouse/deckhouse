@@ -176,7 +176,11 @@ func approvalCondition(conditionType string, status metav1.ConditionStatus, reas
 
 func getInstance(name string) *deckhousev1alpha2.Instance {
 	instance := &deckhousev1alpha2.Instance{}
-	Expect(k8sClient.Get(suiteCtx, types.NamespacedName{Name: name}, instance)).To(Succeed())
+
+	Eventually(func() error {
+		return k8sClient.Get(suiteCtx, types.NamespacedName{Name: name}, instance)
+	}, eventuallyTimeout, eventuallyPoll).Should(Succeed())
+
 	return instance
 }
 

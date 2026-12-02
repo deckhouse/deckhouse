@@ -619,7 +619,7 @@ var _ = Describe("Module :: registry :: helm template :: v2 storage", func() {
 			// One registry container. The write endpoint a `d8 mirror push` lands on is a second listener
 			// of that same process: a pull-through cache answers every write with UNSUPPORTED, so the
 			// writes need a non-proxying view of the store, and the registry serves one itself.
-			Expect(names).To(ConsistOf("distribution", "auth", "kube-rbac-proxy", "syncer"))
+			Expect(names).To(ConsistOf("distribution", "auth", "syncer"))
 
 			// One replica per node, since each owns the store on its own host.
 			Expect(set.Field("spec.template.spec.affinity.podAntiAffinity").String()).
@@ -707,7 +707,8 @@ var _ = Describe("Module :: registry :: helm template :: v2 storage", func() {
 					storageImages = append(storageImages, c.Get("image").String())
 				}
 			}
-			Expect(storageImages).To(HaveLen(4))
+
+			Expect(storageImages).To(HaveLen(3))
 
 			var heldImages []string
 			for _, c := range holder.Field("spec.template.spec.containers").Array() {
@@ -829,31 +830,16 @@ var _ = Describe("Module :: registry :: helm template :: v2 storage", func() {
 			Expect(service.Field("spec.selector").Exists()).To(BeFalse())
 		})
 
-		It("serves the index of the store through the proxy, on its own subresource and the registry's certificate", func() {
+		It("serves metrics and the image index from the syncer with the registry certificate", func() {
 			Expect(f.RenderError).ShouldNot(HaveOccurred())
 
 			pod := f.KubernetesResource("StatefulSet", "d8-system", "registry-storage").Field("spec.template.spec")
-			var proxy gjson.Result
-			pod.Get("containers").ForEach(func(_, container gjson.Result) bool {
-				if container.Get("name").String() == "kube-rbac-proxy" {
-					proxy = container
-				}
-				return true
-			})
-			Expect(proxy.Exists()).To(BeTrue())
-			Expect(proxy.Get("args").String()).To(ContainSubstring("--tls-cert-file=/pki/distribution.crt"))
-			Expect(proxy.Get("volumeMounts").String()).To(ContainSubstring(`"mountPath":"/pki"`))
+			Expect(pod.Get(`containers.#(name=="kube-rbac-proxy")`).Exists()).To(BeFalse())
 
-			config := ""
-			proxy.Get("env").ForEach(func(_, env gjson.Result) bool {
-				if env.Get("name").String() == "KUBE_RBAC_PROXY_CONFIG" {
-					config = env.Get("value").String()
-				}
-				return true
-			})
-			Expect(config).To(ContainSubstring("upstream: http://127.0.0.1:4284/images"))
-			// Not the metrics' subresource: being allowed to scrape is not being allowed to read the store.
-			Expect(config).To(ContainSubstring("subresource: images"))
+			syncer := pod.Get(`containers.#(name=="syncer")`)
+			Expect(syncer.Exists()).To(BeTrue())
+			Expect(syncer.Get(`ports.#(name=="https-metrics").containerPort`).Int()).To(BeEquivalentTo(4285))
+			Expect(syncer.Get("volumeMounts").String()).To(ContainSubstring(`"mountPath":"/pki"`))
 		})
 
 		It("lets a syncer write only its own report and take the lease", func() {
@@ -2291,8 +2277,8 @@ var _ = Describe("Module :: registry :: helm template :: the published image add
 
 // The metrics have to be scrapable, which is a second grant and not the one next to it.
 //
-// `access-to-registry-prometheus-metrics` says Prometheus may READ these metrics. This one says the
-// kube-rbac-proxy beside each component may ASK the API server whether the token it was handed is
+// `access-to-registry-prometheus-metrics` says Prometheus may READ these metrics. This one says each
+// component may ASK the API server whether the token it was handed is
 // valid — a TokenReview it must be allowed to create. Having only the first is silent: every scrape
 // was rejected with "cannot create resource tokenreviews", `up` was 0 for both components, no
 // `d8_registry_*` series reached Prometheus, and all nine alerts this module ships were inert,
@@ -2312,14 +2298,14 @@ var _ = Describe("Module :: registry :: helm template :: v2 metrics are scrapabl
 		Expect(f.RenderError).ShouldNot(HaveOccurred())
 	})
 
-	It("lets each component's kube-rbac-proxy authenticate the scraper", func() {
+	It("lets each component authenticate the scraper in process", func() {
 		for _, item := range []struct{ binding, account string }{
 			{"d8:registry:controller:rbac-proxy", "registry-controller"},
 			{"d8:registry:storage:rbac-proxy", "registry-storage"},
 		} {
 			binding := f.KubernetesGlobalResource("ClusterRoleBinding", item.binding)
 			Expect(binding.Exists()).To(BeTrue(),
-				"without this binding the proxy cannot create a TokenReview and every scrape is refused")
+				"without this binding the component cannot create a TokenReview and every scrape is refused")
 			Expect(binding.Field("roleRef.name").String()).To(Equal("d8:rbac-proxy"))
 			Expect(binding.Field("subjects.0.name").String()).To(Equal(item.account))
 			Expect(binding.Field("subjects.0.namespace").String()).To(Equal("d8-system"))

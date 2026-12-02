@@ -119,8 +119,12 @@ const leaderElectionLease = "registry-controller-leader"
 // nothing short of a multi-master cluster shows it.
 func managerOptions(metricsAddr, probeAddr string) ctrl.Options {
 	return ctrl.Options{
-		Scheme:                 scheme,
-		Metrics:                metricsserver.Options{BindAddress: metricsAddr},
+		Scheme: scheme,
+		Metrics: metricsserver.Options{
+			BindAddress:    metricsAddr,
+			SecureServing:  true,
+			FilterProvider: metricsAuthFilterProvider,
+		},
 		HealthProbeBindAddress: probeAddr,
 
 		LeaderElection:          true,
@@ -162,9 +166,8 @@ func main() {
 		apiserverCertDir        string
 	)
 
-	flag.StringVar(&metricsAddr, "metrics-bind-address", "127.0.0.1:4281",
-		"The address the metrics endpoint binds to. Loopback, because what the cluster "+
-			"scrapes is the kube-rbac-proxy beside it.")
+	flag.StringVar(&metricsAddr, "metrics-bind-address", ":4283",
+		"The address the authenticated HTTPS metrics endpoint binds to.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":4282", "The address the probe endpoint binds to.")
 	flag.StringVar(&logOptions.Format, "logging-format", logOptions.Format, "Logging format (text or json).")
 	flag.StringVar(&disabledControllers, "disable-controllers", "",

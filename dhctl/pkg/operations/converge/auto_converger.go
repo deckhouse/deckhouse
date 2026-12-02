@@ -18,11 +18,13 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"k8s.io/client-go/kubernetes"
+
+	kuberbacauth "github.com/deckhouse/deckhouse/pkg/kube-rbac-auth"
 
 	convergectx "github.com/deckhouse/deckhouse/dhctl/pkg/operations/converge/context"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/util/cache"
@@ -58,23 +60,40 @@ func (c *AutoConverger) Start(ctx *convergectx.Context) error {
 	shutdownAllCh := make(chan struct{})
 	doneCh := make(chan struct{})
 
-	httpServer := c.getHTTPServer()
+	reviewClient, err := ctx.KubeClientCtx(ctx.Ctx())
+	if err != nil {
+		return fmt.Errorf("build metrics review client: %w", err)
+	}
 
-	tomb.RegisterOnShutdown("Stop http server and auto-converger loop", func() {
+	handler, err := c.getHTTPHandler(reviewClient)
+	if err != nil {
+		return fmt.Errorf("configure metrics authentication: %w", err)
+	}
+
+	serverCtx, stopServer := context.WithCancel(context.Background())
+	defer stopServer()
+
+	serverStopped := make(chan struct{})
+
+	tomb.RegisterOnShutdown("Stop auto-converger loop and HTTPS server", func() {
 		close(shutdownAllCh)
 		<-doneCh
 
-		err := httpServer.Shutdown(context.TODO())
-		if err != nil {
-			dhlog.FromContext(ctx.Ctx()).ErrorContext(ctx.Ctx(), strings.TrimRight(fmt.Sprintf("Cannot shut down http server %v", err), "\n"))
-		}
+		stopServer()
+		<-serverStopped
 	})
 
 	go c.convergerLoop(ctx, shutdownAllCh, doneCh)
 
-	err := httpServer.ListenAndServe()
-	if err != http.ErrServerClosed {
-		return err
+	err = kuberbacauth.ListenAndServeTLS(serverCtx, kuberbacauth.ServerConfig{
+		Address: c.params.ListenAddress,
+		Handler: handler,
+	})
+
+	close(serverStopped)
+
+	if err != nil {
+		return fmt.Errorf("serve auto-converger metrics: %w", err)
 	}
 
 	return nil
@@ -104,7 +123,25 @@ func (c *AutoConverger) convergerLoop(ctx *convergectx.Context, shutdownCh <-cha
 	}
 }
 
-func (c *AutoConverger) getHTTPServer() *http.Server {
+func (c *AutoConverger) getHTTPHandler(client kubernetes.Interface) (http.Handler, error) {
+	middleware, err := kuberbacauth.New(client, kuberbacauth.Config{
+		Rules: []kuberbacauth.Rule{{
+			Path: "/",
+			ResourceAttributes: kuberbacauth.ResourceAttributes{
+				Namespace:   "d8-system",
+				APIGroup:    "apps",
+				APIVersion:  "v1",
+				Resource:    "deployments",
+				Subresource: "prometheus-metrics",
+				Name:        "terraform-auto-converger",
+			},
+		}},
+		ExcludePaths: []string{"/healthz"},
+	})
+	if err != nil {
+		return nil, err
+	}
+
 	indexPageContent := fmt.Sprintf(`<html>
              <head><title>CandI Auto converge</title></head>
              <body>
@@ -114,12 +151,12 @@ func (c *AutoConverger) getHTTPServer() *http.Server {
 
 	router := http.NewServeMux()
 	router.Handle("/metrics", promhttp.Handler())
-	router.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok")) })
-	router.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	router.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
+	router.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(indexPageContent))
 	})
 
-	return &http.Server{Addr: c.params.ListenAddress, Handler: router, ReadHeaderTimeout: 30 * time.Second}
+	return middleware.Handler(router), nil
 }
 
 func (c *AutoConverger) runConverge(ctx *convergectx.Context, tmpCleaner cache.TmpCleaner) {

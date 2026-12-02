@@ -137,7 +137,9 @@ func main() {
 			Port: webhookPort,
 		}),
 		Metrics: metricsserver.Options{
-			BindAddress: metricsAddr,
+			BindAddress:    metricsAddr,
+			SecureServing:  true,
+			FilterProvider: metricsAuthFilterProvider,
 		},
 		HealthProbeBindAddress: probeAddr,
 		Cache:                  cacheOpts,

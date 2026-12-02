@@ -44,8 +44,8 @@ import (
 )
 
 const (
-	// ProxyPort is where the kube-rbac-proxy of a storage pod listens, on its node's address: the
-	// same proxy the metrics are scraped through.
+	// ProxyPort is where the syncer of a storage pod serves its authenticated HTTPS endpoints,
+	// on its node's address: the same listener the metrics are scraped through.
 	ProxyPort = 4285
 
 	// ClientSecret holds the authority the storage's certificates are issued by.
@@ -54,7 +54,7 @@ const (
 	// Namespace is where the storage runs.
 	Namespace = "d8-system"
 
-	// TokenFile is this pod's service account token, which the proxy authorizes.
+	// TokenFile is this pod's service account token, which the syncer authorizes.
 	TokenFile = "/var/run/secrets/kubernetes.io/serviceaccount/token"
 
 	// maxIndexBytes bounds one answer: a store of thousands of images answers in a few megabytes.
@@ -77,7 +77,7 @@ type Collector struct {
 	// Timeout bounds the wait for each replica. Zero means DefaultTimeout.
 	Timeout time.Duration
 
-	// Port is where the replicas' proxies listen. Zero means ProxyPort.
+	// Port is where the replicas' syncers listen. Zero means ProxyPort.
 	Port int
 
 	// Transport overrides the transport, for a test. Nil builds one trusting the storage's authority.
@@ -143,8 +143,9 @@ func (c *Collector) client(ctx context.Context) (*http.Client, error) {
 		return &http.Client{Transport: c.Transport, Timeout: timeout}, nil
 	}
 
-	// The proxy serves the registry's own certificate, which names the node addresses and is issued
-	// by the storage's authority: a token goes only to a replica that proves it is one.
+	// The syncer's HTTPS listener serves the registry's own certificate, which names the node
+	// addresses and is issued by the storage's authority: a token goes only to a replica that
+	// proves it is one.
 	secret := &corev1.Secret{}
 	if err := c.Reader.Get(ctx, types.NamespacedName{Namespace: Namespace, Name: ClientSecret}, secret); err != nil {
 		return nil, fmt.Errorf("reading the storage's authority: %w", err)

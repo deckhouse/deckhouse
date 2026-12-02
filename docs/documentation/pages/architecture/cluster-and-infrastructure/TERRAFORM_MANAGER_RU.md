@@ -34,15 +34,11 @@ description: Архитектура модуля terraform-manager в Deckhouse 
    Состоит из следующих контейнеров:
 
    * **to-tofu-migrator** — init-контейнер для миграции состояния Terraform в OpenTofu. В контейнере запускается утилита [`dhctl`](https://github.com/deckhouse/deckhouse/tree/main/dhctl) с командой `converge-migration`;
-   * **converger** — основной контейнер, в котором запускается утилита [`dhctl`](https://github.com/deckhouse/deckhouse/tree/main/dhctl) с командой `converge-periodical`;
-   * **kube-rbac-proxy** — сайдкар-контейнер с авторизующим прокси на основе Kubernetes RBAC для организации защищенного доступа к метрикам контейнера converger. Является [Open Source-проектом](https://github.com/brancz/kube-rbac-proxy).
+   * **converger** — основной контейнер, в котором запускается утилита [`dhctl`](https://github.com/deckhouse/deckhouse/tree/main/dhctl) с командой `converge-periodical`.
 
 2. **Terraform-state-exporter** — проверяет состояние Terraform и экспортирует связанные с ним метрики.
 
-   Состоит из следующих контейнеров:
-
-   * **exporter** — основной контейнер, в котором запускается утилита [`dhctl`](https://github.com/deckhouse/deckhouse/tree/main/dhctl) с командой `terraform converge-exporter`;
-   * **kube-rbac-proxy** — сайдкар-контейнер с авторизующим прокси на основе Kubernetes RBAC для организации защищенного доступа к метрикам контейнера exporter.
+   В контейнере **exporter** запускается утилита [`dhctl`](https://github.com/deckhouse/deckhouse/tree/main/dhctl) с командой `terraform converge-exporter`.
 
 ## Взаимодействия модуля
 

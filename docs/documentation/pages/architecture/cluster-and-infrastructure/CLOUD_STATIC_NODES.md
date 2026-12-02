@@ -42,17 +42,7 @@ The module managing CloudStatic nodes consists of the following components:
    * Sets the `spec.providerId = "static://"` attribute for Static type Node resources if it is missing.
    * Manages the node update lifecycle: approving updates, handling node disruptions, [draining a node](https://kubernetes.io/docs/tasks/administer-cluster/safely-drain-node/) and cleanup after a successful update.
 
-   The component includes:
-
-   * **node-controller**: Main container.
-   * **kube-rbac-proxy**: Sidecar container providing an RBAC-based authorization proxy for secure access to controller metrics.
-
 1. **Node-group-exporter** (Deployment): A component that exports NodeGroup resource metrics in Prometheus format, containing information about the number of nodes in each [node group](../../../glossary.html#node-group): the total number, the number of nodes in the `Ready` status, the number of nodes in error, the minimum and maximum number of nodes in the group, etc.
-
-   The component includes:
-
-   * **node-group-exporter**: Main container.
-   * **kube-rbac-proxy** Sidecar container providing an RBAC-based authorization proxy for secure access to exporter metrics.
 
 1. **Capi-controller-manager** (Deployment): Core controllers from the [Kubernetes Cluster API](https://github.com/kubernetes-sigs/cluster-api) project. Cluster API extends Kubernetes to manage clusters as custom resources within another Kubernetes cluster.
 

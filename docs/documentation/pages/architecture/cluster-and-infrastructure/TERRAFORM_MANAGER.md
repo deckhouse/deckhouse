@@ -34,14 +34,10 @@ The module consists of the following components:
 
    * **to-tofu-migrator**: Init container used to migrate the Terraform state to OpenTofu. It runs the [`dhctl`](https://github.com/deckhouse/deckhouse/tree/main/dhctl) utility with the `converge-migration` command.
    * **converger**: Main container running the [`dhctl`](https://github.com/deckhouse/deckhouse/tree/main/dhctl) utility with the `converge-periodical` command.
-   * **kube-rbac-proxy**: Sidecar container providing an RBAC-based authorization proxy for secure access to the metrics of the converger container. This component is an [open-source project](https://github.com/brancz/kube-rbac-proxy).
 
 2. **Terraform-state-exporter**: Checks the Terraform state and exports related metrics.
 
-   It consists of the following containers:
-
-   * **exporter**: Main container running the [`dhctl`](https://github.com/deckhouse/deckhouse/tree/main/dhctl) utility with the `terraform converge-exporter` command.
-   * **kube-rbac-proxy**: Sidecar container providing an RBAC-based authorization proxy for secure access to the metrics of the exporter container.
+   Runs the [`dhctl`](https://github.com/deckhouse/deckhouse/tree/main/dhctl) utility with the `terraform converge-exporter` command in the **exporter** container.
 
 ## Module interactions
 

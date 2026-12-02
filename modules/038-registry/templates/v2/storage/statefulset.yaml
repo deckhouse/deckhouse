@@ -125,7 +125,6 @@ spec:
       maxAllowed:
         cpu: 150m
         memory: 256Mi
-    {{- include "helm_lib_vpa_kube_rbac_proxy_resources" $ | nindent 4 }}
 {{- end }}
 ---
 apiVersion: policy/v1
@@ -475,83 +474,10 @@ spec:
           requests:
             {{- include "helm_lib_module_ephemeral_storage_only_logs" $ | nindent 12 }}
             {{- include "registry_storage_auth_resources" $ | nindent 12 }}
-      # What the cluster scrapes, for both the registry and the syncer. Two upstreams
-      # behind one proxy rather than two proxies: they are one pod, they are read by one
-      # scraper, and the authorization decision is the same for both.
-      #
-      # The registry's own metrics endpoint is part of its debug listener, which also
-      # serves pprof — so it binds loopback and nothing but this reaches it.
-      #
-      # And the index of the store's images, which registry-controller reads to serve
-      # RegistryImage — authorized as a subresource of its own, so that being allowed to
-      # scrape metrics does not let anyone read what the store holds. Served with the
-      # registry's own certificate, which names the node addresses and is issued by the
-      # storage's authority: the controller sends its token only to a replica that proves it
-      # is one. The scraper does not verify, as before.
-      - name: kube-rbac-proxy
-        image: {{ index $images "kube-rbac-proxy" }}
-        imagePullPolicy: IfNotPresent
-        {{- include "helm_lib_module_container_security_context_read_only_root_filesystem_capabilities_drop_all" $ | nindent 8 }}
-        args:
-        - "--secure-listen-address=$(KUBE_RBAC_PROXY_LISTEN_ADDRESS):4285"
-        - "--tls-cert-file=/pki/distribution.crt"
-        - "--tls-private-key-file=/pki/distribution.key"
-        - "--v=2"
-        - "--logtostderr=true"
-        - "--stale-cache-interval=1h30m"
-        env:
-        # The node address, because the pod shares the host network and has no address of
-        # its own.
-        - name: KUBE_RBAC_PROXY_LISTEN_ADDRESS
-          valueFrom:
-            fieldRef:
-              fieldPath: status.hostIP
-        - name: KUBE_RBAC_PROXY_CONFIG
-          value: |
-            upstreams:
-            - upstream: http://127.0.0.1:4284/metrics
-              path: /metrics
-              authorization:
-                resourceAttributes:
-                  namespace: d8-system
-                  apiGroup: apps
-                  apiVersion: v1
-                  resource: statefulsets
-                  subresource: prometheus-metrics
-                  name: registry-storage
-            - upstream: http://127.0.0.1:5002/metrics
-              path: /registry/metrics
-              authorization:
-                resourceAttributes:
-                  namespace: d8-system
-                  apiGroup: apps
-                  apiVersion: v1
-                  resource: statefulsets
-                  subresource: prometheus-metrics
-                  name: registry-storage
-            - upstream: http://127.0.0.1:4284/images
-              path: /images
-              authorization:
-                resourceAttributes:
-                  namespace: d8-system
-                  apiGroup: apps
-                  apiVersion: v1
-                  resource: statefulsets
-                  subresource: images
-                  name: registry-storage
-        ports:
-        - name: https-metrics
-          containerPort: 4285
-        volumeMounts:
-        - name: pki
-          mountPath: /pki
-          readOnly: true
-        resources:
-          requests:
-            {{- include "helm_lib_module_ephemeral_storage_only_logs" $ | nindent 12 }}
-            {{- include "helm_lib_container_kube_rbac_proxy_resources" $ | nindent 12 }}
-      # No preStop, unlike the registry and the token service: the syncer releases the fill lease on
-      # SIGTERM, and a wait here would only hold the handover back by as long as theirs cover it.
+      # The syncer serves its own metrics and the image index, and proxies only the distribution's
+      # /metrics. The distribution debug listener, which also carries pprof, stays on loopback.
+      # /metrics and /images keep separate authorization subresources, and the listener uses the
+      # registry certificate that registry-controller already verifies.
       - name: syncer
         image: {{ index $images "syncer" }}
         imagePullPolicy: IfNotPresent
@@ -619,6 +545,9 @@ spec:
             secretKeyRef:
               name: registry-storage-access
               key: sync-password
+        ports:
+        - name: https-metrics
+          containerPort: 4285
         volumeMounts:
         - name: config
           mountPath: /config

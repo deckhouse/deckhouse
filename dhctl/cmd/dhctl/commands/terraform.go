@@ -70,9 +70,7 @@ func DefineInfrastructureConvergeExporterCommand(cmd *cobra.Command, opts *optio
 			IsDebug:       opts.Global.IsDebug,
 		})
 
-		exporter.Start(ctx)
-
-		return nil
+		return exporter.Start(ctx)
 	}
 }
 

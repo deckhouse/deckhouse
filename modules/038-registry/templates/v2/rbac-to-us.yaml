@@ -1,9 +1,9 @@
 {{- /*
   Who may read the metrics of this module's components.
 
-  The kube-rbac-proxy beside each of them asks the API server this question, so the answer
-  is here rather than in a flag: the listeners themselves authenticate nobody, and what
-  decides who reaches them is the same thing that decides everything else in the cluster.
+  Each component asks the API server this question in its own process, so the answer
+  is here rather than in a flag: what decides who reaches the metrics is the same thing
+  that decides everything else in the cluster.
 
   Two resources because the components are two workloads, and named explicitly because the
   grant is for these and not for whatever else may come to live in d8-system.

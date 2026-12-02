@@ -103,10 +103,10 @@ roleRef:
 
 ---
 {{- /*
-  What lets the kube-rbac-proxy beside each component authenticate the scraper.
+  What lets each component authenticate the scraper in its own process.
 
-  The proxy does not decide anything itself: it asks the API server whether the token it was
-  handed is valid, and that question is a `TokenReview` it has to be allowed to create. The
+  The component asks the API server whether the token it was handed is valid, and that
+  question is a `TokenReview` it has to be allowed to create. The
   grant next door — `access-to-registry-prometheus-metrics` — is the other half of the same
   arrangement and answers a different question: whether PROMETHEUS may read these metrics. Both
   are needed, and having only the second is silent.
@@ -195,7 +195,7 @@ rules:
     resources: ["statefulsets"]
     verbs: ["get", "list", "watch"]
   # The index of each replica's store, which the aggregated API merges into RegistryImage. Asked of
-  # the kube-rbac-proxy of each storage pod, which authorizes it as this subresource; nothing stores it.
+  # the syncer in each storage pod, which authorizes it as this subresource; nothing stores it.
   - apiGroups: ["apps"]
     resources: ["statefulsets/images"]
     resourceNames: ["registry-storage"]

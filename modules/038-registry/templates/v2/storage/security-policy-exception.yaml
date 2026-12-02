@@ -59,7 +59,7 @@ spec:
       - port: 4285
         protocol: TCP
         metadata:
-          description: Metrics of the registry and the syncer, served through kube-rbac-proxy.
+          description: Metrics and the image index, served by the syncer.
   volumes:
     types:
       allowedValues:

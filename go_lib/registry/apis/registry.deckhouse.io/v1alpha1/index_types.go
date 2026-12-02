@@ -20,8 +20,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// IndexPath is where a storage replica's syncer answers with its ReplicaIndex, behind the
-// kube-rbac-proxy of the storage pod.
+// IndexPath is where a storage replica's syncer answers with its ReplicaIndex through its
+// authenticated HTTPS listener.
 const IndexPath = "/images"
 
 // ReplicaIndex is what one replica's store holds, as its syncer last read it. Not a Kubernetes object:

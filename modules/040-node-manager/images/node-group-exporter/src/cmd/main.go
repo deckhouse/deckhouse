@@ -32,13 +32,14 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
+	kuberbacauth "github.com/deckhouse/deckhouse/pkg/kube-rbac-auth"
 	"github.com/deckhouse/deckhouse/pkg/log"
 
 	"node-group-exporter/pkg/collector"
 )
 
 var (
-	serverAddress = flag.String("server.exporter-address", ":9000", "Address to export prometheus metrics")
+	serverAddress = flag.String("server.exporter-address", ":9200", "Address to export prometheus metrics over HTTPS")
 	kubeConfig    = flag.String("kube.config", "", "Path to kubeconfig (optional)")
 	debug         = flag.Bool("server.debug", false, "Turn On debug")
 )
@@ -87,28 +88,21 @@ func main() {
 	// Register collector with Prometheus
 	prometheus.MustRegister(nodegroupCollector)
 
-	mux := http.NewServeMux()
-	mux.Handle("/metrics", promhttp.Handler())
-	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ok"))
-	})
-	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ok"))
-	})
-
-	server := &http.Server{
-		Addr:    *serverAddress,
-		Handler: mux,
+	handler, err := newHTTPHandler(clientset)
+	if err != nil {
+		logger.Fatal("Failed to configure metrics authentication:", log.Err(err))
 	}
 
+	serverCtx, stopServer := context.WithCancel(context.Background())
+	serverDone := make(chan error, 1)
 	go func() {
-		logger.Info("Starting HTTP server on ", slog.String("address", *serverAddress))
-		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			logger.Fatal("HTTP server failed: ", log.Err(err))
-		}
-		logger.Info("HTTP server stopped")
+		logger.Info("Starting HTTPS server on ", slog.String("address", *serverAddress))
+
+		serverDone <- kuberbacauth.ListenAndServeTLS(serverCtx, kuberbacauth.ServerConfig{
+			Address:         *serverAddress,
+			Handler:         handler,
+			ShutdownTimeout: 30 * time.Second,
+		})
 	}()
 
 	logger.Info("Node group exporter is ready")
@@ -116,22 +110,62 @@ func main() {
 
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-	<-quit
 
-	logger.Info("Received shutdown signal")
+	select {
+	case err := <-serverDone:
+		nodegroupCollector.Stop()
+
+		if err != nil {
+			logger.Fatal("HTTPS server failed: ", log.Err(err))
+		}
+
+		logger.Info("Server exited")
+
+		return
+	case <-quit:
+		logger.Info("Received shutdown signal")
+	}
 
 	logger.Info("Shutting down server...")
-
-	// Stop collector
+	stopServer()
 	nodegroupCollector.Stop()
 
-	// Graceful shutdown
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	if err := server.Shutdown(ctx); err != nil {
+	if err := <-serverDone; err != nil {
 		logger.Fatal("Server forced to shutdown: ", log.Err(err))
 	}
 
 	logger.Info("Server exited")
+}
+
+func newHTTPHandler(client kubernetes.Interface) (http.Handler, error) {
+	middleware, err := kuberbacauth.New(client, kuberbacauth.Config{
+		Rules: []kuberbacauth.Rule{{
+			Path: "/",
+			ResourceAttributes: kuberbacauth.ResourceAttributes{
+				Namespace:   "d8-cloud-instance-manager",
+				APIGroup:    "apps",
+				APIVersion:  "v1",
+				Resource:    "deployments",
+				Subresource: "prometheus-metrics",
+				Name:        "node-group-exporter",
+			},
+		}},
+		ExcludePaths: []string{"/health", "/healthz"},
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	mux := http.NewServeMux()
+	mux.Handle("/metrics", promhttp.Handler())
+	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	})
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	})
+
+	return middleware.Handler(mux), nil
 }

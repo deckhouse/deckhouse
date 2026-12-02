@@ -90,7 +90,7 @@ shell:
   install:
   - cd /src
   - GOPROXY=$(cat /run/secrets/GOPROXY) go mod download
-  - CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o /node-controller cmd/main.go
+  - CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -o /node-controller ./cmd
   - chown 64535:64535 /node-controller
   - chmod 0700 /node-controller
 ---
