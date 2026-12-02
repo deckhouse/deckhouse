@@ -175,7 +175,7 @@ In the Deckhouse web interface, a user can sign out on all devices, and a local 
 
 Changing the password is available only for local accounts (the built-in `Local` connector). Users who sign in through external authentication providers change their password in the corresponding system.
 
-For user-facing password change and reset scenarios, see [Configuring authentication for applications](../../../../user/access/authentication.html#changing-and-resetting-a-local-users-password).
+For user-facing password change and reset scenarios, refer to the ["Configuring authentication for applications" section](../../../../user/access/authentication.html#changing-and-resetting-a-local-users-password).
 
 ### Creating UserOperation manually
 
@@ -218,6 +218,8 @@ A UserOperation is a **single-use** object: after creation, the module processes
 {% alert level="warning" %}
 The `ResetPassword`, `Reset2FA`, `Lock` and `Logout` operations end the sessions of the user at once, and the user has to authenticate again. For what ends and how fast, see [UserOperation lifecycle and side effects](/modules/user-authn/usage.html#useroperation-lifecycle-and-side-effects). `ResetPassword`, `Lock` and `Logout` keep the user's 2FA secret.
 {% endalert %}
+
+For more examples of creating UserOperation manually for different operations, refer to the [`user-authn` module documentation](/modules/user-authn/usage.html#creating-useroperation-manually).
 
 ### Viewing account state
 

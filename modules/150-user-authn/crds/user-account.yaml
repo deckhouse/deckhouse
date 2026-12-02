@@ -306,6 +306,7 @@ spec:
                         format: date-time
                         description: |
                           Time when the session of the device ends unless the device is used again, in RFC3339 format.
+
                           The session ends at the earlier of two limits: the lifetime counted from the sign-in and the
                           time without use counted from the last use.
 
