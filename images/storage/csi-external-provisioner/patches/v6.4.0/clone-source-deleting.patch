@@ -1,0 +1,118 @@
+From: v.oleynikov <vasily.oleynikov@flant.com>
+Subject: [PATCH] Keep retrying a clone whose source PVC is being deleted
+
+getPVCSource refuses every attempt whose source PVC has a
+deletionTimestamp, and it runs on every retry of a clone. When the first
+CreateVolume does not finish and the source PVC is deleted meanwhile,
+every retry fails with "the PVC DataSource ... is currently being
+deleted" before it reaches the driver, while the cloning-protection
+finalizer keeps the source until no clone of it is Pending. The clone
+stays Pending and the source Terminating until the clone is deleted.
+
+Let the attempt go on when the source being deleted still carries
+provisioner.storage.kubernetes.io/cloning-protection, as getSnapshotSource
+does for a VolumeSnapshot with volumesnapshot-as-source-protection.
+CloningProtectionController keeps that finalizer while any clone of the
+source in its namespace is Pending, so every such clone, including one
+created after the deletion started, is provisioned and the source goes
+once the last of them is bound. A source being deleted without the
+finalizer is still refused.
+
+---
+diff --git a/pkg/controller/controller.go b/pkg/controller/controller.go
+index 61e8d3eb..2d6f6993 100644
+--- a/pkg/controller/controller.go
++++ b/pkg/controller/controller.go
+@@ -1205,7 +1205,10 @@ func (p *csiProvisioner) getPVCSource(ctx context.Context, claim *v1.PersistentV
+ 		return nil, fmt.Errorf("the PVC DataSource %s must have a status of Bound.  Got %v", dataSource.Name, sourcePVC.Status)
+ 	}
+ 	if sourcePVC.ObjectMeta.DeletionTimestamp != nil {
+-		return nil, fmt.Errorf("the PVC DataSource %s is currently being deleted", dataSource.Name)
++		if !checkFinalizer(sourcePVC, pvcCloneFinalizer) {
++			return nil, fmt.Errorf("the PVC DataSource %s is currently being deleted", dataSource.Name)
++		}
++		klog.V(3).Infof("PVC DataSource %s/%s is being deleted but has %s finalizer, allowing provisioning to continue", sourcePVC.Namespace, sourcePVC.Name, pvcCloneFinalizer)
+ 	}
+ 
+ 	if sourcePVC.Spec.StorageClassName == nil {
+diff --git a/pkg/controller/controller_test.go b/pkg/controller/controller_test.go
+index 2ac4bbb1..33bd4cd7 100644
+--- a/pkg/controller/controller_test.go
++++ b/pkg/controller/controller_test.go
+@@ -25,6 +25,7 @@ import (
+ 	"path/filepath"
+ 	"reflect"
+ 	"strconv"
++	"strings"
+ 	"testing"
+ 	"time"
+ 
+@@ -5942,6 +5943,9 @@ func TestProvisionFromPVC(t *testing.T) {
+ 	xnsNamespace := "ns2"
+ 	dataSourceName := srcName
+ 	dataSourceNamespace := srcNamespace
++	sourceDeletionTime := metav1.NewTime(time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC))
++	cloneCreatedBeforeDeletion := metav1.NewTime(sourceDeletionTime.Add(-time.Minute))
++	cloneCreatedAfterDeletion := metav1.NewTime(sourceDeletionTime.Add(time.Minute))
+ 
+ 	type pvSpec struct {
+ 		Name          string
+@@ -5966,7 +5970,36 @@ func TestProvisionFromPVC(t *testing.T) {
+ 		refGrantsrcNamespace string
+ 		referenceGrantFrom   []gatewayv1beta1.ReferenceGrantFrom
+ 		referenceGrantTo     []gatewayv1beta1.ReferenceGrantTo
++		expectErrSubstring   string
++		sourceDeletionTime   *metav1.Time
++		sourceFinalizers     []string
++		cloneCreationTime    *metav1.Time
+ 	}{
++		"provision with pvc data source being deleted with cloning-protection finalizer should proceed": {
++			clonePVName:        pvName,
++			volOpts:            generatePVCForProvisionFromPVC(srcNamespace, srcName, fakeSc1, requestedBytes, ""),
++			sourceDeletionTime: &sourceDeletionTime,
++			sourceFinalizers:   []string{"kubernetes.io/pvc-protection", pvcCloneFinalizer},
++			cloneCreationTime:  &cloneCreatedBeforeDeletion,
++			expectFinalizers:   true,
++		},
++		"provision with pvc data source being deleted with cloning-protection finalizer should proceed for a clone created after the deletion": {
++			clonePVName:        pvName,
++			volOpts:            generatePVCForProvisionFromPVC(srcNamespace, srcName, fakeSc1, requestedBytes, ""),
++			sourceDeletionTime: &sourceDeletionTime,
++			sourceFinalizers:   []string{"kubernetes.io/pvc-protection", pvcCloneFinalizer},
++			cloneCreationTime:  &cloneCreatedAfterDeletion,
++			expectFinalizers:   true,
++		},
++		"provision with pvc data source being deleted without cloning-protection finalizer should fail": {
++			clonePVName:        pvName,
++			volOpts:            generatePVCForProvisionFromPVC(srcNamespace, srcName, fakeSc1, requestedBytes, ""),
++			sourceDeletionTime: &sourceDeletionTime,
++			sourceFinalizers:   []string{"kubernetes.io/pvc-protection"},
++			cloneCreationTime:  &cloneCreatedBeforeDeletion,
++			expectErr:          true,
++			expectErrSubstring: "is currently being deleted",
++		},
+ 		"provision with pvc data source": {
+ 			clonePVName:      pvName,
+ 			volOpts:          generatePVCForProvisionFromPVC(srcNamespace, srcName, fakeSc1, requestedBytes, ""),
+@@ -6808,6 +6841,11 @@ func TestProvisionFromPVC(t *testing.T) {
+ 
+ 			// Create a fake claim as our PVC DataSource
+ 			claim := fakeClaim(srcName, srcNamespace, "fake-claim-uid", requestedBytes, tc.clonePVName, v1.ClaimBound, &fakeSc1, "")
++			claim.DeletionTimestamp = tc.sourceDeletionTime
++			claim.Finalizers = tc.sourceFinalizers
++			if tc.cloneCreationTime != nil {
++				tc.volOpts.PVC.CreationTimestamp = *tc.cloneCreationTime
++			}
+ 			// Create a fake claim with invalid PV
+ 			invalidClaim := fakeClaim(invalidPVC, srcNamespace, "fake-claim-uid", requestedBytes, "pv-not-present", v1.ClaimBound, &fakeSc1, "")
+ 			// Create a fake claim as source PVC storageclass nil
+@@ -6907,6 +6945,9 @@ func TestProvisionFromPVC(t *testing.T) {
+ 			if tc.expectErr && err == nil {
+ 				t.Errorf("test %q: Expected error, got none", k)
+ 			}
++			if tc.expectErrSubstring != "" && (err == nil || !strings.Contains(err.Error(), tc.expectErrSubstring)) {
++				t.Errorf("test %q: expected error containing %q, got: %v", k, tc.expectErrSubstring, err)
++			}
+ 
+ 			if tc.volOpts.PVC.Spec.DataSourceRef != nil || tc.volOpts.PVC.Spec.DataSource != nil {
+ 				// Provision updates the API object synchronously, but informer delivery is
