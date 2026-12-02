@@ -78,10 +78,6 @@ func ParseCustomizations(ctx context.Context, documents []string) ([]Customizati
 		if parsed.Metadata.Name == "" {
 			return nil, fmt.Errorf("node customization %d names no node in metadata.name", i+1)
 		}
-		if parsed.Spec.Network != nil && parsed.Spec.Network.Hostname != "" {
-			return nil, fmt.Errorf(
-				"node customization %d sets network.hostname; the hostname is the node name, which the cluster decides", i+1)
-		}
 		var selector *diskSelector
 		var mounts []mount
 		if parsed.Spec.Storage != nil {
@@ -230,8 +226,6 @@ func checkIPs(n *network, nodeName string) error {
 // got wrong, and what it leaves out must keep what the render put there.
 func applyCustomization(spec *nodeSpec, c Customization) {
 	if c.network != nil {
-		// The hostname is never taken from the document: it has to match the node
-		// name however the machine was given its addresses.
 		if len(c.network.Interfaces) > 0 {
 			spec.Network.Interfaces = c.network.Interfaces
 		}

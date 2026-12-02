@@ -181,11 +181,9 @@ var _ = Describe("NodeConfig controller", func() {
 			g.Expect(nc.Spec.RegistryPackagesProxy.AccessToken).NotTo(BeEmpty())
 
 			// This config replaces the bootstrap one wholesale: kubelet does not
-			// start without kernel.panic, and the OS renders its hostname from
-			// this spec on every boot.
+			// start without kernel.panic.
 			g.Expect(nc.Spec.Kernel.Sysctl).To(HaveKeyWithValue("kernel.panic", internalv1alpha1.SysctlValue("10")))
 			g.Expect(nc.Spec.Kernel.Sysctl).To(HaveKeyWithValue("kernel.panic_on_oops", internalv1alpha1.SysctlValue("1")))
-			g.Expect(nc.Spec.Network.Hostname).To(Equal(nodeName))
 			g.Expect(nc.Spec.Kubelet.ExternalCloudProvider).To(BeTrue())
 
 			// The object is owned by its node, so it is collected with it.
@@ -1862,7 +1860,6 @@ var _ = Describe("NodeConfig controller", func() {
 				NodeName:   nodeName,
 				OSImage:    internalv1alpha1.OSImage{Digest: testOSImageDigest},
 				Network: internalv1alpha1.Network{
-					Hostname: nodeName,
 					Interfaces: []internalv1alpha1.NetworkInterface{{
 						Name:      "ens3",
 						Addresses: []string{"192.168.42.11/24"},

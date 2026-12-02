@@ -76,7 +76,7 @@ func renderSpec(ng *v1.NodeGroup, node *corev1.Node, in clusterInputs) internalv
 		// it: the apply of an existing object leaves storage to the machine.
 		Storage:          internalv1alpha1.Storage{Disk: internalv1alpha1.Disk{DiskSelector: &internalv1alpha1.DiskSelector{Size: systemDiskSelectorSize}}},
 		Kernel:           kernel,
-		Network:          renderNetwork(ng, node, in.BootTimeNTPServers),
+		Network:          renderNetwork(ng, in.BootTimeNTPServers),
 		Kubelet:          renderKubelet(ng, node, in),
 		ContainerRuntime: runtime,
 		// Every node, not only control-plane: containerd pulls the pause image
@@ -144,12 +144,8 @@ func kernelPanic(ng *v1.NodeGroup) internalv1alpha1.SysctlValue {
 	return "10"
 }
 
-// renderNetwork keeps the hostname the node booted with. The Deckhouse Engine init
-// renders it from this config on every boot, so losing it here would leave the
-// node nameless after a reboot.
-func renderNetwork(ng *v1.NodeGroup, node *corev1.Node, bootTimeNTPServers []string) internalv1alpha1.Network {
+func renderNetwork(ng *v1.NodeGroup, bootTimeNTPServers []string) internalv1alpha1.Network {
 	return internalv1alpha1.Network{
-		Hostname:   node.Name,
 		NTP:        renderNTP(ng, bootTimeNTPServers),
 		Interfaces: []internalv1alpha1.NetworkInterface{{Name: "eth0", DHCP: true}},
 	}

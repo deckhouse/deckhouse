@@ -64,7 +64,6 @@ var _ = Describe("NodeBootstrap controller", func() {
 
 			// The node name is baked in; the placeholder never reaches the wire.
 			g.Expect(value).To(ContainSubstring("nodeName: " + machine.Name))
-			g.Expect(value).To(ContainSubstring("hostname: " + machine.Name))
 			g.Expect(value).NotTo(ContainSubstring("__NODE_NAME__"))
 
 			// The token kubelet presents on first contact is the group's.

@@ -30,7 +30,7 @@ import (
 	"github.com/deckhouse/deckhouse/dhctl/pkg/util/cache"
 )
 
-func TestCustomizationReplacesNetworkKeepingHostname(t *testing.T) {
+func TestCustomizationReplacesNetworkInterfaces(t *testing.T) {
 	document := nodeConfigFor("master-0", `
   network:
     interfaces:
@@ -45,12 +45,10 @@ func TestCustomizationReplacesNetworkKeepingHostname(t *testing.T) {
 	require.Equal(t, "master-0", parsed[0].NodeName)
 
 	spec := nodeSpec{Network: network{
-		Hostname:   "master-0",
 		Interfaces: []networkInterface{{Name: "eth0", DHCP: true}},
 	}}
 	applyCustomization(&spec, parsed[0])
 
-	require.Equal(t, "master-0", spec.Network.Hostname)
 	require.Equal(t, []networkInterface{{
 		Name: "eno1", DHCP: false, Addresses: []string{"10.0.0.11/24"}, Gateway: "10.0.0.1",
 	}}, spec.Network.Interfaces)
@@ -170,14 +168,12 @@ func TestCustomizationRoutesOnlyKeepsTheRenderedInterfaces(t *testing.T) {
 	require.NoError(t, err)
 
 	spec := nodeSpec{Network: network{
-		Hostname:   "master-0",
 		Interfaces: []networkInterface{{Name: "eth0", DHCP: true}},
 	}}
 	applyCustomization(&spec, parsed[0])
 
 	require.Equal(t, []networkInterface{{Name: "eth0", DHCP: true}}, spec.Network.Interfaces,
 		"a routes-only document must not leave the machine with no interface configuration")
-	require.Equal(t, "master-0", spec.Network.Hostname)
 	require.Len(t, spec.Network.Routes, 1)
 }
 
@@ -229,7 +225,6 @@ func TestCustomizationDNSOnlyKeepsTheRenderedInterfaces(t *testing.T) {
 	require.NoError(t, err)
 
 	spec := nodeSpec{Network: network{
-		Hostname:   "master-0",
 		Interfaces: []networkInterface{{Name: "eth0", DHCP: true}},
 	}}
 	applyCustomization(&spec, parsed[0])
@@ -246,8 +241,8 @@ func TestCustomizationRefusesHostname(t *testing.T) {
 `)
 	_, err := ParseCustomizations(t.Context(), []string{document})
 
-	require.ErrorContains(t, err, "network.hostname")
-	require.ErrorContains(t, err, "node name")
+	require.ErrorContains(t, err, "unknown field")
+	require.ErrorContains(t, err, "hostname")
 }
 
 // An address without a prefix length reaches the machine as a networkd

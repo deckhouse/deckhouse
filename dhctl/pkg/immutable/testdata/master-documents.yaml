@@ -40,7 +40,6 @@ spec:
       mode: Auto
     serverTLSBootstrap: false
   network:
-    hostname: example-master-0
     interfaces:
     - dhcp: true
       name: eth0

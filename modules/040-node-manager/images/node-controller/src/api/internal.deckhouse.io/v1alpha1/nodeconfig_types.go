@@ -232,7 +232,7 @@ type NodeSpec struct {
 	StaticPods []StaticPod `json:"staticPods,omitempty"`
 	// Kernel holds sysctl settings and kernel modules to load.
 	Kernel Kernel `json:"kernel,omitzero"`
-	// Network holds the hostname, DNS, NTP, interfaces and routes of the node. Written by
+	// Network holds DNS, NTP, interfaces and routes of the node. Written by
 	// whoever provisions the machine and changed through the API afterwards.
 	Network Network `json:"network,omitzero"`
 	// Kubelet holds kubelet parameters.
@@ -569,10 +569,8 @@ type KernelModule struct {
 	Params []string `json:"params,omitempty"`
 }
 
-// Network holds the hostname, DNS, NTP, interfaces and routes of the node.
+// Network holds DNS, NTP, interfaces and routes of the node.
 type Network struct {
-	// Hostname of the node. Equal to the Kubernetes node name.
-	Hostname string `json:"hostname,omitempty"`
 	// DNS is the resolver configuration.
 	DNS DNS `json:"dns,omitzero"`
 	// NTP is the time synchronization configuration. Maintainers: omitzero, as DNS, so that an

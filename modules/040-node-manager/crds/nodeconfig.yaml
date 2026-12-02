@@ -409,7 +409,7 @@ spec:
                     type: boolean
                 type: object
               network:
-                description: Network holds hostname, DNS, NTP, interfaces and routes.
+                description: Network holds DNS, NTP, interfaces and routes.
                 properties:
                   dns:
                     description: DNS resolver configuration.
@@ -433,10 +433,6 @@ spec:
                         - message: DNS servers must be IP addresses
                           rule: self.all(address, isIP(address))
                     type: object
-                  hostname:
-                    description: Host name of the node.
-                    maxLength: 253
-                    type: string
                   interfaces:
                     description: Network interfaces, keyed by name.
                     items:
@@ -1260,6 +1256,7 @@ spec:
                       one.
                   - Subsystem conditions, one per subsystem the pass ran or skipped:
 
+                    - `NetworkConfigured`
                     - `BootTimeSyncConfigured`
                     - `APIEndpointsReachable`
                     - `SysctlApplied`

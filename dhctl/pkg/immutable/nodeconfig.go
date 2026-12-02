@@ -158,7 +158,6 @@ func buildNodeConfig(ctx context.Context, in nodeConfigInput) (*nodeConfig, erro
 			},
 		},
 		Network: network{
-			Hostname:   in.NodeName,
 			Interfaces: []networkInterface{{Name: "eth0", DHCP: true}},
 		},
 		Kubelet: nodeKubelet(in.MetaConfig, kubernetesVersion, podsPerNode, in.NodeGroupName),
