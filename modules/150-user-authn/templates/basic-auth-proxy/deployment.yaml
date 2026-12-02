@@ -111,6 +111,7 @@ spec:
         image: {{ include "helm_lib_module_image" (list . "basicAuthProxy") }}
         args:
         - --listen=$(POD_IP):7332
+        - --internal-listen=$(POD_IP):7333
         - --cert-path=/etc/certs
         - --api-server-url=https://kubernetes.default
         {{- if eq $type "Crowd" }}
@@ -169,6 +170,9 @@ spec:
 
         ports:
         - containerPort: 7332
+        # The probes and the metrics. The Service does not publish the port, so the Ingress and the
+        # HTTPRoute of the Kubernetes API do not reach it.
+        - containerPort: 7333
         env:
         - name: POD_IP
           valueFrom:
@@ -194,7 +198,7 @@ spec:
           failureThreshold: 3
           httpGet:
             path: /healthz
-            port: 7332
+            port: 7333
             scheme: HTTP
           initialDelaySeconds: 10
           periodSeconds: 10
@@ -204,7 +208,7 @@ spec:
           failureThreshold: 3
           httpGet:
             path: /ready
-            port: 7332
+            port: 7333
             scheme: HTTP
           periodSeconds: 10
           successThreshold: 1

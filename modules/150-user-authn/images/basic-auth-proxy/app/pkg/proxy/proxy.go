@@ -32,6 +32,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -67,12 +68,25 @@ const (
 	// for itself, mirroring the userValidationRules the OIDC path enforces via
 	// AuthenticationConfiguration.
 	reservedIdentityPrefix = "system:"
+
+	// basicAuthPathPrefix is the path the Ingress of the Kubernetes API published the proxy under
+	// before ingress-nginx 1.3 (see 040-control-plane-manager kubernetes-api/basic-auth-proxy.yaml).
+	// That Ingress rewrote it away, while the canary Ingress of ingress-nginx 1.3+ and the HTTPRoute
+	// pass the path as the client sent it, and kube-apiserver knows no such path.
+	basicAuthPathPrefix = "/basic-auth"
 )
+
+// healthEndpoints are the paths of kube-apiserver that the Ingress and the HTTPRoute of the Kubernetes
+// API deny on the public host (see 040-control-plane-manager kubernetes-api). Their rules match the
+// path the client sent, so /basic-auth/livez gets past them, and the proxy refuses these paths itself.
+var healthEndpoints = []string{"/healthz", "/livez", "/readyz"}
 
 var _ http.Handler = &Handler{}
 
 type Handler struct {
-	ListenAddress          string
+	ListenAddress string
+	// InternalListenAddress serves the probes and the metrics, apart from the requests to kube-apiserver.
+	InternalListenAddress  string
 	KubernetesAPIServerURL string
 	CertPath               string
 
@@ -156,6 +170,7 @@ func New() *Handler {
 // Setup errors are returned so main can exit with a non-zero code.
 func (h *Handler) Run(ctx context.Context) error {
 	h.logger.Printf("-- Listening on: %s", h.ListenAddress)
+	h.logger.Printf("-- Probes and metrics on: %s", h.InternalListenAddress)
 	h.logger.Printf("-- Kubernetes API URL: %s", h.KubernetesAPIServerURL)
 	h.logger.Printf("-- Auth Cache TTL: %v", h.AuthCacheTTL)
 	h.logger.Printf("-- Groups Cache TTL: %v", h.GroupsCacheTTL)
@@ -183,8 +198,6 @@ func (h *Handler) Run(ctx context.Context) error {
 	h.reverseProxy.Transport = transport
 	h.reverseProxy.FlushInterval = defaultFlushInterval
 
-	mux := http.NewServeMux()
-
 	h.prometheusRegistry = prometheus.NewRegistry()
 	requestCounter := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "http_requests_total",
@@ -197,20 +210,6 @@ func (h *Handler) Run(ctx context.Context) error {
 	if err := h.prometheusRegistry.Register(collectors.NewProcessCollector(collectors.ProcessCollectorOpts{})); err != nil {
 		return fmt.Errorf("register process metrics: %w", err)
 	}
-
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		m := httpsnoop.CaptureMetrics(h, w, r)
-		requestCounter.With(prometheus.Labels{
-			"handler": "/",
-			"code":    strconv.Itoa(m.Code),
-			"method":  r.Method,
-		}).Inc()
-	})
-	mux.Handle("/metrics", promhttp.HandlerFor(h.prometheusRegistry, promhttp.HandlerOpts{}))
-	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ok"))
-	})
 
 	caCert, err := os.ReadFile(caFilepath)
 	if err != nil {
@@ -232,6 +231,37 @@ func (h *Handler) Run(ctx context.Context) error {
 		},
 	}
 
+	return h.serve(ctx,
+		newServer(h.ListenAddress, h.proxyHandler(requestCounter)),
+		newServer(h.InternalListenAddress, h.internalHandler(readyClient)),
+	)
+}
+
+// proxyHandler serves the port the Ingress and the HTTPRoute of the Kubernetes API send requests to.
+// Every path on it goes through the credential check to kube-apiserver.
+func (h *Handler) proxyHandler(requestCounter *prometheus.CounterVec) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		m := httpsnoop.CaptureMetrics(h, w, r)
+		requestCounter.With(prometheus.Labels{
+			"handler": "/",
+			"code":    strconv.Itoa(m.Code),
+			"method":  r.Method,
+		}).Inc()
+	})
+	return mux
+}
+
+// internalHandler serves the probes and the metrics of the proxy on a port of their own. On the proxy
+// port, the Ingress and the HTTPRoute of the Kubernetes API brought them to anyone who sent an
+// Authorization: Basic header, with no credential check.
+func (h *Handler) internalHandler(readyClient *http.Client) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/metrics", promhttp.HandlerFor(h.prometheusRegistry, promhttp.HandlerOpts{}))
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	})
 	mux.HandleFunc("/ready", func(w http.ResponseWriter, r *http.Request) {
 		req, reqErr := http.NewRequestWithContext(r.Context(), http.MethodGet, h.KubernetesAPIServerURL+"/version", nil)
 		if reqErr != nil {
@@ -249,45 +279,65 @@ func (h *Handler) Run(ctx context.Context) error {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
 	})
+	return mux
+}
 
-	server := &http.Server{
-		Addr:              h.ListenAddress,
-		Handler:           mux,
+func newServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		// Requests do not inherit the signal context: SIGTERM would cancel the requests in flight,
 		// including streams such as `kubectl logs -f`, before Shutdown could let them finish.
 		BaseContext: func(net.Listener) context.Context { return context.Background() },
 	}
+}
 
-	serverErrCh := make(chan error, 1)
-	go func() {
-		err := server.ListenAndServe()
-		if err != nil && err != http.ErrServerClosed {
-			serverErrCh <- err
-		}
-		close(serverErrCh)
-	}()
+// serve runs the servers until one of them fails or ctx ends, and then stops all of them.
+func (h *Handler) serve(ctx context.Context, servers ...*http.Server) error {
+	serverErrCh := make(chan error, len(servers))
+	for _, server := range servers {
+		go func() {
+			if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				serverErrCh <- fmt.Errorf("serve %s: %w", server.Addr, err)
+			}
+		}()
+	}
 
 	select {
 	case err := <-serverErrCh:
+		for _, server := range servers {
+			_ = server.Close()
+		}
 		return err
 	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		err := server.Shutdown(shutdownCtx)
-		if errors.Is(err, context.DeadlineExceeded) {
-			// Long-lived streams such as `kubectl logs -f` or a watch outlive any deadline, and
-			// upgraded connections (exec, port-forward, attach) are hijacked and not tracked by
-			// Shutdown at all. Cutting them off on exit is the expected end of a rollout, not a failure.
-			h.logger.Warningf("shutdown deadline exceeded, closing the remaining connections")
-			_ = server.Close()
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("shutdown: %w", err)
-		}
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	errs := make([]error, len(servers))
+	var wg sync.WaitGroup
+	for i, server := range servers {
+		wg.Go(func() { errs[i] = h.shutdown(shutdownCtx, server) })
+	}
+	wg.Wait()
+	return errors.Join(errs...)
+}
+
+func (h *Handler) shutdown(ctx context.Context, server *http.Server) error {
+	err := server.Shutdown(ctx)
+	if errors.Is(err, context.DeadlineExceeded) {
+		// Long-lived streams such as `kubectl logs -f` or a watch outlive any deadline, and
+		// upgraded connections (exec, port-forward, attach) are hijacked and not tracked by
+		// Shutdown at all. Cutting them off on exit is the expected end of a rollout, not a failure.
+		h.logger.Warningf("shutdown deadline exceeded on %s, closing the remaining connections", server.Addr)
+		_ = server.Close()
 		return nil
 	}
+	if err != nil {
+		return fmt.Errorf("shutdown %s: %w", server.Addr, err)
+	}
+	return nil
 }
 
 func (h *Handler) initProvider(ctx context.Context) error {
@@ -422,6 +472,16 @@ func (h *Handler) buildHTTPTransport(certPath string) (*http.Transport, error) {
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.logger.Info("receive a new request from ", r.RemoteAddr)
+
+	// The path is checked before the credentials: a refused path costs no call to the provider and
+	// does not tell whether the password is valid.
+	stripBasicAuthPrefix(r.URL)
+	if isHealthEndpoint(r.URL.Path) {
+		h.logger.Errorf("403 Forbidden, the health endpoint %q of kube-apiserver is not published", r.URL.Path)
+		http.Error(w, "Forbidden", http.StatusForbidden)
+		return
+	}
+
 	basicLogin, basicPassword, ok := r.BasicAuth()
 	if !ok {
 		h.logger.Error("401 Unauthorized, no basic auth credentials have been sent")
@@ -589,6 +649,45 @@ func stripIdentityHeaders(h http.Header) {
 			h.Del(k)
 		}
 	}
+}
+
+// stripBasicAuthPrefix removes the first /basic-auth segment from the path of u, so that
+// /basic-auth/api/v1 reaches kube-apiserver as /api/v1 and /basic-auth as /. Only the first one goes:
+// /basic-auth/basic-auth/api becomes /basic-auth/api. The segment is matched in the escaped path, so
+// /basic-authz and /basic-auth%2Fapi stay as they are.
+func stripBasicAuthPrefix(u *url.URL) {
+	escaped := u.EscapedPath()
+	rest, ok := strings.CutPrefix(escaped, basicAuthPathPrefix)
+	if !ok || (rest != "" && rest[0] != '/') {
+		return
+	}
+	if rest == "" {
+		rest = "/"
+	}
+	unescaped, err := url.PathUnescape(rest)
+	if err != nil {
+		return
+	}
+
+	u.Path = unescaped
+	// RawPath is kept only when the client escaped the path in a way of its own, such as %2F in a name.
+	if u.RawPath != "" {
+		u.RawPath = rest
+	}
+}
+
+// isHealthEndpoint reports whether p, a decoded path, is one of healthEndpoints or lies below it, like
+// the prefix rules of the Ingress and the HTTPRoute: /livez/etcd is one, /livezx is not. Both p and its
+// cleaned form are checked, so //livez and /api/../livez are caught as well.
+func isHealthEndpoint(p string) bool {
+	for _, candidate := range []string{p, path.Clean(p)} {
+		for _, endpoint := range healthEndpoints {
+			if candidate == endpoint || strings.HasPrefix(candidate, endpoint+"/") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // isReservedIdentity reports whether name lies in the identity namespace

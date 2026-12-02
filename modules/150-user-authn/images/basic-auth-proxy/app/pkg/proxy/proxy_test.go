@@ -30,6 +30,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -1128,5 +1129,237 @@ func TestStripIdentityHeaders(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestStripBasicAuthPrefix(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		in          string
+		wantPath    string
+		wantEscaped string
+	}{
+		{name: "strips the prefix", in: "/basic-auth/api/v1/namespaces", wantPath: "/api/v1/namespaces", wantEscaped: "/api/v1/namespaces"},
+		{name: "the prefix alone becomes the root", in: "/basic-auth", wantPath: "/", wantEscaped: "/"},
+		{name: "the prefix with a slash becomes the root", in: "/basic-auth/", wantPath: "/", wantEscaped: "/"},
+		{name: "strips only the first prefix", in: "/basic-auth/basic-auth/api", wantPath: "/basic-auth/api", wantEscaped: "/basic-auth/api"},
+		{name: "keeps the escaping of the client", in: "/basic-auth/api/v1/namespaces/a%2Fb", wantPath: "/api/v1/namespaces/a/b", wantEscaped: "/api/v1/namespaces/a%2Fb"},
+		{name: "leaves a path without the prefix", in: "/api/v1/namespaces", wantPath: "/api/v1/namespaces", wantEscaped: "/api/v1/namespaces"},
+		{name: "leaves the prefix in the middle", in: "/api/v1/basic-auth/x", wantPath: "/api/v1/basic-auth/x", wantEscaped: "/api/v1/basic-auth/x"},
+		{name: "leaves a longer segment", in: "/basic-authz/api", wantPath: "/basic-authz/api", wantEscaped: "/basic-authz/api"},
+		{name: "leaves an escaped slash after the prefix", in: "/basic-auth%2Fapi", wantPath: "/basic-auth/api", wantEscaped: "/basic-auth%2Fapi"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			u, err := url.Parse(tt.in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stripBasicAuthPrefix(u)
+			if u.Path != tt.wantPath {
+				t.Errorf("path: got %q, want %q", u.Path, tt.wantPath)
+			}
+			if got := u.EscapedPath(); got != tt.wantEscaped {
+				t.Errorf("escaped path: got %q, want %q", got, tt.wantEscaped)
+			}
+		})
+	}
+}
+
+// The canary Ingress and the HTTPRoute pass /basic-auth through, so the proxy strips it before
+// kube-apiserver and keeps the query.
+func TestHandler_ServeHTTPStripsTheBasicAuthPrefix(t *testing.T) {
+	t.Parallel()
+
+	var gotURI atomic.Value
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotURI.Store(r.RequestURI)
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(upstream.Close)
+	u, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newTestHandler(t, &fakeProvider{groups: []string{"devs"}}, 10*time.Second, 2*time.Minute)
+	h.reverseProxy = httputil.NewSingleHostReverseProxy(u)
+
+	req := httptest.NewRequest(http.MethodGet, "/basic-auth/api/v1/namespaces?limit=1", nil)
+	req.SetBasicAuth("alice", "ok")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if got, _ := gotURI.Load().(string); got != "/api/v1/namespaces?limit=1" {
+		t.Errorf("upstream request URI = %q, want /api/v1/namespaces?limit=1", got)
+	}
+}
+
+func TestIsHealthEndpoint(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		in   string
+		want bool
+	}{
+		{in: "/healthz", want: true},
+		{in: "/livez", want: true},
+		{in: "/readyz", want: true},
+		{in: "/readyz/", want: true},
+		{in: "/livez/etcd", want: true},
+		{in: "//livez", want: true},
+		{in: "/api/../livez", want: true},
+		{in: "/livez/../api", want: true},
+		{in: "/livezx", want: false},
+		{in: "/api/v1/namespaces/healthz", want: false},
+		{in: "/version", want: false},
+		{in: "/", want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			t.Parallel()
+			if got := isHealthEndpoint(tt.in); got != tt.want {
+				t.Fatalf("isHealthEndpoint(%q): got %v, want %v", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+// The Ingress and the HTTPRoute deny the health endpoints by the path the client sent, so the proxy
+// refuses them after stripping /basic-auth, before it checks the credentials.
+func TestHandler_ServeHTTPRefusesHealthEndpoints(t *testing.T) {
+	t.Parallel()
+
+	for _, target := range []string{
+		"/basic-auth/livez",
+		"/basic-auth/readyz?verbose",
+		"/basic-auth/healthz/etcd",
+		"/basic-auth/heal%74hz",
+		"/livez",
+	} {
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+
+			var upstreamCalls atomic.Int64
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				upstreamCalls.Add(1)
+				w.WriteHeader(http.StatusOK)
+			}))
+			t.Cleanup(upstream.Close)
+			u, err := url.Parse(upstream.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := &fakeProvider{groups: []string{"devs"}}
+			h := newTestHandler(t, p, 10*time.Second, 2*time.Minute)
+			h.reverseProxy = httputil.NewSingleHostReverseProxy(u)
+
+			req := httptest.NewRequest(http.MethodGet, target, nil)
+			req.SetBasicAuth("alice", "ok")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusForbidden {
+				t.Errorf("status = %d, want %d", rec.Code, http.StatusForbidden)
+			}
+			if n := upstreamCalls.Load(); n != 0 {
+				t.Errorf("upstream called %d times, want 0", n)
+			}
+			if n := p.calls.Load(); n != 0 {
+				t.Errorf("provider called %d times, want 0", n)
+			}
+		})
+	}
+}
+
+// The Ingress and the HTTPRoute of the Kubernetes API send every request with an Authorization: Basic
+// header to the proxy port, so the paths of the probes and the metrics go through the credential check
+// there, like any other path.
+func TestHandler_ProxyHandlerServesNoInternalEndpoints(t *testing.T) {
+	t.Parallel()
+
+	var upstreamCalls atomic.Int64
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		upstreamCalls.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(upstream.Close)
+	u, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newTestHandler(t, &fakeProvider{groups: []string{"devs"}}, 10*time.Second, 2*time.Minute)
+	h.reverseProxy = httputil.NewSingleHostReverseProxy(u)
+	h.prometheusRegistry = prometheus.NewRegistry()
+	handler := h.proxyHandler(prometheus.NewCounterVec(prometheus.CounterOpts{Name: "test_requests_total"}, []string{"handler", "code", "method"}))
+
+	tests := []struct {
+		target string
+		want   int
+	}{
+		{target: "/metrics", want: http.StatusUnauthorized},
+		{target: "/ready", want: http.StatusUnauthorized},
+		{target: "/healthz", want: http.StatusForbidden},
+		{target: "/basic-auth/metrics", want: http.StatusUnauthorized},
+	}
+	for _, tt := range tests {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tt.target, nil))
+		if rec.Code != tt.want {
+			t.Errorf("%s without credentials: status = %d, want %d", tt.target, rec.Code, tt.want)
+		}
+	}
+	if n := upstreamCalls.Load(); n != 0 {
+		t.Errorf("upstream called %d times, want 0", n)
+	}
+}
+
+func TestHandler_InternalHandlerServesProbesAndMetrics(t *testing.T) {
+	t.Parallel()
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/version" {
+			t.Errorf("readiness asked kube-apiserver for %q, want /version", r.URL.Path)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(upstream.Close)
+	h := newTestHandler(t, &fakeProvider{}, 10*time.Second, 2*time.Minute)
+	h.KubernetesAPIServerURL = upstream.URL
+	h.prometheusRegistry = prometheus.NewRegistry()
+	counter := prometheus.NewCounter(prometheus.CounterOpts{Name: "test_internal_total"})
+	h.prometheusRegistry.MustRegister(counter)
+	counter.Inc()
+	handler := h.internalHandler(upstream.Client())
+
+	tests := []struct {
+		target   string
+		want     int
+		wantBody string
+	}{
+		{target: "/healthz", want: http.StatusOK, wantBody: "ok"},
+		{target: "/ready", want: http.StatusOK, wantBody: "ok"},
+		{target: "/metrics", want: http.StatusOK, wantBody: "test_internal_total 1"},
+		// The internal port proxies nothing to kube-apiserver.
+		{target: "/api/v1/namespaces", want: http.StatusNotFound},
+	}
+	for _, tt := range tests {
+		req := httptest.NewRequest(http.MethodGet, tt.target, nil)
+		req.SetBasicAuth("alice", "ok")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != tt.want {
+			t.Errorf("%s: status = %d, want %d", tt.target, rec.Code, tt.want)
+		}
+		if !bytes.Contains(rec.Body.Bytes(), []byte(tt.wantBody)) {
+			t.Errorf("%s: body %q does not contain %q", tt.target, rec.Body.String(), tt.wantBody)
+		}
 	}
 }

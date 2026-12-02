@@ -192,6 +192,25 @@ var _ = Describe("Module :: user-authn :: helm template :: basic auth proxy", fu
 			Expect(proxy.Field(`spec.template.spec.containers.#(name=="proxy").lifecycle.preStop.sleep.seconds`).Int()).To(BeEquivalentTo(5))
 		})
 
+		// The Ingress and the HTTPRoute of the Kubernetes API reach the proxy port with any request that
+		// carries an Authorization: Basic header, so the probes and the metrics are on a port of their own.
+		It("Should serve the probes on the internal port and publish only the proxy port", func() {
+			Expect(hec.RenderError).ToNot(HaveOccurred())
+
+			const container = `spec.template.spec.containers.#(name=="proxy")`
+			deployment := hec.KubernetesResource("Deployment", "d8-user-authn", "basic-auth-proxy")
+			Expect(deployment.Field(container + ".args").AsStringSlice()).To(ContainElements(
+				"--listen=$(POD_IP):7332",
+				"--internal-listen=$(POD_IP):7333",
+			))
+			Expect(deployment.Field(container + ".ports").String()).To(MatchJSON(`[{"containerPort":7332},{"containerPort":7333}]`))
+			Expect(deployment.Field(container + ".livenessProbe.httpGet.port").Int()).To(BeEquivalentTo(7333))
+			Expect(deployment.Field(container + ".readinessProbe.httpGet.port").Int()).To(BeEquivalentTo(7333))
+
+			service := hec.KubernetesResource("Service", "d8-user-authn", "basic-auth-proxy")
+			Expect(service.Field("spec.ports").String()).To(MatchJSON(`[{"name":"http","port":7332,"targetPort":7332}]`))
+		})
+
 		It("Should render boolean arguments as unquoted scalars", func() {
 			Expect(hec.RenderError).ToNot(HaveOccurred())
 

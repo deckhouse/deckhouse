@@ -59,6 +59,7 @@ func main() {
 	}
 
 	rootCmd.PersistentFlags().StringVar(&handler.ListenAddress, "listen", ":7332", "listen address and port")
+	rootCmd.PersistentFlags().StringVar(&handler.InternalListenAddress, "internal-listen", ":7333", "listen address and port of the probes and the metrics")
 	rootCmd.PersistentFlags().StringVar(&handler.CertPath, "cert-path", "/some/cert/path", "directory with client.crt and client.key files")
 	rootCmd.PersistentFlags().StringVar(&handler.KubernetesAPIServerURL, "api-server-url", "https://kubernetes.default", "Kubernetes api server URL")
 	rootCmd.PersistentFlags().DurationVar(&handler.AuthCacheTTL, "auth-cache-ttl", 10*time.Second, "Authentication cache TTL (applies to negative results)")
