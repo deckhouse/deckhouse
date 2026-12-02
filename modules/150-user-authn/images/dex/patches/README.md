@@ -242,6 +242,63 @@ provider that did not answer and kept the user signed in.
   dropped, until the next login: the connector gets no credential to refresh
   with (the Dex of 1.78 answers it with `invalid_grant`).
 
+### 020-storage-garbage-collection.patch
+
+**Zone:** the garbage collection of expired objects (`AuthRequest`,
+`AuthCode`, `DeviceRequest`, `DeviceToken`): the pass of the kubernetes
+storage (`storage/kubernetes/garbagecollect.go`) and its schedule in the
+server (`server/garbage_collection.go`).
+
+Upstream lists the first 500 objects of each kind by name and deletes the
+expired ones among them, once every 5 minutes. Names are random, so the live
+objects of that page take the place of expired ones further on: under a
+stream of `/auth` requests that nobody finishes (7 a second through one
+DexAuthenticator, each request an `AuthRequest` that lives 10 minutes) a pass
+deleted 200 to 450 objects, the 10000 objects of `authrequest-quota` filled
+up, and sign-in failed for every application of the cluster. The two replicas
+of Dex listed the same page at the same time and sent every delete twice; in
+Dex 2.44 the 404 of the second delete ended the pass with an error.
+
+- A pass reads every object of a kind in pages of 500 (`limit` and
+  `continue`) and deletes the expired objects of each page before it reads
+  the next one. With fewer objects than a page it sends one list per kind, as
+  upstream. It reads only the name and the expiry of each object.
+- The deletes of a page go out 4 at a time, beside the requests of the
+  logins.
+- An object another replica deleted first (404) is neither counted nor an
+  error, as upstream fixed it later (dexidp/dex `785a6068`, Dex 2.46). A
+  failed list or delete of one kind does not stop the pages after it nor the
+  other kinds; the pass returns every such error, and the server logs it
+  once. A continue token the API server no longer has (410 Gone, the revision
+  of the list compacted during a long pass) starts the list of that kind over
+  once.
+- The schedule follows the AuthRequests: a pass reports when the 300th of the
+  live AuthRequests it saw expires (`storage.GCResult.Due`), and the next pass
+  starts by then, but no sooner than 30 seconds (`Config.GCBusyFrequency`) and
+  no later than 5 minutes (`GCFrequency`). Under a stream of `/auth` requests
+  nobody finishes, the passes run every 30 seconds from the time its first
+  objects expire. Only AuthRequests count: anyone creates them without
+  signing in, and the quota caps them; the expired ones whose delete failed
+  do not count, so a failing pass does not repeat every 30 seconds. With
+  fewer than 300 live AuthRequests, a Dex at rest keeps one pass in 5
+  minutes. Every delay is spread by up to a fifth either way, so replicas
+  started together do not keep collecting the same objects at the same time.
+- `storage.GCResult.Lag`: how long the earliest expired object of the pass had
+  been expired (kubernetes storage only, as `Due`).
+- Metrics: `dex_garbage_collection_duration_seconds` (a pass),
+  `dex_garbage_collection_lag_seconds` (the `Lag` of the last pass),
+  `dex_garbage_collection_deleted_total{kind}` (objects this replica deleted),
+  `dex_garbage_collection_failures_total` (passes that failed to list or
+  delete).
+
+**Consumer in Deckhouse:** `templates/dex/resource-quota.yaml` (the quota of
+`AuthRequest` objects the pass keeps free).
+
+**Upstream status:** Deckhouse only. dexidp/dex#4979 describes the first page
+problem; its fix dexidp/dex#4990 (open) follows `continue` but stops at the
+first failed delete. The same patch is `160-storage-garbage-collection.patch`
+of Deckhouse 1.78 and later.
+
 ### 998-fix-cve.patch
 
 #### Fix CVEs
