@@ -212,7 +212,7 @@ func (cf *ComponentFeatures) GetFeatureGateInfo(component, featureName string) F
 	return info
 }
 
-var FeatureGatesMap = map[string]ComponentFeatures{
+var ByVersion = map[string]ComponentFeatures{
 {{- range $version, $features := .Versions }}
 	"{{ $version }}": {
 {{- if $features.Deprecated }}

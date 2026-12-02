@@ -19,11 +19,11 @@ package hooks
 import (
 	"context"
 	"fmt"
-	"strconv"
-	"strings"
 
 	"github.com/flant/addon-operator/pkg/module_manager/go_hook"
 	"github.com/flant/addon-operator/sdk"
+
+	"github.com/deckhouse/deckhouse/go_lib/controlplane/featuregates"
 )
 
 var _ = sdk.RegisterFunc(&go_hook.HookConfig{
@@ -36,61 +36,6 @@ type featureGatesResult struct {
 	KubeControllerManager []string `json:"kubeControllerManager"`
 	KubeScheduler         []string `json:"kubeScheduler"`
 	Kubelet               []string `json:"kubelet"`
-}
-
-type KubernetesVersion string
-
-func (v KubernetesVersion) Normalize() KubernetesVersion {
-	parts := strings.Split(string(v), ".")
-	if len(parts) >= 2 {
-		return KubernetesVersion(parts[0] + "." + parts[1])
-	}
-	return v
-}
-
-func (v KubernetesVersion) IsGreaterThan(other KubernetesVersion) bool {
-	parts1 := strings.Split(string(v), ".")
-	parts2 := strings.Split(string(other), ".")
-
-	if len(parts1) < 2 || len(parts2) < 2 {
-		return false
-	}
-
-	major1, err := strconv.Atoi(parts1[0])
-	if err != nil {
-		return false
-	}
-	major2, err := strconv.Atoi(parts2[0])
-	if err != nil {
-		return false
-	}
-
-	if major1 != major2 {
-		return major1 > major2
-	}
-
-	minor1, err := strconv.Atoi(parts1[1])
-	if err != nil {
-		return false
-	}
-	minor2, err := strconv.Atoi(parts2[1])
-	if err != nil {
-		return false
-	}
-
-	return minor1 > minor2
-}
-
-func isFeatureGateDeprecatedInFutureVersions(currentVersion KubernetesVersion, featureName string) (bool, KubernetesVersion) {
-	for version, features := range FeatureGatesMap {
-		v := KubernetesVersion(version)
-		if v.IsGreaterThan(currentVersion) {
-			if features.IsDeprecated(featureName) {
-				return true, v
-			}
-		}
-	}
-	return false, ""
 }
 
 func getFeatureGatesHandler(_ context.Context, input *go_hook.HookInput) error {
@@ -110,7 +55,7 @@ func getFeatureGatesHandler(_ context.Context, input *go_hook.HookInput) error {
 		Kubelet:               []string{},
 	}
 
-	currentVersion := KubernetesVersion(k8sVersionStr).Normalize()
+	currentVersion := featuregates.KubernetesVersion(k8sVersionStr).Normalize()
 
 	// Match node-manager: kubelet follows min(target, observed apiserver minimum).
 	// effective can already describe the next control-plane step while apiservers are still old.
@@ -118,24 +63,24 @@ func getFeatureGatesHandler(_ context.Context, input *go_hook.HookInput) error {
 	if !minAPIServerValue.Exists() {
 		return fmt.Errorf("controlPlaneManager.internal.minAPIServerKubernetesVersion has not been calculated")
 	}
-	kubeletVersion := KubernetesVersion(input.Values.Get("global.discovery.targetKubernetesVersion").String()).Normalize()
-	minAPIServerVersion := KubernetesVersion(minAPIServerValue.String()).Normalize()
+	kubeletVersion := featuregates.KubernetesVersion(input.Values.Get("global.discovery.targetKubernetesVersion").String()).Normalize()
+	minAPIServerVersion := featuregates.KubernetesVersion(minAPIServerValue.String()).Normalize()
 	if minAPIServerVersion != "" && (kubeletVersion == "" || kubeletVersion.IsGreaterThan(minAPIServerVersion)) {
 		kubeletVersion = minAPIServerVersion
 	}
 	if kubeletVersion == "" {
 		return fmt.Errorf("cannot determine kubelet Kubernetes version")
 	}
-	kubeletFeatures := FeatureGatesMap[string(kubeletVersion)]
+	kubeletFeatures := featuregates.ByVersion[string(kubeletVersion)]
 
 	userFeatureGates := input.Values.Get("controlPlaneManager.enabledFeatureGates").Array()
 
-	deprecatedFeatureGates := make(map[string]KubernetesVersion)
+	deprecatedFeatureGates := make(map[string]featuregates.KubernetesVersion)
 	currentlyDeprecatedFeatureGates := make(map[string]bool)
 	currentlyForbiddenFeatureGates := make(map[string]bool)
 	unknownFeatureGates := make(map[string]bool)
 
-	currentFeatures, ok := FeatureGatesMap[string(currentVersion)]
+	currentFeatures, ok := featuregates.ByVersion[string(currentVersion)]
 	if !ok {
 		input.Values.Set("controlPlaneManager.internal.allowedFeatureGates", result)
 		return nil
@@ -187,7 +132,7 @@ func getFeatureGatesHandler(_ context.Context, input *go_hook.HookInput) error {
 			continue
 		}
 
-		isDeprecatedInFuture, deprecatedVersion := isFeatureGateDeprecatedInFutureVersions(currentVersion, featureName)
+		isDeprecatedInFuture, deprecatedVersion := featuregates.IsDeprecatedInFutureVersions(currentVersion, featureName)
 		if isDeprecatedInFuture {
 			deprecatedFeatureGates[featureName] = deprecatedVersion
 		}

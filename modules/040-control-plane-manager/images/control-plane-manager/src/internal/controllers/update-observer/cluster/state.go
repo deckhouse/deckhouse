@@ -17,6 +17,8 @@ limitations under the License.
 package cluster
 
 import (
+	"github.com/deckhouse/deckhouse/go_lib/controlplane/featuregates"
+
 	"control-plane-manager/internal/controllers/update-observer/common"
 	"control-plane-manager/internal/controllers/update-observer/pkg/version"
 )
@@ -46,6 +48,7 @@ func GetState(cfg *Configuration, nodes *NodesState, controlPlane *ControlPlaneS
 			SupportedVersions: versionSettings.Supported,
 			AvailableVersions: versionSettings.Available(version.GetMax(cfg.MaxUsedVersion, currentVersion)), // prevent stale list when maxUsedVersion updates post-calculation
 			AutomaticVersion:  versionSettings.Automatic,
+			FeatureGates:      featuregates.StatusForVersion(cfg.DesiredVersion),
 			ControlPlaneState: *controlPlane,
 			NodesState:        *nodes,
 		},
@@ -125,6 +128,7 @@ type Status struct {
 	SupportedVersions []string
 	AvailableVersions []string
 	AutomaticVersion  string
+	FeatureGates      *featuregates.Status
 	ControlPlaneState ControlPlaneState
 	NodesState        NodesState
 	Phase             Phase

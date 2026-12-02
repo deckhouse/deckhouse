@@ -25,6 +25,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 
+	"github.com/deckhouse/deckhouse/go_lib/controlplane/featuregates"
+
 	"control-plane-manager/internal/controllers/update-observer/cluster"
 )
 
@@ -140,8 +142,44 @@ func TestFillConfigMapRewritesSpec(t *testing.T) {
 	assert.Contains(t, got.Data["spec"], "desiredVersion: \"1.36\"")
 	assert.Contains(t, got.Data["spec"], "updateMode: Manual")
 	assert.Contains(t, got.Data["status"], "maxUsedKubernetesVersion: \"1.37\"")
+	assert.NotContains(t, got.Data["status"], "featureGates:")
 	assert.Equal(t, "d8-cluster-kubernetes", got.Labels["name"])
 	assert.Equal(t, "deckhouse", got.Labels["heritage"])
+}
+
+func TestFillConfigMapIncludesFeatureGatesStatus(t *testing.T) {
+	cm := makeCM(nil)
+
+	got, err := fillConfigMap(cm, &cluster.State{
+		Spec: cluster.Spec{
+			DesiredVersion: "1.35",
+			UpdateMode:     cluster.UpdateModeAutomatic,
+			MaxUsedVersion: "1.35",
+		},
+		Status: cluster.Status{
+			CurrentVersion: "1.35",
+			FeatureGates: &featuregates.Status{
+				Available: featuregates.Available{
+					APIServer: []string{"HPAScaleToZero", "MemoryQoS"},
+					Kubelet:   []string{"MemoryQoS"},
+				},
+				Deprecated: []string{"ChangeContainerStatusOnKubeletRestart"},
+				Forbidden:  []string{"ForbiddenGate"},
+				DeprecatedInFutureVersions: map[string]string{
+					"MemoryQoS": "1.37",
+				},
+			},
+		},
+	}, ReconcileTriggerIdle)
+	require.NoError(t, err)
+
+	assert.Contains(t, got.Data["status"], "featureGates:")
+	assert.Contains(t, got.Data["status"], "HPAScaleToZero")
+	assert.Contains(t, got.Data["status"], "ChangeContainerStatusOnKubeletRestart")
+	assert.Contains(t, got.Data["status"], "forbidden:")
+	assert.Contains(t, got.Data["status"], "ForbiddenGate")
+	assert.Contains(t, got.Data["status"], "deprecatedInFutureVersions:")
+	assert.Contains(t, got.Data["status"], "MemoryQoS: \"1.37\"")
 }
 
 // getConfigMapSpecPredicate is the only thing standing between this controller and an infinite

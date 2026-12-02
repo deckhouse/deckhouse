@@ -27,6 +27,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/deckhouse/deckhouse/go_lib/controlplane/featuregates"
+
 	"control-plane-manager/internal/controllers/update-observer/cluster"
 	"control-plane-manager/internal/controllers/update-observer/common"
 	"control-plane-manager/internal/controllers/update-observer/pkg/version"
@@ -52,11 +54,12 @@ type Status struct {
 	// throttled effective version, never from DesiredVersion — an operator may declare a version
 	// several minors ahead and the floor must not follow. "Converged onto", not "ran": effective
 	// leads the apiservers by one minor during a rollout.
-	MaxUsedVersion string             `yaml:"maxUsedKubernetesVersion,omitempty"`
-	Phase          string             `yaml:"phase"`
-	Progress       string             `yaml:"progress,omitempty"`
-	ControlPlane   []ControlPlaneNode `yaml:"controlPlane"`
-	Nodes          Nodes              `yaml:"nodes"`
+	MaxUsedVersion string               `yaml:"maxUsedKubernetesVersion,omitempty"`
+	FeatureGates   *featuregates.Status `yaml:"featureGates,omitempty"`
+	Phase          string               `yaml:"phase"`
+	Progress       string               `yaml:"progress,omitempty"`
+	ControlPlane   []ControlPlaneNode   `yaml:"controlPlane"`
+	Nodes          Nodes                `yaml:"nodes"`
 }
 
 type ControlPlaneNode struct {
@@ -198,6 +201,7 @@ func renderConfigMapData(clusterState *cluster.State) ConfigMapData {
 			SupportedVersions: clusterState.SupportedVersions,
 			AvailableVersions: clusterState.AvailableVersions,
 			MaxUsedVersion:    clusterState.Spec.MaxUsedVersion,
+			FeatureGates:      clusterState.FeatureGates,
 			Phase:             string(clusterState.Status.Phase),
 			Progress:          renderProgress(clusterState.Progress),
 			ControlPlane:      renderControlPlanes(clusterState.ControlPlaneState.MasterNodes),

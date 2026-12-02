@@ -23,6 +23,8 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/deckhouse/deckhouse/go_lib/controlplane/featuregates"
 )
 
 // makeNode creates a Node with the given kubelet version.
@@ -266,4 +268,31 @@ func TestProgress_IdleNoUpgrade(t *testing.T) {
 		assert.Equal(t, "100%", state.Progress)
 		assert.Equal(t, Phase(ClusterUpToDate), state.Phase)
 	})
+}
+
+func TestGetState_FeatureGatesDerivedFromDesiredVersion(t *testing.T) {
+	originalByVersion := featuregates.ByVersion
+	featuregates.ByVersion = map[string]featuregates.ComponentFeatures{
+		"1.33": {
+			APIServer: []string{"OldGate"},
+		},
+		"1.35": {
+			APIServer:  []string{"TargetGate"},
+			Kubelet:    []string{"TargetKubeletGate"},
+			Deprecated: []string{"DeprecatedGate"},
+		},
+	}
+	t.Cleanup(func() { featuregates.ByVersion = originalByVersion })
+
+	nodes := []corev1.Node{
+		makeNode("master-0", "v1.33.0"),
+		makeNode("worker-0", "v1.33.0"),
+	}
+	pods := masterPods("master-0", "v1.33.0", "v1.33.0", "v1.33.0")
+
+	state := buildState(t, defaultCfg, nodes, pods, "1.33")
+
+	assert.Equal(t, "1.33", state.CurrentVersion)
+	require.NotNil(t, state.FeatureGates)
+	assert.Equal(t, featuregates.StatusForVersion(defaultCfg.DesiredVersion), state.FeatureGates)
 }

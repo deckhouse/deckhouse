@@ -42,6 +42,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"sigs.k8s.io/yaml"
+
+	"github.com/deckhouse/deckhouse/go_lib/controlplane/featuregates"
 )
 
 var (
@@ -72,6 +74,27 @@ type ControllerTestSuite struct {
 }
 
 func (suite *ControllerTestSuite) TestConfigMapIsValid() {
+	// Pin a small deterministic feature gates map so golden fixtures stay decoupled from
+	// candi/feature_gates_map.yml updates while still exercising StatusForVersion end-to-end.
+	originalByVersion := featuregates.ByVersion
+	featuregates.ByVersion = map[string]featuregates.ComponentFeatures{
+		"1.34": {
+			APIServer: []string{"HPAScaleToZero", "LegacyGate"},
+			Kubelet:   []string{"MemoryQoS"},
+		},
+		"1.35": {
+			APIServer:  []string{"HPAScaleToZero"},
+			Kubelet:    []string{"MemoryQoS"},
+			Deprecated: []string{"LegacyGate"},
+		},
+		"1.36": {
+			APIServer:  []string{"HPAScaleToZero"},
+			Kubelet:    []string{"MemoryQoS"},
+			Deprecated: []string{"LegacyGate"},
+		},
+	}
+	suite.T().Cleanup(func() { featuregates.ByVersion = originalByVersion })
+
 	synctest.Test(suite.T(), func(*testing.T) {
 		suite.T().Setenv("ALLOWED_KUBERNETES_VERSIONS", "1.33,1.34,1.35,1.36,1.37")
 		suite.T().Setenv("AUTOMATIC_KUBERNETES_VERSION", "1.35")

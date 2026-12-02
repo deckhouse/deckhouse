@@ -20,11 +20,12 @@ import (
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
 
+	"github.com/deckhouse/deckhouse/go_lib/controlplane/featuregates"
 	. "github.com/deckhouse/deckhouse/testing/hooks"
 )
 
-func featureGatesTestMap() map[string]ComponentFeatures {
-	return map[string]ComponentFeatures{
+func featureGatesTestMap() map[string]featuregates.ComponentFeatures {
+	return map[string]featuregates.ComponentFeatures{
 		"1.32": {
 			Kubelet: []string{
 				"CPUManager",
@@ -129,13 +130,13 @@ var _ = Describe("Modules :: control-plane-manager :: hooks :: get_feature_gates
 
 	f := HookExecutionConfigInit(initValuesString, initConfigValuesString)
 
-	var originalFeatureGatesMap map[string]ComponentFeatures
+	var originalByVersion map[string]featuregates.ComponentFeatures
 	BeforeEach(func() {
-		originalFeatureGatesMap = FeatureGatesMap
-		FeatureGatesMap = featureGatesTestMap()
+		originalByVersion = featuregates.ByVersion
+		featuregates.ByVersion = featureGatesTestMap()
 	})
 	AfterEach(func() {
-		FeatureGatesMap = originalFeatureGatesMap
+		featuregates.ByVersion = originalByVersion
 	})
 
 	setEffectiveKubernetesVersion := func(version string) {

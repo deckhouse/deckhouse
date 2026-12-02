@@ -73,7 +73,9 @@ func desiredConfiguration(configMap *corev1.ConfigMap) (*cluster.Configuration, 
 // Unreadable is not an error: refusing to reconcile over a hand-mangled block would block the write
 // that repairs it.
 func storedMaxUsedVersion(configMap *corev1.ConfigMap) string {
-	var status Status
+	var status struct {
+		MaxUsedVersion string `yaml:"maxUsedKubernetesVersion"`
+	}
 	if err := yaml.Unmarshal([]byte(configMap.Data["status"]), &status); err != nil {
 		return ""
 	}

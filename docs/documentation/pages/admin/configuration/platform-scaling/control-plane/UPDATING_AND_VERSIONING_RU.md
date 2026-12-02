@@ -65,7 +65,14 @@ lang: ru
   - `supportedVersions` — минорные версии Kubernetes, поддерживаемые в текущем [релизе DP](../../../../glossary.html#dp-release);
   - `availableVersions` — версии, доступные для выбора при обновлении или понижении в *данном* кластере. Набор ограничен максимальной когда-либо установленной минорной версией и правилом одного минорного шага при откате;
 - **`maxUsedKubernetesVersion`** — максимальная минорная версия, до которой кластер когда-либо обновлялся. Значение только растёт и ограничивает глубину отката;
-- **`automaticVersion`** — минорная версия, которая будет использована при [режиме обновления](../../../../glossary.html#update-mode) `Automatic`. Описывает установленную сборку DP, а не состояние кластера.
+- **`automaticVersion`** — минорная версия Kubernetes, которая будет использована в режиме выбора версии `Automatic`. Определяется установленной версией Deckhouse Platform и не зависит от текущего состояния кластера;
+- **`featureGates`** — каталог feature gates для целевой версии Kubernetes (`spec.desiredVersion`):
+  - `available` — feature gates, которые можно включить с помощью [параметра `enabledFeatureGates`](/modules/control-plane-manager/configuration.html#parameters-enabledfeaturegates) модуля `control-plane-manager`. Feature gates сгруппированы по компонентам (`apiserver`, `kubeControllerManager`, `kubeScheduler`, `kubelet`);
+  - `deprecated` — feature gates, устаревшие в целевой версии Kubernetes. Поле отсутствует, если список пуст;
+  - `forbidden` — feature gates, запрещённые в целевой версии Kubernetes. Поле отсутствует, если список пуст;
+  - `deprecatedInFutureVersions` — соответствие доступных feature gates ближайшим известным будущим минорным версиям Kubernetes, в которых каждый из них станет устаревшим. Поле отсутствует, если таких feature gates нет.
+
+Во время обновления каталог `featureGates` отражает целевую версию Kubernetes. На промежуточных этапах применяемые feature gates могут отличаться от указанных в каталоге.
 
 В фазе `ControlPlaneUpdating` поле `status.progress` отражает общий прогресс обновления с учётом промежуточных минорных версий. При обновлении через несколько минорных версий (например, 1.33 → 1.35) процент растёт по мере завершения каждого шага, а не только когда все компоненты control plane достигнут финальной целевой версии.
 

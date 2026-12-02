@@ -17,6 +17,14 @@ data:
     - "1.36"
     - "1.37"
     maxUsedKubernetesVersion: "1.36"
+    featureGates:
+      available:
+        apiserver:
+        - HPAScaleToZero
+        kubelet:
+        - MemoryQoS
+      deprecated:
+      - LegacyGate
     phase: UpToDate
     controlPlane:
     - name: master-1
