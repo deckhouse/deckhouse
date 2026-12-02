@@ -10,12 +10,18 @@
   favicon.ico linked it maps the page to that file, without it to logo.svg. Firefox takes
   the SVG either way, which is why the two browsers showed different marks. Anything with
   no SVG favicon support now falls back to the origin's /favicon.ico, still the old mark.
+
+  The files in favicon/ru are the WordPress theme's (assets/favicon: logo.svg, and
+  logo-for-dark.svg as logo-on-white.svg), so the tab shows the same mark at the same
+  size on both sites. faviconVersion makes browsers drop the cached earlier mark: bump
+  it when the files change.
 {%- endcomment -%}
 {%- assign faviconDir = "/images/favicon" -%}
-{%- if page.lang == "ru" -%}{%- assign faviconDir = "/images/favicon/ru" -%}{%- endif -%}
-<link rel="apple-touch-icon" href="{{ site.urls[page.lang] }}{{ faviconDir }}/logo-180.png">
-<link rel="icon" type="image/svg+xml" href="{{ site.urls[page.lang] }}{{ faviconDir }}/logo.svg">
-<link rel="icon" type="image/svg+xml" media="(prefers-color-scheme: dark)" href="{{ site.urls[page.lang] }}{{ faviconDir }}/logo-on-white.svg">
+{%- assign faviconVersion = "" -%}
+{%- if page.lang == "ru" -%}{%- assign faviconDir = "/images/favicon/ru" -%}{%- assign faviconVersion = "?v=2" -%}{%- endif -%}
+<link rel="apple-touch-icon" href="{{ site.urls[page.lang] }}{{ faviconDir }}/logo-180.png{{ faviconVersion }}">
+<link rel="icon" type="image/svg+xml" href="{{ site.urls[page.lang] }}{{ faviconDir }}/logo.svg{{ faviconVersion }}">
+<link rel="icon" type="image/svg+xml" media="(prefers-color-scheme: dark)" href="{{ site.urls[page.lang] }}{{ faviconDir }}/logo-on-white.svg{{ faviconVersion }}">
 
 {%- unless page.lang == "ru" %}
 <link rel="shortcut icon" href="{{ site.urls[page.lang] }}/images/favicon/favicon.ico">

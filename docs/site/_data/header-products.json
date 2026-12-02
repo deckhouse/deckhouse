@@ -13,10 +13,10 @@
       "icon": "/images/header/products/stronghold.svg"
     },
     {
-      "title": "Observability Platform",
-      "url": "/products/observability-platform/",
+      "title": "Optics",
+      "url": "/products/optics/",
       "description": "Единая наблюдаемость инфраструктуры и&nbsp;приложений",
-      "icon": "/images/header/products/observability-platform.svg"
+      "icon": "/images/header/products/optics.svg"
     },
     {
       "title": "Code",
@@ -31,7 +31,7 @@
       "icon": "/images/header/products/development-portal.svg"
     },
     {
-      "title": "Deckhouse Airlock",
+      "title": "Airlock",
       "url": "/products/airlock/",
       "description": "Управление доступом к&nbsp;ресурсам инфраструктуры",
       "icon": "/images/header/products/airlock.svg"
