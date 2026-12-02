@@ -53,12 +53,19 @@ type Proxy struct {
 	// current cluster repository; see requestCLIArtifacts. The zero value is
 	// ready to use.
 	cliRepo cliRepoMemo
+
+	flights             packageFlights
+	writeIdleTimeout    time.Duration
+	upstreamInitTimeout time.Duration
+	upstreamIdleTimeout time.Duration
+	shutdownTimeout     time.Duration
 }
 
 type RPPClientBinaryServer struct {
-	server   *http.Server
-	listener net.Listener
-	logger   log.Logger
+	server          *http.Server
+	listener        net.Listener
+	logger          log.Logger
+	shutdownTimeout time.Duration
 }
 
 type RPPClientBinaryServerOptions struct {
@@ -71,11 +78,14 @@ type RPPClientBinaryServerOptions struct {
 }
 
 type rppBinaryHandler struct {
-	logger         log.Logger
-	configGetter   registry.ClientConfigGetter
-	registryClient registry.Client
-	signCheck      bool
-	binaryName     string
+	logger              log.Logger
+	configGetter        registry.ClientConfigGetter
+	registryClient      registry.Client
+	signCheck           bool
+	binaryName          string
+	upstreamInitTimeout time.Duration
+	upstreamIdleTimeout time.Duration
+	writeIdleTimeout    time.Duration
 }
 
 const (
@@ -200,7 +210,6 @@ func NewRPPClientBinaryServerFromRegistry(opts RPPClientBinaryServerOptions) *RP
 			Handler:           mux,
 			ReadHeaderTimeout: 5 * time.Second,
 			ReadTimeout:       10 * time.Second,
-			WriteTimeout:      300 * time.Second,
 			IdleTimeout:       30 * time.Second,
 			MaxHeaderBytes:    4 << 10,
 		},
@@ -238,7 +247,7 @@ func (p *Proxy) servePackage(w http.ResponseWriter, r *http.Request) {
 
 	if r.Method != http.MethodHead && r.Method != http.MethodGet {
 		p.logger.Errorf("method %s from client %s is not allowed", r.Method, requestIP)
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		writeHTTPError(w, "method not allowed", http.StatusMethodNotAllowed, p.writeIdleTimeout)
 
 		return
 	}
@@ -261,12 +270,23 @@ func (p *Proxy) servePackage(w http.ResponseWriter, r *http.Request) {
 
 	if digest == "" {
 		p.logger.Errorf("request from client %s: query %q is missing required parameter \"digest\"", requestIP, r.URL.RawQuery)
-		http.Error(w, "missing required query parameter \"digest\"", http.StatusBadRequest)
+		writeHTTPError(w, "missing required query parameter \"digest\"", http.StatusBadRequest, p.writeIdleTimeout)
 
 		return
 	}
 
-	size, packageReader, err := p.getPackage(r.Context(), digest, repository, additionalPath)
+	var (
+		size          int64
+		packageReader io.ReadCloser
+		err           error
+	)
+
+	if r.Method == http.MethodHead {
+		size, err = p.headPackage(r.Context(), digest, repository, additionalPath)
+	} else {
+		size, packageReader, err = p.getPackage(r.Context(), digest, repository, additionalPath)
+	}
+
 	if packageReader != nil {
 		defer func() { _ = packageReader.Close() }()
 	}
@@ -275,18 +295,39 @@ func (p *Proxy) servePackage(w http.ResponseWriter, r *http.Request) {
 		p.logger.Errorf("get package %q for client %s: %v", digest, requestIP, err)
 
 		if errors.Is(err, registry.ErrPackageNotFound) {
-			http.Error(w, err.Error(), http.StatusNotFound)
+			writeHTTPError(w, err.Error(), http.StatusNotFound, p.writeIdleTimeout)
 			return
 		}
 
 		if errors.Is(err, registry.ErrSignatureVerification) {
-			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+			writeHTTPError(w, err.Error(), http.StatusUnprocessableEntity, p.writeIdleTimeout)
 			return
 		}
 
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		writeHTTPError(w, err.Error(), http.StatusInternalServerError, p.writeIdleTimeout)
 
 		return
+	}
+
+	_, isFile := packageReader.(*os.File)
+
+	var (
+		firstChunk []byte
+		firstEOF   bool
+	)
+
+	if r.Method == http.MethodGet && size > 0 && !isFile {
+		firstChunk, firstEOF, err = primeFirstChunk(packageReader)
+		if err == nil && len(firstChunk) == 0 && firstEOF {
+			err = io.ErrUnexpectedEOF
+		}
+
+		if err != nil {
+			p.logger.Errorf("get package %q for client %s: %v", digest, requestIP, err)
+			writeHTTPError(w, err.Error(), http.StatusInternalServerError, p.writeIdleTimeout)
+
+			return
+		}
 	}
 
 	w.Header().Set("Content-Type", "application/x-gzip")
@@ -298,10 +339,22 @@ func (p *Proxy) servePackage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("ETag", "\""+digest+"\"")
 
 	if r.Method == http.MethodHead {
+		if err := writeHeadOK(w, p.writeIdleTimeout); err != nil {
+			p.logger.Errorf("send package head: %v", err)
+		}
+
 		return
 	}
 
-	_, err = io.Copy(w, packageReader)
+	switch {
+	case size == 0:
+		err = writeHeadOK(w, p.writeIdleTimeout)
+	case isFile:
+		err = copyWithWriteIdleTimeout(w, packageReader, p.writeIdleTimeout)
+	default:
+		err = writeStreamWithIdleTimeout(w, firstChunk, firstEOF, packageReader, p.writeIdleTimeout)
+	}
+
 	if err != nil {
 		p.logger.Errorf("send package: %v", err)
 		return
@@ -346,10 +399,30 @@ func (s *RPPClientBinaryServer) Serve() {
 	}
 }
 
+func shutdownHTTPServer(srv *http.Server, timeout time.Duration) error {
+	if timeout <= 0 {
+		timeout = defaultShutdownTimeout
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	err := srv.Shutdown(ctx)
+	if errors.Is(err, context.DeadlineExceeded) {
+		_ = srv.Close()
+	}
+
+	return err
+}
+
 // StopProxy stops proxy server but does not call os.Exit
 func (p *Proxy) StopProxy() {
 	p.logger.Infof("graceful shutdown packages proxy listener: %s", p.listener.Addr())
-	err := p.server.Shutdown(context.Background())
+	p.flights.beginStop()
+
+	err := shutdownHTTPServer(p.server, p.shutdownTimeout)
+	p.flights.wait()
+
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		p.logger.Error(err.Error())
 	}
@@ -357,8 +430,12 @@ func (p *Proxy) StopProxy() {
 
 func (p *Proxy) Stop() {
 	p.logger.Infof("graceful shutdown listener: %s", p.listener.Addr())
-	err := p.server.Shutdown(context.Background())
-	if err != nil && err != http.ErrServerClosed {
+	p.flights.beginStop()
+
+	err := shutdownHTTPServer(p.server, p.shutdownTimeout)
+	p.flights.wait()
+
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		p.logger.Error(err.Error())
 		os.Exit(1)
 	}
@@ -367,10 +444,89 @@ func (p *Proxy) Stop() {
 func (s *RPPClientBinaryServer) Stop() {
 	s.logger.Infof("graceful shutdown rpp-get listener: %s", s.listener.Addr())
 
-	err := s.server.Shutdown(context.Background())
-	if err != nil && err != http.ErrServerClosed {
+	err := shutdownHTTPServer(s.server, s.shutdownTimeout)
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		s.logger.Error(err.Error())
 	}
+}
+
+func (p *Proxy) headPackage(ctx context.Context, digest string, repository string, path string) (int64, error) {
+	cfg, err := p.getter.Get(repository)
+	if err != nil {
+		return 0, err
+	}
+
+	if cfg == nil {
+		return 0, errEmptyRegistryConfig
+	}
+
+	signCheck := p.config.SignCheck && (repository == registry.DefaultRepository || !cfg.SkipSignatureCheck)
+
+	return p.headPackageCached(ctx, p.logger, digest, repository, path, signCheck, cfg)
+}
+
+func (p *Proxy) headPackageCached(
+	ctx context.Context,
+	logger log.Logger,
+	digest string,
+	repository string,
+	path string,
+	signCheck bool,
+	registryConfig *registry.ClientConfig,
+) (int64, error) {
+	if p.cache != nil {
+		cacheKey := packageCacheKey(digest, signCheck)
+
+		size, reader, err := p.cache.Get(cacheKey)
+		if err == nil {
+			_ = reader.Close()
+			return size, nil
+		}
+
+		if !errors.Is(err, cache.ErrEntryNotFound) {
+			logger.Errorf("Get package from cache: %v", err)
+		}
+	}
+
+	fetchCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	guard := startInitTimeout(cancel, p.upstreamInitTimeout)
+	defer guard.stop()
+
+	if hdr, ok := p.registryClient.(packageHeader); ok {
+		cfg, err := resolveRegistryConfigWithSignCheck(p.getter, repository, signCheck, registryConfig)
+		if err != nil {
+			return 0, err
+		}
+
+		size, _, err := hdr.HeadPackage(fetchCtx, logger, cfg, digest, path)
+		if err != nil {
+			return 0, guard.wrapErr(err)
+		}
+
+		if size < 0 {
+			return 0, fmt.Errorf("invalid negative layer size %d", size)
+		}
+
+		return size, nil
+	}
+
+	size, _, reader, err := getPackageFromRegistry(fetchCtx, logger, p.getter, p.registryClient, digest, repository, path, signCheck, registryConfig)
+	if reader != nil {
+		_ = reader.Close()
+	}
+
+	return size, guard.wrapErr(err)
+}
+
+func packageCacheKey(digest string, signCheck bool) string {
+	if signCheck {
+		// Unchecked metadata and ModuleSource downloads must never populate a verified entry.
+		return "verified:" + digest
+	}
+
+	return digest
 }
 
 func (p *Proxy) getPackage(ctx context.Context, digest string, repository string, path string) (int64, io.ReadCloser, error) {
@@ -385,12 +541,40 @@ func (p *Proxy) getPackage(ctx context.Context, digest string, repository string
 
 	signCheck := p.config.SignCheck && (repository == registry.DefaultRepository || !cfg.SkipSignatureCheck)
 
-	return GetPackageCached(ctx, p.logger, p.getter, p.registryClient, p.cache, digest, repository, path, signCheck, cfg)
+	return p.getPackageCached(ctx, p.logger, digest, repository, path, signCheck, cfg)
+}
+
+func (p *Proxy) getPackageCached(
+	ctx context.Context,
+	logger log.Logger,
+	digest string,
+	repository string,
+	path string,
+	signCheck bool,
+	registryConfig *registry.ClientConfig,
+) (int64, io.ReadCloser, error) {
+	return getPackageCachedWithFlights(
+		ctx,
+		logger,
+		p.getter,
+		p.registryClient,
+		p.cache,
+		&p.flights,
+		p.upstreamInitTimeout,
+		p.upstreamIdleTimeout,
+		digest,
+		repository,
+		path,
+		signCheck,
+		registryConfig,
+	)
 }
 
 // GetPackageCached fetches an image package by manifest digest, first consulting the optional
-// on-disk cache and falling back to the registry. On a cache miss the registry stream is teed
-// into the cache asynchronously so the caller still gets a streaming reader.
+// on-disk cache and falling back to the registry. On a cache miss the registry stream is buffered
+// to a temporary file and committed into the cache so upstream errors are propagated cleanly without
+// tying the cache fill to the caller's context. Concurrent request deduplication is scoped to a
+// Proxy instance; direct calls to GetPackageCached do not coalesce across callers.
 //
 // If registryConfig is nil, configuration is resolved via getter.Get(repository).
 //
@@ -407,57 +591,172 @@ func GetPackageCached(
 	signCheck bool,
 	registryConfig *registry.ClientConfig,
 ) (int64, io.ReadCloser, error) {
-	if pkgCache == nil {
-		logger.Infof("Digest %q not found in local cache, trying to fetch package from registry", digest)
-		size, _, reader, err := getPackageFromRegistry(ctx, logger, getter, registryClient, digest, repository, path, signCheck, registryConfig)
-		return size, reader, err
+	return getPackageCachedWithFlights(
+		ctx,
+		logger,
+		getter,
+		registryClient,
+		pkgCache,
+		nil,
+		defaultUpstreamInitTimeout,
+		defaultUpstreamIdleTimeout,
+		digest,
+		repository,
+		path,
+		signCheck,
+		registryConfig,
+	)
+}
+
+func getPackageCachedWithFlights(
+	ctx context.Context,
+	logger log.Logger,
+	getter registry.ClientConfigGetter,
+	registryClient registry.Client,
+	pkgCache cache.Cache,
+	flights *packageFlights,
+	upstreamInitTimeout time.Duration,
+	upstreamIdleTimeout time.Duration,
+	digest string,
+	repository string,
+	path string,
+	signCheck bool,
+	registryConfig *registry.ClientConfig,
+) (int64, io.ReadCloser, error) {
+	if upstreamIdleTimeout <= 0 {
+		upstreamIdleTimeout = defaultUpstreamIdleTimeout
 	}
 
-	cacheKey := digest
-	if signCheck {
-		// Unchecked metadata and ModuleSource downloads must never populate a verified entry.
-		cacheKey = "verified:" + digest
+	if pkgCache == nil {
+		logger.Infof("Digest %q not found in local cache, trying to fetch package from registry", digest)
+
+		return getPackageDirect(ctx, logger, getter, registryClient, digest, repository, path, signCheck, registryConfig, upstreamInitTimeout, upstreamIdleTimeout)
 	}
+
+	cacheKey := packageCacheKey(digest, signCheck)
 
 	size, cacheReader, err := pkgCache.Get(cacheKey)
 	if err == nil {
 		return size, cacheReader, nil
 	}
+
 	if !errors.Is(err, cache.ErrEntryNotFound) {
 		logger.Errorf("Get package from cache: %v", err)
-		size, _, reader, err := getPackageFromRegistry(ctx, logger, getter, registryClient, digest, repository, path, signCheck, registryConfig)
-		return size, reader, err
+
+		return getPackageDirect(ctx, logger, getter, registryClient, digest, repository, path, signCheck, registryConfig, upstreamInitTimeout, upstreamIdleTimeout)
 	}
 
-	size, layerDigest, registryReader, err := getPackageFromRegistry(ctx, logger, getter, registryClient, digest, repository, path, signCheck, registryConfig)
-	if err != nil {
-		return 0, nil, err
+	if flights == nil {
+		flights = &packageFlights{}
 	}
 
-	// TeeReader returns teeReader which writes to pipeWriter what it reads from registryReader
-	// pipeWriter is pipe to pipeReader
-	// so when we read from teeReader it read content from registryReader and write it to the pipeWriter
-	// and on the another side of the pipe we have second reader - pipeReader
-	// thus, we have two readers - teeReader and pipeReader that is copy of registryReader
-	pipeReader, pipeWriter := io.Pipe()
-	teeReader := io.TeeReader(registryReader, pipeWriter)
-
-	go func() {
-		defer registryReader.Close()
-		defer pipeWriter.Close()
-
-		err := pkgCache.Set(cacheKey, layerDigest, teeReader)
+	resolvedConfig := registryConfig
+	if resolvedConfig == nil {
+		resolvedConfig, err = getter.Get(repository)
 		if err != nil {
-			logger.Errorf("cache set for digest %q: %v", digest, err)
+			return 0, nil, err
+		}
+	}
+
+	key := newFlightKey(cacheKey, resolvedConfig, path)
+
+	for attempt := range 2 {
+		if attempt > 0 {
+			size, cacheReader, err := pkgCache.Get(cacheKey)
+			if err == nil {
+				return size, cacheReader, nil
+			}
+
+			if !errors.Is(err, cache.ErrEntryNotFound) {
+				logger.Errorf("Get package from cache: %v", err)
+
+				return getPackageDirect(ctx, logger, getter, registryClient, digest, repository, path, signCheck, resolvedConfig, upstreamInitTimeout, upstreamIdleTimeout)
+			}
 		}
 
-		_, err = io.Copy(pipeWriter, registryReader)
-		if err != nil {
-			logger.Errorf("copy registry reader to pipe for digest %q: %v", digest, err)
+		req := flightRequest{
+			logger:          logger,
+			getter:          getter,
+			registryClient:  registryClient,
+			pkgCache:        pkgCache,
+			cacheKey:        cacheKey,
+			digest:          digest,
+			repository:      repository,
+			path:            path,
+			signCheck:       signCheck,
+			registryConfig:  resolvedConfig,
+			initTimeout:     upstreamInitTimeout,
+			idleTimeout:     upstreamIdleTimeout,
+			onSpoolWrite:    func(error) { flights.markSpoolDegraded() },
+			createSpoolFile: flights.createSpoolFile,
+			reserveSpool:    flights.reserveSpoolBytes,
+			releaseSpool:    flights.releaseSpoolBytes,
 		}
-	}()
 
-	return size, pipeReader, nil
+		flight, joinErr := flights.joinOrStart(ctx, key, func(fetchCtx context.Context, f *packageFlight, cancel context.CancelFunc) {
+			f.run(fetchCtx, cancel, func() { flights.remove(key, f) }, req)
+		})
+		if errors.Is(joinErr, errSpoolUnavailable) {
+			return getPackageDirect(ctx, logger, getter, registryClient, digest, repository, path, signCheck, resolvedConfig, upstreamInitTimeout, upstreamIdleTimeout)
+		}
+
+		if joinErr != nil {
+			return 0, nil, joinErr
+		}
+
+		select {
+		case <-flight.ready:
+		case <-ctx.Done():
+			flight.releaseRef()
+			return 0, nil, ctx.Err()
+		}
+
+		if errors.Is(flight.initErr, errCacheHitAfterJoin) {
+			flight.releaseRef()
+			continue
+		}
+
+		if errors.Is(flight.initErr, errSpoolUnavailable) {
+			flight.releaseRef()
+
+			return getPackageDirect(ctx, logger, getter, registryClient, digest, repository, path, signCheck, resolvedConfig, upstreamInitTimeout, upstreamIdleTimeout)
+		}
+
+		if flight.initErr != nil {
+			flight.releaseRef()
+			return 0, nil, flight.initErr
+		}
+
+		return flight.size, newFlightReader(ctx, flight), nil
+	}
+
+	return getPackageDirect(ctx, logger, getter, registryClient, digest, repository, path, signCheck, resolvedConfig, upstreamInitTimeout, upstreamIdleTimeout)
+}
+
+func resolveRegistryConfigWithSignCheck(
+	getter registry.ClientConfigGetter,
+	repository string,
+	signCheck bool,
+	registryConfig *registry.ClientConfig,
+) (*registry.ClientConfig, error) {
+	if registryConfig == nil {
+		var err error
+
+		registryConfig, err = getter.Get(repository)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if registryConfig == nil {
+		return nil, errEmptyRegistryConfig
+	}
+
+	// Create a local copy so SignCheck does not mutate shared getter-backed configs.
+	registryConfigWithSignCheck := *registryConfig
+	registryConfigWithSignCheck.SignCheck = signCheck
+
+	return &registryConfigWithSignCheck, nil
 }
 
 func getPackageFromRegistry(
@@ -471,18 +770,25 @@ func getPackageFromRegistry(
 	signCheck bool,
 	registryConfig *registry.ClientConfig,
 ) (int64, string, io.ReadCloser, error) {
-	if registryConfig == nil {
-		var err error
-		registryConfig, err = getter.Get(repository)
-		if err != nil {
-			return 0, "", nil, err
-		}
+	cfg, err := resolveRegistryConfigWithSignCheck(getter, repository, signCheck, registryConfig)
+	if err != nil {
+		return 0, "", nil, err
 	}
-	// Create a local copy so SignCheck does not mutate shared getter-backed configs.
-	registryConfigWithSignCheck := *registryConfig
-	registryConfigWithSignCheck.SignCheck = signCheck
 
-	return registryClient.GetPackage(ctx, logger, &registryConfigWithSignCheck, digest, path)
+	size, layerDigest, reader, err := registryClient.GetPackage(ctx, logger, cfg, digest, path)
+	if err != nil {
+		return 0, "", nil, err
+	}
+
+	if size < 0 {
+		if reader != nil {
+			_ = reader.Close()
+		}
+
+		return 0, "", nil, fmt.Errorf("invalid negative layer size %d", size)
+	}
+
+	return size, layerDigest, reader, nil
 }
 
 type ProxyOption func(*Proxy)
@@ -591,19 +897,39 @@ func (h *rppBinaryHandler) readLayer(r *http.Request) ([]byte, error) {
 		return nil, err
 	}
 
-	size, _, packageReader, err := h.registryClient.GetPackage(r.Context(), h.logger, cfg, digest, "")
+	fetchCtx, cancel := context.WithCancel(r.Context())
+	guard := startInitTimeout(cancel, h.upstreamInitTimeout)
+
+	size, _, packageReader, err := h.registryClient.GetPackage(fetchCtx, h.logger, cfg, digest, "")
+	guard.stop()
+
 	if err != nil {
-		return nil, err
+		cancel()
+		return nil, guard.wrapErr(err)
 	}
-	defer packageReader.Close()
+
+	idleReader := newIdleTimeoutReadCloser(packageReader, cancel, h.upstreamIdleTimeout)
+	defer func() { _ = idleReader.Close() }()
+
+	if size < 0 {
+		return nil, fmt.Errorf("invalid negative %s layer size %d", h.binaryName, size)
+	}
 
 	if size > maxRPPGetLayerBytes {
 		return nil, fmt.Errorf("%s layer is %d bytes, the limit is %d", h.binaryName, size, maxRPPGetLayerBytes)
 	}
 
-	layer, err := io.ReadAll(packageReader)
+	layer, err := io.ReadAll(io.LimitReader(idleReader, maxRPPGetLayerBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read %s layer: %w", h.binaryName, err)
+	}
+
+	if int64(len(layer)) > maxRPPGetLayerBytes {
+		return nil, fmt.Errorf("%s layer exceeds limit of %d bytes", h.binaryName, maxRPPGetLayerBytes)
+	}
+
+	if size > 0 && int64(len(layer)) != size {
+		return nil, fmt.Errorf("read %s layer (%d of %d bytes): %w", h.binaryName, len(layer), size, io.ErrUnexpectedEOF)
 	}
 
 	return layer, nil
@@ -615,16 +941,16 @@ func (h *rppBinaryHandler) writeError(w http.ResponseWriter, r *http.Request, er
 	switch {
 	case errors.Is(err, errInvalidDigest):
 		h.logger.Warnf("rpp-get request from client %s for %s: %v", client, r.URL.Path, err)
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		writeHTTPError(w, err.Error(), http.StatusBadRequest, h.writeIdleTimeout)
 	case errors.Is(err, registry.ErrPackageNotFound):
 		h.logger.Warnf("rpp-get package %q requested by client %s was not found", digest, client)
-		http.Error(w, err.Error(), http.StatusNotFound)
+		writeHTTPError(w, err.Error(), http.StatusNotFound, h.writeIdleTimeout)
 	case errors.Is(err, registry.ErrSignatureVerification):
 		h.logger.Errorf("refuse %s package %q requested by client %s: %v", h.binaryName, digest, client, err)
-		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+		writeHTTPError(w, err.Error(), http.StatusUnprocessableEntity, h.writeIdleTimeout)
 	default:
 		h.logger.Errorf("fetch %s package %q requested by client %s: %v", h.binaryName, digest, client, err)
-		http.Error(w, "internal server error", http.StatusInternalServerError)
+		writeHTTPError(w, "internal server error", http.StatusInternalServerError, h.writeIdleTimeout)
 	}
 }
 
@@ -634,7 +960,7 @@ func (h *rppBinaryHandler) writeBody(w http.ResponseWriter, r *http.Request, bod
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 
-	if _, err := w.Write(body); err != nil {
+	if err := writeBytesWithIdleTimeout(w, body, h.writeIdleTimeout); err != nil {
 		h.logger.Errorf("write %s response: %v", r.URL.Path, err)
 		return
 	}
@@ -666,13 +992,14 @@ type cliTagsResponse struct {
 func (h *cliHandler) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	imagePath, action, ref, err := parseCLIPath(r.URL.Path)
 	if err != nil {
-		http.NotFound(w, r)
+		writeHTTPNotFound(w, r, h.proxy.writeIdleTimeout)
 		return
 	}
 
 	if !isAllowedCLIImagePath(imagePath) {
 		h.proxy.logger.Warnf("CLI request for disallowed image path %q from %s", imagePath, getRequestIP(r))
-		http.NotFound(w, r)
+		writeHTTPNotFound(w, r, h.proxy.writeIdleTimeout)
+
 		return
 	}
 
@@ -684,7 +1011,7 @@ func (h *cliHandler) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	case cliActionGetManifest:
 		h.handleGetManifest(w, r, imagePath, ref)
 	default:
-		http.NotFound(w, r)
+		writeHTTPNotFound(w, r, h.proxy.writeIdleTimeout)
 	}
 }
 
@@ -698,20 +1025,24 @@ func (h *cliHandler) cliBaseConfig(w http.ResponseWriter, logger log.Logger) (*r
 	cfg, err := h.proxy.getter.Get(registry.DefaultRepository)
 	if err != nil {
 		logger.Errorf("get registry config: %v", err)
-		http.Error(w, "registry config unavailable", http.StatusInternalServerError)
+		writeHTTPError(w, "registry config unavailable", http.StatusInternalServerError, h.proxy.writeIdleTimeout)
+
 		return nil, false
 	}
+
 	if cfg == nil {
-		http.Error(w, "registry config unavailable", http.StatusInternalServerError)
+		writeHTTPError(w, "registry config unavailable", http.StatusInternalServerError, h.proxy.writeIdleTimeout)
 		return nil, false
 	}
+
 	local := *cfg
+
 	return &local, true
 }
 
 func (h *cliHandler) handleListTags(w http.ResponseWriter, r *http.Request, imagePath string) {
 	if r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		writeHTTPError(w, "method not allowed", http.StatusMethodNotAllowed, h.proxy.writeIdleTimeout)
 		return
 	}
 
@@ -729,24 +1060,30 @@ func (h *cliHandler) handleListTags(w http.ResponseWriter, r *http.Request, imag
 	})
 	if err != nil {
 		if errors.Is(err, registry.ErrPackageNotFound) {
-			http.Error(w, "image not found", http.StatusNotFound)
+			writeHTTPError(w, "image not found", http.StatusNotFound, h.proxy.writeIdleTimeout)
 			return
 		}
+
 		logger.Errorf("list tags for %q: %v", imagePath, err)
-		http.Error(w, "failed to list tags", http.StatusBadGateway)
+		writeHTTPError(w, "failed to list tags", http.StatusBadGateway, h.proxy.writeIdleTimeout)
+
 		return
 	}
 
 	body, err := json.Marshal(cliTagsResponse{Name: imagePath, Tags: tags})
 	if err != nil {
 		logger.Errorf("marshal tags: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		writeHTTPError(w, "internal error", http.StatusInternalServerError, h.proxy.writeIdleTimeout)
+
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-	_, _ = w.Write(body)
+
+	if err := writeBytesWithIdleTimeout(w, body, h.proxy.writeIdleTimeout); err != nil {
+		logger.Errorf("write tags for %q: %v", imagePath, err)
+	}
 }
 
 // handleGetManifest serves an image's raw manifest without pulling any layers, so
@@ -754,7 +1091,7 @@ func (h *cliHandler) handleListTags(w http.ResponseWriter, r *http.Request, imag
 // manifest bytes (200) with the upstream media type, or 404 when ref does not exist.
 func (h *cliHandler) handleGetManifest(w http.ResponseWriter, r *http.Request, imagePath, ref string) {
 	if r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		writeHTTPError(w, "method not allowed", http.StatusMethodNotAllowed, h.proxy.writeIdleTimeout)
 		return
 	}
 
@@ -778,11 +1115,13 @@ func (h *cliHandler) handleGetManifest(w http.ResponseWriter, r *http.Request, i
 	})
 	if err != nil {
 		if errors.Is(err, registry.ErrPackageNotFound) {
-			http.Error(w, "manifest not found", http.StatusNotFound)
+			writeHTTPError(w, "manifest not found", http.StatusNotFound, h.proxy.writeIdleTimeout)
 			return
 		}
+
 		logger.Errorf("get manifest for %q ref %q: %v", imagePath, ref, err)
-		http.Error(w, "failed to read manifest", http.StatusBadGateway)
+		writeHTTPError(w, "failed to read manifest", http.StatusBadGateway, h.proxy.writeIdleTimeout)
+
 		return
 	}
 
@@ -793,12 +1132,15 @@ func (h *cliHandler) handleGetManifest(w http.ResponseWriter, r *http.Request, i
 
 	w.Header().Set("Content-Type", mediaType)
 	w.Header().Set("Content-Length", strconv.Itoa(len(manifest)))
-	_, _ = w.Write(manifest)
+
+	if err := writeBytesWithIdleTimeout(w, manifest, h.proxy.writeIdleTimeout); err != nil {
+		logger.Errorf("write manifest for %q ref %q: %v", imagePath, ref, err)
+	}
 }
 
 func (h *cliHandler) handlePullImage(w http.ResponseWriter, r *http.Request, imagePath, version string) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		writeHTTPError(w, "method not allowed", http.StatusMethodNotAllowed, h.proxy.writeIdleTimeout)
 		return
 	}
 
@@ -808,7 +1150,8 @@ func (h *cliHandler) handlePullImage(w http.ResponseWriter, r *http.Request, ima
 	platform, err := parsePlatformQuery(r)
 	if err != nil {
 		logger.Errorf("CLI pull image %q version %q from client %s: invalid platform: %v", imagePath, version, clientIP, err)
-		http.Error(w, "invalid platform", http.StatusBadRequest)
+		writeHTTPError(w, "invalid platform", http.StatusBadRequest, h.proxy.writeIdleTimeout)
+
 		return
 	}
 
@@ -826,37 +1169,78 @@ func (h *cliHandler) handlePullImage(w http.ResponseWriter, r *http.Request, ima
 	})
 	if err != nil {
 		if errors.Is(err, registry.ErrPackageNotFound) {
-			http.Error(w, "version not found", http.StatusNotFound)
+			writeHTTPError(w, "version not found", http.StatusNotFound, h.proxy.writeIdleTimeout)
 			return
 		}
+
 		logger.Errorf("resolve version %q for %q: %v", version, imagePath, err)
-		http.Error(w, "failed to resolve version", http.StatusBadGateway)
+		writeHTTPError(w, "failed to resolve version", http.StatusBadGateway, h.proxy.writeIdleTimeout)
+
 		return
 	}
 
-	size, reader, err := GetPackageCached(
-		r.Context(),
-		logger,
-		h.proxy.getter,
-		h.proxy.registryClient,
-		h.proxy.cache,
-		manifestDigest,
-		registry.DefaultRepository,
-		imagePath,
-		false,
-		cfg,
+	var (
+		size   int64
+		reader io.ReadCloser
 	)
+
+	if r.Method == http.MethodHead {
+		size, err = h.proxy.headPackageCached(
+			r.Context(),
+			logger,
+			manifestDigest,
+			registry.DefaultRepository,
+			imagePath,
+			false,
+			cfg,
+		)
+	} else {
+		size, reader, err = h.proxy.getPackageCached(
+			r.Context(),
+			logger,
+			manifestDigest,
+			registry.DefaultRepository,
+			imagePath,
+			false,
+			cfg,
+		)
+	}
+
 	if reader != nil {
 		defer reader.Close()
 	}
+
 	if err != nil {
 		if errors.Is(err, registry.ErrPackageNotFound) {
-			http.Error(w, "package not found", http.StatusNotFound)
+			writeHTTPError(w, "package not found", http.StatusNotFound, h.proxy.writeIdleTimeout)
 			return
 		}
+
 		logger.Errorf("get package for %q@%s: %v", imagePath, manifestDigest, err)
-		http.Error(w, "failed to fetch package", http.StatusBadGateway)
+		writeHTTPError(w, "failed to fetch package", http.StatusBadGateway, h.proxy.writeIdleTimeout)
+
 		return
+	}
+
+	_, isFile := reader.(*os.File)
+
+	var (
+		firstChunk []byte
+		firstEOF   bool
+	)
+
+	if r.Method == http.MethodGet && size > 0 && !isFile {
+		firstChunk, firstEOF, err = primeFirstChunk(reader)
+		if err == nil && len(firstChunk) == 0 && firstEOF {
+			err = io.ErrUnexpectedEOF
+		}
+
+		if err != nil {
+			logger.Errorf("get package for %q@%s: %v", imagePath, manifestDigest, err)
+			writeHTTPError(w, "failed to fetch package", http.StatusBadGateway, h.proxy.writeIdleTimeout)
+
+			return
+		}
 	}
 
 	fileBase := imagePath
@@ -872,10 +1256,23 @@ func (h *cliHandler) handlePullImage(w http.ResponseWriter, r *http.Request, ima
 	w.Header().Set("Docker-Content-Digest", manifestDigest)
 
 	if r.Method == http.MethodHead {
+		if err := writeHeadOK(w, h.proxy.writeIdleTimeout); err != nil {
+			logger.Errorf("stream package head for %q@%s: %v", imagePath, manifestDigest, err)
+		}
+
 		return
 	}
 
-	if _, err := io.Copy(w, reader); err != nil {
+	switch {
+	case size == 0:
+		err = writeHeadOK(w, h.proxy.writeIdleTimeout)
+	case isFile:
+		err = copyWithWriteIdleTimeout(w, reader, h.proxy.writeIdleTimeout)
+	default:
+		err = writeStreamWithIdleTimeout(w, firstChunk, firstEOF, reader, h.proxy.writeIdleTimeout)
+	}
+
+	if err != nil {
 		logger.Errorf("stream package for %q@%s: %v", imagePath, manifestDigest, err)
 	}
 }
@@ -1014,7 +1411,7 @@ var packagesRoutes = []struct {
 func (p *Proxy) PackagesHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			writeHTTPError(w, "method not allowed", http.StatusMethodNotAllowed, p.writeIdleTimeout)
 			return
 		}
 
@@ -1023,19 +1420,23 @@ func (p *Proxy) PackagesHandler() http.HandlerFunc {
 			// Don't surface internal parser detail to anonymous clients;
 			// they only need to know the URL didn't parse.
 			p.logger.Warnf("parse packages path %q from %s: %v", r.URL.Path, getRequestIP(r), err)
-			http.Error(w, "bad request", http.StatusBadRequest)
+			writeHTTPError(w, "bad request", http.StatusBadRequest, p.writeIdleTimeout)
+
 			return
 		}
 
 		packagesCfg, err := p.getter.GetPackagesConfig(packageRepositoryName)
 		if err != nil {
 			p.logger.Errorf("get packages config for %q: %v", packageRepositoryName, err)
-			http.Error(w, "package repository not found", http.StatusNotFound)
+			writeHTTPError(w, "package repository not found", http.StatusNotFound, p.writeIdleTimeout)
+
 			return
 		}
+
 		if packagesCfg == nil {
 			p.logger.Errorf("get packages config for %q: nil config", packageRepositoryName)
-			http.Error(w, "package repository not found", http.StatusNotFound)
+			writeHTTPError(w, "package repository not found", http.StatusNotFound, p.writeIdleTimeout)
+
 			return
 		}
 
@@ -1051,7 +1452,7 @@ func (p *Proxy) PackagesHandler() http.HandlerFunc {
 		case packagesMetadataActionGetIcon:
 			p.handleGetIcon(w, r, cfg, packageName, version)
 		default:
-			http.NotFound(w, r)
+			writeHTTPNotFound(w, r, p.writeIdleTimeout)
 		}
 	}
 }
@@ -1069,7 +1470,7 @@ func (p *Proxy) PackagesHandler() http.HandlerFunc {
 // download containing a plain-text error message.
 func (p *Proxy) handleGetIcon(w http.ResponseWriter, r *http.Request, cfg *registry.ClientConfig, packageName, version string) {
 	if cfg == nil {
-		http.Error(w, "registry config unavailable", http.StatusInternalServerError)
+		writeHTTPError(w, "registry config unavailable", http.StatusInternalServerError, p.writeIdleTimeout)
 		return
 	}
 
@@ -1081,6 +1482,7 @@ func (p *Proxy) handleGetIcon(w http.ResponseWriter, r *http.Request, cfg *regis
 		if !ok {
 			return
 		}
+
 		version = resolved
 	}
 
@@ -1107,10 +1509,14 @@ func (p *Proxy) handleGetIcon(w http.ResponseWriter, r *http.Request, cfg *regis
 	w.Header().Set("Docker-Content-Digest", manifestDigest)
 
 	if r.Method == http.MethodHead {
+		if err := writeHeadOK(w, p.writeIdleTimeout); err != nil {
+			p.logger.Errorf("write icon head for %q@%s: %v", imagePath, manifestDigest, err)
+		}
+
 		return
 	}
 
-	if _, err := w.Write(icon); err != nil {
+	if err := writeBytesWithIdleTimeout(w, icon, p.writeIdleTimeout); err != nil {
 		p.logger.Errorf("write icon for %q@%s: %v", imagePath, manifestDigest, err)
 	}
 }
@@ -1121,35 +1527,42 @@ func (p *Proxy) resolveLatestVersion(w http.ResponseWriter, r *http.Request, cfg
 	tags, err := p.registryClient.ListTags(r.Context(), p.logger, cfg, imagePath)
 	if err != nil {
 		if errors.Is(err, registry.ErrPackageNotFound) {
-			http.Error(w, "package not found", http.StatusNotFound)
+			writeHTTPError(w, "package not found", http.StatusNotFound, p.writeIdleTimeout)
 			return "", false
 		}
+
 		p.logger.Errorf("list tags for %q: %v", imagePath, err)
-		http.Error(w, "failed to list tags", http.StatusBadGateway)
+		writeHTTPError(w, "failed to list tags", http.StatusBadGateway, p.writeIdleTimeout)
+
 		return "", false
 	}
+
 	if len(tags) == 0 {
-		http.Error(w, "no tags found", http.StatusNotFound)
+		writeHTTPError(w, "no tags found", http.StatusNotFound, p.writeIdleTimeout)
 		return "", false
 	}
 
 	var latest *semver.Version
+
 	for _, tag := range tags {
 		v, err := semver.NewVersion(tag)
 		if err != nil {
 			continue
 		}
+
 		if latest == nil || latest.LessThan(v) {
 			latest = v
 		}
 	}
+
 	if latest == nil {
-		http.Error(w, "no valid tags found", http.StatusNotFound)
+		writeHTTPError(w, "no valid tags found", http.StatusNotFound, p.writeIdleTimeout)
 		return "", false
 	}
 
 	version := latest.Original()
 	p.logger.Debugf("resolved latest version for %q: %q", imagePath, version)
+
 	return version, true
 }
 
@@ -1157,23 +1570,23 @@ func (p *Proxy) resolveManifestDigest(w http.ResponseWriter, r *http.Request, cf
 	manifestDigest, err := p.registryClient.ResolveTag(r.Context(), p.logger, cfg, imagePath, version, nil)
 	if err != nil {
 		if errors.Is(err, registry.ErrPackageNotFound) {
-			http.Error(w, "tag not found", http.StatusNotFound)
+			writeHTTPError(w, "tag not found", http.StatusNotFound, p.writeIdleTimeout)
 			return "", false
 		}
+
 		p.logger.Errorf("resolve tag %q for %q: %v", version, imagePath, err)
-		http.Error(w, "failed to resolve tag", http.StatusBadGateway)
+		writeHTTPError(w, "failed to resolve tag", http.StatusBadGateway, p.writeIdleTimeout)
+
 		return "", false
 	}
+
 	return manifestDigest, true
 }
 
 func (p *Proxy) fetchIcon(w http.ResponseWriter, r *http.Request, cfg *registry.ClientConfig, imagePath, manifestDigest string) ([]byte, iconCandidate, bool) {
-	_, reader, err := GetPackageCached(
+	_, reader, err := p.getPackageCached(
 		r.Context(),
 		p.logger,
-		p.getter,
-		p.registryClient,
-		p.cache,
 		manifestDigest,
 		cfg.Repository,
 		imagePath,
@@ -1183,13 +1596,16 @@ func (p *Proxy) fetchIcon(w http.ResponseWriter, r *http.Request, cfg *registry.
 	if reader != nil {
 		defer reader.Close()
 	}
+
 	if err != nil {
 		if errors.Is(err, registry.ErrPackageNotFound) {
-			http.Error(w, "package not found", http.StatusNotFound)
+			writeHTTPError(w, "package not found", http.StatusNotFound, p.writeIdleTimeout)
 			return nil, iconCandidate{}, false
 		}
+
 		p.logger.Errorf("get package for %q@%s: %v", imagePath, manifestDigest, err)
-		http.Error(w, "failed to fetch package", http.StatusBadGateway)
+		writeHTTPError(w, "failed to fetch package", http.StatusBadGateway, p.writeIdleTimeout)
+
 		return nil, iconCandidate{}, false
 	}
 
@@ -1202,9 +1618,11 @@ func (p *Proxy) fetchIcon(w http.ResponseWriter, r *http.Request, cfg *registry.
 		// a default icon. The underlying cause is logged for ops; the
 		// client can't usefully distinguish them.
 		p.logger.Warnf("extract icon from package for %q@%s: %v", imagePath, manifestDigest, err)
-		http.Error(w, "icon not found", http.StatusNotFound)
+		writeHTTPError(w, "icon not found", http.StatusNotFound, p.writeIdleTimeout)
+
 		return nil, iconCandidate{}, false
 	}
+
 	return icon, cand, true
 }
 

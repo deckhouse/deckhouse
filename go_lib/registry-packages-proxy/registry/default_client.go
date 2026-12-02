@@ -22,6 +22,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
@@ -38,61 +40,30 @@ import (
 	"github.com/deckhouse/deckhouse/go_lib/registry-packages-proxy/log"
 )
 
+const (
+	defaultMaxIdleConnsPerHost = 32
+	// Exceeds registry-agent's 60s per-target ResponseTimeout (modules/038-registry/.../proxy/server.go)
+	// so the agent can demote a hung mirror and fail over before RPP cancels the request.
+	defaultResponseHeaderTimeout = 90 * time.Second
+	maxCachedTransports          = 16
+)
+
+type transportKey struct {
+	scheme string
+	ca     string
+}
+
 // DefaultClient verifies signatures against the Flant root CA when ClientConfig.SignCheck is enabled.
 type DefaultClient struct {
 	signatureRoots []string
+
+	transportsMu   sync.Mutex
+	transports     map[transportKey]*http.Transport
+	transportOrder []transportKey
 }
 
 func (c *DefaultClient) GetPackage(ctx context.Context, log log.Logger, config *ClientConfig, digest string, path string) (int64, string, io.ReadCloser, error) {
-	repo := config.Repository
-	if path != "" {
-		repo = fmt.Sprintf("%s/%s", repo, path)
-	}
-
-	nameOpts := newNameOptions(config.Scheme)
-	repository, err := name.NewRepository(repo, nameOpts...)
-	if err != nil {
-		return 0, "", nil, err
-	}
-
-	remoteOpts, err := newRemoteOptions(ctx, config)
-	if err != nil {
-		return 0, "", nil, err
-	}
-
-	image, err := remote.Image(
-		repository.Digest(digest),
-		remoteOpts...)
-
-	if err != nil {
-		return 0, "", nil, mapTransportError(log, err)
-	}
-
-	manifest, err := image.Manifest()
-	if err != nil {
-		return 0, "", nil, err
-	}
-
-	// Verify image signature
-	if config.SignCheck {
-		log.Infof("verify image signature: %s %s", path, digest)
-
-		if err := ddk.VerifyImageManifestSignature(ctx, c.trustedRoots(), manifest); err != nil {
-			return 0, "", nil, fmt.Errorf("%w: %s@%s: %w", ErrSignatureVerification, repo, digest, err)
-		}
-	}
-
-	layer, err := selectImageLayer(image, config.FlattenLayers)
-	if err != nil {
-		return 0, "", nil, err
-	}
-
-	size, err := layer.Size()
-	if err != nil {
-		return 0, "", nil, err
-	}
-
-	hash, err := layer.Digest()
+	layer, size, layerDigest, err := c.fetchPackageLayer(ctx, log, config, digest, path)
 	if err != nil {
 		return 0, "", nil, err
 	}
@@ -102,7 +73,76 @@ func (c *DefaultClient) GetPackage(ctx context.Context, log log.Logger, config *
 		return 0, "", nil, err
 	}
 
-	return size, hash.Hex, reader, nil
+	return size, layerDigest, reader, nil
+}
+
+// HeadPackage resolves package metadata (layer size and digest) from the manifest
+// without issuing a blob GET request.
+func (c *DefaultClient) HeadPackage(ctx context.Context, log log.Logger, config *ClientConfig, digest string, path string) (int64, string, error) {
+	_, size, layerDigest, err := c.fetchPackageLayer(ctx, log, config, digest, path)
+	if err != nil {
+		return 0, "", err
+	}
+
+	return size, layerDigest, nil
+}
+
+func (c *DefaultClient) fetchPackageLayer(ctx context.Context, log log.Logger, config *ClientConfig, digest string, path string) (v1.Layer, int64, string, error) {
+	repo := config.Repository
+	if path != "" {
+		repo = fmt.Sprintf("%s/%s", repo, path)
+	}
+
+	nameOpts := newNameOptions(config.Scheme)
+
+	repository, err := name.NewRepository(repo, nameOpts...)
+	if err != nil {
+		return nil, 0, "", err
+	}
+
+	remoteOpts, err := c.newRemoteOptions(ctx, config)
+	if err != nil {
+		return nil, 0, "", err
+	}
+
+	image, err := remote.Image(repository.Digest(digest), remoteOpts...)
+	if err != nil {
+		return nil, 0, "", mapTransportError(log, err)
+	}
+
+	manifest, err := image.Manifest()
+	if err != nil {
+		return nil, 0, "", err
+	}
+
+	if config.SignCheck {
+		log.Infof("verify image signature: %s %s", path, digest)
+
+		if err := ddk.VerifyImageManifestSignature(ctx, c.trustedRoots(), manifest); err != nil {
+			return nil, 0, "", fmt.Errorf("%w: %s@%s: %w", ErrSignatureVerification, repo, digest, err)
+		}
+	}
+
+	layer, err := selectImageLayer(image, config.FlattenLayers)
+	if err != nil {
+		return nil, 0, "", err
+	}
+
+	size, err := layer.Size()
+	if err != nil {
+		return nil, 0, "", err
+	}
+
+	if size < 0 {
+		return nil, 0, "", fmt.Errorf("invalid negative layer size %d", size)
+	}
+
+	hash, err := layer.Digest()
+	if err != nil {
+		return nil, 0, "", err
+	}
+
+	return layer, size, hash.Hex, nil
 }
 
 func (c *DefaultClient) trustedRoots() []string {
@@ -148,7 +188,7 @@ func (c *DefaultClient) ResolveTag(ctx context.Context, log log.Logger, config *
 		return "", err
 	}
 
-	remoteOpts, err := newRemoteOptions(ctx, config)
+	remoteOpts, err := c.newRemoteOptions(ctx, config)
 	if err != nil {
 		return "", err
 	}
@@ -217,7 +257,7 @@ func (c *DefaultClient) GetRawManifest(ctx context.Context, log log.Logger, conf
 		return nil, "", err
 	}
 
-	remoteOpts, err := newRemoteOptions(ctx, config)
+	remoteOpts, err := c.newRemoteOptions(ctx, config)
 	if err != nil {
 		return nil, "", err
 	}
@@ -247,7 +287,7 @@ func (c *DefaultClient) ListTags(ctx context.Context, log log.Logger, config *Cl
 		return nil, err
 	}
 
-	remoteOpts, err := newRemoteOptions(ctx, config)
+	remoteOpts, err := c.newRemoteOptions(ctx, config)
 	if err != nil {
 		return nil, err
 	}
@@ -286,26 +326,10 @@ func newNameOptions(scheme string) []name.Option {
 	return opts
 }
 
-func newRemoteOptions(ctx context.Context, config *ClientConfig) ([]remote.Option, error) {
-	httpTransport := http.DefaultTransport.(*http.Transport).Clone()
-
-	if config.CA != "" {
-		certPool, err := x509.SystemCertPool()
-		if err != nil {
-			return nil, fmt.Errorf("failed to load system cert pool: %w", err)
-		}
-
-		certPool.AppendCertsFromPEM([]byte(config.CA))
-
-		httpTransport.TLSClientConfig = &tls.Config{
-			RootCAs: certPool,
-		}
-	}
-
-	if strings.ToLower(config.Scheme) == "http" {
-		httpTransport.TLSClientConfig = &tls.Config{
-			InsecureSkipVerify: true,
-		}
+func (c *DefaultClient) newRemoteOptions(ctx context.Context, config *ClientConfig) ([]remote.Option, error) {
+	httpTransport, err := c.transportFor(config)
+	if err != nil {
+		return nil, err
 	}
 
 	options := []remote.Option{
@@ -320,4 +344,97 @@ func newRemoteOptions(ctx context.Context, config *ClientConfig) ([]remote.Optio
 	}
 
 	return options, nil
+}
+
+func (c *DefaultClient) transportFor(config *ClientConfig) (*http.Transport, error) {
+	key := transportKey{
+		scheme: strings.ToLower(config.Scheme),
+		ca:     config.CA,
+	}
+
+	c.transportsMu.Lock()
+	if tr, ok := c.transports[key]; ok {
+		c.touchTransportLocked(key)
+		c.transportsMu.Unlock()
+
+		return tr, nil
+	}
+	c.transportsMu.Unlock()
+
+	tr, err := buildHTTPTransport(key)
+	if err != nil {
+		return nil, err
+	}
+
+	var evicted *http.Transport
+
+	c.transportsMu.Lock()
+	if existing, ok := c.transports[key]; ok {
+		c.touchTransportLocked(key)
+		c.transportsMu.Unlock()
+		tr.CloseIdleConnections()
+
+		return existing, nil
+	}
+
+	if c.transports == nil {
+		c.transports = make(map[transportKey]*http.Transport)
+	}
+
+	if len(c.transports) >= maxCachedTransports && len(c.transportOrder) > 0 {
+		oldest := c.transportOrder[0]
+		c.transportOrder = c.transportOrder[1:]
+		evicted = c.transports[oldest]
+		delete(c.transports, oldest)
+	}
+
+	c.transports[key] = tr
+	c.transportOrder = append(c.transportOrder, key)
+	c.transportsMu.Unlock()
+
+	if evicted != nil {
+		evicted.CloseIdleConnections()
+	}
+
+	return tr, nil
+}
+
+func (c *DefaultClient) touchTransportLocked(key transportKey) {
+	for i, k := range c.transportOrder {
+		if k != key {
+			continue
+		}
+
+		copy(c.transportOrder[i:], c.transportOrder[i+1:])
+		c.transportOrder[len(c.transportOrder)-1] = key
+
+		return
+	}
+}
+
+func buildHTTPTransport(key transportKey) (*http.Transport, error) {
+	httpTransport := http.DefaultTransport.(*http.Transport).Clone()
+	httpTransport.MaxIdleConnsPerHost = defaultMaxIdleConnsPerHost
+	httpTransport.ResponseHeaderTimeout = defaultResponseHeaderTimeout
+
+	if key.ca != "" {
+		certPool, err := x509.SystemCertPool()
+		if err != nil {
+			return nil, fmt.Errorf("failed to load system cert pool: %w", err)
+		}
+
+		certPool.AppendCertsFromPEM([]byte(key.ca))
+
+		httpTransport.TLSClientConfig = &tls.Config{
+			RootCAs: certPool,
+		}
+	}
+
+	if key.scheme == "http" {
+		httpTransport.TLSClientConfig = &tls.Config{
+			InsecureSkipVerify: true,
+		}
+	}
+
+	return httpTransport, nil
 }

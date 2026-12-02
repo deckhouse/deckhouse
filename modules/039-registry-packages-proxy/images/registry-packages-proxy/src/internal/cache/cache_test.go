@@ -121,6 +121,201 @@ func TestGetEntryDeletedWhileHashingReleasesLock(t *testing.T) {
 	c.Unlock()
 }
 
+func TestAdoptFileMovesSpoolIntoCacheWithoutCopying(t *testing.T) {
+	c := newTestCache(t, 1<<30)
+	content := bytes.Repeat([]byte("adopted-layer"), 1024)
+	layerDigest := layerOf(content)
+
+	require.NoError(t, os.MkdirAll(c.TempDir(), 0o755))
+
+	tmpFile, err := os.CreateTemp(c.TempDir(), "rpp-flight-*")
+	require.NoError(t, err)
+
+	_, err = tmpFile.Write(content)
+	require.NoError(t, err)
+
+	srcInfo, err := tmpFile.Stat()
+	require.NoError(t, err)
+	require.NoError(t, tmpFile.Close())
+
+	adopted, err := c.AdoptFile("sha256:adopted", layerDigest, tmpFile.Name(), int64(len(content)), layerDigest)
+	require.NoError(t, err)
+	require.True(t, adopted)
+	require.NoFileExists(t, tmpFile.Name())
+
+	dstInfo, err := os.Stat(c.layerDigestToPath(layerDigest))
+	require.NoError(t, err)
+	require.True(t, os.SameFile(srcInfo, dstInfo), "AdoptFile must rename the spool inode rather than copying")
+
+	size, reader, err := c.Get("sha256:adopted")
+	require.NoError(t, err)
+
+	defer func() { _ = reader.Close() }()
+
+	got, err := io.ReadAll(reader)
+	require.NoError(t, err)
+	require.Equal(t, int64(len(content)), size)
+	require.Equal(t, content, got)
+
+	// Adopting the same layer under a second key reuses the physical file without double-counting CacheSize.
+	tmpFile2, err := os.CreateTemp(c.TempDir(), "rpp-flight-*")
+	require.NoError(t, err)
+
+	_, err = tmpFile2.Write(content)
+	require.NoError(t, err)
+	require.NoError(t, tmpFile2.Close())
+
+	adoptedSecond, err := c.AdoptFile("verified:sha256:adopted", layerDigest, tmpFile2.Name(), int64(len(content)), layerDigest)
+	require.NoError(t, err)
+	require.False(t, adoptedSecond)
+
+	reg := prometheus.NewRegistry()
+	require.NoError(t, reg.Register(c.metrics.CacheSize))
+
+	mfs, err := reg.Gather()
+	require.NoError(t, err)
+	require.Len(t, mfs, 1)
+	require.InDelta(t, float64(len(content)), mfs[0].GetMetric()[0].GetGauge().GetValue(), 0)
+}
+
+func TestAdoptFileRepairsCorruptedSharedLayer(t *testing.T) {
+	c := newTestCache(t, 1<<30)
+	content := bytes.Repeat([]byte("healthy-shared-layer"), 256)
+	layerDigest := layerOf(content)
+
+	require.NoError(t, os.MkdirAll(c.TempDir(), 0o755))
+
+	writeSpool := func() string {
+		f, err := os.CreateTemp(c.TempDir(), "rpp-flight-*")
+		require.NoError(t, err)
+
+		_, err = f.Write(content)
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+
+		return f.Name()
+	}
+
+	adopted1, err := c.AdoptFile("sha256:shared", layerDigest, writeSpool(), int64(len(content)), layerDigest)
+	require.NoError(t, err)
+	require.True(t, adopted1)
+
+	spool2 := writeSpool()
+	adopted2, err := c.AdoptFile("verified:sha256:shared", layerDigest, spool2, int64(len(content)), layerDigest)
+	require.NoError(t, err)
+	require.False(t, adopted2)
+	require.NoError(t, os.Remove(spool2))
+
+	// Corrupt the physical layer on disk and trigger Get on only the first key.
+	corrupted := bytes.Repeat([]byte("X"), len(content))
+	require.NoError(t, os.WriteFile(c.layerDigestToPath(layerDigest), corrupted, 0o600))
+
+	_, _, err = c.Get("sha256:shared")
+	require.ErrorIs(t, err, cache.ErrEntryNotFound)
+
+	// Re-adopting the verified spool must replace the corrupted physical file without double-counting CacheSize.
+	adoptedRepair, err := c.AdoptFile("sha256:shared", layerDigest, writeSpool(), int64(len(content)), layerDigest)
+	require.NoError(t, err)
+	require.True(t, adoptedRepair)
+
+	for _, key := range []string{"sha256:shared", "verified:sha256:shared"} {
+		size, reader, getErr := c.Get(key)
+		require.NoError(t, getErr)
+
+		got, readErr := io.ReadAll(reader)
+		require.NoError(t, reader.Close())
+		require.NoError(t, readErr)
+		require.Equal(t, int64(len(content)), size)
+		require.Equal(t, content, got)
+	}
+
+	reg := prometheus.NewRegistry()
+	require.NoError(t, reg.Register(c.metrics.CacheSize))
+
+	mfs, err := reg.Gather()
+	require.NoError(t, err)
+	require.Len(t, mfs, 1)
+	require.InDelta(t, float64(len(content)), mfs[0].GetMetric()[0].GetGauge().GetValue(), 0)
+
+	// Corrupt again and mark BOTH keys corrupted before repairing: CacheSize must still remain single-counted.
+	require.NoError(t, os.WriteFile(c.layerDigestToPath(layerDigest), corrupted, 0o600))
+
+	_, _, err = c.Get("sha256:shared")
+	require.ErrorIs(t, err, cache.ErrEntryNotFound)
+	_, _, err = c.Get("verified:sha256:shared")
+	require.ErrorIs(t, err, cache.ErrEntryNotFound)
+
+	adoptedRepairAll, err := c.AdoptFile("sha256:shared", layerDigest, writeSpool(), int64(len(content)), layerDigest)
+	require.NoError(t, err)
+	require.True(t, adoptedRepairAll)
+
+	mfs, err = reg.Gather()
+	require.NoError(t, err)
+	require.Len(t, mfs, 1)
+	require.InDelta(t, float64(len(content)), mfs[0].GetMetric()[0].GetGauge().GetValue(), 0)
+}
+
+func TestAdoptFileRepairsCorruptedSingleKeyWithoutDoubleCountingCacheSize(t *testing.T) {
+	c := newTestCache(t, 1<<30)
+	content := []byte("abc")
+	layerDigest := layerOf(content)
+
+	require.NoError(t, os.MkdirAll(c.TempDir(), 0o755))
+
+	writeSpool := func() string {
+		f, err := os.CreateTemp(c.TempDir(), "rpp-flight-*")
+		require.NoError(t, err)
+
+		_, err = f.Write(content)
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+
+		return f.Name()
+	}
+
+	adopted, err := c.AdoptFile("sha256:single", layerDigest, writeSpool(), int64(len(content)), layerDigest)
+	require.NoError(t, err)
+	require.True(t, adopted)
+
+	require.NoError(t, os.WriteFile(c.layerDigestToPath(layerDigest), []byte("bad"), 0o600))
+
+	_, _, err = c.Get("sha256:single")
+	require.ErrorIs(t, err, cache.ErrEntryNotFound)
+
+	repaired, err := c.AdoptFile("sha256:single", layerDigest, writeSpool(), int64(len(content)), layerDigest)
+	require.NoError(t, err)
+	require.True(t, repaired)
+
+	reg := prometheus.NewRegistry()
+	require.NoError(t, reg.Register(c.metrics.CacheSize))
+
+	mfs, err := reg.Gather()
+	require.NoError(t, err)
+	require.Len(t, mfs, 1)
+	require.InDelta(t, float64(len(content)), mfs[0].GetMetric()[0].GetGauge().GetValue(), 0)
+}
+
+func TestAdoptFileRejectsHashMismatch(t *testing.T) {
+	c := newTestCache(t, 1<<30)
+	content := []byte("expected")
+	layerDigest := layerOf(content)
+
+	require.NoError(t, os.MkdirAll(c.TempDir(), 0o755))
+
+	tmpFile, err := os.CreateTemp(c.TempDir(), "rpp-flight-*")
+	require.NoError(t, err)
+
+	_, err = tmpFile.Write([]byte("tampered"))
+	require.NoError(t, err)
+	require.NoError(t, tmpFile.Close())
+
+	adopted, err := c.AdoptFile("sha256:bad", layerDigest, tmpFile.Name(), int64(len("tampered")), layerOf([]byte("tampered")))
+	require.Error(t, err)
+	require.False(t, adopted)
+	require.FileExists(t, tmpFile.Name())
+	require.NoFileExists(t, c.layerDigestToPath(layerDigest))
+}
+
 func TestSetConcurrentDigestsSharingLayer(t *testing.T) {
 	c := newTestCache(t, 1<<30)
 	content := bytes.Repeat([]byte("layer"), 64<<10)

@@ -15,20 +15,36 @@
 package app
 
 import (
+	"errors"
 	"net/http"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
+const defaultHandlerWriteTimeout = 60 * time.Second
+
 func BuildServer() *http.Server {
 	server := &http.Server{
-		ReadTimeout:  30 * time.Second,
-		WriteTimeout: 300 * time.Second,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
-	http.Handle("/metrics", promhttp.Handler())
-	http.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok")) })
+	http.Handle("/metrics", withWriteDeadline(promhttp.Handler(), defaultHandlerWriteTimeout))
+	http.Handle("/healthz", withWriteDeadline(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("ok"))
+	}), defaultHandlerWriteTimeout))
 
 	return server
+}
+
+func withWriteDeadline(next http.Handler, timeout time.Duration) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
 }

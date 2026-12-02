@@ -70,6 +70,10 @@ func NewCache(logger *log.Logger, root string, retentionSize uint64, metrics *Me
 	return c
 }
 
+func (c *Cache) TempDir() string {
+	return c.tmpDir()
+}
+
 func (c *Cache) Get(digest string) (int64, io.ReadCloser, error) {
 	// check if cache entry exists
 	entry, ok := c.storageGetOK(digest)
@@ -115,6 +119,89 @@ func (c *Cache) markCorrupted(digest string, layerDigest string) {
 	if entry, ok := c.storage[digest]; ok && entry.layerDigest == layerDigest {
 		entry.isCorrupted = true
 	}
+}
+
+func (c *Cache) AdoptFile(digest string, layerDigest string, tmpPath string, size int64, sha256Hex string) (bool, error) {
+	if digest == "" || layerDigest == "" {
+		return false, nil
+	}
+
+	if _, ok := c.storageGetOK(digest); ok {
+		return false, nil
+	}
+
+	if sha256Hex != layerDigest {
+		return false, errors.Errorf("content of layer %s has sha256 %s", layerDigest, sha256Hex)
+	}
+
+	if !c.startFill(layerDigest) {
+		return false, nil
+	}
+	defer c.finishFill(layerDigest)
+
+	path := c.layerDigestToPath(layerDigest)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil && !os.IsExist(err) {
+		return false, err
+	}
+
+	c.Lock()
+	defer c.Unlock()
+
+	existing, hasEntry := c.storage[digest]
+	if hasEntry && !existing.isCorrupted {
+		return false, nil
+	}
+
+	layerAccounted := false
+	layerCorrupted := hasEntry && existing.isCorrupted
+
+	for _, entry := range c.storage {
+		if entry.layerDigest != layerDigest {
+			continue
+		}
+
+		layerAccounted = true
+
+		if entry.isCorrupted {
+			layerCorrupted = true
+		}
+	}
+
+	if layerAccounted && !layerCorrupted {
+		if _, err := os.Stat(path); err == nil {
+			c.storage[digest] = &CacheEntry{
+				lastAccessTime: time.Now(),
+				layerDigest:    layerDigest,
+				isCorrupted:    false,
+			}
+
+			return false, nil
+		}
+	}
+
+	if err := os.Rename(tmpPath, path); err != nil {
+		return false, err
+	}
+
+	c.logger.Info("wrote file with digest to the cache dir", slog.String("digest", digest), slog.String("path", path), slog.Int64("size", size))
+
+	for _, entry := range c.storage {
+		if entry.layerDigest == layerDigest && entry.isCorrupted {
+			entry.isCorrupted = false
+		}
+	}
+
+	c.storage[digest] = &CacheEntry{
+		lastAccessTime: time.Now(),
+		layerDigest:    layerDigest,
+		isCorrupted:    false,
+	}
+
+	if !layerAccounted {
+		c.metrics.CacheSize.Add(float64(size))
+	}
+
+	return true, nil
 }
 
 func (c *Cache) touch(digest string) {
