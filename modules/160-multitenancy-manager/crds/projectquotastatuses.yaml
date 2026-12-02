@@ -148,7 +148,9 @@ spec:
                       `caBundle` is not the CA of the ledger certificate), `WebhookMisconfigured` (that webhook is
                       changed so that writes of `d8-project-quota` do not reach the ledger), `WebhookNotCalled` (some
                       API server admits objects without calling that webhook), `KeyNotAdmitted` (a ResourceQuota does not accept a key or a value of
-                      the quota, so `d8-project-quota` leaves it out),
+                      the quota, so `d8-project-quota` leaves it out), `NotCalculated` (kube-controller-manager has not
+                      calculated `d8-project-quota` of a namespace for 5 minutes, and the namespace accepts objects without
+                      the quota until it is calculated),
                       `KeyNotServed` (nothing counts a key: the API server does not serve the resource
                       of a `count/` key yet, or the module that serves the resources of a key is disabled) or
                       `KeyRollout` (the `d8-project-quota` ResourceQuota of some namespace is not there or not

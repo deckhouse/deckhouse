@@ -56,6 +56,10 @@ const (
 	// ProjectQuotaReasonKeyNotAdmitted: the API server does not accept some keys or values of the quota
 	// in a ResourceQuota, so the d8-project-quota ResourceQuota objects leave them out.
 	ProjectQuotaReasonKeyNotAdmitted = "KeyNotAdmitted"
+	// ProjectQuotaReasonNotCalculated: kube-controller-manager has not calculated the d8-project-quota
+	// ResourceQuota of some namespaces for CalculationTimeout, and the quota does not hold their objects
+	// back until it does.
+	ProjectQuotaReasonNotCalculated = "NotCalculated"
 )
 
 // Reasons of the Exceeded condition.

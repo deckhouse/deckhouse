@@ -76,7 +76,9 @@ spec:
                       сертификата счётчика), `WebhookMisconfigured` (вебхук изменён так, что записи `d8-project-quota`
                       не доходят до счётчика), `WebhookNotCalled` (какой-то API-сервер допускает объекты, не вызывая
                       этот вебхук), `KeyNotAdmitted` (ResourceQuota не принимает ключ или значение квоты, поэтому
-                      `d8-project-quota` создаётся без него),
+                      `d8-project-quota` создаётся без него), `NotCalculated` (kube-controller-manager 5 минут не
+                      рассчитывает `d8-project-quota` неймспейса, и неймспейс принимает объекты без квоты, пока она не
+                      рассчитана),
                       `KeyNotServed` (какой-то ключ
                       ничего не считает: API-сервер ещё не обслуживает ресурс ключа `count/` или модуль, который
                       обслуживает ресурсы ключа, выключен) или `KeyRollout` (ResourceQuota `d8-project-quota`

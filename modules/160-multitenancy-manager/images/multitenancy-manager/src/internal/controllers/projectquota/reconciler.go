@@ -80,6 +80,11 @@ var (
 		Name: "d8_multitenancy_project_quota_enforcement",
 		Help: "1 for how the project quota applies: Enforce; NotSupported where Deckhouse does not manage the control plane; Suspended by the quota-ledger-suspend ConfigMap; WebhookMissing when the webhook of the ledger is missing or does not trust its certificate; WebhookMisconfigured when it is changed so that writes do not reach the ledger. Exported by the replica of the controller that leads.",
 	}, []string{"mode"})
+	// notCalculatedNamespaces is a vector so that a project with every quota calculated exports no series.
+	notCalculatedNamespaces = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "d8_multitenancy_project_quota_not_calculated_namespaces",
+		Help: "Number of project namespaces where kube-controller-manager has not calculated d8-project-quota for 5 minutes.",
+	}, []string{"project"})
 	// quotaCount is a vector without labels so that the replica that does not lead exports no series
 	// rather than a zero.
 	quotaCount = prometheus.NewGaugeVec(prometheus.GaugeOpts{
@@ -93,7 +98,7 @@ var (
 )
 
 func init() {
-	metrics.Registry.MustRegister(quotaState, enforcementMode, quotaCount, overshoots)
+	metrics.Registry.MustRegister(quotaState, enforcementMode, quotaCount, notCalculatedNamespaces, overshoots)
 }
 
 // Reconciler keeps the ResourceQuota objects, the namespace labels and the status of a ProjectQuotaStatus.
@@ -224,6 +229,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 
 	desired := r.desiredStatus(pq, cfg, hard, namespaces, refused, notServed, notCounted)
 	r.publishState(pq.Name, desired.Conditions)
+	publishNotCalculated(pq.Name, namespaces)
 	leftOut := quota.RefusedKeys(refused, namespaces)
 
 	now := r.now()
@@ -249,6 +255,12 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 	after := recheckInterval
 	if wait > 0 && wait < after {
 		after = wait
+	}
+	// an uncalculated quota is let go at its deadline rather than at the next recheck
+	for _, ns := range namespaces {
+		if until := ns.CalculationDeadline.Sub(now); !ns.CalculationDeadline.IsZero() && until < after {
+			after = max(until, time.Second)
+		}
 	}
 	return reconcile.Result{RequeueAfter: after}, nil
 }
@@ -388,6 +400,10 @@ func (r *Reconciler) reconcileNamespace(ctx context.Context, pq *v1alpha1.Projec
 	found.Used = rq.Status.Used.DeepCopy()
 	// the quota is calculated for the limits it holds: the ones the API server refused never will be
 	found.Calculated = quota.Calculated(rq, applied)
+	found.NotCalculated = !found.Calculated && rq.Annotations[quota.NotCalculatedAnnotation] == "true"
+	if !found.Calculated && !found.NotCalculated && len(applied) > 0 && len(rq.Status.Hard) == 0 {
+		found.CalculationDeadline = hardSetAt(rq).Add(quota.CalculationTimeout)
+	}
 	// the webhooks of the families select the namespace before it turns enforced: the pending guard
 	// holds the creates until then, and an object made between the two labels would not be checked
 	if err := r.ensureFamilyLabel(ctx, ns, quota.VMLabel, plan.vm.label); err != nil {
@@ -396,7 +412,8 @@ func (r *Reconciler) reconcileNamespace(ctx context.Context, pq *v1alpha1.Projec
 	if err := r.ensureFamilyLabel(ctx, ns, quota.LBLabel, plan.lb.label); err != nil {
 		return found, err
 	}
-	if found.Labelled, err = r.ensureLabel(ctx, ns, found.Calculated); err != nil {
+	// a namespace whose quota is let go is not held pending either
+	if found.Labelled, err = r.ensureLabel(ctx, ns, found.Calculated || found.NotCalculated); err != nil {
 		return found, err
 	}
 	if found.Used == nil {
@@ -532,8 +549,15 @@ func (r *Reconciler) ensureResourceQuota(ctx context.Context, pq *v1alpha1.Proje
 	return rq, reduced, refused, nil
 }
 
-// upsertResourceQuota writes the limits, the labels and the owners of d8-project-quota.
+// upsertResourceQuota writes the limits, the labels, the annotations and the owners of
+// d8-project-quota. It stamps HardSetAtAnnotation when the limits change, and sets
+// NotCalculatedAnnotation once the quota has stayed uncalculated for CalculationTimeout since then:
+// the guard policy refuses the objects the quota counts while status.hard is empty, and a stalled
+// resource quota controller would hold them for good. The annotation stays while status.hard is empty,
+// a change of the limits in the meantime included, and goes once kube-controller-manager calculates
+// the quota, which puts the guard back.
 func (r *Reconciler) upsertResourceQuota(ctx context.Context, pq *v1alpha1.ProjectQuotaStatus, rq *corev1.ResourceQuota, hard corev1.ResourceList) error {
+	now := r.now()
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, rq, func() error {
 		if rq.Labels == nil {
 			rq.Labels = map[string]string{}
@@ -543,7 +567,19 @@ func (r *Reconciler) upsertResourceQuota(ctx context.Context, pq *v1alpha1.Proje
 			v1alpha3.ResourceLabelProject:   pq.Name,
 			v1alpha3.ResourceLabelManagedBy: v1alpha3.ManagedByController,
 		})
+		if rq.Annotations == nil {
+			rq.Annotations = map[string]string{}
+		}
+		if !sameLimits(rq.Spec.Hard, hard) {
+			rq.Annotations[quota.HardSetAtAnnotation] = now.UTC().Format(time.RFC3339)
+		}
 		rq.Spec.Hard = hard.DeepCopy()
+		switch {
+		case len(rq.Status.Hard) > 0:
+			delete(rq.Annotations, quota.NotCalculatedAnnotation)
+		case len(hard) > 0 && !now.Before(hardSetAt(rq).Add(quota.CalculationTimeout)):
+			rq.Annotations[quota.NotCalculatedAnnotation] = "true"
+		}
 		// The ProjectQuotaStatus does not own the quota: the garbage collector would delete it, also in a
 		// foreground deletion, while the namespace still carries the label that binds the guard to it.
 		// release() takes the label off and then deletes the quota, held by the finalizer of the
@@ -554,6 +590,45 @@ func (r *Reconciler) upsertResourceQuota(ctx context.Context, pq *v1alpha1.Proje
 		return nil
 	})
 	return err
+}
+
+// sameLimits reports whether two sets of limits hold the same keys with the same values.
+func sameLimits(a, b corev1.ResourceList) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for key, value := range a {
+		other, ok := b[key]
+		if !ok || other.Cmp(value) != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// hardSetAt is when the limits of d8-project-quota were last set: HardSetAtAnnotation, or the creation
+// of a quota an earlier release made.
+func hardSetAt(rq *corev1.ResourceQuota) time.Time {
+	if at, err := time.Parse(time.RFC3339, rq.Annotations[quota.HardSetAtAnnotation]); err == nil {
+		return at
+	}
+	return rq.CreationTimestamp.Time
+}
+
+// publishNotCalculated exports the number of the namespaces of a project let go because their quota
+// is not calculated, and drops the series when there are none.
+func publishNotCalculated(project string, namespaces []quota.Namespace) {
+	count := 0
+	for _, ns := range namespaces {
+		if ns.NotCalculated {
+			count++
+		}
+	}
+	if count == 0 {
+		notCalculatedNamespaces.DeleteLabelValues(project)
+		return
+	}
+	notCalculatedNamespaces.WithLabelValues(project).Set(float64(count))
 }
 
 // hardFieldPrefix starts the field of a limit in the causes of an invalid ResourceQuota:
@@ -866,6 +941,7 @@ func (r *Reconciler) forget(name string) {
 	delete(r.lastWithin, name)
 	quotaCount.WithLabelValues().Set(float64(len(r.known)))
 	quotaState.DeletePartialMatch(prometheus.Labels{"project": name})
+	notCalculatedNamespaces.DeleteLabelValues(name)
 }
 
 // deletionStarted passes the update of an object that is being deleted: the release of a ProjectQuotaStatus

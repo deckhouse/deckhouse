@@ -233,6 +233,14 @@ var _ = Describe("Module :: multitenancy-manager :: helm template :: project quo
 					params: quotaParams(map[string]any{"count/configmaps": "5"}, false, false), allowed: true},
 				{name: "a review", attrs: create(schema.GroupVersionResource{Group: "authorization.k8s.io", Version: "v1", Resource: "localsubjectaccessreviews"}, "", projectAdministrator),
 					params: pending, allowed: true},
+				// kube-controller-manager has not calculated the quota for five minutes, and the controller
+				// let the namespace go; the scopes still hold
+				{name: "a pod under a quota marked not calculated", attrs: create(core("pods"), "web", projectAdministrator), params: notCalculated(pending, "true"),
+					allowed: true},
+				{name: "a pod under a quota marked otherwise", attrs: create(core("pods"), "web", projectAdministrator), params: notCalculated(pending, "false"),
+					contains: "not calculated"},
+				{name: "a pod under a quota with scopes marked not calculated", attrs: create(core("pods"), "web", projectAdministrator),
+					params: notCalculated(quotaParams(map[string]any{"pods": "10"}, false, true), "true"), contains: "scopes"},
 			}
 			for _, tc := range cases {
 				allowed, message, err := policy.admitWithParams(tc.attrs, nil, tc.params)
@@ -259,6 +267,10 @@ var _ = Describe("Module :: multitenancy-manager :: helm template :: project quo
 				{name: "kube-controller-manager without a service account for each controller deletes it with the namespace",
 					attrs: quotaWrite(admission.Delete, "d8-project-quota", "system:kube-controller-manager", nil), allowed: true},
 				{name: "a quota of a project administrator", attrs: quotaWrite(admission.Create, "team-limits", projectAdministrator, map[string]any{"pods": "5"}), allowed: true},
+				// the mark the guard reads is the controller's alone
+				{name: "a user marks d8-project-quota not calculated", attrs: markNotCalculated("d8-project-quota", projectAdministrator)},
+				{name: "a cluster administrator marks d8-project-quota not calculated", attrs: markNotCalculated("d8-project-quota", "admin@example.com")},
+				{name: "the controller marks d8-project-quota not calculated", attrs: markNotCalculated("d8-project-quota", controllerServiceAccount), allowed: true},
 				{name: "a quota that limits resourcequotas", attrs: quotaWrite(admission.Create, "team-limits", projectAdministrator, map[string]any{"resourcequotas": "1"})},
 				{name: "a quota that limits count/resourcequotas", attrs: quotaWrite(admission.Create, "team-limits", projectAdministrator,
 					map[string]any{"count/resourcequotas": "1"})},
@@ -404,6 +416,22 @@ func quotaParamsWithStatus(hard, calculated map[string]any) runtime.Object {
 		"apiVersion": "v1", "kind": "ResourceQuota", "metadata": map[string]any{"name": "d8-project-quota", "namespace": "team"},
 		"spec": map[string]any{"hard": hard}, "status": map[string]any{"hard": calculated},
 	}}
+}
+
+// notCalculated is the quota with the projects.deckhouse.io/quota-not-calculated annotation of the value.
+func notCalculated(params runtime.Object, value string) runtime.Object {
+	marked := params.(*unstructured.Unstructured).DeepCopy()
+	marked.SetAnnotations(map[string]string{"projects.deckhouse.io/quota-not-calculated": value})
+	return marked
+}
+
+// markNotCalculated is an update of the quota of the team namespace that sets the
+// projects.deckhouse.io/quota-not-calculated annotation.
+func markNotCalculated(name, username string) admission.Attributes {
+	return write(core("resourcequotas"), "", admission.Update, "team", name, username, map[string]any{
+		"metadata": map[string]any{"annotations": map[string]any{"projects.deckhouse.io/quota-not-calculated": "true"}},
+		"spec":     map[string]any{"hard": map[string]any{"pods": "10"}},
+	})
 }
 
 // write is a request for an object of the resource; content is the rest of the object, and a nil one

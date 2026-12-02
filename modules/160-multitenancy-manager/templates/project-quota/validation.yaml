@@ -16,7 +16,9 @@
 #
 # The guard of a pending namespace refuses every other create: the window is the few seconds between
 # the namespace and its calculated quota. It takes no parameter, so the writers it leaves out pass
-# whatever state the quota is in.
+# whatever state the quota is in. A quota that kube-controller-manager has not calculated for five
+# minutes does not hold its namespace: the controller marks it projects.deckhouse.io/quota-not-calculated
+# and labels the namespace enforced.
 apiVersion: {{ include "helm_lib_get_api_version_by_kind" (list . "ValidatingAdmissionPolicy") }}
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -49,6 +51,9 @@ spec:
 # to a quota that is calculated already is not held: the quota plugin of the API server does not count
 # it until the controller has calculated it, and holding every create of the project until then would
 # cost more than the gap; the Enforced condition of the ProjectQuotaStatus says KeyRollout meanwhile. A
+# quota the controller marks projects.deckhouse.io/quota-not-calculated, as kube-controller-manager has
+# not calculated it for five minutes, does not hold the objects it counts either: the quota plugin of
+# the API server does not count them until the quota is calculated, and the mark goes then. A
 # missing quota refuses every create but the objects the match constraints leave out, the quota among
 # them (parameterNotFoundAction: Deny: the API server looks the parameter up before it evaluates the
 # match conditions, so the writers they leave out are refused too); the controller labels the namespace
@@ -84,7 +89,10 @@ spec:
     - expression: '!variables.counted || (!has(params.spec.scopes) && !has(params.spec.scopeSelector))'
       reason: Forbidden
       message: 'The d8-project-quota ResourceQuota of this namespace has scopes, so it does not count every object. The multitenancy-manager controller replaces it; retry in a few seconds.'
-    - expression: '!variables.counted || (has(params.status) && has(params.status.hard) && size(params.status.hard) > 0)'
+    - expression: >-
+        !variables.counted || (has(params.status) && has(params.status.hard) && size(params.status.hard) > 0)
+        || (has(params.metadata.annotations) && "projects.deckhouse.io/quota-not-calculated" in params.metadata.annotations
+        && params.metadata.annotations["projects.deckhouse.io/quota-not-calculated"] == "true")
       reason: Forbidden
       message: 'The d8-project-quota ResourceQuota of this namespace is not calculated yet, so the quota of the project would not count this object. Retry in a few seconds.'
 ---

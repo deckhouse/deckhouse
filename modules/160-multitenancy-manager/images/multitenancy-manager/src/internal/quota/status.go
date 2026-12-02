@@ -57,6 +57,12 @@ type Namespace struct {
 	// Refused are the limits of the quota that ResourceQuotaHard kept and the API server refused, which
 	// the controller left out of the d8-project-quota of the namespace.
 	Refused []Refusal
+	// NotCalculated is true when kube-controller-manager has not calculated the quota for
+	// CalculationTimeout and the namespace is let go (NotCalculatedAnnotation).
+	NotCalculated bool
+	// CalculationDeadline is when an uncalculated quota is let go; zero when it is calculated or let
+	// go already.
+	CalculationDeadline time.Time
 }
 
 // AllCalculated reports whether every namespace has its quota calculated.
@@ -273,11 +279,44 @@ func EnforcedCondition(in EnforcedInput) metav1.Condition {
 			"Nothing counts these keys because the module that serves their resources is disabled: "+strings.Join(in.NotCounted, ", ")+".")
 	}
 
+	// The namespaces let go have an alert of their own, D8ProjectQuotaNotCalculated, so the reasons above
+	// and a rollout in the other namespaces, which keep D8ProjectQuotaNotEnforced, come first.
+	if notCalculated := notCalculatedNamespaces(in.Namespaces); notCalculated != "" {
+		message := "kube-controller-manager has not calculated d8-project-quota for " + CalculationTimeout.String() +
+			" in these namespaces, so they accept objects without the quota until it is calculated: " + notCalculated + "."
+		if others := rolloutMessage(calculatedOrHeld(in.Namespaces)); others != "" {
+			return condition(v1alpha1.ProjectQuotaReasonKeyRollout, others+" "+message)
+		}
+		return condition(v1alpha1.ProjectQuotaReasonNotCalculated, message)
+	}
 	if rollout != "" {
 		return condition(v1alpha1.ProjectQuotaReasonKeyRollout, rollout)
 	}
 	return metav1.Condition{Type: v1alpha1.ProjectQuotaConditionEnforced, Status: metav1.ConditionTrue, Reason: v1alpha1.ProjectQuotaReasonEnforced,
 		Message: "The quota applies in every namespace of the project."}
+}
+
+// notCalculatedNamespaces names the namespaces let go because their quota is not calculated, empty
+// when there are none.
+func notCalculatedNamespaces(namespaces []Namespace) string {
+	var names []string
+	for _, ns := range namespaces {
+		if ns.NotCalculated {
+			names = append(names, ns.Name)
+		}
+	}
+	slices.Sort(names)
+	shown := names[:min(rolloutNamespacesShown, len(names))]
+	message := strings.Join(shown, ", ")
+	if len(names) > len(shown) {
+		message += fmt.Sprintf(" and %d more namespaces", len(names)-len(shown))
+	}
+	return message
+}
+
+// calculatedOrHeld leaves out the namespaces let go because their quota is not calculated.
+func calculatedOrHeld(namespaces []Namespace) []Namespace {
+	return slices.DeleteFunc(slices.Clone(namespaces), func(ns Namespace) bool { return ns.NotCalculated })
 }
 
 // rolloutMessage says in which namespaces the quota is not applied yet, empty when it is applied in

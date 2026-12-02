@@ -1211,3 +1211,88 @@ func TestReconcileKeepsTheLimitsOnAnotherRefusal(t *testing.T) {
 	assert.Equal(t, quota.LabelPending, f.namespace(projectName).Labels[quota.NamespaceLabel])
 	assert.Equal(t, v1alpha1.ProjectQuotaReasonKeyRollout, condition(f.quota(), v1alpha1.ProjectQuotaConditionEnforced).Reason)
 }
+
+// A d8-project-quota that kube-controller-manager does not calculate, as when its resource quota
+// controller starts while an aggregated API does not send the initial-events-end bookmark, lets its
+// namespace go after quota.CalculationTimeout: the controller marks the quota, which the guard policy
+// reads, and labels the namespace enforced. The time counts from the last change of the limits, not from each reconcile. Once
+// the quota is calculated, the mark goes and the namespace is guarded as before.
+func TestReconcileLetsGoANamespaceWhoseQuotaIsNotCalculated(t *testing.T) {
+	f := newFixture(t, "true", project(), projectNamespace(projectName, map[string]string{quota.NamespaceLabel: quota.LabelPending}),
+		projectQuota(rl("pods", "10")))
+	start := f.now
+
+	result := f.reconcile()
+	rq := f.resourceQuota(projectName)
+	assert.Equal(t, start.UTC().Format(time.RFC3339), rq.Annotations[quota.HardSetAtAnnotation])
+	assert.NotContains(t, rq.Annotations, quota.NotCalculatedAnnotation)
+	assert.Equal(t, recheckInterval, result.RequeueAfter)
+
+	f.now = start.Add(quota.CalculationTimeout / 2)
+	f.reconcile()
+	assert.NotContains(t, f.resourceQuota(projectName).Annotations, quota.NotCalculatedAnnotation, "not before the timeout")
+	assert.Equal(t, start.UTC().Format(time.RFC3339), f.resourceQuota(projectName).Annotations[quota.HardSetAtAnnotation], "a reconcile does not restart the time")
+	assert.Equal(t, quota.LabelPending, f.namespace(projectName).Labels[quota.NamespaceLabel])
+
+	f.now = start.Add(quota.CalculationTimeout - 30*time.Second)
+	result = f.reconcile()
+	assert.Equal(t, 30*time.Second, result.RequeueAfter, "the next reconcile comes at the timeout, not at the recheck")
+
+	f.now = start.Add(quota.CalculationTimeout + time.Second)
+	f.reconcile()
+	assert.Equal(t, "true", f.resourceQuota(projectName).Annotations[quota.NotCalculatedAnnotation])
+	assert.Equal(t, rl("pods", "10"), f.resourceQuota(projectName).Spec.Hard, "the limits stay for kube-controller-manager to calculate")
+	assert.Equal(t, quota.LabelEnforced, f.namespace(projectName).Labels[quota.NamespaceLabel], "the namespace is not held pending")
+	enforced := condition(f.quota(), v1alpha1.ProjectQuotaConditionEnforced)
+	assert.Equal(t, v1alpha1.ProjectQuotaReasonNotCalculated, enforced.Reason)
+	assert.Equal(t, "kube-controller-manager has not calculated d8-project-quota for 5m0s in these namespaces, "+
+		"so they accept objects without the quota until it is calculated: team.", enforced.Message)
+	assert.InDelta(t, 1, testutil.ToFloat64(notCalculatedNamespaces.WithLabelValues(projectName)), 0, "the alert fires")
+
+	// a change of the limits while kube-controller-manager is down keeps the namespace let go
+	pq := f.quota()
+	pq.Spec.Hard = rl("pods", "20")
+	pq.Generation++
+	require.NoError(t, f.client.Update(context.Background(), pq))
+	f.reconcile()
+	rq = f.resourceQuota(projectName)
+	assert.Equal(t, "true", rq.Annotations[quota.NotCalculatedAnnotation])
+	assert.Equal(t, f.now.UTC().Format(time.RFC3339), rq.Annotations[quota.HardSetAtAnnotation])
+
+	// kube-controller-manager calculates the quota: back to the guard
+	f.count(projectName, rl("pods", "1"))
+	f.reconcile()
+	assert.NotContains(t, f.resourceQuota(projectName).Annotations, quota.NotCalculatedAnnotation)
+	assert.Equal(t, metav1.ConditionTrue, condition(f.quota(), v1alpha1.ProjectQuotaConditionEnforced).Status)
+	assert.Equal(t, 0, testutil.CollectAndCount(notCalculatedNamespaces.MustCurryWith(prometheus.Labels{"project": projectName})), "the alert resolves")
+
+	// a key added to a calculated quota holds nothing back, so it is never let go
+	pq = f.quota()
+	pq.Spec.Hard = rl("pods", "20", "requests.cpu", "4")
+	pq.Generation++
+	require.NoError(t, f.client.Update(context.Background(), pq))
+	f.reconcile()
+	f.now = f.now.Add(2 * quota.CalculationTimeout)
+	f.reconcile()
+	assert.NotContains(t, f.resourceQuota(projectName).Annotations, quota.NotCalculatedAnnotation)
+	assert.Equal(t, v1alpha1.ProjectQuotaReasonKeyRollout, condition(f.quota(), v1alpha1.ProjectQuotaConditionEnforced).Reason)
+}
+
+// A d8-project-quota an earlier release made has no HardSetAtAnnotation: the time counts from its creation.
+func TestReconcileCountsTheTimeOfAnOlderQuotaFromItsCreation(t *testing.T) {
+	created := time.Date(2026, 10, 29, 11, 0, 0, 0, time.UTC)
+	older := &corev1.ResourceQuota{ObjectMeta: metav1.ObjectMeta{Namespace: projectName, Name: v1alpha3.ProjectQuotaName, CreationTimestamp: metav1.NewTime(created),
+		Labels: map[string]string{v1alpha3.ResourceLabelHeritage: v1alpha3.ResourceHeritageMultitenancy, v1alpha3.ResourceLabelProject: projectName,
+			v1alpha3.ResourceLabelManagedBy: v1alpha3.ManagedByController}},
+		Spec: corev1.ResourceQuotaSpec{Hard: rl("pods", "10")}}
+	f := newFixture(t, "true", project(), projectNamespace(projectName, map[string]string{quota.NamespaceLabel: quota.LabelPending}), older,
+		projectQuota(rl("pods", "10")))
+	require.Equal(t, created, f.resourceQuota(projectName).CreationTimestamp.UTC())
+	f.now = created.Add(quota.CalculationTimeout - time.Second)
+	f.reconcile()
+	assert.NotContains(t, f.resourceQuota(projectName).Annotations, quota.NotCalculatedAnnotation)
+	f.now = created.Add(quota.CalculationTimeout + time.Second)
+	f.reconcile()
+	assert.Equal(t, "true", f.resourceQuota(projectName).Annotations[quota.NotCalculatedAnnotation])
+	assert.NotContains(t, f.resourceQuota(projectName).Annotations, quota.HardSetAtAnnotation, "the limits did not change")
+}

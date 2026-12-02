@@ -182,6 +182,36 @@ func TestEnforcedConditionNamesTheProblem(t *testing.T) {
 	assert.Contains(t, got.Message, "The controller fails to set it up in b: create the quota: forbidden.")
 }
 
+// A namespace let go because kube-controller-manager has not calculated its quota has an alert of its
+// own: the reasons of the ledger and a rollout in the other namespaces, which keep
+// D8ProjectQuotaNotEnforced, come first.
+func TestEnforcedConditionLeavesNotCalculatedLast(t *testing.T) {
+	letGo := Namespace{Name: "team", Labelled: true, NotCalculated: true}
+	failing := Namespace{Name: "team-b", Problem: "create the quota: forbidden"}
+	ready := Namespace{Name: "team-c", Calculated: true, Labelled: true}
+	notCalculated := "kube-controller-manager has not calculated d8-project-quota for 5m0s in these namespaces, " +
+		"so they accept objects without the quota until it is calculated: team."
+
+	got := EnforcedCondition(EnforcedInput{
+		Config:    Config{ControlPlaneManaged: true, WebhookNotCalledBy: []string{"apiserver-1"}},
+		NotServed: []string{"count/foos.example.com"}, Namespaces: []Namespace{letGo, failing},
+	})
+	assert.Equal(t, v1alpha1.ProjectQuotaReasonWebhookNotCalled, got.Reason)
+
+	got = EnforcedCondition(EnforcedInput{Config: Config{ControlPlaneManaged: true}, NotServed: []string{"count/foos.example.com"},
+		Namespaces: []Namespace{letGo, ready}})
+	assert.Equal(t, v1alpha1.ProjectQuotaReasonKeyNotServed, got.Reason)
+
+	got = EnforcedCondition(EnforcedInput{Config: Config{ControlPlaneManaged: true}, Namespaces: []Namespace{letGo, failing, ready}})
+	assert.Equal(t, v1alpha1.ProjectQuotaReasonKeyRollout, got.Reason)
+	assert.Equal(t, "The quota is not applied yet in team-b: their d8-project-quota ResourceQuota is not there or not calculated "+
+		"with every limit of the quota yet. The controller fails to set it up in team-b: create the quota: forbidden. "+notCalculated, got.Message)
+
+	got = EnforcedCondition(EnforcedInput{Config: Config{ControlPlaneManaged: true}, Namespaces: []Namespace{letGo, ready}})
+	assert.Equal(t, v1alpha1.ProjectQuotaReasonNotCalculated, got.Reason)
+	assert.Equal(t, notCalculated, got.Message)
+}
+
 func TestEnforcedConditionNamesSomeNamespaces(t *testing.T) {
 	namespaces := make([]Namespace, 0, 15)
 	for i := range 15 {
