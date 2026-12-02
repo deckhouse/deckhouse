@@ -294,7 +294,8 @@ func (m *Manager) prepareUpgrade(ctx context.Context, project *v1alpha3.Project,
 	if !handover {
 		return nil
 	}
-	if err := m.reconcileStandardFields(ctx, project); err != nil {
+	// a handover replaces the objects of a deployed release, so the project was applied before
+	if err := m.reconcileStandardFields(ctx, project, true); err != nil {
 		return fmt.Errorf("apply the standard fields before the handover: %w", err)
 	}
 	return nil

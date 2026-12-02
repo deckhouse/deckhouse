@@ -57,10 +57,11 @@ func Register(runtimeManager manager.Manager, helmClient *helm.Client, logger lo
 	// spec.manifests of a template is applied as the user of the project, not as the controller
 	manifestsClients := impersonate.NewClients(runtimeManager.GetConfig(), runtimeManager.GetScheme(), runtimeManager.GetRESTMapper())
 	r := &reconciler{
-		init:    new(sync.WaitGroup),
-		logger:  logger.WithName(controllerName),
-		client:  runtimeManager.GetClient(),
-		manager: projectmanager.New(runtimeManager.GetClient(), helmClient, logger, projectmanager.WithManifestsClients(manifestsClients)),
+		init:   new(sync.WaitGroup),
+		logger: logger.WithName(controllerName),
+		client: runtimeManager.GetClient(),
+		manager: projectmanager.New(runtimeManager.GetClient(), helmClient, logger,
+			projectmanager.WithManifestsClients(manifestsClients), projectmanager.WithAPIReader(runtimeManager.GetAPIReader())),
 	}
 
 	r.init.Add(1)
