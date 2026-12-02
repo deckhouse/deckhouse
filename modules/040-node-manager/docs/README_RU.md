@@ -242,7 +242,7 @@ CAPS включается автоматически, если в NodeGroup за
 
 ## Узлы Deckhouse Engine
 
-[Deckhouse Engine](/products/kubernetes-platform/documentation/v1/reference/deckhouse-engine.html) — гипервизор первого типа для узлов Deckhouse Platform: корень только для чтения, без bashible и без SSH. Группа узлов на Deckhouse Engine задаётся параметром [`spec.systemType: DeckhouseEngine`](cr.html#nodegroup-v1-spec-systemtype) ресурса NodeGroup. Без этого параметра или со значением `GenericOS` узлы группы настраивает bashible.
+[Deckhouse Engine](/products/kubernetes-platform/documentation/v1/architecture/cluster-and-infrastructure/node-management/deckhouse-engine.html) — гипервизор первого типа для узлов Deckhouse Platform: корень только для чтения, без bashible и без SSH. Группа узлов на Deckhouse Engine задаётся параметром [`spec.systemType: DeckhouseEngine`](cr.html#nodegroup-v1-spec-systemtype) ресурса NodeGroup. Без этого параметра или со значением `GenericOS` узлы группы настраивает bashible.
 
 Узлом Deckhouse Engine управляет агент `nodelet`. Желаемое состояние узла описывает ресурс [NodeConfig](cr.html#nodeconfig), по одному на узел:
 

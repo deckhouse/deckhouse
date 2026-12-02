@@ -263,7 +263,7 @@ Differences between Deckhouse Engine nodes and Generic OS nodes:
 - Node components, such as containerd and kubelet, are delivered as signed system extensions (systemd-sysext). Additional extensions, for example with kernel modules, are installed with NodeExtensionRequest.
 - The operating system is updated as a whole. A node pulls a new image from the container registry and reboots according to the update rules of its NodeGroup. If booting with the new image fails, the node automatically returns to the previous image.
 
-For details about Deckhouse Engine, see the [Deckhouse Platform documentation](https://deckhouse.io/products/kubernetes-platform/documentation/v1.78/reference/deckhouse-engine.html).
+For details about Deckhouse Engine, see the [Deckhouse Platform documentation](https://deckhouse.io/products/kubernetes-platform/documentation/v1.78/architecture/cluster-and-infrastructure/node-management/deckhouse-engine.html).
 
 ##### Node resources
 

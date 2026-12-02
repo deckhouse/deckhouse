@@ -242,7 +242,7 @@ Using the data in the [staticInstances](cr.html#nodegroup-v1-spec-staticinstance
 
 ## Deckhouse Engine nodes
 
-[Deckhouse Engine](/products/kubernetes-platform/documentation/v1/reference/deckhouse-engine.html) is a type-1 hypervisor for Deckhouse Platform nodes with a read-only root file system. Deckhouse Engine nodes run without bashible or SSH. To use Deckhouse Engine for a node group, set [`spec.systemType: DeckhouseEngine`](cr.html#nodegroup-v1-spec-systemtype) in its NodeGroup. Bashible configures nodes in groups with `systemType: GenericOS` or with the field unset.
+[Deckhouse Engine](/products/kubernetes-platform/documentation/v1/architecture/cluster-and-infrastructure/node-management/deckhouse-engine.html) is a type-1 hypervisor for Deckhouse Platform nodes with a read-only root file system. Deckhouse Engine nodes run without bashible or SSH. To use Deckhouse Engine for a node group, set [`spec.systemType: DeckhouseEngine`](cr.html#nodegroup-v1-spec-systemtype) in its NodeGroup. Bashible configures nodes in groups with `systemType: GenericOS` or with the field unset.
 
 The `nodelet` agent manages each node and uses its [NodeConfig](cr.html#nodeconfig) as the desired state.
 

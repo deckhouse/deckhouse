@@ -2,11 +2,33 @@
 title: Deckhouse Engine node architecture
 permalink: en/architecture/cluster-and-infrastructure/node-management/deckhouse-engine.html
 description: Boot, disk layout, components, and configuration of Deckhouse Engine nodes.
+search: Deckhouse Engine, systemType, DeckhouseEngine, NodeConfig, nodelet, immutable node, dm-verity, type-1 hypervisor
 ---
 
-The boot process verifies the system image. The disk layout determines which data persists across reboots.
+Deckhouse Engine is a type-1 hypervisor for Deckhouse Platform nodes working directly in the device, without an intermediate general-purpose system (generic OS).
+
+The node root file system is read-only
+and is continuously verified. There is no package manager, SSH daemon (`sshd`) or shell on the node.
+
+The node is managed by the `nodelet` agent, which brings the node to the state described in the
+[NodeConfig](/modules/node-manager/cr.html#nodeconfig) resource and reports the result in its status.
+
+## Differences between Deckhouse Engine nodes and nodes with general-purpose OS
+
+There are two operating system types on the Deckhouse Platform nodes: a general-purpose operating system (`GenericOS`) and Deckhouse Engine. (`DeckhouseEngine`). The node system type determines how you configure, update, and access the node.
+
+| Feature | General-purpose OS (`GenericOS`) | Deckhouse Engine (`DeckhouseEngine`) |
+|---|---|---|
+| Node configuration | Sequential execution of bashible steps on the node | The `nodelet` agent applying configuration from the NodeConfig |
+| Root file system | Mutable, contains distribution packages | Read-only EROFS image with dm-verity verification |
+| Kubernetes components | Packages from registry-packages | Signed system extensions (systemd-sysext) |
+| Update | Package updates | Replacement of the root file system image with an optional rollback |
+| Access to the node | SSH | Cluster API, console, maintenance portal |
+| [NodeGroupConfiguration](/modules/node-manager/cr.html#nodegroupconfiguration) support | Yes | No |
 
 ## Boot and chain of trust
+
+The boot process verifies the system image. The disk layout determines which data persists across reboots.
 
 The node boots only via UEFI. The Unified Kernel Image (UKI) combines the kernel, the initramfs, and
 the kernel command line in one signed file. The Deckhouse root certificate is built into the kernel,
@@ -75,4 +97,15 @@ a reboot) are applied by `nodelet` only after the cluster allows them, following
 [`disruptions`](/modules/node-manager/cr.html#nodegroup-v1-spec-disruptions) rules as for
 other nodes.
 
-For setup instructions, see [Installing and adding nodes](../../../installing/deckhouse-engine.html).
+## Update
+
+The system image is updated as a whole. When the image digest changes in NodeConfig, `nodelet`
+downloads the new image, verifies its signature, and reboots the node with the new image.
+If the node fails to confirm a successful boot, initramfs boots the previous image.
+
+Deckhouse Engine images are shipped with Deckhouse Platform as images of the [`node-manager`](/modules/node-manager/) module, and
+the image version matches the [platform release](../../../release-notes.html). Downgrading the image is supported in the same way
+as upgrading.
+
+For installation and node addition, see [Installing and adding nodes](../../../installing/deckhouse-engine.html).
+For diagnostics and maintenance, see [Node management](../../../admin/configuration/platform-scaling/node/node-management.html#deckhouse-engine-nodes).

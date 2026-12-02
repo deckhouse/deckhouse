@@ -263,7 +263,7 @@ Deckhouse Engine — гипервизор первого типа для узл�
 - Компоненты узла, такие как containerd и kubelet, поставляются в виде подписанных системных расширений (systemd-sysext). Дополнительные расширения, например с модулями ядра, устанавливаются с помощью NodeExtensionRequest.
 - Операционная система обновляется целиком. Узел загружает новый образ из хранилища образов и перезагружается по правилам обновления своей NodeGroup. Если загрузиться с новым образом не удалось, узел автоматически возвращается к предыдущему образу.
 
-Подробнее о Deckhouse Engine — [в документации Deckhouse Platform](https://deckhouse.ru/products/kubernetes-platform/documentation/v1.78/reference/deckhouse-engine.html).
+Подробнее о Deckhouse Engine — [в документации Deckhouse Platform](https://deckhouse.ru/products/kubernetes-platform/documentation/v1.78/architecture/cluster-and-infrastructure/node-management/deckhouse-engine.html).
 
 ##### Ресурсы узлов
 
