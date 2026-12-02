@@ -52,7 +52,6 @@ func TestTheApplySetLeavesTheMachineFieldsOut(t *testing.T) {
 			Mounts: []internalv1alpha1.Mount{{Name: "kubernetes-data", BindTo: "/var/lib/etcd"}},
 		},
 		Network: internalv1alpha1.Network{
-			Hostname:   "master-0",
 			Interfaces: []internalv1alpha1.NetworkInterface{{Name: "eth0", Addresses: []string{"192.0.2.10/24"}}},
 		},
 		Kubelet: internalv1alpha1.Kubelet{
@@ -81,7 +80,6 @@ func TestTheApplySetLeavesTheMachineFieldsOut(t *testing.T) {
 }
 
 func renderSpecOf(spec internalv1alpha1.NodeSpec) internalv1alpha1.NodeSpec {
-	spec.Network = internalv1alpha1.Network{Hostname: spec.NodeName}
 	spec.Storage = internalv1alpha1.Storage{Disk: internalv1alpha1.Disk{DiskSelector: &internalv1alpha1.DiskSelector{Size: systemDiskSelectorSize}}}
 	return spec
 }
@@ -1075,7 +1073,6 @@ func TestOnlyMastersGetTheBootTimeNTPServers(t *testing.T) {
 // node-controller's: nothing else of the machine's network is claimed.
 func TestTheApplyCarriesTheNTPServersAloneOfTheNetwork(t *testing.T) {
 	spec := internalv1alpha1.NodeSpec{Network: internalv1alpha1.Network{
-		Hostname:   "master-0",
 		DNS:        internalv1alpha1.DNS{Servers: []string{"10.0.0.10"}},
 		NTP:        internalv1alpha1.NTP{Servers: []string{"pool.ntp.org"}},
 		Interfaces: []internalv1alpha1.NetworkInterface{{Name: "eth0", DHCP: true}},

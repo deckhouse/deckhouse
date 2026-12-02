@@ -152,11 +152,10 @@ type kernel struct {
 	Sysctl map[string]string `json:"sysctl,omitempty"`
 }
 
-// network holds the hostname and the interfaces the node brings up. No ntp:
+// network holds the interfaces the node brings up. No ntp:
 // node-controller fills it on master nodes from the chrony module settings once
 // the cluster is up, so the first boot of a master steps no clock.
 type network struct {
-	Hostname   string             `json:"hostname,omitempty"`
 	Interfaces []networkInterface `json:"interfaces,omitempty"`
 	// DNS and Routes are never rendered, only carried from an operator's
 	// document: a static address is unusable without resolvers, and so is a

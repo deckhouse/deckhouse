@@ -50,7 +50,6 @@ func TestTheApplyKeepsTheMachineFieldsAndDropsWhatTheRenderLeftOut(t *testing.T)
 				Mounts: []internalv1alpha1.Mount{{Name: "etcd", Device: "/dev/sdb1", BindTo: "/var/lib/etcd"}},
 			},
 			Network: internalv1alpha1.Network{
-				Hostname:   "owned-0",
 				Interfaces: []internalv1alpha1.NetworkInterface{{Name: "ens3", Addresses: []string{"192.0.2.10/24"}}},
 			},
 			Kubelet: internalv1alpha1.Kubelet{
@@ -124,8 +123,7 @@ func TestTheNTPServersAreNodeControllersOnAnEngineMasterAlone(t *testing.T) {
 				OSImage:     internalv1alpha1.OSImage{Digest: "sha256:" + strings.Repeat("a", 64)},
 				StatusToken: "status-token",
 				Network: internalv1alpha1.Network{
-					Hostname: name,
-					NTP:      internalv1alpha1.NTP{Servers: []string{"ntp.machine.example"}},
+					NTP: internalv1alpha1.NTP{Servers: []string{"ntp.machine.example"}},
 				},
 			},
 		}
@@ -144,7 +142,7 @@ func TestTheNTPServersAreNodeControllersOnAnEngineMasterAlone(t *testing.T) {
 	}
 	render := func(nc *internalv1alpha1.NodeConfig, servers ...string) internalv1alpha1.NodeSpec {
 		spec := nc.Spec
-		spec.Network = internalv1alpha1.Network{Hostname: nc.Name, NTP: internalv1alpha1.NTP{Servers: servers}}
+		spec.Network = internalv1alpha1.Network{NTP: internalv1alpha1.NTP{Servers: servers}}
 		return spec
 	}
 	master, worker := immutableGroup("master"), immutableGroup("worker")
@@ -152,16 +150,13 @@ func TestTheNTPServersAreNodeControllersOnAnEngineMasterAlone(t *testing.T) {
 	first := register("master-ntp-0")
 	stored := pass(master, first.Name, render(first, "pool.ntp.org"))
 	require.Equal(t, []string{"pool.ntp.org"}, stored.Spec.Network.NTP.Servers, "the render's servers replace the machine's")
-	require.Equal(t, first.Name, stored.Spec.Network.Hostname, "the rest of the network stays the machine's")
 	stored = pass(master, first.Name, render(first))
 	require.Empty(t, stored.Spec.Network.NTP.Servers, "switched off, the servers are removed")
-	require.Equal(t, first.Name, stored.Spec.Network.Hostname)
 
 	// Registered with servers, switched off before the first apply.
 	second := register("master-ntp-1")
 	stored = pass(master, second.Name, render(second))
 	require.Empty(t, stored.Spec.Network.NTP.Servers, "servers the machine registered with are removed too")
-	require.Equal(t, second.Name, stored.Spec.Network.Hostname)
 
 	third := register("worker-ntp")
 	stored = pass(worker, third.Name, render(third))
@@ -185,7 +180,7 @@ func TestTakeOverSpecMovesOnlyTheRenderedSpec(t *testing.T) {
 			Manager: "nodelet", Operation: metav1.ManagedFieldsOperationUpdate, APIVersion: "internal.deckhouse.io/v1alpha1",
 			FieldsType: "FieldsV1",
 			FieldsV1: fields(`{"f:metadata":{"f:labels":{".":{},"f:node.deckhouse.io/group":{}}},` +
-				`"f:spec":{".":{},"f:kubelet":{".":{},"f:maxPods":{},"f:registerWithTaints":{}},"f:network":{".":{},"f:hostname":{}},"f:statusToken":{}}}`),
+				`"f:spec":{".":{},"f:kubelet":{".":{},"f:maxPods":{},"f:registerWithTaints":{}},"f:network":{".":{}},"f:statusToken":{}}}`),
 		},
 		{
 			Manager: "nodelet", Operation: metav1.ManagedFieldsOperationApply, Subresource: "status",
@@ -207,7 +202,7 @@ func TestTakeOverSpecMovesOnlyTheRenderedSpec(t *testing.T) {
 	}
 	require.Len(t, byManager, 3, "kubectl owned spec fields only and is dropped: %v", byManager)
 	require.Equal(t, `{"f:metadata":{"f:labels":{".":{},"f:node.deckhouse.io/group":{}}},`+
-		`"f:spec":{"f:kubelet":{"f:registerWithTaints":{}},"f:network":{".":{},"f:hostname":{}},"f:statusToken":{}}}`,
+		`"f:spec":{"f:kubelet":{"f:registerWithTaints":{}},"f:network":{},"f:statusToken":{}}}`,
 		byManager["nodelet/Update/"])
 	require.Equal(t, `{"f:status":{"f:phase":{}}}`, byManager["nodelet/Apply/status"])
 	require.Equal(t, `{"f:spec":{".":{},"f:kernel":{"f:sysctl":{"f:vm.swappiness":{}}},"f:kubelet":{".":{},"f:maxPods":{}}}}`,

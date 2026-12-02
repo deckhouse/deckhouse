@@ -32,7 +32,7 @@ import (
 func masterSpec(servers ...string) internalv1alpha1.NodeSpec {
 	return internalv1alpha1.NodeSpec{
 		NodeName: "master-0",
-		Network:  internalv1alpha1.Network{Hostname: "master-0", NTP: internalv1alpha1.NTP{Servers: servers}},
+		Network:  internalv1alpha1.Network{NTP: internalv1alpha1.NTP{Servers: servers}},
 	}
 }
 
