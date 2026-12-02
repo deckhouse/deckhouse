@@ -36,9 +36,9 @@ func NewMetrics(reg prometheus.Registerer) *metrics {
 	m := &metrics{
 		info: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Namespace: metricsNamespace, Name: "node_info",
-			Help: "Guard state on the node; protected=false means the filter could not be installed, " +
-				"mismatch=true means it uses a different mode than iptables-wrapper selected; reason is " +
-				ReasonWrapperFailed + " or " + ReasonModulesNotLoaded + ", details are in the log.",
+			Help: "Guard state on the node, not exported in the Disabled mode; protected=false means the filter " +
+				"could not be installed, mismatch=true means it uses a different mode than iptables-wrapper selected; " +
+				"reason is " + ReasonWrapperFailed + " or " + ReasonModulesNotLoaded + ", details are in the log.",
 		}, []string{"mode", "backend", "protected", "mismatch", "reason"}),
 		netns: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Namespace: metricsNamespace, Name: "netns",
@@ -65,6 +65,10 @@ func NewMetrics(reg prometheus.Registerer) *metrics {
 func (m *metrics) SetInfo(mode Mode, backend, reason string, protected, mismatch bool) {
 	m.info.Reset()
 	m.info.WithLabelValues(string(mode), backend, strconv.FormatBool(protected), strconv.FormatBool(mismatch), reason).Set(1)
+}
+
+func (m *metrics) ClearInfo() {
+	m.info.Reset()
 }
 
 func (m *metrics) setNetNS(ok, failed int) {

@@ -197,6 +197,38 @@ func TestBypassedReported(t *testing.T) {
 	}
 }
 
+func TestNodeInfoNotExportedWhenDisabled(t *testing.T) {
+	// The backend is already selected and there is no mismatch, so refresh does not re-detect it.
+	g, _, _ := newStaleEnv(t)
+	series := func() int {
+		ch := make(chan prometheus.Metric, 8)
+		g.m.info.Collect(ch)
+		close(ch)
+		return len(ch)
+	}
+	setMode := func(mode string) {
+		if err := os.WriteFile(g.cfg.SettingsFile, []byte(`{"mode":"`+mode+`"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	setMode("Audit")
+	g.refresh()
+	if series() != 1 {
+		t.Fatalf("node_info series in Audit: %d, want 1", series())
+	}
+	setMode("Disabled")
+	g.refresh()
+	if series() != 0 {
+		t.Fatalf("node_info series in Disabled: %d, want 0", series())
+	}
+	setMode("Enforce")
+	g.refresh()
+	if series() != 1 {
+		t.Fatalf("node_info series after Disabled: %d, want 1", series())
+	}
+}
+
 func TestCollectStartsFromBaseline(t *testing.T) {
 	g := New(Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), NewMetrics(prometheus.NewRegistry()))
 	b := &fakeBackend{counters: map[string]uint64{ruleNames[0]: 100}}

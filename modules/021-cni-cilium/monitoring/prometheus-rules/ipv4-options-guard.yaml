@@ -1,5 +1,6 @@
 # Same rules in cni-cilium, cni-flannel and cni-simple-bridge (only one CNI module is enabled at a time),
 # except the namespace and DaemonSet in D8IPv4OptionsGuardMetricsAbsent.
+# D8IPv4OptionsGuardMetricsAbsent checks the scrape and not node_info: the guard does not export node_info in the Disabled mode.
 - name: d8.ipv4-options-guard
   rules:
   - alert: D8IPv4OptionsGuardNodeUnprotected
@@ -31,7 +32,7 @@
     expr: |
       count by (node) (kube_pod_info{namespace="d8-cni-cilium", created_by_name="agent", node!=""})
       unless on (node)
-      count by (node) (d8_ipv4_options_guard_node_info{namespace="d8-cni-cilium"})
+      count by (node) (up{job="ipv4-options-guard", namespace="d8-cni-cilium"} == 1)
     for: 15m
     labels:
       severity_level: "4"
