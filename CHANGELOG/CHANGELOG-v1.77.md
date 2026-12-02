@@ -625,6 +625,7 @@
  - **[cloud-provider-openstack]** Fixes cluster bootstrap getting stuck when `capo-controller-manager` cannot reach the API server and DNS before the CNI is ready. [#23357](https://github.com/deckhouse/deckhouse/pull/23357)
  - **[cloud-provider-openstack]** Fixes creation of nodes with `rootDiskSize` when the node availability zone does not exist in Cinder.
  - **[cloud-provider-openstack]** Prevented the OpenStack CCM from deleting Kubernetes nodes when OpenStack temporarily reports an instance as not found. [#20743](https://github.com/deckhouse/deckhouse/pull/20743)
+ - **[cloud-provider-openstack]** Removes the CAPO validating webhook entry for OpenStackCluster so node-manager no longer deadlocks when the OpenStackCluster spec is re-rendered (master join/replacement, upgrades).
  - **[cloud-provider-openstack]** fix CloudEphemeral node creation in non-default availability zones via automatic Cinder-AZ discovery and new OpenStackInstanceClass.volumeTypeMap field
  - **[cloud-provider-openstack]** fix cinder-csi self-deadlock on re-auth after token expiry
  - **[cloud-provider-vcd]** Added werf deploy-dependency annotations to capcd webhook configurations to enforce correct deploy ordering. [#20987](https://github.com/deckhouse/deckhouse/pull/20987)
@@ -822,6 +823,7 @@
  - **[deckhouse-controller]** add werf dependency to webhook [#20968](https://github.com/deckhouse/deckhouse/pull/20968)
  - **[deckhouse-controller]** nelm now takes over fields left by the old Helm 3 engine, so stale fields get removed on module upgrade. [#21834](https://github.com/deckhouse/deckhouse/pull/21834)
  - **[deckhouse]** A DVP cluster migrated to the new provider configuration format keeps its `networkPolicy - None` instead of silently switching to `Isolated`.
+ - **[deckhouse]** A module enabled through ModuleConfig gets its releases right away instead of waiting for the next ModuleSource scan.
  - **[deckhouse]** Add verbosity to veritysetup format and delete damaged hash. [#22128](https://github.com/deckhouse/deckhouse/pull/22128)
  - **[deckhouse]** Added admission policy that denies non-system users from setting or changing the `heritage` label. [#19668](https://github.com/deckhouse/deckhouse/pull/19668)
     Non-system users can no longer add or modify the `heritage` label; this prevents accidental creation of user-managed resources that become protected by Deckhouse heritage restrictions.
@@ -1123,6 +1125,7 @@
  - **[registry]** Fix the order in which the Unmanaged params are stored for the fallback to the Legacy mode. [#22976](https://github.com/deckhouse/deckhouse/pull/22976)
  - **[registry]** Fixed known vulnerabilities in the docker-auth image.
     The registry in-cluster proxy and node services pods will be restarted.
+ - **[registry]** Fixed the air-gapped bootstrap in the `Local` mode from a bundle with more than 1000 tags in one repository. The bundle registry now paginates `tags/list` and `_catalog` with the `Link` header, so all images are copied to the node.
  - **[registry]** In the `Proxy` mode, reuse upstream auth challenges and tokens instead of requesting them before every request to the upstream registry.
  - **[registry]** Require brackets around IPv6 upstream registry URL hosts and accept bracketed addresses with or without a port.
  - **[registry]** The update to DP 1.78 is held as soon as `registry.mode` `Proxy` or `Local`, or a switch between `Direct` and `Unmanaged`, is set in the `deckhouse` ModuleConfig, and the message of the held release lists the migration steps for each mode.
@@ -1180,6 +1183,7 @@
  - **[user-authn]** Default DKP gateway requirement is removed from dex-authenticator template.
  - **[user-authn]** Dex answers the refresh of a locked user, of a user deleted from the local store or LDAP, and of a claimed or expired refresh token with `invalid_grant` (HTTP 400), so that applications and a Dex that signs in through this one send the user to sign in.
     Dex pods restart. A client of Dex that expects HTTP 429 on the refresh of a locked user, HTTP 500 for a deleted one, or `invalid_request` for a claimed or expired refresh token gets HTTP 400 `invalid_grant`. The password and token exchange grants and the sign-in page answer as before.
+ - **[user-authn]** Dex garbage collection deletes every expired AuthRequest in one pass and runs every 30 seconds while AuthRequests expire, so a stream of unfinished sign-ins no longer fills the AuthRequest quota.
  - **[user-authn]** DexClient and DexAuthenticator now honour the value of the allow-access-to-kubernetes annotation instead of merely its presence. [#21979](https://github.com/deckhouse/deckhouse/pull/21979)
     The `dexclient.deckhouse.io/allow-access-to-kubernetes` and
     `dexauthenticator.deckhouse.io/allow-access-to-kubernetes` annotations were previously
@@ -1249,6 +1253,7 @@
  - **[user-authn]** Local users keep the passwords they changed in Dex when the cluster updates from 1.76.
  - **[user-authn]** Protected applications keep serving users during a short dex outage and during restarts.
  - **[user-authn]** Quote DexProvider-derived values rendered into the basic-auth-proxy Deployment and the Dex configuration file to prevent YAML injection. [#22354](https://github.com/deckhouse/deckhouse/pull/22354)
+ - **[user-authn]** Raise the AuthRequest quota of Dex from 10000 to 25000.
  - **[user-authn]** Reject mutually exclusive LDAP TLS settings in DexProvider; alert on legacy objects. [#19844](https://github.com/deckhouse/deckhouse/pull/19844)
     spec.ldap.insecureNoSSL combined with startTLS, insecureSkipVerify, or a non-empty rootCAData is now rejected by the CRD. Pre-existing DexProvider objects with such combinations keep working but trigger
     D8DexProviderLDAPTLSConflict until updated. Audit with: kubectl get dexproviders.deckhouse.io -o yaml | yq '.items[] | select(.spec.type=="LDAP") | {name: .metadata.name, ldap: .spec.ldap | pick(["insecureNoSSL","startTLS","insecureSkipVerify","rootCAData"])}'

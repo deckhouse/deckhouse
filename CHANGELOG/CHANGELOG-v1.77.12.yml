@@ -1,0 +1,32 @@
+cloud-provider-openstack:
+  fixes:
+    - summary: >-
+        Removes the CAPO validating webhook entry for OpenStackCluster so node-manager no longer deadlocks
+        when the OpenStackCluster spec is re-rendered (master join/replacement, upgrades).
+deckhouse:
+  fixes:
+    - summary: >-
+        A module enabled through ModuleConfig gets its releases right away instead of waiting for the
+        next ModuleSource scan.
+registry:
+  fixes:
+    - summary: >-
+        Fixed the air-gapped bootstrap in the `Local` mode from a bundle with more than 1000 tags in one
+        repository. The bundle registry now paginates `tags/list` and `_catalog` with the `Link` header,
+        so all images are copied to the node.
+tools:
+  fixes:
+    - summary: Preserve OCI VEX attestations and legacy .att tags when mirroring images with d8.
+user-authn:
+  fixes:
+    - summary: >-
+        Dex garbage collection deletes every expired AuthRequest in one pass and runs every 30 seconds
+        while AuthRequests expire, so a stream of unfinished sign-ins no longer fills the AuthRequest
+        quota.
+    - summary: Raise the AuthRequest quota of Dex from 10000 to 25000.
+    - summary: >-
+        Fix the command that raises the AuthRequest quota in the description of the D8DexAuthRequestsQuotaExhausted
+        alert.
+    - summary: >-
+        The AuthRequest quota alerts of Dex explain how to tell a stuck ResourceQuota controller from
+        a sign-in loop before deleting AuthRequest objects or raising the quota.
