@@ -29,6 +29,16 @@ limitations under the License.
 // still waiting for its turn would lose the agent's routing before bashible gave it anything in its
 // place. So each goes once the agent is off its node, which the kubelet says by removing the agent's
 // mirror pod.
+//
+// Whether the module manages the nodes is not read from the internal values alone. They live only in
+// the memory of the Deckhouse pod and are written at OnBeforeHelm, while this hook's Synchronization runs
+// before that: on the first pass after a restart the values say "not managing" in a cluster that is
+// Managed, and every layout would go from under its running agent. The controller writes it back at once,
+// so the Delete never sees the object gone and the hook fails on every retry, and the module never
+// becomes ready: a bootstrap from a bundle, where Deckhouse rolls out once as its image moves to the
+// in-cluster registry, hit this every time. So the RegistryConfig resource has a say too: the templates
+// render it only while the module manages the nodes, it outlives a restart, and the release that stops
+// managing removes it.
 package v2
 
 import (
@@ -48,8 +58,9 @@ import (
 )
 
 const (
-	nodeLayoutsSnapName = "registry-node-layouts"
-	agentPodsSnapName   = "registry-agent-pods"
+	nodeLayoutsSnapName    = "registry-node-layouts"
+	agentPodsSnapName      = "registry-agent-pods"
+	renderedConfigSnapName = "registry-rendered-config"
 
 	// agentPodLabel is what both manifests of the agent label its pod with: the bashible step
 	// (candi/bashible/common-steps/all/053) and the Engine one (templates/v2/node-static-pod.yaml).
@@ -87,10 +98,30 @@ var _ = sdk.RegisterFunc(
 				},
 				FilterFunc: filterAgentPodNode,
 			},
+			{
+				// The RegistryConfig the last release rendered: present while the module manages the
+				// nodes, and the one record of that which survives a restart of Deckhouse.
+				Name:       renderedConfigSnapName,
+				ApiVersion: "deckhouse.io/v1alpha1",
+				Kind:       "RegistryConfig",
+				NameSelector: &types.NameSelector{
+					MatchNames: []string{"registry"},
+				},
+				FilterFunc: filterRenderedConfigMode,
+			},
 		},
 	},
 	handleStaleNodeLayouts,
 )
+
+func filterRenderedConfigMode(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
+	mode, _, err := unstructured.NestedString(obj.Object, "spec", "mode")
+	if err != nil {
+		return nil, fmt.Errorf("reading the mode of RegistryConfig %s: %w", obj.GetName(), err)
+	}
+
+	return mode, nil
+}
 
 func filterAgentPodNode(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
 	node, _, err := unstructured.NestedString(obj.Object, "spec", "nodeName")
@@ -111,7 +142,13 @@ func handleStaleNodeLayouts(_ context.Context, input *go_hook.HookInput) error {
 		return fmt.Errorf("reading the agent pods: %w", err)
 	}
 
-	stale := staleNodeLayouts(managesNodes(accessor(input).Get()), layouts, agents)
+	rendered, err := helpers.SnapshotToList[string](input, renderedConfigSnapName)
+	if err != nil {
+		return fmt.Errorf("reading the rendered registry configuration: %w", err)
+	}
+
+	manages := managesNodes(accessor(input).Get()) || renderedAsManaged(rendered)
+	stale := staleNodeLayouts(manages, layouts, agents)
 	if len(stale) == 0 {
 		return nil
 	}
@@ -131,6 +168,13 @@ func managesNodes(values Values) bool {
 	return values.Enabled &&
 		values.RegistryConfig != nil &&
 		values.RegistryConfig.Mode == string(registryv1alpha1.ModeManaged)
+}
+
+// renderedAsManaged answers the same question from the RegistryConfig in the cluster: rendered only
+// under `registry_v2_manages`, so a Managed one means the last release managed the nodes, whatever the
+// values of this process have or have not been told yet.
+func renderedAsManaged(modes []string) bool {
+	return slices.Contains(modes, string(registryv1alpha1.ModeManaged))
 }
 
 // staleNodeLayouts names the RegistryNode objects to remove: none while the module manages the nodes —
