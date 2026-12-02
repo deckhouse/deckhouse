@@ -1937,10 +1937,10 @@ alerts:
 
         2. Temporarily increase the ResourceQuota limit:
            ```bash
-           d8 k patch resourcequota authrequest-quota -n d8-user-authn --type='json' -p='[{"op": "replace", "path": "/spec/hard/count\/authrequests.dex.coreos.com", "value": "20000"}]'
+           d8 k patch resourcequota authrequest-quota -n d8-user-authn --type=merge -p '{"spec":{"hard":{"count/authrequests.dex.coreos.com":"50000"}}}'
            ```
 
-           The module restores the quota on its next run.
+           Deckhouse Platform restores the quota on the next run of the `user-authn` module.
 
         3. Investigate why Dex is not cleaning up AuthRequest objects automatically.
 

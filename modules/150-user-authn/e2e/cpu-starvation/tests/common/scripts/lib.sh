@@ -622,7 +622,7 @@ step_drain_authrequests() {
   $KUBECTL -n "$NAMESPACE" delete pod "$LOAD_POD" --wait=true >/dev/null
   before=$(state_get authRequestsBefore)
   max=$(state_get authRequestsMax)
-  log "AuthRequests: before the run $before, at most $max under the pressure (quota 10000)"
+  log "AuthRequests: before the run $before, at most $max under the pressure"
   limit=$((before + AUTHREQ_SLACK))
   start=$(date +%s)
   while :; do

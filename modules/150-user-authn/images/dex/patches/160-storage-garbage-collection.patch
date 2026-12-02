@@ -1,0 +1,1168 @@
+diff --git a/server/config.go b/server/config.go
+index 554d37ca..8040fa13 100644
+--- a/server/config.go
++++ b/server/config.go
+@@ -77,6 +77,9 @@ type Config struct {
+ 	PKCE authflow.PKCEConfig
+ 
+ 	GCFrequency time.Duration // Defaults to 5 minutes
++	// GCBusyFrequency is how soon the next garbage collection starts after a
++	// busy one (Deckhouse, see nextGarbageCollection). Defaults to 30 seconds.
++	GCBusyFrequency time.Duration
+ 
+ 	// If specified, the server will use this function for determining time.
+ 	Now func() time.Time
+diff --git a/server/garbage_collection.go b/server/garbage_collection.go
+new file mode 100644
+index 00000000..6e14e6df
+--- /dev/null
++++ b/server/garbage_collection.go
+@@ -0,0 +1,108 @@
++package server
++
++import (
++	"context"
++	"math/rand/v2"
++	"time"
++
++	"github.com/prometheus/client_golang/prometheus"
++
++	"github.com/dexidp/dex/storage"
++)
++
++// The schedule of the garbage collection (Deckhouse). A pass runs every
++// GCFrequency, 5 minutes, unless the storage reports when the 300th of the
++// AuthRequests it left expires (storage.GCResult.Due): then the next pass
++// starts by then, but no sooner than Config.GCBusyFrequency, 30 seconds. A
++// stream of AuthRequests nobody finishes is collected every 30 seconds from
++// the time its first objects expire; at rest Dex keeps one pass in 5 minutes.
++//
++// The expired objects wait for the next pass: under a stream of R new
++// AuthRequests a second they add up to about R times the time between passes,
++// 3000 at 10 a second and 5 minutes, 300 at 30 seconds. An AuthRequest lives
++// 10 minutes (expiry.authRequests), longer than one GCFrequency, so the pass
++// before the first objects of a stream expire already sees them coming.
++
++// collectGarbage runs one pass of the garbage collection at now, logs and
++// records it, and returns what it deleted, also when it failed in part.
++func (s *Server) collectGarbage(ctx context.Context, now time.Time) storage.GCResult {
++	began := time.Now()
++	r, err := s.storage.GarbageCollect(ctx, now)
++	s.gcMetrics.observe(r, err, time.Since(began))
++	if err != nil {
++		s.logger.ErrorContext(ctx, "garbage collection failed", "err", err)
++	} else if !r.IsEmpty() {
++		s.logger.InfoContext(ctx, "garbage collection run, delete auth",
++			"requests", r.AuthRequests, "auth_codes", r.AuthCodes,
++			"device_requests", r.DeviceRequests, "device_tokens", r.DeviceTokens,
++			"auth_sessions", r.AuthSessions)
++	}
++	return r
++}
++
++// nextGarbageCollection returns the time from now, the end of a pass that
++// returned r, to the start of the next one, spread by up to a fifth either
++// way, so replicas that started together do not keep collecting the same
++// objects at the same time.
++func nextGarbageCollection(frequency, busyFrequency time.Duration, r storage.GCResult, now time.Time) time.Duration {
++	next := frequency
++	if !r.Due.IsZero() {
++		next = min(frequency, max(busyFrequency, r.Due.Sub(now)))
++	}
++	return gcJitter(next)
++}
++
++func gcJitter(d time.Duration) time.Duration {
++	return time.Duration(float64(d) * (0.8 + 0.4*rand.Float64())) //nolint:gosec // a spread of the schedule, not a secret
++}
++
++// gcMetrics show whether the garbage collection keeps up (Deckhouse).
++type gcMetrics struct {
++	duration prometheus.Histogram
++	lag      prometheus.Gauge
++	deleted  *prometheus.CounterVec
++	failures prometheus.Counter
++}
++
++func newGCMetrics(registry *prometheus.Registry) *gcMetrics {
++	if registry == nil {
++		return nil
++	}
++	m := &gcMetrics{
++		duration: prometheus.NewHistogram(prometheus.HistogramOpts{
++			Name:    "dex_garbage_collection_duration_seconds",
++			Help:    "Duration of a garbage collection pass.",
++			Buckets: []float64{0.1, 0.5, 1, 5, 10, 30, 60, 120, 300},
++		}),
++		lag: prometheus.NewGauge(prometheus.GaugeOpts{
++			Name: "dex_garbage_collection_lag_seconds",
++			Help: "How long the earliest expired object the last garbage collection pass found had been expired.",
++		}),
++		deleted: prometheus.NewCounterVec(prometheus.CounterOpts{
++			Name: "dex_garbage_collection_deleted_total",
++			Help: "Expired objects deleted by the garbage collection of this replica.",
++		}, []string{"kind"}),
++		failures: prometheus.NewCounter(prometheus.CounterOpts{
++			Name: "dex_garbage_collection_failures_total",
++			Help: "Garbage collection passes that failed to list or delete objects.",
++		}),
++	}
++	registry.MustRegister(m.duration, m.lag, m.deleted, m.failures)
++	return m
++}
++
++func (m *gcMetrics) observe(r storage.GCResult, err error, took time.Duration) {
++	if m == nil {
++		return
++	}
++	m.duration.Observe(took.Seconds())
++	m.lag.Set(r.Lag.Seconds())
++	m.deleted.WithLabelValues("AuthRequest").Add(float64(r.AuthRequests))
++	m.deleted.WithLabelValues("AuthCode").Add(float64(r.AuthCodes))
++	m.deleted.WithLabelValues("DeviceRequest").Add(float64(r.DeviceRequests))
++	m.deleted.WithLabelValues("DeviceToken").Add(float64(r.DeviceTokens))
++	m.deleted.WithLabelValues("AuthSession").Add(float64(r.AuthSessions))
++	if err != nil {
++		m.failures.Inc()
++	}
++}
+diff --git a/server/garbage_collection_test.go b/server/garbage_collection_test.go
+new file mode 100644
+index 00000000..df9d3a76
+--- /dev/null
++++ b/server/garbage_collection_test.go
+@@ -0,0 +1,168 @@
++package server
++
++import (
++	"context"
++	"errors"
++	"log/slog"
++	"sync"
++	"testing"
++	"time"
++
++	"github.com/prometheus/client_golang/prometheus"
++	"github.com/stretchr/testify/require"
++
++	"github.com/dexidp/dex/storage"
++	"github.com/dexidp/dex/storage/memory"
++)
++
++// TestNextGarbageCollection: the next pass starts when the storage says the
++// 300th live AuthRequest expires, within the busy frequency and the frequency;
++// without such a time, after the frequency. Either is spread by a fifth
++// (Deckhouse).
++func TestNextGarbageCollection(t *testing.T) {
++	const frequency, busy = 5 * time.Minute, 30 * time.Second
++	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
++	for _, tc := range []struct {
++		name    string
++		due     time.Time
++		freq    time.Duration
++		wantMid time.Duration
++	}{
++		{"no due time", time.Time{}, frequency, frequency},
++		{"due within the frequency", now.Add(2 * time.Minute), frequency, 2 * time.Minute},
++		{"due sooner than the busy frequency", now.Add(10 * time.Second), frequency, busy},
++		{"due in the past", now.Add(-time.Minute), frequency, busy},
++		{"due after the frequency", now.Add(10 * time.Minute), frequency, frequency},
++		{"frequency below the busy one", now.Add(-time.Minute), 10 * time.Second, 10 * time.Second},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			seen := map[time.Duration]bool{}
++			for range 50 {
++				next := nextGarbageCollection(tc.freq, busy, storage.GCResult{Due: tc.due}, now)
++				require.GreaterOrEqual(t, next, tc.wantMid*8/10)
++				require.Less(t, next, tc.wantMid*12/10)
++				seen[next] = true
++			}
++			require.Greater(t, len(seen), 1, "the delay is spread")
++		})
++	}
++}
++
++// gcStorage answers the garbage collection with the given results, one per
++// pass and then an empty one, and counts the passes.
++type gcStorage struct {
++	storage.Storage
++	mu      sync.Mutex
++	results []storage.GCResult
++	errs    []error
++	passes  int
++}
++
++func (s *gcStorage) GarbageCollect(context.Context, time.Time) (storage.GCResult, error) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	s.passes++
++	if s.passes > len(s.results) {
++		return storage.GCResult{}, nil
++	}
++	return s.results[s.passes-1], s.errs[s.passes-1]
++}
++
++func (s *gcStorage) count() int {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	return s.passes
++}
++
++// TestGarbageCollectionMetrics: every pass adds what it deleted by kind, sets
++// the lag of the last pass and counts a failed pass (Deckhouse).
++func TestGarbageCollectionMetrics(t *testing.T) {
++	st := &gcStorage{
++		Storage: memory.New(slog.New(slog.DiscardHandler)),
++		results: []storage.GCResult{
++			{AuthRequests: 3, AuthSessions: 1, Lag: 90 * time.Second},
++			{AuthRequests: 2, Lag: 30 * time.Second},
++		},
++		errs: []error{nil, errors.New("failed to delete 1 auth codes")},
++	}
++	registry := prometheus.NewRegistry()
++	s := &Server{storage: st, logger: slog.New(slog.DiscardHandler), gcMetrics: newGCMetrics(registry)}
++	require.Equal(t, st.results[0], s.collectGarbage(t.Context(), time.Now()))
++	require.Equal(t, st.results[1], s.collectGarbage(t.Context(), time.Now()), "a failed pass returns what it deleted")
++
++	values := gcMetricValues(t, registry)
++	require.Equal(t, 5.0, values["dex_garbage_collection_deleted_total/AuthRequest"])
++	require.Equal(t, 1.0, values["dex_garbage_collection_deleted_total/AuthSession"])
++	require.Equal(t, 0.0, values["dex_garbage_collection_deleted_total/AuthCode"])
++	require.Equal(t, 30.0, values["dex_garbage_collection_lag_seconds"], "the last pass")
++	require.Equal(t, 1.0, values["dex_garbage_collection_failures_total"])
++	require.Equal(t, 2.0, values["dex_garbage_collection_duration_seconds"])
++
++	// A server without a registry collects garbage without metrics.
++	s.gcMetrics = newGCMetrics(nil)
++	require.Nil(t, s.gcMetrics)
++	s.collectGarbage(t.Context(), time.Now())
++}
++
++// gcMetricValues returns the values of the metrics of registry by name and
++// label values; a histogram by its count of samples.
++func gcMetricValues(t *testing.T, registry *prometheus.Registry) map[string]float64 {
++	t.Helper()
++	got, err := registry.Gather()
++	require.NoError(t, err)
++	values := map[string]float64{}
++	for _, mf := range got {
++		for _, m := range mf.GetMetric() {
++			key := mf.GetName()
++			for _, l := range m.GetLabel() {
++				key += "/" + l.GetValue()
++			}
++			switch {
++			case m.GetCounter() != nil:
++				values[key] = m.GetCounter().GetValue()
++			case m.GetGauge() != nil:
++				values[key] = m.GetGauge().GetValue()
++			case m.GetHistogram() != nil:
++				values[key] = float64(m.GetHistogram().GetSampleCount())
++			}
++		}
++	}
++	return values
++}
++
++// TestGarbageCollectionSchedule: the server runs the next pass after
++// GCBusyFrequency once a pass reported a due time that has come, and after
++// GCFrequency once it reported none (Deckhouse).
++func TestGarbageCollectionSchedule(t *testing.T) {
++	const frequency = 300 * time.Millisecond
++
++	for _, tc := range []struct {
++		name       string
++		result     storage.GCResult
++		wantPasses int // at least, 150 ms after the first pass
++		maxPasses  int
++	}{
++		{"due", storage.GCResult{Due: time.Unix(1, 0)}, 6, 1000},
++		{"idle", storage.GCResult{}, 1, 1},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			results := make([]storage.GCResult, 1000)
++			for i := range results {
++				results[i] = tc.result
++			}
++			st := &gcStorage{
++				Storage: memory.New(slog.New(slog.DiscardHandler)),
++				results: results, errs: make([]error, len(results)),
++			}
++			newTestServerWith(t, []storage.Connector{mockConnector("mock")}, func(c *Config) {
++				c.Storage = st
++				c.GCFrequency = frequency
++				c.GCBusyFrequency = time.Millisecond
++			})
++			require.Eventually(t, func() bool { return st.count() >= 1 }, 5*time.Second, time.Millisecond)
++			time.Sleep(150 * time.Millisecond)
++			require.GreaterOrEqual(t, st.count(), tc.wantPasses)
++			require.LessOrEqual(t, st.count(), tc.maxPasses)
++		})
++	}
++}
+diff --git a/server/server.go b/server/server.go
+index 6433b619..aafd5996 100644
+--- a/server/server.go
++++ b/server/server.go
+@@ -49,6 +49,11 @@ type Server struct {
+ 
+ 	logger *slog.Logger
+ 
++	// gcMetrics show whether the garbage collection keeps up, and
++	// gcBusyFrequency is how soon a pass follows a busy one (Deckhouse).
++	gcMetrics       *gcMetrics
++	gcBusyFrequency time.Duration
++
+ 	// issuer turns an Authorization into a TokenSet.
+ 	issuer *tokens.Issuer
+ 
+@@ -91,6 +96,9 @@ func newServer(ctx context.Context, c Config) (*Server, error) {
+ 	}
+ 
+ 	s := &Server{
++		gcMetrics:       newGCMetrics(c.PrometheusRegistry),
++		gcBusyFrequency: value(c.GCBusyFrequency, 30*time.Second),
++
+ 		issuerURL: rc.issuerURL,
+ 		storage:   newKeyCacher(c.Storage, rc.now),
+ 		templates: rc.templates,
+@@ -380,20 +388,18 @@ func (k *keyCacher) GetKeys(ctx context.Context) (storage.Keys, error) {
+ 
+ func (s *Server) startGarbageCollection(ctx context.Context, frequency time.Duration, now func() time.Time) {
+ 	go func() {
++		// Deckhouse: the next pass starts sooner while AuthRequests expire,
++		// see nextGarbageCollection.
++		timer := time.NewTimer(gcJitter(frequency))
++		defer timer.Stop()
+ 		for {
+ 			select {
+ 			case <-ctx.Done():
+ 				return
+-			case <-time.After(frequency):
+-				if r, err := s.storage.GarbageCollect(ctx, now()); err != nil {
+-					s.logger.ErrorContext(ctx, "garbage collection failed", "err", err)
+-				} else if !r.IsEmpty() {
+-					s.logger.InfoContext(ctx, "garbage collection run, delete auth",
+-						"requests", r.AuthRequests, "auth_codes", r.AuthCodes,
+-						"device_requests", r.DeviceRequests, "device_tokens", r.DeviceTokens,
+-						"auth_sessions", r.AuthSessions)
+-				}
++			case <-timer.C:
+ 			}
++			r := s.collectGarbage(ctx, now())
++			timer.Reset(nextGarbageCollection(frequency, s.gcBusyFrequency, r, now()))
+ 		}
+ 	}()
+ }
+diff --git a/storage/kubernetes/garbagecollect.go b/storage/kubernetes/garbagecollect.go
+new file mode 100644
+index 00000000..f603ce7b
+--- /dev/null
++++ b/storage/kubernetes/garbagecollect.go
+@@ -0,0 +1,216 @@
++package kubernetes
++
++import (
++	"context"
++	"errors"
++	"fmt"
++	"net/http"
++	"net/url"
++	"slices"
++	"strconv"
++	"sync"
++	"time"
++
++	"github.com/dexidp/dex/storage"
++)
++
++// The garbage collection of the kubernetes storage (Deckhouse) reads every
++// object of a kind in pages of gcResultLimit and deletes the expired ones of
++// each page before it reads the next. Upstream reads one page and stops: the
++// expired objects past the first 500 names wait for the objects in front of
++// them, and the live ones in that page take its place. A stream of 7 requests
++// a second to /auth filled the 10000 AuthRequests of the quota, while a pass
++// every 5 minutes deleted 200 to 450 of them.
++
++// gcDeleteWorkers is how many DELETE requests of one page are in flight at
++// once. They go through the limit of requests in flight of the storage (130)
++// with the requests of the logins.
++var gcDeleteWorkers = 4
++
++// gcObject is what the garbage collection reads of an object: its name and the
++// expiry of its kind (AuthSession: absoluteExpiry and idleExpiry).
++type gcObject struct {
++	Metadata struct {
++		Name string `json:"name"`
++	} `json:"metadata"`
++	Expiry         time.Time `json:"expiry"`
++	AbsoluteExpiry time.Time `json:"absoluteExpiry"`
++	IdleExpiry     time.Time `json:"idleExpiry"`
++}
++
++type gcObjectList struct {
++	Metadata struct {
++		Continue string `json:"continue"`
++	} `json:"metadata"`
++	Items []gcObject `json:"items"`
++}
++
++// gcKind is a kind the garbage collection deletes: the time from which an
++// object of it is expired, the counter of the result it adds to, and whether
++// the expiries of its live objects set GCResult.Due.
++type gcKind struct {
++	resource string
++	name     string // in messages
++	expiry   func(o gcObject) time.Time
++	count    func(r *storage.GCResult) *int64
++	due      bool
++}
++
++// gcDueCount is how many live AuthRequests GCResult.Due waits for. Only
++// AuthRequests count: anyone creates them without signing in, and the
++// ResourceQuota of the module caps their number in the cluster.
++const gcDueCount = 300
++
++func expiryOf(o gcObject) time.Time { return o.Expiry }
++
++// sessionExpiry is the earlier of the two expiries of an AuthSession; an
++// unset one has expired long ago, as the upstream check now.After counts it.
++func sessionExpiry(o gcObject) time.Time {
++	if o.IdleExpiry.Before(o.AbsoluteExpiry) {
++		return o.IdleExpiry
++	}
++	return o.AbsoluteExpiry
++}
++
++var gcKinds = []gcKind{
++	{resourceAuthRequest, "auth request", expiryOf, func(r *storage.GCResult) *int64 { return &r.AuthRequests }, true},
++	{resourceAuthCode, "auth code", expiryOf, func(r *storage.GCResult) *int64 { return &r.AuthCodes }, false},
++	{resourceDeviceRequest, "device request", expiryOf, func(r *storage.GCResult) *int64 { return &r.DeviceRequests }, false},
++	{resourceDeviceToken, "device token", expiryOf, func(r *storage.GCResult) *int64 { return &r.DeviceTokens }, false},
++	{resourceAuthSession, "auth session", sessionExpiry, func(r *storage.GCResult) *int64 { return &r.AuthSessions }, false},
++}
++
++// GarbageCollect deletes the expired objects of every kind. The result counts
++// the objects this call deleted: an object another replica deleted first
++// (404) is neither counted nor an error. A failed list or delete of one kind
++// does not stop the others; the call returns every such error.
++func (cli *client) GarbageCollect(ctx context.Context, now time.Time) (storage.GCResult, error) {
++	var (
++		result storage.GCResult
++		errs   []error
++	)
++	for _, kind := range gcKinds {
++		if ctx.Err() != nil {
++			break
++		}
++		deleted, lag, live, err := cli.collectKind(ctx, kind, now)
++		*kind.count(&result) = deleted
++		result.Lag = max(result.Lag, lag)
++		if len(live) >= gcDueCount {
++			slices.SortFunc(live, time.Time.Compare)
++			result.Due = live[gcDueCount-1]
++		}
++		if err != nil {
++			errs = append(errs, err)
++		}
++	}
++	return result, errors.Join(errs...)
++}
++
++// collectKind deletes the expired objects of one kind, page by page. It
++// returns how many it deleted, how long the earliest expired of them had been
++// expired and, for a kind that sets GCResult.Due, the expiries of the objects
++// not expired yet. A continue token the API server no longer has (410 Gone: etcd
++// compacted the revision of the list during a long pass) starts the list over
++// once; the objects already deleted are not in it any more, and the live ones
++// are counted anew.
++func (cli *client) collectKind(ctx context.Context, kind gcKind, now time.Time) (deleted int64, lag time.Duration, live []time.Time, err error) {
++	params := url.Values{"limit": {strconv.Itoa(gcResultLimit)}}
++	restarted := false
++	var (
++		failed   int
++		firstErr error
++	)
++	for {
++		u, err := cli.urlForWithParams(cli.apiVersion, cli.namespace, kind.resource, "", params)
++		if err != nil {
++			return deleted, lag, live, err
++		}
++		var page gcObjectList
++		if err := cli.getURL(ctx, u, &page); err != nil {
++			var status httpError
++			if !restarted && params.Has("continue") && errors.As(err, &status) && status.StatusCode() == http.StatusGone {
++				restarted = true
++				params.Del("continue")
++				// The new list reads the live objects again.
++				live = live[:0]
++				continue
++			}
++			return deleted, lag, live, errors.Join(fmt.Errorf("failed to list %ss: %w", kind.name, err), gcDeleteError(kind, failed, firstErr))
++		}
++
++		var expired []string
++		for _, o := range page.Items {
++			exp := kind.expiry(o)
++			switch {
++			case now.After(exp):
++				expired = append(expired, o.Metadata.Name)
++				if !exp.IsZero() {
++					lag = max(lag, now.Sub(exp))
++				}
++			case kind.due:
++				live = append(live, exp)
++			}
++		}
++		d, f, e := cli.deleteExpired(ctx, kind.resource, expired)
++		deleted += d
++		failed += f
++		if firstErr == nil {
++			firstErr = e
++		}
++
++		if err := ctx.Err(); err != nil {
++			return deleted, lag, live, errors.Join(fmt.Errorf("garbage collection of %ss stopped: %w", kind.name, err), gcDeleteError(kind, failed, firstErr))
++		}
++		if page.Metadata.Continue == "" {
++			return deleted, lag, live, gcDeleteError(kind, failed, firstErr)
++		}
++		params.Set("continue", page.Metadata.Continue)
++	}
++}
++
++// gcDeleteError returns the failed deletes of a kind, if any.
++func gcDeleteError(kind gcKind, failed int, firstErr error) error {
++	if failed == 0 {
++		return nil
++	}
++	return fmt.Errorf("failed to delete %d %ss: %w", failed, kind.name, firstErr)
++}
++
++// deleteExpired deletes the named objects, gcDeleteWorkers at a time. It returns how
++// many it deleted, how many failed and the first failure; a name already gone
++// is neither.
++func (cli *client) deleteExpired(ctx context.Context, resource string, names []string) (deleted int64, failed int, firstErr error) {
++	var (
++		mu  sync.Mutex
++		wg  sync.WaitGroup
++		sem = make(chan struct{}, max(gcDeleteWorkers, 1))
++	)
++	for _, name := range names {
++		select {
++		case sem <- struct{}{}:
++		case <-ctx.Done():
++			wg.Wait()
++			return deleted, failed, firstErr
++		}
++		wg.Add(1)
++		go func() {
++			defer func() { <-sem; wg.Done() }()
++			err := cli.delete(ctx, resource, name)
++			mu.Lock()
++			defer mu.Unlock()
++			switch {
++			case err == nil:
++				deleted++
++			case errors.Is(err, storage.ErrNotFound):
++			default:
++				failed++
++				if firstErr == nil {
++					firstErr = err
++				}
++			}
++		}()
++	}
++	wg.Wait()
++	return deleted, failed, firstErr
++}
+diff --git a/storage/kubernetes/garbagecollect_pages_test.go b/storage/kubernetes/garbagecollect_pages_test.go
+new file mode 100644
+index 00000000..d68ba867
+--- /dev/null
++++ b/storage/kubernetes/garbagecollect_pages_test.go
+@@ -0,0 +1,413 @@
++package kubernetes
++
++import (
++	"context"
++	"encoding/json"
++	"fmt"
++	"hash"
++	"hash/fnv"
++	"log/slog"
++	"maps"
++	"net/http"
++	"net/http/httptest"
++	"slices"
++	"sort"
++	"strconv"
++	"strings"
++	"sync"
++	"testing"
++	"time"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/dexidp/dex/storage"
++)
++
++// gcPagesAPI is a fake of the Kubernetes API for the garbage collection
++// (Deckhouse): it keeps the objects of every resource by name and serves lists
++// in pages, with a continue token that names the last object of the page, as
++// the API server does, so the objects deleted between two pages do not move
++// the next one.
++type gcPagesAPI struct {
++	mu      sync.Mutex
++	objects map[string]map[string]json.RawMessage // resource → name → object
++	lists   map[string]int                        // list requests by resource
++	deletes map[string]int                        // delete requests by resource
++	// failDelete answers 500 to the delete of the names it holds.
++	failDelete map[string]bool
++	// gone answers 410 Gone to this many lists with a continue token.
++	gone int
++	// deleteDelay holds every delete for this long; inFlight and maxInFlight
++	// count the deletes being answered.
++	deleteDelay           time.Duration
++	inFlight, maxInFlight int
++}
++
++func newGCPagesAPI() *gcPagesAPI {
++	return &gcPagesAPI{
++		objects: map[string]map[string]json.RawMessage{},
++		lists:   map[string]int{}, deletes: map[string]int{}, failDelete: map[string]bool{},
++	}
++}
++
++func (f *gcPagesAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
++	resource, name, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/apis/dex.coreos.com/v1/namespaces/dex/"), "/")
++	if r.Method == http.MethodDelete {
++		f.mu.Lock()
++		f.inFlight++
++		f.maxInFlight = max(f.maxInFlight, f.inFlight)
++		f.mu.Unlock()
++		time.Sleep(f.deleteDelay)
++		f.mu.Lock()
++		f.inFlight--
++		f.mu.Unlock()
++	}
++
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	if f.objects[resource] == nil {
++		f.objects[resource] = map[string]json.RawMessage{}
++	}
++	objects := f.objects[resource]
++	switch {
++	case r.Method == http.MethodGet && name == "":
++		f.lists[resource]++
++		token := r.URL.Query().Get("continue")
++		if token != "" && f.gone > 0 {
++			f.gone--
++			w.WriteHeader(http.StatusGone)
++			_, _ = w.Write([]byte(`{"kind":"Status","code":410,"reason":"Expired"}`))
++			return
++		}
++		names := slices.Sorted(maps.Keys(objects))
++		start := sort.Search(len(names), func(i int) bool { return names[i] > token })
++		end := len(names)
++		if limit, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && limit > 0 && start+limit < end {
++			end = start + limit
++		}
++		items := []json.RawMessage{}
++		for _, n := range names[start:end] {
++			items = append(items, objects[n])
++		}
++		metadata := map[string]any{}
++		if end < len(names) {
++			metadata["continue"] = names[end-1]
++		}
++		_ = json.NewEncoder(w).Encode(map[string]any{"items": items, "metadata": metadata})
++	case r.Method == http.MethodPost:
++		var obj struct {
++			Metadata struct {
++				Name string `json:"name"`
++			} `json:"metadata"`
++		}
++		var raw json.RawMessage
++		if err := json.NewDecoder(r.Body).Decode(&raw); err != nil || json.Unmarshal(raw, &obj) != nil {
++			w.WriteHeader(http.StatusBadRequest)
++			return
++		}
++		objects[obj.Metadata.Name] = raw
++		w.WriteHeader(http.StatusCreated)
++		_, _ = w.Write(raw)
++	case r.Method == http.MethodDelete:
++		f.deletes[resource]++
++		if f.failDelete[name] {
++			w.WriteHeader(http.StatusInternalServerError)
++			return
++		}
++		if _, ok := objects[name]; !ok {
++			w.WriteHeader(http.StatusNotFound)
++			return
++		}
++		delete(objects, name)
++	default:
++		w.WriteHeader(http.StatusMethodNotAllowed)
++	}
++}
++
++// put stores an object of resource with the given expiry.
++func (f *gcPagesAPI) put(resource, name string, expiry time.Time) {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	if f.objects[resource] == nil {
++		f.objects[resource] = map[string]json.RawMessage{}
++	}
++	raw, _ := json.Marshal(gcTestObject(name, expiry, expiry))
++	f.objects[resource][name] = raw
++}
++
++func (f *gcPagesAPI) names(resource string) []string {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	return slices.Sorted(maps.Keys(f.objects[resource]))
++}
++
++func newGCPagesClient(t *testing.T, api *gcPagesAPI) *client {
++	t.Helper()
++	server := httptest.NewServer(api)
++	t.Cleanup(server.Close)
++	return &client{
++		client:     server.Client(),
++		baseURL:    server.URL,
++		namespace:  "dex",
++		apiVersion: "dex.coreos.com/v1",
++		logger:     slog.New(slog.DiscardHandler),
++		hash:       func() hash.Hash { return fnv.New64() },
++	}
++}
++
++// putMixed stores n objects of resource with random-like names, every third
++// one live, and returns the names of the live ones. The expired object i
++// expired i seconds before now.
++func putMixed(api *gcPagesAPI, resource string, n int, now time.Time) (live []string) {
++	for i := range n {
++		// Names in an order other than that of creation, as the random IDs of dex.
++		name := fmt.Sprintf("%08x", fnvOf(i))
++		if i%3 == 0 {
++			api.put(resource, name, now.Add(time.Hour))
++			live = append(live, name)
++			continue
++		}
++		api.put(resource, name, now.Add(-time.Duration(i)*time.Second))
++	}
++	slices.Sort(live)
++	return live
++}
++
++func fnvOf(i int) uint32 {
++	h := fnv.New32a()
++	_, _ = fmt.Fprint(h, i)
++	return h.Sum32()
++}
++
++// TestGarbageCollectReadsEveryPage: one pass deletes every expired object of a
++// kind, past the first page, and leaves the live ones (Deckhouse). Upstream
++// read the first 500 names only.
++func TestGarbageCollectReadsEveryPage(t *testing.T) {
++	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
++	api := newGCPagesAPI()
++	cli := newGCPagesClient(t, api)
++	const n = 3*gcResultLimit + 1
++	live := putMixed(api, resourceAuthRequest, n, now)
++	liveSessions := putMixed(api, resourceAuthSession, 10, now)
++
++	result, err := cli.GarbageCollect(t.Context(), now)
++	require.NoError(t, err)
++	require.Equal(t, live, api.names(resourceAuthRequest))
++	require.Equal(t, liveSessions, api.names(resourceAuthSession))
++	require.Equal(t, int64(n-len(live)), result.AuthRequests)
++	require.Equal(t, int64(10-len(liveSessions)), result.AuthSessions)
++	require.Equal(t, time.Duration(n-2)*time.Second, result.Lag, "the earliest expired object, 1499: 1500 is live")
++	require.Equal(t, 4, api.lists[resourceAuthRequest], "pages of 500")
++	require.Equal(t, n-len(live), api.deletes[resourceAuthRequest], "one delete per expired object")
++}
++
++// TestGarbageCollectIdleListsOncePerKind: with fewer objects than a page, a
++// pass sends one list per kind, as upstream, and no delete.
++func TestGarbageCollectIdleListsOncePerKind(t *testing.T) {
++	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
++	api := newGCPagesAPI()
++	cli := newGCPagesClient(t, api)
++	for i := range gcResultLimit {
++		api.put(resourceAuthRequest, fmt.Sprintf("live-%04d", i), now.Add(time.Minute))
++	}
++
++	result, err := cli.GarbageCollect(t.Context(), now)
++	require.NoError(t, err)
++	require.True(t, result.IsEmpty())
++	require.Zero(t, result.Lag)
++	require.Equal(t, map[string]int{
++		resourceAuthRequest: 1, resourceAuthCode: 1, resourceDeviceRequest: 1,
++		resourceDeviceToken: 1, resourceAuthSession: 1,
++	}, api.lists)
++	require.Empty(t, api.deletes)
++}
++
++// TestGarbageCollectFailedDeletes: a failed delete does not stop the pages after
++// it nor the kinds after it; the error counts the failures.
++func TestGarbageCollectFailedDeletes(t *testing.T) {
++	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
++	api := newGCPagesAPI()
++	cli := newGCPagesClient(t, api)
++	const n = 2*gcResultLimit + 10
++	live := putMixed(api, resourceAuthRequest, n, now)
++	api.put(resourceAuthCode, "code", now.Add(-time.Second))
++	names := api.names(resourceAuthRequest)
++	// The first expired name of the first page and of the last.
++	var failing []string
++	for _, name := range []string{names[0], names[len(names)-1]} {
++		if !slices.Contains(live, name) {
++			failing = append(failing, name)
++			api.failDelete[name] = true
++		}
++	}
++	require.NotEmpty(t, failing)
++
++	result, err := cli.GarbageCollect(t.Context(), now)
++	require.ErrorContains(t, err, fmt.Sprintf("failed to delete %d auth requests", len(failing)))
++	require.Equal(t, sortedCopy(append(slices.Clone(live), failing...)), api.names(resourceAuthRequest))
++	require.Equal(t, int64(n-len(live)-len(failing)), result.AuthRequests)
++	require.Equal(t, int64(1), result.AuthCodes, "the next kind is collected")
++}
++
++func sortedCopy(s []string) []string { return slices.Sorted(slices.Values(s)) }
++
++// TestGarbageCollectContinueGone: a continue token the API server no longer
++// has (410 Gone) starts the list over once; a second one fails the kind.
++func TestGarbageCollectContinueGone(t *testing.T) {
++	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
++	t.Run("once", func(t *testing.T) {
++		api := newGCPagesAPI()
++		cli := newGCPagesClient(t, api)
++		live := putMixed(api, resourceAuthRequest, 2*gcResultLimit, now)
++		api.gone = 1
++
++		_, err := cli.GarbageCollect(t.Context(), now)
++		require.NoError(t, err)
++		require.Equal(t, live, api.names(resourceAuthRequest))
++	})
++	t.Run("live objects counted once", func(t *testing.T) {
++		api := newGCPagesAPI()
++		cli := newGCPagesClient(t, api)
++		// 1000 AuthRequests over two pages, 250 of them live: fewer than
++		// gcDueCount, also when the list starts over after the first page.
++		for i := range 1000 {
++			expiry := now.Add(-time.Second)
++			if i%4 == 0 {
++				expiry = now.Add(time.Duration(i+1) * time.Second)
++			}
++			api.put(resourceAuthRequest, fmt.Sprintf("%08x", fnvOf(i)), expiry)
++		}
++		api.gone = 1
++
++		result, err := cli.GarbageCollect(t.Context(), now)
++		require.NoError(t, err)
++		require.Zero(t, api.gone, "the list started over")
++		require.Len(t, api.names(resourceAuthRequest), 250)
++		require.True(t, result.Due.IsZero(), "250 live AuthRequests, not 300: %v", result.Due)
++	})
++	t.Run("twice", func(t *testing.T) {
++		api := newGCPagesAPI()
++		cli := newGCPagesClient(t, api)
++		putMixed(api, resourceAuthRequest, 3*gcResultLimit, now)
++		api.put(resourceAuthCode, "code", now.Add(-time.Second))
++		api.gone = 2
++
++		result, err := cli.GarbageCollect(t.Context(), now)
++		require.ErrorContains(t, err, "failed to list auth requests")
++		require.Positive(t, result.AuthRequests, "the first pages are collected")
++		require.Equal(t, int64(1), result.AuthCodes, "the next kind is collected")
++	})
++}
++
++// TestGarbageCollectDeleteWorkers: the deletes of a page go out
++// gcDeleteWorkers at a time, never more.
++func TestGarbageCollectDeleteWorkers(t *testing.T) {
++	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
++	api := newGCPagesAPI()
++	api.deleteDelay = 5 * time.Millisecond
++	cli := newGCPagesClient(t, api)
++	for i := range 40 {
++		api.put(resourceAuthRequest, fmt.Sprintf("expired-%02d", i), now.Add(-time.Second))
++	}
++
++	result, err := cli.GarbageCollect(t.Context(), now)
++	require.NoError(t, err)
++	require.Equal(t, int64(40), result.AuthRequests)
++	require.Equal(t, gcDeleteWorkers, api.maxInFlight)
++}
++
++// TestGarbageCollectEndsWithContext: a pass whose context ends stops sending
++// deletes.
++func TestGarbageCollectEndsWithContext(t *testing.T) {
++	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
++	api := newGCPagesAPI()
++	api.deleteDelay = 20 * time.Millisecond
++	cli := newGCPagesClient(t, api)
++	for i := range 200 {
++		api.put(resourceAuthRequest, fmt.Sprintf("expired-%03d", i), now.Add(-time.Second))
++	}
++	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
++	defer cancel()
++
++	_, err := cli.GarbageCollect(ctx, now)
++	require.Error(t, err)
++	api.mu.Lock()
++	defer api.mu.Unlock()
++	require.Less(t, api.deletes[resourceAuthRequest], 100)
++}
++
++// TestGarbageCollectObjectsOfTheStorage: the pass reads the expiry of every
++// kind as the storage writes it.
++func TestGarbageCollectObjectsOfTheStorage(t *testing.T) {
++	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
++	api := newGCPagesAPI()
++	cli := newGCPagesClient(t, api)
++	ctx := t.Context()
++	for _, exp := range []struct {
++		id     string
++		expiry time.Time
++	}{{"expired", now.Add(-time.Minute)}, {"live", now.Add(time.Minute)}} {
++		require.NoError(t, cli.CreateAuthRequest(ctx, storage.AuthRequest{ID: exp.id, Expiry: exp.expiry}))
++		require.NoError(t, cli.CreateAuthCode(ctx, storage.AuthCode{ID: exp.id, Expiry: exp.expiry}))
++		require.NoError(t, cli.CreateDeviceRequest(ctx, storage.DeviceRequest{UserCode: exp.id, Expiry: exp.expiry}))
++		require.NoError(t, cli.CreateDeviceToken(ctx, storage.DeviceToken{DeviceCode: exp.id, Expiry: exp.expiry}))
++		require.NoError(t, cli.CreateAuthSession(ctx, storage.AuthSession{
++			ID: exp.id, UserID: exp.id, ConnectorID: "c",
++			AbsoluteExpiry: exp.expiry.Add(time.Hour), IdleExpiry: exp.expiry,
++		}))
++	}
++
++	result, err := cli.GarbageCollect(ctx, now)
++	require.NoError(t, err)
++	require.Equal(t, storage.GCResult{
++		AuthRequests: 1, AuthCodes: 1, DeviceRequests: 1, DeviceTokens: 1, AuthSessions: 1, Lag: time.Minute,
++	}, result)
++	for _, resource := range []string{resourceAuthRequest, resourceAuthCode, resourceDeviceRequest, resourceDeviceToken, resourceAuthSession} {
++		require.Len(t, api.names(resource), 1, resource)
++	}
++}
++
++// TestGarbageCollectDue: the pass reports when the 300th of the AuthRequests it
++// left, the live ones, expires (Deckhouse). Expired AuthRequests whose delete
++// failed and objects of other kinds do not count, so failing passes and many
++// live sessions do not hurry the next pass.
++func TestGarbageCollectDue(t *testing.T) {
++	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
++	for _, tc := range []struct {
++		name    string
++		live    int
++		failing int
++		want    time.Time
++	}{
++		{"300 live", 300, 0, now.Add(300 * time.Second)},
++		{"more live", 1200, 0, now.Add(300 * time.Second)},
++		{"fewer live", 299, 0, time.Time{}},
++		{"fewer live and failed deletes", 299, 50, time.Time{}},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			api := newGCPagesAPI()
++			cli := newGCPagesClient(t, api)
++			// Live AuthRequests expire one a second from now on, in an order
++			// other than that of their names.
++			for i := range tc.live {
++				api.put(resourceAuthRequest, fmt.Sprintf("%08x", fnvOf(i)), now.Add(time.Duration(i+1)*time.Second))
++			}
++			for i := range tc.failing {
++				name := fmt.Sprintf("failing-%03d", i)
++				api.put(resourceAuthRequest, name, now.Add(-time.Second))
++				api.failDelete[name] = true
++			}
++			for i := range 2 * gcResultLimit {
++				api.put(resourceAuthSession, fmt.Sprintf("session-%04d", i), now.Add(time.Second))
++			}
++
++			result, err := cli.GarbageCollect(t.Context(), now)
++			if tc.failing > 0 {
++				require.Error(t, err)
++			} else {
++				require.NoError(t, err)
++			}
++			require.Equal(t, tc.want, result.Due)
++		})
++	}
++}
+diff --git a/storage/kubernetes/garbagecollect_test.go b/storage/kubernetes/garbagecollect_test.go
+index 30f2cb25..2831769f 100644
+--- a/storage/kubernetes/garbagecollect_test.go
++++ b/storage/kubernetes/garbagecollect_test.go
+@@ -63,17 +63,20 @@ func TestGarbageCollectConcurrentDelete(t *testing.T) {
+ 				mu.Lock()
+ 				defer mu.Unlock()
+ 				require.Equal(t, []string{"expired"}, deleted)
+-				want := gcTestResult(resource)
+-				if status == http.StatusOK || status == http.StatusNotFound {
++				require.Empty(t, logs.String(), "the caller logs the error")
++				// Deckhouse: a failed delete does not stop the later kinds, and
++				// only the objects this call deleted are counted.
++				require.Equal(t, resources, listed, "cleanup must continue to later resource types")
++				want := storage.GCResult{Lag: time.Second}
++				switch status {
++				case http.StatusOK:
++					want = gcTestResult(resource)
++					want.Lag = time.Second
+ 					require.NoError(t, err)
+-					require.Empty(t, logs.String(), "an already-deleted expired object is not an error")
+-					require.Equal(t, resources, listed, "cleanup must continue to later resource types")
+-				} else {
+-					require.Error(t, err)
+-					require.Contains(t, logs.String(), "failed to delete")
+-					if resource == resourceAuthSession {
+-						want.AuthSessions = 0
+-					}
++				case http.StatusNotFound:
++					require.NoError(t, err, "an already-deleted expired object is not an error")
++				default:
++					require.ErrorContains(t, err, "failed to delete 1 ")
+ 				}
+ 				require.Equal(t, want, result)
+ 			})
+@@ -85,7 +88,6 @@ func TestGarbageCollectAuthSessionIdleExpiry(t *testing.T) {
+ 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+ 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+ 		if r.Method == http.MethodDelete {
+-			w.WriteHeader(http.StatusNotFound)
+ 			return
+ 		}
+ 		items := []map[string]interface{}{}
+@@ -98,7 +100,7 @@ func TestGarbageCollectAuthSessionIdleExpiry(t *testing.T) {
+ 	cli := &client{client: server.Client(), baseURL: server.URL, logger: slog.New(slog.DiscardHandler)}
+ 	result, err := cli.GarbageCollect(context.Background(), now)
+ 	require.NoError(t, err)
+-	require.Equal(t, storage.GCResult{AuthSessions: 1}, result)
++	require.Equal(t, storage.GCResult{AuthSessions: 1, Lag: time.Second}, result)
+ }
+ 
+ func TestGarbageCollectListErrors(t *testing.T) {
+diff --git a/storage/kubernetes/storage.go b/storage/kubernetes/storage.go
+index ba3cacd5..a474ce14 100644
+--- a/storage/kubernetes/storage.go
++++ b/storage/kubernetes/storage.go
+@@ -637,93 +637,6 @@ func (cli *client) UpdateConnector(ctx context.Context, id string, updater func(
+ 	})
+ }
+ 
+-func (cli *client) GarbageCollect(ctx context.Context, now time.Time) (result storage.GCResult, err error) {
+-	var authRequests AuthRequestList
+-	if err := cli.listN(ctx, resourceAuthRequest, &authRequests, gcResultLimit); err != nil {
+-		return result, fmt.Errorf("failed to list auth requests: %v", err)
+-	}
+-
+-	var delErr error
+-	for _, authRequest := range authRequests.AuthRequests {
+-		if now.After(authRequest.Expiry) {
+-			if err := cli.delete(ctx, resourceAuthRequest, authRequest.ObjectMeta.Name); err != nil && !errors.Is(err, storage.ErrNotFound) {
+-				cli.logger.Error("failed to delete auth request", "err", err)
+-				delErr = fmt.Errorf("failed to delete auth request: %v", err)
+-			}
+-			result.AuthRequests++
+-		}
+-	}
+-	if delErr != nil {
+-		return result, delErr
+-	}
+-
+-	var authCodes AuthCodeList
+-	if err := cli.listN(ctx, resourceAuthCode, &authCodes, gcResultLimit); err != nil {
+-		return result, fmt.Errorf("failed to list auth codes: %v", err)
+-	}
+-
+-	for _, authCode := range authCodes.AuthCodes {
+-		if now.After(authCode.Expiry) {
+-			if err := cli.delete(ctx, resourceAuthCode, authCode.ObjectMeta.Name); err != nil && !errors.Is(err, storage.ErrNotFound) {
+-				cli.logger.Error("failed to delete auth code", "err", err)
+-				delErr = fmt.Errorf("failed to delete auth code: %v", err)
+-			}
+-			result.AuthCodes++
+-		}
+-	}
+-
+-	var deviceRequests DeviceRequestList
+-	if err := cli.listN(ctx, resourceDeviceRequest, &deviceRequests, gcResultLimit); err != nil {
+-		return result, fmt.Errorf("failed to list device requests: %v", err)
+-	}
+-
+-	for _, deviceRequest := range deviceRequests.DeviceRequests {
+-		if now.After(deviceRequest.Expiry) {
+-			if err := cli.delete(ctx, resourceDeviceRequest, deviceRequest.ObjectMeta.Name); err != nil && !errors.Is(err, storage.ErrNotFound) {
+-				cli.logger.Error("failed to delete device request", "err", err)
+-				delErr = fmt.Errorf("failed to delete device request: %v", err)
+-			}
+-			result.DeviceRequests++
+-		}
+-	}
+-
+-	var deviceTokens DeviceTokenList
+-	if err := cli.listN(ctx, resourceDeviceToken, &deviceTokens, gcResultLimit); err != nil {
+-		return result, fmt.Errorf("failed to list device tokens: %v", err)
+-	}
+-
+-	for _, deviceToken := range deviceTokens.DeviceTokens {
+-		if now.After(deviceToken.Expiry) {
+-			if err := cli.delete(ctx, resourceDeviceToken, deviceToken.ObjectMeta.Name); err != nil && !errors.Is(err, storage.ErrNotFound) {
+-				cli.logger.Error("failed to delete device token", "err", err)
+-				delErr = fmt.Errorf("failed to delete device token: %v", err)
+-			}
+-			result.DeviceTokens++
+-		}
+-	}
+-
+-	var authSessions AuthSessionList
+-	if err := cli.listN(ctx, resourceAuthSession, &authSessions, gcResultLimit); err != nil {
+-		return result, fmt.Errorf("failed to list auth sessions: %v", err)
+-	}
+-
+-	for _, authSession := range authSessions.AuthSessions {
+-		if now.After(authSession.AbsoluteExpiry) || now.After(authSession.IdleExpiry) {
+-			if err := cli.delete(ctx, resourceAuthSession, authSession.ObjectMeta.Name); err != nil && !errors.Is(err, storage.ErrNotFound) {
+-				cli.logger.Error("failed to delete auth session", "err", err)
+-				delErr = fmt.Errorf("failed to delete auth session: %v", err)
+-			} else {
+-				result.AuthSessions++
+-			}
+-		}
+-	}
+-
+-	if delErr != nil {
+-		return result, delErr
+-	}
+-	return result, delErr
+-}
+-
+ func (cli *client) CreateDeviceRequest(ctx context.Context, d storage.DeviceRequest) error {
+ 	return cli.post(ctx, resourceDeviceRequest, cli.fromStorageDeviceRequest(d))
+ }
+diff --git a/storage/storage.go b/storage/storage.go
+index ab4d98ea..fda10446 100644
+--- a/storage/storage.go
++++ b/storage/storage.go
+@@ -62,6 +62,16 @@ type GCResult struct {
+ 	DeviceRequests int64
+ 	DeviceTokens   int64
+ 	AuthSessions   int64
++
++	// Lag is how long the earliest expired object the collection found had
++	// been expired (Deckhouse, kubernetes storage only): how far the
++	// collection is behind the expiry.
++	Lag time.Duration
++
++	// Due is when the 300th of the AuthRequests the collection left, the ones
++	// not expired yet, expires (Deckhouse, kubernetes storage only); zero when
++	// it left fewer. The server starts the next collection by then.
++	Due time.Time
+ }
+ 
+ // IsEmpty returns whether the garbage collection result is empty or not.
