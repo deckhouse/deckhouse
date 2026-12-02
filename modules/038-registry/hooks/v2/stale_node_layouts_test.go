@@ -68,21 +68,27 @@ func TestTheModuleManagesTheNodesExactlyWhenTheTemplatesSaySo(t *testing.T) {
 		"the previous implementation owns the cluster")
 }
 
-var _ = Describe("Modules :: registry :: hooks :: v2 :: stale node layouts ::", func() {
-	f := HookExecutionConfigInit(`{"registry":{"internal":{"v2":{"enabled":true,"registryConfig":{"mode":"Unmanaged"}}}}}`, `{}`)
-	f.RegisterCRD("deckhouse.io", "v1alpha1", "RegistryNode", false)
+// TestTheRenderedConfigurationSaysManagedOnlyInManaged reads the record a restart leaves: the
+// RegistryConfig the last release rendered.
+func TestTheRenderedConfigurationSaysManagedOnlyInManaged(t *testing.T) {
+	assert.True(t, renderedAsManaged([]string{string(registryv1alpha1.ModeManaged)}))
+	assert.False(t, renderedAsManaged(nil), "no RegistryConfig: the last release did not manage the nodes")
+	assert.False(t, renderedAsManaged([]string{string(registryv1alpha1.ModeUnmanaged)}))
+	assert.False(t, renderedAsManaged([]string{""}))
+}
 
-	layout := func(node string) string {
-		return fmt.Sprintf(`
+func staleLayout(node string) string {
+	return fmt.Sprintf(`
 ---
 apiVersion: deckhouse.io/v1alpha1
 kind: RegistryNode
 metadata:
   name: %s
 `, node)
-	}
-	agent := func(node string) string {
-		return fmt.Sprintf(`
+}
+
+func staleAgent(node string) string {
+	return fmt.Sprintf(`
 ---
 apiVersion: v1
 kind: Pod
@@ -94,7 +100,26 @@ metadata:
 spec:
   nodeName: %[1]s
 `, node)
-	}
+}
+
+func renderedConfig(mode string) string {
+	return fmt.Sprintf(`
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: RegistryConfig
+metadata:
+  name: registry
+spec:
+  mode: %s
+`, mode)
+}
+
+var _ = Describe("Modules :: registry :: hooks :: v2 :: stale node layouts ::", func() {
+	f := HookExecutionConfigInit(`{"registry":{"internal":{"v2":{"enabled":true,"registryConfig":{"mode":"Unmanaged"}}}}}`, `{}`)
+	f.RegisterCRD("deckhouse.io", "v1alpha1", "RegistryNode", false)
+	f.RegisterCRD("deckhouse.io", "v1alpha1", "RegistryConfig", false)
+
+	layout, agent := staleLayout, staleAgent
 
 	Context("in Unmanaged, with the agent gone from one node of two", func() {
 		BeforeEach(func() {
@@ -119,6 +144,39 @@ spec:
 		It("leaves the layouts to the controller", func() {
 			Expect(f).To(ExecuteSuccessfully())
 			Expect(f.KubernetesGlobalResource("RegistryNode", "master-0").Exists()).To(BeTrue())
+			Expect(f.KubernetesGlobalResource("RegistryNode", "worker-a").Exists()).To(BeTrue())
+		})
+	})
+})
+
+// After a restart of Deckhouse the internal values are empty until the module's first OnBeforeHelm, and
+// this hook's Synchronization runs before it.
+var _ = Describe("Modules :: registry :: hooks :: v2 :: stale node layouts :: after a restart ::", func() {
+	f := HookExecutionConfigInit(`{"registry":{"internal":{"v2":{}}}}`, `{}`)
+	f.RegisterCRD("deckhouse.io", "v1alpha1", "RegistryNode", false)
+	f.RegisterCRD("deckhouse.io", "v1alpha1", "RegistryConfig", false)
+
+	Context("in a cluster the module manages, with no agent pod seen yet", func() {
+		BeforeEach(func() {
+			f.BindingContexts.Set(f.KubeStateSet(renderedConfig("Managed") + staleLayout("master-0")))
+			f.RunHook()
+		})
+
+		It("leaves the layout to the controller", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.KubernetesGlobalResource("RegistryNode", "master-0").Exists()).To(BeTrue())
+		})
+	})
+
+	Context("in a cluster the module no longer manages", func() {
+		BeforeEach(func() {
+			f.BindingContexts.Set(f.KubeStateSet(staleLayout("master-0") + staleLayout("worker-a") + staleAgent("worker-a")))
+			f.RunHook()
+		})
+
+		It("still removes the layout the agent has left", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.KubernetesGlobalResource("RegistryNode", "master-0").Exists()).To(BeFalse())
 			Expect(f.KubernetesGlobalResource("RegistryNode", "worker-a").Exists()).To(BeTrue())
 		})
 	})
