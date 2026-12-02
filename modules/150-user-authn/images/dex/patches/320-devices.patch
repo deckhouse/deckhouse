@@ -217,7 +217,7 @@ index 0e4d536f..d0717b52 100644
  	if err := h.Storage.CreateAuthCode(ctx, resp.code); err != nil {
  		h.Logger.ErrorContext(r.Context(), "Failed to create auth code", "err", err)
 diff --git a/server/config.go b/server/config.go
-index 1c90f2f7..0d58f631 100644
+index 6b3ea515..7b2b9b68 100644
 --- a/server/config.go
 +++ b/server/config.go
 @@ -87,6 +87,9 @@ type Config struct {
@@ -230,7 +230,7 @@ index 1c90f2f7..0d58f631 100644
  	// If set, the server will use this connector to handle password grants
  	PasswordConnector string
  
-@@ -136,6 +139,16 @@ type Config struct {
+@@ -139,6 +142,16 @@ type Config struct {
  	Lockout *lockout.Policy
  }
  
@@ -475,7 +475,7 @@ index 72a909f2..c17ad0de 100644
  
  	// The allow-lists of the client and the connector decide whether the user
 diff --git a/server/grants/refresh.go b/server/grants/refresh.go
-index 03d16861..51bde508 100644
+index aaae9db4..29cb9be9 100644
 --- a/server/grants/refresh.go
 +++ b/server/grants/refresh.go
 @@ -65,6 +65,13 @@ func (g *refresh) ConnectorID(ctx context.Context, req *Request, client storage.
@@ -730,10 +730,10 @@ index 637bd901..36413f45 100644
  // whose identity provider answered that the user is gone or no longer let in
  // (Deckhouse). Every one is tried; the errors are returned together.
 diff --git a/server/server.go b/server/server.go
-index c19bb5b2..0901e2a2 100644
+index 56ee1710..f4b0a4ef 100644
 --- a/server/server.go
 +++ b/server/server.go
-@@ -111,6 +111,12 @@ func newServer(ctx context.Context, c Config) (*Server, error) {
+@@ -119,6 +119,12 @@ func newServer(ctx context.Context, c Config) (*Server, error) {
  		IssuerURL:       s.issuerURL,
  	}
  	s.issuer = tokens.NewIssuer(s.storage, c.Signer, s.issuerURL.URL, rc.idTokensValidFor, rc.now, s.logger)
@@ -746,7 +746,7 @@ index c19bb5b2..0901e2a2 100644
  	s.connectors = connectors.NewCache(s.storage, connectors.Resolver(s.storage, s.logger, ConnectorsConfig))
  	s.backchannel = &backchannel.Notifier{
  		Storage:   s.storage,
-@@ -135,6 +141,13 @@ func newServer(ctx context.Context, c Config) (*Server, error) {
+@@ -143,6 +149,13 @@ func newServer(ctx context.Context, c Config) (*Server, error) {
  	// The storage given to the server, not the key cache around it: the cache
  	// hides the methods of the storage beyond storage.Storage.
  	s.revocations = revocation.NewRecorder(c.Storage, rc.now)
@@ -760,7 +760,7 @@ index c19bb5b2..0901e2a2 100644
  	if !s.revocations.Enabled() {
  		s.logger.WarnContext(ctx, "revocation events are disabled: the storage does not support them")
  	}
-@@ -166,7 +179,7 @@ func newServer(ctx context.Context, c Config) (*Server, error) {
+@@ -174,7 +187,7 @@ func newServer(ctx context.Context, c Config) (*Server, error) {
  	s.mux = r
  
  	c.Signer.Start(ctx)
@@ -769,32 +769,36 @@ index c19bb5b2..0901e2a2 100644
  
  	return s, nil
  }
-@@ -450,8 +463,9 @@ func (k *keyCacher) GetKeys(ctx context.Context) (storage.Keys, error) {
+@@ -458,12 +471,13 @@ func (k *keyCacher) GetKeys(ctx context.Context) (storage.Keys, error) {
  	return storageKeys, nil
  }
  
 -func (s *Server) startGarbageCollection(ctx context.Context, frequency time.Duration, now func() time.Time) {
 +func (s *Server) startGarbageCollection(ctx context.Context, frequency time.Duration, now func() time.Time, refreshPolicy *tokens.RefreshStrategy) {
  	go func() {
+ 		// Deckhouse: the next pass starts sooner while AuthRequests expire,
+ 		// see nextGarbageCollection.
+ 		timer := time.NewTimer(gcJitter(frequency))
+ 		defer timer.Stop()
 +		var lastRefreshSweep time.Time
  		for {
  			select {
  			case <-ctx.Done():
-@@ -465,11 +479,25 @@ func (s *Server) startGarbageCollection(ctx context.Context, frequency time.Dura
- 						"device_requests", r.DeviceRequests, "device_tokens", r.DeviceTokens,
- 						"auth_sessions", r.AuthSessions)
- 				}
-+				// Expired refresh tokens (Deckhouse): a sweep lists every token, so
-+				// it runs at most once in refreshTokenSweepInterval.
-+				if now().Sub(lastRefreshSweep) >= refreshTokenSweepInterval {
-+					lastRefreshSweep = now()
-+					if n, err := s.issuer.Refresh.DeleteExpired(ctx, refreshPolicy); err != nil {
-+						s.logger.ErrorContext(ctx, "garbage collection of refresh tokens failed", "err", err)
-+					} else if n > 0 {
-+						s.logger.InfoContext(ctx, "garbage collection run, delete expired refresh tokens", "refresh_tokens", n)
-+					}
-+				}
+@@ -471,11 +485,25 @@ func (s *Server) startGarbageCollection(ctx context.Context, frequency time.Dura
+ 			case <-timer.C:
  			}
+ 			r := s.collectGarbage(ctx, now())
++			// Expired refresh tokens (Deckhouse): a sweep lists every token, so
++			// it runs at most once in refreshTokenSweepInterval.
++			if now().Sub(lastRefreshSweep) >= refreshTokenSweepInterval {
++				lastRefreshSweep = now()
++				if n, err := s.issuer.Refresh.DeleteExpired(ctx, refreshPolicy); err != nil {
++					s.logger.ErrorContext(ctx, "garbage collection of refresh tokens failed", "err", err)
++				} else if n > 0 {
++					s.logger.InfoContext(ctx, "garbage collection run, delete expired refresh tokens", "refresh_tokens", n)
++				}
++			}
+ 			timer.Reset(nextGarbageCollection(frequency, s.gcBusyFrequency, r, now()))
  		}
  	}()
  }
@@ -3109,7 +3113,7 @@ index 00000000..070abe54
 +	require.Equal(t, []string{"fresh"}, slices.Sorted(maps.Keys(sessions.Grants)))
 +}
 diff --git a/storage/kubernetes/storage.go b/storage/kubernetes/storage.go
-index 5649c728..1ce25a82 100644
+index 4d981ea8..07080184 100644
 --- a/storage/kubernetes/storage.go
 +++ b/storage/kubernetes/storage.go
 @@ -7,6 +7,8 @@ import (
