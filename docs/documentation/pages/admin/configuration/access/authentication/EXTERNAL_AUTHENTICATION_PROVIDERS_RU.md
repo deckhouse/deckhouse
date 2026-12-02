@@ -212,32 +212,55 @@ spec:
 
 ### Проверка подключения провайдера
 
-На странице провайдера в [веб-интерфейсе DP](../../../../glossary.html#web-ui) доступно действие «Проверить подключение». Оно создаёт ресурс [DexProviderCheck](/modules/user-authn/cr.html#dexprovidercheck) и ждёт, пока контроллер `user-authn` запишет результат проверки в его `status`.
+Контроллер `user-authn` проверяет подключение каждого включённого [DexProvider](/modules/user-authn/cr.html#dexprovider) и каждого [TokenExchangeProvider](/modules/user-authn/cr.html#tokenexchangeprovider). Для каждого такого провайдера он создаёт [DexProviderCheck](/modules/user-authn/cr.html#dexprovidercheck) и записывает результат проверки в его `status`. Проверка повторяется каждый час и после каждого изменения провайдера. Страница провайдера в [веб-интерфейсе Deckhouse Platform](../../../../glossary.html#web-ui) показывает результат, а действие «Проверить подключение» запускает проверку заново.
 
-Проверка выполняется, чтобы убедиться в следующем:
+Проверка DexProvider убеждается в следующем:
 
-- указанный [DexProvider](/modules/user-authn/cr.html#dexprovider) существует и включён;
+- DexProvider существует и включён;
 - эндпоинт Dex discovery внутри кластера доступен;
 - эндпоинт внешнего провайдера доступен.
 
 Для OIDC-провайдеров дополнительно читаются discovery-документ и JWKS. Для LDAP-провайдеров проверяется доступность TCP/TLS/StartTLS и, если включён Kerberos, наличие секрета с keytab. Также проверяется, что провайдер принимает учётные данные клиента или сервисной учётной записи (GitHub, GitLab, Bitbucket Cloud, Crowd, OIDC, bind в LDAP), и выводятся предупреждения об отключённой проверке TLS и о сертификатах, срок действия которых скоро истекает. Проверка не выполняет полный сценарий входа и не проверяет пароль тестового пользователя.
 
-Чтобы выполнить проверку без веб-интерфейса, создайте ресурс DexProviderCheck:
+Проверка TokenExchangeProvider убеждается, что провайдер готов (условие `Ready`) и Dex доступен. Если ключи читаются из discovery-документа, она также убеждается в следующем:
+
+- discovery-документ читается по TLS с сертификатом центра сертификации (CA) из `spec.keys.discovery.caData` и системными корневыми сертификатами;
+- издатель в документе совпадает с `spec.issuer`;
+- набор ключей (`jwks_uri`) отдаётся по HTTPS и содержит хотя бы один ключ.
+
+Проверка DexProvider называется так же, как провайдер, проверка TokenExchangeProvider — `tokenexchangeprovider.<NAME>`. Чтобы посмотреть результат:
+
+```shell
+d8 k get dexproviderchecks github -o yaml
+d8 k get dexproviderchecks tokenexchangeprovider.gitlab-ci -o yaml
+```
+
+Чтобы запустить проверку заново, удалите DexProviderCheck. Контроллер создаст его снова через 30 секунд и запустит проверку. Чтобы запустить проверку сразу, создайте DexProviderCheck сами в течение этих 30 секунд под тем же именем:
 
 ```yaml
 apiVersion: deckhouse.io/v1
 kind: DexProviderCheck
 metadata:
-  name: check-github
+  name: github
 spec:
   providerName: github
+  initiatorType: Admin
 ```
 
-Затем посмотрите его статус:
+Для TokenExchangeProvider укажите также `providerKind: TokenExchangeProvider`:
 
-```shell
-d8 k get dexproviderchecks check-github -o yaml
+```yaml
+apiVersion: deckhouse.io/v1
+kind: DexProviderCheck
+metadata:
+  name: tokenexchangeprovider.gitlab-ci
+spec:
+  providerName: gitlab-ci
+  providerKind: TokenExchangeProvider
+  initiatorType: Admin
 ```
+
+Изменение существующего DexProviderCheck, например через `d8 k apply`, не запускает проверку заново. Проверку с другим именем контроллер удаляет. Выключенный DexProvider он не проверяет.
 
 ### Диагностика истёкшего запроса входа
 

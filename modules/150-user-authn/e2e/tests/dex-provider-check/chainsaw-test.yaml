@@ -4,10 +4,14 @@ metadata:
   name: user-authn-dex-provider-check
 spec:
   description: >-
-    The controller runs a DexProviderCheck once and records the result. A check must be named
-    after its provider (canonicalCheckName); the controller deletes a check whose provider does not
-    exist. A check of a disabled provider passes providerExists and fails at providerEnabled,
-    without probing the provider.
+    The controller keeps a System DexProviderCheck for every enabled DexProvider and every
+    TokenExchangeProvider and records the result. A check must be named after its provider, with
+    the tokenexchangeprovider. prefix for a TokenExchangeProvider; the controller deletes a check
+    whose provider does not exist. It keeps no check of a disabled DexProvider; a check created for
+    one passes providerExists and fails at providerEnabled, without probing the provider. A check
+    deleted by the "Check connection" action of the web UI is not created again at once, so the
+    action creates its own. An enabled DexProvider is not used: it enters the Dex configuration
+    (see "Cases that are not automated" in the README).
   concurrent: false
 
   catch:
@@ -16,7 +20,10 @@ spec:
         # Chainsaw runs scripts with /bin/sh (dash on the master); the scripts are bash.
         shell: bash
         shellArgs: ["-c"]
-        content: kubectl get dexproviderchecks.deckhouse.io e2e-authn-check-missing e2e-authn-check-disabled -o yaml --ignore-not-found
+        content: >-
+          kubectl get dexproviderchecks.deckhouse.io e2e-authn-check-missing e2e-authn-check-disabled
+          tokenexchangeprovider.e2e-authn-check-tep -o yaml --ignore-not-found;
+          kubectl get tokenexchangeproviders.deckhouse.io e2e-authn-check-tep -o yaml --ignore-not-found
     - description: Show controller logs on failure
       podLogs:
         namespace: d8-user-authn
@@ -59,6 +66,16 @@ spec:
         - description: Create the disabled DexProvider e2e-authn-check-disabled
           create:
             file: manifests/dex-provider.yaml
+        - description: Give the controller time to create a check, which it must not do for a disabled provider
+          sleep:
+            duration: 10s
+        - description: Assert the controller created no check of the disabled provider
+          error:
+            resource:
+              apiVersion: deckhouse.io/v1
+              kind: DexProviderCheck
+              metadata:
+                name: e2e-authn-check-disabled
         - description: Create DexProviderCheck e2e-authn-check-disabled
           create:
             resource:
@@ -84,4 +101,107 @@ spec:
                 (checks[?name == 'providerEnabled']):
                   - status: Failed
                     message: DexProvider "e2e-authn-check-disabled" is disabled
-                (length(checks[?name == 'oidcDiscovery'])): 0
+                (length((checks || `[]`)[?name == 'oidcDiscovery'])): 0
+
+    - name: token-exchange-provider
+      description: >-
+        The controller creates the System check of a TokenExchangeProvider, named with the
+        tokenexchangeprovider. prefix, and runs it (providercheck/controller.go, ensureCheck)
+      try:
+        - description: Create TokenExchangeProvider e2e-authn-check-tep with pinned keys
+          create:
+            file: manifests/token-exchange-provider.yaml
+        - description: Assert the controller created and ran the System check of the provider
+          assert:
+            timeout: 2m
+            resource:
+              apiVersion: deckhouse.io/v1
+              kind: DexProviderCheck
+              metadata:
+                name: tokenexchangeprovider.e2e-authn-check-tep
+              spec:
+                providerName: e2e-authn-check-tep
+                providerKind: TokenExchangeProvider
+                initiatorType: System
+              status:
+                phase: Succeeded
+                (checks[?name == 'providerExists']):
+                  - status: Succeeded
+                (checks[?name == 'tokenExchangeProviderReady']):
+                  - status: Succeeded
+                (checks[?name == 'dexReady']):
+                  - status: Succeeded
+                (checks[?name == 'tokenExchangeDiscovery']):
+                  - status: Skipped
+                (length((checks || `[]`)[?name == 'providerEnabled'])): 0
+
+    - name: web-ui-check-connection
+      description: >-
+        The "Check connection" action of the web UI deletes the check and creates it anew at once;
+        the controller does not take the name in between, and creates its check again later
+      try:
+        - description: Delete the System check, as the action does
+          delete:
+            ref:
+              apiVersion: deckhouse.io/v1
+              kind: DexProviderCheck
+              name: tokenexchangeprovider.e2e-authn-check-tep
+        - description: Create the check of the action under the same name
+          create:
+            resource:
+              apiVersion: deckhouse.io/v1
+              kind: DexProviderCheck
+              metadata:
+                name: tokenexchangeprovider.e2e-authn-check-tep
+              spec:
+                providerName: e2e-authn-check-tep
+                providerKind: TokenExchangeProvider
+                initiatorType: Admin
+        - description: Assert the check of the action ran and kept its initiator
+          assert:
+            timeout: 2m
+            resource:
+              apiVersion: deckhouse.io/v1
+              kind: DexProviderCheck
+              metadata:
+                name: tokenexchangeprovider.e2e-authn-check-tep
+              spec:
+                initiatorType: Admin
+              status:
+                phase: Succeeded
+        - description: Delete the check of the action
+          delete:
+            ref:
+              apiVersion: deckhouse.io/v1
+              kind: DexProviderCheck
+              name: tokenexchangeprovider.e2e-authn-check-tep
+        - description: Assert the controller created its System check again after the delay
+          assert:
+            timeout: 2m
+            resource:
+              apiVersion: deckhouse.io/v1
+              kind: DexProviderCheck
+              metadata:
+                name: tokenexchangeprovider.e2e-authn-check-tep
+              spec:
+                initiatorType: System
+              status:
+                phase: Succeeded
+
+    - name: token-exchange-provider-deleted
+      description: The check of a deleted TokenExchangeProvider is deleted
+      try:
+        - description: Delete TokenExchangeProvider e2e-authn-check-tep
+          delete:
+            ref:
+              apiVersion: deckhouse.io/v1alpha1
+              kind: TokenExchangeProvider
+              name: e2e-authn-check-tep
+        - description: Assert the controller deleted the check
+          error:
+            timeout: 1m
+            resource:
+              apiVersion: deckhouse.io/v1
+              kind: DexProviderCheck
+              metadata:
+                name: tokenexchangeprovider.e2e-authn-check-tep

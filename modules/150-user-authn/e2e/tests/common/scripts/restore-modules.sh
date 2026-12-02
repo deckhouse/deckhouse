@@ -31,13 +31,15 @@ rc=0
 
 # Leftovers of a run that was killed before its cleanup. A clean run removes the state
 # directory, so they are looked for without it. Cluster-scoped objects of the suite are
-# named with the e2e-authn- prefix; UserOperations that user-api created for a user of the
+# named with the e2e-authn- prefix, the check of a TokenExchangeProvider of the suite with
+# tokenexchangeprovider.e2e-authn-; UserOperations that user-api created for a user of the
 # suite are found by spec.user.
 delete_leftovers() {
   local kind names
   for kind in users.deckhouse.io groups.deckhouse.io useroperations.deckhouse.io dexproviders.deckhouse.io \
-    dexproviderchecks.deckhouse.io clusterrolebindings.rbac.authorization.k8s.io clusterroles.rbac.authorization.k8s.io; do
-    names="$(kubectl get "${kind}" -o name 2>/dev/null | grep '/e2e-authn-' || true)"
+    tokenexchangeproviders.deckhouse.io dexproviderchecks.deckhouse.io clusterrolebindings.rbac.authorization.k8s.io \
+    clusterroles.rbac.authorization.k8s.io; do
+    names="$(kubectl get "${kind}" -o name 2>/dev/null | grep -E '/(tokenexchangeprovider[.])?e2e-authn-' || true)"
     if [[ -n "${names}" ]]; then
       echo "Deleting leftovers: ${names//$'\n'/ }"
       kubectl delete ${names} --ignore-not-found --wait=false || true

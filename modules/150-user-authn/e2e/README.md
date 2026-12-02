@@ -67,7 +67,8 @@ It restores settings a killed run left changed, starts `user-authn-controller` a
 creates again the access-reviews ClusterRoleBinding of the shared dex-authenticator if the run left it deleted
 (see [Destructive cases](#destructive-cases)),
 and deletes leftover Users, Groups, UserOperations,
-DexProviders, DexProviderChecks, ClusterRoleBindings and ClusterRoles with this prefix,
+DexProviders, TokenExchangeProviders, DexProviderChecks, ClusterRoleBindings and ClusterRoles with this prefix
+and the checks of those TokenExchangeProviders (`tokenexchangeprovider.e2e-authn-...`),
 as well as the UserOperations that `user-api` created for users of the suite.
 Before Chainsaw starts, the Taskfile also deletes and recreates the `e2e-authn` namespace.
 
@@ -95,7 +96,7 @@ The `tests` directory contains the following cases:
 | `conversion` | DexAuthenticator objects stored through v1, v2alpha1 and v1alpha1 read correctly in the other versions; `requiredPermission` with every key and `requiredAccess` (`Namespaces` through v1alpha1, `Projects` through v2alpha1) read intact in the other versions, `group` defaults to the core group. DexProvider `teamNameField` changes case between v1alpha1 and v1. |
 | `user-api-password-change` | `POST /api/v1/password/reset` of `user-api` is gone (404). `POST /api/v1/self/password-change` refuses a request without a token (401) and the token of a device signed in less than `devices.trustedAfter` ago (403), and creates no UserOperation then. |
 | `two-factor-auth` | With `staticUsers2FA` the first sign-in shows the enrollment QR code, refuses a wrong TOTP code and accepts the right one, computed from the key Dex stores. The next sign-in asks for a code only. `Reset2FA` deletes the key, so the user enrolls again. |
-| `dex-provider-check` | The controller deletes a check whose provider does not exist (a check is named after its provider); a check of a disabled provider fails at `providerEnabled` without probing it. |
+| `dex-provider-check` | The controller deletes a check whose provider does not exist (a check is named after its provider); it keeps no check of a disabled provider, and a check created for one fails at `providerEnabled` without probing it. The controller creates and runs the System check of a TokenExchangeProvider with pinned keys, lets the "Check connection" action of the web UI delete the check and create its own, creates its check again later and deletes it with the provider. |
 | `nested-groups` | A member of a Group nested in another Group belongs to both in User status, the Dex Password and the groups claim; after the parent Group is deleted only the direct group remains. |
 | `refresh-token` | Each refresh returns a new ID token; a refresh after the reuse interval of 2 minutes rotates the refresh token. An administrator `Lock` deletes the refresh tokens of the user, so refresh fails with HTTP 400 even after `Unlock`, while a new sign-in works. |
 | `rate-limit` | With `rateLimit` (1 request per minute, burst 2) seven successful sign-ins in a row from one address pass without a retry, because successful responses do not spend the budget; repeated failed sign-ins from one address get HTTP 429 "Too many requests" with `Retry-After`. |

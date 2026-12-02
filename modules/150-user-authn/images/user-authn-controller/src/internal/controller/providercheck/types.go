@@ -52,6 +52,25 @@ const (
 
 	pendingMessage = "connectivity check is running"
 
+	// providerKindTokenExchange is spec.providerKind of the check of a TokenExchangeProvider; an
+	// empty kind and dexProviderKind check a DexProvider.
+	providerKindTokenExchange = "TokenExchangeProvider"
+
+	// initiatorSystem marks a check the controller keeps for a provider; any other initiator,
+	// Admin or none, is a check someone created.
+	initiatorSystem = "System"
+
+	// tokenExchangeCheckPrefix starts the name of the check of a TokenExchangeProvider: the
+	// providers of both kinds are cluster-scoped and may share a name. It repeats the singular name
+	// of the resource, and the dot keeps it apart from the usual names of a DexProvider.
+	tokenExchangeCheckPrefix = "tokenexchangeprovider."
+
+	// recreateDelay is how long the controller waits after a check is deleted before it creates the
+	// check again. The "Check connection" action of the web UI deletes the check and creates it
+	// anew, retrying a conflict for two seconds only; a check of the controller created in between
+	// would fail the action.
+	recreateDelay = 30 * time.Second
+
 	stepSucceeded = "Succeeded"
 	stepFailed    = "Failed"
 	stepSkipped   = "Skipped"
@@ -80,6 +99,9 @@ type HTTPDoer interface {
 type TLSOptions struct {
 	RootCAData         string
 	InsecureSkipVerify bool
+	// HTTPSRedirectsOnly refuses a redirect to a non-https address, as Dex does when it reads the
+	// keys of a token exchange issuer.
+	HTTPSRedirectsOnly bool
 }
 
 // HTTPFactory builds an HTTP client for a probe's TLS settings.
@@ -99,7 +121,8 @@ type LDAPDialer interface {
 	Dial(ctx context.Context, cfg *DexProviderLDAPForCheck) (LDAPConn, error)
 }
 
-// DexProviderCheck is the cluster-scoped connectivity check for a DexProvider.
+// DexProviderCheck is the cluster-scoped connectivity check for a DexProvider or a
+// TokenExchangeProvider.
 type DexProviderCheck struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -107,9 +130,12 @@ type DexProviderCheck struct {
 	Status            DexProviderCheckStatus `json:"status"`
 }
 
-// DexProviderCheckSpec identifies the DexProvider to probe.
+// DexProviderCheckSpec identifies the provider to probe.
 type DexProviderCheckSpec struct {
-	ProviderName  string `json:"providerName"`
+	ProviderName string `json:"providerName"`
+	// ProviderKind is DexProvider when empty: the API server sets the default, a client without
+	// the schema does not.
+	ProviderKind  string `json:"providerKind,omitempty"`
 	InitiatorType string `json:"initiatorType,omitempty"`
 }
 

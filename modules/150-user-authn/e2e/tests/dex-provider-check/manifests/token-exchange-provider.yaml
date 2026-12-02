@@ -1,0 +1,28 @@
+# Keys pinned in spec.keys.jwks: the check reads no network beyond Dex, and the provider
+# lives in the Dex storage, so neither the Dex configuration nor a Dex restart is involved.
+# The key is a public EC key generated for the test; no token is ever signed for it.
+apiVersion: deckhouse.io/v1alpha1
+kind: TokenExchangeProvider
+metadata:
+  name: e2e-authn-check-tep
+spec:
+  issuer: https://e2e-authn-check-tep.example.com
+  keys:
+    jwks:
+      keys:
+        - kty: EC
+          crv: P-256
+          kid: e2e-authn-check-tep
+          # Quoted: YAML 1.1, which Chainsaw reads, takes a bare y for the boolean true.
+          "x": hr9Ja5srzSWM9Rv_jgoixhN5AUJzm8jq7zd5FJlPcm4
+          "y": G1MKgUb2FSzjJ_3qV2PLBaDExu2mKWXvzRRyxiUzs3k
+  audiences:
+    - exact: e2e-authn-check-tep
+  identity:
+    username:
+      claim: sub
+      prefix: "e2e-authn-check-tep:"
+  clients:
+    - dexClient:
+        name: e2e-authn-check-tep
+        namespace: e2e-authn

@@ -216,32 +216,55 @@ An account with an active lock retains the lock and its second factor until the 
 
 ### Checking provider connectivity
 
-The provider page of the [DP web UI](../../../../glossary.html#web-ui) has the "Check connection" action. It creates a [DexProviderCheck](/modules/user-authn/cr.html#dexprovidercheck) resource and waits until the `user-authn` controller writes the check result to its `status`.
+The `user-authn` controller checks the connectivity of every enabled [DexProvider](/modules/user-authn/cr.html#dexprovider) and every [TokenExchangeProvider](/modules/user-authn/cr.html#tokenexchangeprovider). For each such provider it creates a [DexProviderCheck](/modules/user-authn/cr.html#dexprovidercheck) and writes the result to its `status`. The check runs again every hour and after every change of the provider. The provider page in the [Deckhouse Platform web UI](../../../../glossary.html#web-ui) shows the result, and its "Check connection" action runs the check again.
 
-The check verifies the following:
+The check of a DexProvider verifies that:
 
-- the specified [DexProvider](/modules/user-authn/cr.html#dexprovider) exists and is enabled;
+- the DexProvider exists and is enabled;
 - the Dex discovery endpoint inside the cluster is reachable;
-- the endpoint of the external provider is reachable.
+- the external provider endpoint is reachable.
 
 For OIDC providers, the discovery document and JWKS are also read. For LDAP providers, TCP/TLS/StartTLS reachability is checked and, if Kerberos is enabled, the presence of the keytab Secret. The check also verifies that the provider accepts the client or service account credentials (GitHub, GitLab, Bitbucket Cloud, Crowd, OIDC, bind in LDAP) and warns about disabled TLS verification and certificates that expire soon. The check does not perform a full sign-in flow and does not check the password of a test user.
 
-To run the check without the web UI, create a DexProviderCheck resource:
+The check of a TokenExchangeProvider verifies that the provider is ready (its `Ready` condition) and that Dex is reachable. If the keys are read from the discovery document, it also verifies that:
+
+- the discovery document can be read over TLS with the certificate authority (CA) certificate from `spec.keys.discovery.caData` and the system roots;
+- the issuer in the document equals `spec.issuer`;
+- the key set (`jwks_uri`) is served over HTTPS and holds at least one key.
+
+The check of a DexProvider has the name of the provider, and the check of a TokenExchangeProvider is named `tokenexchangeprovider.<NAME>`. To read the result:
+
+```shell
+d8 k get dexproviderchecks github -o yaml
+d8 k get dexproviderchecks tokenexchangeprovider.gitlab-ci -o yaml
+```
+
+To run the check again, delete the DexProviderCheck. The controller creates it again in 30 seconds and runs it. To run the check at once, create the DexProviderCheck yourself within these 30 seconds, under the same name:
 
 ```yaml
 apiVersion: deckhouse.io/v1
 kind: DexProviderCheck
 metadata:
-  name: check-github
+  name: github
 spec:
   providerName: github
+  initiatorType: Admin
 ```
 
-Then read its status:
+For a TokenExchangeProvider, also set `providerKind: TokenExchangeProvider`:
 
-```shell
-d8 k get dexproviderchecks check-github -o yaml
+```yaml
+apiVersion: deckhouse.io/v1
+kind: DexProviderCheck
+metadata:
+  name: tokenexchangeprovider.gitlab-ci
+spec:
+  providerName: gitlab-ci
+  providerKind: TokenExchangeProvider
+  initiatorType: Admin
 ```
+
+Changing a DexProviderCheck that exists, for example with `d8 k apply`, does not run the check again. The controller deletes a check with another name. It does not check a disabled DexProvider.
 
 ### Diagnosing expired sign-in requests
 

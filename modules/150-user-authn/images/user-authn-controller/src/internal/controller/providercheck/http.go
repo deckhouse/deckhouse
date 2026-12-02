@@ -19,6 +19,7 @@ package providercheck
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -52,10 +53,29 @@ func (defaultHTTP) New(opts TLSOptions) (HTTPDoer, error) {
 	transport.TLSClientConfig = tlsConfig
 	// One request per client; keep-alives would pin FDs after the 16-worker probe burst.
 	transport.DisableKeepAlives = true
-	return &http.Client{
+	client := &http.Client{
 		Timeout:   httpTimeout,
 		Transport: transport,
-	}, nil
+	}
+	if opts.HTTPSRedirectsOnly {
+		client.CheckRedirect = refuseNonHTTPSRedirect
+	}
+	return client, nil
+}
+
+// maxRedirects is the redirect limit of Dex for the keys of a token exchange issuer (patch 420).
+const maxRedirects = 5
+
+// refuseNonHTTPSRedirect follows a redirect only to an https address, as Dex does when it reads
+// the keys of a token exchange issuer: keys read over plain http could be swapped on the way.
+func refuseNonHTTPSRedirect(req *http.Request, via []*http.Request) error {
+	if req.URL.Scheme != "https" {
+		return fmt.Errorf("redirect to %s: only https is followed", req.URL.Redacted())
+	}
+	if len(via) >= maxRedirects {
+		return errors.New("too many redirects")
+	}
+	return nil
 }
 
 func httpGet(ctx context.Context, client HTTPDoer, rawURL, basicUser, basicPass string) (int, []byte, error) {

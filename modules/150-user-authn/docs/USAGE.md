@@ -32,32 +32,55 @@ In the examples below, `<DEX_DOMAIN>` is the Dex domain. It is the [`publicDomai
 
 ### Checking provider connectivity
 
-The provider page in the Deckhouse web UI has a "Check connection" action. It creates a [DexProviderCheck](cr.html#dexprovidercheck) resource and waits for the `user-authn` controller to write the result to its `status`.
+The `user-authn` controller checks the connectivity of every enabled [DexProvider](cr.html#dexprovider) and every [TokenExchangeProvider](cr.html#tokenexchangeprovider). For each such provider it creates a [DexProviderCheck](cr.html#dexprovidercheck) and writes the result to its `status`. The check runs again every hour and after every change of the provider. The provider page in the Deckhouse Platform web UI shows the result, and its "Check connection" action runs the check again.
 
-The check verifies that:
+The check of a DexProvider verifies that:
 
-- the referenced [DexProvider](cr.html#dexprovider) exists and is enabled;
+- the DexProvider exists and is enabled;
 - the Dex discovery endpoint inside the cluster is reachable;
 - the external provider endpoint is reachable.
 
 For OIDC providers, the check also reads the discovery document and JWKS. For LDAP providers, it verifies TCP/TLS/StartTLS reachability and, when Kerberos is enabled, that the keytab Secret exists. The check also verifies that the provider accepts the client or service account credentials (GitHub, GitLab, Bitbucket Cloud, Crowd, OIDC, LDAP bind) and warns about disabled TLS verification and certificates that expire soon. The check does not perform a full login flow and does not validate a test user password.
 
-To run the check without the web UI, create a DexProviderCheck:
+The check of a TokenExchangeProvider verifies that the provider is ready (its `Ready` condition) and that Dex is reachable. If the keys are read from the discovery document, it also verifies that:
+
+- the discovery document can be read over TLS with the certificate authority (CA) certificate from `spec.keys.discovery.caData` and the system roots;
+- the issuer in the document equals `spec.issuer`;
+- the key set (`jwks_uri`) is served over HTTPS and holds at least one key.
+
+The check of a DexProvider has the name of the provider, and the check of a TokenExchangeProvider is named `tokenexchangeprovider.<NAME>`. To read the result:
+
+```shell
+d8 k get dexproviderchecks github -o yaml
+d8 k get dexproviderchecks tokenexchangeprovider.gitlab-ci -o yaml
+```
+
+To run the check again, delete the DexProviderCheck. The controller creates it again in 30 seconds and runs it. To run the check at once, create the DexProviderCheck yourself within these 30 seconds, under the same name:
 
 ```yaml
 apiVersion: deckhouse.io/v1
 kind: DexProviderCheck
 metadata:
-  name: check-github
+  name: github
 spec:
   providerName: github
+  initiatorType: Admin
 ```
 
-Then read its status:
+For a TokenExchangeProvider, also set `providerKind: TokenExchangeProvider`:
 
-```shell
-d8 k get dexproviderchecks check-github -o yaml
+```yaml
+apiVersion: deckhouse.io/v1
+kind: DexProviderCheck
+metadata:
+  name: tokenexchangeprovider.gitlab-ci
+spec:
+  providerName: gitlab-ci
+  providerKind: TokenExchangeProvider
+  initiatorType: Admin
 ```
+
+Changing a DexProviderCheck that exists, for example with `d8 k apply`, does not run the check again. The controller deletes a check with another name. It does not check a disabled DexProvider.
 
 ### Limiting the identities of a provider
 
@@ -854,6 +877,7 @@ A TokenExchangeProvider has the following features:
 * A change refused as invalid (`InvalidSpec`, for example a malformed key or `caData` without a certificate) is not applied. The provider keeps working with its previous spec until the spec is fixed.
 * Every prefix is required and ends with a colon. The prefix sets the subjects of the provider apart from people and from the subjects of other providers. Two providers cannot give the same names. A provider whose user name or group prefix overlaps one of a provider created earlier is not ready (`PrefixConflict`) and exchanges nothing until the conflict is removed.
 * With `keys.discovery`, the provider becomes ready only after the discovery document and the keys of the issuer are read. Otherwise it is not ready (`DiscoveryFailed`) and is checked again every minute; its connector is written all the same, so a change that narrows the provider applies at once. The discovery document is read over https only.
+* The controller checks that the issuer is reachable and serves its keys, see [Checking provider connectivity](#checking-provider-connectivity).
 * Deleting the object makes the Kubernetes API refuse every token issued through it within seconds if the [`enableMultiTenancy`](/modules/user-authz/configuration.html#parameters-enablemultitenancy) parameter of the `user-authz` module is enabled and the cluster runs Kubernetes 1.34 or later. Otherwise these tokens stay valid until they expire (the [`idTokenTTL`](configuration.html#parameters-idtokenttl) parameter).
 * User and group names starting with `peering:` are reserved for the ServiceAccounts of the `d8-peering` namespace. No DexProvider and no other TokenExchangeProvider can assert them.
 * TokenExchangeProvider objects are managed by the `d8:system-capability:user-authn:edit` role, which the `d8:subsystem:iam:manager` role and the roles that include it carry, and in the basic role model by the `ClusterAdmin` access level. Whoever creates a TokenExchangeProvider chooses the issuer, its keys and the names, and so can get a token for any user or group outside the reserved prefixes. This right is equivalent to the right to impersonate users. Grant it to cluster administrators only. The module writes the Dex connectors and revocations in the `d8-user-authn` namespace; only a cluster administrator can change them.

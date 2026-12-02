@@ -21,11 +21,13 @@ spec:
         openAPIV3Schema:
           type: object
           description: |
-            Describes a one-time connectivity check for a DexProvider.
+            Connectivity check of a DexProvider or a TokenExchangeProvider.
 
-            The check verifies that the provider exists, is enabled, Dex is reachable,
-            and the provider endpoint is reachable. It does not perform a full user
-            authentication flow.
+            The `user-authn` controller keeps a check with `initiatorType: System` for every enabled DexProvider and every TokenExchangeProvider. It runs the check again every hour and after every change of the provider, and deletes the check together with the provider. The check of a DexProvider has the name of the provider. The check of a TokenExchangeProvider is named `tokenexchangeprovider.<NAME>`, where `<NAME>` is the name of the provider. A check with another name is deleted.
+
+            To run a check again, delete it: the controller creates it again in 30 seconds. To run it at once, create it yourself under the same name within these 30 seconds, with `initiatorType: Admin` and, for a TokenExchangeProvider, `providerKind: TokenExchangeProvider`. Changing a check that exists does not run it again. The controller does not check a disabled DexProvider; a check created for it fails at the `providerEnabled` step.
+
+            For a DexProvider, the check verifies that the provider exists and is enabled, that Dex is reachable and that the provider endpoint is reachable, and checks the client credentials where the provider type allows it. For a TokenExchangeProvider, it verifies that the provider is ready, that Dex is reachable, and that the discovery document and the key set of the issuer can be read with the certificate authority (CA) certificate from `spec.keys.discovery.caData`. The check does not perform a full sign-in or token exchange.
           required:
             - spec
           properties:
@@ -36,15 +38,25 @@ spec:
               properties:
                 providerName:
                   type: string
-                  description: Name of the DexProvider resource to check.
+                  description: Name of the DexProvider or the TokenExchangeProvider to check, as `providerKind` sets.
                   x-doc-examples: ['my-oidc']
+                providerKind:
+                  type: string
+                  default: DexProvider
+                  description: |
+                    Kind of the provider to check.
+
+                    If a DexProvider has the same name as the check of a TokenExchangeProvider (`tokenexchangeprovider.<NAME>`), the name belongs to the DexProvider, and the TokenExchangeProvider is not checked.
+                  enum:
+                    - "DexProvider"
+                    - "TokenExchangeProvider"
                 initiatorType:
                   type: string
                   description: |
-                    Indicates who initiated the check. Possible values:
+                    Who initiated the check. The values mean the following:
 
-                    * `Admin`: By an administrator.
-                    * `System`: Automatically by the system.
+                    * `Admin`: An administrator.
+                    * `System`: The system. Such a check is deleted when its DexProvider is disabled.
                   enum:
                     - "Admin"
                     - "System"
@@ -54,7 +66,7 @@ spec:
                 phase:
                   type: string
                   description: |
-                    Current phase of the check. Possible values:
+                    Current phase of the check. The values mean the following:
 
                     * `Pending`: The check has been picked up and is awaiting or in progress.
                     * `Succeeded`: Connectivity check completed successfully.
@@ -69,7 +81,7 @@ spec:
                 observedDexProviderGeneration:
                   type: integer
                   format: int64
-                  description: DexProvider generation observed by the check.
+                  description: Generation of the DexProvider or the TokenExchangeProvider that the check observed.
                 checks:
                   type: array
                   description: Detailed results for individual check steps.
@@ -85,7 +97,7 @@ spec:
                       status:
                         type: string
                         description: |
-                          Check step status. Possible values:
+                          Check step status. The values mean the following:
 
                           * `Succeeded`: Step completed successfully.
                           * `Failed`: Step failed.
@@ -108,6 +120,9 @@ spec:
         - name: Provider
           type: string
           jsonPath: .spec.providerName
+        - name: Kind
+          type: string
+          jsonPath: .spec.providerKind
         - name: Phase
           type: string
           jsonPath: .status.phase
