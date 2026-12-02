@@ -47,6 +47,8 @@ This policy implements the following rules:
 - Log create/update/patch/delete operations for `Pod` resources.
 - Log create/update/patch/delete operations in `d8-virtualization` namespace.
 - Log create/update/patch/delete operations for ModuleConfig resources.
+- Log create operations for UserOperation resources.
+- Log create/update/patch/delete/deletecollection operations for Group resources.
 - Do not log requests from authenticated users.
 - Log all remaining (unauthenticated) requests at Metadata level.
 

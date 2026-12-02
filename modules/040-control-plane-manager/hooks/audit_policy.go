@@ -134,10 +134,9 @@ func handleAuditPolicy(_ context.Context, input *go_hook.HookInput) error {
 			return err
 		}
 	}
-	// Unauthenticated requests are taken by directing all Metadata level requests with `UserGroups` with `system:authenticated` to None and then taking all remaining Metadata level logs
-	// There should always be a last rule
+	// Evaluate fallback rules after custom rules so explicit operator settings take precedence.
 	if input.Values.Get("controlPlaneManager.apiserver.basicAuditPolicyEnabled").Bool() {
-		appendUnauthenticatedRules(&policy, nil)
+		appendFallbackRules(&policy, nil)
 	}
 
 	if len(policy.Rules) == 0 {
@@ -522,7 +521,37 @@ func appendVirtualizationPolicyRules(policy *audit.Policy, docs *[]AuditPolicyRu
 	}
 }
 
-func appendUnauthenticatedRules(policy *audit.Policy, docs *[]AuditPolicyRuleWithDescription) {
+func appendFallbackRules(policy *audit.Policy, docs *[]AuditPolicyRuleWithDescription) {
+	{
+		descriptionEN := "Log create operations for UserOperation resources."
+		descriptionRU := "Логировать операции create для ресурсов UserOperation."
+		rule := audit.PolicyRule{
+			Level: audit.LevelMetadata,
+			Verbs: []string{"create"},
+			Resources: []audit.GroupResources{{
+				Group:     "deckhouse.io",
+				Resources: []string{"useroperations"},
+			}},
+			OmitStages: []audit.Stage{audit.StageRequestReceived},
+		}
+		appendPolicyRuleWithDescription(policy, docs, AuditPolicySectionFallback, descriptionEN, descriptionRU, rule)
+	}
+
+	{
+		descriptionEN := "Log create/update/patch/delete/deletecollection operations for Group resources."
+		descriptionRU := "Логировать операции create/update/patch/delete/deletecollection для ресурсов Group."
+		rule := audit.PolicyRule{
+			Level: audit.LevelMetadata,
+			Verbs: []string{"create", "update", "patch", "delete", "deletecollection"},
+			Resources: []audit.GroupResources{{
+				Group:     "deckhouse.io",
+				Resources: []string{"groups"},
+			}},
+			OmitStages: []audit.Stage{audit.StageRequestReceived},
+		}
+		appendPolicyRuleWithDescription(policy, docs, AuditPolicySectionFallback, descriptionEN, descriptionRU, rule)
+	}
+
 	{
 		descriptionEN := "Do not log requests from authenticated users."
 		descriptionRU := "Не логировать запросы аутентифицированных пользователей."
@@ -530,7 +559,7 @@ func appendUnauthenticatedRules(policy *audit.Policy, docs *[]AuditPolicyRuleWit
 			Level:      audit.LevelNone,
 			UserGroups: []string{"system:authenticated"},
 		}
-		appendPolicyRuleWithDescription(policy, docs, AuditPolicySectionUnauthenticated, descriptionEN, descriptionRU, rule)
+		appendPolicyRuleWithDescription(policy, docs, AuditPolicySectionFallback, descriptionEN, descriptionRU, rule)
 	}
 	{
 		descriptionEN := "Log all remaining (unauthenticated) requests at Metadata level."
@@ -538,7 +567,7 @@ func appendUnauthenticatedRules(policy *audit.Policy, docs *[]AuditPolicyRuleWit
 		rule := audit.PolicyRule{
 			Level: audit.LevelMetadata,
 		}
-		appendPolicyRuleWithDescription(policy, docs, AuditPolicySectionUnauthenticated, descriptionEN, descriptionRU, rule)
+		appendPolicyRuleWithDescription(policy, docs, AuditPolicySectionFallback, descriptionEN, descriptionRU, rule)
 	}
 }
 
@@ -584,9 +613,9 @@ func serializePolicy(policy *audit.Policy) (string, error) {
 }
 
 const (
-	AuditPolicySectionBasic           = "basic"
-	AuditPolicySectionVirtualization  = "virtualization"
-	AuditPolicySectionUnauthenticated = "unauthenticated"
+	AuditPolicySectionBasic          = "basic"
+	AuditPolicySectionVirtualization = "virtualization"
+	AuditPolicySectionFallback       = "fallback"
 )
 
 type AuditRuleDescription struct {
@@ -606,7 +635,7 @@ func BuiltInAuditPolicyRulesForDocumentation() ([]AuditPolicyRuleWithDescription
 
 	appendBasicPolicyRules(policy, nil, &result)
 	appendVirtualizationPolicyRules(policy, &result)
-	appendUnauthenticatedRules(policy, &result)
+	appendFallbackRules(policy, &result)
 
 	if len(result) == 0 {
 		return nil, errors.New("no built-in audit policy rules generated")
