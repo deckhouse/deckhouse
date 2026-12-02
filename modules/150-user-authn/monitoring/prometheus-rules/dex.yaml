@@ -62,24 +62,79 @@
       plk_markup_format: "markdown"
       summary: Dex AuthRequest objects quota usage is higher than 80% in namespace "d8-user-authn".
       description: |-
-        The ResourceQuota for `authrequests.dex.coreos.com` objects in namespace `d8-user-authn` is approaching its limit.
+        The `authrequest-quota` ResourceQuota in the `d8-user-authn` namespace is at {{ $value | printf "%.1f" }}% of its limit. When the quota is exhausted, Dex cannot start new sign-ins.
 
-        **Current usage:** {{ $value | printf "%.1f" }}%
+        Dex deletes an AuthRequest object when its sign-in completes, or otherwise by garbage collection, which runs every 5 minutes, or every 30 seconds while many sign-ins are started, and removes the objects older than 10 minutes. The counter therefore rarely reaches the limit by itself. Find out whether the counter is wrong or the objects are real.
 
-        When the quota is exhausted, Dex will be unable to create new AuthRequest custom resources, which may cause:
-        * Dex health checks to fail.
-        * Authentication through external identity providers (GitLab, GitHub, etc.) to stop working.
+        1. Compare the quota counter with the actual number of AuthRequest objects:
 
-        **Investigation steps:**
-
-        1. Check for stale AuthRequest objects that Dex should have cleaned up:
            ```bash
-           d8 k get authrequests.dex.coreos.com -n d8-user-authn
+           d8 k -n d8-user-authn get resourcequota authrequest-quota -o jsonpath='{.status.used}{"\n"}'
+           d8 k -n d8-user-authn get authrequests.dex.coreos.com --no-headers | wc -l
            ```
 
-        2. AuthRequest objects expire after 10 minutes. A growing count usually means that a client or a bot repeatedly starts sign-ins. Find the source in the Dex logs.
+        1. If there are far fewer objects than the counter shows, the ResourceQuota controller of kube-controller-manager has stopped decreasing quotas.
+           Quotas in other namespaces stop decreasing as well.
+           Deleting AuthRequest objects or raising the quota does not help in this case.
+           The counter keeps growing even without sign-ins: the health check of every Dex replica creates and deletes an AuthRequest object every 15 seconds, about 4 per minute per replica, so with 2 replicas the quota reaches 80% of its limit in about 42 hours and is exhausted in about 52 hours.
 
-        3. Consider temporarily increasing the ResourceQuota limit if needed. The module restores the quota on its next run.
+           - Check the logs of the kube-controller-manager leader. The lease holder is `<NODE_NAME>_<UUID>`; the pod is named after the part before `_`:
+
+             ```bash
+             MASTER_NAME=$(d8 k -n kube-system get lease kube-controller-manager -o jsonpath='{.spec.holderIdentity}' | cut -d_ -f1)
+             d8 k -n kube-system logs "kube-controller-manager-${MASTER_NAME}" --since=24h | grep -iE 'bookmark|quota'
+             ```
+
+           - On Kubernetes 1.35 and later, kube-controller-manager reads resources with watch-list requests.
+             An aggregated APIService that accepts such a request, sends the objects and never sends the bookmark that ends them keeps the ResourceQuota controller waiting, even if it reports `Available: True`.
+             Run the loop below to check every aggregated API:
+
+             ```bash
+             for gv in $(d8 k get apiservices -o json | jq -r '.items[] | select(.spec.service != null) | "\(.spec.group)/\(.spec.version)"'); do
+               for r in $(d8 k get --raw "/apis/$gv" | jq -r '.resources[] | select((.verbs | index("watch")) and (.name | contains("/") | not)) | .name'); do
+                 out=$(timeout 20 d8 k get --raw "/apis/$gv/$r?watch=true&sendInitialEvents=true&allowWatchBookmarks=true&resourceVersionMatch=NotOlderThan&timeoutSeconds=10" 2>&1)
+                 rc=$?
+                 if printf '%s' "$out" | grep -q 'is forbidden for watch'; then result=unsupported
+                 elif [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ]; then result="error: $(printf '%s' "$out" | head -n 1)"
+                 elif printf '%s' "$out" | grep -q 'k8s.io/initial-events-end'; then result=ok
+                 else result=no-bookmark; fi
+                 echo "$gv $r $result"
+               done
+             done
+             ```
+
+             The loop prints one of the following results for each resource:
+
+             - `ok`: The APIService sends the bookmark.
+             - `no-bookmark`: The APIService does not send the bookmark and keeps the ResourceQuota controller waiting.
+             - `unsupported`: The server refuses watch-list requests, and kube-controller-manager falls back to list and watch, so no action is needed. Servers built on k8s.io/apiserver older than v0.27 refuse `resourceVersionMatch`, newer ones without the WatchList feature gate refuse `sendInitialEvents`.
+             - `error`: The request failed for another reason.
+
+             Fix or update the module that serves the APIService marked `no-bookmark`. On Kubernetes 1.33 and 1.34, kube-controller-manager does not use watch-list requests, and this check does not apply: look for the cause in the log of the leader.
+
+        1. If there are really that many objects, something starts sign-ins faster than they expire: a script or a bot that requests a protected page without signing in, or a sign-in loop when Dex cannot open a connector. Find the source:
+
+           - Count the objects by Dex client and the objects created in the last 5 minutes. The client of a DexAuthenticator is `dex-authenticator-<NAME>@<NAMESPACE>`:
+
+             ```bash
+             d8 k -n d8-user-authn get authrequests.dex.coreos.com -o json | jq -r '.items[].clientID' | sort | uniq -c | sort -rn | head
+             d8 k -n d8-user-authn get authrequests.dex.coreos.com -o json | jq '[.items[] | select((.metadata.creationTimestamp | fromdateiso8601) > (now - 300))] | length'
+             ```
+
+           - Find the addresses that start sign-ins through the DexAuthenticator of the top client:
+
+             ```bash
+             d8 k get dexauthenticators -A
+             d8 k -n <NAMESPACE> logs deploy/<NAME>-dex-authenticator --all-containers --all-pods=true --since=10m | grep sign_in | grep -o '{.*' | jq -r '[.client, .user_agent] | @tsv' | sort | uniq -c | sort -rn | head
+             ```
+
+             Many requests from one address with a non-browser user agent, such as `python-requests`, come from a script. Block the whole subnet: such scripts move to a neighbouring address.
+
+           - Until the source is blocked, delete the expired objects:
+
+             ```bash
+             d8 k -n d8-user-authn get authrequests.dex.coreos.com -o json | jq -r '.items[] | select((.expiry | sub("\\.[0-9]+"; "") | fromdateiso8601) < now) | .metadata.name' | xargs -r -n 200 d8 k -n d8-user-authn delete authrequests.dex.coreos.com
+             ```
 
   - alert: D8DexAuthRequestsQuotaExhausted
     expr: |
@@ -119,30 +174,90 @@
       plk_markup_format: "markdown"
       summary: Dex AuthRequest objects ResourceQuota is exhausted in namespace "d8-user-authn".
       description: |-
-        The ResourceQuota for `authrequests.dex.coreos.com` objects in namespace `d8-user-authn` has been fully exhausted.
+        The `authrequest-quota` ResourceQuota in the `d8-user-authn` namespace is exhausted. Dex cannot start new sign-ins: users cannot sign in, and the Dex health checks fail.
 
-        Dex is currently unable to create new AuthRequest custom resources, which will cause:
-        * Dex health checks to fail immediately.
-        * Authentication through external identity providers to stop working.
-        * Users unable to log in via OAuth/OIDC flows.
+        Dex deletes an AuthRequest object when its sign-in completes, or otherwise by garbage collection, which runs every 5 minutes, or every 30 seconds while many sign-ins are started, and removes the objects older than 10 minutes. The counter therefore rarely reaches the limit by itself. Find out whether the counter is wrong or the objects are real.
 
-        **Immediate actions required:**
+        1. Compare the quota counter with the actual number of AuthRequest objects:
 
-        1. Check current AuthRequest objects and clean up stale ones:
            ```bash
-           d8 k get authrequests.dex.coreos.com -n d8-user-authn --no-headers | wc -l
+           d8 k -n d8-user-authn get resourcequota authrequest-quota -o jsonpath='{.status.used}{"\n"}'
+           d8 k -n d8-user-authn get authrequests.dex.coreos.com --no-headers | wc -l
+           ```
+
+        1. If there are far fewer objects than the counter shows, the ResourceQuota controller of kube-controller-manager has stopped decreasing quotas.
+           Quotas in other namespaces stop decreasing as well.
+           Deleting AuthRequest objects or raising the quota does not help in this case.
+           The counter keeps growing even without sign-ins: the health check of every Dex replica creates and deletes an AuthRequest object every 15 seconds, about 4 per minute per replica, so with 2 replicas the quota reaches 80% of its limit in about 42 hours and is exhausted in about 52 hours.
+
+           - Check the logs of the kube-controller-manager leader. The lease holder is `<NODE_NAME>_<UUID>`; the pod is named after the part before `_`:
+
+             ```bash
+             MASTER_NAME=$(d8 k -n kube-system get lease kube-controller-manager -o jsonpath='{.spec.holderIdentity}' | cut -d_ -f1)
+             d8 k -n kube-system logs "kube-controller-manager-${MASTER_NAME}" --since=24h | grep -iE 'bookmark|quota'
+             ```
+
+           - On Kubernetes 1.35 and later, kube-controller-manager reads resources with watch-list requests.
+             An aggregated APIService that accepts such a request, sends the objects and never sends the bookmark that ends them keeps the ResourceQuota controller waiting, even if it reports `Available: True`.
+             Run the loop below to check every aggregated API:
+
+             ```bash
+             for gv in $(d8 k get apiservices -o json | jq -r '.items[] | select(.spec.service != null) | "\(.spec.group)/\(.spec.version)"'); do
+               for r in $(d8 k get --raw "/apis/$gv" | jq -r '.resources[] | select((.verbs | index("watch")) and (.name | contains("/") | not)) | .name'); do
+                 out=$(timeout 20 d8 k get --raw "/apis/$gv/$r?watch=true&sendInitialEvents=true&allowWatchBookmarks=true&resourceVersionMatch=NotOlderThan&timeoutSeconds=10" 2>&1)
+                 rc=$?
+                 if printf '%s' "$out" | grep -q 'is forbidden for watch'; then result=unsupported
+                 elif [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ]; then result="error: $(printf '%s' "$out" | head -n 1)"
+                 elif printf '%s' "$out" | grep -q 'k8s.io/initial-events-end'; then result=ok
+                 else result=no-bookmark; fi
+                 echo "$gv $r $result"
+               done
+             done
+             ```
+
+             The loop prints one of the following results for each resource:
+
+             - `ok`: The APIService sends the bookmark.
+             - `no-bookmark`: The APIService does not send the bookmark and keeps the ResourceQuota controller waiting.
+             - `unsupported`: The server refuses watch-list requests, and kube-controller-manager falls back to list and watch, so no action is needed. Servers built on k8s.io/apiserver older than v0.27 refuse `resourceVersionMatch`, newer ones without the WatchList feature gate refuse `sendInitialEvents`.
+             - `error`: The request failed for another reason.
+
+             Fix or update the module that serves the APIService marked `no-bookmark`. On Kubernetes 1.33 and 1.34, kube-controller-manager does not use watch-list requests, and this check does not apply: look for the cause in the log of the leader.
+
+        1. If there are really that many objects, something starts sign-ins faster than they expire: a script or a bot that requests a protected page without signing in, or a sign-in loop when Dex cannot open a connector. Find the source:
+
+           - Count the objects by Dex client and the objects created in the last 5 minutes. The client of a DexAuthenticator is `dex-authenticator-<NAME>@<NAMESPACE>`:
+
+             ```bash
+             d8 k -n d8-user-authn get authrequests.dex.coreos.com -o json | jq -r '.items[].clientID' | sort | uniq -c | sort -rn | head
+             d8 k -n d8-user-authn get authrequests.dex.coreos.com -o json | jq '[.items[] | select((.metadata.creationTimestamp | fromdateiso8601) > (now - 300))] | length'
+             ```
+
+           - Find the addresses that start sign-ins through the DexAuthenticator of the top client:
+
+             ```bash
+             d8 k get dexauthenticators -A
+             d8 k -n <NAMESPACE> logs deploy/<NAME>-dex-authenticator --all-containers --all-pods=true --since=10m | grep sign_in | grep -o '{.*' | jq -r '[.client, .user_agent] | @tsv' | sort | uniq -c | sort -rn | head
+             ```
+
+             Many requests from one address with a non-browser user agent, such as `python-requests`, come from a script. Block the whole subnet: such scripts move to a neighbouring address.
+
+           - Until the source is blocked, delete the expired objects:
+
+             ```bash
+             d8 k -n d8-user-authn get authrequests.dex.coreos.com -o json | jq -r '.items[] | select((.expiry | sub("\\.[0-9]+"; "") | fromdateiso8601) < now) | .metadata.name' | xargs -r -n 200 d8 k -n d8-user-authn delete authrequests.dex.coreos.com
+             ```
+
+        1. Only if the objects are real and sign-ins have to be restored now, delete the objects or raise the quota temporarily.
+
+           Deleting the objects interrupts the sign-ins in progress:
+
+           ```bash
            d8 k delete authrequests.dex.coreos.com --all -n d8-user-authn
            ```
 
-           Deleting AuthRequest objects interrupts sign-ins that are in progress.
+           Deckhouse Platform restores the quota on the next run of the `user-authn` module. To raise the quota to 50000 until then, run:
 
-        2. Temporarily increase the ResourceQuota limit:
            ```bash
            d8 k patch resourcequota authrequest-quota -n d8-user-authn --type=merge -p '{"spec":{"hard":{"count/authrequests.dex.coreos.com":"50000"}}}'
            ```
-
-           Deckhouse Platform restores the quota on the next run of the `user-authn` module.
-
-        3. Investigate why Dex is not cleaning up AuthRequest objects automatically.
-
-        4. AuthRequest objects expire after 10 minutes. A growing count usually means that a client or a bot repeatedly starts sign-ins. Find the source in the Dex logs.
