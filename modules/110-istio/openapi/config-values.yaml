@@ -792,6 +792,7 @@ properties:
           - `ENABLE_ENHANCED_RESOURCE_SCOPING`
           - `PILOT_HTTP10`
           - `PILOT_ENABLE_AMBIENT`
+          - `PILOT_SKIP_VALIDATE_TRUST_DOMAIN`
         x-examples:
         - GODEBUG: "gctrace=1"
         not:
@@ -800,6 +801,7 @@ properties:
           - required: ["ENABLE_ENHANCED_RESOURCE_SCOPING"]
           - required: ["PILOT_HTTP10"]
           - required: ["PILOT_ENABLE_AMBIENT"]
+          - required: ["PILOT_SKIP_VALIDATE_TRUST_DOMAIN"]
       replicasManagement:
         description: |
           Replication management settings and scaling of istiod.

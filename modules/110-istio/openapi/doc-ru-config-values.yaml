@@ -361,6 +361,7 @@ properties:
           - `ENABLE_ENHANCED_RESOURCE_SCOPING`
           - `PILOT_HTTP10`
           - `PILOT_ENABLE_AMBIENT`
+          - `PILOT_SKIP_VALIDATE_TRUST_DOMAIN`
       replicasManagement:
         description: |
           Настройки управления репликами и горизонтальным масштабированием istiod.
