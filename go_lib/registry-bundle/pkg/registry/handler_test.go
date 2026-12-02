@@ -132,6 +132,12 @@ func TestHandleCatalog(t *testing.T) {
 			request:    httptest.NewRequest(http.MethodGet, "/v2/_catalog?n=-1", nil),
 			wantStatus: http.StatusBadRequest,
 		},
+		{
+			name:       "n with trailing characters",
+			registry:   newRegistry(nil),
+			request:    httptest.NewRequest(http.MethodGet, "/v2/_catalog?n=2junk", nil),
+			wantStatus: http.StatusBadRequest,
+		},
 	}
 
 	for _, tt := range tests {
@@ -221,6 +227,12 @@ func TestHandleTags(t *testing.T) {
 			name:       "invalid n",
 			registry:   newRegistry("myrepo", nil),
 			request:    httptest.NewRequest(http.MethodGet, "/v2/myrepo/tags/list?n=bad", nil),
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "n with trailing characters",
+			registry:   newRegistry("myrepo", nil),
+			request:    httptest.NewRequest(http.MethodGet, "/v2/myrepo/tags/list?n=2junk", nil),
 			wantStatus: http.StatusBadRequest,
 		},
 	}
