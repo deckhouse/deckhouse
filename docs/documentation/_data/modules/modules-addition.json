@@ -147,7 +147,6 @@
   },
   "gpu": {
     "editions": [
-      "core",
       "ee"
     ],
     "editionsWithRestrictions": [
