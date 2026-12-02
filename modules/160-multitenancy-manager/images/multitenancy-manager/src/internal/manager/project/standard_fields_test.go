@@ -18,6 +18,7 @@ package project
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -33,11 +34,13 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"controller/apis/deckhouse.io/v1alpha1"
 	"controller/apis/deckhouse.io/v1alpha2"
 	"controller/apis/deckhouse.io/v1alpha3"
 	"controller/internal/edition"
+	"controller/internal/helm"
 	"controller/internal/quota"
 	rolebinding "controller/internal/rolebinding"
 )
@@ -109,6 +112,7 @@ func TestReconcileQuotaHoldsTheMainNamespace(t *testing.T) {
 	// later: it runs workloads, so it is not held either
 	applied := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "applied"}, Spec: v1alpha3.ProjectSpec{Quota: quotaOf}}
 	applied.SetConditionTrue(v1alpha3.ProjectConditionProjectResourcesUpgraded)
+	applied.SetConditionTrue(v1alpha3.ProjectConditionStandardFieldsApplied)
 	applied.SetConditionFalse(v1alpha3.ProjectConditionTemplateRolesAllowed, "forbidden role")
 	applied.SetState(v1alpha3.ProjectStateError)
 
@@ -135,6 +139,129 @@ func TestReconcileQuotaHoldsTheMainNamespace(t *testing.T) {
 		"a project in Error whose resources were applied runs workloads and is not held")
 }
 
+// The pass that applies a new project holds its main namespace, though it sets ResourcesUpgraded and
+// Deployed itself: whether the project was applied before is read from the stored status. The namespace
+// that the upgrade of the pass has just created is read past the cache. A project that was Deployed or
+// applied before the pass is not held, as the one found unlabelled with an uncalculated quota.
+func TestHandleHoldsTheMainNamespaceOfANewProject(t *testing.T) {
+	scheme := runtime.NewScheme()
+	for _, add := range []func(*runtime.Scheme) error{
+		corev1.AddToScheme, rbacv1.AddToScheme, v1alpha1.AddToScheme, v1alpha2.AddToScheme, v1alpha3.AddToScheme,
+	} {
+		require.NoError(t, add(scheme))
+	}
+	tmpl := &v1alpha2.ProjectTemplate{ObjectMeta: metav1.ObjectMeta{Name: "tmpl"}}
+	newProject := func() *v1alpha3.Project {
+		return &v1alpha3.Project{
+			ObjectMeta: metav1.ObjectMeta{Name: "proj"},
+			Spec: v1alpha3.ProjectSpec{ProjectTemplateName: "tmpl",
+				Quota: corev1.ResourceList{"pods": resource.MustParse("10")}},
+		}
+	}
+	// handle runs one pass on the project; cacheMisses makes the cached client miss the main namespace,
+	// as right after the upgrade creates it.
+	handle := func(t *testing.T, project *v1alpha3.Project, cacheMisses bool) *corev1.Namespace {
+		t.Helper()
+		ctx := context.Background()
+		mainNS := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj",
+			Labels: map[string]string{v1alpha3.ResourceLabelProject: "proj"}}}
+		apiServer := fake.NewClientBuilder().WithScheme(scheme).
+			WithObjects(tmpl.DeepCopy(), project, mainNS).
+			WithStatusSubresource(&v1alpha3.Project{}, &v1alpha1.ProjectQuotaStatus{}).Build()
+		cached := client.Client(apiServer)
+		if cacheMisses {
+			cached = interceptor.NewClient(apiServer.(client.WithWatch), interceptor.Funcs{
+				Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+					if _, ok := obj.(*corev1.Namespace); ok && key.Name == "proj" {
+						return apierrors.NewNotFound(corev1.Resource("namespaces"), key.Name)
+					}
+					return c.Get(ctx, key, obj, opts...)
+				},
+			})
+		}
+		m := New(cached, &fakeHelmClient{applyResult: helm.ReleaseOutcome{Applied: true}}, logr.Discard(),
+			WithAPIReader(apiServer))
+
+		_, err := m.Handle(ctx, project)
+		require.NoError(t, err)
+		require.Equal(t, v1alpha3.ProjectStateDeployed, project.Status.State, "the pass deploys the project")
+		ns := new(corev1.Namespace)
+		require.NoError(t, apiServer.Get(ctx, client.ObjectKey{Name: "proj"}, ns))
+		return ns
+	}
+
+	t.Run("a new project", func(t *testing.T) {
+		ns := handle(t, newProject(), false)
+		assert.Equal(t, quota.LabelPending, ns.Labels[quota.NamespaceLabel])
+	})
+	t.Run("the cache has not seen the namespace the upgrade created", func(t *testing.T) {
+		ns := handle(t, newProject(), true)
+		assert.Equal(t, quota.LabelPending, ns.Labels[quota.NamespaceLabel])
+	})
+	t.Run("a project deployed before", func(t *testing.T) {
+		project := newProject()
+		project.SetState(v1alpha3.ProjectStateDeployed)
+		ns := handle(t, project, false)
+		assert.NotContains(t, ns.Labels, quota.NamespaceLabel)
+	})
+	t.Run("a project in Error whose resources and standard fields were applied before", func(t *testing.T) {
+		project := newProject()
+		project.SetConditionTrue(v1alpha3.ProjectConditionProjectResourcesUpgraded)
+		project.SetConditionTrue(v1alpha3.ProjectConditionStandardFieldsApplied)
+		project.SetConditionFalse(v1alpha3.ProjectConditionTemplateRolesAllowed, "forbidden role")
+		project.SetState(v1alpha3.ProjectStateError)
+		ns := handle(t, project, false)
+		assert.NotContains(t, ns.Labels, quota.NamespaceLabel)
+	})
+}
+
+// A first pass that fails after it applied the resources of a new project, here on a conflict when it
+// labels the main namespace, stores Error with ResourcesUpgraded but not StandardFieldsApplied, and the
+// next pass holds the namespace.
+func TestHandleHoldsTheMainNamespaceAfterAFailedFirstPass(t *testing.T) {
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	for _, add := range []func(*runtime.Scheme) error{
+		corev1.AddToScheme, rbacv1.AddToScheme, v1alpha1.AddToScheme, v1alpha2.AddToScheme, v1alpha3.AddToScheme,
+	} {
+		require.NoError(t, add(scheme))
+	}
+	project := &v1alpha3.Project{
+		ObjectMeta: metav1.ObjectMeta{Name: "proj"},
+		Spec: v1alpha3.ProjectSpec{ProjectTemplateName: "tmpl",
+			Quota: corev1.ResourceList{"pods": resource.MustParse("10")}},
+	}
+	mainNS := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj",
+		Labels: map[string]string{v1alpha3.ResourceLabelProject: "proj"}}}
+	apiServer := fake.NewClientBuilder().WithScheme(scheme).
+		WithObjects(&v1alpha2.ProjectTemplate{ObjectMeta: metav1.ObjectMeta{Name: "tmpl"}}, project, mainNS).
+		WithStatusSubresource(&v1alpha3.Project{}, &v1alpha1.ProjectQuotaStatus{}).Build()
+	conflicts := 1
+	c := interceptor.NewClient(apiServer.(client.WithWatch), interceptor.Funcs{
+		Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+			if _, ok := obj.(*corev1.Namespace); ok && conflicts > 0 {
+				conflicts--
+				return apierrors.NewConflict(corev1.Resource("namespaces"), obj.GetName(), errors.New("the object has been modified"))
+			}
+			return c.Patch(ctx, obj, patch, opts...)
+		},
+	})
+	m := New(c, &fakeHelmClient{applyResult: helm.ReleaseOutcome{Applied: true}}, logr.Discard(), WithAPIReader(apiServer))
+
+	_, err := m.Handle(ctx, project)
+	require.Error(t, err)
+	stored := new(v1alpha3.Project)
+	require.NoError(t, apiServer.Get(ctx, client.ObjectKey{Name: "proj"}, stored))
+	require.Equal(t, v1alpha3.ProjectStateError, stored.Status.State)
+	require.True(t, stored.IsConditionTrue(v1alpha3.ProjectConditionProjectResourcesUpgraded))
+
+	_, err = m.Handle(ctx, stored)
+	require.NoError(t, err)
+	ns := new(corev1.Namespace)
+	require.NoError(t, apiServer.Get(ctx, client.ObjectKey{Name: "proj"}, ns))
+	assert.Equal(t, quota.LabelPending, ns.Labels[quota.NamespaceLabel])
+}
+
 // Clearing spec.quota deletes the ProjectQuotaStatus of the project, whoever made it.
 func TestReconcileQuotaDeletesTheQuotaStatusWhenTheQuotaIsCleared(t *testing.T) {
 	ctx := context.Background()
@@ -157,7 +284,7 @@ func TestReconcileQuotaTakesAQuotaStatusOver(t *testing.T) {
 	project.Spec.Quota = corev1.ResourceList{"pods": resource.MustParse("50")}
 	project.Spec.Administrators = []v1alpha3.Administrator{{Kind: "User", Name: "alice@example.com"}}
 
-	require.NoError(t, m.reconcileStandardFields(ctx, project))
+	require.NoError(t, m.reconcileStandardFields(ctx, project, appliedBefore(project)))
 
 	pq := &v1alpha1.ProjectQuotaStatus{}
 	require.NoError(t, c.Get(ctx, client.ObjectKey{Name: "proj"}, pq))
@@ -269,7 +396,7 @@ func TestCollectNamespaceStatus(t *testing.T) {
 // requireQuotaReconciled reconciles the quota of the project and expects no error.
 func requireQuotaReconciled(t *testing.T, m *Manager, project *v1alpha3.Project) {
 	t.Helper()
-	require.NoError(t, m.reconcileQuota(context.Background(), project))
+	require.NoError(t, m.reconcileQuota(context.Background(), project, appliedBefore(project)))
 }
 
 // In CE the status lists only the main namespace: any other namespace with the label of the project,

@@ -48,10 +48,11 @@ func standardFieldLabels(project string) map[string]string {
 
 // reconcileStandardFields applies the Project standard fields: the quota (as a ProjectQuotaStatus and
 // a ResourceQuota in every namespace) and the administrators (as an auto-managed ProjectRoleBinding).
-func (m *Manager) reconcileStandardFields(ctx context.Context, project *v1alpha3.Project) error {
+// applied tells whether the project was applied before this pass (see holdMainNamespace).
+func (m *Manager) reconcileStandardFields(ctx context.Context, project *v1alpha3.Project, applied bool) error {
 	// a failing quota does not keep the administrators from getting their binding
 	var errs []error
-	if err := m.reconcileQuota(ctx, project); err != nil {
+	if err := m.reconcileQuota(ctx, project, applied); err != nil {
 		errs = append(errs, fmt.Errorf("reconcile quota: %w", err))
 	}
 	if err := m.reconcileAdministrators(ctx, project); err != nil {
@@ -64,7 +65,7 @@ func (m *Manager) reconcileStandardFields(ctx context.Context, project *v1alpha3
 // controller puts the d8-project-quota ResourceQuota into every namespace of the project from it.
 // Clearing spec.quota deletes the ProjectQuotaStatus. The controller is the only writer of the object:
 // spec.quota is the one place the quota of a project is set.
-func (m *Manager) reconcileQuota(ctx context.Context, project *v1alpha3.Project) error {
+func (m *Manager) reconcileQuota(ctx context.Context, project *v1alpha3.Project, applied bool) error {
 	pq := &v1alpha1.ProjectQuotaStatus{ObjectMeta: metav1.ObjectMeta{Name: project.Name}}
 
 	if len(project.Spec.Quota) == 0 {
@@ -94,7 +95,17 @@ func (m *Manager) reconcileQuota(ctx context.Context, project *v1alpha3.Project)
 	if err != nil {
 		return fmt.Errorf("upsert the project quota: %w", err)
 	}
-	return m.holdMainNamespace(ctx, project)
+	return m.holdMainNamespace(ctx, project, applied)
+}
+
+// appliedBefore reports whether the stored status says the project has deployed once: it is Deployed,
+// or it is in Error for a reason found after a pass applied both its resources and its standard fields.
+// A pass that fails between the two, as on a conflict when it labels the main namespace, stores
+// ResourcesUpgraded without StandardFieldsApplied, and the next pass holds the namespace again.
+func appliedBefore(project *v1alpha3.Project) bool {
+	return project.Status.State == v1alpha3.ProjectStateDeployed ||
+		project.IsConditionTrue(v1alpha3.ProjectConditionProjectResourcesUpgraded) &&
+			project.IsConditionTrue(v1alpha3.ProjectConditionStandardFieldsApplied)
 }
 
 // holdMainNamespace labels the main namespace of a new project with a quota pending when it has no
@@ -105,14 +116,17 @@ func (m *Manager) reconcileQuota(ctx context.Context, project *v1alpha3.Project)
 // has deployed once, however long its first passes fail. The namespace of a deployed project, which
 // runs workloads already, an upgrade of the module or a quota set on a running project included, is
 // left as it is: holding it would refuse the pods its controllers create until the quota is calculated.
-// A project has deployed once when it is Deployed or its resources were applied: a project in Error
-// for a reason found after the apply, such as a forbidden role in its template, runs workloads too.
-func (m *Manager) holdMainNamespace(ctx context.Context, project *v1alpha3.Project) error {
-	if project.Status.State == v1alpha3.ProjectStateDeployed || project.IsConditionTrue(v1alpha3.ProjectConditionProjectResourcesUpgraded) {
+// A project in Error for a reason found after the apply, such as a forbidden role in its template, runs
+// workloads too (appliedBefore). The pass that applies a new project sets ResourcesUpgraded before it
+// gets here, so the caller reads applied from the status as stored before the pass. The namespace is
+// read past the cache: the upgrade of this pass has just created it, and a pass that misses it would
+// leave it unheld for good.
+func (m *Manager) holdMainNamespace(ctx context.Context, project *v1alpha3.Project, applied bool) error {
+	if applied {
 		return nil
 	}
 	ns := new(corev1.Namespace)
-	switch err := m.client.Get(ctx, client.ObjectKey{Name: project.Name}, ns); {
+	switch err := m.apiReader.Get(ctx, client.ObjectKey{Name: project.Name}, ns); {
 	case apierrors.IsNotFound(err):
 		return nil
 	case err != nil:

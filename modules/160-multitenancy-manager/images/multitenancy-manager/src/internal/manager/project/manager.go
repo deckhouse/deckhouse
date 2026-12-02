@@ -109,7 +109,10 @@ func namespaceTerminationSummary(namespace *corev1.Namespace) string {
 const namespaceDeletionPoll = 3 * time.Second
 
 type Manager struct {
-	client     client.Client
+	client client.Client
+	// apiReader reads past the cache what the manager must see right after it is written, such as the
+	// main namespace that the upgrade of a new project has just created.
+	apiReader  client.Reader
 	helmClient helmClient
 	logger     logr.Logger
 	// keptChecks holds, per project name, when refreshKeptObjects last read the objects of its
@@ -125,6 +128,7 @@ type Manager struct {
 func New(client client.Client, helmClient helmClient, logger logr.Logger, opts ...Option) *Manager {
 	m := &Manager{
 		client:     client,
+		apiReader:  client,
 		helmClient: helmClient,
 		logger:     logger.WithName("project-manager"),
 	}
@@ -231,6 +235,9 @@ func (m *Manager) Handle(ctx context.Context, project *v1alpha3.Project) (ctrl.R
 		return ctrl.Result{}, err
 	}
 
+	// read from the stored status, before this pass clears the conditions and sets them again
+	applied := appliedBefore(project)
+
 	// ClearConditions keeps HandoverPending, the record of a handover that has not finished.
 	project.ClearConditions()
 	project.SetObservedGeneration(project.Generation)
@@ -253,7 +260,7 @@ func (m *Manager) Handle(ctx context.Context, project *v1alpha3.Project) (ctrl.R
 
 	// reconcile standard fields (administrators, quota) regardless of the template
 	m.logger.V(1).Info("reconcile the project standard fields", "project", project.Name)
-	if err := m.reconcileStandardFields(ctx, project); err != nil {
+	if err := m.reconcileStandardFields(ctx, project, applied); err != nil {
 		m.logger.Error(err, "failed to reconcile the project standard fields", "project", project.Name)
 		project.SetState(v1alpha3.ProjectStateError)
 		project.SetConditionFalse(v1alpha3.ProjectConditionStandardFieldsApplied, err.Error())

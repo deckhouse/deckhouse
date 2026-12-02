@@ -146,6 +146,13 @@ type ManifestsClients interface {
 // Option configures a Manager.
 type Option func(*Manager)
 
+// WithAPIReader sets the reader the manager reads past the cache with.
+func WithAPIReader(reader client.Reader) Option {
+	return func(m *Manager) {
+		m.apiReader = reader
+	}
+}
+
 // WithManifestsClients sets the clients the manager applies spec.manifests of a template with.
 func WithManifestsClients(clients ManifestsClients) Option {
 	return func(m *Manager) {
