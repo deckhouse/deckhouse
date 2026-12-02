@@ -69,6 +69,9 @@
 - The `monitoring-kubernetes-control-plane` module has been merged into the `control-plane-manager` module.
   Monitoring of control plane components is now performed by the `control-plane-manager` module.
 
+- The information on the ["Network interaction of the platform components"](https://deckhouse.io/products/kubernetes-platform/documentation/v1.77/reference/network_interaction.html) page has been updated.
+  The changes are listed in ["Network subsystem"](#network-subsystem).
+
 ### Deckhouse subsystem
 
 - A policy has been added to the [`deckhouse`](https://deckhouse.io/modules/deckhouse/v1.77/) module that prevents non-system users from setting or modifying the `heritage` label.
@@ -282,6 +285,40 @@
   If both the annotation and the `spec.loadBalancerIP` field are specified, the annotation takes precedence.
 
 ### Network subsystem
+
+- Updated the list of [network ports used by the platform](https://deckhouse.io/products/kubernetes-platform/documentation/v1.77/reference/network_interaction.html).
+
+  - Added entries:
+
+    - `4217/TCP`: Metrics of the `storage-status` module agent.
+    - `4264/TCP`: Health check of the `safe-updater` component of the `node-local-dns` module.
+    - `4265/TCP`: Profiling of the `safe-updater` component of the `node-local-dns` module using pprof.
+    - `4266/TCP`: Metrics of the CSI controller of the `csi-scsi-generic` module.
+    - `4267/TCP`: Metrics of the CSI node agents of the `csi-scsi-generic` module.
+    - `4268/TCP`: Metrics of the CSI node agents of the `sds-replicated-volume` module.
+    - `4273/TCP`: DRBD metrics of the `sds-replicated-volume` module agent.
+    - `4274/TCP`: DRBD metrics of the `sds-replicated-volume` module agent (the port to which the proxy forwards requests).
+    - `4275/TCP`: Health check of the `agent` component of the `sdn` module.
+    - `4276/TCP`: Metrics of the Permission Browser API server of the `user-authz` module.
+    - `4277/TCP`: Port of the node agent for automatic alert diagnostics in the `observability` module (`alert-diagnostics-node-agent`), used for requests from the diagnostics controller and connectivity checks between node agents.
+      The agent also serves health probes and metrics on this port on `127.0.0.1`.
+    - `4278/TCP`: Health checks of the CSI node agents of the `csi-mind-ustor` module.
+    - `4279/TCP`: Health check of the CSI controller of the `csi-hitachi` module.
+    - `4282/TCP`: Downloading the `rpp-get` utility from `registry-packages-proxy`.
+    - `4284/TCP`: Metrics of the `registry` module storage (a local port on `127.0.0.1` accessed by `kube-rbac-proxy`).
+      The port is occupied on every master node, but carries no traffic between nodes and requires no firewall rule.
+    - `4285/TCP`: Metrics of the `registry` module storage.
+    - `4290/TCP`: Webhook handler of the `node-controller` component of the `node-manager` module.
+    - `4291/TCP`: Metrics of the `node-controller` component of the `node-manager` module.
+    - `4292/TCP`: Health check of the `node-controller` component of the `node-manager` module.
+    - `4296/TCP`: Metrics of the `control-plane-manager` component.
+
+  - Removed entries:
+
+    - `4250/TCP`: Health check of the CSI controller of the `sds-local-volume` module.
+    - `4271/TCP`: Health check of the CSI controller of the `sds-replicated-volume` module.
+    - `4272/TCP`: Metrics of the CSI controller of the `sds-replicated-volume` module.
+    - `4294/TCP`: Metrics of `ipv4-options-guard` in the agents of the `cni-flannel` and `cni-simple-bridge` modules.
 
 - Changes in the [`istio`](https://deckhouse.io/modules/istio/v1.77/) module:
 

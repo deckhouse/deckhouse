@@ -66,6 +66,9 @@
 - Модуль `monitoring-kubernetes-control-plane` был объединён с модулем `control-plane-manager`.
   Мониторинг компонентов control plane теперь осуществляется модулем `control-plane-manager`.
 
+- Обновлены данные [на странице «Сетевое взаимодействие компонентов платформы»](https://deckhouse.ru/products/kubernetes-platform/documentation/v1.77/reference/network_interaction.html).
+  Перечень изменений приведён [в разделе «Подсистема Network»](#подсистема-network).
+
 ### Подсистема Deckhouse
 
 - [В модуль `deckhouse`](https://deckhouse.ru/modules/deckhouse/v1.77/) добавлена политика,
@@ -287,6 +290,40 @@
   Если одновременно указаны аннотация и поле `spec.loadBalancerIP`, приоритет имеет аннотация.
 
 ### Подсистема Network
+
+- Обновлён состав [сетевых портов, используемых платформой](https://deckhouse.ru/products/kubernetes-platform/documentation/v1.77/reference/network_interaction.html).
+
+  - Добавлены записи:
+
+    - `4217/TCP` — метрики агента модуля `storage-status`;
+    - `4264/TCP` — проверка работоспособности компонента `safe-updater` модуля `node-local-dns`;
+    - `4265/TCP` — профилирование работы компонента `safe-updater` модуля `node-local-dns` с помощью pprof;
+    - `4266/TCP` — метрики CSI-контроллера модуля `csi-scsi-generic`;
+    - `4267/TCP` — метрики CSI-агентов модуля `csi-scsi-generic`;
+    - `4268/TCP` — метрики CSI-агентов модуля `sds-replicated-volume`;
+    - `4273/TCP` — метрики DRBD агента модуля `sds-replicated-volume`;
+    - `4274/TCP` — метрики DRBD агента модуля `sds-replicated-volume` (порт, на который прокси перенаправляет запросы);
+    - `4275/TCP` — проверка работоспособности компонента `agent` модуля `sdn`;
+    - `4276/TCP` — метрики API-сервера Permission Browser модуля `user-authz`;
+    - `4277/TCP` — порт агента узла автодиагностики алертов модуля `observability` (`alert-diagnostics-node-agent`) для запросов контроллера диагностики и проверок связности между агентами узлов.
+      На этом же порту агент отвечает на пробы работоспособности и отдаёт метрики на `127.0.0.1`;
+    - `4278/TCP` — проверка работоспособности CSI-агентов модуля `csi-mind-ustor`;
+    - `4279/TCP` — проверка работоспособности CSI-контроллера модуля `csi-hitachi`;
+    - `4282/TCP` — скачивание утилиты `rpp-get` из `registry-packages-proxy`;
+    - `4284/TCP` — метрики хранилища модуля `registry` (локальный порт на `127.0.0.1`, к которому обращается `kube-rbac-proxy`).
+      Порт занят на каждом master-узле, но трафик между узлами через него не идёт и правило файрвола для него не требуется;
+    - `4285/TCP` — метрики хранилища модуля `registry`;
+    - `4290/TCP` — вебхук-обработчик компонента `node-controller` модуля `node-manager`;
+    - `4291/TCP` — метрики компонента `node-controller` модуля `node-manager`;
+    - `4292/TCP` — проверка работоспособности компонента `node-controller` модуля `node-manager`;
+    - `4296/TCP` — метрики компонента `control-plane-manager`.
+
+  - Удалены записи:
+
+    - `4250/TCP` — проверка работоспособности CSI-контроллера модуля `sds-local-volume`;
+    - `4271/TCP` — проверка работоспособности CSI-контроллера модуля `sds-replicated-volume`;
+    - `4272/TCP` — метрики CSI-контроллера модуля `sds-replicated-volume`;
+    - `4294/TCP` — метрики `ipv4-options-guard` агентов модулей `cni-flannel` и `cni-simple-bridge`.
 
 - Изменения [в модуле `istio`](https://deckhouse.ru/modules/istio/v1.77/):
 
