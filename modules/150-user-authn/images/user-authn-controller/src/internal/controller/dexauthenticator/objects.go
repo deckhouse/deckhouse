@@ -279,7 +279,7 @@ func desiredIngresses(a Authenticator, record *Record, throughService []string, 
 
 	var routes []route
 	for index, app := range a.Applications {
-		if app.IngressClassName == "" || !served(record, app.Domain) {
+		if !routedByIngress(app, record, settings) {
 			continue
 		}
 
@@ -294,7 +294,8 @@ func desiredIngresses(a Authenticator, record *Record, throughService []string, 
 		}
 		routes = append(routes, newIngress(a, app, routeName(a.Name, index, app.Domain), annotations, proxyPrefix, settings))
 
-		if app.SignOutURL != "" {
+		// A sign-out address the route cannot take is reported by unusedSignOuts.
+		if app.SignOutURL != "" && signOutProblem(app.SignOutURL, false) == "" {
 			annotations := ingressAnnotations(a, settings, viaService)
 			annotations[nginxAnnotation+"rewrite-target"] = signOutPath
 			routes = append(routes, newIngress(a, app, signOutRouteName(a.Name, index, app.Domain), annotations, app.SignOutURL, settings))
@@ -369,7 +370,7 @@ func desiredHTTPRoutes(a Authenticator, record *Record, settings Settings) []htt
 
 	var routes []httpRoute
 	for index, app := range a.Applications {
-		if app.ListenerSet.Name == "" || !served(record, app.Domain) {
+		if !routedByHTTPRoute(app, record, settings) {
 			continue
 		}
 
@@ -421,7 +422,9 @@ func httpRouteSpec(a Authenticator, app Application) map[string]any {
 	}
 
 	rules := []any{map[string]any{"matches": match(proxyPrefix), "backendRefs": backend()}}
-	if app.SignOutURL != "" {
+	// The rule is in the HTTPRoute of the sign-in: a path the API server refuses would cost the
+	// application its sign-in. Such an address is reported by unusedSignOuts.
+	if app.SignOutURL != "" && signOutProblem(app.SignOutURL, true) == "" {
 		rules = append(rules, map[string]any{
 			"matches":     match(app.SignOutURL),
 			"backendRefs": backend(),

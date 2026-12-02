@@ -320,6 +320,15 @@ func (r *Reconciler) apply(ctx context.Context, obj *unstructured.Unstructured, 
 	if entry.Reason != "" {
 		return reconcile.Result{}, r.setServed(ctx, obj, metav1.ConditionFalse, entry.Reason, entry.Message)
 	}
+	// A sign-out address no route can take is left out of the routes, and the rest is written:
+	// the object was stored before the CRD checked the address. Users sign in, but cannot sign
+	// out through that address, and the condition says why. A change of the object reconciles it
+	// again, so nothing is retried.
+	if unused := unusedSignOuts(a, entry.Record, settings, r.gatewayAPI); len(unused) > 0 {
+		message := fmt.Sprintf("The %s instance serves the object, but %s. Set signOutURL to a path the route takes.",
+			entry.Instance, strings.Join(unused, "; "))
+		return reconcile.Result{}, r.setServed(ctx, obj, metav1.ConditionFalse, ReasonInvalidRecord, message)
+	}
 	message := fmt.Sprintf("The %s instance serves the object.", entry.Instance)
 	if entry.Warning != "" {
 		message += " " + entry.Warning
