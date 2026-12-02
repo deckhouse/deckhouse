@@ -79,7 +79,8 @@ func SecretFields() []string {
 // kind and the metadata: everything the controller reads from a cached token. The pair index reads
 // claims.userID and connectorID; the revocations read clientID, connectorID, claims.userID,
 // CreatedAt and generation; the migration of the DexAuthenticator tokens reads clientID; the
-// UserIdentity migration reads connectorID, claims and LastUsed. A field read from a cached token
+// UserIdentity migration reads connectorID, claims and LastUsed; the cleanup of the UserIdentity objects reads
+// claims.userID, connectorID, CreatedAt and LastUsed. A field read from a cached token
 // that is missing here reads as empty.
 var refreshTokenFields = []string{
 	"clientID",

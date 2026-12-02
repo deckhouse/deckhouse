@@ -112,19 +112,26 @@ var _ = Describe("Module :: user-authn :: helm template :: user-api", func() {
 			Expect(env("REFRESH_TOKEN_ABSOLUTE_LIFETIME")).To(Equal(want["refreshLifetime"]))
 			Expect(env("USER_OPERATION_RETENTION")).To(Equal(want["operations"]))
 			Expect(env("REVOCATION_RETENTION")).To(Equal(want["revocations"]))
+			Expect(env("INACTIVE_IDENTITY_RETENTION")).To(Equal(want["inactiveIdentities"]))
 		},
 		Entry("the defaults", map[string]string{}, map[string]string{
 			"maxPerClient": "10", "maxKnown": "20", "refreshIdle": "2190h", "refreshLifetime": "4380h",
-			"operations": "24h", "revocations": "",
+			"operations": "24h", "revocations": "", "inactiveIdentities": "4320h",
 		}),
 		Entry("set", map[string]string{
 			"refreshTokenValidIfNotUsedFor": "720h",
 			"refreshTokenAbsoluteLifetime":  "1440h",
 			"devices":                       "{maxPerApplication: 3, rememberedBrowsers: 0}",
-			"retention":                     "{userOperations: 168h, revocations: 24h}",
+			"retention":                     "{userOperations: 168h, revocations: 24h, inactiveUserIdentities: 2160h}",
 		}, map[string]string{
 			"maxPerClient": "3", "maxKnown": "0", "refreshIdle": "720h", "refreshLifetime": "1440h",
-			"operations": "168h", "revocations": "24h",
+			"operations": "168h", "revocations": "24h", "inactiveIdentities": "2160h",
+		}),
+		Entry("the cleanup of the inactive UserIdentity objects off", map[string]string{
+			"retention": "{inactiveUserIdentities: 0s}",
+		}, map[string]string{
+			"maxPerClient": "10", "maxKnown": "20", "refreshIdle": "2190h", "refreshLifetime": "4380h",
+			"operations": "24h", "revocations": "", "inactiveIdentities": "0s",
 		}),
 	)
 

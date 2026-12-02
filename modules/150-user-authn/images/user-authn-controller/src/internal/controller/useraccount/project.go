@@ -317,9 +317,9 @@ type RefreshTokenLifetimes struct {
 	ValidIfNotUsedFor time.Duration
 }
 
-// end is when Dex refuses a refresh token created at createdAt and last used at lastUsed, the earlier
+// End is when Dex refuses a refresh token created at createdAt and last used at lastUsed, the earlier
 // of the two lifetimes; zero when neither limits it.
-func (l RefreshTokenLifetimes) end(createdAt, lastUsed time.Time) time.Time {
+func (l RefreshTokenLifetimes) End(createdAt, lastUsed time.Time) time.Time {
 	var end time.Time
 	if l.AbsoluteLifetime > 0 && !createdAt.IsZero() {
 		end = createdAt.Add(l.AbsoluteLifetime)
@@ -375,7 +375,7 @@ func projectSessions(browsers []browserView, grants []grantView, known map[strin
 	for _, g := range grants {
 		// Dex refuses a refresh token past its lifetime, and deletes it at the next refresh or the
 		// hourly sweep of its garbage collection: it is no device any more.
-		if end := policy.refreshTokens.end(g.CreatedAt, g.LastUsed); !end.IsZero() && !end.After(now) {
+		if end := policy.refreshTokens.End(g.CreatedAt, g.LastUsed); !end.IsZero() && !end.After(now) {
 			continue
 		}
 		if d, ok := devices[g.SessionID]; ok && g.SessionID != "" && d.session.Kind == v1alpha1.SessionKindBrowser {
@@ -399,7 +399,7 @@ func projectSessions(browsers []browserView, grants []grantView, known map[strin
 				UserAgent:  truncate(g.UserAgent, maxUserAgent),
 				SignedInAt: metaTimeOrNil(g.CreatedAt),
 				KnownSince: knownSince(known, g.DeviceHash, g.CreatedAt),
-				EndsAt:     metaTimeOrNil(policy.refreshTokens.end(g.CreatedAt, g.LastUsed)),
+				EndsAt:     metaTimeOrNil(policy.refreshTokens.End(g.CreatedAt, g.LastUsed)),
 			},
 			lastActivity: laterTime(g.CreatedAt, g.LastUsed),
 		}

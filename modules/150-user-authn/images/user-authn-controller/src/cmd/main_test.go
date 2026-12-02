@@ -414,6 +414,43 @@ func TestOrphanedIdentityRetention(t *testing.T) {
 	}
 }
 
+// The inactive retention is at least validIfNotUsedFor of the refresh tokens and a day; zero keeps the identities.
+func TestInactiveIdentityRetention(t *testing.T) {
+	const day = 24 * time.Hour
+	unused := useraccount.DefaultRefreshTokenValidIfNotUsedFor
+	for _, tc := range []struct {
+		name    string
+		value   string
+		unused  time.Duration
+		want    time.Duration
+		keep    bool
+		wantErr bool
+	}{
+		{name: "unset", unused: unused, want: 180 * day},
+		{name: "longer than the tokens", value: "4000h", unused: unused, want: 4000 * time.Hour},
+		{name: "shorter than an unused token", value: "1h", unused: unused, want: unused + day},
+		{name: "the default is raised for tokens kept unused longer", unused: 4380 * time.Hour, want: 4380*time.Hour + day},
+		{name: "the tokens do not expire unused", value: "1h", want: time.Hour},
+		{name: "zero keeps the identities", value: "0s", unused: unused, keep: true},
+		{name: "zero keeps the identities whatever the tokens", value: "0s", keep: true},
+		{name: "negative", value: "-1h", unused: unused, wantErr: true},
+		{name: "not a duration", value: "half a year", unused: unused, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, keep, err := inactiveIdentityRetention(tc.value, tc.unused)
+			if tc.wantErr {
+				if err == nil {
+					t.Errorf("inactiveIdentityRetention(%q) = %v, %v, want an error", tc.value, got, keep)
+				}
+				return
+			}
+			if err != nil || got != tc.want || keep != tc.keep {
+				t.Errorf("inactiveIdentityRetention(%q, %v) = %v, %v, %v; want %v, %v", tc.value, tc.unused, got, keep, err, tc.want, tc.keep)
+			}
+		})
+	}
+}
+
 func TestRefreshTokenLifetimes(t *testing.T) {
 	for _, tc := range []struct {
 		absolute, idle string

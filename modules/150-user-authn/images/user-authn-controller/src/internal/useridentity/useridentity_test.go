@@ -424,3 +424,43 @@ func TestIdentity_LastActivityIsTheLatestOfTheTimes(t *testing.T) {
 		t.Errorf("LastActivity() = %v with an unreadable last login, want %v", got, want)
 	}
 }
+
+func TestIdentity_LockedAt(t *testing.T) {
+	t.Parallel()
+
+	at := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name         string
+		blockedUntil any
+		adminLock    *string
+		wantLocked   bool
+		wantErr      bool
+	}{
+		{name: "no lock"},
+		{name: "the zero time of Dex", blockedUntil: "0001-01-01T00:00:00Z"},
+		{name: "blockedUntil after the time", blockedUntil: "2026-11-04T13:00:00Z", wantLocked: true},
+		{name: "blockedUntil that has passed", blockedUntil: "2026-11-04T11:00:00Z"},
+		{name: "blockedUntil that does not read", blockedUntil: "tomorrow", wantErr: true},
+		{name: "a lock of an administrator after the time", adminLock: new("2026-11-05T00:00:00Z"), wantLocked: true},
+		{name: "a lock of an administrator that has passed", adminLock: new("2026-11-03T00:00:00Z")},
+		{name: "a lock of an administrator that does not read", adminLock: new("forever"), wantErr: true},
+		{name: "an empty lock of an administrator", adminLock: new(""), wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			obj := loadFixture(t)
+			delete(obj.Object, "blockedUntil")
+			if tc.blockedUntil != nil {
+				obj.Object["blockedUntil"] = tc.blockedUntil
+			}
+			if tc.adminLock != nil {
+				obj.SetAnnotations(map[string]string{AdminLockAnnotation: *tc.adminLock})
+			}
+			locked, err := FromUnstructured(obj).LockedAt(at)
+			if (err != nil) != tc.wantErr || locked != tc.wantLocked {
+				t.Fatalf("LockedAt = %v, %v; want locked=%v, error=%v", locked, err, tc.wantLocked, tc.wantErr)
+			}
+		})
+	}
+}

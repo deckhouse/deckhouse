@@ -256,7 +256,7 @@ properties:
         default: {}
         description: |
           Per-source-IP token-bucket configuration.
-          
+
           Both `requestsPerMinute` and `burst`
           parameters count failed authentication attempts only.
         properties:
@@ -267,7 +267,7 @@ properties:
             description: |
               Maximum rate of failed authentication attempts tolerated
               per IP address (in attempts per minute).
-              
+
               Successful logins and refresh-token exchanges
               do not consume the budget.
           burst:
@@ -674,6 +674,26 @@ properties:
           until every token issued before the revocation expired. A shorter value is raised to this minimum.
 
           Set as a string of whole hours, minutes, and seconds, in this order: `30m`, `2h30m`, `24h`.
+      inactiveUserIdentities:
+        type: string
+        pattern: '^([0-9]+h)?([0-9]+m)?([0-9]+s)?$'
+        default: '4320h'
+        x-examples: ['4320h', '8760h', '0s']
+        description: |
+          How long a user of a DexProvider or a TokenExchangeProvider may go without signing in or refreshing tokens
+          before the module deletes the UserIdentity object of the user, together with the user's refresh tokens,
+          Dex sessions and UserAccount object. Deleting the object also deletes the second factors the user
+          registered; the user registers them again at the next sign-in. The object is kept while a refresh token or
+          a Dex session of the user is valid, and while the account is locked.
+
+          At least [`refreshTokenValidIfNotUsedFor`](#parameters-refreshtokenvalidifnotusedfor) plus one day. A shorter
+          value is raised to this minimum.
+
+          `0s` turns the deletion off: the UserIdentity objects of the users of existing providers are kept however
+          long the users are inactive. The UserIdentity objects of the users of a deleted provider are deleted all
+          the same.
+
+          Set as a string of whole hours, minutes, and seconds, in this order: `720h`, `4320h` (180 days).
   highAvailability:
     type: boolean
     x-examples: [true, false]

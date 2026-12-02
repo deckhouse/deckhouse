@@ -328,13 +328,25 @@ func (i *Identity) ClearOrphanedSince() {
 }
 
 // LockedAt reports whether the account is locked at t: blockedUntil, whoever set it, or the lock an administrator
-// set, is after t.
-func (i *Identity) LockedAt(t time.Time) bool {
-	if blocked, err := i.BlockedUntil(); err == nil && blocked.After(t) {
-		return true
+// set, is after t. A lock that is set but does not read is an error, and whoever must not lose a lock takes the
+// account as locked; a blockedUntil that is missing or zero, as Dex writes it, is no lock.
+func (i *Identity) LockedAt(t time.Time) (bool, error) {
+	blocked, err := i.BlockedUntil()
+	if err != nil {
+		return false, err
 	}
-	admin, ok := i.AdminLock()
-	return ok && admin.After(t)
+	if blocked.After(t) {
+		return true, nil
+	}
+	value, ok := i.obj.GetAnnotations()[AdminLockAnnotation]
+	if !ok {
+		return false, nil
+	}
+	admin, err := controller.ParseRFC3339(value)
+	if err != nil || admin == nil {
+		return false, fmt.Errorf("useridentity %s annotation %s: %q is not a time", i.obj.GetName(), AdminLockAnnotation, value)
+	}
+	return admin.After(t), nil
 }
 
 // SetAdminLock sets AdminLockAnnotation to t.

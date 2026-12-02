@@ -116,6 +116,11 @@ const (
 	// orphanedIdentityRetentionEnv is how long the pair of a deleted DexProvider may be idle before its UserIdentity is
 	// deleted; unset is identitycleanup.DefaultRetention (30 days). A short value is for a test run on a stand.
 	orphanedIdentityRetentionEnv = "ORPHANED_IDENTITY_RETENTION"
+	// inactiveIdentityRetentionEnv is retention.inactiveUserIdentities, how long the pair of a DexProvider or a
+	// TokenExchangeProvider that exists may be idle before its UserIdentity is deleted; unset is
+	// identitycleanup.DefaultInactiveRetention (180 days), zero keeps the identities. A value shorter than
+	// refreshTokenValidIfNotUsedFor and a day is raised to that.
+	inactiveIdentityRetentionEnv = "INACTIVE_IDENTITY_RETENTION"
 
 	// passwordHistoryLimitEnv is userAuthn.passwordPolicy.passwordHistoryLimit, the history of
 	// replaced passwords Dex keeps; a ResetPassword operation adds the replaced hash to it. Unset
@@ -206,6 +211,10 @@ func setupRuntimeManager() (ctrl.Manager, error) {
 	if err != nil {
 		return nil, err
 	}
+	inactiveRetention, keepInactive, err := inactiveIdentityRetention(os.Getenv(inactiveIdentityRetentionEnv), refreshTokens.ValidIfNotUsedFor)
+	if err != nil {
+		return nil, err
+	}
 
 	cfg, err := ctrl.GetConfig()
 	if err != nil {
@@ -252,7 +261,12 @@ func setupRuntimeManager() (ctrl.Manager, error) {
 	if err = groupprefix.Register(runtimeManager); err != nil {
 		return nil, fmt.Errorf("register groupprefix controller: %w", err)
 	}
-	if err = identitycleanup.Register(runtimeManager, orphanedRetention); err != nil {
+	if err = identitycleanup.Register(runtimeManager, identitycleanup.Config{
+		Orphaned:      orphanedRetention,
+		Inactive:      inactiveRetention,
+		KeepInactive:  keepInactive,
+		RefreshTokens: refreshTokens,
+	}); err != nil {
 		return nil, fmt.Errorf("register identitycleanup: %w", err)
 	}
 	if err = identitymigration.Register(runtimeManager); err != nil {
@@ -342,6 +356,36 @@ func orphanedIdentityRetention(value string) (time.Duration, error) {
 		return 0, fmt.Errorf("%s %q is not positive", orphanedIdentityRetentionEnv, value)
 	}
 	return retention, nil
+}
+
+// unusedRefreshTokenMargin is how much longer than a refresh token may stay unused a pair of a provider that exists is
+// kept at least.
+const unusedRefreshTokenMargin = 24 * time.Hour
+
+// inactiveIdentityRetention reads how long the pair of a provider that exists may be idle; unset is
+// identitycleanup.DefaultInactiveRetention, and zero keeps the identities of such pairs (the bool result). The
+// retention is at least validIfNotUsedFor of the refresh tokens and a day.
+// The module configuration does not allow zero validIfNotUsedFor; refreshTokenLifetimes still reads zero as tokens
+// that do not expire unused, so zero sets no lower bound here, and the cleanup keeps the identity of a pair while one
+// of its tokens works anyway.
+func inactiveIdentityRetention(value string, validIfNotUsedFor time.Duration) (time.Duration, bool, error) {
+	retention := identitycleanup.DefaultInactiveRetention
+	if value != "" {
+		var err error
+		if retention, err = time.ParseDuration(value); err != nil {
+			return 0, false, fmt.Errorf("parse %s: %w", inactiveIdentityRetentionEnv, err)
+		}
+		switch {
+		case retention == 0:
+			return 0, true, nil
+		case retention < 0:
+			return 0, false, fmt.Errorf("%s %q is negative", inactiveIdentityRetentionEnv, value)
+		}
+	}
+	if validIfNotUsedFor == 0 {
+		return retention, false, nil
+	}
+	return max(retention, validIfNotUsedFor+unusedRefreshTokenMargin), false, nil
 }
 
 // passwordHistoryLimit reads how many replaced passwords the password policy keeps; unset is none.

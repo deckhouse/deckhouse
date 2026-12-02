@@ -89,6 +89,9 @@ spec:
           value: {{ .Values.userAuthn.refreshTokenValidIfNotUsedFor | default "2190h" | quote }}
         - name: USER_OPERATION_RETENTION
           value: {{ dig "retention" "userOperations" "24h" .Values.userAuthn | quote }}
+        # 0s keeps the UserIdentity of an idle pair; the controller raises a value below the unused refresh token life.
+        - name: INACTIVE_IDENTITY_RETENTION
+          value: {{ dig "retention" "inactiveUserIdentities" "4320h" .Values.userAuthn | quote }}
         # The password history Dex keeps (templates/dex/config.yaml), none without a password policy: a
         # ResetPassword operation keeps the replaced hash in it, so the forced change cannot set it again.
         - name: PASSWORD_HISTORY_LIMIT

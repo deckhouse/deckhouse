@@ -882,6 +882,8 @@ A TokenExchangeProvider has the following features:
 * User and group names starting with `peering:` are reserved for the ServiceAccounts of the `d8-peering` namespace. No DexProvider and no other TokenExchangeProvider can assert them.
 * TokenExchangeProvider objects are managed by the `d8:system-capability:user-authn:edit` role, which the `d8:subsystem:iam:manager` role and the roles that include it carry, and in the basic role model by the `ClusterAdmin` access level. Whoever creates a TokenExchangeProvider chooses the issuer, its keys and the names, and so can get a token for any user or group outside the reserved prefixes. This right is equivalent to the right to impersonate users. Grant it to cluster administrators only. The module writes the Dex connectors and revocations in the `d8-user-authn` namespace; only a cluster administrator can change them.
 
+A UserOperation does not find a subject of a TokenExchangeProvider, because the token exchange creates no account for it. To cut off one subject, remove the authorization rules and RBAC bindings that grant it access, or stop it at the issuer; to cut off all the subjects of the provider, delete the TokenExchangeProvider.
+
 Token exchange through a DexProvider is deprecated and off by default. An `OIDC` or `Gitlab` DexProvider exchanges tokens only with [`spec.tokenExchange.enabled: true`](cr.html#dexprovider-v1-spec-tokenexchange-enabled).
 A DexProvider named `commander` exchanges tokens without the parameter too, and `false` turns its exchange off. Deckhouse Commander creates this provider in every cluster it manages and exchanges the tokens of its users through it. The exception will be removed when Deckhouse Commander exchanges tokens through a TokenExchangeProvider.
 The parameter can only be turned off; nobody but the module can set `true`. During the upgrade from a release without this parameter, the module sets it once on the existing `OIDC` and `Gitlab` providers.
@@ -1344,7 +1346,7 @@ If the user has no such session or refresh token, for example the session has ex
 
 For users of external providers of any type (LDAP, Atlassian Crowd, OIDC, SAML, GitHub, GitLab, Bitbucket Cloud), use the [`spec.target`](cr.html#useroperation-v1-spec-target) field instead of `spec.user`. The `Lock`, `Unlock`, `Logout` and `Reset2FA` operation types are supported for external users. Only the users of the LDAP and Atlassian Crowd providers can have a second factor. For a user of a provider of another type, `Reset2FA` only ends the sessions.
 
-The operation finds the user's account by the email the provider reported at the user's last sign-in. The `connectorID` and `userID` fields narrow the search down to one provider and one user ID. A lock applies to one pair of a provider and a user. It blocks only the account found and does not block a local user or a user of another provider with the same email. A local user is addressed by `spec.user` only. Dex checks the lock at every sign-in through the provider, at every refresh-token request, at token exchange, and at Basic Authentication to the API server through an LDAP provider. For a Crowd or OIDC provider, basic-auth-proxy checks the credentials with the provider directly, so the lock does not apply to Basic Authentication.
+The operation finds the user's account by the email the provider reported at the user's last sign-in. The `connectorID` and `userID` fields narrow the search down to one provider and one user ID. A lock applies to one pair of a provider and a user. It blocks only the account found and does not block a local user or a user of another provider with the same email. A local user is addressed by `spec.user` only. Dex checks the lock at every sign-in through the provider, at every refresh-token request, at token exchange by a user who already has an account, and at Basic Authentication to the API server through an LDAP provider. For a Crowd or OIDC provider, basic-auth-proxy checks the credentials with the provider directly, so the lock does not apply to Basic Authentication.
 
 The operation fails if no account has the email (the user has never signed in) or if more than one account matches. In that case, set `connectorID`, and `userID` if the provider has several users with the email.
 
@@ -1370,6 +1372,14 @@ spec:
 #### Users of a deleted provider
 
 If you delete a DexProvider and create it again under the same name within 30 days, the second factor and the lock of its users are kept. If you create it later, the 2FA of a user who has not signed in for 30 days is registered again at the first sign-in. A user whose lock is still in force keeps the lock and the second factor until the lock ends.
+
+#### Users who have not signed in for a long time
+
+The module deletes the UserIdentity object of a user of an external provider when the user has not signed in or refreshed tokens for the period set in [`retention.inactiveUserIdentities`](configuration.html#parameters-retention-inactiveuseridentities) (180 days by default) and none of the user's refresh tokens and Dex sessions is valid anymore. This applies to the users of every DexProvider, enabled or disabled, and of every TokenExchangeProvider. The user's refresh tokens, Dex sessions and [UserAccount](cr.html#useraccount) object are deleted with it. They are created again at the user's next sign-in, and the user registers 2FA again.
+
+The period is at least [`refreshTokenValidIfNotUsedFor`](configuration.html#parameters-refreshtokenvalidifnotusedfor) plus one day. The UserIdentity of a locked account is kept until the lock ends. A token exchange through a TokenExchangeProvider does not count as a sign-in: the UserIdentity of such a user is deleted when the period has passed since it was created.
+
+To turn the deletion off, set `retention.inactiveUserIdentities` to `0s`. The UserIdentity objects of the users of a deleted provider are deleted all the same (see [Users of a deleted provider](#users-of-a-deleted-provider)).
 
 #### UserOperation lifecycle and side effects
 
