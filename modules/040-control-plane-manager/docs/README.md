@@ -315,6 +315,39 @@ More information about feature gates is available in the [Kubernetes documentati
 
 {% include feature_gates.liquid %}
 
+## Compression of object values in etcd
+
+In Deckhouse Platform Core and Ultimate, kube-apiserver compresses object values with the zstd algorithm before writing them to etcd. This reduces the size of the etcd database, its snapshots and the traffic between etcd members. etcd itself is not modified.
+
+A value is compressed if its size is between 1 KiB and 1 MiB and compression makes it at least 10% smaller. Other values are written uncompressed. Values of previously created objects are compressed the next time the objects are changed.
+
+All Deckhouse Platform editions support reading compressed values. A cluster moved to the Open edition keeps working with compressed values, however any new values will be written uncompressed.
+
+### Disabling compression
+
+To disable compression, add the `D8DisableStorageCompression` feature gate to the [`enabledFeatureGates`](configuration.html#parameters-enabledFeatureGates) parameter of the ModuleConfig resource of `control-plane-manager`:
+
+```yaml
+apiVersion: deckhouse.io/v1alpha1
+kind: ModuleConfig
+metadata:
+  name: control-plane-manager
+spec:
+  version: 3
+  enabled: true
+  settings:
+    enabledFeatureGates:
+      - D8DisableStorageCompression
+```
+
+After the configuration is applied, kube-apiserver restarts. Compressed values can still be read. The next update of an object writes its value uncompressed, even if the object's content has not changed.
+
+In Deckhouse Platform Open, this feature gate has no effect, so it can stay in ModuleConfig when the edition changes.
+
+### Restoring from a backup
+
+To restore a single object with a compressed value from an etcd backup, you need the `zstd` utility. For details, see ["How do I restore a Kubernetes object from an etcd backup?"](faq.html#how-do-i-restore-a-kubernetes-object-from-an-etcd-backup).
+
 ## Protecting sensitive fields in custom resources
 
 The `CRDSensitiveData` feature gate provides field-level protection for sensitive data in resources

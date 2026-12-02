@@ -467,6 +467,12 @@ With `CBORServingAndStorage` enabled, a CBOR create or update request for a cust
 
 Run `GOWORK=off go test -mod=mod ./test/integration/apiserver -run '^TestFieldValidationCustomResourceEncodings$' -count=1` on the patched tree with etcd on PATH. [Upstream PR #144491](https://github.com/kubernetes/kubernetes/pull/144491)
 
+### apiserver-storage-compression-feature-gate.patch
+
+Registers the `D8DisableStorageCompression` feature gate (Beta, default `false`) in `kube-apiserver` across all editions so clusters in every edition accept `--feature-gates=D8DisableStorageCompression=true` without failing to start. The gate disables zstd write compression in editions that include `ee/images/kubernetes/kubernetes/patches/*/102-apiserver-storage-compression-write.patch` and is a no-op in other editions.
+
+The patch is carried on 1.33 (`034`), 1.34 (`035`), 1.35 (`034`), 1.36 (`032`) and 1.37 (`030`).
+
 ### cbor-decode-limits.patch (1.33-1.35)
 
 Raises the limits of the CBOR decoder (`staging/src/k8s.io/apimachinery/pkg/runtime/serializer/cbor/internal/modes/decode.go`) to the values of upstream 1.36: nesting depth from 64 to 10000, array elements from 1024 to the library maximum, map pairs from 1024 to 2097152. The request body limit of kube-apiserver still bounds the input.

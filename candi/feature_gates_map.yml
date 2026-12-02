@@ -31,6 +31,7 @@
     - ConcurrentWatchObjectDecode
     - ContainerStopSignals
     - CrossNamespaceVolumeDataSource
+    - D8DisableStorageCompression
     - DeploymentReplicaSetTerminatingReplicas
     - HPAConfigurableTolerance
     - HPAScaleToZero
@@ -87,6 +88,7 @@
     - ContainerRestartRules
     - ContainerStopSignals
     - CrossNamespaceVolumeDataSource
+    - D8DisableStorageCompression
     - DeploymentReplicaSetTerminatingReplicas
     - EnvFiles
     - HPAConfigurableTolerance
@@ -139,6 +141,7 @@
     - ContainerStopSignals
     - CRDObservedGenerationTracking
     - CrossNamespaceVolumeDataSource
+    - D8DisableStorageCompression
     - HPAScaleToZero
     - MutablePodResourcesForSuspendedJobs
     - MutablePVNodeAffinity
@@ -182,6 +185,7 @@
     - ContainerStopSignals
     - CRDObservedGenerationTracking
     - CrossNamespaceVolumeDataSource
+    - D8DisableStorageCompression
     - HPAScaleToZero
     - MutablePVNodeAffinity
     - NativeHistograms
@@ -220,6 +224,7 @@
     - ContainerStopSignals
     - CRDObservedGenerationTracking
     - CrossNamespaceVolumeDataSource
+    - D8DisableStorageCompression
     - EmptyDirVolumeMode
     - GRPCContainerProbeTLS
     - H2CContainerProbe

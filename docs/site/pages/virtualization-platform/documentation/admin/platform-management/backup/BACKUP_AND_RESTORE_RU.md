@@ -181,6 +181,12 @@ lang: ru
   
 - Получившийся исполняемый файл `build/auger`, а также файл резервной копии etcd загрузите на master-узел, с которого будут выполняться дальнейшие действия.
 
+- Если кластер работал в редакции Deckhouse Platform Core или Ultimate, часть значений объектов в etcd может быть сжата алгоритмом zstd (такое значение начинается с `k8s:cmp:zstd:v1:`). Для их восстановления на master-узле дополнительно потребуется утилита `zstd`.
+
+- Этот способ не подходит для зашифрованных значений следующих объектов:
+  - Secret — при включённом [параметре `apiserver.encryptionEnabled`](/modules/control-plane-manager/configuration.html#parameters-apiserver-encryptionenabled) модуля `control-plane-manager`;
+  - всех объектов в редакциях Deckhouse Platform Certified Core или Certified Pro, где kube-apiserver подписывает значения в etcd (параметр `apiserver.signature`). Утилита `auger` такие значения не декодирует.
+
 Действия ниже выполняются на master-узле в кластере, на который предварительно был загружен файл резервной копии etcd и утилита `auger`:
 
 1. Установите корректные права доступа для файла резервной копии etcd:
@@ -279,14 +285,20 @@ lang: ru
 1. Выполните команды, которые отфильтруют список нужных ресурсов по переменной `$FILTER` и выгрузят их в каталог `$BACKUP_OUTPUT_DIR`:
 
    ```shell
-   files=($(kubectl -n default exec etcdrestore -c etcd-temp -- etcdctl  --endpoints=localhost:2379 get / --prefix --keys-only | grep "$FILTER"))
+   RAW_VALUE=$(mktemp)
+   files=($(kubectl -n default exec etcdrestore -c etcd-temp -- etcdctl --endpoints=localhost:2379 get / --prefix --keys-only | grep "$FILTER"))
    for file in "${files[@]}"
    do
-     OBJECT=$(kubectl -n default exec etcdrestore -c etcd-temp -- etcdctl  --endpoints=localhost:2379 get "$file" --print-value-only | $AUGER_BIN decode)
-     FILENAME=$(echo $file | sed -e "s#/registry/##g;s#/#_#g")
-     echo "$OBJECT" > "$BACKUP_OUTPUT_DIR/$FILENAME.yaml"
-     echo $BACKUP_OUTPUT_DIR/$FILENAME.yaml
+     FILENAME=$(echo "$file" | sed -e "s#/registry/##g;s#/#_#g")
+     kubectl -n default exec etcdrestore -c etcd-temp -- etcdctl --endpoints=localhost:2379 get "$file" --print-value-only > "$RAW_VALUE"
+     if [ "$(head -c 16 "$RAW_VALUE" | tr -d '\0')" = "k8s:cmp:zstd:v1:" ]; then
+       tail -c +17 "$RAW_VALUE" | head -c -1 | zstd -d | $AUGER_BIN decode > "$BACKUP_OUTPUT_DIR/$FILENAME.yaml"
+     else
+       $AUGER_BIN decode < "$RAW_VALUE" > "$BACKUP_OUTPUT_DIR/$FILENAME.yaml"
+     fi
+     echo "$BACKUP_OUTPUT_DIR/$FILENAME.yaml"
    done
+   rm -f "$RAW_VALUE"
    ```
 
 1. [Восстановите объекты](#восстановление-объектов-кластера-из-выгруженных-yaml-файлов) кластера из выгруженных YAML-файлов.

@@ -778,6 +778,8 @@ If you see a message like `alarm:NOSPACE` in the `ERRORS` field, you need to tak
 
 1. Change the [maxDbSize](configuration.html#parameters-etcd-maxdbsize) parameter in the `control-plane-manager` settings  to match the value specified in the manifest.
 
+In Deckhouse Platform Core and Ultimate, kube-apiserver compresses object values in etcd, which reduces the size of the database. For details, see ["Compression of object values in etcd"](./#compression-of-object-values-in-etcd).
+
 <div id='how-to-defragment-etcd'></div>
 
 ## How to compact etcd storage
@@ -1351,6 +1353,10 @@ In the example below, `etcd-backup.snapshot` is an [etcd snapshot](#how-to-manua
   
 * Resulting executable `build/auger`, and also the `snapshot` from the backup copy of etcd must be uploaded on master-node, on which following actions would be performed.
 
+* If the cluster ran in Deckhouse Platform Core or Ultimate, some object values in etcd may be compressed with the zstd algorithm (such a value starts with `k8s:cmp:zstd:v1:`). To decode them, the `zstd` utility is also required on the master node.
+
+* This method does not work for encrypted values in the Secret objects with the [`apiserver.encryptionEnabled`](configuration.html#parameters-apiserver-encryptionenabled) parameter enabled.
+
 Following actions are performed on a master node, to which `etcd snapshot` file and `auger` tool were copied:
 
 1. Set the correct access permissions for the backup file:
@@ -1448,14 +1454,20 @@ Following actions are performed on a master node, to which `etcd snapshot` file 
 1. Commands below will filter needed resources by `$FILTER` and output them into `$BACKUP_OUTPUT_DIR` directory:
 
    ```shell
-   files=($(d8 k -n default exec etcdrestore -c etcd-temp -- etcdctl  --endpoints=localhost:2379 get / --prefix --keys-only | grep "$FILTER"))
+   RAW_VALUE=$(mktemp)
+   files=($(d8 k -n default exec etcdrestore -c etcd-temp -- etcdctl --endpoints=localhost:2379 get / --prefix --keys-only | grep "$FILTER"))
    for file in "${files[@]}"
    do
-     OBJECT=$(d8 k -n default exec etcdrestore -c etcd-temp -- etcdctl  --endpoints=localhost:2379 get "$file" --print-value-only | $AUGER_BIN decode)
-     FILENAME=$(echo $file | sed -e "s#/registry/##g;s#/#_#g")
-     echo "$OBJECT" > "$BACKUP_OUTPUT_DIR/$FILENAME.yaml"
-     echo $BACKUP_OUTPUT_DIR/$FILENAME.yaml
+     FILENAME=$(echo "$file" | sed -e "s#/registry/##g;s#/#_#g")
+     d8 k -n default exec etcdrestore -c etcd-temp -- etcdctl --endpoints=localhost:2379 get "$file" --print-value-only > "$RAW_VALUE"
+     if [ "$(head -c 16 "$RAW_VALUE" | tr -d '\0')" = "k8s:cmp:zstd:v1:" ]; then
+       tail -c +17 "$RAW_VALUE" | head -c -1 | zstd -d | $AUGER_BIN decode > "$BACKUP_OUTPUT_DIR/$FILENAME.yaml"
+     else
+       $AUGER_BIN decode < "$RAW_VALUE" > "$BACKUP_OUTPUT_DIR/$FILENAME.yaml"
+     fi
+     echo "$BACKUP_OUTPUT_DIR/$FILENAME.yaml"
    done
+   rm -f "$RAW_VALUE"
    ```
 
 1. From resulting `yaml` files, delete `creationTimestamp`, `UID`, `status` and other operational fields, and then restore the objects:

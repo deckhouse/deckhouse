@@ -784,6 +784,8 @@ d8 k -n kube-system exec -ti $(d8 k -n kube-system get pod -l component=etcd,tie
 
 1. Измените параметр [maxDbSize](configuration.html#parameters-etcd-maxdbsize) в настройках `control-plane-manager` на тот, который был задан в манифесте.
 
+В редакциях Deckhouse Platform Core, Ultimate, Certified Core и Certified Pro компонент kube-apiserver сжимает значения объектов в etcd для уменьшения размера базы. Подробнее — [в разделе «Сжатие значений объектов в etcd»](./#сжатие-значений-объектов-в-etcd).
+
 <div id='как-выполнить-дефрагментацию-etcd'></div>
 
 ## Как сжать базу данных etcd
@@ -1362,6 +1364,12 @@ rm -r ./kubernetes ./etcd-backup.snapshot
 
 * Получившийся исполняемый файл `build/auger`, а также `snapshot` из резервной копии etcd нужно загрузить на master-узел, с которого будет выполняться дальнейшие действия.
 
+* Если кластер работал в редакции Deckhouse Platform Core или Ultimate, часть значений объектов в etcd может быть сжата алгоритмом zstd (такое значение начинается с `k8s:cmp:zstd:v1:`). Для их восстановления на master-узле дополнительно потребуется утилита `zstd`.
+
+* Этот способ не подходит для зашифрованных значений следующих объектов:
+  * Secret — при включённом [параметре `apiserver.encryptionEnabled`](configuration.html#parameters-apiserver-encryptionenabled);
+  * всех объектов в редакциях Deckhouse Platform Certified Core или Certified Pro, где kube-apiserver подписывает значения в etcd (параметр `apiserver.signature`). Утилита `auger` такие значения не декодирует.
+
 Данные действия выполняются на master-узле в кластере, на который предварительно был загружен файл `snapshot` и утилита `auger`:
 
 1. Установите корректные права доступа для файла с резервной копией:
@@ -1460,14 +1468,20 @@ rm -r ./kubernetes ./etcd-backup.snapshot
 1. Следующие команды отфильтруют список нужных ресурсов по переменной `$FILTER` и выгрузят их в каталог `$BACKUP_OUTPUT_DIR`:
 
    ```shell
-   files=($(d8 k -n default exec etcdrestore -c etcd-temp -- etcdctl  --endpoints=localhost:2379 get / --prefix --keys-only | grep "$FILTER"))
+   RAW_VALUE=$(mktemp)
+   files=($(d8 k -n default exec etcdrestore -c etcd-temp -- etcdctl --endpoints=localhost:2379 get / --prefix --keys-only | grep "$FILTER"))
    for file in "${files[@]}"
    do
-     OBJECT=$(d8 k -n default exec etcdrestore -c etcd-temp -- etcdctl  --endpoints=localhost:2379 get "$file" --print-value-only | $AUGER_BIN decode)
-     FILENAME=$(echo $file | sed -e "s#/registry/##g;s#/#_#g")
-     echo "$OBJECT" > "$BACKUP_OUTPUT_DIR/$FILENAME.yaml"
-     echo $BACKUP_OUTPUT_DIR/$FILENAME.yaml
+     FILENAME=$(echo "$file" | sed -e "s#/registry/##g;s#/#_#g")
+     d8 k -n default exec etcdrestore -c etcd-temp -- etcdctl --endpoints=localhost:2379 get "$file" --print-value-only > "$RAW_VALUE"
+     if [ "$(head -c 16 "$RAW_VALUE" | tr -d '\0')" = "k8s:cmp:zstd:v1:" ]; then
+       tail -c +17 "$RAW_VALUE" | head -c -1 | zstd -d | $AUGER_BIN decode > "$BACKUP_OUTPUT_DIR/$FILENAME.yaml"
+     else
+       $AUGER_BIN decode < "$RAW_VALUE" > "$BACKUP_OUTPUT_DIR/$FILENAME.yaml"
+     fi
+     echo "$BACKUP_OUTPUT_DIR/$FILENAME.yaml"
    done
+   rm -f "$RAW_VALUE"
    ```
 
 1. Удалите из полученных описаний объектов информацию о времени создания (`creationTimestamp`), `UID`, `status` и прочие оперативные данные, после чего восстановите объекты:

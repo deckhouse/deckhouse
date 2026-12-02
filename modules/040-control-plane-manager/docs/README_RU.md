@@ -303,6 +303,39 @@ spec:
 
 {% include feature_gates.liquid %}
 
+## Сжатие значений объектов в etcd
+
+В редакциях Deckhouse Platform Core, Ultimate, Certified Core и Certified Pro компонент kube-apiserver сжимает значения объектов алгоритмом zstd перед записью в etcd. Это уменьшает размер базы etcd, её снимков и трафик между узлами etcd. Сам etcd не меняется.
+
+Сжимаются значения размером от 1 КиБ до 1 МиБ при условии, что в результате сжатия их размер уменьшится как минимум на 10%. Остальные значения записываются без сжатия. Значения ранее созданных объектов сжимаются при следующем изменении этих объектов.
+
+Чтение сжатых значений поддерживается во всех редакциях Deckhouse Platform. Если перевести кластер на редакцию Open, он продолжит работать со сжатыми значениями, но запись новых значений будет выполняться без сжатия.
+
+### Отключение сжатия
+
+Чтобы отключить сжатие, добавьте feature gate `D8DisableStorageCompression` в параметр [`enabledFeatureGates`](configuration.html#parameters-enabledFeatureGates) ресурса ModuleConfig модуля `control-plane-manager`:
+
+```yaml
+apiVersion: deckhouse.io/v1alpha1
+kind: ModuleConfig
+metadata:
+  name: control-plane-manager
+spec:
+  version: 3
+  enabled: true
+  settings:
+    enabledFeatureGates:
+      - D8DisableStorageCompression
+```
+
+После применения конфигурации компонент kube-apiserver перезапустится. Возможность чтения сжатых значений сохранится. При следующем обновлении объекта его значение будет записано без сжатия, даже если содержимое объекта не изменилось.
+
+В редакции Deckhouse Platform Open этот feature gate ни на что не влияет, поэтому его можно оставить в ModuleConfig при смене редакции.
+
+### Восстановление из резервной копии
+
+Чтобы восстановить отдельный объект со сжатым значением из резервной копии etcd, вам понадобится утилита `zstd`. Подробнее — [в разделе «Как восстановить объект Kubernetes из резервной копии etcd»](faq.html#как-восстановить-объект-kubernetes-из-резервной-копии-etcd).
+
 ## Защита чувствительных полей кастомных ресурсов
 
 Feature gate `CRDSensitiveData` обеспечивает защиту чувствительных данных на уровне полей в ресурсах, помеченных маркером `x-kubernetes-sensitive-data: true`. Функция реализована в виде патча к `kube-apiserver` (`apiextensions-apiserver`)

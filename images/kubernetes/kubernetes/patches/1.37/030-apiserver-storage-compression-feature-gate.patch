@@ -1,0 +1,51 @@
+diff --git a/pkg/features/kube_features.go b/pkg/features/kube_features.go
+index 30c24f5e9b8..e1d62aaadbe 100644
+--- a/pkg/features/kube_features.go
++++ b/pkg/features/kube_features.go
+@@ -2386,6 +2386,10 @@ var defaultVersionedKubernetesFeatureGates = map[featuregate.Feature]featuregate
+ 		{Version: version.MustParse("1.33"), Default: false, PreRelease: featuregate.Beta},
+ 	},
+ 
++	genericfeatures.D8DisableStorageCompression: {
++		{Version: version.MustParse("1.33"), Default: false, PreRelease: featuregate.Beta},
++	},
++
+ 	genericfeatures.DeclarativeValidation: {
+ 		{Version: version.MustParse("1.33"), Default: true, PreRelease: featuregate.Beta},
+ 		{Version: version.MustParse("1.36"), Default: true, PreRelease: featuregate.GA, LockToDefault: true}, // GA and LockToDefault in 1.36, remove in 1.39
+@@ -2955,6 +2959,8 @@ var defaultKubernetesFeatureGateDependencies = map[featuregate.Feature][]feature
+ 
+ 	genericfeatures.ConstrainedImpersonation: {},
+ 
++	genericfeatures.D8DisableStorageCompression: {},
++
+ 	genericfeatures.DeclarativeValidation: {},
+ 
+ 	genericfeatures.DeclarativeValidationBeta:     {genericfeatures.DeclarativeValidation},
+diff --git a/staging/src/k8s.io/apiserver/pkg/features/kube_features.go b/staging/src/k8s.io/apiserver/pkg/features/kube_features.go
+index 9b22ba48820..072e2987557 100644
+--- a/staging/src/k8s.io/apiserver/pkg/features/kube_features.go
++++ b/staging/src/k8s.io/apiserver/pkg/features/kube_features.go
+@@ -107,6 +107,11 @@ const (
+ 	// Enables coordinated leader election in the API server
+ 	CoordinatedLeaderElection featuregate.Feature = "CoordinatedLeaderElection"
+ 
++	// owner: @team-deckhouse-kubernetes
++	//
++	// Disables zstd compression of object values written to etcd by kube-apiserver.
++	D8DisableStorageCompression featuregate.Feature = "D8DisableStorageCompression"
++
+ 	// owner: @jpbetz @aaron-prindle @yongruilin
+ 	// kep: http://kep.k8s.io/5073
+ 	// beta: v1.33
+@@ -374,6 +379,10 @@ var defaultVersionedKubernetesFeatureGates = map[featuregate.Feature]featuregate
+ 		{Version: version.MustParse("1.33"), Default: false, PreRelease: featuregate.Beta},
+ 	},
+ 
++	D8DisableStorageCompression: {
++		{Version: version.MustParse("1.33"), Default: false, PreRelease: featuregate.Beta},
++	},
++
+ 	DeclarativeValidation: {
+ 		{Version: version.MustParse("1.33"), Default: true, PreRelease: featuregate.Beta},
+ 		{Version: version.MustParse("1.36"), Default: true, PreRelease: featuregate.GA, LockToDefault: true}, // GA and LockToDefault in 1.36, remove in 1.39
