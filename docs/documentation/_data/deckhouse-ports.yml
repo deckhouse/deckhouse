@@ -477,6 +477,11 @@ groups:
     description:
       en: "`user-authz` Permission Browser API server metrics"
       ru: "Метрики API-сервера Permission Browser модуля `user-authz`"
+  - ports: "4277"
+    protocol: TCP
+    description:
+      en: "Node agent of alert diagnostics of the `observability` module (`alert-diagnostics-node-agent`): requests of the diagnostics controller and connectivity checks between the agents of the nodes. On the same port, it serves its health probes and metrics on 127.0.0.1"
+      ru: "Агент узла автодиагностики алертов модуля `observability` (`alert-diagnostics-node-agent`): запросы контроллера диагностики и проверки связности между агентами узлов. На этом же порту он отвечает на health-пробы и отдаёт метрики на 127.0.0.1"
   - ports: "4278"
     protocol: TCP
     description:
