@@ -18,10 +18,14 @@ package registry
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
+	"slices"
+	"strconv"
 
 	"github.com/opencontainers/go-digest"
 
@@ -91,22 +95,13 @@ func (rh *registryHandlers) handleTags(w http.ResponseWriter, r *http.Request) {
 	repo := RegexpParam(r, paramRepo)
 	last := r.URL.Query().Get("last")
 
-	limit := 0
-	if n := r.URL.Query().Get("n"); n != "" {
-		if _, err := fmt.Sscanf(n, "%d", &limit); err != nil {
-			_ = errs.
-				ErrStatusBadRequest.
-				WithMessage(fmt.Sprintf("parsing n: %v", err)).
-				Write(w)
-			return
-		}
-		if limit < 0 {
-			_ = errs.
-				ErrStatusBadRequest.
-				WithMessage("negative n").
-				Write(w)
-			return
-		}
+	limit, err := parseLimit(r)
+	if err != nil {
+		_ = errs.
+			ErrStatusBadRequest.
+			WithMessage(err.Error()).
+			Write(w)
+		return
 	}
 
 	tags, err := rh.registry.SortedTags(ctx, repo, last)
@@ -119,6 +114,7 @@ func (rh *registryHandlers) handleTags(w http.ResponseWriter, r *http.Request) {
 
 	if limit > 0 && limit < len(tags) {
 		tags = tags[:limit]
+		setNextLink(w, "/v2/"+repo+"/tags/list", tags[limit-1], limit)
 	}
 
 	msg, err := json.Marshal(listTags{Name: repo, Tags: tags})
@@ -143,27 +139,35 @@ func (rh *registryHandlers) handleCatalog(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	limit := 0
-	if n := r.URL.Query().Get("n"); n != "" {
-		if _, err := fmt.Sscanf(n, "%d", &limit); err != nil {
-			_ = errs.
-				ErrStatusBadRequest.
-				WithMessage(fmt.Sprintf("parsing n: %v", err)).
-				Write(w)
-			return
-		}
-		if limit < 0 {
-			_ = errs.
-				ErrStatusBadRequest.
-				WithMessage("negative n").
-				Write(w)
-			return
-		}
+	limit, err := parseLimit(r)
+	if err != nil {
+		_ = errs.
+			ErrStatusBadRequest.
+			WithMessage(err.Error()).
+			Write(w)
+		return
 	}
 
 	repos := rh.registry.SortedRepos()
+	// A layout at the root of the bundle served with --root-repo="" has no name, and it sorts first.
+	// Nothing can pull it, since a repository in a URL has a name, and listed it would end the first
+	// page of n=1 with a Link whose last is empty. An empty last means the start, as in distribution
+	// and as go-containerregistry sends it on its first page, so that Link would lead back to the
+	// same page for ever.
+	if len(repos) > 0 && repos[0] == "" {
+		repos = repos[1:]
+	}
+	if last := r.URL.Query().Get("last"); last != "" {
+		i, found := slices.BinarySearch(repos, last)
+		if found {
+			i++
+		}
+		repos = repos[i:]
+	}
+
 	if limit > 0 && limit < len(repos) {
 		repos = repos[:limit]
+		setNextLink(w, "/v2/_catalog", repos[limit-1], limit)
 	}
 
 	msg, err := json.Marshal(catalog{Repos: repos})
@@ -370,6 +374,34 @@ type listTags struct {
 type registryHandlers struct {
 	registry Registry
 	logger   log.Logger
+}
+
+// parseLimit reads the page size from the n query parameter; 0 means no limit.
+func parseLimit(r *http.Request) (int, error) {
+	n := r.URL.Query().Get("n")
+	if n == "" {
+		return 0, nil
+	}
+
+	// Atoi, as distribution parses it: the whole value is the number, so n=2junk is refused.
+	limit, err := strconv.Atoi(n)
+	if err != nil {
+		return 0, fmt.Errorf("parsing n: %w", err)
+	}
+	if limit < 0 {
+		return 0, errors.New("negative n")
+	}
+	return limit, nil
+}
+
+// setNextLink announces the next page the way the distribution spec does:
+// clients such as go-containerregistry stop listing when the Link header is absent.
+func setNextLink(w http.ResponseWriter, path, last string, limit int) {
+	next := url.URL{
+		Path:     path,
+		RawQuery: url.Values{"last": {last}, "n": {strconv.Itoa(limit)}}.Encode(),
+	}
+	w.Header().Set("Link", fmt.Sprintf("<%s>; rel=\"next\"", next.String()))
 }
 
 func parseRange(rangeHeader string, size int64) (int64, int64, error) {
