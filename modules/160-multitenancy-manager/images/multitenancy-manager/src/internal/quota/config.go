@@ -43,6 +43,22 @@ const (
 	LabelPending = "pending"
 	// LabelEnforced: the quota applies in the namespace.
 	LabelEnforced = "enforced"
+	// NotCalculatedAnnotation marks a d8-project-quota that kube-controller-manager has not calculated
+	// for CalculationTimeout since its limits were set. While it is set, the guard policy of an enforced
+	// namespace lets the objects the quota counts through, and the namespace is not held pending: a
+	// resource quota controller that stalls, as one that starts (a restart or a leader change of
+	// kube-controller-manager) while an aggregated API does not send the initial-events-end bookmark,
+	// would hold the creates of the project for good. Only the controller writes d8-project-quota (the
+	// d8-multitenancy-manager-project-quota admission policy).
+	NotCalculatedAnnotation = "projects.deckhouse.io/quota-not-calculated"
+	// HardSetAtAnnotation is when the controller last changed the limits of d8-project-quota, in RFC
+	// 3339; CalculationTimeout counts from it, or from the creation of a quota without it.
+	HardSetAtAnnotation = "projects.deckhouse.io/quota-hard-set-at"
+	// CalculationTimeout is how long a d8-project-quota may stay uncalculated before its namespace is
+	// let go. The resource quota controller calculates a quota within seconds; a restart of
+	// kube-controller-manager or a change of its leader, which a control plane update brings, takes a
+	// minute or two before it calculates again.
+	CalculationTimeout = 5 * time.Minute
 	// VMLabel marks a namespace of a project whose quota has keys of the vm family: the webhook of the
 	// family is called there. Its value is LabelEnforced.
 	VMLabel = "quota.projects.deckhouse.io/vm"

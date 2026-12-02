@@ -549,7 +549,7 @@ What the response says:
 | `403 ... ValidatingAdmissionPolicy 'd8-multitenancy-manager-quota-guard' ...` | The `d8-project-quota` of the namespace is missing, has scopes or is not calculated at all yet. Retry in a few seconds; otherwise check the controller and kube-controller-manager. |
 | `500 ... resource quota evaluation timed out` | The quota admission of the API server is overloaded. |
 
-A new additional namespace refuses the objects of users for the few seconds until its `d8-project-quota` is calculated. A namespace where the quota applies and whose `d8-project-quota` is gone does the same until the controller makes it anew, and refuses the objects of `system:sudouser` too. Of the users, only `system:sudouser` can delete `d8-project-quota`.
+A new additional namespace refuses the objects of users for the few seconds until its `d8-project-quota` is calculated. A namespace where the quota applies and whose `d8-project-quota` is gone does the same until the controller makes it anew, and refuses the objects of `system:sudouser` too. Of the users, only `system:sudouser` can delete `d8-project-quota`. A namespace whose `d8-project-quota` kube-controller-manager has not calculated for 5 minutes accepts objects without the quota until it is calculated, and the `D8ProjectQuotaNotCalculated` alert fires.
 
 If the ledger keeps the objects of projects from being created and the cause cannot be removed quickly, take these steps in order until the creates work again:
 

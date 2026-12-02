@@ -5239,6 +5239,33 @@ alerts:
         The API server {{ $labels.apiserver }} does not reach the project quota ledger.
       severity: "5"
       markupFormat: markdown
+    - name: D8ProjectQuotaNotCalculated
+      sourceFile: modules/160-multitenancy-manager/monitoring/prometheus-rules/project-quota.yaml
+      moduleUrl: 160-multitenancy-manager
+      module: multitenancy-manager
+      edition: ce
+      description: |-
+        kube-controller-manager has not calculated the `d8-project-quota` ResourceQuota of some project namespaces for 5 minutes. These namespaces accept objects without the project quota until it is calculated. The usage of other ResourceQuota objects of the cluster is not updated either. The namespaces are listed in the `Enforced` condition (reason `NotCalculated`) of ProjectQuotaStatus.
+
+        This happens after a restart or a leader change of kube-controller-manager while the cluster has an APIService whose API does not send the `initial-events-end` bookmark on a watch with `sendInitialEvents=true`. The resource quota controller then waits for this API and does not calculate any quota.
+
+        Steps to investigate:
+
+        1. Find when the resource quota controller of kube-controller-manager started last (`Starting resource quota controller`):
+
+           ```bash
+           d8 k -n kube-system logs -l component=kube-controller-manager --tail=500 | grep -i quota
+           ```
+
+        1. Find the aggregated APIs, and fix or remove the one that does not send the bookmark:
+
+           ```bash
+           d8 k get apiservices | grep -v Local
+           ```
+      summary: |
+        kube-controller-manager does not calculate d8-project-quota in project namespaces.
+      severity: "6"
+      markupFormat: markdown
     - name: D8ProjectQuotaNotEnforced
       sourceFile: modules/160-multitenancy-manager/monitoring/prometheus-rules/project-quota.yaml
       moduleUrl: 160-multitenancy-manager
