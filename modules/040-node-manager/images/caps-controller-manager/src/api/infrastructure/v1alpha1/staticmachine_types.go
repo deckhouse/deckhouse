@@ -135,6 +135,22 @@ func (r *StaticMachine) SetConditions(conditions []metav1.Condition) {
 	r.Status.Conditions = conditions
 }
 
+// SanitizeLegacyConditions drops legacy conditions without a Reason: they fail CRD
+// validation when the patch helper resends the whole conditions array after the object
+// was mutated (e.g. by the Ready summary). Mirrors StaticInstance.SanitizeLegacyConditions.
+func (r *StaticMachine) SanitizeLegacyConditions() {
+	original := r.Status.Conditions
+	cleaned := original[:0]
+	for _, c := range original {
+		if c.Reason != "" {
+			cleaned = append(cleaned, c)
+		}
+	}
+	if len(cleaned) != len(original) {
+		r.Status.Conditions = cleaned
+	}
+}
+
 // StaticInstanceSelector returns the selector of the StaticInstances this StaticMachine is
 // allowed to consume: spec.labelSelector narrowed down to the instances that are not
 // explicitly excluded from bootstrapping.
