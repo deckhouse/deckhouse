@@ -323,7 +323,9 @@
   d8:use:role:<level>:kubernetes chain. Modules released on their own still ship such capabilities,
   for example the view and edit capabilities of log-shipper, so both aliases of a level select them
   next to the namespace lineage, and a RoleBinding to an old name keeps their rights for the
-  compatibility release. d8:namespace:<level> does not select them. The kind is part of the selector:
+  compatibility release. d8:namespace:<level> selects them only with the module label, so it takes
+  the capabilities of modules and leaves out the custom use capabilities of users, which keep their
+  rights through these aliases only. The kind is part of the selector:
   the old manage roles never took these capabilities, the rbacv2-cluster-roles webhook guards the
   kubernetes lineage, so a user can create no new object of this kind, and a custom capability of the
   current scheme is not collected.
@@ -332,7 +334,8 @@
   The d8:use:role:<level>:kubernetes roles carried that label, and they are aliases now. The use roles
   of the modules with a subsystem of their own still carry it, such as
   d8:use:role:<level>:virtualization, which collect the use capabilities of the module, so
-  d8:use:role:<level> selects them too, and a RoleBinding to it keeps their rights. The kubernetes
+  d8:use:role:<level> selects them too, and a RoleBinding to it keeps their rights. d8:namespace:<level>
+  selects them as well, with the module label. The kubernetes
   variant does not, as the old role did not. The webhook guards the all lineage as well, so a user
   can create no new object of this kind.
 */ -}}

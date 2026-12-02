@@ -173,9 +173,11 @@ spec:
 
                     It is used in the application to direct logout requests. A separate Ingress resource will be created for the specified URL, and requests to it will be redirected to `dex-authenticator`.
 
-                    The value must not contain line breaks.
+                    The value is a path that starts with `/`, for example `/logout`. It must not contain line breaks, `?` or `#`: the path of a request has neither a query nor a fragment, so such an address never matches.
+
+                    For an application published through `gatewayAPI`, the path must also be a valid HTTPRoute path of the Gateway API: it matches `^(?:[-A-Za-z0-9/._~!$&'()*+,;=:@]|%[0-9a-fA-F]{2})+$`, is at most 1024 characters long, contains no `//`, `/./`, `/../` or `%2F`, and does not end with `/.` or `/..`. Otherwise the sign-out rule is left out of the HTTPRoute.
                   maxLength: 2048
-                  pattern: '^[^\r\n]*$'
+                  pattern: '^(/[^\r\n?#]*)?$'
                 keepUsersLoggedInFor:
                   type: string
                   pattern: '^([0-9]{1,5}h)?([0-9]{1,7}m)?([0-9]{1,9}s)?$'
@@ -445,9 +447,11 @@ spec:
 
                           It is used in the application to direct logout requests. A separate Ingress resource will be created for the specified URL, and requests to it will be redirected to `dex-authenticator`.
 
-                          The value must not contain line breaks.
+                          The value is a path that starts with `/`, for example `/logout`. It must not contain line breaks, `?` or `#`: the path of a request has neither a query nor a fragment, so such an address never matches.
+
+                          For an application published through `gatewayAPI`, the path must also be a valid HTTPRoute path of the Gateway API: it matches `^(?:[-A-Za-z0-9/._~!$&'()*+,;=:@]|%[0-9a-fA-F]{2})+$`, is at most 1024 characters long, contains no `//`, `/./`, `/../` or `%2F`, and does not end with `/.` or `/..`. Otherwise the sign-out rule is left out of the HTTPRoute.
                         maxLength: 2048
-                        pattern: '^[^\r\n]*$'
+                        pattern: '^(/[^\r\n?#]*)?$'
                       whitelistSourceRanges:
                         type: array
                         description: |
@@ -523,9 +527,11 @@ spec:
 
                           It is used in the application to direct logout requests. A separate Ingress resource will be created for the specified URL, and requests to it will be redirected to `dex-authenticator`.
 
-                          The value must not contain line breaks.
+                          The value is a path that starts with `/`, for example `/logout`. It must not contain line breaks, `?` or `#`: the path of a request has neither a query nor a fragment, so such an address never matches.
+
+                          For an application published through `gatewayAPI`, the path must also be a valid HTTPRoute path of the Gateway API: it matches `^(?:[-A-Za-z0-9/._~!$&'()*+,;=:@]|%[0-9a-fA-F]{2})+$`, is at most 1024 characters long, contains no `//`, `/./`, `/../` or `%2F`, and does not end with `/.` or `/..`. Otherwise the sign-out rule is left out of the HTTPRoute.
                         maxLength: 2048
-                        pattern: '^[^\r\n]*$'
+                        pattern: '^(/[^\r\n?#]*)?$'
                       gatewayAPI:
                         type: object
                         required:

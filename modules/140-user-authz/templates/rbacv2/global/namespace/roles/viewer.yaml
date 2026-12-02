@@ -15,7 +15,30 @@ metadata:
     rbac.deckhouse.io/scope: namespace
     rbac.deckhouse.io/aggregate-to-namespace-as: user
     rbac.deckhouse.io/aggregate-to-project-as: viewer
+# The use roles and use capabilities of modules still on the previous scheme: a module with a
+# subsystem of its own, such as virtualization, labels its use roles with rbac.deckhouse.io/kind: use
+# and aggregate-to-all-as, and a module such as sdn or log-shipper labels its use capabilities with
+# rbac.deckhouse.io/kind: use and aggregate-to-kubernetes-as. The levels below come through the
+# aggregate-to-namespace-as chain. Only the objects of a module are taken, by the module label: the
+# custom use capabilities of users stay with the deprecated d8:use:role:* aliases and the
+# D8UserAuthzLegacyUseCapability alert.
 aggregationRule:
   clusterRoleSelectors:
     - matchLabels:
         rbac.deckhouse.io/aggregate-to-namespace-as: viewer
+    - matchLabels:
+        rbac.deckhouse.io/aggregate-to-all-as: viewer
+      matchExpressions:
+        - key: rbac.deckhouse.io/kind
+          operator: In
+          values: ["use"]
+        - key: module
+          operator: Exists
+    - matchLabels:
+        rbac.deckhouse.io/aggregate-to-kubernetes-as: viewer
+      matchExpressions:
+        - key: rbac.deckhouse.io/kind
+          operator: In
+          values: ["use"]
+        - key: module
+          operator: Exists

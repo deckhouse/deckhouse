@@ -17,7 +17,10 @@ limitations under the License.
 package template_tests
 
 import (
+	"strings"
+
 	. "github.com/onsi/ginkgo"
+	. "github.com/onsi/ginkgo/extensions/table"
 	. "github.com/onsi/gomega"
 
 	. "github.com/deckhouse/deckhouse/testing/helm"
@@ -89,17 +92,15 @@ var _ = Describe("Module :: user-authn :: helm template :: DexAuthenticator HTTP
 			}
 		})
 
-		It("Should keep the value a single path match of the sign-out rule", func() {
+		// The value is no path an HTTPRoute takes: the sign-out rule is left out, and the value
+		// reaches no manifest.
+		It("Should leave out the sign-out rule", func() {
 			Expect(hec.RenderError).ToNot(HaveOccurred())
 
 			route := hec.KubernetesResource("HTTPRoute", "tenant-ns", "tenant-dex-authenticator")
 			Expect(route.Exists()).To(BeTrue())
-
-			signOut := route.Field("spec.rules.1")
-			Expect(signOut.Get("matches.0.path.type").String()).To(Equal("PathPrefix"))
-			Expect(signOut.Get("matches.0.path.value").String()).To(Equal(hostileSignOutURL))
-			Expect(signOut.Get("filters.0.urlRewrite.path.replaceFullPath").String()).
-				To(Equal("/dex-authenticator/sign_out"))
+			Expect(route.Field("spec.rules").Array()).To(HaveLen(1))
+			Expect(route.Field("spec.rules.0.matches.0.path.value").String()).To(Equal("/dex-authenticator"))
 		})
 
 		It("Should keep the rest of the HTTPRoute intact", func() {
@@ -118,4 +119,42 @@ var _ = Describe("Module :: user-authn :: helm template :: DexAuthenticator HTTP
 			Expect(application.Get("backendRefs.0.port").Int()).To(Equal(int64(443)))
 		})
 	})
+
+	// The API server refuses an HTTPRoute whose path the Gateway API rules do not take, and that
+	// would fail the release of the module: such a sign-out rule is left out, the sign-in stays.
+	DescribeTable("The sign-out rule of an HTTPRoute",
+		func(signOutURL string, rendered bool) {
+			hec.ValuesSet("userAuthn.internal.dexAuthenticatorCRDs.0.spec.applications.0.signOutURL", signOutURL)
+			hec.HelmRender(WithAPIVersions(httpRouteAPIVersion))
+			Expect(hec.RenderError).ToNot(HaveOccurred())
+
+			route := hec.KubernetesResource("HTTPRoute", "tenant-ns", "tenant-dex-authenticator")
+			Expect(route.Exists()).To(BeTrue())
+			Expect(route.Field("spec.rules.0.matches.0.path.value").String()).To(Equal("/dex-authenticator"))
+			if rendered {
+				Expect(route.Field("spec.rules").Array()).To(HaveLen(2))
+				Expect(route.Field("spec.rules.1.matches.0.path.value").String()).To(Equal(signOutURL))
+			} else {
+				Expect(route.Field("spec.rules").Array()).To(HaveLen(1))
+			}
+		},
+		Entry("a path", "/logout", true),
+		Entry("allowed characters", "/a-b_c.d~e!$&'()*+,;=:@/%D0%B2", true),
+		Entry("the longest path", "/"+strings.Repeat("a", 1023), true),
+		Entry("a URL", "https://tenant.example.com/logout", false),
+		Entry("no leading slash", "logout", false),
+		Entry("a query", "/logout?next=x", false),
+		Entry("a fragment", "/logout#top", false),
+		Entry("a space", "/log out", false),
+		Entry("not ASCII", "/café", false),
+		Entry("a bad escape", "/logout%zz", false),
+		Entry("a double slash", "/a//b", false),
+		Entry("a dot segment", "/a/./b", false),
+		Entry("a dot-dot segment", "/a/../b", false),
+		Entry("an escaped slash", "/a%2fb", false),
+		Entry("an escaped slash in capitals", "/a%2Fb", false),
+		Entry("a trailing dot", "/a/.", false),
+		Entry("a trailing dot-dot", "/a/..", false),
+		Entry("too long", "/"+strings.Repeat("a", 1024), false),
+	)
 })

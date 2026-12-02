@@ -68,7 +68,9 @@ spec:
       name: {{ $svcName }}
       port: 443
       weight: 1
-  {{- if $app.signOutURL }}
+  {{- /* The sign-out rule is in the route of the sign-in: a path the HTTPRoute does not take would */ -}}
+  {{- /* fail the release and cost the application its sign-in, so such a rule is left out. */ -}}
+  {{- if and $app.signOutURL (include "user_authn_http_route_takes_path" $app.signOutURL) }}
   - matches:
     - path:
         type: PathPrefix

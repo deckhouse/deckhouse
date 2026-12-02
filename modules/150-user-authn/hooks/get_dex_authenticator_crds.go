@@ -295,6 +295,8 @@ func getDexAuthenticator(_ context.Context, input *go_hook.HookInput) error {
 		return err
 	}
 
+	withHTTPRoutes := templatesRenderHTTPRoutes(input.Values)
+
 	renderable, namespacesKnown, err := renderableNamespaces(input)
 	if err != nil {
 		return err
@@ -374,6 +376,17 @@ func getDexAuthenticator(_ context.Context, input *go_hook.HookInput) error {
 			}
 
 			dexAuthenticator.AllowAccessToKubernetes = allowed
+		}
+
+		// A sign-out address a route cannot take would fail the release of the module: the
+		// application is rendered without that sign-out route, and the log tells why.
+		for _, unroutable := range unroutableSignOutURLs(dexAuthenticator.Spec, withHTTPRoutes) {
+			input.Logger.Warn("Ignoring signOutURL of a DexAuthenticator application: the route does not take it as a path",
+				slog.String("dexauthenticator", dexAuthenticator.Name),
+				slog.String("namespace", dexAuthenticator.Namespace),
+				slog.String("domain", unroutable.domain),
+				slog.String("sign_out_url", unroutable.signOutURL),
+				slog.String("reason", unroutable.problem))
 		}
 
 		dexAuthenticator.Credentials = existedCredentials

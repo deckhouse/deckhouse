@@ -19,6 +19,7 @@ package crds_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -216,6 +217,107 @@ func namedAuthenticator(version, name, domain string) map[string]any {
 	}
 	object["metadata"].(map[string]any)["name"] = name
 	return object
+}
+
+// signOutURL is the path of the sign-out route of an application: the API server refuses a route
+// whose path does not start with "/", and no request path has a query or a fragment.
+func TestDexAuthenticatorSignOutURL(t *testing.T) {
+	values := map[string]bool{
+		"":                               true,
+		"/":                              true,
+		"/logout":                        true,
+		"/admin/sign-out":                true,
+		"/" + strings.Repeat("a", 2047):  true,
+		"/" + strings.Repeat("a", 2048):  false,
+		"https://app.example.com/logout": false,
+		"logout":                         false,
+		"/logout?next=%2Fhome":           false,
+		"/logout#top":                    false,
+		"/log\nout":                      false,
+		"/logout\r":                      false,
+	}
+	for version, schema := range authenticatorSchemas(t) {
+		for value, valid := range values {
+			for _, additional := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/additional %v/%q", version, additional, value), func(t *testing.T) {
+					object := namedAuthenticator(version, "app", "app.example.com")
+					setSignOutURL(object, version, additional, value)
+					validateAuthenticator(t, schema, object, valid)
+				})
+			}
+		}
+	}
+}
+
+// TestDexAuthenticatorSignOutURLRatchets: an object stored before the rule keeps its address
+// through an update of other fields, and a new bad address is refused.
+func TestDexAuthenticatorSignOutURLRatchets(t *testing.T) {
+	for version, schema := range authenticatorSchemas(t) {
+		for _, value := range []string{"https://app.example.com/logout", "/logout?next=x"} {
+			t.Run(version+"/"+value, func(t *testing.T) {
+				old := namedAuthenticator(version, "app", "app.example.com")
+				setSignOutURL(old, version, false, value)
+				updated := namedAuthenticator(version, "app", "app.example.com")
+				setSignOutURL(updated, version, false, value)
+				updated["spec"].(map[string]any)["keepUsersLoggedInFor"] = "24h"
+				require.Empty(t, validateAuthenticatorUpdate(t, schema, updated, old))
+
+				changed := namedAuthenticator(version, "app", "app.example.com")
+				setSignOutURL(changed, version, false, value+"x")
+				require.NotEmpty(t, validateAuthenticatorUpdate(t, schema, changed, old), "a new bad address passes")
+			})
+		}
+	}
+}
+
+// TestDexAuthenticatorSignOutURLInAListBlocksItsChanges: the lists of applications are atomic, and
+// ratcheting keeps a stored value only while its list stays as it was. A change of another
+// application of the list is refused until the address is fixed; a change of other fields passes.
+func TestDexAuthenticatorSignOutURLInAListBlocksItsChanges(t *testing.T) {
+	for version, schema := range authenticatorSchemas(t) {
+		t.Run(version, func(t *testing.T) {
+			withSecond := func(secondDomain string) map[string]any {
+				object := namedAuthenticator(version, "app", "app.example.com")
+				setSignOutURL(object, version, true, "/logout?next=x")
+				spec := object["spec"].(map[string]any)
+				list := "additionalApplications"
+				if version == "v2alpha1" {
+					list = "applications"
+				}
+				apps := spec[list].([]any)
+				apps = append(apps, map[string]any{"domain": secondDomain, "ingressClassName": "nginx"})
+				spec[list] = apps
+				return object
+			}
+			old := withSecond("third.example.com")
+
+			otherField := withSecond("third.example.com")
+			otherField["spec"].(map[string]any)["keepUsersLoggedInFor"] = "24h"
+			require.Empty(t, validateAuthenticatorUpdate(t, schema, otherField, old))
+
+			neighbour := withSecond("changed.example.com")
+			require.NotEmpty(t, validateAuthenticatorUpdate(t, schema, neighbour, old),
+				"a change of another application of the list passes with the stored bad address")
+		})
+	}
+}
+
+// setSignOutURL sets the sign-out address of the first application of a namedAuthenticator
+// object, or of one more application it adds.
+func setSignOutURL(object map[string]any, version string, additional bool, value string) {
+	spec := object["spec"].(map[string]any)
+	switch {
+	case additional && version == "v2alpha1":
+		spec["applications"] = append(spec["applications"].([]any),
+			map[string]any{"domain": "second.example.com", "ingressClassName": "nginx", "signOutURL": value})
+	case additional:
+		spec["additionalApplications"] = []any{
+			map[string]any{"domain": "second.example.com", "ingressClassName": "nginx", "signOutURL": value}}
+	case version == "v2alpha1":
+		spec["applications"].([]any)[0].(map[string]any)["signOutURL"] = value
+	default:
+		spec["signOutURL"] = value
+	}
 }
 
 // The templates parse keepUsersLoggedInFor as a duration, and a value they cannot parse fails the release

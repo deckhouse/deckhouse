@@ -32,6 +32,26 @@
   {{- dig "enabled" $global (index $moduleValues "gatewayAPI" | default dict) -}}
 {{- end -}}
 
+{{- /* Returns "true" when a path prefix of an HTTPRoute may be the given path, by the rules of the */ -}}
+{{- /* HTTPRoute CRD of the Gateway API: a path that starts with "/", of at most 1024 characters of */ -}}
+{{- /* the allowed set or %XX escapes, without "//", "/./", "/../" or "%2F", not ending with "/." */ -}}
+{{- /* or "/..". The API server refuses an HTTPRoute with another path, and that fails the release */ -}}
+{{- /* of the module; hooks/dex_authenticator_sign_out.go has the same rules. */ -}}
+{{- define "user_authn_http_route_takes_path" -}}
+  {{- if and
+        (hasPrefix "/" .)
+        (le (len .) 1024)
+        (regexMatch "^(?:[-A-Za-z0-9/._~!$&'()*+,;=:@]|%[0-9a-fA-F]{2})+$" .)
+        (not (contains "//" .))
+        (not (contains "/./" .))
+        (not (contains "/../" .))
+        (not (contains "%2f" (lower .)))
+        (not (hasSuffix "/." .))
+        (not (hasSuffix "/.." .)) -}}
+    true
+  {{- end -}}
+{{- end -}}
+
 {{- /* Seconds of a duration in the form the settings take: whole hours, minutes and seconds, in this */ -}}
 {{- /* order ("30m", "2h30m", "24h"). */ -}}
 {{- define "user_authn_duration_seconds" -}}

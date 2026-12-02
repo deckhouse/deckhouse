@@ -52,6 +52,18 @@ type inputDexAuthenticatorClientSecret struct {
 	rotated  bool
 }
 
+type inputDexAuthenticatorSignOutURL struct {
+	// route is the YAML of the routing fields of the application.
+	route string
+	// httpRoutes makes the cluster serve HTTPRoute, so that the templates render HTTPRoute objects.
+	httpRoutes bool
+	signOutURL string
+	// kept: the value stays in the values the templates render.
+	kept bool
+	// warns: the hook logs that a route does not take the value.
+	warns bool
+}
+
 const testSharedKubernetesClientSecret = "sharedKubernetesSecret"
 
 // activeNamespaces declares every namespace the fixtures below place objects into, so that the
@@ -428,6 +440,100 @@ spec:
 		),
 		Entry("denies access to the Kubernetes API without warning when the annotation is absent",
 			inputDexAuthenticatorAllowAccess{},
+		),
+	)
+
+	// An object stored before the CRD checked signOutURL must not fail the release of the module:
+	// the API server refuses a route with a path it does not take.
+	DescribeTable("The signOutURL of an application",
+		func(in inputDexAuthenticatorSignOutURL) {
+			versions := `[]`
+			if in.httpRoutes {
+				versions = `[{"name": "v1", "served": true, "storage": true}]`
+			}
+			f.ValuesSetFromYaml("global.discovery.gatewayAPICRDs",
+				[]byte(`[{"name": "httproutes.gateway.networking.k8s.io", "versions": `+versions+`}]`))
+			f.BindingContexts.Set(f.KubeStateSet(activeNamespaces + `
+---
+apiVersion: deckhouse.io/v2alpha1
+kind: DexAuthenticator
+metadata:
+  name: test
+  namespace: test
+spec:
+  applications:
+  - domain: app.example.com
+` + in.route + `
+    signOutURL: ` + fmt.Sprintf("%q", in.signOutURL) + `
+`))
+			f.RunHook()
+
+			Expect(f).To(ExecuteSuccessfully())
+			app := f.ValuesGet("userAuthn.internal.dexAuthenticatorCRDs.0.spec.applications.0")
+			signOutIngress := f.ValuesGet("userAuthn.internal.dexAuthenticatorNames.test@test.signOutIngressNames.0")
+			logs := string(f.LoggerOutput.Contents())
+			if in.kept {
+				Expect(app.Get("signOutURL").String()).To(Equal(in.signOutURL))
+				Expect(signOutIngress.Exists()).To(BeTrue())
+			} else {
+				Expect(app.Get("signOutURL").Exists()).To(BeFalse())
+				Expect(app.Get("domain").String()).To(Equal("app.example.com"))
+				Expect(signOutIngress.Exists()).To(BeFalse())
+			}
+			if in.warns {
+				Expect(logs).To(ContainSubstring("Ignoring signOutURL of a DexAuthenticator application"))
+				Expect(logs).To(ContainSubstring("app.example.com"))
+			} else {
+				Expect(logs).NotTo(ContainSubstring("Ignoring signOutURL"))
+			}
+		},
+		Entry("keeps a path of an Ingress",
+			inputDexAuthenticatorSignOutURL{route: "    ingressClassName: nginx", signOutURL: "/logout", kept: true},
+		),
+		Entry("drops a URL of an Ingress",
+			inputDexAuthenticatorSignOutURL{route: "    ingressClassName: nginx", signOutURL: "https://app.example.com/logout", warns: true},
+		),
+		Entry("drops a path without the leading slash of an Ingress",
+			inputDexAuthenticatorSignOutURL{route: "    ingressClassName: nginx", signOutURL: "logout", warns: true},
+		),
+		Entry("keeps a path with a query of an Ingress, which the API server takes",
+			inputDexAuthenticatorSignOutURL{route: "    ingressClassName: nginx", signOutURL: "/logout?next=x", kept: true},
+		),
+		Entry("keeps a path of an HTTPRoute",
+			inputDexAuthenticatorSignOutURL{
+				route: "    gatewayAPI:\n      httpRouteListenerSetName: public", httpRoutes: true, signOutURL: "/logout", kept: true,
+			},
+		),
+		// The template leaves out the sign-out rule of the HTTPRoute: it sees the condition of the
+		// HTTPRoute as it is at the render, which the hook does not.
+		Entry("keeps a path with a query of an HTTPRoute for the template, and warns",
+			inputDexAuthenticatorSignOutURL{
+				route: "    gatewayAPI:\n      httpRouteListenerSetName: public", httpRoutes: true, signOutURL: "/logout?next=x", kept: true, warns: true,
+			},
+		),
+		Entry("keeps a path with a query of an application with both routes for its Ingress, and warns",
+			inputDexAuthenticatorSignOutURL{
+				route:      "    ingressClassName: nginx\n    gatewayAPI:\n      httpRouteListenerSetName: public",
+				httpRoutes: true,
+				signOutURL: "/logout?next=x",
+				kept:       true,
+				warns:      true,
+			},
+		),
+		Entry("does not warn about the rules of an HTTPRoute without HTTPRoute objects",
+			inputDexAuthenticatorSignOutURL{
+				route:      "    ingressClassName: nginx\n    gatewayAPI:\n      httpRouteListenerSetName: public",
+				signOutURL: "/log out",
+				kept:       true,
+			},
+		),
+		Entry("drops a URL of an application with both routes",
+			inputDexAuthenticatorSignOutURL{
+				route:      "    ingressClassName: nginx\n    gatewayAPI:\n      httpRouteListenerSetName: public",
+				httpRoutes: true,
+				signOutURL: "https://app.example.com/logout",
+				warns:      true,
+			},
 		),
 	)
 

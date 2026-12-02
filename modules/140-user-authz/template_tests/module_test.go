@@ -783,7 +783,7 @@ var _ = Describe("Module :: user-authz :: helm template ::", func() {
 				"rbac.deckhouse.io/aggregate-to-all-as":            "user",
 			}
 			Expect(selects("d8:use:role:user", virtualizationUser)).To(BeTrue())
-			for _, name := range []string{"d8:use:role:user:kubernetes", "d8:use:role:viewer", "d8:use:role:manager", "d8:use:role:admin", "d8:namespace:user"} {
+			for _, name := range []string{"d8:use:role:user:kubernetes", "d8:use:role:viewer", "d8:use:role:manager", "d8:use:role:admin"} {
 				Expect(selects(name, virtualizationUser)).To(BeFalse(), name)
 			}
 
@@ -832,11 +832,83 @@ var _ = Describe("Module :: user-authz :: helm template ::", func() {
 				Expect(selects("d8:use:role:admin", object)).To(BeFalse(), "%v", object)
 			}
 
-			// The roles of the new model do not take them.
-			for _, name := range []string{"d8:namespace:viewer", "d8:namespace:user", "d8:namespace:admin"} {
-				Expect(f.KubernetesGlobalResource("ClusterRole", name).Exists()).To(BeTrue(), name)
-				Expect(selects(name, logShipperView)).To(BeFalse(), name)
-				Expect(selects(name, customView)).To(BeFalse(), name)
+			// d8:namespace:<level> takes the use objects of modules on the previous scheme, by the module
+			// label, at its own level, and the levels below through the aggregate-to-namespace-as chain.
+			// collects follows that chain: a role collects an object that one of its selectors matches
+			// or that a namespace role it selects collects.
+			var collects func(name string, objectLabels map[string]string) bool
+			collects = func(name string, objectLabels map[string]string) bool {
+				if selects(name, objectLabels) {
+					return true
+				}
+				for _, lower := range []string{"viewer", "user", "manager", "admin"} {
+					role := f.KubernetesGlobalResource("ClusterRole", "d8:namespace:"+lower)
+					Expect(role.Exists()).To(BeTrue(), lower)
+					roleLabels := map[string]string{}
+					for key, value := range role.Field("metadata.labels").Map() {
+						roleLabels[key] = value.String()
+					}
+					if "d8:namespace:"+lower != name && selects(name, roleLabels) && collects("d8:namespace:"+lower, objectLabels) {
+						return true
+					}
+				}
+				return false
+			}
+			moduleUse := func(module, lineage, level string) map[string]string {
+				return map[string]string{
+					"heritage":               "deckhouse",
+					"module":                 module,
+					"rbac.deckhouse.io/kind": "use",
+					"rbac.deckhouse.io/aggregate-to-" + lineage + "-as": level,
+				}
+			}
+			for i, level := range levels {
+				name := "d8:namespace:" + level
+				for j, objectLevel := range levels {
+					// The alias of the level takes these use capabilities at its level and below, and the
+					// use roles of a module at its level, which take the lower ones of the module in turn.
+					for _, object := range []map[string]string{
+						moduleUse("log-shipper", "kubernetes", objectLevel),
+						moduleUse("sdn", "kubernetes", objectLevel),
+						moduleUse("virtualization", "all", objectLevel),
+					} {
+						Expect(collects(name, object)).To(Equal(j <= i), "%s %v", name, object)
+						if j == i {
+							Expect(selects("d8:use:role:"+level, object)).To(BeTrue(), "%s %v", level, object)
+						}
+					}
+				}
+				// Without the module label a use object stays out: a custom use capability of a user keeps
+				// its rights through the deprecated alias only, and the alert names it.
+				for _, lineage := range []string{"kubernetes", "all"} {
+					custom := map[string]string{
+						"rbac.deckhouse.io/kind":                            "use",
+						"rbac.deckhouse.io/aggregate-to-" + lineage + "-as": level,
+					}
+					Expect(collects(name, custom)).To(BeFalse(), "%s %v", name, custom)
+					withHeritageOnly := map[string]string{"heritage": "deckhouse"}
+					for key, value := range custom {
+						withHeritageOnly[key] = value
+					}
+					Expect(collects(name, withHeritageOnly)).To(BeFalse(), "%s %v", name, withHeritageOnly)
+				}
+				// A module object of another kind on these lineages stays out as well.
+				for _, kind := range []string{"manage", "capability", "custom-capability"} {
+					object := moduleUse("virtualization", "all", level)
+					object["rbac.deckhouse.io/kind"] = kind
+					Expect(collects(name, object)).To(BeFalse(), "%s %v", name, object)
+					object = moduleUse("log-shipper", "kubernetes", level)
+					object["rbac.deckhouse.io/kind"] = kind
+					Expect(collects(name, object)).To(BeFalse(), "%s %v", name, object)
+				}
+			}
+			Expect(collects("d8:namespace:superadmin", moduleUse("virtualization", "all", "admin"))).To(BeTrue())
+			Expect(collects("d8:namespace:superadmin", moduleUse("log-shipper", "kubernetes", "viewer"))).To(BeTrue())
+
+			// The namespace roles carry the project lineage of their level, so d8:project:<level> of
+			// multitenancy-manager gets these rules through them.
+			for _, level := range levels {
+				Expect(f.KubernetesGlobalResource("ClusterRole", "d8:namespace:"+level).Field(`metadata.labels.rbac\.deckhouse\.io/aggregate-to-project-as`).String()).To(Equal(level))
 			}
 		})
 
