@@ -220,7 +220,7 @@ rules:
 
 			appendBasicPolicyRules(&expectPolicy, extraData, nil)
 			appendVirtualizationPolicyRules(&expectPolicy, nil)
-			appendUnauthenticatedRules(&expectPolicy, nil)
+			appendFallbackRules(&expectPolicy, nil)
 
 			for i, actualRule := range policy.Rules {
 				// Note: Equal() is not working here as Rule contains array fields with "omitempty" directive and an empty array is not equal to nil.
@@ -255,6 +255,64 @@ rules:
 				}
 			}
 			Expect(hasKubectlLogsRule).To(BeTrue(), "audit policy should contain metadata-level rule for pods/log (kubectl logs)")
+		})
+
+		It("logs Group writes for authenticated users at Metadata level", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			data, err := base64.StdEncoding.DecodeString(f.ValuesGet("controlPlaneManager.internal.auditPolicy").String())
+			Expect(err).NotTo(HaveOccurred())
+			policy, err := auditpolicy.LoadPolicyFromBytes(data)
+			Expect(err).NotTo(HaveOccurred())
+			evaluator := auditpolicy.NewPolicyRuleEvaluator(policy)
+			for _, verb := range []string{"create", "update", "patch", "delete", "deletecollection"} {
+				attrs := authorizer.AttributesRecord{
+					User:            &user.DefaultInfo{Name: "admin", Groups: []string{"system:authenticated"}},
+					Verb:            verb,
+					APIGroup:        "deckhouse.io",
+					Resource:        "groups",
+					ResourceRequest: true,
+				}
+				config := evaluator.EvaluatePolicyRule(attrs)
+				Expect(config.Level).To(Equal(auditinternal.LevelMetadata), "verb %s", verb)
+				Expect(config.OmitStages).To(ContainElement(auditinternal.StageRequestReceived))
+			}
+			attrs := authorizer.AttributesRecord{
+				User:            &user.DefaultInfo{Name: "admin", Groups: []string{"system:authenticated"}},
+				Verb:            "get",
+				APIGroup:        "deckhouse.io",
+				Resource:        "groups",
+				ResourceRequest: true,
+			}
+			Expect(evaluator.EvaluatePolicyRule(attrs).Level).To(Equal(auditinternal.LevelNone))
+			attrs.Verb, attrs.Resource = "patch", "users"
+			Expect(evaluator.EvaluatePolicyRule(attrs).Level).To(Equal(auditinternal.LevelNone))
+		})
+
+		It("logs UserOperation creation for authenticated users at Metadata level", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			data, err := base64.StdEncoding.DecodeString(f.ValuesGet("controlPlaneManager.internal.auditPolicy").String())
+			Expect(err).NotTo(HaveOccurred())
+			policy, err := auditpolicy.LoadPolicyFromBytes(data)
+			Expect(err).NotTo(HaveOccurred())
+			evaluator := auditpolicy.NewPolicyRuleEvaluator(policy)
+			attrs := authorizer.AttributesRecord{
+				User:            &user.DefaultInfo{Name: "admin", Groups: []string{"system:authenticated"}},
+				Verb:            "create",
+				APIGroup:        "deckhouse.io",
+				Resource:        "useroperations",
+				ResourceRequest: true,
+			}
+			config := evaluator.EvaluatePolicyRule(attrs)
+			Expect(config.Level).To(Equal(auditinternal.LevelMetadata))
+			Expect(config.OmitStages).To(ContainElement(auditinternal.StageRequestReceived))
+			for _, verb := range []string{"get", "update", "patch", "delete"} {
+				attrs.Verb = verb
+				Expect(evaluator.EvaluatePolicyRule(attrs).Level).To(Equal(auditinternal.LevelNone), "verb %s", verb)
+			}
+			attrs.Verb, attrs.Subresource = "create", "status"
+			Expect(evaluator.EvaluatePolicyRule(attrs).Level).To(Equal(auditinternal.LevelNone))
+			attrs.Subresource, attrs.APIGroup = "", "other.example.com"
+			Expect(evaluator.EvaluatePolicyRule(attrs).Level).To(Equal(auditinternal.LevelNone))
 		})
 
 		It("must contain explicit kubectl logs audit rule", func() {
@@ -373,6 +431,45 @@ rules:
 		)
 	})
 
+	It("uses the custom policy level for Group writes and UserOperation creation that it covers", func() {
+		f.ValuesSet("controlPlaneManager.apiserver.basicAuditPolicyEnabled", true)
+		f.ValuesSet("controlPlaneManager.apiserver.auditPolicyEnabled", true)
+		f.BindingContexts.Set(f.KubeStateSet(policySecret(`
+apiVersion: audit.k8s.io/v1
+kind: Policy
+rules:
+- level: RequestResponse
+  verbs: [patch]
+  resources:
+  - group: deckhouse.io
+    resources: [groups]
+- level: None
+  verbs: [create]
+  resources:
+  - group: deckhouse.io
+    resources: [useroperations]
+`)))
+		f.RunHook()
+		Expect(f).To(ExecuteSuccessfully())
+		data, err := base64.StdEncoding.DecodeString(f.ValuesGet("controlPlaneManager.internal.auditPolicy").String())
+		Expect(err).NotTo(HaveOccurred())
+		policy, err := auditpolicy.LoadPolicyFromBytes(data)
+		Expect(err).NotTo(HaveOccurred())
+		evaluator := auditpolicy.NewPolicyRuleEvaluator(policy)
+		attrs := authorizer.AttributesRecord{
+			User:            &user.DefaultInfo{Name: "admin", Groups: []string{"system:authenticated"}},
+			Verb:            "patch",
+			APIGroup:        "deckhouse.io",
+			Resource:        "groups",
+			ResourceRequest: true,
+		}
+		Expect(evaluator.EvaluatePolicyRule(attrs).Level).To(Equal(auditinternal.LevelRequestResponse))
+		attrs.Verb = "delete"
+		Expect(evaluator.EvaluatePolicyRule(attrs).Level).To(Equal(auditinternal.LevelMetadata))
+		attrs.Verb, attrs.Resource = "create", "useroperations"
+		Expect(evaluator.EvaluatePolicyRule(attrs).Level).To(Equal(auditinternal.LevelNone))
+	})
+
 	Context("Cluster started with a custom policy that logs all requests and disabled basic audit policies", func() {
 		BeforeEach(func() {
 			f.ValuesSet("controlPlaneManager.apiserver.basicAuditPolicyEnabled", false)
@@ -395,7 +492,7 @@ rules:
 		var expectedPolicy audit.Policy
 		appendBasicPolicyRules(&expectedPolicy, nil, nil)
 		appendVirtualizationPolicyRules(&expectedPolicy, nil)
-		appendUnauthenticatedRules(&expectedPolicy, nil)
+		appendFallbackRules(&expectedPolicy, nil)
 
 		Expect(len(rules)).To(Equal(len(expectedPolicy.Rules)), "each built-in rule must have a description")
 

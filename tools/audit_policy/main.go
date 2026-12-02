@@ -349,8 +349,8 @@ func buildDetailedAuditRulesPage(rules []cpmhooks.AuditPolicyRuleWithDescription
 		}
 
 		insertComment := false
-		if item.Section == cpmhooks.AuditPolicySectionUnauthenticated && i > 0 {
-			insertComment = rules[i-1].Section != cpmhooks.AuditPolicySectionUnauthenticated
+		if item.Section == cpmhooks.AuditPolicySectionFallback && i > 0 {
+			insertComment = rules[i-1].Section != cpmhooks.AuditPolicySectionFallback
 		}
 
 		fullPolicyRules = append(fullPolicyRules, fullPolicyRuleTemplateData{

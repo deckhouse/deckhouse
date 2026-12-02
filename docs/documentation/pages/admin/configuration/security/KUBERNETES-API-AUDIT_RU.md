@@ -49,6 +49,8 @@ Kubernetes поддерживает настройку аудита через �
 - Логировать операции create/update/patch/delete для ресурсов `Pod`.
 - Логировать операции create/update/patch/delete в неймспейсе `d8-virtualization`.
 - Логировать операции create/update/patch/delete для ресурсов ModuleConfig.
+- Логировать операции create для ресурсов UserOperation.
+- Логировать операции create/update/patch/delete/deletecollection для ресурсов Group.
 - Не логировать запросы аутентифицированных пользователей.
 - Логировать все оставшиеся (неаутентифицированные) запросы на уровне Metadata.
 

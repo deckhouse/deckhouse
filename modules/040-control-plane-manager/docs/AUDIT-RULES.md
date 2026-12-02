@@ -643,6 +643,42 @@ resources:
 
 {% endofftopic %}
 
+{% offtopic title="Log create operations for UserOperation resources." %}
+
+```yaml
+level: Metadata
+verbs:
+  - create
+resources:
+  - group: deckhouse.io
+    resources:
+      - useroperations
+omitStages:
+  - RequestReceived
+```
+
+{% endofftopic %}
+
+{% offtopic title="Log create/update/patch/delete/deletecollection operations for Group resources." %}
+
+```yaml
+level: Metadata
+verbs:
+  - create
+  - update
+  - patch
+  - delete
+  - deletecollection
+resources:
+  - group: deckhouse.io
+    resources:
+      - groups
+omitStages:
+  - RequestReceived
+```
+
+{% endofftopic %}
+
 {% offtopic title="Do not log requests from authenticated users." %}
 
 ```yaml
@@ -1099,12 +1135,38 @@ rules:
   ############
   # User-defined rules from secret kube-system/audit-policy are inserted here
   ############
-  # 29: Do not log requests from authenticated users.
+  # 29: Log create operations for UserOperation resources.
+  - level: Metadata
+    verbs:
+      - create
+    resources:
+      - group: deckhouse.io
+        resources:
+          - useroperations
+    omitStages:
+      - RequestReceived
+
+  # 30: Log create/update/patch/delete/deletecollection operations for Group resources.
+  - level: Metadata
+    verbs:
+      - create
+      - update
+      - patch
+      - delete
+      - deletecollection
+    resources:
+      - group: deckhouse.io
+        resources:
+          - groups
+    omitStages:
+      - RequestReceived
+
+  # 31: Do not log requests from authenticated users.
   - level: None
     userGroups:
       - system:authenticated
 
-  # 30: Log all remaining (unauthenticated) requests at Metadata level.
+  # 32: Log all remaining (unauthenticated) requests at Metadata level.
   - level: Metadata
 
 ```

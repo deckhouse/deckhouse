@@ -643,6 +643,42 @@ resources:
 
 {% endofftopic %}
 
+{% offtopic title="Логировать операции create для ресурсов UserOperation." %}
+
+```yaml
+level: Metadata
+verbs:
+  - create
+resources:
+  - group: deckhouse.io
+    resources:
+      - useroperations
+omitStages:
+  - RequestReceived
+```
+
+{% endofftopic %}
+
+{% offtopic title="Логировать операции create/update/patch/delete/deletecollection для ресурсов Group." %}
+
+```yaml
+level: Metadata
+verbs:
+  - create
+  - update
+  - patch
+  - delete
+  - deletecollection
+resources:
+  - group: deckhouse.io
+    resources:
+      - groups
+omitStages:
+  - RequestReceived
+```
+
+{% endofftopic %}
+
 {% offtopic title="Не логировать запросы аутентифицированных пользователей." %}
 
 ```yaml
@@ -1099,12 +1135,38 @@ rules:
   ############
   # Здесь вставляются пользовательские правила из секрета kube-system/audit-policy
   ############
-  # 29: Не логировать запросы аутентифицированных пользователей.
+  # 29: Логировать операции create для ресурсов UserOperation.
+  - level: Metadata
+    verbs:
+      - create
+    resources:
+      - group: deckhouse.io
+        resources:
+          - useroperations
+    omitStages:
+      - RequestReceived
+
+  # 30: Логировать операции create/update/patch/delete/deletecollection для ресурсов Group.
+  - level: Metadata
+    verbs:
+      - create
+      - update
+      - patch
+      - delete
+      - deletecollection
+    resources:
+      - group: deckhouse.io
+        resources:
+          - groups
+    omitStages:
+      - RequestReceived
+
+  # 31: Не логировать запросы аутентифицированных пользователей.
   - level: None
     userGroups:
       - system:authenticated
 
-  # 30: Логировать все оставшиеся (неаутентифицированные) запросы на уровне Metadata.
+  # 32: Логировать все оставшиеся (неаутентифицированные) запросы на уровне Metadata.
   - level: Metadata
 
 ```
