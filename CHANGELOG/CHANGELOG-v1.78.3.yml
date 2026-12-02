@@ -1,0 +1,121 @@
+cloud-provider-gcp:
+  fixes:
+    - summary: GCP cluster deletion no longer fails on leftover CCM firewall rules
+cloud-provider-openstack:
+  fixes:
+    - summary: >-
+        Removes the CAPO validating webhook entry for OpenStackCluster so node-manager no longer deadlocks
+        when the OpenStackCluster spec is re-rendered (master join/replacement, upgrades).
+cloud-provider-vsphere:
+  fixes:
+    - summary: >-
+        fix NodeGroup teardown hang caused by premature deletion of an override VSphereDeploymentZone
+        while a CAPI Machine still references it
+cloud-provider-zvirt:
+  fixes:
+    - summary: zVirt CSI driver NodeUnpublishVolume now verifies that the unmount actually succeeded
+      impact: >-
+        Pods using zVirt CSI volumes could hang in Terminating or Completed forever - the driver reported
+        a successful unmount while the mount point stayed alive, and kubelet waited indefinitely during
+        pod cleanup. The driver now detects a stale mount entry and returns an error so kubelet can retry.
+cni-cilium:
+  fixes:
+    - summary: Got rid of unwanted alerts if CVE-2026-98432 mitigation is Disabled in CM.
+common:
+  fixes:
+    - summary: >-
+        A PVC that clones another PVC is now provisioned even if the source PVC is deleted after provisioning
+        of a clone has started, instead of staying `Pending` with the source stuck in `Terminating`.
+      impact: CSI controller Pods of the storage modules that use the common csi-provisioner image restart.
+control-plane-manager:
+  features:
+    - summary: >-
+        Audit Deckhouse Group changes and UserOperation creation at Metadata level when no earlier audit
+        rule matches.
+deckhouse:
+  fixes:
+    - summary: >-
+        A module enabled through ModuleConfig gets its releases right away instead of waiting for the
+        next ModuleSource scan.
+multitenancy-manager:
+  fixes:
+    - summary: >-
+        The project quota takes `requests.loadbalancers` for `services.loadbalancers`, and a key a ResourceQuota
+        does not accept no longer holds the namespaces of the project pending.
+    - summary: >-
+        A project whose template binds a deprecated `d8:use:role:*` role with a plain RoleBinding stays
+        `Deployed`, and the namespace of a project already deployed is no longer held when the project
+        gets a quota.
+    - summary: >-
+        Creating a ProjectTemplate with `resourcesTemplate` or through `deckhouse.io/v1alpha1` returns
+        a warning instead of a refusal, so GitOps tools and backup restores can recreate such templates
+        until the field is removed.
+    - summary: >-
+        The main namespace of a new project with a quota is held pending until its `d8-project-quota`
+        is calculated.
+    - summary: >-
+        A project namespace whose `d8-project-quota` kube-controller-manager has not calculated for 5
+        minutes accepts objects without the quota until it is calculated, and the `D8ProjectQuotaNotCalculated`
+        alert fires.
+node-manager:
+  features:
+    - summary: >-
+        Bump Deckhouse Engine to v0.1.22 and nodelet to v0.1.26; remove `spec.network.hostname` from NodeConfig.
+  fixes:
+    - summary: fix caps-controller-manager failing to update status on StaticInstance objects created
+        before v1.76
+registry:
+  fixes:
+    - summary: >-
+        The node registry agent fetches image layers over HTTP/1.1, one connection per layer, so pulls
+        through it are no longer capped by a single HTTP/2 connection.
+      impact: The `registry-agent` static pods restart on every node.
+    - summary: >-
+        Switching the module from `Managed` to `Unmanaged` removes the `RegistryNode` objects as the agent
+        leaves each node.
+    - summary: >-
+        A restart of Deckhouse no longer removes RegistryNode objects in the Managed mode, which stopped
+        a bootstrap from a bundle at waiting for Deckhouse to become ready.
+    - summary: >-
+        Fixed the air-gapped bootstrap in the `Local` mode from a bundle with more than 1000 tags in one
+        repository. The bundle registry now paginates `tags/list` and `_catalog` with the `Link` header,
+        so all images are copied to the node.
+tools:
+  fixes:
+    - summary: >-
+        Preserve OCI VEX attestations and legacy .att files when mirroring images into an air-gapped registry
+        with d8.
+user-authn:
+  features:
+    - summary: >-
+        Add security events for Dex authentication, account lockouts, password changes, TOTP failures,
+        and refresh-token misuse.
+  fixes:
+    - summary: >-
+        The DexProvider commander exchanges tokens again in clusters created or connected to Deckhouse
+        Commander on 1.78.
+    - summary: >-
+        Dex garbage collection deletes every expired AuthRequest in one pass and runs every 30 seconds
+        while AuthRequests expire, so a stream of unfinished sign-ins no longer fills the AuthRequest
+        quota.
+    - summary: Raise the AuthRequest quota of Dex from 10000 to 25000.
+    - summary: >-
+        The `signOutURL` of a DexAuthenticator must be a path that starts with `/` and has no `?` or `#`;
+        an object stored with another value no longer fails the release of the module and keeps the sign-in
+        of its applications.
+      impact: >-
+        An update of a DexAuthenticator that changes its `applications` list (`v2alpha1`) or `additionalApplications`
+        list (`v1`) is refused while an application in that list has a `signOutURL` that does not start
+        with `/` or contains `?` or `#`. Fix that `signOutURL` first: such an address never signed users
+        out.
+    - summary: >-
+        The AuthRequest quota alerts of Dex explain how to tell a stuck ResourceQuota controller from
+        a sign-in loop before deleting AuthRequest objects or raising the quota.
+    - summary: Basic-auth is stripped from the url and access to internal endpoints is blocked.
+      impact: The basic-auth-proxy will be restarted.
+user-authz:
+  fixes:
+    - summary: >-
+        The `d8:namespace:*` and `d8:project:*` roles now include the use roles and use capabilities of
+        modules still on the previous RBACv2 labels, such as virtualization and sdn, as the deprecated
+        `d8:use:role:*` aliases do.

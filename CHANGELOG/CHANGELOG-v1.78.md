@@ -99,6 +99,7 @@
  - An update from Deckhouse 1.77 with the PSS requirement check is blocked while admission-policy-engine uses an implicit Privileged policy.
     Before updating, explicitly set settings.podSecurityStandards.defaultPolicy in the admission-policy-engine ModuleConfig.
     Set it to Privileged to keep the current policy. Verify that workloads comply before choosing Baseline or Restricted.
+ - An update of a DexAuthenticator that changes its `applications` list (`v2alpha1`) or `additionalApplications` list (`v1`) is refused while an application in that list has a `signOutURL` that does not start with `/` or contains `?` or `#`. Fix that `signOutURL` first: such an address never signed users out.
  - An update to 1.78 from DP 1.77.1 or later is blocked while the cluster runs Proxy or Local of the v1 registry implementation, or Direct without the registry ModuleConfig.
     Migrate the cluster to the registry module on 1.77 before updating (see the registry module FAQ), and update to 1.78 only from DP 1.77.1 or later.
  - Applying the change restarts control-plane components.
@@ -349,6 +350,7 @@
     Before the update, review the workloads that set `seLinuxOptions` and cover the ones that need it with a `SecurityPolicyException`.
     A `SecurityPolicyException` for a hostPath with `readOnly: false` now also admits read-only mounts of the path.
  - Pods of the kube-proxy, cni-cilium, cni-flannel, and cni-simple-bridge agent DaemonSets will be restarted because their cni-migration-init-checker init container image is updated.
+ - Pods using zVirt CSI volumes could hang in Terminating or Completed forever - the driver reported a successful unmount while the mount point stayed alive, and kubelet waited indefinitely during pod cleanup. The driver now detects a stale mount entry and returns an error so kubelet can retry.
  - Project administrators (user-authz Admin access level) can no longer create, update or delete SecurityPolicyException resources; the permission now requires ClusterAdmin. Clusters that granted accessLevel Admin to untrusted tenants over RBAC v1 were exposed to node-level privilege escalation. RBAC v2 use/manage roles were never affected.
  - Project and cluster administrators can no longer change or delete objects labelled `projects.deckhouse.io/source` with the value `manifests`; change `spec.manifests` of the ProjectTemplate instead. Service accounts whose names start with system:serviceaccount:d8- may still change them. A rollout restart is still allowed when only the kubectl.kubernetes.io/restartedAt annotation of the pod template changes.
  - Project.spec.quota now applies in every namespace of a project, the additional ones included, and changing it needs the manage_quotas capability. A new namespace of a project with a quota refuses the objects of users for a few seconds until its ResourceQuota is calculated.
@@ -809,6 +811,7 @@
  - **[control-plane-manager]** A control plane component is updated on a node only after its new images are pulled there, so it no longer stays down while kubelet pulls them.
  - **[control-plane-manager]** A scheduler extender can receive the pods kube-scheduler placed since its previous prioritize call (`sendPlacements` in KubeSchedulerWebhookConfiguration).
  - **[control-plane-manager]** Added the timeout parameter to KubeSchedulerWebhookConfiguration for extender timeouts with millisecond precision (for example, 500ms), and deprecated `timeoutSeconds`.
+ - **[control-plane-manager]** Audit Deckhouse Group changes and UserOperation creation at Metadata level when no earlier audit rule matches.
  - **[control-plane-manager]** Cluster network parameters podSubnetCIDR, serviceSubnetCIDR, podSubnetNodeCIDRPrefix are migrated to mc control-plane-manager spec.settings.network; these parameters in `cluster-configuration` are deprecated. [#22688](https://github.com/deckhouse/deckhouse/pull/22688)
  - **[control-plane-manager]** Control-plane components requests are autotuned daily from 7-day average usage instead of a fixed split of a combined budget; setting `resourcesRequests.cpu` or `.memory` in ModuleConfig disables autotune for that measurement. [#21543](https://github.com/deckhouse/deckhouse/pull/21543)
     restart of control-plane static pods (`kube-apiserver`, `etcd`, `kube-controller-manager`, `kube-scheduler`).
@@ -998,6 +1001,7 @@
     regenerated without `--image-credential-provider-config`, kubelet restarts and loses access to
     ECR. The same applies to any other provider step a Static node relied on.
  - **[node-manager]** Alert when a NodeGroup uses the deprecated built-in GPU support while the `gpu` module is disabled. [#22142](https://github.com/deckhouse/deckhouse/pull/22142)
+ - **[node-manager]** Bump Deckhouse Engine to v0.1.22 and nodelet to v0.1.26; remove `spec.network.hostname` from NodeConfig.
  - **[node-manager]** CAPI machine templates use the v2 provider contract - one file per provider, generation-numbered names, and a rollout decision made by comparing InstanceClass values instead of hashing serialized bytes. [#21793](https://github.com/deckhouse/deckhouse/pull/21793)
  - **[node-manager]** Deckhouse Engine nodes get a maintenance web UI and console screen with a temporary network edit (nodelet v0.1.23, Engine image v0.1.20).
     Deckhouse Engine nodes reboot into the new OS image by their NodeGroup update rules. On these nodes the new agent restarts containerd once.
@@ -1080,6 +1084,7 @@
     The lock applies to one pair of a provider and a user and is checked at sign-in, at refresh-token requests, and at token exchange. The lock applies to the user ID that the provider returns, so a SAML provider must request NameID format `persistent` or `emailAddress` (`nameIDPolicyFormat`), not `transient`. Basic Authentication through a Crowd or OIDC provider does not go through Dex, so the lock does not apply to it.
  - **[user-authn]** A security key (WebAuthn) can be the second factor, alone or after the code (twoFactor.methods, require: All), for all users or by the type of provider; one key per account, and Reset2FA can remove one method.
  - **[user-authn]** Add TokenExchangeProvider, a trusted issuer whose tokens Dex exchanges for Dex tokens accepted by the Kubernetes API.
+ - **[user-authn]** Add security events for Dex authentication, account lockouts, password changes, TOTP failures, and refresh-token misuse.
  - **[user-authn]** Add the D8UserAuthnDexProviderTokenExchangeDeprecated alert for clusters that exchange tokens through a DexProvider.
     Token exchange through a DexProvider is deprecated. If the alert fires, move the exchange to a TokenExchangeProvider as described in the CI/CD access documentation.
  - **[user-authn]** Added `postLogoutRedirectURIs`, `backchannelLogoutURI` and `refreshTokenLifetime` to DexClient and `upstreamLogout` to OIDC DexProvider.
@@ -1356,6 +1361,7 @@
     the external address never came up. On the first converge after this update, a master or static
     node created before it has both of its networks detached and attached again.
  - **[cloud-provider-dynamix]** The Basis Dynamix load balancer keeps its backend servers in line with the cluster nodes.
+ - **[cloud-provider-gcp]** GCP cluster deletion no longer fails on leftover CCM firewall rules
  - **[cloud-provider-gcp]** Run the csi-node DaemonSet under the dedicated `csi` ServiceAccount instead of `default`. [#22862](https://github.com/deckhouse/deckhouse/pull/22862)
  - **[cloud-provider-gcp]** fix GetCapacity not implemented error spam in logs [#22748](https://github.com/deckhouse/deckhouse/pull/22748)
  - **[cloud-provider-huaweicloud]** Recreated the etcd disk when a master VM is recreated. [#20801](https://github.com/deckhouse/deckhouse/pull/20801)
@@ -1367,6 +1373,7 @@
  - **[cloud-provider-openstack]** CAPI now mirrors MCM — `configDrive` honors `externalNetworkDHCP`, and additional networks always produce ports
  - **[cloud-provider-openstack]** Fix OpenStackCluster rendering when network lists are missing or empty
  - **[cloud-provider-openstack]** Fixes cluster bootstrap getting stuck when `capo-controller-manager` cannot reach the API server and DNS before the CNI is ready. [#23340](https://github.com/deckhouse/deckhouse/pull/23340)
+ - **[cloud-provider-openstack]** Removes the CAPO validating webhook entry for OpenStackCluster so node-manager no longer deadlocks when the OpenStackCluster spec is re-rendered (master join/replacement, upgrades).
  - **[cloud-provider-openstack]** Run the csi-node DaemonSet under the dedicated `csi` ServiceAccount instead of `default`. [#22862](https://github.com/deckhouse/deckhouse/pull/22862)
  - **[cloud-provider-openstack]** accept subnet UUID via new internalSubnetID in SimpleWithInternalNetwork layout
     SimpleWithInternalNetwork base-infrastructure and master-node Terraform state will drift on the next converge for clusters created before this change. The `openstack_networking_subnet_v2` data source selector moves from an unconditional `name = ...` to a conditional `subnet_id = ... / name = ...` pair (the unused side stays `null`). The data source result is identical, but Terraform will show the selector change in the plan and refresh the data block. No instance recreation or network reconfiguration is expected — review the plan before applying `dhctl converge`
@@ -1381,6 +1388,7 @@
  - **[cloud-provider-vcd]** preserve VM not-found errors to allow orphaned Node cleanup
  - **[cloud-provider-vsphere]** Fixed master node creation when the datastore is set as a path with parent folders.
  - **[cloud-provider-vsphere]** Run the legacy csi-node DaemonSet under the dedicated `csi` ServiceAccount instead of `default`. [#22862](https://github.com/deckhouse/deckhouse/pull/22862)
+ - **[cloud-provider-vsphere]** fix NodeGroup teardown hang caused by premature deletion of an override VSphereDeploymentZone while a CAPI Machine still references it
  - **[cloud-provider-yandex]** A Node that cannot be resolved to a Yandex Instance no longer blocks target group synchronization for the whole cluster. [#22310](https://github.com/deckhouse/deckhouse/pull/22310)
  - **[cloud-provider-yandex]** Preemptible nodes are created as preemptible VMs and rotated before the 24h limit when a NodeGroup is managed by the CAPI engine.
     NodeGroups that already have preemptible: true under the CAPI engine keep their current regular VMs until the next rollout (any rollout-triggering InstanceClass change or manual-rollout-id); after that rollout their nodes become preemptible VMs and are rotated every ~20h.
@@ -1395,6 +1403,8 @@
  - **[cloud-provider-zvirt]** Resize the boot disk of a recreated VM, let a replaced VM actually power off, and recreate the VM when customNetworkConfig changes. [#22926](https://github.com/deckhouse/deckhouse/pull/22926)
  - **[cloud-provider-zvirt]** VMs are now actually removed from zVirt on NodeGroup scale-down and cluster destroy
  - **[cloud-provider-zvirt]** migrate legacy `IsDefault` storage domain key in discovery data to the lowercase `isDefault` before schema validation, unblocking Helm sync on clusters upgraded from pre-#13386 versions.
+ - **[cloud-provider-zvirt]** zVirt CSI driver NodeUnpublishVolume now verifies that the unmount actually succeeded
+    Pods using zVirt CSI volumes could hang in Terminating or Completed forever - the driver reported a successful unmount while the mount point stayed alive, and kubelet waited indefinitely during pod cleanup. The driver now detects a stale mount entry and returns an error so kubelet can retry.
  - **[cni-cilium]** Bump cel-go and gopacket dependencies to fix known CVEs. [#21861](https://github.com/deckhouse/deckhouse/pull/21861)
     The cni-cilium components (cilium agent, operator) will restart after the update.
  - **[cni-cilium]** Cilium DHCP server is now sends MTU as option, so DHCP clients can apply it for their own interfaces [#21330](https://github.com/deckhouse/deckhouse/pull/21330)
@@ -1419,6 +1429,8 @@
     Flannel pods will be restarted.
  - **[cni-simple-bridge]** The ipv4-options-guard sidecar no longer writes to the host `/etc`, so simple-bridge pods start on Deckhouse Engine nodes.
     simple-bridge pods will be restarted.
+ - **[common]** A PVC that clones another PVC is now provisioned even if the source PVC is deleted after provisioning of a clone has started, instead of staying `Pending` with the source stuck in `Terminating`.
+    CSI controller Pods of the storage modules that use the common csi-provisioner image restart.
  - **[common]** A SelfScopedAccessReview result that does not allow the action no longer grants its namespaces to scoped listings.
  - **[common]** Backported kubernetes#129079 to kubelet 1.33-1.36. With `full-pcpus-only`, a kubelet restart no longer rejects running pods with `SMTAlignmentError`.
  - **[common]** Bump Go dependencies (cel-go, golang.org/x/net, golang.org/x/text, grpc) in the Kubernetes binaries to fix known CVEs. [#21833](https://github.com/deckhouse/deckhouse/pull/21833)
@@ -1521,6 +1533,7 @@
  - **[deckhouse-controller]** The `change-registry` helper works again when run in the deckhouse pod as documented, and when the `registry` module is in the `Unmanaged` mode; in the `Managed` mode it refuses and explains how to change the registry in the `registry` ModuleConfig.
  - **[deckhouse-controller]** nelm now takes over fields left by the old Helm 3 engine, so stale fields get removed on module upgrade. [#21796](https://github.com/deckhouse/deckhouse/pull/21796)
  - **[deckhouse]** A DVP cluster migrated to the new provider configuration format keeps its `networkPolicy - None` instead of silently switching to `Isolated`.
+ - **[deckhouse]** A module enabled through ModuleConfig gets its releases right away instead of waiting for the next ModuleSource scan.
  - **[deckhouse]** A module whose deployed ModuleRelease is deleted is now shown as not installed instead of keeping the Ready status and the version of the removed release.
  - **[deckhouse]** Add verbosity to veritysetup format and delete damaged hash. [#22127](https://github.com/deckhouse/deckhouse/pull/22127)
  - **[deckhouse]** Added a mechanism to attach additional labels to DVP VM pods and configure ingress access to selected VM ports. [#20660](https://github.com/deckhouse/deckhouse/pull/20660)
@@ -1718,6 +1731,7 @@
     A ClusterResourceGrantPolicy that selects namespaces by such a label with `namespaceSelector` no longer covers the new additional namespaces of an adopted project; declare the label in `spec.parameters.namespace.labels` of the Project or select the project with `projectSelector`.
  - **[multitenancy-manager]** A namespace with an empty projects.deckhouse.io/project label is no longer counted towards the project of the same name, and the empty value can no longer be set by hand.
     Grant policies stop selecting such a namespace by the labels of the same-name Project, and its AvailableClusterResource catalog is removed. The namespace is still not adopted into a project. Setting the empty value on a namespace by hand is refused, including re-creating a namespace from a manifest that has it.
+ - **[multitenancy-manager]** A project namespace whose `d8-project-quota` kube-controller-manager has not calculated for 5 minutes accepts objects without the quota until it is calculated, and the `D8ProjectQuotaNotCalculated` alert fires.
  - **[multitenancy-manager]** A project parameter can no longer inject objects into the rendered project manifests. [#21756](https://github.com/deckhouse/deckhouse/pull/21756)
     Values taken from `Project.spec.parameters` are now quoted where they are substituted into the
     shipped project templates, and a parameter that changes the structure of the rendered manifests
@@ -1746,6 +1760,7 @@
     - While the old objects are kept, the Project has the `HandoverPending` condition. If they are still there after 30 minutes, the `MultitenancyManagerProjectHandoverStuck` alert fires.
     - On a later switch of a user template, every other object of the Helm text that the structured fields do not render (rules and bindings of other subjects, other quotas, network policies, workloads) is left in place instead of being deleted. It keeps working, is no longer managed by the project, carries the `projects.deckhouse.io/kept-from-helm-template` label, under which only a requester who may make the same change across the cluster may change or delete it, and is listed in `status.keptObjects`, and the `MultitenancyManagerProjectKeepsHelmTemplateObjects` alert fires until it is deleted, unlabelled or rendered by the template again.
     - Administrators and quotas that stay in `.spec.parameters` because they could not be moved to `.spec.administrators` and `.spec.quota` are not handed over, and a switch leaves their objects in place.
+ - **[multitenancy-manager]** A project whose template binds a deprecated `d8:use:role:*` role with a plain RoleBinding stays `Deployed`, and the namespace of a project already deployed is no longer held when the project gets a quota.
  - **[multitenancy-manager]** A rollout restart of a workload that the project release renders passes the heritage admission policy only when the restartedAt annotation of the pod template is the only change.
     Before, an update of such a Deployment, StatefulSet or DaemonSet that set a new kubectl.kubernetes.io/restartedAt annotation skipped the d8-multitenancy-manager admission policy with every other change it carried. Now the policy refuses it unless that annotation is the only change, so a tool that restarts a workload and changes it in one update gets a refusal; change such a workload through the ProjectTemplate and restart it with kubectl rollout restart.
  - **[multitenancy-manager]** A user project with the projects.deckhouse.io/virtual-project label is no longer treated as virtual, and the label can no longer be added to one.
@@ -1755,6 +1770,7 @@
     The CRDs now refuse `allowed: []`, an empty `allowedSelector`/`deniedSelector` and `apiGroups: ["*"]` in a GrantableClusterResourceReference; such objects were accepted before and either opened the resource or intercepted nothing. Existing objects are validated on their next write.
     `defaultFrom` counts only an annotation with the value `true`; a StorageClass carrying `storageclass.kubernetes.io/is-default-class: "false"` is no longer treated as the default.
     Policies carry a new `SelectorsValid` condition.
+ - **[multitenancy-manager]** Creating a ProjectTemplate with `resourcesTemplate` or through `deckhouse.io/v1alpha1` returns a warning instead of a refusal, so GitOps tools and backup restores can recreate such templates until the field is removed.
  - **[multitenancy-manager]** Deleting a Project now blocks until its namespace is actually gone, as deleting the namespace used to; the finalizer is kept while the namespace exists. [#23124](https://github.com/deckhouse/deckhouse/pull/23124)
  - **[multitenancy-manager]** Deleting a project requires the right to delete each of its namespaces.
     A user who may delete projects but not namespaces can no longer delete a project whose namespaces exist, and the refusal names the namespace. This affects holders of `d8:subsystem:deckhouse:manager` without `d8:subsystem:kubernetes:manager` or `d8:subsystem:infrastructure:manager`. Deleting a project deletes its namespaces with all workloads in them, so grant `delete` on `namespaces` to the users who remove projects. Only the delete of a Project is checked. A holder of the cluster-wide `d8:system-capability:multitenancy-manager:edit` can still delete the additional namespaces of a project through their ProjectNamespace objects.
@@ -1820,6 +1836,7 @@
     `Project` on an existing template stays in the edit role. The legacy `ClusterAdmin` access level
     and the `kubeadm:cluster-admins` group keep the right. A subject that authored templates through
     the manager role has to be granted one of those instead.
+ - **[multitenancy-manager]** The project quota takes `requests.loadbalancers` for `services.loadbalancers`, and a key a ResourceQuota does not accept no longer holds the namespaces of the project pending.
  - **[multitenancy-manager]** With `allowNamespacesWithoutProjects` set to `false`, namespaces are still created only as a part of a project. A ValidatingAdmissionPolicy now enforces it instead of the module webhook, the parameter is no longer deprecated, and the `MultitenancyManagerDeprecatedConfigParameter` alert is removed.
  - **[multitenancy-manager]** fix concurrent map writes panic in webhook when copying ProjectTemplate from cache [#22181](https://github.com/deckhouse/deckhouse/pull/22181)
  - **[multitenancy-manager]** fix cve [#21817](https://github.com/deckhouse/deckhouse/pull/21817)
@@ -1905,6 +1922,7 @@
  - **[node-manager]** Validate NodeGroup InstanceClass kinds dynamically using installed cloud-provider registrations. [#22018](https://github.com/deckhouse/deckhouse/pull/22018)
  - **[node-manager]** `kubernetes-api-proxy` closes a stuck probe connection after the probe timeout, sends the client-go logs to its JSON log, and serves its health endpoints on `127.0.0.1:6480` by default, as in its static pod manifest.
  - **[node-manager]** `kubernetes-api-proxy` keeps serving `127.0.0.1:6445` for 3s after `SIGTERM`, so that kubelet and node-critical pods can write their last state on a node shutdown.
+ - **[node-manager]** fix caps-controller-manager failing to update status on StaticInstance objects created before v1.76
  - **[node-manager]** kubernetes-api-proxy keeps slow kube-apiservers in rotation, stops sending connections to a kube-apiserver that is shutting down, restarting or hung, and closes client connections to a hung kube-apiserver so that clients reconnect to a live one.
     The kubernetes-api-proxy container restarts on every node; for about a second connections to kube-apiserver through it on that node are refused and clients reconnect.
  - **[node-manager]** node-controller no longer removes taints set by other components on the first reconcile of Static and CloudPermanent nodes. [#22958](https://github.com/deckhouse/deckhouse/pull/22958)
@@ -1933,12 +1951,14 @@
  - **[registry-packages-proxy]** registry-packages-proxy no longer tolerates keys from `customTolerationKeys`.
     registry-packages-proxy does not run on a master tainted with a key from `global.modules.placement.customTolerationKeys`. Remove such taints from the master NodeGroup before the update.
  - **[registry]** A RegistryOperation no longer stays active for 24 hours when a storage replica is gone mid-operation. A replica that stops holding the collection lease while it collects, or whose node is not Ready for ten minutes while it waits, fails with the reason `ReplicaLost`.
+ - **[registry]** A restart of Deckhouse no longer removes RegistryNode objects in the Managed mode, which stopped a bootstrap from a bundle at waiting for Deckhouse to become ready.
  - **[registry]** Add SecurityPolicyException for registry v2
     Registry storage will restart once ofter update
  - **[registry]** Copy the next platform update and pending module updates to every cache replica before they are deployed, so an air-gapped cluster can apply them; an update pushed onto the leader reaches the other replicas.
  - **[registry]** Cut the in-cluster cache's CPU load - followers replicate only when the controller asks, a full replica stays idle while the image set is unchanged, and the copy of pending updates is rate-limited. After the update each cache replica verifies its store once.
  - **[registry]** Every registry cache replica holds the images of a ModuleSource on the upstream's `modules` path where the nodes pull them, so the cache keeps serving them after a leader change while the upstream is unreachable.
  - **[registry]** Fix the order in which the Unmanaged params are stored for the fallback to the Legacy mode. [#22924](https://github.com/deckhouse/deckhouse/pull/22924)
+ - **[registry]** Fixed the air-gapped bootstrap in the `Local` mode from a bundle with more than 1000 tags in one repository. The bundle registry now paginates `tags/list` and `_catalog` with the `Link` header, so all images are copied to the node.
  - **[registry]** Fixed the loss of the control plane on an update from 1.77 with the registry module in the Direct mode, where etcd was re-rendered onto the upstream registry that nodes have no credentials for.
  - **[registry]** Garbage collection of the registry cache now actually frees disk space. Its deletions were refused, its sweep failed on repositories filled through the cache, and blobs left by a failed sweep were never removed. It no longer removes the platform manifests of multi-arch images.
  - **[registry]** In `Managed` mode, the credentials of a `RegistryUpstream` whose `match` has a port are stored under a valid Secret key.
@@ -1950,6 +1970,7 @@
  - **[registry]** Leaving the Managed mode for Unmanaged no longer leaves a node with the agent's containerd drop-in pointing at the stopped agent, or without the registry configuration the agent removed.
  - **[registry]** Registry credentials in RegistryConfig and RegistryUpstream are now hidden from unauthorized API readers.
  - **[registry]** Require brackets around IPv6 upstream registry URL hosts and accept bracketed addresses with or without a port.
+ - **[registry]** Switching the module from `Managed` to `Unmanaged` removes the `RegistryNode` objects as the agent leaves each node.
  - **[registry]** The `host` of the upstream registry and its mirrors is validated as a host with an optional port; the license and the password are marked as sensitive in the settings schema.
     A ModuleConfig `registry` with a scheme or a path in `primary.upstream.host` or `primary.upstream.mirrors[].host` fails validation after the update. Move them to `scheme` and `path` before updating.
  - **[registry]** The cluster goes air-gap only after no platform workload, including the registry storage itself, still pulls from the upstream registry.
@@ -1962,6 +1983,8 @@
     On a single-master air-gapped cluster the cache replica is replaced once its new images are on the master. While it restarts, for a few tens of seconds, the cluster cannot pull images.
     The new alert `D8RegistryStorageUpdateBlocked` fires when the cache has not been updated for an hour, with the reason.
  - **[registry]** The in-cluster registry storage gets liveness and startup probes and a VPA in `Initial` mode, its disruption budget no longer lets the only replica be evicted while the master count is unknown, and the registry-controller VPA covers kube-rbac-proxy.
+ - **[registry]** The node registry agent fetches image layers over HTTP/1.1, one connection per layer, so pulls through it are no longer capped by a single HTTP/2 connection.
+    The `registry-agent` static pods restart on every node.
  - **[registry]** The registry agent no longer sends the node's cache credentials for repositories outside `system/deckhouse` requested by a cache replica address.
     Pulls of images pushed into the in-cluster cache outside `system/deckhouse` as `<master IP>:5001/<repository>` are no longer authorized with the node's credentials and are refused.
  - **[registry]** The registry agent no longer waits for an unreachable cache leader on every pull. Recently failed registries are tried last, connections time out faster, and dead HTTP/2 connections are detected by pings.
@@ -2050,6 +2073,8 @@
     re-applied manifests are now also checked for domains already taken on the same ListenerSet, and
     for a domain repeated between additional applications.
  - **[user-authn]** Applications behind one DexAuthenticator can be signed in to in several tabs at the same time; every sign-in keeps its own CSRF cookie.
+ - **[user-authn]** Basic-auth is stripped from the url and access to internal endpoints is blocked.
+    The basic-auth-proxy will be restarted.
  - **[user-authn]** Cap idTokenTTL below 6h and make User.spec.password immutable. [#21998](https://github.com/deckhouse/deckhouse/pull/21998)
     Existing ModuleConfigs with idTokenTTL >= 6h keep working but raise D8UserAuthnIDTokenTTLTooLong until the value is lowered below 6h.
     Patching User.spec.password after create is rejected; reset passwords via UserOperation or `d8 iam user reset-password`.
@@ -2059,6 +2084,7 @@
     When the provider reports that the user no longer exists, has lost access or has left the groups the DexProvider requires, kubeconfig clients and applications behind DexAuthenticator ask the user to sign in again instead of failing with `500`. A sign-in refused for the provider groups shows a `403` page instead of `500`.
  - **[user-authn]** Dex deletes expired refresh tokens on the kubernetes storage instead of logging "list refresh tokens: not implemented" every hour.
  - **[user-authn]** Dex does not start when an authenticator of the second factor cannot be built, instead of letting every login through without it.
+ - **[user-authn]** Dex garbage collection deletes every expired AuthRequest in one pass and runs every 30 seconds while AuthRequests expire, so a stream of unfinished sign-ins no longer fills the AuthRequest quota.
  - **[user-authn]** Dex gets an API priority level of its own, so a burst of sign-ins or refreshes is no longer throttled together with every other service account.
  - **[user-authn]** Dex is no longer restarted when it answers its probes slowly because its node is short of CPU, so logins recover as soon as the node does.
     The `dex` pods restart.
@@ -2146,6 +2172,7 @@
  - **[user-authn]** Parallel Basic Authentication requests of one user through an LDAP provider no longer fail with `500`.
  - **[user-authn]** Protected applications keep serving users during a short dex outage and during restarts.
  - **[user-authn]** Quote DexProvider-derived values rendered into the basic-auth-proxy Deployment and the Dex configuration file to prevent YAML injection. [#22214](https://github.com/deckhouse/deckhouse/pull/22214)
+ - **[user-authn]** Raise the AuthRequest quota of Dex from 10000 to 25000.
  - **[user-authn]** Reject whitespace in DexProvider OIDC scopes, which the OAuth2 protocol cannot represent. [#22214](https://github.com/deckhouse/deckhouse/pull/22214)
     `spec.oidc.scopes` items are now validated against `^\S+$` in both served versions of DexProvider. A scope containing whitespace could never work, because OAuth2 passes scopes as a space-delimited list, but it was previously admitted and silently broke authentication. Stored objects are not invalidated, however a DexProvider holding such a value is rejected on its next write until the value is corrected, which also affects a GitOps flow that reapplies the object unchanged.
  - **[user-authn]** Remove list access to Dex password and offline-session storage from the user-authn read-only and cluster-admin roles. [#22215](https://github.com/deckhouse/deckhouse/pull/22215)
@@ -2171,6 +2198,8 @@
  - **[user-authn]** The `D8UserAuthnIDTokenTTLTooLong` alert keeps severity 6, because the settings conversion already replaces an `idTokenTTL` of 6h or more with `5h59m` and only the ModuleConfig is left to update.
  - **[user-authn]** The `Lock`, `ResetPassword` and `Reset2FA` operations of a local user no longer end the sessions of a user of another provider with the same name.
  - **[user-authn]** The `rateLimit` parameter also limits failed attempts on the two-factor authentication (2FA) steps and on the password change page.
+ - **[user-authn]** The `signOutURL` of a DexAuthenticator must be a path that starts with `/` and has no `?` or `#`; an object stored with another value no longer fails the release of the module and keeps the sign-in of its applications.
+    An update of a DexAuthenticator that changes its `applications` list (`v2alpha1`) or `additionalApplications` list (`v1`) is refused while an application in that list has a `signOutURL` that does not start with `/` or contains `?` or `#`. Fix that `signOutURL` first: such an address never signed users out.
  - **[user-authn]** The credentials Secret and the OAuth2Client of a DexClient, and trustedPeers of the kubernetes OAuth2Client, are updated by the controllers of the module right after a DexClient or DexAuthenticator changes.
     The Secret keeps its client secret on upgrade. It gets an ownerReference to the DexClient, and secretMetadata can no longer override the labels app, name, heritage and module. A DexClient whose secretMetadata overrode app or name no longer gets a new client secret on every change of any DexClient. The kubernetes OAuth2Client is also created when only a DexClient is allowed access to Kubernetes. A new Deployment dexclient-controller in d8-user-authn writes the credentials of DexClients; it is the only component of the module with rights on Secrets in other namespaces.
  - **[user-authn]** The kubeconfig clients can no longer exchange tokens of an upstream identity provider for Dex tokens.
@@ -2279,6 +2308,7 @@
  - **[user-authz]** The DexProvider check measures an OIDC or a Crowd provider with `enableBasicAuth` as one without identity limits, because its basic auth bypasses Dex.
     Creating an OIDC or a Crowd DexProvider with `enableBasicAuth - true`, or turning it on, requires the right to assign every role already granted to users and groups (in practice SuperAdmin); for Crowd the groups count only up to `crowd.groups`.
  - **[user-authz]** The `D8UserAuthzLegacyRBACv2CustomRoleFound` alert reports every custom role that still selects capabilities by the old `rbac.deckhouse.io/kind` label or by the aggregation label of a lineage no built-in role collects, whatever its name, no longer counts frozen roles and capabilities, and describes how to restore the access of such a role.
+ - **[user-authz]** The `d8:namespace:*` and `d8:project:*` roles now include the use roles and use capabilities of modules still on the previous RBACv2 labels, such as virtualization and sdn, as the deprecated `d8:use:role:*` aliases do.
  - **[user-authz]** The authorization webhook answers the requests in flight when it restarts instead of denying them.
  - **[user-authz]** The deprecated d8:use:role:* aliases can no longer be the target of a new ProjectRoleBinding or ClusterProjectRoleBinding; existing RoleBindings to them keep working. [#23022](https://github.com/deckhouse/deckhouse/pull/23022)
     A ProjectRoleBinding or ClusterProjectRoleBinding that names a `d8:use:role:*` alias is refused with a pointer to the `d8:namespace:*` role; migrate such bindings to the new names.
@@ -2426,6 +2456,7 @@
  - **[registry]** Module's openAPI was updated to support disabling creating Ingress/Gateway API resources. [#22280](https://github.com/deckhouse/deckhouse/pull/22280)
  - **[registry]** The registry module documentation describes the in-cluster cache as it works now (replication, leader election, the publication endpoint, store sizing, containerd's direct path, containerd restarts during migration), and the disk requirement guides account for the store on master nodes.
  - **[registry]** module Ingress resources migrated from unsafe NGINX snippet annotations
+ - **[registrypackages]** Update delivery-kit-sdk to v1.4.2 and remove C build dependencies from d8-bcheck.
  - **[terraform-manager]** Images are now based on base/distroless.
  - **[user-authn]** Module's openAPI was updated to support disabling creating Ingress/Gateway API resources. [#22280](https://github.com/deckhouse/deckhouse/pull/22280)
  - **[user-authn]** Remove the kubeconfig-generator web UI and the kubeconfig.<publicDomainTemplate> hostname. [#23108](https://github.com/deckhouse/deckhouse/pull/23108)
