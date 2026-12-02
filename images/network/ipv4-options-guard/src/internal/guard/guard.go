@@ -137,11 +137,17 @@ func (g *Guard) refresh() {
 		}
 		g.allowMod = st.AllowKernelModuleLoad
 	}
+	if st.Mode == ModeDisabled {
+		// The backend is still detected to remove the filter, but its mode and the protection
+		// of the node no longer matter: no state is reported, so no alert fires.
+		g.m.ClearInfo()
+		return
+	}
 	name := "none"
 	if g.backend != nil {
 		name = g.backend.Name()
 	}
-	g.m.SetInfo(st.Mode, name, g.reason, g.backend != nil || st.Mode == ModeDisabled, g.mismatch)
+	g.m.SetInfo(st.Mode, name, g.reason, g.backend != nil, g.mismatch)
 }
 
 func (g *Guard) Run(ctx context.Context) {
