@@ -59,12 +59,14 @@ spec:
                   description: |
                     Settings of token exchange (RFC 8693) through the provider. Dex exchanges an ID token of the provider's issuer for its own token. Only `OIDC` and `Gitlab` providers can exchange tokens.
 
-                    The provider's connector does not check the audience of the exchanged token, so any application of the issuer could get a cluster token. Exchange tokens through a [TokenExchangeProvider](cr.html#tokenexchangeprovider) instead. The field is temporary and will be removed after the next LTS release, together with token exchange through a DexProvider.
+                    The provider's connector does not check the audience of the exchanged token, so any application of the issuer could get a cluster token. Exchange tokens through a [TokenExchangeProvider](cr.html#tokenexchangeprovider) instead. The field is temporary and will be removed in a future release, together with token exchange through a DexProvider.
                   properties:
                     enabled:
                       type: boolean
                       description: |
-                        Whether the provider exchanges tokens. Absent means `false`.
+                        Whether the provider exchanges tokens. Absent means `false`, except for the provider named `commander`.
+
+                        An `OIDC` or `Gitlab` DexProvider named `commander` exchanges tokens without this field. Deckhouse Commander creates such a provider in every cluster it manages and exchanges the tokens of its users through it. `false` turns the exchange off for this provider too. The exception will be removed when Deckhouse Commander exchanges tokens through a TokenExchangeProvider.
 
                         Exchange can only be turned off. An administrator cannot set `true`, either when creating the provider or when changing it. During the upgrade from a release without this field, `user-authn` sets it once on every existing `OIDC` and `Gitlab` provider. It sets `true` on all of them if at least one DexClient has the `dexclient.deckhouse.io/allow-access-to-kubernetes: "true"` annotation, and `false` on all of them otherwise. A DexAuthenticator with access to Kubernetes does not count. Its oauth2-proxy never exchanges tokens, and exchange with its client secret, taken from the Secret in the namespace of the application, is not kept.
                 type:
@@ -897,12 +899,14 @@ spec:
                   description: |
                     Settings of token exchange (RFC 8693) through the provider. Dex exchanges an ID token of the provider's issuer for its own token. Only `OIDC` and `Gitlab` providers can exchange tokens.
 
-                    The provider's connector does not check the audience of the exchanged token, so any application of the issuer could get a cluster token. Exchange tokens through a [TokenExchangeProvider](cr.html#tokenexchangeprovider) instead. The field is temporary and will be removed after the next LTS release, together with token exchange through a DexProvider.
+                    The provider's connector does not check the audience of the exchanged token, so any application of the issuer could get a cluster token. Exchange tokens through a [TokenExchangeProvider](cr.html#tokenexchangeprovider) instead. The field is temporary and will be removed in a future release, together with token exchange through a DexProvider.
                   properties:
                     enabled:
                       type: boolean
                       description: |
-                        Whether the provider exchanges tokens. Absent means `false`.
+                        Whether the provider exchanges tokens. Absent means `false`, except for the provider named `commander`.
+
+                        An `OIDC` or `Gitlab` DexProvider named `commander` exchanges tokens without this field. Deckhouse Commander creates such a provider in every cluster it manages and exchanges the tokens of its users through it. `false` turns the exchange off for this provider too. The exception will be removed when Deckhouse Commander exchanges tokens through a TokenExchangeProvider.
 
                         Exchange can only be turned off. An administrator cannot set `true`, either when creating the provider or when changing it. During the upgrade from a release without this field, `user-authn` sets it once on every existing `OIDC` and `Gitlab` provider. It sets `true` on all of them if at least one DexClient has the `dexclient.deckhouse.io/allow-access-to-kubernetes: "true"` annotation, and `false` on all of them otherwise. A DexAuthenticator with access to Kubernetes does not count. Its oauth2-proxy never exchanges tokens, and exchange with its client secret, taken from the Secret in the namespace of the application, is not kept.
                 type:
