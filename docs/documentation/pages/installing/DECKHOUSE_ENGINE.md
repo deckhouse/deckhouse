@@ -4,17 +4,21 @@ permalink: en/installing/deckhouse-engine.html
 description: Install a Deckhouse Platform cluster with three Deckhouse Engine master nodes and add a worker node on bare metal.
 ---
 
-Install Deckhouse Platform on machines running [Deckhouse Engine](../reference/deckhouse-engine.html). The example uses three master nodes and one worker node.
+Using the information on this page, you can install Deckhouse Platform on machines running [Deckhouse Engine](../architecture/cluster-and-infrastructure/node-management/deckhouse-engine.html). In the following example, you will be installing a cluster of three master nodes and one worker node.
 
 ## Before you begin
 
-Prepare four x86-64 machines that boot via Unified Extensible Firmware Interface (UEFI). Each machine needs a blank system disk of at least 20 GiB. In this example, each master node also has a separate blank 10 GiB disk for etcd. The installer formats the selected disks.
+Prepare four x86-64 machines that boot via Unified Extensible Firmware Interface (UEFI). The Legacy BIOS boot is not supported.
+
+Each machine needs a blank system disk of at least 20 GiB. The installer formats the selected disks.
+
+To place etcd on a separate disk as in this example, provide an extra blank disk of at least 10 GiB on each master node. On a single-disk master node, etcd uses the `DATA` partition.
 
 {% alert level="info" %}
 Use the [cluster hardware requirements](../guides/hardware-requirements.html) to size and select machines for your expected workload.
 {% endalert %}
 
-The installer host must be able to reach TCP port `50000` on all three master machines and TCP port `50001` on the first master machine. See the [network requirements](../reference/network_interaction.html) for details.
+Each machine needs access to the cluster API and to the Deckhouse Platform container image registry. The machine that runs the installer must be able to reach TCP port `50000` on all three machines for master nodes and TCP port `50001` on the first master node. See the [network requirements](../reference/network_interaction.html) for details.
 
 Install Docker and `jq` on the installer host.
 
@@ -209,4 +213,4 @@ In the `worker` NodeGroup, set [`nodeType: Static`](/modules/node-manager/cr.htm
    d8 k get nodeconfigs.internal.deckhouse.io
    ```
 
-The `d8 node add` command requires permission to read `nodeconfigtemplates` and network access to TCP port `50000` on the machine. The [subsystem role `d8:subsystem:cluster:manager`](../admin/configuration/access/authorization/rbac-experimental.html#system-and-subsystem-roles) grants this read permission through the `d8:system-capability:node-manager:edit` capability. Add machines from a trusted network because the installer accepts configuration on this port without authenticating the sender.
+The `d8 node add` command requires permission to read `nodeconfigtemplates` and network access to TCP port `50000` on the machine from the host or bastion used to add it. The [subsystem role `d8:subsystem:cluster:manager`](../admin/configuration/access/authorization/rbac-experimental.html#system-and-subsystem-roles) grants this read permission through the `d8:system-capability:node-manager:edit` capability. Add machines from a trusted network because the installer accepts configuration on this port without authenticating the sender.

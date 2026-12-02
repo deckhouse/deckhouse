@@ -2427,10 +2427,6 @@ entries:
             ru: Поддерживаемые версии K8s и ОС
           url: /reference/supported_versions.html
         - title:
-            en: Deckhouse Engine
-            ru: Deckhouse Engine
-          url: /reference/deckhouse-engine.html
-        - title:
             en: Kubernetes conformance test results
             ru: Результаты Kubernetes conformance-тестов
           url: /reference/kubernetes-conformance.html

@@ -104,6 +104,41 @@ The application mode for such updates is configured via the [`disruptions.approv
   In this mode, an additional node is created in the cluster during the update.  
   This can be useful if the cluster lacks sufficient resources to temporarily relocate workloads from the updating node.
 
+## Deckhouse Engine nodes
+
+Deckhouse Engine nodes are combined into groups in the same way as other cluster nodes. A group is marked by the
+[`spec.systemType: DeckhouseEngine`](/modules/node-manager/cr.html#nodegroup-v1-spec-systemtype)
+parameter of the NodeGroup resource. Groups with `systemType: GenericOS` or without this parameter consist of
+nodes configured by [bashible](../../../../architecture/cluster-and-infrastructure/node-management/bashible.html).
+
+See the [Deckhouse Engine node architecture](../../../../architecture/cluster-and-infrastructure/node-management/deckhouse-engine.html) and the [Deckhouse Engine installation guide](../../../../installing/deckhouse-engine.html).
+
+### Diagnostics without logging in to the node
+
+You cannot log in to a Deckhouse Engine node over SSH. The node state is visible:
+
+- In the status of the NodeConfig resource: conditions for each subsystem (disk mounts, containerd,
+  kubelet, the image, and others) and the node phase.
+- On the machine console: the `nodelet` screen with information about the node state,
+  the maintenance portal address and network interfaces, and the full log on the serial
+  console.
+- In the node logs and files via a debug pod: run `d8 k debug node/<NODE_NAME> -it --image=<IMAGE>`.
+
+If the node has lost connection to the cluster, you can use a maintenance portal at
+`https://<NODE_ADDRESS>:50000` for troubleshooting and recovery. Log in with the one-time token from [`status.maintenanceToken`](/modules/node-manager/cr.html#nodeconfig-v1alpha1-status-maintenancetoken)
+of the NodeConfig resource (the `nodeconfigs/sensitive` permission is required). You can change anything through the portal
+only if the node has not received a response from the cluster API for more than a minute: for example, temporarily
+fix the network or upload a corrected NodeConfig.
+
+### Limitations
+
+Consider the following limitations when configuring nodes:
+
+- A Deckhouse Engine node cannot be configured with the NodeGroupConfiguration resource: everything the node needs
+  is set via NodeConfig.
+- The `systemType: DeckhouseEngine` parameter cannot be removed from a group or replaced with `GenericOS`. A group
+  can become `DeckhouseEngine` only while it has no nodes configured by bashible.
+
 ## Example of a system NodeGroup
 
 [System nodes](../../../../glossary.html#system-node) are dedicated to running [system components](../../../../glossary.html#system-component).  
