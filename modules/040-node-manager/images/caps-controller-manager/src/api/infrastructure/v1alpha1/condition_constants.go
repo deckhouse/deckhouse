@@ -57,6 +57,10 @@ const (
 	// StaticMachineStaticInstanceReadyCondition documents the k8s node is ready and can take on workloads.
 	StaticMachineStaticInstanceReadyCondition = "StaticInstanceReady"
 
+	// StaticMachineStaticInstanceReadyReason is the reason for the StaticInstanceReady condition set by
+	// the phase sync in the StaticMachine controller.
+	StaticMachineStaticInstanceReadyReason = "InstanceReady"
+
 	// StaticMachineWaitingForClusterInfrastructureReason indicates the cluster that the StaticMachine belongs to
 	// is waiting to be owned by the corresponding CAPI Cluster.
 	StaticMachineWaitingForClusterInfrastructureReason = "WaitingForClusterInfrastructure"

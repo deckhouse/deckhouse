@@ -111,6 +111,10 @@ func (r *StaticMachineReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		return ctrl.Result{}, fmt.Errorf("failed to create staticMachine patch helper: %w", err)
 	}
 
+	// Must run after NewHelper (which snapshots the object) so the dropped legacy conditions
+	// turn into Remove operations in the conditions patch.
+	staticMachine.SanitizeLegacyConditions()
+
 	defer func() {
 		if err := patchStaticMachine(ctx, staticMachinePatchHelper, staticMachine); err != nil {
 			resErr = errors.Join(resErr, fmt.Errorf("failed to patch staticMachine: %w", err))
@@ -408,6 +412,9 @@ func (r *StaticMachineReconciler) reconcileStaticInstancePhase(ctx context.Conte
 		}
 
 		logger.Info("StaticInstance is adopting")
+		r.setStaticMachineReadyCondition(staticMachine, metav1.ConditionFalse,
+			"StaticInstance is waiting for adoption")
+
 		staticMachine.Status.Ready = false
 		staticMachine.Status.Initialization.Provisioned = ptr.To(false)
 
@@ -421,6 +428,8 @@ func (r *StaticMachineReconciler) reconcileStaticInstancePhase(ctx context.Conte
 		return r.HostClient.AdoptStaticInstance(ctx, staticInstance, staticMachine, machine)
 	case deckhousev1.StaticInstanceStatusCurrentStatusPhaseBootstrapping:
 		logger.Info("StaticInstance is bootstrapping")
+		r.setStaticMachineReadyCondition(staticMachine, metav1.ConditionFalse,
+			"StaticInstance is bootstrapping")
 
 		staticMachine.Status.Ready = false
 		staticMachine.Status.Initialization.Provisioned = ptr.To(false)
@@ -443,6 +452,9 @@ func (r *StaticMachineReconciler) reconcileStaticInstancePhase(ctx context.Conte
 		}
 		return r.HostClient.Bootstrap(ctx, staticInstance, staticMachine, machine)
 	case deckhousev1.StaticInstanceStatusCurrentStatusPhaseRunning:
+		r.setStaticMachineReadyCondition(staticMachine, metav1.ConditionTrue,
+			"StaticInstance is running")
+
 		staticMachine.Status.Ready = true
 		staticMachine.Status.Initialization.Provisioned = ptr.To(true)
 		logger.Info("StaticInstance is running")
@@ -450,6 +462,20 @@ func (r *StaticMachineReconciler) reconcileStaticInstancePhase(ctx context.Conte
 	default:
 		return ctrl.Result{}, fmt.Errorf("unknown StaticInstance state %s", staticInstance.GetPhase())
 	}
+}
+
+// setStaticMachineReadyCondition keeps the StaticInstanceReady condition in sync with the
+// instance phase: patchStaticMachine derives the summary Ready condition from it, so a
+// machine that reached Running must report it as True, and one that fell back to an earlier
+// phase must not keep a stale True around.
+func (r *StaticMachineReconciler) setStaticMachineReadyCondition(staticMachine *infrav1.StaticMachine, status metav1.ConditionStatus, message string) {
+	conditions.Set(staticMachine, metav1.Condition{
+		Type:               infrav1.StaticMachineStaticInstanceReadyCondition,
+		Status:             status,
+		Reason:             infrav1.StaticMachineStaticInstanceReadyReason,
+		Message:            message,
+		LastTransitionTime: metav1.Now(),
+	})
 }
 
 // SetupWithManager sets up the controller with the Manager.
@@ -598,7 +624,15 @@ func patchStaticInstance(ctx context.Context, patchHelper *patch.Helper, staticI
 }
 
 func patchStaticMachine(ctx context.Context, patchHelper *patch.Helper, staticMachine *infrav1.StaticMachine, options ...patch.Option) error {
-	// No SetSummary in v1beta2; individual conditions should be updated with conditions.Set() elsewhere.
+	if err := conditions.SetSummaryCondition(
+		staticMachine,
+		staticMachine,
+		string(clusterv1.ReadyCondition),
+		conditions.ForConditionTypes{infrav1.StaticMachineStaticInstanceReadyCondition},
+	); err != nil {
+		return fmt.Errorf("failed to set Ready summary condition: %w", err)
+	}
+
 	// Patch the object, ignoring conflicts on the conditions owned by this controller.
 	options = append(options,
 		patch.WithOwnedConditions{Conditions: []string{
