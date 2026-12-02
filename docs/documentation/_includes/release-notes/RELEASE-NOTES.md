@@ -1123,6 +1123,8 @@ The full list of changes is available in the [changelog for version 1.78](https:
     - `4274/TCP`: DRBD metrics of the `sds-replicated-volume` module agent (the port to which the proxy forwards requests).
     - `4275/TCP`: Health check of the `agent` component of the `sdn` module.
     - `4276/TCP`: Metrics of the Permission Browser API server of the `user-authz` module.
+    - `4277/TCP`: Port of the node agent for automatic alert diagnostics in the `observability` module (`alert-diagnostics-node-agent`), used for requests from the diagnostics controller and connectivity checks between node agents.
+      The agent also serves health probes and metrics on this port on `127.0.0.1`.
     - `4278/TCP`: Health checks of the CSI node agents of the `csi-mind-ustor` module.
     - `4279/TCP`: Health check of the CSI controller of the `csi-hitachi` module.
     - `4282/TCP`: Downloading the `rpp-get` utility from `registry-packages-proxy`.
