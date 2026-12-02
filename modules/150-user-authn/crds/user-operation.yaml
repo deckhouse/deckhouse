@@ -309,10 +309,9 @@ spec:
                       type: string
                       pattern: '^[a-z2-7]{1,64}$'
                       description: |
-                        ID of the browser session to end (the `sid` claim of the tokens issued in it), together with
-                        the refresh tokens issued in it. If the user has no such session, for example it has
-                        expired or belongs to another user, the operation ends nothing and succeeds with the
-                        `the user has no such session` message.
+                        ID of the browser session to end (the `sid` claim of the tokens issued in it), together with the refresh tokens issued in it.
+                        
+                        If the user does not have such a session—for example, it has expired or belongs to another user—the operation does not terminate any sessions and completes successfully with the message `the user has no such session`.
                     exceptSession:
                       type: string
                       pattern: '^[a-z2-7]{1,64}$'
@@ -324,8 +323,9 @@ spec:
                       type: string
                       pattern: '^[a-z2-7]{1,64}$'
                       description: |
-                        ID of the refresh token to revoke: a device signed in without a browser session of Dex,
-                        such as a kubeconfig. It is the `id` of a device of the `Grant` kind in
+                        ID of the refresh token to revoke: a device signed in without a browser session of Dex, such as a kubeconfig.
+                        
+                        It is the `id` of a device of the `Grant` kind in
                         [`status.sessions`](cr.html#useraccount-v1alpha1-status-sessions) of the UserAccount and the
                         `d8_gid` claim of the tokens issued with the refresh token. The other devices keep their
                         sessions. If the user has no such refresh token, for example it has expired, has been
