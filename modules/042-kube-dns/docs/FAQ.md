@@ -5,6 +5,14 @@ search: DNS, domain, clusterdomain
 
 ## How to change cluster domain with minimal downtime?
 
+{% alert level="warning" %}
+
+In Deckhouse Platform 1.76, changing `clusterDomain` using the method below causes downtime. After changing the domain, you must restart all pods in the cluster.
+
+To reduce downtime, first update Deckhouse Platform to version 1.77 or later.
+
+{% endalert %}
+
 Add a new domain and retain the previous one. To do this, modify the configuration parameters:
 
 1. In the [controlPlaneManager.apiserver](../control-plane-manager/configuration.html):

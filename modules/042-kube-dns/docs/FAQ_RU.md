@@ -5,6 +5,14 @@ search: DNS, domain, домен, clusterdomain
 
 ## Как поменять домен кластера с минимальным простоем?
 
+{% alert level="warning" %}
+
+В Deckhouse Platform 1.76 смена `clusterDomain` приведённым ниже способом сопровождается простоем. После смены домена потребуется перезапустить все поды в кластере.
+
+Чтобы сократить простой, предварительно обновите Deckhouse Platform до версии 1.77 или выше.
+
+{% endalert %}
+
 Добавьте новый домен и сохраните предыдущий. Для этого измените конфигурацию параметров:
 
 1. В [controlPlaneManager.apiserver](../control-plane-manager/configuration.html):
