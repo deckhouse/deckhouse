@@ -271,6 +271,14 @@
   stageDependencies:
     install:
         - '**/*'
+- add: /modules/160-multitenancy-manager/requirements
+  to: /deckhouse/modules/160-multitenancy-manager/requirements
+  excludePaths:
+    - '**/*_test.go'
+    - '**/*.sh'
+  stageDependencies:
+    install:
+        - '**/*'
 - add: /modules/302-vertical-pod-autoscaler/hooks
   to: /deckhouse/modules/302-vertical-pod-autoscaler/hooks
   excludePaths:
