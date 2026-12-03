@@ -3,12 +3,15 @@
 image: {{ $.ModuleName }}/{{ $.ImageName }}
 final: false
 fromImage: common/src-artifact
+secrets:
+  - id: CI_JOB_TOKEN
+    env: CI_JOB_TOKEN
 shell:
   install:
   - mkdir /wheels
   - cd /wheels
   - git init .
-  - git remote add origin https://gitlab-ci-token:{{ env "CI_JOB_TOKEN" }}@{{ env "CI_SERVER_HOST" }}/deckhouse/container-base/dist/python-modules/wheels
+  - git remote add origin https://gitlab-ci-token:$(cat /run/secrets/CI_JOB_TOKEN)@{{ env "CI_SERVER_HOST" }}/deckhouse/container-base/dist/python-modules/wheels
   - git fetch origin {{ $commit }}
   - git checkout {{ $commit }}
   - rm -rf /wheels/.git
