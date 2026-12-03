@@ -789,3 +789,151 @@ func TestWarningIsSaidAndTheRunGoesOn(t *testing.T) {
 		t.Errorf("the tally must count it apart from the passes, got:\n%s", out)
 	}
 }
+
+// machineCache runs a check that is remembered per machine, once per call, against whatever
+// machine the identity returns at that moment.
+type machineCache struct {
+	cache   *fakeCache
+	machine string
+	err     error
+	asked   int
+}
+
+func (m *machineCache) run(t *testing.T, check Check) error {
+	t.Helper()
+	ctx, _ := testContext(t)
+	p := New(NewSuite(check))
+	p.UseCache(m.cache)
+	p.SetCacheSalt("confighash")
+	p.SetNodeIdentity(func(context.Context) (string, error) {
+		m.asked++
+		return m.machine, m.err
+	})
+	return p.Run(ctx, PhasePreInfra)
+}
+
+// TestNodeChecksAreRememberedPerMachine is what lets an interrupted bootstrap be resumed: the
+// second run finds the ports taken and /var/lib/bashible on the node, both its own doing, and must
+// not be refused by the checks the first run already passed on that same machine.
+func TestNodeChecksAreRememberedPerMachine(t *testing.T) {
+	r := newRecorder()
+	check := passing(r, "ports-availability")
+	check.CacheableOnNode = true
+	m := &machineCache{cache: newFakeCache(), machine: "machine-a"}
+
+	for range 2 {
+		if err := m.run(t, check); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	}
+	if got := r.count("ports-availability"); got != 1 {
+		t.Errorf("ran %d times on one machine, want 1: the second run must come from the cache", got)
+	}
+
+	// Reinstalled or replaced behind the same address: other host keys, another machine.
+	m.machine = "machine-b"
+	if err := m.run(t, check); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := r.count("ports-availability"); got != 2 {
+		t.Errorf("ran %d times, want 2: a pass on one machine says nothing about another", got)
+	}
+}
+
+// TestNodeCheckIsAskedUntilItPasses: only a pass is remembered, so a node that was refused is
+// asked again on every run.
+func TestNodeCheckIsAskedUntilItPasses(t *testing.T) {
+	r := newRecorder()
+	clean := false
+	check := r.check("node-leftovers", PhasePreInfra, func() (string, error) {
+		if !clean {
+			return "", errors.New("/var/lib/bashible, left by a previous Deckhouse bootstrap")
+		}
+		return "", nil
+	})
+	check.CacheableOnNode = true
+	m := &machineCache{cache: newFakeCache(), machine: "machine-a"}
+
+	for range 2 {
+		if err := m.run(t, check); err == nil {
+			t.Fatal("want the leftovers to fail the phase")
+		}
+	}
+	if m.cache.saves != 0 {
+		t.Errorf("wrote %d cache entries for a failing check, want 0", m.cache.saves)
+	}
+
+	clean = true
+	for range 2 {
+		if err := m.run(t, check); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	}
+	if got := r.count("node-leftovers"); got != 3 {
+		t.Errorf("ran %d times, want 3: twice refused, once passed, then from the cache", got)
+	}
+}
+
+// TestNodeChecksRunWhenTheMachineCannotBeTold: no identity, nothing remembered or recalled.
+func TestNodeChecksRunWhenTheMachineCannotBeTold(t *testing.T) {
+	for name, m := range map[string]*machineCache{
+		"the identity fails":    {cache: newFakeCache(), err: errors.New("no SSH host key could be read")},
+		"the identity is empty": {cache: newFakeCache()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRecorder()
+			check := passing(r, "ports-availability")
+			check.CacheableOnNode = true
+
+			for range 2 {
+				if err := m.run(t, check); err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+			}
+			if got := r.count("ports-availability"); got != 2 {
+				t.Errorf("ran %d times, want 2", got)
+			}
+			if m.cache.saves != 0 {
+				t.Errorf("wrote %d cache entries, want 0", m.cache.saves)
+			}
+		})
+	}
+}
+
+// TestNodeChecksWithoutIdentityAreNotRemembered: a runner that was not told how to name the
+// machine — abort, converge, any command but bootstrap — keeps the old rule for node checks.
+func TestNodeChecksWithoutIdentityAreNotRemembered(t *testing.T) {
+	ctx, _ := testContext(t)
+	r := newRecorder()
+	check := passing(r, "ports-availability")
+	check.CacheableOnNode = true
+	cache := newFakeCache()
+
+	for range 2 {
+		p := New(NewSuite(check))
+		p.UseCache(cache)
+		p.SetCacheSalt("confighash")
+		if err := p.Run(ctx, PhasePreInfra); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	}
+	if got := r.count("ports-availability"); got != 2 {
+		t.Errorf("ran %d times, want 2", got)
+	}
+}
+
+// TestNodeIdentityIsAskedOnlyForNodeChecks: the identity is a command on the node, and a phase
+// without a check that needs it must not open a connection for it.
+func TestNodeIdentityIsAskedOnlyForNodeChecks(t *testing.T) {
+	r := newRecorder()
+	pure := passing(r, "cidr-intersection")
+	pure.Cacheable = true
+	m := &machineCache{cache: newFakeCache(), machine: "machine-a"}
+
+	if err := m.run(t, pure); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if m.asked != 0 {
+		t.Errorf("the identity was asked %d times, want 0", m.asked)
+	}
+}

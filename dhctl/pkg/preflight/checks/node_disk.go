@@ -208,6 +208,8 @@ func StaticFreeDiskSpace(nodeInterface NodeInterfaceFunc) preflight.Check {
 		Retry:       check.RetryPolicy(),
 		Timeout:     preflight.NodeCheckTimeout,
 		Run:         check.Run,
+		// Passes on this machine are remembered: see preflight.Check.CacheableOnNode.
+		CacheableOnNode: true,
 	}
 }
 

@@ -781,3 +781,56 @@ func TestDeckhouseInstallCreatesClusterKubernetesConfigMap(t *testing.T) {
 		require.Error(t, err)
 	})
 }
+
+// TestDeckhouseInstallResumedAfterTheRegistryModuleTookOver is a bootstrap interrupted while it
+// waited for Deckhouse and run again: by then the registry module has removed `registry-init`, the
+// secret both registry secrets are built from, and both of them are already in the cluster. Seen on
+// a stand (v1.78.2, 2026-12-01) as "get PKI: secrets \"registry-init\" not found".
+func TestDeckhouseInstallResumedAfterTheRegistryModuleTookOver(t *testing.T) {
+	t.Setenv("DHCTL_TEST", "yes")
+	t.Setenv("DHCTL_TEST_VERSION_TAG", "1.54.1")
+
+	ctx := t.Context()
+	fakeClient := client.NewFakeKubernetesClient()
+	installer := &config.DeckhouseInstaller{
+		Registry: registry_mocks.ConfigBuilder(registry_mocks.WithModeUnmanaged()),
+	}
+
+	require.NoError(t, registry_mocks.CreatePKISecret(ctx, fakeClient))
+	_, err := CreateDeckhouseManifests(ctx, fakeClient, installer, func() error { return nil })
+	require.NoError(t, err)
+
+	secrets := fakeClient.CoreV1().Secrets("d8-system")
+	before := map[string]map[string][]byte{}
+	for _, name := range []string{"deckhouse-registry", "registry-bashible-config"} {
+		s, err := secrets.Get(ctx, name, metav1.GetOptions{})
+		require.NoError(t, err)
+		before[name] = s.Data
+	}
+
+	// What the module's cleanup hook does once it owns the cluster.
+	require.NoError(t, secrets.Delete(ctx, "registry-init", metav1.DeleteOptions{}))
+
+	_, err = CreateDeckhouseManifests(ctx, fakeClient, installer, func() error { return nil })
+	require.NoError(t, err)
+
+	for name, data := range before {
+		s, err := secrets.Get(ctx, name, metav1.GetOptions{})
+		require.NoError(t, err)
+		require.Equal(t, data, s.Data, "secret %s was changed on the resumed run", name)
+	}
+}
+
+// TestDeckhouseInstallWithoutPKIStillFails covers the other side: on a cluster that has neither
+// registry secret yet, the PKI is still required, and its absence is still an error rather than a
+// cluster started without registry credentials.
+func TestDeckhouseInstallWithoutPKIStillFails(t *testing.T) {
+	t.Setenv("DHCTL_TEST", "yes")
+	t.Setenv("DHCTL_TEST_VERSION_TAG", "1.54.1")
+
+	_, err := CreateDeckhouseManifests(t.Context(), client.NewFakeKubernetesClient(), &config.DeckhouseInstaller{
+		Registry: registry_mocks.ConfigBuilder(registry_mocks.WithModeUnmanaged()),
+	}, func() error { return nil })
+
+	require.ErrorContains(t, err, `secrets "registry-init" not found`)
+}

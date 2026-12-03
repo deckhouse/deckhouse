@@ -36,7 +36,12 @@ type Preflight struct {
 	cache     cache
 	cacheSalt string
 	noCache   bool
-	failFast  bool
+	// nodeIdentity names the machine the node checks look at, for CacheableOnNode. Nil means no
+	// node: those checks then run every time.
+	nodeIdentity NodeIdentityFunc
+	// nodeID is nodeIdentity's answer, asked once per runner and only when a check needs it.
+	nodeID   string
+	failFast bool
 	// skippedAll records that the whole phase was turned off by one flag rather than by naming
 	// every check, which is what the collapsed record line reports.
 	skippedAll bool
@@ -64,6 +69,16 @@ func (p *Preflight) UseCache(cache cache) {
 
 func (p *Preflight) SetCacheSalt(salt string) {
 	p.cacheSalt = salt
+}
+
+// NodeIdentityFunc returns a stable name of the machine behind the node connection, made of
+// characters a cache key can carry. An error or an empty name means the machine cannot be told,
+// and then nothing about it is remembered or recalled.
+type NodeIdentityFunc func(ctx context.Context) (string, error)
+
+// SetNodeIdentity enables CacheableOnNode for this runner.
+func (p *Preflight) SetNodeIdentity(identity NodeIdentityFunc) {
+	p.nodeIdentity = identity
 }
 
 // DisableCache makes this run ignore and not write the cache, for --preflight-no-cache and for
@@ -423,18 +438,55 @@ func summarize(results []Result, notRun int) string {
 	return strings.Join(parts, ", ")
 }
 
-func (p *Preflight) cacheEnabled(check Check) bool {
-	return p.cache != nil && !p.noCache && check.Cacheable
+// cacheKeyFor returns the key a check's pass is remembered under, or false when it is not
+// remembered at all.
+func (p *Preflight) cacheKeyFor(ctx context.Context, check Check) (string, bool) {
+	if p.cache == nil || p.noCache {
+		return "", false
+	}
+	switch {
+	case check.Cacheable:
+		return p.cacheKey(check.Name), true
+	case check.CacheableOnNode:
+		node, ok := p.resolveNodeID(ctx)
+		if !ok {
+			return "", false
+		}
+		return p.cacheKey(CheckName("node-" + node + "-" + string(check.Name))), true
+	default:
+		return "", false
+	}
+}
+
+// resolveNodeID asks for the machine's identity once. A failure is not kept: the connection may
+// not be up for the first check that asks, and the next one asks again.
+func (p *Preflight) resolveNodeID(ctx context.Context) (string, bool) {
+	if p.nodeID != "" {
+		return p.nodeID, true
+	}
+	if p.nodeIdentity == nil {
+		return "", false
+	}
+	id, err := p.nodeIdentity(ctx)
+	if err != nil || id == "" {
+		if err != nil {
+			dhlog.FromContext(ctx).DebugContext(ctx, fmt.Sprintf(
+				"Cannot tell which machine the node is, its checks run without the cache: %v", err))
+		}
+		return "", false
+	}
+	p.nodeID = id
+	return id, true
 }
 
 // cached reports a remembered pass and how old it is. The stored value is the RFC3339 time of
 // the run that produced it, so the record can say what age of answer it is standing on; entries
 // written before that format carry no time, and report a zero age.
 func (p *Preflight) cached(ctx context.Context, check Check) (time.Duration, bool) {
-	if !p.cacheEnabled(check) {
+	key, ok := p.cacheKeyFor(ctx, check)
+	if !ok {
 		return 0, false
 	}
-	key := p.cacheKey(check.Name)
 	ok, err := p.cache.InCache(ctx, key)
 	if err != nil || !ok {
 		return 0, false
@@ -452,11 +504,12 @@ func (p *Preflight) cached(ctx context.Context, check Check) (time.Duration, boo
 }
 
 func (p *Preflight) store(ctx context.Context, check Check) {
-	if !p.cacheEnabled(check) {
+	key, ok := p.cacheKeyFor(ctx, check)
+	if !ok {
 		return
 	}
 	value := []byte(time.Now().Format(time.RFC3339))
-	if err := p.cache.Save(ctx, p.cacheKey(check.Name), value); err != nil {
+	if err := p.cache.Save(ctx, key, value); err != nil {
 		dhlog.FromContext(ctx).WarnContext(ctx, fmt.Sprintf(
 			"Cannot remember that %s passed: %v. The check will run again next time.",
 			check.Name, err,

@@ -70,8 +70,18 @@ type Check struct {
 	// Cacheable marks a check whose verdict is a pure function of the configuration, which is
 	// what the cache key is built from. Anything that looks at a node is not: the node can be
 	// replaced behind the same address between two runs, and the cached ✓ would be about a
-	// machine that no longer exists.
+	// machine that no longer exists. CacheableOnNode is the answer for a check that looks at one.
 	Cacheable bool
+	// CacheableOnNode marks a check about the node whose pass is remembered for that machine
+	// only: the cache key carries the node's identity (Preflight.SetNodeIdentity), so a machine
+	// put behind the same address between two runs is asked again.
+	//
+	// Meant for the checks a bootstrap's own work makes fail. They describe a clean machine, and
+	// once the first run has started on it the second run finds the ports taken, /var/lib/bashible,
+	// the pod network on the interfaces and the bundle on the disk — and refused the node it had
+	// itself prepared. A failed check is never remembered, so a node that did not pass is asked
+	// again on every run until it does.
+	CacheableOnNode bool
 	// CannotBeSkipped marks a check that guards an assumption the rest of dhctl is written
 	// against, so --preflight-skip-check must refuse to turn it off rather than let the run
 	// proceed into a state it cannot handle.
