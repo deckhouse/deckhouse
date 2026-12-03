@@ -43,12 +43,14 @@ import:
   to: /src
   before: install
 secrets:
-- id: SOURCE_REPO
-  value: {{ .SOURCE_REPO }}
+- id: DECKHOUSE_PRIVATE_REPO
+  value: {{ .DECKHOUSE_PRIVATE_REPO }}
+- id: CI_JOB_TOKEN
+  env: CI_JOB_TOKEN
 shell:
   setup:
   - mkdir -p /tmp/ccache-dir
-  - git clone --depth 1 --branch {{ $llvmCacheRev }} $(cat /run/secrets/SOURCE_REPO)/llvm/llvm-build-cache.git /tmp/ccache-dir
+  - git clone --depth 1 --branch {{ $llvmCacheRev }} https://gitlab-ci-token:$(cat /run/secrets/CI_JOB_TOKEN)@$(cat /run/secrets/DECKHOUSE_PRIVATE_REPO)/deckhouse/network/deps/llvm-build-cache.git /tmp/ccache-dir
   - rm -rf /tmp/ccache-dir/.git
   #
   - export GCC_VERSION=11

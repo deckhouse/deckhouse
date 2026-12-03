@@ -16,7 +16,7 @@ git:
   to: /src/hubble-ui
   stageDependencies:
     install: ['**/*']
-- url: {{ $.SOURCE_REPO }}/cilium/hubble-ui-frontend-assets.git
+- url: https://gitlab-ci-token:{{ env "CI_JOB_TOKEN" }}@{{ $.DECKHOUSE_PRIVATE_REPO }}/deckhouse/network/deps/cilium-hubble-ui-frontend.git
   branch: v{{ $hubbleUIFrontendAssetsVersion }}
   add: /
   to: /src/frontend_prebuilt
