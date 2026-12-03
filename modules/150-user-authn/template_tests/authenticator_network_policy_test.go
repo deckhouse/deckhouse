@@ -147,7 +147,9 @@ var _ = Describe("Module :: user-authn :: helm template :: dex authenticator net
 			Expect(port.Get("protocol").String()).To(BeElementOf("", "TCP"))
 		}
 
-		// CoreDNS of the kube-dns module listens on 5353 behind its Service; 53 stays for other resolvers.
+		// DNS names no destination: the server a pod reaches is not always a pod of kube-system. Without Cilium
+		// node-local-dns runs in hostNetwork and answers on the address of kube-dns on the node itself. CoreDNS of
+		// the kube-dns module listens on 5353 behind its Service; 53 stays for other resolvers.
 		policy := hec.KubernetesResource("NetworkPolicy", "project-ns", "first-dex-authenticator")
 		Expect(policy.Field("spec.egress").String()).To(MatchJSON(`[
   {
@@ -165,7 +167,6 @@ var _ = Describe("Module :: user-authn :: helm template :: dex authenticator net
     "ports": [{"protocol": "TCP", "port": "feed"}]
   },
   {
-    "to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}}}],
     "ports": [
       {"protocol": "UDP", "port": 53},
       {"protocol": "TCP", "port": 53},

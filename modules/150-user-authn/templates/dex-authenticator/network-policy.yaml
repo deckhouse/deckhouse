@@ -1,8 +1,8 @@
 {{- /* A DexAuthenticator lives in the namespace of the application it protects, where a default-deny
 policy (the isolated policy of a project, or the customer's own) drops its calls to dex and the requests of
 an ingress controller in hostNetwork. Policies are additive, so this one opens exactly what the authenticator
-needs: dex for code redeem and keys, the revocation feed, istiod for an Istio sidecar, DNS, and its own port
-for whoever routes requests to it. Redis is a sidecar on localhost, which network policies do not filter. */}}
+needs: dex for code redeem and keys, the revocation feed, istiod for an Istio sidecar, DNS on any address, and its
+own port for whoever routes requests to it. Redis is a sidecar on localhost, which network policies do not filter. */}}
 {{- $context := . }}
 {{- $dexAuthenticatorNames := .Values.userAuthn.internal.dexAuthenticatorNames | default dict -}}
 {{- range $crd := .Values.userAuthn.internal.dexAuthenticatorCRDs }}
@@ -93,12 +93,10 @@ spec:
     - protocol: TCP
       port: 15012
   {{- end }}
-  # CoreDNS listens on 5353 behind the kube-dns Service.
-  - to:
-    - namespaceSelector:
-        matchLabels:
-          kubernetes.io/metadata.name: kube-system
-    ports:
+  # DNS goes to any address: the server a pod reaches is not always a pod of kube-system. Without Cilium
+  # node-local-dns runs in hostNetwork and answers on the address of kube-dns on the node itself, which no
+  # namespace selector names. CoreDNS listens on 5353 behind the kube-dns Service.
+  - ports:
     - protocol: UDP
       port: 53
     - protocol: TCP
