@@ -1164,6 +1164,9 @@ the cache, and each replica answers from an index it keeps in memory and rebuild
 store every two minutes and after every operation. The answer is always up to date, and building it
 puts no load on the disks of the master nodes.
 
+The resource exists only while the cache is turned on (`storage.cache: true`). Without the cache there
+is nothing to list, and the `registry.deckhouse.io` group is not registered in the cluster.
+
 Request examples:
 
 ```bash

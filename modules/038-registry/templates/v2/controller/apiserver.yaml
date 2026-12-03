@@ -9,6 +9,13 @@ While no controller replica answers, discovery of this group fails, and that rea
 listing: the namespace controller cannot finish deleting any namespace (NamespaceDeletionDiscoveryFailure),
 the garbage collector skips the group, and clients that discover every group warn. Nothing is lost,
 and it all resumes once a replica answers; D8RegistryControllerDown says so.
+
+So the APIService exists only with the cache, the one case where there are images to list. Managed
+without the cache is what the installer gives a new cluster by default, single-master ones included,
+where the only replica is down on every rollout of the controller: there the listing would always be
+empty, and serving it would still hold every namespace deletion in the cluster hostage to the
+controller. The Secret and the Service stay with the controller itself, so that turning the cache on
+or off neither restarts it nor leaves a replica waiting for its certificate.
 */ -}}
 {{- if eq (include "registry_v2_manages" .) "true" }}
 {{- $cert := ((.Values.registry.internal).v2).apiserverCert | default dict }}
@@ -41,6 +48,7 @@ spec:
     port: 443
     targetPort: apiserver
     protocol: TCP
+{{- if eq (include "registry_v2_caches" .) "true" }}
 ---
 apiVersion: apiregistration.k8s.io/v1
 kind: APIService
@@ -57,5 +65,6 @@ spec:
     namespace: d8-system
     port: 443
   version: v1alpha1
+{{- end }}
 {{- end }}
 {{- end }}

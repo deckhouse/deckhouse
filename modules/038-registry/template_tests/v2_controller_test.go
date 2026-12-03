@@ -256,6 +256,10 @@ const v2ManagedNoCache = `
 internal:
   v2:
     enabled: true
+    apiserverCert:
+      ca: APISERVER-CA
+      crt: APISERVER-CRT
+      key: APISERVER-KEY
     registryConfig:
       mode: Managed
       primary:
@@ -1871,6 +1875,20 @@ var _ = Describe("Module :: registry :: helm template :: v2 what gets deployed",
 			Expect(f.KubernetesResource("Secret", "d8-system", "registry-storage-client").Exists()).To(BeFalse())
 			Expect(f.KubernetesResource("Service", "d8-system", "registry-push").Exists()).To(BeFalse())
 			Expect(f.KubernetesResource("PodMonitor", "d8-monitoring", "registry-storage").Exists()).To(BeFalse())
+		})
+
+		// Nothing to list without the cache, and an APIService nobody answers for keeps every
+		// namespace in the cluster from finishing its deletion. The certificate is there, so its
+		// absence is not what keeps the APIService out.
+		It("does not register registry.deckhouse.io, but keeps the controller's certificate and Service", func() {
+			Expect(f.RenderError).ShouldNot(HaveOccurred())
+
+			Expect(f.KubernetesGlobalResource("APIService", "v1alpha1.registry.deckhouse.io").Exists()).To(BeFalse())
+
+			// Turning the cache on must not restart the controller or leave it waiting for its
+			// certificate: both are already there.
+			Expect(f.KubernetesResource("Secret", "d8-system", "registry-controller-apiserver-tls").Exists()).To(BeTrue())
+			Expect(f.KubernetesResource("Service", "d8-system", "registry-controller").Exists()).To(BeTrue())
 		})
 	})
 
