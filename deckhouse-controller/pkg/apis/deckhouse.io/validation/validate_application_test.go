@@ -241,6 +241,71 @@ func (s *applicationValidationHandlerSuite) TestSettingsUpdateIsValidatedAgainst
 	s.False(manager.checkCalled, "a settings edit does not check requirements")
 }
 
+// TestSettingsEditWarnsWhenItBlocksPendingUpdate: the automatic update heads to v1.1.0 while v1.0.0 runs, so settings
+// the running version accepts and v1.1.0 rejects are admitted with a warning that they will block that update.
+func (s *applicationValidationHandlerSuite) TestSettingsEditWarnsWhenItBlocksPendingUpdate() {
+	oldApp := newApplication("repo", "pkg", "v1.0.0")
+	oldApp.Spec.Update = &v1alpha1.ApplicationUpdate{Mode: "Auto"}
+	oldApp.Status.CurrentVersion = &v1alpha1.ApplicationStatusVersion{Version: "v1.0.0"}
+	oldApp.Status.Update = &v1alpha1.ApplicationStatusUpdate{AutomaticVersion: "v1.1.0"}
+	app := oldApp.DeepCopy()
+	app.Spec.Settings = v1alpha1.MakeMappedFields(map[string]any{"storageClass": "fast"})
+
+	pending := newAPV("repo-pkg-v1.1.0", false, nil)
+	pending.Status.PackageSchemas = &v1alpha1.PackageVersionStatusSchemas{
+		SettingsSchema: &v1alpha1.PackageSchema{OpenAPIV3Schema: v2SettingsSchema()},
+	}
+	manager := &fakePackageManager{validateResult: settingscheck.Result{Valid: true}}
+
+	response := s.submitVersions("UPDATE", app, oldApp, manager, newAPV("repo-pkg-v1.0.0", false, nil), pending)
+
+	s.True(response.Allowed)
+	s.True(manager.validateCalled, "the running version validates the settings")
+	s.Require().Len(response.Warnings, 1)
+	s.Contains(response.Warnings[0], "spec.settings will block the update to v1.1.0")
+}
+
+// TestVersionChangeRunsTransitionRules: the new version is not installed, so no object checks the CEL transition rules
+// of an edit that changes the version and the settings together; the webhook does, at the new version's schema.
+func (s *applicationValidationHandlerSuite) TestVersionChangeRunsTransitionRules() {
+	oldApp := newApplication("repo", "pkg", "v1.0.0")
+	oldApp.Spec.Settings = v1alpha1.MakeMappedFields(map[string]any{"replicas": "1", "tier": "gold"})
+	oldApp.Status.CurrentVersion = &v1alpha1.ApplicationStatusVersion{Version: "v1.0.0"}
+	app := oldApp.DeepCopy()
+	app.Spec.PackageVersion = "v1.0.1"
+	app.Spec.Settings = v1alpha1.MakeMappedFields(map[string]any{"replicas": "1", "tier": "silver"})
+
+	target := newAPV(apvNameOf(app), false, nil)
+	target.Status.PackageSchemas = &v1alpha1.PackageVersionStatusSchemas{
+		SettingsSchema: &v1alpha1.PackageSchema{OpenAPIV3Schema: v2SettingsSchema()},
+	}
+
+	response := s.submitVersions("UPDATE", app, oldApp, new(fakePackageManager), newAPV(apvNameOf(oldApp), false, nil), target)
+
+	s.False(response.Allowed)
+	s.Contains(response.Result.Message, "gold tier is sticky")
+}
+
+// TestSettingsEditRunsTransitionRulesWhenRuntimeAdmits: the engine admits any settings while it holds no object of the
+// running version, as after a restart, so the webhook checks the CEL transition rules of an installed version too.
+func (s *applicationValidationHandlerSuite) TestSettingsEditRunsTransitionRulesWhenRuntimeAdmits() {
+	oldApp := newApplication("repo", "pkg", "v1.0.0")
+	oldApp.Spec.Settings = v1alpha1.MakeMappedFields(map[string]any{"replicas": "1", "tier": "gold"})
+	oldApp.Status.CurrentVersion = &v1alpha1.ApplicationStatusVersion{Version: "v1.0.0"}
+	app := oldApp.DeepCopy()
+	app.Spec.Settings = v1alpha1.MakeMappedFields(map[string]any{"replicas": "1", "tier": "silver"})
+
+	running := newAPV(apvNameOf(app), false, nil)
+	running.Status.PackageSchemas = &v1alpha1.PackageVersionStatusSchemas{
+		SettingsSchema: &v1alpha1.PackageSchema{OpenAPIV3Schema: v2SettingsSchema()},
+	}
+
+	response := s.submitVersions("UPDATE", app, oldApp, &fakePackageManager{validateResult: settingscheck.Result{Valid: true}}, running)
+
+	s.False(response.Allowed)
+	s.Contains(response.Result.Message, "gold tier is sticky")
+}
+
 // TestSpecVersionChangeIsValidatedAgainstSpec: a new spec version is checked against its own APV, whatever runs.
 func (s *applicationValidationHandlerSuite) TestSpecVersionChangeIsValidatedAgainstSpec() {
 	app := newApplication("repo", "pkg", "v1.1.0")

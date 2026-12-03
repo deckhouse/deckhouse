@@ -352,6 +352,72 @@ func TestModuleValidationHandlerV2_AutomaticVersion(t *testing.T) {
 	assert.True(t, manager.validateCalled, "the automatic version is installed, so its object validates the settings")
 }
 
+// TestModuleValidationHandlerV2_PendingUpdate covers a settings edit while the automatic update heads to another
+// version: the running version validates the settings, the pending one only warns about them.
+func TestModuleValidationHandlerV2_PendingUpdate(t *testing.T) {
+	const pending = "v1.3.0"
+
+	tests := []struct {
+		name        string
+		settings    map[string]any
+		runtime     settingscheck.Result
+		wantAllowed bool
+		wantMessage string
+		wantWarning string
+	}{
+		{
+			name:        "settings the pending version rejects are admitted with a warning",
+			settings:    map[string]any{"storageClass": "fast"},
+			runtime:     settingscheck.Result{Valid: true},
+			wantAllowed: true,
+			wantWarning: "spec.settings will block the update to v1.3.0",
+		},
+		{
+			name:        "settings both versions accept do not warn",
+			settings:    map[string]any{"replicas": "2"},
+			runtime:     settingscheck.Result{Valid: true},
+			wantAllowed: true,
+		},
+		{
+			name:        "settings the running version rejects are rejected",
+			settings:    map[string]any{"replicas": "2"},
+			runtime:     settingscheck.Result{Valid: false, Message: "replicas out of range"},
+			wantMessage: "replicas out of range",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pendingMPV := newMPV(nil, v2SettingsSchema())
+			pendingMPV.Name = v1alpha1.MakeModulePackageVersionName(v2Repository, v2ModuleName, pending)
+
+			module := newModuleV2(true)
+			module.Status.Update = &v1beta1.ModuleStatusUpdate{AutomaticVersion: pending}
+
+			manager := &fakeModulePackageManager{validateResult: tt.runtime}
+			req := newModuleRequestV2(module.DeepCopy(), nil, tt.settings, nil)
+
+			resp := callHandler(t, newModuleHandlerV2(t, manager, false, newMPV(nil, nil), pendingMPV),
+				newModuleV2AdmissionReview("UPDATE", moduleUser, req, module))
+
+			assertResponse(t, resp, tt.wantAllowed, tt.wantMessage)
+			assert.True(t, manager.validateCalled, "the running version validates the settings")
+
+			if !tt.wantAllowed {
+				return
+			}
+
+			if tt.wantWarning == "" {
+				assert.Empty(t, resp.Warnings)
+				return
+			}
+
+			require.Len(t, resp.Warnings, 1)
+			assert.Contains(t, resp.Warnings[0], tt.wantWarning)
+		})
+	}
+}
+
 // TestModuleValidationHandlerV2_Compatibility covers the gate on a spec.packageVersion change: the rules of every
 // version the engine may leave, or the upgrade.from of the version it is to run.
 func TestModuleValidationHandlerV2_Compatibility(t *testing.T) {
@@ -637,6 +703,13 @@ func TestModuleValidationHandlerV2_Transition(t *testing.T) {
 		},
 		{
 			name:        "a CEL transition rule rejects the change",
+			oldSettings: map[string]any{"replicas": "1", "tier": "gold"},
+			newSettings: map[string]any{"replicas": "1", "tier": "silver"},
+			wantMessage: "gold tier is sticky",
+		},
+		{
+			name:        "installed: the CEL transition rules are checked even when the runtime admits the change",
+			ran:         true,
 			oldSettings: map[string]any{"replicas": "1", "tier": "gold"},
 			newSettings: map[string]any{"replicas": "1", "tier": "silver"},
 			wantMessage: "gold tier is sticky",
