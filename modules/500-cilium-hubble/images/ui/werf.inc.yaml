@@ -18,6 +18,10 @@ git:
 secrets:
 - id: SOURCE_REPO
   value: {{ .SOURCE_REPO }}
+- id: DECKHOUSE_PRIVATE_REPO
+  value: {{ .DECKHOUSE_PRIVATE_REPO }}
+- id: CI_JOB_TOKEN
+  env: CI_JOB_TOKEN
 shell:
   install:
   - git clone --depth 1 --branch v{{ $hubbleUIVersion }} $(cat /run/secrets/SOURCE_REPO)/cilium/hubble-ui.git /src/hubble-ui
@@ -27,7 +31,7 @@ shell:
   # CSE
   - find /src/hubble-ui -mindepth 1 -maxdepth 1 ! -name 'backend' -exec rm -rf {} +
   # also, there is README.md in repo ;)
-  - git clone --depth 1 --branch v{{ $hubbleUIFrontendAssetsVersion }} $(cat /run/secrets/SOURCE_REPO)/cilium/hubble-ui-frontend-assets.git /src/frontend_prebuilt
+  - git clone --depth 1 --branch v{{ $hubbleUIFrontendAssetsVersion }} https://gitlab-ci-token:$(cat /run/secrets/CI_JOB_TOKEN)@$(cat /run/secrets/DECKHOUSE_PRIVATE_REPO)/deckhouse/network/deps/cilium-hubble-ui-frontend.git /src/frontend_prebuilt
   - rm -r /src/frontend_prebuilt/.git
   - mkdir -p /src/server/public
   - mv /src/frontend_prebuilt/static/* /src/server/public

@@ -109,8 +109,12 @@ mount:
 secrets:
 - id: GOPROXY
   value: {{ .GOPROXY }}
-- id: SOURCE_REPO
-  value: {{ .SOURCE_REPO }}
+{{- if $buildWithPreparedCacheAndDeps }}
+- id: DECKHOUSE_PRIVATE_REPO
+  value: {{ .DECKHOUSE_PRIVATE_REPO }}
+- id: CI_JOB_TOKEN
+  env: CI_JOB_TOKEN
+{{- end }}
 shell:
   install:
   - mkdir -p /cilium && mv /src/proxy /cilium/
@@ -127,9 +131,9 @@ shell:
   #
   # cache
 {{- if $buildWithPreparedCacheAndDeps }}
-  - git clone --depth 1 --branch {{ $ciliumProxyCacheRev }} $(cat /run/secrets/SOURCE_REPO)/cilium/proxy-build-cache.git /tmp/bazel-cache
+  - git clone --depth 1 --branch {{ $ciliumProxyCacheRev }} https://gitlab-ci-token:$(cat /run/secrets/CI_JOB_TOKEN)@$(cat /run/secrets/DECKHOUSE_PRIVATE_REPO)/deckhouse/network/deps/cilium-proxy-build-cache.git /tmp/bazel-cache
   - git lfs install
-  - git clone --depth 1 --branch {{ $ciliumProxyDepsRev }} $(cat /run/secrets/SOURCE_REPO)/cilium/proxy-build-deps.git /tmp/bazel-deps
+  - git clone --depth 1 --branch {{ $ciliumProxyDepsRev }} https://gitlab-ci-token:$(cat /run/secrets/CI_JOB_TOKEN)@$(cat /run/secrets/DECKHOUSE_PRIVATE_REPO)/deckhouse/network/deps/cilium-proxy-build-deps.git /tmp/bazel-deps
 {{- else }}
   - mkdir -v -p /tmp/bazel-cache
   - mkdir -v -p /tmp/bazel-deps
