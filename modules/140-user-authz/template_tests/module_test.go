@@ -878,8 +878,10 @@ var _ = Describe("Module :: user-authz :: helm template ::", func() {
 						}
 					}
 				}
-				// Without the module label a use object stays out: a custom use capability of a user keeps
-				// its rights through the deprecated alias only, and the alert names it.
+				// Without the module label a use object stays out, even with heritage: deckhouse: a custom
+				// use capability of a user keeps its rights through the deprecated alias only. The
+				// D8UserAuthzLegacyUseCapability alert names every such object, a module's included, see
+				// the alert_retired_aggregation_label hook.
 				for _, lineage := range []string{"kubernetes", "all"} {
 					custom := map[string]string{
 						"rbac.deckhouse.io/kind":                            "use",
