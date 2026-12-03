@@ -20,12 +20,10 @@ import (
 
 	"k8s.io/apimachinery/pkg/api/equality"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
-	"k8s.io/client-go/util/workqueue"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
-	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/packages/application/status"
@@ -77,7 +75,7 @@ func updateInputChanged() predicate.Funcs {
 				return false
 			}
 
-			return installedVersion(oldApp) != installedVersion(newApp) ||
+			return oldApp.InstalledVersion() != newApp.InstalledVersion() ||
 				conditionFlipped(oldApp, newApp, status.ConditionUpdateInstalled) ||
 				conditionFlipped(oldApp, newApp, status.ConditionReady)
 		},
@@ -88,15 +86,6 @@ func updateInputChanged() predicate.Funcs {
 func conditionFlipped(oldApp, newApp *v1alpha1.Application, condType string) bool {
 	return apimeta.IsStatusConditionTrue(oldApp.Status.Conditions, condType) !=
 		apimeta.IsStatusConditionTrue(newApp.Status.Conditions, condType)
-}
-
-// installedVersion returns status.currentVersion of the application, empty before the first install.
-func installedVersion(app *v1alpha1.Application) string {
-	if app.Status.CurrentVersion == nil {
-		return ""
-	}
-
-	return app.Status.CurrentVersion.Version
 }
 
 // planInputChanged passes an update of a package version that changes the update plan; the installed lists the
@@ -160,29 +149,6 @@ func toUpdateWindows(windows []v1alpha1.ApplicationUpdateWindow) update.Windows 
 	}
 
 	return out
-}
-
-// requeueOnSettingsChange requeues every application whenever the deckhouse update settings change,
-// so the change is merged into the update settings each of them hands to the runtime. The
-// subscription is taken before the controller starts, so a change that lands in between is still
-// pending on its channel.
-func (r *reconciler) requeueOnSettingsChange(changed <-chan struct{}) source.Func {
-	return func(ctx context.Context, queue workqueue.TypedRateLimitingInterface[reconcile.Request]) error {
-		go func() {
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-changed:
-					for _, request := range r.applicationRequests(ctx) {
-						queue.Add(request)
-					}
-				}
-			}
-		}()
-
-		return nil
-	}
 }
 
 // applicationRequests returns a request for every application.

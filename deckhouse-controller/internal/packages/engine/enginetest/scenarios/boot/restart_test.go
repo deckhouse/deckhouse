@@ -361,6 +361,32 @@ func (s *shutdownSuite) TestF6ShutdownDuringRemoval() {
 	s.Empty(k2.Disk.Attached())
 }
 
+// F6, REM-01/REM-05: a removal restored at boot waits for the boot gate. Its uninstall starts the
+// hooks, which read the global values, so nothing of it runs before Global synchronized.
+func (s *shutdownSuite) TestF6RestoredRemovalWaitsForTheBootGate() {
+	k := et.New(s.T(), et.WithGlobal())
+	release := k.Faults.Block("enable-hooks:global")
+
+	bp := enabled(et.Restored(et.Module("m", "v1.0.0"), addonutils.Values{}))
+	bp.Removing = true
+
+	booted := make(chan error, 1)
+
+	go func() { booted <- k.Boot(bp) }()
+
+	k.WaitLog(0, "blocked:enable-hooks:global")
+	s.False(k.WaitFor(quiet, func() bool {
+		return k.Index(0, "hook:m:beforeDeleteHelm") >= 0 || k.Index(0, "delete:m") >= 0
+	}), "the restored removal started before the boot gate")
+
+	release()
+	s.Require().NoError(<-booted)
+
+	k.WaitReport("m", "removed", func(r model.Report) bool { return r.Removed })
+	s.Less(k.Index(0, "enable-hooks:global"), k.Index(0, "hook:m:beforeDeleteHelm"))
+	s.Less(k.Index(0, "hook:m:beforeDeleteHelm"), k.Index(0, "delete:m"))
+}
+
 // F10: the new Current gets its scheduler events only from the package Reconciler's loop, which is
 // blocked in activate while the previous image detaches (up to detachTimeout; erofs holds its
 // mutex during another package's download): the new revision does not run meanwhile.

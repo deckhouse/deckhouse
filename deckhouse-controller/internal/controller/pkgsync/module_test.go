@@ -47,7 +47,7 @@ func TestSyncEmbeddedModules(t *testing.T) {
 
 		module := getModule(t, cl, "echo")
 		assert.Equal(t, "embedded", module.Spec.PackageRepositoryName)
-		assert.Equal(t, "v1.80.0", module.Spec.PackageVersion)
+		assert.Equal(t, v1beta1.EmbeddedModuleVersion, module.Spec.PackageVersion)
 		assert.True(t, module.IsEmbedded(), "the embedded repository identifies embedded modules")
 	})
 
@@ -63,7 +63,7 @@ func TestSyncEmbeddedModules(t *testing.T) {
 
 		module := getModule(t, cl, "global")
 		assert.Equal(t, "embedded", module.Spec.PackageRepositoryName)
-		assert.Equal(t, "v1.80.0", module.Spec.PackageVersion)
+		assert.Equal(t, v1beta1.EmbeddedModuleVersion, module.Spec.PackageVersion)
 		assert.True(t, module.IsEmbedded())
 		assert.Empty(t, module.Spec.ReleaseChannel, "the global module ships in the image, off no channel")
 	})
@@ -104,7 +104,7 @@ func TestSyncEmbeddedModules(t *testing.T) {
 		assert.Equal(t, "echoes back", module.Annotations["en.meta.deckhouse.io/description"])
 	})
 
-	t.Run("a second pass preserves changes to an existing embedded module", func(t *testing.T) {
+	t.Run("a second pass restores the embedded selector of an existing embedded module", func(t *testing.T) {
 		dir := t.TempDir()
 		writeModuleYAML(t, filepath.Join(dir, "900-echo"), "name: echo\n")
 
@@ -117,8 +117,18 @@ func TestSyncEmbeddedModules(t *testing.T) {
 		version := getModule(t, cl, "echo").ResourceVersion
 
 		require.NoError(t, s.sync(ctx))
+		assert.NotEqual(t, version, getModule(t, cl, "echo").ResourceVersion)
+		assert.Equal(t, v1beta1.EmbeddedModuleVersion, getModule(t, cl, "echo").Spec.PackageVersion)
+
+		version = getModule(t, cl, "echo").ResourceVersion
+		require.NoError(t, s.sync(ctx))
 		assert.Equal(t, version, getModule(t, cl, "echo").ResourceVersion)
-		assert.Equal(t, "v1.81.0", getModule(t, cl, "echo").Spec.PackageVersion)
+
+		setDeckhouseVersion(t, "v1.82.0")
+		require.NoError(t, s.sync(ctx))
+		assert.Equal(t, v1beta1.EmbeddedModuleVersion, getModule(t, cl, "echo").Spec.PackageVersion)
+		assert.Equal(t, version, getModule(t, cl, "echo").ResourceVersion)
+		assert.Equal(t, "v1.82.0", getModulePackageVersion(t, cl, "embedded-echo").Spec.PackageVersion)
 	})
 }
 
@@ -215,6 +225,38 @@ func TestSyncModulesFromModuleReleases(t *testing.T) {
 	})
 }
 
+// TestMigrateEmbeddedSelector verifies migration to a concrete external version survives later starts.
+func TestMigrateEmbeddedSelector(t *testing.T) {
+	ctx := context.Background()
+	enabled := true
+	module := &v1beta1.Module{
+		ObjectMeta: metav1.ObjectMeta{Name: "echo"},
+		Spec:       v1beta1.ModuleSpec{PackageRepositoryName: repositoryNameEmbedded, PackageVersion: v1beta1.EmbeddedModuleVersion},
+		Status:     v1beta1.ModuleStatus{Enabled: &enabled, CurrentVersion: &v1beta1.ModuleStatusVersion{Version: "v1.79.0"}},
+	}
+	release := &v1alpha1.DeckhouseRelease{
+		ObjectMeta: metav1.ObjectMeta{Name: "v1.80.0"},
+		Spec:       v1alpha1.DeckhouseReleaseSpec{Version: "v1.80.0", Requirements: map[string]string{"migratedModules": "echo"}},
+	}
+	version := &v1alpha1.ModulePackageVersion{
+		ObjectMeta: metav1.ObjectMeta{Name: "deckhouse-modules-echo-v1.2.3", Labels: map[string]string{
+			v1alpha1.PackageLabelRepository: repositoryNameDeckhouseModules,
+			v1alpha1.PackageLabelPackage:    "echo",
+		}},
+		Spec: v1alpha1.ModulePackageVersionSpec{PackageName: "echo", PackageRepositoryName: repositoryNameDeckhouseModules, PackageVersion: "v1.2.3"},
+	}
+	s, cl := newTestSyncer(t, "v1.80.0", t.TempDir(), module, release, version)
+	require.NoError(t, s.sync(ctx))
+	migrated := getModule(t, cl, "echo")
+	assert.Equal(t, repositoryNameDeckhouseModules, migrated.Spec.PackageRepositoryName)
+	assert.Equal(t, "v1.2.3", migrated.Spec.PackageVersion)
+	assert.Equal(t, "v1.2.3", migrated.InstalledVersion())
+
+	setDeckhouseVersion(t, "v1.81.0")
+	require.NoError(t, s.sync(ctx))
+	assert.Equal(t, migrated.Spec, getModule(t, cl, "echo").Spec)
+}
+
 func TestSyncModulesFromModuleConfig(t *testing.T) {
 	ctx := context.Background()
 
@@ -255,7 +297,7 @@ func TestSyncModulesFromModuleConfig(t *testing.T) {
 			ObjectMeta: metav1.ObjectMeta{Name: "echo"},
 			Spec: v1beta1.ModuleSpec{
 				PackageRepositoryName: repositoryNameEmbedded,
-				PackageVersion:        "v1.80.0",
+				PackageVersion:        v1beta1.EmbeddedModuleVersion,
 				Enabled:               &disabled,
 				SettingsVersion:       2,
 				Settings:              &v1alpha1.MappedFields{Raw: []byte(`{"logLevel":"Info"}`)},
@@ -281,7 +323,7 @@ func TestSyncModulesFromModuleConfig(t *testing.T) {
 			ObjectMeta: metav1.ObjectMeta{Name: "echo"},
 			Spec: v1beta1.ModuleSpec{
 				PackageRepositoryName: repositoryNameEmbedded,
-				PackageVersion:        "v1.80.0",
+				PackageVersion:        v1beta1.EmbeddedModuleVersion,
 				Enabled:               &enabled,
 				SettingsVersion:       2,
 				Maintenance:           "NoResourceReconciliation",
@@ -302,7 +344,7 @@ func TestSyncModulesFromModuleConfig(t *testing.T) {
 			ObjectMeta: metav1.ObjectMeta{Name: "echo"},
 			Spec: v1beta1.ModuleSpec{
 				PackageRepositoryName: repositoryNameEmbedded,
-				PackageVersion:        "v1.80.0",
+				PackageVersion:        v1beta1.EmbeddedModuleVersion,
 				Enabled:               &disabled,
 				SettingsVersion:       1,
 				Settings:              &v1alpha1.MappedFields{Raw: []byte(`{"logLevel":"Info"}`)},
@@ -384,7 +426,7 @@ func TestDeleteUnresolvableModules(t *testing.T) {
 
 		module := getModule(t, cl, "echo")
 		assert.True(t, module.IsEmbedded())
-		assert.Equal(t, "v1.80.0", module.Spec.PackageVersion)
+		assert.Equal(t, v1beta1.EmbeddedModuleVersion, module.Spec.PackageVersion)
 	})
 
 	t.Run("an embedded module is kept", func(t *testing.T) {
@@ -514,7 +556,7 @@ func TestSyncModulesReleaseChannel(t *testing.T) {
 		assert.Empty(t, getModule(t, cl, "echo").Spec.ReleaseChannel, "the image ships it, off no channel")
 	})
 
-	t.Run("the channel and version of an existing embedded module are preserved", func(t *testing.T) {
+	t.Run("an existing embedded module uses the embedded selector and preserves its channel", func(t *testing.T) {
 		existing := &v1beta1.Module{
 			ObjectMeta: metav1.ObjectMeta{Name: "echo"},
 			Spec: v1beta1.ModuleSpec{
@@ -529,7 +571,7 @@ func TestSyncModulesReleaseChannel(t *testing.T) {
 
 		module := getModule(t, cl, "echo")
 		assert.Equal(t, "Stable", module.Spec.ReleaseChannel)
-		assert.Equal(t, "v1.79.0", module.Spec.PackageVersion)
+		assert.Equal(t, v1beta1.EmbeddedModuleVersion, module.Spec.PackageVersion)
 	})
 
 	t.Run("a released module follows the channel of its update policy", func(t *testing.T) {

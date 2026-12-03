@@ -98,7 +98,18 @@ func Arm(t Timer, c Clock, at time.Time) {
 		return
 	}
 
+	if d, ok := t.(deadlineTimer); ok {
+		d.ResetAt(at)
+		return
+	}
+
 	t.Reset(at.Sub(c.Now()))
+}
+
+// deadlineTimer is a Timer armed by the deadline itself: the kit's fake clock, where a test may
+// advance between Arm's Now and Reset and a duration would then lose the fire Reset discards.
+type deadlineTimer interface {
+	ResetAt(at time.Time)
 }
 
 // Succeeded forgets the failure, keeping Initial: the next failure starts from the first delay.

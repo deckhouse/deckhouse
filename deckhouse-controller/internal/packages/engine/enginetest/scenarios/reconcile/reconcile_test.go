@@ -280,3 +280,21 @@ func (s *reconcileSuite) TestDisabledPackageThatRanKeepsWritingItsCheckpoint() {
 	r := k.WaitReport("mod", "a=2 checkpointed", func(r model.Report) bool { return r.Current.AppliedValues["a"] == 2 })
 	s.Equal(r.Current.AcceptedChecksum, r.Current.AppliedChecksum)
 }
+
+// BOOT-14: readiness latches. A settings change makes the graph unconverged for the whole run, and
+// readiness stays true: a live answer would take deckhouse's webhooks off their endpoints each time.
+func (s *reconcileSuite) TestReadinessLatches() {
+	k := s.start()
+	k.Wait("ready", k.Engine.Ready)
+
+	mark := k.Mark()
+	release := k.Faults.Block("upgrade:mod")
+
+	defer release()
+
+	k.ApplyModule(et.WithSettings(et.Module("mod", v1), addonutils.Values{"a": 2}), true)
+	k.WaitLog(mark, "blocked:upgrade:mod")
+	k.Wait("unconverged by the run", func() bool { return !k.Engine.Converged() })
+
+	s.True(k.Engine.Ready(), "readiness went back to false while a run converges")
+}

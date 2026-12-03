@@ -47,7 +47,7 @@ var legacyModuleConditions = []string{
 	v1alpha1.ModuleConditionIsOverridden,
 }
 
-// syncModules migrates deployed modules and creates missing embedded modules on every start.
+// syncModules migrates deployed modules and synchronizes embedded modules on every start.
 func (s *syncer) syncModules(ctx context.Context) error {
 	// the released modules the passes below place; syncModuleConfigs gives them their channel
 	s.placed = make(map[string]bool)
@@ -107,9 +107,7 @@ func (s *syncer) getModuleConfigs(ctx context.Context) (map[string]*v1alpha1.Mod
 // syncGlobalModule writes the Module of the global module, which the image ships at a reserved
 // name and a dir of its own, so nothing is read from disk to name it.
 func (s *syncer) syncGlobalModule(ctx context.Context) error {
-	// every module of one build carries the same version, the one
-	// embeddedPackageVersion reduces the Deckhouse version to
-	embeddedPackageVersion := app.EmbeddedPackageVersion()
+	embeddedPackageVersion := v1beta1.EmbeddedModuleVersion
 
 	if err := s.ensureModule(ctx, packageNameGlobal, repositoryNameEmbedded, embeddedPackageVersion); err != nil {
 		return fmt.Errorf("ensure global module: %w", err)
@@ -166,15 +164,19 @@ func (s *syncer) readEmbeddedModules() ([]string, error) {
 	return modules, nil
 }
 
-// createEmbeddedModules creates the Module of every shipped module the cluster does not carry yet, on
-// the reserved embedded repository, off no channel.
+// createEmbeddedModules creates missing Modules and sets the embedded version selector on existing embedded Modules.
 func (s *syncer) createEmbeddedModules(ctx context.Context, shipped []string) error {
-	// every module of one build carries the same version, the one
-	// embeddedPackageVersion reduces the Deckhouse version to
-	embeddedPackageVersion := app.EmbeddedPackageVersion()
+	embeddedPackageVersion := v1beta1.EmbeddedModuleVersion
 
 	for _, module := range shipped {
-		if err := s.reader.Get(ctx, client.ObjectKey{Name: module}, new(v1beta1.Module)); err == nil {
+		existing := new(v1beta1.Module)
+		if err := s.reader.Get(ctx, client.ObjectKey{Name: module}, existing); err == nil {
+			if existing.IsEmbedded() {
+				if err := s.ensureModule(ctx, module, repositoryNameEmbedded, embeddedPackageVersion); err != nil {
+					return fmt.Errorf("sync embedded module %s: %w", module, err)
+				}
+			}
+
 			continue
 		} else if !apierrors.IsNotFound(err) {
 			return fmt.Errorf("get embedded module %s: %w", module, err)
@@ -290,7 +292,7 @@ func (s *syncer) migrateModule(ctx context.Context, module *v1beta1.Module) erro
 		return fmt.Errorf("get latest version: %w", err)
 	}
 
-	if module.Status.CurrentVersion != nil && module.Status.CurrentVersion.Version != "" {
+	if module.InstalledVersion() != "" {
 		patch := client.MergeFrom(module.DeepCopy())
 		module.Status.CurrentVersion = &v1beta1.ModuleStatusVersion{Version: version}
 		if err := s.writer.Status().Patch(ctx, module, patch); err != nil {

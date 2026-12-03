@@ -513,16 +513,13 @@ func (c *Controller) bootPackages(ctx context.Context, applications []v1alpha1.A
 		}
 
 		boot := engine.BootModule{
-			Name:        module.Name,
-			Embedded:    module.IsEmbedded(),
-			LastApplied: module.Status.LastAppliedConfiguration.Raw,
-			Maintenance: module.Spec.Maintenance,
-			Enabled:     module.Spec.Enabled,
-			Removing:    !module.DeletionTimestamp.IsZero(),
-		}
-
-		if module.Status.CurrentVersion != nil {
-			boot.CurrentVersion = module.Status.CurrentVersion.Version
+			Name:           module.Name,
+			Embedded:       module.IsEmbedded(),
+			CurrentVersion: module.InstalledVersion(),
+			LastApplied:    module.Status.LastAppliedConfiguration.Raw,
+			Maintenance:    module.Spec.Maintenance,
+			Enabled:        module.Spec.Enabled,
+			Removing:       !module.DeletionTimestamp.IsZero(),
 		}
 
 		// the notification already sent for the pending update is not sent again after the restart
@@ -601,7 +598,7 @@ func restorable(module *v1beta1.Module) bool {
 		return true
 	}
 
-	return module.Status.CurrentVersion != nil && module.Status.CurrentVersion.Version != "" && !removedWithoutRestore(module)
+	return module.InstalledVersion() != "" && !removedWithoutRestore(module)
 }
 
 // removedWithoutRestore reports whether a module being deleted is left to the controller's remove,

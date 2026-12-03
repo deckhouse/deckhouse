@@ -32,7 +32,7 @@ import (
 )
 
 // Faults programs the fakes' failures and blocks, keyed by the call's record key (for example
-// "attach:app@v1.0.0", "upgrade:app", "hook:app:BeforeHelm"; see each fake). Safe for concurrent use.
+// "attach:app@v1.0.0", "upgrade:app", "run:app:beforeHelm"; see each fake). Safe for concurrent use.
 type Faults struct {
 	kit *Kit
 
@@ -255,14 +255,17 @@ type Nelm struct {
 	released map[string]string // released is the values checksum of each installed release.
 	drifted  map[string]func()
 	monitors map[string]bool // monitors: name → paused.
+	// namespaces is the namespace of the last "upgrade:<name>" and "delete:<name>".
+	namespaces map[string]string
 }
 
 // Upgrade records "upgrade:<name>" (fault key) and "upgraded:<name>@<version>" on success.
-func (n *Nelm) Upgrade(ctx context.Context, _ string, pkg nelm.Package, applying, drifted func()) error {
+func (n *Nelm) Upgrade(ctx context.Context, namespace string, pkg nelm.Package, applying, drifted func()) error {
 	name := pkg.GetName()
 	sum := pkg.(interface{ GetValuesChecksum() string }).GetValuesChecksum()
 
 	n.mu.Lock()
+	n.namespaces["upgrade:"+name] = namespace
 	changed := n.released[name] != sum
 	n.mu.Unlock()
 
@@ -297,7 +300,11 @@ func (n *Nelm) Upgrade(ctx context.Context, _ string, pkg nelm.Package, applying
 }
 
 // Delete records "delete:<name>"; a missing release is no error.
-func (n *Nelm) Delete(ctx context.Context, _ string, name string) error {
+func (n *Nelm) Delete(ctx context.Context, namespace string, name string) error {
+	n.mu.Lock()
+	n.namespaces["delete:"+name] = namespace
+	n.mu.Unlock()
+
 	if err := n.kit.Faults.hit(ctx, "delete:"+name); err != nil {
 		return err
 	}
@@ -307,6 +314,14 @@ func (n *Nelm) Delete(ctx context.Context, _ string, name string) error {
 	n.mu.Unlock()
 
 	return nil
+}
+
+// Namespace returns the namespace of the last op ("upgrade" or "delete") of name; empty when none.
+func (n *Nelm) Namespace(op, name string) string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	return n.namespaces[op+":"+name]
 }
 
 // HasMonitor reports whether name has a drift monitor.

@@ -23,7 +23,7 @@ metadata:
   resourceVersion: "3"
 spec:
   packageRepositoryName: embedded
-  packageVersion: v1.0.0
+  packageVersion: embedded
   settings:
     highAvailability: true
   settingsVersion: 1

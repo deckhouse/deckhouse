@@ -15,7 +15,7 @@ metadata:
       blockOwnerDeletion: true
 spec:
   packageRepositoryName: embedded
-  packageVersion: v1.0.1
+  packageVersion: embedded
 ---
 apiVersion: deckhouse.io/v1alpha1
 kind: ModulePackageVersion

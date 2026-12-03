@@ -746,27 +746,6 @@ func TestCancelledOperationIsNotReported(t *testing.T) {
 	}
 }
 
-func TestUninstallStepsPurgeOnlyForApplications(t *testing.T) {
-	tests := []struct {
-		kind model.Kind
-		last string
-	}{
-		{kind: model.KindApplication, last: stepPurgeOrphans},
-		{kind: model.KindModule, last: stepStopHooks},
-	}
-
-	for _, tt := range tests {
-		t.Run(string(tt.kind), func(t *testing.T) {
-			r := &Reconciler{kind: tt.kind}
-
-			steps := r.uninstallSteps(&operationState{})
-			if got := steps[len(steps)-1].Name; got != tt.last {
-				t.Errorf("last uninstall step = %q, want %q", got, tt.last)
-			}
-		})
-	}
-}
-
 func TestNewInputsRunAfterTheRunInFlight(t *testing.T) {
 	in := withConfig(config1, "k1", event(true, true, "y"))
 

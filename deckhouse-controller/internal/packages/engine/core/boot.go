@@ -245,7 +245,7 @@ func (e *Engine) restore(ctx context.Context, packages []model.BootPackage) ([]*
 
 			restored[i] = &model.Restored{
 				Revision:      *rev,
-				Configuration: checkpointConfiguration(pkg, latestSettingsVersion(rev.Package)),
+				Configuration: checkpointConfiguration(pkg, rev.Package.LatestSettingsVersion()),
 				Removing:      pkg.Removing,
 				Notified:      pkg.Notified,
 			}
@@ -288,19 +288,4 @@ func checkpointAt(settings *model.Settings, latest int) *model.Settings {
 	at.SchemaVersion = latest
 
 	return &at
-}
-
-// versionedSettings is implemented by objects with a versioned settings schema (modules, applications).
-type versionedSettings interface {
-	LatestSettingsVersion() int
-}
-
-// latestSettingsVersion is obj's latest settings-schema version; 0 for an object without versioned
-// settings.
-func latestSettingsVersion(obj model.Package) int {
-	if v, ok := obj.(versionedSettings); ok {
-		return v.LatestSettingsVersion()
-	}
-
-	return 0
 }

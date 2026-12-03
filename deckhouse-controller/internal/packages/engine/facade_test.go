@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/metrics"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/hooklane"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/nelm"
 	metricsstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
 )
@@ -72,4 +73,41 @@ func TestMaintenanceMetricPreservesOtherNamespaces(t *testing.T) {
 
 	engine.setMaintenanceMetric("shop-b.shop", nelm.Managed)
 	assertNamespaces()
+}
+
+// gaugesRecorder records the gauges set and the groups expired, in order.
+type gaugesRecorder struct {
+	calls []string
+}
+
+func (g *gaugesRecorder) GaugeSet(group, metric string, _ float64, labels map[string]string) {
+	if metric == metrics.HooklaneLength {
+		g.calls = append(g.calls, "set:"+group+"/"+labels[metrics.LabelLane])
+	}
+}
+
+func (g *gaugesRecorder) ExpireGroupMetricByName(group, name string) {
+	if name == metrics.HooklaneLength {
+		g.calls = append(g.calls, "expire:"+group)
+	}
+}
+
+func TestLaneGaugesOfAGoneLaneAreDropped(t *testing.T) {
+	g := new(gaugesRecorder)
+	v1 := []hooklane.Sample{{Package: "m", Lane: "main"}, {Package: "m", Lane: "foo"}, {Package: "n", Lane: "main"}}
+
+	published := publishLaneSamples(g, v1, nil)
+	require.NotContains(t, g.calls, "expire:m", "nothing was published before")
+
+	g.calls = nil
+	published = publishLaneSamples(g, []hooklane.Sample{{Package: "m", Lane: "foo"}, {Package: "m", Lane: "main"}, {Package: "n", Lane: "main"}}, published)
+	require.NotContains(t, g.calls, "expire:m", "the same lanes in another order keep their gauges")
+
+	g.calls = nil
+	published = publishLaneSamples(g, []hooklane.Sample{{Package: "m", Lane: "main"}, {Package: "n", Lane: "main"}}, published)
+	require.Equal(t, []string{"expire:m", "set:m/main", "set:n/main"}, g.calls, "foo is gone: m's gauges are dropped, then set again")
+
+	g.calls = nil
+	publishLaneSamples(g, []hooklane.Sample{{Package: "m", Lane: "main"}}, published)
+	require.Equal(t, []string{"expire:n", "set:m/main"}, g.calls, "a package without lanes loses its gauges")
 }

@@ -103,7 +103,7 @@ func RegisterController(
 			predicate.Or(predicate.GenerationChangedPredicate{}, predicate.AnnotationChangedPredicate{}, updateInputChanged()))).
 		// The update settings of an application take the notification and the blocking on alerts
 		// from the deckhouse ones, so a change of those is merged into every application again.
-		WatchesRawSource(r.requeueOnSettingsChange(deckhouseSettings.SubscribeUpdate())).
+		WatchesRawSource(ctrlutils.RequeueOn(deckhouseSettings.SubscribeUpdate(), r.applicationRequests)).
 		// A new version of the package, or a change of its rules, moves the update plan; a global event filter
 		// would drop these, since status and labels bump no generation.
 		Watches(&v1alpha1.ApplicationPackageVersion{}, handler.EnqueueRequestsFromMapFunc(r.requestsForVersion),
@@ -556,7 +556,7 @@ func Restorable(app *v1alpha1.Application) bool {
 		return true
 	}
 
-	return app.Status.CurrentVersion != nil && app.Status.CurrentVersion.Version != "" && !v1alpha1.IsForceRemoved(app)
+	return app.InstalledVersion() != "" && !v1alpha1.IsForceRemoved(app)
 }
 
 // BootOf is what Boot restores of an installed application: its activated version with its
@@ -574,11 +574,10 @@ func BootOf(ctx context.Context, cli client.Reader, app *v1alpha1.Application) (
 		Removing:         !app.DeletionTimestamp.IsZero(),
 	}
 
-	if app.Status.CurrentVersion == nil || app.Status.CurrentVersion.Version == "" {
+	boot.CurrentVersion = app.InstalledVersion()
+	if boot.CurrentVersion == "" {
 		return boot, nil
 	}
-
-	boot.CurrentVersion = app.Status.CurrentVersion.Version
 
 	if u := app.Status.Update; u != nil && u.Notified != nil {
 		boot.Notified = model.Notified{Version: u.Notified.Version, At: u.Notified.Time.Time}

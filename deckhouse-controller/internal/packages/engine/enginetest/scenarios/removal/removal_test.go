@@ -389,11 +389,24 @@ func (s *removalSuite) TestE3RemoveUnknownDeletesByName() {
 	s.Equal(-1, k.Index(0, "hook:ghost:beforeDeleteHelm"), "no deletion hooks without a Current")
 }
 
-// E3: the by-name delete uses the release namespace of the kind (the fake nelm does not record
-// namespaces, so the namespace function remove.go calls is checked directly).
+// E3: a release is upgraded and deleted in the namespace of its kind, the application's own, the
+// module's the modules namespace; the by-name delete without a Current too.
 func (s *removalSuite) TestE3ReleaseNamespaceByKind() {
-	s.Equal(et.ModulesNamespace, model.ReleaseNamespace(model.KindModule, mod, et.ModulesNamespace))
-	s.Equal("ns", model.ReleaseNamespace(model.KindApplication, "ns.app", et.ModulesNamespace))
+	k := et.New(s.T())
+	k.MustBoot()
+
+	app := et.App("ns", "app", v1)
+	k.Engine.Apply(app)
+	k.WaitReport(app.Name, "installed", func(r model.Report) bool { return et.Running(r, v1) })
+	s.Equal("ns", k.Nelm.Namespace("upgrade", app.Name))
+
+	k.Engine.Remove(app.Name, model.KindApplication)
+	k.WaitReport(app.Name, "removed", removed)
+	s.Equal("ns", k.Nelm.Namespace("delete", app.Name))
+
+	k.Engine.Remove("ghost", model.KindModule)
+	k.WaitReport("ghost", "removed by name", removed)
+	s.Equal(et.ModulesNamespace, k.Nelm.Namespace("delete", "ghost"))
 }
 
 // E3: a package that was never activated (its preparation keeps failing) is removed by name.

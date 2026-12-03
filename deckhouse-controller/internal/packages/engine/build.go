@@ -19,6 +19,8 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -363,7 +365,7 @@ func (e *Engine) runSink() {
 	lanes := time.NewTicker(lanesPeriod)
 	defer lanes.Stop()
 
-	lanePackages := make(map[string]struct{})
+	lanePackages := make(map[string]string)
 
 	for {
 		select {
@@ -392,20 +394,30 @@ func packageGauges(metricStorage metricsstorage.Storage) metrics.PackageGauges {
 	return metricStorage.Grouped()
 }
 
-// publishLanes writes the gauges of every hook lane and drops those of the packages in published
-// that no longer have lanes; it returns the packages that have them now.
-func (e *Engine) publishLanes(published map[string]struct{}) map[string]struct{} {
+// publishLanes writes the gauges of every hook lane; published and the result map each package
+// with gauges to its lanes (publishedLanes).
+func (e *Engine) publishLanes(published map[string]string) map[string]string {
 	gauges := packageGauges(e.metrics)
 	if gauges == nil {
 		return published
 	}
 
-	samples := e.hookRouter.Samples()
-	current := make(map[string]struct{}, len(published))
+	return publishLaneSamples(gauges, e.hookRouter.Samples(), published)
+}
+
+// publishLaneSamples writes the gauges of samples. A package whose lanes changed since published,
+// as a new revision with other queues, or that has none now loses its gauges first: they are set
+// only per lane, so a gone lane's would stay with its last value.
+func publishLaneSamples(gauges metrics.PackageGauges, samples []hooklane.Sample, published map[string]string) map[string]string {
+	current := publishedLanes(samples)
+
+	for name, lanes := range published {
+		if current[name] != lanes {
+			metrics.ExpireHooklane(gauges, name)
+		}
+	}
 
 	for _, s := range samples {
-		current[s.Package] = struct{}{}
-
 		metrics.SetHooklaneLength(gauges, s.Package, s.Lane, s.Length)
 
 		for _, state := range hooklane.States() {
@@ -413,11 +425,21 @@ func (e *Engine) publishLanes(published map[string]struct{}) map[string]struct{}
 		}
 	}
 
-	for name := range published {
-		if _, ok := current[name]; !ok {
-			metrics.ExpireHooklane(gauges, name)
-		}
+	return current
+}
+
+// publishedLanes maps each package of samples to its sorted lane names, joined.
+func publishedLanes(samples []hooklane.Sample) map[string]string {
+	byPackage := make(map[string][]string)
+	for _, s := range samples {
+		byPackage[s.Package] = append(byPackage[s.Package], s.Lane)
 	}
 
-	return current
+	res := make(map[string]string, len(byPackage))
+	for name, lanes := range byPackage {
+		slices.Sort(lanes)
+		res[name] = strings.Join(lanes, "\x00")
+	}
+
+	return res
 }

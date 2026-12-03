@@ -198,6 +198,20 @@ func (t *fakeTimer) Reset(d time.Duration) bool {
 	return was
 }
 
+// ResetAt arms t at at, which retry.Arm prefers to Reset: the deadline is the one the owner
+// decided, however far a test advanced since; a passed one fires at once.
+func (t *fakeTimer) ResetAt(at time.Time) {
+	c := t.clock
+
+	c.mu.Lock()
+	t.drain()
+	c.armed[t] = at
+	c.fireLocked()
+	c.mu.Unlock()
+
+	c.onArm()
+}
+
 func (t *fakeTimer) Stop() bool {
 	c := t.clock
 

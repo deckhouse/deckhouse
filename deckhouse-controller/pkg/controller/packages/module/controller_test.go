@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -563,7 +564,17 @@ func TestCommitFailureLeavesTheRuntimeAheadOfTheAPI(t *testing.T) {
 }
 
 func TestReconcileWaitsForInit(t *testing.T) {
-	cl := seedFakeClient(t, "successful-reconcile.yaml", interceptor.Funcs{})
+	var reads atomic.Int32
+
+	cl := seedFakeClient(t, "successful-reconcile.yaml", interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if _, ok := obj.(*v1beta1.Module); ok && key.Name == moduleName {
+				reads.Add(1)
+			}
+
+			return c.Get(ctx, key, obj, opts...)
+		},
+	})
 
 	init := new(sync.WaitGroup)
 	init.Add(1)
@@ -581,13 +592,8 @@ func TestReconcileWaitsForInit(t *testing.T) {
 
 	// Reconciling before the engine has booted would hand the module over
 	// to a manager that cannot place it yet.
-	select {
-	case <-done:
-		require.Fail(t, "the reconcile must block until init is done")
-	default:
-	}
-
-	assert.Empty(t, manager.updated, "nothing reaches the manager before init is done")
+	assert.Never(t, func() bool { return reads.Load() > 0 }, 200*time.Millisecond, 10*time.Millisecond,
+		"the reconcile must not read the module before init is done")
 
 	init.Done()
 
@@ -597,6 +603,7 @@ func TestReconcileWaitsForInit(t *testing.T) {
 		require.Fail(t, "the reconcile must return once init is done")
 	}
 
+	assert.Positive(t, reads.Load())
 	assert.Len(t, manager.updated, 1)
 }
 

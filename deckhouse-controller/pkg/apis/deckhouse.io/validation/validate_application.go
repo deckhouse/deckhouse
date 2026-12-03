@@ -146,13 +146,13 @@ func validateApplicationDelete(ctx context.Context, cli client.Client, review *k
 	}
 
 	// an application that never ran has nothing to disable
-	running := app.Status.CurrentVersion
-	if running == nil || running.Version == "" {
+	running := app.InstalledVersion()
+	if running == "" {
 		return allowResult(nil)
 	}
 
 	apv := new(v1alpha1.ApplicationPackageVersion)
-	apvName := v1alpha1.MakeApplicationPackageVersionName(app.Spec.PackageRepositoryName, app.Spec.PackageName, running.Version)
+	apvName := v1alpha1.MakeApplicationPackageVersionName(app.Spec.PackageRepositoryName, app.Spec.PackageName, running)
 	if err := cli.Get(ctx, client.ObjectKey{Name: apvName}, apv); err != nil {
 		if apierrors.IsNotFound(err) {
 			return allowResult(nil)
@@ -192,25 +192,18 @@ type admission struct {
 
 // newAdmission decides what the request is validated against.
 func newAdmission(app, oldApp *v1alpha1.Application) admission {
-	adm := admission{
+	running := app.InstalledVersion()
+	versionChanged := oldApp == nil || specVersionChanged(app, oldApp)
+	version, pending := checkedVersions(versionChanged, running, app.TargetVersion())
+
+	return admission{
 		app:            app,
 		oldApp:         oldApp,
-		version:        app.TargetVersion(),
-		versionChanged: oldApp == nil || specVersionChanged(app, oldApp),
+		version:        version,
+		pending:        pending,
+		installed:      running != "" && running == version,
+		versionChanged: versionChanged,
 	}
-
-	running := app.Status.CurrentVersion
-	if !adm.versionChanged && running != nil && running.Version != "" {
-		if running.Version != adm.version {
-			adm.pending = adm.version
-		}
-
-		adm.version = running.Version
-	}
-
-	adm.installed = running != nil && running.Version == adm.version
-
-	return adm
 }
 
 // validateAppAgainstApv validates the request against the package version it admits: the settings, and on a create
@@ -246,7 +239,7 @@ func validateAppAgainstApv(ctx context.Context, cli client.Client, manager packa
 
 	// Only a spec version change is gated, so the controller's own patches never trip it; nothing is installed on create.
 	if adm.oldApp != nil && adm.oldApp.Spec.PackageVersion != app.Spec.PackageVersion {
-		left := leftVersions(runningVersion(app), adm.oldApp.TargetVersion())
+		left := leftVersions(app.InstalledVersion(), adm.oldApp.TargetVersion())
 		if err := checkVersionCompatibility(ctx, left, adm.version, metadata.Compatibility, previousRules(cli, adm.oldApp)); err != nil {
 			return nil, err
 		}
@@ -287,15 +280,6 @@ func pendingAppUpdateWarnings(ctx context.Context, cli client.Client, adm admiss
 	}
 
 	return pendingUpdateWarnings(app.Spec.PackageName, adm.pending, apv.Status.PackageSchemas, app.Spec.SettingsVersion, app.Spec.Settings.GetMap())
-}
-
-// runningVersion returns status.currentVersion of the application, empty before the first install.
-func runningVersion(app *v1alpha1.Application) string {
-	if app.Status.CurrentVersion == nil {
-		return ""
-	}
-
-	return app.Status.CurrentVersion.Version
 }
 
 // previousRules reads the rules of a version the request leaves, from the repository the previous spec named.

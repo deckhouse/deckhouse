@@ -21,12 +21,10 @@ import (
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
-	"k8s.io/client-go/util/workqueue"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
-	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/app"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
@@ -125,7 +123,7 @@ func updateInputChanged() predicate.Funcs {
 				return false
 			}
 
-			return installedVersion(oldModule) != installedVersion(newModule) ||
+			return oldModule.InstalledVersion() != newModule.InstalledVersion() ||
 				conditionFlipped(oldModule, newModule, status.ConditionUpdateInstalled) ||
 				conditionFlipped(oldModule, newModule, status.ConditionReady)
 		},
@@ -136,15 +134,6 @@ func updateInputChanged() predicate.Funcs {
 func conditionFlipped(oldModule, newModule *v1beta1.Module, condType string) bool {
 	return apimeta.IsStatusConditionTrue(oldModule.Status.Conditions, condType) !=
 		apimeta.IsStatusConditionTrue(newModule.Status.Conditions, condType)
-}
-
-// installedVersion returns status.currentVersion of the module, empty before the first install.
-func installedVersion(module *v1beta1.Module) string {
-	if module.Status.CurrentVersion == nil {
-		return ""
-	}
-
-	return module.Status.CurrentVersion.Version
 }
 
 // planInputChanged passes an update of a package version that changes the update plan; the used flag the controller
@@ -221,28 +210,6 @@ func (r *reconciler) requestForModule(ctx context.Context, name, repository stri
 	}
 
 	return []reconcile.Request{{NamespacedName: client.ObjectKey{Name: name}}}
-}
-
-// requeueOnSettingsChange requeues every module whenever the deckhouse update settings or release channel change, so
-// a module without its own ones follows them. The subscription is taken before the controller starts, so a change
-// that lands in between is still pending on its channel.
-func (r *reconciler) requeueOnSettingsChange(changed <-chan struct{}) source.Func {
-	return func(ctx context.Context, queue workqueue.TypedRateLimitingInterface[reconcile.Request]) error {
-		go func() {
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-changed:
-					for _, request := range r.moduleRequests(ctx) {
-						queue.Add(request)
-					}
-				}
-			}
-		}()
-
-		return nil
-	}
 }
 
 // moduleRequests returns a request for every module.

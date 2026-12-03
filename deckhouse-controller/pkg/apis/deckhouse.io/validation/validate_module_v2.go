@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/Masterminds/semver/v3"
 	"github.com/flant/addon-operator/pkg/values/validation"
 	kwhhttp "github.com/slok/kubewebhook/v2/pkg/http"
 	kwhmodel "github.com/slok/kubewebhook/v2/pkg/model"
@@ -122,6 +123,10 @@ func (v *moduleValidatorV2) validate(ctx context.Context, review *kwhmodel.Admis
 		return allowResult(nil)
 	}
 
+	if err := validateModuleVersion(module); err != nil {
+		return rejectResult(err.Error())
+	}
+
 	var oldModule *v1beta1.Module
 	if review.Operation == kwhmodel.OperationUpdate {
 		oldModule = new(v1beta1.Module)
@@ -134,7 +139,10 @@ func (v *moduleValidatorV2) validate(ctx context.Context, review *kwhmodel.Admis
 		return res, err
 	}
 
-	at, pending := checkedVersions(module, oldModule)
+	// a dev build has no package version, so the target one stands for it; an embedded module runs one version
+	running := module.InstalledVersion()
+	at, pending := checkedVersions(versionChanged(module, oldModule) || registry.IsDevVersion(running) || module.IsEmbedded(),
+		running, module.TargetVersion())
 
 	// unlike a ModuleConfig, a Module names its version, so a version that does not exist is the user's mistake
 	version, reason, err := v.versionFor(ctx, module, at)
@@ -159,6 +167,23 @@ func (v *moduleValidatorV2) validate(ctx context.Context, review *kwhmodel.Admis
 	}
 
 	return allowResult(warnings)
+}
+
+// validateModuleVersion checks the embedded selector or the external package's semantic version.
+func validateModuleVersion(module *v1beta1.Module) error {
+	if module.IsEmbedded() {
+		if module.Spec.PackageVersion != v1beta1.EmbeddedModuleVersion {
+			return fmt.Errorf("spec.packageVersion must be %q for embedded modules", v1beta1.EmbeddedModuleVersion)
+		}
+
+		return nil
+	}
+
+	if _, err := semver.NewVersion(module.Spec.PackageVersion); err != nil {
+		return fmt.Errorf("spec.packageVersion must be a semantic version: %w", err)
+	}
+
+	return nil
 }
 
 // validateDelete runs the control-plane-manager guards and the disable confirmation.
@@ -220,29 +245,6 @@ func (v *moduleValidatorV2) validateDeleteGuards(ctx context.Context, module *v1
 	return v.shared.validateControlPlaneManagerClusterDomainDelete(ctx, settings)
 }
 
-// checkedVersions returns the version a request is validated at and the one it only warns about. A create or a version
-// change is validated at the version the engine runs the Module at (Module.TargetVersion). A settings edit reaches the
-// running version now, so it is validated there, and the automatic update's version, when another one, only warns:
-// the settings reach it once it is installed. A dev build has no package version, so the target one stands for it.
-func checkedVersions(module, oldModule *v1beta1.Module) (string, string) {
-	target := module.TargetVersion()
-
-	var running string
-	if module.Status.CurrentVersion != nil {
-		running = module.Status.CurrentVersion.Version
-	}
-
-	if versionChanged(module, oldModule) || running == "" || registry.IsDevVersion(running) || module.IsEmbedded() {
-		return target, ""
-	}
-
-	if running == target {
-		return running, ""
-	}
-
-	return running, target
-}
-
 // versionChanged reports a create or a change of the version spec names (repository or version).
 func versionChanged(module, oldModule *v1beta1.Module) bool {
 	return oldModule == nil ||
@@ -281,9 +283,14 @@ type moduleTarget struct {
 // installed reports whether the selected version is activated (it may not have run yet), so its
 // object can convert older settings.
 func (t *moduleTarget) installed() bool {
-	current := t.module.Status.CurrentVersion
+	current := t.module.InstalledVersion()
 
-	return current != nil && current.Version != "" && current.Version == t.at
+	version := t.at
+	if t.module.IsEmbedded() {
+		version = t.version.Spec.PackageVersion
+	}
+
+	return current != "" && current == version
 }
 
 // dev reports whether the activated version is a dev build (registry.DevVersion): no package version
@@ -473,12 +480,7 @@ func (v *moduleValidatorV2) validateVersionChange(ctx context.Context, target *m
 		rules = target.version.Status.PackageMetadata.Compatibility
 	}
 
-	var running string
-	if module.Status.CurrentVersion != nil {
-		running = module.Status.CurrentVersion.Version
-	}
-
-	left := leftVersions(running, oldModule.TargetVersion())
+	left := leftVersions(module.InstalledVersion(), oldModule.TargetVersion())
 	if err := checkVersionCompatibility(ctx, left, target.at, rules, v.previousRules(oldModule)); err != nil {
 		return rejectResult(fmt.Sprintf("the '%s' module: %v", module.Name, err))
 	}

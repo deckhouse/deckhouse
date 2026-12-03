@@ -136,7 +136,8 @@ func New(t testing.TB, opts ...Option) *Kit {
 	k.Faults = &Faults{kit: k, errs: make(map[string]*fault)}
 	k.Disk = &Disk{kit: k, attached: make(map[string]int)}
 	k.Loader = &Loader{kit: k, specs: make(map[string]Spec), objects: make(map[string][]*Package)}
-	k.Nelm = &Nelm{kit: k, released: make(map[string]string), drifted: make(map[string]func()), monitors: make(map[string]bool)}
+	k.Nelm = &Nelm{kit: k, released: make(map[string]string), drifted: make(map[string]func()), monitors: make(map[string]bool),
+		namespaces: make(map[string]string)}
 	k.Hooks = &Hooks{
 		kit: k, changed: make(map[string]func()), active: make(map[string]hooklane.Object),
 		settingsErr: make(map[string]error), writes: make(map[string]map[string]any),

@@ -25,7 +25,7 @@ spec:
   enabled: true
   maintenance: NoResourceReconciliation
   packageRepositoryName: embedded
-  packageVersion: v1.0.1
+  packageVersion: embedded
   settings:
     replicas: 2
   settingsVersion: 1

@@ -13,7 +13,7 @@ metadata:
       blockOwnerDeletion: true
 spec:
   packageRepositoryName: embedded
-  packageVersion: v1.0.1
+  packageVersion: embedded
   settingsVersion: 1
   maintenance: NoResourceReconciliation
   enabled: true

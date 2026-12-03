@@ -104,7 +104,7 @@ func RegisterController(
 		For(&v1beta1.Module{}, builder.WithPredicates(
 			predicate.Or(predicate.GenerationChangedPredicate{}, predicate.AnnotationChangedPredicate{}, updateInputChanged()))).
 		// A module without its own update settings or channel follows the deckhouse ones.
-		WatchesRawSource(r.requeueOnSettingsChange(deckhouseSettings.SubscribeUpdate())).
+		WatchesRawSource(ctrlutils.RequeueOn(deckhouseSettings.SubscribeUpdate(), r.moduleRequests)).
 		// A new version of the package, or a change of its rules, moves the update plan; a global event filter
 		// would drop these, since status and labels bump no generation.
 		Watches(&v1alpha1.ModulePackageVersion{}, handler.EnqueueRequestsFromMapFunc(r.requestForVersion),
@@ -403,7 +403,7 @@ func (r *reconciler) handleEmbedded(ctx context.Context, module, original *v1bet
 
 	// relink drops the downloaded version a module the image started shipping after it had
 	// already been released still points at.
-	if err := r.relink(ctx, module, pkg, mpv, module.Spec.PackageVersion); err != nil {
+	if err := r.relink(ctx, module, pkg, mpv, mpv.Spec.PackageVersion); err != nil {
 		logger.Error("failed to relink the module", log.Err(err))
 		return err
 	}
@@ -436,7 +436,7 @@ func (r *reconciler) handleGlobal(ctx context.Context, module, original *v1beta1
 		return err
 	}
 
-	if err := r.relink(ctx, module, pkg, mpv, module.Spec.PackageVersion); err != nil {
+	if err := r.relink(ctx, module, pkg, mpv, mpv.Spec.PackageVersion); err != nil {
 		logger.Error("failed to relink the module", log.Err(err))
 		return err
 	}

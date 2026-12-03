@@ -6,7 +6,7 @@ metadata:
     modules.deckhouse.io/embedded: "true"
 spec:
   packageRepositoryName: embedded
-  packageVersion: v1.0.0
+  packageVersion: embedded
   settingsVersion: 1
   settings:
     highAvailability: true

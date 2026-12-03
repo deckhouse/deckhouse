@@ -71,6 +71,9 @@ type Package interface {
 	ApplySettings(settingsVersion int, settings addonutils.Values) error
 	// GetSettings returns the effective settings: stored settings merged with the schema defaults.
 	GetSettings() addonutils.Values
+	// LatestSettingsVersion is the latest version of the settings schema; Boot restores the
+	// checkpoint at it.
+	LatestSettingsVersion() int
 	SetMaintenance(state nelm.MaintenanceState)
 	// GetValuesChecksum is the checksum of the values hooks and templates see.
 	GetValuesChecksum() string

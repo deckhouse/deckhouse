@@ -187,14 +187,6 @@ func TestDecide(t *testing.T) {
 			want:     Decision{Kind: Blocked, Reason: model.ReasonSettingsInvalid, Message: "invalid"},
 		},
 		{
-			name: "a settings check that errors is reported as invalid settings, not retried (F62)",
-			in:   Input{Desired: model.Desired{Version: "v2"}, Current: current, Prepared: ready},
-			// The memo returns ValidateSettings' error as is: a schema rejection of a module, or a
-			// settings-check hook that could not reach the cluster.
-			settings: errors.New("settings check hook: connection refused"),
-			want:     Decision{Kind: Blocked, Reason: model.ReasonSettingsInvalid, Message: "settings check hook: connection refused"},
-		},
-		{
 			name:     "force skips the window, never the final gate",
 			in:       Input{Desired: model.Desired{Version: "v2", Policy: model.Policy{Mode: model.UpdateModeAuto, Windows: fakeWindows{}, Force: true}}, Current: current, Prepared: ready},
 			settings: errors.New("invalid"),

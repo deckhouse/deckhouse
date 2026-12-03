@@ -490,6 +490,15 @@ func (a *Application) ApplyNow() bool {
 	return version != "" && version == a.TargetVersion()
 }
 
+// InstalledVersion returns status.currentVersion, the version activated last; empty before the first activation.
+func (a *Application) InstalledVersion() string {
+	if a.Status.CurrentVersion == nil {
+		return ""
+	}
+
+	return a.Status.CurrentVersion.Version
+}
+
 // TargetVersion returns the version the engine runs: in Auto and AutoPatch modes the newer of spec.packageVersion
 // and status.update.automaticVersion, otherwise spec.packageVersion.
 func (a *Application) TargetVersion() string {

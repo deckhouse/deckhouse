@@ -429,7 +429,12 @@ func (s *lanesSuite) TestStopWaitsForTheRunInFlight() {
 	s.Require().True(s.calls.wait(func([]string) bool { return strings.Contains(s.logs.String(), "stop waits for a hook in flight") }))
 	s.Contains(s.logs.String(), "stuck")
 
-	s.Empty(stopped, "the stop waits for the hook")
+	select {
+	case <-stopped:
+		s.Fail("the stop returned before the hook")
+	default:
+	}
+
 	s.NotContains(s.calls.list(), "disable-hooks", "no controller is cleared under a running hook")
 
 	close(block.release)

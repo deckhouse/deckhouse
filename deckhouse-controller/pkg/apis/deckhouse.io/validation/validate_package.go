@@ -52,6 +52,22 @@ func leftVersions(running, heading string) []string {
 	return []string{running, heading}
 }
 
+// checkedVersions returns the version a request is validated at and the one it only warns about. A create or a version
+// change (changed) is validated at target, the version the engine runs the package at (TargetVersion). A settings
+// edit reaches the running version now, so it is validated there, and target, when another one, only warns: the
+// settings reach it once it is installed.
+func checkedVersions(changed bool, running, target string) (string, string) {
+	if changed || running == "" {
+		return target, ""
+	}
+
+	if running == target {
+		return running, ""
+	}
+
+	return running, target
+}
+
 // checkVersionCompatibility gates a move to wanted by the rules of every version left, in either direction; an
 // upgrade to a version whose rules, target, set upgrade.from is gated by that constraint instead, as the automatic
 // update is.

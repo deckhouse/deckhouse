@@ -25,6 +25,9 @@ import (
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
 )
 
+// EmbeddedModuleVersion selects the module shipped in the running Deckhouse image.
+const EmbeddedModuleVersion = "embedded"
+
 const (
 	ModuleResource = "modules"
 	ModuleKind     = "Module"
@@ -333,8 +336,16 @@ func (m *Module) ApplyNow() bool {
 	return version != "" && version == m.TargetVersion()
 }
 
-// TargetVersion returns the version the engine runs: the newer of spec.packageVersion and
-// status.update.automaticVersion. The updater keeps automaticVersion empty in the Manual mode.
+// InstalledVersion returns status.currentVersion, the version activated last; empty before the first activation.
+func (m *Module) InstalledVersion() string {
+	if m.Status.CurrentVersion == nil {
+		return ""
+	}
+
+	return m.Status.CurrentVersion.Version
+}
+
+// TargetVersion returns the requested version or embedded selector, considering newer automatic versions.
 func (m *Module) TargetVersion() string {
 	if m.Status.Update == nil {
 		return m.Spec.PackageVersion
