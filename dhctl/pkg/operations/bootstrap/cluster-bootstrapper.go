@@ -57,6 +57,7 @@ import (
 	"github.com/deckhouse/deckhouse/dhctl/pkg/operations/converge/lock"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/operations/phases"
 	preflight "github.com/deckhouse/deckhouse/dhctl/pkg/preflight"
+	"github.com/deckhouse/deckhouse/dhctl/pkg/preflight/checks"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/preflight/suites"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/state"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/state/cache"
@@ -948,6 +949,15 @@ func (b *ClusterBootstrapper) bootstrapPreflight(ctx context.Context, bctx *boot
 	// cache written by the installer it is meant to catch.
 	preflightRunner.SetCacheSalt(fmt.Sprintf("%s-%s-%s",
 		bctx.configHash, b.Options.BuildInfo.AppVersion, b.Options.BuildInfo.AppEdition))
+	// The checks a bootstrap's own work makes fail are remembered per machine, so that a run
+	// interrupted after it started on the node can be resumed with the same command. Asked only
+	// when such a check runs, which is after the node is reachable.
+	if b.SSHProviderInitializer != nil {
+		initializer := b.SSHProviderInitializer
+		preflightRunner.SetNodeIdentity(checks.NodeHostKeysIdentity(func(ctx context.Context) (libcon.Interface, error) {
+			return checks.ResolveNodeInterface(ctx, initializer)
+		}))
+	}
 	preflightRunner.DisableChecks(b.Options.Preflight.DisabledChecks()...)
 	preflightRunner.SetFailFast(b.Options.Preflight.FailFast)
 	preflightRunner.SetSkippedAll(b.Options.Preflight.SkipAll)

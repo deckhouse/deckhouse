@@ -76,5 +76,7 @@ func Ports(sshProviderInitializer *providerinitializer.SSHProviderInitializer, g
 		Retry:       check.RetryPolicy(),
 		Timeout:     preflight.NodeCheckTimeout,
 		Run:         preflight.Detailless(check.Run),
+		// Passes on this machine are remembered: see preflight.Check.CacheableOnNode.
+		CacheableOnNode: true,
 	}
 }

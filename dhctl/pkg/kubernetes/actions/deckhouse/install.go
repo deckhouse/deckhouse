@@ -659,81 +659,48 @@ func getInstallDataTasks(kubeCl *client.KubernetesClient, data map[string]string
 	}
 }
 
+// getRegistryConfigTasks creates the registry secrets Deckhouse starts with, and leaves the ones that
+// are already there as they are.
+//
+// Left without building them at all, not merely without writing them: both are built from the PKI in
+// `d8-system/registry-init`, and that secret does not outlive the first start of the registry module,
+// whose cleanup hook removes it once it owns the cluster. A bootstrap interrupted after that — while
+// it was waiting for Deckhouse to become ready, say — and run again found both secrets in place and
+// still stopped at "get PKI: secrets \"registry-init\" not found", for data it was going to throw
+// away: an existing secret was never overwritten here. It is the module's now.
 func getRegistryConfigTasks(ctx context.Context, kubeCl *client.KubernetesClient, cfg registry.Config) ([]actions.ManifestTask, error) {
 	tasks := []actions.ManifestTask{}
-	deckhouseRegistrySecretData, err := cfg.
-		Manifest().
-		DeckhouseRegistrySecretData(
-			func() (registry.PKI, error) {
-				return registry.GetPKI(ctx, kubeCl)
-			},
-		)
+
+	deckhouseRegistryExists, err := secretExists(ctx, kubeCl, "d8-system", "deckhouse-registry")
 	if err != nil {
-		return nil, fmt.Errorf("create deckhouse registry secret data: %w", err)
+		return nil, err
 	}
 
-	tasks = append(tasks, actions.ManifestTask{
-		Name: `Secret "deckhouse-registry"`,
-		Manifest: func() any {
-			return manifests.DeckhouseRegistrySecret(deckhouseRegistrySecretData)
-		},
-		CreateFunc: func(ctx context.Context, manifest any) error {
-			_, err = kubeCl.
-				CoreV1().Secrets("d8-system").
-				Create(ctx, manifest.(*apiv1.Secret), metav1.CreateOptions{})
-
-			if err != nil && apierrors.IsAlreadyExists(err) {
-				dhlog.FromContext(ctx).InfoContext(ctx, "Already exists. Skip!")
-				return nil
-			}
-			return err
-		},
-		UpdateFunc: func(ctx context.Context, manifest any) error {
-			_, err := kubeCl.
-				CoreV1().Secrets("d8-system").
-				Update(ctx, manifest.(*apiv1.Secret), metav1.UpdateOptions{})
-
-			return err
-		},
-	})
-
-	isExist, registryBashibleConfigSecretData, err := cfg.
-		Manifest().
-		RegistryBashibleConfigSecretData(
-			func() (registry.PKI, error) {
-				return registry.GetPKI(ctx, kubeCl)
-			},
-		)
+	registryBashibleConfigExists, err := secretExists(ctx, kubeCl, "d8-system", "registry-bashible-config")
 	if err != nil {
-		return nil, fmt.Errorf("create registry bashible config secret data: %w", err)
+		return nil, err
 	}
 
-	if isExist {
-		tasks = append(tasks, actions.ManifestTask{
-			Name: `Secret "registry-bashible-config"`,
-			Manifest: func() any {
-				return manifests.RegistryBashibleConfigSecret(registryBashibleConfigSecretData)
-			},
-			CreateFunc: func(ctx context.Context, manifest any) error {
-				_, err = kubeCl.
-					CoreV1().Secrets("d8-system").
-					Create(ctx, manifest.(*apiv1.Secret), metav1.CreateOptions{})
+	if deckhouseRegistryExists {
+		dhlog.FromContext(ctx).InfoContext(ctx, `Secret "deckhouse-registry" already exists. Skip!`)
+	} else {
+		task, err := deckhouseRegistrySecretTask(ctx, kubeCl, cfg)
+		if err != nil {
+			return nil, err
+		}
+		tasks = append(tasks, task)
+	}
 
-				if err != nil && apierrors.IsAlreadyExists(err) {
-					dhlog.FromContext(ctx).InfoContext(ctx, "Already exists. Skip!")
-					return nil
-				}
-
-				return err
-			},
-			UpdateFunc: func(ctx context.Context, manifest any) error {
-				_, err := kubeCl.
-					CoreV1().Secrets("d8-system").
-					Update(ctx, manifest.(*apiv1.Secret), metav1.UpdateOptions{})
-
-				return err
-			},
-		})
+	if registryBashibleConfigExists {
+		dhlog.FromContext(ctx).InfoContext(ctx, `Secret "registry-bashible-config" already exists. Skip!`)
+	} else {
+		task, ok, err := registryBashibleConfigSecretTask(ctx, kubeCl, cfg)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			tasks = append(tasks, task)
+		}
 	}
 
 	if publish, data := cfg.Manifest().ImageAddressData(); publish {
@@ -766,6 +733,105 @@ func getRegistryConfigTasks(ctx context.Context, kubeCl *client.KubernetesClient
 	}
 
 	return tasks, nil
+}
+
+// deckhouseRegistrySecretTask builds the `deckhouse-registry` secret of a cluster that has none yet.
+func deckhouseRegistrySecretTask(ctx context.Context, kubeCl *client.KubernetesClient, cfg registry.Config) (actions.ManifestTask, error) {
+	deckhouseRegistrySecretData, err := cfg.
+		Manifest().
+		DeckhouseRegistrySecretData(
+			func() (registry.PKI, error) {
+				return registry.GetPKI(ctx, kubeCl)
+			},
+		)
+	if err != nil {
+		return actions.ManifestTask{}, fmt.Errorf("create deckhouse registry secret data: %w", err)
+	}
+
+	return actions.ManifestTask{
+		Name: `Secret "deckhouse-registry"`,
+		Manifest: func() any {
+			return manifests.DeckhouseRegistrySecret(deckhouseRegistrySecretData)
+		},
+		CreateFunc: func(ctx context.Context, manifest any) error {
+			_, err := kubeCl.
+				CoreV1().Secrets("d8-system").
+				Create(ctx, manifest.(*apiv1.Secret), metav1.CreateOptions{})
+
+			if err != nil && apierrors.IsAlreadyExists(err) {
+				dhlog.FromContext(ctx).InfoContext(ctx, "Already exists. Skip!")
+				return nil
+			}
+			return err
+		},
+		UpdateFunc: func(ctx context.Context, manifest any) error {
+			_, err := kubeCl.
+				CoreV1().Secrets("d8-system").
+				Update(ctx, manifest.(*apiv1.Secret), metav1.UpdateOptions{})
+
+			return err
+		},
+	}, nil
+}
+
+// registryBashibleConfigSecretTask builds the `registry-bashible-config` secret of a cluster that has
+// none yet. The bool is false where the configuration has no such secret at all.
+func registryBashibleConfigSecretTask(ctx context.Context, kubeCl *client.KubernetesClient, cfg registry.Config) (actions.ManifestTask, bool, error) {
+	isExist, registryBashibleConfigSecretData, err := cfg.
+		Manifest().
+		RegistryBashibleConfigSecretData(
+			func() (registry.PKI, error) {
+				return registry.GetPKI(ctx, kubeCl)
+			},
+		)
+	if err != nil {
+		return actions.ManifestTask{}, false, fmt.Errorf("create registry bashible config secret data: %w", err)
+	}
+
+	if !isExist {
+		return actions.ManifestTask{}, false, nil
+	}
+
+	return actions.ManifestTask{
+		Name: `Secret "registry-bashible-config"`,
+		Manifest: func() any {
+			return manifests.RegistryBashibleConfigSecret(registryBashibleConfigSecretData)
+		},
+		CreateFunc: func(ctx context.Context, manifest any) error {
+			_, err := kubeCl.
+				CoreV1().Secrets("d8-system").
+				Create(ctx, manifest.(*apiv1.Secret), metav1.CreateOptions{})
+
+			if err != nil && apierrors.IsAlreadyExists(err) {
+				dhlog.FromContext(ctx).InfoContext(ctx, "Already exists. Skip!")
+				return nil
+			}
+
+			return err
+		},
+		UpdateFunc: func(ctx context.Context, manifest any) error {
+			_, err := kubeCl.
+				CoreV1().Secrets("d8-system").
+				Update(ctx, manifest.(*apiv1.Secret), metav1.UpdateOptions{})
+
+			return err
+		},
+	}, true, nil
+}
+
+// secretExists reports whether a secret is in the cluster. Any answer but found or not found is an
+// error, so that a failed request is not taken for a missing secret and overwritten from data the
+// bootstrap no longer has.
+func secretExists(ctx context.Context, kubeCl *client.KubernetesClient, namespace, name string) (bool, error) {
+	_, err := kubeCl.CoreV1().Secrets(namespace).Get(ctx, name, metav1.GetOptions{})
+	switch {
+	case err == nil:
+		return true, nil
+	case apierrors.IsNotFound(err):
+		return false, nil
+	default:
+		return false, fmt.Errorf("get secret '%s/%s': %w", namespace, name, err)
+	}
 }
 
 func getTFStateTasks(kubeCl *client.KubernetesClient, cfg *config.DeckhouseInstaller) []actions.ManifestTask {
