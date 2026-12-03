@@ -171,7 +171,33 @@ resources:
 
 {% endofftopic %}
 
-{% offtopic title="Do not log any operations in <code>d8-upmeter</code> namespace." %}
+{% offtopic title="Log changes to log-shipper and security-events-manager configuration in <code>d8-upmeter</code> at Metadata level." %}
+
+```yaml
+level: Metadata
+verbs:
+  - create
+  - update
+  - patch
+  - delete
+  - deletecollection
+resources:
+  - group: deckhouse.io
+    resources:
+      - podloggingconfigs
+  - group: security.deckhouse.io
+    resources:
+      - podsecurityeventshippers
+      - securityeventloggingtransformationrules
+namespaces:
+  - d8-upmeter
+omitStages:
+  - RequestReceived
+```
+
+{% endofftopic %}
+
+{% offtopic title="Do not log remaining operations in <code>d8-upmeter</code> namespace." %}
 
 ```yaml
 level: None
@@ -626,7 +652,7 @@ namespaces:
 
 {% endofftopic %}
 
-{% offtopic title="Log create/update/patch/delete operations for ModuleConfig resources." %}
+{% offtopic title="Log create/update/patch/delete/deletecollection operations for ModuleConfig resources." %}
 
 ```yaml
 level: Metadata
@@ -635,6 +661,7 @@ verbs:
   - update
   - patch
   - delete
+  - deletecollection
 resources:
   - group: deckhouse.io
     resources:
@@ -673,6 +700,44 @@ resources:
   - group: deckhouse.io
     resources:
       - groups
+omitStages:
+  - RequestReceived
+```
+
+{% endofftopic %}
+
+{% offtopic title="Log writes to Deckhouse release, module pull override, log-shipper, and security-events-manager resources at Metadata level." %}
+
+```yaml
+level: Metadata
+verbs:
+  - create
+  - update
+  - patch
+  - delete
+  - deletecollection
+resources:
+  - group: deckhouse.io
+    resources:
+      - modulereleases
+      - modulereleases/status
+      - deckhousereleases
+      - deckhousereleases/status
+      - modulepulloverrides
+      - clusterloggingconfigs
+      - clusterlogdestinations
+      - podloggingconfigs
+  - group: security.deckhouse.io
+    resources:
+      - clustersecurityeventconfigs
+      - clustersecurityeventdestinations
+      - clustersecurityeventshippers
+      - podsecurityeventshippers
+      - securityeventdefinitions
+      - clustersecurityeventalertrules
+      - clustersecurityeventenrichmentplugins
+      - clustersecurityeventloggingtransformationrules
+      - securityeventloggingtransformationrules
 omitStages:
   - RequestReceived
 ```
@@ -765,12 +830,33 @@ rules:
         resources:
           - upmeterhookprobes
 
-  # 8: Do not log any operations in `d8-upmeter` namespace.
+  # 8: Log changes to log-shipper and security-events-manager configuration in `d8-upmeter` at Metadata level.
+  - level: Metadata
+    verbs:
+      - create
+      - update
+      - patch
+      - delete
+      - deletecollection
+    resources:
+      - group: deckhouse.io
+        resources:
+          - podloggingconfigs
+      - group: security.deckhouse.io
+        resources:
+          - podsecurityeventshippers
+          - securityeventloggingtransformationrules
+    namespaces:
+      - d8-upmeter
+    omitStages:
+      - RequestReceived
+
+  # 9: Do not log remaining operations in `d8-upmeter` namespace.
   - level: None
     namespaces:
       - d8-upmeter
 
-  # 9: Do not log ingress-nginx leader election updates in ConfigMaps.
+  # 10: Do not log ingress-nginx leader election updates in ConfigMaps.
   - level: None
     users:
       - system:serviceaccount:d8-ingress-nginx:ingress-nginx
@@ -782,7 +868,7 @@ rules:
     namespaces:
       - d8-ingress-nginx
 
-  # 10: Do not log dex health-check create/delete operations on `AuthRequest` resources.
+  # 11: Do not log dex health-check create/delete operations on `AuthRequest` resources.
   - level: None
     users:
       - system:serviceaccount:d8-user-authn:dex
@@ -796,7 +882,7 @@ rules:
     namespaces:
       - d8-user-authn
 
-  # 11: Log create and delete operations for Node resources with request/response payload.
+  # 12: Log create and delete operations for Node resources with request/response payload.
   - level: RequestResponse
     verbs:
       - create
@@ -805,13 +891,13 @@ rules:
       - resources:
           - nodes
 
-  # 12: Log kubectl logs requests (pods/log) at Metadata level.
+  # 13: Log kubectl logs requests (pods/log) at Metadata level.
   - level: Metadata
     resources:
       - resources:
           - pods/log
 
-  # 13: Log create/update/patch/delete operations from system service accounts (`kube-system`, `d8-*`).
+  # 14: Log create/update/patch/delete operations from system service accounts (`kube-system`, `d8-*`).
   - level: Metadata
     users:
       - system:serviceaccount:d8-cert-manager:cainjector
@@ -934,7 +1020,7 @@ rules:
     omitStages:
       - RequestReceived
 
-  # 14: Log create/update/patch/delete operations for Pod resources.
+  # 15: Log create/update/patch/delete operations for Pod resources.
   - level: Request
     verbs:
       - create
@@ -947,7 +1033,7 @@ rules:
     omitStages:
       - RequestReceived
 
-  # 15: Log Pod status updates from kubelet (pods/status) with the request body to capture container terminations and their reasons.
+  # 16: Log Pod status updates from kubelet (pods/status) with the request body to capture container terminations and their reasons.
   - level: Request
     userGroups:
       - system:nodes
@@ -960,7 +1046,7 @@ rules:
     omitStages:
       - RequestReceived
 
-  # 16: Log create/update/patch/delete operations in system namespaces (`kube-system`, `d8-*`).
+  # 17: Log create/update/patch/delete operations in system namespaces (`kube-system`, `d8-*`).
   - level: Metadata
     verbs:
       - create
@@ -1005,12 +1091,12 @@ rules:
     omitStages:
       - RequestReceived
 
-  # 17: Log all LIST operations in all namespaces.
+  # 18: Log all LIST operations in all namespaces.
   - level: Metadata
     verbs:
       - list
 
-  # 18: Log create and delete operations for ServiceAccount resources.
+  # 19: Log create and delete operations for ServiceAccount resources.
   - level: Metadata
     verbs:
       - create
@@ -1021,7 +1107,7 @@ rules:
     omitStages:
       - RequestReceived
 
-  # 19: Log create/update/delete/patch operations for Role and ClusterRole resources.
+  # 20: Log create/update/delete/patch operations for Role and ClusterRole resources.
   - level: Request
     verbs:
       - create
@@ -1036,7 +1122,7 @@ rules:
     omitStages:
       - RequestReceived
 
-  # 20: Log create/update/delete operations for ClusterRoleBinding resources.
+  # 21: Log create/update/delete operations for ClusterRoleBinding resources.
   - level: Request
     verbs:
       - create
@@ -1049,7 +1135,7 @@ rules:
     omitStages:
       - RequestReceived
 
-  # 21: Log exec, attach and ephemeral container related pod subresource operations.
+  # 22: Log exec, attach and ephemeral container related pod subresource operations.
   - level: Request
     verbs:
       - get
@@ -1063,7 +1149,7 @@ rules:
     omitStages:
       - RequestReceived
 
-  # 22: Log creation of VirtualMachineOperation resources with request/response payload.
+  # 23: Log creation of VirtualMachineOperation resources with request/response payload.
   - level: RequestResponse
     verbs:
       - create
@@ -1072,7 +1158,7 @@ rules:
         resources:
           - virtualmachineoperations
 
-  # 23: Log create/update/patch/delete operations for virtualization.deckhouse.io resources.
+  # 24: Log create/update/patch/delete operations for virtualization.deckhouse.io resources.
   - level: Metadata
     verbs:
       - create
@@ -1082,7 +1168,7 @@ rules:
     resources:
       - group: virtualization.deckhouse.io
 
-  # 24: Log update/patch operations for internal virtualization subresources.
+  # 25: Log update/patch operations for internal virtualization subresources.
   - level: Metadata
     verbs:
       - update
@@ -1092,14 +1178,14 @@ rules:
         resources:
           - internalvirtualizationvirtualmachineinstances
 
-  # 25: Log GET operations for subresources.virtualization.deckhouse.io API group.
+  # 26: Log GET operations for subresources.virtualization.deckhouse.io API group.
   - level: Metadata
     verbs:
       - get
     resources:
       - group: subresources.virtualization.deckhouse.io
 
-  # 26: Log create/update/patch/delete operations for `Pod` resources.
+  # 27: Log create/update/patch/delete operations for `Pod` resources.
   - level: Metadata
     verbs:
       - create
@@ -1110,7 +1196,7 @@ rules:
       - resources:
           - pods
 
-  # 27: Log create/update/patch/delete operations in `d8-virtualization` namespace.
+  # 28: Log create/update/patch/delete operations in `d8-virtualization` namespace.
   - level: Metadata
     verbs:
       - create
@@ -1120,13 +1206,14 @@ rules:
     namespaces:
       - d8-virtualization
 
-  # 28: Log create/update/patch/delete operations for ModuleConfig resources.
+  # 29: Log create/update/patch/delete/deletecollection operations for ModuleConfig resources.
   - level: Metadata
     verbs:
       - create
       - update
       - patch
       - delete
+      - deletecollection
     resources:
       - group: deckhouse.io
         resources:
@@ -1135,7 +1222,7 @@ rules:
   ############
   # User-defined rules from secret kube-system/audit-policy are inserted here
   ############
-  # 29: Log create operations for UserOperation resources.
+  # 30: Log create operations for UserOperation resources.
   - level: Metadata
     verbs:
       - create
@@ -1146,7 +1233,7 @@ rules:
     omitStages:
       - RequestReceived
 
-  # 30: Log create/update/patch/delete/deletecollection operations for Group resources.
+  # 31: Log create/update/patch/delete/deletecollection operations for Group resources.
   - level: Metadata
     verbs:
       - create
@@ -1161,12 +1248,45 @@ rules:
     omitStages:
       - RequestReceived
 
-  # 31: Do not log requests from authenticated users.
+  # 32: Log writes to Deckhouse release, module pull override, log-shipper, and security-events-manager resources at Metadata level.
+  - level: Metadata
+    verbs:
+      - create
+      - update
+      - patch
+      - delete
+      - deletecollection
+    resources:
+      - group: deckhouse.io
+        resources:
+          - modulereleases
+          - modulereleases/status
+          - deckhousereleases
+          - deckhousereleases/status
+          - modulepulloverrides
+          - clusterloggingconfigs
+          - clusterlogdestinations
+          - podloggingconfigs
+      - group: security.deckhouse.io
+        resources:
+          - clustersecurityeventconfigs
+          - clustersecurityeventdestinations
+          - clustersecurityeventshippers
+          - podsecurityeventshippers
+          - securityeventdefinitions
+          - clustersecurityeventalertrules
+          - clustersecurityeventenrichmentplugins
+          - clustersecurityeventloggingtransformationrules
+          - securityeventloggingtransformationrules
+    omitStages:
+      - RequestReceived
+
+  # 33: Do not log requests from authenticated users.
   - level: None
     userGroups:
       - system:authenticated
 
-  # 32: Log all remaining (unauthenticated) requests at Metadata level.
+  # 34: Log all remaining (unauthenticated) requests at Metadata level.
   - level: Metadata
 
 ```

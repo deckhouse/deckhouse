@@ -28,7 +28,8 @@ Kubernetes поддерживает настройку аудита через �
 - Не логировать ресурсы VerticalPodAutoscalerCheckpoints.
 - Не логировать PATCH-операции `VerticalPodAutoscaler` от recommender.
 - Не логировать ресурсы UpmeterHookProbes.
-- Не логировать любые операции в неймспейсе `d8-upmeter`.
+- Логировать изменения конфигурации log-shipper и security-events-manager в неймспейсе `d8-upmeter` на уровне Metadata.
+- Не логировать остальные операции в неймспейсе `d8-upmeter`.
 - Не логировать обновления ConfigMap ingress-nginx для выборов лидера.
 - Не логировать операции create/delete `AuthRequest` от health-check dex.
 - Логировать операции create/delete для ресурсов Node с телом запроса/ответа.
@@ -48,9 +49,10 @@ Kubernetes поддерживает настройку аудита через �
 - Логировать GET-операции для API-группы subresources.virtualization.deckhouse.io.
 - Логировать операции create/update/patch/delete для ресурсов `Pod`.
 - Логировать операции create/update/patch/delete в неймспейсе `d8-virtualization`.
-- Логировать операции create/update/patch/delete для ресурсов ModuleConfig.
+- Логировать операции create/update/patch/delete/deletecollection для ресурсов ModuleConfig.
 - Логировать операции create для ресурсов UserOperation.
 - Логировать операции create/update/patch/delete/deletecollection для ресурсов Group.
+- Логировать изменения релизов Deckhouse, переопределений загрузки модулей, ресурсов log-shipper и security-events-manager на уровне Metadata.
 - Не логировать запросы аутентифицированных пользователей.
 - Логировать все оставшиеся (неаутентифицированные) запросы на уровне Metadata.
 

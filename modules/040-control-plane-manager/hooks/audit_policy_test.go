@@ -484,6 +484,82 @@ rules:
 		})
 	})
 
+	It("logs platform configuration writes and release status updates without request bodies", func() {
+		f.ValuesSet("controlPlaneManager.apiserver.basicAuditPolicyEnabled", true)
+		f.BindingContexts.Set(f.KubeStateSet(""))
+		f.RunHook()
+		Expect(f).To(ExecuteSuccessfully())
+
+		data, err := base64.StdEncoding.DecodeString(f.ValuesGet("controlPlaneManager.internal.auditPolicy").String())
+		Expect(err).NotTo(HaveOccurred())
+		policy, err := auditpolicy.LoadPolicyFromBytes(data)
+		Expect(err).NotTo(HaveOccurred())
+		evaluator := auditpolicy.NewPolicyRuleEvaluator(policy)
+		attrs := authorizer.AttributesRecord{
+			User:            &user.DefaultInfo{Name: "admin", Groups: []string{"system:authenticated"}},
+			ResourceRequest: true,
+		}
+		for _, tc := range []struct {
+			group, resource, subresource, verb string
+			level                              auditinternal.Level
+		}{
+			{"deckhouse.io", "moduleconfigs", "", "patch", auditinternal.LevelMetadata},
+			{"deckhouse.io", "modulepulloverrides", "", "patch", auditinternal.LevelMetadata},
+			{"deckhouse.io", "modulereleases", "", "patch", auditinternal.LevelMetadata},
+			{"deckhouse.io", "modulereleases", "status", "update", auditinternal.LevelMetadata},
+			{"deckhouse.io", "deckhousereleases", "status", "patch", auditinternal.LevelMetadata},
+			{"deckhouse.io", "clusterloggingconfigs", "", "deletecollection", auditinternal.LevelMetadata},
+			{"deckhouse.io", "clusterlogdestinations", "", "patch", auditinternal.LevelMetadata},
+			{"deckhouse.io", "podloggingconfigs", "", "create", auditinternal.LevelMetadata},
+			{"security.deckhouse.io", "clustersecurityeventdestinations", "", "patch", auditinternal.LevelMetadata},
+			{"security.deckhouse.io", "securityeventdefinitions", "", "delete", auditinternal.LevelMetadata},
+			{"security.deckhouse.io", "securityeventdefinitions", "status", "update", auditinternal.LevelNone},
+			{"security.deckhouse.io", "securityevents", "", "create", auditinternal.LevelNone},
+		} {
+			attrs.APIGroup, attrs.Resource, attrs.Subresource, attrs.Verb = tc.group, tc.resource, tc.subresource, tc.verb
+			Expect(evaluator.EvaluatePolicyRule(attrs).Level).To(Equal(tc.level), "%s %s/%s/%s", tc.verb, tc.group, tc.resource, tc.subresource)
+		}
+		attrs.Namespace, attrs.Verb, attrs.Subresource = "d8-upmeter", "patch", ""
+		attrs.APIGroup, attrs.Resource = "deckhouse.io", "podloggingconfigs"
+		Expect(evaluator.EvaluatePolicyRule(attrs).Level).To(Equal(auditinternal.LevelMetadata))
+		attrs.APIGroup = "security.deckhouse.io"
+		for _, resource := range []string{"podsecurityeventshippers", "securityeventloggingtransformationrules"} {
+			attrs.Resource = resource
+			Expect(evaluator.EvaluatePolicyRule(attrs).Level).To(Equal(auditinternal.LevelMetadata), resource)
+		}
+		attrs.APIGroup, attrs.Resource = "", "pods"
+		Expect(evaluator.EvaluatePolicyRule(attrs).Level).To(Equal(auditinternal.LevelNone))
+	})
+
+	It("protects ModuleConfig collection responses from a custom body-level rule", func() {
+		f.ValuesSet("controlPlaneManager.apiserver.basicAuditPolicyEnabled", true)
+		f.ValuesSet("controlPlaneManager.apiserver.auditPolicyEnabled", true)
+		f.BindingContexts.Set(f.KubeStateSet(policySecret(`
+apiVersion: audit.k8s.io/v1
+kind: Policy
+rules:
+- level: RequestResponse
+  verbs: [deletecollection]
+  resources:
+  - group: deckhouse.io
+    resources: [moduleconfigs]
+`)))
+		f.RunHook()
+		Expect(f).To(ExecuteSuccessfully())
+		data, err := base64.StdEncoding.DecodeString(f.ValuesGet("controlPlaneManager.internal.auditPolicy").String())
+		Expect(err).NotTo(HaveOccurred())
+		policy, err := auditpolicy.LoadPolicyFromBytes(data)
+		Expect(err).NotTo(HaveOccurred())
+		attrs := authorizer.AttributesRecord{
+			User:            &user.DefaultInfo{Name: "admin", Groups: []string{"system:authenticated"}},
+			ResourceRequest: true,
+			Verb:            "deletecollection",
+			APIGroup:        "deckhouse.io",
+			Resource:        "moduleconfigs",
+		}
+		Expect(auditpolicy.NewPolicyRuleEvaluator(policy).EvaluatePolicyRule(attrs).Level).To(Equal(auditinternal.LevelMetadata))
+	})
+
 	It("must have RU/EN descriptions for all built-in audit policy rules", func() {
 		rules, err := BuiltInAuditPolicyRulesForDocumentation()
 		Expect(err).ToNot(HaveOccurred())
