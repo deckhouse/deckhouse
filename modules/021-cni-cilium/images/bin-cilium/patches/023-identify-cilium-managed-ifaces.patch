@@ -1,0 +1,218 @@
+diff --git a/cilium-health/launch/endpoint.go b/cilium-health/launch/endpoint.go
+index a6fd4dde09..08213f6863 100644
+--- a/cilium-health/launch/endpoint.go
++++ b/cilium-health/launch/endpoint.go
+@@ -298,6 +298,9 @@ func LaunchAsEndpoint(baseCtx context.Context,
+ 	}
+ 
+ 	if err := ns.Do(func() error {
++		if err := connector.MarkOwned(epIfaceName); err != nil {
++			log.WithError(err).WithField(logfields.Interface, epIfaceName).Warn("Unable to mark health interface as Cilium-owned")
++		}
+ 		return configureHealthInterface(epIfaceName, ip4Address, ip6Address)
+ 	}); err != nil {
+ 		return nil, fmt.Errorf("failed configure health interface %q: %w", epIfaceName, err)
+diff --git a/pkg/datapath/connector/add.go b/pkg/datapath/connector/add.go
+index 6510456bec..2c0220e708 100644
+--- a/pkg/datapath/connector/add.go
++++ b/pkg/datapath/connector/add.go
+@@ -6,9 +6,12 @@ package connector
+ import (
+ 	"crypto/sha256"
+ 	"fmt"
++	"slices"
+ 
++	"github.com/vishvananda/netlink"
+ 	"golang.org/x/sys/unix"
+ 
++	"github.com/cilium/cilium/pkg/datapath/link"
+ 	"github.com/cilium/cilium/pkg/datapath/linux/sysctl"
+ 	"github.com/cilium/cilium/pkg/logging"
+ 	"github.com/cilium/cilium/pkg/logging/logfields"
+@@ -21,8 +24,30 @@ const (
+ 	HostInterfacePrefix = "lxc"
+ 	// temporaryInterfacePrefix is the temporary interface prefix while setting up libNetwork interface.
+ 	temporaryInterfacePrefix = "tmp"
++	// ciliumCNIAltName is the alternative interface name set on the peer (pod-side)
++	// end of every veth/netkit pair created by Cilium. Used to identify
++	// Cilium-owned interfaces.
++	ciliumCNIAltName = "cilium_cni"
+ )
+ 
++// IsCiliumManagedLink returns true if the link was created by Cilium, identified
++// by the presence of the CniAltName(ifname) altname attribute.
++func IsCiliumManagedLink(link netlink.Link) bool {
++	return slices.Contains(link.Attrs().AltNames, CniAltName(link.Attrs().Name))
++}
++
++// CniAltName returns the altname for this `ifName`
++func CniAltName(ifName string) string {
++	return fmt.Sprintf("%s:%s", ciliumCNIAltName, ifName)
++}
++
++// MarkOwned sets the altname on the interface to mark it as Cilium-owned.
++// Errors are non-fatal — if the kernel doesn't support altnames, the caller
++// should log and continue.
++func MarkOwned(ifName string) error {
++	return link.AddAltName(ifName, CniAltName(ifName))
++}
++
+ // Endpoint2IfName returns the host interface name for the given endpointID.
+ func Endpoint2IfName(endpointID string) string {
+ 	sum := fmt.Sprintf("%x", sha256.Sum256([]byte(endpointID)))
+diff --git a/pkg/datapath/link/link.go b/pkg/datapath/link/link.go
+index feb9c2d135..9ed1347cff 100644
+--- a/pkg/datapath/link/link.go
++++ b/pkg/datapath/link/link.go
+@@ -59,6 +59,15 @@ func Rename(curName, newName string) error {
+ 	return netlink.LinkSetName(link, newName)
+ }
+ 
++// AddAltName adds an alternative name to the link identified by linkName.
++func AddAltName(linkName, altName string) error {
++	link, err := safenetlink.LinkByName(linkName)
++	if err != nil {
++		return err
++	}
++	return netlink.LinkAddAltName(link, altName)
++}
++
+ func GetHardwareAddr(ifName string) (mac.MAC, error) {
+ 	iface, err := safenetlink.LinkByName(ifName)
+ 	if err != nil {
+diff --git a/pkg/mtu/endpoint_updater.go b/pkg/mtu/endpoint_updater.go
+index 0ecad63385..616553ae12 100644
+--- a/pkg/mtu/endpoint_updater.go
++++ b/pkg/mtu/endpoint_updater.go
+@@ -281,7 +281,7 @@ func (emu *endpointUpdater) updateEndpoints(routeMTUs []RouteMTU) error {
+ 	return errors.Join(errs...)
+ }
+ 
+-// This hook updates the MTU of the default route and MTU of every veth and netkit interface
++// This hook updates the MTU of Cilium-managed veth and netkit interfaces and their default routes.
+ func defaultRouteHook(routeMTUs []RouteMTU) error {
+ 	defaultRouteMTU, err := defaultRoute(routeMTUs)
+ 	if err != nil {
+@@ -296,6 +296,9 @@ func defaultRouteHook(routeMTUs []RouteMTU) error {
+ 	for _, link := range links {
+ 		switch link.Type() {
+ 		case "veth", "netkit":
++			if !connector.IsCiliumManagedLink(link) {
++				continue
++			}
+ 		default:
+ 			continue
+ 		}
+diff --git a/pkg/mtu/endpoint_updater_test.go b/pkg/mtu/endpoint_updater_test.go
+new file mode 100644
+index 0000000000..953064abf1
+--- /dev/null
++++ b/pkg/mtu/endpoint_updater_test.go
+@@ -0,0 +1,90 @@
++// SPDX-License-Identifier: Apache-2.0
++// Copyright Authors of Cilium
++
++package mtu
++
++import (
++	"net"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++	"github.com/vishvananda/netlink"
++
++	"github.com/cilium/cilium/pkg/datapath/connector"
++	"github.com/cilium/cilium/pkg/datapath/linux/safenetlink"
++	"github.com/cilium/cilium/pkg/testutils"
++)
++
++// TestPrivilegedDefaultRouteHookOnlyUpdatesCiliumLinks verifies that
++// defaultRouteHook only sets the MTU on veth interfaces that were created
++// by Cilium (identified via the cilium_cni altname), and leaves interfaces
++// created by other CNI plugins untouched.
++func TestPrivilegedDefaultRouteHookOnlyUpdatesCiliumLinks(t *testing.T) {
++	testutils.PrivilegedTest(t)
++
++	const (
++		initMTU = 1500
++		newMTU  = 1400
++	)
++
++	// Create a Cilium-managed veth pair (host side: cilium-h, peer side: cilium-p).
++	ciliumVeth := &netlink.Veth{
++		LinkAttrs: netlink.LinkAttrs{
++			Name:   "test-cilium-h",
++			TxQLen: 1000,
++		},
++		PeerName: "test-cilium-p",
++	}
++	require.NoError(t, netlink.LinkAdd(ciliumVeth))
++	defer netlink.LinkDel(ciliumVeth)
++
++	// Set initial MTU on the cilium peer.
++	ciliumPeer, err := safenetlink.LinkByName("test-cilium-p")
++	require.NoError(t, err)
++	require.NoError(t, netlink.LinkSetMTU(ciliumPeer, initMTU))
++
++	// Mark the peer as Cilium-owned by adding the altname.
++	require.NoError(t, netlink.LinkAddAltName(ciliumPeer, connector.CniAltName("test-cilium-p")))
++
++	// Create a plain veth pair NOT owned by Cilium (simulates another CNI plugin).
++	otherVeth := &netlink.Veth{
++		LinkAttrs: netlink.LinkAttrs{
++			Name:   "test-other-h",
++			TxQLen: 1000,
++		},
++		PeerName:         "test-other-p",
++		PeerHardwareAddr: net.HardwareAddr{0x02, 0x00, 0x00, 0x00, 0x00, 0x01},
++	}
++	require.NoError(t, netlink.LinkAdd(otherVeth))
++	defer netlink.LinkDel(otherVeth)
++
++	otherPeer, err := safenetlink.LinkByName("test-other-p")
++	require.NoError(t, err)
++	require.NoError(t, netlink.LinkSetMTU(otherPeer, initMTU))
++	// No altname set — this is not a Cilium interface.
++
++	// Build a minimal RouteMTU list that defaultRouteHook will use.
++	routeMTUs := []RouteMTU{
++		{
++			Prefix:    DefaultPrefixV4,
++			DeviceMTU: initMTU,
++			RouteMTU:  newMTU,
++		},
++	}
++
++	// Run the hook.
++	err = defaultRouteHook(routeMTUs)
++	require.NoError(t, err)
++
++	// The Cilium peer's MTU should have been updated.
++	updatedCiliumPeer, err := safenetlink.LinkByName("test-cilium-p")
++	require.NoError(t, err)
++	require.Equal(t, newMTU, updatedCiliumPeer.Attrs().MTU,
++		"expected Cilium-managed peer MTU to be updated to %d", newMTU)
++
++	// The other CNI plugin's peer MTU should be unchanged.
++	updatedOtherPeer, err := safenetlink.LinkByName("test-other-p")
++	require.NoError(t, err)
++	require.Equal(t, initMTU, updatedOtherPeer.Attrs().MTU,
++		"expected non-Cilium peer MTU to remain at %d", initMTU)
++}
+diff --git a/plugins/cilium-cni/cmd/cmd.go b/plugins/cilium-cni/cmd/cmd.go
+index 2dc6cb95c1..1950cf24a0 100644
+--- a/plugins/cilium-cni/cmd/cmd.go
++++ b/plugins/cilium-cni/cmd/cmd.go
+@@ -653,6 +653,12 @@ func (cmd *Cmd) Add(args *skel.CmdArgs) (err error) {
+ 			}
+ 		}
+ 
++		if err := ns.Do(func() error {
++			return connector.MarkOwned(epConf.IfName())
++		}); err != nil {
++			logger.WithError(err).WithField(logfields.Interface, epConf.IfName()).Warn("Unable to mark interface as Cilium-owned")
++		}
++
+ 		var (
+ 			ipConfig *cniTypesV1.IPConfig
+ 			routes   []*cniTypes.Route
