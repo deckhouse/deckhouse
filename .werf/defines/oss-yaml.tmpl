@@ -62,6 +62,86 @@ Avoid using Helm-only helpers like `toYaml` here.
   {{- end -}}
 {{- end -}}
 
+{{- define "oss_yaml_filter_versions_by_k8s" -}}
+  {{- $versions := index . 0 -}}
+  {{- $ctx := index . 1 -}}
+  {{- $k8sVersionMap := dict -}}
+  {{- $filterK8s := false -}}
+  {{- if and $ctx.CandiVersionMap (hasKey $ctx.CandiVersionMap "k8s") -}}
+    {{- $filterK8s = true -}}
+    {{- range $k, $_ := $ctx.CandiVersionMap.k8s -}}
+      {{- $_ := set $k8sVersionMap (printf "%v" $k) true -}}
+    {{- end -}}
+  {{- end -}}
+
+  {{- range $versions -}}
+    {{- $version := . -}}
+    {{- $condition := index $version "condition" -}}
+    {{- $filteredK8s := list -}}
+    {{- $k8sValue := dict -}}
+    {{- $hasK8sCondition := false -}}
+    {{- if $condition -}}
+      {{- $k8sValue = index $condition "k8s" -}}
+      {{- $hasK8sCondition = ne (kindOf $k8sValue) "invalid" -}}
+    {{- end -}}
+
+    {{- if and $filterK8s $hasK8sCondition -}}
+      {{- $k8sConditions := list -}}
+      {{- $value := $k8sValue -}}
+      {{- if kindIs "slice" $value -}}
+        {{- range $value -}}
+          {{- $k8sConditions = append $k8sConditions (printf "%v" .) -}}
+        {{- end -}}
+      {{- else -}}
+        {{- $k8sConditions = append $k8sConditions (printf "%v" $value) -}}
+      {{- end -}}
+
+      {{- range $supportedVersion := keys $k8sVersionMap | sortAlpha -}}
+        {{- $matches := false -}}
+        {{- range $k8sConditions -}}
+          {{- $constraint := . -}}
+          {{- if regexMatch "^[0-9]+\\.[0-9]+(\\.[0-9]+)?$" $constraint -}}
+            {{- $constraint = printf "= %s" $constraint -}}
+          {{- else -}}
+            {{- $constraint = regexReplaceAll "^(<=|>=|<|>|=|!=)\\s*" $constraint "${1} " -}}
+          {{- end -}}
+          {{- if semverCompare $constraint $supportedVersion -}}
+            {{- $matches = true -}}
+            {{- break -}}
+          {{- end -}}
+        {{- end -}}
+        {{- if $matches -}}
+          {{- $filteredK8s = append $filteredK8s $supportedVersion -}}
+        {{- end -}}
+      {{- end -}}
+
+      {{- if gt (len $filteredK8s) 0 -}}
+        {{- $filteredVersion := dict -}}
+        {{- range $k, $v := $version -}}
+          {{- if eq $k "condition" -}}
+            {{- $filteredCondition := dict -}}
+            {{- range $conditionKey, $conditionValue := $condition -}}
+              {{- if eq $conditionKey "k8s" -}}
+                {{- $_ := set $filteredCondition $conditionKey $filteredK8s -}}
+              {{- else -}}
+                {{- $_ := set $filteredCondition $conditionKey $conditionValue -}}
+              {{- end -}}
+            {{- end -}}
+            {{- $_ := set $filteredVersion $k $filteredCondition -}}
+          {{- else -}}
+            {{- $_ := set $filteredVersion $k $v -}}
+          {{- end -}}
+        {{- end -}}
+        {{- printf "-\n" -}}
+        {{- include "oss_yaml_render_version_struct" (list $filteredVersion "  ") -}}
+      {{- end -}}
+    {{- else -}}
+      {{- printf "-\n" -}}
+      {{- include "oss_yaml_render_version_struct" (list $version "  ") -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+
 {{- define "get_oss_version_by_id" -}}
   {{- $id := index . 0 -}}
   {{- $ctx := index . 1 -}}
@@ -91,7 +171,12 @@ Avoid using Helm-only helpers like `toYaml` here.
   {{- end -}}
 
   {{- if gt (len $versions) 0 -}}
-    {{- if eq (len $versions) 1 -}}
+    {{- $versionsRaw := include "oss_yaml_filter_versions_by_k8s" (list $versions $ctx) -}}
+    {{- $versionsData := printf "data:\n%s" $versionsRaw | fromYaml -}}
+    {{- $versions = index $versionsData "data" | default list -}}
+    {{- if eq (len $versions) 0 -}}
+      {{- fail (printf "\n[ERROR] No versions for ID '%s' match supported Kubernetes versions in file: %s" $id $ctx.OssYamlPath) -}}
+    {{- else if eq (len $versions) 1 -}}
       {{- $version = (index (index $versions 0) "version") | default "" -}}
     {{- else -}}
       {{- fail (printf "\n[ERROR] Multiple versions are defined for ID '%s' in file: %s. Use helper 'get_oss_version_by_id_and_condition'." $id $ctx.OssYamlPath) -}}
@@ -148,7 +233,12 @@ Avoid using Helm-only helpers like `toYaml` here.
   {{- end -}}
 
   {{- if gt (len $versions) 0 -}}
-    {{- if eq (len $versions) 1 -}}
+    {{- $versionsRaw := include "oss_yaml_filter_versions_by_k8s" (list $versions $ctx) -}}
+    {{- $versionsData := printf "data:\n%s" $versionsRaw | fromYaml -}}
+    {{- $versions = index $versionsData "data" | default list -}}
+    {{- if eq (len $versions) 0 -}}
+      {{- fail (printf "\n[ERROR] No versions for ID '%s' match supported Kubernetes versions in file: %s" $id $ctx.OssYamlPath) -}}
+    {{- else if eq (len $versions) 1 -}}
       {{- include "oss_yaml_render_version_struct" (list (index $versions 0) "") | trim -}}
     {{- else -}}
       {{- fail (printf "\n[ERROR] Multiple versions are defined for ID '%s' in file: %s. Use helper 'get_oss_version_by_id_and_condition' or 'get_oss_versions_by_id'." $id $ctx.OssYamlPath) -}}
@@ -208,6 +298,9 @@ Avoid using Helm-only helpers like `toYaml` here.
   {{- end -}}
 
   {{- if gt (len $versions) 0 -}}
+    {{- $versionsRaw := include "oss_yaml_filter_versions_by_k8s" (list $versions $ctx) -}}
+    {{- $versionsData := printf "data:\n%s" $versionsRaw | fromYaml -}}
+    {{- $versions = index $versionsData "data" | default list -}}
     {{- range $versions -}}
       {{- $vCond := index . "condition" -}}
       {{- if not $vCond -}}
@@ -333,6 +426,9 @@ Avoid using Helm-only helpers like `toYaml` here.
   {{- end -}}
 
   {{- if gt (len $versions) 0 -}}
+    {{- $versionsRaw := include "oss_yaml_filter_versions_by_k8s" (list $versions $ctx) -}}
+    {{- $versionsData := printf "data:\n%s" $versionsRaw | fromYaml -}}
+    {{- $versions = index $versionsData "data" | default list -}}
     {{- range $versions -}}
       {{- $v := . -}}
       {{- $ver := (index $v "version") | default "" -}}
@@ -405,6 +501,9 @@ Avoid using Helm-only helpers like `toYaml` here.
   {{- end -}}
 
   {{- if gt (len $versions) 0 -}}
+    {{- $versionsRaw := include "oss_yaml_filter_versions_by_k8s" (list $versions $ctx) -}}
+    {{- $versionsData := printf "data:\n%s" $versionsRaw | fromYaml -}}
+    {{- $versions = index $versionsData "data" | default list -}}
     {{- range $versions -}}
       {{- $ver := (index . "version") | default "" -}}
       {{- if eq $ver "" -}}
@@ -472,6 +571,9 @@ Avoid using Helm-only helpers like `toYaml` here.
   {{- if eq (len $versions) 0 -}}
     {{- fail (printf "\n[ERROR] No 'versions' array is defined for ID '%s' in file: %s" $id $ctx.OssYamlPath) -}}
   {{- end -}}
+  {{- $versionsRaw := include "oss_yaml_filter_versions_by_k8s" (list $versions $ctx) -}}
+  {{- $versionsData := printf "data:\n%s" $versionsRaw | fromYaml -}}
+  {{- $versions = index $versionsData "data" | default list -}}
 
   {{- $out := dict -}}
 
@@ -608,10 +710,19 @@ Avoid using Helm-only helpers like `toYaml` here.
   {{- if eq (len $versions) 0 -}}
     {{- fail (printf "\n[ERROR] No 'versions' array is defined for ID '%s' in file: %s" $id $ctx.OssYamlPath) -}}
   {{- end -}}
+  {{- $versionsRaw := include "oss_yaml_filter_versions_by_k8s" (list $versions $ctx) -}}
+  {{- $versionsData := printf "data:\n%s" $versionsRaw | fromYaml -}}
+  {{- $versions = index $versionsData "data" | default list -}}
 
+  {{- $targets := list -}}
   {{- range $minor := untilStep $sMinor (add $eMinor 1 | int) 1 -}}
     {{- $target := printf "%d.%d" $major $minor -}}
+    {{- if or (not (and $ctx.CandiVersionMap (hasKey $ctx.CandiVersionMap "k8s"))) (hasKey $ctx.CandiVersionMap.k8s $target) -}}
+      {{- $targets = append $targets $target -}}
+    {{- end -}}
+  {{- end -}}
 
+  {{- range $target := $targets -}}
     {{- $matchedVersion := "" -}}
     {{- $matchedCount := 0 -}}
 
