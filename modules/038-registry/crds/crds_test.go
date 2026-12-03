@@ -39,6 +39,8 @@ import (
 	apiextensionsvalidation "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/validation"
 	structuralschema "k8s.io/apiextensions-apiserver/pkg/apiserver/schema"
 	structuralcel "k8s.io/apiextensions-apiserver/pkg/apiserver/schema/cel"
+	structuraldefaulting "k8s.io/apiextensions-apiserver/pkg/apiserver/schema/defaulting"
+	structurallisttype "k8s.io/apiextensions-apiserver/pkg/apiserver/schema/listtype"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	"k8s.io/apimachinery/pkg/util/yaml"
 	celconfig "k8s.io/apiserver/pkg/apis/cel"
@@ -170,6 +172,99 @@ func TestRegistryAuthenticationFieldsAreSensitive(t *testing.T) {
 				usernamePath := append(append([]string{}, root...), "username")
 				assert.NotContains(t, schemaProperty(t, properties, usernamePath...), "x-kubernetes-sensitive-data",
 					"spec.%s must stay visible", strings.Join(usernamePath, "."))
+			}
+		})
+	}
+}
+
+// mirrorLists names, for every CRD with a list of mirrors that carry credentials, where the
+// list sits under spec and which of its key fields the API server fills in. The API server
+// restores `<omitted>` credentials by these keys, so a list left positional would hand one
+// mirror's password to whichever mirror took its place.
+var mirrorLists = []struct {
+	file     string
+	path     []string
+	defaults map[string]any
+}{
+	{
+		file:     "registryconfig.yaml",
+		path:     []string{"primary", "upstream", "mirrors"},
+		defaults: map[string]any{"scheme": "HTTPS", "path": ""},
+	},
+	{
+		file:     "registryupstream.yaml",
+		path:     []string{"upstream", "mirrors"},
+		defaults: map[string]any{"scheme": "HTTPS", "path": ""},
+	},
+}
+
+func TestRegistryMirrorsAreListMapsByEndpoint(t *testing.T) {
+	for _, test := range mirrorLists {
+		t.Run(test.file, func(t *testing.T) {
+			var schemaPath []string
+			for i, segment := range test.path {
+				if i > 0 {
+					schemaPath = append(schemaPath, "properties")
+				}
+				schemaPath = append(schemaPath, segment)
+			}
+
+			mirrors := schemaProperty(t, rawSpecProperties(t, test.file), schemaPath...)
+			assert.Equal(t, "map", mirrors["x-kubernetes-list-type"])
+			assert.Equal(t, []any{"scheme", "host", "path"}, mirrors["x-kubernetes-list-map-keys"])
+
+			items := schemaProperty(t, mirrors, "items", "properties")
+			for key, want := range test.defaults {
+				property := schemaProperty(t, items, key)
+				assert.Contains(t, property, "default", "mirrors[].%s is a key and has to be filled in", key)
+				assert.Equal(t, want, property["default"], "mirrors[].%s", key)
+			}
+		})
+	}
+}
+
+// TestRegistryMirrorsAreKeyedByTheWholeAddress runs the list through what the API server does on
+// a write, defaulting and then the list-map check: one host serving under two prefixes or over
+// two protocols stays allowed, and a mirror written once with the defaults and once without them
+// is the same mirror.
+func TestRegistryMirrorsAreKeyedByTheWholeAddress(t *testing.T) {
+	for _, test := range mirrorLists {
+		t.Run(test.file, func(t *testing.T) {
+			s := structuralOf(t, loadCRD(t, test.file), "v1alpha1")
+
+			validate := func(mirrors ...map[string]any) field.ErrorList {
+				items := make([]any, 0, len(mirrors))
+				for _, mirror := range mirrors {
+					items = append(items, mirror)
+				}
+				var node any = items
+				for i := len(test.path) - 1; i >= 0; i-- {
+					node = map[string]any{test.path[i]: node}
+				}
+				obj := map[string]any{"spec": node}
+
+				structuraldefaulting.Default(obj, s)
+				return structurallisttype.ValidateListSetsAndMaps(field.NewPath(""), s, obj)
+			}
+
+			const prefix = "/deckhouse/ee"
+
+			assert.Empty(t, validate(
+				map[string]any{"host": "mirror.example.com", "path": prefix},
+				map[string]any{"host": "mirror.example.com", "path": "/proxy" + prefix},
+				map[string]any{"host": "mirror.example.com", "path": prefix, "scheme": "HTTP"},
+			), "one host under two prefixes or over two protocols is two mirrors")
+
+			assert.NotEmpty(t, validate(
+				map[string]any{"host": "mirror.example.com", "path": prefix},
+				map[string]any{"host": "mirror.example.com", "path": prefix, "scheme": "HTTPS"},
+			), "the default scheme spelled out is the same mirror")
+
+			if _, filled := test.defaults["path"]; filled {
+				assert.NotEmpty(t, validate(
+					map[string]any{"host": "mirror.example.com"},
+					map[string]any{"host": "mirror.example.com", "path": ""},
+				), "an empty path spelled out is the same mirror")
 			}
 		})
 	}
