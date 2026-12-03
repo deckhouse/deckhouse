@@ -65,11 +65,6 @@ type RegistryStorageSpec struct {
 	// +optional
 	AirGapRequested bool `json:"airGapRequested,omitempty"`
 
-	// Auth is the bearer token guarding the storage. Authentication is never
-	// disabled, not even in air-gap where the cache only serves reads.
-	// +optional
-	Auth string `json:"auth,omitempty"`
-
 	// NeedSync is how the controller hands the syncers a fill or replication task. It is up while
 	// any replica is short of the set: the leader filling from the upstream, or a follower that has
 	// not caught up with the leader. It drops once every replica holds the set, and nothing is

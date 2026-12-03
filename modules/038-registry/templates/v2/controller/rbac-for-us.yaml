@@ -30,10 +30,11 @@ rules:
     resources: ["registryconfigs", "registryupstreams", "registrymirrors"]
     verbs: ["get", "list", "watch"]
   # Authentication fields in these resources are marked as sensitive data and are required to
-  # configure the registry storage and node pull routes.
+  # configure the registry storage and node pull routes. `patch` only keeps the response to a status
+  # patch unmasked: the sensitive subresource is never served, so it grants no write of its own.
   - apiGroups: ["deckhouse.io"]
     resources: ["registryconfigs/sensitive", "registryupstreams/sensitive", "registrymirrors/sensitive"]
-    verbs: ["get", "list", "watch"]
+    verbs: ["get", "list", "watch", "patch"]
   - apiGroups: ["deckhouse.io"]
     resources: ["registryconfigs/status", "registryupstreams/status", "registrymirrors/status"]
     verbs: ["get", "update", "patch"]

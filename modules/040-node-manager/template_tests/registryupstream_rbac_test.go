@@ -47,7 +47,7 @@ var _ = Describe("Module :: node-manager :: helm template :: RegistryUpstream ri
 		Expect(controller.Exists()).To(BeTrue())
 		Expect(roleVerbs(controller, "deckhouse.io", "registryconfigs/sensitive")).To(ConsistOf("get"))
 		Expect(roleVerbs(controller, "deckhouse.io", "registryupstreams")).To(ConsistOf("get", "list", "watch"))
-		Expect(roleVerbs(controller, "deckhouse.io", "registryupstreams/sensitive")).To(ConsistOf("get", "list", "watch"))
+		Expect(roleVerbs(controller, "deckhouse.io", "registryupstreams/sensitive")).To(ConsistOf("get", "list", "watch", "patch"))
 		Expect(roleVerbs(controller, "deckhouse.io", "registryupstreams/status")).To(ConsistOf("patch"))
 		Expect(roleVerbs(controller, "deckhouse.io", "modulesources")).To(ContainElements("get", "list", "watch"))
 	})

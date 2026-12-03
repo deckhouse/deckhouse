@@ -214,12 +214,6 @@ spec:
                     Whether the configuration asked to run without an upstream, whether or not the upstream has been dropped yet.
 
                     This is the transition window: air-gap asked for, the upstream still held so the cluster keeps working, images arriving through `d8 mirror push` that the syncer never sees. It is what decides that completeness must be measured by reading the store rather than by counting what a copy wrote — a distinction that matters because a pass-through cache writes into its own store on every miss, so the same reading on a caching cluster would count images it merely fetched.
-                auth:
-                  type: string
-                  description: |
-                    The bearer token guarding the storage.
-
-                    **Sensitive.** Authentication is never disabled, not even in an air-gapped cluster where the cache only serves reads.
                 garbageCollection:
                   type: object
                   description: |

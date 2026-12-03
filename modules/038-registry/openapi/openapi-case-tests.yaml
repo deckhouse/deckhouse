@@ -60,6 +60,23 @@ positive:
                 password: password
       storage:
         cache: true
+    # One mirror host serving the image set under two prefixes and over two protocols: the
+    # key is the whole address, not the host.
+    - mode: Managed
+      primary:
+        upstream:
+          host: registry.deckhouse.io
+          path: /deckhouse/ee
+          mirrors:
+            - host: registry-mirror.example.com
+              path: /deckhouse/ee
+            - host: registry-mirror.example.com
+              path: /proxy/deckhouse/ee
+            - host: registry-mirror.example.com
+              scheme: HTTP
+              path: /deckhouse/ee
+      storage:
+        cache: false
     # An insecure upstream inside a trusted perimeter.
     - mode: Managed
       primary:
@@ -97,6 +114,30 @@ negative:
     - mode: Managed
       storage:
         cache: true
+    # The same mirror twice: RegistryConfig keys its mirrors by scheme, host and path.
+    - mode: Managed
+      primary:
+        upstream:
+          host: registry.deckhouse.io
+          mirrors:
+            - host: registry-mirror.example.com
+              path: /deckhouse/ee
+            - host: registry-mirror.example.com
+              path: /deckhouse/ee
+      storage:
+        cache: false
+    # The same mirror twice, once with the default scheme and path spelled out.
+    - mode: Managed
+      primary:
+        upstream:
+          host: registry.deckhouse.io
+          mirrors:
+            - host: registry-mirror.example.com
+            - host: registry-mirror.example.com
+              scheme: HTTPS
+              path: ""
+      storage:
+        cache: false
     # A license and an explicit user are two ways to say the same thing.
     - mode: Managed
       primary:

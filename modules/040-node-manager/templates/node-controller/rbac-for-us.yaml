@@ -55,7 +55,8 @@ rules:
   - list
   - watch
 # RegistryUpstream authentication fields are marked as sensitive data and are copied into the
-# resolved NodeConfig registry settings.
+# resolved NodeConfig registry settings. `patch` only keeps the response to a status patch
+# unmasked: the sensitive subresource is never served, so it grants no write of its own.
 - apiGroups:
   - deckhouse.io
   resources:
@@ -64,6 +65,7 @@ rules:
   - get
   - list
   - watch
+  - patch
 - apiGroups:
   - deckhouse.io
   resources:

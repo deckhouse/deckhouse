@@ -134,6 +134,15 @@ properties:
               Additional addresses serving **the same** content as the primary registry, used for failover and load balancing.
 
               Mirrors are not separate sources: the cache holds one de-duplicated set regardless of which mirror the images came from. A registry with different content is an additional upstream and belongs in a [RegistryUpstream](cr.html#registryupstream) resource.
+
+              Each combination of scheme, host, and path can appear in the list only once.
+            x-deckhouse-validations:
+              # The key RegistryConfig lists its mirrors by. Checked here so that a repeated mirror is
+              # refused with the ModuleConfig rather than failing the module's release when the API
+              # server refuses the rendered RegistryConfig. Evaluated before defaults, so an absent
+              # scheme reads as HTTPS and an absent path as empty, the way the template renders them.
+              - expression: "self.all(m, self.exists_one(n, (has(n.scheme) ? n.scheme : 'HTTPS') == (has(m.scheme) ? m.scheme : 'HTTPS') && n.host == m.host && (has(n.path) ? n.path : '') == (has(m.path) ? m.path : '')))"
+                message: "Each combination of 'scheme', 'host' and 'path' can appear in 'mirrors' only once."
             items:
               type: object
               required:

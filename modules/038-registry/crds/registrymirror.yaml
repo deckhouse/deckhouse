@@ -188,9 +188,20 @@ spec:
                             If the caller is not allowed to read the `registrymirrors/sensitive` subresource, the API returns `<omitted>` instead of the value.
                     mirrors:
                       type: array
+                      x-kubernetes-list-type: map
+                      x-kubernetes-list-map-keys:
+                        - scheme
+                        - host
+                        - path
                       maxItems: 8
                       description: |
                         Other addresses that return the same content as the mirror. They are queried in order after the main mirror.
+
+                        Each combination of scheme, host, and path can appear in the list only once.
+
+                        If the caller is not allowed to read the `registrymirrors/sensitive` subresource and sends `<omitted>` back, the API keeps the stored credentials of the mirror with the same scheme, host, and path. After a change to any of the three, specify the credentials again.
+
+                        In a server-side apply request, set `scheme` explicitly, even when it is `HTTPS`: without it the API cannot find the stored credentials and refuses the request.
                       items:
                         type: object
                         required:

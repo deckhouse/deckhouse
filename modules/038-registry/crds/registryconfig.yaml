@@ -150,10 +150,21 @@ spec:
                                 If the caller is not allowed to read the `registryconfigs/sensitive` subresource, the API returns `<omitted>` instead of the value.
                         mirrors:
                           type: array
+                          x-kubernetes-list-type: map
+                          x-kubernetes-list-map-keys:
+                            - scheme
+                            - host
+                            - path
                           description: |
                             Additional addresses serving **the same** content as the primary registry, used for failover and load balancing.
 
                             Mirrors are not separate sources. The storage caches one de-duplicated set regardless of which mirror the images were pulled from.
+
+                            Each combination of scheme, host, and path can appear in the list only once.
+
+                            If the caller is not allowed to read the `registryconfigs/sensitive` subresource and sends `<omitted>` back, the API keeps the stored credentials of the mirror with the same scheme, host, and path. After a change to any of the three, specify the credentials again.
+
+                            In a server-side apply request, set `scheme` and `path` explicitly, even when they match the defaults: without them the API cannot find the stored credentials and refuses the request.
                           items:
                             type: object
                             required:
@@ -175,6 +186,7 @@ spec:
                                 x-doc-example: 'registry-mirror.example.com'
                               path:
                                 type: string
+                                default: ""
                                 description: |
                                   The repository prefix inside the mirror.
                               ca:
