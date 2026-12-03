@@ -1,0 +1,111 @@
+diff --git a/html/static/deprecation.css b/html/static/deprecation.css
+new file mode 100644
+index 0000000..7bc3bf8
+--- /dev/null
++++ b/html/static/deprecation.css
+@@ -0,0 +1,18 @@
++.deprecation-banner {
++  background-color: #c62828;
++  color: #ffffff;
++  padding: 32px 24px;
++  text-align: center;
++  font-size: 28px;
++  font-weight: bold;
++  line-height: 1.4;
++}
++
++.deprecation-banner p {
++  margin: 8px 0;
++}
++
++.deprecation-banner a {
++  color: #ffffff;
++  text-decoration: underline;
++}
+diff --git a/html/static/deprecation.js b/html/static/deprecation.js
+new file mode 100644
+index 0000000..5620d6a
+--- /dev/null
++++ b/html/static/deprecation.js
+@@ -0,0 +1,13 @@
++// The console and the kubeconfig generator share the public domain template,
++// so the console address is the current host with "kubeconfig" replaced by "console".
++(function () {
++  var link = document.getElementById("deprecation-console-link");
++  if (!link) {
++    return;
++  }
++  var host = window.location.host;
++  if (host.indexOf("kubeconfig") === -1) {
++    return;
++  }
++  link.href = window.location.protocol + "//" + host.replace("kubeconfig", "console") + "/";
++})();
+diff --git a/templates/error.html b/templates/error.html
+index 0652f1d..3455359 100644
+--- a/templates/error.html
++++ b/templates/error.html
+@@ -14,6 +14,12 @@
+   </head>
+ 
+   <body class="theme-body">
++  <link href="{{ .Web_Path_Prefix }}static/deprecation.css" rel="stylesheet" type="text/css">
++  <div class="deprecation-banner">
++    <p>The kubeconfig generator is deprecated and will be removed in Deckhouse Kubernetes Platform 1.78.</p>
++    <p>Get your kubeconfig in the <a id="deprecation-console-link" href="#">Deckhouse console</a>.</p>
++  </div>
++  <script src="{{ .Web_Path_Prefix }}static/deprecation.js"></script>
+     <div class="theme-navbar">
+       {{ if .Logo_Uri }}
+       <div class="theme-navbar__logo-wrap">
+diff --git a/templates/index.html b/templates/index.html
+index a40e00e..59115c0 100644
+--- a/templates/index.html
++++ b/templates/index.html
+@@ -14,6 +14,12 @@
+   </head>
+ 
+   <body class="theme-body">
++  <link href="{{ .Web_Path_Prefix }}static/deprecation.css" rel="stylesheet" type="text/css">
++  <div class="deprecation-banner">
++    <p>The kubeconfig generator is deprecated and will be removed in Deckhouse Kubernetes Platform 1.78.</p>
++    <p>Get your kubeconfig in the <a id="deprecation-console-link" href="#">Deckhouse console</a>.</p>
++  </div>
++  <script src="{{ .Web_Path_Prefix }}static/deprecation.js"></script>
+     <div class="theme-navbar">
+       {{ if .Logo_Uri }}
+       <div class="theme-navbar__logo-wrap">
+diff --git a/templates/kubeconfig.html b/templates/kubeconfig.html
+index fe5bbb4..c3f069a 100644
+--- a/templates/kubeconfig.html
++++ b/templates/kubeconfig.html
+@@ -15,6 +15,12 @@
+   </head>
+ 
+ <body class="theme-body">
++  <link href="{{ .Web_Path_Prefix }}static/deprecation.css" rel="stylesheet" type="text/css">
++  <div class="deprecation-banner">
++    <p>The kubeconfig generator is deprecated and will be removed in Deckhouse Kubernetes Platform 1.78.</p>
++    <p>Get your kubeconfig in the <a id="deprecation-console-link" href="#">Deckhouse console</a>.</p>
++  </div>
++  <script src="{{ .Web_Path_Prefix }}static/deprecation.js"></script>
+   <div class="theme-navbar">
+     {{ if .LogoURI }}
+     <div class="theme-navbar__logo-wrap">
+diff --git a/templates/warning.html b/templates/warning.html
+index 59433de..bb0e3be 100644
+--- a/templates/warning.html
++++ b/templates/warning.html
+@@ -14,6 +14,12 @@
+   </head>
+ 
+   <body class="theme-body">
++  <link href="{{ .Web_Path_Prefix }}static/deprecation.css" rel="stylesheet" type="text/css">
++  <div class="deprecation-banner">
++    <p>The kubeconfig generator is deprecated and will be removed in Deckhouse Kubernetes Platform 1.78.</p>
++    <p>Get your kubeconfig in the <a id="deprecation-console-link" href="#">Deckhouse console</a>.</p>
++  </div>
++  <script src="{{ .Web_Path_Prefix }}static/deprecation.js"></script>
+     <div class="theme-navbar">
+       {{ if .Logo_Uri }}
+       <div class="theme-navbar__logo-wrap">

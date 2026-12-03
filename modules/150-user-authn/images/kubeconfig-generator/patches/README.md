@@ -8,6 +8,11 @@ Update dependencies
 
 patch
 
+## 003-deprecation-banner.patch
+
+Show a banner on every page that the kubeconfig generator is deprecated and will be removed in Deckhouse Kubernetes Platform 1.78, with a link to the Deckhouse console.
+The console link is built in the browser from the current host by replacing `kubeconfig` with `console`, because both use the same public domain template.
+
 ### 999-fix-cve.patch
 
 #### Fix CVEs
