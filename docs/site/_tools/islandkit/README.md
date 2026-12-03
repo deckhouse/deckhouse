@@ -1,4 +1,4 @@
-# Site Header: islandKit
+# Site Header and Footer: islandKit
 
 The header is rendered by the `site-header` component from the `@web/islandkit` package, and its appearance is defined by
 the `@web/deckhouse-islands` package, which is shared with the WordPress site. Both are located in
@@ -10,6 +10,32 @@ later runs in the browser—via Vue server-side rendering.
 One header per product and language, just like this site is structured: fragments are published in
 `{ru,en}/includes/header*.html`, and nginx inserts them via SSI into the
 documentation pages and module pages on Hugo.
+
+## Footer
+
+The footer is the `site-footer` island of the same release, in one design for both languages:
+the main site's new brand (the package's `footer-ru` mixin), each language with its own texts
+and links. It is a content island too, printed by the same script into
+`_generated/footer-{en,ru}.html`, which `footer.html` and `footer_ru.html` include inside the
+page's own `<footer>` element. The island mounts when the reader scrolls to it.
+
+Its data:
+- the contacts column, the social links, the language link's label and the copyright —
+  `../../_data/footer-contacts.json`, with the main site's values. The copyright says
+  `{year}`: the fragment leaves it to Liquid (`"now" | date: "%Y"`), so the year is the
+  build's, not the cached stage's;
+- the other columns and the legal links — the main site's menus, `../../_data/footer.json` and
+  `../../_data/copyright.json`, from the API in the pipeline and from the copies in the repository
+  otherwise, like the header's menu.
+
+The language link's address in the fragment is a fallback, the other site's front page.
+`assets/js/language-switch.js` points it at the page's twin, and it changes the island's data
+block as well as the printed link: the island prints the footer again from that data when it
+mounts, so a change to the link alone would be undone. Pages without a twin (CSE documentation)
+lose the link in both places.
+
+Inside a cluster the footer is the same island with the language link and the copyright only
+(`footer-module-{en,ru}.html`), and without the link in the edition built in one language.
 
 ## How This Gets Included in the Build
 
@@ -69,7 +95,7 @@ instead. That is why only this file may include the mixins of the package.
 
 | Path | What It Is |
 | --- | --- |
-| `render-header.mjs` | renders fragments, copies the bundle and Sass styles |
+| `render-header.mjs` | renders the header and footer fragments, copies the bundle and Sass styles |
 | `versions.json` | the pinned versions of the packages, read by the stage and by `snapshot.mjs` |
 | `snapshot.mjs` | writes the islandKit snapshot |
 | `use-snapshot.sh` | puts the snapshot in place of a fresh render in a build without a token |
@@ -78,6 +104,10 @@ instead. That is why only this file may include the mixins of the package.
 | `../../_data/header-products.json` | “Products” mega menu by language—data that used to be hard-coded into templates |
 | `../../_data/header-solutions.json` | "Solutions" for the Russian header: caption and cards. This item is in the second row of the Deckhouse Platform, after "Extensions": the `/solutions/` item from the menu bar retrieves these cards, and without it, the item itself is inserted |
 | `../../images/header/` | the Russian header’s text logo, product icons, and second-row locaps |
+| `../../_data/footer-contacts.json` | the footer's own part by language: contacts, social links, language link label, copyright |
+| `../../images/footer/` | the footer's wordmark, social icons and the language link's globe, drawn white |
+| `../../_sass/components/_islandkit-footer.scss` | the page frame around the footer: pressed to the bottom of a short page |
+| `../../_includes/footer.html`, `../../_includes/footer_ru.html` | the page's `<footer>` element with the island's fragment; the scripts and forms next to it stay outside |
 | `../../_sass/components/_islandkit-header.scss` | integrates styling from the `@web/deckhouse-islands` package (WordPress design) with this site’s sections: English — `.header` without `.header--ik-ru`, Russian — `.header--ik-ru`. The documentation section has its own Russian header frame and section tree in the collapsed card |
 | `../../_includes/header.html` | entry point for English pages: selects the product-specific snippet |
 | `../../_includes/header_ru.html` | entry point for Russian pages |

@@ -1,5 +1,5 @@
 /**
- * Prints the header fragments this site serves over SSI.
+ * Prints the header and footer fragments this site serves over SSI.
  *
  * The header is a content island: its markup has to be in the server's answer,
  * not built by script after load. The library ships a server renderer for PHP
@@ -10,7 +10,9 @@
  *
  * One fragment per product and language, which is how this site already works:
  * the header is built once per product, published as a static include, and
- * stitched into pages it knows nothing about by nginx.
+ * stitched into pages it knows nothing about by nginx. The footer is the
+ * `site-footer` island of the same release, one fragment per language,
+ * written as _includes/_generated/footer-<lang>.html.
  *
  * Usage:
  *   node _tools/islandkit/render-header.mjs [--islandkit <checkout with dist/>] [--styles <dir with scss/>]
@@ -23,7 +25,8 @@
  *
  * --mode module renders the header of the documentation built inside a cluster
  * (site.mode: module): a site with a menu of its own and one fragment per
- * language, written as _includes/_generated/header-module-<lang>.html.
+ * language, written as _includes/_generated/header-module-<lang>.html, and its
+ * footer, footer-module-<lang>.html.
  */
 
 import { copyFileSync, cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -43,7 +46,18 @@ const DATA = join(SITE, '_data')
 const OUT = join(SITE, '_includes', '_generated')
 const LANGS = ['en', 'ru']
 const PROPS_ID = 'ik-header-data'
+const FOOTER_PROPS_ID = 'ik-footer-data'
 const SPRITE = '/images/sprite.svg?v2'
+const GLOBE = '/images/footer/globe.svg'
+
+// The copyright year is the build's, as it has always been in Liquid
+// ("now" | date), not the render's: this stage is cached and may be older
+// than the build that publishes it. The data writes `{year}`, and the fragment
+// leaves the raw block for one Liquid tag in its place - in the markup and in
+// the data block alike.
+const YEAR_TOKEN = '{year}'
+const YEAR_MARK = '@@ik-footer-year@@'
+const YEAR_LIQUID = '{% endraw %}{{ "now" | date: "%Y" }}{% raw %}'
 
 /*
  * The Russian header is a second design of the same island: a later breakpoint,
@@ -301,6 +315,66 @@ function buildModulePayload({ lang, topnav, edition }) {
 }
 
 /**
+ * The site addresses by language, from `urls` in _config.yml - the same values
+ * the legacy footer put into its language link through `site.urls`.
+ */
+function siteUrls() {
+  const config = readFileSync(join(SITE, '_config.yml'), 'utf8')
+  const block = /^urls:\r?\n((?: {2}\S.*\r?\n)+)/m.exec(config)
+  const urls = {}
+  for (const found of (block?.[1] ?? '').matchAll(/^ {2}(en|ru): *(\S+)/gm)) urls[found[1]] = found[2]
+  for (const lang of LANGS) {
+    if (!urls[lang]) throw new Error('_config.yml has no urls.' + lang)
+  }
+  return urls
+}
+
+/**
+ * The footer: one design for both languages, the main site's Russian one (the
+ * new brand). The English footer follows it with its own texts and links.
+ *
+ * Its own part - the contacts column, the social links, the copyright and the
+ * language link's label - lives in footer-contacts.json, with the main site's
+ * values. The other columns and the legal links are the main site's menus, the
+ * same data the legacy footer read: footer.json and copyright.json, which the
+ * build fetches from the main site's API (copies in the repository for local
+ * builds).
+ *
+ * The language link's address is a fallback, the other site's front page: the
+ * fragment is served on pages it knows nothing about, and
+ * assets/js/language-switch.js points it at the page's twin in the browser.
+ */
+function buildFooterPayload({ lang, own, columns, legal, urls }) {
+  const mine = own[lang]
+  return {
+    // The wordmark, linking nowhere, as in the main site's design; the social
+    // links stand under the contacts.
+    logo: { title: 'Deckhouse', url: '', icon: '/images/footer/deckhouse-wordmark.svg' },
+    columns: [mine.contacts, ...(columns[lang] ?? [])],
+    social: mine.social,
+    socialPlacement: 'column',
+    language: { ...mine.language, url: urls[mine.language.lang] + '/', icon: GLOBE },
+    legal: legal[lang] ?? [],
+    copyright: mine.copyright.replace(YEAR_TOKEN, YEAR_MARK),
+  }
+}
+
+/**
+ * The footer of the documentation built inside a cluster: the language link
+ * and the copyright, as the module's own footer printed them. The language link
+ * swaps the path prefix there, so its fallback is the other language's root.
+ * The edition built in one language has none.
+ */
+function buildModuleFooterPayload({ lang, own, edition }) {
+  const mine = own[lang]
+  const other = mine.language.lang
+  return {
+    ...(edition === 'CSE' ? {} : { language: { ...mine.language, url: '/' + other + '/', icon: GLOBE } }),
+    copyright: mine.copyright.replace(YEAR_TOKEN, YEAR_MARK),
+  }
+}
+
+/**
  * The data block, safe to sit inside a `<script>` element.
  *
  * `JSON.stringify` escapes neither `<` nor `/`, so a single `</script>` in a
@@ -309,13 +383,13 @@ function buildModulePayload({ lang, topnav, edition }) {
  * bracket as `<` keeps the JSON identical to a parser and inert to an HTML
  * one. U+2028/U+2029 go too: legal in JSON, fatal in a script body.
  */
-function dataBlock(payload) {
+function dataBlock(payload, id) {
   const json = JSON.stringify(payload)
     .replace(/</g, '\\u003c')
     .replace(/\u2028/g, '\\u2028')
     .replace(/\u2029/g, '\\u2029')
 
-  return '<script type="application/json" id="' + PROPS_ID + '">' + json + '</scr' + 'ipt>'
+  return '<script type="application/json" id="' + id + '">' + json + '</scr' + 'ipt>'
 }
 
 /**
@@ -331,10 +405,30 @@ function wrap(markup, payload) {
     '<div data-ik-island="site-header" data-ik-props="' + PROPS_ID + '"' + sheet + '>',
     markup,
     '</div>',
-    dataBlock(payload),
+    dataBlock(payload, PROPS_ID),
     '{% endraw %}',
     '',
   ].join('\n')
+}
+
+/**
+ * The footer's mount point, its markup and data. The <footer> element itself
+ * is the page's (footer.html): the page lays it out and the scripts and forms
+ * printed next to it stay outside the island. The island mounts when scrolled
+ * to - the library's default for it.
+ */
+function wrapFooter(markup, payload) {
+  return [
+    '{% raw %}',
+    '<div data-ik-island="site-footer" data-ik-props="' + FOOTER_PROPS_ID + '">',
+    markup,
+    '</div>',
+    dataBlock(payload, FOOTER_PROPS_ID),
+    '{% endraw %}',
+    '',
+  ]
+    .join('\n')
+    .replaceAll(YEAR_MARK, YEAR_LIQUID)
 }
 
 async function main() {
@@ -352,6 +446,8 @@ async function main() {
 
   const island = kit.islands.find((one) => one.id === 'site-header')
   if (!island) throw new Error('the installed @web/islandkit ships no site-header island')
+  const footerIsland = kit.islands.find((one) => one.id === 'site-footer')
+  if (!footerIsland) throw new Error('the installed @web/islandkit ships no site-footer island (0.12.0 or newer has it)')
 
   const version = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')).version
 
@@ -361,12 +457,15 @@ async function main() {
   // one thing that breaks the promise.
   const assetVersion = checkout === null ? version : version + '-dev'
 
-  const render = async (payload) => {
-    const host = kit.resolveHostContext({ locale: payload.locale })
-    const app = createSSRApp(island.component, island.parseProps(payload, host))
+  const print = async (definition, payload, lang) => {
+    const host = kit.resolveHostContext({ locale: lang })
+    const app = createSSRApp(definition.component, definition.parseProps(payload, host))
     kit.installContext(app, { host })
-    return wrap(await renderToString(app), payload)
+    return renderToString(app)
   }
+  const render = async (payload) => wrap(await print(island, payload, payload.locale), payload)
+  const renderFooter = async (payload, lang) => wrapFooter(await print(footerIsland, payload, lang), payload)
+  const own = readJson('footer-contacts.json')
 
   mkdirSync(OUT, { recursive: true })
   mkdirSync(DATA, { recursive: true })
@@ -385,8 +484,10 @@ async function main() {
     for (const lang of LANGS) {
       const payload = buildModulePayload({ lang, topnav, edition })
       writeFileSync(join(OUT, 'header-module-' + lang + '.html'), await render(payload))
+      const footer = buildModuleFooterPayload({ lang, own, edition })
+      writeFileSync(join(OUT, 'footer-module-' + lang + '.html'), await renderFooter(footer, lang))
     }
-    console.log('render-header  OK  - module header (' + edition + ') in _includes/_generated')
+    console.log('render-header  OK  - module header and footer (' + edition + ') in _includes/_generated')
   } else {
     const topnav = readJson('topnav.json')
     const l2 = readJson('topnav-l2-products.json')
@@ -404,6 +505,14 @@ async function main() {
         writeFileSync(join(OUT, 'header-' + code + '-' + lang + '.html'), await render(payload))
         written += 1
       }
+    }
+    const columns = readJson('footer.json').columns ?? {}
+    const legal = readJson('copyright.json')
+    const urls = siteUrls()
+    for (const lang of LANGS) {
+      const payload = buildFooterPayload({ lang, own, columns, legal, urls })
+      writeFileSync(join(OUT, 'footer-' + lang + '.html'), await renderFooter(payload, lang))
+      written += 1
     }
     console.log('render-header  OK  - ' + written + ' fragment(s) in _includes/_generated')
     if (missing.length > 0) {

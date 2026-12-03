@@ -19,7 +19,7 @@
 #
 # The islandKit stage needs a token for the private npm registry. A build
 # without one (DOCS_ISLANDKIT_SNAPSHOT=1, see docs/site/README.md, Site header)
-# takes its output - for now, the header - from the snapshot instead: the
+# takes its output - the header and the footer - from the snapshot instead: the
 # fragments, their index, the bundle and the compiled styles, written by
 # snapshot.mjs. A local snapshot may lag behind the pinned version, and that is
 # fine for editing pages; a pipeline build of the site does not let it.

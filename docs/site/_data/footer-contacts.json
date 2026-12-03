@@ -1,0 +1,34 @@
+{
+  "en": {
+    "contacts": {
+      "title": "Contacts",
+      "items": [
+        { "title": "contact@deckhouse.io", "url": "mailto:contact@deckhouse.io" },
+        { "title": "+7 (495) 721-10-27", "url": "tel:+74957211027" }
+      ]
+    },
+    "social": [
+      { "title": "Telegram", "url": "https://t.me/deckhouse", "target": "_blank", "icon": "/images/footer/telegram.svg" },
+      { "title": "X", "url": "https://x.com/deckhouseio", "target": "_blank", "icon": "/images/footer/x.svg" },
+      { "title": "GitHub", "url": "https://github.com/deckhouse/deckhouse", "target": "_blank", "icon": "/images/footer/github.svg" }
+    ],
+    "language": { "title": "Russian", "lang": "ru" },
+    "copyright": "© {year} Flant JSC. All rights reserved."
+  },
+  "ru": {
+    "contacts": {
+      "title": "Контакты",
+      "items": [
+        { "title": "contact@deckhouse.ru", "url": "mailto:contact@deckhouse.ru" },
+        { "title": "+7 (495) 721⁠-⁠10⁠-⁠27", "url": "tel:+74957211027" }
+      ]
+    },
+    "social": [
+      { "title": "Telegram", "url": "https://t.me/+DVTRLtHkm-8wNjEy", "target": "_blank", "icon": "/images/footer/telegram.svg" },
+      { "title": "Habr", "url": "https://habr.com/ru/companies/flant/articles/", "target": "_blank", "icon": "/images/footer/habr.svg" },
+      { "title": "YouTube", "url": "https://www.youtube.com/playlist?list=PL1mJ-PkCYnmB8IRGYBtVrHHA1wftoveig", "target": "_blank", "icon": "/images/footer/youtube.svg" }
+    ],
+    "language": { "title": "English", "lang": "en" },
+    "copyright": "© {year} АО «Флант». Все права защищены."
+  }
+}

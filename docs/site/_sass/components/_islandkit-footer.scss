@@ -1,0 +1,35 @@
+// Island footer styling.
+//
+// The footer is the site-footer island in the main site's new design, one for both languages.
+// Its look comes from the @web/deckhouse-islands package, included with this
+// site's scopes in _islandkit-package.scss. What stays here is the page's frame around the
+// <footer> element, which the island does not own: the footer is pressed to the bottom of a
+// short page.
+
+@use 'components/common/_breakpoints.scss';
+@use "components/_islandkit-package.scss";
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+}
+
+.content {
+  min-width: 250px;
+  flex: 1 0 auto;
+
+  @include breakpoints.max-w(s) {
+    overflow-y: hidden;
+  }
+}
+
+footer.footer {
+  flex-shrink: 0;
+  min-width: 100%;
+  margin-top: auto;
+}

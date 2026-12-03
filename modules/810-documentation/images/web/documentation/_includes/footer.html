@@ -1,7 +1,10 @@
+{%- comment -%}
+  The site-footer island with the module's own data: the language link and the
+  copyright (no language link in the edition built in one language). Rendered by the
+  islandKit stage in module mode (docs/site/werf-islandkit.inc.yaml).
+{%- endcomment %}
 <footer class="footer">
-    <div class="footer__content container">
-      {% include copyright.html %}
-    </div>
+  {% include _generated/footer-module-en.html %}
 </footer>
 
 {%- assign assetHash = site.time | date: "%Y-%m-%d %H:%M:%S" | sha256 -%}

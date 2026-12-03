@@ -32,12 +32,15 @@ const SNAPSHOT = join(HERE, 'snapshot')
 const MODULE_MENU = join(REPO, 'modules', '810-documentation', 'images', 'web', 'documentation', '_data', 'topnav.yml')
 const PACKAGE_STYLES = join('_sass', 'components', '_islandkit-package.scss')
 
-// The inputs of the header stage (docs/site/werf-islandkit.inc.yaml), with the
+// The inputs of the islandKit stage (docs/site/werf-islandkit.inc.yaml), with the
 // menu from the repository, plus the Sass that includes the styles package.
 const INPUTS = [
   join('_tools', 'islandkit', 'render-header.mjs'),
   join('_data', 'header-products.json'),
   join('_data', 'header-solutions.json'),
+  join('_data', 'footer-contacts.json'),
+  join('_data', 'footer.json'),
+  join('_data', 'copyright.json'),
   join('_data', 'i18n.yaml'),
   join('_data', 'topnav.json'),
   join('_data', 'topnav-l2-products.json'),

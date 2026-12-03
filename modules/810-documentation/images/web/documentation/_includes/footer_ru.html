@@ -1,7 +1,8 @@
+{%- comment -%}
+  The Russian page of the in-cluster documentation. See footer.html.
+{%- endcomment %}
 <footer class="footer">
-    <div class="footer__content container">
-      {% include copyright.html %}
-    </div>
+  {% include _generated/footer-module-ru.html %}
 </footer>
 
 {%- assign assetHash = site.time | date: "%Y-%m-%d %H:%M:%S" | sha256 -%}

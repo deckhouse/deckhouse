@@ -2,6 +2,9 @@
 // package: its mixins, linked to the documentation sections. The header:
 // - English — .header without .header--ik-ru;
 // - Russian — .header--ik-ru (header_ru.html).
+// The footer: one design for both languages, the main site's new brand (the
+// package's footer-ru), on the <footer> element itself - a div.footer elsewhere
+// on the site is a card's, not this.
 //
 // Keep this file to the package alone. A build from the islandKit snapshot
 // (_tools/islandkit/snapshot.mjs) compiles exactly this file ahead of time and
@@ -13,8 +16,10 @@
 
 $en: '.header:where(:not(.header--ik-ru))';
 $ru: '.header--ik-ru';
+$footer: 'footer.footer';
 
 @include islands.header-en($scope: $en);
 @include islands.header-page-type($en);
 @include islands.header-ru($scope: $ru);
 @include islands.header-page-type($ru);
+@include islands.footer-ru($scope: $footer);

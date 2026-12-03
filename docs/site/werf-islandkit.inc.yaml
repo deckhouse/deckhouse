@@ -1,5 +1,5 @@
 {{- /*
-  The stage that prints the header.
+  The stage that prints the header and the footer.
 
   The site header is an islandKit content island: its markup has to be in the
   server response rather than assembled by a script after load. The library
@@ -11,7 +11,8 @@
   The stage installs the pinned packages - the library and the header's styles,
   both from the private package registry on fox - renders the fragments
   (product x language) and copies the self-contained bundle and the styles'
-  Sass from the same place. Four things travel into the site build:
+  Sass from the same place. The footer is the site-footer island of the same
+  release, printed by the same script. Four things travel into the site build:
   `_includes/_generated`, `_data/islandkit_header.json`,
   `assets/islandkit/<version>` and `_sass/deckhouse-islands`.
 
@@ -99,6 +100,13 @@ git:
   - topnav.yml
   stageDependencies:
     setup: ['**/*']
+# The footer's copyright and language link label, shared with the site.
+- add: /docs/site/_data
+  to: /site/_data
+  includePaths:
+  - footer-contacts.json
+  stageDependencies:
+    setup: ['**/*']
 shell:
   setup:
   # The registry token first: the packages proxy below writes into the same npm
@@ -169,6 +177,7 @@ git:
   - _tools/islandkit
   - _data/header-products.json
   - _data/header-solutions.json
+  - _data/footer-contacts.json
   - _data/i18n.yaml
 {{- if or (eq $.Env "development") (eq $.Env "module") (eq $.Env "local") }}
   # The menu from the repository - and only where the import below is absent.
@@ -182,6 +191,9 @@ git:
   # repository, or it fails with ENOENT before the first page.
   - _data/topnav.json
   - _data/topnav-l2-products.json
+  # The footer's columns and legal links: the main site's menus, the same rule.
+  - _data/footer.json
+  - _data/copyright.json
 {{- end }}
   - _config.yml
   - pages/includes
@@ -203,6 +215,16 @@ import:
 - from: site-external-artifacts
   add: /data/topnav-l2-products.json
   to: /site/_data/topnav-l2-products.json
+  before: setup
+# The footer's columns and legal links, from the main site's menus - as the
+# legacy footer had them in Jekyll.
+- from: site-external-artifacts
+  add: /data/footer.json
+  to: /site/_data/footer.json
+  before: setup
+- from: site-external-artifacts
+  add: /data/copyright.json
+  to: /site/_data/copyright.json
   before: setup
 {{- end }}
 shell:
