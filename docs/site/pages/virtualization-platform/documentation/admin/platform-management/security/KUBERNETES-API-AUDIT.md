@@ -26,7 +26,8 @@ This policy implements the following rules:
 - Do not log VerticalPodAutoscalerCheckpoints resources.
 - Do not log PATCH operations on `VerticalPodAutoscaler` from recommender.
 - Do not log UpmeterHookProbes resources.
-- Do not log any operations in `d8-upmeter` namespace.
+- Log changes to log-shipper and security-events-manager configuration in `d8-upmeter` at Metadata level.
+- Do not log remaining operations in `d8-upmeter` namespace.
 - Do not log ingress-nginx leader election updates in ConfigMaps.
 - Do not log dex health-check create/delete operations on `AuthRequest` resources.
 - Log create and delete operations for Node resources with request/response payload.
@@ -46,9 +47,10 @@ This policy implements the following rules:
 - Log GET operations for subresources.virtualization.deckhouse.io API group.
 - Log create/update/patch/delete operations for `Pod` resources.
 - Log create/update/patch/delete operations in `d8-virtualization` namespace.
-- Log create/update/patch/delete operations for ModuleConfig resources.
+- Log create/update/patch/delete/deletecollection operations for ModuleConfig resources.
 - Log create operations for UserOperation resources.
 - Log create/update/patch/delete/deletecollection operations for Group resources.
+- Log writes to Deckhouse release, module pull override, log-shipper, and security-events-manager resources at Metadata level.
 - Do not log requests from authenticated users.
 - Log all remaining (unauthenticated) requests at Metadata level.
 

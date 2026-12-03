@@ -171,7 +171,33 @@ resources:
 
 {% endofftopic %}
 
-{% offtopic title="Не логировать любые операции в неймспейсе <code>d8-upmeter</code>." %}
+{% offtopic title="Логировать изменения конфигурации log-shipper и security-events-manager в неймспейсе <code>d8-upmeter</code> на уровне Metadata." %}
+
+```yaml
+level: Metadata
+verbs:
+  - create
+  - update
+  - patch
+  - delete
+  - deletecollection
+resources:
+  - group: deckhouse.io
+    resources:
+      - podloggingconfigs
+  - group: security.deckhouse.io
+    resources:
+      - podsecurityeventshippers
+      - securityeventloggingtransformationrules
+namespaces:
+  - d8-upmeter
+omitStages:
+  - RequestReceived
+```
+
+{% endofftopic %}
+
+{% offtopic title="Не логировать остальные операции в неймспейсе <code>d8-upmeter</code>." %}
 
 ```yaml
 level: None
@@ -634,7 +660,7 @@ namespaces:
 
 {% endofftopic %}
 
-{% offtopic title="Логировать операции create/update/patch/delete для ресурсов ModuleConfig." %}
+{% offtopic title="Логировать операции create/update/patch/delete/deletecollection для ресурсов ModuleConfig." %}
 
 ```yaml
 level: Metadata
@@ -643,6 +669,7 @@ verbs:
   - update
   - patch
   - delete
+  - deletecollection
 resources:
   - group: deckhouse.io
     resources:
@@ -681,6 +708,44 @@ resources:
   - group: deckhouse.io
     resources:
       - groups
+omitStages:
+  - RequestReceived
+```
+
+{% endofftopic %}
+
+{% offtopic title="Логировать изменения релизов Deckhouse, переопределений загрузки модулей, ресурсов log-shipper и security-events-manager на уровне Metadata." %}
+
+```yaml
+level: Metadata
+verbs:
+  - create
+  - update
+  - patch
+  - delete
+  - deletecollection
+resources:
+  - group: deckhouse.io
+    resources:
+      - modulereleases
+      - modulereleases/status
+      - deckhousereleases
+      - deckhousereleases/status
+      - modulepulloverrides
+      - clusterloggingconfigs
+      - clusterlogdestinations
+      - podloggingconfigs
+  - group: security.deckhouse.io
+    resources:
+      - clustersecurityeventconfigs
+      - clustersecurityeventdestinations
+      - clustersecurityeventshippers
+      - podsecurityeventshippers
+      - securityeventdefinitions
+      - clustersecurityeventalertrules
+      - clustersecurityeventenrichmentplugins
+      - clustersecurityeventloggingtransformationrules
+      - securityeventloggingtransformationrules
 omitStages:
   - RequestReceived
 ```
@@ -773,12 +838,33 @@ rules:
         resources:
           - upmeterhookprobes
 
-  # 8: Не логировать любые операции в неймспейсе `d8-upmeter`.
+  # 8: Логировать изменения конфигурации log-shipper и security-events-manager в неймспейсе `d8-upmeter` на уровне Metadata.
+  - level: Metadata
+    verbs:
+      - create
+      - update
+      - patch
+      - delete
+      - deletecollection
+    resources:
+      - group: deckhouse.io
+        resources:
+          - podloggingconfigs
+      - group: security.deckhouse.io
+        resources:
+          - podsecurityeventshippers
+          - securityeventloggingtransformationrules
+    namespaces:
+      - d8-upmeter
+    omitStages:
+      - RequestReceived
+
+  # 9: Не логировать остальные операции в неймспейсе `d8-upmeter`.
   - level: None
     namespaces:
       - d8-upmeter
 
-  # 9: Не логировать обновления ConfigMap ingress-nginx для выборов лидера.
+  # 10: Не логировать обновления ConfigMap ingress-nginx для выборов лидера.
   - level: None
     users:
       - system:serviceaccount:d8-ingress-nginx:ingress-nginx
@@ -790,7 +876,7 @@ rules:
     namespaces:
       - d8-ingress-nginx
 
-  # 10: Не логировать операции create/delete `AuthRequest` от health-check dex.
+  # 11: Не логировать операции create/delete `AuthRequest` от health-check dex.
   - level: None
     users:
       - system:serviceaccount:d8-user-authn:dex
@@ -804,7 +890,7 @@ rules:
     namespaces:
       - d8-user-authn
 
-  # 11: Логировать операции create/delete для ресурсов Node с телом запроса/ответа.
+  # 12: Логировать операции create/delete для ресурсов Node с телом запроса/ответа.
   - level: RequestResponse
     verbs:
       - create
@@ -813,13 +899,13 @@ rules:
       - resources:
           - nodes
 
-  # 12: Логировать запросы kubectl logs (pods/log) на уровне Metadata.
+  # 13: Логировать запросы kubectl logs (pods/log) на уровне Metadata.
   - level: Metadata
     resources:
       - resources:
           - pods/log
 
-  # 13: Логировать операции create/update/patch/delete от системных ServiceAccount (`kube-system`, `d8-*`).
+  # 14: Логировать операции create/update/patch/delete от системных ServiceAccount (`kube-system`, `d8-*`).
   - level: Metadata
     users:
       - system:serviceaccount:d8-cert-manager:cainjector
@@ -950,7 +1036,7 @@ rules:
     omitStages:
       - RequestReceived
 
-  # 14: Логировать операции create/update/patch/delete для ресурсов Pod.
+  # 15: Логировать операции create/update/patch/delete для ресурсов Pod.
   - level: Request
     verbs:
       - create
@@ -963,7 +1049,7 @@ rules:
     omitStages:
       - RequestReceived
 
-  # 15: Логировать обновления статуса Pod от kubelet (pods/status) с телом запроса, чтобы фиксировать остановки контейнеров и их причины.
+  # 16: Логировать обновления статуса Pod от kubelet (pods/status) с телом запроса, чтобы фиксировать остановки контейнеров и их причины.
   - level: Request
     userGroups:
       - system:nodes
@@ -976,7 +1062,7 @@ rules:
     omitStages:
       - RequestReceived
 
-  # 16: Логировать операции create/update/patch/delete в системных неймспейсах (`kube-system`, `d8-*`).
+  # 17: Логировать операции create/update/patch/delete в системных неймспейсах (`kube-system`, `d8-*`).
   - level: Metadata
     verbs:
       - create
@@ -1021,12 +1107,12 @@ rules:
     omitStages:
       - RequestReceived
 
-  # 17: Логировать все LIST-запросы во всех неймспейсах.
+  # 18: Логировать все LIST-запросы во всех неймспейсах.
   - level: Metadata
     verbs:
       - list
 
-  # 18: Логировать операции create/delete для ресурсов ServiceAccount.
+  # 19: Логировать операции create/delete для ресурсов ServiceAccount.
   - level: Metadata
     verbs:
       - create
@@ -1037,7 +1123,7 @@ rules:
     omitStages:
       - RequestReceived
 
-  # 19: Логировать операции create/update/delete/patch для ресурсов Role и ClusterRole.
+  # 20: Логировать операции create/update/delete/patch для ресурсов Role и ClusterRole.
   - level: Request
     verbs:
       - create
@@ -1052,7 +1138,7 @@ rules:
     omitStages:
       - RequestReceived
 
-  # 20: Логировать операции create/update/delete для ресурсов ClusterRoleBinding.
+  # 21: Логировать операции create/update/delete для ресурсов ClusterRoleBinding.
   - level: Request
     verbs:
       - create
@@ -1065,7 +1151,7 @@ rules:
     omitStages:
       - RequestReceived
 
-  # 21: Логировать операции с pod subresource для exec, attach и ephemeral-контейнеров.
+  # 22: Логировать операции с pod subresource для exec, attach и ephemeral-контейнеров.
   - level: Request
     verbs:
       - get
@@ -1079,7 +1165,7 @@ rules:
     omitStages:
       - RequestReceived
 
-  # 22: Логировать создание ресурсов VirtualMachineOperation с телом запроса/ответа.
+  # 23: Логировать создание ресурсов VirtualMachineOperation с телом запроса/ответа.
   - level: RequestResponse
     verbs:
       - create
@@ -1088,7 +1174,7 @@ rules:
         resources:
           - virtualmachineoperations
 
-  # 23: Логировать операции create/update/patch/delete для ресурсов virtualization.deckhouse.io.
+  # 24: Логировать операции create/update/patch/delete для ресурсов virtualization.deckhouse.io.
   - level: Metadata
     verbs:
       - create
@@ -1098,7 +1184,7 @@ rules:
     resources:
       - group: virtualization.deckhouse.io
 
-  # 24: Логировать операции update/patch для внутренних virtualization subresources.
+  # 25: Логировать операции update/patch для внутренних virtualization subresources.
   - level: Metadata
     verbs:
       - update
@@ -1108,14 +1194,14 @@ rules:
         resources:
           - internalvirtualizationvirtualmachineinstances
 
-  # 25: Логировать GET-операции для API-группы subresources.virtualization.deckhouse.io.
+  # 26: Логировать GET-операции для API-группы subresources.virtualization.deckhouse.io.
   - level: Metadata
     verbs:
       - get
     resources:
       - group: subresources.virtualization.deckhouse.io
 
-  # 26: Логировать операции create/update/patch/delete для ресурсов `Pod`.
+  # 27: Логировать операции create/update/patch/delete для ресурсов `Pod`.
   - level: Metadata
     verbs:
       - create
@@ -1126,7 +1212,7 @@ rules:
       - resources:
           - pods
 
-  # 27: Логировать операции create/update/patch/delete в неймспейсе `d8-virtualization`.
+  # 28: Логировать операции create/update/patch/delete в неймспейсе `d8-virtualization`.
   - level: Metadata
     verbs:
       - create
@@ -1136,13 +1222,14 @@ rules:
     namespaces:
       - d8-virtualization
 
-  # 28: Логировать операции create/update/patch/delete для ресурсов ModuleConfig.
+  # 29: Логировать операции create/update/patch/delete/deletecollection для ресурсов ModuleConfig.
   - level: Metadata
     verbs:
       - create
       - update
       - patch
       - delete
+      - deletecollection
     resources:
       - group: deckhouse.io
         resources:
@@ -1151,7 +1238,7 @@ rules:
   ############
   # Здесь вставляются пользовательские правила из секрета kube-system/audit-policy
   ############
-  # 29: Логировать операции create для ресурсов UserOperation.
+  # 30: Логировать операции create для ресурсов UserOperation.
   - level: Metadata
     verbs:
       - create
@@ -1162,7 +1249,7 @@ rules:
     omitStages:
       - RequestReceived
 
-  # 30: Логировать операции create/update/patch/delete/deletecollection для ресурсов Group.
+  # 31: Логировать операции create/update/patch/delete/deletecollection для ресурсов Group.
   - level: Metadata
     verbs:
       - create
@@ -1177,12 +1264,45 @@ rules:
     omitStages:
       - RequestReceived
 
-  # 31: Не логировать запросы аутентифицированных пользователей.
+  # 32: Логировать изменения релизов Deckhouse, переопределений загрузки модулей, ресурсов log-shipper и security-events-manager на уровне Metadata.
+  - level: Metadata
+    verbs:
+      - create
+      - update
+      - patch
+      - delete
+      - deletecollection
+    resources:
+      - group: deckhouse.io
+        resources:
+          - modulereleases
+          - modulereleases/status
+          - deckhousereleases
+          - deckhousereleases/status
+          - modulepulloverrides
+          - clusterloggingconfigs
+          - clusterlogdestinations
+          - podloggingconfigs
+      - group: security.deckhouse.io
+        resources:
+          - clustersecurityeventconfigs
+          - clustersecurityeventdestinations
+          - clustersecurityeventshippers
+          - podsecurityeventshippers
+          - securityeventdefinitions
+          - clustersecurityeventalertrules
+          - clustersecurityeventenrichmentplugins
+          - clustersecurityeventloggingtransformationrules
+          - securityeventloggingtransformationrules
+    omitStages:
+      - RequestReceived
+
+  # 33: Не логировать запросы аутентифицированных пользователей.
   - level: None
     userGroups:
       - system:authenticated
 
-  # 32: Логировать все оставшиеся (неаутентифицированные) запросы на уровне Metadata.
+  # 34: Логировать все оставшиеся (неаутентифицированные) запросы на уровне Metadata.
   - level: Metadata
 
 ```

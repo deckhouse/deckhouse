@@ -221,8 +221,23 @@ func appendBasicPolicyRules(policy *audit.Policy, extraData []ConfigMapInfo, doc
 	)
 
 	{
-		descriptionEN := "Do not log any operations in `d8-upmeter` namespace."
-		descriptionRU := "Не логировать любые операции в неймспейсе `d8-upmeter`."
+		descriptionEN := "Log changes to log-shipper and security-events-manager configuration in `d8-upmeter` at Metadata level."
+		descriptionRU := "Логировать изменения конфигурации log-shipper и security-events-manager в неймспейсе `d8-upmeter` на уровне Metadata."
+		rule := audit.PolicyRule{
+			Level:      audit.LevelMetadata,
+			Verbs:      []string{"create", "update", "patch", "delete", "deletecollection"},
+			Namespaces: []string{"d8-upmeter"},
+			OmitStages: []audit.Stage{audit.StageRequestReceived},
+			Resources: []audit.GroupResources{
+				{Group: "deckhouse.io", Resources: []string{"podloggingconfigs"}},
+				{Group: "security.deckhouse.io", Resources: []string{"podsecurityeventshippers", "securityeventloggingtransformationrules"}},
+			},
+		}
+		appendPolicyRuleWithDescription(policy, docs, AuditPolicySectionBasic, descriptionEN, descriptionRU, rule)
+	}
+	{
+		descriptionEN := "Do not log remaining operations in `d8-upmeter` namespace."
+		descriptionRU := "Не логировать остальные операции в неймспейсе `d8-upmeter`."
 		rule := audit.PolicyRule{Level: audit.LevelNone, Namespaces: []string{"d8-upmeter"}}
 		appendPolicyRuleWithDescription(policy, docs, AuditPolicySectionBasic, descriptionEN, descriptionRU, rule)
 	}
@@ -507,11 +522,12 @@ func appendVirtualizationPolicyRules(policy *audit.Policy, docs *[]AuditPolicyRu
 		appendPolicyRuleWithDescription(policy, docs, AuditPolicySectionVirtualization, descriptionEN, descriptionRU, rule)
 	}
 	{
-		descriptionEN := "Log create/update/patch/delete operations for ModuleConfig resources."
-		descriptionRU := "Логировать операции create/update/patch/delete для ресурсов ModuleConfig."
+		// DeleteCollection may return a list of the deleted ModuleConfigs, including their settings.
+		descriptionEN := "Log create/update/patch/delete/deletecollection operations for ModuleConfig resources."
+		descriptionRU := "Логировать операции create/update/patch/delete/deletecollection для ресурсов ModuleConfig."
 		rule := audit.PolicyRule{
 			Level: audit.LevelMetadata,
-			Verbs: []string{"create", "update", "patch", "delete"},
+			Verbs: []string{"create", "update", "patch", "delete", "deletecollection"},
 			Resources: []audit.GroupResources{{
 				Group:     "deckhouse.io",
 				Resources: []string{"moduleconfigs"},
@@ -548,6 +564,35 @@ func appendFallbackRules(policy *audit.Policy, docs *[]AuditPolicyRuleWithDescri
 				Resources: []string{"groups"},
 			}},
 			OmitStages: []audit.Stage{audit.StageRequestReceived},
+		}
+		appendPolicyRuleWithDescription(policy, docs, AuditPolicySectionFallback, descriptionEN, descriptionRU, rule)
+	}
+
+	{
+		descriptionEN := "Log writes to Deckhouse release, module pull override, log-shipper, and security-events-manager resources at Metadata level."
+		descriptionRU := "Логировать изменения релизов Deckhouse, переопределений загрузки модулей, ресурсов log-shipper и security-events-manager на уровне Metadata."
+		rule := audit.PolicyRule{
+			Level:      audit.LevelMetadata,
+			Verbs:      []string{"create", "update", "patch", "delete", "deletecollection"},
+			OmitStages: []audit.Stage{audit.StageRequestReceived},
+			Resources: []audit.GroupResources{
+				{
+					Group: "deckhouse.io",
+					Resources: []string{
+						"modulereleases", "modulereleases/status", "deckhousereleases", "deckhousereleases/status",
+						"modulepulloverrides", "clusterloggingconfigs", "clusterlogdestinations", "podloggingconfigs",
+					},
+				},
+				{
+					Group: "security.deckhouse.io",
+					Resources: []string{
+						"clustersecurityeventconfigs", "clustersecurityeventdestinations", "clustersecurityeventshippers",
+						"podsecurityeventshippers", "securityeventdefinitions", "clustersecurityeventalertrules",
+						"clustersecurityeventenrichmentplugins", "clustersecurityeventloggingtransformationrules",
+						"securityeventloggingtransformationrules",
+					},
+				},
+			},
 		}
 		appendPolicyRuleWithDescription(policy, docs, AuditPolicySectionFallback, descriptionEN, descriptionRU, rule)
 	}
