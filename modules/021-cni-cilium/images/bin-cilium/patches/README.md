@@ -288,6 +288,23 @@ service that imports the peers' backends resolves to their pods; MCS-API stays o
 is patched only so that it keeps working if enabled. The upstream tests that fed the old annotations are rewritten, and
 the unit tests check that the upstream names are ignored.
 
+## 025-identify-cilium-managed-ifaces.patch
+
+Cilium 1.17.17 updates the MTU of every veth and netkit interface in pod
+network namespaces. On agent restart, this can reduce an SDN VLAN interface
+from 1500 to 1450 while the VM TAP stays at 1500, causing large inbound packets
+to be dropped.
+
+Backport Cilium's interface ownership checks from v1.18.11. Mark newly created
+Cilium pod interfaces and the cilium-health interface with a `cilium_cni:<ifname>`
+alternative name. The MTU updater uses this marker to select which interfaces
+and default routes to update. The patch preserves the `RouteMTU` behavior from
+`003-mtu.patch`.
+
+Existing pod interfaces receive the marker when their pod sandbox is recreated.
+Until then, the updater skips them.
+
+
 ## vendor/
 
 Patches for vendored dependencies, applied after `go mod vendor`. See `vendor/README.md`.
