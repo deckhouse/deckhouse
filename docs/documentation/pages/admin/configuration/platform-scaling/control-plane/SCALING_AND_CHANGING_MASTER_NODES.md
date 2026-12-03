@@ -286,6 +286,15 @@ To change the OS of a manually added master node, follow these steps:
    d8 k drain <MASTER_NODE_NAME> --ignore-daemonsets --delete-emptydir-data
    ```
 
+   The `--ignore-daemonsets` flag allows drain to continue while leaving DaemonSet pods on the node.
+   For example, the CNI agent and CSI driver node components remain on the node.
+   Static control plane pods, including `kube-apiserver` and `etcd`, are also not removed by `drain`.
+
+   Successful completion means that the pods eligible for drain have been evicted. It does not mean that all node components have stopped.
+   Complete the remaining steps of this procedure to finish removing the master node.
+
+   For details, see [System Pod behavior](../../../../reference/system_pods_behaviour.html).
+
 1. Force-delete any Pods remaining on the node:
 
    ```shell

@@ -192,6 +192,12 @@ There are two ways to solve this problem:
 DP tolerates the `dedicated` key by default, so we recommend using the `dedicated` key with any value for taints on your dedicated nodes.
 
 To use custom keys for taints (e.g., `dedicated.client.com`), you must add the key's value to the `modules.placement.customTolerationKeys` parameter. This way, Deckhouse can deploy [system components](../../../../glossary.html#system-component) (e.g., `cni-flannel`) to these dedicated nodes.
+
+A taint with the `dedicated` key, or a custom taint for which a component receives a toleration through `modules.placement.customTolerationKeys`, does not prevent that component from being placed on dedicated nodes.
+For example, CNI agents and CSI driver node components can continue to run on nodes dedicated to user workloads.
+
+A taint therefore restricts the placement of pods without a matching toleration, but does not guarantee that system components are absent from the node.
+The `customTolerationKeys` parameter applies to components that use the corresponding tolerations strategy; it does not add tolerations to every pod in the platform.
 {% endalert %}
 
 ### Accelerating node provisioning in the cloud during horizontal application scaling

@@ -370,6 +370,8 @@ Deckhouse Platform с набором модулей `Minimal` без включ�
 - которые работают на всех узлах кластера (например, [`cni-flannel`](/modules/cni-flannel/), [`monitoring-ping`](/modules/monitoring-ping/));
 - которые работают на всех [master-узлах](../../glossary.html#master-node) (например, [`prometheus-metrics-adapter`](/modules/prometheus-metrics-adapter/), [`vertical-pod-autoscaler`](/modules/vertical-pod-autoscaler/)).
 
+Также некоторые некоторые поды могут планироваться на недоступные или находящиеся в режиме обслуживания узлы. Подробнее — в разделе [«Особенности планирования системных подов на недоступные узлы»](../../reference/system_pods_behaviour.html).
+
 ### Особенности автоматики, зависящие от типа модуля
 
 {% alert level="info" %}
@@ -406,3 +408,5 @@ Deckhouse Platform с набором модулей `Minimal` без включ�
     * `{"key":"dedicated.deckhouse.io","operator":"Equal","value":"MODULE_NAME"}` (например, `{"key":"dedicated.deckhouse.io","operator":"Equal","value":"network-gateway"}`);
     * `{"key":"dedicated.deckhouse.io","operator":"Equal","value":"system"}`.
 {% endraw %}
+
+Дополнительная информация о планировании подов на недоступные или находящиеся в режиме обслуживания узлы — в разделе [«Особенности планирования системных подов на недоступные узлы»](../../reference/system_pods_behaviour.html).
