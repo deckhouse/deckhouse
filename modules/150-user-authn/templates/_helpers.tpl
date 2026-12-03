@@ -62,6 +62,21 @@
   {{- $seconds -}}
 {{- end -}}
 
+{{- /* expiry.refreshTokens.validIfNotUsedFor of Dex: the setting, or 2190h capped by the absolute lifetime, so that a */ -}}
+{{- /* refreshTokenAbsoluteLifetime shorter than 2190h set alone, valid before the setting appeared, stays valid. The */ -}}
+{{- /* argument is userAuthn. */ -}}
+{{- define "user_authn_refresh_token_valid_if_not_used_for" -}}
+  {{- $absoluteLifetime := .refreshTokenAbsoluteLifetime | default "4380h" -}}
+  {{- $validIfNotUsedFor := .refreshTokenValidIfNotUsedFor -}}
+  {{- if not $validIfNotUsedFor -}}
+    {{- $validIfNotUsedFor = "2190h" -}}
+    {{- if gt (include "user_authn_duration_seconds" $validIfNotUsedFor | atoi) (include "user_authn_duration_seconds" $absoluteLifetime | atoi) -}}
+      {{- $validIfNotUsedFor = $absoluteLifetime -}}
+    {{- end -}}
+  {{- end -}}
+  {{- $validIfNotUsedFor -}}
+{{- end -}}
+
 {{- /* The second factors of each type of provider twoFactor covers, as JSON: {"LDAP": {"methods": ["WebAuthn"]}, */ -}}
 {{- /* "Local": {"methods": ["TOTP", "WebAuthn"], "require": "All"}}. A type takes its providerTypeOverrides entry, */ -}}
 {{- /* or methods and require. The Dex config and the user-authn controller read the same map. The argument is */ -}}

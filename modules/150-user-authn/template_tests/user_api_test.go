@@ -126,6 +126,19 @@ var _ = Describe("Module :: user-authn :: helm template :: user-api", func() {
 			"maxPerClient": "3", "maxKnown": "0", "refreshIdle": "720h", "refreshLifetime": "1440h",
 			"operations": "168h", "revocations": "24h",
 		}),
+		// Before refreshTokenValidIfNotUsedFor appeared, a lifetime shorter than its default was set alone.
+		Entry("a lifetime shorter than the default unused time set alone", map[string]string{
+			"refreshTokenAbsoluteLifetime": "720h",
+		}, map[string]string{
+			"maxPerClient": "10", "maxKnown": "20", "refreshIdle": "720h", "refreshLifetime": "720h",
+			"operations": "24h", "revocations": "",
+		}),
+		Entry("a lifetime longer than the default unused time set alone", map[string]string{
+			"refreshTokenAbsoluteLifetime": "8760h",
+		}, map[string]string{
+			"maxPerClient": "10", "maxKnown": "20", "refreshIdle": "2190h", "refreshLifetime": "8760h",
+			"operations": "24h", "revocations": "",
+		}),
 	)
 
 	// A ResetPassword operation of the controller keeps the replaced hash in the password history of Dex,

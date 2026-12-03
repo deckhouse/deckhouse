@@ -135,6 +135,32 @@ def _only_custom_meta_annotation_change(old: dict, new: dict) -> bool:
     return True
 
 
+def _is_platform_selected_label(key: str) -> bool:
+    """Labels the platform roles and the alerts about them read: every rbac.deckhouse.io/ label (the
+    aggregation labels, kind, scope, capability, subsystem) and the module and heritage labels that mark a
+    ClusterRole of Deckhouse."""
+    return key.startswith("rbac.deckhouse.io/") or key in ("module", "heritage")
+
+
+def _platform_aggregation_unchanged(request, obj: dict) -> bool:
+    """True on an UPDATE that keeps the rules, the aggregationRule and every label the platform selects by:
+    a GitOps tool applying the same role again, with a new helm.sh/chart label say. Nothing the platform roles
+    collect from the object changes, so a role frozen with a platform lineage label stays frozen."""
+    if request.operation != "UPDATE":
+        return False
+    old = _as_dict(request.oldObject)
+    if not old:
+        return False
+    if (old.get("rules") or []) != (obj.get("rules") or []):
+        return False
+    if (old.get("aggregationRule") or {}) != (obj.get("aggregationRule") or {}):
+        return False
+    old_labels = (old.get("metadata") or {}).get("labels") or {}
+    new_labels = (obj.get("metadata") or {}).get("labels") or {}
+    keys = {key for key in set(old_labels) | set(new_labels) if _is_platform_selected_label(key)}
+    return all(old_labels.get(key) == new_labels.get(key) for key in keys)
+
+
 def _old_label(request, key: str) -> Optional[str]:
     """The value of a label on the object before an UPDATE; None on any other operation or without it."""
     if request.operation != "UPDATE":
@@ -352,9 +378,15 @@ def validation_error(ctx: DotMap) -> Optional[str]:
     # object carries, so without this check any ClusterRole with such a label, whatever its name and
     # with no framework kind at all, joins every holder of that role in the cluster. Only an object
     # that declares itself a custom capability may carry one; the checks below then hold it to the
-    # rest of the contract.
+    # rest of the contract. A role written before this check keeps its label until it is replaced, so an
+    # UPDATE that changes nothing it pours into the platform role passes: refusing it only broke the GitOps
+    # tool applying the same manifest again.
     platform_lineages = _platform_lineages_on(labels, system_lineages)
-    if platform_lineages and kind_label != "custom-capability":
+    if (
+        platform_lineages
+        and kind_label != "custom-capability"
+        and not _platform_aggregation_unchanged(request, obj)
+    ):
         return (
             f'ClusterRole "{name}" carries the aggregation label of the '
             f'"{", ".join(sorted(platform_lineages))}" lineage but is not labeled '

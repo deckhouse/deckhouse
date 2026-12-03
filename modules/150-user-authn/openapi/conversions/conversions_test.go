@@ -93,6 +93,58 @@ publishAPI:
 			currentVersion:  2,
 			expectedVersion: 3,
 		},
+		// Dex took a zero idTokenTTL for 24 hours, and the templates took an empty one for the default.
+		{
+			name:            "should convert idTokenTTL 0s from 2 to 3 version",
+			settings:        "idTokenTTL: 0s\n",
+			expected:        "idTokenTTL: 5h59m\n",
+			currentVersion:  2,
+			expectedVersion: 3,
+		},
+		{
+			name:            "should convert idTokenTTL 0h0m0s from 2 to 3 version",
+			settings:        "idTokenTTL: 0h0m0s\n",
+			expected:        "idTokenTTL: 5h59m\n",
+			currentVersion:  2,
+			expectedVersion: 3,
+		},
+		// A zero idTokenTTL must stay within refreshTokenAbsoluteLifetime, which it had to in 1.77 as well.
+		{
+			name:            "should convert idTokenTTL 0s to a shorter refreshTokenAbsoluteLifetime from 2 to 3 version",
+			settings:        "idTokenTTL: 0s\nrefreshTokenAbsoluteLifetime: 1h\n",
+			expected:        "idTokenTTL: 1h\nrefreshTokenAbsoluteLifetime: 1h\n",
+			currentVersion:  2,
+			expectedVersion: 3,
+		},
+		{
+			name:            "should convert idTokenTTL 0s to 5h59m under a longer refreshTokenAbsoluteLifetime from 2 to 3 version",
+			settings:        "idTokenTTL: 0s\nrefreshTokenAbsoluteLifetime: 5h59m\n",
+			expected:        "idTokenTTL: 5h59m\nrefreshTokenAbsoluteLifetime: 5h59m\n",
+			currentVersion:  2,
+			expectedVersion: 3,
+		},
+		{
+			// Dex took a zero absolute lifetime for no limit; the default applies instead.
+			name:            "should remove a zero refreshTokenAbsoluteLifetime next to a zero idTokenTTL from 2 to 3 version",
+			settings:        "idTokenTTL: 0s\nrefreshTokenAbsoluteLifetime: 0m\n",
+			expected:        "idTokenTTL: 5h59m\n",
+			currentVersion:  2,
+			expectedVersion: 3,
+		},
+		{
+			name:            "should keep a non-zero idTokenTTL next to a short refreshTokenAbsoluteLifetime from 2 to 3 version",
+			settings:        "idTokenTTL: 30m\nrefreshTokenAbsoluteLifetime: 1h\n",
+			expected:        "idTokenTTL: 30m\nrefreshTokenAbsoluteLifetime: 1h\n",
+			currentVersion:  2,
+			expectedVersion: 3,
+		},
+		{
+			name:            "should keep idTokenTTL 10s from 2 to 3 version",
+			settings:        "idTokenTTL: 10s\n",
+			expected:        "idTokenTTL: 10s\n",
+			currentVersion:  2,
+			expectedVersion: 3,
+		},
 		{
 			name:            "should convert idTokenTTL 359m from 2 to 3 version",
 			settings:        "idTokenTTL: 359m\n",

@@ -901,7 +901,8 @@ rules: []
 ### Замена capability
 
 Кастомная capability старой схемы несёт лейбл `rbac.deckhouse.io/kind: manage` или `use` и лейбл агрегации, и она указывается в алерте `D8UserAuthzForeignAggregationLabel`.
-Пока на ней есть лейбл агрегации системной области, области неймспейса или проекта либо встроенной подсистемы, вебхук `rbacv2-cluster-roles.deckhouse.io` отклоняет любое её изменение.
+Пока на ней есть лейбл агрегации системной области, области неймспейса или проекта либо встроенной подсистемы, вебхук `rbacv2-cluster-roles.deckhouse.io` отклоняет любое её изменение, которое меняет её правила, `aggregationRule`, лейблы `rbac.deckhouse.io/*` или лейблы `module` и `heritage`.
+Повторное применение того же манифеста, в том числе с другими лейблами, проходит.
 Вебхук допускает такой лейбл только вместе с `rbac.deckhouse.io/kind: custom-capability`, а этот лейбл требует префикса имени `d8:custom:`, который существующий объект получить не может.
 Создайте на её месте capability новой схемы с теми же правилами, а старую удалите, когда новая будет давать доступ.
 
@@ -965,7 +966,7 @@ d8 k delete clusterrole "$OLD_CAPABILITY"
 
   Старые объекты удаляются, только если все новые уже есть, и после сбоя команды можно запустить снова.
 
-* Если на роли остался лейбл `rbac.deckhouse.io/aggregate-to-all-as`, она указывается в алерте `D8UserAuthzForeignAggregationLabel`, а вебхук `rbacv2-cluster-roles.deckhouse.io` отклоняет любое изменение роли, которое сохраняет лейбл, в том числе повторное применение её манифеста.
+* Если на роли остался лейбл `rbac.deckhouse.io/aggregate-to-all-as`, она указывается в алерте `D8UserAuthzForeignAggregationLabel`, а вебхук `rbacv2-cluster-roles.deckhouse.io` отклоняет любое изменение роли, которое сохраняет лейбл и меняет её правила, `aggregationRule`, лейблы `rbac.deckhouse.io/*` или лейблы `module` и `heritage`. Повторное применение того же манифеста проходит.
   Ни одна роль новой модели этот лейбл не выбирает. Устаревший псевдоним `d8:manage:all:<LEVEL>` ещё выбирает его на роли с `rbac.deckhouse.io/kind: manage`, а устаревший псевдоним `d8:use:role:<LEVEL>` на роли с `rbac.deckhouse.io/kind: use`, пока псевдонимы не удалят.
 
   С `rbac.deckhouse.io/kind: manage` субъекты `d8:manage:all:<LEVEL>` сохраняют роль через объекты ClusterRoleBinding, которые для них создала заморозка, поэтому удалите лейбл:

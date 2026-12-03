@@ -528,7 +528,8 @@ A ClusterRole labelled `rbac.deckhouse.io/aggregate-to-<lineage>-as` is merged i
 of that lineage, and the aggregation controller reads nothing but the label. The
 `rbacv2-cluster-roles.deckhouse.io` webhook now admits that label only on a `custom-capability`. A
 webhook sees writes: a role that already carries the label without being a custom capability keeps
-aggregating after the upgrade, and its next `UPDATE` — a GitOps re-apply included — is refused. Such
+aggregating after the upgrade, and its next `UPDATE` that changes its rules, its `aggregationRule`, its
+`rbac.deckhouse.io/*` labels or its `module` and `heritage` labels is refused; a GitOps re-apply of the same manifest passes. Such
 roles are exported as `d8_user_authz_foreign_aggregation_label{name, lineage, kind}` and raise the
 `D8UserAuthzForeignAggregationLabel` alert, except the ClusterRoles of modules (the `heritage: deckhouse`
 or `module` label, or a `d8:` name other than `d8:custom:`). The alert does not show the roles of your
