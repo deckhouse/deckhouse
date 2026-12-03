@@ -2439,6 +2439,10 @@ entries:
             ru: Структура хранилища образов контейнеров
           url: /reference/container-registry-structure.html
         - title:
+            en: System pod scheduling on unavailable nodes
+            ru: Планирование системных подов на недоступные узлы
+          url: /reference/system_pods_behaviour.html
+        - title:
             en: Network interaction
             ru: Сетевое взаимодействие
           url: /reference/network_interaction.html
