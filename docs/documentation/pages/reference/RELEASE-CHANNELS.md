@@ -45,7 +45,7 @@ The cluster does not use any release channel. You can set the update channel by 
    </ul>
 
    <ul class="tabs__container tabs__container--descr">
-{%- for channel in channels_sorted %}
+{%- for channel in channels_sorted_reverse %}
       <li class="tabs__item tabs__item--descr tabs__item--channel--{{ channel.name }}" data-index="{{ forloop.index }}">
          {{ channel.description[page.lang] }}
       </li>
