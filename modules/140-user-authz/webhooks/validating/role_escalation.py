@@ -33,6 +33,14 @@ from dotmap import DotMap
 # by the built-in d8:project:* roles and their capabilities (created by Deckhouse / the aggregation
 # controller, which are excluded via matchConditions). Ordinary namespaced RBAC (configmaps,
 # secrets, the user's own workloads) is untouched.
+#
+# The webhook judges what a rule names, not what it ends up granting. A rule with a bare * in apiGroups
+# and resources names no project-management resource and passes, although a Role */*/* in a namespace
+# grants create on its projectrolebindings and projectnamespaces too. For such a rule the protection is
+# the API server's escalation check alone: no template grants the escalate verb, so only a principal that
+# already holds every permission of the rule in that scope can write it - a cluster administrator, the
+# controller of a chart such as Argo CD or Flux, or the multitenancy-manager ServiceAccount rendering a
+# ProjectTemplate a cluster administrator wrote. A tenant cannot.
 
 
 PROTECTED_GROUP = "deckhouse.io"
@@ -84,10 +92,31 @@ def rule_grants_protected(rule: dict) -> bool:
     resources = {str(r).split("/", 1)[0] for r in (rule.get("resources") or [])}
     verbs = {str(v).lower() for v in (rule.get("verbs") or [])}
 
+    # The rule has to name the project-management API: the group, or one of its resources. A bare * on
+    # both does grant the protected resources, but it is left to the API server's escalation check (see the
+    # header): it refuses such a role to anyone who does not already hold every permission it grants, and
+    # charts such as Argo CD and Flux ship one for their controllers.
+    names_protected = PROTECTED_GROUP in groups or bool(resources & PROTECTED_RESOURCES)
     group_match = "*" in groups or PROTECTED_GROUP in groups
     resource_match = "*" in resources or bool(resources & PROTECTED_RESOURCES)
     verb_match = "*" in verbs or bool(verbs & MUTATING_VERBS)
-    return group_match and resource_match and verb_match
+    return names_protected and group_match and resource_match and verb_match
+
+
+def rules_unchanged(request) -> bool:
+    """True on an UPDATE that keeps the rules: applying the role again, with new labels say, grants nothing
+    it did not grant before, whoever wrote those rules and whenever."""
+    if request.operation != "UPDATE":
+        return False
+    old = request.oldObject
+    if hasattr(old, "toDict"):
+        old = old.toDict()
+    new = request.object
+    if hasattr(new, "toDict"):
+        new = new.toDict()
+    if not old:
+        return False
+    return (old.get("rules") or []) == (new.get("rules") or [])
 
 
 def validation_error(ctx: DotMap) -> Optional[str]:
@@ -108,6 +137,8 @@ def validation_error(ctx: DotMap) -> Optional[str]:
     kind = obj.get("kind") or "Role"
     name = obj.get("metadata", {}).get("name", "")
     if is_platform_owned_clusterrole(kind, name, username):
+        return None
+    if rules_unchanged(ctx.review.request):
         return None
     rules = obj.get("rules") or []
 

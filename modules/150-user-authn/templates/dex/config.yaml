@@ -266,7 +266,7 @@ fields when it decides who may write the provider. Rendered right after the conn
     idTokens: {{ $context.Values.userAuthn.idTokenTTL | default "10m" | quote }}
     refreshTokens:
       reuseInterval: "2m"
-      validIfNotUsedFor: {{ $context.Values.userAuthn.refreshTokenValidIfNotUsedFor | default "2190h" | quote }}
+      validIfNotUsedFor: {{ include "user_authn_refresh_token_valid_if_not_used_for" $context.Values.userAuthn | quote }}
       absoluteLifetime: {{ $context.Values.userAuthn.refreshTokenAbsoluteLifetime | default "4380h" | quote }}
   # The devices of a user: at the limit of a client, the devices not trusted yet are signed out first.
   devices:

@@ -86,7 +86,7 @@ spec:
         - name: REFRESH_TOKEN_ABSOLUTE_LIFETIME
           value: {{ .Values.userAuthn.refreshTokenAbsoluteLifetime | default "4380h" | quote }}
         - name: REFRESH_TOKEN_VALID_IF_NOT_USED_FOR
-          value: {{ .Values.userAuthn.refreshTokenValidIfNotUsedFor | default "2190h" | quote }}
+          value: {{ include "user_authn_refresh_token_valid_if_not_used_for" .Values.userAuthn | quote }}
         - name: USER_OPERATION_RETENTION
           value: {{ dig "retention" "userOperations" "24h" .Values.userAuthn | quote }}
         # 0s keeps the UserIdentity of an idle pair; the controller raises a value below the unused refresh token life.

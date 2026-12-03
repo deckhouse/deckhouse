@@ -902,7 +902,8 @@ A role of the system or subsystem scope selects the `system-capability.<MODULE_N
 ### Replacing a capability
 
 A custom capability of the old scheme carries the `rbac.deckhouse.io/kind: manage` or `use` label and an aggregation label, and it is listed in the `D8UserAuthzForeignAggregationLabel` alert.
-While it carries the aggregation label of the system scope, of the namespace or project scope, or of a built-in subsystem, the `rbacv2-cluster-roles.deckhouse.io` webhook refuses every update of it.
+While it carries the aggregation label of the system scope, of the namespace or project scope, or of a built-in subsystem, the `rbacv2-cluster-roles.deckhouse.io` webhook refuses every update of it that changes its rules, its `aggregationRule`, its `rbac.deckhouse.io/*` labels or its `module` and `heritage` labels.
+A new apply of the same manifest, with other labels changed, is accepted.
 The webhook admits such a label only together with `rbac.deckhouse.io/kind: custom-capability`, and that label requires the `d8:custom:` name prefix, which an existing object cannot get.
 Create a capability of the new scheme with the same rules in its place, and delete the old one once the new one grants the access.
 
@@ -966,7 +967,7 @@ A role frozen before the built-in capabilities got the new labels, by removing i
 
   The old objects are deleted only when all the new ones exist, and the commands can be run again after a failure.
 
-* If the role still carries the `rbac.deckhouse.io/aggregate-to-all-as` label, it is listed in the `D8UserAuthzForeignAggregationLabel` alert, and the `rbacv2-cluster-roles.deckhouse.io` webhook refuses every update of the role that keeps the label, a new apply of its manifest included.
+* If the role still carries the `rbac.deckhouse.io/aggregate-to-all-as` label, it is listed in the `D8UserAuthzForeignAggregationLabel` alert, and the `rbacv2-cluster-roles.deckhouse.io` webhook refuses every update of the role that keeps the label and changes its rules, its `aggregationRule`, its `rbac.deckhouse.io/*` labels or its `module` and `heritage` labels. A new apply of the same manifest is accepted.
   No role of the new model selects this label. The deprecated `d8:manage:all:<LEVEL>` alias still selects it on a role with `rbac.deckhouse.io/kind: manage`, and the deprecated `d8:use:role:<LEVEL>` alias on a role with `rbac.deckhouse.io/kind: use`, until the aliases are removed.
 
   With `rbac.deckhouse.io/kind: manage`, the subjects of `d8:manage:all:<LEVEL>` keep the role through the ClusterRoleBinding objects that the freeze created for them, so remove the label:

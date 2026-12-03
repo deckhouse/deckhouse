@@ -1198,8 +1198,9 @@ class TestPlatformLineageLabelOnObject(unittest.TestCase):
 
     def test_custom_subsystem_role_of_the_previous_release_is_frozen(self):
         # The FAQ of the previous release labelled a custom subsystem role with aggregate-to-all-as, so
-        # d8:manage:all:<level> collects it. Such a role stays as it is: an update that keeps the label
-        # is denied, one that drops it is allowed.
+        # d8:manage:all:<level> collects it. Such a role stays as it is: an update that keeps the label and
+        # changes what the role aggregates or grants is denied, one that changes nothing of it is allowed
+        # (a GitOps tool applies the same manifest again), one that drops the label is allowed.
         old = _cr(
             "custom:manage:mycustom:manager",
             labels={
@@ -1215,18 +1216,56 @@ class TestPlatformLineageLabelOnObject(unittest.TestCase):
                 ]
             },
         )
+        frozen_msg = (
+            'ClusterRole "custom:manage:mycustom:manager" carries the aggregation label of the "all" lineage but is '
+            'not labeled "rbac.deckhouse.io/kind: custom-capability": only a custom capability may aggregate into '
+            "a platform role."
+        )
         relabelled = _cr(
             old["metadata"]["name"],
-            labels={**old["metadata"]["labels"], "team": "ops"},
+            labels={**old["metadata"]["labels"], "team": "ops", "helm.sh/chart": "roles-0.2.0"},
             aggregation=old["aggregationRule"],
         )
         out = self.run_hook(update_binding_context(old, relabelled))
+        tests.assert_validation_allowed(self, out, None)
+
+        reaggregated = _cr(
+            old["metadata"]["name"],
+            labels=old["metadata"]["labels"],
+            aggregation={"clusterRoleSelectors": [{"matchLabels": {"rbac.deckhouse.io/kind": "manage"}}]},
+        )
+        out = self.run_hook(update_binding_context(old, reaggregated))
+        tests.assert_validation_deny(self, out, frozen_msg)
+
+        with_rules = _cr(
+            old["metadata"]["name"],
+            labels=old["metadata"]["labels"],
+            rules=SOME_RULES,
+            aggregation=old["aggregationRule"],
+        )
+        out = self.run_hook(update_binding_context(old, with_rules))
+        tests.assert_validation_deny(self, out, frozen_msg)
+
+        other_level = _cr(
+            old["metadata"]["name"],
+            labels={**old["metadata"]["labels"], "rbac.deckhouse.io/aggregate-to-all-as": "admin"},
+            aggregation=old["aggregationRule"],
+        )
+        out = self.run_hook(update_binding_context(old, other_level))
+        tests.assert_validation_deny(self, out, frozen_msg)
+
+        another_lineage = _cr(
+            old["metadata"]["name"],
+            labels={**old["metadata"]["labels"], "rbac.deckhouse.io/aggregate-to-namespace-as": "admin"},
+            aggregation=old["aggregationRule"],
+        )
+        out = self.run_hook(update_binding_context(old, another_lineage))
         tests.assert_validation_deny(
             self,
             out,
-            'ClusterRole "custom:manage:mycustom:manager" carries the aggregation label of the "all" lineage but is '
-            'not labeled "rbac.deckhouse.io/kind: custom-capability": only a custom capability may aggregate into '
-            "a platform role.",
+            'ClusterRole "custom:manage:mycustom:manager" carries the aggregation label of the "all, namespace" '
+            'lineage but is not labeled "rbac.deckhouse.io/kind: custom-capability": only a custom capability may '
+            "aggregate into a platform role.",
         )
 
         released = _cr(
@@ -1236,6 +1275,44 @@ class TestPlatformLineageLabelOnObject(unittest.TestCase):
         )
         out = self.run_hook(update_binding_context(old, released))
         tests.assert_validation_allowed(self, out, None)
+
+    def test_frozen_role_applied_again_is_allowed(self):
+        # The frozen form of the FAQ: rules instead of aggregationRule. Argo CD applies it again with its
+        # tracking label; the rules it pours into the platform role stay as they were.
+        labels = {"rbac.deckhouse.io/kind": "use", "rbac.deckhouse.io/aggregate-to-kubernetes-as": "user"}
+        frozen = _cr("custom:use:capability:mycustom:superresource:view", labels=labels, rules=SOME_RULES)
+        reapplied = _cr(
+            frozen["metadata"]["name"],
+            labels={**labels, "argocd.argoproj.io/instance": "roles"},
+            rules=SOME_RULES,
+        )
+        out = self.run_hook(update_binding_context(frozen, reapplied))
+        tests.assert_validation_allowed(self, out, None)
+
+    def test_frozen_role_relabelled_for_the_platform_selectors_is_denied(self):
+        # The platform roles select by more than the aggregation label: d8:manage:* take a lineage with kind
+        # NotIn [use], and the alerts skip a role with the module label. Changing those labels changes what
+        # the platform collects or what the alert sees, so it is not an unchanged re-apply.
+        labels = {"rbac.deckhouse.io/kind": "use", "rbac.deckhouse.io/aggregate-to-kubernetes-as": "manager"}
+        name = "custom:use:capability:mycustom:superresource:manage"
+        frozen = _cr(name, labels=labels, rules=SOME_RULES)
+        changes = {
+            "kind changed to manage": {**labels, "rbac.deckhouse.io/kind": "manage"},
+            "kind removed": {"rbac.deckhouse.io/aggregate-to-kubernetes-as": "manager"},
+            "module label added": {**labels, "module": "user-authz"},
+            "heritage label added": {**labels, "heritage": "deckhouse"},
+            "scope label added": {**labels, "rbac.deckhouse.io/scope": "namespace"},
+        }
+        for change, new_labels in changes.items():
+            with self.subTest(change=change):
+                out = self.run_hook(update_binding_context(frozen, _cr(name, labels=new_labels, rules=SOME_RULES)))
+                tests.assert_validation_deny(
+                    self,
+                    out,
+                    f'ClusterRole "{name}" carries the aggregation label of the "kubernetes" lineage but is not '
+                    'labeled "rbac.deckhouse.io/kind: custom-capability": only a custom capability may aggregate '
+                    "into a platform role.",
+                )
 
     def test_foreign_aggregation_label_is_not_ours(self):
         # cluster.x-k8s.io/aggregate-to-manager and the like belong to other controllers.

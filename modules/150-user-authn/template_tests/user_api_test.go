@@ -127,6 +127,19 @@ var _ = Describe("Module :: user-authn :: helm template :: user-api", func() {
 			"maxPerClient": "3", "maxKnown": "0", "refreshIdle": "720h", "refreshLifetime": "1440h",
 			"operations": "168h", "revocations": "24h", "inactiveIdentities": "2160h",
 		}),
+		// Before refreshTokenValidIfNotUsedFor appeared, a lifetime shorter than its default was set alone.
+		Entry("a lifetime shorter than the default unused time set alone", map[string]string{
+			"refreshTokenAbsoluteLifetime": "720h",
+		}, map[string]string{
+			"maxPerClient": "10", "maxKnown": "20", "refreshIdle": "720h", "refreshLifetime": "720h",
+			"operations": "24h", "revocations": "", "inactiveIdentities": "4320h",
+		}),
+		Entry("a lifetime longer than the default unused time set alone", map[string]string{
+			"refreshTokenAbsoluteLifetime": "8760h",
+		}, map[string]string{
+			"maxPerClient": "10", "maxKnown": "20", "refreshIdle": "2190h", "refreshLifetime": "8760h",
+			"operations": "24h", "revocations": "", "inactiveIdentities": "4320h",
+		}),
 		Entry("the cleanup of the inactive UserIdentity objects off", map[string]string{
 			"retention": "{inactiveUserIdentities: 0s}",
 		}, map[string]string{

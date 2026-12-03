@@ -607,8 +607,9 @@ RoleBinding на namespace-роль новой роли в неймспейса�
 ClusterRole с лейблом `rbac.deckhouse.io/aggregate-to-<lineage>-as` вливается в платформенную роль этой
 линии, и контроллер агрегации не читает ничего, кроме лейбла. Вебхук `rbacv2-cluster-roles.deckhouse.io`
 теперь допускает такой лейбл только на `custom-capability`. Вебхук видит записи: роль, которая уже несёт
-лейбл, не будучи custom capability, после обновления продолжает агрегироваться, а её следующий `UPDATE` —
-в том числе повторный apply из GitOps — будет отклонён. Такие роли экспортируются как
+лейбл, не будучи custom capability, после обновления продолжает агрегироваться, а её следующий `UPDATE`,
+который меняет её правила, `aggregationRule`, лейблы `rbac.deckhouse.io/*` или лейблы `module` и `heritage`,
+будет отклонён; повторный apply того же манифеста из GitOps проходит. Такие роли экспортируются как
 `d8_user_authz_foreign_aggregation_label{name, lineage, kind}` и поднимают алерт
 `D8UserAuthzForeignAggregationLabel`, кроме ClusterRole модулей (лейбл `heritage: deckhouse` или `module`
 либо имя `d8:`, кроме `d8:custom:`). Роли вашего модуля алерт не показывает, поэтому перечислите их

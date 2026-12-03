@@ -25,7 +25,7 @@ from dotmap import DotMap
 role_escalation = load_validation_webhook(Path(__file__).parent / "role_escalation.py")
 
 
-def binding_context(kind, name, rules, username="namespace-admin", namespace=None, operation="CREATE"):
+def binding_context(kind, name, rules, username="namespace-admin", namespace=None, operation="CREATE", old_rules=None):
     metadata = {"name": name}
     if namespace is not None:
         metadata["namespace"] = namespace
@@ -35,17 +35,18 @@ def binding_context(kind, name, rules, username="namespace-admin", namespace=Non
         "metadata": metadata,
         "rules": rules,
     }
+    request = {
+        "uid": "5c2c5f30-5a8e-4a4e-9d52-25d44a3677b1",
+        "operation": operation,
+        "userInfo": {"username": username},
+        "object": object_,
+    }
+    if old_rules is not None:
+        request["oldObject"] = {**object_, "rules": old_rules}
     return DotMap(
         {
             "binding": "rbacv2-role-escalation.deckhouse.io",
-            "review": {
-                "request": {
-                    "uid": "5c2c5f30-5a8e-4a4e-9d52-25d44a3677b1",
-                    "operation": operation,
-                    "userInfo": {"username": username},
-                    "object": object_,
-                }
-            },
+            "review": {"request": request},
         }
     )
 
@@ -98,11 +99,69 @@ class TestRoleEscalationValidation(unittest.TestCase):
         )
         tests.assert_validation_allowed(self, out, None)
 
-    def test_wildcard_group_and_resource_with_write_is_denied(self):
+    def test_wildcard_group_and_resource_is_allowed(self):
+        # A bare * names no project-management resource. The API server refuses such a role to anyone who
+        # does not hold every permission it grants, so its author already has them; refusing it here broke
+        # Argo CD, Flux and the operators whose charts ship a */*/* role, on install and on every upgrade.
+        for operation in ["CREATE", "UPDATE"]:
+            with self.subTest(operation=operation):
+                out = self.run_hook(
+                    binding_context("Role", "wild", [rule(["*"], ["*"], ["*"])], namespace="team-a", operation=operation)
+                )
+                tests.assert_validation_allowed(self, out, None)
+
+    def test_argo_cd_controller_clusterrole_is_allowed(self):
+        for username in ["system:serviceaccount:argocd:argocd-application-controller", "dex-admin"]:
+            with self.subTest(username=username):
+                out = self.run_hook(
+                    binding_context(
+                        "ClusterRole",
+                        "argocd-application-controller",
+                        [rule(["*"], ["*"], ["*"]), {"nonResourceURLs": ["*"], "verbs": ["*"]}],
+                        username=username,
+                    )
+                )
+                tests.assert_validation_allowed(self, out, None)
+
+    def test_project_template_role_with_wildcards_is_allowed(self):
+        # multitenancy-manager renders the resources of a ProjectTemplate under its own ServiceAccount.
         out = self.run_hook(
-            binding_context("Role", "wild", [rule(["*"], ["*"], ["*"])], namespace="team-a")
+            binding_context(
+                "Role",
+                "project-owner",
+                [rule(["*"], ["*"], ["*"])],
+                username="system:serviceaccount:d8-multitenancy-manager:multitenancy-manager",
+                namespace="team-a",
+            )
         )
-        tests.assert_validation_deny(self, out, expected_deny("Role", "wild"))
+        tests.assert_validation_allowed(self, out, None)
+
+    def test_wildcard_group_with_a_protected_resource_is_denied(self):
+        out = self.run_hook(
+            binding_context("Role", "wild-group", [rule(["*"], ["projectrolebindings"], ["create"])], namespace="team-a")
+        )
+        tests.assert_validation_deny(self, out, expected_deny("Role", "wild-group"))
+
+    def test_update_that_keeps_the_rules_is_allowed(self):
+        # The role was written before this check, or by someone it skips; applying it again with new labels
+        # grants nothing new.
+        out = self.run_hook(
+            binding_context("Role", "escalate", [PRB_WRITE], namespace="team-a", operation="UPDATE", old_rules=[PRB_WRITE])
+        )
+        tests.assert_validation_allowed(self, out, None)
+
+    def test_update_that_adds_a_protected_rule_is_denied(self):
+        out = self.run_hook(
+            binding_context(
+                "Role",
+                "escalate",
+                [CONFIGMAP_RULE, PRB_WRITE],
+                namespace="team-a",
+                operation="UPDATE",
+                old_rules=[CONFIGMAP_RULE],
+            )
+        )
+        tests.assert_validation_deny(self, out, expected_deny("Role", "escalate"))
 
     def test_deckhouse_group_wildcard_resource_write_is_denied(self):
         out = self.run_hook(
