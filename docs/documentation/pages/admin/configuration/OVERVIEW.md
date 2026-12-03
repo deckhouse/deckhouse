@@ -373,6 +373,8 @@ You cannot set `nodeSelector` and `tolerations` for modules:
 - running on all cluster nodes (such as [`cni-flannel`](/modules/cni-flannel/) or [`monitoring-ping`](/modules/monitoring-ping/));
 - running on all [master nodes](../../glossary.html#master-node) (such as [`prometheus-metrics-adapter`](/modules/prometheus-metrics-adapter/) or [`vertical-pod-autoscaler`](/modules/vertical-pod-autoscaler/)).
 
+Some pods can also be scheduled onto unavailable or cordoned nodes. For details, see [System Pod scheduling on unavailable nodes](../../reference/system_pods_behaviour.html).
+
 ### Module features that depend on its type
 
 {% alert level="info" %}
@@ -409,3 +411,5 @@ If `nodeSelector` is not explicitly set in the module configuration, Deckhouse d
     * `{"key":"dedicated.deckhouse.io","operator":"Equal","value":"MODULE_NAME"}` (e.g., `{"key":"dedicated.deckhouse.io","operator":"Equal","value":"network-gateway"}`).
     * `{"key":"dedicated.deckhouse.io","operator":"Equal","value":"system"}`.
 {% endraw %}
+
+For more information about scheduling Pods onto unavailable or cordoned nodes, see [System Pod scheduling on unavailable nodes](../../reference/system_pods_behaviour.html).
