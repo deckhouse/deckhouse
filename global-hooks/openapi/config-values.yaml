@@ -127,9 +127,10 @@ properties:
         properties:
           ingressClass:
             type: string
-            default: nginx
             description: |
               Default [IngressClass](https://kubernetes.io/docs/concepts/services-networking/ingress/#ingress-class) name used by DP modules when creating Ingress resources.
+
+              If the parameter is not set, the value of the deprecated `modules.ingressClass` parameter is used, which is `nginx` by default.
 
               Some modules support their own `ingressClass` parameter, which lets you use a different IngressClass instead of the default one.
           enabled:

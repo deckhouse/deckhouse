@@ -97,6 +97,8 @@ properties:
             description: |
               Имя класса Ingress-контроллера ([IngressClass](https://kubernetes.io/docs/concepts/services-networking/ingress/#ingress-class)), используемого модулями DP по умолчанию при создании Ingress-ресурсов.
 
+              Если параметр не задан, используется значение устаревшего параметра `modules.ingressClass`, по умолчанию — `nginx`.
+
               Некоторые модули поддерживают собственный параметр `ingressClass`, позволяющий использовать другой класс Ingress-контроллера вместо используемого по умолчанию.
           enabled:
             description: |

@@ -366,8 +366,8 @@ func exemptFromTheRecord(resource hostBearingResource, platformNamespaces set.Se
 // configuredSharedGateway is the Gateway the platform's own routes attach to, read the way
 // helm_lib_module_gateway reads it, so that the object the hook skips is the object
 // templates/reserved-public-hosts.yaml exempts. The module level is asked for as well although the
-// deckhouse module has no gatewayAPIGateway setting of its own, because the precedence is the
-// helper's and not this hook's to shorten.
+// deckhouse module has no gatewayAPI.gateway or gatewayAPIGateway setting of its own, because the
+// precedence is the helper's and not this hook's to shorten.
 func configuredSharedGateway(value func(path string) gjson.Result) sharedgateway.Ref {
 	named := func(path string) *sharedgateway.Ref {
 		gateway := value(path)
@@ -381,7 +381,9 @@ func configuredSharedGateway(value func(path string) gjson.Result) sharedgateway
 	}
 
 	return sharedgateway.Resolve(
+		named("deckhouse.gatewayAPI.gateway"),
 		named("deckhouse.gatewayAPIGateway"),
+		named("global.modules.gatewayAPI.gateway"),
 		named("global.modules.gatewayAPIGateway"),
 		named("global.discovery.gatewayAPIDefaultGateway"),
 	)
