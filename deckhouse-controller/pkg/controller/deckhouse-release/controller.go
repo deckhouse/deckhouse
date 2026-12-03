@@ -98,6 +98,10 @@ type ReleaseUpdateInfo struct {
 	RequirementsCheck struct {
 		RequirementsMet bool `json:"requirementsMet"`
 	} `json:"requirementsCheck"`
+
+	Deploy struct {
+		DeployedAt string `json:"deployedAt,omitempty"`
+	} `json:"deploy"`
 }
 
 type MetricsUpdater interface {
@@ -813,6 +817,7 @@ func (r *deckhouseReleaseReconciler) runReleaseDeploy(ctx context.Context, dr *v
 
 		// Serialize update info to JSON and add to annotations
 		if updateInfo != nil {
+			updateInfo.Deploy.DeployedAt = r.dc.GetClock().Now().UTC().Format(time.RFC3339)
 			updateInfoJSON, jsonErr := json.Marshal(updateInfo)
 			if jsonErr != nil {
 				r.logger.Warn("failed to marshal update info to JSON", log.Err(jsonErr))
