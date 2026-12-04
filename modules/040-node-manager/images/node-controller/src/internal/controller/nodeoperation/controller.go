@@ -118,7 +118,7 @@ func (r *Reconciler) SetupWatches(w register.Watcher) {
 	// Named after its node, and predicated: the agent republishes its status far more
 	// often than it changes what it asks for.
 	w.Watches(&internalv1alpha1.NodeConfig{}, handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, obj client.Object) []reconcile.Request {
-		return r.failedDisruptionsOn(ctx, obj.GetName())
+		return r.disruptionsAffectedByConfig(ctx, obj.GetName())
 	}), builder.WithPredicates(predicate.Funcs{
 		UpdateFunc: func(e event.UpdateEvent) bool {
 			return retryInputChanged(e.ObjectOld, e.ObjectNew)
@@ -272,6 +272,32 @@ func (r *Reconciler) carryOut(ctx context.Context, op *v1alpha1.NodeOperation, n
 	// forever, and with it the node out of the scheduler.
 	if deadline := hardDeadline(op); !unlimitedDrain(op) && time.Now().After(deadline) {
 		return ctrl.Result{}, r.expire(ctx, op, node, deadline, logger)
+	}
+
+	// Stop draining for an older NodeConfig revision before handing the operation
+	// to the node: the agent rejects operations for outdated revisions, and the
+	// stale drain marker would block the replacement Disruption. Checked after
+	// hardDeadline so a NodeConfig read failure cannot stall expiry.
+	if op.Spec.Type == v1alpha1.NodeOperationTypeDisruption && op.Status.Phase != v1alpha1.NodeOperationPhaseInProgress {
+		nc, err := nodecommon.GetNodeConfig(ctx, r.apiReader, op.Spec.NodeName)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+
+		if message, superseded := supersededByConfig(op, nc); superseded {
+			// Release the node before marking the operation Failed so a concurrent
+			// replacement cannot observe a terminal predecessor alongside a still-set
+			// cordon and record NodeWasUnschedulable=true as its own baseline.
+			if err := r.releaseNode(ctx, op, logger); err != nil {
+				return ctrl.Result{}, err
+			}
+
+			if err := r.fail(ctx, op, "Superseded", message, logger); err != nil {
+				return ctrl.Result{}, err
+			}
+
+			return ctrl.Result{}, nil
+		}
 	}
 
 	// A Drain is the eviction itself: it asks the draining controller to empty
@@ -648,4 +674,25 @@ func handedOverMessage(op *v1alpha1.NodeOperation, deadline time.Time) string {
 		message = "Approved. " + message
 	}
 	return message
+}
+
+// supersededByConfig reports whether nc has moved past the revision op targets.
+// A missing NodeConfig is not treated as superseded so operations without a
+// NodeConfig keep working; a recreated NodeConfig carries a new UID.
+func supersededByConfig(op *v1alpha1.NodeOperation, nc *internalv1alpha1.NodeConfig) (string, bool) {
+	if nc == nil || op.Spec.Type != v1alpha1.NodeOperationTypeDisruption || op.Spec.ConfigGeneration == nil {
+		return "", false
+	}
+
+	if nc.UID != op.Spec.NodeConfigUID {
+		return fmt.Sprintf("The NodeConfig of node %s is no longer the one this operation was for (generation %d)",
+			op.Spec.NodeName, *op.Spec.ConfigGeneration), true
+	}
+
+	if nc.Generation > *op.Spec.ConfigGeneration {
+		return fmt.Sprintf("The NodeConfig of node %s moved to generation %d before handover for generation %d",
+			op.Spec.NodeName, nc.Generation, *op.Spec.ConfigGeneration), true
+	}
+
+	return "", false
 }

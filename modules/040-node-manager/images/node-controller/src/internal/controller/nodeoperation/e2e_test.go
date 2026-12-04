@@ -936,6 +936,170 @@ var _ = Describe("NodeOperation controller", func() {
 			g.Expect(getOperation(ctx, g, op.Name).Status.Phase).To(Equal(v1alpha1.NodeOperationPhaseCompleted))
 		}, testenv.NegativeCheckDuration, testenv.EventuallyPoll).Should(Succeed())
 	})
+
+	// A Disruption approved for an older NodeConfig revision must not keep draining
+	// the node once the NodeConfig moves on: the node will never accept the older
+	// generation, and its drain marker would block the newer Disruption.
+	It("fails a draining Disruption as Superseded when the NodeConfig moves on, handing eviction to the newer Disruption", func(ctx context.Context) {
+		node := createNode(ctx, testenv.UniqueName("superseded-handoff"), false)
+		nc := createNodeConfig(ctx, node.Name)
+
+		op1 := &v1alpha1.NodeOperation{
+			ObjectMeta: metav1.ObjectMeta{Name: testenv.UniqueName("disruption-old")},
+			Spec: v1alpha1.NodeOperationSpec{
+				Type:             v1alpha1.NodeOperationTypeDisruption,
+				NodeName:         node.Name,
+				ConfigGeneration: ptr.To(nc.Generation),
+				NodeConfigUID:    nc.UID,
+				Approved:         ptr.To(true),
+			},
+		}
+		Expect(k8sClient.Create(ctx, op1)).To(Succeed())
+		DeferCleanup(func(ctx context.Context) { _ = k8sClient.Delete(ctx, op1) })
+
+		Eventually(func(g Gomega) {
+			fresh := getOperation(ctx, g, op1.Name)
+			g.Expect(fresh.Status.Phase).To(Equal(v1alpha1.NodeOperationPhaseApproved))
+			g.Expect(fresh.Status.Reason).To(Equal("Draining"))
+			g.Expect(drainRequestOn(ctx, g, node.Name)).To(Equal(drainingSource + "/" + string(op1.UID)))
+		}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Succeed())
+
+		By("simulating the draining controller cordoning the node for op1")
+		Eventually(func(g Gomega) {
+			fresh := getNode(ctx, g, node.Name)
+			fresh.Spec.Unschedulable = true
+			g.Expect(k8sClient.Update(ctx, fresh)).To(Succeed())
+		}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Succeed())
+
+		By("creating the replacement Disruption for generation 2 and moving the NodeConfig to generation 2")
+		op2 := &v1alpha1.NodeOperation{
+			ObjectMeta: metav1.ObjectMeta{Name: testenv.UniqueName("disruption-new")},
+			Spec: v1alpha1.NodeOperationSpec{
+				Type:             v1alpha1.NodeOperationTypeDisruption,
+				NodeName:         node.Name,
+				ConfigGeneration: ptr.To(int64(2)),
+				NodeConfigUID:    nc.UID,
+				Approved:         ptr.To(true),
+			},
+		}
+		Expect(k8sClient.Create(ctx, op2)).To(Succeed())
+		DeferCleanup(func(ctx context.Context) { _ = k8sClient.Delete(ctx, op2) })
+
+		Eventually(func(g Gomega) {
+			fresh := getNodeConfig(ctx, g, node.Name)
+			fresh.Spec.OSImage.Digest = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+			g.Expect(k8sClient.Update(ctx, fresh)).To(Succeed())
+		}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Succeed())
+
+		Eventually(func(g Gomega) {
+			old := getOperation(ctx, g, op1.Name)
+			g.Expect(old.Status.Phase).To(Equal(v1alpha1.NodeOperationPhaseFailed))
+			g.Expect(old.Status.Reason).To(Equal("Superseded"))
+		}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Succeed())
+
+		Eventually(func(g Gomega) {
+			newer := getOperation(ctx, g, op2.Name)
+			g.Expect(newer.Status.Phase).To(Equal(v1alpha1.NodeOperationPhaseApproved))
+			g.Expect(newer.Status.Reason).To(Equal("Draining"))
+			g.Expect(drainRequestOn(ctx, g, node.Name)).To(Equal(drainingSource + "/" + string(op2.UID)))
+		}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Succeed())
+
+		By("completing op2 and verifying the node is uncordoned rather than left with an orphaned cordon")
+		markDrained(ctx, node.Name)
+		Eventually(func(g Gomega) {
+			g.Expect(getOperation(ctx, g, op2.Name).Status.Phase).To(Equal(v1alpha1.NodeOperationPhaseInProgress))
+		}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Succeed())
+
+		reportByNode(ctx, op2.Name, "Succeeded", "The node applied generation 2")
+		Eventually(func(g Gomega) {
+			g.Expect(getOperation(ctx, g, op2.Name).Status.Phase).To(Equal(v1alpha1.NodeOperationPhaseCompleted))
+			g.Expect(getNode(ctx, g, node.Name).Spec.Unschedulable).To(BeFalse())
+		}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Succeed())
+	})
+
+	It("fails a draining Disruption as Superseded and releases the node when no replacement follows", func(ctx context.Context) {
+		node := createNode(ctx, testenv.UniqueName("superseded-release"), false)
+		nc := createNodeConfig(ctx, node.Name)
+
+		op1 := &v1alpha1.NodeOperation{
+			ObjectMeta: metav1.ObjectMeta{Name: testenv.UniqueName("disruption-old")},
+			Spec: v1alpha1.NodeOperationSpec{
+				Type:             v1alpha1.NodeOperationTypeDisruption,
+				NodeName:         node.Name,
+				ConfigGeneration: ptr.To(nc.Generation),
+				NodeConfigUID:    nc.UID,
+				Approved:         ptr.To(true),
+			},
+		}
+		Expect(k8sClient.Create(ctx, op1)).To(Succeed())
+		DeferCleanup(func(ctx context.Context) { _ = k8sClient.Delete(ctx, op1) })
+
+		Eventually(func(g Gomega) {
+			fresh := getOperation(ctx, g, op1.Name)
+			g.Expect(fresh.Status.Phase).To(Equal(v1alpha1.NodeOperationPhaseApproved))
+			g.Expect(fresh.Status.Reason).To(Equal("Draining"))
+			g.Expect(drainRequestOn(ctx, g, node.Name)).To(Equal(drainingSource + "/" + string(op1.UID)))
+		}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Succeed())
+
+		By("simulating the draining controller cordoning the node for op1")
+		Eventually(func(g Gomega) {
+			fresh := getNode(ctx, g, node.Name)
+			fresh.Spec.Unschedulable = true
+			g.Expect(k8sClient.Update(ctx, fresh)).To(Succeed())
+		}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Succeed())
+
+		By("moving the NodeConfig to generation 2 without creating a newer Disruption")
+		Eventually(func(g Gomega) {
+			fresh := getNodeConfig(ctx, g, node.Name)
+			fresh.Spec.OSImage.Digest = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+			g.Expect(k8sClient.Update(ctx, fresh)).To(Succeed())
+		}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Succeed())
+
+		Eventually(func(g Gomega) {
+			old := getOperation(ctx, g, op1.Name)
+			g.Expect(old.Status.Phase).To(Equal(v1alpha1.NodeOperationPhaseFailed))
+			g.Expect(old.Status.Reason).To(Equal("Superseded"))
+			g.Expect(getNode(ctx, g, node.Name).Annotations).NotTo(HaveKey(nodecommon.DrainingAnnotation))
+			g.Expect(getNode(ctx, g, node.Name).Spec.Unschedulable).To(BeFalse())
+		}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Succeed())
+	})
+
+	It("does not supersede a Disruption that has already been handed to the node", func(ctx context.Context) {
+		node := createNode(ctx, testenv.UniqueName("superseded-inprogress"), false)
+		nc := createNodeConfig(ctx, node.Name)
+
+		op1 := &v1alpha1.NodeOperation{
+			ObjectMeta: metav1.ObjectMeta{Name: testenv.UniqueName("disruption-running")},
+			Spec: v1alpha1.NodeOperationSpec{
+				Type:             v1alpha1.NodeOperationTypeDisruption,
+				NodeName:         node.Name,
+				ConfigGeneration: ptr.To(nc.Generation),
+				NodeConfigUID:    nc.UID,
+				Approved:         ptr.To(true),
+				Drain:            &v1alpha1.NodeOperationDrainSpec{Skip: true},
+			},
+		}
+		Expect(k8sClient.Create(ctx, op1)).To(Succeed())
+		DeferCleanup(func(ctx context.Context) { _ = k8sClient.Delete(ctx, op1) })
+
+		Eventually(func(g Gomega) {
+			g.Expect(getOperation(ctx, g, op1.Name).Status.Phase).To(Equal(v1alpha1.NodeOperationPhaseInProgress))
+		}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Succeed())
+
+		By("moving the NodeConfig to generation 2 while the node is acting on generation 1")
+		Eventually(func(g Gomega) {
+			fresh := getNodeConfig(ctx, g, node.Name)
+			fresh.Spec.OSImage.Digest = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+			g.Expect(k8sClient.Update(ctx, fresh)).To(Succeed())
+		}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Succeed())
+
+		By("forcing a reconcile of the InProgress operation to exercise the guard in carryOut")
+		nudge(ctx, op1.Name)
+
+		Consistently(func(g Gomega) {
+			g.Expect(getOperation(ctx, g, op1.Name).Status.Phase).To(Equal(v1alpha1.NodeOperationPhaseInProgress))
+		}, testenv.NegativeCheckDuration, testenv.EventuallyPoll).Should(Succeed())
+	})
 })
 
 // createNode creates the node every other spec works with: one that belongs to

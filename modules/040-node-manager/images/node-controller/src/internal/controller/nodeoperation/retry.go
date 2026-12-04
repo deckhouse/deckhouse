@@ -134,8 +134,31 @@ func stillAsks(nc *internalv1alpha1.NodeConfig) bool {
 	return reason == internalv1alpha1.NodeConfigReasonApprovalPending || reason == internalv1alpha1.NodeConfigReasonAttemptsExhausted
 }
 
+func (r *Reconciler) disruptionsAffectedByConfig(ctx context.Context, nodeName string) []reconcile.Request {
+	ops := &v1alpha1.NodeOperationList{}
+	if err := r.Client.List(ctx, ops, client.MatchingFields{v1alpha1.NodeOperationNodeNameField: nodeName}); err != nil {
+		log.FromContext(ctx).Error(err, "list the operations of a node whose NodeConfig changed", "node", nodeName)
+		return nil
+	}
+
+	var requests []reconcile.Request
+	for i := range ops.Items {
+		op := &ops.Items[i]
+		if op.Spec.Type != v1alpha1.NodeOperationTypeDisruption {
+			continue
+		}
+
+		preHandover := !terminal(op) && !waitingForApproval(op) && op.Status.Phase != v1alpha1.NodeOperationPhaseInProgress
+		if op.Status.Phase == v1alpha1.NodeOperationPhaseFailed || preHandover {
+			requests = append(requests, reconcile.Request{NamespacedName: types.NamespacedName{Name: op.Name}})
+		}
+	}
+
+	return requests
+}
+
 // failedDisruptionsOn names the failed Disruptions of a node, whose Retry a change of their
-// siblings or of the node's NodeConfig can move.
+// siblings can move.
 func (r *Reconciler) failedDisruptionsOn(ctx context.Context, nodeName string) []reconcile.Request {
 	ops := &v1alpha1.NodeOperationList{}
 	if err := r.Client.List(ctx, ops, client.MatchingFields{v1alpha1.NodeOperationNodeNameField: nodeName}); err != nil {
@@ -160,7 +183,7 @@ func retryInputChanged(before, after client.Object) bool {
 	if !okOld || !okNew {
 		return true
 	}
-	if oldConfig.Generation != newConfig.Generation {
+	if oldConfig.UID != newConfig.UID || oldConfig.Generation != newConfig.Generation {
 		return true
 	}
 	return !equality.Semantic.DeepEqual(

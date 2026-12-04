@@ -556,7 +556,9 @@ func TestAHeldNodeConfigIsLabelledWithoutSpendingASlot(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: joiner.Name},
 		Spec:       renderMutableSpec(&joiner, ng.Name, clusterInputs{RegistryPackagesProxyToken: []byte("seed-token")}),
 	}
-	cl := fake.NewClientBuilder().WithScheme(nsprStatusScheme(t)).WithObjects(ng, &holder, &joiner, updating, registered).Build()
+	cl := fake.NewClientBuilder().WithScheme(nsprStatusScheme(t)).WithObjects(ng, &holder, &joiner, updating, registered).WithIndex(&deckhousev1alpha1.NodeOperation{}, deckhousev1alpha1.NodeOperationNodeNameField, func(o client.Object) []string {
+		return []string{o.(*deckhousev1alpha1.NodeOperation).Spec.NodeName}
+	}).Build()
 	r, p := mutableReconciler(cl, clusterInputs{})
 	desired := newNodeConfig(ng, &joiner, renderMutableSpec(&joiner, ng.Name, clusterInputs{}))
 
@@ -587,7 +589,9 @@ func TestAHeldNodeOnAnOlderSpecIsNotCountedWhenLabelled(t *testing.T) {
 	updating := notApplied(holder.Name, renderMutableSpec(&holder, ng.Name, clusterInputs{}))
 	updating.Labels = map[string]string{nodecommon.NodeGroupLabel: ng.Name}
 	older := notApplied(joiner.Name, renderMutableSpec(&joiner, ng.Name, clusterInputs{RegistryPackagesProxyToken: []byte("previous-token")}))
-	cl := fake.NewClientBuilder().WithScheme(nsprStatusScheme(t)).WithObjects(ng, &holder, &joiner, &updating, &older).Build()
+	cl := fake.NewClientBuilder().WithScheme(nsprStatusScheme(t)).WithObjects(ng, &holder, &joiner, &updating, &older).WithIndex(&deckhousev1alpha1.NodeOperation{}, deckhousev1alpha1.NodeOperationNodeNameField, func(o client.Object) []string {
+		return []string{o.(*deckhousev1alpha1.NodeOperation).Spec.NodeName}
+	}).Build()
 	r, p := mutableReconciler(cl, clusterInputs{})
 	budget, err := r.rolloutBudget(t.Context(), ng, p)
 	require.NoError(t, err)
@@ -630,7 +634,9 @@ func TestAMetadataOnlyChangeSpendsNoFreeSlot(t *testing.T) {
 					Type: internalv1alpha1.NodeConfigConditionTypeConfigurationApplied, Status: metav1.ConditionTrue, ObservedGeneration: 1, Reason: "Applied",
 				}}
 			}
-			cl := fake.NewClientBuilder().WithScheme(nsprStatusScheme(t)).WithObjects(ng, &node, unlabelled).Build()
+			cl := fake.NewClientBuilder().WithScheme(nsprStatusScheme(t)).WithObjects(ng, &node, unlabelled).WithIndex(&deckhousev1alpha1.NodeOperation{}, deckhousev1alpha1.NodeOperationNodeNameField, func(o client.Object) []string {
+				return []string{o.(*deckhousev1alpha1.NodeOperation).Spec.NodeName}
+			}).Build()
 			r, p := mutableReconciler(cl, clusterInputs{})
 			budget, err := r.rolloutBudget(t.Context(), ng, p)
 			require.NoError(t, err)
