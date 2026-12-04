@@ -160,24 +160,13 @@ func (r *Runner) ReadNodeInfo(ctx context.Context) (*NodeInfo, error) {
 
 		err := retry.NewLoopWithParams(loopParams).
 			RunContext(ctx, func() error {
-				f := r.nodeInterface.File()
-				content, err := f.DownloadBytes(ctx, fileName)
+				content, err := r.readFileWithSudo(ctx, fileName)
 				if err != nil {
 					return err
 				}
 
-				contentStr := strings.TrimSpace(string(content))
+				*resPointer = content
 
-				// TODO handle in lib-connection
-				// Sudo-wrapped commands prefix their stdout with the SUDO-SUCCESS marker;
-				// strip everything up to and including the last occurrence so we keep only
-				// the actual file payload. For non-sudo paths the marker is absent and
-				// output stays untouched.
-				if idx := strings.LastIndex(contentStr, "SUDO-SUCCESS"); idx >= 0 {
-					contentStr = contentStr[idx+len("SUDO-SUCCESS"):]
-				}
-
-				*resPointer = contentStr
 				return nil
 			})
 
@@ -189,6 +178,25 @@ func (r *Runner) ReadNodeInfo(ctx context.Context) (*NodeInfo, error) {
 	dhlog.FromContext(ctx).DebugContext(ctx, fmt.Sprintf("Got node info %+v", res))
 
 	return &res, nil
+}
+
+func (r *Runner) readFileWithSudo(ctx context.Context, path string) (string, error) {
+	cmd := r.nodeInterface.Command("cat", path)
+	cmd.Sudo(ctx)
+	cmd.WithTimeout(10 * time.Second)
+
+	stdout, stderr, err := cmd.Output(ctx)
+	if err != nil {
+		return "", fmt.Errorf("read remote file %s: %w; stderr: %s", path, err, strings.TrimSpace(string(stderr)))
+	}
+
+	// gossh prefixes sudo stdout with SUDO-SUCCESS\n; strip before trimming whitespace.
+	output := string(stdout)
+	if idx := strings.LastIndex(output, "SUDO-SUCCESS"); idx >= 0 {
+		output = output[idx+len("SUDO-SUCCESS"):]
+	}
+
+	return strings.TrimSpace(output), nil
 }
 
 type ExecuteBundleParams struct {
