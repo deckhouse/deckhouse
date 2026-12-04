@@ -1,4 +1,24 @@
 
+# [<ru>] Настройки RBAC и авторизации.
+# [<en>] RBAC and authorization settings.
+# [<ru>] https://deckhouse.ru/modules/user-authz/cr.html#clusterauthorizationrule
+# [<en>] https://deckhouse.io/modules/user-authz/cr.html#clusterauthorizationrule
+apiVersion: deckhouse.io/v1
+kind: ClusterAuthorizationRule
+metadata:
+  name: admin
+spec:
+  # [<ru>] Список учётных записей Kubernetes RBAC.
+  # [<en>] Kubernetes RBAC accounts list.
+  subjects:
+  - kind: User
+    name: admin@deckhouse.io
+  # [<ru>] Предустановленный шаблон уровня доступа.
+  # [<en>] Pre-defined access template.
+  accessLevel: SuperAdmin
+  # [<ru>] Разрешить пользователю делать kubectl port-forward.
+  # [<en>] Allow user to do kubectl port-forward.
+  portForwarding: true
 ---
 # [<ru>] Данные статического пользователя.
 # [<en>] Static user data.
@@ -35,24 +55,3 @@ spec:
   members:
     - kind: User
       name: admin
----
-# [<ru>] Настройки RBAC и авторизации.
-# [<en>] RBAC and authorization settings.
-# [<ru>] https://deckhouse.ru/modules/user-authz/cr.html#clusterauthorizationrule
-# [<en>] https://deckhouse.io/modules/user-authz/cr.html#clusterauthorizationrule
-apiVersion: deckhouse.io/v1
-kind: ClusterAuthorizationRule
-metadata:
-  name: admin
-spec:
-  # [<ru>] Список учётных записей Kubernetes RBAC.
-  # [<en>] Kubernetes RBAC accounts list.
-  subjects:
-  - kind: User
-    name: admin@deckhouse.io
-  # [<ru>] Предустановленный шаблон уровня доступа.
-  # [<en>] Pre-defined access template.
-  accessLevel: SuperAdmin
-  # [<ru>] Разрешить пользователю делать kubectl port-forward.
-  # [<en>] Allow user to do kubectl port-forward.
-  portForwarding: true

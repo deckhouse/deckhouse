@@ -284,21 +284,6 @@ spec:
     key: node-role.kubernetes.io/control-plane
     operator: Exists
 ---
-# [<en>] RBAC and authorization settings.
-# [<en>] https://deckhouse.io/modules/user-authz/cr.html#clusterauthorizationrule
-# [<ru>] Настройки RBAC и авторизации.
-# [<ru>] https://deckhouse.ru/modules/user-authz/cr.html#clusterauthorizationrule
-apiVersion: deckhouse.io/v1
-kind: ClusterAuthorizationRule
-metadata:
-  name: admin
-spec:
-  subjects:
-  - kind: User
-    name: admin@deckhouse.io
-  accessLevel: SuperAdmin
-  portForwarding: true
----
 # [<en>] Parameters of the static user.
 # [<en>] https://deckhouse.io/modules/user-authn/cr.html#user
 # [<ru>] Данные статического пользователя.
@@ -320,3 +305,18 @@ spec:
   # [<en>] You might consider changing this.
   # [<ru>] Возможно, захотите изменить.
   password: <GENERATED_PASSWORD_HASH>
+---
+# [<en>] RBAC and authorization settings.
+# [<en>] https://deckhouse.io/modules/user-authz/cr.html#clusterauthorizationrule
+# [<ru>] Настройки RBAC и авторизации.
+# [<ru>] https://deckhouse.ru/modules/user-authz/cr.html#clusterauthorizationrule
+apiVersion: deckhouse.io/v1
+kind: ClusterAuthorizationRule
+metadata:
+  name: admin
+spec:
+  subjects:
+  - kind: User
+    name: admin@deckhouse.io
+  accessLevel: SuperAdmin
+  portForwarding: true

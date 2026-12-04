@@ -1,20 +1,3 @@
-apiVersion: deckhouse.io/v1
-kind: ClusterAuthorizationRule
-metadata:
-  name: admin
-spec:
-  # [<ru>] список учётных записей Kubernetes RBAC
-  # [<en>] Kubernetes RBAC accounts list
-  subjects:
-  - kind: User
-    name: admin@deckhouse.io
-  # [<ru>] предустановленный шаблон уровня доступа
-  # [<en>] pre-defined access template
-  accessLevel: SuperAdmin
-  # [<ru>] разрешить пользователю делать kubectl port-forward
-  # [<en>] allow user to do kubectl port-forward
-  portForwarding: true
----
 # [<en>] section containing the parameters of the static user
 # [<ru>] секция, описывающая параметры статического пользователя
 # [<en>] version of the Deckhouse API
@@ -36,3 +19,20 @@ spec:
   # [<en>] you might consider changing this
   # [<ru>] возможно, захотите изменить
   password: <GENERATED_PASSWORD_HASH>
+---
+apiVersion: deckhouse.io/v1
+kind: ClusterAuthorizationRule
+metadata:
+  name: admin
+spec:
+  # [<ru>] список учётных записей Kubernetes RBAC
+  # [<en>] Kubernetes RBAC accounts list
+  subjects:
+  - kind: User
+    name: admin@deckhouse.io
+  # [<ru>] предустановленный шаблон уровня доступа
+  # [<en>] pre-defined access template
+  accessLevel: SuperAdmin
+  # [<ru>] разрешить пользователю делать kubectl port-forward
+  # [<en>] allow user to do kubectl port-forward
+  portForwarding: true
