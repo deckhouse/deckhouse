@@ -228,6 +228,7 @@ Accepted but ignored:
 
 Removed or no longer supported:
 
+- In version 1.78, new kubeconfig files can no longer be generated through the generator web UI. Previously generated files will continue to work until the update to version 1.79, in which the generator will be removed entirely. To configure a cluster connection context for `kubectl`, open the Deckhouse web UI, click the terminal icon in the upper-right corner, and select "Kubernetes access".
 - Support for Kubernetes 1.32 and Istio 1.21 has been discontinued. Switch the components to supported versions according to the [update requirements](#release-1-78-upgrade-requirements).
 - The previous registry implementation in the `deckhouse` ModuleConfig has been removed. Do the [preparation on 1.77](#release-1-78-registry-migration). After the update, control is handed over automatically.
 - The `dhctl execute-bashible-bundle` and `dhctl exec-post-bootstrap` commands have been removed. Adapt the automation to the [installer changes](#release-1-78-dhctl-abort).
