@@ -42,6 +42,10 @@ Network access between clusters, by node `InternalIP` addresses, without NAT:
 | Every node | Every node of the neighbour | UDP, the VXLAN port |
 | Control-plane nodes | Control-plane nodes of the neighbour | TCP, the neighbour's `networkPeering.hostPort.port` (4294 by default) |
 
+In addition, control-plane nodes reach the neighbour's `peering-gateway` address over HTTPS (TCP 443): the module reads the neighbour's state at this address. The `peering` module publishes it in the ClusterPeer; to view it, run `d8 k get clusterpeer cluster-b -o jsonpath='{.status.access.endpoint}'`. This access goes by domain name through the neighbour's Ingress controller or Gateway API, so a load balancer and NAT are allowed on it.
+
+If `httpsProxy` is set in the [`proxy`](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#clusterconfiguration-proxy) parameter of ClusterConfiguration, this request goes through the proxy server. If the proxy server cannot reach the neighbour's `peering-gateway`, add the host of this address to `proxy.noProxy`.
+
 ### Enabling
 
 The example meshes clusters A and B. The peering is named `cluster-b` in cluster A and `cluster-a` in cluster B. Run every step in both clusters.
@@ -98,7 +102,7 @@ d8 k get clusternetworkpeer cluster-b \
 | `CapabilityNotAccepted` | This cluster does not offer `network` to the neighbour: check the `Accepted` and `GrantsApplied` conditions in `d8 k get peeringcapability network -o yaml` |
 | `CapabilityNotEffective` | Both sides offer `network`, the peering has not applied it yet. If it persists, check `d8 k get clusterpeer cluster-b` |
 | `AwaitingPeer` | The neighbour has not created its ClusterNetworkPeer named in the message yet. If it persists, check `d8 k -n d8-cni-cilium logs deploy/clustermesh-controller` on the neighbour |
-| `PeerUnreachable`, `ClusterPeerUnreadable`, `PeerAccessNotReady` | Check the peering. With `... not found`, wait until NetworkPeering is deployed on the neighbour |
+| `PeerUnreachable`, `ClusterPeerUnreadable`, `PeerAccessNotReady` | Check the peering. With `... not found`, wait until NetworkPeering is deployed on the neighbour. With `PeerUnreachable` and a proxy server set, check that the neighbour's `peering-gateway` is reachable through it, or add the host of the neighbour's `peering-gateway` address to `proxy.noProxy` |
 | `TunnelModeNotVXLAN`, `VXLANPortMismatch` | Switch the neighbour to VXLAN with the same port. Clusters with different ports cannot be meshed |
 | `ClusterIDConflict` | Change the neighbour's ID or remove `network` from the `ClusterPeer` of the neighbour named in the message |
 | `ClusterNameConflict` | Delete the extra peering with the same cluster. A cluster cloned with its UUID cannot be meshed |

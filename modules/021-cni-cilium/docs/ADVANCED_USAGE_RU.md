@@ -42,6 +42,10 @@ description: "Объединение сетей подов кластеров, �
 | Каждый узел | Каждый узел соседа | UDP, порт VXLAN |
 | Control-plane-узлы | Control-plane-узлы соседа | TCP, `networkPeering.hostPort.port` соседа (по умолчанию 4294) |
 
+Кроме того, control-plane-узлы обращаются по HTTPS (TCP 443) к адресу `peering-gateway` соседа: по нему модуль читает состояние соседа. Этот адрес публикует модуль `peering` в ClusterPeer; посмотреть его: `d8 k get clusterpeer cluster-b -o jsonpath='{.status.access.endpoint}'`. Доступ идёт по доменному имени через Ingress-контроллер или Gateway API соседа, поэтому балансировщик и NAT на нём допустимы.
+
+Если в [параметре `proxy`](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#clusterconfiguration-proxy) ресурса ClusterConfiguration задан `httpsProxy`, запрос идёт через прокси-сервер. Если через прокси-сервер `peering-gateway` соседа недоступен, добавьте хост этого адреса в `proxy.noProxy`.
+
 ### Включение
 
 Пример объединяет кластеры A и B. Пиринг называется `cluster-b` в кластере A и `cluster-a` в кластере B. Каждый шаг выполняется в обоих кластерах.
@@ -98,7 +102,7 @@ d8 k get clusternetworkpeer cluster-b \
 | `CapabilityNotAccepted` | Этот кластер не предлагает соседу `network`: проверьте условия `Accepted` и `GrantsApplied` в `d8 k get peeringcapability network -o yaml` |
 | `CapabilityNotEffective` | Обе стороны предлагают `network`, пиринг ещё не применил её. Если не проходит — проверьте `d8 k get clusterpeer cluster-b` |
 | `AwaitingPeer` | Сосед ещё не создал свой ClusterNetworkPeer с именем из сообщения. Если не проходит — смотрите у соседа `d8 k -n d8-cni-cilium logs deploy/clustermesh-controller` |
-| `PeerUnreachable`, `ClusterPeerUnreadable`, `PeerAccessNotReady` | Проверьте пиринг. С `... not found` — дождитесь, пока у соседа развернётся NetworkPeering |
+| `PeerUnreachable`, `ClusterPeerUnreadable`, `PeerAccessNotReady` | Проверьте пиринг. С `... not found` — дождитесь, пока у соседа развернётся NetworkPeering. С `PeerUnreachable` при заданном прокси-сервере проверьте, что через него доступен `peering-gateway` соседа, или добавьте хост адреса `peering-gateway` соседа в `proxy.noProxy` |
 | `TunnelModeNotVXLAN`, `VXLANPortMismatch` | Переведите соседа на VXLAN с тем же портом. Кластеры с разными портами объединить нельзя |
 | `ClusterIDConflict` | Смените ID соседа или уберите `network` из `ClusterPeer` соседа из сообщения |
 | `ClusterNameConflict` | Удалите лишний пиринг с тем же кластером. Склонированный вместе с UUID кластер объединить нельзя |

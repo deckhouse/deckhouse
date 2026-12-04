@@ -18,6 +18,7 @@ package template_tests
 
 import (
 	"slices"
+	"strings"
 
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
@@ -130,6 +131,7 @@ var _ = Describe("Module :: cniCilium :: NetworkPeering render ::", func() {
 			Expect(ctrl.Field(`spec.template.spec.containers.0.env.#(name=="CLUSTER_NAME").value`).String()).To(Equal("6a1b8f3e0d4c4e2a9b7f1c2d3e4f5a6b"))
 			Expect(ctrl.Field(`spec.template.spec.containers.0.env.#(name=="PEERING_CAPABILITY").value`).String()).To(Equal("network"))
 			Expect(ctrl.Field(`spec.template.spec.containers.0.env.#(name=="PEERING_MODULE_ENABLED").value`).String()).To(Equal("true"))
+			Expect(ctrl.Field(`spec.template.spec.containers.0.env.#(name=="HTTPS_PROXY")`).Exists()).To(BeFalse())
 
 			for _, s := range []string{"clustermesh-ca", "clustermesh-apiserver-server-cert", "clustermesh-apiserver-admin-cert", "clustermesh-apiserver-local-cert"} {
 				Expect(f.KubernetesResource("Secret", "d8-cni-cilium", s).Exists()).To(BeTrue(), s)
@@ -176,6 +178,33 @@ var _ = Describe("Module :: cniCilium :: NetworkPeering render ::", func() {
 			Expect(controllerRole.Field(`rules.#(resources.0=="clusternetworkpeers").verbs`).String()).To(And(ContainSubstring(`"create"`), ContainSubstring(`"delete"`)))
 			// NetworkPeering/cluster is deleted by the hook, not by the controller.
 			Expect(controllerRole.Field(`rules.#(resources.0=="networkpeerings").verbs`).String()).NotTo(ContainSubstring(`"delete"`))
+		})
+	})
+
+	Context("NetworkPeering enabled, cluster behind an HTTP proxy", func() {
+		BeforeEach(func() {
+			f.ValuesSetFromYaml("global", clusterMeshGlobalValues)
+			f.ValuesSet("global.modulesImages", GetModulesImages())
+			f.ValuesSetFromYaml("cniCilium", clusterMeshCniCiliumValues)
+			f.ValuesSetFromYaml("global.enabledModules", `["vertical-pod-autoscaler", "admission-policy-engine", "peering"]`)
+			f.ValuesSetFromYaml("global.clusterConfiguration.proxy", `{httpProxy: "http://proxy.example.com:3128", httpsProxy: "http://proxy.example.com:3128"}`)
+			f.HelmRender(WithAPIVersions("peering.deckhouse.io/v1alpha1/PeeringCapability"))
+		})
+
+		It("sends the controller to the peer's peering gateway through the proxy, and the mesh past it", func() {
+			Expect(f.RenderError).ShouldNot(HaveOccurred())
+			// The peer is read at its peering gateway, outside the cluster: that request goes through the proxy.
+			ctrl := f.KubernetesResource("Deployment", "d8-cni-cilium", "clustermesh-controller")
+			Expect(ctrl.Field(`spec.template.spec.containers.0.env.#(name=="HTTPS_PROXY").value`).String()).To(Equal("http://proxy.example.com:3128"))
+			// The local apiserver is reached by its service IP, and a peering module older than 0.2.0
+			// publishes the peer at an in-cluster tunnel, peer-<name>.d8-peering.svc: both stay off the proxy.
+			noProxy := strings.Split(ctrl.Field(`spec.template.spec.containers.0.env.#(name=="NO_PROXY").value`).String(), ",")
+			Expect(noProxy).To(ContainElements("10.222.0.0/16", ".svc"))
+			// kvstoremesh connects to the peers' control-plane nodes directly, without a proxy.
+			ds := f.KubernetesResource("DaemonSet", "d8-cni-cilium", "clustermesh-apiserver")
+			for _, c := range []string{"etcd", "apiserver", "kvstoremesh"} {
+				Expect(ds.Field(`spec.template.spec.containers.#(name=="`+c+`").env.#(name=="HTTPS_PROXY")`).Exists()).To(BeFalse(), c)
+			}
 		})
 	})
 
