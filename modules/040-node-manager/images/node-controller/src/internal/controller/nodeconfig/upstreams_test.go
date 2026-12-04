@@ -264,6 +264,33 @@ func TestARouteCarriesTheObjectsSpec(t *testing.T) {
 	}}, routes.Routes)
 }
 
+func TestMaskedRegistryUpstreamCredentialsExplainTheMissingPermission(t *testing.T) {
+	for name, upstream := range map[string]map[string]any{
+		"upstream password": {
+			"host": "vendor.example.com", "auth": map[string]any{"username": "robot", "password": "<omitted>"},
+		},
+		"upstream auth": {
+			"host": "vendor.example.com", "auth": map[string]any{"auth": "<omitted>"},
+		},
+		"mirror password": {
+			"host": "vendor.example.com", "mirrors": []any{
+				map[string]any{"host": "mirror.example.com", "auth": map[string]any{"username": "robot", "password": "<omitted>"}},
+			},
+		},
+		"mirror auth": {
+			"host": "vendor.example.com", "mirrors": []any{
+				map[string]any{"host": "mirror.example.com", "auth": map[string]any{"auth": "<omitted>"}},
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := toRegistryUpstream(registryUpstreamObject("masked", "images.example.com", 0, upstream))
+			require.ErrorContains(t, err, "credentials")
+			require.ErrorContains(t, err, "registryupstreams/sensitive")
+		})
+	}
+}
+
 // On an Engine node the routes are the agent's to apply while it owns registry.d. A bashible
 // node gets them whoever owns it — nodelet sees the agent's _default there and steps aside —
 // and no ModuleSource route: bashible writes those authorities there itself. Of the primary

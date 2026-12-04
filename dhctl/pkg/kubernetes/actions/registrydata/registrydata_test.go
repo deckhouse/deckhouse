@@ -266,6 +266,22 @@ func TestAManagedClusterIsReadFromTheResourceEverywhere(t *testing.T) {
 	require.Equal(t, upstream, conf.GetRegistry())
 }
 
+func TestMaskedRegistryConfigCredentialsExplainTheMissingPermission(t *testing.T) {
+	for name, auth := range map[string]map[string]interface{}{
+		"password": {"username": "license-token", "password": "<omitted>"},
+		"auth":     {"auth": "<omitted>"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kubeCl := client.NewFakeKubernetesClient()
+			createRegistryConfigResource(t, kubeCl, "dev-registry.deckhouse.io", "/sys/deckhouse-oss", auth)
+
+			_, _, _, err := registryDataFromConfigResource(t.Context(), kubeCl)
+			require.ErrorContains(t, err, "credentials are masked")
+			require.ErrorContains(t, err, "registryconfigs/sensitive")
+		})
+	}
+}
+
 // TestAnAirGappedClusterIsReadFromTheStoreInTheCluster: no upstream, so the infrastructure converger in
 // the pod network reads the cluster's own store — and has to with the store's authority and its
 // read-only account. `deckhouse-registry` carries the installer's authority and no account, and was

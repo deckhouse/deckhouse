@@ -133,6 +133,10 @@ var (
 	registryConfigResourceName = "registry"
 )
 
+// sensitiveDataOmitted is returned for fields hidden because the caller cannot
+// read the resource's sensitive subresource.
+const sensitiveDataOmitted = "<omitted>"
+
 // ErrRegistryDataTransient marks a transport/API-level failure while reading the registry
 // secret, as opposed to a permanent parse failure of the secret's own content (malformed
 // docker config, bad scheme/credentials) that will fail identically on every attempt.
@@ -209,9 +213,13 @@ func registryDataFromConfigResource(
 	if auth, found := upstream["auth"].(map[string]interface{}); found {
 		username, _ = auth["username"].(string)
 		password, _ = auth["password"].(string)
+		encoded, _ := auth["auth"].(string)
+		if password == sensitiveDataOmitted || encoded == sensitiveDataOmitted {
+			return nil, "", false, fmt.Errorf("RegistryConfig %q registry credentials are masked: grant the caller permission to read the registryconfigs/sensitive subresource", registryConfigResourceName)
+		}
 
 		if username == "" {
-			if encoded, _ := auth["auth"].(string); encoded != "" {
+			if encoded != "" {
 				decoded, err := base64.StdEncoding.DecodeString(encoded)
 				if err != nil {
 					return nil, "", false, fmt.Errorf("decode the upstream credentials: %w", err)

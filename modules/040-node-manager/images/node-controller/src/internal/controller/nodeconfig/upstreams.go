@@ -189,6 +189,11 @@ func toRegistryUpstream(obj *unstructured.Unstructured) (registryv1alpha1.Regist
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(obj.Object, &upstream); err != nil {
 		return upstream, fmt.Errorf("read RegistryUpstream %s: %w", obj.GetName(), err)
 	}
+	for _, endpoint := range upstream.Spec.Upstream.Endpoints() {
+		if endpoint.Auth != nil && (endpoint.Auth.Password == sensitiveDataOmitted || endpoint.Auth.Auth == sensitiveDataOmitted) {
+			return upstream, fmt.Errorf("read RegistryUpstream %s: registry credentials for endpoint %q are masked: grant node-controller permission to read the registryupstreams/sensitive subresource", obj.GetName(), endpoint.Host)
+		}
+	}
 	return upstream, nil
 }
 
