@@ -189,3 +189,19 @@ func TestImmutableMachinesAvailability(t *testing.T) {
 		require.NotErrorIs(t, err, preflight.ErrNotApplicable)
 	})
 }
+
+func TestImmutablePostBootstrapScriptWarnsInsteadOfFailing(t *testing.T) {
+	t.Run("empty path passes", func(t *testing.T) {
+		_, err := ImmutablePostBootstrapScript(&options.BootstrapOptions{}).Run(t.Context())
+		require.NoError(t, err)
+	})
+
+	t.Run("non-empty path warns and lets bootstrap continue", func(t *testing.T) {
+		_, err := ImmutablePostBootstrapScript(&options.BootstrapOptions{
+			PostBootstrapScriptPath: "/tmp/post.sh",
+		}).Run(t.Context())
+
+		require.ErrorIs(t, err, preflight.ErrWarning)
+		require.ErrorContains(t, err, "--post-bootstrap-script-path (/tmp/post.sh)")
+	})
+}

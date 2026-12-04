@@ -173,8 +173,9 @@ func ImmutableKubeconfigOut(bootstrapOpts *options.BootstrapOptions, commanderMo
 	}
 }
 
-// ImmutablePostBootstrapScript rejects --post-bootstrap-script-path: the script
-// runs over SSH on the master, and an immutable node has no sshd.
+// ImmutablePostBootstrapScript warns when --post-bootstrap-script-path is set:
+// the script runs over SSH on the master, and an immutable node has no sshd, so
+// the script is skipped.
 func ImmutablePostBootstrapScript(bootstrapOpts *options.BootstrapOptions) preflight.Check {
 	return preflight.Check{
 		Name:        ImmutablePostBootstrapScriptCheckName,
@@ -185,8 +186,9 @@ func ImmutablePostBootstrapScript(bootstrapOpts *options.BootstrapOptions) prefl
 			if bootstrapOpts.PostBootstrapScriptPath == "" {
 				return nil
 			}
-			return fmt.Errorf(
-				"an immutable master does not support --post-bootstrap-script-path (%s). Remove the flag",
+
+			return preflight.Warning(
+				"an immutable master does not support --post-bootstrap-script-path (%s); the script will be skipped",
 				bootstrapOpts.PostBootstrapScriptPath,
 			)
 		}),

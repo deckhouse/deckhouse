@@ -1635,6 +1635,10 @@ func (b *ClusterBootstrapper) bootstrapCreateResources(ctx context.Context, bctx
 	return nil
 }
 func (b *ClusterBootstrapper) bootstrapPostBootstrap(ctx context.Context, bctx *bootstrapContext) error {
+	if bctx.immutable != nil {
+		return nil
+	}
+
 	if b.SSHProviderInitializer.CheckHosts(ctx) && b.Options.Bootstrap.PostBootstrapScriptPath != "" {
 		ctx, postBootstrapSpan := telemetry.StartSpan(ctx, "ClusterBootstrapper.Bootstrap.PostBootstrap")
 		defer postBootstrapSpan.End()

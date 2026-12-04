@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 
 	libcon "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg"
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
@@ -223,18 +224,10 @@ func (s *Service) bootstrap(ctx context.Context, p *bootstrapParams) *pb.Bootstr
 			configPaths = append(configPaths, configPath)
 		}
 
-		postBootstrapScriptPath, cleanup, err = util.WriteDefaultTempFile([]byte(p.request.PostBootstrapScript))
+		postBootstrapScriptPath, cleanup, err = preparePostBootstrapScript(p.request.PostBootstrapScript)
 		cleanuper.Add(cleanup)
 		if err != nil {
-			return fmt.Errorf("failed to write post bootstrap script: %w", err)
-		}
-		postBootstrapScript, err := os.Open(postBootstrapScriptPath)
-		if err != nil {
-			return fmt.Errorf("failed to open post bootstrap script: %w", err)
-		}
-		err = postBootstrapScript.Chmod(0555)
-		if err != nil {
-			return fmt.Errorf("failed to chmod post bootstrap script: %w", err)
+			return err
 		}
 
 		return nil
@@ -347,4 +340,21 @@ func (s *Service) bootstrapSwitchPhaseData(onPhaseData phases.OnPhaseFuncData[an
 			},
 		},
 	}, nil
+}
+
+func preparePostBootstrapScript(script string) (string, func() error, error) {
+	if strings.TrimSpace(script) == "" {
+		return "", nil, nil
+	}
+
+	path, cleanup, err := util.WriteDefaultTempFile([]byte(script))
+	if err != nil {
+		return "", cleanup, fmt.Errorf("failed to write post bootstrap script: %w", err)
+	}
+
+	if err := os.Chmod(path, 0o555); err != nil {
+		return "", cleanup, fmt.Errorf("failed to chmod post bootstrap script: %w", err)
+	}
+
+	return path, cleanup, nil
 }
