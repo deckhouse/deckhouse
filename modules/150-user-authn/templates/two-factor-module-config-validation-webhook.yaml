@@ -7,12 +7,25 @@ metadata:
 validationObject:
   name: twofactor-basic-auth-settings.deckhouse.io
   group: main
+  {{- if .Values.global.moduleV2Enabled }}
+  # With Module v2 the settings live in the Module, and deckhouse itself moves them there from the ModuleConfig.
+  matchConditions:
+  - name: "exclude-deckhouse"
+    expression: 'request.userInfo.username != "system:serviceaccount:d8-system:deckhouse"'
+  rules:
+  - apiGroups:   ["deckhouse.io"]
+    apiVersions: ["v1beta1"]
+    operations:  ["CREATE", "UPDATE"]
+    resources:   ["modules"]
+    scope:       "Cluster"
+  {{- else }}
   rules:
   - apiGroups:   ["deckhouse.io"]
     apiVersions: ["*"]
     operations:  ["CREATE", "UPDATE"]
     resources:   ["moduleconfigs"]
     scope:       "Cluster"
+  {{- end }}
 context:
   # The DexProviders, read through v1 whatever version their authors used. The webhooks/validating/two_factor_module_config_test.py
   # keeps a copy of the jqFilter.

@@ -35,10 +35,10 @@ def settings_of(obj: dict) -> dict:
     """The twoFactor settings of a ModuleConfig as the module gets them. Deckhouse converts the settings of a version
     before 4 (openapi/conversions/v4.yaml) and puts staticUsers2FA in place of twoFactor, so a ModuleConfig of version 3
     with providerTypes written into staticUsers2FA covers the providers of those types. A ModuleConfig without a version
-    is converted too."""
+    is converted too. A Module of Module v2 keeps the version in settingsVersion."""
     spec = obj.get("spec") or {}
     settings = spec.get("settings") or {}
-    if (spec.get("version") or 0) < 4 and "staticUsers2FA" in settings:
+    if (spec.get("version") or spec.get("settingsVersion") or 0) < 4 and "staticUsers2FA" in settings:
         return settings.get("staticUsers2FA") or {}
     return settings.get("twoFactor") or {}
 

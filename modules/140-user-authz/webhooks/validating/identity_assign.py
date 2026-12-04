@@ -1691,9 +1691,9 @@ def turns_multitenancy_off(operation: str, old_settings: Any, new_settings: Any,
     return "enableMultiTenancy" in old
 
 
-def deny_multitenancy_off_message(rng: AssignRange) -> str:
+def deny_multitenancy_off_message(rng: AssignRange, resource: str = "moduleconfigs") -> str:
     return (
-        'moduleconfigs.deckhouse.io "user-authz": turning multi-tenancy off makes every '
+        f'{resource}.deckhouse.io "user-authz": turning multi-tenancy off makes every '
         "ClusterAuthorizationRule reach the system namespaces, which is a ClusterAdmin assignment outside "
         f"the requester's can-assign range ({range_summary(rng)}). Ask a ClusterAdmin or a SuperAdmin"
     )

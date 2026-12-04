@@ -9,12 +9,24 @@ validationObject:
   matchConditions:
   - name: "only-user-authz-module"
     expression: 'request.name == "user-authz"'
+  {{- if .Values.global.moduleV2Enabled }}
+  # With Module v2 the settings live in the Module, and deckhouse itself moves them there from the ModuleConfig.
+  - name: "exclude-deckhouse"
+    expression: 'request.userInfo.username != "system:serviceaccount:d8-system:deckhouse"'
+  rules:
+  - apiGroups: ["deckhouse.io"]
+    apiVersions: ["v1beta1"]
+    resources: ["modules"]
+    operations: ["CREATE", "UPDATE"]
+    scope:       "Cluster"
+  {{- else }}
   rules:
   - apiGroups: ["deckhouse.io"]
     apiVersions: ["*"]
     resources: ["moduleconfigs"]
     operations: ["CREATE", "UPDATE"]
     scope:       "Cluster"
+  {{- end }}
 context:
   - name: d8-user-authz-multitenancy-state
     kubernetes:

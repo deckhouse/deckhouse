@@ -104,7 +104,8 @@ def _validate(ctx: DotMap) -> tuple[list[str], list[str]]:
 
         field_errors, field_warnings = validate_car_multitenancy_related_fields(req.object)
         return errors + field_errors, warnings + field_warnings
-    elif kind == "moduleconfig":
+    # A Module carries the settings with Module v2.
+    elif kind in ("moduleconfig", "module"):
         # A ModuleConfig may come without settings, or with `settings: null`.
         settings = req.object.spec.settings or DotMap()
         field_present = "enableMultiTenancy" in settings

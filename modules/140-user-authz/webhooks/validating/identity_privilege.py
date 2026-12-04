@@ -72,7 +72,8 @@ def validation_error(ctx: DotMap) -> Optional[str]:
         return validate_useroperation(req, ctx.snapshots, actor, catalog, full_access)
     if kind == "dexprovider":
         return validate_dexprovider(req, ctx.snapshots, actor, catalog, full_access)
-    if kind == "moduleconfig":
+    # A Module carries the settings with Module v2.
+    if kind in ("moduleconfig", "module"):
         return validate_moduleconfig(req, ctx.snapshots, actor, catalog, full_access)
     return None
 
@@ -214,7 +215,7 @@ def validate_moduleconfig(req, snapshots, actor: List[str], catalog: dict,
     if assign.can_assign(actor, [system_role], catalog, full_access=full_access) is None:
         return None
     rng = assign.actor_range(actor, catalog, full_access=full_access)
-    return assign.deny_multitenancy_off_message(rng)
+    return assign.deny_multitenancy_off_message(rng, req.resource.resource or "moduleconfigs")
 
 
 def validate_clusterrole(req) -> Optional[str]:

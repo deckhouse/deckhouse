@@ -61,10 +61,17 @@ validationObject:
     resources:   ["clusterroles"]
     scope:       "Cluster"
   # Turning multi-tenancy off in the user-authz ModuleConfig opens the system namespaces to every rule.
+  # With Module v2 the settings live in the Module.
   - apiGroups:   ["deckhouse.io"]
+    {{- if .Values.global.moduleV2Enabled }}
+    apiVersions: ["v1beta1"]
+    operations:  ["UPDATE", "DELETE"]
+    resources:   ["modules"]
+    {{- else }}
     apiVersions: ["*"]
     operations:  ["UPDATE", "DELETE"]
     resources:   ["moduleconfigs"]
+    {{- end }}
     scope:       "Cluster"
 context:
   # The jqFilter programs build "<namespace>:<name>" without the \( interpolation: webhook-operator
