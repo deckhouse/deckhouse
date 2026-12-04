@@ -272,6 +272,8 @@ var forceVerboseCommands = []string{
 	"bootstrap-phase base-infra",
 }
 
+const loggerTypeJSON = "json"
+
 var skipTeeLoggerCommands = []string{grpcServerCmd, oneShotDhctlServerCmd}
 var disableLoggerCommands = []string{phaseCatalogCmd}
 
@@ -296,20 +298,21 @@ func (i *actionIniter) initLogger(cmd *cobra.Command, tmpDir string) (onShutdown
 		i.bindSlogRoot(cmd, telemetry.WithOTLPLogExport(logger.NewRoot(logger.Options{
 			FileWriter: io.Discard,
 		})))
+
 		return doNothingOnShutdownFunc, nil
 	}
+
+	isServer := slices.Contains(skipTeeLoggerCommands, name)
+	// Pod-hosted server processes emit JSON logs; _server is spawned without --logger-type=json.
+	jsonOutput := i.opts.Global.LoggerType == loggerTypeJSON || isServer
 
 	// Skip cases: build a working slog root WITHOUT a debug file. Every path still sets
 	// i.slogRoot + SetDefault + binds klog/shell-op, so logger.FromContext always routes
 	// to a real logger.
-	if i.opts.Global.DoNotWriteDebugLogFile || slices.Contains(skipTeeLoggerCommands, name) {
-		i.bindSlogRoot(cmd, telemetry.WithOTLPLogExport(logger.NewRoot(logger.Options{
-			FileWriter:  os.Stdout,
-			TTYWriter:   os.Stdout,
-			IsTTY:       stdoutTTY,
-			Interactive: interactive,
-			Verbose:     verbose,
-		})))
+	if i.opts.Global.DoNotWriteDebugLogFile || isServer {
+		opts := rootLoggerOptions(nil, os.Stdout, jsonOutput, stdoutTTY, interactive, verbose)
+		i.bindSlogRoot(cmd, telemetry.WithOTLPLogExport(logger.NewRoot(opts)))
+
 		return doNothingOnShutdownFunc, nil
 	}
 
@@ -327,17 +330,12 @@ func (i *actionIniter) initLogger(cmd *cobra.Command, tmpDir string) (onShutdown
 	}
 
 	shared := newSyncWriter(outFile)
+	opts := rootLoggerOptions(shared, os.Stdout, jsonOutput, stdoutTTY, interactive, verbose)
 
 	// The slog root writes records straight to the shared file (its FileWriter), so the file
 	// contains only slog records — no separate legacy tee. WithOTLPLogExport mirrors those same
 	// records to OTLP when telemetry is enabled (no-op otherwise).
-	i.bindSlogRoot(cmd, telemetry.WithOTLPLogExport(logger.NewRoot(logger.Options{
-		FileWriter:  shared,
-		TTYWriter:   os.Stdout,
-		IsTTY:       stdoutTTY,
-		Interactive: interactive,
-		Verbose:     verbose,
-	})))
+	i.bindSlogRoot(cmd, telemetry.WithOTLPLogExport(logger.NewRoot(opts)))
 
 	// cmd-level notice now goes through the slog root (terminal + file). Tagged for the compact
 	// view: this is the pointer a user needs exactly when something went wrong, and untagged Info
@@ -352,6 +350,28 @@ func (i *actionIniter) initLogger(cmd *cobra.Command, tmpDir string) (onShutdown
 			fmt.Fprintf(os.Stderr, "Failed to close debug log file: %v\n", err)
 		}
 	}, nil
+}
+
+func rootLoggerOptions(fileWriter, stdout io.Writer, jsonOutput, stdoutTTY, interactive, verbose bool) logger.Options {
+	if jsonOutput {
+		if fileWriter == nil {
+			return logger.Options{FileWriter: stdout}
+		}
+
+		return logger.Options{FileWriter: io.MultiWriter(fileWriter, stdout)}
+	}
+
+	if fileWriter == nil {
+		fileWriter = io.Discard
+	}
+
+	return logger.Options{
+		FileWriter:  fileWriter,
+		TTYWriter:   stdout,
+		IsTTY:       stdoutTTY,
+		Interactive: interactive,
+		Verbose:     verbose,
+	}
 }
 
 // bindSlogRoot installs root as the application slog root: stores it, makes it the slog
