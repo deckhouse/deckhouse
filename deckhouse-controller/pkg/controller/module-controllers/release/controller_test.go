@@ -941,6 +941,60 @@ func (suite *ReleaseControllerTestSuite) TestCreateReconcile() {
 	})
 }
 
+// transitionTime is the time of the release status change: a release that waited as Pending
+// (e.g. for the update window) and was deployed later must show the deploy time,
+// exactly like the release it supersedes.
+func (suite *ReleaseControllerTestSuite) TestTransitionTimeOnDeploy() {
+	suite.testDataFileName = ""
+
+	suite.Run("pending release gets the deploy time", func() {
+		dc := dependency.NewMockedContainer()
+		dc.CRClient.ImageMock.Return(&crfake.FakeImage{
+			ManifestStub: func() (*crv1.Manifest, error) {
+				return &crv1.Manifest{Layers: []crv1.Descriptor{}}, nil
+			},
+			LayersStub: func() ([]crv1.Layer, error) {
+				return []crv1.Layer{&utils.FakeLayer{}}, nil
+			},
+		}, nil)
+
+		suite.setupReleaseController(
+			suite.readTestFileData("transition-time-on-deploy.yaml"),
+			withDependencyContainer(dc),
+		)
+
+		const (
+			deployedName = "upmeter-v1.70.0"
+			pendingName  = "upmeter-v1.70.1"
+		)
+
+		pendingSince := time.Date(2019, time.October, 17, 14, 0, 0, 0, time.UTC)
+		require.True(suite.T(), pendingSince.Equal(suite.getModuleRelease(pendingName).Status.TransitionTime.Time),
+			"fixture must have the Pending transitionTime %s, got %s",
+			pendingSince, suite.getModuleRelease(pendingName).Status.TransitionTime.Time)
+
+		// move the clock only to make the deploy time clearly differ from the Pending
+		// transitionTime set in the fixture; the phase itself is already Pending there
+		dc.GetFakeClock().Advance(50 * time.Minute)
+		deployedAt := dc.GetFakeClock().Now().UTC()
+
+		repeatTest(func() {
+			_, err := suite.ctr.handleRelease(context.TODO(), suite.getModuleRelease(pendingName))
+			require.NoError(suite.T(), err)
+		})
+
+		release := suite.getModuleRelease(pendingName)
+		require.Equal(suite.T(), v1alpha1.ModuleReleasePhaseDeployed, release.Status.Phase)
+		assert.True(suite.T(), deployedAt.Equal(release.Status.TransitionTime.Time),
+			"deployed release must get the deploy time %s, got %s", deployedAt, release.Status.TransitionTime.Time)
+
+		superseded := suite.getModuleRelease(deployedName)
+		require.Equal(suite.T(), v1alpha1.ModuleReleasePhaseSuperseded, superseded.Status.Phase)
+		assert.True(suite.T(), deployedAt.Equal(superseded.Status.TransitionTime.Time),
+			"superseded release must get the supersede time %s, got %s", deployedAt, superseded.Status.TransitionTime.Time)
+	})
+}
+
 func (suite *ReleaseControllerTestSuite) loopUntilDeploy(dc *dependency.MockedContainer, releaseName string) {
 	const maxIterations = 3
 	suite.T().Skip("TODO: requeue all releases after got deckhouse module config update")
@@ -1201,11 +1255,16 @@ func (suite *ReleaseControllerTestSuite) assembleInitObject(strObj string) clien
 }
 
 func (suite *ReleaseControllerTestSuite) fetchTestFileData(filename string) string {
+	suite.testDataFileName = filename
+
+	return suite.readTestFileData(filename)
+}
+
+// readTestFileData reads a fixture without registering it for the golden comparison.
+func (suite *ReleaseControllerTestSuite) readTestFileData(filename string) string {
 	dir := "./testdata/releases"
 	data, err := os.ReadFile(filepath.Join(dir, filename))
 	require.NoError(suite.T(), err)
-
-	suite.testDataFileName = filename
 
 	return string(data)
 }
