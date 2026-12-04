@@ -182,14 +182,12 @@ func (d *Destroyer) destroyCluster(ctx context.Context, autoApprove bool) error 
 
 	if len(ips) > 0 {
 		err := dhlog.RunProcess(ctx, logger, "Get internal node IP for passed control-plane host", func(ctx context.Context) error {
-			file := sshClient.File()
-
-			bytes, err := file.DownloadBytes(ctx, "/var/lib/bashible/discovered-node-ip")
+			ip, err := readRemoteFileWithSudo(ctx, sshClient, "/var/lib/bashible/discovered-node-ip")
 			if err != nil {
 				return err
 			}
 
-			hostToExclude = strings.TrimSpace(string(bytes))
+			hostToExclude = ip
 			logger.DebugContext(ctx, fmt.Sprintf("Got internal node IP for passed control-plane host: %s", hostToExclude))
 
 			return nil
@@ -599,4 +597,24 @@ func (d *Destroyer) destroyMasterLoopParams(host session.Host) retry.Params {
 
 func isSingleMaster(ips []entity.NodeIP) bool {
 	return len(ips) == 1
+}
+
+// Mirrors Runner.readFileWithSudo in dhctl/pkg/operations/bootstrap/bashible/runner.go.
+// gossh prefixes sudo stdout with SUDO-SUCCESS\n; strip before trimming whitespace.
+func readRemoteFileWithSudo(ctx context.Context, sshClient libcon.SSHClient, path string) (string, error) {
+	cmd := sshClient.Command("cat", path)
+	cmd.Sudo(ctx)
+	cmd.WithTimeout(10 * time.Second)
+
+	stdout, stderr, err := cmd.Output(ctx)
+	if err != nil {
+		return "", fmt.Errorf("read remote file %s: %w; stderr: %s", path, err, strings.TrimSpace(string(stderr)))
+	}
+
+	output := string(stdout)
+	if idx := strings.LastIndex(output, "SUDO-SUCCESS"); idx >= 0 {
+		output = output[idx+len("SUDO-SUCCESS"):]
+	}
+
+	return strings.TrimSpace(output), nil
 }
