@@ -4,7 +4,11 @@ image: {{ $.ModuleName }}/{{ $.ImageName }}
 final: false
 from: {{ index $.Images "builder/src" }}
 git:
-- url: https://gitlab-ci-token:{{ env "CI_JOB_TOKEN" }}@{{ env "CI_SERVER_HOST" }}/deckhouse/container-base/dist/python-modules/wheels
+- url: https://{{ env "CI_SERVER_HOST" }}/deckhouse/container-base/dist/python-modules/wheels
+  basicAuth:
+    username: gitlab-ci-token
+    password:
+      env: CI_JOB_TOKEN
   tag: {{ $tag }}
   add: /
   to: /wheels
