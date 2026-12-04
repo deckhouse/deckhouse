@@ -1600,29 +1600,21 @@ func (ts *testStaticDestroyTest) assertDownloadDiscoveryIP(t *testing.T, hosts [
 }
 
 func (ts *testStaticDestroyTest) addDiscoveryIPFileDownload(sshProvider *testssh.SSHProvider, forHost session.Host, returnErr error) {
-	sshProvider.SetFileProvider(forHost.Host, func(bastion testssh.Bastion) *testssh.File {
-		download := func(srcPath string) ([]byte, error) {
-			if srcPath != "/var/lib/bashible/discovered-node-ip" {
-				return nil, fmt.Errorf("'%s' file not found", srcPath)
-			}
-
-			hostIP := forHost.Host
-
-			testAddRunToMap(ts.downloadDiscoveryIPRanOnHosts, hostIP, struct{}{})
-			testAddRunToMap(ts.downloadDiscoveryIPRanOverBastion, hostIP, bastion)
-
-			if returnErr != nil {
-				return nil, returnErr
-			}
-
-			return []byte(forHost.Host), nil
+	sshProvider.AddCommandProvider(forHost.Host, func(bastion testssh.Bastion, name string, args ...string) *testssh.Command {
+		if name != "cat" || len(args) != 1 || args[0] != "/var/lib/bashible/discovered-node-ip" {
+			return nil
 		}
 
-		upload := func(data []byte, dstPath string) error {
-			return fmt.Errorf("We should not upload any files to server during destroy static: '%s'", dstPath)
+		hostIP := forHost.Host
+
+		testAddRunToMap(ts.downloadDiscoveryIPRanOnHosts, hostIP, struct{}{})
+		testAddRunToMap(ts.downloadDiscoveryIPRanOverBastion, hostIP, bastion)
+
+		if returnErr != nil {
+			return testssh.NewCommand(nil).WithErr(returnErr)
 		}
 
-		return testssh.NewFile(upload, download)
+		return testssh.NewCommand([]byte(forHost.Host))
 	})
 }
 
