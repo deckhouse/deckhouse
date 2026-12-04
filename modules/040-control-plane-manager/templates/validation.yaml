@@ -282,13 +282,18 @@ spec:
   failurePolicy: Fail
   matchConstraints:
     resourceRules:
+    # With Module v2 the settings live in the Module.
     - apiGroups:   ["deckhouse.io"]
-      apiVersions: ["v1alpha1"]
+      apiVersions: [{{ ternary "v1beta1" "v1alpha1" (.Values.global.moduleV2Enabled | default false) | quote }}]
       operations:  ["UPDATE"]
-      resources:   ["moduleconfigs"]
+      resources:   [{{ ternary "modules" "moduleconfigs" (.Values.global.moduleV2Enabled | default false) | quote }}]
   matchConditions:
     - name: {{ $policyName }}
       expression: 'object.metadata.name == "control-plane-manager"'
+    {{- if .Values.global.moduleV2Enabled }}
+    - name: exclude-deckhouse
+      expression: 'request.userInfo.username != "system:serviceaccount:d8-system:deckhouse"'
+    {{- end }}
   validations:
     - expression: |
         !(

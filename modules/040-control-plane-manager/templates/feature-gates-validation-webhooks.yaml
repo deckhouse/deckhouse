@@ -44,6 +44,28 @@
       - d8-cluster-kubernetes
     jqFilter: '{"data": {"spec": .data.spec}}'
 {{- end }}
+{{- /* With Module v2 the settings live in the Module, and deckhouse itself moves them there from the ModuleConfig. */}}
+{{- define "cpm_feature_gates_module_settings_match" }}
+matchConditions:
+- name: "only-control-plane-manager-module"
+  expression: 'request.name == "control-plane-manager"'
+{{- if .Values.global.moduleV2Enabled }}
+- name: "exclude-deckhouse"
+  expression: 'request.userInfo.username != "system:serviceaccount:d8-system:deckhouse"'
+{{- end }}
+rules:
+- apiGroups:   ["deckhouse.io"]
+{{- if .Values.global.moduleV2Enabled }}
+  apiVersions: ["v1beta1"]
+  operations:  ["CREATE", "UPDATE"]
+  resources:   ["modules"]
+{{- else }}
+  apiVersions: ["*"]
+  operations:  ["CREATE", "UPDATE"]
+  resources:   ["moduleconfigs"]
+{{- end }}
+  scope:       "Cluster"
+{{- end }}
 ---
 # Warns about enabledFeatureGates of the control-plane-manager ModuleConfig that the effective
 # Kubernetes version forbids, deprecates or does not know.
@@ -55,15 +77,7 @@ metadata:
 validationObject:
   name: cpm-moduleconfig-feature-gates.deckhouse.io
   group: main
-  matchConditions:
-  - name: "only-control-plane-manager-module"
-    expression: 'request.name == "control-plane-manager"'
-  rules:
-  - apiGroups:   ["deckhouse.io"]
-    apiVersions: ["*"]
-    operations:  ["CREATE", "UPDATE"]
-    resources:   ["moduleconfigs"]
-    scope:       "Cluster"
+{{- include "cpm_feature_gates_module_settings_match" . | indent 2 }}
 context:
 {{- include "cpm_feature_gates_cluster_configuration_binding" . | indent 2 }}
 {{- include "cpm_feature_gates_cluster_kubernetes_binding" . | indent 2 }}
@@ -98,8 +112,13 @@ validationObject:
 context:
   - name: module-config-control-plane-manager
     kubernetes:
+      {{- if .Values.global.moduleV2Enabled }}
+      apiVersion: deckhouse.io/v1beta1
+      kind: Module
+      {{- else }}
       apiVersion: deckhouse.io/v1alpha1
       kind: ModuleConfig
+      {{- end }}
       nameSelector:
         matchNames:
         - control-plane-manager
@@ -119,15 +138,7 @@ metadata:
 validationObject:
   name: cpm-k8s-version-feature-gates-mc.deckhouse.io
   group: cpm-feature-gates-validation
-  matchConditions:
-  - name: "only-control-plane-manager-module"
-    expression: 'request.name == "control-plane-manager"'
-  rules:
-  - apiGroups:   ["deckhouse.io"]
-    apiVersions: ["*"]
-    operations:  ["CREATE", "UPDATE"]
-    resources:   ["moduleconfigs"]
-    scope:       "Cluster"
+{{- include "cpm_feature_gates_module_settings_match" . | indent 2 }}
 context:
 {{- include "cpm_feature_gates_cluster_configuration_binding" . | indent 2 }}
 {{- include "cpm_feature_gates_cluster_kubernetes_binding" . | indent 2 }}

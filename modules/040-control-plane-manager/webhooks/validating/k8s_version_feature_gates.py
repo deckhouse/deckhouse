@@ -244,7 +244,8 @@ def validate_request(ctx: DotMap) -> Optional[str]:
     if kind == "secret":
         return validate_cluster_configuration_change(ctx)
 
-    if kind == "moduleconfig":
+    # A Module carries the settings with Module v2.
+    if kind in ("moduleconfig", "module"):
         return validate_module_config_change(ctx)
 
     return None
