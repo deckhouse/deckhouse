@@ -151,15 +151,20 @@ webhooks:
       object.?spec.?settings.?fencing.?systemNetworkFallback.?systemNetworkName.orValue('') != null &&
       object.?spec.?settings.?fencing.?systemNetworkFallback.?systemNetworkName.orValue('') !=
         (oldObject == null ? '' : oldObject.?spec.?settings.?fencing.?systemNetworkFallback.?systemNetworkName.orValue(''))
+  {{- if .Values.global.moduleV2Enabled }}
+  # With Module v2 the settings live in the Module, and deckhouse itself moves them there from the ModuleConfig.
+  - name: exclude-deckhouse
+    expression: 'request.userInfo.username != "system:serviceaccount:d8-system:deckhouse"'
+  {{- end }}
   rules:
   - apiGroups:
     - deckhouse.io
     apiVersions:
-    - v1alpha1
+    - {{ ternary "v1beta1" "v1alpha1" (.Values.global.moduleV2Enabled | default false) }}
     operations:
     - CREATE
     - UPDATE
     resources:
-    - moduleconfigs
+    - {{ ternary "modules" "moduleconfigs" (.Values.global.moduleV2Enabled | default false) }}
     scope: Cluster
 {{- end }}
