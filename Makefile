@@ -62,6 +62,9 @@ endif
 # Set testing path for tests-modules
 ifeq ($(FOCUS),)
 	TESTS_PATH = ./modules/... ./global-hooks/... ./ee/modules/... ./ee/fe/modules/... ./ee/be/modules/... ./ee/se/modules/... ./ee/se-plus/modules/...
+	ifeq ($(GO_TEST_ALL),true)
+		TESTS_PATH += ./ee/cse/modules/...
+	endif
 else
 	CE_MODULES = $(shell find ./modules -maxdepth 1 -regex ".*[0-9]-${FOCUS}")
 	ifneq ($(CE_MODULES),)
@@ -151,7 +154,7 @@ bin/gator-${GATOR_VERSION}/gator:
 .PHONY: bin/gator
 bin/gator: bin/gator-${GATOR_VERSION}/gator
 	rm -f bin/gator
-	ln -s /deckhouse/bin/gator-${GATOR_VERSION}/gator bin/gator
+	ln -s gator-${GATOR_VERSION}/gator bin/gator
 
 bin/opa-${OPA_VERSION}/opa:
 	mkdir -p bin/opa-${OPA_VERSION}
@@ -161,16 +164,18 @@ bin/opa-${OPA_VERSION}/opa:
 .PHONY: bin/opa
 bin/opa: bin/opa-${OPA_VERSION}/opa
 	rm -f bin/opa
-	ln -s /deckhouse/bin/opa-${OPA_VERSION}/opa bin/opa
+	ln -s opa-${OPA_VERSION}/opa bin/opa
 
 .PHONY: bin/yq
 bin/yq: bin ## Install yq deps for update-patchversion script.
 	curl -sSfL $(GITHUB_URL)/mikefarah/yq/releases/download/v4.25.3/yq_$(YQ_PLATFORM)_$(YQ_ARCH) -o bin/yq && chmod +x bin/yq
 
+GO_TEST_WITH_COVERAGE = $(if $(GO_TEST_RUNNER),$(GO_TEST_RUNNER),$(GOTESTSUM) --)
+
 .PHONY: tests-modules dmt-lint tests-openapi tests-controller tests-webhooks
 tests-modules: bin/gator bin/opa gotestsum ## Run unit tests for modules hooks and templates.
   ##~ Options: FOCUS=module-name
-	$(GOTESTSUM) -- -cover -race -timeout=${TESTS_TIMEOUT} -vet=off ${TESTS_PATH}
+	GO_TEST_REPORT_SUITE=module-hooks $(GO_TEST_WITH_COVERAGE) -cover -race -timeout=${TESTS_TIMEOUT} -vet=off ${TESTS_PATH}
 
 dmt-lint:
 	export DMT_METRICS_URL="${DMT_METRICS_URL}"
@@ -182,7 +187,7 @@ tests-openapi: ## Run tests against modules openapi values schemas.
 	go test -timeout=${TESTS_TIMEOUT} -vet=off ./testing/openapi_cases/
 
 tests-controller: gotestsum ## Run deckhouse-controller unit tests.
-	$(GOTESTSUM) -- -cover -race -timeout=${TESTS_TIMEOUT} ./deckhouse-controller/... -v
+	GO_TEST_REPORT_SUITE=controller $(GO_TEST_WITH_COVERAGE) -cover -race -timeout=${TESTS_TIMEOUT} ./deckhouse-controller/... -v
 	@# The CE and FE builds carry their own licensing gate (editions.yaml goBuildTags).
 	$(GOTESTSUM) -- -timeout=${TESTS_TIMEOUT} -tags=nolicensing ./deckhouse-controller/internal/app/ ./deckhouse-controller/pkg/apis/
 ifneq ($(wildcard deckhouse-controller/pkg/licensing),)

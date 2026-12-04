@@ -31,29 +31,38 @@
 #   DIFF_BASE             — git ref/SHA to diff against. Default: HEAD~1.
 #   GO_TEST_ARGS          — args for `go test` before the package list.
 #                           Default: -timeout ${TEST_TIMEOUT:-15m}.
+#   GO_TEST_RUNNER        — optional executable that receives the Go test arguments.
+#   GO_TEST_ALL           — enumerate tracked Go modules instead of using DIFF_BASE.
 #   KUBEBUILDER_ASSETS    — envtest binaries; when set, nothing is downloaded.
 #   ENVTEST_K8S_VERSION   — Kubernetes version of the envtest binaries. Default: 1.34.1.
 #   SETUP_ENVTEST_VERSION — setup-envtest version to install. Default: release-0.22.
 #   ENVTEST_DIR           — where setup-envtest and the binaries go.
 #                           Default: ${XDG_CACHE_HOME:-$HOME/.cache}/deckhouse-envtest.
 
+# Arguments are additional repo-relative module directories to skip.
+
 set -Eeuo pipefail
 
 DIFF_BASE="${DIFF_BASE:-HEAD~1}"
 GO_TEST_ARGS="${GO_TEST_ARGS:--timeout ${TEST_TIMEOUT:-15m}}"
+TEST_COMMAND=(go test)
+if [[ -n "${GO_TEST_RUNNER:-}" ]]; then
+  TEST_COMMAND=("$GO_TEST_RUNNER")
+fi
 ENVTEST_K8S_VERSION="${ENVTEST_K8S_VERSION:-1.34.1}"
 SETUP_ENVTEST_VERSION="${SETUP_ENVTEST_VERSION:-release-0.22}"
 ENVTEST_DIR="${ENVTEST_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/deckhouse-envtest}"
 
-# Modules not tested here, as module directories: covered by their own jobs.
+# These modules are covered by dedicated test suites.
 SKIP_MODULES=(
-  '.'                                                   # tests: make tests-controller tests-modules
-  'dhctl'                                               # dhctl_tests
-  'modules/040-node-manager/images/node-controller/src' # tests_node_controller
-  'modules/038-registry/images/registry-agent/src'      # tests_registry_images
-  'modules/038-registry/images/registry-controller/src' # tests_registry_images
-  'modules/038-registry/images/registry-syncer/src'     # tests_registry_images
-  'modules/038-registry/images/docker-distribution/wrapper' # tests_registry_images
+  '.'
+  'dhctl'
+  'modules/040-node-manager/images/node-controller/src'
+  'modules/038-registry/images/registry-agent/src'
+  'modules/038-registry/images/registry-controller/src'
+  'modules/038-registry/images/registry-syncer/src'
+  'modules/038-registry/images/docker-distribution/wrapper'
+  "$@"
 )
 
 # Download the envtest binaries once and export KUBEBUILDER_ASSETS. envtest reads
@@ -77,16 +86,25 @@ uses_envtest() {
   grep -rq --include='*_test.go' 'sigs.k8s.io/controller-runtime/pkg/envtest' "$1"
 }
 
-# Files we care about: Go sources, module manifests and test fixtures.
-# Command substitution, not `< <(...)`: if git diff fails, the job must fail
-# rather than pass with nothing to test.
-changed="$(
-  DIFF_BASE="$DIFF_BASE" bash "$(dirname "${BASH_SOURCE[0]}")/changed-go-modules.sh" \
-    '*.go' \
-    'go.mod' 'go.sum' \
-    '**/go.mod' '**/go.sum' \
-    '**/testdata/**'
-)"
+if [[ "${GO_TEST_ALL:-}" == true ]]; then
+  # The full coverage run also includes the registry library and fencing suites.
+  SKIP_MODULES+=(
+    'go_lib/registry'
+    'modules/040-node-manager/images/fencing-agent/src'
+    'modules/040-node-manager/images/fencing-controller/src'
+  )
+  changed="$(git ls-files -- 'go.mod' '*/go.mod' |
+    awk '$0 !~ /(^|\/)(testdata|vendor|e2e)(\/|$)|-e2e\/go\.mod$/ {sub(/(^|\/)go\.mod$/, ""); print ($0 == "" ? "." : $0)}')"
+else
+  # A failed git diff must fail the job.
+  changed="$(
+    DIFF_BASE="$DIFF_BASE" bash "$(dirname "${BASH_SOURCE[0]}")/changed-go-modules.sh" \
+      '*.go' \
+      'go.mod' 'go.sum' \
+      '**/go.mod' '**/go.sum' \
+      '**/testdata/**'
+  )"
+fi
 CHANGED_MODULES=()
 if [[ -n "$changed" ]]; then
   mapfile -t CHANGED_MODULES <<< "$changed"
@@ -113,11 +131,13 @@ if (( ${#AFFECTED[@]} == 0 )); then
   exit 0
 fi
 
-echo "Affected Go modules (diff base: $DIFF_BASE):"
-for mod in "${AFFECTED[@]}"; do echo "  - $mod"; done
+shard_index=${CI_NODE_INDEX:-1}
+shard_total=${CI_NODE_TOTAL:-1}
+echo "Go modules in shard $shard_index/$shard_total:"
 
 FAILED=()
-for mod in "${AFFECTED[@]}"; do
+for ((i = shard_index - 1; i < ${#AFFECTED[@]}; i += shard_total)); do
+  mod=${AFFECTED[i]}
   echo ""
   echo "============================================================"
   echo "Running go test in ./${mod}"
@@ -129,14 +149,14 @@ for mod in "${AFFECTED[@]}"; do
   fi
   (
     cd "$mod"
-    pkgs="$(GOFLAGS="-buildvcs=false" go list ./...)"
+    pkgs="$(GOFLAGS="-buildvcs=false" go list ./...)" || exit 1
     pkgs="$(grep -vE '/e2e(/|$)' <<< "$pkgs" || true)"
     if [[ -z "$pkgs" ]]; then
       echo "No packages to test outside e2e/."
       exit 0
     fi
     # shellcheck disable=SC2086 # GO_TEST_ARGS holds several flags, pkgs several packages.
-    GOFLAGS="-buildvcs=false" go test $GO_TEST_ARGS $pkgs
+    GOFLAGS="-buildvcs=false" "${TEST_COMMAND[@]}" $GO_TEST_ARGS $pkgs
   ) || FAILED+=("$mod")
 done
 
