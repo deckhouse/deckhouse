@@ -99,6 +99,7 @@
  - An update from Deckhouse 1.77 with the PSS requirement check is blocked while admission-policy-engine uses an implicit Privileged policy.
     Before updating, explicitly set settings.podSecurityStandards.defaultPolicy in the admission-policy-engine ModuleConfig.
     Set it to Privileged to keep the current policy. Verify that workloads comply before choosing Baseline or Restricted.
+ - An update from a 1.77 release that checks the requirement stays pending while namespaces outside projects are left. This release turns each such namespace into a project, after which it is deleted only through its Project and the labels the module sets on it are changed only through the project, so tools that create and delete namespaces by themselves, for example, Argo CD, stop working. Before updating, choose one of two options, not both: disable the module if the cluster does not use projects (check with `d8 k get projects`, the default and deckhouse projects do not count), or change these tools to manage projects and only then add the projects.deckhouse.io/adopt annotation to the namespaces. The D8NamespaceToBeAdopted alert lists the namespaces.
  - An update of a DexAuthenticator that changes its `applications` list (`v2alpha1`) or `additionalApplications` list (`v1`) is refused while an application in that list has a `signOutURL` that does not start with `/` or contains `?` or `#`. Fix that `signOutURL` first: such an address never signed users out.
  - An update to 1.78 from DP 1.77.1 or later is blocked while the cluster runs Proxy or Local of the v1 registry implementation, or Direct without the registry ModuleConfig.
     Migrate the cluster to the registry module on 1.77 before updating (see the registry module FAQ), and update to 1.78 only from DP 1.77.1 or later.
@@ -273,6 +274,8 @@
  - If the `global` ModuleConfig sets `applications.update`, remove the parameter before the update, otherwise the global settings fail validation.
  - If the configured NTP servers are unreachable, a master boot can wait up to 30 seconds by default. On bashible nodes this limit can be raised to 60 seconds. Kubelet starts after the timeout and NodeTimeNotSynchronizedAtBoot fires after the failure metric is collected. For isolated clusters, configure reachable ntpServers or set earlyTimeSync.enabled to false.
  - If your `multitenancy-manager` ModuleConfig sets `allowNamespacesWithoutProjects`, remove the parameter. It has no effect, and in the next minor release a ModuleConfig that still carries it will fail validation and stop applying.
+ - In 1.78.0–1.78.3, Deckhouse does not start after the update if `refreshTokenAbsoluteLifetime` of `user-authn` is shorter than 2190h and `refreshTokenValidIfNotUsedFor` is not set. Before updating such a cluster, set `refreshTokenValidIfNotUsedFor` to a value not longer than `refreshTokenAbsoluteLifetime`. If Deckhouse already does not start, delete the `deckhouse-webhook` ValidatingWebhookConfiguration and set that value in the ModuleConfig; Deckhouse recreates the webhook when it starts.
+ - In 1.78.0–1.78.3, Deckhouse does not start after the update if the `user-authn` ModuleConfig of settings version 1 or 2 sets `idTokenTTL` to zero. Such an `idTokenTTL` is now converted to `5h59m`, or to `refreshTokenAbsoluteLifetime` if it is shorter. If Deckhouse already does not start, delete the `deckhouse-webhook` ValidatingWebhookConfiguration and remove the zero `idTokenTTL` from the ModuleConfig; Deckhouse recreates the webhook when it starts.
  - In a cluster that still has the `antiopa` or `loghouse` namespace, a ClusterAuthorizationRule without `allowAccessToSystemNamespaces` now gives its subjects access to these namespaces when it has neither `limitNamespaces` nor `namespaceSelector`, or when a `limitNamespaces` pattern matches them (for example `.*`). Check with `kubectl get ns antiopa loghouse`. These namespaces are left from components that preceded Deckhouse; delete them if nothing uses them. To keep such a namespace closed, list the namespaces of the rule in `limitNamespaces` with patterns that do not match it. Do not use `namespaceSelector` for this: a selector replaces `limitNamespaces` and `allowAccessToSystemNamespaces` and opens every namespace it matches, system namespaces included.
  - In a cluster with the `proxy` parameter of `ClusterConfiguration` set, the `cert-manager` controller and the Yandex Cloud DNS webhook
     send requests to the ACME server, HashiCorp Vault and the DNS provider APIs through the proxy server.
@@ -812,6 +815,7 @@
  - **[control-plane-manager]** A scheduler extender can receive the pods kube-scheduler placed since its previous prioritize call (`sendPlacements` in KubeSchedulerWebhookConfiguration).
  - **[control-plane-manager]** Added the timeout parameter to KubeSchedulerWebhookConfiguration for extender timeouts with millisecond precision (for example, 500ms), and deprecated `timeoutSeconds`.
  - **[control-plane-manager]** Audit Deckhouse Group changes and UserOperation creation at Metadata level when no earlier audit rule matches.
+ - **[control-plane-manager]** Audit platform releases and changes to module overrides, log delivery, and security event configuration.
  - **[control-plane-manager]** Cluster network parameters podSubnetCIDR, serviceSubnetCIDR, podSubnetNodeCIDRPrefix are migrated to mc control-plane-manager spec.settings.network; these parameters in `cluster-configuration` are deprecated. [#22688](https://github.com/deckhouse/deckhouse/pull/22688)
  - **[control-plane-manager]** Control-plane components requests are autotuned daily from 7-day average usage instead of a fixed split of a combined budget; setting `resourcesRequests.cpu` or `.memory` in ModuleConfig disables autotune for that measurement. [#21543](https://github.com/deckhouse/deckhouse/pull/21543)
     restart of control-plane static pods (`kube-apiserver`, `etcd`, `kube-controller-manager`, `kube-scheduler`).
@@ -989,6 +993,8 @@
  - **[multitenancy-manager]** The objects of `manifests` of a project template cannot include an AuthorizationRule of the `Admin` access level, and a project template is created through `deckhouse.io/v1alpha2` only.
     A ProjectTemplate can no longer be created through `deckhouse.io/v1alpha1`, and no template can get a new `resourcesTemplate` through either version. Existing templates with a Helm text keep working and can be changed, but a backup restore, a GitOps bootstrap or a re-creation of such a template is refused until it is moved to structured fields and `manifests`. The `MultitenancyManagerHelmProjectTemplate` alert names these templates.
     An AuthorizationRule of the `Admin` access level in `manifests` is refused when it is created or when an update raises a rule to this level, and the project switches to `Error`. A write of a project whose `manifests` render such a rule, and a write of a template whose `manifests` describe an AuthorizationRule, are admitted with a warning. Set the administrators of a project in `.spec.administrators` of the Project instead.
+ - **[multitenancy-manager]** The update from 1.77 waits while namespaces outside projects are left, which this release turns into projects.
+    An update from a 1.77 release that checks the requirement stays pending while namespaces outside projects are left. This release turns each such namespace into a project, after which it is deleted only through its Project and the labels the module sets on it are changed only through the project, so tools that create and delete namespaces by themselves, for example, Argo CD, stop working. Before updating, choose one of two options, not both: disable the module if the cluster does not use projects (check with `d8 k get projects`, the default and deckhouse projects do not count), or change these tools to manage projects and only then add the projects.deckhouse.io/adopt annotation to the namespaces. The D8NamespaceToBeAdopted alert lists the namespaces.
  - **[node-manager]** A NodeOperation shows in `status.eviction` how many pods its eviction still waits for and which of them are terminating.
  - **[node-manager]** Add cluster-autoscaler 1.35 support with ported Deckhouse patches and CVE dependency bumps. [#21777](https://github.com/deckhouse/deckhouse/pull/21777)
  - **[node-manager]** Add support for cloud-provider-specific Bashible lifecycle steps stored in Kubernetes Secrets. [#22108](https://github.com/deckhouse/deckhouse/pull/22108)
@@ -1295,6 +1301,7 @@
     On a NodeGroup with `spec.gpu`, a failing GPU check used to abort the bashible run and be retried forever, so the node never configured kubelet and never received updates from any other module. Such a node now converges and only its GPU stays unusable. If `/usr/bin/nvidia-container-runtime` is absent, containerd is now configured with `runc` as the default runtime instead of `nvidia`; on a node whose configuration previously selected `nvidia` this changes the containerd config and therefore restarts containerd. Previously such a node could not start any container at all.
  - **[candi]** A joining node finds registry-packages-proxy through the cluster when the proxy has moved since its bootstrap script was rendered, so the installation no longer hangs waiting for the node.
  - **[candi]** A new cloud node sets up the provider network before it installs bootstrap packages, so it can download them from a master in another zone.
+ - **[candi]** Added a filter for available k8s in get_oss_version_by_id
  - **[candi]** Bashible keeps the configured node group when the `node.deckhouse.io/group` label is missing on the node.
  - **[candi]** Bashible now disables rpcbind regardless of its runtime state and compares node uptime numerically.
  - **[candi]** Bump base images to v0.5.85, moving the Go builders to 1.25.13 and clearing Go stdlib CVEs in prebuilt images. [#22672](https://github.com/deckhouse/deckhouse/pull/22672)
@@ -1342,6 +1349,7 @@
  - **[cilium-hubble]** Fixed CVE-2026-78661 and CVE-2026-97045 in the hubble-relay and hubble-ui images.
  - **[cilium-hubble]** Fixed a known vulnerability in the Hubble relay image.
  - **[cilium-hubble]** Fixed known vulnerabilities in the Hubble relay and UI images.
+ - **[cloud-provider-aws]** AWS spot nodes stuck in `Ready,SchedulingDisabled` after a `REBALANCE_RECOMMENDATION` from AWS are now drained and replaced, matching the `spot-itn` path
  - **[cloud-provider-aws]** Do not fail the node bootstrap or update when `linux-modules-extra` is unavailable for the running kernel. [#21917](https://github.com/deckhouse/deckhouse/pull/21917)
  - **[cloud-provider-aws]** Run the csi-node DaemonSet under the dedicated `csi` ServiceAccount instead of `default`. [#22862](https://github.com/deckhouse/deckhouse/pull/22862)
  - **[cloud-provider-aws]** fix GetCapacity not implemented error spam in logs [#22748](https://github.com/deckhouse/deckhouse/pull/22748)
@@ -1417,6 +1425,9 @@
  - **[cni-cilium]** Fixed file descriptor, connection and lock leaks in Cilium found by static analysis.
  - **[cni-cilium]** Fixed known vulnerabilities in the Cilium images.
     Cilium agent and operator pods will be restarted.
+ - **[cni-cilium]** Fixed packet loss caused by Cilium overwriting the MTU of interfaces managed by other network plugins.
+    Cilium agents restart during the update. Cilium skips MTU updates for
+    existing unmarked pod interfaces until their pod sandboxes are recreated.
  - **[cni-cilium]** Restore cilium-agent startup on nodes with BPF JIT hardening enabled by tolerating ErrRestrictedKernel in the eBPF probe. [#22627](https://github.com/deckhouse/deckhouse/pull/22627)
     cilium-agent pods are restarted on all nodes.
  - **[cni-cilium]** The ipv4-options-guard sidecar no longer writes to the host `/etc`, so Cilium agents start on Deckhouse Engine nodes.
@@ -1598,6 +1609,7 @@
  - **[dhctl]** An installation from a bundle keeps the bootstrap registry until the first master can run the registry cache, and is refused before any infrastructure is created when the master NodeGroup has `systemType - Immutable`.
  - **[dhctl]** An installation with no registry settings now installs Deckhouse CE through the `registry` module and warns about it, instead of a configuration that left the nodes unable to pull images.
     A cluster installed with no registry settings (no registry parameters in InitConfiguration, no `registry` section in the `deckhouse` ModuleConfig and no `registry` ModuleConfig) gets a `registry` ModuleConfig with `mode - Managed` and `primary.upstream` on `registry.deckhouse.io/deckhouse/ce`, and the registry agent on every node. dhctl prints a warning about this during bootstrap. To install another edition or from another registry, set `primary.upstream` (with credentials, if the registry needs them) in the `registry` ModuleConfig.
+ - **[dhctl]** An interrupted bootstrap can be resumed by running the same command again, including a bootstrap from a bundle in an air-gapped environment.
  - **[dhctl]** Apply CloudPermanent NodeGroups and their instance classes before building the nodes. [#22164](https://github.com/deckhouse/deckhouse/pull/22164)
     In the ModuleConfig flow (no ProviderClusterConfiguration, e.g. DVP) these objects reached the cluster only in the last phase of bootstrap, so until then the CloudPermanent NodeGroups described no replicas. A bootstrap interrupted before that phase left them that way, and the next converge read every replica count as zero and deleted the nodes of those groups, the control plane included.
  - **[dhctl]** Avoid waiting for bootstrap Secret updates during regular master scale-up and refresh cloud configuration before destructive master VM replacement.
@@ -1644,6 +1656,7 @@
  - **[docs]** Documented automatic application updates and version compatibility rules, including their defaults and `upgrade.from`.
  - **[docs]** The documentation of external cloud provider modules shows the provider cluster configuration (for example, `DVPClusterConfiguration`).
  - **[documentation]** Fix a memory leak in the documentation builder so memory is released between builds; add CPU/memory limits and an opt-in profiling endpoint. [#21816](https://github.com/deckhouse/deckhouse/pull/21816)
+ - **[global-hooks]** Fixed falling back to default ingress class 'nginx'.
  - **[global-hooks]** Removed the `applications.update` global parameter; the update settings of an application are set only in its `spec.update`.
     If the `global` ModuleConfig sets `applications.update`, remove the parameter before the update, otherwise the global settings fail validation.
  - **[helm_lib]** Size the resources of a module whose `resourcesManagement` names a fractional quantity, instead of rendering a zero limit.
@@ -1968,11 +1981,13 @@
     Single-master clusters will roll out registry-controller, registry-storage and registry-storage-image-holder once on update.
  - **[registry]** Keep the store's `registry` Service in place, so the in-cluster registry address keeps resolving.
  - **[registry]** Leaving the Managed mode for Unmanaged no longer leaves a node with the agent's containerd drop-in pointing at the stopped agent, or without the registry configuration the agent removed.
+ - **[registry]** Preserve registry mirror credentials when clients without sensitive access edit mirror lists.
  - **[registry]** Registry credentials in RegistryConfig and RegistryUpstream are now hidden from unauthorized API readers.
  - **[registry]** Require brackets around IPv6 upstream registry URL hosts and accept bracketed addresses with or without a port.
  - **[registry]** Switching the module from `Managed` to `Unmanaged` removes the `RegistryNode` objects as the agent leaves each node.
  - **[registry]** The `host` of the upstream registry and its mirrors is validated as a host with an optional port; the license and the password are marked as sensitive in the settings schema.
     A ModuleConfig `registry` with a scheme or a path in `primary.upstream.host` or `primary.upstream.mirrors[].host` fails validation after the update. Move them to `scheme` and `path` before updating.
+ - **[registry]** The `registry.deckhouse.io` API (RegistryImage) is registered only with the cache turned on, so without the cache, namespaces no longer stay `Terminating` while `registry-controller` is unavailable.
  - **[registry]** The cluster goes air-gap only after no platform workload, including the registry storage itself, still pulls from the upstream registry.
  - **[registry]** The in-cluster cache elects a new storage leader when the leader's master is lost or its registry or disk stops working, instead of waiting for the Node or pod to be deleted.
  - **[registry]** The in-cluster registry cache accepts its accounts only under `system/deckhouse`, the publication account can no longer delete, and registry-controller and registry-packages-proxy no longer have access to the cache's write account.
@@ -2079,6 +2094,10 @@
     Existing ModuleConfigs with idTokenTTL >= 6h keep working but raise D8UserAuthnIDTokenTTLTooLong until the value is lowered below 6h.
     Patching User.spec.password after create is rejected; reset passwords via UserOperation or `d8 iam user reset-password`.
  - **[user-authn]** Commander releases older than 1.18 can grant Kubernetes API access on DexClient again. [#22518](https://github.com/deckhouse/deckhouse/pull/22518)
+ - **[user-authn]** Deckhouse loads the `user-authn` settings of 1.77 with a zero `idTokenTTL` and accepts `sessions.absoluteLifetime` shorter than a day without `sessions.validIfNotUsedFor`.
+    In 1.78.0–1.78.3, Deckhouse does not start after the update if the `user-authn` ModuleConfig of settings version 1 or 2 sets `idTokenTTL` to zero. Such an `idTokenTTL` is now converted to `5h59m`, or to `refreshTokenAbsoluteLifetime` if it is shorter. If Deckhouse already does not start, delete the `deckhouse-webhook` ValidatingWebhookConfiguration and remove the zero `idTokenTTL` from the ModuleConfig; Deckhouse recreates the webhook when it starts.
+ - **[user-authn]** Deckhouse no longer fails to start when `refreshTokenAbsoluteLifetime` is shorter than 2190h and `refreshTokenValidIfNotUsedFor` is not set; the default unused time of refresh tokens is now capped by their lifetime.
+    In 1.78.0–1.78.3, Deckhouse does not start after the update if `refreshTokenAbsoluteLifetime` of `user-authn` is shorter than 2190h and `refreshTokenValidIfNotUsedFor` is not set. Before updating such a cluster, set `refreshTokenValidIfNotUsedFor` to a value not longer than `refreshTokenAbsoluteLifetime`. If Deckhouse already does not start, delete the `deckhouse-webhook` ValidatingWebhookConfiguration and set that value in the ModuleConfig; Deckhouse recreates the webhook when it starts.
  - **[user-authn]** Deleting a User, manually or by `ttl`, also deletes its 2FA (TOTP) secret, so a user created again with the same name does not inherit it.
  - **[user-authn]** Dex answers a refresh-token request that the identity provider refuses with `invalid_grant` instead of a server error.
     When the provider reports that the user no longer exists, has lost access or has left the groups the DexProvider requires, kubeconfig clients and applications behind DexAuthenticator ask the user to sign in again instead of failing with `500`. A sign-in refused for the provider groups shows a `403` page instead of `500`.
@@ -2206,6 +2225,7 @@
  - **[user-authn]** The legacy publish API certificate hook no longer deletes TLS secrets in d8-user-authn on deckhouse restart. [#21889](https://github.com/deckhouse/deckhouse/pull/21889)
  - **[user-authn]** The module settings refuse a zero `idTokenTTL`; with it DexAuthenticator never checked sessions with Dex.
     A ModuleConfig with a zero `idTokenTTL` (for example, `0s`) fails validation after the update. Set a positive value.
+ - **[user-authn]** The network policy of dex-authenticator allows DNS to any address, so name resolution works with node-local-dns in hostNetwork.
  - **[user-authn]** The policy gating the allow-access-to-kubernetes annotation no longer applies to platform components, and proves authority with a create permission on the dexclients/allow-access-to-kubernetes and dexauthenticators/allow-access-to-kubernetes subresources instead of write access to the user-authn ModuleConfig. [#22388](https://github.com/deckhouse/deckhouse/pull/22388)
     Setting the annotation no longer requires write access to the user-authn ModuleConfig. Module administrators are unaffected, as their roles already carry the new permission, and so are the platform's own components in `d8-system` and `kube-system`. Any other subject that sets the annotation, a cluster provisioner in particular, has to be granted `create` on the subresource, which for a single namespace is:
     
@@ -2309,6 +2329,8 @@
     Creating an OIDC or a Crowd DexProvider with `enableBasicAuth - true`, or turning it on, requires the right to assign every role already granted to users and groups (in practice SuperAdmin); for Crowd the groups count only up to `crowd.groups`.
  - **[user-authz]** The `D8UserAuthzLegacyRBACv2CustomRoleFound` alert reports every custom role that still selects capabilities by the old `rbac.deckhouse.io/kind` label or by the aggregation label of a lineage no built-in role collects, whatever its name, no longer counts frozen roles and capabilities, and describes how to restore the access of such a role.
  - **[user-authz]** The `d8:namespace:*` and `d8:project:*` roles now include the use roles and use capabilities of modules still on the previous RBACv2 labels, such as virtualization and sdn, as the deprecated `d8:use:role:*` aliases do.
+ - **[user-authz]** The `rbacv2-cluster-roles` webhook is relaxed. It accepts an update of a role of the previous scheme that keeps its rules, `aggregationRule`, `rbac.deckhouse.io/*`, `module` and `heritage` labels, so a GitOps tool can apply such a role again.
+ - **[user-authz]** The `rbacv2-role-escalation` webhook is relaxed. It accepts a role with a bare `*` in `apiGroups`, `resources` and `verbs`, such as the controller roles of Argo CD and Flux, and an update that keeps the rules of a role.
  - **[user-authz]** The authorization webhook answers the requests in flight when it restarts instead of denying them.
  - **[user-authz]** The deprecated d8:use:role:* aliases can no longer be the target of a new ProjectRoleBinding or ClusterProjectRoleBinding; existing RoleBindings to them keep working. [#23022](https://github.com/deckhouse/deckhouse/pull/23022)
     A ProjectRoleBinding or ClusterProjectRoleBinding that names a `d8:use:role:*` alias is refused with a pointer to the `d8:namespace:*` role; migrate such bindings to the new names.
@@ -2364,6 +2386,7 @@
  - **[cert-manager]** Module's templates were updated to use helm snippets. [#22280](https://github.com/deckhouse/deckhouse/pull/22280)
  - **[chrony]** Images are now based on base/distroless.
  - **[cilium-hubble]** Module's openAPI was updated to support disabling creating Ingress/Gateway API resources. [#22280](https://github.com/deckhouse/deckhouse/pull/22280)
+ - **[cilium-hubble]** Moved the Hubble UI build assets to the network dependency repositories.
  - **[cilium-hubble]** module Ingress resources migrated from unsafe NGINX snippet annotations
  - **[cloud-provider-aws]** Build the module images on Container Base (`pm`, `distroless`).
  - **[cloud-provider-vsphere]** move csi-vsphere-syncer image from 000-common into the cloud-provider-vsphere module [#21150](https://github.com/deckhouse/deckhouse/pull/21150)
@@ -2372,6 +2395,7 @@
  - **[cni-cilium]** BPF conntrack, NAT, neighbor and socket reverse NAT map sizes can now be set per node with CiliumNodeConfig. [#23372](https://github.com/deckhouse/deckhouse/pull/23372)
     `cilium-agent` Pods will be restarted.
  - **[cni-cilium]** Build check-kernel-version with true from pm.
+ - **[cni-cilium]** Moved the Cilium agent build caches and dependencies to the network dependency repositories.
  - **[cni-flannel]** Fixed securityContext and added SecurityPolicyException [#21667](https://github.com/deckhouse/deckhouse/pull/21667)
  - **[cni-simple-bridge]** Fixed securityContext and added SecurityPolicyException [#21670](https://github.com/deckhouse/deckhouse/pull/21670)
  - **[common]** Remove `etcdctl` and `etcdutl` from the debug container image. [#21995](https://github.com/deckhouse/deckhouse/pull/21995)
