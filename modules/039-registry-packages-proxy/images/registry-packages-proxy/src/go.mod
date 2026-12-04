@@ -2,6 +2,11 @@ module registry-packages-proxy
 
 go 1.26.0
 
+replace (
+	github.com/deckhouse/delivery-kit-sdk => fox.flant.com/deckhouse/delivery/delivery-kit-sdk.git v1.4.2
+	github.com/deckhouse/elfedit => fox.flant.com/deckhouse/delivery/elfedit.git v0.1.1
+)
+
 require (
 	github.com/deckhouse/deckhouse/go_lib/registry-packages-proxy v0.0.0-20240626081445-38c0dcfd3af7
 	github.com/deckhouse/deckhouse/pkg/log v0.2.0

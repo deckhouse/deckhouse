@@ -1,16 +1,21 @@
 diff --git a/go.mod b/go.mod
-index 8b0c19c..475947c 100644
+index 8b0c19c..f511123 100644
 --- a/go.mod
 +++ b/go.mod
-@@ -1,6 +1,6 @@
+@@ -1,6 +1,11 @@
  module github.com/containerd/containerd/v2
  
 -go 1.25.0
 +go 1.26.0
++
++replace (
++	github.com/deckhouse/delivery-kit-sdk => fox.flant.com/deckhouse/delivery/delivery-kit-sdk.git v1.4.2
++	github.com/deckhouse/elfedit => fox.flant.com/deckhouse/delivery/elfedit.git v0.1.1
++)
  
  require (
  	dario.cat/mergo v1.0.2
-@@ -31,7 +31,9 @@ require (
+@@ -31,7 +36,9 @@ require (
  	github.com/containernetworking/cni v1.3.0
  	github.com/containernetworking/plugins v1.9.0
  	github.com/coreos/go-systemd/v22 v22.6.0
@@ -21,7 +26,7 @@ index 8b0c19c..475947c 100644
  	github.com/distribution/reference v0.6.0
  	github.com/docker/go-events v0.0.0-20190806004212-e31b211e4f1c
  	github.com/docker/go-metrics v0.0.1
-@@ -40,17 +42,18 @@ require (
+@@ -40,17 +47,18 @@ require (
  	github.com/fsnotify/fsnotify v1.9.0
  	github.com/google/certtostore v1.0.6
  	github.com/google/go-cmp v0.7.0
@@ -42,7 +47,7 @@ index 8b0c19c..475947c 100644
  	github.com/moby/sys/userns v0.1.0
  	github.com/opencontainers/go-digest v1.0.0
  	github.com/opencontainers/image-spec v1.1.1
-@@ -59,6 +62,7 @@ require (
+@@ -59,6 +67,7 @@ require (
  	github.com/opencontainers/selinux v1.13.1
  	github.com/pelletier/go-toml/v2 v2.2.4
  	github.com/prometheus/client_golang v1.23.2
@@ -50,7 +55,7 @@ index 8b0c19c..475947c 100644
  	github.com/sirupsen/logrus v1.9.3
  	github.com/stretchr/testify v1.11.1
  	github.com/tchap/go-patricia/v2 v2.3.3
-@@ -66,59 +70,78 @@ require (
+@@ -66,59 +75,78 @@ require (
  	github.com/vishvananda/netlink v1.3.1
  	github.com/vishvananda/netns v0.0.5
  	go.etcd.io/bbolt v1.4.3
@@ -147,7 +152,7 @@ index 8b0c19c..475947c 100644
  	github.com/moby/spdystream v0.5.1 // indirect
  	github.com/moby/sys/capability v0.4.0 // indirect
  	github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd // indirect
-@@ -127,32 +150,37 @@ require (
+@@ -127,32 +155,37 @@ require (
  	github.com/mxk/go-flowrate v0.0.0-20140419014527-cca7078d478f // indirect
  	github.com/petermattis/goid v0.0.0-20240813172612-4fcff4a6cae7 // indirect
  	github.com/pkg/errors v0.9.1 // indirect
@@ -196,10 +201,19 @@ index 8b0c19c..475947c 100644
  	sigs.k8s.io/randfill v1.0.0 // indirect
  	sigs.k8s.io/structured-merge-diff/v6 v6.3.0 // indirect
 diff --git a/go.sum b/go.sum
-index 5b24fca..1891aa7 100644
+index 5b24fca..9a2fc3c 100644
 --- a/go.sum
 +++ b/go.sum
-@@ -14,16 +14,20 @@ github.com/StackExchange/wmi v0.0.0-20190523213315-cbe66965904d h1:G0m3OIz70MZUW
+@@ -1,6 +1,8 @@
+ cloud.google.com/go v0.26.0/go.mod h1:aQUYkXzVsufM+DwF1aE+0xfcU+56JwCaLick0ClmMTw=
+ dario.cat/mergo v1.0.2 h1:85+piFYR1tMbRrLcDwR18y4UKJ3aH1Tbzi24VRW1TK8=
+ dario.cat/mergo v1.0.2/go.mod h1:E/hbnu0NxMFBjpMIE34DRGLWqDy0g5FuKDhCb31ngxA=
++fox.flant.com/deckhouse/delivery/delivery-kit-sdk.git v1.4.2 h1:lHrLpj8Sd+O5Q3uU9dfevjiW8I4LWg8ss3hLVtqV/jg=
++fox.flant.com/deckhouse/delivery/delivery-kit-sdk.git v1.4.2/go.mod h1:pxpFjjNwEjGbNvYLMVr14P0DluXonMeQqPGKSkl8jKI=
+ github.com/AdaLogics/go-fuzz-headers v0.0.0-20240806141605-e8a1dd7889d6 h1:He8afgbRMd7mFxO99hRNu+6tazq8nFF9lIwo9JFroBk=
+ github.com/AdaLogics/go-fuzz-headers v0.0.0-20240806141605-e8a1dd7889d6/go.mod h1:8o94RPi1/7XTJvwPpRSzSUedZrtlirdB3r9Z20bi2f8=
+ github.com/BurntSushi/toml v0.3.1/go.mod h1:xHWCNGjB5oqiDr8zfno3MHue2Ht5sIBksp03qcyfWMU=
+@@ -14,16 +16,20 @@ github.com/StackExchange/wmi v0.0.0-20190523213315-cbe66965904d h1:G0m3OIz70MZUW
  github.com/StackExchange/wmi v0.0.0-20190523213315-cbe66965904d/go.mod h1:3eOhrUMpNV+6aFIbp5/iudMxNCF27Vw2OZgy4xEx0Fg=
  github.com/alecthomas/template v0.0.0-20160405071501-a0175ee3bccc/go.mod h1:LOuyumcjzFXgccqObfd/Ljyb9UuFJ6TxHnclSeseNhc=
  github.com/alecthomas/units v0.0.0-20151022065526-2efee857e7cf/go.mod h1:ybxpYRFXyAe+OPACYpWeL0wqObRcbAqCMya13uyzqw0=
@@ -222,7 +236,7 @@ index 5b24fca..1891aa7 100644
  github.com/census-instrumentation/opencensus-proto v0.2.1/go.mod h1:f6KPmirojxKA12rnyqOA5BBL4O983OfeGPqjHWSTneU=
  github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
  github.com/cespare/xxhash/v2 v2.3.0/go.mod h1:VGX0DQ3Q6kWi7AoAeZDth3/j3BFtOZR5XLFGgcrjCOs=
-@@ -67,6 +71,8 @@ github.com/containerd/platforms v1.0.0-rc.2 h1:0SPgaNZPVWGEi4grZdV8VRYQn78y+nm6a
+@@ -67,6 +73,8 @@ github.com/containerd/platforms v1.0.0-rc.2 h1:0SPgaNZPVWGEi4grZdV8VRYQn78y+nm6a
  github.com/containerd/platforms v1.0.0-rc.2/go.mod h1:J71L7B+aiM5SdIEqmd9wp6THLVRzJGXfNuWCZCllLA4=
  github.com/containerd/plugin v1.0.0 h1:c8Kf1TNl6+e2TtMHZt+39yAPDbouRH9WAToRjex483Y=
  github.com/containerd/plugin v1.0.0/go.mod h1:hQfJe5nmWfImiqT1q8Si3jLv3ynMUIBB47bQ+KexvO8=
@@ -231,7 +245,7 @@ index 5b24fca..1891aa7 100644
  github.com/containerd/ttrpc v1.2.7 h1:qIrroQvuOL9HQ1X6KHe2ohc7p+HP/0VE6XPU7elJRqQ=
  github.com/containerd/ttrpc v1.2.7/go.mod h1:YCXHsb32f+Sq5/72xHubdiJRQY9inL4a4ZQrAbN1q9o=
  github.com/containerd/typeurl/v2 v2.2.3 h1:yNA/94zxWdvYACdYO8zofhrTVuQY73fFU1y++dYSw40=
-@@ -86,10 +92,21 @@ github.com/cpuguy83/go-md2man/v2 v2.0.7/go.mod h1:oOW0eioCTA6cOiMLiUPZOpcVxMig6N
+@@ -86,10 +94,19 @@ github.com/cpuguy83/go-md2man/v2 v2.0.7/go.mod h1:oOW0eioCTA6cOiMLiUPZOpcVxMig6N
  github.com/cyphar/filepath-securejoin v0.5.1 h1:eYgfMq5yryL4fbWfkLpFFy2ukSELzaJOTaUTuh+oF48=
  github.com/cyphar/filepath-securejoin v0.5.1/go.mod h1:Sdj7gXlvMcPZsbhwhQ33GguGLDGQL7h7bg04C/+u9jI=
  github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
@@ -239,8 +253,6 @@ index 5b24fca..1891aa7 100644
  github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 +github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc h1:U9qPSI2PIWSS1VwoXQT9A3Wy9MM3WgvqSxFWenqJduM=
 +github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
-+github.com/deckhouse/delivery-kit-sdk v1.4.2 h1:puH+x4oKRnHnhSB3CnfL6WhepUmXvqCOdqZIgIRRRwc=
-+github.com/deckhouse/delivery-kit-sdk v1.4.2/go.mod h1:pxpFjjNwEjGbNvYLMVr14P0DluXonMeQqPGKSkl8jKI=
 +github.com/deckhouse/rootca v0.0.0-20250721220328-2b84d72a5db3 h1:Ho1eOS+y2q4ogphFgyIwIwG0AfTyYlSNUvdB0uoY5wk=
 +github.com/deckhouse/rootca v0.0.0-20250721220328-2b84d72a5db3/go.mod h1:fFmOHeP+jqXhyEVftxMtsmBa5K8XTeVn3/AGVT9xcm8=
  github.com/distribution/reference v0.6.0 h1:0IXCQ5g4/QMHHkarYzh5l+u8T3t73zM5QvfrDyIgxBk=

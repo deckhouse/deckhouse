@@ -44,11 +44,14 @@ import:
 secrets:
 - id: GOPROXY
   value: {{ .GOPROXY }}
+{{ include "secret for private go modules" . }}
 shell:
   install:
+  {{- include "auth for private go modules" . | nindent 2 }}
   - cd /src
   - GOPROXY=$(cat /run/secrets/GOPROXY) go mod download
   setup:
+  {{- include "auth for private go modules" . | nindent 2 }}
   - cd /src
   - go test ./... -v
   - CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w -X registry-packages-proxy/internal/app.RppSignCheck={{ $rppSignCheck }}" -o /registry-packages-proxy cmd/registry-packages-proxy/*.go

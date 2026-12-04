@@ -192,11 +192,17 @@ mount:
 secrets:
 - id: GOPROXY
   value: {{ $.GOPROXY }}
+{{- if $is_v2 }}
+{{ include "secret for private go modules" $ }}
+{{- end }}
 shell:
   beforeInstall:
   - pm install libseccomp-static git pkgconf
   - mkdir -p /out
   install:
+  {{- if $is_v2 }}
+  {{- include "auth for private go modules" $ | nindent 2 }}
+  {{- end }}
   - cd /src/containerd
   - git config --global user.email "builder@deckhouse.io"
   - GOPROXY=$(cat /run/secrets/GOPROXY) go mod vendor

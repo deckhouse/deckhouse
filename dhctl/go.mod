@@ -2,6 +2,11 @@ module github.com/deckhouse/deckhouse/dhctl
 
 go 1.26.4
 
+replace (
+	github.com/deckhouse/delivery-kit-sdk => fox.flant.com/deckhouse/delivery/delivery-kit-sdk.git v1.4.2
+	github.com/deckhouse/elfedit => fox.flant.com/deckhouse/delivery/elfedit.git v0.1.1
+)
+
 require (
 	fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection v0.18.3
 	fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl v0.24.1
