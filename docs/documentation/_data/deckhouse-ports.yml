@@ -99,8 +99,8 @@ groups:
   - ports: "4222"
     protocol: TCP
     description:
-      en: "Deckhouse controller metrics"
-      ru: "Метрики контроллера Deckhouse"
+      en: "Deckhouse Platform controller API, metrics, profiling and probes. With the `enableProtectedControllerAPI` parameter of the `deckhouse` module, the controller listens only on 127.0.0.1 and is reached through port 4204; the port then carries no traffic between nodes and needs no firewall rule"
+      ru: "API контроллера Deckhouse Platform, метрики, профилирование и пробы. С параметром `enableProtectedControllerAPI` модуля `deckhouse` контроллер слушает только 127.0.0.1, доступ к нему идёт через порт 4204; трафик между узлами через этот порт тогда не идёт, правило firewall для него не нужно"
   - ports: "4281"
     protocol: TCP
     description:
@@ -150,8 +150,8 @@ groups:
   - ports: "4204"
     protocol: TCP
     description:
-      en: "Deckhouse controller debug"
-      ru: "Debug для контроллера Deckhouse"
+      en: "HTTPS access to the Deckhouse Platform controller debug server, with authentication and authorization. With the `enableProtectedControllerAPI` parameter of the `deckhouse` module, also to the controller API, metrics and profiling; health and readiness probes are then available without authentication"
+      ru: "HTTPS-доступ к отладочному серверу контроллера Deckhouse Platform с аутентификацией и авторизацией. С параметром `enableProtectedControllerAPI` модуля `deckhouse` также к API контроллера, метрикам и профилированию; пробы работоспособности и готовности при этом доступны без аутентификации"
   - ports: "4205"
     protocol: TCP
     description:

@@ -31,7 +31,6 @@ spec:
       maxAllowed:
         cpu: 1000m
         memory: 2000Mi
-    {{- include "helm_lib_vpa_kube_rbac_proxy_resources" . | nindent 4 }}
 {{- end }}
 ---
 apiVersion: policy/v1
@@ -77,6 +76,10 @@ spec:
       annotations:
         checksum/registry: {{ include (print $.Template.BasePath "/registry-secret.yaml") . | sha256sum }}
         checksum/registry-version: {{ .Values.global.modulesImages.registry.hash | default "" | quote }}
+        checksum/rbac-proxy-tls: {{ include (print $.Template.BasePath "/rbac-proxy/serving-secret.yaml") . | sha256sum }}
+        # The leader readiness check loads its CA once, so CA rotation must restart the replicas.
+        checksum/rbac-proxy-ca: {{ .Values.global.internal.modules.kubeRBACProxyCA.cert | sha256sum }}
+        checksum/rbac-proxy-client-ca: {{ .Values.deckhouse.internal.rbacProxyClientCA | default "" | sha256sum }}
         kubectl.kubernetes.io/default-container: deckhouse
     spec:
       affinity:
@@ -200,6 +203,8 @@ spec:
               value: "true"
             - name: DECKHOUSE_ENABLE_MODULE_V2
               value: {{ .Values.global.moduleV2Enabled | quote }}
+            - name: DECKHOUSE_ENABLE_PROTECTED_CONTROLLER_API
+              value: {{ .Values.deckhouse.enableProtectedControllerAPI | quote }}
             - name: USE_NELM
               value: "true"
             - name: KUBECACHEDIR
@@ -226,6 +231,10 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
+            - name: DECKHOUSE_POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
             - name: DECKHOUSE_NODE_NAME
               valueFrom:
                 fieldRef:
@@ -263,10 +272,18 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
+            {{- if .Values.deckhouse.enableProtectedControllerAPI }}
+            # Remote clients reach the controller API through the RBAC proxy on port 4204.
             - name: ADDON_OPERATOR_LISTEN_ADDRESS
+              value: "127.0.0.1"
+            {{- else }}
+            - name: ADDON_OPERATOR_LISTEN_ADDRESS
+              # The empty value replaces the loopback address of the bootstrap Deployment.
+              value: ""
               valueFrom:
                 fieldRef:
                   fieldPath: status.podIP
+            {{- end }}
             - name: ADDON_OPERATOR_ADMISSION_SERVER_ENABLED
               value: "true"
             - name: ADDON_OPERATOR_ADMISSION_SERVER_CERTS_DIR
@@ -288,6 +305,19 @@ spec:
               value: /tmp/.bash_history
             - name: DEBUG_HTTP_SERVER_ADDR
               value: "127.0.0.1:9652"
+            # The proxy serves the debug API in both modes.
+            - name: DECKHOUSE_RBAC_PROXY_LISTEN_ADDRESS
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+            - name: DECKHOUSE_RBAC_PROXY_TLS_CERT_FILE
+              value: /etc/deckhouse/rbac-proxy-tls/tls.crt
+            - name: DECKHOUSE_RBAC_PROXY_TLS_KEY_FILE
+              value: /etc/deckhouse/rbac-proxy-tls/tls.key
+            {{- if .Values.deckhouse.internal.rbacProxyClientCA }}
+            - name: DECKHOUSE_RBAC_PROXY_CLIENT_CA_FILE
+              value: /etc/deckhouse/rbac-proxy-client-ca/ca.crt
+            {{- end }}
 {{- if .Values.deckhouse.internal.chrootMode }}
             - name: ADDON_OPERATOR_SHELL_CHROOT_DIR
               value: "/chroot"
@@ -321,10 +351,22 @@ spec:
               name: self
             - containerPort: 4223
               name: webhook
+            # d8 system api discovers the proxy by the port name "https".
+            - containerPort: 4204
+              name: https
           readinessProbe:
             httpGet:
+              # Clear the bootstrap loopback override so kubelet probes the Pod IP.
+              host: ""
+              {{- if .Values.deckhouse.enableProtectedControllerAPI }}
+              path: /controller/readyz
+              port: 4204
+              scheme: HTTPS
+              {{- else }}
               path: /readyz
               port: 4222
+              scheme: HTTP
+              {{- end }}
             initialDelaySeconds: 5
             # fail after 10 minutes
             periodSeconds: 5
@@ -349,9 +391,24 @@ spec:
 {{- end }}
           - mountPath: /.kube
             name: kube
+          # The admission webhook presents this certificate to the API server on port 4223.
           - mountPath: /certs
             name: certs
             readOnly: true
+          # Standby replicas use this CA to verify the leader's certificate on port 4204.
+          - mountPath: /etc/deckhouse/kube-rbac-proxy
+            name: rbac-proxy-ca
+            readOnly: true
+          # The RBAC proxy presents this server certificate to clients on port 4204.
+          - mountPath: /etc/deckhouse/rbac-proxy-tls
+            name: rbac-proxy-tls
+            readOnly: true
+          {{- if .Values.deckhouse.internal.rbacProxyClientCA }}
+          # The RBAC proxy uses the Kubernetes client CA to verify incoming client certificates.
+          - mountPath: /etc/deckhouse/rbac-proxy-client-ca
+            name: rbac-proxy-client-ca
+            readOnly: true
+          {{- end }}
           - mountPath: /deckhouse/downloaded
             name: downloaded
           {{- /*
@@ -376,50 +433,6 @@ spec:
           - mountPath: /etc/kubernetes/registry-agent/pki
             name: registry-agent-pki
             readOnly: true
-        - name: kube-rbac-proxy
-          {{- include "helm_lib_module_container_security_context_pss_restricted_flexible" dict | nindent 10 }}
-          image: {{ include "helm_lib_module_common_image" (list $ "kubeRbacProxy") }}
-          args:
-          - "--secure-listen-address=$(KUBE_RBAC_PROXY_LISTEN_ADDRESS):4204"
-          - "--v=2"
-          - "--logtostderr=true"
-          - "--stale-cache-interval=1h30m"
-          - "--livez-path=/livez"
-          env:
-          - name: KUBE_RBAC_PROXY_LISTEN_ADDRESS
-            valueFrom:
-              fieldRef:
-                fieldPath: status.hostIP
-          - name: KUBE_RBAC_PROXY_CONFIG
-            value: |
-              upstreams:
-              - upstream: http://127.0.0.1:9652
-                path: /
-                authorization:
-                  resourceAttributes:
-                    namespace: d8-system
-                    apiGroup: apps
-                    apiVersion: v1
-                    resource: deployments
-                    subresource: http
-                    name: debugSrv
-          ports:
-          - containerPort: 4204
-            name: https
-          livenessProbe:
-            httpGet:
-              path: /livez
-              port: 4204
-              scheme: HTTPS
-          readinessProbe:
-            httpGet:
-              path: /livez
-              port: 4204
-              scheme: HTTPS
-          resources:
-            requests:
-              {{- include "helm_lib_module_ephemeral_storage_only_logs" . | nindent 14 }}
-              {{- include "helm_lib_container_kube_rbac_proxy_resources" . | nindent 14 }}
       hostNetwork: true
 {{- if .Values.global.clusterIsBootstrapped }}
       dnsPolicy: ClusterFirstWithHostNet
@@ -450,6 +463,28 @@ spec:
       - name: certs
         secret:
           secretName: admission-webhook-certs
+      - name: rbac-proxy-tls
+        secret:
+          secretName: deckhouse-rbac-proxy-tls
+          items:
+          - key: tls.crt
+            path: tls.crt
+          - key: tls.key
+            path: tls.key
+      {{- if .Values.deckhouse.internal.rbacProxyClientCA }}
+      - name: rbac-proxy-client-ca
+        configMap:
+          name: deckhouse-rbac-proxy-client-ca
+          items:
+          - key: ca.crt
+            path: ca.crt
+      {{- end }}
+      - name: rbac-proxy-ca
+        configMap:
+          name: kube-rbac-proxy-ca.crt
+          items:
+          - key: ca.crt
+            path: ca.crt
       - name: deckhouse
         hostPath:
           path: /var/lib/deckhouse

@@ -338,6 +338,15 @@ properties:
 
       If `allowExperimentalModules` is `true`, all experimental modules are allowed and this list is ignored.
 
+  enableProtectedControllerAPI:
+    type: boolean
+    x-examples: [false]
+    default: false
+    description: |
+      Closes direct network access to the Deckhouse Platform controller. Its API, metrics and profiles are served only on port `4204`, with authentication and authorization. The controller stops listening on the node address on port `4222`.
+
+      Before enabling the option, update the clients of the controller to versions that support the protected mode: the `upmeter` and `flant-integration` modules and the `d8` utility.
+
   reservedPublicHosts:
     type: object
     default: {}

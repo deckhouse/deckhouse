@@ -66,30 +66,47 @@ func getDeckhouseInitImage() (string, error) {
 	return digests.GetImage("deckhouse", "init")
 }
 
+func findDeckhouseContainer(deployment *appsv1.Deployment) *apiv1.Container {
+	if deployment == nil {
+		return nil
+	}
+	for i := range deployment.Spec.Template.Spec.Containers {
+		container := &deployment.Spec.Template.Spec.Containers[i]
+		if container.Name == "deckhouse" {
+			return container
+		}
+	}
+	return nil
+}
+
 func GetDeckhouseDeployTime(deployment *appsv1.Deployment) time.Time {
-	deployTime := time.Time{}
-	for i, env := range deployment.Spec.Template.Spec.Containers[0].Env {
+	container := findDeckhouseContainer(deployment)
+	if container == nil {
+		return time.Time{}
+	}
+	for _, env := range container.Env {
 		if env.Name != deployTimeEnvVarName {
 			continue
 		}
 
-		timeAsString := deployment.Spec.Template.Spec.Containers[0].Env[i].Value
-		t, err := time.Parse(deployTimeEnvVarFormat, timeAsString)
-		if err == nil {
-			deployTime = t
+		deployTime, err := time.Parse(deployTimeEnvVarFormat, env.Value)
+		if err != nil {
+			return time.Time{}
 		}
-
-		break
+		return deployTime
 	}
-
-	return deployTime
+	return time.Time{}
 }
 
-func ParameterizeDeckhouseDeployment(input *appsv1.Deployment, params DeckhouseDeploymentParams) *appsv1.Deployment {
+func ParameterizeDeckhouseDeployment(input *appsv1.Deployment, params DeckhouseDeploymentParams) (*appsv1.Deployment, error) {
 	deployment := input.DeepCopy()
 
-	deckhousePodTemplate := deployment.Spec.Template
-	deckhouseContainer := deployment.Spec.Template.Spec.Containers[0]
+	// Update the named container so sidecars and their order stay unchanged.
+	deckhouseContainer := findDeckhouseContainer(deployment)
+	if deckhouseContainer == nil {
+		return nil, fmt.Errorf("deckhouse container is missing from deployment")
+	}
+	deckhousePodSpec := &deployment.Spec.Template.Spec
 	deckhouseContainerEnv := deckhouseContainer.Env
 
 	freshDeployment := params.DeployTime.IsZero()
@@ -119,10 +136,10 @@ func ParameterizeDeckhouseDeployment(input *appsv1.Deployment, params DeckhouseD
 	}
 
 	if params.MasterNodeSelector {
-		deckhousePodTemplate.Spec.NodeSelector = map[string]string{"node-role.kubernetes.io/control-plane": ""}
+		deckhousePodSpec.NodeSelector = map[string]string{"node-role.kubernetes.io/control-plane": ""}
 	}
 
-	deckhousePodTemplate.Spec.ImagePullSecrets = []apiv1.LocalObjectReference{
+	deckhousePodSpec.ImagePullSecrets = []apiv1.LocalObjectReference{
 		{Name: "deckhouse-registry"},
 	}
 
@@ -148,13 +165,11 @@ func ParameterizeDeckhouseDeployment(input *appsv1.Deployment, params DeckhouseD
 	}
 
 	deckhouseContainer.Env = deckhouseContainerEnv
-	deckhousePodTemplate.Spec.Containers = []apiv1.Container{deckhouseContainer}
-	deployment.Spec.Template = deckhousePodTemplate
 
-	return deployment
+	return deployment, nil
 }
 
-func DeckhouseDeployment(params DeckhouseDeploymentParams) *appsv1.Deployment {
+func DeckhouseDeployment(params DeckhouseDeploymentParams) (*appsv1.Deployment, error) {
 	initContainerImage := params.Registry
 
 	initImage, err := getDeckhouseInitImage()
@@ -279,8 +294,12 @@ func DeckhouseDeployment(params DeckhouseDeploymentParams) *appsv1.Deployment {
 			FailureThreshold:    120,
 			ProbeHandler: apiv1.ProbeHandler{
 				HTTPGet: &apiv1.HTTPGetAction{
-					Path: "/readyz",
-					Port: intstr.FromInt(4222),
+					// With hostNetwork, kubelet reaches the node loopback.
+					// Bootstrap readiness must work before port 4204 is served.
+					Host:   "127.0.0.1",
+					Path:   "/readyz",
+					Port:   intstr.FromInt(4222),
+					Scheme: apiv1.URISchemeHTTP,
 				},
 			},
 		},
@@ -353,6 +372,12 @@ func DeckhouseDeployment(params DeckhouseDeploymentParams) *appsv1.Deployment {
 			Name: "DECKHOUSE_POD",
 			ValueFrom: &apiv1.EnvVarSource{
 				FieldRef: &apiv1.ObjectFieldSelector{APIVersion: "v1", FieldPath: "metadata.name"},
+			},
+		},
+		{
+			Name: "DECKHOUSE_POD_IP",
+			ValueFrom: &apiv1.EnvVarSource{
+				FieldRef: &apiv1.ObjectFieldSelector{APIVersion: "v1", FieldPath: "status.podIP"},
 			},
 		},
 		{
@@ -448,10 +473,8 @@ func DeckhouseDeployment(params DeckhouseDeploymentParams) *appsv1.Deployment {
 			},
 		},
 		{
-			Name: "ADDON_OPERATOR_LISTEN_ADDRESS",
-			ValueFrom: &apiv1.EnvVarSource{
-				FieldRef: &apiv1.ObjectFieldSelector{APIVersion: "v1", FieldPath: "status.podIP"},
-			},
+			Name:  "ADDON_OPERATOR_LISTEN_ADDRESS",
+			Value: "127.0.0.1",
 		},
 		{
 			Name:  "LOG_LEVEL",

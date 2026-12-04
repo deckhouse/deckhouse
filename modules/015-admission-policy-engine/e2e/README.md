@@ -66,6 +66,10 @@ The script then waits for the Gatekeeper Deployments and the bootstrap of the mo
 The deferred command of each task runs `module-enabled.sh restore`, which puts the value back.
 No other setting of the cluster is changed.
 
+The bootstrap metrics check scrapes the leader the way the cluster serves the controller. The `d8-system/deckhouse-leader` Service publishes the `controller-api` port only with the `enableProtectedControllerAPI` parameter of the `deckhouse` module. Without the port the check reads plain HTTP on the leader IP, port 4222.
+
+With the port the check goes through the controller's built-in RBAC proxy. The case binds `e2e-ape/e2e-ape-deckhouse-metrics-reader` to the existing `d8-system/access-to-deckhouse-metrics` Role. The check uses a short-lived service account token, the public serving CA from `d8-system/kube-rbac-proxy-ca.crt` and the certificate name `deckhouse-kube-rbac-proxy.d8-system.svc`; it connects directly to the leader IP on port 4204. The token stays in a private temporary curl configuration. The case removes its RoleBinding and ServiceAccount in `finally`; the suite cleanup also removes the binding left by an interrupted run.
+
 Some operations are allowed only to the Deckhouse service account, and the scripts impersonate it for them:
 
 - creating a namespace named `d8-*` (the `system-ns.deckhouse.io` policy);

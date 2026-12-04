@@ -53,21 +53,54 @@ var _ = Describe("Module :: deckhouse :: Services of the leader ::", func() {
 			To(Equal("deckhouse"))
 	})
 
-	It("send each port to the named port of the Deckhouse container", func() {
-		container := f.KubernetesResource("Deployment", "d8-system", "deckhouse").Field(`spec.template.spec.containers.#(name=="deckhouse")`)
-		Expect(container.Exists()).To(BeTrue())
+	// expectPorts checks the port names of each Service and the container port behind every one.
+	expectPorts := func(portNames map[string][]string) {
+		deployment := f.KubernetesResource("Deployment", "d8-system", "deckhouse")
+		expectedPorts := map[string]struct {
+			port          int64
+			targetPort    string
+			container     string
+			containerPort int64
+		}{
+			"self":           {8080, "self", "deckhouse", 4222},
+			"webhook":        {4223, "webhook", "deckhouse", 4223},
+			"controller-api": {4204, "https", "deckhouse", 4204},
+		}
 
 		for _, name := range services {
 			service := f.KubernetesResource("Service", "d8-system", name)
-			Expect(service.Field(`spec.ports.#(name=="self").port`).Int()).To(Equal(int64(8080)), name)
-			Expect(service.Field(`spec.ports.#(name=="webhook").port`).Int()).To(Equal(int64(4223)), name)
+			Expect(service.Field("spec.ports").Array()).To(HaveLen(len(portNames[name])), name)
 
-			for _, port := range service.Field("spec.ports").Array() {
-				targetPort := port.Get("targetPort").String()
-				Expect(container.Get(`ports.#(name=="`+targetPort+`")`).Exists()).To(BeTrue(),
-					"the %s port of the %s Service should send to a port of the container", targetPort, name)
+			for _, portName := range portNames[name] {
+				expected := expectedPorts[portName]
+				port := service.Field(`spec.ports.#(name=="` + portName + `")`)
+				Expect(port.Get("port").Int()).To(Equal(expected.port), "%s Service port %s", name, portName)
+				Expect(port.Get("targetPort").String()).To(Equal(expected.targetPort), "%s Service port %s", name, portName)
+
+				container := deployment.Field(`spec.template.spec.containers.#(name=="` + expected.container + `")`)
+				Expect(container.Get(`ports.#(name=="`+expected.targetPort+`").containerPort`).Int()).To(Equal(expected.containerPort),
+					"the %s port of the %s Service should send to the %s container", portName, name, expected.container)
 			}
 		}
+	}
+
+	It("send each service port to the intended container port", func() {
+		expectPorts(map[string][]string{
+			"deckhouse":        {"self", "webhook"},
+			"deckhouse-leader": {"self", "webhook"},
+		})
+	})
+
+	// Clients of the controller take the controller-api port as the sign of the protected mode.
+	It("publish the controller API port on the leader Service only when the controller API is protected", func() {
+		f.ValuesSet("deckhouse.enableProtectedControllerAPI", true)
+		f.HelmRender()
+		Expect(f.RenderError).ShouldNot(HaveOccurred())
+
+		expectPorts(map[string][]string{
+			"deckhouse":        {"self", "webhook"},
+			"deckhouse-leader": {"self", "webhook", "controller-api"},
+		})
 	})
 
 	It("serve every webhook of deckhouse-webhook on a port of the deckhouse Service", func() {

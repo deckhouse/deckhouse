@@ -388,3 +388,32 @@ func TestLoad_ThenApplyConfig_SyncsDebugSocketGlobals(t *testing.T) {
 			sh_debug.DefaultSocketPath, want)
 	}
 }
+
+func TestPodIP_IndependentOfListenAddress(t *testing.T) {
+	t.Setenv("DECKHOUSE_POD_IP", "10.12.2.148")
+	t.Setenv("ADDON_OPERATOR_LISTEN_ADDRESS", "127.0.0.1")
+
+	if got := envconfig.PodIP(); got != "10.12.2.148" {
+		t.Fatalf("PodIP: got %q, want %q", got, "10.12.2.148")
+	}
+	if got := envconfig.ListenAddress(); got != "127.0.0.1" {
+		t.Fatalf("ListenAddress: got %q, want %q", got, "127.0.0.1")
+	}
+
+	cfg := app.NewConfig()
+	if err := envconfig.Load(cfg); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got := cfg.App.ListenAddress; got != "127.0.0.1" {
+		t.Fatalf("App.ListenAddress: got %q, want %q", got, "127.0.0.1")
+	}
+}
+
+func TestPodIP_LegacyTemplate(t *testing.T) {
+	t.Setenv("DECKHOUSE_POD_IP", "")
+	t.Setenv("ADDON_OPERATOR_LISTEN_ADDRESS", "10.12.2.148")
+
+	if got := envconfig.PodIP(); got != "10.12.2.148" {
+		t.Fatalf("PodIP: got %q, want %q", got, "10.12.2.148")
+	}
+}

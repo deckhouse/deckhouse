@@ -133,6 +133,7 @@ search: releaseChannel, стабилизация релизного канала
 - **Собирают метрики DP** — собирает метрики из пода `deckhouse` с помощью ресурса PodMonitor, включая:
   - собственные метрики на порте `4222` через эндпоинт `/metrics`;
   - пользовательские метрики, генерируемые хуками, через эндпоинт `/metrics/hooks`;
+  - при включённой настройке [`enableProtectedControllerAPI`](configuration.html#parameters-enableprotectedcontrollerapi) те же метрики собираются по HTTPS с порта `4204`: `/controller/metrics` и `/controller/metrics/hooks`;
   - метрики выполнения модулей, хуков и состояния системы.
 
 - **Определяют правила оповещений** — предоставляет правила оповещений Prometheus, организованные по следующим категориям:

@@ -83,8 +83,7 @@ The module consists of the following components:
    It consists of the following containers:
 
    * **init-downloaded-modules**: Init container that prepares the directory structure required for module operations.
-   * **deckhouse**: Main container.
-   * **kube-rbac-proxy**: Sidecar container with an authorization proxy based on Kubernetes RBAC that provides secure access to the main container component debug interface.
+   * **deckhouse**: Main container. It also serves port `4204` with authentication and authorization based on Kubernetes RBAC, which provides secure access to the main container component debug interface.
   
 1. **Webhook-handler** (Deployment): Consists of a single **handler** container and implements a generic webhook for conversion and validation of custom resources managed by DP.
 

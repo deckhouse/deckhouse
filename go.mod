@@ -64,6 +64,7 @@ require (
 	github.com/deckhouse/deckhouse/go_lib/registry v0.0.0-00010101000000-000000000000
 	github.com/deckhouse/deckhouse/go_lib/registry/apis v0.0.0-00010101000000-000000000000
 	github.com/deckhouse/deckhouse/pkg/deckhouse-registry v0.0.0-00010101000000-000000000000
+	github.com/deckhouse/deckhouse/pkg/kube-rbac-auth v0.2.0
 	github.com/deckhouse/deckhouse/pkg/log v0.3.0
 	github.com/deckhouse/deckhouse/pkg/metrics-storage v0.4.0
 	github.com/deckhouse/deckhouse/pkg/registry v0.0.2-0.20260916084840-a97e86c61556
@@ -117,7 +118,6 @@ require (
 	github.com/cloudflare/circl v1.6.3 // indirect
 	github.com/containerd/console v1.0.5 // indirect
 	github.com/deckhouse/deckhouse/go_lib/dhctl-provider-protocol v0.0.0-00010101000000-000000000000 // indirect
-	github.com/deckhouse/deckhouse/pkg/kube-rbac-auth v0.1.0 // indirect
 	github.com/deckhouse/lib-gossh v0.3.0 // indirect
 	github.com/docker/distribution v2.8.3+incompatible // indirect
 	github.com/dustin/go-humanize v1.0.1 // indirect
@@ -392,6 +392,8 @@ replace github.com/docker/cli => github.com/docker/cli v28.3.3+incompatible
 replace github.com/deckhouse/deckhouse/go_lib/controlplane => ./go_lib/controlplane
 
 replace github.com/deckhouse/deckhouse/pkg/deckhouse-registry => ./pkg/deckhouse-registry
+
+replace github.com/deckhouse/deckhouse/pkg/kube-rbac-auth => ./pkg/kube-rbac-auth
 
 // v0.21.4+ rejects a bearer realm on a private or link-local IP
 // (https://github.com/google/go-containerregistry/pull/2243), v0.21.6+ accepts

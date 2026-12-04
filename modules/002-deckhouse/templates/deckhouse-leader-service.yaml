@@ -15,6 +15,13 @@ spec:
       port: 8080
       targetPort: self
       protocol: TCP
+    {{- if .Values.deckhouse.enableProtectedControllerAPI }}
+    # Clients take this port as the sign that the controller API is protected.
+    - name: controller-api
+      port: 4204
+      targetPort: https
+      protocol: TCP
+    {{- end }}
     - name: webhook
       port: 4223
       targetPort: webhook

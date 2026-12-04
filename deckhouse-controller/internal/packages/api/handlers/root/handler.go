@@ -20,7 +20,9 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -28,7 +30,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"k8s.io/client-go/tools/leaderelection"
 
-	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/envconfig"
+	"github.com/deckhouse/deckhouse/pkg/log"
 	metricsstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
 )
 
@@ -38,6 +40,10 @@ const apiPrefix = "/api/v1"
 // Deps holds the dependencies for root handler.
 type Deps struct {
 	Provider Provider
+	// CheckLeaderReadiness is required when Provider exposes a leader elector.
+	CheckLeaderReadiness func(context.Context, string) error
+	// Logger is required when Provider exposes a leader elector.
+	Logger *log.Logger
 }
 
 // Provider serves the root routes; GetElector is nil outside HA, GetMetrics nil when socket-only.
@@ -48,21 +54,25 @@ type Provider interface {
 }
 
 type handler struct {
-	provider Provider
+	provider    Provider
+	checkLeader func(context.Context, string) error
+	logger      *log.Logger
 }
 
 // NewHandler mounts the versioned tree next to the routes every transport
 // serves. Discovery is registered last so that it walks the complete tree.
 func NewHandler(api http.Handler, deps Deps) http.Handler {
-	h := &handler{provider: deps.Provider}
+	h := &handler{provider: deps.Provider, checkLeader: deps.CheckLeaderReadiness, logger: deps.Logger}
 
 	router := chi.NewRouter()
 	router.Use(middleware.Recoverer)
 
-	// pprof is served on every transport: profiles carry stack traces rather than
-	// package values, and port-forwarding is the only practical way to point
-	// `go tool pprof` at a running controller.
+	// Both the network API and debug socket expose runtime profiles.
 	router.Mount("/debug", middleware.Profiler())
+	router.Get("/debug", redirectToProfilerIndex("debug/pprof/"))
+	router.Get("/debug/", redirectToProfilerIndex("pprof/"))
+	router.Get("/debug/pprof", redirectToProfilerIndex("pprof/"))
+	router.Head("/debug/pprof", redirectToProfilerIndex("pprof/"))
 
 	// Probes stay unversioned so a manifest can point at them directly.
 	router.Get("/healthz", alive)
@@ -74,6 +84,15 @@ func NewHandler(api http.Handler, deps Deps) http.Handler {
 	router.Mount(apiPrefix, api)
 
 	return router
+}
+
+// Relative Location preserves the URL prefix of the reverse proxy.
+func redirectToProfilerIndex(relativePath string) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		location := url.URL{Path: relativePath, RawQuery: req.URL.RawQuery}
+		w.Header().Set("Location", location.String())
+		w.WriteHeader(http.StatusMovedPermanently)
+	}
 }
 
 // metrics serves the metrics storage; 404 without one (another server owns the metrics).
@@ -94,7 +113,7 @@ func alive(w http.ResponseWriter, _ *http.Request) {
 }
 
 // ready reports the readiness of the controller.
-func (h *handler) ready(w http.ResponseWriter, _ *http.Request) {
+func (h *handler) ready(w http.ResponseWriter, req *http.Request) {
 	elector := h.provider.GetElector()
 
 	if elector == nil || elector.IsLeader() {
@@ -102,7 +121,7 @@ func (h *handler) ready(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 
-	checkLeaderReadiness(w, elector)
+	h.checkLeaderReadiness(req.Context(), w, elector)
 }
 
 // reportStartupConvergeStatus answers with this replica's startup converge state, as addon-operator did.
@@ -118,59 +137,38 @@ func (h *handler) reportStartupConvergeStatus(w http.ResponseWriter) {
 	_, _ = w.Write([]byte("Startup converge done.\n"))
 }
 
-// checkLeaderReadiness queries the leader instance to determine overall readiness
-func checkLeaderReadiness(w http.ResponseWriter, elector *leaderelection.LeaderElector) {
+// checkLeaderReadiness queries the leader instance to determine overall readiness.
+func (h *handler) checkLeaderReadiness(ctx context.Context, w http.ResponseWriter, elector *leaderelection.LeaderElector) {
 	leader := elector.GetLeader()
 	if leader == "" {
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte("HA mode is enabled but no leader is elected\n"))
-
+		http.Error(w, "HA mode is enabled but no leader is elected", http.StatusInternalServerError)
 		return
 	}
-
-	// Create context with timeout for the request
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second*3)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-
-	// Query the leader's readiness
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		fmt.Sprintf("http://%s:%s/readyz", leader, envconfig.ListenPort()), nil)
-	if err != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte("HA mode is enabled but couldn't craft a request to the leader\n"))
-
+	if err := h.checkLeader(ctx, leader); err != nil {
+		// The cause goes to the log only: /readyz is served without authentication.
+		h.logger.Debug(
+			"leader readiness check failed",
+			slog.String("leader", leader),
+			log.Err(err),
+		)
+		http.Error(w, "HA mode is enabled but couldn't check the leader's readiness", http.StatusInternalServerError)
 		return
 	}
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte("HA mode is enabled but couldn't send a request to the leader\n"))
-
-		return
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte("HA mode is enabled but the leader's status response code isn't OK\n"))
-
-		return
-	}
-
-	// If leader is OK and we're not the leader, we're in a standby state which is OK
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte("HA mode is enabled and waiting for acquiring the lock.\n"))
 }
 
 // listRoutes lists every route of the given router as plain text.
-// The pprof subtree is collapsed into a single line instead of enumerated.
+// Paths use the controller root; clients add any reverse-proxy prefix.
+// Profiler entry points and profiles are collapsed into a single line.
 func listRoutes(router chi.Router) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
 		buf := bytes.NewBuffer(nil)
 
 		walkFn := func(method string, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
-			if strings.HasPrefix(route, "/debug/") {
+			if route == "/debug" || strings.HasPrefix(route, "/debug/") {
 				return nil
 			}
 

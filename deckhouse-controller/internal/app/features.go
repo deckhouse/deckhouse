@@ -16,12 +16,16 @@ package app
 
 import "os"
 
-// Feature-gate environment variables. Each turns on a block of controllers in
-// pkg/controller when set to the literal "true".
+// Feature-gate environment variables. A feature is on when its variable is set
+// to the literal "true".
 const (
 	EnvEnablePackageSystem    = "DECKHOUSE_ENABLE_PACKAGE_SYSTEM"
 	EnvEnableResourceRequests = "DECKHOUSE_ENABLE_RESOURCE_REQUESTS"
 	EnvEnableModuleV2         = "DECKHOUSE_ENABLE_MODULE_V2"
+
+	// EnvEnableProtectedControllerAPI carries the enableProtectedControllerAPI
+	// setting of the deckhouse module.
+	EnvEnableProtectedControllerAPI = "DECKHOUSE_ENABLE_PROTECTED_CONTROLLER_API"
 )
 
 // PackageSystemEnabled reports whether the package-system controllers
@@ -40,3 +44,12 @@ func ResourceRequestsEnabled() bool { return os.Getenv(EnvEnableResourceRequests
 
 // ModuleV2Enabled reports whether the Module v2 controller is enabled.
 func ModuleV2Enabled() bool { return os.Getenv(EnvEnableModuleV2) == "true" }
+
+// ProtectedControllerAPIEnabled reports whether the controller API is served
+// only on port 4204, with authentication and authorization. It selects how a
+// standby replica checks the leader's readiness:
+//   - off: http://<leader>:4222/readyz, directly.
+//   - on: https://<leader>:4204/controller/readyz.
+func ProtectedControllerAPIEnabled() bool {
+	return os.Getenv(EnvEnableProtectedControllerAPI) == "true"
+}

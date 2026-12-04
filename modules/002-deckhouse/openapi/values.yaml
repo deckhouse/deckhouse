@@ -70,6 +70,33 @@ properties:
         type: string
         pattern: '^[a-zA-Z0-9\.\/@:\-_]+$'
         x-examples: ["registry.example.com/deckhouse:imageHash-deckhouse"]
+      rbacProxyClientCA:
+        type: string
+        default: ""
+        description: |
+          Public Kubernetes client CA bundle the controller uses to authenticate user certificates on port 4204.
+          Discovered from kube-system/extension-apiserver-authentication, key client-ca-file.
+          An empty value disables certificate authentication; bearer tokens remain supported.
+        x-examples: ["dh-test-secret-0123456789abcdef"]
+      rbacProxyTLS:
+        type: object
+        default: {}
+        description: |
+          Serving certificate of the Deckhouse Platform controller on port 4204, signed by the cluster kube-rbac-proxy CA.
+        x-required-for-helm:
+        - crt
+        - key
+        - ca
+        properties:
+          crt:
+            type: string
+            x-examples: ["dh-test-secret-0123456789abcdef"]
+          key:
+            type: string
+            x-examples: ["dh-test-secret-0123456789abcdef"]
+          ca:
+            type: string
+            x-examples: ["dh-test-secret-0123456789abcdef"]
       webhookHandlerCert:
         type: object
         default: {}

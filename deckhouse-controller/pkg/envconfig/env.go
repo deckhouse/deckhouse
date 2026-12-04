@@ -39,14 +39,21 @@ const (
 	// mode and is honored only in dev builds.
 	EnvHA = "DECKHOUSE_HA"
 
-	// Pod identity from the downward API (EnvPod=metadata.name,
-	// EnvNamespace=metadata.namespace, EnvListenAddress=status.podIP), combined
-	// into the leader-election lease identity. EnvListenAddress is the operator
-	// listen address, which the manifest wires to the pod IP, so it doubles as one.
-	EnvPod           = "DECKHOUSE_POD"
-	EnvNamespace     = "ADDON_OPERATOR_NAMESPACE"
-	EnvListenAddress = "ADDON_OPERATOR_LISTEN_ADDRESS"
-	EnvListenPort    = "ADDON_OPERATOR_LISTEN_PORT"
+	// Pod name (metadata.name) and network IP (status.podIP) from the downward API.
+	// These values identify this replica in the leader-election Lease.
+	// Standby replicas use that DNS identity to check the leader's readiness.
+	EnvPod   = "DECKHOUSE_POD"
+	EnvPodIP = "DECKHOUSE_POD_IP"
+
+	// EnvNamespace configures the operator namespace from metadata.namespace.
+	EnvNamespace = "ADDON_OPERATOR_NAMESPACE"
+
+	// HTTP bind address and port. The listener can use loopback while EnvPodIP
+	// retains the network address other replicas need to reach this instance.
+	EnvAddonOperatorListenAddress = "ADDON_OPERATOR_LISTEN_ADDRESS"
+	EnvListenPort                 = "ADDON_OPERATOR_LISTEN_PORT"
+
+	// EnvClusterDomain supplies the cluster DNS suffix for the leader's address.
 	EnvClusterDomain = "KUBERNETES_CLUSTER_DOMAIN"
 
 	// EnvNodeName is the node the pod runs on (downward API spec.nodeName).
@@ -86,6 +93,15 @@ const (
 	// the --debug-unix-socket flag.
 	EnvDebugHTTPServerAddr     = "DEBUG_HTTP_SERVER_ADDR"
 	EnvPackagesDebugUnixSocket = "PACKAGES_DEBUG_UNIX_SOCKET"
+
+	// Settings of the built-in replacement for the kube-rbac-proxy sidecar.
+	// EnvRBACProxyListenAddress is the node IP to serve on. Only Pod templates
+	// without the sidecar set it, so its presence turns the built-in proxy on.
+	// EnvRBACProxyClientCAFile is optional: without it clients use tokens only.
+	EnvRBACProxyListenAddress = "DECKHOUSE_RBAC_PROXY_LISTEN_ADDRESS"
+	EnvRBACProxyTLSCertFile   = "DECKHOUSE_RBAC_PROXY_TLS_CERT_FILE"
+	EnvRBACProxyTLSKeyFile    = "DECKHOUSE_RBAC_PROXY_TLS_KEY_FILE"
+	EnvRBACProxyClientCAFile  = "DECKHOUSE_RBAC_PROXY_CLIENT_CA_FILE"
 
 	// EnvIsTestsEnvironment holds "true" in test runs, where it pins values that
 	// would otherwise vary per run (e.g. measured durations).
@@ -139,18 +155,41 @@ func EnabledHA() bool { return os.Getenv(EnvHA) != "false" }
 // PodName is the controller pod name, used as the leader-election identity.
 func PodName() string { return os.Getenv(EnvPod) }
 
-// PodIP is the controller pod IP. It reads the operator listen-address env,
-// which the Deployment wires to status.podIP.
-func PodIP() string { return os.Getenv(EnvListenAddress) }
+// PodIP is the controller pod IP used in the leader-election identity.
+func PodIP() string {
+	if ip := os.Getenv(EnvPodIP); ip != "" {
+		return ip
+	}
+
+	// Older pod templates supply the pod IP only through the listen address.
+	return os.Getenv(EnvAddonOperatorListenAddress)
+}
 
 // PodNamespace is the controller pod namespace.
 func PodNamespace() string { return os.Getenv(EnvNamespace) }
 
 // ListenAddress is the api server listen address.
-func ListenAddress() string { return os.Getenv(EnvListenAddress) }
+func ListenAddress() string { return os.Getenv(EnvAddonOperatorListenAddress) }
 
 // ListenPort is the api server listen port.
 func ListenPort() string { return os.Getenv(EnvListenPort) }
+
+// DebugHTTPServerAddr is the loopback address of the debug server.
+func DebugHTTPServerAddr() string { return os.Getenv(EnvDebugHTTPServerAddr) }
+
+// RBACProxyListenAddress is the node IP the built-in RBAC proxy serves on.
+// Empty means the Pod template still runs the kube-rbac-proxy sidecar.
+func RBACProxyListenAddress() string { return os.Getenv(EnvRBACProxyListenAddress) }
+
+// RBACProxyTLSCertFile is the serving certificate of the built-in RBAC proxy.
+func RBACProxyTLSCertFile() string { return os.Getenv(EnvRBACProxyTLSCertFile) }
+
+// RBACProxyTLSKeyFile is the serving key of the built-in RBAC proxy.
+func RBACProxyTLSKeyFile() string { return os.Getenv(EnvRBACProxyTLSKeyFile) }
+
+// RBACProxyClientCAFile is the CA bundle for client certificates of the built-in
+// RBAC proxy. Empty means clients authenticate by token only.
+func RBACProxyClientCAFile() string { return os.Getenv(EnvRBACProxyClientCAFile) }
 
 // ClusterDomain is the Kubernetes cluster domain.
 func ClusterDomain() string { return os.Getenv(EnvClusterDomain) }

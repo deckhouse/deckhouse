@@ -47,6 +47,7 @@ import (
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/app"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/hookcache"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/leaderreadiness"
 	apiv1 "github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/api/handlers/root/v1"
 	apiserver "github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/api/server"
 	d8apis "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis"
@@ -113,6 +114,12 @@ func start(logger *log.Logger, cfg *app.Config) func(cmd *cobra.Command, args []
 		// Initialize addon-operator specific metrics
 		admetrics.InitMetrics(cfg.App.PrometheusMetricsPrefix)
 
+		leaderChecker := leaderreadiness.New(
+			app.ProtectedControllerAPIEnabled(),
+			cfg.App.ListenPort,
+			leaderreadiness.RBACProxyCAFile,
+		)
+
 		// Hand the fully-built *Config to addon-operator via WithConfig: it
 		// then calls addon-operator's ApplyConfig internally to populate its
 		// package globals and projects the relevant subset onto shell-operator's
@@ -122,9 +129,11 @@ func start(logger *log.Logger, cfg *app.Config) func(cmd *cobra.Command, args []
 			addonoperator.WithConfig(cfg),
 			addonoperator.WithLogger(logger.Named("addon-operator")),
 			addonoperator.WithObjectTransform(hookcache.StripUnusedFields),
+			addonoperator.WithLeaderReadinessCheck(leaderChecker.Check),
 		)
 
 		operator.StartAPIServer()
+		startRBACProxy(ctx, operator.KubeClient().RestConfig(), cfg.App.ListenPort, cfg.Debug.HTTPServerAddr, metricsStorage, logger)
 
 		if !enabledHA(logger) {
 			return run(ctx, operator, logger)
@@ -251,7 +260,7 @@ func buildIdentity(logger *log.Logger) (string, error) {
 
 	podIP := envconfig.PodIP()
 	if len(podIP) == 0 {
-		return "", fmt.Errorf("ADDON_OPERATOR_LISTEN_ADDRESS env not set or empty")
+		return "", fmt.Errorf("neither %s nor %s env is set", envconfig.EnvPodIP, envconfig.EnvAddonOperatorListenAddress)
 	}
 
 	podNs := app.NamespaceDeckhouse

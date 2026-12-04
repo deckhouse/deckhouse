@@ -104,8 +104,10 @@ func Test_struct_vs_unmarshal(t *testing.T) {
 		DeployTime: time.Now(),
 	}
 
-	depl1 := DeckhouseDeployment(params)
-	depl2 := DeckhouseDeployment(params)
+	depl1, err := DeckhouseDeployment(params)
+	require.NoError(t, err)
+	depl2, err := DeckhouseDeployment(params)
+	require.NoError(t, err)
 
 	compareDeployments(t, depl1, depl2)
 }
@@ -137,7 +139,8 @@ func Test_DeployTime(t *testing.T) {
 	t.Run("set non zero deploy time if DeployTime param does not pass", func(t *testing.T) {
 		p := paramsGet()
 
-		depl := DeckhouseDeployment(p)
+		depl, err := DeckhouseDeployment(p)
+		require.NoError(t, err)
 		tm := GetDeckhouseDeployTime(depl)
 
 		require.False(t, tm.IsZero())
@@ -149,7 +152,8 @@ func Test_DeployTime(t *testing.T) {
 		p := paramsGet()
 		p.DeployTime = expectTime
 
-		depl := DeckhouseDeployment(p)
+		depl, err := DeckhouseDeployment(p)
+		require.NoError(t, err)
 		tm := GetDeckhouseDeployTime(depl)
 
 		require.False(t, tm.IsZero())
@@ -220,16 +224,37 @@ func Test_DoNotMutateDeployment(t *testing.T) {
 
 	for _, c := range tc {
 		t.Run(c.name, func(t *testing.T) {
-			depl := DeckhouseDeployment(c.params)
+			depl, err := DeckhouseDeployment(c.params)
+			require.NoError(t, err)
 
 			if c.params.DeployTime.IsZero() {
 				c.params.DeployTime = time.Now()
 			}
 
-			newDepl := ParameterizeDeckhouseDeployment(depl, c.params)
+			newDepl, err := ParameterizeDeckhouseDeployment(depl, c.params)
+			require.NoError(t, err)
 			compareDeployments(t, depl, newDepl)
 		})
 	}
+}
+
+func TestDeckhouseDeploymentPodIP(t *testing.T) {
+	t.Setenv("DHCTL_TEST", "yes")
+	deployment, err := DeckhouseDeployment(DeckhouseDeploymentParams{
+		Registry: "registry.example.com/deckhouse:main",
+	})
+	require.NoError(t, err)
+
+	for _, env := range deployment.Spec.Template.Spec.Containers[0].Env {
+		if env.Name == "DECKHOUSE_POD_IP" {
+			require.NotNil(t, env.ValueFrom)
+			require.NotNil(t, env.ValueFrom.FieldRef)
+			require.Equal(t, "status.podIP", env.ValueFrom.FieldRef.FieldPath)
+			require.Empty(t, env.Value)
+			return
+		}
+	}
+	t.Fatal("DECKHOUSE_POD_IP is missing from the bootstrap deployment")
 }
 
 // Test_RegistryBashibleConfigSecretIsMarked: the node registry configuration the installer writes

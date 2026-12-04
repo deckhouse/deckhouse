@@ -536,12 +536,12 @@
       description: |
         Deckhouse pod `{{ $labels.pod }}` on node `{{ $labels.node }}` has high memory usage.
 
-        Please, if possible, get the dumps for debugging purposes (it will take around 30 seconds):
+        Use a kubeconfig with access to Deckhouse Platform diagnostics to collect profiles from the affected Pod (CPU profiling takes around 30 seconds):
 
         ```bash
-        curl -s "http://$(d8 k -n d8-system get pod {{ $labels.pod }} -o jsonpath='{.status.hostIP}'):4222/debug/pprof/heap" -o /tmp/heap.pprof
-        curl -s "http://$(d8 k -n d8-system get pod {{ $labels.pod }} -o jsonpath='{.status.hostIP}'):4222/debug/pprof/goroutine" -o /tmp/goroutine.pprof
-        curl -s "http://$(d8 k -n d8-system get pod {{ $labels.pod }} -o jsonpath='{.status.hostIP}'):4222/debug/pprof/profile?seconds=30" -o /tmp/cpu.pprof
+        d8 system api --pod '{{ $labels.pod }}' pprof heap > /tmp/heap.pprof
+        d8 system api --pod '{{ $labels.pod }}' pprof goroutine > /tmp/goroutine.pprof
+        d8 system api --pod '{{ $labels.pod }}' pprof profile --seconds 30 > /tmp/cpu.pprof
         ```
 
         and send these files (/tmp/heap.pprof, /tmp/cpu.pprof and /tmp/goroutine.pprof) to the support team.

@@ -42,6 +42,10 @@ list_names() {
   jq -r '.items[].metadata.name | select(startswith("e2e-ape-") or startswith("d8-system-default-e2e-ape-"))' <<<"${out}"
 }
 
+# This test binding lives outside the suite namespace and needs explicit cleanup.
+kubectl --request-timeout=10s -n d8-system delete rolebinding e2e-ape-deckhouse-metrics-reader \
+  --ignore-not-found --wait=true --timeout=20s
+
 # Gatekeeper objects go first, while their namespaces and the webhook still exist.
 for resource in \
     securitypolicies.deckhouse.io \

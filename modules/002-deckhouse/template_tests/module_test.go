@@ -96,6 +96,10 @@ internal:
     crt: a
     key: b
     ca: c
+  rbacProxyTLS:
+    crt: dh-test-secret-0123456789abcdef
+    key: dh-test-secret-0123456789abcdef0
+    ca: dh-test-secret-012345678
   currentReleaseImageName: test
 registry:
   mode: Unmanaged
@@ -120,6 +124,10 @@ internal:
     crt: a
     key: b
     ca: c
+  rbacProxyTLS:
+    crt: dh-test-secret-0123456789abcdef
+    key: dh-test-secret-0123456789abcdef0
+    ca: dh-test-secret-012345678
   currentReleaseImageName: test
 registry:
   mode: Unmanaged
@@ -150,6 +158,15 @@ var _ = Describe("Module :: deckhouse :: helm template ::", func() {
 			Expect(dp.Field("spec.template.spec.tolerations").String()).To(MatchYAML(`
   - operator: Exists
 `))
+		})
+
+		It("passes the pod IP independently of the listen address", func() {
+			Expect(f.RenderError).ShouldNot(HaveOccurred())
+
+			dp := f.KubernetesResource("Deployment", nsName, chartName)
+			podIP := dp.Field("spec.template.spec.containers.#(name==deckhouse).env.#(name==DECKHOUSE_POD_IP)")
+			Expect(podIP.Get("valueFrom.fieldRef.fieldPath").String()).To(Equal("status.podIP"))
+			Expect(podIP.Get("value").Exists()).To(BeFalse())
 		})
 
 		// The packages proxy reads how to reach the in-cluster store from the client secret, which

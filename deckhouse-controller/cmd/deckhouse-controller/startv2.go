@@ -143,6 +143,7 @@ func startV2(logger *log.Logger) func(cmd *cobra.Command, args []string) error {
 		if err := server.Start(); err != nil {
 			return fmt.Errorf("start server: %w", err)
 		}
+		startRBACProxy(ctx, client.RestConfig(), envconfig.ListenPort(), envconfig.DebugHTTPServerAddr(), ms, logger)
 
 		shutdown := func() {
 			stopV2(deckhouse, server, telemetryShutdown, logger)

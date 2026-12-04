@@ -134,6 +134,7 @@ It deploys monitoring resources that:
 - **Collect DP metrics**: Collects metrics from the `deckhouse` Pod using a PodMonitor resource, including:
   - Self metrics on port `4222` via the `/metrics` endpoint.
   - Custom hook-generated metrics via the `/metrics/hooks` endpoint.
+  - With the [`enableProtectedControllerAPI`](configuration.html#parameters-enableprotectedcontrollerapi) setting enabled, the same metrics are collected over HTTPS on port `4204`: `/controller/metrics` and `/controller/metrics/hooks`.
   - Module execution metrics, hook performance, and system health indicators.
 
 - **Define alerting rules**: Provides Prometheus alerting rules organized into several categories:

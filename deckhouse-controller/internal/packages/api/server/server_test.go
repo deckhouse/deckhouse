@@ -58,7 +58,7 @@ func (s *SocketOnlySuite) SetupTest() {
 	s.Require().NoError(err)
 	s.port = l.Addr().(*net.TCPAddr).Port
 	s.Require().NoError(l.Close())
-	s.T().Setenv(envconfig.EnvListenAddress, "127.0.0.1")
+	s.T().Setenv(envconfig.EnvAddonOperatorListenAddress, "127.0.0.1")
 	s.T().Setenv(envconfig.EnvListenPort, strconv.Itoa(s.port))
 
 	s.client = &http.Client{Transport: &http.Transport{

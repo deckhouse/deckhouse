@@ -88,36 +88,31 @@ spec:
         The bootstrap hook expires d8_admission_policy_engine_not_bootstrapped once the module is
         bootstrapped, so the Deckhouse hook metrics of the leader carry no sample equal to 1
       try:
+        - description: Give the test service account access to Deckhouse metrics
+          apply:
+            file: manifests/metrics-reader.yaml
         - description: Scrape the hook metrics of the Deckhouse leader and check the metric
           script:
             timeout: 3m
-            content: |
-              set -e
-              ip=$(kubectl -n d8-system get pod -l app=deckhouse,leader=true -o jsonpath='{.items[0].status.podIP}')
-              [ -n "${ip}" ] || { echo "No Deckhouse leader pod found"; exit 1; }
-              for i in $(seq 1 30); do
-                if metrics=$(curl -sf --max-time 10 "http://${ip}:4222/metrics/hooks"); then
-                  break
-                fi
-                sleep 5
-              done
-              [ -n "${metrics:-}" ] || { echo "Cannot scrape http://${ip}:4222/metrics/hooks"; exit 1; }
-              # The metric is expired once the module is bootstrapped, so its absence alone would pass
-              # on a wrong endpoint too. The hook metric every converge of the module sets proves the
-              # scrape reaches the hook metrics of this module.
-              if ! echo "${metrics}" | grep -q '^d8_admission_policy_engine_pss_default_action'; then
-                echo "d8_admission_policy_engine_pss_default_action is missing: the scrape does not reach the hook metrics of the module"
-                exit 1
-              fi
-              samples=$(echo "${metrics}" | grep '^d8_admission_policy_engine_not_bootstrapped' || true)
-              echo "Samples: ${samples:-<none, the metric is expired>}"
-              if echo "${samples}" | grep -Eq ' 1(\.0+)?$'; then
-                echo "The module reports itself as not bootstrapped"
-                exit 1
-              fi
+            content: bash check-hook-metrics.sh
             check:
               ($error == null): true
       catch:
         - description: Show the bootstrap hook log lines of Deckhouse
           script:
             content: kubectl -n d8-system logs -l app=deckhouse,leader=true -c deckhouse --tail=2000 | grep -i "bootstrapped" | tail -20 || true
+      finally:
+        - description: Remove the test metrics binding
+          delete:
+            ref:
+              apiVersion: rbac.authorization.k8s.io/v1
+              kind: RoleBinding
+              namespace: d8-system
+              name: e2e-ape-deckhouse-metrics-reader
+        - description: Remove the test service account
+          delete:
+            ref:
+              apiVersion: v1
+              kind: ServiceAccount
+              namespace: e2e-ape
+              name: e2e-ape-deckhouse-metrics-reader

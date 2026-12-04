@@ -75,7 +75,7 @@ spec:
       - port: 4222
         protocol: TCP
         metadata:
-          description: Addon-operator metrics and readiness endpoint.
+          description: Controller API, metrics and probes. Loopback-only when the protected controller API is enabled.
       - port: 4223
         protocol: TCP
         metadata:
@@ -83,7 +83,7 @@ spec:
       - port: 4204
         protocol: TCP
         metadata:
-          description: Debug HTTP server exposed through kube-rbac-proxy.
+          description: RBAC-protected HTTPS proxy for the debug server. Protected mode adds the controller API, with anonymous access only to /controller/readyz and /controller/healthz.
   volumes:
     types:
       allowedValues:

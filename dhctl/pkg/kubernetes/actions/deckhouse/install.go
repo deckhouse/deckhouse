@@ -72,9 +72,9 @@ func prepareDeckhouseDeploymentForUpdate(
 		}
 		params.DeployTime = manifests.GetDeckhouseDeployTime(currentManifestInCluster)
 
-		resDeployment = manifests.ParameterizeDeckhouseDeployment(currentManifestInCluster.DeepCopy(), params)
+		resDeployment, err = manifests.ParameterizeDeckhouseDeployment(currentManifestInCluster, params)
 
-		return nil
+		return err
 	})
 
 	return resDeployment, err
@@ -444,7 +444,7 @@ func CreateDeckhouseDeploymentManifest(cfg *config.DeckhouseInstaller) (*appsv1.
 		return nil, err
 	}
 
-	return manifests.DeckhouseDeployment(params), nil
+	return manifests.DeckhouseDeployment(params)
 }
 
 func WaitForKubernetesAPI(ctx context.Context, kubeCl *client.KubernetesClient) error {

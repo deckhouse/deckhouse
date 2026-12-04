@@ -24,6 +24,8 @@ import (
 	"golang.org/x/sync/errgroup"
 	"k8s.io/client-go/tools/leaderelection"
 
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/app"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/leaderreadiness"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/api/handlers/root"
 	v1 "github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/api/handlers/root/v1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/api/server/socket"
@@ -67,8 +69,16 @@ func New(metrics metricsstorage.Storage, ready ready, deps v1.Deps, logger *log.
 		logger:  logger.Named("api"),
 	}
 
+	leaderChecker := leaderreadiness.New(
+		app.ProtectedControllerAPIEnabled(),
+		envconfig.ListenPort(),
+		leaderreadiness.RBACProxyCAFile,
+	)
+
 	rootDeps := root.Deps{
-		Provider: s,
+		Provider:             s,
+		CheckLeaderReadiness: leaderChecker.Check,
+		Logger:               s.logger,
 	}
 
 	s.socket = socket.NewServer(SocketPath, root.NewHandler(v1.NewPrivateHandler(deps), rootDeps), logger)
@@ -87,7 +97,7 @@ func NewSocketOnly(socketPath string, ready ready, deps v1.Deps, logger *log.Log
 		logger:  logger.Named("api"),
 	}
 
-	s.socket = socket.NewServer(socketPath, root.NewHandler(v1.NewPrivateHandler(deps), root.Deps{Provider: s}), logger)
+	s.socket = socket.NewServer(socketPath, root.NewHandler(v1.NewPrivateHandler(deps), root.Deps{Provider: s, Logger: s.logger}), logger)
 
 	return s
 }

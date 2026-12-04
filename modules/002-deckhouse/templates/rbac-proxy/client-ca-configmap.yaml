@@ -1,0 +1,11 @@
+{{- if .Values.deckhouse.internal.rbacProxyClientCA }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: deckhouse-rbac-proxy-client-ca
+  namespace: d8-system
+  {{- include "helm_lib_module_labels" (list . (dict "app" "deckhouse")) | nindent 2 }}
+data:
+  ca.crt: {{ .Values.deckhouse.internal.rbacProxyClientCA | quote }}
+{{- end }}
