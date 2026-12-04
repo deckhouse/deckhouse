@@ -83,7 +83,7 @@ func TestModulesNetworkingConversions(t *testing.T) {
 		expected string
 	}{
 		{
-			name: "should move legacy ingress and Gateway API settings",
+			name: "should copy the legacy ingress and Gateway API settings",
 			settings: `
   modules:
     ingressClass: custom-ingress
@@ -97,6 +97,10 @@ func TestModulesNetworkingConversions(t *testing.T) {
 `,
 			expected: `
   modules:
+    ingressClass: custom-ingress
+    gatewayAPIGateway:
+      name: legacy-gateway
+      namespace: legacy-namespace
     ingress:
       enabled: false
       ingressClass: custom-ingress
@@ -124,12 +128,48 @@ func TestModulesNetworkingConversions(t *testing.T) {
 `,
 			expected: `
   modules:
+    ingressClass: legacy-ingress
+    gatewayAPIGateway:
+      name: legacy-gateway
+      namespace: legacy-namespace
     ingress:
       ingressClass: new-ingress
     gatewayAPI:
       gateway:
         name: new-gateway
         namespace: new-namespace
+`,
+		},
+		{
+			name: "should copy the legacy ingress class when there are no ingress settings",
+			settings: `
+  modules:
+    ingressClass: third
+`,
+			expected: `
+  modules:
+    ingressClass: third
+    ingress:
+      ingressClass: third
+`,
+		},
+		{
+			name: "should copy the legacy Gateway when there are no Gateway API settings",
+			settings: `
+  modules:
+    gatewayAPIGateway:
+      name: legacy-gateway
+      namespace: legacy-namespace
+`,
+			expected: `
+  modules:
+    gatewayAPIGateway:
+      name: legacy-gateway
+      namespace: legacy-namespace
+    gatewayAPI:
+      gateway:
+        name: legacy-gateway
+        namespace: legacy-namespace
 `,
 		},
 	}

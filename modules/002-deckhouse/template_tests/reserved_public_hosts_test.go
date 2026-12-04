@@ -179,8 +179,8 @@ func celStringList(policy object_store.KubeObject, name string) []string {
 	return values
 }
 
-// gatewayValues is the shape both places that name a Gateway take, global.modules.gatewayAPIGateway
-// and global.discovery.gatewayAPIDefaultGateway.
+// gatewayValues is the shape the places that name a Gateway take, global.modules.gatewayAPI.gateway,
+// global.modules.gatewayAPIGateway and global.discovery.gatewayAPIDefaultGateway.
 func gatewayValues(ref sharedgateway.Ref) string {
 	return `{name: ` + ref.Name + `, namespace: ` + ref.Namespace + `}`
 }
@@ -620,12 +620,12 @@ var _ = Describe("Module :: deckhouse :: reserved public hosts ::", func() {
 		// The module level helm_lib_module_gateway looks at first is not exercised here: the
 		// deckhouse module has no gatewayAPIGateway setting of its own for the helper to find, so it
 		// cannot be reached through a render. hooks/lib/sharedgateway covers the precedence between
-		// all three places, and a reference written with one half, which the global schema refuses.
+		// all the places, and a reference written with one half, which the global schema refuses.
 		It("is published in the ConfigMap, as the reference the hook resolves", func() {
 			for _, tc := range []struct {
-				what               string
-				global, discovered *sharedgateway.Ref
-				want               string
+				what                        string
+				gateway, global, discovered *sharedgateway.Ref
+				want                        string
 			}{
 				{
 					what: "nothing names one",
@@ -647,8 +647,24 @@ var _ = Describe("Module :: deckhouse :: reserved public hosts ::", func() {
 					discovered: &sharedgateway.Ref{Namespace: "d8-alb", Name: "default"},
 					want:       "infra/shared",
 				},
+				{
+					what:       "the one the operator named in gatewayAPI.gateway",
+					gateway:    &sharedgateway.Ref{Namespace: "infra", Name: "shared"},
+					discovered: &sharedgateway.Ref{Namespace: "d8-alb", Name: "default"},
+					want:       "infra/shared",
+				},
+				{
+					what:       "gatewayAPI.gateway and the deprecated gatewayAPIGateway, where gatewayAPI.gateway wins",
+					gateway:    &sharedgateway.Ref{Namespace: "infra", Name: "shared"},
+					global:     &sharedgateway.Ref{Namespace: "infra", Name: "legacy"},
+					discovered: &sharedgateway.Ref{Namespace: "d8-alb", Name: "default"},
+					want:       "infra/shared",
+				},
 			} {
 				renderWithGateway(func() {
+					if tc.gateway != nil {
+						f.ValuesSetFromYaml("global.modules.gatewayAPI.gateway", gatewayValues(*tc.gateway))
+					}
 					if tc.global != nil {
 						f.ValuesSetFromYaml("global.modules.gatewayAPIGateway", gatewayValues(*tc.global))
 					}
@@ -659,7 +675,7 @@ var _ = Describe("Module :: deckhouse :: reserved public hosts ::", func() {
 
 				published := configMap().Field("data.sharedGateway").String()
 				Expect(published).To(Equal(tc.want), tc.what)
-				Expect(published).To(Equal(sharedgateway.Resolve(nil, tc.global, tc.discovered).String()),
+				Expect(published).To(Equal(sharedgateway.Resolve(nil, nil, tc.gateway, tc.global, tc.discovered).String()),
 					"the hook skips the object this key exempts, so the two have to name the same one: %s", tc.what)
 			}
 		})

@@ -158,7 +158,7 @@ func TestOnlyTheSharedGatewayIsLeftOutOfTheRecord(t *testing.T) {
 
 // TestTheSharedGatewayIsReadFromTheValuesTheHelperReads covers the values the exemption is resolved
 // from. Which of them wins is hooks/lib/sharedgateway's business and is covered there; what is
-// covered here is that this hook hands it the three the Helm helper looks at, in that order.
+// covered here is that this hook hands it the places the Helm helper looks at, in that order.
 func TestTheSharedGatewayIsReadFromTheValuesTheHelperReads(t *testing.T) {
 	lookup := func(values string) func(string) gjson.Result {
 		return func(path string) gjson.Result { return gjson.Get(values, path) }
@@ -200,6 +200,42 @@ func TestTheSharedGatewayIsReadFromTheValuesTheHelperReads(t *testing.T) {
 				"deckhouse": {"gatewayAPIGateway": {"name": "own", "namespace": "d8-system"}},
 				"global": {
 					"modules": {"gatewayAPIGateway": {"name": "shared", "namespace": "infra"}},
+					"discovery": {"gatewayAPIDefaultGateway": {"name": "default", "namespace": "d8-alb"}}
+				}
+			}`,
+			want: "d8-system/own",
+		},
+		{
+			name: "the gateway the operator named in gatewayAPI.gateway, which wins over the discovered one",
+			values: `{"global": {
+				"modules": {"gatewayAPI": {"gateway": {"name": "shared", "namespace": "infra"}}},
+				"discovery": {"gatewayAPIDefaultGateway": {"name": "default", "namespace": "d8-alb"}}
+			}}`,
+			want: "infra/shared",
+		},
+		{
+			name: "gatewayAPI.gateway, which wins over the deprecated gatewayAPIGateway",
+			values: `{"global": {
+				"modules": {
+					"gatewayAPI": {"gateway": {"name": "shared", "namespace": "infra"}},
+					"gatewayAPIGateway": {"name": "legacy", "namespace": "infra"}
+				},
+				"discovery": {"gatewayAPIDefaultGateway": {"name": "default", "namespace": "d8-alb"}}
+			}}`,
+			want: "infra/shared",
+		},
+		{
+			name: "a gateway named for this module in gatewayAPI.gateway, which wins over everything",
+			values: `{
+				"deckhouse": {
+					"gatewayAPI": {"gateway": {"name": "own", "namespace": "d8-system"}},
+					"gatewayAPIGateway": {"name": "own-legacy", "namespace": "d8-system"}
+				},
+				"global": {
+					"modules": {
+						"gatewayAPI": {"gateway": {"name": "shared", "namespace": "infra"}},
+						"gatewayAPIGateway": {"name": "legacy", "namespace": "infra"}
+					},
 					"discovery": {"gatewayAPIDefaultGateway": {"name": "default", "namespace": "d8-alb"}}
 				}
 			}`,

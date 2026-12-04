@@ -17,7 +17,7 @@ limitations under the License.
 // Package sharedgateway names the Gateway object the Deckhouse modules attach their own Gateway API
 // routes to.
 //
-// helm_lib_module_gateway (helm_lib/charts/deckhouse_lib_helm/templates/_module_gateway.tpl) is
+// helm_lib_module_gateway (helm_lib/charts/deckhouse_lib_helm/templates/_module_gateway_api.tpl) is
 // where every module reads that name from, and this package answers the same question in Go for the
 // hooks that cannot call a Helm template. templates/reserved-public-hosts.yaml calls the helper
 // itself and publishes the answer in the ConfigMap, and
@@ -33,18 +33,18 @@ type Ref struct {
 	Name      string
 }
 
-// Resolve picks the Gateway helm_lib_module_gateway would pick. Each argument is one of the three
+// Resolve picks the Gateway helm_lib_module_gateway would pick. Each argument is one of the
 // places that helper looks, in its order of precedence, and nil says the key is absent there.
 //
 // A reference missing either half yields no Gateway, and the places after it are not consulted --
 // which is the helper's behaviour and not an accident of it: a half-written reference is one the
 // platform attaches nothing to either, so nothing about it should be exempt from anything. The
 // global schema requires both halves (global-hooks/openapi/config-values.yaml,
-// global.modules.gatewayAPIGateway), so this is what a chart rendered without that schema does,
-// while global-hooks/discovery/default_gateway.go writes both halves empty whenever it finds no
-// gateway to discover.
-func Resolve(module, global, discovered *Ref) Ref {
-	for _, configured := range []*Ref{module, global, discovered} {
+// global.modules.gatewayAPI.gateway and global.modules.gatewayAPIGateway), so this is what a chart
+// rendered without that schema does, while global-hooks/discovery/default_gateway.go writes both
+// halves empty whenever it finds no gateway to discover.
+func Resolve(places ...*Ref) Ref {
+	for _, configured := range places {
 		if configured == nil {
 			continue
 		}
