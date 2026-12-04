@@ -35,6 +35,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	sigsyaml "sigs.k8s.io/yaml"
 
+	v1alpha1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1alpha1"
 	internalv1alpha1 "github.com/deckhouse/node-controller/api/internal.deckhouse.io/v1alpha1"
 	"github.com/deckhouse/node-controller/internal/testenv"
 )
@@ -58,12 +59,16 @@ func nodeConfigAPIClient(t *testing.T) client.Client {
 		if nodeConfigAPI.err = internalv1alpha1.AddToScheme(scheme); nodeConfigAPI.err != nil {
 			return
 		}
-		// Nodes too: a pass of apply() lists the group's.
+		// Nodes and NodeOperations too: a pass of apply() lists the group's
+		// nodes and checks active Disruption approvals on an unapplied NodeConfig.
 		if nodeConfigAPI.err = corev1.AddToScheme(scheme); nodeConfigAPI.err != nil {
 			return
 		}
+		if nodeConfigAPI.err = v1alpha1.AddToScheme(scheme); nodeConfigAPI.err != nil {
+			return
+		}
 		nodeConfigAPI.env, _, nodeConfigAPI.client, nodeConfigAPI.err = testenv.Start(scheme,
-			testenv.NodeManagerCRDPaths(testenv.NodeConfigCRDFile)...)
+			testenv.NodeManagerCRDPaths(testenv.NodeConfigCRDFile, testenv.NodeOperationCRDFile)...)
 	})
 	require.NoError(t, nodeConfigAPI.err)
 	return nodeConfigAPI.client

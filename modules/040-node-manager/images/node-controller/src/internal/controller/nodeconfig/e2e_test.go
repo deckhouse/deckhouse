@@ -2141,6 +2141,87 @@ var _ = Describe("NodeConfig controller", func() {
 			g.Expect(nc.Spec.ContainerRuntime.SandboxImage).To(BeEmpty())
 		}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Succeed())
 	})
+
+	It("holds spec updates while an approved Disruption is active and keeps its rollout slot", func(ctx context.Context) {
+		ngName := testenv.UniqueName("ng-hold")
+		testenv.CreateImmutableNodeGroup(ctx, k8sClient, ngName)
+
+		n1 := createNode(ctx, testenv.UniqueName("hold-1"), ngName)
+		n2 := createNode(ctx, testenv.UniqueName("hold-2"), ngName)
+		publishedGeneration(ctx, n1.Name)
+		publishedGeneration(ctx, n2.Name)
+		reportApplied(ctx, n1.Name)
+		reportApplied(ctx, n2.Name)
+
+		By("starting an approved Disruption on the first node")
+		// Simulate one node holding an unapplied revision with an approved Disruption.
+		setMaxPods(ctx, ngName, 150)
+		var disruptingNode, siblingNode string
+		Eventually(func(g Gomega) {
+			if getNodeConfig(ctx, g, n1.Name).Spec.Kubelet.MaxPods == 150 {
+				disruptingNode, siblingNode = n1.Name, n2.Name
+				return
+			}
+			if getNodeConfig(ctx, g, n2.Name).Spec.Kubelet.MaxPods == 150 {
+				disruptingNode, siblingNode = n2.Name, n1.Name
+				return
+			}
+			g.Expect(false).To(BeTrue(), "expected one node to receive MaxPods=150")
+		}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Succeed())
+
+		nc1 := getNodeConfig(ctx, Default, disruptingNode)
+		genBefore := nc1.Generation
+		reportHeld(ctx, disruptingNode, genBefore)
+
+		var opName string
+		Eventually(func(g Gomega) {
+			ops := approvals(ctx, g, disruptingNode)
+			g.Expect(ops).To(HaveLen(1))
+			g.Expect(ptr.Deref(ops[0].Spec.Approved, false)).To(BeTrue())
+			opName = ops[0].Name
+		}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Succeed())
+
+		By("changing the NodeGroup spec while the approved Disruption is running")
+		setMaxPods(ctx, ngName, 200)
+
+		Consistently(func(g Gomega) {
+			d := getNodeConfig(ctx, g, disruptingNode)
+			g.Expect(d.Generation).To(Equal(genBefore))
+			g.Expect(d.Spec.Kubelet.MaxPods).To(Equal(150))
+			s := getNodeConfig(ctx, g, siblingNode)
+			g.Expect(s.Spec.Kubelet.MaxPods).NotTo(Equal(200), "sibling must not bypass maxConcurrent while disrupting node is held")
+		}, testenv.NegativeCheckDuration, testenv.EventuallyPoll).Should(Succeed())
+
+		By("completing the Disruption so the deferred rollout resumes")
+		Eventually(func(g Gomega) {
+			fresh := &v1alpha1.NodeOperation{}
+			g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: opName}, fresh)).To(Succeed())
+			fresh.Status.Phase = v1alpha1.NodeOperationPhaseCompleted
+			g.Expect(k8sClient.Status().Update(ctx, fresh)).To(Succeed())
+		}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Succeed())
+
+		// With maxConcurrent=1 and both nodes equally Ready, either node may win
+		// the freed slot first; once that winner applies 200, the other receives it.
+		var firstWinner string
+		Eventually(func(g Gomega) {
+			if getNodeConfig(ctx, g, disruptingNode).Spec.Kubelet.MaxPods == 200 {
+				firstWinner = disruptingNode
+				return
+			}
+			if getNodeConfig(ctx, g, siblingNode).Spec.Kubelet.MaxPods == 200 {
+				firstWinner = siblingNode
+				return
+			}
+			g.Expect(false).To(BeTrue(), "expected one node to receive MaxPods=200 after Disruption completed")
+		}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Succeed())
+
+		if firstWinner != disruptingNode {
+			reportApplied(ctx, firstWinner)
+			Eventually(func(g Gomega) {
+				g.Expect(getNodeConfig(ctx, g, disruptingNode).Spec.Kubelet.MaxPods).To(Equal(200))
+			}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Succeed())
+		}
+	})
 })
 
 // reportHeld is what the agent publishes while it holds a config it may not

@@ -354,6 +354,12 @@ func (r *Reconciler) reconcileNodeObject(ctx context.Context, node *corev1.Node,
 	if IsMutable(ng) {
 		return ctrl.Result{}, nil
 	}
+	// Do not create a new Disruption when apply() held a spec update back (no
+	// rollout slot or an approved Disruption is already running): retrying on an
+	// outdated spec while another node holds the slot would bypass maxConcurrent.
+	if !specUpToDate(current, desired, ownsNTP(ng)) {
+		return ctrl.Result{}, nil
+	}
 	return r.reconcileDisruption(ctx, ng, node, current, logger)
 }
 
@@ -420,6 +426,29 @@ func (r *Reconciler) apply(ctx context.Context, ng *v1.NodeGroup, node *corev1.N
 	if !specChanged {
 		logger.V(1).Info("NodeConfig spec unchanged", "node", desired.Name)
 		return existing, nil
+	}
+
+	// Hold spec updates while an approved Disruption for the current revision is
+	// running: background changes (rootHash, apiServerEndpoints, sysctl) would
+	// otherwise bump generation mid-drain, spawn a second NodeOperation, or burn
+	// a manual approval. The NodeOperation watch delivers the deferred spec once
+	// the operation reaches a terminal phase. Mutable groups do not use
+	// nodeconfig-created Disruptions.
+	if !IsMutable(ng) && !applied(existing) && holdsSlot(existing, false) {
+		activeDisruption, err := r.hasActiveApprovedDisruption(ctx, existing)
+		if err != nil {
+			return nil, err
+		}
+
+		if activeDisruption {
+			if budget, ok := p.rollouts[ng.Name]; ok {
+				budget.spend(desired.Name)
+			}
+
+			logger.Info("holding NodeConfig spec update until active Disruption finishes",
+				"node", desired.Name, "nodeGroup", ng.Name, "generation", existing.Generation)
+			return existing, nil
+		}
 	}
 
 	// A node that just joined is configured immediately; only changes to a node

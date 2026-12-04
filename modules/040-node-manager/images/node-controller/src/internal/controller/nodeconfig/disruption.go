@@ -125,6 +125,17 @@ func (r *Reconciler) approvalsFor(ctx context.Context, nc *internalv1alpha1.Node
 	return listApprovals(ctx, r.sources.Reader, nc)
 }
 
+// hasActiveApprovedDisruption reports whether the node has an approved, non-terminal
+// Disruption covering the NodeConfig's current revision.
+func (r *Reconciler) hasActiveApprovedDisruption(ctx context.Context, nc *internalv1alpha1.NodeConfig) (bool, error) {
+	approvals, err := r.approvalsFor(ctx, nc)
+	if err != nil {
+		return false, err
+	}
+
+	return approvals.current != nil && ptr.Deref(approvals.current.Spec.Approved, false), nil
+}
+
 // listApprovals reads the operations that cover this revision, and the stale ones of earlier
 // revisions. From the cache it needs the spec.nodeName index the nodeoperation controller adds.
 func listApprovals(ctx context.Context, reader client.Reader, nc *internalv1alpha1.NodeConfig) (approvalState, error) {

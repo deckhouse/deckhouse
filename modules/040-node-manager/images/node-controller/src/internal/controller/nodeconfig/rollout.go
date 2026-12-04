@@ -167,9 +167,32 @@ func (r *Reconciler) rolloutBudget(ctx context.Context, ng *v1.NodeGroup, p *pas
 		desired[nodes.Items[i].Name] = spec
 	}
 
+	updating := membersOfUpdating(configs.Items, desired, ng)
+	if !IsMutable(ng) {
+		for i := range configs.Items {
+			nc := &configs.Items[i]
+			if _, ok := desired[nc.Name]; !ok || applied(nc) || !holdsSlot(nc, false) {
+				continue
+			}
+
+			if _, already := updating[nc.Name]; already {
+				continue
+			}
+
+			active, err := r.hasActiveApprovedDisruption(ctx, nc)
+			if err != nil {
+				return nil, err
+			}
+
+			if active {
+				updating[nc.Name] = struct{}{}
+			}
+		}
+	}
+
 	budget := &rolloutBudget{
 		concurrency: groupConcurrency(ng, len(configs.Items)),
-		updating:    membersOfUpdating(configs.Items, desired, ng),
+		updating:    updating,
 	}
 	p.rollouts[ng.Name] = budget
 	return budget, nil

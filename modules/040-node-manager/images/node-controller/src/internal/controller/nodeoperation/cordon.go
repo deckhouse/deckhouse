@@ -90,7 +90,15 @@ func (r *Reconciler) releaseNode(ctx context.Context, op *v1alpha1.NodeOperation
 	marker := drainMarker(op)
 	ours := node.Annotations[nodecommon.DrainingAnnotation] == marker ||
 		node.Annotations[nodecommon.DrainedAnnotation] == marker
-	if !ours {
+	// An operation that inherited an active cordon from a predecessor can end
+	// before writing its own drain marker. Release that markerless cordon while
+	// the operation is still closing (never on later reconciles of a terminal one).
+	inheritedCordon := !ours && !terminal(op) && !skipDrain(op) &&
+		node.Spec.Unschedulable &&
+		op.Status.NodeWasUnschedulable != nil && !*op.Status.NodeWasUnschedulable &&
+		node.Annotations[nodecommon.DrainingAnnotation] == "" &&
+		node.Annotations[nodecommon.DrainedAnnotation] == ""
+	if !ours && !inheritedCordon {
 		return nil
 	}
 
@@ -112,10 +120,15 @@ func (r *Reconciler) releaseNode(ctx context.Context, op *v1alpha1.NodeOperation
 		}
 	}
 
-	body, err := json.Marshal(map[string]any{
-		"metadata": map[string]any{"annotations": markerErasure(node, marker)},
-		"spec":     map[string]any{"unschedulable": restored},
-	})
+	patch := map[string]any{
+		"spec": map[string]any{"unschedulable": restored},
+	}
+	if ours {
+		patch["metadata"] = map[string]any{"annotations": markerErasure(node, marker)}
+	} else if restored {
+		return nil
+	}
+	body, err := json.Marshal(patch)
 	if err != nil {
 		return fmt.Errorf("build the release patch for %s: %w", node.Name, err)
 	}
@@ -155,9 +168,11 @@ func (r *Reconciler) heldUnschedulableByAnother(ctx context.Context, op *v1alpha
 		if lineageUID(other) == lineage || terminal(other) {
 			continue
 		}
-		// Waiting for an approval, or skipping the eviction, it has not
-		// touched the node.
-		if waitingForApproval(other) || skipDrain(other) {
+		// Waiting for an approval, skipping the eviction, or not yet begun
+		// (no baseline cordon recorded): holding a cordon for an operation
+		// without NodeWasUnschedulable would make it record the inherited
+		// cordon as pre-existing and never uncordon the node.
+		if waitingForApproval(other) || skipDrain(other) || other.Status.NodeWasUnschedulable == nil {
 			continue
 		}
 		// A Drain evicts until it ends; any other operation until the node

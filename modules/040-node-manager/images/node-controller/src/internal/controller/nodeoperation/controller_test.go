@@ -725,3 +725,99 @@ func finishEviction(t *testing.T, c client.Client, nodeName string) {
 	node.Spec.Unschedulable = true
 	require.NoError(t, c.Update(ctx, node))
 }
+
+func TestSupersededByConfig(t *testing.T) {
+	const uid = types.UID("config-uid")
+	disruption := func(gen *int64) *v1alpha1.NodeOperation {
+		return &v1alpha1.NodeOperation{
+			Spec: v1alpha1.NodeOperationSpec{
+				Type:             v1alpha1.NodeOperationTypeDisruption,
+				NodeName:         "worker-0",
+				NodeConfigUID:    uid,
+				ConfigGeneration: gen,
+				Approved:         ptr.To(true),
+			},
+		}
+	}
+	ncOf := func(u types.UID, gen int64) *internalv1alpha1.NodeConfig {
+		return &internalv1alpha1.NodeConfig{ObjectMeta: metav1.ObjectMeta{Name: "worker-0", UID: u, Generation: gen}}
+	}
+
+	tests := []struct {
+		name     string
+		op       *v1alpha1.NodeOperation
+		nc       *internalv1alpha1.NodeConfig
+		expMatch bool
+	}{
+		{name: "nil NodeConfig is not superseded", op: disruption(ptr.To(int64(4))), nc: nil, expMatch: false},
+		{name: "non-Disruption is ignored", op: &v1alpha1.NodeOperation{Spec: v1alpha1.NodeOperationSpec{Type: v1alpha1.NodeOperationTypeReboot, NodeName: "worker-0"}}, nc: ncOf(uid, 5), expMatch: false},
+		{name: "nil ConfigGeneration is ignored", op: disruption(nil), nc: ncOf(uid, 5), expMatch: false},
+		{name: "same UID and same generation", op: disruption(ptr.To(int64(4))), nc: ncOf(uid, 4), expMatch: false},
+		{name: "same UID and older NodeConfig generation", op: disruption(ptr.To(int64(5))), nc: ncOf(uid, 4), expMatch: false},
+		{name: "same UID and newer NodeConfig generation", op: disruption(ptr.To(int64(4))), nc: ncOf(uid, 5), expMatch: true},
+		{name: "different NodeConfig UID", op: disruption(ptr.To(int64(4))), nc: ncOf("other-uid", 1), expMatch: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			msg, got := supersededByConfig(tc.op, tc.nc)
+			require.Equal(t, tc.expMatch, got)
+			if tc.expMatch {
+				require.NotEmpty(t, msg)
+			}
+		})
+	}
+}
+
+// When predecessor A cleared its marker while keeping the node cordoned for B,
+// and B is then superseded before writing its own drain marker, B must still
+// release the inherited cordon so the node is not stranded unschedulable.
+func TestSupersededInheritedCordonWithoutMarkerReleasesNode(t *testing.T) {
+	scheme := runtime.NewScheme()
+	require.NoError(t, corev1.AddToScheme(scheme))
+	require.NoError(t, v1alpha1.AddToScheme(scheme))
+	require.NoError(t, internalv1alpha1.AddToScheme(scheme))
+
+	node := groupedNode("worker-0")
+	node.Spec.Unschedulable = true
+
+	nc := &internalv1alpha1.NodeConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: node.Name, UID: "cfg-uid", Generation: 6},
+	}
+	opB := &v1alpha1.NodeOperation{
+		ObjectMeta: metav1.ObjectMeta{Name: "op-b", UID: "op-b-uid", CreationTimestamp: metav1.Now()},
+		Spec: v1alpha1.NodeOperationSpec{
+			Type:             v1alpha1.NodeOperationTypeDisruption,
+			NodeName:         node.Name,
+			NodeConfigUID:    nc.UID,
+			ConfigGeneration: ptr.To(int64(5)),
+			Approved:         ptr.To(true),
+		},
+		Status: v1alpha1.NodeOperationStatus{
+			Phase:                v1alpha1.NodeOperationPhaseApproved,
+			NodeWasUnschedulable: ptr.To(false),
+		},
+	}
+
+	c := fake.NewClientBuilder().WithScheme(scheme).
+		WithObjects(node, nc, opB).
+		WithStatusSubresource(&v1alpha1.NodeOperation{}).
+		WithIndex(&v1alpha1.NodeOperation{}, v1alpha1.NodeOperationNodeNameField, func(obj client.Object) []string {
+			return []string{obj.(*v1alpha1.NodeOperation).Spec.NodeName}
+		}).
+		Build()
+
+	r := &Reconciler{apiReader: c}
+	r.InjectClient(c)
+	r.InjectRecorder(record.NewFakeRecorder(10))
+
+	reconcileOperation(t, r, opB.Name)
+
+	gotOp := getOp(t, c, opB.Name)
+	require.Equal(t, v1alpha1.NodeOperationPhaseFailed, gotOp.Status.Phase)
+	require.Equal(t, "Superseded", gotOp.Status.Reason)
+
+	gotNode := &corev1.Node{}
+	require.NoError(t, c.Get(context.Background(), types.NamespacedName{Name: node.Name}, gotNode))
+	require.False(t, gotNode.Spec.Unschedulable, "inherited cordon without marker must be released on supersede")
+}
