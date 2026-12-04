@@ -48,6 +48,11 @@ osDistributions:
         editions: [ce, cse, be, se, se-plus, ee]
       - version: '1.8.6'
         editions: [ce, cse, be, se, se-plus, ee]
+      - version: '1.8.7'
+        editions: [ee]
+        note_content:
+          ru: |
+            Поддерживается при отключённом мандатном контроле целостности (МКЦ).
   centos:
     name: CentOS
     url: https://www.centos.org/download/
