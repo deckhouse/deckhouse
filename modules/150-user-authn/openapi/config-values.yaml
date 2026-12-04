@@ -810,11 +810,18 @@ properties:
         enum: ['Custom','DoNotNeed', 'FromIngressSecret']
         default: 'DoNotNeed'
         description: |
-          How to determine the CA that will be used when configuring `kube-apiserver`.
+          How the module determines which CA to include in the kubeconfig files it issues as `idp-certificate-authority-data`.
+          `kubectl` uses this CA to validate the certificate served on the public Dex domain when refreshing a token.
+
+          The parameter does not affect `kube-apiserver`. When the module discovers the ClusterIP of the `dex` Service,
+          it configures `kube-apiserver` to resolve the public Dex domain to that address.
+          `kube-apiserver` validates the internal Dex certificate using the CA supplied automatically by the module.
+
+          Possible values:
 
           * `Custom` — use the CA explicitly set via the `dexCustomCA` parameter (see below). This option comes in handy if you use an external HTTPS load balancer in front of Ingresses, and this load balancer relies on a self-signed certificate.
           * `DoNotNeed` — a CA is not required (e.g., when using a public LE or other TLS providers).
-          * `FromIngressSecret` — extract the CA of certificate from the Secret that is used in the Ingress. This option comes in handy if you use self-signed certificates with Ingresses.
+          * `FromIngressSecret` — extract the CA or the certificate itself from the Secret used by the Ingress. This option comes in handy if you use self-signed certificates with Ingresses.
       dexCustomCA:
         type: string
         description: 'The CA to use if `dexCAMode` is `Custom`. Plain text (no base64).'
