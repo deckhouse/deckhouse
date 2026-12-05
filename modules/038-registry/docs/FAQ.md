@@ -111,6 +111,36 @@ nothing to prepare: the handover happens on its own.
    `mode: Managed` in the next step restarts it (a second time, if the takeover already did; see
    [Does the migration restart containerd?](#does-the-migration-restart-containerd)).
 
+1. Before switching to `mode: Managed`, check the containerd v1 nodes for a registry configured in
+   `/etc/containerd/conf.d`. In `Managed` mode bashible refuses such a file: step
+   `032_configure_containerd` fails with an error that names the file, and the node stops applying
+   its configuration.
+
+   The labels show the state as of the last run in which every bashible step completed on the node,
+   so list every node rather than select by them: a node with an empty `CRI-TYPE` column has not
+   reported such a run yet.
+
+   ```bash
+   d8 k get nodes -L node.deckhouse.io/cri-type,node.deckhouse.io/containerd-config-registry
+   ```
+
+   On the nodes with `containerd` or an empty `CRI-TYPE`, check the directory itself:
+
+   ```bash
+   grep -l registry /etc/containerd/conf.d/*.toml
+   ```
+
+   Move the registry from such a file to `/etc/containerd/registry.d/<registry host>/hosts.toml`
+   with a `NodeGroupConfiguration` of a weight below 32. The host file can be placed in advance: in
+   `Unmanaged` mode containerd v1 does not read `registry.d` and takes the configuration from
+   `conf.d`. Remove the `conf.d` file right before the switch: from its removal until the node's first
+   bashible run in `Managed` mode, containerd sees neither configuration and cannot pull images from
+   that registry.
+
+   The `dvcr.toml` file of the `virtualization` module is moved to `registry.d` by the module itself
+   during the switch if the module is enabled. A `dvcr.toml` left on a node after the module was
+   disabled is not moved: remove it.
+
 1. To have the module manage the pull path, set [`mode: Managed`](configuration.html#parameters-mode) in the `registry` ModuleConfig
    and specify the registry to pull from. A ready-made configuration for your cluster is
    published in the `registry-suggested-config` secret — see

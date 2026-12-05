@@ -31,11 +31,9 @@ limitations under the License.
 // `node.deckhouse.io/containerd-config-registry`, and this turns that label into a metric while the
 // module manages the registry, and into nothing before the handover.
 //
-// "Manages" is the handover, not `mode: Managed`, and the refusal depends on the runtime. On
-// containerd v2 step 032 refuses a `conf2.d` file in every mode. On containerd v1 it refuses a
-// `conf.d` file only once `mode: Managed` configures the nodes, so a cluster handed over in
-// `Unmanaged` still merges it and is warned from the handover on: that is the only warning it gets
-// before switching to `mode: Managed` makes step 032 refuse the file.
+// Step 032 refuses a `conf2.d` file (containerd v2) in every mode, and a `conf.d` file (containerd v1)
+// only while the module configures the nodes. The metric follows that: in `Unmanaged` nothing refuses a
+// v1 file, and the virtualization module writes its `dvcr.toml` exactly there.
 package v2
 
 import (
@@ -46,6 +44,7 @@ import (
 	"github.com/flant/addon-operator/pkg/module_manager/go_hook"
 	"github.com/flant/addon-operator/pkg/module_manager/go_hook/metrics"
 	"github.com/flant/addon-operator/sdk"
+	"github.com/flant/shell-operator/pkg/kube_events_manager/types"
 	v1meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
@@ -64,7 +63,12 @@ const (
 	// ForeignConfigLabelValue is what that label says when a conf.d file carries registry fields.
 	ForeignConfigLabelValue = "custom"
 
-	foreignConfigSnapName = "nodes-with-foreign-registry-config"
+	// criTypeLabel is set by bashible step 032 to the node's `cri` in lower case.
+	criTypeLabel        = "node.deckhouse.io/cri-type"
+	criTypeContainerdV1 = "containerd"
+
+	foreignConfigSnapName     = "nodes-with-foreign-registry-config"
+	foreignConfigModeSnapName = "node-registry-configuration"
 )
 
 var _ = sdk.RegisterFunc(
@@ -83,43 +87,90 @@ var _ = sdk.RegisterFunc(
 				},
 				FilterFunc: filterForeignConfigNode,
 			},
+			{
+				// The secret that gives the nodes `registryModuleEnable`, read in the same run as the
+				// nodes rather than from values another hook writes, so the two cannot disagree.
+				Name:       foreignConfigModeSnapName,
+				ApiVersion: "v1",
+				Kind:       "Secret",
+				NameSelector: &types.NameSelector{
+					MatchNames: []string{BashibleConfigSecretName},
+				},
+				NamespaceSelector: &types.NamespaceSelector{
+					NameSelector: &types.NameSelector{MatchNames: []string{"d8-system"}},
+				},
+				FilterFunc: func(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
+					return obj.GetName(), nil
+				},
+			},
 		},
 	},
 	handleForeignConfig,
 )
 
+type foreignConfigNode struct {
+	Name string `json:"name"`
+	CRI  string `json:"cri,omitempty"`
+}
+
 func filterForeignConfigNode(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
-	// Only the name. What the file contains is on the node, and reading it from here would be a second
-	// opinion about something the node already answered.
-	return obj.GetName(), nil
+	// The name and the runtime only. What the file contains is on the node, and reading it from here
+	// would be a second opinion about something the node already answered.
+	return foreignConfigNode{
+		Name: obj.GetName(),
+		CRI:  obj.GetLabels()[criTypeLabel],
+	}, nil
 }
 
 func handleForeignConfig(_ context.Context, input *go_hook.HookInput) error {
 	input.MetricsCollector.Expire(foreignConfigMetricGroup)
 
 	if !IsActive(input) {
-		// The module manages nothing here, so nobody refuses that file and it works as it always did.
+		// Before the handover the module adds no refusal of its own, so it has nothing to warn about.
 		return nil
 	}
 
-	nodes, err := helpers.SnapshotToList[string](input, foreignConfigSnapName)
+	nodes, err := helpers.SnapshotToList[foreignConfigNode](input, foreignConfigSnapName)
 	if err != nil {
 		return fmt.Errorf("reading the nodes: %w", err)
 	}
-	sort.Strings(nodes)
 
-	for _, node := range nodes {
+	modeSecret, err := helpers.SnapshotToList[string](input, foreignConfigModeSnapName)
+	if err != nil {
+		return fmt.Errorf("reading the node registry configuration: %w", err)
+	}
+
+	refusing := nodesRefusingForeignConfig(nodes, len(modeSecret) > 0)
+
+	for _, node := range refusing {
 		input.MetricsCollector.Set(ForeignConfigMetric, 1,
 			map[string]string{"node": node},
 			metrics.WithGroup(foreignConfigMetricGroup))
 	}
 
-	if len(nodes) > 0 {
+	if len(refusing) > 0 {
 		input.Logger.Warn("nodes carry container runtime registry configuration this module did not write; "+
-			"a full bashible run refuses it (containerd v2 always, containerd v1 once the module is in mode: Managed) "+
-			"and the node stops converging",
-			"nodes", nodes)
+			"a full bashible run refuses it and the node stops converging",
+			"nodes", refusing)
 	}
 
 	return nil
+}
+
+// nodesRefusingForeignConfig is the nodes whose step 032 refuses the file they report, sorted. A node
+// without the runtime label is reported: assuming it safe would hide a node that may stop converging.
+func nodesRefusingForeignConfig(nodes []foreignConfigNode, configuresNodes bool) []string {
+	refusing := make([]string, 0, len(nodes))
+
+	for _, node := range nodes {
+		if node.CRI == criTypeContainerdV1 && !configuresNodes {
+			continue
+		}
+
+		refusing = append(refusing, node.Name)
+	}
+
+	sort.Strings(refusing)
+
+	return refusing
 }
