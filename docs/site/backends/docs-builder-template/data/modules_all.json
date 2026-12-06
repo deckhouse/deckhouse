@@ -378,6 +378,20 @@
       "ssdlc"
     ]
   },
+  "descheduler": {
+    "editions": [
+      "ce",
+      "be",
+      "se",
+      "se-plus",
+      "ee",
+      "cse-pro"
+    ],
+    "tags": [
+      "scaling",
+      "ssdlc"
+    ]
+  },
   "extended-monitoring": {
     "editions": [
       "ce",
@@ -1299,6 +1313,20 @@
     ],
     "tags": [
       "storage",
+      "ssdlc"
+    ]
+  },
+  "vertical-pod-autoscaler": {
+    "editions": [
+      "ce",
+      "be",
+      "se",
+      "se-plus",
+      "ee",
+      "cse-pro"
+    ],
+    "tags": [
+      "scaling",
       "ssdlc"
     ]
   },
