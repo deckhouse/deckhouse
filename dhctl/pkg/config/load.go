@@ -403,11 +403,18 @@ func (s *SchemaStore) ValidateWithIndex(ctx context.Context, index *SchemaIndex,
 
 		s.mu.RLock()
 		_, moduleKnown := s.modulesCache[mcName]
+		loadedProvider := s.isLoadedProviderModuleLocked(mcName)
 		s.mu.RUnlock()
+
 		if !moduleKnown && mcName != "global" {
 			dhlog.FromContext(ctx).DebugContext(ctx,
 				fmt.Sprintf("Module %s wasn't found. It is probably a module from modulesources. Skipping it", mc.GetName()),
 			)
+
+			if loadedProvider {
+				return ErrSchemaNotFound
+			}
+
 			// A module that comes from a ModuleSource is legitimately unknown here, so this
 			// cannot be an error. A typo in the name is indistinguishable from one — except that
 			// a typo is usually one letter away from a module that does exist, and the document
@@ -419,6 +426,7 @@ func (s *SchemaStore) ValidateWithIndex(ctx context.Context, index *SchemaIndex,
 						"If the module comes from a ModuleSource, ignore this.",
 					mcName, suggestion))
 			}
+
 			return ErrSchemaNotFound
 		}
 
@@ -547,6 +555,16 @@ func (s *SchemaStore) ProviderSchemasLoaded(provider, digest string) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return digest != "" && s.providerDigests[provider] == digest
+}
+
+func (s *SchemaStore) isLoadedProviderModuleLocked(name string) bool {
+	for provider := range s.providerDigests {
+		if CloudProviderModuleName(provider) == name {
+			return true
+		}
+	}
+
+	return false
 }
 
 // LoadProviderDir loads provider schemas from dir (an unpacked bundle root)
