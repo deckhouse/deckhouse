@@ -25,9 +25,9 @@ candi/version_map.yml supports 1.33 upwards.
 # role later must not open a door the policy never looked at.
 #
 # Reads are outside admission entirely, so nothing here constrains them, and a
-# node can read its neighbours' NodeConfigs. What keeps the one field that
-# matters out of reach is the deliberate absence of a nodeconfigs/sensitive rule
-# in rbac-for-us.yaml, where the reasoning lives.
+# node can read its neighbours' NodeConfigs. What keeps their bootstrap and
+# maintenance tokens out of reach is the deliberate absence of a
+# nodeconfigs/sensitive rule in rbac-for-us.yaml, where the reasoning lives.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:

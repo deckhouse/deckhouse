@@ -656,6 +656,8 @@ type Kubelet struct {
 	ClusterCABundle string `json:"clusterCABundle,omitempty"`
 	// BootstrapToken is the bootstrap token kubelet obtains its client certificate with on
 	// the first boot. Present only in the initial configuration of a node.
+	// If the caller is not allowed to read the `nodeconfigs/sensitive` subresource,
+	// the API returns `<omitted>` instead of the value.
 	BootstrapToken string `json:"bootstrapToken,omitempty"`
 	// RegisterWithTaints are the taints kubelet puts on the node object when it registers
 	// the node. Take effect only at the first registration.

@@ -280,8 +280,12 @@ spec:
                     description: |-
                       BootstrapToken is the bootstrap token used by kubelet to obtain its
                       client certificate on first boot.
+
+                      If the caller is not allowed to read the `nodeconfigs/sensitive` subresource,
+                      the API returns `<omitted>` instead of the value.
                     maxLength: 4096
                     type: string
+                    x-kubernetes-sensitive-data: true
                   clusterCABundle:
                     description: PEM bundle of the cluster CA.
                     maxLength: 65536

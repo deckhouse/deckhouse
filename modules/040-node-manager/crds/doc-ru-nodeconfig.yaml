@@ -447,6 +447,8 @@ spec:
                     bootstrapToken:
                       description: |
                         Bootstrap-токен, с помощью которого kubelet получает свой клиентский сертификат при первой загрузке.
+
+                        Если у клиента нет прав на чтение субресурса `nodeconfigs/sensitive`, API возвращает `<omitted>` вместо значения.
                     clusterCABundle:
                       description: |
                         Набор сертификатов центра сертификации кластера в формате PEM.
