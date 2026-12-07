@@ -470,7 +470,7 @@ func (c *Controller) syncDeckhouseSettings(config addonutils.Values) {
 // bootPackages restores Global, every installed module and every installed application. A
 // resource being deleted is restored to be uninstalled as at runtime (hooks, release, purge),
 // unless restorable rejects it (force-removed, or a disabled module); the controller's remove then
-// deletes its release by name.
+// deletes its release by name. A disabled module at rest passes only its intent (disabledAtRest).
 func (c *Controller) bootPackages(ctx context.Context, applications []v1alpha1.Application, modules []v1beta1.Module) error {
 	bootApps := make([]engine.BootApplication, 0, len(applications))
 	for i := range applications {
@@ -520,6 +520,11 @@ func (c *Controller) bootPackages(ctx context.Context, applications []v1alpha1.A
 			Maintenance:    module.Spec.Maintenance,
 			Enabled:        module.Spec.Enabled,
 			Removing:       !module.DeletionTimestamp.IsZero(),
+		}
+
+		// a disabled module is not restored: only its intent is set, so a lost image cannot fail Boot
+		if disabledAtRest(module) {
+			boot.CurrentVersion = ""
 		}
 
 		// the notification already sent for the pending update is not sent again after the restart
@@ -608,4 +613,13 @@ func restorable(module *v1beta1.Module) bool {
 // modules have no purge), while its restore costs an image and fails Boot when the registry lost it.
 func removedWithoutRestore(module *v1beta1.Module) bool {
 	return v1alpha1.IsForceRemoved(module) || (module.Spec.Enabled != nil && !*module.Spec.Enabled)
+}
+
+// disabledAtRest reports whether a module not being deleted is disabled by an explicit
+// spec.enabled false and its disable has finished, so its restore would load an image nothing runs.
+// One still enabled in status is restored: its disable has to run the deletion hooks.
+func disabledAtRest(module *v1beta1.Module) bool {
+	return module.DeletionTimestamp.IsZero() &&
+		module.Spec.Enabled != nil && !*module.Spec.Enabled &&
+		(module.Status.Enabled == nil || !*module.Status.Enabled)
 }
