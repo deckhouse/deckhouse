@@ -206,7 +206,8 @@ func TestCheckAgentPodGeneration(t *testing.T) {
 						},
 					},
 					Spec: v1.PodSpec{
-						NodeName: testNodeName,
+						NodeName:   testNodeName,
+						Containers: []v1.Container{{Name: "agent", Image: "agent:test"}},
 					},
 				},
 			},
@@ -247,7 +248,8 @@ func TestCheckAgentPodGeneration(t *testing.T) {
 						},
 					},
 					Spec: v1.PodSpec{
-						NodeName: testNodeName,
+						NodeName:   testNodeName,
+						Containers: []v1.Container{{Name: "agent", Image: "agent:test"}},
 					},
 				},
 			},

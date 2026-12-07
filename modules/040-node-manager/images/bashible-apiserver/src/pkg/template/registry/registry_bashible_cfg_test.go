@@ -88,7 +88,7 @@ func TestBashibleConfigSecretToRegistryData(t *testing.T) {
 				Mode:           "managed",
 				ImagesBase:     "example.com/base",
 				Version:        "1.0",
-				ProxyEndpoints: []string{"endpoint-1", "endpoint-2"},
+				ProxyEndpoints: []string{"192.0.2.1:5000", "192.0.2.2:5000"},
 				Hosts: map[string]bashible.ConfigHosts{
 					"host1.example.com": {
 						Mirrors: []bashible.ConfigMirrorHost{
@@ -116,7 +116,7 @@ func TestBashibleConfigSecretToRegistryData(t *testing.T) {
 				Mode:                 "managed",
 				ImagesBase:           "example.com/base",
 				Version:              "1.0",
-				ProxyEndpoints:       []string{"endpoint-1", "endpoint-2"},
+				ProxyEndpoints:       []string{"192.0.2.1:5000", "192.0.2.2:5000"},
 				Hosts: map[string]bashible.ContextHosts{
 					"host1.example.com": {
 						Mirrors: []bashible.ContextMirrorHost{

@@ -51,7 +51,7 @@ if [[ -n "${GO_TEST_RUNNER:-}" ]]; then
 fi
 ENVTEST_K8S_VERSION="${ENVTEST_K8S_VERSION:-1.34.1}"
 SETUP_ENVTEST_VERSION="${SETUP_ENVTEST_VERSION:-release-0.22}"
-ENVTEST_DIR="${ENVTEST_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/deckhouse-envtest}"
+ENVTEST_DIR="${ENVTEST_DIR:-${ENVTEST_ASSETS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/deckhouse-envtest}}"
 
 # These modules are covered by dedicated test suites.
 SKIP_MODULES=(
@@ -74,8 +74,10 @@ ensure_envtest() {
   echo "Installing envtest binaries for Kubernetes ${ENVTEST_K8S_VERSION} into ${ENVTEST_DIR}"
   # Called from a condition, where set -e does not apply: every step returns explicitly.
   mkdir -p "$ENVTEST_DIR" || return 1
-  GOBIN="$ENVTEST_DIR" GOFLAGS="-buildvcs=false" \
-    go install "sigs.k8s.io/controller-runtime/tools/setup-envtest@${SETUP_ENVTEST_VERSION}" || return 1
+  if [[ ! -x "$ENVTEST_DIR/setup-envtest" ]]; then
+    GOBIN="$ENVTEST_DIR" GOFLAGS="${GOFLAGS:+$GOFLAGS }-buildvcs=false" \
+      go install "sigs.k8s.io/controller-runtime/tools/setup-envtest@${SETUP_ENVTEST_VERSION}" || return 1
+  fi
   local assets
   assets="$("$ENVTEST_DIR/setup-envtest" use "$ENVTEST_K8S_VERSION" --bin-dir "$ENVTEST_DIR" -p path)" || return 1
   [[ -n "$assets" ]] || return 1
@@ -149,14 +151,14 @@ for ((i = shard_index - 1; i < ${#AFFECTED[@]}; i += shard_total)); do
   fi
   (
     cd "$mod"
-    pkgs="$(GOFLAGS="-buildvcs=false" go list ./...)" || exit 1
+    pkgs="$(GOFLAGS="${GOFLAGS:+$GOFLAGS }-buildvcs=false" go list ./...)" || exit 1
     pkgs="$(grep -vE '/e2e(/|$)' <<< "$pkgs" || true)"
     if [[ -z "$pkgs" ]]; then
       echo "No packages to test outside e2e/."
       exit 0
     fi
     # shellcheck disable=SC2086 # GO_TEST_ARGS holds several flags, pkgs several packages.
-    GOFLAGS="-buildvcs=false" "${TEST_COMMAND[@]}" $GO_TEST_ARGS $pkgs
+    GOFLAGS="${GOFLAGS:+$GOFLAGS }-buildvcs=false" "${TEST_COMMAND[@]}" $GO_TEST_ARGS $pkgs
   ) || FAILED+=("$mod")
 done
 

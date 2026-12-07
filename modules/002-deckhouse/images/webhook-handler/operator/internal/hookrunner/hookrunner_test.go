@@ -262,7 +262,7 @@ func TestRunner_StartsAProcess(t *testing.T) {
 
 	t.Run("for a python hook while the server is down", func(t *testing.T) {
 		r := New("python3", serverScript, filepath.Join(root, "missing.sock"), log.NewNop())
-		hook := writeHook(t, root, "down.py", "#!/usr/bin/python3\nimport os\nprint('ppid', os.getppid())\n")
+		hook := writeHook(t, root, "down.py", "#!/usr/bin/env python3\nimport os\nprint('ppid', os.getppid())\n")
 
 		stdout, stderr, err := run(t, r, hook)
 		require.NoError(t, err, stderr)

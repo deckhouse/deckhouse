@@ -40,9 +40,9 @@ func TestConverting(t *testing.T) {
 		require.Equal(t, `node-role.kubernetes.io/node2=`, string(out))
 	})
 	t.Run("Convert set-based label to equality-based, complex case", func(t *testing.T) {
-		out, err := toSet([]byte(`{"matchExpressions":[{"key":"node-role.kubernetes.io/node2","operator":"In","values":["test1","test2"]}]}`))
+		out, err := toEquality([]byte(`{"matchExpressions":[{"key":"node-role.kubernetes.io/node2","operator":"In","values":["test1","test2"]}]}`))
 		require.NoError(t, err)
-		require.Equal(t, `node-role.kubernetes.io/node2 in (test1, test2)`, string(out))
+		require.Equal(t, `node-role.kubernetes.io/node2 in (test1,test2)`, string(out))
 	})
 
 }

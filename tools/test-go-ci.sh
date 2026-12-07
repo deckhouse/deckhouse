@@ -17,7 +17,7 @@ set -euo pipefail
 
 : "${GO_TEST_RUNNER:?Go test report runner is required}"
 cd "$(git rev-parse --show-toplevel)"
-suite=${1:?Specify controller, module-hooks, modules, checkout or dhctl}
+suite=${1:?Specify controller, module-hooks, modules, modules-1..modules-4, checkout or dhctl}
 diff_base=${DIFF_BASE:-HEAD~1}
 full_run=${GO_TEST_ALL:-false}
 failed_suites=()
@@ -113,41 +113,56 @@ test_root_libraries() {
   fi
 }
 
-test_nested_modules() {
-  local -a nested_exclusions=()
-  if [[ "${CI_PIPELINE_SOURCE:-}" == merge_request_event || "$full_run" == true ]]; then
-    local node_manager=modules/040-node-manager
-    local node_controller=$node_manager/images/node-controller
-    local fencing_agent=$node_manager/images/fencing-agent
-    local fencing_controller=$node_manager/images/fencing-controller
-    local envtest_bin=${ENVTEST_ASSETS_DIR:-$HOME/envtest-assets}
-    mkdir -p "$envtest_bin"
-
-    if affected "$node_controller"; then
-      run_suite node-controller test_node_controller "$node_controller" "$envtest_bin"
-    fi
-    if affected "$fencing_agent" "$fencing_controller" "$node_controller/crds" \
-        "$node_manager/crds" "$node_manager/templates/fencing-agent"; then
-      run_suite fencing-agent test_fencing_agent "$fencing_agent"
-      run_suite fencing-controller test_fencing_controller "$fencing_controller" "$envtest_bin"
-    fi
-
-    local registry_images=modules/038-registry/images
-    local registry_library=go_lib/registry
-    # The registry library's tests also read the credentials agent source.
-    if affected "$registry_library" "$registry_images/registry-agent" "$registry_images/registry-controller" \
-        "$registry_images/registry-syncer" "$registry_images/docker-distribution" \
-        modules/039-registry-packages-proxy/images/registry-packages-proxy/src/internal/credentials/agent.go; then
-      local module
-      for module in "$registry_images/registry-agent/src" "$registry_images/registry-controller/src" \
-          "$registry_images/registry-syncer/src" "$registry_images/docker-distribution/wrapper" "$registry_library"; do
-        run_suite "$module" test_registry_module "$module"
-      done
-    fi
-    nested_exclusions=("$registry_library" "$fencing_agent/src" "$fencing_controller/src")
+test_dedicated_nested_modules() {
+  if [[ "${CI_PIPELINE_SOURCE:-}" != merge_request_event && "$full_run" != true ]]; then
+    return 0
   fi
 
-  run_suite 'Nested Go modules' bash tools/test-changed.sh "${nested_exclusions[@]}"
+  local node_manager=modules/040-node-manager
+  local node_controller=$node_manager/images/node-controller
+  local fencing_agent=$node_manager/images/fencing-agent
+  local fencing_controller=$node_manager/images/fencing-controller
+  local envtest_bin=${ENVTEST_ASSETS_DIR:-$HOME/envtest-assets}
+  mkdir -p "$envtest_bin"
+
+  if affected "$node_controller"; then
+    run_suite node-controller test_node_controller "$node_controller" "$envtest_bin"
+  fi
+  if affected "$fencing_agent" "$fencing_controller" "$node_controller/crds" \
+      "$node_manager/crds" "$node_manager/templates/fencing-agent"; then
+    run_suite fencing-agent test_fencing_agent "$fencing_agent"
+    run_suite fencing-controller test_fencing_controller "$fencing_controller" "$envtest_bin"
+  fi
+
+  local registry_images=modules/038-registry/images
+  local registry_library=go_lib/registry
+  # The registry library's tests also read the credentials agent source.
+  if affected "$registry_library" "$registry_images/registry-agent" "$registry_images/registry-controller" \
+      "$registry_images/registry-syncer" "$registry_images/docker-distribution" \
+      modules/039-registry-packages-proxy/images/registry-packages-proxy/src/internal/credentials/agent.go; then
+    local module
+    for module in "$registry_images/registry-agent/src" "$registry_images/registry-controller/src" \
+        "$registry_images/registry-syncer/src" "$registry_images/docker-distribution/wrapper" "$registry_library"; do
+      run_suite "$module" test_registry_module "$module"
+    done
+  fi
+}
+
+test_changed_nested_modules() {
+  local shard_index=$1
+  local shard_total=$2
+  local -a nested_exclusions=()
+  if [[ "${CI_PIPELINE_SOURCE:-}" == merge_request_event || "$full_run" == true ]]; then
+    nested_exclusions=(
+      go_lib/registry
+      modules/040-node-manager/images/fencing-agent/src
+      modules/040-node-manager/images/fencing-controller/src
+    )
+  fi
+
+  run_suite 'Nested Go modules' env \
+    CI_NODE_INDEX="$shard_index" CI_NODE_TOTAL="$shard_total" \
+    bash tools/test-changed.sh "${nested_exclusions[@]}"
 }
 
 case "$suite" in
@@ -157,17 +172,29 @@ case "$suite" in
   module-hooks)
     test_root_suite 'Module hooks and templates' make -k tests-modules
     ;;
+  modules-1)
+    test_root_libraries
+    test_dedicated_nested_modules
+    ;;
+  modules-2)
+    test_changed_nested_modules 1 3
+    ;;
+  modules-3)
+    test_changed_nested_modules 2 3
+    ;;
+  modules-4)
+    test_changed_nested_modules 3 3
+    ;;
   modules)
     test_root_libraries
-    # This matrix entry owns all nested modules. The GitLab node numbers
-    # identify different suites and are not indices into the module list.
-    export CI_NODE_INDEX=1 CI_NODE_TOTAL=1
-    test_nested_modules
+    test_dedicated_nested_modules
+    test_changed_nested_modules 1 1
     ;;
   checkout)
     test_root_suite 'Deckhouse controller and module hooks' make -k tests-controller tests-modules
     test_root_libraries
-    test_nested_modules
+    test_dedicated_nested_modules
+    test_changed_nested_modules "${CI_NODE_INDEX:-1}" "${CI_NODE_TOTAL:-1}"
     ;;
   dhctl)
     if ! skip_suite dhctl_tests; then
