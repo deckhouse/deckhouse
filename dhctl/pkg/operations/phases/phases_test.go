@@ -315,3 +315,19 @@ func TestAnImmutableMasterGetsItsOwnInstallSteps(t *testing.T) {
 	require.NotContains(t, subPhases(bashible, InstallKubernetesPhase),
 		OperationPhase(InstallKubernetesSubPhaseWaitForMasterInstall))
 }
+
+func TestProjection_StaticMultiMaster(t *testing.T) {
+	t.Parallel()
+
+	multiStatic := operationPhases(OperationBootstrap, phasesOpts{clusterConfig: ClusterConfig{
+		ClusterType:             "Static",
+		HasClusterConfiguration: true,
+		AdditionalStaticMasters: true,
+	}})
+
+	actual, err := json.Marshal(multiStatic)
+	require.NoError(t, err)
+
+	expected := `[{"phase":"Preparation","subPhases":["ImagesDownload","ConfigValidation","CachePreparation","StatePreparation"]},{"phase":"PreInfraPreflights"},{"phase":"PostInfraPreflights"},{"phase":"ParseResources"},{"phase":"WaitForSSHOnMaster"},{"phase":"InstallKubernetes","subPhases":["BashibleBundlePrepartion","RegistryPackagesProxy","NodePreparation","ModulesPreparation","ExecuteBashibleBundle"]},{"phase":"InstallDeckhouse","subPhases":["ConnectToMaster","InstallDeckhouse","WaitForFirstMasterReady"]},{"phase":"InstallAdditionalMastersAndStaticNodes","subPhases":["AdditionalMasters"]},{"phase":"WaitForControlPlaneManagerReadiness"},{"phase":"CreateResources"},{"phase":"ExecPostBootstrap"},{"phase":"Finalization"}]`
+	assert.Equal(t, expected, string(actual))
+}

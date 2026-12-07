@@ -21,13 +21,12 @@ import (
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
 	preflight "github.com/deckhouse/deckhouse/dhctl/pkg/preflight"
-	"github.com/deckhouse/deckhouse/dhctl/pkg/system/providerinitializer"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/template"
 )
 
 type PortsCheck struct {
-	SSHProviderInitializer *providerinitializer.SSHProviderInitializer
-	globalOptions          *options.GlobalOptions
+	NodeInterface NodeInterfaceFunc
+	globalOptions *options.GlobalOptions
 }
 
 const PortsCheckName preflight.CheckName = "ports-availability"
@@ -45,10 +44,11 @@ func (PortsCheck) RetryPolicy() preflight.RetryPolicy {
 }
 
 func (c PortsCheck) Run(ctx context.Context) error {
-	nodeInterface, err := ResolveNodeInterface(ctx, c.SSHProviderInitializer)
+	nodeInterface, err := c.NodeInterface(ctx)
 	if err != nil {
 		return err
 	}
+
 	return checkAvailabilityPorts(ctx, nodeInterface, c.globalOptions)
 }
 
@@ -67,8 +67,8 @@ func checkAvailabilityPorts(ctx context.Context, nodeInterface libcon.Interface,
 	return nil
 }
 
-func Ports(sshProviderInitializer *providerinitializer.SSHProviderInitializer, globalOptions *options.GlobalOptions) preflight.Check {
-	check := PortsCheck{SSHProviderInitializer: sshProviderInitializer, globalOptions: globalOptions}
+func Ports(nodeInterface NodeInterfaceFunc, globalOptions *options.GlobalOptions) preflight.Check {
+	check := PortsCheck{NodeInterface: nodeInterface, globalOptions: globalOptions}
 	return preflight.Check{
 		Name:        PortsCheckName,
 		Description: check.Description(),

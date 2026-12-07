@@ -41,7 +41,7 @@ var errEtcdMemberCheckTransient = fmt.Errorf("etcd member check: transient error
 // member yet / still a member), as opposed to a genuine check failure.
 var errEtcdNotExpectedMembership = fmt.Errorf("etcd membership: not yet in the expected state")
 
-func waitEtcdHasMember(ctx context.Context, kubeGetter kubernetes.KubeClientProviderWithCtx, nodeName string) error {
+func WaitEtcdHasMember(ctx context.Context, kubeGetter kubernetes.KubeClientProviderWithCtx, nodeName string) error {
 	attempt := 0
 
 	loopParams := retry.NewEmptyParams(

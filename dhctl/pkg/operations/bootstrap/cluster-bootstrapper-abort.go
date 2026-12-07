@@ -157,7 +157,8 @@ func (b *ClusterBootstrapper) doRunBootstrapAbort(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	b.PhasedExecutionContext.SetClusterConfig(phaseClusterConfig(metaConfig, immutableMaster))
+
+	b.PhasedExecutionContext.SetClusterConfig(phaseClusterConfig(metaConfig, immutableMaster, false))
 
 	destroyer, err := destroy.GetAbortDestroyer(ctx, &destroy.GetAbortDestroyerParams{
 		MetaConfig:             metaConfig,
@@ -182,9 +183,17 @@ func (b *ClusterBootstrapper) doRunBootstrapAbort(ctx context.Context) error {
 	// machine offers no sshd: with no hosts GetNodeInterface hands back the installer container
 	// itself, so the suite would check sudo inside the container and call it the cluster.
 	if metaConfig.IsStatic() && !immutableMaster {
-		if !b.SSHProviderInitializer.CheckHosts(ctx) {
+		touchedHosts, hasTouchedHosts, err := state.GetTouchedStaticHosts(ctx, stateCache)
+		if err != nil {
+			return fmt.Errorf("read touched static hosts from state cache: %w", err)
+		}
+
+		switch {
+		case hasTouchedHosts && len(touchedHosts) == 0:
+			dhlog.FromContext(ctx).InfoContext(ctx, "No static hosts were modified during bootstrap: skipping host preflights, abort will only remove local state")
+		case !b.SSHProviderInitializer.CheckHosts(ctx):
 			dhlog.FromContext(ctx).InfoContext(ctx, "No SSH hosts known: skipping host preflights, abort will only remove local state")
-		} else {
+		default:
 			staticAbortSuite := suites.NewNodeAccessSuite(suites.NodeAccessDeps{SSHProviderInitializer: b.SSHProviderInitializer})
 			preflightRunner := preflight.New(staticAbortSuite)
 			// No cache. The keys are the bootstrap's, so abort used to read both of its checks

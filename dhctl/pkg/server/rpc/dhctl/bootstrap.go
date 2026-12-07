@@ -292,6 +292,7 @@ func (s *Service) bootstrap(ctx context.Context, p *bootstrapParams) *pb.Bootstr
 		IsDebug:                    s.params.IsDebug,
 		SSHProviderInitializer:     sshProviderInitializer,
 		KubeProvider:               kubeProvider,
+		DirectKubeProvider:         p.request.Kubeconfig != "",
 		Options:                    opts,
 	})
 

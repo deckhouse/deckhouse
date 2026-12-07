@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
@@ -243,8 +244,6 @@ func TestSSHCredentialRun(t *testing.T) {
 	})
 }
 
-// TestSingleSSHHostRun: bootstrap builds one master and converge adds the rest, so several
-// --ssh-host arguments mean the operator expects something dhctl will not do.
 func TestSingleSSHHostRun(t *testing.T) {
 	t.Run("one host", func(t *testing.T) {
 		check := SingleSSHHostCheck{NodeInterface: nodeInterfaceOf(newFakeSSHClient("", "10.0.0.5"))}
@@ -255,23 +254,41 @@ func TestSingleSSHHostRun(t *testing.T) {
 		assert.Contains(t, detail, "10.0.0.5")
 	})
 
-	t.Run("several hosts", func(t *testing.T) {
-		client := newFakeSSHClient("", "10.0.0.5", "10.0.0.6", "10.0.0.7")
+	t.Run("several unique hosts pass without converge hint", func(t *testing.T) {
+		client := newFakeSSHClient("", "10.0.0.5")
+		check := SingleSSHHostCheck{
+			NodeInterface:   nodeInterfaceOf(client),
+			AdditionalHosts: []string{"10.0.0.6", "10.0.0.7"},
+		}
 
-		check := SingleSSHHostCheck{NodeInterface: nodeInterfaceOf(client)}
+		detail, err := check.Run(t.Context())
+
+		require.NoError(t, err)
+		assert.Contains(t, detail, "3 unique SSH hosts")
+
+		for _, host := range []string{"10.0.0.5", "10.0.0.6", "10.0.0.7"} {
+			assert.Contains(t, detail, host)
+		}
+
+		assert.NotContains(t, detail, "dhctl converge")
+	})
+
+	t.Run("duplicate hosts fail permanently", func(t *testing.T) {
+		client := newFakeSSHClient("", "10.0.0.5")
+		check := SingleSSHHostCheck{
+			NodeInterface:   nodeInterfaceOf(client),
+			AdditionalHosts: []string{"10.0.0.6", "10.0.0.5"},
+		}
 
 		_, err := check.Run(t.Context())
 
 		require.Error(t, err)
+
 		var failure *preflight.Failure
 		require.ErrorAs(t, err, &failure)
-		// All of them, so the operator can see which list dhctl read.
-		assert.Contains(t, failure.Observed, "3 hosts")
-		for _, host := range []string{"10.0.0.5", "10.0.0.6", "10.0.0.7"} {
-			assert.Contains(t, failure.Observed, host)
-		}
-		assert.Contains(t, failure.Fix, "dhctl converge")
-		// The flags will not change between two attempts.
+		assert.Contains(t, failure.Observed, "duplicate")
+		assert.Contains(t, failure.Observed, "10.0.0.5")
+		assert.NotContains(t, failure.Fix, "dhctl converge")
 		assert.True(t, isPermanent(err))
 	})
 
@@ -281,6 +298,82 @@ func TestSingleSSHHostRun(t *testing.T) {
 		_, err := check.Run(t.Context())
 
 		require.ErrorIs(t, err, preflight.ErrNotApplicable)
+	})
+}
+
+func TestSSHConnectivityMultiHostRun(t *testing.T) {
+	ln1, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	defer func() { _ = ln1.Close() }()
+
+	tcpAddr, ok := ln1.Addr().(*net.TCPAddr)
+	require.True(t, ok)
+
+	port := tcpAddr.Port
+	initWithHosts := func(hosts []sshconfig.Host, additional []string) SSHConnectivityCheck {
+		cfg := &sshconfig.ConnectionConfig{
+			Config: &sshconfig.Config{Port: &port},
+			Hosts:  hosts,
+		}
+
+		return SSHConnectivityCheck{
+			SSHProviderInitializer: providerinitializer.NewSSHProviderInitializer(nil, cfg),
+			AdditionalHosts:        additional,
+		}
+	}
+
+	t.Run("all hosts reachable", func(t *testing.T) {
+		check := initWithHosts([]sshconfig.Host{{Host: "127.0.0.1"}}, []string{"127.0.0.1"})
+		// Distinct hosts pointing at the listening TCP4 port.
+		check.AdditionalHosts = []string{"localhost"}
+
+		// If localhost resolves to ::1 on IPv6-first hosts while ln1 is IPv4-only, skip the localhost alias assertion.
+		if conn, dialErr := (&net.Dialer{Timeout: time.Second}).DialContext(t.Context(), "tcp", net.JoinHostPort("localhost", strconv.Itoa(port))); dialErr == nil {
+			_ = conn.Close()
+
+			detail, err := check.Run(t.Context())
+			require.NoError(t, err)
+			assert.Contains(t, detail, "all 2 SSH hosts accept TCP connections")
+		}
+	})
+
+	t.Run("reachable first host and unreachable additional host fails", func(t *testing.T) {
+		// ln1 listens only on 127.0.0.1 (IPv4); ::1 on the same port refuses connections immediately.
+		check := initWithHosts([]sshconfig.Host{{Host: "127.0.0.1"}}, []string{"::1"})
+
+		_, err := check.Run(t.Context())
+		require.Error(t, err)
+
+		var failure *preflight.Failure
+		require.ErrorAs(t, err, &failure)
+		assert.NotContains(t, failure.Observed, "127.0.0.1")
+		assert.Contains(t, failure.Observed, "::1")
+	})
+
+	t.Run("all hosts unreachable reports every host", func(t *testing.T) {
+		closedLn, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp4", "127.0.0.1:0")
+		require.NoError(t, err)
+
+		closedPort := closedLn.Addr().(*net.TCPAddr).Port
+		require.NoError(t, closedLn.Close())
+
+		cfg := &sshconfig.ConnectionConfig{
+			Config: &sshconfig.Config{Port: &closedPort},
+			Hosts:  []sshconfig.Host{{Host: "127.0.0.1"}},
+		}
+		check := SSHConnectivityCheck{
+			SSHProviderInitializer: providerinitializer.NewSSHProviderInitializer(nil, cfg),
+			AdditionalHosts:        []string{"::1"},
+		}
+
+		_, err = check.Run(t.Context())
+		require.Error(t, err)
+
+		var failure *preflight.Failure
+		require.ErrorAs(t, err, &failure)
+		assert.Contains(t, failure.Observed, "127.0.0.1")
+		assert.Contains(t, failure.Observed, "::1")
 	})
 }
 

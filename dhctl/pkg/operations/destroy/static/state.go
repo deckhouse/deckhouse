@@ -72,6 +72,10 @@ func (s *State) MasterHosts(ctx context.Context) ([]session.Host, error) {
 	return state.GetMasterHostsIPs(ctx, s.cache)
 }
 
+func (s *State) TouchedStaticHosts(ctx context.Context) (map[string]struct{}, bool, error) {
+	return state.GetTouchedStaticHosts(ctx, s.cache)
+}
+
 func (s *State) SetNodeUserExists(ctx context.Context) error {
 	if err := s.cache.Save(ctx, nodeUserExistsKey, []byte("yes")); err != nil {
 		return fmt.Errorf("Cannot save node user exists flag for static destroyer: %w", err)

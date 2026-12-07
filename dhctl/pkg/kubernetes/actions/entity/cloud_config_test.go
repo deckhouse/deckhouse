@@ -324,3 +324,128 @@ func TestWaitForCloudConfigSecretRejectsEmptyExpectedHost(t *testing.T) {
 	require.ErrorContains(t, err, "expected API server host is empty")
 	require.Zero(t, gets)
 }
+
+func TestInspectBootstrapScriptSecret(t *testing.T) {
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			ResourceVersion: "77",
+		},
+		Data: map[string][]byte{
+			"apiserverEndpoints": []byte("- 10.0.0.2:6443\n- 10.0.0.3:6443\n"),
+			"bootstrap.sh":       []byte("#!/bin/bash\necho bootstrap\n"),
+		},
+	}
+
+	state, err := inspectBootstrapScriptSecret(secret, []string{"10.0.0.2", "10.0.0.3"})
+	require.NoError(t, err)
+	require.Equal(t, "77", state.resourceVersion)
+	require.Equal(t, []byte("#!/bin/bash\necho bootstrap\n"), state.bootstrapScript)
+}
+
+func TestInspectBootstrapScriptSecretRejectsEmptyScript(t *testing.T) {
+	secret := &corev1.Secret{
+		Data: map[string][]byte{
+			"apiserverEndpoints": []byte("- 10.0.0.2:6443\n"),
+			"cloud-config":       []byte("#cloud-config\n"),
+		},
+	}
+
+	_, err := inspectBootstrapScriptSecret(secret, []string{"10.0.0.2"})
+	require.ErrorContains(t, err, "bootstrap.sh is missing or empty")
+}
+
+func TestWaitForBootstrapScriptSecretWaitsForUpdatedEndpoints(t *testing.T) {
+	fresh := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            "manual-bootstrap-for-master",
+			Namespace:       cloudConfigSecretNamespace,
+			ResourceVersion: "80",
+		},
+		Data: map[string][]byte{
+			"apiserverEndpoints": []byte("- 10.0.0.2:6443\n- 10.0.0.3:6443\n"),
+			"bootstrap.sh":       []byte("#!/bin/bash\necho fresh\n"),
+		},
+	}
+	stale := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            "manual-bootstrap-for-master",
+			Namespace:       cloudConfigSecretNamespace,
+			ResourceVersion: "79",
+		},
+		Data: map[string][]byte{
+			"apiserverEndpoints": []byte("- 10.0.0.2:6443\n"),
+			"bootstrap.sh":       []byte("#!/bin/bash\necho stale\n"),
+		},
+	}
+
+	kubeCl, clientset := newFakeKubeClient(t, fresh)
+
+	gets := 0
+
+	clientset.PrependReactor("get", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
+		gets++
+		if gets == 1 {
+			return true, stale, nil
+		}
+
+		return false, nil, nil
+	})
+
+	script, err := waitForBootstrapScriptSecret(
+		t.Context(),
+		kubernetes.NewSimpleKubeClientGetter(kubeCl),
+		"master",
+		[]string{"10.0.0.2", "10.0.0.3"},
+		5,
+		time.Millisecond,
+	)
+	require.NoError(t, err)
+	require.Equal(t, 2, gets)
+	require.Equal(t, []byte("#!/bin/bash\necho fresh\n"), script)
+}
+
+func TestGetBootstrapScriptReturnsExistingScript(t *testing.T) {
+	kubeCl, _ := newFakeKubeClient(t, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "manual-bootstrap-for-master",
+			Namespace: cloudConfigSecretNamespace,
+		},
+		Data: map[string][]byte{
+			"apiserverEndpoints": []byte("- 10.0.0.2:6443\n"),
+			"bootstrap.sh":       []byte("#!/bin/bash\necho master\n"),
+		},
+	})
+
+	script, err := GetBootstrapScript(
+		t.Context(),
+		kubernetes.NewSimpleKubeClientGetter(kubeCl),
+		"master",
+		false,
+		"10.0.0.2",
+	)
+	require.NoError(t, err)
+	require.Equal(t, []byte("#!/bin/bash\necho master\n"), script)
+}
+
+func TestGetBootstrapScriptWithDeckhouseLogsStopsGoroutine(t *testing.T) {
+	kubeCl, _ := newFakeKubeClient(t, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "manual-bootstrap-for-master",
+			Namespace: cloudConfigSecretNamespace,
+		},
+		Data: map[string][]byte{
+			"apiserverEndpoints": []byte("- 10.0.0.2:6443\n"),
+			"bootstrap.sh":       []byte("#!/bin/bash\necho master\n"),
+		},
+	})
+
+	script, err := GetBootstrapScript(
+		t.Context(),
+		kubernetes.NewSimpleKubeClientGetter(kubeCl),
+		"master",
+		true,
+		"10.0.0.2",
+	)
+	require.NoError(t, err)
+	require.Equal(t, []byte("#!/bin/bash\necho master\n"), script)
+}

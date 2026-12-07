@@ -94,6 +94,7 @@ If you are confident in your actions, you can use the flag "--yes-i-am-sane-and-
 type Params struct {
 	SSHProviderInitializer     *providerinitializer.SSHProviderInitializer
 	KubeProvider               libcon.KubeProvider
+	DirectKubeProvider         bool
 	InitialState               phases.DhctlState
 	ResetInitialState          bool
 	DisableBootstrapClearCache bool
@@ -211,7 +212,8 @@ type bootstrapContext struct {
 
 	// The immutable master path, nil on every other bootstrap. Its fields live
 	// with that path, in steps_immutable.go.
-	immutable *immutableBootstrap
+	immutable     *immutableBootstrap
+	staticMasters *staticMastersBootstrap
 }
 
 // cacheOrGlobal is the cache to report phase state against. Until Preparation has run
@@ -442,6 +444,21 @@ func refuseSkippingImmutableMasters(cfg phases.ClusterConfig, masterHosts []stri
 	)
 }
 
+func refuseSkippingStaticAdditionalMasters(cfg phases.ClusterConfig, totalMasterHosts int, skip []phases.OperationPhase) error {
+	if !cfg.AdditionalStaticMasters || totalMasterHosts < 2 {
+		return nil
+	}
+
+	if !slices.Contains(skip, phases.InstallAdditionalMastersAndStaticNodes) {
+		return nil
+	}
+
+	return fmt.Errorf(
+		"--skip-phase %q would leave %d of the %d static master machines named by --ssh-host (or SSHHost) unbootstrapped: it is the only phase that joins them, and nothing later reports them missing",
+		phases.InstallAdditionalMastersAndStaticNodes, totalMasterHosts-1, totalMasterHosts,
+	)
+}
+
 func excludedFromBootstrap(phase phases.OperationPhase, cfg phases.ClusterConfig) bool {
 	tree := phases.PhasesFor(phases.OperationBootstrap, cfg)
 
@@ -450,11 +467,12 @@ func excludedFromBootstrap(phase phases.OperationPhase, cfg phases.ClusterConfig
 
 // phaseClusterConfig is the one place the bootstrap package builds the gate inputs, so that the
 // tree the walk resolves for itself cannot disagree with the one the progress tracker announces.
-func phaseClusterConfig(metaConfig *config.MetaConfig, immutableMaster bool) phases.ClusterConfig {
+func phaseClusterConfig(metaConfig *config.MetaConfig, immutableMaster, additionalStaticMasters bool) phases.ClusterConfig {
 	return phases.ClusterConfig{
 		ClusterType:             metaConfig.ClusterType,
 		HasClusterConfiguration: metaConfig.HasClusterConfiguration(),
 		ImmutableMaster:         immutableMaster,
+		AdditionalStaticMasters: additionalStaticMasters,
 	}
 }
 
@@ -534,7 +552,15 @@ func (b *ClusterBootstrapper) runPhases(ctx context.Context, bctx *bootstrapCont
 		return err
 	}
 
-	clusterConfig := phaseClusterConfig(bctx.metaConfig, immutableMaster)
+	staticHostCount := bctx.staticMasterCount()
+	if staticHostCount == 0 {
+		staticHostCount = len(connectionHosts(b.SSHProviderInitializer))
+	}
+
+	additionalStaticMasters := bctx.hasAdditionalStaticMasters() ||
+		hasAdditionalStaticMasters(bctx.metaConfig, immutableMaster, connectionHosts(b.SSHProviderInitializer))
+
+	clusterConfig := phaseClusterConfig(bctx.metaConfig, immutableMaster, additionalStaticMasters)
 
 	tree := phases.PhasesFor(phases.OperationBootstrap, clusterConfig)
 	if len(tree) == 0 || tree[0].Phase != phases.PreparationPhase {
@@ -576,6 +602,10 @@ func (b *ClusterBootstrapper) runPhases(ctx context.Context, bctx *bootstrapCont
 	}
 
 	if err := refuseSkippingImmutableMasters(clusterConfig, b.Options.Bootstrap.MasterHostsRaw, bctx.skipPhases); err != nil {
+		return err
+	}
+
+	if err := refuseSkippingStaticAdditionalMasters(clusterConfig, staticHostCount, bctx.skipPhases); err != nil {
 		return err
 	}
 
@@ -827,7 +857,10 @@ func (b *ClusterBootstrapper) bootstrapPreparation(ctx context.Context, bctx *bo
 		return err
 	}
 
-	clusterConfig := phaseClusterConfig(metaConfig, immutableMaster)
+	allSSHHosts := connectionHosts(b.SSHProviderInitializer)
+	additionalStaticMasters := hasAdditionalStaticMasters(metaConfig, immutableMaster, allSSHHosts)
+
+	clusterConfig := phaseClusterConfig(metaConfig, immutableMaster, additionalStaticMasters)
 
 	b.PhasedExecutionContext.SetClusterConfig(clusterConfig)
 
@@ -836,6 +869,10 @@ func (b *ClusterBootstrapper) bootstrapPreparation(ctx context.Context, bctx *bo
 	}
 
 	if err := refuseIfSkipExcluded(bctx.skipPhases, clusterConfig); err != nil {
+		return err
+	}
+
+	if err := refuseSkippingStaticAdditionalMasters(clusterConfig, len(allSSHHosts), bctx.skipPhases); err != nil {
 		return err
 	}
 
@@ -888,6 +925,20 @@ func (b *ClusterBootstrapper) bootstrapPreparation(ctx context.Context, bctx *bo
 
 	configHash := state.ConfigHash(ctx, b.Options.Global.ConfigPaths)
 
+	if additionalStaticMasters {
+		addresses, err := normalizeAndValidateStaticMasterHosts(allSSHHosts)
+		if err != nil {
+			return err
+		}
+
+		// Record the initial static bootstrap state (with an empty touched-hosts set) before
+		// publishing the cluster UUID so an abort after a failure in Preparation does not
+		// fall back to cleaning unmodified hosts.
+		if _, err := electFirstStaticMaster(ctx, stateCache, addresses); err != nil {
+			return err
+		}
+	}
+
 	metaConfig.UUID, err = generateClusterUUID(ctx, stateCache, metaConfig)
 	if err != nil {
 		return err
@@ -924,7 +975,11 @@ func (b *ClusterBootstrapper) bootstrapPreparation(ctx context.Context, bctx *bo
 
 	b.PhasedExecutionContext.CompleteSubPhase(ctx, phases.PreparationSubPhaseStatePreparation)
 
-	return b.detectImmutableMaster(ctx, bctx)
+	if err := b.detectImmutableMaster(ctx, bctx); err != nil {
+		return err
+	}
+
+	return b.prepareStaticMasters(ctx, bctx, allSSHHosts)
 }
 
 // firstMasterNodeName is what the node the cluster starts from registers under.
@@ -1020,6 +1075,7 @@ func (b *ClusterBootstrapper) preflightSuites(bctx *bootstrapContext) []prefligh
 			InstallConfig:          bctx.deckhouseInstallConfig,
 			LegacyMode:             b.SSHProviderInitializer.IsLegacyMode(),
 			GlobalOpts:             &b.Options.Global,
+			AdditionalMasterHosts:  bctx.staticAdditionalMasterHosts(),
 		})
 
 		return append(suiteList, staticSuite)
@@ -1238,6 +1294,12 @@ func immutableCloudMasterAddress(nodeName string, outputs *infrastructure.Pipeli
 // identically in both arms of a cluster-type branch, and the runner it consumes already carries the
 // suites that differ between cloud and static (bootstrapPreflight).
 func (b *ClusterBootstrapper) bootstrapPostInfraPreflights(ctx context.Context, bctx *bootstrapContext) error {
+	defer checks.StopStandaloneClients(
+		ctx,
+		b.SSHProviderInitializer,
+		suites.StaticPreflightStandaloneKeys(b.SSHProviderInitializer, bctx.staticAdditionalMasterHosts()),
+	)
+
 	if err := bctx.preflightRunner.Run(ctx, preflight.PhasePostInfra); err != nil {
 		return err
 	}
@@ -1246,7 +1308,7 @@ func (b *ClusterBootstrapper) bootstrapPostInfraPreflights(ctx context.Context, 
 		return nil
 	}
 
-	return saveStaticConnectionToCache(ctx, bctx.stateCache, b.SSHProviderInitializer.GetConfig())
+	return saveStaticConnectionToCache(ctx, bctx.stateCache, bctx.staticConnectionConfigForCache(b.SSHProviderInitializer.GetConfig()))
 }
 
 // bootstrapParseResources renders the resource document and splits it into what is created before
@@ -1399,6 +1461,12 @@ func (b *ClusterBootstrapper) bootstrapKubernetes(ctx context.Context, bctx *boo
 		return fmt.Errorf("Internal error: ClusterBootstrapper PhasedExecutionContext is nil")
 	}
 
+	if bctx.staticMasters != nil {
+		if err := state.RecordTouchedStaticHost(ctx, bctx.stateCache, bctx.staticMasters.firstMasterHost); err != nil {
+			return fmt.Errorf("record touched first static master in state cache: %w", err)
+		}
+	}
+
 	err = RunBashiblePipeline(ctx, &BashiblePipelineParams{
 		Node:             nodeInterface,
 		NodeIP:           bctx.nodeIP,
@@ -1527,6 +1595,16 @@ func (b *ClusterBootstrapper) bootstrapAdditionalNodes(ctx context.Context, bctx
 	// can issue, and because a skipped wait must not drop the machines nobody configured yet.
 	if isStaticImmutableCluster(bctx) {
 		if err := b.bootstrapImmutableAdditionalMasters(ctx, bctx, &client.KubernetesClient{KubeClient: kubeCl}); err != nil {
+			return err
+		}
+
+		b.PhasedExecutionContext.CompleteSubPhase(ctx, phases.InstallAdditionalMastersAndStaticNodesSubPhaseAdditionalMasters)
+
+		return nil
+	}
+
+	if bctx.hasAdditionalStaticMasters() {
+		if err := b.bootstrapStaticAdditionalMasters(ctx, bctx, &client.KubernetesClient{KubeClient: kubeCl}); err != nil {
 			return err
 		}
 

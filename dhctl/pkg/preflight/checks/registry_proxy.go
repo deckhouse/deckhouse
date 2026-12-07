@@ -28,7 +28,6 @@ import (
 	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
 	preflight "github.com/deckhouse/deckhouse/dhctl/pkg/preflight"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/preflight/checks/utils"
-	"github.com/deckhouse/deckhouse/dhctl/pkg/system/providerinitializer"
 )
 
 type RegistryProxyCheck struct {
@@ -206,10 +205,10 @@ func checkResponseIsFromDockerRegistry(resp *http.Response, host, mode string) e
 	return nil
 }
 
-func RegistryProxy(meta *config.MetaConfig, sshProviderInitializer *providerinitializer.SSHProviderInitializer, legacyMode bool) preflight.Check {
+func RegistryProxy(meta *config.MetaConfig, nodeInterface NodeInterfaceFunc, legacyMode bool) preflight.Check {
 	check := RegistryProxyCheck{
 		MetaConfig:    meta,
-		NodeInterface: nodeInterfaceResolverFor(sshProviderInitializer),
+		NodeInterface: nodeInterface,
 		LegacyMode:    legacyMode,
 	}
 	return preflight.Check{

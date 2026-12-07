@@ -38,8 +38,54 @@ const cloudConfigSecretNamespace = "d8-cloud-instance-manager"
 
 type cloudConfigSecretState struct {
 	cloudConfig     string
+	bootstrapScript []byte
 	endpoints       []string
 	resourceVersion string
+}
+
+func inspectAPIServerEndpoints(secret *corev1.Secret, expectedHosts []string) ([]string, error) {
+	if len(expectedHosts) == 0 {
+		return nil, nil
+	}
+
+	var endpoints []string
+	if err := yaml.Unmarshal(secret.Data["apiserverEndpoints"], &endpoints); err != nil {
+		return nil, fmt.Errorf(
+			"unmarshal apiserverEndpoints: %w",
+			err,
+		)
+	}
+
+	currentHosts := make(map[string]struct{}, len(endpoints))
+	for _, endpoint := range endpoints {
+		host, _, err := net.SplitHostPort(endpoint)
+		if err != nil {
+			return endpoints, fmt.Errorf(
+				"split API server endpoint %q: %w",
+				endpoint,
+				err,
+			)
+		}
+
+		currentHosts[host] = struct{}{}
+	}
+
+	missingHosts := make(map[string]struct{})
+
+	for _, expectedHost := range expectedHosts {
+		if _, ok := currentHosts[expectedHost]; !ok {
+			missingHosts[expectedHost] = struct{}{}
+		}
+	}
+
+	if len(missingHosts) > 0 {
+		return endpoints, fmt.Errorf(
+			"API server hosts not found in apiserverEndpoints: %s",
+			strings.Join(slices.Sorted(maps.Keys(missingHosts)), ", "),
+		)
+	}
+
+	return endpoints, nil
 }
 
 func inspectCloudConfigSecret(
@@ -50,42 +96,13 @@ func inspectCloudConfigSecret(
 		resourceVersion: secret.ResourceVersion,
 	}
 
-	if len(expectedHosts) > 0 {
-		if err := yaml.Unmarshal(secret.Data["apiserverEndpoints"], &state.endpoints); err != nil {
-			return state, fmt.Errorf(
-				"unmarshal apiserverEndpoints: %w",
-				err,
-			)
-		}
-
-		currentHosts := make(map[string]struct{}, len(state.endpoints))
-		for _, endpoint := range state.endpoints {
-			host, _, err := net.SplitHostPort(endpoint)
-			if err != nil {
-				return state, fmt.Errorf(
-					"split API server endpoint %q: %w",
-					endpoint,
-					err,
-				)
-			}
-
-			currentHosts[host] = struct{}{}
-		}
-
-		missingHosts := make(map[string]struct{})
-		for _, expectedHost := range expectedHosts {
-			if _, ok := currentHosts[expectedHost]; !ok {
-				missingHosts[expectedHost] = struct{}{}
-			}
-		}
-
-		if len(missingHosts) > 0 {
-			return state, fmt.Errorf(
-				"API server hosts not found in apiserverEndpoints: %s",
-				strings.Join(slices.Sorted(maps.Keys(missingHosts)), ", "),
-			)
-		}
+	endpoints, err := inspectAPIServerEndpoints(secret, expectedHosts)
+	if err != nil {
+		state.endpoints = endpoints
+		return state, err
 	}
+
+	state.endpoints = endpoints
 
 	cloudConfigRaw := secret.Data["cloud-config"]
 	if len(cloudConfigRaw) == 0 {
@@ -97,24 +114,49 @@ func inspectCloudConfigSecret(
 	return state, nil
 }
 
-// waitForCloudConfigSecret polls the manual-bootstrap-for-<nodeGroupName> Secret until it
-// carries a cloud-config and, when expectedHosts is set, lists all of them in apiserverEndpoints.
-func waitForCloudConfigSecret(
+func inspectBootstrapScriptSecret(
+	secret *corev1.Secret,
+	expectedHosts []string,
+) (cloudConfigSecretState, error) {
+	state := cloudConfigSecretState{
+		resourceVersion: secret.ResourceVersion,
+	}
+
+	endpoints, err := inspectAPIServerEndpoints(secret, expectedHosts)
+	if err != nil {
+		state.endpoints = endpoints
+		return state, err
+	}
+
+	state.endpoints = endpoints
+
+	scriptRaw := secret.Data["bootstrap.sh"]
+	if len(scriptRaw) == 0 {
+		return state, errors.New("bootstrap.sh is missing or empty")
+	}
+
+	state.bootstrapScript = append([]byte(nil), scriptRaw...)
+
+	return state, nil
+}
+
+func waitForManualBootstrapSecret(
 	ctx context.Context,
 	kubeProvider kubernetes.KubeClientProviderWithCtx,
 	nodeGroupName string,
 	expectedHosts []string,
 	attempts int,
 	wait time.Duration,
-) (string, error) {
+	inspect func(secret *corev1.Secret, expectedHosts []string) (cloudConfigSecretState, error),
+) (cloudConfigSecretState, error) {
 	if slices.ContainsFunc(expectedHosts, func(h string) bool { return strings.TrimSpace(h) == "" }) {
-		return "", errors.New("expected API server host is empty")
+		return cloudConfigSecretState{}, errors.New("expected API server host is empty")
 	}
 
 	secretName := "manual-bootstrap-for-" + nodeGroupName
-	name := fmt.Sprintf("Wait for cloud config Secret %s/%s", cloudConfigSecretNamespace, secretName)
+	name := fmt.Sprintf("Wait for manual bootstrap Secret %s/%s", cloudConfigSecretNamespace, secretName)
 
-	var cloudConfig string
+	var matched cloudConfigSecretState
 
 	err := retry.NewSilentLoop(name, attempts, wait).
 		BreakIf(func(err error) bool { return kubeerrors.IsPermanentAuthError(ctx, err) }).
@@ -131,7 +173,7 @@ func waitForCloudConfigSecret(
 				return err
 			}
 
-			state, err := inspectCloudConfigSecret(secret, expectedHosts)
+			state, err := inspect(secret, expectedHosts)
 			if err != nil {
 				return fmt.Errorf(
 					"resourceVersion=%q, endpoints=%v: %w",
@@ -141,10 +183,60 @@ func waitForCloudConfigSecret(
 				)
 			}
 
-			cloudConfig = state.cloudConfig
+			matched = state
 
 			return nil
 		})
 
-	return cloudConfig, err
+	return matched, err
+}
+
+// waitForCloudConfigSecret polls the manual-bootstrap-for-<nodeGroupName> Secret until it
+// carries a cloud-config and, when expectedHosts is set, lists all of them in apiserverEndpoints.
+func waitForCloudConfigSecret(
+	ctx context.Context,
+	kubeProvider kubernetes.KubeClientProviderWithCtx,
+	nodeGroupName string,
+	expectedHosts []string,
+	attempts int,
+	wait time.Duration,
+) (string, error) {
+	state, err := waitForManualBootstrapSecret(
+		ctx,
+		kubeProvider,
+		nodeGroupName,
+		expectedHosts,
+		attempts,
+		wait,
+		inspectCloudConfigSecret,
+	)
+	if err != nil {
+		return "", err
+	}
+
+	return state.cloudConfig, nil
+}
+
+func waitForBootstrapScriptSecret(
+	ctx context.Context,
+	kubeProvider kubernetes.KubeClientProviderWithCtx,
+	nodeGroupName string,
+	expectedHosts []string,
+	attempts int,
+	wait time.Duration,
+) ([]byte, error) {
+	state, err := waitForManualBootstrapSecret(
+		ctx,
+		kubeProvider,
+		nodeGroupName,
+		expectedHosts,
+		attempts,
+		wait,
+		inspectBootstrapScriptSecret,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	return state.bootstrapScript, nil
 }

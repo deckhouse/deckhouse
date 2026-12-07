@@ -157,6 +157,29 @@ func (d *Destroyer) destroyCluster(ctx context.Context, autoApprove bool) error 
 
 	logger := d.logger()
 
+	// Prepare, and with it the whole node user machinery, runs on the destroy path only, so no
+	// credentials here means this run is an abort.
+	abortFromCache := d.nodesWithCredentials == nil
+
+	var (
+		touchedHosts    map[string]struct{}
+		hasTouchedHosts bool
+	)
+
+	if abortFromCache {
+		var err error
+
+		touchedHosts, hasTouchedHosts, err = d.params.State.TouchedStaticHosts(ctx)
+		if err != nil {
+			return fmt.Errorf("read touched static hosts from state cache: %w", err)
+		}
+
+		if hasTouchedHosts && len(touchedHosts) == 0 {
+			logger.InfoContext(ctx, "No static hosts were modified during bootstrap; skipping host cleanup")
+			return nil
+		}
+	}
+
 	sshClient, err := d.params.SSHClientProvider.Client(ctx)
 	if err != nil {
 		return err
@@ -174,10 +197,6 @@ func (d *Destroyer) destroyCluster(ctx context.Context, autoApprove bool) error 
 
 	logger.DebugContext(ctx, "Discovering additional master nodes")
 	hostToExclude := ""
-
-	// Prepare, and with it the whole node user machinery, runs on the destroy path only, so no
-	// credentials here means this run is an abort.
-	abortFromCache := d.nodesWithCredentials == nil
 
 	var ips []entity.NodeIP
 
@@ -230,6 +249,9 @@ func (d *Destroyer) destroyCluster(ctx context.Context, autoApprove bool) error 
 	}
 
 	cmd := `test -f /var/lib/bashible/cleanup_static_node.sh || { echo "ERROR: cleanup_static_node.sh not found"; exit 1; }; bash /var/lib/bashible/cleanup_static_node.sh --yes-i-am-sane-and-i-understand-what-i-am-doing`
+	if abortFromCache && hasTouchedHosts {
+		cmd = `if test -f /var/lib/bashible/cleanup_static_node.sh; then bash /var/lib/bashible/cleanup_static_node.sh --yes-i-am-sane-and-i-understand-what-i-am-doing; elif test -f /etc/kubernetes/kubelet.conf || test -f /etc/kubernetes/admin.conf; then echo "ERROR: cleanup_static_node.sh not found"; exit 1; elif test -d /var/lib/bashible || test -d /opt/deckhouse || test -d /var/lib/deckhouse; then echo "INFO: cleanup_static_node.sh not found, removing partial bootstrap artifacts"; rm -rf /var/lib/bashible /opt/deckhouse /var/lib/deckhouse; else echo "INFO: host has no Deckhouse bootstrap artifacts, skipping cleanup"; fi`
+	}
 
 	userPassedSSHSetting := sshClient.Session().Copy()
 
@@ -246,6 +268,13 @@ func (d *Destroyer) destroyCluster(ctx context.Context, autoApprove bool) error 
 		}
 
 		for _, host := range additionalMastersHosts {
+			if hasTouchedHosts {
+				if _, touched := touchedHosts[host.Host]; !touched {
+					logger.InfoContext(ctx, fmt.Sprintf("Skipping untouched host '%s' during abort", host.String()))
+					continue
+				}
+			}
+
 			if d.hostProcessed(host) {
 				logger.InfoContext(ctx, fmt.Sprintf("Skipping additional master host: '%s'. Host already processed", host.String()))
 				continue
@@ -267,6 +296,13 @@ func (d *Destroyer) destroyCluster(ctx context.Context, autoApprove bool) error 
 	}
 
 	for _, host := range masterHosts {
+		if hasTouchedHosts {
+			if _, touched := touchedHosts[host.Host]; !touched {
+				logger.InfoContext(ctx, fmt.Sprintf("Skipping untouched host '%s' during abort", host.String()))
+				continue
+			}
+		}
+
 		// if we have additional masters hosts (multimaster) we should switch to node user
 		// because it was created
 		// else we will process with setting passed by user because we did not switch above

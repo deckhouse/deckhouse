@@ -565,6 +565,35 @@ func TestProgressTracker_Progress_CurrentPhase(t *testing.T) {
 	assert.Equal(t, phases.ProgressActionSkip, *waitPhase.Action)
 }
 
+func TestProgressTracker_Progress_StaticMultiMasterIncludesAdditionalMasters(t *testing.T) {
+	t.Parallel()
+
+	var result []phases.Progress
+
+	progressTracker := phases.NewProgressTracker(phases.OperationBootstrap, func(progress phases.Progress) error {
+		result = append(result, progress)
+		return nil
+	})
+	progressTracker.SetClusterConfig(phases.ClusterConfig{
+		ClusterType:             "Static",
+		HasClusterConfiguration: true,
+		AdditionalStaticMasters: true,
+	})
+
+	require.NoError(t, progressTracker.Progress(
+		phases.InstallDeckhousePhase,
+		phases.InstallAdditionalMastersAndStaticNodes,
+		phases.InstallAdditionalMastersAndStaticNodesSubPhaseAdditionalMasters,
+		opts,
+	))
+	require.Len(t, result, 1)
+
+	p := result[0]
+	idx := phaseIndex(t, p.Phases, phases.InstallAdditionalMastersAndStaticNodes)
+	assert.Equal(t, []phases.OperationSubPhase{phases.InstallAdditionalMastersAndStaticNodesSubPhaseAdditionalMasters}, p.Phases[idx].SubPhases)
+	assert.Equal(t, string(phases.WaitForControlPlaneManagerReadinessPhase), string(p.NextPhase))
+}
+
 // walkSkipping replays what --skip-phase does to the progress tracker. The bootstrap traverser
 // announces every declared node but the named ones, and a skipped node is never mentioned to the
 // phase context at all - that is the whole of the feature as far as this package is concerned, so

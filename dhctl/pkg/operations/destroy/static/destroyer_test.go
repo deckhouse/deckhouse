@@ -195,6 +195,116 @@ func TestDestroyerAbortRefusesCacheOfAnotherCluster(t *testing.T) {
 	require.Empty(t, cleaned)
 }
 
+func TestDestroyerAbortSkipsAllHostsOnEarlyAbortWithEmptyTouched(t *testing.T) {
+	stateCache := cache.NewTestCache()
+	_, err := dhctlstate.InitStaticBootstrapState(t.Context(), stateCache, connectedHost)
+	require.NoError(t, err)
+	require.NoError(t, dhctlstate.SaveMasterHosts(t.Context(), stateCache, map[string]string{
+		"first-master": connectedHost,
+		"master-1":     "10.0.0.2",
+		"master-2":     "10.0.0.3",
+	}))
+
+	cleaned := make(map[string]int)
+	sshProvider := testssh.NewSSHProvider(session.NewSession(session.Input{
+		User:           "user",
+		Port:           "22",
+		AvailableHosts: []session.Host{{Host: connectedHost}},
+	}), true)
+
+	for _, host := range []string{connectedHost, "10.0.0.2", "10.0.0.3"} {
+		h := host
+		sshProvider.AddCommandProvider(h, func(_ testssh.Bastion, _ string, _ ...string) *testssh.Command {
+			return testssh.NewCommand([]byte("ok")).WithRun(func() { cleaned[h]++ })
+		})
+	}
+
+	destroyer := NewDestroyer(&DestroyerParams{
+		SSHClientProvider: sshProvider,
+		State:             NewDestroyState(stateCache),
+		Logger:            dhlog.Discard(),
+		Loops:             LoopsParams{DestroyMaster: retry.NewEmptyParams()},
+	})
+
+	require.NoError(t, destroyer.destroyCluster(t.Context(), true))
+	require.Empty(t, cleaned)
+}
+
+func TestDestroyerAbortSkipsUntouchedHostsWhenTouchedRecorded(t *testing.T) {
+	stateCache := cache.NewTestCache()
+	_, err := dhctlstate.InitStaticBootstrapState(t.Context(), stateCache, connectedHost)
+	require.NoError(t, err)
+	require.NoError(t, dhctlstate.SaveMasterHosts(t.Context(), stateCache, map[string]string{
+		"first-master": connectedHost,
+		"master-1":     "10.0.0.2",
+		"master-2":     "10.0.0.3",
+	}))
+	require.NoError(t, dhctlstate.RecordTouchedStaticHost(t.Context(), stateCache, connectedHost))
+	require.NoError(t, dhctlstate.RecordTouchedStaticHost(t.Context(), stateCache, "10.0.0.2"))
+
+	cleaned := make(map[string]int)
+	// Connect only to connectedHost so 10.0.0.2 (touched) and 10.0.0.3 (untouched) exercise the
+	// additionalMastersHosts loop rather than masterHosts alone.
+	sshProvider := testssh.NewSSHProvider(session.NewSession(session.Input{
+		User:           "user",
+		Port:           "22",
+		AvailableHosts: []session.Host{{Host: connectedHost}},
+	}), true)
+
+	for _, host := range []string{connectedHost, "10.0.0.2", "10.0.0.3"} {
+		h := host
+		sshProvider.AddCommandProvider(h, func(_ testssh.Bastion, scriptPath string, _ ...string) *testssh.Command {
+			if !strings.Contains(scriptPath, "cleanup_static_node.sh") {
+				return nil
+			}
+
+			require.Contains(t, scriptPath, "removing partial bootstrap artifacts")
+
+			return testssh.NewCommand([]byte("ok")).WithRun(func() { cleaned[h]++ })
+		})
+	}
+
+	destroyer := NewDestroyer(&DestroyerParams{
+		SSHClientProvider: sshProvider,
+		State:             NewDestroyState(stateCache),
+		Logger:            dhlog.Discard(),
+		Loops:             LoopsParams{DestroyMaster: retry.NewEmptyParams()},
+	})
+
+	require.NoError(t, destroyer.destroyCluster(t.Context(), true))
+	require.Equal(t, map[string]int{connectedHost: 1, "10.0.0.2": 1}, cleaned)
+}
+
+func TestDestroyerAbortLegacyCacheWithoutTouchedStateDoesNotUsePartialRmRf(t *testing.T) {
+	stateCache := cache.NewTestCache()
+	require.NoError(t, dhctlstate.SaveMasterHosts(t.Context(), stateCache, map[string]string{
+		"first-master": connectedHost,
+	}))
+
+	var seenCmd string
+
+	sshProvider := testssh.NewSSHProvider(session.NewSession(session.Input{
+		User:           "user",
+		Port:           "22",
+		AvailableHosts: []session.Host{{Host: connectedHost}},
+	}), true)
+	sshProvider.AddCommandProvider(connectedHost, func(_ testssh.Bastion, scriptPath string, _ ...string) *testssh.Command {
+		seenCmd = scriptPath
+		return testssh.NewCommand([]byte("ok"))
+	})
+
+	destroyer := NewDestroyer(&DestroyerParams{
+		SSHClientProvider: sshProvider,
+		State:             NewDestroyState(stateCache),
+		Logger:            dhlog.Discard(),
+		Loops:             LoopsParams{DestroyMaster: retry.NewEmptyParams()},
+	})
+
+	require.NoError(t, destroyer.destroyCluster(t.Context(), true))
+	require.Contains(t, seenCmd, "cleanup_static_node.sh")
+	require.NotContains(t, seenCmd, "rm -rf /var/lib/bashible")
+}
+
 type sudoEnforcingCommand struct {
 	libcon.Command
 

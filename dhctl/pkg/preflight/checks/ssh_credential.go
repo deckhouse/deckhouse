@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"sync"
 	"time"
 
 	libcon "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg"
@@ -62,6 +63,7 @@ const (
 // SSHConnectivityCheck dials the SSH port and goes no further.
 type SSHConnectivityCheck struct {
 	SSHProviderInitializer *providerinitializer.SSHProviderInitializer
+	AdditionalHosts        []string
 }
 
 func (*SSHConnectivityCheck) Description() string {
@@ -78,16 +80,19 @@ func (*SSHConnectivityCheck) RetryPolicy() preflight.RetryPolicy {
 
 func (c *SSHConnectivityCheck) Run(ctx context.Context) (string, error) {
 	sess := c.SSHProviderInitializer.GetConfig()
-	if sess == nil || sess.Config == nil || len(sess.Hosts) == 0 {
+	if sess == nil || sess.Config == nil {
 		return "", preflight.NotApplicable("dhctl was given no SSH host")
 	}
 
-	host := sess.Hosts[0].Host
+	hosts := CollectUniqueHosts(sess.Hosts, c.AdditionalHosts)
+	if len(hosts) == 0 {
+		return "", preflight.NotApplicable("dhctl was given no SSH host")
+	}
+
 	port := "22"
 	if sess.Config.Port != nil {
 		port = sess.Config.PortString()
 	}
-	address := net.JoinHostPort(host, port)
 
 	// Through the bastion when there is one: that is the path every later connection takes, and
 	// dialling the node directly would answer a question nobody asked.
@@ -95,25 +100,89 @@ func (c *SSHConnectivityCheck) Run(ctx context.Context) (string, error) {
 		return "", preflight.NotApplicable("the connection goes through a bastion, which bastion-availability checks")
 	}
 
-	conn, err := (&net.Dialer{Timeout: sshDialTimeout}).DialContext(ctx, "tcp", address)
-	if err != nil {
-		return "", &preflight.Failure{
-			Checked:  fmt.Sprintf("TCP connection to %s", address),
-			Observed: classifyNetworkError(err),
-			Expected: "sshd listening on the node",
-			Fix:      "check --ssh-host and --ssh-port, and that the machine is up and reachable from this host",
-			Err:      err,
+	if len(hosts) == 1 {
+		address := net.JoinHostPort(hosts[0], port)
+
+		conn, err := (&net.Dialer{Timeout: sshDialTimeout}).DialContext(ctx, "tcp", address)
+		if err != nil {
+			return "", &preflight.Failure{
+				Checked:  fmt.Sprintf("TCP connection to %s", address),
+				Observed: classifyNetworkError(err),
+				Expected: "sshd listening on the node",
+				Fix:      "check --ssh-host and --ssh-port, and that the machine is up and reachable from this host",
+				Err:      err,
+			}
+		}
+
+		_ = conn.Close()
+
+		return fmt.Sprintf("%s accepts TCP connections", address), nil
+	}
+
+	type dialOutcome struct {
+		msg string
+		err error
+	}
+
+	outcomes := make([]dialOutcome, len(hosts))
+
+	var wg sync.WaitGroup
+	for i, host := range hosts {
+		wg.Add(1)
+
+		go func(idx int, h string) {
+			defer wg.Done()
+
+			address := net.JoinHostPort(h, port)
+
+			conn, err := (&net.Dialer{Timeout: sshDialTimeout}).DialContext(ctx, "tcp", address)
+			if err != nil {
+				outcomes[idx] = dialOutcome{
+					msg: fmt.Sprintf("%s: %s", address, classifyNetworkError(err)),
+					err: err,
+				}
+
+				return
+			}
+
+			_ = conn.Close()
+		}(i, host)
+	}
+
+	wg.Wait()
+
+	var (
+		unreachable []string
+		causes      []error
+	)
+
+	for _, outcome := range outcomes {
+		if outcome.err != nil {
+			unreachable = append(unreachable, outcome.msg)
+			causes = append(causes, outcome.err)
 		}
 	}
-	_ = conn.Close()
 
-	return fmt.Sprintf("%s accepts TCP connections", address), nil
+	if len(unreachable) > 0 {
+		return "", &preflight.Failure{
+			Checked:  fmt.Sprintf("TCP connection to %d SSH hosts on port %s", len(hosts), port),
+			Observed: "- " + strings.Join(unreachable, "\n- "),
+			Expected: "sshd listening on every master node",
+			Fix:      "check --ssh-host and --ssh-port, and that every machine is up and reachable from this host",
+			Err:      errors.Join(causes...),
+		}
+	}
+
+	return fmt.Sprintf("all %d SSH hosts accept TCP connections on port %s", len(hosts), port), nil
 }
 
 const sshDialTimeout = 10 * time.Second
 
-func SSHConnectivity(sshProvider *providerinitializer.SSHProviderInitializer) preflight.Check {
-	check := SSHConnectivityCheck{SSHProviderInitializer: sshProvider}
+func SSHConnectivity(sshProvider *providerinitializer.SSHProviderInitializer, additionalHosts ...string) preflight.Check {
+	check := SSHConnectivityCheck{
+		SSHProviderInitializer: sshProvider,
+		AdditionalHosts:        additionalHosts,
+	}
 	return preflight.Check{
 		Name:        SSHConnectivityCheckName,
 		Description: check.Description(),

@@ -53,20 +53,30 @@ func (NodeHostnameCheck) RetryPolicy() preflight.RetryPolicy {
 }
 
 func (c NodeHostnameCheck) Run(ctx context.Context) (string, error) {
-	nodeInterface, err := c.NodeInterface(ctx)
+	host, hostname, err := ReadValidNodeHostname(ctx, c.NodeInterface)
 	if err != nil {
 		return "", err
 	}
+
+	return fmt.Sprintf("%s is named %q", host, hostname), nil
+}
+
+func ReadValidNodeHostname(ctx context.Context, resolve NodeInterfaceFunc) (string, string, error) {
+	nodeInterface, err := resolve(ctx)
+	if err != nil {
+		return "", "", err
+	}
+
 	host := hostPhrase(nodeInterface)
 
 	stdout, _, err := nodeInterface.Command("hostname").Output(ctx)
 	if err != nil {
-		return "", scriptFailure("read the hostname", nodeInterface, nil, err)
+		return "", "", scriptFailure("read the hostname", nodeInterface, nil, err)
 	}
 
 	hostname := strings.TrimSpace(string(stdout))
 	if hostname == "" {
-		return "", preflight.Permanent(&preflight.Failure{
+		return "", "", preflight.Permanent(&preflight.Failure{
 			Checked:  fmt.Sprintf("`hostname` on %s", host),
 			Observed: "`hostname` printed nothing",
 			Expected: "a hostname set on the node",
@@ -75,7 +85,7 @@ func (c NodeHostnameCheck) Run(ctx context.Context) (string, error) {
 	}
 
 	if !nodeNamePattern.MatchString(hostname) {
-		return "", preflight.Permanent(&preflight.Failure{
+		return "", "", preflight.Permanent(&preflight.Failure{
 			Checked:  fmt.Sprintf("the hostname of %s", host),
 			Observed: fmt.Sprintf("%q %s", hostname, hostnameProblem(hostname)),
 			Expected: "a hostname of at most 63 characters, made of lower-case letters, digits, '-' and '.', " +
@@ -84,7 +94,7 @@ func (c NodeHostnameCheck) Run(ctx context.Context) (string, error) {
 		})
 	}
 
-	return fmt.Sprintf("%s is named %q", host, hostname), nil
+	return host, hostname, nil
 }
 
 // hostnameProblem says which of the rules the name broke, rather than restating all of them.

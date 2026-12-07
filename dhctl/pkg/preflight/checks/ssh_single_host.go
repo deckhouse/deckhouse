@@ -26,13 +26,14 @@ import (
 
 type SingleSSHHostCheck struct {
 	// NodeInterface resolves the connection at the moment the check runs — see NodeInterfaceFunc.
-	NodeInterface NodeInterfaceFunc
+	NodeInterface   NodeInterfaceFunc
+	AdditionalHosts []string
 }
 
 const SingleSSHHostCheckName preflight.CheckName = "static-single-ssh-host"
 
 func (SingleSSHHostCheck) Description() string {
-	return "only one SSH host is given"
+	return "the SSH hosts configured for bootstrap are unique"
 }
 
 func (SingleSSHHostCheck) Phase() preflight.Phase {
@@ -48,33 +49,65 @@ func (c SingleSSHHostCheck) Run(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+
 	wrapper, ok := nodeInterface.(*ssh.NodeInterfaceWrapper)
 	if !ok {
 		return "", preflight.NotApplicable("dhctl was given no SSH host")
 	}
 
-	hosts := wrapper.Client().Session().AvailableHosts()
-	if len(hosts) > 1 {
-		addresses := make([]string, 0, len(hosts))
-		for _, host := range hosts {
-			addresses = append(addresses, host.Host)
+	sessionHosts := wrapper.Client().Session().AvailableHosts()
+	addresses := make([]string, 0, len(sessionHosts)+len(c.AdditionalHosts))
+
+	for _, host := range sessionHosts {
+		if trimmed := strings.TrimSpace(host.Host); trimmed != "" {
+			addresses = append(addresses, trimmed)
 		}
+	}
+
+	for _, host := range c.AdditionalHosts {
+		if trimmed := strings.TrimSpace(host); trimmed != "" {
+			addresses = append(addresses, trimmed)
+		}
+	}
+
+	if len(addresses) == 0 {
+		return "", preflight.NotApplicable("dhctl was given no SSH host")
+	}
+
+	seen := make(map[string]struct{}, len(addresses))
+
+	var duplicates []string
+
+	for _, addr := range addresses {
+		if _, dup := seen[addr]; dup {
+			duplicates = append(duplicates, addr)
+			continue
+		}
+
+		seen[addr] = struct{}{}
+	}
+
+	if len(duplicates) > 0 {
 		return "", preflight.Permanent(&preflight.Failure{
 			Checked:  "the --ssh-host arguments (or the SSHHost resources of --connection-config)",
-			Observed: fmt.Sprintf("%d hosts were given: %s", len(hosts), strings.Join(addresses, ", ")),
-			Expected: "one host, the machine the first master will be bootstrapped on",
-			Fix:      "pass a single --ssh-host for the bootstrap. Add the other masters afterwards with `dhctl converge`.",
+			Observed: fmt.Sprintf("duplicate SSH host addresses were given: %s", strings.Join(duplicates, ", ")),
+			Expected: "a distinct SSH host address for every static master node",
+			Fix:      "remove duplicate --ssh-host arguments (or duplicate SSHHost entries in --connection-config)",
 		})
 	}
 
-	if len(hosts) == 0 {
-		return "", preflight.NotApplicable("dhctl was given no SSH host")
+	if len(addresses) == 1 {
+		return fmt.Sprintf("one SSH host was given: %s", addresses[0]), nil
 	}
-	return fmt.Sprintf("one SSH host was given: %s", hosts[0].Host), nil
+
+	return fmt.Sprintf("%d unique SSH hosts were given: %s", len(addresses), strings.Join(addresses, ", ")), nil
 }
 
-func SingleSSHHost(nodeInterface NodeInterfaceFunc) preflight.Check {
-	check := SingleSSHHostCheck{NodeInterface: nodeInterface}
+func SingleSSHHost(nodeInterface NodeInterfaceFunc, additionalHosts ...string) preflight.Check {
+	check := SingleSSHHostCheck{
+		NodeInterface:   nodeInterface,
+		AdditionalHosts: additionalHosts,
+	}
 	return preflight.Check{
 		Name:        SingleSSHHostCheckName,
 		Description: check.Description(),

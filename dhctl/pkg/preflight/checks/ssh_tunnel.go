@@ -29,13 +29,12 @@ import (
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
 	preflight "github.com/deckhouse/deckhouse/dhctl/pkg/preflight"
-	"github.com/deckhouse/deckhouse/dhctl/pkg/system/providerinitializer"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/template"
 )
 
 type SSHTunnelCheck struct {
-	SSHProviderInitializer *providerinitializer.SSHProviderInitializer
-	globalOptions          *options.GlobalOptions
+	NodeInterface NodeInterfaceFunc
+	globalOptions *options.GlobalOptions
 }
 
 const (
@@ -60,7 +59,7 @@ func (SSHTunnelCheck) RetryPolicy() preflight.RetryPolicy {
 }
 
 func (c SSHTunnelCheck) Run(ctx context.Context) (string, error) {
-	nodeInterface, err := ResolveNodeInterface(ctx, c.SSHProviderInitializer)
+	nodeInterface, err := c.NodeInterface(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -160,8 +159,8 @@ func startHTTPServer(ctx context.Context, port int) (shutdownServerFunc, error) 
 	return func() { _ = server.Shutdown(ctx) }, nil
 }
 
-func SSHTunnel(sshProviderInitializer *providerinitializer.SSHProviderInitializer, globalOptions *options.GlobalOptions) preflight.Check {
-	check := SSHTunnelCheck{SSHProviderInitializer: sshProviderInitializer, globalOptions: globalOptions}
+func SSHTunnel(nodeInterface NodeInterfaceFunc, globalOptions *options.GlobalOptions) preflight.Check {
+	check := SSHTunnelCheck{NodeInterface: nodeInterface, globalOptions: globalOptions}
 	return preflight.Check{
 		Name:        SSHTunnelCheckName,
 		Description: check.Description(),

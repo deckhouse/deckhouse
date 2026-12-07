@@ -89,6 +89,8 @@ type ClusterConfig struct {
 	// is handed its configuration over the network instead of being created, so the node that
 	// creates master-0 runs for it too — on a static cluster, where nothing else would.
 	ImmutableMaster bool
+	// AdditionalStaticMasters says a classic static bootstrap was given more than one master host.
+	AdditionalStaticMasters bool
 }
 
 // Define common operations phases for such operations as bootstrap, converge and destroy.
@@ -279,7 +281,7 @@ func bootstrapNodes() []node {
 		// name says so. Nothing builds nodes from an instance class there, hence the gated child.
 		{
 			Name:      InstallAdditionalMastersAndStaticNodes,
-			includeIf: ifCloudOrImmutableMaster,
+			includeIf: ifCloudOrImmutableMasterOrAdditionalStaticMasters,
 			Children: []node{
 				{Name: InstallAdditionalMastersAndStaticNodesSubPhaseAdditionalMasters},
 				{Name: InstallAdditionalMastersAndStaticNodeSubPhaseStaticNodes, includeIf: ifCloud},
@@ -553,6 +555,10 @@ func ifCloud(opts phasesOpts) bool {
 // static cluster, which has no infrastructure step at all.
 func ifCloudOrImmutableMaster(opts phasesOpts) bool {
 	return ifCloud(opts) || opts.clusterConfig.ImmutableMaster
+}
+
+func ifCloudOrImmutableMasterOrAdditionalStaticMasters(opts phasesOpts) bool {
+	return ifCloudOrImmutableMaster(opts) || opts.clusterConfig.AdditionalStaticMasters
 }
 
 // ifImmutableMaster includes the node on a bootstrap whose master NodeGroup asks for

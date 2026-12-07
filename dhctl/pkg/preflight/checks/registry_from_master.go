@@ -23,7 +23,6 @@ import (
 	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
 	preflight "github.com/deckhouse/deckhouse/dhctl/pkg/preflight"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/preflight/checks/utils"
-	"github.com/deckhouse/deckhouse/dhctl/pkg/system/providerinitializer"
 )
 
 // RegistryFromMasterCheck asks the master node itself whether it can reach the registry.
@@ -35,8 +34,8 @@ import (
 // surfaces as bashible looping on "kubernetes-api-proxy not running after 200s", or as fifteen
 // minutes of "Deckhouse pod found: … (Pending)" with no ImagePullBackOff to read.
 type RegistryFromMasterCheck struct {
-	MetaConfig             *config.MetaConfig
-	SSHProviderInitializer *providerinitializer.SSHProviderInitializer
+	MetaConfig    *config.MetaConfig
+	NodeInterface NodeInterfaceFunc
 }
 
 const RegistryFromMasterCheckName preflight.CheckName = "registry-access-from-master"
@@ -165,8 +164,15 @@ func (c RegistryFromMasterCheck) requestFromNode(ctx context.Context, nodeInterf
 }
 
 func (c RegistryFromMasterCheck) nodeInterface(ctx context.Context) (nodeCommandRunner, error) {
-	resolve := nodeInterfaceResolverFor(c.SSHProviderInitializer)
-	nodeInterface, err := resolve(ctx)
+	if c.NodeInterface == nil {
+		return nil, preflight.Permanent(&preflight.Failure{
+			Checked:  "the node connection",
+			Observed: "no node connection resolver was configured",
+			Expected: "a configured SSH or local node connection",
+		})
+	}
+
+	nodeInterface, err := c.NodeInterface(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -280,8 +286,8 @@ func nodeRegistryProbe(ctx context.Context, nodeInterface nodeCommandRunner, ins
 	return registryProbe{}, fmt.Errorf("neither curl nor wget is available")
 }
 
-func RegistryFromMaster(meta *config.MetaConfig, sshProviderInitializer *providerinitializer.SSHProviderInitializer) preflight.Check {
-	check := RegistryFromMasterCheck{MetaConfig: meta, SSHProviderInitializer: sshProviderInitializer}
+func RegistryFromMaster(meta *config.MetaConfig, nodeInterface NodeInterfaceFunc) preflight.Check {
+	check := RegistryFromMasterCheck{MetaConfig: meta, NodeInterface: nodeInterface}
 	return preflight.Check{
 		Name:        RegistryFromMasterCheckName,
 		Description: check.Description(),

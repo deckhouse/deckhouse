@@ -164,7 +164,9 @@ func normalizeSSHOptions(flags *pflag.FlagSet, o *options.SSHOptions) error {
 	// Blank items are dropped, as lib-connection's environment lists did.
 	o.HostsRaw = slices.DeleteFunc(o.HostsRaw, isBlank)
 	for i, host := range o.HostsRaw {
-		o.Hosts = append(o.Hosts, session.Host{Host: host, Name: strconv.Itoa(i)})
+		trimmed := strings.TrimSpace(host)
+		o.HostsRaw[i] = trimmed
+		o.Hosts = append(o.Hosts, session.Host{Host: trimmed, Name: strconv.Itoa(i)})
 	}
 
 	o.AgentPrivateKeys = slices.DeleteFunc(o.AgentPrivateKeys, isBlank)

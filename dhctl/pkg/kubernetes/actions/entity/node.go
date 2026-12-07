@@ -57,73 +57,135 @@ func (i *NodeIP) Name() string {
 	return i.InternalIP
 }
 
+func runWithDeckhouseLogPrinter(
+	ctx context.Context,
+	kubeProvider kubernetes.KubeClientProviderWithCtx,
+	showDeckhouseLogs bool,
+	fn func(ctx context.Context) error,
+) error {
+	if !showDeckhouseLogs {
+		return fn(ctx)
+	}
+
+	logCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		for {
+			select {
+			case <-logCtx.Done():
+				return
+			default:
+				kubeCl, err := kubeProvider.KubeClientCtx(logCtx)
+				if err != nil {
+					dhlog.FromContext(logCtx).DebugContext(
+						logCtx,
+						fmt.Sprintf("Could not get Kubernetes client for Deckhouse log printer: %v", err),
+					)
+
+					select {
+					case <-logCtx.Done():
+						return
+					case <-time.After(time.Second):
+					}
+
+					continue
+				}
+
+				_, _ = deckhouse.NewLogPrinter(kubeCl).
+					WithLeaderElectionAwarenessMode(
+						types.NamespacedName{
+							Namespace: "d8-system",
+							Name:      "deckhouse-leader-election",
+						},
+					).
+					Print(logCtx)
+
+				select {
+				case <-logCtx.Done():
+					return
+				case <-time.After(time.Second):
+				}
+			}
+		}
+	}()
+
+	err := fn(ctx)
+
+	cancel()
+	<-done
+
+	return err
+}
+
 func GetCloudConfig(ctx context.Context, kubeProvider kubernetes.KubeClientProviderWithCtx, nodeGroupName string, showDeckhouseLogs bool, apiserverHosts ...string) (string, error) {
 	var cloudData string
 
 	name := fmt.Sprintf("Waiting for %s cloud config️", nodeGroupName)
 
 	err := dhlog.RunProcess(ctx, dhlog.FromContext(ctx), name, func(ctx context.Context) error {
-		if showDeckhouseLogs {
-			ctx, cancel := context.WithCancel(ctx)
-			defer cancel()
+		return runWithDeckhouseLogPrinter(ctx, kubeProvider, showDeckhouseLogs, func(ctx context.Context) error {
+			if nodeGroupName == global.MasterNodeGroupName && len(apiserverHosts) > 0 {
+				dhlog.FromContext(ctx).InfoContext(
+					ctx,
+					fmt.Sprintf(
+						"Waiting for API server hosts %v to appear in the bootstrap Secret",
+						apiserverHosts,
+					),
+				)
+			}
 
-			go func() {
-				for {
-					select {
-					case <-ctx.Done():
-						return
-					default:
-						kubeCl, err := kubeProvider.KubeClientCtx(ctx)
-						if err != nil {
-							dhlog.FromContext(ctx).DebugContext(
-								ctx,
-								fmt.Sprintf("Could not get Kubernetes client for Deckhouse log printer: %v", err),
-							)
+			var err error
 
-							select {
-							case <-ctx.Done():
-								return
-							case <-time.After(time.Second):
-							}
+			cloudData, err = waitForCloudConfigSecret(ctx, kubeProvider, nodeGroupName, apiserverHosts, 225, time.Second)
+			if err != nil {
+				return err
+			}
 
-							continue
-						}
+			dhlog.FromContext(ctx).InfoContext(ctx, "Cloud configuration found!")
 
-						_, _ = deckhouse.NewLogPrinter(kubeCl).
-							WithLeaderElectionAwarenessMode(
-								types.NamespacedName{
-									Namespace: "d8-system",
-									Name:      "deckhouse-leader-election",
-								},
-							).
-							Print(ctx)
-					}
-				}
-			}()
-		}
-
-		if nodeGroupName == global.MasterNodeGroupName && len(apiserverHosts) > 0 {
-			dhlog.FromContext(ctx).InfoContext(
-				ctx,
-				fmt.Sprintf(
-					"Waiting for API server hosts %v to appear in the bootstrap Secret",
-					apiserverHosts,
-				),
-			)
-		}
-
-		var err error
-		cloudData, err = waitForCloudConfigSecret(ctx, kubeProvider, nodeGroupName, apiserverHosts, 225, time.Second)
-		if err != nil {
-			return err
-		}
-
-		dhlog.FromContext(ctx).InfoContext(ctx, "Cloud configuration found!")
-
-		return nil
+			return nil
+		})
 	})
 
 	return cloudData, err
+}
+
+func GetBootstrapScript(ctx context.Context, kubeProvider kubernetes.KubeClientProviderWithCtx, nodeGroupName string, showDeckhouseLogs bool, apiserverHosts ...string) ([]byte, error) {
+	var script []byte
+
+	name := fmt.Sprintf("Waiting for %s bootstrap script", nodeGroupName)
+
+	err := dhlog.RunProcess(ctx, dhlog.FromContext(ctx), name, func(ctx context.Context) error {
+		return runWithDeckhouseLogPrinter(ctx, kubeProvider, showDeckhouseLogs, func(ctx context.Context) error {
+			if nodeGroupName == global.MasterNodeGroupName && len(apiserverHosts) > 0 {
+				dhlog.FromContext(ctx).InfoContext(
+					ctx,
+					fmt.Sprintf(
+						"Waiting for API server hosts %v to appear in the bootstrap Secret",
+						apiserverHosts,
+					),
+				)
+			}
+
+			var err error
+
+			script, err = waitForBootstrapScriptSecret(ctx, kubeProvider, nodeGroupName, apiserverHosts, 225, time.Second)
+			if err != nil {
+				return err
+			}
+
+			dhlog.FromContext(ctx).InfoContext(ctx, "Bootstrap script found!")
+
+			return nil
+		})
+	})
+
+	return script, err
 }
 
 // errCreateNodeGroupTransient marks a Create/Patch failure that may succeed on retry (e.g. a

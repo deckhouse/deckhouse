@@ -33,8 +33,9 @@ type StaticDeps struct {
 
 	// LegacyMode reflects whether the SSH client uses the legacy clissh
 	// backend. Threaded into RegistryProxy for the SSH tunnel direction.
-	LegacyMode bool
-	GlobalOpts *options.GlobalOptions
+	LegacyMode            bool
+	GlobalOpts            *options.GlobalOptions
+	AdditionalMasterHosts []string
 }
 
 // NewStaticSuite assembles the checks; it opens nothing. The connection to the node is resolved
@@ -44,35 +45,103 @@ type StaticDeps struct {
 // check for exactly that, ran afterwards and was cosmetic.
 func NewStaticSuite(deps StaticDeps) preflight.Suite {
 	nodeInterface := nodeInterfaceResolver(deps.SSHProviderInitializer)
+	endpoint := endpointOf(deps.SSHProviderInitializer)
+	targets := staticHostTargets(deps.SSHProviderInitializer, deps.AdditionalMasterHosts)
 
-	built := make([]preflight.Check, 0, 11+len(nodeChecks(nodeCheckDeps{})))
-	built = append(built,
-		checks.StaticInstancesIPDuplication(deps.MetaConfig),
-		checks.SingleSSHHost(nodeInterface),
-		checks.BastionAvailability(deps.SSHProviderInitializer),
-		checks.SSHConnectivity(deps.SSHProviderInitializer),
-		checks.SSHCredential(nodeInterface, endpointOf(deps.SSHProviderInitializer)),
-		checks.SSHTunnel(deps.SSHProviderInitializer, deps.GlobalOpts),
-		checks.StaticInstancesSSHAccess(deps.MetaConfig, deps.SSHProviderInitializer),
-		checks.NodeSystemRequirements(nodeInterface, deps.InstallConfig),
-		checks.RegistryProxy(deps.MetaConfig, deps.SSHProviderInitializer, deps.LegacyMode),
-		checks.RegistryFromMaster(deps.MetaConfig, deps.SSHProviderInitializer),
-		checks.Ports(deps.SSHProviderInitializer, deps.GlobalOpts),
-		// Static only: a cloud master arrives on a disk dhctl asked the provider for, and it is
-		// empty. A static node is a machine that has been doing something else.
-		checks.StaticFreeDiskSpace(nodeInterface),
-	)
+	perHost := func(base preflight.Check, build func(int, staticHostTarget) preflight.Check) preflight.Check {
+		if len(targets) <= 1 {
+			return base
+		}
 
-	// The questions asked of the machine itself, shared with the cloud path. They declare no
-	// dependency on the SSH checks above: those stop the phase outright when they fail, because
-	// nothing here — and nothing in the bootstrap that follows — can be done over a connection
-	// that was refused.
-	built = append(built, nodeChecks(nodeCheckDeps{
+		return forAllStaticHosts(base, targets, build)
+	}
+
+	baseNodeChecks := nodeChecks(nodeCheckDeps{
 		MetaConfig:    deps.MetaConfig,
 		InstallConfig: deps.InstallConfig,
 		GlobalOpts:    deps.GlobalOpts,
 		NodeInterface: nodeInterface,
-	})...)
+	})
+
+	built := make([]preflight.Check, 0, 12+len(baseNodeChecks))
+	built = append(built,
+		checks.StaticInstancesIPDuplication(deps.MetaConfig),
+		checks.SingleSSHHost(nodeInterface, deps.AdditionalMasterHosts...),
+		checks.BastionAvailability(deps.SSHProviderInitializer),
+		checks.SSHConnectivity(deps.SSHProviderInitializer, deps.AdditionalMasterHosts...),
+		perHost(
+			checks.SSHCredential(nodeInterface, endpoint),
+			func(_ int, t staticHostTarget) preflight.Check {
+				return checks.SSHCredential(t.nodeInterface, t.endpoint)
+			},
+		),
+		perHost(
+			checks.SSHTunnel(nodeInterface, deps.GlobalOpts),
+			func(_ int, t staticHostTarget) preflight.Check {
+				return checks.SSHTunnel(t.nodeInterface, deps.GlobalOpts)
+			},
+		),
+		checks.StaticInstancesSSHAccess(deps.MetaConfig, deps.SSHProviderInitializer),
+		perHost(
+			checks.NodeSystemRequirements(nodeInterface, deps.InstallConfig),
+			func(_ int, t staticHostTarget) preflight.Check {
+				return checks.NodeSystemRequirements(t.nodeInterface, deps.InstallConfig)
+			},
+		),
+		perHost(
+			checks.RegistryProxy(deps.MetaConfig, nodeInterface, deps.LegacyMode),
+			func(_ int, t staticHostTarget) preflight.Check {
+				return checks.RegistryProxy(deps.MetaConfig, t.nodeInterface, deps.LegacyMode)
+			},
+		),
+		perHost(
+			checks.RegistryFromMaster(deps.MetaConfig, nodeInterface),
+			func(_ int, t staticHostTarget) preflight.Check {
+				return checks.RegistryFromMaster(deps.MetaConfig, t.nodeInterface)
+			},
+		),
+		perHost(
+			checks.Ports(nodeInterface, deps.GlobalOpts),
+			func(_ int, t staticHostTarget) preflight.Check {
+				return checks.Ports(t.nodeInterface, deps.GlobalOpts)
+			},
+		),
+		// Static only: a cloud master arrives on a disk dhctl asked the provider for, and it is
+		// empty. A static node is a machine that has been doing something else.
+		perHost(
+			checks.StaticFreeDiskSpace(nodeInterface),
+			func(_ int, t staticHostTarget) preflight.Check {
+				return checks.StaticFreeDiskSpace(t.nodeInterface)
+			},
+		),
+	)
+
+	if len(targets) <= 1 {
+		built = append(built, baseNodeChecks...)
+		return preflight.NewSuite(built...)
+	}
+
+	perTargetNodeChecks := make([][]preflight.Check, len(targets))
+	for i, target := range targets {
+		perTargetNodeChecks[i] = nodeChecks(nodeCheckDeps{
+			MetaConfig:    deps.MetaConfig,
+			InstallConfig: deps.InstallConfig,
+			GlobalOpts:    deps.GlobalOpts,
+			NodeInterface: target.nodeInterface,
+		})
+	}
+
+	for idx, base := range baseNodeChecks {
+		if base.Name == checks.NodeHostnameCheckName {
+			built = append(built, multiHostNodeHostnameCheck(base, targets))
+			continue
+		}
+
+		checkIdx := idx
+		built = append(built, forAllStaticHosts(base, targets, func(targetIdx int, _ staticHostTarget) preflight.Check {
+			return perTargetNodeChecks[targetIdx][checkIdx]
+		}))
+	}
 
 	return preflight.NewSuite(built...)
 }

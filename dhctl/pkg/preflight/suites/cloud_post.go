@@ -66,7 +66,7 @@ func NewPostCloudSuite(deps PostCloudDeps) preflight.Suite {
 		// and carries the wait for the machine to boot, so this one no longer probes it itself.
 		checks.CloudAPIAccess(deps.MetaConfig, deps.SSHProviderInitializer, endpointOf(deps.SSHProviderInitializer)).
 			After(checks.SSHCredentialCheckName),
-		checks.RegistryFromMaster(deps.MetaConfig, deps.SSHProviderInitializer),
+		checks.RegistryFromMaster(deps.MetaConfig, nodeInterface),
 		checks.NodeSystemRequirements(nodeInterface, deps.InstallConfig),
 		checks.CloudKubeDataDevice(deps.KubeDataDevicePath, nodeInterface),
 		checks.ImmutableAPIReachable(deps.MasterAPIEndpoint),

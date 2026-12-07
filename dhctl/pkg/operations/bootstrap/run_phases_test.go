@@ -23,6 +23,7 @@ import (
 	"slices"
 	"testing"
 
+	sshconfig "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg/ssh/config"
 	"github.com/stretchr/testify/require"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
@@ -30,6 +31,7 @@ import (
 	"github.com/deckhouse/deckhouse/dhctl/pkg/immutable"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/operations/phases"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/state"
+	"github.com/deckhouse/deckhouse/dhctl/pkg/system/providerinitializer"
 	utilcache "github.com/deckhouse/deckhouse/dhctl/pkg/util/cache"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/util/input"
 )
@@ -132,7 +134,7 @@ func recordingPhaseFuncs(pec *recordingPEC, failOn phases.OperationPhase, failEr
 
 func declaredPhases(clusterType string) []phases.OperationPhase {
 	declared := make([]phases.OperationPhase, 0)
-	for _, n := range phases.PhasesFor(phases.OperationBootstrap, phaseClusterConfig(bootstrappedMetaConfig(clusterType), false)) {
+	for _, n := range phases.PhasesFor(phases.OperationBootstrap, phaseClusterConfig(bootstrappedMetaConfig(clusterType), false, false)) {
 		declared = append(declared, n.Phase)
 	}
 	return declared
@@ -514,7 +516,7 @@ func TestRunPhases_RestrictionIsReadableFromInsidePreparation(t *testing.T) {
 		// Stands in for the point bootstrapPreparation reaches once the config is loaded: the
 		// cluster type is known, and nothing past this line has run yet.
 		phases.PreparationPhase: {run: func(_ context.Context, bctx *bootstrapContext) error {
-			return refuseIfExcluded(bctx.only, phaseClusterConfig(bootstrappedMetaConfig("Static"), false))
+			return refuseIfExcluded(bctx.only, phaseClusterConfig(bootstrappedMetaConfig("Static"), false, false))
 		}},
 	}, phases.BaseInfraPhase)
 
@@ -743,7 +745,7 @@ func TestFirstMasterIsDeclaredForAnImmutableStaticCluster(t *testing.T) {
 		require.NoError(t, err)
 
 		out := make([]phases.OperationPhase, 0)
-		for _, n := range phases.PhasesFor(phases.OperationBootstrap, phaseClusterConfig(metaConfig, immutableMaster)) {
+		for _, n := range phases.PhasesFor(phases.OperationBootstrap, phaseClusterConfig(metaConfig, immutableMaster, false)) {
 			out = append(out, n.Phase)
 		}
 		return out
@@ -804,5 +806,36 @@ func TestRunPhases_ImmutableStaticInstallsTheOtherMastersInTheNamedPhase(t *test
 	require.ErrorContains(t, err, string(phases.InstallAdditionalMastersAndStaticNodes))
 	require.Equal(t, []phases.OperationPhase{phases.PreparationPhase}, skippedPEC.phasesOf("run"),
 		"the refusal lands before anything is configured")
+	require.Empty(t, skippedPEC.phasesOf("complete"))
+}
+
+func TestRunPhases_ClassicStaticMultiMasterIncludesAndProtectsAdditionalMastersPhase(t *testing.T) {
+	t.Parallel()
+
+	multiStaticFixture := func() (*ClusterBootstrapper, *bootstrapContext, *recordingPEC) {
+		b, bctx, pec := runPhasesFixture("Static", -1)
+		b.SSHProviderInitializer = providerinitializer.NewSSHProviderInitializer(nil, &sshconfig.ConnectionConfig{
+			Config: &sshconfig.Config{User: "ubuntu"},
+			Hosts: []sshconfig.Host{
+				{Host: "10.0.0.1"},
+				{Host: "10.0.0.2"},
+				{Host: "10.0.0.3"},
+			},
+		})
+
+		return b, bctx, pec
+	}
+
+	b, bctx, pec := multiStaticFixture()
+	require.NoError(t, b.runPhases(t.Context(), bctx, recordingPhaseFuncs(pec, "", nil), wholeTree))
+	require.Contains(t, pec.phasesOf("run"), phases.InstallAdditionalMastersAndStaticNodes)
+
+	skipped, skippedCtx, skippedPEC := multiStaticFixture()
+	skipped.Options.Bootstrap.SkipPhases = []string{string(phases.InstallAdditionalMastersAndStaticNodes)}
+
+	err := skipped.runPhases(t.Context(), skippedCtx, recordingPhaseFuncs(skippedPEC, "", nil), wholeTree)
+	require.ErrorContains(t, err, "--skip-phase")
+	require.ErrorContains(t, err, string(phases.InstallAdditionalMastersAndStaticNodes))
+	require.Equal(t, []phases.OperationPhase{phases.PreparationPhase}, skippedPEC.phasesOf("run"))
 	require.Empty(t, skippedPEC.phasesOf("complete"))
 }

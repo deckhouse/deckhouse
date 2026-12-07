@@ -26,11 +26,14 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	libcon "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg"
 	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg/ssh"
 	sshconfig "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg/ssh/config"
+	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg/ssh/session"
 	sshutils "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg/ssh/utils"
+	"github.com/name212/govalue"
 
 	preflight "github.com/deckhouse/deckhouse/dhctl/pkg/preflight"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/system/helper"
@@ -143,15 +146,31 @@ func EndpointOfConfig(connectionConfig *sshconfig.ConnectionConfig) EndpointFunc
 			return ""
 		}
 
+		return EndpointOfHost(connectionConfig, connectionConfig.Hosts[0].Host)()
+	}
+}
+
+func EndpointOfHost(connectionConfig *sshconfig.ConnectionConfig, host string) EndpointFunc {
+	return func() string {
+		if host == "" {
+			return ""
+		}
+
+		if connectionConfig == nil || connectionConfig.Config == nil {
+			return host
+		}
+
 		cfg := connectionConfig.Config
-		host := connectionConfig.Hosts[0].Host
+
+		formatted := host
 		if cfg.Port != nil {
-			host = net.JoinHostPort(host, strconv.Itoa(*cfg.Port))
+			formatted = net.JoinHostPort(formatted, strconv.Itoa(*cfg.Port))
 		}
 		if cfg.User != "" {
-			return cfg.User + "@" + host
+			return cfg.User + "@" + formatted
 		}
-		return host
+
+		return formatted
 	}
 }
 
@@ -251,14 +270,6 @@ func FixedNodeInterface(nodeInterface libcon.Interface) NodeInterfaceFunc {
 // nodeCommandRunner is the part of libcon.Interface the on-node checks use.
 type nodeCommandRunner = libcon.Interface
 
-// nodeInterfaceResolverFor defers the connection to the moment a check runs. It is the same
-// deferral the suites apply, available to a check that holds the initializer itself.
-func nodeInterfaceResolverFor(initializer *providerinitializer.SSHProviderInitializer) NodeInterfaceFunc {
-	return func(ctx context.Context) (libcon.Interface, error) {
-		return ResolveNodeInterface(ctx, initializer)
-	}
-}
-
 // ErrNodeConnectionGone is what every node check gets when the connection they all share has been
 // torn down. It is a cause of its own, and naming it is what keeps one broken connection from
 // being reported as two dozen unrelated findings.
@@ -296,12 +307,124 @@ func ResolveNodeInterface(ctx context.Context, initializer *providerinitializer.
 	return nodeInterface, nil
 }
 
+func CollectUniqueHosts(configHosts []sshconfig.Host, additionalHosts []string) []string {
+	seen := make(map[string]struct{}, len(configHosts)+len(additionalHosts))
+	hosts := make([]string, 0, len(configHosts)+len(additionalHosts))
+
+	add := func(raw string) {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return
+		}
+
+		if _, ok := seen[trimmed]; ok {
+			return
+		}
+
+		seen[trimmed] = struct{}{}
+		hosts = append(hosts, trimmed)
+	}
+
+	for _, h := range configHosts {
+		add(h.Host)
+	}
+
+	for _, h := range additionalHosts {
+		add(h)
+	}
+
+	return hosts
+}
+
+func ResolveStandaloneNodeInterface(
+	ctx context.Context,
+	initializer *providerinitializer.SSHProviderInitializer,
+	key string,
+	host string,
+) (libcon.Interface, error) {
+	sshProvider, err := initializer.GetSSHProvider(ctx)
+	if err != nil || govalue.Nil(sshProvider) {
+		return nil, nodeConnectionFailureForHost(initializer.GetConfig(), host, err)
+	}
+
+	standaloneProvider, ok := sshProvider.(libcon.StandaloneClientProvider)
+	if !ok {
+		return nil, nodeConnectionFailureForHost(initializer.GetConfig(), host, errors.New("SSH provider does not support standalone clients"))
+	}
+
+	cfg := initializer.GetConfig()
+	sess := session.NewSession(session.Input{
+		AvailableHosts: []session.Host{{Host: host, Name: host}},
+	})
+
+	client, err := standaloneProvider.StandaloneClientFor(
+		ctx,
+		key,
+		sess,
+		nil,
+		libcon.SSHClientWithSetFromDefaultsIfNeeded(),
+	)
+	if err != nil {
+		return nil, nodeConnectionFailureForHost(cfg, host, err)
+	}
+
+	if client == nil || !client.Live() {
+		failure := noConnection(EndpointOfHost(cfg, host)(), ErrNodeConnectionGone)
+
+		var f *preflight.Failure
+		if errors.As(failure, &f) {
+			f.Observed = "the connection was working earlier in this phase and is closed now"
+		}
+
+		return nil, failure
+	}
+
+	return ssh.NewNodeInterfaceWrapper(client, initializer.GetSettings()), nil
+}
+
+func StopStandaloneClients(
+	ctx context.Context,
+	initializer *providerinitializer.SSHProviderInitializer,
+	keys []string,
+) {
+	if initializer == nil || len(keys) == 0 {
+		return
+	}
+
+	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+
+	sshProvider, err := initializer.GetSSHProvider(stopCtx)
+	if err != nil || govalue.Nil(sshProvider) {
+		return
+	}
+
+	standaloneProvider, ok := sshProvider.(libcon.StandaloneClientProvider)
+	if !ok {
+		return
+	}
+
+	for _, key := range keys {
+		if key != "" {
+			standaloneProvider.StopStandaloneClientFor(stopCtx, key)
+		}
+	}
+}
+
 type sshViaBastionFailure struct{ *preflight.Failure }
 
 func (f *sshViaBastionFailure) Unwrap() error { return f.Failure }
 
 func nodeConnectionFailure(cfg *sshconfig.ConnectionConfig, err error) error {
+	return nodeConnectionFailureForHost(cfg, "", err)
+}
+
+func nodeConnectionFailureForHost(cfg *sshconfig.ConnectionConfig, host string, err error) error {
 	label := EndpointOfConfig(cfg)()
+	if host != "" {
+		label = EndpointOfHost(cfg, host)()
+	}
+
 	if cfg == nil || !bastionConfigured(cfg.Config) || errors.Is(err, sshutils.ErrSSHCredentials) || !sshNeverConnected(err) {
 		return noConnection(label, err)
 	}
