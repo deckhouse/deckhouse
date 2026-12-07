@@ -37,7 +37,7 @@ import:
   before: setup
 secrets:
 - id: GOPROXY
-  value: {{ .GOPROXY }}
+  env: GOPROXY
 shell:
   beforeInstall:
   - pm install git binutils

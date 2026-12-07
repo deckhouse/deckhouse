@@ -43,7 +43,6 @@ build:
 {{- $_ := set $context "ModuleName" "website-docs" }}
 {{- $_ := set $context "ImageName" "builder" }}
 {{- $_ := set $context "ModulePath" "../../" }}
-{{- $_ := set $context "GOPROXY" "https://proxy.golang.org/" }}
 {{ tpl (.Files.Get "werf-docs-builder.inc.yaml") $context }}
 ---
 {{ tpl (.Files.Get "werf-web-router.inc.yaml") $ }}

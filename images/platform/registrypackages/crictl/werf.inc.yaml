@@ -76,7 +76,7 @@ mount:
   to: /src/cri-tools/build
 secrets:
 - id: GOPROXY
-  value: {{ $.GOPROXY }}
+  env: GOPROXY
 shell:
   setup:
   - export GOPROXY=$(cat /run/secrets/GOPROXY)

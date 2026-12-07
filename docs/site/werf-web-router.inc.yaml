@@ -2,12 +2,15 @@ image: web-router-artifact
 from: {{ index $.Images "builder/distroless" }}
 mount:
 {{ include "mount points for golang builds" . }}
+secrets:
+- id: GOPROXY
+  env: GOPROXY
 shell:
   beforeInstall:
   - pm install golang
   install:
   - cd /go/src/app
-  - go mod download
+  - GOPROXY=$(cat /run/secrets/GOPROXY) go mod download
   setup:
   - cd /go/src/app
   - go build -ldflags "-w -s" -v -o /go/src/app/server /go/src/app/cmd/v-router

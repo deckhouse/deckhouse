@@ -5,7 +5,6 @@ config:
       - /CI_.+/
       - /REPO_MCM_.+/
       - SOURCE_REPO
-      - GOPROXY
       - CLOUD_PROVIDERS_SOURCE_REPO
       - DISTRO_PACKAGES_PROXY
       - CARGO_PROXY
@@ -35,9 +34,9 @@ config:
       - WERF_VAULT_AUTH_ROLE
       - WERF_VAULT_AUTH_JWT
       - WERF_SIGN_KEY
+      - GOPROXY
     allowValueIds:
       - SOURCE_REPO
-      - GOPROXY
       - CLOUD_PROVIDERS_SOURCE_REPO
       - CARGO_PROXY
       - DECKHOUSE_PRIVATE_REPO

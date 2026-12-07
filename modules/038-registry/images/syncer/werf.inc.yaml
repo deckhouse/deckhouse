@@ -20,7 +20,7 @@ mount:
 {{ include "mount points for golang builds" . }}
 secrets:
   - id: GOPROXY
-    value: "{{ $.GOPROXY }}"
+    env: GOPROXY
 shell:
   install:
     - cd /app
@@ -65,7 +65,7 @@ git:
         - Taskfile.fuzz.yml
 secrets:
   - id: GOPROXY
-    value: {{ $.GOPROXY }}
+    env: GOPROXY
 shell:
   install:
     - cd /app

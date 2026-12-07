@@ -30,7 +30,7 @@ import:
 from: {{ index $.Images "builder/golang" }}
 secrets:
 - id: GOPROXY
-  value: {{ .GOPROXY }}
+  env: GOPROXY
 shell:
   install:
   - cd /src

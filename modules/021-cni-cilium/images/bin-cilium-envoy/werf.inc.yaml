@@ -112,7 +112,7 @@ mount:
 {{- end }}
 secrets:
 - id: GOPROXY
-  value: {{ .GOPROXY }}
+  env: GOPROXY
 {{- if $buildWithPreparedCacheAndDeps }}
 - id: DECKHOUSE_PRIVATE_REPO
   value: {{ .DECKHOUSE_PRIVATE_REPO }}

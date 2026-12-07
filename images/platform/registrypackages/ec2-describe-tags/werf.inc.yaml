@@ -45,7 +45,7 @@ mount:
 {{ include "mount points for golang builds" . }}
 secrets:
 - id: GOPROXY
-  value: {{ .GOPROXY }}
+  env: GOPROXY
 shell:
   setup:
     - cd /src/go-ec2-describe-tags

@@ -13,7 +13,7 @@ git:
     install: ['**/*']
 secrets:
 - id: GOPROXY
-  value: {{ .GOPROXY }}
+  env: GOPROXY
 shell:
   beforeInstall:
   - pm install git ssh-static coreutils

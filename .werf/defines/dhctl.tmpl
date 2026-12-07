@@ -23,7 +23,6 @@ git:
 
 # dhctl artifact
 # . is dict with keys:
-#   GOPROXY - GOPROXY env
 #   CI_COMMIT_TAG - CI_COMMIT_TAG env
 {{- define "dhctl_artifact" }}
 {{- $context := . -}}
@@ -50,7 +49,7 @@ mount:
 {{ include "mount points for golang builds" . }}
 secrets:
 - id: GOPROXY
-  value: {{ .GOPROXY }}
+  env: GOPROXY
 {{ include "secret for private go modules" . }}
 shell:
   install:

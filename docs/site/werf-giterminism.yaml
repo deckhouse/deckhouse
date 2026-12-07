@@ -7,8 +7,7 @@ config:
       allowBranch: true
   secrets:
     # The token for the private npm registry of the header stage
-    # (.werf/defines/npm-private-registry.tmpl).
+    # (.werf/defines/npm-private-registry.tmpl) and Go proxy credentials.
     allowEnvVariables:
     - CI_JOB_TOKEN
-    allowValueIds:
     - GOPROXY

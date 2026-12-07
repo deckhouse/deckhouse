@@ -57,7 +57,7 @@ mount:
 {{ include "mount points for golang builds" . }}
 secrets:
 - id: GOPROXY
-  value: {{ .GOPROXY }}
+  env: GOPROXY
 shell:
   install:
   - export GOROOT=/usr/local/go GOPATH=/go

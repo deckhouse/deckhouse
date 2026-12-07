@@ -71,7 +71,7 @@ secrets:
 - id: SOURCE_REPO
   value: {{ .SOURCE_REPO }}
 - id: GOPROXY
-  value: {{ .GOPROXY }}
+  env: GOPROXY
 shell:
   beforeInstall:
   {{- include "alt packages proxy" . | nindent 2 }}

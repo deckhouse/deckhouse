@@ -16,7 +16,7 @@ git:
         - Taskfile.fuzz.yml
 secrets:
   - id: GOPROXY
-    value: {{ $.GOPROXY }}
+    env: GOPROXY
 shell:
   install:
     - cd /src/go_lib/registry

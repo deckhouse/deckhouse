@@ -109,7 +109,7 @@ mount:
   to: /src/_output/local/go
 secrets:
 - id: GOPROXY
-  value: {{ $.GOPROXY }}
+  env: GOPROXY
 shell:
   install:
   - export GOPROXY=$(cat /run/secrets/GOPROXY) GO_VERSION=${GOLANG_VERSION} GOWORK=off

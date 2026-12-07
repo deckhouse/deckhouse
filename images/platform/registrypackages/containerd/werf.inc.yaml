@@ -80,7 +80,7 @@ mount:
   {{ include "mount points for golang builds" $ }}
 secrets:
 - id: GOPROXY
-  value: {{ $.GOPROXY }}
+  env: GOPROXY
 shell:
   beforeInstall:
   - pm install libseccomp-static git pkgconf
@@ -191,7 +191,7 @@ mount:
 {{ include "mount points for golang builds" $ }}
 secrets:
 - id: GOPROXY
-  value: {{ $.GOPROXY }}
+  env: GOPROXY
 {{- if $is_v2 }}
 {{ include "secret for private go modules" $ }}
 {{- end }}
@@ -242,7 +242,7 @@ import:
   before: install
 secrets:
 - id: GOPROXY
-  value: {{ $.GOPROXY }}
+  env: GOPROXY
 shell:
   install:
   - export GOPROXY=$(cat /run/secrets/GOPROXY)

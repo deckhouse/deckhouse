@@ -154,7 +154,7 @@ import:
 {{ end }}
 secrets:
 - id: GOPROXY
-  value: {{ .GOPROXY }}
+  env: GOPROXY
 shell:
   install:
   - cd /src
