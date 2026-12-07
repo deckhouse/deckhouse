@@ -24,14 +24,32 @@ astra_mic_unit_changed() {
 systemd_reload_needed=no
 bb-event-on 'bb-sync-file-changed' astra_mic_unit_changed
 
-services=(kubelet)
-{{- if or (eq .cri "Containerd") (eq .cri "ContainerdV2") }}
-services+=(containerd-deckhouse)
-{{- end }}
-for service in "${services[@]}"; do
+# On Astra 1.8.3 and 1.8.5, systemd caps the service integrity level at the
+# drop-in file's level, which can be 0. Only enable the label on tested releases.
+astra_version=""
+if [[ -r /etc/astra_version ]]; then
+  astra_version="$(< /etc/astra_version)"
+fi
+
+for service in kubelet containerd-deckhouse; do
   drop_in_dir="/etc/systemd/system/${service}.service.d"
   drop_in="${drop_in_dir}/20-deckhouse-astra-mic.conf"
   restart_flag="${service%-deckhouse}-need-restart"
+
+  if [[ "$astra_version" != 1.8.7 ]]; then
+    if [[ -e "$drop_in" || -L "$drop_in" ]]; then
+      rm -f -- "$drop_in" || exit 1
+      astra_mic_unit_changed
+    fi
+    continue
+  fi
+
+  {{- if not (or (eq .cri "Containerd") (eq .cri "ContainerdV2")) }}
+  if [[ "$service" == containerd-deckhouse ]]; then
+    continue
+  fi
+  {{- end }}
+
   mkdir -p "$drop_in_dir"
   # Astra 1.8.7 accepts this label with MIC disabled and can lower the effective level.
   bb-sync-file "$drop_in" - <<'EOF'
