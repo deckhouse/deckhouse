@@ -124,6 +124,13 @@ func TestRenderIgnoresRoutesAndBackends(t *testing.T) {
 				Endpoint: registryv1alpha1.Endpoint{Host: "registry.deckhouse.io", Path: "/deckhouse/ee"},
 			}},
 		},
+		// The controller stamps every layout once per Managed period, and the upgrade that
+		// brings the stamp does it on every node at once.
+		"the layout is stamped for another configuration": {
+			Cache:     cachedLayout().Cache,
+			Backends:  cachedLayout().Backends,
+			ConfigUID: "registry-config-current",
+		},
 	}
 
 	for name, spec := range variants {

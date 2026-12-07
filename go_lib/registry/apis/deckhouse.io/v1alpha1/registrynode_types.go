@@ -69,6 +69,23 @@ type RegistryNodeSpec struct {
 	// the backends, it would be asked for tags it does not serve and its 404 relayed as final.
 	// +optional
 	PrimaryMirror *PrimaryMirror `json:"primaryMirror,omitempty"`
+
+	// ConfigUID is the uid of the RegistryConfig this layout was compiled from. The agent does not
+	// route by it and ignores it.
+	//
+	// It exists so that the spec changes with every period the module manages the pull path. The
+	// RegistryConfig is rendered only while the module manages it, so leaving Managed removes it and
+	// coming back creates a new one with a new uid. RegistryNodes outlive that gap, and so does the
+	// status the last agents wrote into them: reconciled, at the generation they were given. On
+	// return the controller usually compiles the same layout again, which alone would change nothing
+	// and leave that status matching — and the hook publishing the in-cluster address takes it for
+	// the agents of the new period, which bashible has not installed yet. Stamping the uid bumps the
+	// generation of every leftover object instead, so only an agent that applies the new spec can
+	// report it.
+	//
+	// Empty on an object written before the field existed, and never current.
+	// +optional
+	ConfigUID string `json:"configUID,omitempty"`
 }
 
 // PrimaryMirror is a RegistryMirror as laid out for one node.

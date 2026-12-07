@@ -185,7 +185,8 @@ func stateMessage(image *registryimagev1alpha1.IndexedImage) string {
 	case registryimagev1alpha1.ImageCorrupted:
 		return "Blobs that do not match their digests: " + strings.Join(image.CorruptedBlobs, ", ") + "."
 	case registryimagev1alpha1.ImageIncomplete:
-		return fmt.Sprintf("%d blobs the image names are not in the store.", image.MissingBlobs)
+		return fmt.Sprintf("%d blobs the image names cannot be served from its repository: "+
+			"not in the store, or linked only into another repository.", image.MissingBlobs)
 	}
 	return ""
 }

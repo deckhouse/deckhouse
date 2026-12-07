@@ -25,26 +25,39 @@ spec:
   {{- with .primary }}
   primary:
     {{- with .upstream }}
+    {{- /*
+      The path, the authority and the mirrors are rendered even when empty, and that is not tidiness.
+
+      The release applies this object server-side, and a server-side apply removes only what the
+      release itself set before. A field somebody else set — `kubectl patch` or `kubectl apply` by
+      an administrator, which the CRD's description invites while the operator is down — is left
+      alone unless the release sets it too. So a field rendered only when it has a value is a field a
+      hand edit keeps for good: a `ca` patched in for one registry stays after the configuration goes
+      back to another registry with no authority of its own, every probe of that one fails against the
+      wrong authority, and the controller holds the patched registry while the configuration names
+      another. Rendered empty, the field is the release's, and an apply resets it.
+
+      The mirrors as a whole: the list is atomic, so whoever sets it sets all of it.
+
+      The credentials likewise, all three keys whenever there are any, so that an `auth` patched in
+      beside a username and password, which it would take precedence over, is reset too. But no `auth`
+      at all for an anonymous upstream: `password` and `auth` are sensitive, and the API server masks a
+      sensitive field that is present, empty or not, as `<omitted>` for a reader without
+      `registryconfigs/sensitive`, which would then see credentials where there are none.
+    */}}
     upstream:
       scheme: {{ .scheme | default "HTTPS" | quote }}
       host: {{ .host | quote }}
-      {{- with .path }}
-      path: {{ . | quote }}
-      {{- end }}
-      {{- with .ca }}
-      ca: {{ . | quote }}
-      {{- end }}
+      path: {{ .path | default "" | quote }}
+      ca: {{ .ca | default "" | quote }}
       {{- with .auth }}
       auth:
-        {{- with .username }}
-        username: {{ . | quote }}
-        {{- end }}
-        {{- with .password }}
-        password: {{ . | quote }}
-        {{- end }}
-        {{- with .auth }}
-        auth: {{ . | quote }}
-        {{- end }}
+        username: {{ .username | default "" | quote }}
+        password: {{ .password | default "" | quote }}
+        auth: {{ .auth | default "" | quote }}
+      {{- end }}
+      {{- if not .mirrors }}
+      mirrors: []
       {{- end }}
       {{- with .mirrors }}
       mirrors:

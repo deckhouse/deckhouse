@@ -25,10 +25,14 @@ package hooks
 import (
 	"encoding/base64"
 	"fmt"
+	"strings"
 
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
+	"github.com/tidwall/gjson"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	registryv1alpha1 "github.com/deckhouse/deckhouse/go_lib/registry/apis/deckhouse.io/v1alpha1"
 	. "github.com/deckhouse/deckhouse/testing/hooks"
 )
 
@@ -318,6 +322,207 @@ spec:
 		})
 	})
 
+	// The registry module holds Harbor: dev-registry is configured but did not pass its probe, so every
+	// node pulls from Harbor with the robot's credentials, and the node agent authenticates to nothing
+	// else. Described by the configuration, the cluster would render every image onto dev-registry,
+	// which the agents pass through without credentials.
+	Context("the registry module holds an upstream other than the configured one", func() {
+		BeforeEach(func() {
+			f.BindingContexts.Set(f.KubeStateSet(stateDeckhouseRegistrySecret +
+				heldRegistryConfigState(`
+    upstream:
+      scheme: HTTPS
+      host: dev-registry.deckhouse.io
+      path: /sys/deckhouse-oss
+      auth:
+        username: license-token
+        password: dh-test-secret-0123456789abcdef`, (&registryv1alpha1.Auth{Auth: harborRobot}).AuthDigest()) +
+				resolvedAuthState(harborRobot)))
+			f.RunHook()
+		})
+
+		It("describes the upstream in effect, with its credentials and authority", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet("global.modulesImages.registry.address").String()).To(Equal("harbor.example.com"))
+			Expect(f.ValuesGet("global.modulesImages.registry.path").String()).To(Equal("/deckhouse/sys/deckhouse-oss"))
+			Expect(f.ValuesGet("global.modulesImages.registry.base").String()).To(Equal("harbor.example.com/deckhouse/sys/deckhouse-oss"))
+			Expect(f.ValuesGet("global.modulesImages.registry.scheme").String()).To(Equal("https"))
+			Expect(f.ValuesGet("global.modulesImages.registry.CA").String()).To(Equal("HARBOR-CA"))
+
+			raw, err := base64.StdEncoding.DecodeString(f.ValuesGet("global.modulesImages.registry.dockercfg").String())
+			Expect(err).ShouldNot(HaveOccurred())
+			Expect(gjson.GetBytes(raw, `auths.harbor\.example\.com.auth`).String()).To(Equal(harborRobot),
+				"keyed by the host the references name, with the credentials the nodes use: %s", raw)
+		})
+	})
+
+	// Air-gap asked for while the controller still holds the upstream being removed: that upstream is
+	// not where the user is sending the cluster, so there is nothing to describe it by.
+	Context("the registry module is asked for air-gap and still holds the upstream", func() {
+		BeforeEach(func() {
+			f.BindingContexts.Set(f.KubeStateSet(stateDeckhouseRegistrySecret +
+				heldRegistryConfigState("", (&registryv1alpha1.Auth{Auth: harborRobot}).AuthDigest()) +
+				resolvedAuthState(harborRobot)))
+			f.RunHook()
+		})
+
+		It("keeps the registry the secret describes", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet("global.modulesImages.registry.base").String()).To(Equal("registry.test.com/deckhouse"))
+		})
+	})
+
+	// While the registry module leaves the pull path, its drain decides the registry and writes it into
+	// `deckhouse-registry`, so that secret describes the cluster: not the configuration, which names an
+	// upstream the drain may not have left for yet.
+	Context("the registry module is leaving the pull path", func() {
+		BeforeEach(func() {
+			f.BindingContexts.Set(f.KubeStateSet(stateDeckhouseRegistrySecret +
+				"\n---\n" + stateRegistryConfigResource + drainMarkerState()))
+			f.RunHook()
+		})
+
+		It("keeps the registry the secret describes", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet("global.modulesImages.registry.base").String()).To(Equal("registry.test.com/deckhouse"))
+			Expect(f.ValuesGet("global.modulesImages.registry.CA").String()).To(Equal("CACACA"))
+			Expect(f.ValuesGet("global.modulesImages.registry.dockercfg").String()).To(Equal("eHl6Cg=="))
+		})
+	})
+
+	// The drain waits for the configured upstream to pass the module's check, while the controller holds
+	// Harbor. The secret still names the in-cluster address the module keeps serving, and that is what
+	// describes the cluster: not Harbor, which the drain does not leave for, although outside a drain the
+	// held upstream is what the cluster is described by.
+	Context("the registry module is leaving the pull path and its drain waits for the upstream", func() {
+		BeforeEach(func() {
+			f.BindingContexts.Set(f.KubeStateSet(inClusterRegistrySecretState +
+				heldRegistryConfigState(`
+    upstream:
+      scheme: HTTPS
+      host: dev-registry.deckhouse.io
+      path: /sys/deckhouse-oss
+      auth:
+        username: license-token
+        password: dh-test-secret-0123456789abcdef`, (&registryv1alpha1.Auth{Auth: harborRobot}).AuthDigest()) +
+				resolvedAuthState(harborRobot) + drainMarkerState()))
+			f.RunHook()
+		})
+
+		It("describes the in-cluster registry the secret names", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet("global.modulesImages.registry.base").String()).
+				To(Equal("registry.d8-system.svc:5001/system/deckhouse"))
+			Expect(f.ValuesGet("global.modulesImages.registry.address").String()).To(Equal("registry.d8-system.svc:5001"))
+
+			raw, err := base64.StdEncoding.DecodeString(f.ValuesGet("global.modulesImages.registry.dockercfg").String())
+			Expect(err).ShouldNot(HaveOccurred())
+			Expect(string(raw)).To(MatchJSON(`{"auths":{"registry.d8-system.svc:5001":{}}}`))
+		})
+	})
+
+	// A drain secret as earlier builds wrote it: the configuration with its credentials in the record,
+	// and a destination beside it. Only that the secret is there is read; the destination is not taken.
+	Context("the registry module is leaving the pull path with a drain record of an earlier build", func() {
+		BeforeEach(func() {
+			f.BindingContexts.Set(f.KubeStateSet(stateDeckhouseRegistrySecret +
+				"\n---\n" + stateRegistryConfigResource + resolvedAuthState(harborRobot) +
+				earlierDrainRecordState(map[string]string{
+					"address":           "harbor.example.com",
+					"path":              "/deckhouse/sys/deckhouse-oss",
+					"scheme":            "https",
+					"ca":                "HARBOR-CA",
+					".dockerconfigjson": `{"auths":{"harbor.example.com":{"auth":"` + harborRobot + `"}}}`,
+				})))
+			f.RunHook()
+		})
+
+		It("keeps the registry the secret describes", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet("global.modulesImages.registry.base").String()).To(Equal("registry.test.com/deckhouse"))
+			Expect(f.ValuesGet("global.modulesImages.registry.CA").String()).To(Equal("CACACA"))
+		})
+	})
+
+	// The registry module was disabled mid-drain: the release took its configuration away, and its hooks
+	// stopped before they removed the marker. The marker is no reason to treat the cluster differently.
+	Context("a drain marker outlived the registry module", func() {
+		BeforeEach(func() {
+			f.BindingContexts.Set(f.KubeStateSet(stateDeckhouseRegistrySecret +
+				earlierDrainRecordState(map[string]string{
+					"address":           "harbor.example.com",
+					"path":              "/deckhouse/sys/deckhouse-oss",
+					"scheme":            "https",
+					".dockerconfigjson": `{"auths":{"harbor.example.com":{"auth":"` + harborRobot + `"}}}`,
+				})))
+			f.RunHook()
+		})
+
+		It("keeps the registry the secret describes", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet("global.modulesImages.registry.base").String()).To(Equal("registry.test.com/deckhouse"))
+		})
+	})
+
+	// An air-gapped cluster leaving the pull path has nowhere to go.
+	Context("the registry module is leaving the pull path with nowhere to go", func() {
+		BeforeEach(func() {
+			f.BindingContexts.Set(f.KubeStateSet(stateDeckhouseRegistrySecret + `
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: RegistryConfig
+metadata:
+  name: registry
+spec:
+  mode: Managed
+  storage:
+    cache: true
+` + drainMarkerState()))
+			f.RunHook()
+		})
+
+		It("keeps the registry the secret describes", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet("global.modulesImages.registry.base").String()).To(Equal("registry.test.com/deckhouse"))
+		})
+	})
+
+	// Old destination keys in the drain secret, and the configuration with its credentials in its record,
+	// never reach the snapshot: the filter keeps the name alone.
+	Context("the drain marker's filter", func() {
+		It("keeps the name and nothing else", func() {
+			obj := &unstructured.Unstructured{Object: map[string]interface{}{
+				"apiVersion": "v1",
+				"kind":       "Secret",
+				"metadata":   map[string]interface{}{"name": "registry-drain", "namespace": "d8-system"},
+				"data": map[string]interface{}{
+					"record":            base64.StdEncoding.EncodeToString([]byte(earlierDrainRecord)),
+					".dockerconfigjson": base64.StdEncoding.EncodeToString([]byte(`{"auths":{"harbor.example.com":{"auth":"` + harborRobot + `"}}}`)),
+				},
+			}}
+
+			got, err := applyDrainMarkerFilter(obj)
+			Expect(err).ShouldNot(HaveOccurred())
+			Expect(got).To(Equal("registry-drain"))
+		})
+	})
+
+	// The published address still answers first: a drain withdraws it on its first pass, and until the
+	// release has removed it, references keep naming the in-cluster registry the module still serves.
+	Context("the image address is still published while the drain starts", func() {
+		BeforeEach(func() {
+			f.BindingContexts.Set(f.KubeStateSet(stateDeckhouseRegistrySecret + statePublishedImageAddress +
+				drainMarkerState()))
+			f.RunHook()
+		})
+
+		It("describes the in-cluster registry", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet("global.modulesImages.registry.base").String()).
+				To(Equal("registry.d8-system.svc:5001/system/deckhouse"))
+		})
+	})
+
 	Context("Secret without Address is created", func() {
 		BeforeEach(func() {
 			f.BindingContexts.Set(f.KubeStateSet(stateDeckhouseRegistrySecretWithoutAddress))
@@ -343,6 +548,115 @@ spec:
 	})
 
 })
+
+// harborRobot is base64("username:password"): the credentials of the held upstream in the encoded form
+// the registry controller keeps them in.
+const harborRobot = "dXNlcm5hbWU6cGFzc3dvcmQ="
+
+// heldRegistryConfigState is the registry module's RegistryConfig with `primary` as configured, and the
+// controller holding Harbor after a failed probe of it.
+func heldRegistryConfigState(primary, digest string) string {
+	if primary != "" {
+		primary = "\n  primary:" + primary
+	}
+	return fmt.Sprintf(`
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: RegistryConfig
+metadata:
+  name: registry
+  generation: 2
+spec:
+  mode: Managed%s
+  storage:
+    cache: true
+status:
+  effectiveUpstream:
+    scheme: HTTPS
+    host: harbor.example.com
+    path: /deckhouse/sys/deckhouse-oss
+    ca: HARBOR-CA
+  effectiveUpstreamAuthDigest: %q
+  conditions:
+  - type: UpstreamValid
+    status: "False"
+    reason: ProbeFailed
+    message: the configured upstream refused the credentials
+    observedGeneration: 2
+    lastTransitionTime: "2026-11-30T10:00:00Z"
+`, primary, digest)
+}
+
+// resolvedAuthState is the registry controller's auth Secret, with the cache's credentials beside the
+// upstream's, encoded here so that only values from the list of test values are written down.
+func resolvedAuthState(upstream string) string {
+	return fmt.Sprintf(`
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: registry-resolved-auth
+  namespace: d8-system
+data:
+  upstream: %s
+  storage: dGVzdC12YWx1ZQ==
+`, base64.StdEncoding.EncodeToString([]byte(upstream)))
+}
+
+// drainMarkerState is the registry module's drain secret: a record of counters only.
+func drainMarkerState() string {
+	return drainSecretState(`{"startedAt":"2026-12-02T10:00:00Z","zeroScans":1}`, nil)
+}
+
+// earlierDrainRecord is a drain record as earlier builds wrote it, the configuration with its
+// credentials in it.
+const earlierDrainRecord = `{"config":{"mode":"Managed","primary":{"upstream":{"host":"dev-registry.deckhouse.io",` +
+	`"auth":{"username":"license-token","password":"dh-test-secret-0123456789abcdef"}}}},` +
+	`"pinned":true,"startedAt":"2026-12-02T10:00:00Z","zeroScans":1}`
+
+// earlierDrainRecordState is the drain secret of an earlier build, with the destination it wrote beside
+// the record in the shape of `deckhouse-registry`.
+func earlierDrainRecordState(destination map[string]string) string {
+	return drainSecretState(earlierDrainRecord, destination)
+}
+
+func drainSecretState(record string, beside map[string]string) string {
+	var data strings.Builder
+	data.WriteString("  record: " + base64.StdEncoding.EncodeToString([]byte(record)) + "\n")
+	for key, value := range beside {
+		fmt.Fprintf(&data, "  %s: %s\n", key, base64.StdEncoding.EncodeToString([]byte(value)))
+	}
+	return `
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: registry-drain
+  namespace: d8-system
+data:
+` + data.String()
+}
+
+// inClusterRegistrySecretState is `deckhouse-registry` as the deckhouse module renders it while the
+// cluster is described as the in-cluster registry.
+var inClusterRegistrySecretState = fmt.Sprintf(`
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: deckhouse-registry
+  namespace: d8-system
+type: kubernetes.io/dockerconfigjson
+data:
+  .dockerconfigjson: %s
+  address: %s
+  path: %s
+  scheme: %s
+`,
+	base64.StdEncoding.EncodeToString([]byte(`{"auths":{"registry.d8-system.svc:5001":{}}}`)),
+	base64.StdEncoding.EncodeToString([]byte("registry.d8-system.svc:5001")),
+	base64.StdEncoding.EncodeToString([]byte("/system/deckhouse")),
+	base64.StdEncoding.EncodeToString([]byte("https")))
 
 // inClusterAccessState is the registry module's in-cluster access Secret for a docker config, encoded
 // here so that only its account, from the list of test values, is written down.

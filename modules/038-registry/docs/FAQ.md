@@ -630,7 +630,9 @@ Do not run `d8 mirror push` while a collection is running: check `d8 k get regis
 first. A push that starts during the removal of blobs can fail with a visible error, and it can
 also report success and leave an image incomplete: a layer the store already held is not uploaded
 again, and the collection can remove it. Such an image fails to pull later with a missing blob.
-If a push overlapped a collection, run it again after the collection finishes.
+If a push overlapped a collection, run it again after the collection finishes, and check that no
+image is left `Incomplete`: a repeated push skips images the store already holds under the pushed
+tag (see [Why does the cache report images as Incomplete after an update?](#why-does-the-cache-report-images-as-incomplete-after-an-update)).
 
 Only one replica collects at a time; the others work normally.
 
@@ -1099,7 +1101,9 @@ What the push needs:
 Do not push while a garbage collection is running: check `d8 k get registryoperation` first. A push
 that overlaps a collection can fail, and it can also report success and leave an image incomplete.
 If a push overlapped a collection, run it again after the collection finishes (see
-[When it runs, and what happens during a run?](#when-it-runs-and-what-happens-during-a-run)).
+["When it runs, and what happens during a run?"](#when-it-runs-and-what-happens-during-a-run)), and
+check that no image is left `Incomplete`: a repeated push skips images the store already holds under
+the pushed tag (see ["Why does the cache report images as Incomplete after an update?"](#why-does-the-cache-report-images-as-incomplete-after-an-update)).
 
 ### Step 4. Check that the release has reached the cluster
 
@@ -1123,20 +1127,32 @@ and the module update settings.
 ## Image availability alerts from `extended-monitoring` for the in-cluster registry
 
 With the module in charge, every image reference in the cluster names `registry.d8-system.svc:5001`.
-Nodes pull by that address through the node agent on the loopback, not through cluster DNS. The
-image availability exporter of the `extended-monitoring` module checks images from a pod, where
-the name is looked up in cluster DNS instead, so it reports every such image as
-`…ImageAvailabilityUnknownError`:
+Nodes pull by that address through the node agent on the loopback. The image availability exporter of
+the `extended-monitoring` module checks images from a pod, so it reaches the address as any pod does:
+through the Service `d8-system/registry`, which leads to the replica the nodes read from, or without
+the cache to `registry-storage-proxy`. It trusts the store's certificate authority, which the platform
+gives that address in `global.modulesImages.registry`, and logs in with the pull secrets the pods name,
+which in the modules' namespaces carry the pods' account, `registry-pods`. The platform's images,
+`registry.d8-system.svc:5001/system/deckhouse@...`, and the modules of ModuleSource `deckhouse`, under
+`registry.d8-system.svc:5001/system/deckhouse/modules`, are checked like images in any other registry
+and reported available.
 
-- the name is the Service `d8-system/registry`, which leads a pod to the storage replica the nodes
-  read from, or without the cache to `registry-storage-proxy`. Both answer with a certificate issued
-  by the module's own certificate authority, which the exporter does not trust: `x509: certificate
-  signed by unknown authority`;
-- while no replica or proxy pod is ready, the connection is refused.
+`registry-pods` may pull the platform's image set, not the module sources the store keeps beside it,
+so the images of a ModuleSource pointed at its path in the store, as described in
+["Modules from other ModuleSources"](#modules-from-other-modulesources-what-the-cache-holds-and-what-to-do-before-air-gap),
+are closed to the exporter by design:
+`registry.d8-system.svc:5001/system/deckhouse/module-sources/<ModuleSource>/...`.
 
-Nothing is wrong with the images: what the exporter would detect is covered by this module's own
-alerts — `D8RegistryStorageIncomplete`, `D8RegistryUpstreamProbeFailing`,
-`D8RegistryNodeNotConverged`. Exclude the in-cluster address from the exporter's checks:
+The store answers the exporter's check of such an image with `401 Unauthorized`, which the exporter
+reports as a failed login. After 30 minutes `<Kind>AuthenticationFailure` fires for every Deployment,
+StatefulSet, DaemonSet or CronJob that runs such an image in a namespace the exporter watches, one
+labeled `extended-monitoring.deckhouse.io/enabled`: `DeploymentAuthenticationFailure`,
+`StatefulSetAuthenticationFailure`, `DaemonSetAuthenticationFailure` or `CronJobAuthenticationFailure`.
+
+Nothing is wrong with these images: the nodes pull them through the agent, which does not use the
+pods' account. What the exporter would detect is covered by this module's own alerts —
+`D8RegistryStorageIncomplete`, `D8RegistryUpstreamProbeFailing`, `D8RegistryNodeNotConverged`. Until
+`extended-monitoring` skips these images itself, exclude them from the exporter's checks:
 
 ```yaml
 apiVersion: deckhouse.io/v1alpha1
@@ -1148,10 +1164,12 @@ spec:
   settings:
     imageAvailability:
       ignoredImages:
-      - 'registry\.d8-system\.svc:5001/.*'
+      - 'registry\.d8-system\.svc:5001/system/deckhouse/module-sources/.*'
 ```
 
-Each entry is a regular expression. Images from other registries are still checked.
+Each entry is a regular expression. The platform's images at the in-cluster address are still
+checked, and so are images from other registries, among them those of ModuleSources that stay on
+registries of their own.
 
 ## How do I check the state of the in-cluster cache?
 
@@ -1218,10 +1236,13 @@ Image fields in the response:
   an older release may be listed and is later removed by the garbage collection. Such images cannot
   be removed by hand.
 - `state` and `replicas[].state` — where the image is on each replica:
-  - `Present` — the replica holds the manifest and every blob of the image;
+  - `Present` — the replica holds the manifest and every blob of the image, all linked into the
+    image's repository, so it can serve the image from there;
   - `Missing` — an image of the set the replica does not hold at all;
-  - `Incomplete` — the replica holds the manifest without some of its blobs, which can happen when a
-    pull-through cache served only the manifest;
+  - `Incomplete` — the replica holds the manifest, and some of the image's blobs are either not in
+    the store or linked only into another repository, which the registry does not serve them from.
+    A pull-through cache leaves this: it links only the blobs a node asked for (for more information, see
+    ["Why does the cache report images as Incomplete after an update?"](#why-does-the-cache-report-images-as-incomplete-after-an-update));
   - `Corrupted` — one of the image's blobs does not match its digest;
   - `Unknown` — the replica did not answer, or has not read its store since it started. When no
     replica can answer, the request fails with `ServiceUnavailable` and names each replica's reason.
@@ -1320,6 +1341,38 @@ and has to be created again.
 
 Creating operations needs the RBACv2 capability `registry.edit`.
 
+## Why does the cache report images as Incomplete after an update?
+
+The registry serves a blob only through a link in the repository the image is pulled from. The
+module counts an image as held only when its own repository in the store links the manifest, the
+config and every layer. A pull-through cache links only the blobs a node asked for, and the same blob
+can be linked into another repository. So a cache that was `full` before the update can report
+itself not full after it, with `Incomplete` images, and the `D8RegistryStorageIncomplete` alert fires after
+two hours. Nothing was removed: the cache now counts what it can serve.
+
+To see which images are affected and how full each replica is, use the commands:
+
+```bash
+d8 k get registryimages -l registry.deckhouse.io/state=Incomplete
+d8 k get registrystorage registry -o json | jq '.status.replicas[] | {node, full, images}'
+```
+
+What to do depends on whether the cluster has an upstream:
+
+- With `primary.upstream`, nothing. The leader fills the gaps from the upstream by itself, and the
+  other replicas copy them from the leader.
+- In an air-gapped cluster, push the bundle again with `d8 mirror push` (see
+  ["How do I push a new Deckhouse Platform release or a new module version into an air-gapped cluster?"](#how-do-i-push-a-new-deckhouse-platform-release-or-a-new-module-version-into-an-air-gapped-cluster)).
+  It repairs single-platform images the store holds by digest. It skips images the store already
+  holds under the tags of the bundle, and child manifests of a multi-arch index already in the
+  cache: `d8 mirror push` does not upload an image the registry already has under the tag it pushes.
+- If images stay `Incomplete` after that, give the cluster an upstream for a while, for example a
+  registry inside the isolated network with the same bundle pushed into it. Set it as
+  `primary.upstream`, wait until every replica is `full`, and remove it again.
+
+Until the cache is full again, a transition to air-gap is held back. In an air-gapped cluster, a
+node that pulls an `Incomplete` image gets an error on the blob the store cannot serve.
+
 ## How is the cache updated?
 
 A new Deckhouse Platform release can change the images of the cache itself, the `registry-storage`
@@ -1415,7 +1468,7 @@ d8 k get registrystorage registry -o jsonpath='{.status.replicas}' | jq
 
 ## Who can read from and write to the in-cluster cache?
 
-The cache's registry accepts three accounts. Each of them is limited to the platform's path,
+The cache's registry accepts four accounts. Each of them is limited to the platform's path,
 `system/deckhouse`, and everything under it: that is where the cache keeps the platform, its modules,
 and the modules of other ModuleSources. A request for any other repository is refused, whatever the
 account.
@@ -1425,6 +1478,7 @@ account.
 | `registry-ro` | the node agent on every node | pull; list the store's repositories |
 | `registry-sync` | the cache's own pods only | pull, push and delete: filling from the upstream, replication, garbage collection |
 | `registry-rw` | `d8 mirror push`, through the publication endpoint | pull and push |
+| `registry-pods` | pods, through the Service `d8-system/registry`, with the pull secrets of the modules' namespaces | pull the platform's image set; not the module sources under `system/deckhouse/module-sources` |
 
 - The read account is held by every node, so it can change nothing the nodes pull.
 - The sync account is the one that writes into the store from inside the cluster. Its password is

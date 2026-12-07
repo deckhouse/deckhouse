@@ -1487,7 +1487,7 @@ func TestModuleDocsFromClusterSubstitutesUpstreamRegistry(t *testing.T) {
 // no upstream, the in-cluster address of the built-in source does not resolve, and the store reached
 // through the SSH connection is the only place left that holds the module.
 func TestAnAirGappedSourceIsReadFromTheStoreThroughTheNode(t *testing.T) {
-	newCluster := func(t *testing.T) *client.KubernetesClient {
+	newClusterWith := func(t *testing.T, repo string) *client.KubernetesClient {
 		t.Helper()
 
 		kubeCl := client.NewFakeKubernetesClientWithListGVR(map[schema.GroupVersionResource]string{
@@ -1496,12 +1496,16 @@ func TestAnAirGappedSourceIsReadFromTheStoreThroughTheNode(t *testing.T) {
 		})
 		for _, o := range []testClusterObject{
 			testModuleObject("dev", "1.2.3"),
-			testModuleSourceObject(t, registry_const.HostWithPath+"/modules"),
+			testModuleSourceObject(t, repo),
 		} {
 			_, err := kubeCl.Dynamic().Resource(o.gvr).Create(t.Context(), &unstructured.Unstructured{Object: o.obj}, metav1.CreateOptions{})
 			require.NoError(t, err)
 		}
 		return kubeCl
+	}
+	newCluster := func(t *testing.T) *client.KubernetesClient {
+		t.Helper()
+		return newClusterWith(t, registry_const.HostWithPath+"/modules")
 	}
 	stubStore := func(t *testing.T, ok bool, err error) *[]string {
 		asked := &[]string{}
@@ -1533,6 +1537,24 @@ func TestAnAirGappedSourceIsReadFromTheStoreThroughTheNode(t *testing.T) {
 		require.Equal(t, "127.0.0.1:40000/system/deckhouse/modules", conf.GetRegistry())
 		require.Equal(t, "registry-ro", conf.GetUsername())
 		require.Contains(t, conf.GetCA(), "fake-registry-storage-ca")
+	})
+
+	// The Flant module source on FE is named beside the image set, and the store keeps it under the
+	// image set: the tunnel keeps the path it is given, so the store is asked where it keeps it.
+	t.Run("the Flant source, where the store keeps it", func(t *testing.T) {
+		asked := stubStore(t, true, nil)
+
+		md, err := moduleDocsFromCluster(t.Context(), newClusterWith(t, registry_const.Host+"/flant/modules"), "dvp", false)
+		require.NoError(t, err)
+		require.Equal(t, []string{"registry.d8-system.svc:5001/system/deckhouse/module-sources/flant"}, *asked,
+			"not flant/modules, which the store does not keep and the read-only account may not pull")
+		require.Equal(t, "127.0.0.1:40000/system/deckhouse/module-sources/flant", md.Sources[0].Spec.Registry.Repo)
+
+		// With no tunnel to open, the source keeps the name the cluster records, not the store's.
+		stubStore(t, false, nil)
+		md, err = moduleDocsFromCluster(t.Context(), newClusterWith(t, registry_const.Host+"/flant/modules"), "dvp", false)
+		require.NoError(t, err)
+		require.Equal(t, registry_const.Host+"/flant/modules", md.Sources[0].Spec.Registry.Repo)
 	})
 
 	t.Run("no tunnel to open: the source stays as the cluster names it", func(t *testing.T) {
@@ -1580,7 +1602,7 @@ func TestTheUpstreamServesWhatTheClusterNamesInCluster(t *testing.T) {
 // network cannot read the store with. So in the cluster the source is read through the upstream the
 // registry module names, or — air-gapped — from the store with the store's own authority and account.
 func TestAProviderFromASourceIsReadInTheClusterTheWayTheModuleSays(t *testing.T) {
-	newCluster := func(t *testing.T) *client.KubernetesClient {
+	newClusterWith := func(t *testing.T, repo string) *client.KubernetesClient {
 		t.Helper()
 
 		kubeCl := client.NewFakeKubernetesClientWithListGVR(map[schema.GroupVersionResource]string{
@@ -1589,12 +1611,16 @@ func TestAProviderFromASourceIsReadInTheClusterTheWayTheModuleSays(t *testing.T)
 		})
 		for _, o := range []testClusterObject{
 			testModuleObject("dev", "1.2.3"),
-			testModuleSourceObject(t, registry_const.HostWithPath+"/modules"),
+			testModuleSourceObject(t, repo),
 		} {
 			_, err := kubeCl.Dynamic().Resource(o.gvr).Create(t.Context(), &unstructured.Unstructured{Object: o.obj}, metav1.CreateOptions{})
 			require.NoError(t, err)
 		}
 		return kubeCl
+	}
+	newCluster := func(t *testing.T) *client.KubernetesClient {
+		t.Helper()
+		return newClusterWith(t, registry_const.HostWithPath+"/modules")
 	}
 	registryConfig := func(t *testing.T, kubeCl *client.KubernetesClient, primary map[string]interface{}) {
 		gvr := schema.GroupVersionResource{Group: "deckhouse.io", Version: "v1alpha1", Resource: "registryconfigs"}
@@ -1624,9 +1650,8 @@ func TestAProviderFromASourceIsReadInTheClusterTheWayTheModuleSays(t *testing.T)
 		require.Equal(t, "user", conf.GetUsername())
 	})
 
-	t.Run("from the store with its own authority when air-gapped", func(t *testing.T) {
-		kubeCl := newCluster(t)
-		registryConfig(t, kubeCl, nil)
+	storeAccess := func(t *testing.T, kubeCl *client.KubernetesClient) {
+		t.Helper()
 		_, err := kubeCl.CoreV1().Secrets("d8-system").Create(t.Context(), &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{Name: "registry-storage-access", Namespace: "d8-system"},
 			Data: map[string][]byte{
@@ -1635,6 +1660,12 @@ func TestAProviderFromASourceIsReadInTheClusterTheWayTheModuleSays(t *testing.T)
 			},
 		}, metav1.CreateOptions{})
 		require.NoError(t, err)
+	}
+
+	t.Run("from the store with its own authority when air-gapped", func(t *testing.T) {
+		kubeCl := newCluster(t)
+		registryConfig(t, kubeCl, nil)
+		storeAccess(t, kubeCl)
 
 		md, err := moduleDocsFromCluster(t.Context(), kubeCl, "dvp", true)
 		require.NoError(t, err)
@@ -1647,6 +1678,38 @@ func TestAProviderFromASourceIsReadInTheClusterTheWayTheModuleSays(t *testing.T)
 		require.Equal(t, "registry.d8-system.svc:4281/system/deckhouse/modules", conf.GetRegistry())
 		require.Equal(t, "registry-ro", conf.GetUsername())
 		require.Contains(t, conf.GetCA(), "fake-registry-storage-ca")
+	})
+
+	// The Flant module source on FE: named beside the image set, kept by the store under it, where the
+	// read-only account may pull it. At the recorded name the store holds nothing, and the account may
+	// not pull it.
+	t.Run("the Flant source from the store, where the store keeps it, when air-gapped", func(t *testing.T) {
+		kubeCl := newClusterWith(t, registry_const.Host+"/flant/modules")
+		registryConfig(t, kubeCl, nil)
+		storeAccess(t, kubeCl)
+
+		md, err := moduleDocsFromCluster(t.Context(), kubeCl, "dvp", true)
+		require.NoError(t, err)
+		require.Equal(t, "registry.d8-system.svc:4281/system/deckhouse/module-sources/flant", md.Sources[0].Spec.Registry.Repo)
+		conf, err := md.Sources[0].RegistryConfig()
+		require.NoError(t, err)
+		require.Equal(t, "registry.d8-system.svc:4281/system/deckhouse/module-sources/flant", conf.GetRegistry())
+		require.Equal(t, "registry-ro", conf.GetUsername())
+	})
+
+	// With an upstream the recorded name is already the upstream's: the source at its host's root.
+	t.Run("the Flant source through the upstream, at its host's root", func(t *testing.T) {
+		kubeCl := newClusterWith(t, registry_const.Host+"/flant/modules")
+		registryConfig(t, kubeCl, map[string]interface{}{"upstream": map[string]interface{}{
+			"host": "upstream.example.io", "path": "/deckhouse/ee", "scheme": "HTTPS",
+			"auth": map[string]interface{}{"username": "user", "password": "dh-test-secret-0123456789abcdef"},
+		}})
+
+		md, err := moduleDocsFromCluster(t.Context(), kubeCl, "dvp", true)
+		require.NoError(t, err)
+		conf, err := md.Sources[0].RegistryConfig()
+		require.NoError(t, err)
+		require.Equal(t, "upstream.example.io/flant/modules", conf.GetRegistry())
 	})
 }
 

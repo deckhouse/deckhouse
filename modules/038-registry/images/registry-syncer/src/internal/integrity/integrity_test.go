@@ -444,3 +444,19 @@ func TestARestartPutsBackWhatAnUnfinishedRepairKeptAside(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, left)
 }
+
+// TestABlobPathIsOnlyEverABlob: the digests read here come out of manifests too, and a pull-through
+// stores those unchecked — an algorithm that names a path led the read out of the blobs. The same check
+// as the count's, see fill.SplitDigest.
+func TestABlobPathIsOnlyEverABlob(t *testing.T) {
+	root := t.TempDir()
+
+	path, ok := BlobPath(root, "sha256:abcd")
+	require.True(t, ok)
+	assert.Equal(t, filepath.Join(blobsDir(root), "sha256", "ab", "abcd", "data"), path)
+
+	for _, digest := range []string{"../../../../x:ab", "..:abcd", "sha256:../ab", "sha256:a/b", "sha256:a"} {
+		_, ok := BlobPath(root, digest)
+		assert.False(t, ok, digest)
+	}
+}

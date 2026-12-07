@@ -152,6 +152,63 @@ func TestChannelVersionImageGoneAfterHead(t *testing.T) {
 	}
 }
 
+// The release image of a channel is read whole within the fallback of the
+// source: a layer the store lacks, or fails on, is read from the upstream
+// behind it, as the node agent reads it. Where no registry asked has the
+// layer, the lookup fails: the channel exists, and taking it for a missing
+// one would move the module to a less stable channel.
+func TestChannelVersionReadsALayerTheStoreLacksFromTheUpstream(t *testing.T) {
+	tests := []struct {
+		name    string
+		sources func(r *testRegistry) fixedSources
+		// refused: the store refuses the layer (403) instead of answering
+		// that it does not have it.
+		refused      bool
+		noHeadDigest bool
+		want         string // "" for a failed lookup
+	}{
+		{name: "the Flant module source", sources: (*testRegistry).storeThenUpstreamOnNotFound, want: "v1.2.0"},
+		{name: "the image set, the store refuses the layer", sources: (*testRegistry).storeThenUpstream, refused: true, want: "v1.2.0"},
+		{name: "an air-gapped cluster", sources: (*testRegistry).storeAlone},
+		{name: "an air-gapped cluster, read by the tag", sources: (*testRegistry).storeAlone, noHeadDigest: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newTestRegistry(t)
+			stable := r.pushTo([]string{"store/echo/release:stable", "upstream/echo/release:stable"}, release("v1.2.0")...)
+			r.pushTo([]string{"store/echo/release:early-access", "upstream/echo/release:early-access"}, release("v1.3.0")...)
+			layers, err := stable.Layers()
+			if err != nil {
+				t.Fatal(err)
+			}
+			digest, err := layers[0].Digest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The layer of version.json of the stable image, in the store only.
+			blob := []string{"/v2/store/echo/release/blobs/" + digest.String()}
+			if tt.refused {
+				r.failing.Store(&blob)
+			} else {
+				r.missing.Store(&blob)
+			}
+			r.noHeadDigest.Store(tt.noHeadDigest)
+
+			got, err := ChannelVersion(tt.sources(r), registry.NewClients())(context.Background(), "echo")
+			if tt.want != "" {
+				if err != nil || got != tt.want {
+					t.Fatalf("version %q, err %v; want %q of the stable channel", got, err, tt.want)
+				}
+				return
+			}
+			if err == nil || errors.Is(err, ondemand.ErrNoChannel) || errors.Is(err, registry.ErrNotFound) || got != "" {
+				t.Fatalf("version %q, err %v; want a failed lookup, not a missing stable channel", got, err)
+			}
+		})
+	}
+}
+
 func TestChannels(t *testing.T) {
 	release := func(version string) []entry {
 		return []entry{{name: "version.json", body: `{"version": "` + version + `"}`}}

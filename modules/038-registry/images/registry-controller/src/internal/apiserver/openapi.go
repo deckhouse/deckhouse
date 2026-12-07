@@ -111,9 +111,9 @@ func states(description string) spec.Schema {
 // stateMeaning says what each state means, for every field that carries one.
 const stateMeaning = `
 
-- Present: the replica holds the manifest and every blob the image consists of.
+- Present: the replica holds the manifest and every blob the image consists of, all linked into the image's repository, which the image is served from.
 - Missing: an image of the set the replica does not hold at all.
-- Incomplete: the replica holds the manifest without some of the blobs it names; a pull-through cache leaves this after it served the manifest alone.
+- Incomplete: the replica holds the manifest, and some of the blobs it names are not in the store or are linked only into another repository, which the registry does not serve them from; a pull-through cache leaves this, since it links only the blobs a node asked for.
 - Corrupted: a blob of the image does not match its digest. The module repairs it on its own with a RegistryOperation of type Repair.
 - Unknown: the replica did not answer, or has not read its store since it started.`
 

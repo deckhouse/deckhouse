@@ -168,6 +168,27 @@ func (r *Rewriter) Handler() http.Handler {
 // than refused: it is the cache asking, and the cache asks about nothing this process does not
 // serve.
 func (r *Rewriter) rewrite(path string) string {
+	// The Flant module source first, a longer prefix than the scope. The cluster keeps it in the store
+	// under the scope, at `module-sources/flant`, where the registry syncer fills it and the node agent
+	// reads it; the upstream keeps it beside its image set, at `flant/modules` on its host, whatever the
+	// image set's own prefix there. Mapped as the rest of the scope is, a miss would go to
+	// `<remote prefix>/module-sources/flant`, which no upstream has: the cache could not fill what the
+	// syncer does not copy — release channels among them — and the node agent, which asks the store
+	// for this source first, would find it only where the syncer had been.
+	//
+	// Whenever there is an upstream, the identity mapping of the scope included: the source is beside
+	// the image set on every upstream that keeps both. Literals, since this is a module of its own:
+	// go_lib/registry/const FlantSourceStorePath and FlantSourcePath.
+	if r.Remote != "" {
+		local := r.Local + "/module-sources/flant"
+		if path == local {
+			return "/v2/flant/modules"
+		}
+		if after, found := strings.CutPrefix(path, local+"/"); found {
+			return "/v2/flant/modules/" + after
+		}
+	}
+
 	if r.Remote == "" || r.Local == r.Remote {
 		return path
 	}

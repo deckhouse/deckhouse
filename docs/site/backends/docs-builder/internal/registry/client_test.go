@@ -104,23 +104,30 @@ func TestClientOverHTTP(t *testing.T) {
 		t.Fatalf("tags = %v", tags)
 	}
 
-	img, err := client.Image(context.Background(), "echo", "v1.2.3")
-	if err != nil {
+	digestOf := func(got *string) func(v1.Image) error {
+		return func(img v1.Image) error {
+			d, err := img.Digest()
+			*got = d.String()
+			return err
+		}
+	}
+
+	var got string
+	if err := client.ReadImage(context.Background(), "echo", "v1.2.3", digestOf(&got)); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := img.Digest(); got.String() != want {
+	if got != want {
 		t.Fatalf("digest = %s, want %s", got, want)
 	}
 
-	if _, err := client.Image(context.Background(), "echo", "v9.9.9"); err == nil {
-		t.Fatal("want an error for a missing version")
+	if err := client.ReadImage(context.Background(), "echo", "v9.9.9", digestOf(&got)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("err = %v, want ErrNotFound for a missing version", err)
 	}
 
-	release, err := client.ReleaseImage(context.Background(), "echo", "v1.2.3")
-	if err != nil {
+	if err := client.ReadReleaseImage(context.Background(), "echo", "v1.2.3", digestOf(&got)); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := release.Digest(); got.String() != want {
+	if got != want {
 		t.Fatalf("release digest = %s, want %s", got, want)
 	}
 }
@@ -259,15 +266,24 @@ func TestClientsReuseClientPerSource(t *testing.T) {
 	if c, _ := clients.For(chained); c == first {
 		t.Fatal("a source whose fallback changed kept the old client")
 	}
+	// And so is when the fallback is asked.
+	first, _ = clients.For(chained)
+	chained.FallbackOnNotFound = true
+	if c, _ := clients.For(chained); c == first {
+		t.Fatal("a source whose fallback is now asked on a miss kept the old client")
+	}
 }
 
 // fakeRegistry is a registry that answers status to every request instead of
-// serving it while status is set, and counts the requests.
+// serving it while status is set, and blobStatus to every download of a blob
+// while that is set. It counts the requests, and the downloads of blobs apart.
 type fakeRegistry struct {
-	srv      *httptest.Server
-	host     string
-	status   atomic.Int32
-	requests atomic.Int32
+	srv        *httptest.Server
+	host       string
+	status     atomic.Int32
+	blobStatus atomic.Int32
+	requests   atomic.Int32
+	blobs      atomic.Int32
 }
 
 func newFakeRegistry(t *testing.T) *fakeRegistry {
@@ -281,7 +297,22 @@ func newFakeRegistry(t *testing.T) *fakeRegistry {
 			http.Error(w, http.StatusText(status), status)
 			return
 		}
-		reg.ServeHTTP(w, req)
+		if req.Method != http.MethodGet || !strings.Contains(req.URL.Path, "/blobs/") {
+			reg.ServeHTTP(w, req)
+			return
+		}
+		r.blobs.Add(1)
+		switch status := int(r.blobStatus.Load()); status {
+		case 0:
+			reg.ServeHTTP(w, req)
+		case http.StatusNotFound:
+			// As distribution answers a blob it does not have.
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, `{"errors":[{"code":"BLOB_UNKNOWN","message":"blob unknown"}]}`)
+		default:
+			http.Error(w, http.StatusText(status), status)
+		}
 	}))
 	t.Cleanup(r.srv.Close)
 	r.host = strings.TrimPrefix(r.srv.URL, "http://")
@@ -391,6 +422,278 @@ func TestClientFallbackErrors(t *testing.T) {
 	}
 }
 
+// With FallbackOnNotFound the store's "not found" is not final: the upstream
+// is asked, and its answer is the answer, as the node agent reads the store
+// and the upstream for the Flant module source. Without it a miss of the store
+// is final, as for the image set.
+func TestClientFallbackOnNotFound(t *testing.T) {
+	setup := func(t *testing.T, onNotFound bool) (store, upstream *fakeRegistry, client *Client, cached, newer string) {
+		t.Helper()
+
+		store, upstream = newFakeRegistry(t), newFakeRegistry(t)
+		// The store holds v1.0.0 only, with no release channel, as a replica
+		// the syncer filled; the upstream v1.0.0 and v1.1.0, which is stable.
+		cached = pushModule(t, store.host, []name.Option{name.Insecure}, nil, "echo", "v1.0.0")
+		pushModule(t, upstream.host, []name.Option{name.Insecure}, nil, "echo", "v1.0.0")
+		newer = pushModule(t, upstream.host, []name.Option{name.Insecure}, nil, "echo", "v1.1.0", "stable")
+		upstream.requests.Store(0)
+
+		client, err := NewClient(Source{Name: "src (store)", Repo: store.host + "/modules", Scheme: "HTTP",
+			Fallback:           &Source{Name: "src (upstream)", Repo: upstream.host + "/modules", Scheme: "HTTP"},
+			FallbackOnNotFound: onNotFound})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return store, upstream, client, cached, newer
+	}
+
+	t.Run("what the store holds is read from the store", func(t *testing.T) {
+		_, upstream, client, cached, _ := setup(t, true)
+
+		if got, err := client.ReleaseDigest(context.Background(), "echo", "v1.0.0"); err != nil || got != cached {
+			t.Fatalf("digest %q, %v; want %q of the store", got, err, cached)
+		}
+		if n := upstream.requests.Load(); n != 0 {
+			t.Fatalf("%d requests to the upstream, want none while the store has it", n)
+		}
+	})
+
+	t.Run("what the store misses is read from the upstream", func(t *testing.T) {
+		_, _, client, _, newer := setup(t, true)
+
+		for _, tag := range []string{"v1.1.0", "stable"} {
+			if got, err := client.ReleaseDigest(context.Background(), "echo", tag); err != nil || got != newer {
+				t.Fatalf("digest of %s %q, %v; want %q of the upstream", tag, got, err, newer)
+			}
+			// The image carries no version.json: the digest comes with
+			// ErrNoVersion.
+			rel, err := client.ReleaseOf(context.Background(), "echo", tag)
+			if !errors.Is(err, ErrNoVersion) || rel.Digest != newer {
+				t.Fatalf("release image of %s is %q, %v; want %s of the upstream, ErrNoVersion", tag, rel.Digest, err, newer)
+			}
+		}
+		// A module the store does not hold at all.
+		if _, err := client.ListTags(context.Background(), "other"); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("tags of a module nobody has: %v, want ErrNotFound", err)
+		}
+	})
+
+	t.Run("missing from both: the upstream's not found", func(t *testing.T) {
+		_, upstream, client, _, _ := setup(t, true)
+
+		_, err := client.ReleaseDigest(context.Background(), "echo", "v9.9.9")
+		if !errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), upstream.host) {
+			t.Fatalf("err = %v; want the 404 of the upstream, ErrNotFound", err)
+		}
+	})
+
+	// The store's miss is not the answer where the upstream fails: a version
+	// the upstream may well have is not "not found" while it is down.
+	t.Run("missing from the store, the upstream down: not a not found", func(t *testing.T) {
+		_, upstream, client, _, _ := setup(t, true)
+		upstream.srv.Close()
+
+		_, err := client.ReleaseDigest(context.Background(), "echo", "v1.1.0")
+		if err == nil || errors.Is(err, ErrNotFound) || errors.Is(err, ErrHeadUnsupported) {
+			t.Fatalf("err = %v; want the upstream's failure, neither ErrNotFound nor ErrHeadUnsupported", err)
+		}
+		var terr *transport.Error
+		if errors.As(err, &terr) {
+			t.Fatalf("err = %v carries the store's %d; want the upstream's failure alone", err, terr.StatusCode)
+		}
+		if !strings.Contains(err.Error(), "404") {
+			t.Fatalf("err = %v; want it to tell the store's miss", err)
+		}
+		if _, err := client.ListTags(context.Background(), "other"); err == nil || errors.Is(err, ErrNotFound) {
+			t.Fatalf("tags of a module the store does not hold, the upstream down: %v, want a failure", err)
+		}
+	})
+
+	t.Run("the store fails: the upstream, as for any fallback", func(t *testing.T) {
+		store, _, client, _, newer := setup(t, true)
+		store.status.Store(http.StatusNotImplemented)
+
+		if got, err := client.ReleaseDigest(context.Background(), "echo", "stable"); err != nil || got != newer {
+			t.Fatalf("digest %q, %v; want %q of the upstream", got, err, newer)
+		}
+	})
+
+	t.Run("without it the store's miss is final", func(t *testing.T) {
+		_, upstream, client, _, _ := setup(t, false)
+
+		_, err := client.ReleaseDigest(context.Background(), "echo", "v1.1.0")
+		var terr *transport.Error
+		if !errors.As(err, &terr) || terr.StatusCode != http.StatusNotFound || !errors.Is(err, ErrNotFound) {
+			t.Fatalf("err = %v; want the 404 of the store, ErrNotFound", err)
+		}
+		if n := upstream.requests.Load(); n != 0 {
+			t.Fatalf("%d requests to the upstream, want none", n)
+		}
+	})
+}
+
+// releaseImage is a release image whose version.json names version, or one
+// without version.json for "".
+func releaseImage(t *testing.T, version string) v1.Image {
+	t.Helper()
+
+	files := map[string]string{"module.yaml": "name: echo"}
+	if version != "" {
+		files = map[string]string{"version.json": `{"version": "` + version + `"}`}
+	}
+	img, err := mutate.AppendLayers(empty.Image, tarLayer(t, files))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return img
+}
+
+// pushRelease puts img under the release repository of module at tag in every
+// registry at hosts and returns its digest: the same image everywhere, as the
+// store holds what it copied from the upstream.
+func pushRelease(t *testing.T, img v1.Image, module, tag string, hosts ...string) string {
+	t.Helper()
+
+	for _, host := range hosts {
+		ref, err := name.ParseReference(host+"/modules/"+module+"/release:"+tag, name.Insecure)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := remote.Write(ref, img); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	digest, err := img.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return digest.String()
+}
+
+// The layer version.json sits in is read within the fallback, as the node
+// agent passes a blob's request on: a store that answers the manifest but not
+// the layer is no answer where it would be none for the manifest, and the
+// store's miss stays final for the image set.
+func TestReleaseVersionAtReadsTheLayerWithinTheFallback(t *testing.T) {
+	tests := []struct {
+		name string
+		// onNotFound: the store's miss is not final, as for the Flant module
+		// source (FallbackOnNotFound).
+		onNotFound bool
+		version    string // of the image; "" for one without version.json
+		blobStatus int    // what the store answers to a download of a blob
+		down       bool   // the upstream is not reached
+
+		want    string
+		wantErr error // errTransient: neither ErrNotFound nor the store's status
+		// upstream: the layer is downloaded from the upstream; otherwise the
+		// upstream is not asked at all.
+		upstream bool
+	}{
+		{name: "the store has the image whole", onNotFound: true, version: "v1.2.0", want: "v1.2.0"},
+		{name: "the Flant module source: the store lacks the layer", onNotFound: true, version: "v1.2.0",
+			blobStatus: http.StatusNotFound, want: "v1.2.0", upstream: true},
+		// 501: a server error the client does not retry.
+		{name: "the image set: the store fails on the layer", version: "v1.2.0",
+			blobStatus: http.StatusNotImplemented, want: "v1.2.0", upstream: true},
+		{name: "the image set: the store's miss of the layer is final", version: "v1.2.0",
+			blobStatus: http.StatusNotFound, wantErr: ErrNotFound},
+		{name: "the Flant module source: the store lacks the layer, the upstream down", onNotFound: true, version: "v1.2.0",
+			blobStatus: http.StatusNotFound, down: true, wantErr: errTransient},
+		{name: "no version.json is final", onNotFound: true, wantErr: ErrNoVersion},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store, upstream := newFakeRegistry(t), newFakeRegistry(t)
+			digest := pushRelease(t, releaseImage(t, tt.version), "echo", "stable", store.host, upstream.host)
+			upstream.requests.Store(0)
+			upstream.blobs.Store(0)
+			store.blobStatus.Store(int32(tt.blobStatus))
+			if tt.down {
+				upstream.srv.Close()
+			}
+			client, err := NewClient(Source{Name: "src (store)", Repo: store.host + "/modules", Scheme: "HTTP",
+				Fallback:           &Source{Name: "src (upstream)", Repo: upstream.host + "/modules", Scheme: "HTTP"},
+				FallbackOnNotFound: tt.onNotFound})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			got, err := client.ReleaseVersionAt(context.Background(), "echo", digest)
+			switch {
+			case tt.wantErr == errTransient:
+				var terr *transport.Error
+				if err == nil || errors.Is(err, ErrNotFound) || errors.As(err, &terr) {
+					t.Fatalf("version %q, err %v; want the upstream's failure, neither ErrNotFound nor the store's status", got, err)
+				}
+				// As distribution names the miss; the status is not in the text.
+				if !strings.Contains(err.Error(), "BLOB_UNKNOWN") {
+					t.Fatalf("err = %v; want it to tell the store's miss", err)
+				}
+				return
+			case !errors.Is(err, tt.wantErr) || got != tt.want:
+				t.Fatalf("version %q, err %v; want %q, %v", got, err, tt.want, tt.wantErr)
+			}
+
+			if tt.upstream {
+				if n := upstream.blobs.Load(); n == 0 {
+					t.Fatal("no blob was downloaded from the upstream")
+				}
+				return
+			}
+			if n := upstream.requests.Load(); n != 0 {
+				t.Fatalf("%d requests to the upstream, want none", n)
+			}
+		})
+	}
+}
+
+// On the fallback the read runs again from the start: the answer is the
+// upstream's image whole, not a part of the store's. An error of the read
+// itself is no registry's answer, and the upstream is not asked for it.
+func TestReadImageRunsUseAgainOnTheFallback(t *testing.T) {
+	store, upstream := newFakeRegistry(t), newFakeRegistry(t)
+	// The store holds another image under the tag, so that a mix shows.
+	pushRelease(t, releaseImage(t, "v1.1.0"), "echo", "stable", store.host)
+	pushRelease(t, releaseImage(t, "v1.2.0"), "echo", "stable", upstream.host)
+	store.blobStatus.Store(http.StatusNotImplemented)
+	client := storeThenUpstream(t, store, upstream)
+
+	calls := 0
+	var got string
+	err := client.ReadReleaseImage(context.Background(), "echo", "stable", func(img v1.Image) error {
+		calls++
+		var err error
+		got, err = releaseVersion(img)
+		return err
+	})
+	if err != nil || calls != 2 || got != "v1.2.0" {
+		t.Fatalf("version %q, err %v after %d reads; want v1.2.0 of the upstream after 2", got, err, calls)
+	}
+
+	store.blobStatus.Store(0)
+	upstream.requests.Store(0)
+	calls = 0
+	errRead := errors.New("the read failed")
+	err = client.ReadReleaseImage(context.Background(), "echo", "stable", func(v1.Image) error {
+		calls++
+		return errRead
+	})
+	if !errors.Is(err, errRead) || calls != 1 || upstream.requests.Load() != 0 {
+		t.Fatalf("err %v after %d reads, %d requests to the upstream; want the read's own error after 1, none",
+			err, calls, upstream.requests.Load())
+	}
+}
+
+// errTransient marks a test case that expects an error that is neither nil
+// nor an answer that something is not there.
+var errTransient = errors.New("transient")
+
 func TestHeadUnsupported(t *testing.T) {
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -448,7 +751,7 @@ func TestReleaseVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	version, err := ReleaseVersion(img)
+	version, err := releaseVersion(img)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -460,7 +763,7 @@ func TestReleaseVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ReleaseVersion(img); !errors.Is(err, ErrNoVersion) {
+	if _, err := releaseVersion(img); !errors.Is(err, ErrNoVersion) {
 		t.Fatalf("err = %v, want ErrNoVersion for an image without version.json", err)
 	}
 }

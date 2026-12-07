@@ -52,8 +52,11 @@ type Client struct {
 	repo     string
 	nameOpts []name.Option
 	opts     []remote.Option
-	// fallback, when set, is asked where this registry fails (failed).
-	fallback *Client
+	// fallback, when set, is asked where this registry fails (failed), and,
+	// with fallbackOnNotFound, where it answers that something is not there
+	// (Source.FallbackOnNotFound).
+	fallback           *Client
+	fallbackOnNotFound bool
 }
 
 func NewClient(src Source) (*Client, error) {
@@ -106,6 +109,7 @@ func newClient(src Source, ms *metricsstorage.MetricStorage, headerTimeout time.
 	if err != nil {
 		return nil, fmt.Errorf("fallback %s: %w", src.Fallback.Name, err)
 	}
+	client.fallbackOnNotFound = src.FallbackOnNotFound
 
 	return client, nil
 }
@@ -140,20 +144,23 @@ func (c *Client) list(ctx context.Context, repository string) ([]string, error) 
 	return tags, nil
 }
 
-// Image returns the full module image of the given version.
-func (c *Client) Image(ctx context.Context, module, tag string) (v1.Image, error) {
-	return ask(ctx, c, func(r *Client) (v1.Image, error) {
-		return r.image(ctx, r.repo+"/"+module+":"+tag)
-	})
+// ReadImage reads the full module image of the given version with read
+// (readImage).
+func (c *Client) ReadImage(ctx context.Context, module, tag string, read func(v1.Image) error) error {
+	_, err := readImage(ctx, c, func(r *Client) string { return r.repo + "/" + module + ":" + tag },
+		func(img v1.Image) (struct{}, error) { return struct{}{}, read(img) })
+
+	return err
 }
 
-// ReleaseImage returns the release image of the given version: the module
-// metadata and, in recent module builds, its documentation, without the
-// templates and charts of the full image.
-func (c *Client) ReleaseImage(ctx context.Context, module, tag string) (v1.Image, error) {
-	return ask(ctx, c, func(r *Client) (v1.Image, error) {
-		return r.image(ctx, r.repo+"/"+module+"/release:"+tag)
-	})
+// ReadReleaseImage reads the release image of the given version with read
+// (readImage): the module metadata and, in recent module builds, its
+// documentation, without the templates and charts of the full image.
+func (c *Client) ReadReleaseImage(ctx context.Context, module, tag string, read func(v1.Image) error) error {
+	_, err := readImage(ctx, c, func(r *Client) string { return r.repo + "/" + module + "/release:" + tag },
+		func(img v1.Image) (struct{}, error) { return struct{}{}, read(img) })
+
+	return err
 }
 
 // ReleaseDigest returns the digest of the release image a tag points to, e.g.
@@ -181,17 +188,73 @@ func (c *Client) ReleaseDigest(ctx context.Context, module, tag string) (string,
 	return digest, err
 }
 
-// ReleaseImageAt returns the release image with the digest: the one a tag
-// pointed to when ReleaseDigest was asked, even if the tag has moved since.
-func (c *Client) ReleaseImageAt(ctx context.Context, module, digest string) (v1.Image, error) {
-	return ask(ctx, c, func(r *Client) (v1.Image, error) {
-		return r.image(ctx, r.repo+"/"+module+"/release@"+digest)
+// ReleaseVersionAt reads the module version from version.json of the release
+// image with the digest: the one a tag pointed to when ReleaseDigest was
+// asked, even if the tag has moved since. The file sits in a small layer of
+// its own, so the layers are read smallest first and the documentation layer
+// is usually never downloaded. A layer the registry does not have is
+// ErrNotFound, as the image is.
+func (c *Client) ReleaseVersionAt(ctx context.Context, module, digest string) (string, error) {
+	return readImage(ctx, c, func(r *Client) string { return r.repo + "/" + module + "/release@" + digest }, releaseVersion)
+}
+
+// TaggedRelease is the release image a tag points to: its digest and the
+// module version of its version.json.
+type TaggedRelease struct {
+	Digest, Version string
+}
+
+// ReleaseOf reads the release image the tag points to, for a registry that
+// does not answer HEAD with the digest (ErrHeadUnsupported), as
+// ReleaseVersionAt reads it. The digest comes with any error that follows
+// it, ErrNoVersion and a layer the registry does not have alike: the caller
+// keeps the digest of an image without a version, and tells an image that is
+// there, short of a layer, from a tag that is not.
+func (c *Client) ReleaseOf(ctx context.Context, module, tag string) (TaggedRelease, error) {
+	return readImage(ctx, c, func(r *Client) string { return r.repo + "/" + module + "/release:" + tag },
+		func(img v1.Image) (TaggedRelease, error) {
+			digest, err := img.Digest()
+			if err != nil {
+				return TaggedRelease{}, fmt.Errorf("digest: %w", err)
+			}
+			version, err := releaseVersion(img)
+
+			return TaggedRelease{Digest: digest.String(), Version: version}, err
+		})
+}
+
+// readImage reads the image reference names with use, from the registry of c
+// or from its fallback (ask). A registry's v1.Image is lazy: remote.Image
+// fetches the manifest, and a layer is downloaded only when use reads it. So
+// use runs within the fallback, and a registry that answers the manifest but
+// fails on a layer, or answers that it does not have the layer
+// (fallbackOnNotFound), passes the whole read on, as the node agent passes
+// every request on, a blob's too (Target.Tentative in route.go). No image
+// leaves here: one read later would go to the registry that gave it, with no
+// fallback.
+//
+// On the fallback use runs again from the start, so it keeps nothing of a
+// read that failed. An error of use that is not the registry's answer (failed,
+// isNotFound), such as an image without a version, is final: the image is
+// content-addressed, and the fallback has the same bytes. So is a body that
+// breaks after the registry answered 200, a connection reset or an unexpected
+// EOF, as for the node agent, which has passed the 200 on by then (relay in
+// server.go): the caller fails, and its next pass reads the image again.
+func readImage[T any](ctx context.Context, c *Client, reference func(*Client) string, use func(v1.Image) (T, error)) (T, error) {
+	return ask(ctx, c, func(r *Client) (T, error) {
+		img, err := r.image(ctx, reference(r))
+		if err != nil {
+			var zero T
+			return zero, err
+		}
+
+		return use(img)
 	})
 }
 
 // ask reads from the registry of c, or from its fallback (withFallback), and
-// marks an answer that the repository, the tag or the image is not there
-// with ErrNotFound.
+// marks an answer that the repository, the tag, the image or a layer of it is
+// not there with ErrNotFound.
 func ask[T any](ctx context.Context, c *Client, read func(*Client) (T, error)) (T, error) {
 	v, err := withFallback(ctx, c, read)
 
@@ -200,19 +263,40 @@ func ask[T any](ctx context.Context, c *Client, read func(*Client) (T, error)) (
 
 // withFallback reads from the registry of c and, where it fails, from the
 // fallback. The answer is the one of the last registry asked: the error of
-// the fallback comes first, so a "not found" there is the answer.
+// the fallback comes first, so a "not found" there is the answer. read does
+// the whole read: what it hands out lazily is read later without the
+// fallback (readImage).
+//
+// With fallbackOnNotFound the fallback is also asked where c answers that
+// something is not there, and that answer is then kept out of the error as
+// text only: were the fallback to fail, the "not found" found beside its
+// failure would turn an upstream outage into a source that has no such
+// version, which the callers take as final (ErrNotFound). As the node agent
+// does with the store for the Flant module source (Target.Tentative in
+// route.go).
+//
+// The fallback is asked on a status (failed, isNotFound) or a registry that
+// was not reached, not on a body that breaks or stalls after the registry
+// answered 200 (readImage).
 func withFallback[T any](ctx context.Context, c *Client, read func(*Client) (T, error)) (T, error) {
 	v, err := read(c)
-	if c.fallback == nil || !failed(ctx, err) {
+	if c.fallback == nil {
+		return v, err
+	}
+	missing := c.fallbackOnNotFound && ctx.Err() == nil && isNotFound(err)
+	if !missing && !failed(ctx, err) {
 		return v, err
 	}
 
 	v, ferr := withFallback(ctx, c.fallback, read)
-	if ferr != nil {
-		return v, fmt.Errorf("%w; asked because %w", ferr, err)
+	switch {
+	case ferr == nil:
+		return v, nil
+	case missing:
+		return v, fmt.Errorf("%w; asked because %v", ferr, err)
 	}
 
-	return v, nil
+	return v, fmt.Errorf("%w; asked because %w", ferr, err)
 }
 
 // failed tells a registry that gave no answer, so its fallback is asked: it
@@ -297,17 +381,9 @@ func headUnsupported(ctx context.Context, err error) bool {
 // without a version.
 var ErrNoVersion = errors.New("release image has no version")
 
-// ReleaseVersion reads the module version from version.json of a release
-// image, e.g. the one a release channel tag points to. The file sits in a
-// small layer of its own, so the layers are read smallest first and the
-// documentation layer is usually never downloaded. A layer the registry
-// does not have is ErrNotFound.
-func ReleaseVersion(img v1.Image) (string, error) {
-	version, err := releaseVersion(img)
-
-	return version, notFound(err)
-}
-
+// releaseVersion reads the module version from version.json of a release
+// image, the smallest layer first (ReleaseVersionAt). Within readImage only:
+// the layers of img are downloaded here.
 func releaseVersion(img v1.Image) (string, error) {
 	layers, err := img.Layers()
 	if err != nil {
@@ -539,7 +615,8 @@ func (c *Clients) For(src Source) (*Client, error) {
 }
 
 // sameSource reports whether a and b are read from the same registries in
-// the same way; their fallbacks are compared by value.
+// the same way: their fallbacks are compared by value, and the rest,
+// FallbackOnNotFound included, field by field.
 func sameSource(a, b Source) bool {
 	if (a.Fallback == nil) != (b.Fallback == nil) {
 		return false

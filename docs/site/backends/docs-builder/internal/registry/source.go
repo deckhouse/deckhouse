@@ -67,6 +67,12 @@ type Source struct {
 	// Fallback, when set, is read where this registry fails: the upstream
 	// behind the store of the registry module (reachable).
 	Fallback *Source
+	// FallbackOnNotFound has the Fallback read where this registry answers
+	// that something is not there, too, rather than only where it fails: the
+	// store for the Flant module source, which the upstream behind it keeps
+	// (flantSource). The store's "not found" is then not the answer, and the
+	// Fallback's is, its failure included.
+	FallbackOnNotFound bool
 }
 
 // Sources finds the registries a module can be fetched from.

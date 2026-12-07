@@ -99,16 +99,17 @@ type sampler struct {
 	hang    chan struct{}
 	taken   atomic.Int32
 	last    []string
+	where   map[string][]string
 }
 
-func (s *sampler) sample(_, _, _ string, digests []string) (fill.SampleResult, error) {
+func (s *sampler) sample(_, _, _ string, digests []string, where map[string][]string) (fill.SampleResult, error) {
 	s.taken.Add(1)
 	if s.hang != nil {
 		<-s.hang
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.last = digests
+	s.last, s.where = digests, where
 	if s.err != nil {
 		return fill.SampleResult{}, s.err
 	}
@@ -252,11 +253,14 @@ func TestTheSampleIsOfTheSetTheLastPassRead(t *testing.T) {
 	loop := samplingLoop(t, disk)
 
 	declared := map[string]struct{}{"missing:registry/system/deckhouse/modules/foo:v1": {}}
+	where := map[string][]string{}
 	for i := range 40 {
-		declared[fmt.Sprintf("sha256:%064x", i)] = struct{}{}
+		digest := fmt.Sprintf("sha256:%064x", i)
+		declared[digest] = struct{}{}
+		where[digest] = []string{fmt.Sprintf("system/deckhouse/modules/m%d", i)}
 	}
 	loop.declaredMu.Lock()
-	loop.declared, loop.declaredFor, loop.declaredAt = declared, "v1.76.6", time.Now()
+	loop.declared, loop.declaredWhere, loop.declaredFor, loop.declaredAt = declared, where, "v1.76.6", time.Now()
 	loop.declaredMu.Unlock()
 
 	_, _ = loop.ShortOfSet(context.Background(), "v1.76.6")
@@ -264,6 +268,8 @@ func TestTheSampleIsOfTheSetTheLastPassRead(t *testing.T) {
 	assert.Len(t, sample, stepDownSample)
 	for _, digest := range sample {
 		assert.True(t, strings.HasPrefix(digest, "sha256:"), digest)
+		assert.Equal(t, where[digest], disk.where[digest],
+			"each digest is looked for where the set expects it, from the same reading")
 	}
 
 	expire(loop)
@@ -362,7 +368,7 @@ func TestALeaderWhoseStoreWasWipedStepsDown(t *testing.T) {
 	assert.Contains(t, warning, "full_replica=master-1")
 	assert.Contains(t, warning, "release_held=false")
 
-	loop.StoreSample = func(string, string, string, []string) (fill.SampleResult, error) {
+	loop.StoreSample = func(string, string, string, []string, map[string][]string) (fill.SampleResult, error) {
 		t.Fatal("stepped down, it does not look again")
 		return fill.SampleResult{}, nil
 	}
@@ -768,7 +774,7 @@ func TestATakeBackIsNotUndoneByASurveyFromBeforeTheLoss(t *testing.T) {
 		loop.surveyStale.Store(true)
 		loop.DataDir = filepath.Join(t.TempDir(), "file")
 		require.NoError(t, os.WriteFile(loop.DataDir, nil, 0o600))
-		_, err := loop.surveyStore(map[string]struct{}{running: {}}, "v1.76.6")
+		_, err := loop.surveyStore(map[string]struct{}{running: {}}, nil, "v1.76.6")
 		require.Error(t, err, "a store under a file cannot be walked")
 		assert.True(t, loop.surveyStale.Load(), "the next reading walks it, not the survey before the wipe")
 	})
@@ -1353,7 +1359,7 @@ func TestACopiedStoreIsWalkedAfresh(t *testing.T) {
 	loop.DataDir = t.TempDir()
 
 	// Surveyed while the store was empty, and then the copy lands on the disk.
-	_, err := loop.surveyStore(nil, "")
+	_, err := loop.surveyStore(nil, nil, "")
 	require.NoError(t, err)
 	storeHolding(t, loop.DataDir, 4)
 
@@ -1407,7 +1413,7 @@ func TestAReplicatedStoreIsWalkedAfresh(t *testing.T) {
 
 	// Surveyed while the store was empty, and then the copy lands on the disk: the two images and the
 	// release.
-	_, err := loop.surveyStore(nil, "")
+	_, err := loop.surveyStore(nil, nil, "")
 	require.NoError(t, err)
 	heldOnDisk(t, loop.DataDir, one, two, release)
 
@@ -1498,10 +1504,10 @@ func TestTheFirstPassUnderAnAirGapRequestWalksTheStore(t *testing.T) {
 	own := &stored.Status.Replicas[0]
 	own.Full, own.VerifiedSet, own.VerifiedDigests, own.Error = true, set, 2, ""
 	require.NoError(t, c.Status().Update(context.Background(), stored))
-	declared, deployed, err := loop.declaredSet(context.Background())
+	declared, where, deployed, err := loop.declaredPlaced(context.Background())
 	require.NoError(t, err)
 	loop.surveyStale.Store(true)
-	survey, err := loop.surveyStore(declared, deployed)
+	survey, err := loop.surveyStore(declared, where, deployed)
 	require.NoError(t, err)
 	require.EqualValues(t, len(declared), survey.Declared, "the set back on the disk, surveyed whole")
 

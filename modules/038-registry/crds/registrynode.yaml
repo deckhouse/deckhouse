@@ -421,6 +421,12 @@ spec:
                                     type: string
                                     description: |
                                       Key.
+                configUID:
+                  type: string
+                  description: |
+                    The `metadata.uid` of the [RegistryConfig](cr.html#registryconfig) this layout was compiled from. The agent does not route by it.
+
+                    It changes every time the module starts managing the pull path again, because the RegistryConfig is removed while the module does not manage it and is created anew when it does. Changing it changes `metadata.generation`, so a status an agent wrote in an earlier period cannot be taken for a report on this layout. Empty on objects written before the field existed.
             status:
               type: object
               description: |

@@ -74,11 +74,13 @@ func newIntegrityParts(
 	indexer.Root = distribution.DataDir
 	indexer.Corrupted = parts.ledger.Snapshot
 	indexer.Set = func(ctx context.Context) (images.Set, error) {
-		digests, owners, err := loop.DeclaredOwners(ctx)
+		declared, err := loop.DeclaredOwners(ctx)
 		if err != nil {
 			return images.Set{}, err
 		}
-		return images.Set{Known: true, Digests: digests, Owners: owners}, nil
+		return images.Set{
+			Known: true, Digests: declared.Digests, Owners: declared.Owners, Repositories: declared.Repositories,
+		}, nil
 	}
 	indexer.Built = func(_ context.Context, took time.Duration, counts *registryv1alpha1.ReplicaImages) {
 		collected.IndexDuration.Observe(took.Seconds())

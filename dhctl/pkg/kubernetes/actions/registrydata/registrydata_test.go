@@ -213,6 +213,33 @@ func TestTheConfigResourceWinsOverTheLegacySecret(t *testing.T) {
 	require.Equal(t, "current-key", registryConf.GetPassword())
 }
 
+// TestTheEncodedCredentialsWinOverThePair: a hand edit can leave both forms on the resource, and the
+// nodes then pull with `auth`. dhctl has to reach the registry with the same account.
+func TestTheEncodedCredentialsWinOverThePair(t *testing.T) {
+	const upstream = "dev-registry.deckhouse.io/sys/deckhouse-oss"
+
+	kubeCl := client.NewFakeKubernetesClient()
+	createRegistryConfigResource(t, kubeCl, "dev-registry.deckhouse.io", "/sys/deckhouse-oss",
+		map[string]interface{}{
+			"username": "license-token",
+			"password": "dh-test-secret-0123456789abcdef",
+			// base64 of "username:password"
+			"auth": "dXNlcm5hbWU6cGFzc3dvcmQ=",
+		})
+	createDeckhouseRegistrySecret(t, kubeCl, "registry.d8-system.svc:5001/system/deckhouse")
+
+	conf, b64dc, err := GetRegistryDataPreferUpstream(t.Context(), kubeCl, false)
+	require.NoError(t, err)
+	require.Equal(t, upstream, conf.GetRegistry())
+
+	dockerCfg, err := image.DecodeDockerConfig(b64dc)
+	require.NoError(t, err)
+	registryConf, err := image.RegistryConfigFromDockerConfig(dockerCfg, "HTTPS", upstream)
+	require.NoError(t, err)
+	require.Equal(t, "username", registryConf.GetUsername())
+	require.Equal(t, "password", registryConf.GetPassword())
+}
+
 // TestAnAirGappedResourceFallsThrough: a resource with no upstream is not a gap in the configuration,
 // it is the definition of an air-gapped cluster — and the caller must then reach the store through the
 // SSH connection rather than be handed an empty registry.

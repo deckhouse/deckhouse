@@ -564,35 +564,132 @@ func TestResolvePrefersAnAdditionalRouteOverItsOwnAddress(t *testing.T) {
 	assert.Equal(t, KindRoute, decision.Kind)
 }
 
-// TestResolveSendsASiblingOfTheImageSetToTheUpstream: the Flant module source lives beside the
-// edition's image set on the upstream's registry, `registry.deckhouse.io/flant/modules` next to
-// `registry.deckhouse.io/deckhouse/ee`. Once the cluster names only the in-cluster address it asks
-// for `registry.d8-system.svc:5001/flant/modules`, and swapping a prefix in the way the image set's
-// is swapped produced `deckhouse/ee/flant/modules`, which does not exist.
-func TestResolveSendsASiblingOfTheImageSetToTheUpstream(t *testing.T) {
+// TestResolveServesTheFlantSourceThroughTheStore: FE records the Flant module source as
+// `registry.d8-system.svc:5001/flant/modules`, beside the image set, where the upstream keeps it
+// (`registry.deckhouse.io/flant/modules` next to `registry.deckhouse.io/deckhouse/ee`). The store keeps
+// it under the image set, at `module-sources/flant`, where the registry syncer fills it. Sent to the
+// upstream alone, as it was, it was never read from the store: an upstream outage or the move to
+// air-gap left Flant modules unpullable, the latter with a 502 for every request.
+func TestResolveServesTheFlantSourceThroughTheStore(t *testing.T) {
 	for _, namespace := range []string{constant.Host, ""} {
 		decision, err := Resolve(namespace, "/v2/flant/modules/console/release/manifests/stable", layout(), self)
 		require.NoError(t, err, "ns=%q", namespace)
 
-		assert.Equal(t, KindUpstreamSibling, decision.Kind)
-		require.Len(t, decision.Targets, 1, "the cache holds the image set and nothing beside it")
+		assert.Equal(t, KindPrimary, decision.Kind, "ns=%q", namespace)
+		require.Len(t, decision.Targets, 2, "ns=%q", namespace)
+
+		store := decision.Targets[0]
+		assert.Equal(t, string(registryv1alpha1.BackendStorage), store.Name)
+		assert.Equal(t, "/v2/system/deckhouse/module-sources/flant/console/release/manifests/stable", store.Path,
+			"where the syncer keeps it, under the image set")
+		assert.True(t, store.Tentative, "its miss passes on to the upstream that answers for this source")
+		assert.Equal(t, "registry-ro", store.Auth.Username, "with the store's read account")
+		assert.Equal(t, "storage-ca", store.CA)
+
+		upstream := decision.Targets[1]
+		assert.Equal(t, string(registryv1alpha1.BackendUpstream), upstream.Name)
 		assert.Equal(t,
-			"https://registry.deckhouse.io/v2/flant/modules/console/release/manifests/stable",
-			decision.Targets[0].URL())
-		assert.Equal(t, "license-key", decision.Targets[0].Auth.Password,
+			"https://registry.deckhouse.io/v2/flant/modules/console/release/manifests/stable", upstream.URL(),
+			"beside the image set on the upstream's host, not under its prefix")
+		assert.Equal(t, "license-key", upstream.Auth.Password,
 			"with the account the cluster always used for that host")
+		assert.False(t, upstream.Tentative, "the upstream's answer is the answer")
 	}
 
-	// A name that merely starts like the prefix is outside it too.
-	decision, err := Resolve(constant.Host, "/v2/system/deckhouse-extra/one/manifests/v1", layout(), self)
+	// The catalogue: the modules the source offers are the tags of its root.
+	catalogue, err := Resolve(constant.Host, "/v2/flant/modules/tags/list", layout(), self)
 	require.NoError(t, err)
-	assert.Equal(t, KindUpstreamSibling, decision.Kind)
+	require.Len(t, catalogue.Targets, 2)
+	assert.Equal(t, "/v2/system/deckhouse/module-sources/flant/tags/list", catalogue.Targets[0].Path)
+	assert.Equal(t, "/v2/flant/modules/tags/list", catalogue.Targets[1].Path)
 
-	// Air-gapped: no upstream, and nothing else can serve it.
-	spec := layout()
-	spec.Backends = spec.Backends[:1]
-	_, err = Resolve(constant.Host, "/v2/flant/modules/console/manifests/v1", spec, self)
-	require.ErrorContains(t, err, "outside the image set")
+	// Names that merely start like either prefix are other repositories, left to the upstream.
+	for _, path := range []string{
+		"/v2/flant/modules-x/one/manifests/v1",
+		"/v2/flant/modulesx/manifests/v1",
+		"/v2/system/deckhouse-extra/one/manifests/v1",
+	} {
+		decision, err := Resolve(constant.Host, path, layout(), self)
+		require.NoError(t, err, path)
+		assert.Equal(t, KindUpstreamSibling, decision.Kind, path)
+		require.Len(t, decision.Targets, 1, path)
+		assert.Equal(t, path, decision.Targets[0].Path, path)
+	}
+
+	t.Run("air-gapped, the store alone", func(t *testing.T) {
+		spec := layout()
+		spec.Backends = spec.Backends[:1]
+
+		decision, err := Resolve(constant.Host, "/v2/flant/modules/console/manifests/v1", spec, self)
+		require.NoError(t, err, "the store holds what the syncer filled, and nothing else is left to ask")
+		require.Len(t, decision.Targets, 1)
+		assert.Equal(t, string(registryv1alpha1.BackendStorage), decision.Targets[0].Name)
+		assert.Equal(t, "/v2/system/deckhouse/module-sources/flant/console/manifests/v1", decision.Targets[0].Path)
+	})
+
+	t.Run("without the cache, the upstream alone", func(t *testing.T) {
+		spec := layout()
+		spec.Cache = false
+		spec.Backends = spec.Backends[1:]
+
+		decision, err := Resolve(constant.Host, "/v2/flant/modules/console/manifests/v1", spec, self)
+		require.NoError(t, err)
+		require.Len(t, decision.Targets, 1)
+		assert.Equal(t, "/v2/flant/modules/console/manifests/v1", decision.Targets[0].Path)
+		assert.False(t, decision.Targets[0].Tentative)
+	})
+
+	// An upstream declared as its own resource keeps nothing under this name: asked, its miss would be
+	// final. Only the store and the upstream serve the source, whatever else the layout lists.
+	t.Run("no other backend", func(t *testing.T) {
+		spec := layout()
+		spec.Backends = append(spec.Backends, registryv1alpha1.Backend{
+			Name:     "vendor",
+			Endpoint: registryv1alpha1.Endpoint{Host: "vendor.example.com", Path: "/virt"},
+		})
+
+		decision, err := Resolve(constant.Host, "/v2/flant/modules/console/manifests/v1", spec, self)
+		require.NoError(t, err)
+		require.Len(t, decision.Targets, 2)
+		assert.NotEqual(t, "vendor.example.com", decision.Targets[1].Host)
+
+		spec.Backends = spec.Backends[2:]
+		_, err = Resolve(constant.Host, "/v2/flant/modules/console/manifests/v1", spec, self)
+		require.ErrorContains(t, err, "neither")
+	})
+
+	// The nearby copy of the image set holds the image set: a proxy cache of the upstream's image set
+	// or a `d8 mirror push` of it has nothing under its prefix for this source.
+	t.Run("a remote node does not ask its mirror", func(t *testing.T) {
+		spec := layout()
+		spec.PrimaryMirror = &registryv1alpha1.PrimaryMirror{
+			Name: "gpu-eu",
+			Upstream: registryv1alpha1.Upstream{
+				Endpoint: registryv1alpha1.Endpoint{Host: "harbor.eu.example.com", Path: "/d8-proxy/deckhouse/ee"},
+			},
+		}
+		const digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+		decision, err := Resolve(constant.Host, "/v2/flant/modules/console/blobs/"+digest, spec, self)
+		require.NoError(t, err)
+		require.Len(t, decision.Targets, 2)
+		for _, target := range decision.Targets {
+			assert.Empty(t, target.Mirror)
+			assert.NotEqual(t, TargetMirror, target.Name)
+		}
+
+		image, err := Resolve(constant.Host, "/v2/system/deckhouse/blobs/"+digest, spec, self)
+		require.NoError(t, err)
+		assert.Equal(t, TargetMirror, image.Targets[0].Name, "the image set still asks the mirror first")
+	})
+
+	// The image set is not tentative anywhere: the store's miss is final there, since the store fills
+	// what it lacks from the upstream itself.
+	image, err := Resolve(constant.Host, "/v2/system/deckhouse/module-sources/flant/console/manifests/v1", layout(), self)
+	require.NoError(t, err)
+	for _, target := range image.Targets {
+		assert.False(t, target.Tentative, target.Name)
+	}
 }
 
 // TestResolveGivesTheCachesCredentialsOnlyToTheImageSet is the boundary of the Known rule for

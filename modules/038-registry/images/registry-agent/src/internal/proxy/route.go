@@ -53,8 +53,13 @@ const (
 	KindPassThrough Kind = "PassThrough"
 
 	// KindUpstreamSibling is a repository beside the image set on the upstream's own
-	// registry, asked for through the in-cluster address: `flant/modules` next to
-	// `deckhouse/ee` on registry.deckhouse.io.
+	// registry, asked for through the in-cluster address, and not one the store keeps.
+	//
+	// The Flant module source, `flant/modules` next to `deckhouse/ee` on
+	// registry.deckhouse.io, is the one sibling the platform renders, and it is not this
+	// kind: the store keeps it, and it is served as the image set is — see
+	// flantSourceDecision. What is left is a name nobody renders, which an upstream may
+	// still serve.
 	KindUpstreamSibling Kind = "UpstreamSibling"
 
 	// KindKnown is a registry the cluster holds credentials for, asked for by its own
@@ -96,6 +101,33 @@ type Target struct {
 	// Digest is the digest the request names, set on a mirror's targets only: the content of a
 	// mirror's answer is checked against it. See verifiedBody.
 	Digest string
+
+	// Tentative marks a target asked first only because it may hold the content, while another
+	// target answers for it: the store for the Flant module source, which the upstream behind it
+	// keeps — see flantSourceDecision.
+	//
+	// Whatever such a target answers short of the content — a miss, a refusal of the request, a
+	// server error — sends the request on to the next target and is not the answer, and it is not
+	// held against the target either: no demotion, no failing mark. The store does not answer for
+	// this content the way it does for the image set. A replica not yet on the revision that maps
+	// the source to the upstream on a miss answers 404 or 500 for anything it was not filled with,
+	// or passes on the upstream's refusal of a path that does not exist there, and a refusal may be
+	// of this source's scope alone; none of that says the store is broken for the image set, whose
+	// own requests decide that. A refusal still costs the token it came with, and is counted as a
+	// failover: a token the store no longer accepts would otherwise be offered again on every
+	// request until it expires, and the source served from the upstream, or not at all while that
+	// is down. Nor is the store's miss kept back to be relayed in the end, the way a promoted
+	// target's is: with the upstream failing as well, the client gets the 502 it got before the
+	// store was asked at all, not a 404 for content that may well exist.
+	//
+	// What is held against it is what is held against any target: not answering at all, and its
+	// token service failing or refusing the agent's credentials. A store that cannot be reached
+	// cannot be reached for the image set either, and the image set's tokens come from the same
+	// service, with the same credentials: it refuses an account, not a scope.
+	//
+	// The only target there is answers as any other does: in an air-gapped cluster there is
+	// nothing behind the store, and its 404 is the answer.
+	Tentative bool
 }
 
 // URL is the absolute request URL for this target.
@@ -375,6 +407,9 @@ func primaryDecision(
 	// image named the in-cluster address at all.
 	prefix := strings.Trim(constant.Path, "/")
 	if repository != prefix && !strings.HasPrefix(repository, prefix+"/") {
+		if repository == constant.FlantSourcePath || strings.HasPrefix(repository, constant.FlantSourcePath+"/") {
+			return flantSourceDecision(spec, trimPrefixPath(repository, constant.FlantSourcePath), remainder)
+		}
 		return upstreamSiblingDecision(spec, repository, remainder)
 	}
 	trimmed := trimPrefixPath(repository, prefix)
@@ -382,18 +417,80 @@ func primaryDecision(
 	return primaryTargets(spec, trimmed, remainder)
 }
 
+// flantSourceDecision serves the Flant module source by the name the cluster records for it,
+// `flant/modules` on the in-cluster address: from the store first, where it is kept under the image
+// set, and from the upstream behind it, where it is beside the image set. `under` is the repository
+// below the source: the module, its release channels, or nothing for the catalogue.
+//
+// The name stays the one FE renders, and only where it is read from changes. Every Flant module's
+// images are recorded under the source's repository, so renaming the source to its path in the store
+// would restart every one of those pods, and a node agent or a store replica not yet updated could not
+// serve the new name. Under the old one, an agent that predates this sends the source to the upstream
+// as it always did, and a replica that predates the store's mapping of it answers short of the content
+// and the upstream is asked — see Target.Tentative.
+//
+// The store keeps the source where the registry syncer fills every ModuleSource, at
+// FlantSourceStorePath under the image set, with the source's catalogue as the tags of that path, and
+// fills what it lacks from the upstream at FlantSourcePath on a miss: the source is cached like the
+// image set, and an air-gapped cluster or an upstream outage still has what the store holds.
+//
+// The store and then the upstream, and no other backend, whatever the layout lists: an upstream
+// declared as its own resource keeps nothing under this name, and its miss would be final. Not the
+// nearby copy of the image set either (PrimaryMirror): neither way the documentation fills one, a
+// proxy cache of the upstream's image set or `d8 mirror push`, puts this source under its prefix,
+// since the upstream keeps it beside the image set. Asked, it would answer a miss for every layer of
+// every Flant module on a remote node: one more round trip each, and each counted against a mirror
+// that holds everything it is meant to.
+//
+// Without the cache it is the upstream alone, as before; in an air-gapped cluster, the store alone.
+func flantSourceDecision(
+	spec *registryv1alpha1.RegistryNodeSpec, under, remainder string,
+) (Decision, error) {
+	decision := Decision{Kind: KindPrimary}
+
+	if store := spec.Backend(registryv1alpha1.BackendStorage); store != nil {
+		decision.Targets = append(decision.Targets, Target{
+			Name:      string(store.Name),
+			Scheme:    store.Scheme,
+			Host:      store.Host,
+			Path:      apiPath(joinRepository(joinRepository(store.Path, constant.FlantSourceStorePath), under), remainder),
+			CA:        store.CA,
+			Auth:      store.Auth,
+			Tentative: true,
+		})
+	}
+	if upstream := spec.Backend(registryv1alpha1.BackendUpstream); upstream != nil {
+		decision.Targets = append(decision.Targets, Target{
+			Name:   string(upstream.Name),
+			Scheme: upstream.Scheme,
+			Host:   upstream.Host,
+			Path:   apiPath(joinRepository(constant.FlantSourcePath, under), remainder),
+			CA:     upstream.CA,
+			Auth:   upstream.Auth,
+		})
+	}
+
+	if len(decision.Targets) == 0 {
+		return Decision{}, fmt.Errorf(
+			"the Flant module source is served by the store or the upstream: this layout has neither")
+	}
+	return decision, nil
+}
+
 // upstreamSiblingDecision sends a repository outside the image set to the upstream's own
 // registry, at the same path.
 //
 // The in-cluster address is the only registry a cluster pulling through the agent names, so
-// content the platform used to address by the upstream's host alone arrives here too. The
-// Flant module source is that content: `<upstream host>/flant/modules`, beside the edition's
-// image set rather than under it. Put under a backend's prefix the way the image set is, it
-// became `deckhouse/ee/flant/modules` — a repository that does not exist.
+// content the platform used to address by the upstream's host alone arrives here too. Put under a
+// backend's prefix the way the image set is, `<upstream host>/<repository>` became
+// `deckhouse/ee/<repository>`, which does not exist. The Flant module source was that content until
+// the store kept it, and is served by flantSourceDecision now; this is for any other name beside the
+// image set.
 //
-// The upstream only, never the cache: the cache holds the image set and nothing beside it. And
-// with the upstream's account, which is the one the cluster always used for that host. An
-// air-gapped cluster has no upstream, and then there is nowhere this can be fetched from.
+// The upstream only, never the cache: the cache holds the image set, and nothing beside it but the
+// module sources the registry syncer fills under it. And with the upstream's account, which is the
+// one the cluster always used for that host. An air-gapped cluster has no upstream, and then there is
+// nowhere this can be fetched from.
 func upstreamSiblingDecision(
 	spec *registryv1alpha1.RegistryNodeSpec, repository, remainder string,
 ) (Decision, error) {

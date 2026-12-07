@@ -425,17 +425,15 @@ func get(ctx context.Context, client *http.Client, target string) (*http.Respons
 	return client.Do(request)
 }
 
+// setBasicAuth sends the credentials as the nodes will: Auth.Encoded, where `auth` wins over the
+// username and password when both are set. The probe vouches for what the nodes are then given, and
+// the drain leaves for an upstream only on that word, so probing a pair the nodes do not use would
+// pass an upstream that answers them 401.
 func setBasicAuth(request *http.Request, auth *registryv1alpha1.Auth) {
 	if auth.IsEmpty() {
 		return
 	}
-	if auth.Username != "" || auth.Password != "" {
-		request.SetBasicAuth(auth.Username, auth.Password)
-		return
-	}
-	// Only the pre-encoded form is available, which is exactly what the header
-	// carries.
-	request.Header.Set("Authorization", "Basic "+auth.Auth)
+	request.Header.Set("Authorization", "Basic "+auth.Encoded())
 }
 
 func drain(response *http.Response) {

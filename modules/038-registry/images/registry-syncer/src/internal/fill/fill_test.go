@@ -631,8 +631,10 @@ func TestTakeCountsOnlyImagesTheStoreCanServe(t *testing.T) {
 		blob(t, root, digestOne, imageManifest(config, layer))
 		blob(t, root, config, []byte(`{}`))
 		blob(t, root, layer, []byte("layer"))
+		layerLink(t, root, scope, config)
+		layerLink(t, root, scope, layer)
 
-		survey, err := Take(root, scope, map[string]struct{}{digestOne: {}}, nil, nil)
+		survey, err := Take(root, scope, map[string]struct{}{digestOne: {}}, nil, nil, nil)
 		require.NoError(t, err)
 		assert.EqualValues(t, 1, survey.Declared, "everything it names is here, so it is held")
 		assert.EqualValues(t, 1, survey.Total)
@@ -643,19 +645,43 @@ func TestTakeCountsOnlyImagesTheStoreCanServe(t *testing.T) {
 		revisionLink(t, root, scope, digestOne)
 		blob(t, root, digestOne, imageManifest(config, missing))
 		blob(t, root, config, []byte(`{}`))
+		layerLink(t, root, scope, config)
+		layerLink(t, root, scope, missing)
 
-		survey, err := Take(root, scope, map[string]struct{}{digestOne: {}}, nil, nil)
+		survey, err := Take(root, scope, map[string]struct{}{digestOne: {}}, nil, nil, nil)
 		require.NoError(t, err)
 		assert.EqualValues(t, 0, survey.Declared,
 			"a manifest without its layers cannot be served, and counting it authorizes an air-gap the cluster cannot survive")
 		assert.EqualValues(t, 1, survey.Total, "the store did touch it, and Total reports what it touched")
 	})
 
+	t.Run("a manifest whole only where the set does not expect it", func(t *testing.T) {
+		root := store(t)
+		revisionLink(t, root, scope+"/modules/foo", digestOne)
+		blob(t, root, digestOne, imageManifest(config, layer))
+		blob(t, root, config, []byte(`{}`))
+		blob(t, root, layer, []byte("layer"))
+		layerLink(t, root, scope+"/modules/foo", config)
+		layerLink(t, root, scope+"/modules/foo", layer)
+		declared := map[string]struct{}{digestOne: {}}
+
+		survey, err := Take(root, scope, declared, map[string][]string{digestOne: {scope}}, nil, nil)
+		require.NoError(t, err)
+		assert.Zero(t, survey.Declared, "a node pulls it from the platform's repository, which does not have it")
+
+		survey, err = Take(root, scope, declared, map[string][]string{digestOne: {scope + "/modules/foo"}}, nil, nil)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, survey.Declared)
+		survey, err = Take(root, scope, declared, nil, nil, nil)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, survey.Declared, "with nowhere named, a repository serving it whole is enough")
+	})
+
 	t.Run("a manifest the store never fetched at all", func(t *testing.T) {
 		root := store(t)
 		revisionLink(t, root, scope, digestOne)
 
-		survey, err := Take(root, scope, map[string]struct{}{digestOne: {}}, nil, nil)
+		survey, err := Take(root, scope, map[string]struct{}{digestOne: {}}, nil, nil, nil)
 		require.NoError(t, err)
 		assert.EqualValues(t, 0, survey.Declared, "a link without the manifest itself holds nothing")
 	})
@@ -673,14 +699,19 @@ func TestTakeCountsOnlyImagesTheStoreCanServe(t *testing.T) {
 		blob(t, root, digestThree, imageManifest(config, missing))
 		blob(t, root, config, []byte(`{}`))
 		blob(t, root, layer, []byte("layer"))
+		revisionLink(t, root, scope, digestTwo)
+		revisionLink(t, root, scope, digestThree)
+		for _, linked := range []string{config, layer, missing} {
+			layerLink(t, root, scope, linked)
+		}
 
-		survey, err := Take(root, scope, map[string]struct{}{digestOne: {}}, nil, nil)
+		survey, err := Take(root, scope, map[string]struct{}{digestOne: {}}, nil, nil, nil)
 		require.NoError(t, err)
 		assert.EqualValues(t, 0, survey.Declared, "half an index is not an image anybody can pull")
 
 		// And with the second child's layer in place it becomes servable.
 		blob(t, root, missing, []byte("layer"))
-		survey, err = Take(root, scope, map[string]struct{}{digestOne: {}}, nil, nil)
+		survey, err = Take(root, scope, map[string]struct{}{digestOne: {}}, nil, nil, nil)
 		require.NoError(t, err)
 		assert.EqualValues(t, 1, survey.Declared)
 	})

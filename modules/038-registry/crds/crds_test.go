@@ -26,7 +26,6 @@ package crds_test
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,6 +43,8 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	"k8s.io/apimachinery/pkg/util/yaml"
 	celconfig "k8s.io/apiserver/pkg/apis/cel"
+
+	"github.com/deckhouse/deckhouse/modules/038-registry/crds/crdschema"
 )
 
 // expectedCRDs maps a manifest file to the CRD it must define. Listing them
@@ -61,45 +62,12 @@ var expectedCRDs = map[string]struct {
 	"registryoperation.yaml": {name: "registryoperations.deckhouse.io", kind: "RegistryOperation"},
 }
 
-// stripDeckhouseMarkers removes the schema extensions that are understood by
-// Deckhouse but are not fields of the upstream JSONSchemaProps Go type used by
-// this test. Strict decoding remains in place for everything else, so a real
-// typo such as `descriptionn` still fails instead of being silently dropped.
-func stripDeckhouseMarkers(node any) any {
-	switch v := node.(type) {
-	case map[string]any:
-		for key, value := range v {
-			if strings.HasPrefix(key, "x-doc-") || key == "x-kubernetes-sensitive-data" {
-				delete(v, key)
-				continue
-			}
-			v[key] = stripDeckhouseMarkers(value)
-		}
-		return v
-	case []any:
-		for i := range v {
-			v[i] = stripDeckhouseMarkers(v[i])
-		}
-		return v
-	default:
-		return node
-	}
-}
-
+// loadCRD is crdschema.Load, failing the test on an error.
 func loadCRD(t *testing.T, file string) *apiextensionsv1.CustomResourceDefinition {
 	t.Helper()
 
-	data, err := os.ReadFile(file)
+	crd, err := crdschema.Load(file)
 	require.NoError(t, err)
-
-	var tree map[string]any
-	require.NoError(t, yaml.Unmarshal(data, &tree), "%s is not valid YAML", file)
-
-	stripped, err := json.Marshal(stripDeckhouseMarkers(tree))
-	require.NoError(t, err)
-
-	crd := &apiextensionsv1.CustomResourceDefinition{}
-	require.NoError(t, yaml.UnmarshalStrict(stripped, crd), "%s is not a valid CustomResourceDefinition", file)
 	return crd
 }
 
@@ -289,22 +257,8 @@ func TestRegistryStorageHasNoUnusedInlineAuth(t *testing.T) {
 func structuralOf(t *testing.T, crd *apiextensionsv1.CustomResourceDefinition, version string) *structuralschema.Structural {
 	t.Helper()
 
-	var v1Schema *apiextensionsv1.JSONSchemaProps
-	for i := range crd.Spec.Versions {
-		if crd.Spec.Versions[i].Name == version {
-			require.NotNil(t, crd.Spec.Versions[i].Schema, "version %s has no schema", version)
-			v1Schema = crd.Spec.Versions[i].Schema.OpenAPIV3Schema
-		}
-	}
-	require.NotNil(t, v1Schema, "version %s not found", version)
-
-	internal := &apiextensionsinternal.JSONSchemaProps{}
-	require.NoError(t, apiextensionsv1.Convert_v1_JSONSchemaProps_To_apiextensions_JSONSchemaProps(v1Schema, internal, nil))
-
-	s, err := structuralschema.NewStructural(internal)
-	require.NoError(t, err, "schema is not structural")
-	require.Empty(t, structuralschema.ValidateStructural(nil, s).ToAggregate(), "schema failed structural validation")
-
+	s, err := crdschema.Structural(crd, version)
+	require.NoError(t, err)
 	return s
 }
 
@@ -359,13 +313,8 @@ func TestCRDsAreStructuralAndComplete(t *testing.T) {
 func validateSpec(t *testing.T, s *structuralschema.Structural, spec map[string]any) field.ErrorList {
 	t.Helper()
 
-	obj := map[string]any{"spec": spec}
-	validator := structuralcel.NewValidator(s, true, celconfig.PerCallLimit)
-	require.NotNil(t, validator, "no CEL rules found in the schema")
-
-	errs, _ := validator.Validate(
-		context.Background(), field.NewPath(""), s, obj, nil, celconfig.RuntimeCELCostBudget,
-	)
+	errs, err := crdschema.ValidateSpec(s, spec)
+	require.NoError(t, err)
 	return errs
 }
 
@@ -503,6 +452,21 @@ func TestRegistryNodeCarriesNoStorageCompleteness(t *testing.T) {
 		assert.NotContainsf(t, status.Properties, forbidden,
 			"RegistryNode.status must not carry storage completeness (%q); it lives in RegistryStorage.status.replicas", forbidden)
 	}
+}
+
+// TestRegistryNodeCarriesTheConfigUID: the controller stamps the uid of the RegistryConfig into every
+// layout so that a return to Managed moves the generation of the layouts the previous period left, and
+// their agents' old reports stop matching. Missing from the schema, the API server prunes the stamp, the
+// generation never moves, and the hook that publishes the in-cluster address never sees a layout of the
+// current period — the cluster stays on the upstream for good.
+func TestRegistryNodeCarriesTheConfigUID(t *testing.T) {
+	s := structuralOf(t, loadCRD(t, "registrynode.yaml"), "v1alpha1")
+
+	spec, ok := s.Properties["spec"]
+	require.True(t, ok)
+	property, ok := spec.Properties["configUID"]
+	require.True(t, ok, "RegistryNode.spec must carry configUID")
+	assert.Equal(t, "string", property.Type)
 }
 
 // TestStorageReplicasCarryTheHealthError: the syncers tell a replica that cannot serve from one whose

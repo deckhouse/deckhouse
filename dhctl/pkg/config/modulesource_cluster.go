@@ -227,7 +227,12 @@ func useUpstreamRegistry(ctx context.Context, kubeCl *client.KubernetesClient, s
 		// The store itself: the same path under the Service's name, at the port the replicas serve on
 		// (see registry_const.StorageHost), read with its authority and account. The recorded address's
 		// `:5001` is the node agent's, on a loopback this process does not share.
-		repo = registry_const.StorageHost + strings.TrimPrefix(repo, registry_const.Host)
+		//
+		// The same path, except for the Flant module source on FE: the cluster names it beside the image
+		// set, `flant/modules`, and the store keeps it under the image set, where the node agent reads it
+		// for everything that pulls through it (registry_const.StoreRepository). Asked by the recorded
+		// name, the store has nothing there, and the read-only account may not pull it anyway.
+		repo = registry_const.StorageHost + strings.TrimPrefix(registry_const.StoreRepository(repo), registry_const.Host)
 		conf, err := image.NewRegistryConfig(upstream.GetScheme(), repo, upstream.GetUsername(), upstream.GetPassword(), upstream.GetCA())
 		if err != nil {
 			return fmt.Errorf("store registry config for ModuleSource %q: %w", src.GetName(), err)
@@ -253,9 +258,13 @@ var storeThroughNode = registrydata.StoreThroughNode
 // master, for an out-of-cluster caller on a cluster that names no upstream: the in-cluster address does
 // not resolve outside, and the store is the only place left that holds the module.
 //
+// The store is asked for the source where it keeps it, which for the Flant module source on FE is not
+// the name the cluster records (registry_const.StoreRepository): the tunnel keeps the path as it is
+// given, and the node agent that maps the one to the other for the nodes is not on this path.
+//
 // A source the store does not stand behind, or no SSH connection, leaves the source as it is.
 func useStoreThroughNode(ctx context.Context, kubeCl *client.KubernetesClient, src *ModuleSource) error {
-	conf, ok, err := storeThroughNode(ctx, kubeCl, src.Spec.Registry.Repo)
+	conf, ok, err := storeThroughNode(ctx, kubeCl, registry_const.StoreRepository(src.Spec.Registry.Repo))
 	if err != nil {
 		return fmt.Errorf("reach the cluster store for ModuleSource %q: %w", src.GetName(), err)
 	}
@@ -271,8 +280,11 @@ func useStoreThroughNode(ctx context.Context, kubeCl *client.KubernetesClient, s
 // upstreamRepository is where the upstream serves what the cluster names by the in-cluster address.
 //
 // Under the image set's prefix it is the upstream's own prefix that stands in for it, exactly as the
-// node agent swaps them. Beside it — the Flant module source, `flant/modules` — it is the same path at
-// the upstream's host, because that content sits next to the edition's image set rather than under it.
+// node agent swaps them. Beside it — the Flant module source, registry_const.FlantSourcePath — it is
+// the same path at the upstream's host, because that content sits next to the edition's image set
+// rather than under it. The store keeps that source under the image set instead
+// (registry_const.StoreRepository), but that is the store's name for it, not the upstream's: the name
+// the cluster records is already the one the upstream serves.
 func upstreamRepository(upstreamRegistry, repo string) string {
 	if rest, found := strings.CutPrefix(repo, registry_const.HostWithPath); found && (rest == "" || strings.HasPrefix(rest, "/")) {
 		return upstreamRegistry + rest

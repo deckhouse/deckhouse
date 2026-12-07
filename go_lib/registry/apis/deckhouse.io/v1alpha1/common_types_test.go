@@ -76,6 +76,102 @@ func TestAuthEncoded(t *testing.T) {
 	}
 }
 
+// TestBasicCredentialsTakeWhatEncodedTakes: the pair this reader authenticates with is the one Encoded
+// gives the nodes and the digests are taken over, whichever forms are set. A RegistryConfig edited by
+// hand can carry an `auth` beside a username and a password; read the other way round here, the
+// cluster leaving the module's management is pointed at credentials no node was using.
+func TestBasicCredentialsTakeWhatEncodedTakes(t *testing.T) {
+	// base64("username:password").
+	const stored = "dXNlcm5hbWU6cGFzc3dvcmQ="
+	const secret = "dh-test-secret-0123456789abcdef"
+
+	tests := []struct {
+		name         string
+		auth         *Auth
+		wantUsername string
+		wantPassword string
+	}{
+		{
+			name:         "the pair alone",
+			auth:         &Auth{Username: "license-token", Password: secret},
+			wantUsername: "license-token",
+			wantPassword: secret,
+		},
+		{
+			name:         "the encoded form alone",
+			auth:         &Auth{Auth: stored},
+			wantUsername: "username",
+			wantPassword: "password",
+		},
+		{
+			name:         "both, with different values: the encoded form wins, as in Encoded",
+			auth:         &Auth{Username: "license-token", Password: secret, Auth: stored},
+			wantUsername: "username",
+			wantPassword: "password",
+		},
+		{
+			name:         "a password alone beside the encoded form",
+			auth:         &Auth{Password: secret, Auth: stored},
+			wantUsername: "username",
+			wantPassword: "password",
+		},
+		{
+			name:         "a username alone",
+			auth:         &Auth{Username: "license-token"},
+			wantUsername: "license-token",
+		},
+		{
+			name: "an encoded form that does not decode is no credentials, not the pair beside it",
+			auth: &Auth{Username: "license-token", Password: secret, Auth: "not base64 at all"},
+		},
+		{
+			name: "an encoded form without a colon is no credentials either",
+			// base64("test-value").
+			auth: &Auth{Username: "license-token", Password: secret, Auth: "dGVzdC12YWx1ZQ=="},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			username, password := tt.auth.BasicCredentials()
+			assert.Equal(t, tt.wantUsername, username)
+			assert.Equal(t, tt.wantPassword, password)
+
+			if tt.wantUsername != "" || tt.wantPassword != "" {
+				assert.Equal(t, tt.auth.Encoded(), base64.StdEncoding.EncodeToString([]byte(username+":"+password)),
+					"the credential the nodes are given")
+			}
+		})
+	}
+}
+
+// TestAuthDigestIsTheSameForEitherForm: the digest is taken over the encoded form, so a pair and its
+// pre-encoded form are the same credential to it.
+//
+// What leaving the module's management relies on: the upstream the controller holds is recorded with
+// a digest of the pair it was configured with, and its credentials are read back from the auth Secret
+// in the encoded form. Pinned that way into the configuration, it has to read as unchanged, or the
+// controller probes the upstream every node is pulling from and, should the probe fail, holds it
+// against itself. A password with the characters the two forms are easiest to get wrong with: ':'
+// separates the pair, and '$' is in every Harbor robot account's name.
+func TestAuthDigestIsTheSameForEitherForm(t *testing.T) {
+	username, password := "robot$ci", "dh-test-secret-0123456789abcdef"+":with$"
+	pair := &Auth{Username: username, Password: password}
+	stored := &Auth{Auth: base64.StdEncoding.EncodeToString([]byte(username + ":" + password))}
+
+	require.NotEmpty(t, pair.AuthDigest())
+	assert.Equal(t, pair.AuthDigest(), stored.AuthDigest())
+	assert.Equal(t, pair.AuthDigest(), (&Auth{Auth: pair.Encoded()}).AuthDigest())
+
+	username, password = stored.BasicCredentials()
+	assert.Equal(t, "robot$ci", username, "split at the first ':', which a username cannot contain")
+	assert.Equal(t, "dh-test-secret-0123456789abcdef:with$", password)
+
+	assert.NotEqual(t, pair.AuthDigest(), (&Auth{Username: username, Password: "dh-test-secret-0123456789abcdef"}).AuthDigest(),
+		"a different password is a different credential")
+	assert.Empty(t, (&Auth{}).AuthDigest(), "no credentials, no digest: an anonymous upstream records none")
+}
+
 func TestEndpointAddressAndURL(t *testing.T) {
 	tests := []struct {
 		name        string

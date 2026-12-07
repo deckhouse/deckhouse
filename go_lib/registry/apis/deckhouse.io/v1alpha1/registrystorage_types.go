@@ -392,7 +392,8 @@ type ReplicaImages struct {
 	// Missing is how many images of the set the replica does not hold at all.
 	Missing int32 `json:"missing"`
 
-	// Incomplete is how many images of the set the replica holds without some of their blobs.
+	// Incomplete is how many images of the set the replica cannot serve whole from their own repository:
+	// some blobs are not in the store, or are linked only into another repository.
 	Incomplete int32 `json:"incomplete"`
 
 	// Corrupted is how many images, of the set or not, reference a broken blob.

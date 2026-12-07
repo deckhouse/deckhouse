@@ -46,31 +46,113 @@ var ErrCertificateChanged = errors.New("the serving certificate changed on disk"
 // mount is updated within the kubelet's sync period, so checking much more often buys nothing.
 const certificateEvery = 30 * time.Second
 
-// watchCertificate calls changed once the certificate or key on disk differ from what is served, form
-// a pair that loads — never a half-written one, which would trade a certificate missing one address
-// for a listener that serves nothing — and are a pair this replica needs: see needsReissued.
+// certificateWatch tells when the certificate and key on disk differ from what is served, form a pair
+// that loads — never a half-written one, which would trade a certificate missing one address for a
+// listener that serves nothing — and are a pair this replica needs: see needsReissued.
 //
-// self is the address this replica is reached at, the host of its listener.
-func watchCertificate(ctx context.Context, certPath, keyPath, self string, every time.Duration,
-	log *slog.Logger, changed func(),
-) {
-	read := func() ([]byte, []byte, error) {
-		cert, err := os.ReadFile(certPath)
-		if err != nil {
-			return nil, nil, err
-		}
-		key, err := os.ReadFile(keyPath)
-		return cert, key, err
-	}
+// Split into a snapshot, one check and the loop around it, because the snapshot is the part whose
+// moment matters. It used to be read inside the watching goroutine, so it landed whenever that
+// goroutine got to run: after the listeners had loaded the pair, and possibly after the kubelet had
+// swapped the Secret under them. The watch then took the new pair for the served one and never asked
+// for the restart it exists for, and a replica on the master that had just joined — the moment of the
+// reissue, see ErrCertificateChanged — went on serving a certificate without its own address. The
+// tests of this file failed at random under load for the same reason: they wrote the new pair right
+// after starting the goroutine, and nothing ordered its first read before their writes. They now
+// check through changed, with nothing to wait for.
+type certificateWatch struct {
+	certPath, keyPath string
 
-	servedCert, servedKey, err := read()
+	// self is the address this replica is reached at, the host of its listener.
+	self string
+
+	// servedCert is the certificate as it was before the listeners loaded it, taken for the one they
+	// serve: every decision is taken against it. The served key is not kept, because no decision reads
+	// it: which addresses a replica covers, and under which authority, is the certificate's alone.
+	servedCert []byte
+
+	// seenCert and seenKey are the last pair that loaded, which is what a check compares the disk with
+	// to tell whether there is anything new to decide about. Not what a decision compares with: see
+	// changed.
+	seenCert, seenKey []byte
+
+	log *slog.Logger
+}
+
+// newCertificateWatch takes the pair on disk as the one being served.
+//
+// It has to be called before the FIRST load of the pair in the process: the write endpoint's
+// listener (writeTLS) and distribution's own (ListenAndServe, the only place it reads the files;
+// NewRegistry does not). That ordering is what makes the snapshot safe either way the kubelet's swap
+// falls. A pair reissued after the snapshot and before a load shows up on the first check: when the
+// replica needs it, that is the restart it needs, and otherwise it is at most one restart more than
+// strictly necessary — never a loop, because the restarted process takes a fresh snapshot. A snapshot
+// taken after a load could instead be of the new pair while the listener serves the old one, and then
+// nothing would ever restart it.
+//
+// A pair it cannot read is returned as an error, and Run serves on without a watch, which is what it
+// did before there was one.
+func newCertificateWatch(certPath, keyPath, self string, log *slog.Logger) (*certificateWatch, error) {
+	cert, key, err := readPair(certPath, keyPath)
 	if err != nil {
-		log.Warn("the serving certificate cannot be read, so a reissued one will not be noticed",
-			"error", err.Error())
-		return
+		return nil, err
 	}
-	seenCert, seenKey := servedCert, servedKey
+	return &certificateWatch{
+		certPath:   certPath,
+		keyPath:    keyPath,
+		self:       self,
+		servedCert: cert,
+		seenCert:   cert,
+		seenKey:    key,
+		log:        log,
+	}, nil
+}
 
+// readPair reads the certificate and the key, each as it is at the moment it is read.
+//
+// Two reads, so a pair caught in the middle of a swap can be half old and half new. That is never
+// acted on: a check acts only on a pair that loads, and the snapshot's key decides nothing.
+func readPair(certPath, keyPath string) ([]byte, []byte, error) {
+	cert, err := os.ReadFile(certPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	key, err := os.ReadFile(keyPath)
+	return cert, key, err
+}
+
+// changed checks the pair on disk once and reports whether the registry has to restart to serve it.
+//
+// A pair it cannot read, the pair it saw last, or one that does not load — the certificate written
+// before its key — is not a change: it says no and remembers nothing, so the next check looks again.
+// A pair that loads is remembered as seen, so a replica that keeps serving says so once per reissue
+// and not on every check after it.
+//
+// The decision itself is taken against the served certificate, not the one seen last: what this
+// replica has to serve depends on what it serves, and a pair it looked at and did not restart for is
+// not what its clients get.
+func (w *certificateWatch) changed() bool {
+	cert, key, err := readPair(w.certPath, w.keyPath)
+	if err != nil || (bytes.Equal(cert, w.seenCert) && bytes.Equal(key, w.seenKey)) {
+		return false
+	}
+	if _, err := tls.X509KeyPair(cert, key); err != nil {
+		return false
+	}
+	w.seenCert, w.seenKey = cert, key
+
+	if !needsReissued(w.servedCert, cert, w.self) {
+		w.log.Info("the serving certificate was reissued for another replica's address; "+
+			"the one served here still covers this replica, so it keeps serving", "address", w.self)
+		return false
+	}
+
+	w.log.Info("the serving certificate was reissued, so the registry restarts to serve it", "address", w.self)
+	return true
+}
+
+// run checks the pair every interval until a check says to restart, then calls restart once and
+// returns. It also returns when ctx is done, without calling it.
+func (w *certificateWatch) run(ctx context.Context, every time.Duration, restart func()) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 
@@ -81,24 +163,10 @@ func watchCertificate(ctx context.Context, certPath, keyPath, self string, every
 		case <-ticker.C:
 		}
 
-		cert, key, err := read()
-		if err != nil || (bytes.Equal(cert, seenCert) && bytes.Equal(key, seenKey)) {
-			continue
+		if w.changed() {
+			restart()
+			return
 		}
-		if _, err := tls.X509KeyPair(cert, key); err != nil {
-			continue
-		}
-		seenCert, seenKey = cert, key
-
-		if !needsReissued(servedCert, cert, self) {
-			log.Info("the serving certificate was reissued for another replica's address; "+
-				"the one served here still covers this replica, so it keeps serving", "address", self)
-			continue
-		}
-
-		log.Info("the serving certificate was reissued, so the registry restarts to serve it", "address", self)
-		changed()
-		return
 	}
 }
 

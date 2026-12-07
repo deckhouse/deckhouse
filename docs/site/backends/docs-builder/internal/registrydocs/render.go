@@ -76,8 +76,14 @@ func Render(sources ModuleSources, clients *registry.Clients, initDir string, lo
 // A release tag in one source does not guarantee the images, so the next
 // source is tried when one has neither. An image without docs/ still leaves
 // its archive at path: RenderVersion then reports ErrNoPages, unless another
-// image could not be fetched for a reason other than its absence. It returns
+// image could not be fetched for a reason other than its absence. An image
+// that could not be fetched leaves path as it was (readArchive). It returns
 // the kind of the image the archive came from: release or module.
+//
+// An image is read whole within the fallback of the source: where the store
+// fails on a layer, or lacks it where its miss is not final, the upstream
+// behind it is read, as for the manifest. A layer that no registry asked
+// gives fails the fetch at once (errArchive).
 func fetchDocs(ctx context.Context, sources ModuleSources, clients *registry.Clients, module, version, path string, logger *log.Logger) (string, error) {
 	srcs, err := moduleSources(ctx, sources, module)
 	if ondemand.Unpublished(err) {
@@ -99,24 +105,22 @@ func fetchDocs(ctx context.Context, sources ModuleSources, clients *registry.Cli
 		}
 
 		type source struct {
-			kind  string
-			fetch func(context.Context, string, string) (v1.Image, error)
+			kind string
+			read func(context.Context, string, string, func(v1.Image) error) error
 		}
-		images := []source{{"release", client.ReleaseImage}, {"module", client.Image}}
+		images := []source{{"release", client.ReadReleaseImage}, {"module", client.ReadImage}}
 		if docs.ValidateModuleVersion(module, version) != nil {
 			images = images[1:]
 		}
 		for _, image := range images {
-			img, err := image.fetch(ctx, module, version)
+			hasDocs, err := readArchive(ctx, image.read, module, version, path)
+			if errors.Is(err, errArchive) {
+				return "", fmt.Errorf("source %s, %s image: %w", src.Name, image.kind, err)
+			}
 			if err != nil {
 				errs = append(errs, fmt.Errorf("source %s, %s image: %w", src.Name, image.kind, err))
 				notFound = notFound && errors.Is(err, registry.ErrNotFound)
 				continue
-			}
-
-			hasDocs, err := writeArchive(img, path)
-			if err != nil {
-				return "", fmt.Errorf("source %s, %s image: %w", src.Name, image.kind, err)
 			}
 			fetched, kind = true, image.kind
 
@@ -142,6 +146,49 @@ func fetchDocs(ctx context.Context, sources ModuleSources, clients *registry.Cli
 	return "", err
 }
 
+// errArchive marks a failure while the archive of an image was written, of
+// the archive itself or of a layer, since the layers download as it is
+// written. fetchDocs fails on it at once, without trying the next image.
+var errArchive = errors.New("write the documentation archive")
+
+// readArchive writes the documentation of the image read gives to path. The
+// archive is written within the read: the layers download as it is written,
+// so a registry that fails on one passes the read on to the one behind it,
+// and the archive is written anew there.
+//
+// It is written beside path and moved over it only once the read succeeds.
+// A read that fails part way may still be answered as an image that is not
+// there, since the fallback keeps the store's failure as text only and the
+// upstream's "not found" is then the answer (withFallback). fetchDocs passes
+// over such an image, and the archive at path has to stay the one of the
+// image read before: one without docs, which is then the final answer.
+func readArchive(ctx context.Context, read func(context.Context, string, string, func(v1.Image) error) error,
+	module, version, path string,
+) (bool, error) {
+	part := path + ".part"
+	var hasDocs bool
+	err := read(ctx, module, version, func(img v1.Image) error {
+		var err error
+		if hasDocs, err = writeArchive(img, part); err != nil {
+			return fmt.Errorf("%w: %w", errArchive, err)
+		}
+		return nil
+	})
+	if err != nil {
+		_ = os.Remove(part)
+		return false, err
+	}
+
+	if err := os.Rename(part, path); err != nil {
+		_ = os.Remove(part)
+		return false, fmt.Errorf("%w: move the archive into place: %w", errArchive, err)
+	}
+
+	return hasDocs, nil
+}
+
+// writeArchive writes the documentation of img to path. os.Create truncates
+// the file, so a read passed on to the fallback writes it anew.
 func writeArchive(img v1.Image, path string) (bool, error) {
 	f, err := os.Create(path)
 	if err != nil {

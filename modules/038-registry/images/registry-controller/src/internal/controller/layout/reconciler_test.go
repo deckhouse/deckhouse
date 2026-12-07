@@ -61,10 +61,17 @@ func source() *registryv1alpha1.StorageSource {
 	return &registryv1alpha1.StorageSource{BundleRef: "d8-mirror-bundle", ExpectedDigests: 459}
 }
 
+// registryConfigUID is the uid of the RegistryConfig in these tests. Given explicitly because the fake
+// client assigns none, and a stamp of "" is what a controller predating the stamp leaves behind: every
+// test runs with the stamp a real API server would give the controller.
+const registryConfigUID = types.UID("registry-config-current")
+
 func registryConfig(spec registryv1alpha1.RegistryConfigSpec) *registryv1alpha1.RegistryConfig {
 	return &registryv1alpha1.RegistryConfig{
-		ObjectMeta: metav1.ObjectMeta{Name: registryv1alpha1.SingletonName, Generation: 1},
-		Spec:       spec,
+		ObjectMeta: metav1.ObjectMeta{
+			Name: registryv1alpha1.SingletonName, Generation: 1, UID: registryConfigUID,
+		},
+		Spec: spec,
 	}
 }
 
@@ -849,6 +856,75 @@ func TestReconcileCorrectsAHandEditedLayout(t *testing.T) {
 	assert.Len(t, restored.Spec.Backends, 2)
 }
 
+// TestReconcileStampsTheLayoutsLeftFromAnEarlierPeriod is the return to Managed after a spell in
+// Unmanaged.
+//
+// The RegistryNodes outlive that spell, and so does the status the last agents wrote into them:
+// reconciled, at the generation they were given. The configuration on return is usually the same, so
+// the layout compiled from it is too, and unless something in the spec changes the generation stays
+// where it was and that status keeps matching it. The hook publishing the in-cluster address reads
+// exactly that as "every agent applied its layout" — before bashible has put an agent back on any
+// node. The uid of the new RegistryConfig is the change. The fake client does not move generations,
+// so what is checked is the spec the API server would move it for.
+func TestReconcileStampsTheLayoutsLeftFromAnEarlierPeriod(t *testing.T) {
+	spec := registryv1alpha1.RegistryConfigSpec{
+		Mode:    registryv1alpha1.ModeManaged,
+		Primary: registryv1alpha1.PrimarySource{Upstream: upstream("registry.deckhouse.io")},
+		Storage: registryv1alpha1.StorageConfig{Cache: true, Size: "50Gi", Source: source()},
+	}
+	earlier := registryConfig(spec)
+	earlier.UID = "registry-config-earlier"
+
+	r, c := newReconciler(t, earlier, accessSecret(), node("master-0"), node("worker-1"))
+	ctx := context.Background()
+	runReconcile(t, r)
+
+	left := listNodes(t, c)
+	require.Len(t, left, 2)
+	assert.Equal(t, "registry-config-earlier", left["master-0"].Spec.ConfigUID)
+
+	// worker-1 is written the way a controller predating the stamp wrote it.
+	unstamped := left["worker-1"]
+	unstamped.Spec.ConfigUID = ""
+	require.NoError(t, c.Update(ctx, &unstamped))
+
+	// The last agents of the earlier period reported, and then bashible stopped them.
+	for name := range left {
+		reported := listNodes(t, c)[name]
+		reported.Status = registryv1alpha1.RegistryNodeStatus{
+			ObservedGeneration: reported.Generation,
+			Reconciled:         true,
+			ProxyListening:     true,
+		}
+		require.NoError(t, c.Status().Update(ctx, &reported))
+	}
+
+	// Unmanaged removed the RegistryConfig and Managed rendered it again: same spec, new object.
+	require.NoError(t, c.Delete(ctx, getConfig(t, c)))
+	require.NoError(t, c.Create(ctx, registryConfig(spec)))
+
+	before := listNodes(t, c)
+	runReconcile(t, r)
+
+	stamped := listNodes(t, c)
+	require.Len(t, stamped, 2)
+	for name, layoutObj := range stamped {
+		assert.Equalf(t, string(registryConfigUID), layoutObj.Spec.ConfigUID,
+			"node %s keeps a layout of the earlier period", name)
+		assert.NotEqualf(t, before[name].ResourceVersion, layoutObj.ResourceVersion,
+			"node %s: the spec was not written, so its generation would not move", name)
+		assert.Truef(t, layoutObj.Spec.Cache, "node %s: the stamp is all that changes", name)
+		assert.Lenf(t, layoutObj.Spec.Backends, 2, "node %s: the stamp is all that changes", name)
+	}
+
+	// And only once: within a period the uid does not change, and nothing is rewritten.
+	runReconcile(t, r)
+	for name, layoutObj := range listNodes(t, c) {
+		assert.Equalf(t, stamped[name].ResourceVersion, layoutObj.ResourceVersion,
+			"node %s was rewritten within one period: every rewrite wakes an agent", name)
+	}
+}
+
 // TestReconcileHoldsLastKnownGoodOnAFailedProbe is the "changed the license to a
 // broken one, kept the cluster running" path, end to end through the objects.
 func TestReconcileHoldsLastKnownGoodOnAFailedProbe(t *testing.T) {
@@ -1269,6 +1345,14 @@ func TestUnchangedUpstreamComparesCredentialsThroughTheDigest(t *testing.T) {
 	// And the digest must not be the credential in another coat.
 	assert.NotContains(t, current.AuthDigest(), "key")
 	assert.NotEqual(t, current.AuthDigest(), rotated.AuthDigest())
+
+	// The upstream a drain pins: the recorded one with the credentials read back from the auth
+	// Secret, which stores them encoded. It has to read as unchanged, or leaving Managed would have
+	// the working upstream probed again, and held against itself if the probe failed.
+	pinned := withAuth(&registryv1alpha1.Auth{Auth: current.Encoded()})
+	assert.True(t,
+		unchangedUpstream(pinned, recorded, current.AuthDigest()),
+		"the upstream in effect, pinned with its stored credentials, must not be probed again")
 }
 
 // forbidsSecretDeletes answers a Secret delete the way the API server does under the Role this

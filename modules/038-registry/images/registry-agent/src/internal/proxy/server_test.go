@@ -35,6 +35,8 @@ import (
 
 	registryv1alpha1 "github.com/deckhouse/deckhouse/go_lib/registry/apis/deckhouse.io/v1alpha1"
 	constant "github.com/deckhouse/deckhouse/go_lib/registry/const"
+
+	"github.com/deckhouse/registry-agent/internal/metrics"
 )
 
 // registryStub is a registry just complete enough to be proxied to: it records what it
@@ -55,6 +57,10 @@ type registryStub struct {
 	// status of the manifest response, and its body.
 	status int
 	body   string
+
+	// answer, when set, gives the status and the body for a path in place of the two above: a
+	// registry that holds some repositories and not others. Asked once the request is authorized.
+	answer func(path string) (int, string)
 
 	// delay before answering, to exercise the timeout.
 	delay time.Duration
@@ -106,13 +112,16 @@ func (s *registryStub) start(t *testing.T) *registryStub {
 			return
 		}
 
-		status := s.status
+		status, body := s.status, s.body
+		if s.answer != nil {
+			status, body = s.answer(request.URL.Path)
+		}
 		if status == 0 {
 			status = http.StatusOK
 		}
 		writer.Header().Set("Docker-Content-Digest", "sha256:"+s.name)
 		writer.WriteHeader(status)
-		_, _ = writer.Write([]byte(s.body))
+		_, _ = writer.Write([]byte(body))
 	})
 
 	mux.HandleFunc("/token", func(writer http.ResponseWriter, request *http.Request) {
@@ -1150,4 +1159,306 @@ func TestUnreachableTellsTheTargetFromTheRest(t *testing.T) {
 			assert.Equal(t, tc.want, unreachable(tc.ctx, tc.err))
 		})
 	}
+}
+
+// The Flant module source as the cluster names it, and where the store and the upstream keep it.
+const (
+	flantManifest        = "/v2/flant/modules/console/manifests/v1.2.3"
+	flantInStore         = "/v2/system/deckhouse/module-sources/flant/console/manifests/v1.2.3"
+	flantInStorePrefix   = "/v2/system/deckhouse/module-sources/flant/"
+	flantOnUpstream      = "/v2/flant/modules/console/manifests/v1.2.3"
+	imageManifest        = "/v2/system/deckhouse/one/manifests/v1"
+	flantStoreTokenScope = "repository:system/deckhouse/module-sources/flant/console:pull"
+	imageStoreTokenScope = "repository:system/deckhouse/one:pull"
+)
+
+// flantLayout is a node with the cache: the store at the image set's own prefix, the upstream behind
+// it at the edition's. Either may be nil, for a layout without it.
+func flantLayout(t *testing.T, store, upstream *registryStub, storeAuth *registryv1alpha1.Auth) *registryv1alpha1.RegistryNodeSpec {
+	t.Helper()
+
+	spec := &registryv1alpha1.RegistryNodeSpec{Cache: true}
+	if store != nil {
+		spec.Backends = append(spec.Backends,
+			insecureBackend(registryv1alpha1.BackendStorage, store, t, constant.Path, storeAuth))
+	}
+	if upstream != nil {
+		spec.Backends = append(spec.Backends,
+			insecureBackend(registryv1alpha1.BackendUpstream, upstream, t, "/deckhouse/fe", nil))
+	}
+	return spec
+}
+
+// storeWithout is a store that serves the image set and answers status for the Flant source.
+func storeWithout(status int) func(path string) (int, string) {
+	return func(path string) (int, string) {
+		if strings.HasPrefix(path, flantInStorePrefix) {
+			return status, "the store's answer"
+		}
+		return http.StatusOK, "from-the-store"
+	}
+}
+
+// TestServeReadsTheFlantSourceFromTheStore: the store keeps the Flant source where the syncer fills
+// it, and what it holds is served from there, the upstream never asked.
+func TestServeReadsTheFlantSourceFromTheStore(t *testing.T) {
+	store := (&registryStub{name: "store", body: "from-the-store"}).start(t)
+	upstream := (&registryStub{name: "upstream", body: "from-the-upstream"}).start(t)
+
+	response := pull(t, newServer(flantLayout(t, store, upstream, nil)), constant.Host, flantManifest)
+
+	assert.Equal(t, http.StatusOK, response.StatusCode)
+	assert.Equal(t, "from-the-store", bodyOf(t, response))
+	assert.Equal(t, []string{flantInStore}, store.asked())
+	assert.Empty(t, upstream.asked())
+}
+
+// TestServeAsksTheUpstreamForWhatTheStoreLacksOfTheFlantSource: the upstream answers for the Flant
+// source, the store only for what it holds. A replica not yet on the revision that fills the source on
+// a miss answers 404 or 500 for anything the syncer did not copy — release channels among them — and
+// neither may be the answer, nor held against the store for the image set.
+func TestServeAsksTheUpstreamForWhatTheStoreLacksOfTheFlantSource(t *testing.T) {
+	for _, status := range []int{http.StatusNotFound, http.StatusInternalServerError, http.StatusBadGateway} {
+		t.Run(http.StatusText(status)+" from the store", func(t *testing.T) {
+			store := (&registryStub{name: "store", answer: storeWithout(status)}).start(t)
+			upstream := (&registryStub{name: "upstream", body: "from-the-upstream"}).start(t)
+
+			server := withMetrics(newServer(flantLayout(t, store, upstream, nil)))
+			var told atomic.Int32
+			server.StorageFailed = func() { told.Add(1) }
+
+			response := pull(t, server, constant.Host, flantManifest)
+			assert.Equal(t, http.StatusOK, response.StatusCode)
+			assert.Equal(t, "from-the-upstream", bodyOf(t, response))
+			assert.Equal(t, []string{flantOnUpstream}, upstream.asked(), "beside the image set on its host")
+
+			assert.Zero(t, told.Load(), "the store is up, and the layout has nothing to say about it")
+			assert.Zero(t, failovers(server, string(registryv1alpha1.BackendStorage), metrics.ReasonServerError))
+			assert.Equal(t, []string{"Storage", "Upstream"}, server.Usable([]string{"Storage", "Upstream"}))
+
+			// Nor demoted: the image set is still asked of the store first.
+			image := pull(t, server, constant.Host, imageManifest)
+			assert.Equal(t, "from-the-store", bodyOf(t, image))
+			assert.Equal(t, []string{flantInStore, imageManifest}, store.asked())
+			assert.Equal(t, []string{flantOnUpstream}, upstream.asked())
+		})
+	}
+
+	t.Run("missing from both", func(t *testing.T) {
+		store := (&registryStub{name: "store", status: http.StatusNotFound}).start(t)
+		upstream := (&registryStub{name: "upstream", status: http.StatusNotFound}).start(t)
+
+		response := pull(t, newServer(flantLayout(t, store, upstream, nil)), constant.Host, flantManifest)
+		assert.Equal(t, http.StatusNotFound, response.StatusCode)
+		assert.Equal(t, "sha256:upstream", response.Header.Get("Docker-Content-Digest"), "the upstream's answer")
+	})
+}
+
+// TestServeAnswersAnUpstreamOutageForTheFlantSourceAsBefore: with the store's miss passed over, the
+// client hears what the upstream did. Kept back and relayed in the end, the miss turned an outage into
+// "not found" — which Deckhouse takes for a module version that does not exist — where the client got
+// a 502 while the upstream was the only target.
+func TestServeAnswersAnUpstreamOutageForTheFlantSourceAsBefore(t *testing.T) {
+	t.Run("unreachable", func(t *testing.T) {
+		store := (&registryStub{name: "store", status: http.StatusNotFound}).start(t)
+		upstream := (&registryStub{name: "upstream"}).start(t)
+		upstream.server.Close()
+
+		response := pull(t, newServer(flantLayout(t, store, upstream, nil)), constant.Host, flantManifest)
+		assert.Equal(t, http.StatusBadGateway, response.StatusCode)
+		assert.Contains(t, bodyOf(t, response), "no registry could be reached")
+	})
+
+	t.Run("failing", func(t *testing.T) {
+		store := (&registryStub{name: "store", status: http.StatusNotFound}).start(t)
+		upstream := (&registryStub{name: "upstream", status: http.StatusServiceUnavailable}).start(t)
+
+		response := pull(t, newServer(flantLayout(t, store, upstream, nil)), constant.Host, flantManifest)
+		assert.Equal(t, http.StatusServiceUnavailable, response.StatusCode, "the last target's own failure")
+	})
+}
+
+// TestServeForgetsATokenTheStoreRefusedForTheFlantSource: the store refuses a Flant request — its token
+// key replaced, or a replica that predates its mapping of the source passing on the upstream's refusal.
+// The request goes on to the upstream, and the refused token is not offered again: kept, it would be
+// refused on every Flant request until it expired, the source served from the upstream meanwhile, or
+// not at all while that is down. The store is not marked failing: the refusal says nothing about the
+// image set, whose own requests decide that.
+func TestServeForgetsATokenTheStoreRefusedForTheFlantSource(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			readOnly := &registryv1alpha1.Auth{Username: "registry-ro", Password: "dh-test-secret-0123456789abcdef"}
+			store := (&registryStub{
+				name: "store", challenge: "bearer", username: readOnly.Username, password: readOnly.Password,
+				answer: storeWithout(status),
+			}).start(t)
+			upstream := (&registryStub{name: "upstream", body: "from-the-upstream"}).start(t)
+
+			server := withMetrics(newServer(flantLayout(t, store, upstream, readOnly)))
+
+			for range 2 {
+				response := pull(t, server, constant.Host, flantManifest)
+				assert.Equal(t, http.StatusOK, response.StatusCode)
+				assert.Equal(t, "from-the-upstream", bodyOf(t, response))
+				assert.Empty(t, response.Header.Get("WWW-Authenticate"))
+			}
+
+			assert.Equal(t, []string{"Storage", "Upstream"}, server.Usable([]string{"Storage", "Upstream"}),
+				"the store is not marked failing for the image set")
+			assert.EqualValues(t, 2, failovers(server, string(registryv1alpha1.BackendStorage), metrics.ReasonUnauthorized))
+
+			image := pull(t, server, constant.Host, imageManifest)
+			assert.Equal(t, http.StatusOK, image.StatusCode)
+			assert.Equal(t, "from-the-store", bodyOf(t, image), "the image set is still asked of the store first")
+			assert.Equal(t, []string{flantInStore, flantInStore, imageManifest}, store.asked())
+
+			assert.Equal(t, []string{flantStoreTokenScope, flantStoreTokenScope, imageStoreTokenScope},
+				store.scopes.Load().([]string), "a new token for the Flant source after each refusal")
+		})
+	}
+}
+
+// TestServeHoldsTheTokenServicesRefusalOfTheFlantSourceAgainstTheStore: the store's token service turns
+// the agent down for the Flant source. Unlike the store's own refusal, this one is held against it: the
+// token service refuses an account, never a scope — a repository the account may not read gets a token
+// that grants nothing — and the image set's tokens come from it with the same credentials, so the
+// image set is refused next. The store is marked failing, though not demoted, since it answered; the
+// request is still served from the upstream.
+func TestServeHoldsTheTokenServicesRefusalOfTheFlantSourceAgainstTheStore(t *testing.T) {
+	agent := &registryv1alpha1.Auth{Username: "registry-ro", Password: "dh-test-secret-0123456789abcdef"}
+	// An account the token service does not know: the only refusal it answers with.
+	store := (&registryStub{
+		name: "store", challenge: "bearer", username: "someone-else", password: agent.Password,
+		body: "from-the-store",
+	}).start(t)
+	upstream := (&registryStub{name: "upstream", body: "from-the-upstream"}).start(t)
+
+	server := withMetrics(newServer(flantLayout(t, store, upstream, agent)))
+	var told atomic.Int32
+	server.StorageFailed = func() { told.Add(1) }
+
+	response := pull(t, server, constant.Host, flantManifest)
+	assert.Equal(t, http.StatusOK, response.StatusCode)
+	assert.Equal(t, "from-the-upstream", bodyOf(t, response))
+	assert.Empty(t, response.Header.Get("WWW-Authenticate"))
+
+	assert.Empty(t, store.asked(), "refused at the token service, the store itself never asked")
+	assert.Equal(t, []string{flantStoreTokenScope}, store.scopes.Load().([]string))
+
+	assert.Equal(t, []string{"Upstream"}, server.Usable([]string{"Storage", "Upstream"}),
+		"the store is marked failing: the image set is refused the same way")
+	assert.EqualValues(t, 1, failovers(server, string(registryv1alpha1.BackendStorage), metrics.ReasonUnauthorized))
+	assert.Zero(t, failovers(server, string(registryv1alpha1.BackendStorage), metrics.ReasonUnreachable))
+	assert.Zero(t, told.Load(), "the store answered")
+	assert.False(t, server.demoted.demoted(&Target{Scheme: registryv1alpha1.SchemeHTTP, Host: store.host(t)}),
+		"a registry that answers is not routed around")
+}
+
+// TestServeRelaysTheStoresMissOfTheFlantSourceWhenAirGapped: with no upstream the store is the only
+// place the source can come from, and its answer is the answer. Before the store served it, every
+// request was a 502 for a source nothing could route.
+func TestServeRelaysTheStoresMissOfTheFlantSourceWhenAirGapped(t *testing.T) {
+	filled := (&registryStub{name: "store", body: "from-the-store"}).start(t)
+	response := pull(t, newServer(flantLayout(t, filled, nil, nil)), constant.Host, flantManifest)
+	assert.Equal(t, http.StatusOK, response.StatusCode)
+	assert.Equal(t, "from-the-store", bodyOf(t, response))
+	assert.Equal(t, []string{flantInStore}, filled.asked())
+
+	lacking := (&registryStub{name: "store", status: http.StatusNotFound}).start(t)
+	server := newServer(flantLayout(t, lacking, nil, nil))
+	var told atomic.Int32
+	server.StorageFailed = func() { told.Add(1) }
+
+	response = pull(t, server, constant.Host, flantManifest)
+	assert.Equal(t, http.StatusNotFound, response.StatusCode, "nothing else is left to ask")
+
+	failing := (&registryStub{name: "store", status: http.StatusServiceUnavailable}).start(t)
+	server = newServer(flantLayout(t, failing, nil, nil))
+	server.StorageFailed = func() { told.Add(1) }
+
+	response = pull(t, server, constant.Host, flantManifest)
+	assert.Equal(t, http.StatusServiceUnavailable, response.StatusCode)
+	assert.EqualValues(t, 1, told.Load(), "the only store failing is the store failing")
+}
+
+// TestServeAsksADemotedStoreForTheFlantSourceWithoutRelayingItsMiss: demotion moves a store that failed
+// a moment ago behind the upstream. Its miss is no more the answer there than in front: the upstream's
+// own is, or the upstream's failure.
+func TestServeAsksADemotedStoreForTheFlantSourceWithoutRelayingItsMiss(t *testing.T) {
+	demoted := func(t *testing.T, server *Server, store *registryStub) {
+		t.Helper()
+		server.demoted.fail(&Target{Scheme: registryv1alpha1.SchemeHTTP, Host: store.host(t)}, time.Now())
+	}
+
+	t.Run("the upstream unreachable", func(t *testing.T) {
+		store := (&registryStub{name: "store", status: http.StatusNotFound}).start(t)
+		upstream := (&registryStub{name: "upstream"}).start(t)
+		upstream.server.Close()
+
+		server := newServer(flantLayout(t, store, upstream, nil))
+		demoted(t, server, store)
+
+		response := pull(t, server, constant.Host, flantManifest)
+		assert.Equal(t, http.StatusBadGateway, response.StatusCode)
+		assert.Equal(t, []string{flantInStore}, store.asked(), "still asked, last")
+	})
+
+	t.Run("missing from the upstream, held by the store", func(t *testing.T) {
+		store := (&registryStub{name: "store", body: "from-the-store"}).start(t)
+		upstream := (&registryStub{name: "upstream", status: http.StatusNotFound}).start(t)
+
+		server := newServer(flantLayout(t, store, upstream, nil))
+		demoted(t, server, store)
+
+		response := pull(t, server, constant.Host, flantManifest)
+		assert.Equal(t, http.StatusOK, response.StatusCode)
+		assert.Equal(t, "from-the-store", bodyOf(t, response))
+		assert.Equal(t, []string{flantOnUpstream}, upstream.asked(), "asked first, while the store is demoted")
+	})
+
+	t.Run("missing from both", func(t *testing.T) {
+		store := (&registryStub{name: "store", status: http.StatusNotFound}).start(t)
+		upstream := (&registryStub{name: "upstream", status: http.StatusNotFound}).start(t)
+
+		server := newServer(flantLayout(t, store, upstream, nil))
+		demoted(t, server, store)
+
+		response := pull(t, server, constant.Host, flantManifest)
+		assert.Equal(t, http.StatusNotFound, response.StatusCode)
+		assert.Equal(t, "sha256:upstream", response.Header.Get("Docker-Content-Digest"), "the upstream's answer")
+	})
+}
+
+// TestFlantPaginationLeadsBackToTheSourcesName: the store pages the catalogue under its own name for
+// the source, and the client has to follow the next page under the one it asked by.
+func TestFlantPaginationLeadsBackToTheSourcesName(t *testing.T) {
+	const cursor = "?last=console&n=1"
+
+	store := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/v2/system/deckhouse/module-sources/flant/tags/list" {
+			writer.WriteHeader(http.StatusNotFound)
+			return
+		}
+		writer.Header().Set("Link", "</v2/system/deckhouse/module-sources/flant/tags/list"+cursor+`>; rel="next"`)
+		_, _ = writer.Write([]byte(`{"name":"system/deckhouse/module-sources/flant","tags":["console"]}`))
+	}))
+	t.Cleanup(store.Close)
+	address, err := url.Parse(store.URL)
+	require.NoError(t, err)
+
+	upstream := (&registryStub{name: "upstream"}).start(t)
+	spec := flantLayout(t, nil, upstream, nil)
+	spec.Backends = append([]registryv1alpha1.Backend{{
+		Name: registryv1alpha1.BackendStorage,
+		Endpoint: registryv1alpha1.Endpoint{
+			Scheme: registryv1alpha1.SchemeHTTP,
+			Host:   address.Host,
+			Path:   constant.Path,
+		},
+	}}, spec.Backends...)
+
+	response := pull(t, newServer(spec), constant.Host, "/v2/flant/modules/tags/list")
+	assert.Equal(t, http.StatusOK, response.StatusCode)
+	assert.Equal(t, "</v2/flant/modules/tags/list"+cursor+`>; rel="next"`, response.Header.Get("Link"))
+	assert.Empty(t, upstream.asked())
 }

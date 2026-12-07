@@ -194,6 +194,24 @@ func Run(ctx context.Context, distribution *configuration.Configuration, wrapper
 	// A listener that cannot open is reported inside and does not stop the registry.
 	_, _ = debugListener(distribution, log)
 
+	// The pair being served, read before anything in this process loads it: the write endpoint below
+	// loads it first, where there is one, and distribution's ListenAndServe after it. Below either of
+	// them this reopens the race newCertificateWatch describes, in which a replica misses the restart
+	// it needs. Not much earlier either: the store's measurement at the top of Run takes as long as the
+	// store is big, and a pair reissued between the snapshot and the loads costs a restart nobody
+	// needed. Its loop starts below, once nothing before ListenAndServe can still fail Run.
+	var watch *certificateWatch
+	if distribution.HTTP.TLS.Certificate != "" {
+		self, _, _ := net.SplitHostPort(distribution.HTTP.Addr)
+		snapshot, err := newCertificateWatch(distribution.HTTP.TLS.Certificate, distribution.HTTP.TLS.Key, self, log)
+		if err != nil {
+			log.Warn("the serving certificate cannot be read, so a reissued one will not be noticed",
+				"error", err.Error())
+		} else {
+			watch = snapshot
+		}
+	}
+
 	if wrapper.WriteEndpoint.Address != "" {
 		writing, listener, err := writeEndpoint(ctx, distribution, wrapper, guard, log)
 		if err != nil {
@@ -211,17 +229,15 @@ func Run(ctx context.Context, distribution *configuration.Configuration, wrapper
 
 	// A reissued certificate is served by starting again: see ErrCertificateChanged.
 	reissued := make(chan struct{})
-	if distribution.HTTP.TLS.Certificate != "" {
-		self, _, _ := net.SplitHostPort(distribution.HTTP.Addr)
-		go watchCertificate(ctx, distribution.HTTP.TLS.Certificate, distribution.HTTP.TLS.Key, self,
-			certificateEvery, log, func() {
-				close(reissued)
-				shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-				defer cancel()
-				if err := serving.Shutdown(shutdown); err != nil {
-					log.Warn("the serving listener did not stop cleanly", "error", err.Error())
-				}
-			})
+	if watch != nil {
+		go watch.run(ctx, certificateEvery, func() {
+			close(reissued)
+			shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+			if err := serving.Shutdown(shutdown); err != nil {
+				log.Warn("the serving listener did not stop cleanly", "error", err.Error())
+			}
+		})
 	}
 
 	err = serving.ListenAndServe()

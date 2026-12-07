@@ -18,7 +18,10 @@ package v2
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"sort"
+	"strings"
 
 	"github.com/flant/addon-operator/pkg/module_manager/go_hook"
 	"github.com/flant/addon-operator/sdk"
@@ -59,6 +62,11 @@ const (
 	imageAddressSnapName  = "image-address"
 	registryNodesSnapName = "registry-nodes"
 	allNodesSnapName      = "all-nodes"
+	currentConfigSnapName = "current-registry-config"
+
+	// waitingNodeExamples is how many of the nodes holding the address back are named, and no more.
+	// The decision is about all of them; the names are there so that the log line says where to look.
+	waitingNodeExamples = 5
 )
 
 var _ = sdk.RegisterFunc(
@@ -91,6 +99,18 @@ var _ = sdk.RegisterFunc(
 				FilterFunc: filterRegistryNodeConvergence,
 			},
 			{
+				// For its uid alone, which tells the layouts of this Managed period from the
+				// ones an earlier period left behind. See `nodeConvergence.ConfigUID`. Nothing
+				// else of it is read, so the controller writing its status does not run this.
+				Name:       currentConfigSnapName,
+				ApiVersion: registryv1alpha1.GroupVersion.String(),
+				Kind:       "RegistryConfig",
+				NameSelector: &types.NameSelector{
+					MatchNames: []string{registryv1alpha1.SingletonName},
+				},
+				FilterFunc: filterRegistryConfigUID,
+			},
+			{
 				// Every node, not only the masters: the address is rendered once for the
 				// whole cluster, so it is safe only when every node can resolve it.
 				Name:       allNodesSnapName,
@@ -107,6 +127,21 @@ var _ = sdk.RegisterFunc(
 
 // nodeConvergence is what a single node contributes to the decision.
 type nodeConvergence struct {
+	// Name is the node the layout is for. Matched against the nodes of the cluster by name
+	// rather than counted: a layout left for a node that is gone must not stand in for a node
+	// that has just joined and has none yet.
+	Name string `json:"name"`
+
+	// ConfigUID is the uid of the RegistryConfig the layout was compiled from.
+	//
+	// The layouts outlive a spell in Unmanaged, and so does the status the last agents wrote into
+	// them — the agents stop without saying so, and nothing else writes it. On return, everything
+	// in that status still looks applied. The RegistryConfig, though, is created anew on every
+	// return, and the controller stamps its uid into each layout, which moves the generation an
+	// agent has to report. A layout carrying another uid, or none at all, is therefore one nobody
+	// has applied in this period.
+	ConfigUID string `json:"configUID,omitempty"`
+
 	// Applied reports that the agent applied the generation it was given, rather than
 	// merely reporting success on something else. An agent that cannot use what the API
 	// offers serves the layout it was installed with and still reports success, so
@@ -120,10 +155,21 @@ func filterRegistryNodeConvergence(obj *unstructured.Unstructured) (go_hook.Filt
 		return nil, fmt.Errorf("converting the registry node: %w", err)
 	}
 
+	return convergenceOf(&node), nil
+}
+
+// convergenceOf is what a node's layout contributes, here and to a drain (see drainLayout).
+func convergenceOf(node *registryv1alpha1.RegistryNode) nodeConvergence {
 	return nodeConvergence{
+		Name:      node.Name,
+		ConfigUID: node.Spec.ConfigUID,
 		Applied: node.Status.Reconciled &&
 			node.Status.ObservedGeneration == node.Generation,
-	}, nil
+	}
+}
+
+func filterRegistryConfigUID(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
+	return string(obj.GetUID()), nil
 }
 
 func handleImageAddress(_ context.Context, input *go_hook.HookInput) error {
@@ -151,10 +197,12 @@ func handleImageAddress(_ context.Context, input *go_hook.HookInput) error {
 // why, when it is not the in-cluster one.
 //
 // A drain answers first, and answers with nothing. It is the one case where the address is taken away
-// while the module is still serving it, and that is the point: from that moment every render names the
-// upstream registry, so the platform starts moving off an address that still answers. The service
-// outliving its advertisement is the deliberate order; the reverse leaves the platform naming a
-// registry that is already gone. See `hooks/v2/drain.go`.
+// while the module is still serving it, and that is the point: from that moment renders follow
+// `deckhouse-registry`, which keeps naming the in-cluster address until the drain points it at the
+// configured upstream, once the module's check has accepted it and every node pulls from it
+// (checkDestination in drain.go). The platform then moves off an address that still answers. The
+// service outliving its advertisement is the deliberate order; the reverse leaves the platform naming
+// a registry that is already gone. See `hooks/v2/drain.go`.
 func publishedAddress(state imageAddressState, drain *DrainState) (string, string) {
 	if drain != nil && drain.Active {
 		return "", "the module is leaving the pull path and the cluster is still moving off it"
@@ -172,14 +220,28 @@ type imageAddressState struct {
 	// AlreadyPublished reports that the ConfigMap exists.
 	AlreadyPublished bool
 
+	// Configured reports that the RegistryConfig of this Managed period exists. Until it does
+	// there is nothing a layout could be current against: on a return to Managed, the first
+	// pass runs before the release has rendered it.
+	Configured bool
+
 	// Nodes is the number of nodes in the cluster.
 	Nodes int
 
-	// Layouts is the number of nodes the controller has written a layout for.
+	// Layouts is the number of nodes the controller has written a layout for in this period.
 	Layouts int
 
-	// Applied is how many of those layouts their agent has applied.
+	// Earlier is the number of nodes whose layout was compiled for an earlier configuration,
+	// or by a controller that did not say which. Left over from a previous Managed period until
+	// the controller compiles them again.
+	Earlier int
+
+	// Applied is how many of this period's layouts their agent has applied.
 	Applied int
+
+	// Waiting names the nodes without an applied layout of this period, sorted. The decision
+	// is that this is empty.
+	Waiting []string
 }
 
 // switched answers whether image references may name the in-cluster registry.
@@ -196,52 +258,109 @@ type imageAddressState struct {
 // question is asked once and the ConfigMap's existence is the record of the answer; the Helm
 // release withdraws it when the module stops managing the pull path, and only then is it asked
 // again.
+//
+// Asked again means asked of this period's agents. On `Unmanaged` -> `Managed` the layouts of the
+// previous period are still there, carrying the status their agents wrote before bashible stopped
+// them, and it looks exactly like success. Only a layout stamped with the uid of the current
+// RegistryConfig counts, and an agent can report applying one only after the stamp moved its
+// generation — see `nodeConvergence.ConfigUID`. Every node is matched by name, so a layout left
+// for a node that has gone does not cover one that has just joined.
 func (s imageAddressState) switched() bool {
 	if s.AlreadyPublished {
 		return true
 	}
 
-	return s.Nodes > 0 && s.Layouts == s.Nodes && s.Applied == s.Layouts
+	return s.Configured && s.Nodes > 0 && len(s.Waiting) == 0
 }
 
 // blockedReason says why in the words of what is missing.
 func (s imageAddressState) blockedReason() string {
+	var reason string
 	switch {
 	case s.Nodes == 0:
 		return "no nodes are known yet"
+	case !s.Configured:
+		return "the RegistryConfig has not been rendered yet"
+	case s.Earlier > 0:
+		reason = fmt.Sprintf(
+			"%d layouts were compiled for an earlier configuration and wait for the controller to compile them again",
+			s.Earlier)
 	case s.Layouts != s.Nodes:
-		return fmt.Sprintf("the controller has written %d layouts for %d nodes", s.Layouts, s.Nodes)
+		reason = fmt.Sprintf("the controller has written %d layouts for %d nodes", s.Layouts, s.Nodes)
 	default:
-		return fmt.Sprintf("%d of %d nodes have applied the layout they were given",
+		reason = fmt.Sprintf("%d of %d nodes have applied the layout they were given",
 			s.Applied, s.Layouts)
 	}
+
+	return reason + "; waiting for " + namedExamples(s.Waiting)
+}
+
+// namedExamples names the first few and counts the rest.
+func namedExamples(names []string) string {
+	if len(names) <= waitingNodeExamples {
+		return strings.Join(names, ", ")
+	}
+	return fmt.Sprintf("%s and %d more",
+		strings.Join(names[:waitingNodeExamples], ", "), len(names)-waitingNodeExamples)
 }
 
 func readImageAddressState(input *go_hook.HookInput) (imageAddressState, error) {
-	result := imageAddressState{}
-
 	if _, err := helpers.SnapshotToSingle[string](input, imageAddressSnapName); err == nil {
-		result.AlreadyPublished = true
-		return result, nil
+		return imageAddressState{AlreadyPublished: true}, nil
 	}
 
 	nodes, err := helpers.SnapshotToList[string](input, allNodesSnapName)
 	if err != nil {
-		return result, fmt.Errorf("reading the nodes: %w", err)
+		return imageAddressState{}, fmt.Errorf("reading the nodes: %w", err)
 	}
-	result.Nodes = len(nodes)
 
 	layouts, err := helpers.SnapshotToList[nodeConvergence](input, registryNodesSnapName)
 	if err != nil {
-		return result, fmt.Errorf("reading the node layouts: %w", err)
+		return imageAddressState{}, fmt.Errorf("reading the node layouts: %w", err)
 	}
-	result.Layouts = len(layouts)
 
+	configUID, err := helpers.SnapshotToSingle[string](input, currentConfigSnapName)
+	if err != nil && !errors.Is(err, helpers.ErrNoSnapshot) {
+		return imageAddressState{}, fmt.Errorf("reading the registry configuration: %w", err)
+	}
+
+	return convergence(configUID, nodes, layouts), nil
+}
+
+// convergence is how far the cluster's nodes are from resolving the in-cluster address, as of the
+// RegistryConfig whose uid is given — empty when there is none.
+//
+// An empty uid is never current, on either side. A RegistryConfig always has one once it exists, and a
+// layout without one was written before the controller stamped them, so in no period can it be the
+// layout of this one.
+func convergence(configUID string, nodes []string, layouts []nodeConvergence) imageAddressState {
+	result := imageAddressState{
+		Configured: configUID != "",
+		Nodes:      len(nodes),
+	}
+
+	byNode := make(map[string]nodeConvergence, len(layouts))
 	for _, layout := range layouts {
-		if layout.Applied {
-			result.Applied++
-		}
+		byNode[layout.Name] = layout
 	}
 
-	return result, nil
+	for _, name := range nodes {
+		layout, found := byNode[name]
+		switch {
+		case !found:
+			// A node that has just joined, or a controller that has not run yet.
+		case !result.Configured || layout.ConfigUID != configUID:
+			result.Earlier++
+		case layout.Applied:
+			result.Layouts++
+			result.Applied++
+			continue
+		default:
+			result.Layouts++
+		}
+		result.Waiting = append(result.Waiting, name)
+	}
+	sort.Strings(result.Waiting)
+
+	return result
 }

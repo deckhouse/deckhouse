@@ -274,7 +274,8 @@ func Render(spec *registryv1alpha1.RegistryStorageSpec, opts Options) ([]byte, e
 }
 
 // basicCredentials reduces the credentials to the pair the registry
-// configuration accepts, decoding the pre-encoded form when that is all there is.
+// configuration accepts: the pre-encoded `auth` decoded when it is set, since it
+// takes precedence over the pair as it does for the nodes, the pair otherwise.
 func basicCredentials(auth *registryv1alpha1.Auth) (string, string) {
 	// Delegated: the reduction lives on the type, so that everything which authenticates with an
 	// Auth reads it the same way. It did not always — this decoded the combined form and the fill

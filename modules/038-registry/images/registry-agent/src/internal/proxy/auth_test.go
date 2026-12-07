@@ -248,3 +248,27 @@ func TestTokenLifetime(t *testing.T) {
 		"nor is a short lifetime the response states")
 	assert.Equal(t, time.Minute, tokenLifetime(0, "a.not-base64!.c", now))
 }
+
+// Both forms of the credentials set, as a hand edit of the RegistryConfig leaves them: the agent
+// sends `auth`, as containerd and every other reader of the layout do, not the pair.
+func TestSetBasicAuthPrefersTheEncodedForm(t *testing.T) {
+	request := httptest.NewRequest(http.MethodGet, "http://registry.example/v2/", nil)
+	setBasicAuth(request, &registryv1alpha1.Auth{
+		Username: "license-token",
+		Password: "dh-test-secret-0123456789abcdef",
+		// base64 of "username:password"
+		Auth: "dXNlcm5hbWU6cGFzc3dvcmQ=",
+	})
+
+	username, password, ok := request.BasicAuth()
+	require.True(t, ok)
+	assert.Equal(t, "username", username)
+	assert.Equal(t, "password", password)
+
+	paired := httptest.NewRequest(http.MethodGet, "http://registry.example/v2/", nil)
+	setBasicAuth(paired, &registryv1alpha1.Auth{Username: "license-token", Password: "dh-test-secret-0123456789abcdef"})
+	username, password, ok = paired.BasicAuth()
+	require.True(t, ok)
+	assert.Equal(t, "license-token", username)
+	assert.Equal(t, "dh-test-secret-0123456789abcdef", password)
+}

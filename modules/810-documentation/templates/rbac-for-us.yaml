@@ -98,8 +98,12 @@ rules:
   # (registry.d8-system.svc:5001), and docs-builder runs in the pod network:
   # a source there is read from the upstream of the module's configuration
   # and from its store.
+  #
+  # With its credentials: without the sensitive subresource kube-apiserver
+  # masks the upstream's password and pre-encoded auth
+  # (x-kubernetes-sensitive-data), and the mask would be sent as a credential.
   - apiGroups: ["deckhouse.io"]
-    resources: ["registryconfigs"]
+    resources: ["registryconfigs", "registryconfigs/sensitive"]
     resourceNames: ["registry"]
     verbs:
     - get

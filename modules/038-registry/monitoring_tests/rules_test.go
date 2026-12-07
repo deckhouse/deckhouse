@@ -55,8 +55,9 @@ var metricName = regexp.MustCompile(`"(d8_registry[a-z0-9_]*)"`)
 var referenced = regexp.MustCompile(`\b(d8_registry[a-z0-9_]*)\b`)
 
 type rule struct {
-	Alert string `json:"alert"`
-	Expr  string `json:"expr"`
+	Alert       string            `json:"alert"`
+	Expr        string            `json:"expr"`
+	Annotations map[string]string `json:"annotations"`
 }
 
 type group struct {
@@ -214,6 +215,8 @@ func TestNothingAlertsOnAModuleManagingNothing(t *testing.T) {
 		"D8RegistryDrainStuck": "the series exists only while the module is leaving the pull path, " +
 			"which is a cluster that WAS managing and has not finished stopping — the state this " +
 			"alert is the only report of",
+		"D8RegistryDrainWaitsForUpstream": "the series exists only on the serving passes of a drain, " +
+			"which is a cluster that WAS managing and is waiting for somewhere to send its references",
 		"D8RegistryAirGapTransitionHeld": "the gauge only exists while the controller is running",
 		"D8RegistryUpstreamRejected":     "the gauge only exists while the controller is running",
 		"D8RegistryMirrorRejected":       "the gauge only exists while the controller is running",
@@ -237,6 +240,31 @@ func TestNothingAlertsOnAModuleManagingNothing(t *testing.T) {
 					"the default. Guard it, or add it to the list in this test with a reason.",
 				r.Alert)
 		}
+	}
+}
+
+// TestTheDrainWaitExplainsEveryReason: the reason is a label, and the description is where an operator
+// learns what each value means and the way out of it. A reason added to the hook and not here arrives
+// as a word nobody has explained, on an alert whose whole point is to say what the drain waits for.
+func TestTheDrainWaitExplainsEveryReason(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(hooksDir, "v2", "drain.go"))
+	require.NoError(t, err)
+	reasons := regexp.MustCompile(`\bwait[A-Z]\w*\s*=\s*"([a-z_]+)"`).FindAllStringSubmatch(string(raw), -1)
+	require.NotEmpty(t, reasons, "no reasons were found in the drain hook")
+
+	var description string
+	for _, g := range loadRules(t) {
+		for _, r := range g.Rules {
+			if r.Alert == "D8RegistryDrainWaitsForUpstream" {
+				description = r.Annotations["description"]
+			}
+		}
+	}
+	require.NotEmpty(t, description, "D8RegistryDrainWaitsForUpstream was not found at all")
+
+	for _, reason := range reasons {
+		assert.Contains(t, description, "`"+reason[1]+"`",
+			"the drain can wait with %s, and the alert does not say what it means", reason[1])
 	}
 }
 

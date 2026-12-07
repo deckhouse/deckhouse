@@ -84,3 +84,52 @@ func TestWithPersistedAuthFillsOnlyWhatIsMissing(t *testing.T) {
 		assert.Nil(t, withPersistedAuth(nil, persisted))
 	})
 }
+
+// TestTheHeldUpstreamsCredentialsAreWhereGoLibReadsThem is the contract with the readers that have
+// no reference to follow.
+//
+// When the module leaves the pull path, its drain and the global registry discovery point the
+// cluster at the upstream in effect: the addresses from RegistryConfig.status, the credentials from
+// the auth Secret, read back with constant.UpstreamAuth. A mirror the controller keyed in any other
+// way would come back anonymous, and the cluster would leave for a mirror it cannot authenticate to.
+// Both mirrors are checked: one sharing the endpoint's credentials, which its own backend reference
+// keys under the endpoint's key, and one with its own.
+func TestTheHeldUpstreamsCredentialsAreWhereGoLibReadsThem(t *testing.T) {
+	held := heldUpstream("registry.deckhouse.io")
+	held.Mirrors = []registryv1alpha1.Endpoint{
+		{Scheme: registryv1alpha1.SchemeHTTPS, Host: "mirror-0.example.com", Path: "/deckhouse/ee"},
+		{Scheme: registryv1alpha1.SchemeHTTPS, Host: "mirror-1.example.com", Path: "/deckhouse/ee"},
+	}
+	persisted := map[string]registryv1alpha1.Auth{
+		constant.AuthKeyUpstream:                            {Auth: encodedPair("persisted", "primary")},
+		constant.MirrorAuthKey(constant.AuthKeyUpstream, 0): {Auth: encodedPair("persisted", "primary")},
+		constant.MirrorAuthKey(constant.AuthKeyUpstream, 1): {Auth: encodedPair("persisted", "mirror")},
+	}
+
+	got := Compute(Inputs{
+		Config: registryv1alpha1.RegistryConfigSpec{
+			Mode:    registryv1alpha1.ModeManaged,
+			Primary: registryv1alpha1.PrimarySource{Upstream: testUpstream("registry.typo.example.com")},
+		},
+		AppliedUpstream:      held,
+		PersistedCredentials: persisted,
+		UpstreamProbeFailed:  true,
+		Nodes:                []string{"worker-1"},
+	})
+
+	// What applyAuthSecret writes.
+	data := make(map[string][]byte, len(got.Credentials))
+	for key, auth := range got.Credentials {
+		data[key] = []byte(auth.Encoded())
+	}
+
+	endpoint, mirrors := constant.UpstreamAuth(data)
+	assert.Equal(t, encodedPair("persisted", "primary"), endpoint)
+	assert.Equal(t, map[int]string{
+		0: encodedPair("persisted", "primary"),
+		1: encodedPair("persisted", "mirror"),
+	}, mirrors)
+
+	// And the private spelling the controller writes the rest of its mirror keys with is the same.
+	assert.Equal(t, constant.MirrorAuthKey(constant.AuthKeyUpstream, 3), mirrorAuthKey(constant.AuthKeyUpstream, 3))
+}

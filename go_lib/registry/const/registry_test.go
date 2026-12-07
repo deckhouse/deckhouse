@@ -106,6 +106,90 @@ func TestStorageHostIsTheServiceAtTheServingPort(t *testing.T) {
 	}
 }
 
+// TestStoreRepositoryMapsOnlyTheFlantSource: the Flant module source is named beside the image set on
+// the in-cluster address and kept under it in the store, so a reader dialling the store has to ask for
+// it there. Everything else the store keeps under the name the cluster gives it, and a repository
+// elsewhere is not the store's to map.
+func TestStoreRepositoryMapsOnlyTheFlantSource(t *testing.T) {
+	if FlantSourcePath != "flant/modules" {
+		t.Errorf("FlantSourcePath is %q; FE renders ModuleSource flant at <address>/flant/modules, and "+
+			"every Flant module's images are recorded under it", FlantSourcePath)
+	}
+	if FlantSourceStorePath != "module-sources/flant" {
+		t.Errorf("FlantSourceStorePath is %q; the registry syncer fills ModuleSource flant into "+
+			"module-sources/flant", FlantSourceStorePath)
+	}
+
+	for repository, want := range map[string]string{
+		// The catalogue, a module, and a module's release channels.
+		"registry.d8-system.svc:5001/flant/modules":                 "registry.d8-system.svc:5001/system/deckhouse/module-sources/flant",
+		"registry.d8-system.svc:5001/flant/modules/console":         "registry.d8-system.svc:5001/system/deckhouse/module-sources/flant/console",
+		"registry.d8-system.svc:5001/flant/modules/console/release": "registry.d8-system.svc:5001/system/deckhouse/module-sources/flant/console/release",
+
+		// A name that merely starts with the same letters is another repository.
+		"registry.d8-system.svc:5001/flant/modulesx":   "registry.d8-system.svc:5001/flant/modulesx",
+		"registry.d8-system.svc:5001/flant/modules-x/": "registry.d8-system.svc:5001/flant/modules-x/",
+
+		// The image set and the other sources are kept under the names the cluster gives them.
+		"registry.d8-system.svc:5001/system/deckhouse/modules":              "registry.d8-system.svc:5001/system/deckhouse/modules",
+		"registry.d8-system.svc:5001/system/deckhouse/module-sources/flant": "registry.d8-system.svc:5001/system/deckhouse/module-sources/flant",
+
+		// Not the in-cluster address: the upstream's own name for the source is not the store's to map.
+		"registry.deckhouse.io/flant/modules":                          "registry.deckhouse.io/flant/modules",
+		"registry.d8-system.svc:4281/flant/modules":                    "registry.d8-system.svc:4281/flant/modules",
+		"mirror.example.com/registry.d8-system.svc:5001/flant/modules": "mirror.example.com/registry.d8-system.svc:5001/flant/modules",
+		"": "",
+	} {
+		if got := StoreRepository(repository); got != want {
+			t.Errorf("StoreRepository(%q) = %q, want %q", repository, got, want)
+		}
+	}
+}
+
+// TestUpstreamAuthTakesOnlyTheUpstreamKeys: the Secret holds every credential the module resolved,
+// and a reader that wants the upstream's must get the endpoint's and its mirrors' by index, and
+// nothing of the cache's, the routes' or the RegistryMirrors'.
+func TestUpstreamAuthTakesOnlyTheUpstreamKeys(t *testing.T) {
+	if got := MirrorAuthKey(AuthKeyUpstream, 2); got != "upstream-mirror-2" {
+		t.Fatalf("MirrorAuthKey(AuthKeyUpstream, 2) = %q; the controller has written mirror credentials "+
+			"under upstream-mirror-<j> since the first release, and a Secret written by it is read by this", got)
+	}
+
+	endpoint, mirrors := UpstreamAuth(map[string][]byte{
+		AuthKeyUpstream:                    []byte("ZGgtdGVzdC1zZWNyZXQtMDEyMzQ1Njc4"),
+		MirrorAuthKey(AuthKeyUpstream, 0):  []byte("dXNlcm5hbWU6cGFzc3dvcmQ="),
+		MirrorAuthKey(AuthKeyUpstream, 11): []byte("dGVzdC12YWx1ZQ=="),
+		// Empty is the same as absent: nothing to authenticate with.
+		MirrorAuthKey(AuthKeyUpstream, 1): nil,
+		// Not the upstream's.
+		AuthKeyStorage:                        []byte("dGVzdC12YWx1ZQ=="),
+		"route-registry.example.com":          []byte("dGVzdC12YWx1ZQ=="),
+		"route-registry.example.com-mirror-0": []byte("dGVzdC12YWx1ZQ=="),
+		"registrymirror-eu":                   []byte("dGVzdC12YWx1ZQ=="),
+		// Parse to an index, and are not the key of one.
+		"upstream-mirror-01": []byte("dGVzdC12YWx1ZQ=="),
+		"upstream-mirror-+3": []byte("dGVzdC12YWx1ZQ=="),
+		"upstream-mirror--1": []byte("dGVzdC12YWx1ZQ=="),
+	})
+
+	if endpoint != "ZGgtdGVzdC1zZWNyZXQtMDEyMzQ1Njc4" {
+		t.Errorf("the endpoint's credentials are %q", endpoint)
+	}
+	want := map[int]string{0: "dXNlcm5hbWU6cGFzc3dvcmQ=", 11: "dGVzdC12YWx1ZQ=="}
+	if len(mirrors) != len(want) {
+		t.Fatalf("mirror credentials are %v, want %v", mirrors, want)
+	}
+	for index, value := range want {
+		if mirrors[index] != value {
+			t.Errorf("mirror %d has %q, want %q", index, mirrors[index], value)
+		}
+	}
+
+	if endpoint, mirrors := UpstreamAuth(nil); endpoint != "" || mirrors != nil {
+		t.Errorf("an empty Secret gives %q and %v", endpoint, mirrors)
+	}
+}
+
 // rppAddresses is the file in which registry-packages-proxy spells out the addresses below. The
 // proxy is its own Go module and does not import this package, so its literals are read from the
 // source.
@@ -119,9 +203,66 @@ const rppAddresses = "../../../modules/039-registry-packages-proxy/images/regist
 // match, would have left the proxy dialling the previous port on a master with no agent, and every
 // test green.
 func TestRegistryPackagesProxyCarriesTheseLiterals(t *testing.T) {
-	file, err := parser.ParseFile(token.NewFileSet(), rppAddresses, nil, 0)
+	literals := stringConstants(t, rppAddresses)
+
+	for name, want := range map[string]string{
+		"recordedHost":          Host,
+		"storePath":             strings.TrimLeft(Path, "/"),
+		"storageHost":           StorageHost,
+		"proxyHost":             ProxyHost,
+		"agentCAFile":           AgentCAFile,
+		"imageAddressConfigMap": ImageAddressConfigMapName,
+		"imageAddressKey":       ImageAddressConfigMapKey,
+	} {
+		got, ok := literals[name]
+		if !ok {
+			t.Errorf("the proxy no longer declares %s as a string literal in %s", name, rppAddresses)
+			continue
+		}
+		if got != want {
+			t.Errorf("the proxy's %s is %q, and here it is %q", name, got, want)
+		}
+	}
+}
+
+// docsBuilderAddresses is the file in which docs-builder spells out where it reads a module source
+// recorded on the in-cluster address. docs-builder is its own Go module and does not import this
+// package either.
+const docsBuilderAddresses = "../../../docs/site/backends/docs-builder/internal/registry/incluster.go"
+
+// TestDocsBuilderCarriesTheseLiterals compares the paths and addresses docs-builder carries as
+// literals with the values here, the Flant module source's among them: docs-builder reads that
+// source from the store at FlantSourceStorePath and from the upstream at FlantSourcePath, as the
+// node agent does, and a path moved here alone would leave it asking the store for a repository
+// nothing fills.
+func TestDocsBuilderCarriesTheseLiterals(t *testing.T) {
+	literals := stringConstants(t, docsBuilderAddresses)
+
+	for name, want := range map[string]string{
+		"inClusterHost":        Host,
+		"imageSetPath":         strings.TrimLeft(Path, "/"),
+		"storeHost":            StorageHost,
+		"flantSourcePath":      FlantSourcePath,
+		"flantSourceStorePath": FlantSourceStorePath,
+	} {
+		got, ok := literals[name]
+		if !ok {
+			t.Errorf("docs-builder no longer declares %s as a string literal in %s", name, docsBuilderAddresses)
+			continue
+		}
+		if got != want {
+			t.Errorf("docs-builder's %s is %q, and here it is %q", name, got, want)
+		}
+	}
+}
+
+// stringConstants reads the string constants a Go file declares as literals, by name.
+func stringConstants(t *testing.T, path string) map[string]string {
+	t.Helper()
+
+	file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
 	if err != nil {
-		t.Fatalf("reading the proxy's literals: %v", err)
+		t.Fatalf("reading the literals of %s: %v", path, err)
 	}
 
 	literals := map[string]string{}
@@ -143,22 +284,5 @@ func TestRegistryPackagesProxyCarriesTheseLiterals(t *testing.T) {
 		}
 	}
 
-	for name, want := range map[string]string{
-		"recordedHost":          Host,
-		"storePath":             strings.TrimLeft(Path, "/"),
-		"storageHost":           StorageHost,
-		"proxyHost":             ProxyHost,
-		"agentCAFile":           AgentCAFile,
-		"imageAddressConfigMap": ImageAddressConfigMapName,
-		"imageAddressKey":       ImageAddressConfigMapKey,
-	} {
-		got, ok := literals[name]
-		if !ok {
-			t.Errorf("the proxy no longer declares %s as a string literal in %s", name, rppAddresses)
-			continue
-		}
-		if got != want {
-			t.Errorf("the proxy's %s is %q, and here it is %q", name, got, want)
-		}
-	}
+	return literals
 }
