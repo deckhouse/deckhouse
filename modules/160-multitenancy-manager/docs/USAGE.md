@@ -208,6 +208,10 @@ Resources with the label `projects.deckhouse.io/unmanaged`:
 - Will not be monitored in the project's status;
 - Will receive the labels `projects.deckhouse.io/project` and `projects.deckhouse.io/project-template` but **will not receive** the label `heritage: multitenancy-manager`.
 
+The main namespace of the project is an exception.
+It stays in the project release as the template renders it, so a change of the template reaches it on the next upgrade, and a change made by hand to a field the template renders is reverted.
+It keeps the `helm.sh/resource-policy: keep` annotation and does not get the `heritage: multitenancy-manager` label.
+
 {% alert level="warning" %}
 Once a resource is marked as `unmanaged`, it will be created on initial installation but not updated when the `ProjectTemplate` is changed.  
 After creation, the resource becomes fully independent and must be managed manually.

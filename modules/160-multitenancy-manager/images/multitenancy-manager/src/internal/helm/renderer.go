@@ -93,8 +93,13 @@ func (r *postRenderer) Run(renderedManifests *bytes.Buffer) (*bytes.Buffer, erro
 		if _, ok := labels[v1alpha2.ResourceLabelUnmanaged]; ok {
 			isUnmanaged = true
 			// Include unmanaged resources only on first install to create them once
-			// On subsequent upgrades, skip them so they won't be updated
-			if !r.isFirstInstall {
+			// On subsequent upgrades, skip them so they won't be updated. The main namespace of the
+			// project is the exception: it stays in every revision as the template renders it. An upgrade
+			// that left it out would put the bare namespace of newNamespace in its place, Helm would take
+			// the unmanaged label and the keep annotation off the live namespace, and the uninstall of the
+			// project would then delete the namespace with what runs in it.
+			mainNamespace := object.GetKind() == "Namespace" && object.GetName() == r.project.Name
+			if !r.isFirstInstall && !mainNamespace {
 				r.logger.Info("the resource is unmanaged and will be skipped (not first install)", "project", r.project.Name, "resource", object.GetName(), "kind", object.GetKind())
 				continue
 			}

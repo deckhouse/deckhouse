@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -39,6 +40,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/cli-runtime/pkg/genericclioptions"
 	"k8s.io/client-go/rest"
+	"sigs.k8s.io/yaml"
 
 	"controller/apis/deckhouse.io/v1alpha1"
 	"controller/apis/deckhouse.io/v1alpha2"
@@ -341,6 +343,13 @@ func (c *Client) rollbackLatestRelease(releases []*release.Release) error {
 	latestRelease := releases[0]
 
 	if latestRelease.Version == 1 || c.opts.HistoryMax == 1 || len(releases) == 1 {
+		// The uninstall deletes the objects of the revision by kind and name, and the namespace a cut-off
+		// first install took over -- one annotated projects.deckhouse.io/adopt -- may hold a workload: the
+		// revision the uninstall deletes lets go of its namespaces first, the project namespace among them.
+		// The next install takes them over again.
+		if err := c.forgetNamespace(latestRelease); err != nil {
+			return err
+		}
 		uninstall := action.NewUninstall(c.conf)
 		uninstall.KeepHistory = false
 		_, err := uninstall.Run(latestRelease.Name)
@@ -360,6 +369,42 @@ func (c *Client) rollbackLatestRelease(releases []*release.Release) error {
 	rollback.CleanupOnFail = true
 
 	return rollback.Run(latestRelease.Name)
+}
+
+// forgetNamespace drops every Namespace object from the manifest of the revision and stores it, so that
+// an uninstall of the revision deletes none of the namespaces of the project.
+func (c *Client) forgetNamespace(revision *release.Release) error {
+	docs := releaseutil.SplitManifests(revision.Manifest)
+	keys := make([]string, 0, len(docs))
+	for key := range docs {
+		keys = append(keys, key)
+	}
+	sort.Sort(releaseutil.BySplitManifestsOrder(keys))
+
+	dropped := false
+	var builder strings.Builder
+	for _, key := range keys {
+		var head struct {
+			Kind string `json:"kind"`
+		}
+		if err := yaml.Unmarshal([]byte(docs[key]), &head); err != nil {
+			return fmt.Errorf("parse a manifest document of the '%s' release: %w", revision.Name, err)
+		}
+		if head.Kind == "Namespace" {
+			dropped = true
+			continue
+		}
+		builder.WriteString("\n---\n")
+		builder.WriteString(docs[key])
+	}
+	if !dropped {
+		return nil
+	}
+	revision.Manifest = builder.String()
+	if err := c.conf.Releases.Update(revision); err != nil {
+		return fmt.Errorf("drop the namespace from the '%s' release: %w", revision.Name, err)
+	}
+	return nil
 }
 
 // Delete deletes resources

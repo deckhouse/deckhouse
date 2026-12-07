@@ -2668,43 +2668,21 @@ alerts:
       description: |-
         Namespace `{{ $labels.target_namespace }}` belongs to no project. The next release of Deckhouse Platform turns every such namespace, except the system ones, into a project of its own within seconds of the update, whatever the `allowNamespacesWithoutProjects` parameter says. It creates a Project named `{{ $labels.target_namespace }}` with parameters taken from the namespace, so nothing inside the namespace changes.
 
-        From then on, the namespace is managed through its Project:
+        The tools that create and delete namespaces by themselves, for example, Argo CD or a CI pipeline, keep working after the update to Deckhouse Platform 1.78.5 or later:
 
-        - The namespace cannot be deleted directly. The request is refused with the `Manual modification is forbidden` message. To delete the namespace, delete its Project with `d8 k delete project {{ $labels.target_namespace }}`.
-        - The `spec`, finalizers and ownerReferences of the namespace and the labels and annotations that the module sets cannot be changed directly. These are `heritage`, `projects.deckhouse.io/*`, `app.kubernetes.io/managed-by`, `meta.helm.sh/*`, `security.deckhouse.io/pod-policy`, `extended-monitoring.deckhouse.io/enabled`, `security-scanning.deckhouse.io/enabled`, `scheduler.alpha.kubernetes.io/node-selector` and `scheduler.alpha.kubernetes.io/defaultTolerations`. The project sets `app.kubernetes.io/managed-by: Helm` on the namespace. Other labels and annotations can still be changed directly.
-        - A new namespace can still be created directly, and it becomes a project in the same way. A namespace with the `projects.deckhouse.io/project` label, with a name longer than 61 characters or starting with `upmeter-`, or named `deckhouse` cannot be created.
+        - The namespace can still be deleted directly. Its Project is deleted with it.
+        - The labels that set the project parameters (`security.deckhouse.io/pod-policy`, `extended-monitoring.deckhouse.io/enabled`, `security-scanning.deckhouse.io/enabled`) and the `scheduler.alpha.kubernetes.io/node-selector` and `scheduler.alpha.kubernetes.io/defaultTolerations` annotations can still be changed on the namespace. The module carries the change over to the Project.
+        - The other labels and annotations that the module sets, such as `heritage` and `projects.deckhouse.io/*`, cannot be changed directly.
 
-        This breaks the tools that create and delete namespaces by themselves, for example, Argo CD. They can no longer delete such a namespace or change the labels and annotations listed above.
+        This lasts while the project is managed only through its namespace. Once the Project is changed directly or gets an additional namespace, its namespace is changed and deleted only through the Project.
 
-        While such a namespace is left, Deckhouse Platform does not update to the next release. Its DeckhouseRelease stays in the `Pending` phase with the message that the `multitenancyManagerNamespacesToBeAdopted` requirement is not met.
+        Managing a project through its namespace is a transition, and it goes away in Deckhouse Platform 1.79. Change such tools to manage Project objects instead of namespaces, and ProjectNamespace objects for additional namespaces in the editions that have them. A project is then managed in one place, and its administrators, quota and other settings are kept with it. After the update, the `D8ProjectNamespacesManagedDirectly` alert reports the namespaces of such projects that were changed or deleted directly.
 
-        CHOOSE ONE of the two options below. DO NOT run both.
-
-        **OPTION 1. The cluster does NOT use projects.**
-
-        Check that the cluster has no projects of its own:
-
-        ```bash
-        d8 k get projects
-        ```
-
-        The module creates the `default` and `deckhouse` projects by itself, and they do not count. If the command lists any other project, the cluster uses projects, so follow option 2. Otherwise, disable the module:
+        If the cluster does not use projects, you can disable the module instead. The namespaces then stay as they are, and the alert resolves:
 
         ```bash
         d8 platform module disable multitenancy-manager
         ```
-
-        The namespaces then stay as they are, the alert resolves, and the update is no longer held.
-
-        **OPTION 2. The cluster USES projects.**
-
-        First, change the tools that create and delete namespaces, for example, Argo CD, to manage projects instead. A namespace is created with its Project and deleted together with it. ONLY THEN turn namespace `{{ $labels.target_namespace }}` into a project with the `projects.deckhouse.io/adopt` annotation:
-
-        ```bash
-        d8 k annotate ns {{ $labels.target_namespace }} projects.deckhouse.io/adopt=""
-        ```
-
-        The module creates the Project `{{ $labels.target_namespace }}`, and the alert resolves once the namespace gets the `projects.deckhouse.io/project` label. In this release, the namespace of a project cannot be changed or deleted directly at all, so the tools that still manage the namespace itself fail right away rather than after the update. If the namespace has the `meta.helm.sh/release-name` annotation, it belongs to a Helm release. The module then overwrites its `meta.helm.sh/*` annotations with those of the project, and that Helm release can no longer change or delete the namespace.
 
         To list all the namespaces that the update turns into projects, use the `D8NamespacesToBeAdopted` alert group or run the following query in Prometheus:
 
@@ -2712,8 +2690,8 @@ alerts:
         d8_multitenancy_manager_namespace_to_be_adopted
         ```
       summary: |
-        Namespace {{ $labels.target_namespace }} belongs to no project, and the next release of Deckhouse Platform turns it into a project that can no longer be deleted directly.
-      severity: "6"
+        Namespace {{ $labels.target_namespace }} belongs to no project, and the next release of Deckhouse Platform turns it into a project of its own.
+      severity: "8"
       markupFormat: markdown
     - name: D8NeedDecreaseEtcdQuotaBackendBytes
       sourceFile: modules/040-control-plane-manager/monitoring/prometheus-rules/etcd-maintenance.yaml

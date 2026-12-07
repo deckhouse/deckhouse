@@ -17,13 +17,14 @@ limitations under the License.
 // Package requirements gates a Deckhouse update on the namespaces that belong to no project.
 //
 // DKP 1.78 turns every namespace outside a project, except the system ones, into a project of its
-// own, and from then on such a namespace is changed and deleted only through its Project. A process
-// that creates and deletes namespaces by itself breaks on that.
+// own. In 1.78.0 to 1.78.4 such a namespace is then changed and deleted only through its Project, and a
+// process that creates and deletes namespaces by itself breaks on that; these releases declare the
+// requirement in release.yaml. From 1.78.5 on the namespace stays managed through itself until its
+// Project is changed, and the release does not declare the requirement, so the update to it is not held.
 //
 // A requirement is evaluated by the version already INSTALLED. The check therefore ships in 1.77,
 // where a hook of the module records the namespaces that 1.78 adopts under NamespacesToBeAdoptedKey.
-// The release that adopts them declares the requirement in release.yaml. From that release on nothing
-// records the value, and the check passes. The checks of a disabled module are not run, so a cluster
+// From 1.78 on nothing records the value, and the check passes. The checks of a disabled module are not run, so a cluster
 // with the module disabled updates whatever its namespaces are.
 package requirements
 

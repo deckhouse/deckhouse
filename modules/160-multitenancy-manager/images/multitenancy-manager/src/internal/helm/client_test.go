@@ -313,6 +313,59 @@ func TestUnmanagedResourcesUpgrade(t *testing.T) {
 	}
 }
 
+// The main namespace that a template renders with the unmanaged label and the keep annotation stays in
+// the release as the template renders it, in an upgrade as well: an upgrade that left it out put the bare
+// namespace in its place, Helm took both marks off the live namespace, and the uninstall of the project
+// deleted it. Other unmanaged objects are still rendered on the first install only.
+func TestUnmanagedMainNamespaceStaysInTheReleaseOnUpgrade(t *testing.T) {
+	templates, err := parseHelmTemplates("../../helmlib")
+	assert.Nil(t, err)
+	template := &v1alpha1.ProjectTemplate{Spec: v1alpha1.ProjectTemplateSpec{ResourcesTemplate: `---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .projectName }}
+  labels:
+    projects.deckhouse.io/unmanaged: "true"
+    team: a
+  annotations:
+    helm.sh/resource-policy: keep
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: once
+  labels:
+    projects.deckhouse.io/unmanaged: "true"
+`}}
+	project := &v1alpha2.Project{}
+	project.Name = "pj-keep"
+	project.Spec.ProjectTemplateName = "lab-keep-tmpl"
+
+	for _, firstInstall := range []bool{true, false} {
+		buf, err := render(templates, project, template, firstInstall)
+		assert.Nil(t, err)
+		got := map[string]*unstructured.Unstructured{}
+		for _, raw := range releaseutil.SplitManifests(buf.String()) {
+			object, ok, parseErr := parseManifest(raw)
+			assert.Nil(t, parseErr)
+			if ok {
+				got[object.GetKind()+"/"+object.GetName()] = object
+			}
+		}
+		namespace, ok := got["Namespace/pj-keep"]
+		if !assert.True(t, ok, "first install %v", firstInstall) {
+			continue
+		}
+		assert.Equal(t, "true", namespace.GetLabels()[v1alpha2.ResourceLabelUnmanaged], "first install %v", firstInstall)
+		assert.Equal(t, "a", namespace.GetLabels()["team"], "first install %v", firstInstall)
+		assert.Equal(t, "keep", namespace.GetAnnotations()["helm.sh/resource-policy"], "first install %v", firstInstall)
+		assert.NotContains(t, namespace.GetLabels(), v1alpha2.ResourceLabelHeritage, "first install %v", firstInstall)
+		_, once := got["ConfigMap/once"]
+		assert.Equal(t, firstInstall, once, "another unmanaged object is rendered on the first install only")
+	}
+}
+
 func read[T any](path string) (*T, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
