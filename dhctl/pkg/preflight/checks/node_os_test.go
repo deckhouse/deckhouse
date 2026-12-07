@@ -15,6 +15,7 @@
 package checks
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -142,8 +143,9 @@ func TestNodeXFSFtype(t *testing.T) {
 	})
 }
 
-// TestNodeResolveHostname covers the classic missing line in /etc/hosts: kubelet and kubeadm both
-// look the name up, and node-hostname — which checks its shape — says nothing about it.
+// TestNodeResolveHostname covers the missing line in /etc/hosts. The bootstrap does not need the
+// name to resolve, so a node that cannot resolve it is warned about, not stopped: an OpenStack
+// master created from an image without cloud-init has no such line and still bootstraps.
 func TestNodeResolveHostname(t *testing.T) {
 	t.Run("it resolves", func(t *testing.T) {
 		node := newFakeNode().
@@ -164,10 +166,11 @@ func TestNodeResolveHostname(t *testing.T) {
 		check := NodeResolveHostnameCheck{NodeInterface: FixedNodeInterface(node)}
 		_, err := check.Run(t.Context())
 
+		require.ErrorIs(t, err, preflight.ErrWarning, "an unresolvable name must not stop the bootstrap")
 		var failure *preflight.Failure
-		require.ErrorAs(t, err, &failure)
-		assert.Contains(t, failure.Observed, `cannot resolve its own hostname "master-0"`)
-		assert.Contains(t, failure.Fix, "/etc/hosts")
+		assert.False(t, errors.As(err, &failure), "a warning is not a failure")
+		assert.Contains(t, err.Error(), `cannot resolve its own hostname "master-0"`)
+		assert.Contains(t, err.Error(), "/etc/hosts")
 	})
 
 	t.Run("there is no hostname", func(t *testing.T) {
