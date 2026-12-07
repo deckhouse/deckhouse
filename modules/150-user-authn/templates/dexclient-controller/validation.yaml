@@ -15,8 +15,13 @@
 {{- $managed := `has(%[1]s.metadata.labels) && "app.kubernetes.io/managed-by" in %[1]s.metadata.labels && %[1]s.metadata.labels["app.kubernetes.io/managed-by"] == "user-authn-controller"` }}
 {{- $instanceServices := list }}
 {{- $instances := include "shared_dex_authenticator_instances" . | fromYamlArray }}
+{{- /* The controller writes the absolute name, with the trailing dot. The name without it leads to the same Service and
+       stays allowed for the controller of the previous release: the policy changes with the release, and the pod of
+       that controller keeps writing the name without the dot until the new pod replaces it. */}}
 {{- range $instance := $instances }}
-  {{- $instanceServices = append $instanceServices (printf "%s.d8-%s.svc.%s" $instance $.Chart.Name $.Values.global.discovery.clusterDomain) }}
+  {{- $instanceService := printf "%s.d8-%s.svc.%s" $instance $.Chart.Name $.Values.global.discovery.clusterDomain }}
+  {{- $instanceServices = append $instanceServices (printf "%s." $instanceService) }}
+  {{- $instanceServices = append $instanceServices $instanceService }}
 {{- end }}
 ---
 apiVersion: {{ include "helm_lib_get_api_version_by_kind" (list . "ValidatingAdmissionPolicy") }}

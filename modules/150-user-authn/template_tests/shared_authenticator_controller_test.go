@@ -271,7 +271,7 @@ dex-authenticator: dh-test-secret-0123456789abcdef1
 					// these cases are about.
 					var spec map[string]any
 					if kind.resource == "services" {
-						spec = map[string]any{"type": "ExternalName", "externalName": "dex-authenticator.d8-user-authn.svc.cluster.local"}
+						spec = map[string]any{"type": "ExternalName", "externalName": "dex-authenticator.d8-user-authn.svc.cluster.local."}
 					}
 					allowed, err := objectWriteAdmitted(policy, username, kind.gvk, kind.resource, tc.operation, tc.old, tc.new, spec)
 					Expect(err).ToNot(HaveOccurred())
@@ -286,8 +286,8 @@ dex-authenticator: dh-test-secret-0123456789abcdef1
 			policy := compileRenderedPolicy(hec.KubernetesGlobalResource("ValidatingAdmissionPolicy", dexClientControllerPolicyName).ToYaml())
 			own := map[string]string{managedByLabel: managedByController, "app": "dex-authenticator"}
 			service := schema.GroupVersionKind{Version: "v1", Kind: "Service"}
-			userInstance := "dex-authenticator.d8-user-authn.svc.cluster.local"
-			systemInstance := "dex-authenticator-system.d8-user-authn.svc.cluster.local"
+			userInstance := "dex-authenticator.d8-user-authn.svc.cluster.local."
+			systemInstance := "dex-authenticator-system.d8-user-authn.svc.cluster.local."
 
 			for _, tc := range []struct {
 				name     string
@@ -297,11 +297,17 @@ dex-authenticator: dh-test-secret-0123456789abcdef1
 			}{
 				{name: "an ExternalName to the instance of the user namespaces", spec: map[string]any{"type": "ExternalName", "externalName": userInstance}, allowed: true},
 				{name: "an ExternalName to the instance of the system namespaces", spec: map[string]any{"type": "ExternalName", "externalName": systemInstance}, allowed: true},
+				// The name without the trailing dot, which the controller of the previous release writes.
+				{name: "an ExternalName to the instance of the user namespaces without the trailing dot", spec: map[string]any{"type": "ExternalName", "externalName": "dex-authenticator.d8-user-authn.svc.cluster.local"}, allowed: true},
+				{name: "an ExternalName to the instance of the system namespaces without the trailing dot", spec: map[string]any{"type": "ExternalName", "externalName": "dex-authenticator-system.d8-user-authn.svc.cluster.local"}, allowed: true},
 				{name: "an ExternalName with an empty list of external IPs", spec: map[string]any{"type": "ExternalName", "externalName": userInstance, "externalIPs": []any{}}, allowed: true},
 				{name: "an ExternalName to another Service of the cluster", spec: map[string]any{"type": "ExternalName", "externalName": "kubernetes.default.svc.cluster.local"}},
 				{name: "an ExternalName to dex itself", spec: map[string]any{"type": "ExternalName", "externalName": "dex.d8-user-authn.svc.cluster.local"}},
+				{name: "an ExternalName to dex itself with the trailing dot", spec: map[string]any{"type": "ExternalName", "externalName": "dex.d8-user-authn.svc.cluster.local."}},
+				{name: "an ExternalName to the instance with two trailing dots", spec: map[string]any{"type": "ExternalName", "externalName": "dex-authenticator.d8-user-authn.svc.cluster.local.."}},
+				{name: "an ExternalName to the instance by its short name", spec: map[string]any{"type": "ExternalName", "externalName": "dex-authenticator.d8-user-authn.svc"}},
 				{name: "an ExternalName out of the cluster", spec: map[string]any{"type": "ExternalName", "externalName": "attacker.example.com"}},
-				{name: "an ExternalName to an instance under another domain", spec: map[string]any{"type": "ExternalName", "externalName": "dex-authenticator.d8-user-authn.svc.example.com"}},
+				{name: "an ExternalName to an instance under another domain", spec: map[string]any{"type": "ExternalName", "externalName": "dex-authenticator.d8-user-authn.svc.example.com."}},
 				{name: "an ExternalName without a name", spec: map[string]any{"type": "ExternalName"}},
 				{name: "an ExternalName with external IPs", spec: map[string]any{"type": "ExternalName", "externalName": userInstance, "externalIPs": []any{"192.0.2.1"}}},
 				{name: "a ClusterIP Service", spec: map[string]any{"type": "ClusterIP", "selector": map[string]any{"app": "shop"}}},

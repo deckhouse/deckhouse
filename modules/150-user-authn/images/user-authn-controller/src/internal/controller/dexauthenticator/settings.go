@@ -109,9 +109,13 @@ func (s Settings) cookieExpire(keepUsersLoggedInFor string) string {
 }
 
 // instanceServiceHost is the DNS name of the Service of an instance: the Service of every
-// DexAuthenticator points at it.
+// DexAuthenticator points at it. The name is absolute, with the trailing dot. A resolver of a pod
+// with ndots:5 tries every domain of its search list first for a name of four dots, as the name
+// without the dot is, and ingress-nginx resolves the ExternalName of an Ingress backend in every
+// worker every second, so each lookup cost several queries to the cluster DNS instead of one, and
+// a lookup of a missing Service cost all of them on every try, since failures are not cached.
 func (s Settings) instanceServiceHost(instance string) string {
-	return instance + "." + naming.DexNamespace + ".svc." + s.ClusterDomain
+	return instance + "." + naming.DexNamespace + ".svc." + s.ClusterDomain + "."
 }
 
 // serviceHost is the DNS name of the Service of an object, as the applications write it in

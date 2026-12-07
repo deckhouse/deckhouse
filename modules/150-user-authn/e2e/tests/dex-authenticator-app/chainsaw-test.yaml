@@ -131,6 +131,10 @@ spec:
                   deckhouse.io/dex-authenticator-for: e2e-authn-app
               spec:
                 type: ExternalName
+                # The absolute name of the Service of the instance: with the trailing dot, a resolver skips
+                # its search list.
+                (starts_with(externalName, 'dex-authenticator.d8-user-authn.svc.')): true
+                (ends_with(externalName, '.')): true
         - description: Assert the namespace of the DexAuthenticator holds neither its pods nor its secrets
           script:
             # Chainsaw runs scripts with /bin/sh (dash on the master); the scripts are bash.

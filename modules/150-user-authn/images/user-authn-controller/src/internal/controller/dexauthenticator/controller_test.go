@@ -505,6 +505,30 @@ func TestTableReconciler_ObjectMissingFromTheCache(t *testing.T) {
 	}
 }
 
+// TestService_ExternalNameGetsTheTrailingDot: the Service an earlier release wrote points at the
+// instance by a name without the trailing dot, and the next reconcile makes the name absolute.
+func TestService_ExternalNameGetsTheTrailingDot(t *testing.T) {
+	t.Parallel()
+
+	env := newTestEnv(t, testSettings, false, authenticatorObject("shop", "app", 0, "app.example.com"))
+	env.serve(shopApp)
+
+	service := &corev1.Service{}
+	if !env.exists(service, "shop", shopService) {
+		t.Fatal("no Service")
+	}
+	service.Spec.ExternalName = "dex-authenticator.d8-user-authn.svc.cluster.local"
+	if err := env.client.Update(t.Context(), service); err != nil {
+		t.Fatal(err)
+	}
+
+	env.mustReconcile(shopApp)
+	env.exists(service, "shop", shopService)
+	if service.Spec.Type != corev1.ServiceTypeExternalName || service.Spec.ExternalName != "dex-authenticator.d8-user-authn.svc.cluster.local." {
+		t.Errorf("Service: type %s, externalName %s", service.Spec.Type, service.Spec.ExternalName)
+	}
+}
+
 // TestOrder_RouteAfterTheRecordIsLoaded: the Dex client is made at once, the Service and the
 // routes once every pod of the instance serves the record.
 func TestOrder_RouteAfterTheRecordIsLoaded(t *testing.T) {
@@ -557,7 +581,7 @@ func TestOrder_RouteAfterTheRecordIsLoaded(t *testing.T) {
 	if !env.exists(service, "shop", shopService) {
 		t.Fatal("no Service")
 	}
-	if service.Spec.Type != corev1.ServiceTypeExternalName || service.Spec.ExternalName != "dex-authenticator.d8-user-authn.svc.cluster.local" {
+	if service.Spec.Type != corev1.ServiceTypeExternalName || service.Spec.ExternalName != "dex-authenticator.d8-user-authn.svc.cluster.local." {
 		t.Errorf("Service: type %s, externalName %s", service.Spec.Type, service.Spec.ExternalName)
 	}
 	if service.Labels[adoption.ManagedByLabel] != adoption.ManagedByValue || service.Labels[LabelFor] != "app" {
@@ -2536,7 +2560,7 @@ func TestMove_PlatformObjectKeepsItsSecrets(t *testing.T) {
 	env.load()
 	env.mustReconcile(console)
 	env.exists(service, "d8-console", "console-dex-authenticator")
-	if service.Spec.Type != corev1.ServiceTypeExternalName || service.Spec.ExternalName != "dex-authenticator-system.d8-user-authn.svc.cluster.local" {
+	if service.Spec.Type != corev1.ServiceTypeExternalName || service.Spec.ExternalName != "dex-authenticator-system.d8-user-authn.svc.cluster.local." {
 		t.Errorf("Service: type %s, externalName %s", service.Spec.Type, service.Spec.ExternalName)
 	}
 	if service.Spec.ClusterIP != "" || len(service.Spec.ClusterIPs) != 0 || len(service.Spec.Selector) != 0 {

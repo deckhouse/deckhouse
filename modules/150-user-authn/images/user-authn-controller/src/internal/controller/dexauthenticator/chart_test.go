@@ -274,9 +274,9 @@ func compareService(t *testing.T, key string, chart, mine map[string]any) {
 
 	spec, _ := mine["spec"].(map[string]any)
 	namespace, _ := mine["metadata"].(map[string]any)["namespace"].(string)
-	wantTarget := "dex-authenticator.d8-user-authn.svc.cluster.local"
+	wantTarget := "dex-authenticator.d8-user-authn.svc.cluster.local."
 	if strings.HasPrefix(namespace, "d8-") {
-		wantTarget = "dex-authenticator-system.d8-user-authn.svc.cluster.local"
+		wantTarget = "dex-authenticator-system.d8-user-authn.svc.cluster.local."
 	}
 	if spec["type"] != "ExternalName" || spec["externalName"] != wantTarget {
 		t.Errorf("%s: type %v, externalName %v; want ExternalName %s", key, spec["type"], spec["externalName"], wantTarget)
