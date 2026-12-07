@@ -49,6 +49,10 @@ const (
 	ModuleSourceKind       = "ModuleSource"
 	ModulePullOverrideKind = "ModulePullOverride"
 
+	// sensitiveDataOmitted is returned for fields hidden because the caller cannot
+	// read the resource's sensitive subresource.
+	sensitiveDataOmitted = "<omitted>"
+
 	// The controller's built-in update policy, applied when no ModuleUpdatePolicy exists.
 	defaultModuleReleaseChannel = "stable"
 
@@ -269,6 +273,9 @@ func (s *ModuleSource) RegistryConfig() (*image.RegistryConfig, error) {
 			return nil, fmt.Errorf("ModuleSource %q registry config: %w", s.GetName(), err)
 		}
 		return conf, nil
+	}
+	if reg.DockerCfg == sensitiveDataOmitted {
+		return nil, fmt.Errorf("ModuleSource %q registry credentials are masked: grant the caller permission to read the modulesources/sensitive subresource", s.GetName())
 	}
 
 	dc, err := image.DecodeDockerConfig(reg.DockerCfg)

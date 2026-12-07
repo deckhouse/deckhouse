@@ -19,6 +19,10 @@ package nodeconfig
 const (
 	controllerName = "node-config"
 
+	// sensitiveDataOmitted is returned for fields hidden because node-controller
+	// cannot read a resource's sensitive subresource.
+	sensitiveDataOmitted = "<omitted>"
+
 	// allRequestName fans a NodeGroup change out to every node of the group.
 	allRequestName = "__all__"
 

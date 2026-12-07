@@ -392,6 +392,17 @@ func TestModuleSourceRegistryConfig(t *testing.T) {
 		require.Empty(t, conf.GetUsername())
 	})
 
+	t.Run("masked credentials explain the missing permission", func(t *testing.T) {
+		source := &ModuleSource{Spec: ModuleSourceSpec{Registry: ModuleSourceRegistry{
+			Repo:      "registry.example.io/modules",
+			DockerCfg: "<omitted>",
+		}}}
+
+		_, err := source.RegistryConfig()
+		require.ErrorContains(t, err, "credentials are masked")
+		require.ErrorContains(t, err, "modulesources/sensitive")
+	})
+
 	t.Run("no repo", func(t *testing.T) {
 		_, err := (&ModuleSource{}).RegistryConfig()
 		require.Error(t, err)

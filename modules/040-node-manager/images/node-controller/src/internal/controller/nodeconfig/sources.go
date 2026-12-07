@@ -453,10 +453,13 @@ func upstreamAuth(upstream map[string]any) ([]byte, error) {
 	}
 	username, _ := auth["username"].(string)
 	password, _ := auth["password"].(string)
+	encoded, _ := auth["auth"].(string)
+	if password == sensitiveDataOmitted || encoded == sensitiveDataOmitted {
+		return nil, fmt.Errorf("registry credentials are masked: grant node-controller permission to read the registryconfigs/sensitive subresource")
+	}
 	if username != "" || password != "" {
 		return []byte(username + ":" + password), nil
 	}
-	encoded, _ := auth["auth"].(string)
 	return decodeDockerAuth(encoded)
 }
 

@@ -744,6 +744,22 @@ func TestTheRegistryComesFromTheModulesConfiguration(t *testing.T) {
 		require.Equal(t, []byte("license-token:key"), registry.Auth)
 	})
 
+	for name, auth := range map[string]map[string]any{
+		"masked password": {"username": "license-token", "password": "<omitted>"},
+		"masked auth":     {"auth": "<omitted>"},
+	} {
+		t.Run(name+" explains the missing permission", func(t *testing.T) {
+			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(inCluster, registryConfig(map[string]any{
+				"host": "dev-registry.deckhouse.io",
+				"auth": auth,
+			})).Build()
+
+			_, _, err := (&sourceReader{Reader: cl}).readRegistry(context.Background())
+			require.ErrorContains(t, err, "credentials are masked")
+			require.ErrorContains(t, err, "registryconfigs/sensitive")
+		})
+	}
+
 	// Air-gapped: no upstream at all, and the in-cluster registry is the only one there is.
 	t.Run("no upstream leaves the secret", func(t *testing.T) {
 		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(inCluster, registryConfig(nil)).Build()
