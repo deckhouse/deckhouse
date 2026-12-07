@@ -156,11 +156,16 @@ func (a *Auth) Encoded() string {
 //
 // Anything that authenticates with an Auth must go through this: a second reader is how such an
 // asymmetry appears, and one function is what makes it impossible.
+//
+// The same precedence as Encoded: a pre-encoded `auth` wins over the pair. Encoded is what the nodes
+// pull with and what the recorded digests are taken over, so a hand edit that sets both forms must
+// not have this reader authenticate with the other one. An `auth` that does not decode to a pair is
+// no credentials, not a fall back to the pair beside it.
 func (a *Auth) BasicCredentials() (string, string) {
 	if a.IsEmpty() {
 		return "", ""
 	}
-	if a.Username != "" || a.Password != "" {
+	if a.Auth == "" {
 		return a.Username, a.Password
 	}
 

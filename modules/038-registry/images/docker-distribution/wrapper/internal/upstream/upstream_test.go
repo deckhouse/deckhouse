@@ -23,6 +23,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -53,6 +54,40 @@ func TestRewriteMapsTheScopeAndNothingElse(t *testing.T) {
 	for path, want := range cases {
 		assert.Equalf(t, want, rewriter.rewrite(path), "path %s", path)
 	}
+}
+
+// TestRewriteMapsTheFlantSourceBesideTheImageSet: the store keeps the Flant module source under the
+// image set's prefix, at `module-sources/flant`, and the upstream beside the image set on its host, at
+// `flant/modules`. Mapped whatever the upstream's own prefix is, the identity one and the root included.
+func TestRewriteMapsTheFlantSourceBesideTheImageSet(t *testing.T) {
+	for _, remote := range []string{"/v2/deckhouse/fe", "/v2/system/deckhouse", "/v2"} {
+		rewriter := &Rewriter{Local: "/v2/system/deckhouse", Remote: remote}
+
+		cases := map[string]string{
+			// The catalogue: the modules it offers are the tags of its root.
+			"/v2/system/deckhouse/module-sources/flant":           "/v2/flant/modules",
+			"/v2/system/deckhouse/module-sources/flant/tags/list": "/v2/flant/modules/tags/list",
+			// A module's packages and its release channels.
+			"/v2/system/deckhouse/module-sources/flant/observability/manifests/v1.2.3":         "/v2/flant/modules/observability/manifests/v1.2.3",
+			"/v2/system/deckhouse/module-sources/flant/observability/release/manifests/stable": "/v2/flant/modules/observability/release/manifests/stable",
+			"/v2/system/deckhouse/module-sources/flant/observability/blobs/sha256:aa":          "/v2/flant/modules/observability/blobs/sha256:aa",
+		}
+		for path, want := range cases {
+			assert.Equalf(t, want, rewriter.rewrite(path), "path %s, upstream prefix %s", path, remote)
+		}
+
+		// Another source kept in the store is not the Flant one, and a name that merely starts with the
+		// same letters is a different source: both map as the image set does.
+		assert.Equal(t, strings.Replace("/v2/system/deckhouse/module-sources/flantx/m/manifests/v1", "/v2/system/deckhouse", remote, 1),
+			rewriter.rewrite("/v2/system/deckhouse/module-sources/flantx/m/manifests/v1"))
+		assert.Equal(t, strings.Replace("/v2/system/deckhouse/module-sources/other/m/manifests/v1", "/v2/system/deckhouse", remote, 1),
+			rewriter.rewrite("/v2/system/deckhouse/module-sources/other/m/manifests/v1"))
+	}
+
+	// No upstream, nothing to fill from: air-gap keeps what the store holds.
+	none := &Rewriter{Local: "/v2/system/deckhouse"}
+	assert.Equal(t, "/v2/system/deckhouse/module-sources/flant/m/manifests/v1",
+		none.rewrite("/v2/system/deckhouse/module-sources/flant/m/manifests/v1"))
 }
 
 // TestRewriteIsATransparentForwarderWhenThePathsAgree covers the mirror that serves the same layout:

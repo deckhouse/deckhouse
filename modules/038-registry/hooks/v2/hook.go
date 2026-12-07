@@ -65,10 +65,11 @@ const (
 	// registry context.
 	BashibleConfigSecretName = "registry-bashible-config"
 
-	pkiSnapName             = "storage-pki"
-	nodesSnapName           = "master-nodes"
-	bashibleConfigSnapName  = "bashible-config"
-	masterNodeGroupSnapName = "master-node-group"
+	pkiSnapName                  = "storage-pki"
+	nodesSnapName                = "master-nodes"
+	bashibleConfigSnapName       = "bashible-config"
+	masterNodeGroupSnapName      = "master-node-group"
+	registryConfigExistsSnapName = "registry-config-exists"
 
 	// MasterNodeGroupName is the group whose nodes run the store. The cluster decides
 	// the same way: node-manager stamps the control-plane role onto a node because its
@@ -132,6 +133,19 @@ var _ = sdk.RegisterFunc(
 				},
 				FilterFunc: func(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
 					// Only its existence matters.
+					return obj.GetName(), nil
+				},
+			},
+			{
+				// Watched for its existence alone, which decides when the node configuration
+				// may be withdrawn. See withdrawNodeConfiguration.
+				Name:       registryConfigExistsSnapName,
+				ApiVersion: registryv1alpha1.GroupVersion.String(),
+				Kind:       "RegistryConfig",
+				NameSelector: &types.NameSelector{
+					MatchNames: []string{registryv1alpha1.SingletonName},
+				},
+				FilterFunc: func(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
 					return obj.GetName(), nil
 				},
 			},
@@ -371,8 +385,25 @@ func storePathFor(systemType string) string {
 // behind, since the bashible apiserver prefers it over its fallback and a cluster that
 // just finished migrating would otherwise keep following the configuration the previous
 // implementation left.
+//
+// Not while the RegistryConfig is still there. Removing the secret is what makes bashible stop
+// the node agents, and the reports those agents leave behind in their RegistryNodes are tied to
+// that RegistryConfig's uid: a return to Managed is told from the period before it by a new uid,
+// see `nodeConvergence.ConfigUID`. Withdrawn first, with a release that then fails to remove the
+// RegistryConfig, the agents would be gone while the uid their reports are tied to survives, and
+// on return those reports would publish the in-cluster address to nodes with no agent. So the
+// secret goes once the release has removed the RegistryConfig, one pass later than it is asked
+// for. A cluster that never had one — one migrating from the previous implementation — is
+// unaffected.
 func withdrawNodeConfiguration(input *go_hook.HookInput) {
 	if _, err := helpers.SnapshotToSingle[string](input, bashibleConfigSnapName); err != nil {
+		return
+	}
+
+	if _, err := helpers.SnapshotToSingle[string](input, registryConfigExistsSnapName); err == nil {
+		input.Logger.Info("the module manages nothing; the node registry configuration is withdrawn "+
+			"once the release has removed the RegistryConfig",
+			"secret", BashibleConfigSecretName)
 		return
 	}
 

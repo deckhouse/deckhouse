@@ -532,8 +532,12 @@ func (c *Copier) copyTo(
 		return false, err
 	}
 	// Present is not the same as servable — see StoreDir. A manifest whose layers are missing is
-	// re-copied, which is the only way a store that was filled by proxying ever becomes complete.
-	if present && c.servable(sourceDescriptor.Digest.String()) {
+	// re-copied, which is the only way a store that was filled by proxying ever becomes complete. So is
+	// one whose layers are on the disk and not linked into this repository — see servable. That copy
+	// uploads only the unlinked blobs, since the write endpoint is asked about each one in this
+	// repository; each is read from the source again, and committing one whose content the store already
+	// has only adds the link. It counts as written, not skipped: it changed what the store serves.
+	if present && c.servable(repository, sourceDescriptor.Digest.String()) {
 		return false, nil
 	}
 
@@ -542,7 +546,10 @@ func (c *Copier) copyTo(
 	// WITHOUT writing the blobs the manifest names — see `repoWriter.writeManifest` in
 	// go-containerregistry: `manifestExists` short-circuits ahead of `writeDeps`. So an image whose
 	// manifest arrived on its own can never be repaired by pushing it again: every pass reports it
-	// written while not a byte moves.
+	// written while not a byte moves. The same short-circuit is why `d8 mirror push` re-links only
+	// what it pushes under a tag the store does not have yet: it tags an image referenced by digest
+	// with the digest's hex, which neither a pull-through nor this copy writes, and an image the store
+	// already has under the tag it pushes is skipped whole.
 	//
 	// So when the manifest is already there and the store cannot serve it, the blobs are uploaded
 	// directly and the manifest push that follows is left to be the no-op it will be.
@@ -740,25 +747,32 @@ func (c *Copier) registry(registry Registry) (name.Registry, error) {
 	return parseRegistry(registry)
 }
 
-// servable reports whether the destination store can actually hand this image over.
+// servable reports whether the destination store can actually hand this image over from repository,
+// the one it is copied into.
 //
 // Read from the destination's own filesystem rather than asked of the registry, because the registry
 // answers about the manifest and the question is about the blobs it names. Without a StoreDir there
 // is nothing to read, and the answer is the old one — present means done.
 //
+// From that repository and no other — see blobs.link. The registry serves a blob in a repository only
+// through that repository's link, and a node's pull-through links only what the node fetched. Asked
+// whether the content is anywhere on the disk, an image a node had pulled into its repository a moment
+// before the fill got to it read as servable while short of a base layer the node already had: skipped
+// as present, it was not servable once the upstream was gone.
+//
 // Not cached across a run on purpose: a fill writes as it goes, so an answer from the start of the
 // pass would be stale by the end of it. Within one image the layer lookups share the blobs cache.
-func (c *Copier) servable(digest string) bool {
+func (c *Copier) servable(repository name.Repository, digest string) bool {
 	if c.StoreDir == "" {
 		return true
 	}
 
-	complete, err := newBlobs(c.StoreDir).complete(digest, 0)
+	held, err := newBlobs(c.StoreDir).heldIn(repository.RepositoryStr(), digest, 0)
 	if err != nil {
 		// Unreadable is not "servable": copying again is cheap and wrong-but-quiet is not.
 		return false
 	}
-	return complete
+	return held
 }
 
 // sameKind names a reference in the destination the way the source names it.

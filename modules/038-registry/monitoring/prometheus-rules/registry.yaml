@@ -260,6 +260,18 @@
 
         Two hours, because filling a cache over a slow link legitimately takes that long.
 
+        An image counts as held only when the replica can serve it from the image's own
+        repository: a blob the store has but links only into another repository, as a
+        pull-through cache leaves it, does not count. So a replica can report itself not
+        full right after an update although nothing was removed. With an upstream the leader
+        fills such gaps by itself. In an air-gapped cluster, push the bundle again with
+        `d8 mirror push`; the `registry` module FAQ, "Why does the cache report images as
+        Incomplete after an update?", says what that does not repair and what to do then.
+
+        ```
+        d8 k get registryimages -l registry.deckhouse.io/state=Incomplete
+        ```
+
         A replica that reports an `error` counts as not holding the set, whatever it holds: the
         error says why — a store that is not on the disk meant for it, for one. A replica whose
         store the registry cannot write to is left out: it is neither filling nor going to,

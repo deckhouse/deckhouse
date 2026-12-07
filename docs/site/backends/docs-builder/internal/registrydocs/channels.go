@@ -20,8 +20,6 @@ import (
 	"fmt"
 	"sync"
 
-	v1 "github.com/google/go-containerregistry/pkg/v1"
-
 	"github.com/flant/docs-builder/internal/docs"
 	"github.com/flant/docs-builder/internal/ondemand"
 	"github.com/flant/docs-builder/internal/registry"
@@ -154,7 +152,9 @@ func noChannel(tagged *sync.Map, module string) error {
 // channel costs one HEAD request. A moved one is read by its digest, so the
 // tag moving again meanwhile does not give the version of another image. A
 // registry that does not answer HEAD with the digest is read by the tag, as
-// before; a missing channel is an error wrapping registry.ErrNotFound.
+// before; a missing channel is an error wrapping registry.ErrNotFound. An
+// image of a channel that is there, which the last registry asked does not
+// have whole, is an error that does not wrap it.
 func releaseVersionCache() func(ctx context.Context, client *registry.Client, source, module, channel string) (string, error) {
 	type cached struct{ digest, version string }
 	var mu sync.Mutex
@@ -167,7 +167,7 @@ func releaseVersionCache() func(ctx context.Context, client *registry.Client, so
 			return "", err
 		}
 
-		var img v1.Image
+		var version string
 		switch {
 		case err == nil:
 			mu.Lock()
@@ -176,31 +176,29 @@ func releaseVersionCache() func(ctx context.Context, client *registry.Client, so
 			if ok && c.digest == digest {
 				return c.version, nil
 			}
-			img, err = client.ReleaseImageAt(ctx, module, digest)
+			version, err = client.ReleaseVersionAt(ctx, module, digest)
 			// The channel exists: the image went away after the tag moved
-			// once more. Not wrapped, so it is not taken for a missing
-			// channel; the next pass reads the channel again.
+			// once more, or the last registry asked has it short of a layer.
+			// Not wrapped, so it is not taken for a missing channel, which
+			// would move the module to a less stable channel or to its newest
+			// version; the next pass reads the channel again.
 			if errors.Is(err, registry.ErrNotFound) {
-				err = fmt.Errorf("image %s of the channel %s is gone: %v", digest, channel, err) //nolint:errorlint // see above
+				err = fmt.Errorf("image %s of the channel %s is gone or not there whole: %v", digest, channel, err) //nolint:errorlint // see above
 			}
 		case errors.Is(err, registry.ErrHeadUnsupported):
-			img, err = client.ReleaseImage(ctx, module, channel)
-		}
-		if err != nil {
-			return "", err
-		}
-
-		// The digest HEAD gave is kept: for an index it is the digest of the
-		// index, not of the image of the platform img is.
-		if digest == "" {
-			d, err := img.Digest()
-			if err != nil {
-				return "", fmt.Errorf("digest: %w", err)
+			var rel registry.TaggedRelease
+			rel, err = client.ReleaseOf(ctx, module, channel)
+			// HEAD gave no digest, so the one of the image read is kept.
+			// Where HEAD gives one, that one is: for an index it is the digest
+			// of the index, which the next HEAD gives again, not of the image
+			// of the platform read.
+			digest, version = rel.Digest, rel.Version
+			// A digest with the miss: the tag led to an image, a layer of it
+			// is not there. The channel exists, as above.
+			if errors.Is(err, registry.ErrNotFound) && digest != "" {
+				err = fmt.Errorf("image %s of the channel %s is not there whole: %v", digest, channel, err) //nolint:errorlint // see above
 			}
-			digest = d.String()
 		}
-
-		version, err := registry.ReleaseVersion(img)
 		// An image without version.json stays so; it is no version.
 		if errors.Is(err, registry.ErrNoVersion) {
 			version, err = "", nil

@@ -217,6 +217,47 @@ func TestProbeRejectsWrongBasicCredentials(t *testing.T) {
 	assert.Equal(t, FailureAuth, failure.Kind)
 }
 
+// Both forms of the credentials set, as a hand edit of the RegistryConfig leaves them: the probe
+// sends what the nodes are given, `auth`, and not the pair. Otherwise a working pair beside a wrong
+// `auth` passes the probe, the nodes get the `auth`, and the drain, trusting the probe, writes it
+// into `deckhouse-registry`.
+func TestProbeSendsTheCredentialsTheNodesUse(t *testing.T) {
+	// `dXNlcm5hbWU6cGFzc3dvcmQ=` is base64 of "username:password".
+	const encoded = "dXNlcm5hbWU6cGFzc3dvcmQ="
+
+	for _, scheme := range []string{"basic", "bearer"} {
+		t.Run(scheme+": auth is right, the pair is not", func(t *testing.T) {
+			stub := (&registryStub{
+				auth: scheme, username: "username", password: "password",
+				tags: []string{"stable"},
+			}).start(t)
+
+			upstream := stub.endpoint("/deckhouse/ee")
+			upstream.Auth = &registryv1alpha1.Auth{
+				Username: "license-token", Password: "dh-test-secret-0123456789abcdef", Auth: encoded,
+			}
+
+			require.NoError(t, probeIt(t, upstream))
+		})
+
+		t.Run(scheme+": the pair is right, auth is not", func(t *testing.T) {
+			stub := (&registryStub{
+				auth: scheme, username: "license-token", password: "dh-test-secret-0123456789abcdef",
+				tags: []string{"stable"},
+			}).start(t)
+
+			upstream := stub.endpoint("/deckhouse/ee")
+			upstream.Auth = &registryv1alpha1.Auth{
+				Username: "license-token", Password: "dh-test-secret-0123456789abcdef", Auth: encoded,
+			}
+
+			failure, ok := AsFailure(probeIt(t, upstream))
+			require.True(t, ok)
+			assert.Equal(t, FailureAuth, failure.Kind)
+		})
+	}
+}
+
 // A registry that answers /v2/ with a bearer challenge and issues a token to anyone who asks:
 // no credentials anywhere in the exchange, and the sentinel served with the token that came
 // back. This is how a CE cluster pulls, and it was rejected as an authentication failure.

@@ -19,6 +19,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -96,6 +97,12 @@ func TestSourcesForModuleOnTheInClusterRegistry(t *testing.T) {
 		store.Fallback = &upstream
 		return store
 	}
+	// The store, and the upstream where it fails or misses: the Flant source.
+	fromStoreOrUpstream := func(storeRepo, upstreamRepo string) Source {
+		store := fromStoreThenUpstream(storeRepo, upstreamRepo)
+		store.FallbackOnNotFound = true
+		return store
+	}
 
 	tests := []struct {
 		name    string
@@ -149,10 +156,36 @@ func TestSourcesForModuleOnTheInClusterRegistry(t *testing.T) {
 			want:    []Source{fromStoreThenUpstream("system/deckhouse/module-sources/partner", "deckhouse/ee/module-sources/partner")},
 		},
 		{
-			name:    "beside the image set: the upstream at the same path",
+			// FE names the Flant source beside the image set; the store keeps
+			// it under the image set, and the upstream at its host's root.
+			name:    "the Flant source with a cache: the store, the upstream where it fails or misses",
 			repo:    "registry.d8-system.svc:5001/flant/modules",
 			objects: []runtime.Object{registryConfig("Managed", true, upstream), storeAccess("10.0.0.1:4281")},
+			want:    []Source{fromStoreOrUpstream("system/deckhouse/module-sources/flant", "flant/modules")},
+		},
+		{
+			name:    "the Flant source without a cache: the upstream at its host's root",
+			repo:    "registry.d8-system.svc:5001/flant/modules/",
+			objects: []runtime.Object{registryConfig("Managed", false, upstream), storeAccess("10.0.0.1:4281")},
 			want:    []Source{fromUpstream("flant/modules")},
+		},
+		{
+			name:    "the Flant source in air-gap: the store",
+			repo:    "registry.d8-system.svc:5001/flant/modules",
+			objects: []runtime.Object{registryConfig("Managed", true, nil), storeAccess("10.0.0.1:4281")},
+			want:    []Source{fromStore("system/deckhouse/module-sources/flant")},
+		},
+		{
+			name:    "the Flant source while the store has no replicas: the upstream",
+			repo:    "registry.d8-system.svc:5001/flant/modules",
+			objects: []runtime.Object{registryConfig("Managed", true, upstream), storeAccess("")},
+			want:    []Source{fromUpstream("flant/modules")},
+		},
+		{
+			name:    "a path that only starts like the Flant source is beside the image set",
+			repo:    "registry.d8-system.svc:5001/flant/modules-x",
+			objects: []runtime.Object{registryConfig("Managed", true, upstream), storeAccess("10.0.0.1:4281")},
+			want:    []Source{fromUpstream("flant/modules-x")},
 		},
 		{
 			name:    "a path that only starts like the image set is beside it",
@@ -162,7 +195,7 @@ func TestSourcesForModuleOnTheInClusterRegistry(t *testing.T) {
 		},
 		{
 			name:    "beside the image set in air-gap: nothing serves it",
-			repo:    "registry.d8-system.svc:5001/flant/modules",
+			repo:    "registry.d8-system.svc:5001/system/deckhouse-extra",
 			objects: []runtime.Object{registryConfig("Managed", true, nil), storeAccess("10.0.0.1:4281")},
 			wantErr: ErrNoSource,
 		},
@@ -221,6 +254,29 @@ func TestInClusterUpstreamCredentials(t *testing.T) {
 			}
 			if len(got) != 1 || got[0].DockerCfg != tt.want {
 				t.Fatalf("sources = %+v, want the docker config %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestInClusterUpstreamCredentialsHidden: without registryconfigs/sensitive
+// kube-apiserver returns the upstream's password and pre-encoded auth as a mask.
+// Taken as credentials, the mask fails every read of the upstream with nothing
+// to say why.
+func TestInClusterUpstreamCredentialsHidden(t *testing.T) {
+	for name, auth := range map[string]map[string]any{
+		"pre-encoded":            {"auth": maskedValue},
+		"login and password":     {"username": "license-token", "password": maskedValue},
+		"both, as the API masks": {"auth": maskedValue, "username": "license-token", "password": maskedValue},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(),
+				module("m", "deckhouse"), moduleSource("deckhouse", "registry.d8-system.svc:5001/system/deckhouse/modules"),
+				registryConfig("Managed", false, upstreamOf(auth)))
+
+			_, err := NewSources(client, log.NewNop()).ForModule(context.Background(), "m")
+			if err == nil || !strings.Contains(err.Error(), "registryconfigs/sensitive") {
+				t.Fatalf("err = %v, want one that names registryconfigs/sensitive", err)
 			}
 		})
 	}

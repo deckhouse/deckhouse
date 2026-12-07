@@ -497,13 +497,11 @@ func (c *challenge) tokenURL(scope string) (string, error) {
 	return parsed.String(), nil
 }
 
+// setBasicAuth sends the credentials in the form containerd would: Auth.Encoded, where `auth` wins
+// over the username and password when both are set, as in every other reader of the same layout.
 func setBasicAuth(request *http.Request, auth *registryv1alpha1.Auth) {
 	if auth.IsEmpty() {
 		return
 	}
-	if auth.Username != "" || auth.Password != "" {
-		request.SetBasicAuth(auth.Username, auth.Password)
-		return
-	}
-	request.Header.Set("Authorization", "Basic "+auth.Auth)
+	request.Header.Set("Authorization", "Basic "+auth.Encoded())
 }

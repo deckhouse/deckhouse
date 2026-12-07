@@ -796,14 +796,16 @@ func resolveTag(t *testing.T, address, repository, tag string) string {
 }
 
 // heldOnDisk puts images in the store the way a finished `d8 mirror push` leaves them: the revision
-// link, the manifest itself, and every blob the manifest names. The layout is the product's contract
-// with its own filesystem, and writing it out here is what makes the count testable without a
-// registry.
+// link, the manifest itself, and every blob the manifest names, linked into the repository. The layout
+// is the product's contract with its own filesystem, and writing it out here is what makes the count
+// testable without a registry.
 //
-// All three, because held means servable. A revision link alone is what a pull-through cache writes
+// All of it, because held means servable. A revision link alone is what a pull-through cache writes
 // the moment it has SERVED a manifest, before fetching anything it points at — so a store built out
 // of links only can answer questions about images it cannot hand over, call itself full, and
-// authorize an air-gap in which no node can pull at all.
+// authorize an air-gap in which no node can pull at all. And in the platform's own repository, where
+// the set of a release expects its images and the release image: a repository serves only what it
+// links — see fill.Declared.Repositories.
 func heldOnDisk(t *testing.T, root string, digests ...string) {
 	t.Helper()
 
@@ -814,14 +816,19 @@ func heldOnDisk(t *testing.T, root string, digests ...string) {
 	)
 	blobOnDisk(t, root, config, []byte(`{}`))
 	blobOnDisk(t, root, layer, []byte("layer"))
+	repository := filepath.Join(root, "docker", "registry", "v2", "repositories", "system", "deckhouse")
+	for _, blob := range []string{config, layer} {
+		algorithm, hex, _ := strings.Cut(blob, ":")
+		dir := filepath.Join(repository, "_layers", algorithm, hex)
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "link"), []byte(blob), 0o644))
+	}
 
-	for i, digest := range digests {
+	for _, digest := range digests {
 		algorithm, hex, found := strings.Cut(digest, ":")
 		require.True(t, found)
 
-		dir := filepath.Join(root, "docker", "registry", "v2", "repositories",
-			"system", "deckhouse", fmt.Sprintf("image-%d", i),
-			"_manifests", "revisions", algorithm, hex)
+		dir := filepath.Join(repository, "_manifests", "revisions", algorithm, hex)
 		require.NoError(t, os.MkdirAll(dir, 0o755))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "link"), []byte(digest), 0o644))
 
@@ -2677,4 +2684,154 @@ func TestAReplacedReplicaSaysWhereItServesBeforeItsFirstPassEnds(t *testing.T) {
 		assert.Equal(t, "10.0.0.1:5001", replicaOf(t, c, "master-0").Address,
 			"after the first write the pass's own report keeps the address current")
 	})
+}
+
+// pushModulePackage puts in a module's package: the image its release names by tag, which declares the
+// module's images in images_digests.json at its root.
+func pushModulePackage(t *testing.T, address, reference string, images map[string]string) {
+	t.Helper()
+
+	encoded, err := json.Marshal(images)
+	require.NoError(t, err)
+
+	var archive bytes.Buffer
+	writer := tar.NewWriter(&archive)
+	require.NoError(t, writer.WriteHeader(&tar.Header{
+		Name: "images_digests.json", Mode: 0o644, Size: int64(len(encoded)),
+	}))
+	_, err = writer.Write(encoded)
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+
+	layer, err := tarball.LayerFromReader(bytes.NewReader(archive.Bytes()))
+	require.NoError(t, err)
+	image, err := mutate.AppendLayers(empty.Image, layer)
+	require.NoError(t, err)
+
+	tag, err := name.NewTag(address+"/"+reference, name.Insecure)
+	require.NoError(t, err)
+	require.NoError(t, remote.Write(tag, image))
+}
+
+// platformUpstreamSpec is a spec with an upstream that keeps its modules under
+// registry.example.com/deckhouse/ee/modules.
+func platformUpstreamSpec() *registryv1alpha1.RegistryStorageSpec {
+	return &registryv1alpha1.RegistryStorageSpec{Upstream: &registryv1alpha1.Upstream{
+		Endpoint: registryv1alpha1.Endpoint{Host: "registry.example.com", Path: "/deckhouse/ee"},
+	}}
+}
+
+// platformPathModule is a ModuleSource `dev` on that upstream's own `modules` path — see
+// fill.MarkPlatformPath — and a release of its module console that the cluster runs.
+func platformPathModule() (*unstructured.Unstructured, *unstructured.Unstructured) {
+	source := &unstructured.Unstructured{Object: map[string]any{
+		"spec": map[string]any{"registry": map[string]any{"repo": "registry.example.com/deckhouse/ee/modules"}},
+	}}
+	source.SetGroupVersionKind(schema.GroupVersionKind{Group: "deckhouse.io", Version: "v1alpha1", Kind: "ModuleSource"})
+	source.SetName("dev")
+
+	release := &unstructured.Unstructured{Object: map[string]any{
+		"spec":   map[string]any{"moduleName": "console", "version": "1.0.0"},
+		"status": map[string]any{"phase": "Deployed"},
+	}}
+	release.SetGroupVersionKind(schema.GroupVersionKind{Group: "deckhouse.io", Version: "v1alpha1", Kind: "ModuleRelease"})
+	release.SetName("console-v1.0.0")
+	release.SetLabels(map[string]string{"source": "dev"})
+	return source, release
+}
+
+// TestTheSetExpectsASourceOnThePlatformPathUnderThePlatformsPath: the pods of a module from a source on
+// the upstream's own `modules` path pull its images from the platform's path, and the replication copies
+// them there. The set read the modules unmarked and expected the images under the source's path alone,
+// so a replica short under the platform's counted itself full and nothing copied that path again.
+func TestTheSetExpectsASourceOnThePlatformPathUnderThePlatformsPath(t *testing.T) {
+	local := startRegistry(t)
+	running := pushDigest(t, local, "system/deckhouse")
+	pushImage(t, local, "system/deckhouse:v1.70.1")
+	pushInstaller(t, local, "system/deckhouse/install:v1.70.1", []string{running})
+	web := pushDigest(t, local, "system/deckhouse/module-sources/dev/console")
+	pushModulePackage(t, local, "system/deckhouse/module-sources/dev/console:v1.0.0", map[string]string{"web": web})
+
+	source, release := platformPathModule()
+	loop, _, _ := newLoop(t, false, nil)
+	loop.Client = releaseAwareClient(t, deployedRelease("v1.70.1"), source, release)
+	loop.LocalAddress = local
+	ctx := context.Background()
+	both := []string{"system/deckhouse/module-sources/dev/console", "system/deckhouse/modules/console"}
+
+	loop.desired.Store(platformUpstreamSpec())
+	_, where, _, err := loop.declaredPlaced(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, both, where[web], "expected where the replication copies it")
+
+	// Within the minute a reading stands for: what the modules are marked against moved, so the set is
+	// read again rather than answered from the reading marked for the upstream.
+	loop.desired.Store(&registryv1alpha1.RegistryStorageSpec{})
+	_, where, _, err = loop.declaredPlaced(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"system/deckhouse/module-sources/dev/console"}, where[web],
+		"without an upstream nothing is marked")
+
+	// The listing keeps a reading for as long as the release is the same, but not one marked otherwise.
+	loop.desired.Store(platformUpstreamSpec())
+	listed, err := loop.DeclaredOwners(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, both, listed.Repositories[web])
+}
+
+// TestTheCountAndTheReplicationMarkTheSameModules: one marking for every reading of the set that
+// resolves no origins — the count, a follower's replication and its copy ahead — and none without an
+// upstream.
+func TestTheCountAndTheReplicationMarkTheSameModules(t *testing.T) {
+	_, ok := platformUpstream(nil)
+	assert.False(t, ok)
+	_, ok = platformUpstream(&registryv1alpha1.RegistryStorageSpec{})
+	assert.False(t, ok)
+	upstream, ok := platformUpstream(platformUpstreamSpec())
+	require.True(t, ok)
+	assert.Equal(t, fill.Registry{Address: "registry.example.com", Repository: "deckhouse/ee"}, upstream)
+
+	source, release := platformPathModule()
+	loop, _, _ := newLoop(t, false, nil)
+	loop.Client = releaseAwareClient(t, source, release)
+
+	for _, tc := range []struct {
+		name   string
+		spec   *registryv1alpha1.RegistryStorageSpec
+		marked bool
+	}{
+		{name: "no spec yet", spec: nil},
+		{name: "air-gap", spec: &registryv1alpha1.RegistryStorageSpec{}},
+		{name: "an upstream", spec: platformUpstreamSpec(), marked: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			modules, err := loop.setModules(context.Background(), tc.spec)
+			require.NoError(t, err)
+			require.Len(t, modules, 1)
+			assert.Equal(t, tc.marked, modules[0].AlsoUnderPlatform)
+			assert.Equal(t, tc.marked, markingOf(tc.spec) != "", "the cache is keyed on the same marking")
+		})
+	}
+}
+
+// TestAFollowerCopiesAheadUnderThePlatformsPathToo: a pending update of a module from a source on the
+// platform's path is copied ahead to where the set expects it once it is applied, the platform's path
+// included, rather than left for the replication of the set to find missing.
+func TestAFollowerCopiesAheadUnderThePlatformsPathToo(t *testing.T) {
+	source, release := platformPathModule()
+	release.Object["status"] = map[string]any{"phase": "Pending"}
+	loop, _, _ := newLoop(t, false, nil)
+	loop.Client = releaseAwareClient(t, deployedRelease("v1.70.1"), source, release)
+	// Nothing is read while the copy is built.
+	loop.LocalAddress = closedAddress(t)
+	loop.WriteAddress = closedAddress(t)
+
+	copier, err := loop.aheadCopier(context.Background(), platformUpstreamSpec(), false,
+		&Leader{Node: "master-1", Address: closedAddress(t)})
+	require.NoError(t, err)
+	discover, ok := copier.Discover.(fill.Release)
+	require.True(t, ok)
+	require.Len(t, discover.Modules, 1)
+	assert.True(t, discover.Modules[0].Pending)
+	assert.True(t, discover.Modules[0].AlsoUnderPlatform)
 }

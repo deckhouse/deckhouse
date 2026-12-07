@@ -339,7 +339,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		}
 		serviceAwaited = !pointed
 	}
-	if err := r.applyNodes(ctx, desired.Nodes); err != nil {
+	if err := r.applyNodes(ctx, desired.Nodes, cfg.UID); err != nil {
 		return ctrl.Result{}, fmt.Errorf("applying RegistryNode objects: %w", err)
 	}
 
@@ -1121,8 +1121,21 @@ func (r *Reconciler) patchStorageStatus(
 
 // applyNodes converges one RegistryNode per node and removes the leftovers of
 // nodes that are gone.
+//
+// Every layout is stamped with the uid of the RegistryConfig it was compiled from. The
+// RegistryConfig exists only while the module manages the pull path, so its uid is new each
+// time the module starts managing it again and stays the same until it stops. The layouts
+// themselves outlive that gap, together with the status the last agents wrote into them, and
+// the layout compiled on return is usually the same one. Without the stamp nothing about such an
+// object would change, its generation would not move, and an agent's report from the earlier
+// period would keep matching it: the hook publishing the in-cluster address reads exactly that
+// report, and would publish the address before bashible has put an agent back on any node. The stamp
+// changes the spec once, on the first reconcile of the new period, and never within one.
+//
+// Stamped here rather than in layout.Compute, which stays a pure function of the inputs it is
+// given.
 func (r *Reconciler) applyNodes(
-	ctx context.Context, desired map[string]registryv1alpha1.RegistryNodeSpec,
+	ctx context.Context, desired map[string]registryv1alpha1.RegistryNodeSpec, configUID types.UID,
 ) error {
 	existing := &registryv1alpha1.RegistryNodeList{}
 	if err := r.Client.List(ctx, existing); err != nil {
@@ -1134,6 +1147,7 @@ func (r *Reconciler) applyNodes(
 
 		if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, node, func() error {
 			node.Spec = spec
+			node.Spec.ConfigUID = string(configUID)
 			return r.setNodeOwner(ctx, node)
 		}); err != nil {
 			return fmt.Errorf("node %s: %w", name, err)

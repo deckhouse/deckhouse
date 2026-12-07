@@ -39,7 +39,8 @@ import (
 // trying to replicate, since neither of them has the blobs.
 //
 // So an image counts as held when the store has its manifest AND every blob that manifest names,
-// down through image indexes to the layers themselves.
+// down through image indexes to the layers themselves — and has them in the repository the image is
+// pulled from, which is what heldIn asks.
 type blobs struct {
 	root string
 
@@ -47,13 +48,17 @@ type blobs struct {
 	// without this, a survey of four hundred manifests stats the same base layers hundreds of times.
 	known map[string]bool
 
+	// linked caches the answer per link: a repository, the kind of link and the digest — see link.
+	// The images of one repository share their base layers just as heavily.
+	linked map[string]bool
+
 	// bad are the blobs found broken: on the disk, and not held. A broken blob serves content that
 	// does not match its digest, and every client refuses it.
 	bad map[string]bool
 }
 
 func newBlobs(root string) *blobs {
-	return &blobs{root: root, known: make(map[string]bool)}
+	return &blobs{root: root, known: make(map[string]bool), linked: make(map[string]bool)}
 }
 
 // newBlobsExcluding is newBlobs that counts the given blobs as absent.
@@ -63,10 +68,50 @@ func newBlobsExcluding(root string, bad map[string]bool) *blobs {
 	return content
 }
 
+// SplitDigest is a digest's algorithm and encoded part, when both are something the registry could
+// have written as a directory name: the OCI grammar, which distribution checks every digest it is given
+// against — see digestAlgorithm — with at least two characters of the encoded part, which the layout
+// splits off.
+//
+// A digest comes out of a manifest, which is data from elsewhere, and not always checked: the serving
+// listener is a pull-through cache, and distribution's proxy stores the upstream's manifest without
+// validating what it names. A config, a layer or a child it names can be any string, and one that names
+// a path — a separator, an algorithm of `.` or `..` — must not become a path read on this disk.
+func SplitDigest(digest string) (string, string, bool) {
+	algorithm, encoded, found := strings.Cut(digest, ":")
+	if !found || !digestAlgorithm(algorithm) || len(encoded) < 2 {
+		return "", "", false
+	}
+	for _, r := range encoded {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune("=_-", r) {
+			return "", "", false
+		}
+	}
+	return algorithm, encoded, true
+}
+
+// digestAlgorithm reports an algorithm by the OCI grammar: components of [a-z0-9]+ joined by one of
+// `+._-`. So never `.` or `..`, nor a separator at either end or two in a row: anything a registry
+// writes passes, and nothing that passes is a dot segment of a path.
+func digestAlgorithm(algorithm string) bool {
+	separated := true // nothing before the first component
+	for _, r := range algorithm {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'):
+			separated = false
+		case strings.ContainsRune("+._-", r) && !separated:
+			separated = true
+		default:
+			return false
+		}
+	}
+	return !separated
+}
+
 // path is where the registry keeps a blob's content: blobs/<algorithm>/<first two>/<hex>/data.
 func (b *blobs) path(digest string) (string, bool) {
-	algorithm, hex, found := strings.Cut(digest, ":")
-	if !found || algorithm == "" || len(hex) < 2 {
+	algorithm, hex, ok := SplitDigest(digest)
+	if !ok {
 		return "", false
 	}
 	return filepath.Join(b.root, "docker", "registry", "v2", "blobs", algorithm, hex[:2], hex, "data"), true
@@ -94,6 +139,72 @@ func (b *blobs) present(digest string) bool {
 	return answer
 }
 
+// The two kinds of link a repository holds, as distribution lays them out under
+// `repositories/<repository>/`: a manifest's revision, and every other blob — a config, a layer.
+const (
+	revisionLinks = "_manifests/revisions"
+	layerLinks    = "_layers"
+)
+
+// LinkPath is where the store records that repository has the digest: the revision link of a manifest,
+// or the `_layers` link of any other blob. False for a digest that cannot be a directory name, or a
+// repository with a `.` or `..` segment.
+func LinkPath(root, repository, digest string, manifest bool) (string, bool) {
+	algorithm, hex, ok := SplitDigest(digest)
+	repository = strings.Trim(repository, "/")
+	if !ok || repository == "" {
+		return "", false
+	}
+	// A repository is a name from elsewhere as well — a directory of the store, a source's path — and Join
+	// resolves a dot segment in it: to another repository's links, or out of the repositories tree. No
+	// registry names a repository so. An empty segment is let through: Join drops it and stays in the
+	// repository.
+	for _, segment := range strings.Split(repository, "/") {
+		if segment == "." || segment == ".." {
+			return "", false
+		}
+	}
+	kind := layerLinks
+	if manifest {
+		kind = revisionLinks
+	}
+	return filepath.Join(root, "docker", "registry", "v2", "repositories", filepath.FromSlash(repository),
+		filepath.FromSlash(kind), algorithm, hex, linkFile), true
+}
+
+// link reports whether the repository has the digest — see LinkPath.
+//
+// What the registry serves a blob by. It keeps a blob's content once for the whole store, and answers
+// for it in a repository only through that repository's link: a blob without one is fetched from the
+// upstream, the content on the disk notwithstanding, and with the upstream gone the pull fails. A
+// pull-through links what a node fetched and nothing else, and a node does not fetch a layer it already
+// has unpacked — so a repository that a node pulled an image into can be short of a shared base layer
+// whose content is on the disk through every other image. Asked of the content alone, such an image read
+// as held, a fill skipped it and the store reported itself full; cut off from its upstream, it answered
+// 500 for that layer.
+//
+// A stat and nothing more: what the link says is not read. The registry files a link under the digest
+// it names, and writes it whole or not at all — distribution 3.1, which the store runs, writes it to a
+// temporary file and renames that into place — so a link that exists names its digest, and its path
+// already says what reading it would.
+func (b *blobs) link(repository, digest string, manifest bool) bool {
+	key := repository + "\n" + digest
+	if manifest {
+		key = "manifest\n" + key
+	}
+	if answer, cached := b.linked[key]; cached {
+		return answer
+	}
+	path, ok := LinkPath(b.root, repository, digest, manifest)
+	answer := false
+	if ok {
+		_, err := os.Stat(path)
+		answer = err == nil
+	}
+	b.linked[key] = answer
+	return answer
+}
+
 // descriptor is the part of a manifest this needs: what it points at.
 type descriptor struct {
 	Digest string `json:"digest"`
@@ -112,11 +223,13 @@ type manifestBody struct {
 	Layers    []descriptor `json:"layers"`
 }
 
-// complete reports whether the store holds everything this manifest names, recursively.
+// heldIn reports whether the store can serve this manifest from the repository, with everything it
+// names, recursively: the manifest and the manifests of an index linked there as revisions, the config
+// and every layer linked there as blobs, and the content of each on the disk.
 //
 // The manifest itself is read from the blob store rather than from the revision link: the link only
 // says the digest was seen. A manifest whose own content is missing is not held at all.
-func (b *blobs) complete(digest string, depth int) (bool, error) {
+func (b *blobs) heldIn(repository, digest string, depth int) (bool, error) {
 	// Indexes point at manifests which may point at manifests. Bounded because a store is data from
 	// elsewhere: a cycle in it must not become a loop here.
 	if depth > 4 {
@@ -125,6 +238,11 @@ func (b *blobs) complete(digest string, depth int) (bool, error) {
 
 	path, ok := b.path(digest)
 	if !ok || b.bad[digest] {
+		return false, nil
+	}
+	// The repository's own link first: a manifest some other repository holds is pulled from there,
+	// not from this one, and the content is not read for nothing.
+	if !b.link(repository, digest, true) {
 		return false, nil
 	}
 
@@ -143,19 +261,19 @@ func (b *blobs) complete(digest string, depth int) (bool, error) {
 	}
 
 	for _, child := range body.Manifests {
-		held, err := b.complete(child.Digest, depth+1)
+		held, err := b.heldIn(repository, child.Digest, depth+1)
 		if err != nil || !held {
 			return false, err
 		}
 	}
 
 	// The config is a blob like any other, and an image without it cannot be run.
-	if body.Config.Digest != "" && !b.present(body.Config.Digest) {
+	if body.Config.Digest != "" && !b.blobIn(repository, body.Config.Digest) {
 		return false, nil
 	}
 
 	for _, layer := range body.Layers {
-		if !b.present(layer.Digest) {
+		if !b.blobIn(repository, layer.Digest) {
 			return false, nil
 		}
 	}
@@ -170,13 +288,47 @@ func (b *blobs) complete(digest string, depth int) (bool, error) {
 	return true, nil
 }
 
+// blobIn reports whether the store serves a config or a layer from the repository: linked there, and its
+// content on the disk.
+func (b *blobs) blobIn(repository, digest string) bool {
+	return b.link(repository, digest, false) && b.present(digest)
+}
+
+// heldWhere reports whether the store holds the manifest where it is pulled from.
+//
+// In every one of expected, when the set names where it expects the image: a node pulls it from each,
+// and a fill writes it to each, so one of them short is an image a node cannot pull there. Without
+// them — a caller that does not know — in any one of linking, the repositories that link it: the image
+// can be handed over from somewhere, which is as much as can be told.
+func (b *blobs) heldWhere(digest string, expected, linking []string) (bool, error) {
+	if len(expected) > 0 {
+		for _, repository := range expected {
+			held, err := b.heldIn(repository, digest, 0)
+			if err != nil || !held {
+				return false, err
+			}
+		}
+		return true, nil
+	}
+	for _, repository := range linking {
+		held, err := b.heldIn(repository, digest, 0)
+		if err != nil {
+			return false, err
+		}
+		if held {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // SampleResult is what Sample found on the disk.
 type SampleResult struct {
 	// ReleaseHeld says the store resolves the release by its tag, to a manifest whose content it holds.
 	ReleaseHeld bool
 
 	// Checked is how many of the digests asked about were looked at, and Missing how many of those the
-	// store does not hold whole — the manifest and everything it names, as blobs.complete judges it.
+	// store does not hold whole where the set expects them — as Take judges it.
 	Checked, Missing int
 }
 
@@ -186,7 +338,8 @@ type SampleResult struct {
 func Resolved(key string) bool { return !strings.HasPrefix(key, missingPrefix) }
 
 // Sample reads a few things off the store's disk: whether the release resolves by its tag in the scope's
-// own repository, and how many of the given digests of the set it holds whole.
+// own repository, and how many of the given digests of the set it holds whole, in the repositories
+// `where` names for each — see Declared.Repositories.
 //
 // A sample, not a survey. Take walks the whole repositories tree, which is what a count of the set
 // needs and too much to do every minute; this reads one tag link and the manifests it is given, with
@@ -195,10 +348,12 @@ func Resolved(key string) bool { return !strings.HasPrefix(key, missingPrefix) }
 // any sample at once. Read off the disk for the reason MissingTags is: the serving listener is a
 // pull-through cache whenever there is an upstream, and asked for a tag or a manifest it fetches it.
 //
-// A release of "" is held: there is nothing to look for. A manifest that cannot be parsed counts as
-// missing, as complete counts it as not held. A store that cannot be read — a failing disk, a refused
-// directory — is an error: it is no evidence that the content is gone.
-func Sample(root, scope, release string, digests []string) (SampleResult, error) {
+// A release of "" is held: there is nothing to look for. A digest `where` names no repository for is not
+// looked at: without the walk Take makes there is no telling where else to look, and the set names one
+// for every member it resolved. A manifest that cannot be parsed counts as missing, as heldIn counts it
+// as not held. A store that cannot be read — a failing disk, a refused directory — is an error: it is no
+// evidence that the content is gone.
+func Sample(root, scope, release string, digests []string, where map[string][]string) (SampleResult, error) {
 	content := newBlobs(root)
 	result := SampleResult{ReleaseHeld: true}
 
@@ -211,11 +366,11 @@ func Sample(root, scope, release string, digests []string) (SampleResult, error)
 	}
 
 	for _, digest := range digests {
-		if !Resolved(digest) {
+		if !Resolved(digest) || len(where[digest]) == 0 {
 			continue
 		}
 		result.Checked++
-		held, err := content.complete(digest, 0)
+		held, err := content.heldWhere(digest, where[digest], nil)
 		var unreadable *fs.PathError
 		if errors.As(err, &unreadable) {
 			return SampleResult{}, err

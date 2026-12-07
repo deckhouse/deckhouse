@@ -42,7 +42,13 @@ import (
 //   - any other source, from its own registry, with its own credentials and authority.
 //
 // For the cluster to pull a source's modules from the store once the upstream is gone, the source is
-// repointed at its path there — `<store>/module-sources/<name>` — before going air-gap.
+// repointed at its path there — `<store>/module-sources/<name>` — before going air-gap. All but the
+// Flant source on FE: the node agent reads its address, `<in-cluster address>/flant/modules`, from
+// that path in the store (constant.FlantSourceStorePath, which is SourceStorePath("flant")), so the
+// name every Flant module's images are recorded under keeps working without the upstream.
+//
+// Only ever with an upstream. Without one the leader resolves no origins: it counts what the store
+// holds (run.Decide), and the content arrives through the store's write endpoint.
 func ResolveOrigins(modules []ModuleRef, upstream, local Registry) ([]ModuleRef, error) {
 	return ResolvePacedOrigins(modules, upstream, local, nil)
 }
@@ -68,10 +74,15 @@ func ResolvePacedOrigins(modules []ModuleRef, upstream, local Registry, pacer *P
 		repo := normalizedRepository(module.Source.Repository)
 		if upstreamSibling(repo, storeRoot, upstream) {
 			// The in-cluster address outside the store's own paths is the upstream's registry at the same
-			// path — which is how the node agent serves it, and how the platform renders the Flant
-			// source on FE: `<address>/flant/modules`, with the address the in-cluster one once the
-			// cluster pulls through the agent. Dialled as written, it is the store under the module's
-			// own authority, which this client does not trust; and the store does not hold it anyway.
+			// path — which is how the platform renders the Flant source on FE: `<address>/flant/modules`,
+			// with the address the in-cluster one once the cluster pulls through the agent. Dialled as
+			// written, it is the store under the module's own authority, which this client does not
+			// trust; and the store keeps nothing under that name.
+			//
+			// The Flant source is read from the upstream as well, though the node agent reads it from the
+			// store: this fill is what puts it there, under the source's StorePath, which is where the
+			// agent looks (constant.FlantSourceStorePath). Read from the store, the fill would see only
+			// what was already pulled through it.
 			sibling := upstream
 			sibling.Repository = strings.TrimPrefix(repo, inClusterHost()+"/")
 			module.Origin = &sibling
@@ -105,9 +116,10 @@ func ResolvePacedOrigins(modules []ModuleRef, upstream, local Registry, pacer *P
 }
 
 // MarkPlatformPath marks the modules whose ModuleSource is on the platform's own `modules` path — see
-// ModuleRef.AlsoUnderPlatform. For a follower, which resolves no origins. Nothing is marked without an
-// upstream: the leader writes the platform's path only while it fills from one, and a follower that
-// asked it for what it never wrote would not be complete again.
+// ModuleRef.AlsoUnderPlatform. For whatever reads the set without resolving origins: a follower's
+// replication and its copy ahead, and every replica's count of the set (run.Loop.setModules). Nothing is
+// marked without an upstream: the leader writes the platform's path only while it fills from one, and a
+// follower that asked it for what it never wrote would not be complete again.
 func MarkPlatformPath(modules []ModuleRef, upstream Registry) []ModuleRef {
 	marked := make([]ModuleRef, 0, len(modules))
 	for _, module := range modules {

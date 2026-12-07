@@ -154,7 +154,9 @@ type Server struct {
 	// StorageFailed is told when the Storage endpoint of the layout failed a request: it could
 	// not be reached, the connection or the handshake broke, or it answered with a server error.
 	// Not when it answered 404 or refused the credentials: it is up then, and moving would not
-	// help.
+	// help. Nor when, as a tentative target (Target.Tentative, the Flant module source), it answered
+	// with an error status, 4xx or 5xx, while the decision has any other target, before it or after
+	// it: that answer is passed over, not held against the store.
 	//
 	// The agent re-reads its layout on it (agent.Loop.RereadNow). This endpoint is the one the
 	// image set is asked for, with no other replica to fail over to, so a node that stays on an
@@ -305,19 +307,78 @@ func (s *Server) forward(writer http.ResponseWriter, request *http.Request) {
 			lastError = err
 			// Not held against the target when the client gave up: containerd abandons a pull
 			// for reasons of its own, and an attempt it cut short says nothing about whether
-			// the registry would have answered. Nor when the target's token service turned
-			// the credentials down — that is the refusal below, arriving one step earlier, and
-			// a registry that answers is not one to route around for reachability.
-			if alternatives && request.Context().Err() == nil && !isCredentialRefusal(err) {
+			// the registry would have answered.
+			//
+			// Not demoted either when its token service turned the credentials down. That is the
+			// refusal of our credentials below, arriving one step earlier, and a registry that
+			// answers is not one to route around for reachability. It is marked failing just as
+			// that refusal is, the store asked tentatively for the Flant source included: its token
+			// service refuses an account, never a scope — a repository the account may not read
+			// gets a token that grants nothing, and the store's own refusal of that token is what
+			// the tentative branch below passes over — so the refusal here is the image set's next
+			// refusal too.
+			refused := isCredentialRefusal(err)
+			if alternatives && request.Context().Err() == nil && !refused {
 				s.demoted.fail(target, started)
 			}
 			if unreachable(request.Context(), err) {
 				s.storageFailed(decision.Kind, target)
 			}
 			s.markFailing(target.Name)
-			s.failover(target.Name, metrics.ReasonUnreachable)
+			// Counted as the refusal it is, as the one below: the target answered.
+			reason := metrics.ReasonUnreachable
+			if refused {
+				reason = metrics.ReasonUnauthorized
+			}
+			s.failover(target.Name, reason)
 			s.Log.Warn("a target did not answer, trying the next one",
 				"target", target.Name, "host", target.Host, "error", err.Error())
+			continue
+		}
+
+		// A tentative target's answer short of the content is not the answer either, while there is
+		// another target to answer: see Target.Tentative.
+		//
+		// Ahead of the refusal of our credentials below, and that is the point of it. A store replica
+		// that predates its mapping of the Flant source asks the upstream for a path the upstream does
+		// not have, and may pass on the upstream's refusal; and a refusal may be of the source's scope
+		// alone. Taken for the store refusing the agent, it would mark the store failing — dropping it
+		// from the node's active backends, which the image set's own requests decide. Its token service
+		// refusing the agent is the store refusing it, for the image set as much, and is held against it
+		// where the attempt fails, above.
+		//
+		// The token a refusal came with is forgotten all the same, and the refusal counted as a
+		// failover. Whether the store refused the token or passed on a refusal cannot be told from the
+		// answer, and the two mistakes cost differently: a token forgotten for nothing is one more
+		// exchange at the store's own token service, while a token kept that the store no longer
+		// accepts — its token key replaced — is offered again on every Flant request until it expires,
+		// with the source served from the upstream meanwhile, or not at all while that is down.
+		//
+		// Not recorded as lastStatus either. Should the other targets fail, the client is told what they
+		// did, as it was before the store was asked at all.
+		//
+		// Decided by the number of targets and not by the position: demotion can move the store behind
+		// the upstream, and its miss is no more the answer there. The upstream's own miss is then the one
+		// kept back for the end, as it is for any target demotion moved ahead of another.
+		if target.Tentative && alternatives && response.StatusCode >= http.StatusBadRequest {
+			_ = response.Body.Close()
+			if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
+				// The request as it reached the target, as in the refusal below.
+				s.auth.forget(target, response.Request.Header.Get("Authorization"))
+				s.failover(target.Name, metrics.ReasonUnauthorized)
+				s.Log.Warn("a target asked only in case it holds the content refused the request, trying the next one",
+					"target", target.Name, "host", target.Host, "path", target.Path, "status", response.Status,
+					"challenge", response.Header.Get("WWW-Authenticate"))
+				continue
+			}
+			// A miss is ordinary: the upstream lacks the content too, or the replica predates the
+			// store's mapping of the source.
+			log := s.Log.Info
+			if response.StatusCode == http.StatusNotFound {
+				log = s.Log.Debug
+			}
+			log("a target asked only in case it holds the content does not serve it, trying the next one",
+				"target", target.Name, "host", target.Host, "path", target.Path, "status", response.Status)
 			continue
 		}
 

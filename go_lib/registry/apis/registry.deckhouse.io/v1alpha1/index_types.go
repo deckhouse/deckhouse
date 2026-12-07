@@ -76,7 +76,9 @@ type IndexedImage struct {
 	// +optional
 	ReclaimableSize int64 `json:"reclaimableSize,omitempty"`
 
-	// MissingBlobs is how many blobs the image names that the store does not hold.
+	// MissingBlobs is how many blobs the image names that the store cannot serve from the image's
+	// repository: not held at all, or held only through another repository, which the registry does
+	// not serve them from.
 	// +optional
 	MissingBlobs int32 `json:"missingBlobs,omitempty"`
 

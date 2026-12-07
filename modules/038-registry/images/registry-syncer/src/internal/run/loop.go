@@ -198,13 +198,19 @@ type Loop struct {
 	// the leader made before it.
 	airGapSeen atomic.Bool
 
-	// The last declared set and when it was read. See declaredSet.
-	declaredMu  sync.Mutex
-	declared    map[string]struct{}
-	declaredFor string
-	declaredAt  time.Time
+	// The last declared set, the release, the set's fingerprint and the marking of its modules it was
+	// read for, and when. See declaredSet and declaredPlaced.
+	declaredMu      sync.Mutex
+	declared        map[string]struct{}
+	declaredFor     string
+	declaredKey     string
+	declaredMarking string
+	declaredAt      time.Time
 	// declaredOwners is what declares each digest of declared, read with it — see DeclaredOwners.
 	declaredOwners map[string][]registryimagev1alpha1.ImageOwner
+	// declaredWhere is where the store is to hold each digest of declared, read with it — see
+	// fill.Declared.Repositories.
+	declaredWhere map[string][]string
 
 	// lastTotalDigests is the last measured size of the store, carried between passes.
 	//
@@ -362,7 +368,7 @@ type Loop struct {
 
 	// StoreSample reads a sample of the set off this replica's disk. Nil means fill.Sample. A field so
 	// that a test can make the disk slow, failing or short of the set — see ShortOfSet.
-	StoreSample func(root, scope, release string, digests []string) (fill.SampleResult, error)
+	StoreSample func(root, scope, release string, digests []string, where map[string][]string) (fill.SampleResult, error)
 
 	// StoreSampleTimeout is how long one sample may take before it counts as no finding. Zero means
 	// stepDownCheckTimeout.
@@ -414,7 +420,9 @@ type Loop struct {
 // store — which, on the path this is called from, means a `d8 mirror push` that has just happened or is
 // still happening. An interval short enough to catch a finished push and long enough to stop the loop
 // living on the disk.
-func (l *Loop) surveyStore(declared map[string]struct{}, deployed string) (fill.Survey, error) {
+//
+// where is the repositories the set expects each digest under, from the same reading as declared.
+func (l *Loop) surveyStore(declared map[string]struct{}, where map[string][]string, deployed string) (fill.Survey, error) {
 	const freshFor = time.Minute
 
 	l.surveyMu.Lock()
@@ -433,7 +441,7 @@ func (l *Loop) surveyStore(declared map[string]struct{}, deployed string) (fill.
 	if l.Corrupted != nil {
 		bad = l.Corrupted()
 	}
-	survey, err := fill.Take(l.dataDir(), strings.Trim(constant.Path, "/"), declared,
+	survey, err := fill.Take(l.dataDir(), strings.Trim(constant.Path, "/"), declared, where,
 		[]string{deployed}, bad)
 	if err != nil {
 		if stale {
@@ -475,70 +483,136 @@ func (l *Loop) CorruptionChanged() {
 // Cached because reading it is a handful of registry requests — the release image, the installer it
 // declares, and a HEAD per tag — and the loop runs every thirty seconds. Keyed on the deployed
 // version as well as on time: an update changes the set, and answering that from the cache would
-// judge a new set by an old reading.
+// judge a new set by an old reading. And on the set's fingerprint as of this pass — see SetKey and
+// CurrentSet — for the same reason: a module enabled changes the set and not the release, and the
+// pass that copies its images publishes Full against the new fingerprint. Counted against a reading
+// from before the module, that Full covered images nobody counted.
 func (l *Loop) declaredSet(ctx context.Context) (map[string]struct{}, string, error) {
+	declared, _, deployed, err := l.declaredPlaced(ctx)
+	return declared, deployed, err
+}
+
+// declaredPlaced is declaredSet with where the store is to hold each digest — see
+// fill.Declared.Repositories — from the same reading.
+//
+// The modules are read through setModules, marked as the replication marks them, so the set expects a
+// source on the platform's own path under the platform's path as well, where its pods pull from. Read
+// unmarked, the set never named that path: a replica short there and whole under the source's own
+// counted itself full, so nothing copied it again, and once it led with the upstream out of reach the
+// module's pods could not pull. Keyed on what they were marked against as well: a change of upstream
+// moves where the set is expected, and a reading from before it would judge the store by the old
+// configuration.
+func (l *Loop) declaredPlaced(ctx context.Context) (map[string]struct{}, map[string][]string, string, error) {
 	const freshFor = time.Minute
 
 	releases, err := gc.FromCluster(ctx, l.Client)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, "", err
 	}
+	// The fingerprint this pass read before it began, not a reading of its own: the one Full is published
+	// against. Taken before the set is read, so that a set read after the fingerprint moved is read again
+	// on the next pass rather than kept under the old one.
+	key := l.CurrentSet()
+	spec := l.Desired()
+	marking := markingOf(spec)
 
 	l.declaredMu.Lock()
 	defer l.declaredMu.Unlock()
 
-	if l.declared != nil && l.declaredFor == releases.Deployed && time.Since(l.declaredAt) < freshFor {
-		return l.declared, releases.Deployed, nil
+	if l.declared != nil && l.declaredFor == releases.Deployed && l.declaredKey == key &&
+		l.declaredMarking == marking && time.Since(l.declaredAt) < freshFor {
+		return l.declared, l.declaredWhere, releases.Deployed, nil
 	}
 
 	local, err := l.localRegistry()
 	if err != nil {
-		return nil, "", err
+		return nil, nil, "", err
 	}
 
-	modules, err := gc.ModulesFromCluster(ctx, l.Client)
+	modules, err := l.setModules(ctx, spec)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, "", err
 	}
 
 	declared, err := fill.DeclareSet(ctx, local, versionsOf(releases), modules)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, "", err
 	}
 
-	l.declared, l.declaredFor, l.declaredAt = declared.Digests, releases.Deployed, time.Now()
-	l.declaredOwners = declared.Owners
-	return declared.Digests, releases.Deployed, nil
+	l.declared, l.declaredFor, l.declaredKey, l.declaredAt = declared.Digests, releases.Deployed, key, time.Now()
+	l.declaredMarking = marking
+	l.declaredOwners, l.declaredWhere = declared.Owners, declared.Repositories
+	return declared.Digests, declared.Repositories, releases.Deployed, nil
 }
 
-// DeclaredOwners is the set the cluster needs and what declares each of its digests, from the same
-// reading every count of the set uses — see declaredSet. For the listing of the cache's images, which
-// must not call an image missing that the count calls held, or the other way round.
+// platformUpstream is the upstream a source on the platform's own `modules` path is marked against —
+// see fill.MarkPlatformPath — and false without one: without an upstream the syncer never writes a
+// source's images under the platform's path, so nothing could repair them there.
+func platformUpstream(spec *registryv1alpha1.RegistryStorageSpec) (fill.Registry, bool) {
+	if spec == nil || spec.Upstream == nil {
+		return fill.Registry{}, false
+	}
+	return fill.Registry{Address: spec.Upstream.Host, Repository: trimSlashes(spec.Upstream.Path)}, true
+}
+
+// markingOf is what setModules marks the modules against for spec, as a key of the declared set's
+// cache: the upstream, or "" without one.
+func markingOf(spec *registryv1alpha1.RegistryStorageSpec) string {
+	upstream, ok := platformUpstream(spec)
+	if !ok {
+		return ""
+	}
+	return upstream.Address + "/" + upstream.Repository
+}
+
+// setModules is the modules the cluster keeps, marked as the fill and the replication write them. One
+// reading for the copy and for the count: counted on the source's path alone, a replica short under the
+// platform's path, where the pods pull from, reported itself full.
+func (l *Loop) setModules(
+	ctx context.Context, spec *registryv1alpha1.RegistryStorageSpec,
+) ([]fill.ModuleRef, error) {
+	modules, err := gc.ModulesFromCluster(ctx, l.Client)
+	if err != nil {
+		return nil, err
+	}
+	if upstream, ok := platformUpstream(spec); ok {
+		modules = fill.MarkPlatformPath(modules, upstream)
+	}
+	return modules, nil
+}
+
+// DeclaredOwners is the set the cluster needs, what declares each of its digests and where the store is
+// to hold each, from the same reading every count of the set uses — see declaredSet. For the listing of
+// the cache's images, which must not call an image missing that the count calls held, or the other way
+// round.
 //
 // The last reading for the deployed release, however old, and a new one only when there is none: the
 // listing is rebuilt every few minutes, and reading the set means reading the platform's image to its
 // end, which an idle replica otherwise does a few times a day. A set that changes — an update, a module
-// enabled — makes the loop read it again for the fill it asks for, and the listing follows.
-func (l *Loop) DeclaredOwners(ctx context.Context) (map[string]struct{}, map[string][]registryimagev1alpha1.ImageOwner, error) {
+// enabled — makes the loop read it again for the fill it asks for, and the listing follows. A reading
+// whose modules were marked against another upstream is not kept — see declaredPlaced: it places the set
+// where a configuration the cluster has left expected it, and an idle replica can go hours without
+// reading the set again.
+func (l *Loop) DeclaredOwners(ctx context.Context) (fill.Declared, error) {
 	releases, err := gc.FromCluster(ctx, l.Client)
 	if err != nil {
-		return nil, nil, err
+		return fill.Declared{}, err
 	}
+	marking := markingOf(l.Desired())
 	l.declaredMu.Lock()
-	if l.declared != nil && l.declaredFor == releases.Deployed {
-		declared, owners := l.declared, l.declaredOwners
+	if l.declared != nil && l.declaredFor == releases.Deployed && l.declaredMarking == marking {
+		declared := fill.Declared{Digests: l.declared, Owners: l.declaredOwners, Repositories: l.declaredWhere}
 		l.declaredMu.Unlock()
-		return declared, owners, nil
+		return declared, nil
 	}
 	l.declaredMu.Unlock()
 
-	declared, _, err := l.declaredSet(ctx)
-	if err != nil {
-		return nil, nil, err
+	if _, _, _, err := l.declaredPlaced(ctx); err != nil {
+		return fill.Declared{}, err
 	}
 	l.declaredMu.Lock()
 	defer l.declaredMu.Unlock()
-	return declared, l.declaredOwners, nil
+	return fill.Declared{Digests: l.declared, Owners: l.declaredOwners, Repositories: l.declaredWhere}, nil
 }
 
 // announceStart says that a fill or a replication has begun, so the storage does not read `Idle`
@@ -587,7 +661,7 @@ func (l *Loop) announceStart(ctx context.Context, state report.State, stated int
 // A failure leaves the branch's numbers alone rather than zeroing them: a count a pass out of date
 // beats no count, and zero in these fields reads as an emptied store.
 func (l *Loop) reportHeld(ctx context.Context, state *report.State) bool {
-	declared, deployed, err := l.declaredSet(ctx)
+	declared, where, deployed, err := l.declaredPlaced(ctx)
 	if err != nil && l.releaseAbsent(ctx) {
 		// The set is read out of the release image, and this store does not hold it: the most
 		// incomplete a store can be, not a reason to keep the last report. Kept, it stood: a replica
@@ -605,7 +679,7 @@ func (l *Loop) reportHeld(ctx context.Context, state *report.State) bool {
 		return false
 	}
 
-	survey, err := l.surveyStore(declared, deployed)
+	survey, err := l.surveyStore(declared, where, deployed)
 	if err != nil {
 		l.Log.Warn("cannot read the store, so the status keeps what this pass copied",
 			"error", err.Error())
@@ -1280,7 +1354,7 @@ func (l *Loop) once(ctx context.Context) error {
 		// from no walk is not, and the last number stands. It used to be the other way round for any
 		// zero, and on a stand a store wiped in air-gap went on reporting the 446 manifests it had held
 		// for five minutes, until something was pushed into it again.
-		if survey, err := l.surveyStore(nil, ""); err == nil {
+		if survey, err := l.surveyStore(nil, nil, ""); err == nil {
 			state.TotalDigests = survey.Total
 			measured = true
 		} else {
@@ -1665,12 +1739,21 @@ func (l *Loop) aheadCopier(
 	if err != nil {
 		return nil, err
 	}
-	modules, err := gc.ModulesFromCluster(ctx, l.Client)
+	if isLeader && spec.Upstream != nil {
+		// Unmarked: the leader resolves where each module is read from, and its fill writes a source on
+		// the platform's path to both paths by that — see fill.Copier.targets.
+		modules, err := gc.ModulesFromCluster(ctx, l.Client)
+		if err != nil {
+			return nil, err
+		}
+		return l.copier(spec, releases, modules)
+	}
+	// Marked as the set is counted — see setModules. A follower copying ahead a source's update under its
+	// own path alone owes the platform's path once the update is applied, and copies it in the replication
+	// of the set instead of ahead of it.
+	modules, err := l.setModules(ctx, spec)
 	if err != nil {
 		return nil, err
-	}
-	if isLeader && spec.Upstream != nil {
-		return l.copier(spec, releases, modules)
 	}
 
 	destination, err := l.writeRegistry()
@@ -1936,21 +2019,17 @@ func (l *Loop) applyReplicate(
 
 	versions := versionsOf(releases)
 
-	// The same modules the count and the fill enumerate: a follower that copied less than the leader
-	// holds would report itself incomplete forever, and one that copied more would look for images
-	// nobody published.
+	// The same modules the count and the fill enumerate, marked as the count marks them — see
+	// setModules: a follower that copied less than the leader holds would report itself incomplete
+	// forever, and one that copied more would look for images nobody published.
 	// Origins are not resolved here: a follower reads every module from the leader's store, where the
-	// leader keeps them all under the same path whatever their source.
-	modules, err := gc.ModulesFromCluster(ctx, l.Client)
+	// leader keeps them all under the same path whatever their source. The one exception is a source on
+	// the platform's own path, which is also under the platform's, where the nodes ask for it — see
+	// fill.MarkPlatformPath.
+	modules, err := l.setModules(ctx, l.Desired())
 	if err != nil {
 		state.Error = err.Error()
 		return nil
-	}
-	// The one exception to "the same path": a source on the platform's own path is also under the
-	// platform's, where the nodes ask for it — see fill.MarkPlatformPath.
-	if spec := l.Desired(); spec != nil && spec.Upstream != nil {
-		modules = fill.MarkPlatformPath(modules,
-			fill.Registry{Address: spec.Upstream.Host, Repository: trimSlashes(spec.Upstream.Path)})
 	}
 
 	l.Log.Info("replicating from the leader",
@@ -2066,7 +2145,7 @@ func (l *Loop) applyCatalogue(ctx context.Context, state *report.State) {
 	// The same set, from the same cache, as the fill and replication branches publish against — see
 	// declaredSet. Read separately here once, which is how the leader and its followers came to
 	// answer with different sets while both called themselves full.
-	declared, deployed, err := l.declaredSet(ctx)
+	declared, where, deployed, err := l.declaredPlaced(ctx)
 	if err != nil {
 		state.Error = err.Error()
 		return
@@ -2082,7 +2161,7 @@ func (l *Loop) applyCatalogue(ctx context.Context, state *report.State) {
 	//
 	// The previous survey is reused rather than the numbers being guessed at: a stale count is a count
 	// that was true a minute ago, while a guess is never true.
-	survey, err := l.surveyStore(declared, deployed)
+	survey, err := l.surveyStore(declared, where, deployed)
 	if err != nil {
 		state.Error = err.Error()
 		return

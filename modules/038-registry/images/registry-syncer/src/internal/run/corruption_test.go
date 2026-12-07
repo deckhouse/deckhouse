@@ -98,17 +98,41 @@ func TestTheListingReadsTheSetTheLoopAlreadyRead(t *testing.T) {
 	loop.declaredOwners = map[string][]registryimagev1alpha1.ImageOwner{digest: {{Kind: registryimagev1alpha1.OwnerPlatform}}}
 	loop.declaredMu.Unlock()
 
-	declared, owners, err := loop.DeclaredOwners(context.Background())
+	declared, err := loop.DeclaredOwners(context.Background())
 	assert.NoError(t, err, "an hour-old reading for the deployed release is used as it is")
-	assert.Contains(t, declared, digest)
-	assert.Len(t, owners[digest], 1)
+	assert.Contains(t, declared.Digests, digest)
+	assert.Len(t, declared.Owners[digest], 1)
 
 	// Another release deployed: the old reading says nothing about it.
 	loop.declaredMu.Lock()
 	loop.declaredFor = "v1.75.0"
 	loop.declaredMu.Unlock()
-	_, _, err = loop.DeclaredOwners(context.Background())
+	_, err = loop.DeclaredOwners(context.Background())
 	assert.Error(t, err)
+}
+
+// TestTheSetIsReadAgainWhenItsFingerprintMoves: a module enabled changes the set and not the release,
+// and the pass that copies its images publishes Full against the new fingerprint. Answered from a
+// reading taken before the module, the count behind that Full never looked at the module's images.
+func TestTheSetIsReadAgainWhenItsFingerprintMoves(t *testing.T) {
+	loop, _, _ := newLoop(t, true, nil, deployedRelease("v1.76.6"))
+	// No local registry to read the set through: a fresh reading fails, the cached one does not.
+	loop.LocalAddress = "127.0.0.1:1"
+
+	digest := "sha256:aaaa111111111111111111111111111111111111111111111111111111111111"
+	loop.currentSet.Store("before the module")
+	loop.declaredMu.Lock()
+	loop.declared, loop.declaredFor, loop.declaredKey = map[string]struct{}{digest: {}}, "v1.76.6", "before the module"
+	loop.declaredAt = time.Now()
+	loop.declaredMu.Unlock()
+
+	declared, _, err := loop.declaredSet(context.Background())
+	require.NoError(t, err, "a fresh reading for the same release and the same set is used as it is")
+	assert.Contains(t, declared, digest)
+
+	loop.currentSet.Store("with the module")
+	_, _, err = loop.declaredSet(context.Background())
+	assert.Error(t, err, "the set moved, so it is read again rather than answered from the old reading")
 }
 
 // TestACollectionWaitsForAFillThatIsStillOwed: a store short of the set by a broken blob only is not

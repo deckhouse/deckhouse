@@ -21,6 +21,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/deckhouse/deckhouse/pkg/log"
@@ -31,6 +33,13 @@ import (
 
 // readmeOf returns the docs/README.md of the archive, or "" without docs.
 func readmeOf(t *testing.T, path string) string {
+	t.Helper()
+
+	return fileOf(t, path, "docs/README.md")
+}
+
+// fileOf returns the file of the archive with the name, or "" without it.
+func fileOf(t *testing.T, path, name string) string {
 	t.Helper()
 
 	f, err := os.Open(path)
@@ -48,7 +57,7 @@ func readmeOf(t *testing.T, path string) string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if hdr.Name == "docs/README.md" {
+		if hdr.Name == name {
 			b, err := io.ReadAll(tr)
 			if err != nil {
 				t.Fatal(err)
@@ -162,5 +171,84 @@ func TestFetchDocsNotInTheStore(t *testing.T) {
 	_, err := fetchDocs(context.Background(), r.storeThenUpstream(), registry.NewClients(), "echo", "v9.9.9", filepath.Join(t.TempDir(), "docs.tar"), log.NewNop())
 	if !errors.Is(err, ondemand.ErrVersionNotFound) {
 		t.Fatalf("err = %v, want ondemand.ErrVersionNotFound", err)
+	}
+}
+
+// The documentation of an image the store has short of its layers is read
+// from the upstream behind the store, as the node agent reads it: the store
+// lacks the layers for the Flant module source, or fails on them for the
+// image set.
+func TestFetchDocsReadsALayerTheStoreLacksFromTheUpstream(t *testing.T) {
+	tests := []struct {
+		name    string
+		sources func(r *testRegistry) fixedSources
+		refused bool // the store refuses the layers (403) instead of lacking them
+	}{
+		{name: "the Flant module source: the store lacks the layers", sources: (*testRegistry).storeThenUpstreamOnNotFound},
+		{name: "the image set: the store refuses the layers", sources: (*testRegistry).storeThenUpstream, refused: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newTestRegistry(t)
+			r.pushTo([]string{"store/echo/release:v1.0.0", "upstream/echo/release:v1.0.0"},
+				entry{name: "module.yaml", body: "name: echo"}, entry{name: "docs/README.md", body: "echo docs"})
+			blobs := []string{"/v2/store/echo/release/blobs/"}
+			if tt.refused {
+				r.failing.Store(&blobs)
+			} else {
+				r.missing.Store(&blobs)
+			}
+			r.takeRequests()
+
+			path := filepath.Join(t.TempDir(), "docs.tar")
+			kind, err := fetchDocs(context.Background(), tt.sources(r), registry.NewClients(), "echo", "v1.0.0", path, log.NewNop())
+			if err != nil || kind != "release" {
+				t.Fatalf("kind %q, err %v; want the release image", kind, err)
+			}
+			if got := readmeOf(t, path); got != "echo docs" {
+				t.Fatalf("docs/README.md = %q, want %q", got, "echo docs")
+			}
+			if !slices.ContainsFunc(r.takeRequests(), func(req string) bool {
+				return strings.HasPrefix(req, "GET /v2/upstream/echo/release/blobs/")
+			}) {
+				t.Fatal("no layer was downloaded from the upstream")
+			}
+		})
+	}
+}
+
+// A read that fails part way, and that the fallback then answers as an image
+// that is not there, leaves the archive of the image read before it: the
+// release image without docs, which is the final answer (ErrNoPages), not
+// what the failed read had written of the module image.
+func TestFetchDocsKeepsTheArchiveOfTheImageReadBeforeAFailedRead(t *testing.T) {
+	r := newTestRegistry(t)
+	r.pushTo([]string{"store/echo/release:v1.0.0", "upstream/echo/release:v1.0.0"},
+		append(release("v1.0.0"), entry{name: "module.yaml", body: "name: echo"})...)
+	// The store has the module image short of its layer, and the upstream
+	// no longer has it at all.
+	r.push("store/echo:v1.0.0", entry{name: "module.yaml", body: "name: echo"}, entry{name: "docs/README.md", body: "echo docs"})
+	r.missing.Store(&[]string{"/v2/store/echo/blobs/"})
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "docs.tar")
+	kind, err := fetchDocs(context.Background(), r.storeThenUpstreamOnNotFound(), registry.NewClients(), "echo", "v1.0.0", path, log.NewNop())
+	if err != nil || kind != "release" {
+		t.Fatalf("kind %q, err %v; want the release image", kind, err)
+	}
+	if got := fileOf(t, path, "module.yaml"); got != "name: echo" {
+		t.Fatalf("module.yaml = %q, want the release image's archive", got)
+	}
+	if got := readmeOf(t, path); got != "" {
+		t.Fatalf("docs/README.md = %q, want none", got)
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("%d files in the work directory, want the archive alone", len(entries))
 	}
 }

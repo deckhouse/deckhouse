@@ -55,6 +55,17 @@ type Declared struct {
 	// that one image of two releases is one owner with two versions. Read by the listing of the
 	// cache's images and by nothing that decides anything.
 	Owners map[string][]registryimagev1alpha1.ImageOwner
+
+	// Repositories are where in the store the set expects each of its digests, sorted: the repository of
+	// every reference that declares it — the platform's own for its images, ModuleRef.StorePath for a
+	// module's, a catalogue's for its entries. Where a fill writes them, and where the nodes pull them
+	// from.
+	//
+	// What "held" is judged in — see Take. The store serves an image from a repository only with
+	// everything it names linked there, and its content anywhere on the disk is no help to a pull from a
+	// repository without the links. A reference outside the store read from, which a set read through
+	// the store never has, names none.
+	Repositories map[string][]string
 }
 
 // DeclareSet is DeclaredDigests with the owner of every digest. One reading for both, so that the
@@ -82,13 +93,27 @@ func DeclareSet(
 		return Declared{}, err
 	}
 
+	registry, err := parseRegistry(source)
+	if err != nil {
+		return Declared{}, err
+	}
+
 	declared := Declared{
-		Digests: make(map[string]struct{}, len(references)),
-		Owners:  make(map[string][]registryimagev1alpha1.ImageOwner, len(references)),
+		Digests:      make(map[string]struct{}, len(references)),
+		Owners:       make(map[string][]registryimagev1alpha1.ImageOwner, len(references)),
+		Repositories: make(map[string][]string, len(references)),
 	}
 	own := func(key string, reference name.Reference) {
 		declared.Digests[key] = struct{}{}
 		declared.Owners[key] = MergeOwners(declared.Owners[key], byReference[reference.String()]...)
+		if reference.Context().RegistryStr() != registry.RegistryStr() {
+			return
+		}
+		repository := reference.Context().RepositoryStr()
+		if !slices.Contains(declared.Repositories[key], repository) {
+			declared.Repositories[key] = append(declared.Repositories[key], repository)
+			slices.Sort(declared.Repositories[key])
+		}
 	}
 	for _, reference := range references {
 		if digest, ok := reference.(name.Digest); ok {

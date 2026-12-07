@@ -204,21 +204,23 @@ func registryDataFromConfigResource(
 
 	// The credentials as the resource carries them: a username and password pair, or the pre-encoded
 	// form a user typed directly. Split rather than passed through, because what is built below encodes
-	// the pair itself.
+	// the pair itself. When both are set, the pre-encoded form wins, as it does on the nodes and in
+	// every other reader of the resource (v1alpha1.Auth.Encoded): dhctl reaches the registry the nodes
+	// reach, with the account they use.
 	var username, password string
 	if auth, found := upstream["auth"].(map[string]interface{}); found {
 		username, _ = auth["username"].(string)
 		password, _ = auth["password"].(string)
 
-		if username == "" {
-			if encoded, _ := auth["auth"].(string); encoded != "" {
-				decoded, err := base64.StdEncoding.DecodeString(encoded)
-				if err != nil {
-					return nil, "", false, fmt.Errorf("decode the upstream credentials: %w", err)
-				}
-				if user, pass, cut := strings.Cut(string(decoded), ":"); cut {
-					username, password = user, pass
-				}
+		if encoded, _ := auth["auth"].(string); encoded != "" {
+			decoded, err := base64.StdEncoding.DecodeString(encoded)
+			if err != nil {
+				return nil, "", false, fmt.Errorf("decode the upstream credentials: %w", err)
+			}
+			// Without the separator it is no credential at all, as for Auth.BasicCredentials.
+			username, password = "", ""
+			if user, pass, cut := strings.Cut(string(decoded), ":"); cut {
+				username, password = user, pass
 			}
 		}
 	}

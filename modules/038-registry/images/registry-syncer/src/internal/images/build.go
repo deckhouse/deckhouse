@@ -37,12 +37,14 @@ import (
 	"github.com/deckhouse/registry-syncer/internal/integrity"
 )
 
-// Set is what the cluster declares: the digests, and what declares each. Known is false when it could
-// not be read, and then every image is reported outside the set and none as missing.
+// Set is what the cluster declares: the digests, what declares each, and where the store is to hold
+// each — see fill.Declared. Known is false when it could not be read, and then every image is reported
+// outside the set and none as missing.
 type Set struct {
-	Known   bool
-	Digests map[string]struct{}
-	Owners  map[string][]registryimagev1alpha1.ImageOwner
+	Known        bool
+	Digests      map[string]struct{}
+	Owners       map[string][]registryimagev1alpha1.ImageOwner
+	Repositories map[string][]string
 }
 
 // maxCorruptedPerImage is how many broken blobs an image lists.
@@ -53,6 +55,13 @@ const maxCorruptedPerImage = 10
 // An image is a manifest some repository links, and not one that only an index names: the manifests
 // of a multi-platform image are counted in it, not beside it. Its size is everything it consists of,
 // each blob once; what removing it would free is the part no other image of the store references.
+//
+// Whether it is whole is judged where it is pulled from, as fill.Take judges the set: an image of the
+// set in every repository the set expects it under, any other in the best of the repositories that link
+// it. A blob counts as missing there when its content is not on the disk or that repository does not
+// link it — the registry serves a blob in a repository only through the repository's link — so an image
+// a pull-through left short of a layer the node already had reads Incomplete, as the count reads it not
+// held, and not Present.
 func Build(root string, set Set, bad map[string]bool) ([]registryimagev1alpha1.IndexedImage, registryv1alpha1.ReplicaImages, error) {
 	var counts registryv1alpha1.ReplicaImages
 
@@ -65,7 +74,7 @@ func Build(root string, set Set, bad map[string]bool) ([]registryimagev1alpha1.I
 		repositories[manifest.Digest] = append(repositories[manifest.Digest], manifest.Repository)
 	}
 
-	store := &reader{root: root, manifests: map[string]*integrity.Manifest{}, sizes: map[string]int64{}}
+	store := &reader{root: root, manifests: map[string]*integrity.Manifest{}, sizes: map[string]int64{}, links: map[string]bool{}}
 
 	// Which manifests only an index names: they are part of that image.
 	children := map[string]bool{}
@@ -78,8 +87,11 @@ func Build(root string, set Set, bad map[string]bool) ([]registryimagev1alpha1.I
 	}
 
 	type row struct {
-		image registryimagev1alpha1.IndexedImage
-		blobs []string
+		image     registryimagev1alpha1.IndexedImage
+		blobs     []string
+		manifests map[string]bool
+		judged    []string
+		every     bool
 	}
 	var rows []*row
 	references := map[string]int{}
@@ -88,18 +100,21 @@ func Build(root string, set Set, bad map[string]bool) ([]registryimagev1alpha1.I
 		if children[digest] && !declared {
 			continue
 		}
-		blobs, mediaType, err := store.closure(digest)
+		blobs, manifests, mediaType, err := store.closure(digest)
 		if err != nil {
 			return nil, counts, err
 		}
 		sort.Strings(repos)
-		r := &row{blobs: blobs, image: registryimagev1alpha1.IndexedImage{
+		r := &row{blobs: blobs, manifests: manifests, judged: repos, image: registryimagev1alpha1.IndexedImage{
 			Digest:       digest,
 			InSet:        declared,
 			Owners:       set.Owners[digest],
 			Repositories: repos,
 			MediaType:    mediaType,
 		}}
+		if expected := set.Repositories[digest]; declared && len(expected) > 0 {
+			r.judged, r.every = expected, true
+		}
 		for _, blob := range blobs {
 			references[blob]++
 		}
@@ -109,15 +124,16 @@ func Build(root string, set Set, bad map[string]bool) ([]registryimagev1alpha1.I
 	images := make([]registryimagev1alpha1.IndexedImage, 0, len(rows)+len(set.Digests))
 	for _, r := range rows {
 		image := &r.image
+		present := make(map[string]bool, len(r.blobs))
 		for _, blob := range r.blobs {
-			size, present, err := store.size(blob)
+			size, isPresent, err := store.size(blob)
 			if err != nil {
 				return nil, counts, err
 			}
-			if !present {
-				image.MissingBlobs++
+			if !isPresent {
 				continue
 			}
+			present[blob] = true
 			image.Size += size
 			if references[blob] == 1 {
 				image.ReclaimableSize += size
@@ -126,6 +142,7 @@ func Build(root string, set Set, bad map[string]bool) ([]registryimagev1alpha1.I
 				image.CorruptedBlobs = append(image.CorruptedBlobs, blob)
 			}
 		}
+		image.MissingBlobs = store.missing(r.blobs, r.manifests, present, r.judged, r.every)
 
 		switch {
 		case len(image.CorruptedBlobs) > 0:
@@ -169,11 +186,63 @@ func Build(root string, set Set, bad map[string]bool) ([]registryimagev1alpha1.I
 	return images, counts, nil
 }
 
-// reader reads the store's manifests and the sizes of its blobs, each once.
+// missing is how many of an image's blobs the store cannot serve from the repositories it is judged in:
+// its content is not on the disk, or the repository does not link it — a manifest as a revision, any
+// other blob as a layer. With every, a blob short in any one of them counts; otherwise the image is
+// counted by the repository it is least short in.
+func (r *reader) missing(blobs []string, manifests, present map[string]bool, repositories []string, every bool) int32 {
+	short := func(repository, blob string) bool {
+		return !present[blob] || !r.linked(repository, blob, manifests[blob])
+	}
+	if every {
+		var count int32
+		for _, blob := range blobs {
+			for _, repository := range repositories {
+				if short(repository, blob) {
+					count++
+					break
+				}
+			}
+		}
+		return count
+	}
+	best := int32(-1)
+	for _, repository := range repositories {
+		var count int32
+		for _, blob := range blobs {
+			if short(repository, blob) {
+				count++
+			}
+		}
+		if best < 0 || count < best {
+			best = count
+		}
+	}
+	return max(best, 0)
+}
+
+// reader reads the store's manifests, the sizes of its blobs and the links of its repositories, each
+// once.
 type reader struct {
 	root      string
 	manifests map[string]*integrity.Manifest
 	sizes     map[string]int64
+	links     map[string]bool
+}
+
+// linked reports whether the repository links the blob — see fill.LinkPath. A stat of the link and
+// nothing more.
+func (r *reader) linked(repository, digest string, manifest bool) bool {
+	path, ok := fill.LinkPath(r.root, repository, digest, manifest)
+	if !ok {
+		return false
+	}
+	if answer, known := r.links[path]; known {
+		return answer
+	}
+	_, err := os.Stat(path)
+	r.links[path] = err == nil
+	return err == nil
 }
 
 // manifest is the manifest by its digest, nil when the store does not hold its blob or it cannot be
@@ -193,15 +262,17 @@ func (r *reader) manifest(digest string) *integrity.Manifest {
 }
 
 // closure is every blob of the image — its manifest, the manifests of an index, configs and layers —
-// sorted, each once, and the media type of its manifest.
-func (r *reader) closure(digest string) ([]string, string, error) {
+// sorted, each once, the manifests among them, and the media type of its manifest.
+func (r *reader) closure(digest string) ([]string, map[string]bool, string, error) {
 	blobs := map[string]bool{}
+	manifests := map[string]bool{}
 	var walk func(digest string, depth int) error
 	walk = func(digest string, depth int) error {
 		if blobs[digest] {
 			return nil
 		}
 		blobs[digest] = true
+		manifests[digest] = true
 		if depth > 4 {
 			return nil
 		}
@@ -223,7 +294,7 @@ func (r *reader) closure(digest string) ([]string, string, error) {
 		return nil
 	}
 	if err := walk(digest, 0); err != nil {
-		return nil, "", err
+		return nil, nil, "", err
 	}
 
 	mediaType := ""
@@ -235,7 +306,7 @@ func (r *reader) closure(digest string) ([]string, string, error) {
 		list = append(list, blob)
 	}
 	sort.Strings(list)
-	return list, mediaType, nil
+	return list, manifests, mediaType, nil
 }
 
 // size is the size of a blob's content, and whether the store holds it.

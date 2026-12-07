@@ -138,7 +138,9 @@ func mirrorThroughNode(
 
 // StoreThroughNode is the repository the cluster names by its in-cluster address, reached from outside
 // the cluster at the store through the SSH connection to a master, with the store's authority and
-// account. The path stays as the cluster names it: the store serves the same paths.
+// account. The path stays as it is given: the store serves the paths the cluster names, all but the
+// Flant module source, which the caller maps to the store's name for it first
+// (registry_const.StoreRepository).
 //
 // It is what an out-of-cluster caller has left on an air-gapped cluster, which names no upstream: a
 // ModuleSource there points at the in-cluster address, as everything else does.

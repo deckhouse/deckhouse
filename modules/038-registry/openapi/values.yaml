@@ -188,6 +188,11 @@ properties:
 
                   Captured from the RegistryConfig resource rather than rebuilt from
                   the ModuleConfig, which by this point describes no registry at all.
+                  Read again on every pass, so its upstream is always the configured
+                  one, and the controller keeps probing it meanwhile. The drain points
+                  `deckhouse-registry` at that upstream only once the controller has
+                  accepted it and every node pulls from it. See `checkDestination` in
+                  `hooks/v2/drain.go`.
 
                   The same shape as `registryConfig`, and literally the same
                   properties: every field of an internal values object has to be

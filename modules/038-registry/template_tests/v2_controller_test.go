@@ -1219,6 +1219,91 @@ var _ = Describe("Module :: registry :: helm template :: v2 node configuration",
 			Expect(config.Field("spec.storage.cache").Bool()).To(BeTrue())
 			Expect(config.Field("spec.storage.size").String()).To(Equal("50Gi"))
 		})
+
+		// The release applies the object server-side, which resets only what the release set: a field
+		// left out when it is empty is a field a hand edit keeps — a `ca` patched in for another
+		// registry, applied to this one after the configuration went back.
+		It("sets the path, the authority and the mirrors, the empty ones too, so that a hand edit is reverted", func() {
+			upstream := f.KubernetesGlobalResource("RegistryConfig", "registry").Field("spec.primary.upstream")
+
+			for _, field := range []string{"path", "ca"} {
+				Expect(upstream.Get(field).Exists()).To(BeTrue(), "%s is not rendered", field)
+			}
+			Expect(upstream.Get("ca").String()).To(BeEmpty())
+			Expect(upstream.Get("mirrors").IsArray()).To(BeTrue(), "the mirrors are not rendered")
+			Expect(upstream.Get("mirrors").Array()).To(BeEmpty())
+
+			// Not the credentials of an anonymous upstream: the API server masks a sensitive field that
+			// is present, empty or not, and a reader without `registryconfigs/sensitive` would take the
+			// mask for a credential.
+			Expect(upstream.Get("auth").Exists()).To(BeFalse(), "an upstream without credentials got an auth")
+		})
+	})
+
+	// An upstream at the root of its host, with a login: the path and the encoded form are empty, and
+	// both are rendered, so that a hand edit of either is reverted.
+	Context("an upstream at the root of its host, with a login", func() {
+		BeforeEach(func() {
+			renderWith(strings.Replace(v2Enabled, `
+          host: registry.deckhouse.io
+          path: /deckhouse/ee
+`, `
+          host: registry.deckhouse.io
+          auth:
+            username: license-token
+            password: dh-test-secret-0123456789abcdef
+`, 1))
+		})
+
+		It("renders the empty path and the empty encoded form", func() {
+			upstream := f.KubernetesGlobalResource("RegistryConfig", "registry").Field("spec.primary.upstream")
+
+			Expect(upstream.Get("path").Exists()).To(BeTrue(), "the path is not rendered")
+			Expect(upstream.Get("path").String()).To(BeEmpty())
+			Expect(upstream.Get("auth.username").String()).To(Equal("license-token"))
+			Expect(upstream.Get("auth.password").String()).To(Equal("dh-test-secret-0123456789abcdef"))
+			Expect(upstream.Get("auth.auth").Exists()).To(BeTrue(), "the encoded form is not rendered")
+			Expect(upstream.Get("auth.auth").String()).To(BeEmpty())
+		})
+	})
+
+	// The upstream a drain pins: the one the controller holds, with the encoded credentials it keeps
+	// for it and a mirror with credentials of its own.
+	Context("the configuration names the upstream a drain pinned", func() {
+		BeforeEach(func() {
+			renderWith(strings.Replace(v2Enabled, `
+          host: registry.deckhouse.io
+          path: /deckhouse/ee
+`, `
+          host: harbor.example.com
+          path: /deckhouse/sys/deckhouse-oss
+          ca: HARBOR-CA
+          auth:
+            auth: dXNlcm5hbWU6cGFzc3dvcmQ=
+          mirrors:
+            - scheme: HTTPS
+              host: 192.0.2.11
+              auth:
+                auth: dGVzdC12YWx1ZQ==
+`, 1))
+		})
+
+		It("renders the credentials in the form they are kept, and empties the other form", func() {
+			upstream := f.KubernetesGlobalResource("RegistryConfig", "registry").Field("spec.primary.upstream")
+
+			Expect(upstream.Get("host").String()).To(Equal("harbor.example.com"))
+			Expect(upstream.Get("ca").String()).To(Equal("HARBOR-CA"))
+			Expect(upstream.Get("auth.auth").String()).To(Equal("dXNlcm5hbWU6cGFzc3dvcmQ="))
+			// A username and password a hand edit left are reset, not kept beside the encoded form.
+			for _, field := range []string{"auth.username", "auth.password"} {
+				Expect(upstream.Get(field).Exists()).To(BeTrue(), "%s is not rendered", field)
+				Expect(upstream.Get(field).String()).To(BeEmpty(), field)
+			}
+
+			Expect(upstream.Get("mirrors").Array()).To(HaveLen(1))
+			Expect(upstream.Get("mirrors.0.host").String()).To(Equal("192.0.2.11"))
+			Expect(upstream.Get("mirrors.0.auth.auth").String()).To(Equal("dGVzdC12YWx1ZQ=="))
+		})
 	})
 
 	Context("an air-gapped cluster", func() {

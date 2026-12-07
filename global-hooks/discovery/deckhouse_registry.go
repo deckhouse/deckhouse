@@ -20,7 +20,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"strings"
 
 	"github.com/flant/addon-operator/pkg/module_manager/go_hook"
 	"github.com/flant/addon-operator/sdk"
@@ -31,10 +30,13 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic"
 
 	sdkobjectpatch "github.com/deckhouse/module-sdk/pkg/object-patch"
 
 	"github.com/deckhouse/deckhouse/go_lib/dependency"
+	registryv1alpha1 "github.com/deckhouse/deckhouse/go_lib/registry/apis/deckhouse.io/v1alpha1"
+	registry_primary "github.com/deckhouse/deckhouse/go_lib/registry/apis/primary"
 	registry_const "github.com/deckhouse/deckhouse/go_lib/registry/const"
 	registry_helpers "github.com/deckhouse/deckhouse/go_lib/registry/helpers"
 	deckhouse_registry "github.com/deckhouse/deckhouse/go_lib/registry/models/deckhouseregistry"
@@ -44,6 +46,13 @@ const (
 	imageModulesD8RegistryConfSnap = "d8_registry_secret"
 	imageAddressSnap               = "registry_image_address"
 	inClusterAccessSnap            = "registry_incluster_access"
+	drainMarkerSnap                = "registry_drain"
+
+	// registryDrainSecretName is the registry module's marker of a withdrawal from the pull path in
+	// progress. Only that it exists is read here: while it does, the module's drain decides the
+	// registry the cluster leaves for and writes it into `deckhouse-registry`. Spelled out like the
+	// module's other names here: this hook shares no code with that module beyond go_lib.
+	registryDrainSecretName = "registry-drain"
 
 	// imageAddressConfigMapName is where the registry module publishes the address
 	// container image references are to be rendered from.
@@ -59,7 +68,8 @@ const (
 
 	// registryConfigSnap is the resolved configuration of the registry module: cluster-scoped,
 	// singleton, and on a cluster running that module the only description of the registry that is kept
-	// current.
+	// current, together with the upstream the module has in effect, which is the one the nodes pull
+	// from.
 	//
 	// Preferred over the secret below for the fields that describe WHICH registry this cluster belongs
 	// to. The secret is written once, at bootstrap, and then only by this module out of these very
@@ -130,6 +140,23 @@ var _ = sdk.RegisterFunc(&go_hook.HookConfig{
 			},
 			FilterFunc: applyInClusterAccessFilter,
 		},
+		{
+			// A withdrawal of the registry module from the pull path, and the event that wakes this
+			// hook when one starts and ends. A Secret, so the binding can be enabled on every cluster,
+			// unlike one on the module's RegistryConfig. See registryDrainSecretName.
+			Name:       drainMarkerSnap,
+			ApiVersion: "v1",
+			Kind:       "Secret",
+			NameSelector: &types.NameSelector{
+				MatchNames: []string{registryDrainSecretName},
+			},
+			NamespaceSelector: &types.NamespaceSelector{
+				NameSelector: &types.NameSelector{
+					MatchNames: []string{"d8-system"},
+				},
+			},
+			FilterFunc: applyDrainMarkerFilter,
+		},
 	},
 }, dependency.WithExternalDependencies(discoveryDeckhouseRegistry))
 
@@ -177,6 +204,31 @@ func applyInClusterAccessFilter(obj *unstructured.Unstructured) (go_hook.FilterR
 	}, nil
 }
 
+// applyDrainMarkerFilter keeps the marker's name and nothing else. Its record holds counters only, but
+// one written by an earlier release also holds the configuration with its credentials, or a
+// destination beside it with the upstream's account. None of that is read here, and kept out of the
+// snapshot it is not held in this process's memory either.
+func applyDrainMarkerFilter(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
+	return obj.GetName(), nil
+}
+
+// leaving reports that the registry module is withdrawing from the pull path: its drain marker is there.
+func leaving(input *go_hook.HookInput) (bool, error) {
+	names, err := sdkobjectpatch.UnmarshalToStruct[string](input.Snapshots, drainMarkerSnap)
+	if err != nil {
+		return false, fmt.Errorf("failed to unmarshal %s snapshot: %w", drainMarkerSnap, err)
+	}
+
+	// By name as well as by the binding's selector, which not every client applies.
+	for _, name := range names {
+		if name == registryDrainSecretName {
+			return true, nil
+		}
+	}
+
+	return false, nil
+}
+
 func applyImageAddressFilter(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
 	var cm v1core.ConfigMap
 
@@ -187,7 +239,17 @@ func applyImageAddressFilter(obj *unstructured.Unstructured) (go_hook.FilterResu
 	return cm.Data[imageAddressConfigMapKey], nil
 }
 
-// resolvedUpstream reads the upstream out of the registry module's resolved configuration.
+// resolvedUpstream reads the upstream in effect out of the registry module's resolved configuration:
+// the one the controller holds, which every node pulls from, rather than the configured one when the
+// two differ.
+//
+// They differ when a configured upstream failed its probe: the nodes stay on the last one that passed,
+// and the node agent authenticates to that one alone. A registry described from the configuration
+// then renders every image reference onto a host the agents pass through without credentials. Told
+// apart by registry_primary.Resolve from the resource's status and the credentials the controller
+// keeps in its auth Secret. Without a status, as on a cluster entering Managed, it is the configured
+// upstream, which is also what the nodes are given. Not asked while the module leaves the pull path:
+// its drain decides then, and writes the answer into `deckhouse-registry`.
 //
 // Read on demand rather than subscribed to, and that is not a detail. A kubernetes binding on a kind
 // the cluster does not have cannot be enabled at all — "Cannot get GroupVersionResource info for
@@ -197,8 +259,61 @@ func applyImageAddressFilter(obj *unstructured.Unstructured) (go_hook.FilterResu
 // starting before its own CRD existed.
 //
 // So: one GET, and every way it can fail to answer is an answer of "ask something else". An absent
-// upstream is one of those: a cluster with no upstream at all is what air-gap means.
-func resolvedUpstream(ctx context.Context, dc dependency.Container) (*registryUpstream, error) {
+// upstream is one of those: a cluster with no upstream at all is what air-gap means, and so is one
+// asking for air-gap while the controller still holds the upstream being removed.
+func resolvedUpstream(
+	ctx context.Context,
+	input *go_hook.HookInput,
+	dc dependency.Container,
+	config *registryv1alpha1.RegistryConfig,
+) (*registryUpstream, error) {
+	if config == nil {
+		return nil, nil
+	}
+
+	var held *registry_primary.Credentials
+	if config.Status.EffectiveUpstream != nil {
+		// Only when something is in effect: otherwise the answer is the configured upstream, and the
+		// Secret is one read for nothing.
+		client, err := dc.GetK8sClient()
+		if err != nil {
+			return nil, fmt.Errorf("getting the kubernetes client: %w", err)
+		}
+		held, err = heldUpstreamCredentials(ctx, client.Dynamic())
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	answer := registry_primary.Resolve(config, held)
+	upstream := answer.Upstream
+	if upstream == nil || upstream.Host == "" {
+		return nil, nil
+	}
+	if answer.Held {
+		input.Logger.Warn("the registry module holds an upstream other than the configured one, and the cluster is described by it",
+			slog.String("registry", upstream.Address()), slog.String("reason", answer.Reason))
+	}
+
+	result := &registryUpstream{Address: upstream.Host, Path: upstream.Path, CA: upstream.CA}
+
+	// Lower-cased: this resource says `HTTPS`, and the global values accept `http` or `https` only. The
+	// other spelling fails the values schema and takes the whole main queue down with it.
+	result.Scheme = "https"
+	if upstream.Scheme != "" {
+		result.Scheme = upstream.Scheme.Lower()
+	}
+
+	// Whichever form the credentials arrived in: the pair from the configuration, or the encoded form
+	// the controller keeps for an upstream it holds.
+	result.Username, result.Password = upstream.Endpoint.Auth.BasicCredentials()
+
+	return result, nil
+}
+
+// registryConfigResource is the registry module's resolved configuration, nil when there is none: no
+// such resource, or no such kind on this cluster. Read on demand, for the reason resolvedUpstream gives.
+func registryConfigResource(ctx context.Context, dc dependency.Container) (*registryv1alpha1.RegistryConfig, error) {
 	client, err := dc.GetK8sClient()
 	if err != nil {
 		return nil, fmt.Errorf("getting the kubernetes client: %w", err)
@@ -214,48 +329,37 @@ func resolvedUpstream(ctx context.Context, dc dependency.Container) (*registryUp
 		return nil, fmt.Errorf("reading RegistryConfig: %w", err)
 	}
 
-	upstream, found, err := unstructured.NestedMap(object.Object, "spec", "primary", "upstream")
-	if err != nil {
-		return nil, fmt.Errorf("read the upstream from RegistryConfig: %w", err)
+	var config registryv1alpha1.RegistryConfig
+	if err := sdk.FromUnstructured(object, &config); err != nil {
+		return nil, fmt.Errorf("converting RegistryConfig: %w", err)
 	}
-	if !found {
+
+	return &config, nil
+}
+
+// heldUpstreamCredentials reads what the registry controller keeps for the upstream in effect, nil
+// without its Secret, in which case a held upstream cannot be described and the configured one is.
+//
+// Through the dynamic client, like the resource itself, and only the upstream's keys are kept: the
+// Secret also holds the cache's credentials and those of every additional registry.
+func heldUpstreamCredentials(ctx context.Context, client dynamic.Interface) (*registry_primary.Credentials, error) {
+	gvr := schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
+
+	object, err := client.Resource(gvr).Namespace("d8-system").Get(ctx, registry_const.AuthSecretName, metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err):
 		return nil, nil
+	case err != nil:
+		return nil, fmt.Errorf("reading %s: %w", registry_const.AuthSecretName, err)
 	}
 
-	host, _ := upstream["host"].(string)
-	if host == "" {
-		return nil, nil
+	var secret v1core.Secret
+	if err := sdk.FromUnstructured(object, &secret); err != nil {
+		return nil, fmt.Errorf("converting %s: %w", registry_const.AuthSecretName, err)
 	}
 
-	result := &registryUpstream{Address: host}
-	result.Path, _ = upstream["path"].(string)
-	result.CA, _ = upstream["ca"].(string)
-
-	// Lower-cased: this resource says `HTTPS`, and the global values accept `http` or `https` only. The
-	// other spelling fails the values schema and takes the whole main queue down with it.
-	result.Scheme = "https"
-	if scheme, _ := upstream["scheme"].(string); scheme != "" {
-		result.Scheme = strings.ToLower(scheme)
-	}
-
-	if auth, ok := upstream["auth"].(map[string]interface{}); ok {
-		result.Username, _ = auth["username"].(string)
-		result.Password, _ = auth["password"].(string)
-
-		if result.Username == "" {
-			if encoded, _ := auth["auth"].(string); encoded != "" {
-				decoded, err := base64.StdEncoding.DecodeString(encoded)
-				if err != nil {
-					return nil, fmt.Errorf("decode the upstream credentials: %w", err)
-				}
-				if user, pass, cut := strings.Cut(string(decoded), ":"); cut {
-					result.Username, result.Password = user, pass
-				}
-			}
-		}
-	}
-
-	return result, nil
+	endpoint, mirrors := registry_const.UpstreamAuth(secret.Data)
+	return &registry_primary.Credentials{Endpoint: endpoint, Mirrors: mirrors}, nil
 }
 
 func discoveryDeckhouseRegistry(ctx context.Context, input *go_hook.HookInput, dc dependency.Container) error {
@@ -264,12 +368,14 @@ func discoveryDeckhouseRegistry(ctx context.Context, input *go_hook.HookInput, d
 		return fmt.Errorf("failed to unmarshal %s snapshot: %w", imageModulesD8RegistryConfSnap, err)
 	}
 
-	// Two sources, and the ORDER is the point of this whole function.
+	// Two sources, and the ORDER is the point of this whole function — after what the registry module
+	// publishes or decides itself, below, which comes first.
 	//
 	// The resource is preferred because it is the one kept current: the registry module resolves it from
-	// `mc/registry` on every change. The secret is written at bootstrap and afterwards only by this
-	// platform out of these very values, so on a cluster whose registry has moved it describes where the
-	// registry used to be — and everything downstream believes whichever of the two is read first.
+	// `mc/registry` on every change, and its status says which upstream is in effect. The secret is
+	// written at bootstrap and afterwards only by this platform out of these very values, so on a cluster
+	// whose registry has moved it describes where the registry used to be — and everything downstream
+	// believes whichever of the two is read first.
 	//
 	// And the secret is no longer REQUIRED, which is the other half. Refusing to run without it made
 	// this hook the thing that could deadlock a cluster: it runs at Operator-Startup, so a missing
@@ -309,8 +415,9 @@ func discoveryDeckhouseRegistry(ctx context.Context, input *go_hook.HookInput, d
 	// reach it through a containerd drop-in that carries the upstream's account. Nothing on a node has
 	// an account for the upstream itself, so taking it from the resource here re-renders every static
 	// pod — etcd first — onto a host the kubelet cannot pull from, and the control plane does not come
-	// back. The secret stays the source until the module publishes the address; the drain points it at
-	// the upstream itself when the module leaves the pull path.
+	// back. The secret stays the source until the module publishes the address; when the module leaves
+	// the pull path, the drain points it at the upstream once that upstream is accepted and every node
+	// pulls from it.
 	if fromSecret && registrySecretRaw.Address == registry_const.Host {
 		input.Logger.Info("the cluster still pulls through the in-cluster address of the previous implementation, "+
 			"so the registry is taken from the secret",
@@ -318,9 +425,43 @@ func discoveryDeckhouseRegistry(ctx context.Context, input *go_hook.HookInput, d
 		return setRegistryValues(input, registrySecretRaw, registrySecretRaw.Address+registrySecretRaw.Path)
 	}
 
-	resolvedFromResource, err := resolvedUpstream(ctx, dc)
+	// The registry module leaving the pull path, which is the one moment the cluster's registry moves
+	// from the in-cluster address to a registry of its own. The module's drain decides where: it writes
+	// the configured upstream into `deckhouse-registry` once the module's check has accepted it and
+	// every node pulls from it, and until then the secret names the in-cluster address the module keeps
+	// serving. So the secret is what is read, and the registry is not worked out here from the
+	// configuration, which would name an upstream before any node pulls from it, or one the controller
+	// holds and the drain does not leave for. Since `deckhouse-registry` is re-rendered out of these
+	// values, a second answer here would also overwrite the drain's.
+	config, err := registryConfigResource(ctx, dc)
 	if err != nil {
 		return err
+	}
+
+	isLeaving, err := leaving(input)
+	if err != nil {
+		return err
+	}
+	if isLeaving && config == nil {
+		// A drain runs only while the module's configuration is there: the module serves it until the
+		// drain is done and removes the marker right after the release removes the configuration. A
+		// marker without one outlived its module, which happens when the module is disabled mid-drain
+		// and its hooks stop. No drain writes `deckhouse-registry` any more, and the registry is
+		// described as on any other cluster.
+		input.Logger.Info("ignoring a drain marker of the registry module, which no longer has a configuration",
+			slog.String("secret", "d8-system/"+registryDrainSecretName))
+		isLeaving = false
+	}
+
+	var resolvedFromResource *registryUpstream
+	if isLeaving {
+		input.Logger.Info("the registry module is leaving the pull path, so the registry is taken from the secret its drain writes",
+			slog.String("secret", "d8-system/deckhouse-registry"))
+	} else {
+		resolvedFromResource, err = resolvedUpstream(ctx, input, dc, config)
+		if err != nil {
+			return err
+		}
 	}
 
 	if resolvedFromResource != nil {

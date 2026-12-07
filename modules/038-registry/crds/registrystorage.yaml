@@ -428,7 +428,7 @@ spec:
                           incomplete:
                             type: integer
                             format: int32
-                            description: Images of the set the replica holds without some of their blobs.
+                            description: Images of the set the replica cannot serve whole from their own repository, because some blobs are not in the store or are linked only into another repository.
                           corrupted:
                             type: integer
                             format: int32

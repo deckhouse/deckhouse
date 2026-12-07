@@ -150,7 +150,7 @@ var _ = Describe("Module :: documentation :: helm template :: on-demand module v
 		It("Lets docs-builder read modules and their sources", func() {
 			role := f.KubernetesGlobalResource("ClusterRole", "d8:documentation:module-sources")
 			Expect(role.Exists()).To(BeTrue())
-			Expect(role.Field("rules").String()).To(MatchJSON(`[{"apiGroups":["deckhouse.io"],"resources":["modules","modulesources","modulepackages","packagerepositories"],"verbs":["get"]},{"apiGroups":["deckhouse.io"],"resources":["modules","modulepulloverrides","modulereleases","modulepackages"],"verbs":["list"]},{"apiGroups":["deckhouse.io"],"resources":["modulesources/sensitive","packagerepositories/sensitive"],"verbs":["get"]},{"apiGroups":["deckhouse.io"],"resources":["registryconfigs"],"resourceNames":["registry"],"verbs":["get"]}]`))
+			Expect(role.Field("rules").String()).To(MatchJSON(`[{"apiGroups":["deckhouse.io"],"resources":["modules","modulesources","modulepackages","packagerepositories"],"verbs":["get"]},{"apiGroups":["deckhouse.io"],"resources":["modules","modulepulloverrides","modulereleases","modulepackages"],"verbs":["list"]},{"apiGroups":["deckhouse.io"],"resources":["modulesources/sensitive","packagerepositories/sensitive"],"verbs":["get"]},{"apiGroups":["deckhouse.io"],"resources":["registryconfigs","registryconfigs/sensitive"],"resourceNames":["registry"],"verbs":["get"]}]`))
 
 			binding := f.KubernetesGlobalResource("ClusterRoleBinding", "d8:documentation:module-sources")
 			Expect(binding.Exists()).To(BeTrue())

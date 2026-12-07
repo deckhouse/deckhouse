@@ -51,8 +51,9 @@ const (
 	// ImageMissing: an image of the set the replica does not hold at all.
 	ImageMissing ImageState = "Missing"
 
-	// ImageIncomplete: the replica holds the manifest without some of the blobs it names. What a
-	// pull-through cache leaves behind after it was asked for the manifest alone.
+	// ImageIncomplete: the replica holds the manifest, and some of the blobs it names are not in the
+	// store or are linked only into another repository, which the registry does not serve them from.
+	// What a pull-through cache leaves behind: it links only the blobs a node asked for.
 	ImageIncomplete ImageState = "Incomplete"
 
 	// ImageCorrupted: a blob of the image does not match its digest. A Repair replaces it; the

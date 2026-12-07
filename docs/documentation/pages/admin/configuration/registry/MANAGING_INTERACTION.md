@@ -433,7 +433,7 @@ spec:
     mode: Unmanaged
 ```
 
-After `mode: Unmanaged` is set, pull path management through the `registry` module is turned off. The cluster resumes downloading images from the container registry specified in the `deckhouse-registry` secret—that is, from the same source from which images were downloaded before the module was enabled. Cache data on the master nodes is deliberately preserved: when pull path management is turned on again, the cache is topped up only with the images missing from the container image registry rather than filled from scratch. If the cache is no longer needed, free up the space it occupies by following the [instructions](/modules/registry/latest/faq.html#how-do-i-remove-leftover-cache-data-from-a-node) in the `registry` module documentation.
+After `mode: Unmanaged` is set, pull path management through the `registry` module is turned off. The cluster moves to downloading images from the container registry specified in `primary.upstream`, which is then also written to the `deckhouse-registry` secret. The move happens only after the module has accepted that registry and every node downloads images from it. Until then the in-cluster registry keeps serving images, and the `D8RegistryDrainWaitsForUpstream` alert shows what the module is waiting for. Cache data on the master nodes is deliberately preserved: when pull path management is turned on again, the cache is topped up only with the images missing from the container image registry rather than filled from scratch. If the cache is no longer needed, free up the space it occupies by following the [instructions](/modules/registry/latest/faq.html#how-do-i-remove-leftover-cache-data-from-a-node) in the `registry` module documentation.
 
 ## V1 implementation
 

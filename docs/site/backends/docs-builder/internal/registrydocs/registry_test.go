@@ -46,6 +46,9 @@ type testRegistry struct {
 	// failing are request path prefixes the registry refuses (403): an
 	// error other than a missing image, which the client does not retry.
 	failing atomic.Pointer[[]string]
+	// missing are request path prefixes the registry answers it does not
+	// have, as distribution answers a blob it lacks.
+	missing atomic.Pointer[[]string]
 	// noHeadDigest answers HEAD without Docker-Content-Digest, as some
 	// registries do; goneByDigest answers 404 to a manifest asked by digest.
 	noHeadDigest, goneByDigest atomic.Bool
@@ -91,6 +94,16 @@ func newTestRegistry(t *testing.T) *testRegistry {
 			for _, prefix := range *failing {
 				if strings.HasPrefix(req.URL.Path, prefix) {
 					http.Error(w, "refused", http.StatusForbidden)
+					return
+				}
+			}
+		}
+		if missing := r.missing.Load(); missing != nil {
+			for _, prefix := range *missing {
+				if strings.HasPrefix(req.URL.Path, prefix) {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = io.WriteString(w, `{"errors":[{"code":"BLOB_UNKNOWN","message":"blob unknown"}]}`)
 					return
 				}
 			}
@@ -143,8 +156,18 @@ func (r *testRegistry) pushIndex(path string, files ...entry) {
 	}
 }
 
-// push puts an image with the given files under <source>/<path>.
-func (r *testRegistry) push(path string, files ...entry) {
+// push puts an image with the given files under <source>/<path> and returns
+// it.
+func (r *testRegistry) push(path string, files ...entry) v1.Image {
+	r.t.Helper()
+
+	return r.pushTo([]string{path}, files...)
+}
+
+// pushTo puts an image with the given files under every path, the same image
+// everywhere, as the store holds what it copied from the upstream, and
+// returns it.
+func (r *testRegistry) pushTo(paths []string, files ...entry) v1.Image {
 	r.t.Helper()
 
 	img, err := mutate.AppendLayers(empty.Image, layer(r.t, files...))
@@ -152,14 +175,17 @@ func (r *testRegistry) push(path string, files ...entry) {
 		r.t.Fatal(err)
 	}
 
-	ref, err := name.ParseReference(r.host+"/"+path, name.Insecure)
-	if err != nil {
-		r.t.Fatal(err)
+	for _, path := range paths {
+		ref, err := name.ParseReference(r.host+"/"+path, name.Insecure)
+		if err != nil {
+			r.t.Fatal(err)
+		}
+		if err := remote.Write(ref, img); err != nil {
+			r.t.Fatal(err)
+		}
 	}
 
-	if err := remote.Write(ref, img); err != nil {
-		r.t.Fatal(err)
-	}
+	return img
 }
 
 // untag removes the tag <source>/<path>; the image stays by its digest.
@@ -201,6 +227,21 @@ func (r *testRegistry) sources() *registry.Sources {
 func (r *testRegistry) storeThenUpstream() fixedSources {
 	return fixedSources{{Name: "deckhouse (store)", Repo: r.host + "/store", Scheme: "HTTP",
 		Fallback: &registry.Source{Name: "deckhouse (upstream)", Repo: r.host + "/upstream", Scheme: "HTTP"}}}
+}
+
+// storeThenUpstreamOnNotFound is storeThenUpstream with the store's "not
+// found" not final: the Flant module source, as registry.Sources gives it.
+func (r *testRegistry) storeThenUpstreamOnNotFound() fixedSources {
+	sources := r.storeThenUpstream()
+	sources[0].FallbackOnNotFound = true
+
+	return sources
+}
+
+// storeAlone is the store under store/ with nothing behind it: an air-gapped
+// cluster.
+func (r *testRegistry) storeAlone() fixedSources {
+	return fixedSources{{Name: "deckhouse (store)", Repo: r.host + "/store", Scheme: "HTTP"}}
 }
 
 // fixedSources gives every module the same sources.

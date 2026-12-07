@@ -26,6 +26,8 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	constant "github.com/deckhouse/deckhouse/go_lib/registry/const"
 )
 
 func dockerCfg(host, username, password string) string {
@@ -351,12 +353,29 @@ func TestTheFlantSourceIsReadFromTheUpstream(t *testing.T) {
 	require.NotNil(t, modules[1].Origin)
 	assert.Equal(t, "127.0.0.1:4283", modules[1].Origin.Address, "a source on its store path is still read from the store")
 
-	// Air-gapped: no upstream, and nothing to translate the address into.
-	airGapped, err := ResolveOrigins([]ModuleRef{
-		{Name: "console", Source: ModuleSource{Name: "flant", Repository: "registry.d8-system.svc:5001/flant/modules"}},
-	}, Registry{}, destination)
-	require.NoError(t, err)
-	assert.Equal(t, "registry.d8-system.svc:5001", airGapped[0].Origin.Address)
+	// Into the source's own path in the store, which is where the node agent reads the Flant source
+	// for the address FE renders.
+	got := map[string]string{}
+	for _, route := range Routes(modules[:1], destination) {
+		got[route.From.Address+"/"+route.From.Repository] = route.Into
+	}
+	assert.Equal(t, map[string]string{
+		"registry.deckhouse.io/flant/modules/console": "system/deckhouse/module-sources/flant/console",
+		"registry.deckhouse.io/flant/modules":         "system/deckhouse/module-sources/flant",
+	}, got)
+
+	// Nothing is asserted without an upstream: the leader resolves no origins then — it counts what the
+	// store holds (run.Decide) — so no fill ever reads the source in an air-gapped cluster.
+}
+
+// TestTheFlantSourceIsKeptWhereTheAgentReadsIt: the node agent serves the Flant source's address from
+// the store at constant.FlantSourceStorePath, a path of its own, while the fill puts every source at
+// SourceStorePath of its name. Apart, the agent would ask the store for a path nothing fills, and fall
+// through to the upstream on every request — or answer 404 for every Flant module once there is none.
+func TestTheFlantSourceIsKeptWhereTheAgentReadsIt(t *testing.T) {
+	assert.Equal(t, constant.FlantSourceStorePath, SourceStorePath("flant"))
+	assert.Equal(t, constant.FlantSourceStorePath+"/console",
+		ModuleRef{Name: "console", Source: ModuleSource{Name: "flant"}}.StorePath())
 }
 
 // TestThePlatformsCatalogueStaysWhereThePlatformReadsIt: a second ModuleSource on the upstream's own

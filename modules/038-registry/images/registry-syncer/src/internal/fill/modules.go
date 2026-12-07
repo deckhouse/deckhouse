@@ -92,7 +92,9 @@ type ModuleRef struct {
 	// the node agent serves it from the store's `modules/<name>`, not from the source's own path. The
 	// leader's fill writes both, see Copier.targets; a follower, which reads from its leader and resolves
 	// no origins, copies the images to both by this mark. Without them a follower that takes over while
-	// the upstream is unreachable has none of the module's images where the nodes ask for them.
+	// the upstream is unreachable has none of the module's images where the nodes ask for them. The set
+	// expects them under both as well — see Declared.Repositories — so a replica short of them under the
+	// platform's path is not complete, however whole the source's path is.
 	AlsoUnderPlatform bool
 }
 

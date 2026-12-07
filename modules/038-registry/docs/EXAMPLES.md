@@ -273,10 +273,11 @@ spec:
     mode: Unmanaged
 ```
 
-The module then manages nothing: its components are removed, the node configuration it wrote is
-withdrawn, and the cluster goes back to pulling from the registry recorded in the
-`deckhouse-registry` secret — which is where it was pulling from before the module was ever
-enabled.
+The cluster then moves to the `primary.upstream` the module was managing with, and the
+`deckhouse-registry` secret names that registry from then on. It moves only once the module's check
+has accepted that upstream; until then the in-cluster registry keeps serving (for more information, see the
+["Architecture"](/modules/registry/#architecture) section). Once nothing names the in-cluster registry any
+more, the module's components are removed and the node configuration it wrote is withdrawn.
 
 Cache data on the control-plane nodes is deliberately left behind: turning the cache on again
 fills in only the missing images from the registry, rather than starting from scratch. If you do

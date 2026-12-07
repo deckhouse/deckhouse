@@ -28,7 +28,6 @@ package layout
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -523,8 +522,12 @@ func routeAuthKey(match string) string {
 
 // mirrorAuthKey keys a mirror's own credentials. Mirrors serve the same content but can
 // each need different credentials, so they cannot share one key.
+//
+// The format is go_lib's, constant.MirrorAuthKey: the keys of the upstream held in
+// RegistryConfig.status are read back by the module's drain and the global registry discovery,
+// which have no reference to follow to them.
 func mirrorAuthKey(base string, index int) string {
-	return fmt.Sprintf("%s-mirror-%d", base, index)
+	return constant.MirrorAuthKey(base, index)
 }
 
 // collectAuth records an endpoint's credentials under the key its reference will use.

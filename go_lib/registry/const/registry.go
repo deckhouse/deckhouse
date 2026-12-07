@@ -109,7 +109,8 @@ const (
 	// AuthKeyStorage keys the credentials for the in-cluster cache.
 	AuthKeyStorage = "storage"
 
-	// AuthKeyUpstream keys the credentials for the primary upstream.
+	// AuthKeyUpstream keys the credentials for the primary upstream. Those of its mirrors are
+	// under MirrorAuthKey(AuthKeyUpstream, j).
 	AuthKeyUpstream = "upstream"
 
 	// StorePath is where the registry keeps its blobs on a node.
@@ -179,6 +180,25 @@ const (
 
 	// ImageAddressConfigMapKey is its only key.
 	ImageAddressConfigMapKey = "base"
+
+	// FlantSourcePath is where an upstream keeps the Flant module source: `flant/modules` at the root
+	// of its host, beside the edition's image set rather than under its prefix —
+	// `registry.deckhouse.io/flant/modules` next to `registry.deckhouse.io/deckhouse/fe`.
+	//
+	// FE renders its ModuleSource `flant` from the cluster's registry address and this path, so in the
+	// Managed mode the cluster names it `registry.d8-system.svc:5001/flant/modules`, and every Flant
+	// module's images are recorded under that name. It is outside the image set, and the store does not
+	// keep it under that name: see FlantSourceStorePath.
+	FlantSourcePath = "flant/modules"
+
+	// FlantSourceStorePath is where the store keeps the Flant module source, relative to Path: where
+	// the registry syncer fills any ModuleSource, `module-sources/<name>`, for the one FE names `flant`.
+	//
+	// The node agent reads the source from here first and from the upstream at FlantSourcePath behind
+	// it, and the store's own pull-through maps this path back to FlantSourcePath on a miss, so the
+	// address the cluster records goes through the cache without being renamed. The syncer computes the
+	// path from the source's name, and its test pins the two together.
+	FlantSourceStorePath = "module-sources/flant"
 
 	// ServiceName is the Service the key, Host, is the name of. Routable: its port 5001 leads a pod to
 	// the store (ServicePort), its port 4281 is StorageHost.
@@ -253,6 +273,78 @@ var (
 // while a process has to translate it to the loopback address first.
 func IsInCluster(repository string) bool {
 	return repository == Host || strings.HasPrefix(repository, Host+"/")
+}
+
+// StoreRepository is where the store keeps a repository the cluster names on the in-cluster address,
+// as the same address with the store's path: for a reader that dials the store itself rather than
+// going through the node agent.
+//
+// The repository as it is, except for the Flant module source. The cluster names it
+// `Host/flant/modules` (FlantSourcePath), the store keeps it under the image set at
+// FlantSourceStorePath, and the node agent maps the one to the other for everything that pulls
+// through it. A reader with no agent to go through has to do the same, or it asks the store for a
+// repository it does not hold: dhctl, in the pod network or through a master, and docs-builder, a Go
+// module of its own that keeps these paths as literals.
+//
+// Mapped here rather than renamed where FE renders it: every Flant module's images are recorded under
+// the source's repository, so a new name would restart every Flant module pod, and a node agent or a
+// store replica not yet updated could not serve the new one.
+//
+// A name that merely starts with the same letters, `Host/flant/modulesx`, is another repository and
+// stays as it is.
+func StoreRepository(repository string) string {
+	rest, found := strings.CutPrefix(repository, Host+"/"+FlantSourcePath)
+	if !found || (rest != "" && !strings.HasPrefix(rest, "/")) {
+		return repository
+	}
+	return HostWithPath + "/" + FlantSourceStorePath + rest
+}
+
+// MirrorAuthKey keys, in AuthSecretName, the own credentials of mirror `index` of whatever `base`
+// keys: AuthKeyUpstream for the primary upstream, or a route's key.
+//
+// Here rather than private to the registry controller, which writes these keys, because it is a
+// contract with what reads them back without a reference to follow. A RegistryNode names its keys,
+// but the upstream the controller holds is recorded in RegistryConfig.status without credentials,
+// and the controller keeps its mirrors' credentials under MirrorAuthKey(AuthKeyUpstream, j) whatever
+// they are. The module's drain and the global registry discovery read them there to point the
+// cluster at that upstream when the module leaves the pull path, and a format spelled out on each
+// side would leave a mirror anonymous the day one of them changed.
+func MirrorAuthKey(base string, index int) string {
+	return fmt.Sprintf("%s-mirror-%d", base, index)
+}
+
+// UpstreamAuth picks the credentials of the primary upstream in effect out of the data of
+// AuthSecretName: the endpoint's under AuthKeyUpstream, and mirror j's under
+// MirrorAuthKey(AuthKeyUpstream, j), keyed by j. Each in the form the Secret stores it, the
+// pre-encoded `base64("username:password")`; an absent or empty one is left out.
+//
+// Everything else in the Secret is left out too: the cache's read credentials and those of every
+// RegistryUpstream. A reader that only needs the upstream must not carry the rest around, in a
+// snapshot or anywhere else.
+func UpstreamAuth(data map[string][]byte) (string, map[int]string) {
+	endpoint := string(data[AuthKeyUpstream])
+
+	var mirrors map[int]string
+	prefix := strings.TrimSuffix(MirrorAuthKey(AuthKeyUpstream, 0), "0")
+	for key, value := range data {
+		digits, found := strings.CutPrefix(key, prefix)
+		if !found || len(value) == 0 {
+			continue
+		}
+		index, err := strconv.Atoi(digits)
+		// Spelled back to be sure it is the key of that index and not another one that parses to
+		// it, such as `upstream-mirror-01` or `upstream-mirror-+1`.
+		if err != nil || index < 0 || MirrorAuthKey(AuthKeyUpstream, index) != key {
+			continue
+		}
+		if mirrors == nil {
+			mirrors = map[int]string{}
+		}
+		mirrors[index] = string(value)
+	}
+
+	return endpoint, mirrors
 }
 
 // IsLocalAgent reports whether an image repository is served by the node agent on this

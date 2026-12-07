@@ -5645,6 +5645,10 @@ alerts:
         Nothing is degraded while this alert is firing. The cluster pulls, the module serves, and
         the only thing not happening is the withdrawal.
 
+        If `D8RegistryDrainWaitsForUpstream` is firing as well, the module has no upstream to send
+        the cluster to yet: that alert says why and what to do, and nothing below applies until it
+        clears.
+
         What to look at:
 
         1. What still names the address. The module logs the first few on every pass, and the
@@ -5661,18 +5665,6 @@ alerts:
              | jq -r '.items[] | select([.spec.template.spec.containers[]?.image, .spec.containers[]?.image] | any(startswith("registry.d8-system.svc:5001"))) | "\(.kind) \(.metadata.namespace)/\(.metadata.name)"'
            ```
 
-        A third cause is a cluster with nowhere to go, and it is the one to check first on a cluster
-        that was air-gapped or installed with no upstream. Leaving the pull path means pointing the
-        cluster back at the registry the module was fetching from, and a module serving purely from
-        its own store has no such registry to name. It says so in the log:
-
-        ```
-        d8 k -n d8-system logs deploy/deckhouse -c deckhouse | grep "no upstream to point the cluster back at"
-        ```
-
-        Give the cluster a registry to pull from, or ask for `Managed` again. Nothing is degraded
-        while it waits, and the withdrawal will not complete until one of the two happens.
-
         Otherwise two causes account for it. Either a release is not being re-rendered — check that the
         operator queue is not stuck, since the references move only as each module's release is
         rendered again:
@@ -5683,8 +5675,8 @@ alerts:
 
         Or something outside the platform's own renders names the address: a workload of yours
         that hardcoded it, or a manually edited manifest. Those will never move on their own, and
-        until they are changed to pull from the registry the cluster was installed with, the
-        module will keep serving them — which is the intended behaviour, not a failure.
+        until they are changed to pull from the registry `d8-system/deckhouse-registry` names now,
+        the module will keep serving them — which is the intended behaviour, not a failure.
 
         One shape of this is worth naming, because it was hit the first time this ran on a live
         cluster: a rolling update stuck for reasons of its own. The new pod is already on the
@@ -5702,6 +5694,83 @@ alerts:
         pull path it never finished giving up, and this alert goes away.
       summary: |
         The registry module cannot finish leaving the pull path.
+      severity: "6"
+      markupFormat: markdown
+    - name: D8RegistryDrainWaitsForUpstream
+      sourceFile: modules/038-registry/monitoring/prometheus-rules/drain.yaml
+      moduleUrl: 038-registry
+      module: registry
+      edition: ce
+      description: |-
+        The `registry` ModuleConfig asks for `Unmanaged`, and the module moves the cluster's image
+        references to the `primary.upstream` it was managing with only once its check has accepted
+        that upstream and every node pulls from it. Until then the references keep naming
+        `registry.d8-system.svc:5001`, and the module keeps serving it.
+
+        Nothing is degraded while this alert is firing: the in-cluster registry keeps serving, and
+        images are pulled as before. The module never sends the cluster to another upstream than the
+        configured one, not even to the last one that passed the check: that may be the very
+        registry the cluster is being moved away from.
+
+        Current reason: `{{ $labels.reason }}`
+
+        - `probe_failed` or `not_probed` — the module's check has not accepted the configured
+          `primary.upstream`. With `probe_failed` it did not pass: the registry did not answer,
+          refused the credentials, or does not hold the Deckhouse images. With `not_probed` the
+          upstream of the current configuration has not been checked yet. The result of the check
+          is in the `UpstreamValid` condition:
+
+          ```
+          d8 k get registryconfig registry -o jsonpath='{.status.conditions[?(@.type=="UpstreamValid")]}' | jq
+          ```
+
+          The module keeps checking the upstream every minute, and the withdrawal goes on by itself
+          once it passes, for example when the registry is reachable again or the license is fixed.
+          `primary.upstream` cannot be changed while the module is `Unmanaged`: to send the cluster
+          to another registry, set the module to `Managed` again with a working `primary.upstream`,
+          wait until the check accepts it, and only then set `Unmanaged` again.
+
+        - `not_converged` — the upstream passed the check, and not every node pulls from it yet:
+          a node has no RegistryNode for the current configuration, its agent has not applied the
+          latest layout, or the layout still names another upstream. While the agents run, this
+          clears within minutes. A node that went down, or whose agent stopped, before applying the
+          latest layout keeps the wait until it is back or its Node object is deleted. The `Reconciled` column of
+          `d8 k get registrynode` does not show this: an agent that stopped keeps the last value it
+          reported. The module logs the first few nodes it waits for, and the RegistryNodes that
+          lag behind can be listed:
+
+          ```
+          d8 k -n d8-system logs deploy/deckhouse -c deckhouse | grep "the drain keeps the in-cluster registry"
+          CONFIG_UID=$(d8 k get registryconfig registry -o jsonpath='{.metadata.uid}')
+          d8 k get registrynode -o json | jq -r --arg uid "$CONFIG_UID" '.items[]
+            | select(.spec.configUID != $uid or .status.reconciled != true
+                     or .status.observedGeneration != .metadata.generation) | .metadata.name'
+          d8 k get nodes
+          ```
+
+        - `no_upstream` — the cluster is air-gapped, is being made air-gapped, or was installed
+          with no upstream, so there is no registry to go back to. Set the module to `Managed` with
+          a `primary.upstream`, wait until the check accepts it, and then set `Unmanaged` again.
+
+        - `address_not_published` — `Unmanaged` was asked for before the module had taken over the
+          pull path: the in-cluster image address was never published, and
+          `d8-system/deckhouse-registry` still names `registry.d8-system.svc:5001`. Image
+          references still resolve through that secret, so the module does not repoint it, and it
+          does not publish the address while it is leaving, so this does not clear by itself. It
+          happens when `Unmanaged` is set again right after a return to `Managed`, or while a node
+          has not applied its layout yet. Set the module to `Managed`, wait until the address is
+          published, then set `Unmanaged` again:
+
+          ```
+          d8 k -n d8-system get configmap registry-image-address
+          ```
+
+        Setting the module to `Managed` again also ends the wait: the module then keeps the pull
+        path it never finished giving up, and this alert goes away. Before asking for `Unmanaged`
+        again, wait until the ConfigMap `d8-system/registry-image-address` exists; otherwise the
+        next withdrawal waits with `address_not_published`.
+      summary: |
+        The registry module waits for an upstream to send the cluster to before leaving the pull path.
       severity: "6"
       markupFormat: markdown
     - name: D8RegistryMigrationPending
@@ -5960,6 +6029,18 @@ alerts:
         upstream, and it is what holds an air-gap transition back.
 
         Two hours, because filling a cache over a slow link legitimately takes that long.
+
+        An image counts as held only when the replica can serve it from the image's own
+        repository: a blob the store has but links only into another repository, as a
+        pull-through cache leaves it, does not count. So a replica can report itself not
+        full right after an update although nothing was removed. With an upstream the leader
+        fills such gaps by itself. In an air-gapped cluster, push the bundle again with
+        `d8 mirror push`; the `registry` module FAQ, "Why does the cache report images as
+        Incomplete after an update?", says what that does not repair and what to do then.
+
+        ```
+        d8 k get registryimages -l registry.deckhouse.io/state=Incomplete
+        ```
 
         A replica that reports an `error` counts as not holding the set, whatever it holds: the
         error says why — a store that is not on the disk meant for it, for one. A replica whose

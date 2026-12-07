@@ -17,7 +17,7 @@ A cluster where the v1 implementation of this module has never run uses the curr
 
 The module can run in one of the following modes (selected with the [`mode`](configuration.html#parameters-mode) parameter):
 
-- `Unmanaged` (the default mode). In this mode the module does not manage the pull paths of DP components. With [`mode: Unmanaged`](configuration.html#parameters-mode) the cluster keeps pulling images from the registry it was installed with (set during cluster bootstrap in the [`deckhouse`](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#initconfiguration-deckhouse) parameter in InitConfiguration). None of the module's components are created in this mode.
+- `Unmanaged` (the default mode). In this mode the module does not manage the pull paths of Deckhouse Platform components. With [`mode: Unmanaged`](configuration.html#parameters-mode) the cluster keeps pulling images from the registry it was installed with (set during cluster bootstrap in the [`deckhouse`](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#initconfiguration-deckhouse) parameter in InitConfiguration). None of the module's components are created in this mode. A cluster switched to `Unmanaged` from `Managed` moves to the `primary.upstream` the module was managing with instead, once the module's check has accepted that upstream (for more information, see the ["Architecture"](#architecture) section).
 - `Managed`. In this mode the module manages the pull paths for container images. The cluster administrator hands the pull path to the module by setting the `mode: Managed` parameter.
 
   In this mode (when the module manages the pull paths) the following independent settings are used:
@@ -107,10 +107,66 @@ the module starts managing the pull path, through the same bashible rollout that
 agent. The image references of the platform's own components move only after every node's agent
 has applied the configuration it was given: no node resolves this address except through the agent,
 so re-rendering the cluster onto it any earlier would point every workload at something that
-cannot be pulled yet. Until then, references keep naming the registry the cluster was
-installed with — which is also where they return if the module is set to `Unmanaged` or
-disabled. Whether this step has happened is visible from the presence of the ConfigMap
+cannot be pulled yet. Until then, references keep naming the registry the cluster pulled from before.
+Whether this step has happened is visible from the presence of the ConfigMap
 `registry-image-address` in `d8-system`.
+
+When the module is set to `Unmanaged`, references move off this address to `primary.upstream` as the
+`RegistryConfig` object records it: the object keeps the configuration the module was managing with
+until the module's components are removed. They move only once the module's check has accepted that
+upstream (`UpstreamValid` is `True` in the object's status for its current configuration) and every
+node's agent has applied the configuration for it. Afterwards the cluster pulls from that upstream,
+which `d8-system/deckhouse-registry` names. The module never sends the cluster to another upstream,
+not even to the last one that passed the check, which the nodes stay on while a changed
+`primary.upstream` fails it: that may be the very registry the cluster is being moved away from.
+
+Until then, the module keeps serving the in-cluster address, so images are pulled as before, and the
+`D8RegistryDrainWaitsForUpstream` alert fires after ten minutes. Its `reason` label, the same as on
+the `d8_registry_drain_waiting_upstream` metric, tells what the module is waiting for:
+
+- `not_probed` or `probe_failed`: the check has not accepted `primary.upstream` yet. The module keeps
+  checking it every minute, and the cluster moves on by itself once it passes, for example when the
+  registry is reachable again or the license is fixed. The result of the check is in the
+  `UpstreamValid` condition:
+
+  ```bash
+  d8 k get registryconfig registry -o jsonpath='{.status.conditions[?(@.type=="UpstreamValid")]}' | jq
+  ```
+
+- `not_converged`: not every node pulls from that upstream yet. A node has no `RegistryNode` for the
+  current configuration, its agent has not applied the latest layout, or the layout still names
+  another upstream. While the agents run, this clears within minutes. A node that went down, or whose
+  agent stopped, before applying the latest layout keeps the wait until it is back or its `Node`
+  object is deleted. The
+  `Reconciled` column of `d8 k get registrynode` does not show this: an agent that stopped keeps the
+  last value it reported. The module logs the first few nodes it waits for:
+
+  ```bash
+  d8 k -n d8-system logs deploy/deckhouse -c deckhouse | grep "the drain keeps the in-cluster registry"
+  ```
+
+  The `RegistryNode` objects that lag behind can be listed as well; a node with none is not listed:
+
+  ```bash
+  CONFIG_UID=$(d8 k get registryconfig registry -o jsonpath='{.metadata.uid}')
+  d8 k get registrynode -o json | jq -r --arg uid "$CONFIG_UID" '.items[]
+    | select(.spec.configUID != $uid or .status.reconciled != true
+             or .status.observedGeneration != .metadata.generation) | .metadata.name'
+  ```
+
+- `no_upstream`: the cluster is air-gapped, is being made air-gapped, or was installed with no
+  upstream, so there is no registry to go to.
+- `address_not_published`: `Unmanaged` was asked for before the in-cluster address was published, and
+  `d8-system/deckhouse-registry` still names `registry.d8-system.svc:5001`. Image references still
+  resolve through that secret, so the module does not repoint it, and the address is not published
+  while the module is leaving: this does not clear by itself. Set the module to `Managed`, wait until
+  the ConfigMap `registry-image-address` appears in `d8-system`, then set `Unmanaged` again.
+
+`primary.upstream` cannot be changed while the module is `Unmanaged`. To move the cluster to another
+registry, or to give an air-gapped cluster one, set the module to `Managed` again with a working
+`primary.upstream`, wait until the check accepts it and the ConfigMap `registry-image-address`
+exists, and only then set `Unmanaged` again. The `D8RegistryDrainStuck` alert fires half an hour into
+the withdrawal, whatever holds it.
 
 The Deckhouse controller pulls through the same agent — at `127.0.0.1:5001` — its own release
 channel and the module sources it owns. A different address, but the same agent: the
@@ -128,7 +184,15 @@ from, and the platform gives that address the store's certificate authority and 
 it. The account is in the pull secrets of the modules' namespaces and in the platform's module sources,
 ModuleSource `deckhouse` and PackageRepository `deckhouse-modules`, which record the same address: the
 `viewer` role sees the address, while `spec.registry.dockerCfg` is masked without the `*/sensitive`
-subresources. The account is also in `d8-system/registry-incluster-access`. A module that fetches its own artifacts from a pod, such as
+subresources. The account is also in `d8-system/registry-incluster-access`. Two modules copy it into
+namespaces that are not the platform's:
+
+- `cert-manager` into the secret `acme-solver-deckhouse-regestry` of every namespace with an ACME
+  challenge;
+- `istio` into `d8-istio-sidecar-registry` of every namespace with sidecar injection or a waypoint.
+
+Whoever can read secrets there can pull the platform's image set. In `Unmanaged` the same copies carry
+the upstream's own credentials. A module that fetches its own artifacts from a pod, such as
 `operator-trivy`, works with or without the cache, and nothing changes in the sources when the upstream
 does. Without the cache the Service leads to `registry-storage-proxy`: pods in the pod network on the master
 nodes that fetch from the upstream the nodes use — the last one that passed its check — and keep nothing

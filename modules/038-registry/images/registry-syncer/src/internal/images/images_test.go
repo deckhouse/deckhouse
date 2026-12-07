@@ -157,3 +157,58 @@ func TestTheIndexIsServedFromMemory(t *testing.T) {
 	assert.Equal(t, registryimagev1alpha1.ImagePresent, after.Images[0].State)
 	assert.NotNil(t, after.IndexedAt)
 }
+
+// TestAnImageOfTheSetIsJudgedWhereTheSetExpectsIt: a module image a pull-through linked into the
+// module's repository without a shared base layer — the layer's content on the disk through another
+// image — is not Present: the store cannot serve that layer from the module's repository. Linked there,
+// it is. And an image of the set linked whole only where the set does not expect it is not Present
+// either.
+func TestAnImageOfTheSetIsJudgedWhereTheSetExpectsIt(t *testing.T) {
+	const (
+		repository = "system/deckhouse/module-sources/flant/m"
+		elsewhere  = "system/deckhouse/modules/other"
+	)
+	root := storetest.New(t)
+	_, otherBlobs := storetest.Image(t, root, elsewhere, "shared-base", "other-top")
+	base := otherBlobs[1]
+
+	config := storetest.Blob(t, root, []byte(`{"config":"m"}`))
+	top := storetest.Blob(t, root, []byte("m-top"))
+	module := storetest.Blob(t, root, storetest.ManifestContent(config, base, top))
+	storetest.Revision(t, root, repository, module)
+	storetest.Layer(t, root, repository, config)
+	storetest.Layer(t, root, repository, top)
+
+	misplaced, _ := storetest.Image(t, root, elsewhere, "linked-elsewhere")
+
+	set := Set{
+		Known:        true,
+		Digests:      map[string]struct{}{module: {}, misplaced: {}},
+		Repositories: map[string][]string{module: {repository}, misplaced: {repository}},
+	}
+	images, counts, err := Build(root, set, nil)
+	require.NoError(t, err)
+	all := byDigest(images)
+	assert.Equal(t, registryimagev1alpha1.ImageIncomplete, all[module].State,
+		"the base layer is on the disk, and the module's repository does not link it")
+	assert.EqualValues(t, 1, all[module].MissingBlobs)
+	assert.Equal(t, size(t, root, module, config, base, top), all[module].Size, "the size is what is on the disk")
+	assert.Equal(t, registryimagev1alpha1.ImageIncomplete, all[misplaced].State,
+		"linked whole in another repository is not pullable from the one the set expects")
+	assert.EqualValues(t, 2, counts.Incomplete)
+	assert.Zero(t, counts.Present)
+
+	// Outside the set, an image is judged in the repositories that link it, and the module's repository
+	// is the only one linking its manifest.
+	images, _, err = Build(root, Set{}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, registryimagev1alpha1.ImageIncomplete, byDigest(images)[module].State)
+	assert.Equal(t, registryimagev1alpha1.ImagePresent, byDigest(images)[misplaced].State)
+
+	storetest.Layer(t, root, repository, base)
+	images, counts, err = Build(root, set, nil)
+	require.NoError(t, err)
+	assert.Equal(t, registryimagev1alpha1.ImagePresent, byDigest(images)[module].State)
+	assert.EqualValues(t, 1, counts.Present)
+	assert.EqualValues(t, 1, counts.Incomplete)
+}

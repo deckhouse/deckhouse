@@ -175,7 +175,8 @@ func HeldTags(root, scope string) ([]HeldTag, error) {
 // One walk, then, and the caller decides how often to ask. What is counted is unchanged: manifests the
 // declared set names, manifests altogether, and whether the release can be resolved by tag.
 type Survey struct {
-	// Declared is how many manifests OF THE SET are present — the number `full` is decided from.
+	// Declared is how many manifests OF THE SET the store holds whole where the set expects them — the
+	// number `full` is decided from.
 	Declared int32
 
 	// Total is how many distinct manifests the store holds altogether. Reported, and never decided from
@@ -190,7 +191,13 @@ type Survey struct {
 
 // Take reads the store once — see Survey. The blobs of bad are taken for absent: an image that
 // references one is not held, however much of it is on the disk.
-func Take(root, scope string, declared map[string]struct{}, tags []string, bad map[string]bool) (Survey, error) {
+//
+// where is the repositories the set expects each of its digests under — see Declared.Repositories — and
+// a digest of the set is held only when every one of them serves it whole. A digest it names none for
+// is held when some repository that links it does.
+func Take(
+	root, scope string, declared map[string]struct{}, where map[string][]string, tags []string, bad map[string]bool,
+) (Survey, error) {
 	var survey Survey
 
 	manifests, err := HeldManifests(root, scope)
@@ -198,7 +205,7 @@ func Take(root, scope string, declared map[string]struct{}, tags []string, bad m
 		return survey, err
 	}
 
-	// Held means servable, not merely referenced — see blobs.complete for what that distinction cost.
+	// Held means servable, not merely referenced — see blobs.heldIn for what that distinction cost.
 	//
 	// Only the declared set is checked this way. Total is a report of what the store has touched and
 	// nothing decides on it, so paying for a layer walk of every manifest in the store, most of which
@@ -206,26 +213,28 @@ func Take(root, scope string, declared map[string]struct{}, tags []string, bad m
 	content := newBlobsExcluding(root, bad)
 
 	seen := make(map[string]struct{}, len(manifests))
-	ours := make(map[string]struct{}, len(declared))
+	linking := make(map[string][]string, len(declared))
 	for _, manifest := range manifests {
 		seen[manifest.Digest] = struct{}{}
-
-		if _, mine := declared[manifest.Digest]; !mine {
-			continue
+		if _, mine := declared[manifest.Digest]; mine {
+			linking[manifest.Digest] = append(linking[manifest.Digest], manifest.Repository)
 		}
-		if _, counted := ours[manifest.Digest]; counted {
-			continue
-		}
+	}
 
-		complete, err := content.complete(manifest.Digest, 0)
+	// A digest of the set no repository links is not held anywhere, so only the linked ones are looked
+	// at — and one linked only where the set does not expect it is looked at where it does, and found
+	// short.
+	var held int32
+	for digest, repositories := range linking {
+		whole, err := content.heldWhere(digest, where[digest], repositories)
 		if err != nil {
 			return survey, err
 		}
-		if complete {
-			ours[manifest.Digest] = struct{}{}
+		if whole {
+			held++
 		}
 	}
-	survey.Declared = int32(len(ours))
+	survey.Declared = held
 	survey.Total = int32(len(seen))
 
 	if len(tags) > 0 {

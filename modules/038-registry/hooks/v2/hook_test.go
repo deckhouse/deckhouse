@@ -142,6 +142,7 @@ func TestTheImmutableStorePathIsNotUnderOpt(t *testing.T) {
 var _ = Describe("Modules :: registry :: hooks :: v2 :: storage PKI ::", func() {
 	f := HookExecutionConfigInit(`{"registry":{"internal":{"v2":{"enabled":false}}}}`, `{}`)
 	f.RegisterCRD("deckhouse.io", "v1", "NodeGroup", false)
+	f.RegisterCRD("deckhouse.io", "v1alpha1", "RegistryConfig", false)
 
 	var stored pki.State
 
@@ -215,6 +216,7 @@ data:
 var _ = Describe("Modules :: registry :: hooks :: v2 :: storage PKI :: mismatched ingress client ::", func() {
 	f := HookExecutionConfigInit(`{"registry":{"internal":{"v2":{"enabled":false}}}}`, `{}`)
 	f.RegisterCRD("deckhouse.io", "v1", "NodeGroup", false)
+	f.RegisterCRD("deckhouse.io", "v1alpha1", "RegistryConfig", false)
 
 	var stored pki.State
 
@@ -250,6 +252,69 @@ var _ = Describe("Modules :: registry :: hooks :: v2 :: storage PKI :: mismatche
 		authority, err := registrypki.DecodeCertificate([]byte(stored.CA.Cert))
 		Expect(err).ShouldNot(HaveOccurred())
 		Expect(issued.CheckSignatureFrom(authority)).To(Succeed())
+	})
+})
+
+// Leaving Managed: the node configuration goes only after the RegistryConfig has.
+//
+// Removing the secret is what makes bashible stop the node agents, and what those agents last
+// reported stays in their RegistryNodes, tied to the uid of the RegistryConfig they were compiled
+// from. A return to Managed is told from the period before it by the new uid the release gives the
+// RegistryConfig. Withdrawn while the RegistryConfig is still there — with a release that then fails
+// to remove it — the agents are gone and the uid survives, and on return their reports read as this
+// period's: the in-cluster address goes out to nodes with no agent on them.
+var _ = Describe("Modules :: registry :: hooks :: v2 :: leaving Managed ::", func() {
+	f := HookExecutionConfigInit(
+		`{"registry":{"mode":"Unmanaged","internal":{"v2":{"enabled":true}}}}`, `{}`)
+	f.RegisterCRD("deckhouse.io", "v1", "NodeGroup", false)
+	f.RegisterCRD("deckhouse.io", "v1alpha1", "RegistryConfig", false)
+
+	const nodeConfiguration = `
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: registry-bashible-config
+  namespace: d8-system
+data:
+  config: dGVzdC12YWx1ZQ==
+`
+
+	withdrawn := func() bool {
+		return !f.KubernetesResource("Secret", "d8-system", BashibleConfigSecretName).Exists()
+	}
+
+	Context("while the release still has the RegistryConfig", func() {
+		BeforeEach(func() {
+			f.BindingContexts.Set(f.KubeStateSet(nodeConfiguration + `
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: RegistryConfig
+metadata:
+  name: registry
+  uid: registry-config-current
+spec:
+  mode: Managed
+`))
+			f.RunHook()
+		})
+
+		It("keeps the node configuration", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(withdrawn()).To(BeFalse())
+		})
+	})
+
+	Context("once the release has removed the RegistryConfig", func() {
+		BeforeEach(func() {
+			f.BindingContexts.Set(f.KubeStateSet(nodeConfiguration))
+			f.RunHook()
+		})
+
+		It("withdraws the node configuration", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(withdrawn()).To(BeTrue())
+		})
 	})
 })
 

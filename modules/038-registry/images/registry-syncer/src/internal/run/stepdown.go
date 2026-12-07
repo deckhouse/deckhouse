@@ -387,12 +387,12 @@ func (l *Loop) OwesOnlyRepair() bool {
 		return false
 	}
 	l.declaredMu.Lock()
-	declared, deployed := l.declared, l.declaredFor
+	declared, where, deployed := l.declared, l.declaredWhere, l.declaredFor
 	l.declaredMu.Unlock()
 	if len(declared) == 0 {
 		return false
 	}
-	survey, err := fill.Take(l.dataDir(), strings.Trim(constant.Path, "/"), declared, []string{deployed}, nil)
+	survey, err := fill.Take(l.dataDir(), strings.Trim(constant.Path, "/"), declared, where, []string{deployed}, nil)
 	if err != nil {
 		l.Log.Debug("cannot tell whether the store lacks anything but broken blobs", "error", err.Error())
 		return false
@@ -444,7 +444,8 @@ func (l *Loop) sampleStore(ctx context.Context, deployed string) (fill.SampleRes
 		go func() {
 			// The set is copied in here too: the pass holds declaredMu while it reads the set, which can
 			// take as long as the registry takes to answer.
-			result, err := sample(root, scope, deployed, l.sampleOfSet(deployed))
+			digests, where := l.sampleOfSet(deployed)
+			result, err := sample(root, scope, deployed, digests, where)
 			done <- sampleOutcome{release: deployed, result: result, err: err}
 		}()
 		l.sampling, l.sampleStarted = done, time.Now()
@@ -480,25 +481,27 @@ func (l *Loop) sampleStore(ctx context.Context, deployed string) (fill.SampleRes
 }
 
 // sampleOfSet is up to stepDownSample digests of the set the last pass read, when it read it for the
-// deployed release; none otherwise. Taken in the order the map gives, which differs from one check to
-// the next, so that two checks do not read the same manifests.
-func (l *Loop) sampleOfSet(deployed string) []string {
+// deployed release, with where the store is to hold each; none otherwise. Taken in the order the map
+// gives, which differs from one check to the next, so that two checks do not read the same manifests.
+func (l *Loop) sampleOfSet(deployed string) ([]string, map[string][]string) {
 	l.declaredMu.Lock()
 	defer l.declaredMu.Unlock()
 
 	if l.declared == nil || l.declaredFor != deployed {
-		return nil
+		return nil, nil
 	}
 	sample := make([]string, 0, stepDownSample)
+	where := make(map[string][]string, stepDownSample)
 	for key := range l.declared {
 		if len(sample) == stepDownSample {
 			break
 		}
 		if fill.Resolved(key) {
 			sample = append(sample, key)
+			where[key] = l.declaredWhere[key]
 		}
 	}
-	return sample
+	return sample, where
 }
 
 // StepDown takes back what this replica's report says it holds, because the store was found short of

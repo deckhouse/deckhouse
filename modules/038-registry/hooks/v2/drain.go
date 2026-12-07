@@ -24,14 +24,18 @@ limitations under the License.
 // pull, and the cluster has no way back without hand-editing an image reference.
 //
 // So the two halves are separated. Withdrawing the ADDRESS is immediate: the ConfigMap goes at once,
-// every render from then on names the upstream registry, and the platform starts moving. Withdrawing
-// the SERVICE waits until nothing names the in-cluster address any more, and in between the module
-// keeps serving from the configuration in effect when the user asked to leave — which is what this
-// hook persists.
+// and from then on renders name what `deckhouse-registry` names. The drain points that secret at the
+// configured upstream only once the module's check has accepted it and every node pulls from it.
+// Until then the secret keeps naming the in-cluster address, which the module keeps serving, and
+// D8RegistryDrainWaitsForUpstream says why. There are two ways on: the upstream passes the check,
+// which the controller keeps retrying, or the user asks for `Managed` again with one that works.
+// Withdrawing the SERVICE waits until nothing names the in-cluster address any more, and in between
+// the module keeps serving the configuration it was managing with, which the RegistryConfig resource
+// still carries.
 //
 // The deliberate consequence is that `Unmanaged` is reached when the drain finishes rather than when
 // the ModuleConfig is written, so a cluster runs the module's components while its ModuleConfig says
-// `Unmanaged`. Hence the metric and the alert to say why. The alternative is a documented outage of
+// `Unmanaged`. Hence the metrics and the alerts to say why. The alternative is a documented outage of
 // minutes on a routine configuration change.
 //
 // NOT covered: disabling the module outright (`enabled: false`) instead of asking for `Unmanaged`.
@@ -44,6 +48,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -52,25 +57,35 @@ import (
 	"github.com/flant/addon-operator/sdk"
 	"github.com/flant/shell-operator/pkg/kube_events_manager/types"
 	v1core "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	v1meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/utils/ptr"
 
 	"github.com/deckhouse/deckhouse/go_lib/dependency"
 	registryv1alpha1 "github.com/deckhouse/deckhouse/go_lib/registry/apis/deckhouse.io/v1alpha1"
+	registry_primary "github.com/deckhouse/deckhouse/go_lib/registry/apis/primary"
 	registry_const "github.com/deckhouse/deckhouse/go_lib/registry/const"
 	registry_helpers "github.com/deckhouse/deckhouse/go_lib/registry/helpers"
 	"github.com/deckhouse/deckhouse/modules/038-registry/hooks/helpers"
 )
 
 const (
-	// DrainSecretName persists a drain in progress.
+	// DrainSecretName marks a drain in progress and keeps its counters.
 	//
 	// In a secret rather than in values, because values do not survive a restart of the module and this
 	// state has to: a drain lasts minutes, an operator restart takes seconds, and forgetting mid-drain
 	// would tear the registry down under the workloads still pulling from it — the exact failure this
-	// hook exists to prevent. It holds the configuration that was in effect, which includes upstream
-	// credentials, so a secret is also the right kind of object for it.
+	// hook exists to prevent. Its existence is also what the global registry discovery watches: while
+	// it is there, that hook takes the cluster's registry from `deckhouse-registry`, which this hook
+	// points at the destination (global-hooks/discovery/deckhouse_registry.go).
+	//
+	// It holds no configuration and no credentials: a drain serves the RegistryConfig resource as it
+	// is. A record written by an earlier release also carries the configuration with its credentials,
+	// or a destination beside it; the first write of this release replaces the data with the record
+	// alone.
 	//
 	// Written and removed by this hook, never by helm: helm renders from values, and the whole point of
 	// this record is to outlive them.
@@ -82,6 +97,10 @@ const (
 	// DrainSecondsMetric is how long the drain has been going on.
 	DrainSecondsMetric = "d8_registry_drain_seconds"
 
+	// DrainWaitingUpstreamMetric is 1 while the drain keeps the in-cluster address because the
+	// configured upstream is not one to send the cluster to yet, with the reason as a label.
+	DrainWaitingUpstreamMetric = "d8_registry_drain_waiting_upstream"
+
 	// registryIdentitySecretName is where the cluster records which registry it belongs to.
 	//
 	// Spelled out rather than imported from the module that renders it: this module deliberately shares
@@ -92,6 +111,8 @@ const (
 	registryIdentitySnapName      = "registry-identity"
 	registryConfigSnapName        = "registry-config-resource"
 	imageAddressPublishedSnapName = "image-address-published"
+	drainLayoutsSnapName          = "drain-layouts"
+	drainNodesSnapName            = "drain-nodes"
 	drainMetricGroup              = "registry_drain"
 
 	// referenceExamples is how many names are logged and no more. The count is the decision; the names
@@ -99,12 +120,43 @@ const (
 	referenceExamples = 5
 )
 
+// Why a drain keeps the in-cluster address: the `reason` label of DrainWaitingUpstreamMetric, which
+// D8RegistryDrainWaitsForUpstream explains one by one.
+const (
+	// waitNoUpstream: no upstream is configured. Air-gap is asked for or in effect, or the cluster was
+	// installed without one, and there is no registry to go back to.
+	waitNoUpstream = "no_upstream"
+
+	// waitNotProbed: the controller has not checked the upstream of this configuration yet.
+	waitNotProbed = "not_probed"
+
+	// waitProbeFailed: it has, and the upstream did not pass.
+	waitProbeFailed = "probe_failed"
+
+	// waitNotConverged: the upstream passed, and not every node pulls from it yet.
+	waitNotConverged = "not_converged"
+
+	// waitAddressNotPublished: the drain began while the in-cluster image address was not published, and
+	// `deckhouse-registry` names the in-cluster registry (identityPostponed). Renders still resolve
+	// images through that secret, so it is not repointed, and the address is never published during a
+	// drain, so this does not clear by itself: the way out is Managed until the address is published.
+	waitAddressNotPublished = "address_not_published"
+)
+
 // drainRecord is what survives a restart.
 type drainRecord struct {
-	// Config is the configuration the module keeps serving from. Captured from the RegistryConfig
-	// resource, which is the resolved configuration the controller was already acting on — rather than
-	// from the ModuleConfig, which by this point says `Unmanaged` and no longer describes a registry.
-	Config RegistryConfig `json:"config"`
+	// AddressPublished records that the in-cluster image address had been published on a pass of
+	// this drain: image references named it, and `deckhouse-registry` was no longer what renders
+	// resolve images through, so the drain may point that secret at its destination (see
+	// identityAction).
+	//
+	// Kept rather than read off the ConfigMap on every pass, because the release withdraws the
+	// ConfigMap right after the pass that starts the drain, while the destination may be accepted on a
+	// later one. Read off the ConfigMap alone, that pass would postpone the restore for good, and the
+	// drain would leave `deckhouse-registry` naming the in-cluster address for as long as nothing
+	// else rewrote it. A cluster still on the previous implementation never had the address published,
+	// so for it this stays false and the restore stays postponed, as it has to.
+	AddressPublished bool `json:"addressPublished,omitempty"`
 
 	// StartedAt is when the user asked to leave, and what the alert measures from.
 	StartedAt time.Time `json:"startedAt"`
@@ -117,10 +169,10 @@ type drainRecord struct {
 	// Finished records that the withdrawal has been decided and only the render that removes the
 	// components is outstanding.
 	//
-	// Without it the whole thing loops. The configuration a drain serves from is captured from the
-	// RegistryConfig resource, and that resource is rendered from the values this hook writes — so it
-	// outlives the decision by exactly one render. A hook pass landing in that gap sees `Unmanaged` plus
-	// a resource that says `Managed`, reads it as "still serving", and starts the drain over.
+	// Without it the whole thing loops. The configuration a drain serves is the RegistryConfig
+	// resource, and that resource is rendered from the values this hook writes — so it outlives the
+	// decision by exactly one render. A hook pass landing in that gap sees `Unmanaged` plus a resource
+	// that says `Managed`, reads it as "still serving", and starts the drain over.
 	Finished bool `json:"finished,omitempty"`
 
 	// LastZeroAt is when the last empty scan was counted, and it is what makes "two scans" mean time
@@ -147,7 +199,8 @@ var _ = sdk.RegisterFunc(
 				// Every minute, and the scan itself runs only while a drain is in progress — the check
 				// before it is one read of this module's own values. A drain lasts minutes, so a minute
 				// of granularity costs at most one extra minute of the module serving an address nobody
-				// needs, which is the harmless direction.
+				// needs, which is the harmless direction. The same minute is how soon a drain waiting
+				// for its upstream notices the nodes have converged on it.
 				Name:    "registry-drain",
 				Crontab: "* * * * *",
 			},
@@ -199,21 +252,50 @@ var _ = sdk.RegisterFunc(
 				},
 			},
 			{
-				// The resolved configuration as the controller has it, which is what a drain serves
-				// from. Watched rather than reconstructed: the ModuleConfig it came from has already
-				// been changed by the time this hook needs it.
+				// The resolved configuration as the controller has it, which is what a drain serves.
+				// Watched rather than reconstructed: the ModuleConfig it came from has already been
+				// changed by the time this hook needs it. With the controller's verdict on its upstream,
+				// which decides whether the drain has somewhere to go, and a change of which is worth
+				// a pass at once.
 				Name:       registryConfigSnapName,
 				ApiVersion: "deckhouse.io/v1alpha1",
 				Kind:       "RegistryConfig",
 				NameSelector: &types.NameSelector{
-					MatchNames: []string{"registry"},
+					MatchNames: []string{registryv1alpha1.SingletonName},
 				},
-				FilterFunc: filterRegistryConfigSpec,
+				FilterFunc: filterRegistryConfigResource,
+			},
+			{
+				// Every node's layout, and below every node: whether they all pull from the configured
+				// upstream, which is when a drain may send the cluster there (see checkDestination).
+				// Read on the passes a drain runs anyway, so a change here is no reason for a pass.
+				Name:                         drainLayoutsSnapName,
+				ApiVersion:                   registryv1alpha1.GroupVersion.String(),
+				Kind:                         "RegistryNode",
+				ExecuteHookOnEvents:          ptr.To(false),
+				ExecuteHookOnSynchronization: ptr.To(false),
+				FilterFunc:                   filterDrainLayout,
+			},
+			{
+				Name:                         drainNodesSnapName,
+				ApiVersion:                   "v1",
+				Kind:                         "Node",
+				ExecuteHookOnEvents:          ptr.To(false),
+				ExecuteHookOnSynchronization: ptr.To(false),
+				FilterFunc: func(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
+					return obj.GetName(), nil
+				},
 			},
 		},
 	},
 	dependency.WithExternalDependencies(handleDrain),
 )
+
+// drainSecret is the record as the snapshot keeps it, by the name of the secret it was read from.
+type drainSecret struct {
+	Name   string `json:"name"`
+	Record []byte `json:"record,omitempty"`
+}
 
 func filterDrainSecret(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
 	var secret v1core.Secret
@@ -221,27 +303,66 @@ func filterDrainSecret(obj *unstructured.Unstructured) (go_hook.FilterResult, er
 		return nil, fmt.Errorf("converting the drain secret: %w", err)
 	}
 
-	return secret.Data[drainRecordKey], nil
+	return drainSecret{Name: secret.Name, Record: secret.Data[drainRecordKey]}, nil
 }
 
-// drainRecordKey is the only key in the secret.
+// drainRecordKey is the key the record is kept under, and the only key of the secret.
 const drainRecordKey = "record"
 
-func filterRegistryConfigSpec(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
+func filterRegistryConfigResource(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
+	return keptRegistryConfig(obj)
+}
+
+// keptRegistryConfig is the resource as the drain keeps it: the spec, which a drain serves, the uid
+// the layouts of this Managed period are stamped with, the generation, and the controller's verdict on
+// the upstream.
+//
+// The rest of the status is left out, and so are the condition's timestamps: the controller rewrites
+// them, and every rewrite would be a pass of this hook for nothing.
+func keptRegistryConfig(obj *unstructured.Unstructured) (registryv1alpha1.RegistryConfig, error) {
 	var resource registryv1alpha1.RegistryConfig
 	if err := sdk.FromUnstructured(obj, &resource); err != nil {
-		return nil, fmt.Errorf("converting the registry configuration: %w", err)
+		return resource, fmt.Errorf("converting the registry configuration: %w", err)
 	}
 
-	// Carried as JSON rather than as the resource's own Go type, because what a drain has to serve is
-	// this module's resolved configuration and the two are the same document — the resource is rendered
-	// from it field by field. Marshalling here keeps the conversion in one place.
-	raw, err := json.Marshal(resource.Spec)
-	if err != nil {
-		return nil, fmt.Errorf("encoding the registry configuration: %w", err)
+	kept := registryv1alpha1.RegistryConfig{
+		ObjectMeta: v1meta.ObjectMeta{Name: resource.Name, UID: resource.UID, Generation: resource.Generation},
+		Spec:       resource.Spec,
+	}
+	if condition := apimeta.FindStatusCondition(resource.Status.Conditions,
+		registryv1alpha1.ConditionUpstreamValid); condition != nil {
+		kept.Status.Conditions = []v1meta.Condition{{
+			Type:               condition.Type,
+			Status:             condition.Status,
+			Reason:             condition.Reason,
+			Message:            condition.Message,
+			ObservedGeneration: condition.ObservedGeneration,
+		}}
 	}
 
-	return raw, nil
+	return kept, nil
+}
+
+// drainLayout is a node's layout as a drain reads it: what the image address goes by, and the
+// address of the upstream backend without credentials, nil when the layout has none.
+type drainLayout struct {
+	nodeConvergence
+
+	Upstream *registryv1alpha1.Endpoint `json:"upstream,omitempty"`
+}
+
+func filterDrainLayout(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
+	var node registryv1alpha1.RegistryNode
+	if err := sdk.FromUnstructured(obj, &node); err != nil {
+		return nil, fmt.Errorf("converting the registry node: %w", err)
+	}
+
+	layout := drainLayout{nodeConvergence: convergenceOf(&node)}
+	if upstream := registry_primary.NodeUpstream(&node.Spec); upstream != nil {
+		layout.Upstream = &upstream.Endpoint
+	}
+
+	return layout, nil
 }
 
 func handleDrain(ctx context.Context, input *go_hook.HookInput, dc dependency.Container) error {
@@ -293,7 +414,11 @@ func handleDrain(ctx context.Context, input *go_hook.HookInput, dc dependency.Co
 		}
 	}
 
-	captured, err := capturedConfig(input)
+	resource, err := liveRegistryConfig(ctx, input, dc)
+	if err != nil {
+		return err
+	}
+	captured, err := capturedConfig(resource)
 	if err != nil {
 		return err
 	}
@@ -302,6 +427,24 @@ func handleDrain(ctx context.Context, input *go_hook.HookInput, dc dependency.Co
 		// nothing to drain. Flattened to "no configuration" here rather than checked again below: one
 		// answer to "was this module on the pull path" is easier to keep right than two.
 		captured = nil
+	}
+
+	if record != nil && !record.Finished && captured == nil {
+		if current.Drain == nil || current.Drain.Config == nil {
+			// A drain in progress, and nothing to serve it from: a restart, with values gone. Taken as
+			// "nothing to serve", it would render the module `Unmanaged` and remove the registry under the
+			// workloads still naming it, so the pass fails instead and the release stays as it is.
+			return fmt.Errorf("the registry module is leaving the pull path, and the RegistryConfig it serves " +
+				"from is gone: set the module to Managed again to keep the in-cluster registry, then Unmanaged " +
+				"once it is back")
+		}
+
+		// The resource went, or stopped saying `Managed`, under a drain this process is serving: a hand
+		// edit. What was served is still in values, and serving it again renders the resource back, so
+		// the drain goes on. The controller checks the re-rendered resource from the start, and the
+		// destination waits for that (checkDestination).
+		captured = current.Drain.Config
+		resource = nil
 	}
 
 	// Scanned only when the answer can change anything: a decided withdrawal is waiting for a render,
@@ -320,7 +463,7 @@ func handleDrain(ctx context.Context, input *go_hook.HookInput, dc dependency.Co
 		}
 	}
 
-	step, next, reason := nextDrainStep(record, captured, count, time.Now().UTC())
+	step, next, reason := nextDrainStep(record, captured != nil, count, time.Now().UTC())
 
 	switch step {
 	case drainForget:
@@ -351,31 +494,23 @@ func handleDrain(ctx context.Context, input *go_hook.HookInput, dc dependency.Co
 		return nil
 	}
 
-	served := next.Config
-	// Serving is what `Managed` means, and the drain is a cluster that has been asked to stop and has
-	// not finished stopping. Every template gates on this one value, so saying it here is what keeps the
-	// storage, the controller and the node agent in place without a second gate in each of them.
+	// What is served is the resource as it is, on every pass: it is rendered from these values, so
+	// serving it changes nothing, and the controller keeps acting on, and probing, the configuration it
+	// already has. Serving is what `Managed` means, and the drain is a cluster that has been asked to
+	// stop and has not finished stopping. Every template gates on this one value, so saying it here is
+	// what keeps the storage, the controller and the node agent in place without a second gate in each
+	// of them.
+	served := *captured
 	served.Mode = string(registryv1alpha1.ModeManaged)
 
+	// Noted on every serving pass, before the release takes the ConfigMap away (see
+	// drainRecord.AddressPublished).
+	next.AddressPublished = next.AddressPublished || theClusterRendersTheInClusterAddress(input)
+
 	// The destination, before anything is asked to move towards it.
-	//
-	// Attempted on every serving pass rather than once at the transition, and guarded by the state of the
-	// object itself: a write lost to a restart or a failed patch would otherwise leave the cluster with
-	// nowhere to go and a drain that can never finish.
-	switch identityAction(currentRegistryIdentity(input), served.Primary.Upstream,
-		theClusterRendersTheInClusterAddress(input)) {
-	case identityNoDestination:
-		input.Logger.Warn("the module has no upstream to point the cluster back at, so the withdrawal cannot complete",
-			"help", "give the cluster a registry to pull from, or ask for Managed again")
-
-	case identityPostponed:
-		input.Logger.Debug("not pointing the cluster at the upstream yet: image references still " +
-			"resolve through this secret and the node agent is not serving the in-cluster address")
-
-	case identityRestore:
-		if err := restoreRegistryIdentity(input, served.Primary.Upstream); err != nil {
-			return err
-		}
+	waiting, err := leaveForTheUpstream(input, resource, served.Primary.Upstream, next.AddressPublished)
+	if err != nil {
+		return err
 	}
 
 	if record == nil {
@@ -401,7 +536,7 @@ func handleDrain(ctx context.Context, input *go_hook.HookInput, dc dependency.Co
 	}
 	values.Set(current)
 
-	publishDrainMetrics(input, count, time.Since(next.StartedAt))
+	publishDrainMetrics(input, count, time.Since(next.StartedAt), waiting)
 
 	return nil
 }
@@ -410,7 +545,7 @@ func handleDrain(ctx context.Context, input *go_hook.HookInput, dc dependency.Co
 type drainStep int
 
 const (
-	// drainServe keeps the in-cluster registry up and serving from the captured configuration.
+	// drainServe keeps the in-cluster registry up and serving from the RegistryConfig resource.
 	drainServe drainStep = iota
 
 	// drainWithdraw stops serving and remembers that it happened, so the render that removes the
@@ -426,27 +561,28 @@ const (
 
 // nextDrainStep is the whole decision, kept away from the reads and writes around it.
 //
-// `count` is how many workloads still need the in-cluster registry, or -1 when that could not be
-// established — and -1 is not zero: an unknown must never end a drain, because the only harmful action
-// available here is taking a registry away from something that is still pulling from it.
+// `serving` says that there is a configuration to serve: the RegistryConfig resource, saying
+// `Managed`. `count` is how many workloads still need the in-cluster registry, or -1 when that could
+// not be established — and -1 is not zero: an unknown must never end a drain, because the only harmful
+// action available here is taking a registry away from something that is still pulling from it.
 func nextDrainStep(
 	record *drainRecord,
-	captured *RegistryConfig,
+	serving bool,
 	count int,
 	now time.Time,
 ) (drainStep, *drainRecord, string) {
 	if record == nil {
-		if captured == nil {
+		if !serving {
 			return drainForget, nil, "the module was not serving the pull path"
 		}
 		// Started even when the scan found nothing, and finished on the next pass if it stays that way.
 		// Starting costs one secret and one extra minute of serving; not starting because a single scan
 		// came back empty is how a cluster mid-render loses the address under it.
-		return drainServe, &drainRecord{Config: *captured, StartedAt: now}, ""
+		return drainServe, &drainRecord{StartedAt: now}, ""
 	}
 
 	if record.Finished {
-		if captured == nil {
+		if !serving {
 			// The release has removed the resource, so there is nothing left to be confused by.
 			return drainForget, nil, "the withdrawal is complete"
 		}
@@ -519,12 +655,24 @@ func finishDrain(
 	return nil
 }
 
+// readDrainRecord is the record from the snapshot, nil when there is none.
+//
+// Picked by name as well as by the binding's selector, which not every client applies: the module's
+// other secrets in the namespace hold no record.
 func readDrainRecord(input *go_hook.HookInput) (*drainRecord, error) {
-	raw, err := helpers.SnapshotToSingle[[]byte](input, drainSnapName)
+	found, err := helpers.SnapshotToList[drainSecret](input, drainSnapName)
 	if err != nil {
-		return nil, nil //nolint:nilerr // Absent is the ordinary case, not a failure.
+		return nil, fmt.Errorf("reading the drain record: %w", err)
+	}
+
+	var raw []byte
+	for i := range found {
+		if found[i].Name == DrainSecretName {
+			raw = found[i].Record
+		}
 	}
 	if len(raw) == 0 {
+		// Absent is the ordinary case, not a failure.
 		return nil, nil
 	}
 
@@ -565,6 +713,9 @@ func existingDrainRecord(ctx context.Context, dc dependency.Container) (*drainRe
 	return &record, nil
 }
 
+// writeDrainRecord writes the secret with the record as its only key. Updated whole rather than
+// patched, so what a record of an earlier release kept beside it, credentials included, goes with the
+// first write.
 func writeDrainRecord(input *go_hook.HookInput, record *drainRecord) error {
 	raw, err := json.Marshal(record)
 	if err != nil {
@@ -593,13 +744,62 @@ func writeDrainRecord(input *go_hook.HookInput, record *drainRecord) error {
 	return nil
 }
 
-func capturedConfig(input *go_hook.HookInput) (*RegistryConfig, error) {
-	raw, err := helpers.SnapshotToSingle[[]byte](input, registryConfigSnapName)
-	if err != nil {
-		return nil, nil //nolint:nilerr // No resource means nothing was being served.
+// liveRegistryConfig is the RegistryConfig resource, nil when there is none.
+//
+// From the snapshot, and confirmed against the API when the snapshot is empty, for the reason
+// existingDrainRecord is: the informer is empty for a moment after the module starts. Believed then,
+// the drain has nothing to serve, the module renders `Unmanaged`, and helm removes the registry in the
+// middle of the drain.
+func liveRegistryConfig(
+	ctx context.Context, input *go_hook.HookInput, dc dependency.Container,
+) (*registryv1alpha1.RegistryConfig, error) {
+	if resource, err := helpers.SnapshotToSingle[registryv1alpha1.RegistryConfig](
+		input, registryConfigSnapName); err == nil {
+		return &resource, nil
 	}
-	if len(raw) == 0 {
+
+	return existingRegistryConfig(ctx, dc)
+}
+
+// existingRegistryConfig reads the RegistryConfig resource straight from the API, kept as the snapshot
+// keeps it. Absent is not an error, and neither is a cluster without the kind.
+func existingRegistryConfig(ctx context.Context, dc dependency.Container) (*registryv1alpha1.RegistryConfig, error) {
+	client, err := dc.GetK8sClient()
+	if err != nil {
+		return nil, fmt.Errorf("getting the kubernetes client: %w", err)
+	}
+
+	object, err := client.Dynamic().Resource(registryv1alpha1.GroupVersion.WithResource("registryconfigs")).
+		Get(ctx, registryv1alpha1.SingletonName, v1meta.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err), apimeta.IsNoMatchError(err):
 		return nil, nil
+	case err != nil:
+		return nil, fmt.Errorf("reading the registry configuration: %w", err)
+	}
+
+	resource, err := keptRegistryConfig(object)
+	if err != nil {
+		return nil, err
+	}
+
+	return &resource, nil
+}
+
+// capturedConfig is the configuration a drain serves: the resource's spec as this module's
+// configuration, nil without the resource.
+func capturedConfig(resource *registryv1alpha1.RegistryConfig) (*RegistryConfig, error) {
+	if resource == nil {
+		// No resource means nothing was being served.
+		return nil, nil
+	}
+
+	// Through JSON rather than field by field, because what a drain has to serve is this module's
+	// resolved configuration and the two are the same document — the resource is rendered from it
+	// field by field. A credential reference, which the resource's spec never carries, is dropped.
+	raw, err := json.Marshal(resource.Spec)
+	if err != nil {
+		return nil, fmt.Errorf("encoding the registry configuration: %w", err)
 	}
 
 	var config RegistryConfig
@@ -607,10 +807,161 @@ func capturedConfig(input *go_hook.HookInput) (*RegistryConfig, error) {
 		return nil, fmt.Errorf("decoding the registry configuration: %w", err)
 	}
 
+	// An `auth` with nothing in it, which a hand edit can leave, is dropped, so that what a drain serves
+	// is the configuration the module resolved: the node configuration is built from it, and an empty
+	// `auth` there is a different document, which would run bashible on every node at the start of every
+	// drain.
+	if upstream := config.Primary.Upstream; upstream != nil {
+		upstream.Auth = credentialsOrNone(upstream.Auth)
+		for i := range upstream.Mirrors {
+			upstream.Mirrors[i].Auth = credentialsOrNone(upstream.Mirrors[i].Auth)
+		}
+	}
+
 	return &config, nil
 }
 
-func publishDrainMetrics(input *go_hook.HookInput, references int, elapsed time.Duration) {
+// credentialsOrNone is nil for credentials with nothing in them.
+func credentialsOrNone(auth *ConfigAuth) *ConfigAuth {
+	if auth == nil || (auth.Username == "" && auth.Password == "" && auth.Auth == "") {
+		return nil
+	}
+
+	return auth
+}
+
+// leaveForTheUpstream points `deckhouse-registry` at the configured upstream once it is a destination,
+// and returns why it is not one yet, for the metric: empty when nothing waits on it.
+//
+// Asked only when a restore is due, on every serving pass: a secret that already names another
+// registry waits on no upstream. A restore postponed is reported as a wait of its own: nothing in this
+// drain can end it, and without the reason it would hold the withdrawal with no word but
+// D8RegistryDrainStuck, whose advice is about workloads.
+func leaveForTheUpstream(
+	input *go_hook.HookInput,
+	resource *registryv1alpha1.RegistryConfig,
+	upstream *ConfigUpstream,
+	rendersInCluster bool,
+) (string, error) {
+	switch identityAction(currentRegistryIdentity(input), rendersInCluster) {
+	case identityLeaveAlone:
+		return "", nil
+
+	case identityPostponed:
+		input.Logger.Warn("the drain keeps the in-cluster registry: it began before the in-cluster image "+
+			"address was published, and image references still resolve through deckhouse-registry",
+			"reason", waitAddressNotPublished,
+			"help", "ask for Managed, wait for the ConfigMap d8-system/"+ImageAddressConfigMapName+
+				", then ask for Unmanaged again; see the D8RegistryDrainWaitsForUpstream alert")
+		return waitAddressNotPublished, nil
+	}
+
+	layouts, err := helpers.SnapshotToList[drainLayout](input, drainLayoutsSnapName)
+	if err != nil {
+		return "", fmt.Errorf("reading the node layouts: %w", err)
+	}
+	nodes, err := helpers.SnapshotToList[string](input, drainNodesSnapName)
+	if err != nil {
+		return "", fmt.Errorf("reading the nodes: %w", err)
+	}
+
+	check := checkDestination(resource, nodes, layouts)
+	if check.Wait != "" {
+		input.Logger.Warn("the drain keeps the in-cluster registry: the configured upstream is not one to send the cluster to yet",
+			"reason", check.Wait, "detail", check.Detail,
+			"help", "see the D8RegistryDrainWaitsForUpstream alert, or ask for Managed again")
+		return check.Wait, nil
+	}
+
+	return "", restoreRegistryIdentity(input, upstream)
+}
+
+// destinationCheck is the verdict on the configured upstream as a drain's destination. Wait is one of
+// the wait reasons, empty when the upstream is the destination, and Detail says the same in words.
+type destinationCheck struct {
+	Wait   string
+	Detail string
+}
+
+// checkDestination decides whether a drain may send the cluster to the configured upstream: only once
+// the module's check has accepted it and every node pulls from it.
+//
+// The nodes may pull from another upstream: a configured one that fails its probe leaves them on the
+// last one that passed, and the node agent authenticates to that one alone. A cluster sent to the
+// configured upstream then re-pulls its control plane images from a host the agents pass through
+// without credentials. Nor does the drain leave for the one held: it may be the very registry the
+// user is moving away from. It waits instead, and the module keeps serving.
+//
+// The condition is enough to tell an accepted upstream: the controller probes an upstream only when
+// it changed (unchangedUpstream in the controller's layout reconciler), so `True` at the current
+// generation means this upstream with these credentials passed, and an outage of the registry since
+// does not reset it. `True` for `AirGap` is no upstream at all. The controller sets the condition once
+// it has written the layouts, not once the agents applied them, hence the nodes are checked as the
+// image address checks them on the way in (convergence), and so is the upstream every layout names,
+// for layouts read before the controller rewrote them.
+//
+// Mirrors are not compared: the controller does not probe them.
+//
+// Without the resource, which a drain serves back after a hand edit, there is no verdict to go by.
+func checkDestination(
+	resource *registryv1alpha1.RegistryConfig, nodes []string, layouts []drainLayout,
+) destinationCheck {
+	if resource == nil {
+		return destinationCheck{Wait: waitNotProbed, Detail: "the RegistryConfig is being rendered again"}
+	}
+
+	upstream := resource.Spec.Primary.Upstream
+	if upstream == nil || upstream.Host == "" {
+		return destinationCheck{Wait: waitNoUpstream, Detail: "no upstream is configured"}
+	}
+
+	condition := apimeta.FindStatusCondition(resource.Status.Conditions, registryv1alpha1.ConditionUpstreamValid)
+	switch {
+	case condition == nil:
+		return destinationCheck{Wait: waitNotProbed, Detail: "the controller has not checked the upstream yet"}
+	case condition.ObservedGeneration != resource.Generation:
+		return destinationCheck{Wait: waitNotProbed, Detail: fmt.Sprintf(
+			"the controller has checked generation %d of the configuration, not %d",
+			condition.ObservedGeneration, resource.Generation)}
+	case condition.Status != v1meta.ConditionTrue:
+		return destinationCheck{Wait: waitProbeFailed, Detail: condition.Reason + ": " + condition.Message}
+	case condition.Reason != registryv1alpha1.ReasonProbed:
+		return destinationCheck{Wait: waitNotProbed, Detail: "the upstream was not probed: " + condition.Reason}
+	}
+
+	byNode := make(map[string]drainLayout, len(layouts))
+	converging := make([]nodeConvergence, 0, len(layouts))
+	for _, layout := range layouts {
+		byNode[layout.Name] = layout
+		converging = append(converging, layout.nodeConvergence)
+	}
+
+	if state := convergence(string(resource.UID), nodes, converging); !state.switched() {
+		return destinationCheck{Wait: waitNotConverged, Detail: state.blockedReason()}
+	}
+
+	want := upstream.Endpoint.DeepCopy()
+	want.Auth = nil
+	var elsewhere []string
+	for _, name := range nodes {
+		if !equality.Semantic.DeepEqual(byNode[name].Upstream, want) {
+			elsewhere = append(elsewhere, name)
+		}
+	}
+	if len(elsewhere) > 0 {
+		sort.Strings(elsewhere)
+		return destinationCheck{Wait: waitNotConverged, Detail: fmt.Sprintf(
+			"%d of %d nodes are laid out for another upstream than %s; waiting for %s",
+			len(elsewhere), len(nodes), upstream.Host+upstream.Path, namedExamples(elsewhere))}
+	}
+
+	return destinationCheck{}
+}
+
+// publishDrainMetrics reports a serving pass. `waiting` is why the drain keeps the in-cluster address,
+// empty when nothing waits on the upstream; only one reason is ever reported, since the group is
+// expired first.
+func publishDrainMetrics(input *go_hook.HookInput, references int, elapsed time.Duration, waiting string) {
 	input.MetricsCollector.Expire(drainMetricGroup)
 
 	// A negative count means the scan failed, and a gauge cannot say "unknown". Reported as the
@@ -623,6 +974,11 @@ func publishDrainMetrics(input *go_hook.HookInput, references int, elapsed time.
 
 	input.MetricsCollector.Set(DrainSecondsMetric, elapsed.Seconds(), nil,
 		metrics.WithGroup(drainMetricGroup))
+
+	if waiting != "" {
+		input.MetricsCollector.Set(DrainWaitingUpstreamMetric, 1, map[string]string{"reason": waiting},
+			metrics.WithGroup(drainMetricGroup))
+	}
 }
 
 // scanReferences counts the workloads that still name the in-cluster registry.
@@ -716,6 +1072,7 @@ func scanReferences(ctx context.Context, dc dependency.Container) (int, []string
 
 // registryIdentity is the part of the cluster identity that decides whether it has to be restored.
 type registryIdentity struct {
+	Name    string `json:"name,omitempty"`
 	Address string `json:"address"`
 }
 
@@ -725,20 +1082,28 @@ func filterRegistryIdentity(obj *unstructured.Unstructured) (go_hook.FilterResul
 		return nil, fmt.Errorf("converting the registry identity: %w", err)
 	}
 
-	return registryIdentity{Address: string(secret.Data["address"])}, nil
+	return registryIdentity{Name: secret.Name, Address: string(secret.Data["address"])}, nil
 }
 
 // currentRegistryIdentity reads what the cluster currently says about which registry it belongs to.
 //
 // Absent is an answer rather than a failure: a cluster mid-bootstrap has no such secret yet, and there is
 // nothing there to restore.
+//
+// Picked by name as well as by the binding's selector, which not every client applies: the module's
+// other secrets in the namespace must not be read as the cluster's registry.
 func currentRegistryIdentity(input *go_hook.HookInput) *registryIdentity {
-	identity, err := helpers.SnapshotToSingle[registryIdentity](input, registryIdentitySnapName)
+	found, err := helpers.SnapshotToList[registryIdentity](input, registryIdentitySnapName)
 	if err != nil {
 		return nil
 	}
+	for i := range found {
+		if found[i].Name == registryIdentitySecretName {
+			return &found[i]
+		}
+	}
 
-	return &identity
+	return nil
 }
 
 // identityDecision is what to do about the cluster's recorded registry on a serving pass.
@@ -750,15 +1115,11 @@ const (
 	// is what a cluster mid-bootstrap looks like.
 	identityLeaveAlone identityDecision = iota
 
-	// identityNoDestination: an air-gapped cluster, serving from its own store with no upstream.
-	// A withdrawal has genuinely nowhere to go, and saying so beats taking the only registry away
-	// from a cluster that cannot reach another.
-	identityNoDestination
-
 	// identityPostponed: the address is this module's to change, and it is too early to change it.
 	identityPostponed
 
-	// identityRestore: write the upstream, so a withdrawal has somewhere to move to.
+	// identityRestore: write the upstream, so a withdrawal has somewhere to move to, once there is one
+	// (see checkDestination).
 	identityRestore
 )
 
@@ -770,10 +1131,7 @@ const (
 // this looked like "a cluster bootstrapped into the module, ready to be given a destination" while
 // it was really "a cluster whose every render still resolves images through this secret, and whose
 // nodes have no way to reach the upstream yet".
-func identityAction(identity *registryIdentity, upstream *ConfigUpstream, rendersInCluster bool) identityDecision {
-	if upstream == nil {
-		return identityNoDestination
-	}
+func identityAction(identity *registryIdentity, rendersInCluster bool) identityDecision {
 	if identity == nil || identity.Address != registry_const.Host {
 		return identityLeaveAlone
 	}
@@ -800,15 +1158,20 @@ func theClusterRendersTheInClusterAddress(input *go_hook.HookInput) bool {
 	return err == nil
 }
 
-// restoreRegistryIdentity points the cluster back at the registry the module was fetching from.
+// restoreRegistryIdentity points the cluster at the upstream the drain leaves for: the configured one,
+// with the credentials the configuration gives for it.
 //
 // This is what makes `Unmanaged` reachable on a cluster bootstrapped INTO this module: there the
 // installer writes the in-cluster registry into `deckhouse-registry`, so the upstream exists only in
 // this module's configuration — which the user has to empty in order to ask for `Unmanaged`. So the
 // module restores what the installer overwrote, from the configuration it was serving, being the one
-// removing itself from the path and already holding the credentials. Written at the START of a drain,
-// because the platform re-renders from this and nothing can move off the in-cluster registry until it
-// points elsewhere.
+// removing itself from the path and already holding the credentials.
+//
+// Written on every serving pass while the secret names the in-cluster address, rather than once. The
+// platform re-renders from this, and nothing can move off the in-cluster registry until it points
+// elsewhere; and the deckhouse module renders this secret from the global values, so a render from
+// values taken before the write puts the in-cluster address back. The next pass writes it again, and
+// the global registry discovery follows the secret.
 //
 // Idempotent by its own condition rather than by a flag, so an operator editing the secret by hand
 // afterwards is not overruled. That condition cannot say WHEN, though, and the caller adds the other
@@ -821,33 +1184,32 @@ func restoreRegistryIdentity(input *go_hook.HookInput, upstream *ConfigUpstream)
 		return err
 	}
 
+	encode := func(value string) string { return base64.StdEncoding.EncodeToString([]byte(value)) }
 	data := map[string]interface{}{
-		"address": base64.StdEncoding.EncodeToString([]byte(upstream.Host)),
-		"path":    base64.StdEncoding.EncodeToString([]byte(upstream.Path)),
+		"address": encode(upstream.Host),
+		"path":    encode(upstream.Path),
 		// Lower-cased, because the two spellings belong to different schemas: the module's own
 		// configuration says `HTTPS`, and the global values this lands in accept `http` or `https` only.
 		// The wrong spelling fails the values schema of a global hook, which wedges the main queue.
-		"scheme": base64.StdEncoding.EncodeToString([]byte(strings.ToLower(schemeOrDefault(upstream.Scheme)))),
+		"scheme": encode(strings.ToLower(schemeOrDefault(upstream.Scheme))),
 		// The registry as anything outside the cluster sees it, which from here on is the upstream.
-		"imagesRegistry": base64.StdEncoding.EncodeToString([]byte(upstream.Host + upstream.Path)),
+		"imagesRegistry": encode(upstream.Host + upstream.Path),
 		// And where the controller inside the cluster fetches from. The same, now that the module is
 		// leaving: there is no in-cluster registry to prefer any more.
-		"fetchRegistry":     base64.StdEncoding.EncodeToString([]byte(upstream.Host + upstream.Path)),
+		"fetchRegistry":     encode(upstream.Host + upstream.Path),
 		".dockerconfigjson": base64.StdEncoding.EncodeToString(credentials),
+		// Removed rather than left, when the upstream needs no authority of its own. What is in there now
+		// is the authority of the in-cluster registry, and verifying a public upstream against it fails
+		// every pull — a leftover that is worse than an absence.
+		"ca": nil,
 	}
-
-	// Removed rather than left, when the upstream needs no authority of its own. What is in there now is
-	// the authority of the in-cluster registry, and verifying a public upstream against it fails every
-	// pull — a leftover that is worse than an absence.
-	if upstream.CA == "" {
-		data["ca"] = nil
-	} else {
-		data["ca"] = base64.StdEncoding.EncodeToString([]byte(upstream.CA))
+	if upstream.CA != "" {
+		data["ca"] = encode(upstream.CA)
 	}
 
 	patch := map[string]interface{}{"data": data}
 
-	input.Logger.Info("pointing the cluster back at the registry it was fetching from",
+	input.Logger.Info("pointing the cluster at the upstream the module leaves the pull path for",
 		"registry", upstream.Host+upstream.Path)
 	input.PatchCollector.PatchWithMerge(patch, "v1", "Secret", "d8-system", registryIdentitySecretName)
 
@@ -865,13 +1227,18 @@ func upstreamCredentials(upstream *ConfigUpstream) ([]byte, error) {
 	if auth := upstream.Auth; auth != nil {
 		username, password = auth.Username, auth.Password
 
-		if username == "" && auth.Auth != "" {
-			// A pre-encoded pair, which is what a user who typed `auth` directly gave us. Split rather
-			// than passed through, because the helper encodes the pair itself.
+		if auth.Auth != "" {
+			// A pre-encoded pair, which is what a user who typed `auth` directly gave us. It wins over a
+			// username and a password beside it, as in Auth.Encoded: that is what the nodes were given
+			// and what the recorded digests are taken over, and a hand edit of the resource can leave
+			// both. Split rather than passed through, because the helper encodes the pair itself, and
+			// one without a colon is no credentials, as Auth.BasicCredentials reads it, rather than the
+			// pair beside it.
 			decoded, err := base64.StdEncoding.DecodeString(auth.Auth)
 			if err != nil {
 				return nil, fmt.Errorf("decoding the upstream credentials: %w", err)
 			}
+			username, password = "", ""
 			if user, pass, found := strings.Cut(string(decoded), ":"); found {
 				username, password = user, pass
 			}

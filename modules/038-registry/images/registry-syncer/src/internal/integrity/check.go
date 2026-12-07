@@ -29,6 +29,8 @@ import (
 	"strings"
 
 	"golang.org/x/time/rate"
+
+	"github.com/deckhouse/registry-syncer/internal/fill"
 )
 
 // Outcome is what reading one blob found.
@@ -62,9 +64,12 @@ func Limiter(bytesPerSecond int64) *rate.Limiter {
 }
 
 // BlobPath is where the registry keeps a blob's content: blobs/<algorithm>/<first two>/<hex>/data.
+// False for a digest that cannot be a directory name — see fill.SplitDigest: the children and layers of
+// an image are named by manifests a pull-through stored unchecked, and an algorithm of `..` led out of
+// the blobs.
 func BlobPath(root, digest string) (string, bool) {
-	algorithm, encoded, found := strings.Cut(digest, ":")
-	if !found || algorithm == "" || len(encoded) < 2 || strings.ContainsAny(encoded, `/\.`) {
+	algorithm, encoded, ok := fill.SplitDigest(digest)
+	if !ok {
 		return "", false
 	}
 	return filepath.Join(blobsDir(root), algorithm, encoded[:2], encoded, "data"), true
