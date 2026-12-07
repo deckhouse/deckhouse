@@ -110,11 +110,16 @@ func NodeXFSFtype(nodeInterface NodeInterfaceFunc) preflight.Check {
 	}
 }
 
-// NodeResolveHostnameCheck asks whether the node can resolve its own name.
+// NodeResolveHostnameCheck asks whether the node can resolve its own name, and only warns when it
+// cannot.
 //
-// kubelet and kubeadm both look it up, and a node that cannot resolve it fails during bootstrap
-// with an error about neither the hostname nor DNS. It is the classic missing line in /etc/hosts,
-// and node-hostname — which checks the shape of the name — says nothing about it.
+// The bootstrap itself does not need the name to resolve: kubelet runs with --hostname-override
+// and --node-ip, and the control plane is installed without kubeadm. A node that cannot resolve it
+// gets "unable to resolve host" from sudo and a slower answer from tools that ask for the name, so
+// it is worth saying. It is not worth stopping for: a cloud image that leaves /etc/hosts to
+// cloud-init gets no line for its own name, because the first master is created with empty
+// user data, and on OpenStack the subnet DNS does not know the names of the instances either.
+// Such a master bootstraps; a failure here only stopped it.
 type NodeResolveHostnameCheck struct {
 	NodeInterface NodeInterfaceFunc
 }
@@ -152,12 +157,11 @@ func (c NodeResolveHostnameCheck) Run(ctx context.Context) (string, error) {
 
 	resolved := commandOutput(ctx, nodeInterface, "getent", "hosts", hostname)
 	if strings.TrimSpace(resolved) == "" {
-		return "", preflight.Permanent(&preflight.Failure{
-			Checked:  fmt.Sprintf("`getent hosts %s` on %s", hostname, host),
-			Observed: fmt.Sprintf("the node cannot resolve its own hostname %q", hostname),
-			Expected: "a hostname that resolves to an address of the node",
-			Fix:      fmt.Sprintf("add %q to /etc/hosts on the node, or make it resolvable by DNS", hostname),
-		})
+		return "", preflight.Warning(
+			"%s cannot resolve its own hostname %q (`getent hosts %s` found nothing); "+
+				"the bootstrap does not need it, but sudo will print \"unable to resolve host\". "+
+				"Add %q to /etc/hosts on the node, or make it resolvable by DNS",
+			host, hostname, hostname, hostname)
 	}
 
 	address := strings.Fields(resolved)
