@@ -205,6 +205,7 @@ spec:
 				{"apiGroup": "apps", "resource": "statefulsets"},
 				{"apiGroup": "batch", "resource": "cronjobs"},
 				{"apiGroup": "batch", "resource": "jobs"},
+				{"apiGroup": "networking.k8s.io", "resource": "ingresses"},
 				{"apiGroup": "rbac.authorization.k8s.io", "resource": "rolebindings"}
 			]`))
 		})

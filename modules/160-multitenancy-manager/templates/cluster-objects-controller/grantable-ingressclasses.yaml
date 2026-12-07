@@ -1,0 +1,118 @@
+{{- /*
+  IngressClass (networking.k8s.io) registration. An Ingress selects the controller that serves it by
+  the name of an IngressClass, so a project user who may create Ingresses can publish a service
+  through any ingress controller of the cluster (an external one where an internal one was meant, a
+  controller with a different set of allowed annotations or certificates). Kept apart from
+  grantable-resources.yaml so every built-in registration can be reviewed with its own reasoning.
+
+  Where the name is read. The Deckhouse ingress-nginx controller (external module ingress-nginx, one
+  controller per IngressNginxController) runs with --ingress-class=<name> and
+  --controller-class=ingress-nginx.deckhouse.io/<name>, where <name> is spec.ingressClass of the
+  IngressNginxController and also the name of the IngressClass the module creates for it. The
+  controller takes the class of an Ingress from spec.ingressClassName first and, only if it is not set,
+  from the kubernetes.io/ingress.class annotation, compared with --ingress-class. Both places hold an
+  IngressClass name, so both are registered (NFR R2), each in its own reference: a reference selects
+  one field path per resource, so two paths in one reference would leave one of them unchecked.
+  The annotation is validated even when spec.ingressClassName is set and the controller ignores it:
+  on CREATE the API server already requires the two to be equal, and on UPDATE it does not, so an
+  unchecked annotation would take effect as soon as spec.ingressClassName is cleared.
+
+  The rule covers every version of networking.k8s.io ingresses, as clusterissuers-ingress does; the
+  extensions group no longer serves Ingress.
+
+  Defaulting is None on both paths. The built-in DefaultIngressClass admission plugin (enabled by
+  default in kube-apiserver, DKP does not disable it) sets spec.ingressClassName on CREATE to the
+  IngressClass annotated ingressclass.kubernetes.io/is-default-class: "true" before the webhooks run,
+  but it skips an Ingress that has the kubernetes.io/ingress.class annotation. An unguarded FillEmpty
+  or Coerce on spec.ingressClassName would fill the project default into such an Ingress, and the API
+  server would refuse it ("must match ingressClassName when both are specified") whenever the
+  annotation names another class; with defaultFrom this would break legacy Ingresses in every project
+  without any ClusterResourceGrantPolicy (NFR R4). A match guard can rule that case out (match.fieldPath
+  takes any RFC 9535 JSONPath, e.g. $[?!$.metadata.annotations['kubernetes.io/ingress.class']]), so a
+  guarded Coerce is possible; it is not used on purpose. Coerce rewrites a class the project may not
+  use, the plugin-filled default and an explicitly set class alike, so it would silently move an
+  Ingress to another controller and change where the service is exposed. A denial that names the
+  class is the safer answer. The class the plugin fills in is checked like any other value: a project
+  that may not use the cluster default class has to set spec.ingressClassName explicitly.
+
+  An Ingress without any class. The ingress-nginx module runs the controllers of the class named nginx
+  with --watch-ingress-without-class, so such an Ingress is served by them whatever class is the
+  cluster default: the nginx IngressClass may lack is-default-class (one the administrator brings
+  with the ingress-class.deckhouse.io/external label), and another, newer class may carry it. The
+  missingPath of ingressclasses-ingress selects the kind of an Ingress that has neither the field nor
+  the annotation (one stable node, so on UPDATE an Ingress that already had no class is not counted
+  again), and missingName decides that place as nginx, not as the cluster default. This covers an
+  UPDATE that clears both places, which the DefaultIngressClass plugin, acting on CREATE only, does
+  not, and a CREATE without a class when no IngressClass carries is-default-class.
+
+  Nothing is excluded. Deckhouse creates an IngressClass only for an IngressNginxController, which the
+  cluster administrator defines (the nginx class also gets is-default-class); there is no class
+  reserved for the platform. defaultAvailability: All keeps existing installations unchanged (NFR R4).
+*/}}
+---
+apiVersion: multitenancy.deckhouse.io/v1alpha1
+kind: GrantableClusterResourceDefinition
+metadata:
+  name: ingressclasses
+  {{- include "helm_lib_module_labels" (list .) | nindent 2 }}
+spec:
+  grantedResource:
+    apiGroup: networking.k8s.io
+    kind: IngressClass
+  enforcement: Managed
+  defaultAvailability: All
+  # Marks in the catalog the class the DefaultIngressClass admission plugin fills in. It is not
+  # written into Ingresses by this module: both references below have defaulting: None.
+  defaultFrom:
+    annotationKey: ingressclass.kubernetes.io/is-default-class
+  # Shown to tenants in the catalog: the controller says which ingress controller serves the class
+  # (several classes can point to one controller), and the parameters reference says which
+  # controller-specific configuration the class uses.
+  catalogFields:
+  - name: controller
+    path: $.spec.controller
+  - name: parametersKind
+    path: $.spec.parameters.kind
+  - name: parametersName
+    path: $.spec.parameters.name
+---
+apiVersion: multitenancy.deckhouse.io/v1alpha1
+kind: GrantableClusterResourceReference
+metadata:
+  name: ingressclasses-ingress
+  {{- include "helm_lib_module_labels" (list .) | nindent 2 }}
+spec:
+  grantableClusterResourceName: ingressclasses
+  rule:
+    apiGroups:
+    - networking.k8s.io
+    apiVersions:
+    - "*"
+    resources:
+    - ingresses
+  fieldPaths:
+  - path: $.spec.ingressClassName
+    missingPath: "$[?@ == 'Ingress' && !$.spec.ingressClassName && !$.metadata.annotations['kubernetes.io/ingress.class']]"
+    missingName: nginx
+    defaulting: None
+---
+apiVersion: multitenancy.deckhouse.io/v1alpha1
+kind: GrantableClusterResourceReference
+metadata:
+  name: ingressclasses-ingress-annotation
+  {{- include "helm_lib_module_labels" (list .) | nindent 2 }}
+spec:
+  grantableClusterResourceName: ingressclasses
+  rule:
+    apiGroups:
+    - networking.k8s.io
+    apiVersions:
+    - "*"
+    resources:
+    - ingresses
+  fieldPaths:
+  # The legacy annotation. Its value is compared with --ingress-class, which equals the IngressClass
+  # name for the Deckhouse controllers. Never defaulted: the absence of the annotation is not a choice
+  # of class.
+  - path: $.metadata.annotations['kubernetes.io/ingress.class']
+    defaulting: None

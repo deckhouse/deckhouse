@@ -466,6 +466,8 @@ func TestHandle_ShippedReferences(t *testing.T) {
 		"storageclasses-apps-ephemeral-annotation",
 		"storageclasses-batch-ephemeral",
 		"storageclasses-batch-ephemeral-annotation",
+		"ingressclasses-ingress",
+		"ingressclasses-ingress-annotation",
 	}, names)
 
 	v := newValidator()
