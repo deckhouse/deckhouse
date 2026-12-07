@@ -1,6 +1,6 @@
 {{- /* The pods of an instance take requests from whoever routes them (an ingress controller in hostNetwork has
-       no pod address to name), and reach dex, the revocation feed, the API server and DNS. The Redis of a pod is reachable only
-       from the pods of its own instance: the sessions there go without TLS. */}}
+       no pod address to name), and reach dex, the revocation feed, the API server and DNS on any address. The Redis
+       of a pod is reachable only from the pods of its own instance: the sessions there go without TLS. */}}
 {{- $context := . }}
 {{- range $instance := include "shared_dex_authenticator_instances" . | fromYamlArray }}
 ---
@@ -87,12 +87,10 @@ spec:
       port: {{ .kubernetesServicePort }}
   {{- end }}
   {{- end }}
-  - to:
-    - namespaceSelector:
-        matchLabels:
-          kubernetes.io/metadata.name: kube-system
-    ports:
-    # CoreDNS listens on 5353 behind the kube-dns Service.
+  {{- /* DNS goes to any address: the server a pod reaches is not always a pod of kube-system. Without Cilium
+         node-local-dns runs in hostNetwork and answers on the address of kube-dns on the node itself, which no
+         namespace selector names. CoreDNS listens on 5353 behind the kube-dns Service. */}}
+  - ports:
     - protocol: UDP
       port: 53
     - protocol: TCP

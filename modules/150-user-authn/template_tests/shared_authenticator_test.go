@@ -567,12 +567,38 @@ dex-authenticator: dh-test-secret-0123456789abcdef3
 					for _, instance := range instances {
 						policy := hec.KubernetesResource("NetworkPolicy", namespace, instance)
 						for _, rule := range policy.Field("spec.egress").Array() {
+							if isDNSEgress(rule) {
+								// DNS alone goes to any address: see "opens DNS on any address".
+								continue
+							}
 							Expect(rule.Get("to").Array()).NotTo(BeEmpty(), "%s: %s", instance, rule.String())
 						}
 						if !withAddresses {
 							Expect(apiServerEgress(policy.Field("spec.egress").Array())).To(BeEmpty())
 						}
 					}
+				}
+			})
+
+			It("opens DNS on any address", func() {
+				Expect(hec.RenderError).ShouldNot(HaveOccurred())
+
+				// The DNS server a pod reaches is not always a pod of kube-system: node-local-dns runs in hostNetwork
+				// without Cilium and answers on the address of kube-dns on the node itself.
+				for _, instance := range instances {
+					policy := hec.KubernetesResource("NetworkPolicy", namespace, instance)
+					var dnsRules []gjson.Result
+					for _, rule := range policy.Field("spec.egress").Array() {
+						for _, port := range rule.Get("ports").Array() {
+							if port.Get("port").Int() == 53 {
+								dnsRules = append(dnsRules, rule)
+								break
+							}
+						}
+					}
+					Expect(dnsRules).To(HaveLen(1), instance)
+					Expect(dnsRules[0].Get("to").Exists()).To(BeFalse(), "%s: %s", instance, dnsRules[0].String())
+					Expect(dnsRules[0].Get("ports").String()).To(MatchJSON(dnsPorts), instance)
 				}
 			})
 
@@ -591,6 +617,29 @@ dex-authenticator: dh-test-secret-0123456789abcdef3
 		})
 	})
 })
+
+// dnsPorts are the ports of the DNS egress rule: kube-dns and node-local-dns answer on 53, CoreDNS listens on
+// 5353 behind the kube-dns Service.
+const dnsPorts = `[
+	{"protocol":"UDP","port":53},
+	{"protocol":"TCP","port":53},
+	{"protocol":"UDP","port":5353},
+	{"protocol":"TCP","port":5353}
+]`
+
+// isDNSEgress reports whether an egress rule opens the DNS ports and nothing else.
+func isDNSEgress(rule gjson.Result) bool {
+	ports := rule.Get("ports").Array()
+	if len(ports) == 0 {
+		return false
+	}
+	for _, port := range ports {
+		if number := port.Get("port").Int(); number != 53 && number != 5353 {
+			return false
+		}
+	}
+	return true
+}
 
 // apiServerEgress returns the port each address of the egress rules with addresses is open on.
 func apiServerEgress(egress []gjson.Result) map[string]string {
