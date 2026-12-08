@@ -13,7 +13,7 @@ lang: ru
 ## Основные группы команд
 
 {% alert level="info" %}
-Группы команд `d8 delivery-kit` и `d8 mirror` недоступны для [редакций](../../glossary.html#edition) Community Edition (CE) и Basic Edition (BE).
+Группа команд `d8 delivery-kit` недоступна для [редакций](../../glossary.html#edition) Community Edition (CE) и Basic Edition (BE).
 {% endalert %}
 
 Команды `d8` сгруппированы по назначению:

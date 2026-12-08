@@ -1061,10 +1061,6 @@ echo "$MYRESULTSTRING"
 
 ### Ручная загрузка образов Deckhouse Platform и БД уязвимостей в приватное хранилище образов контейнеров
 
-{% alert level="warning" %}
-Утилита `d8 mirror` недоступна для использования с редакциями Community Edition (CE) и Basic Edition (BE).
-{% endalert %}
-
 {% alert level="info" %}
 О текущем статусе версий на [каналах обновлений](../glossary.html#release-channel) можно узнать на [releases.deckhouse.ru](https://releases.deckhouse.ru).
 {% endalert %}

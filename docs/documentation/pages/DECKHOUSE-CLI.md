@@ -12,7 +12,7 @@ Starting from release 1.59, `d8` is automatically installed on all DP cluster no
 ## Main command groups
 
 {% alert level="info" %}
-The `d8 delivery-kit` and `d8 mirror` command groups are not available in [Community Edition](../../glossary.html#edition) (CE) and Basic Edition (BE) editions.
+The `d8 delivery-kit` command group is not available in [Community Edition](../../glossary.html#edition) (CE) or Basic Edition (BE).
 {% endalert %}
 
 `d8` commands are grouped by purpose:

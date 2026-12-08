@@ -1050,10 +1050,6 @@ Once Harbor is configured, Deckhouse Platform images will be available at a URL 
 
 ### Manual loading of Deckhouse Platform images and vulnerability DB into a private registry
 
-{% alert level="warning" %}
-The `d8 mirror` utility is not available for use with the Community Edition (CE) and Basic Edition (BE).
-{% endalert %}
-
 {% alert level="info" %}
 You can check the current status of versions in the [release channels](../glossary.html#release-channel) at [releases.deckhouse.io](https://releases.deckhouse.io).
 {% endalert %}
