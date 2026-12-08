@@ -1,4 +1,4 @@
-# oauth2-proxy v7.15.5
+# oauth2-proxy v7.15.6
 # The flags of the release without the patches of the image, one per line: what
 # options.NewLegacyFlagSet() of pkg/apis/options and the flag set of main.go define.
 # Write the list anew from the sources of the new release when the version in oss.yaml changes.

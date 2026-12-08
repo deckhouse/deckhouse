@@ -83,6 +83,15 @@ index 81af11aa..2a51a082 100644
  	assert.Equal(t, "oauth_user", pcTest.rw.Header().Values("X-Auth-Request-User")[0])
  	assert.Equal(t, "oauth_user@example.com", pcTest.rw.Header().Values("X-Auth-Request-Email")[0])
  	assert.Equal(t, 0, len(pcTest.rw.Header().Values("Authorization")), "should not have Authorization header entries")
+@@ -2276,7 +2279,7 @@ func TestGetJwtSessionWithCustomGroupsClaim(t *testing.T) {
+ 
+ 	test.proxy.ServeHTTP(test.rw, test.req)
+ 
+-	assert.Equal(t, http.StatusAccepted, test.rw.Code)
++	assert.Equal(t, http.StatusOK, test.rw.Code)
+ 	assert.Equal(t, "custom", test.rw.Header().Get("X-Auth-Request-Groups"))
+ }
+ 
 @@ -2729,7 +2732,7 @@ func TestTrustedIPs(t *testing.T) {
  				deniedStatus  int
  			}{

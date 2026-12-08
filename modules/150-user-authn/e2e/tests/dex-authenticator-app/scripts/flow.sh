@@ -27,6 +27,7 @@ set -Eeuo pipefail
 source ../../tests/common/scripts/lib.sh
 
 dex_discover
+wait_dex_config 180 '^[[:space:]]*enablePasswordDB:[[:space:]]*true$'
 ingress_discover
 dir="$(state_dir dex-authenticator-app)"
 app_host="$(cat "${dir}/app-host")"

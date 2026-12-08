@@ -1,6 +1,6 @@
 ## Patches
 
-Dex v2.46.0 (the `dex` version in `oss.yaml`) plus one patch per zone of
+Dex v2.46.1 (the `dex` version in `oss.yaml`) plus one patch per zone of
 responsibility, applied in file name order (`git apply /patches/*.patch`).
 Numbering: 1xx storage, 2xx login, 3xx sessions, 4xx connectors, 998
 dependency bumps, 999 fuzz tests.
@@ -2266,7 +2266,7 @@ How to rebuild it (for example, to add or drop a bump), with the Dex tag from
 `oss.yaml`:
 
 ```shell
-git clone --branch v2.46.0 https://github.com/dexidp/dex.git && cd dex
+git clone --branch v2.46.1 https://github.com/dexidp/dex.git && cd dex
 # Apply every patch numbered below 998, in order.
 for p in $(ls /path/to/patches/*.patch | grep -v -e '/998-' -e '/999-'); do git apply "$p"; done
 git add -A && git commit -q -m "patches below 998"
@@ -2290,6 +2290,8 @@ in sync with the patch.
 catches up.
 
 **Depends on:** every earlier patch that touches `go.mod` (none now).
+
+The `golang.org/x/crypto` update includes the removal of deprecated OpenPGP (GO-2026-5932).
 
 ### 999-fuzz-handlers.patch
 
@@ -2351,14 +2353,15 @@ It lists the `go.mod` requirements that the patch set changes over the upstream 
 |---|---|---|
 | `github.com/go-jose/go-jose/v4` | v4.1.5 | v4.1.6 |
 | `github.com/go-ldap/ldap/v3` | v3.4.14 | v3.4.15 |
+| `go.opentelemetry.io/otel` | v1.45.0 | v1.47.0 |
 | `go.opentelemetry.io/otel/log` | — | v1.47.0 |
 | `go.opentelemetry.io/otel/metric` | v1.45.0 | v1.47.0 |
 | `go.opentelemetry.io/otel/trace` | v1.45.0 | v1.47.0 |
-| `go.opentelemetry.io/otel` | v1.45.0 | v1.47.0 |
-| `golang.org/x/crypto` | v0.57.0 | v0.58.0 |
+| `golang.org/x/crypto` | v0.57.0 | v0.59.0 |
+| `golang.org/x/mod` | v0.41.0 | v0.42.0 |
 | `golang.org/x/net` | v0.59.0 | v0.62.0 |
-| `golang.org/x/sync` | v0.23.0 | v0.24.0 |
-| `golang.org/x/sys` | v0.48.0 | v0.49.0 |
-| `golang.org/x/text` | v0.42.0 | v0.43.0 |
-| `golang.org/x/tools` | v0.49.0 | v0.51.0 |
+| `golang.org/x/sync` | v0.23.0 | v0.25.0 |
+| `golang.org/x/sys` | v0.48.0 | v0.50.0 |
+| `golang.org/x/text` | v0.42.0 | v0.44.0 |
+| `golang.org/x/tools` | v0.49.0 | v0.52.0 |
 <!-- cvefix:end -->

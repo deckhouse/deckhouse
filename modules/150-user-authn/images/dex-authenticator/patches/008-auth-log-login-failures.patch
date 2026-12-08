@@ -1,8 +1,8 @@
 diff --git a/oauthproxy.go b/oauthproxy.go
-index 64e2c014..ce9f9d7a 100644
+index b195e75..3150119 100644
 --- a/oauthproxy.go
 +++ b/oauthproxy.go
-@@ -974,6 +974,7 @@ func (p *OAuthProxy) OAuthCallback(rw http.ResponseWriter, req *http.Request) {
+@@ -971,6 +971,7 @@ func (p *OAuthProxy) OAuthCallback(rw http.ResponseWriter, req *http.Request) {
  	errorString := req.Form.Get("error")
  	if errorString != "" {
  		logger.Errorf("Error while parsing OAuth2 callback: %s", errorString)
@@ -10,17 +10,17 @@ index 64e2c014..ce9f9d7a 100644
  		message := fmt.Sprintf("Login Failed: The upstream identity provider returned an error: %s", errorString)
  		// Set the debug message and override the non debug message to be the same for this case
  		p.ErrorPage(rw, req, http.StatusForbidden, message, message)
-@@ -1003,6 +1004,7 @@ func (p *OAuthProxy) OAuthCallback(rw http.ResponseWriter, req *http.Request) {
- 	session, err := p.redeemCode(req, csrf.GetCodeVerifier())
+@@ -1005,6 +1006,7 @@ func (p *OAuthProxy) OAuthCallback(rw http.ResponseWriter, req *http.Request) {
+ 	}
  	if err != nil {
  		logger.Errorf("Error redeeming code during OAuth2 callback: %v", err)
 +		logger.PrintAuthf("", req, logger.AuthError, "Invalid authentication via OAuth2: unable to redeem the code")
- 		p.ErrorPage(rw, req, http.StatusInternalServerError, err.Error())
+ 		p.ErrorPage(rw, req, callbackErrorStatus(err), err.Error())
  		return
  	}
 diff --git a/pkg/middleware/refresh_failure_log.go b/pkg/middleware/refresh_failure_log.go
 new file mode 100644
-index 00000000..811d0414
+index 0000000..811d041
 --- /dev/null
 +++ b/pkg/middleware/refresh_failure_log.go
 @@ -0,0 +1,64 @@
@@ -90,7 +90,7 @@ index 00000000..811d0414
 +}
 diff --git a/pkg/middleware/refresh_failure_log_test.go b/pkg/middleware/refresh_failure_log_test.go
 new file mode 100644
-index 00000000..6685a46c
+index 0000000..6685a46
 --- /dev/null
 +++ b/pkg/middleware/refresh_failure_log_test.go
 @@ -0,0 +1,71 @@
@@ -166,10 +166,10 @@ index 00000000..6685a46c
 +	}
 +}
 diff --git a/pkg/middleware/stored_session.go b/pkg/middleware/stored_session.go
-index 6cb0328a..0e645910 100644
+index 68aae20..7750d11 100644
 --- a/pkg/middleware/stored_session.go
 +++ b/pkg/middleware/stored_session.go
-@@ -254,6 +254,9 @@ func (s *storedSessionLoader) refreshSessionIfNeeded(rw http.ResponseWriter, req
+@@ -294,6 +294,9 @@ func (s *storedSessionLoader) refreshSessionIfNeeded(rw http.ResponseWriter, req
  	}
  	if refreshErr != nil {
  		logger.Errorf("Unable to refresh session: %v", refreshErr)

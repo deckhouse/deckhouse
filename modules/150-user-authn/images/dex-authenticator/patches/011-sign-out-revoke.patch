@@ -1,6 +1,6 @@
 diff --git a/deckhouse_sign_out_revoke_test.go b/deckhouse_sign_out_revoke_test.go
 new file mode 100644
-index 00000000..58b652ff
+index 0000000..58b652f
 --- /dev/null
 +++ b/deckhouse_sign_out_revoke_test.go
 @@ -0,0 +1,456 @@
@@ -461,18 +461,18 @@ index 00000000..58b652ff
 +	}
 +}
 diff --git a/oauthproxy.go b/oauthproxy.go
-index f402d13b..6eab97af 100644
+index a5548b3..02e4bb8 100644
 --- a/oauthproxy.go
 +++ b/oauthproxy.go
-@@ -36,6 +36,7 @@ import (
- 	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/ip"
+@@ -37,6 +37,7 @@ import (
  	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/logger"
  	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/middleware"
+ 	internaloidc "github.com/oauth2-proxy/oauth2-proxy/v7/pkg/providers/oidc"
 +	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/requests"
  	requestutil "github.com/oauth2-proxy/oauth2-proxy/v7/pkg/requests/util"
  	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/sessions"
  	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/upstream"
-@@ -111,6 +112,7 @@ type OAuthProxy struct {
+@@ -112,6 +113,7 @@ type OAuthProxy struct {
  	allowQuerySemicolons bool
  	realClientIPParser   ipapi.RealClientIPParser
  	trustedIPs           *ip.NetSet
@@ -480,7 +480,7 @@ index f402d13b..6eab97af 100644
  
  	sessionChain      alice.Chain
  	headersChain      alice.Chain
-@@ -252,6 +254,7 @@ func NewOAuthProxy(opts *options.Options, validator func(string) bool) (*OAuthPr
+@@ -253,6 +255,7 @@ func NewOAuthProxy(opts *options.Options, validator func(string) bool) (*OAuthPr
  		forceJSONErrors:      opts.ForceJSONErrors,
  		allowQuerySemicolons: opts.AllowQuerySemicolons,
  		trustedIPs:           trustedIPs,
@@ -488,7 +488,7 @@ index f402d13b..6eab97af 100644
  
  		basicAuthValidator: basicAuthValidator,
  		basicAuthGroups:    opts.HtpasswdUserGroups,
-@@ -881,6 +884,8 @@ func (p *OAuthProxy) SignOut(rw http.ResponseWriter, req *http.Request) {
+@@ -878,6 +881,8 @@ func (p *OAuthProxy) SignOut(rw http.ResponseWriter, req *http.Request) {
  		logger.PrintAuthf(scope.Session.Email, req, logger.AuthSuccess, "User signed out")
  	}
  
@@ -497,7 +497,7 @@ index f402d13b..6eab97af 100644
  	err = p.ClearSessionCookie(rw, req)
  	if err != nil {
  		logger.Errorf("Error clearing session cookie: %v", err)
-@@ -914,6 +919,91 @@ func (p *OAuthProxy) replaceIDTokenPlaceholder(rw http.ResponseWriter, req *http
+@@ -911,6 +916,91 @@ func (p *OAuthProxy) replaceIDTokenPlaceholder(rw http.ResponseWriter, req *http
  	return fallback
  }
  
@@ -590,7 +590,7 @@ index f402d13b..6eab97af 100644
  	// Look the session up only for a backend logout: a sign-out without a session is not an error.
  	providerData := p.provider.Data()
 diff --git a/pkg/apis/options/options.go b/pkg/apis/options/options.go
-index fe3b4823..75f8b3dc 100644
+index fe3b482..75f8b3d 100644
 --- a/pkg/apis/options/options.go
 +++ b/pkg/apis/options/options.go
 @@ -73,6 +73,9 @@ type Options struct {

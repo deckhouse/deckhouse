@@ -2,9 +2,8 @@
 
 The patches apply to the oauth2-proxy tag from `modules/150-user-authn/oss.yaml` in the order of their numbers.
 Each patch owns one zone and carries its tests. Every patch is a plain diff that starts with `diff --git`, without a
-commit header or message: the patches except `998-fix-cve.patch` are the diffs of the commits of a branch with one
-commit per patch (`git diff <commit>^ <commit>`); `998-fix-cve.patch` is the diff of `go.mod` and `go.sum` after the
-dependency bumps, rebuilt by hand as its section describes.
+commit header or message: the patches are the diffs of the commits of a branch with one
+commit per patch (`git diff <commit>^ <commit>`).
 
 Fuzz targets (`999-fuzz-handlers.patch`) and the tests of the other patches are `*_test.go` files, so they do not get
 into the image. To run them, apply the patches to a clone of the tag and run `go test ./...` there.
@@ -958,46 +957,9 @@ The security events of `templates/security-events.yaml` are built from these lin
 
 ### 998-fix-cve.patch
 
-- **Zone:** `go.mod` and `go.sum`.
-- **Consumer in Deckhouse:** the image scanners.
-- **What it does:** bumps the modules that the tag pins at a version with a known vulnerability or a known defect.
-  The patch changes only `go.mod` and `go.sum`; do not edit it by hand, rebuild it.
-- **How to rebuild it** (for example, to add or drop a bump), with the tag from `oss.yaml`:
-
-  ```shell
-  git clone --branch v7.15.5 https://github.com/oauth2-proxy/oauth2-proxy.git && cd oauth2-proxy
-  # Apply every patch numbered below 998, in order.
-  for p in $(ls /path/to/patches/*.patch | grep -v -e '/998-' -e '/999-'); do git apply "$p"; done
-  git add -A && git commit -q -m "patches below 998"
-  # Find the vulnerable modules that a newer version fixes.
-  govulncheck ./...
-  # Bump each of them (the current list is below), then tidy and build.
-  go get golang.org/x/net@v0.62.0
-  go get github.com/go-jose/go-jose/v4@v4.1.6
-  go get github.com/redis/go-redis/v9@v9.23.0
-  go mod tidy && go build ./...
-  git diff -- go.mod go.sum > /path/to/patches/998-fix-cve.patch
-  ```
-
-  Drop a bump once the tag requires that version or newer. State the reason for every bump below.
-- **Current bumps:**
-
-  - `golang.org/x/net` v0.62.0 — GO-2026-6603, GO-2026-6610, GO-2026-6611, GO-2026-6612, GO-2026-6617,
-    CVE-2026-78661, CVE-2026-97045.
-  - `github.com/go-jose/go-jose/v4` v4.1.6 — CVE-2026-116585, CVE-2026-116586, CVE-2026-116587.
-  - `github.com/redis/go-redis/v9` v9.23.0 — panic in the `AggMin` and `AggMax` aggregators. In v9.22.0 the branch
-    that handles a failed `toFloat64` conversion calls `a.err.CompareAndSwap(nil, err)`, where `err` is nil, because
-    the method returns earlier when it is not. `atomic.Value.CompareAndSwap` panics on a nil value, so a shard reply
-    that is not numeric, for a command with the `agg_min` or `agg_max` response policy, panics instead of returning
-    an error from `Result()`. Fixed upstream in redis/go-redis#4056 and released in v9.23.0.
-
-  Minimal version selection also moves `go.uber.org/atomic` to v1.12.0, `github.com/klauspost/cpuid/v2` to v2.4.0,
-  `golang.org/x/crypto` to v0.58.0, `golang.org/x/sync` to v0.24.0, `golang.org/x/sys` to v0.49.0,
-  `golang.org/x/text` to v0.43.0 and `golang.org/x/tools` to v0.51.0.
-- **Not covered by the patch:** the advisories of the Go standard library are fixed by the Go version of the builder
-  image; GO-2026-5932 (`golang.org/x/crypto/openpgp`, no fix) is not reachable and is described in
-  `known_vulnerabilities.vex`.
-- **Upstream:** the next releases of oauth2-proxy bump the modules themselves.
+Upgrade `golang.org/x/crypto` to v0.59.0, which no longer ships the deprecated
+OpenPGP package reported by GO-2026-5932. The patch also updates Go modules
+selected by the dependency graph.
 
 ### 999-fuzz-handlers.patch
 
@@ -1030,11 +992,10 @@ go test -run=^$ -fuzz=FuzzSignInAccess$ -fuzztime=12h .
 <!-- cvefix:begin -->
 ### Dependency overrides
 
-`cvefix` from modules-ci maintains this section from `998-fix-cve.patch`. Do not edit it by hand.
-It lists the `go.mod` requirements that the patch set changes over the upstream release.
-
 | Module | Upstream | Patched |
 |---|---|---|
-| `github.com/go-jose/go-jose/v4` | v4.1.5 | v4.1.6 |
-| `golang.org/x/net` | v0.59.0 | v0.62.0 |
+| `golang.org/x/crypto` | v0.58.0 | v0.59.0 |
+| `golang.org/x/sync` | v0.24.0 | v0.25.0 |
+| `golang.org/x/sys` | v0.49.0 | v0.50.0 |
+| `golang.org/x/text` | v0.43.0 | v0.44.0 |
 <!-- cvefix:end -->

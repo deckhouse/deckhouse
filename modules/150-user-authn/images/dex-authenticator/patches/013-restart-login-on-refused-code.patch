@@ -1,6 +1,6 @@
 diff --git a/deckhouse_callback_test.go b/deckhouse_callback_test.go
 new file mode 100644
-index 00000000..4b8e664f
+index 0000000..4b8e664
 --- /dev/null
 +++ b/deckhouse_callback_test.go
 @@ -0,0 +1,275 @@
@@ -280,10 +280,10 @@ index 00000000..4b8e664f
 +	}
 +}
 diff --git a/oauthproxy.go b/oauthproxy.go
-index b51ee4eb..ab87dfc8 100644
+index c6282fd..029b2d5 100644
 --- a/oauthproxy.go
 +++ b/oauthproxy.go
-@@ -41,6 +41,7 @@ import (
+@@ -42,6 +42,7 @@ import (
  	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/sessions"
  	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/upstream"
  	"github.com/oauth2-proxy/oauth2-proxy/v7/providers"
@@ -291,7 +291,7 @@ index b51ee4eb..ab87dfc8 100644
  )
  
  const (
-@@ -1088,6 +1089,10 @@ func (p *OAuthProxy) doOAuthStart(rw http.ResponseWriter, req *http.Request, ove
+@@ -1113,6 +1114,10 @@ func (p *OAuthProxy) doOAuthStart(rw http.ResponseWriter, req *http.Request, ove
  		p.ErrorPage(rw, req, http.StatusInternalServerError, err.Error())
  		return
  	}
@@ -302,9 +302,9 @@ index b51ee4eb..ab87dfc8 100644
  
  	appRedirect, err := p.appDirector.GetRedirect(req)
  	if err != nil {
-@@ -1166,6 +1171,35 @@ func (p *OAuthProxy) OAuthCallback(rw http.ResponseWriter, req *http.Request) {
- 
- 	session, err := p.redeemCode(req, csrf.GetCodeVerifier())
+@@ -1196,6 +1201,35 @@ func (p *OAuthProxy) OAuthCallback(rw http.ResponseWriter, req *http.Request) {
+ 		return
+ 	}
  	if err != nil {
 +		if isCodeRefused(err) && !csrf.Restarted() {
 +			// Dex refuses to exchange a code minted in a browser session that has
@@ -337,8 +337,8 @@ index b51ee4eb..ab87dfc8 100644
 +		}
  		logger.Errorf("Error redeeming code during OAuth2 callback: %v", err)
  		logger.PrintAuthf("", req, logger.AuthError, "Invalid authentication via OAuth2: unable to redeem the code")
- 		p.ErrorPage(rw, req, http.StatusInternalServerError, err.Error())
-@@ -1612,6 +1646,22 @@ func isNavigation(req *http.Request) bool {
+ 		p.ErrorPage(rw, req, callbackErrorStatus(err), err.Error())
+@@ -1666,6 +1700,22 @@ func isNavigation(req *http.Request) bool {
  	}
  }
  
@@ -362,7 +362,7 @@ index b51ee4eb..ab87dfc8 100644
  func (p *OAuthProxy) errorJSON(rw http.ResponseWriter, code int) {
  	rw.Header().Set("Content-Type", applicationJSON)
 diff --git a/pkg/cookies/csrf.go b/pkg/cookies/csrf.go
-index 2614f378..382529fb 100644
+index 2614f37..382529f 100644
 --- a/pkg/cookies/csrf.go
 +++ b/pkg/cookies/csrf.go
 @@ -25,6 +25,11 @@ type CSRF interface {
@@ -407,7 +407,7 @@ index 2614f378..382529fb 100644
  func (c *csrf) HashOAuthState() string {
  	return encryption.HashNonce(c.OAuthState)
 diff --git a/providers/oidc.go b/providers/oidc.go
-index dbae65de..559131bc 100644
+index 846e347..698279d 100644
 --- a/providers/oidc.go
 +++ b/providers/oidc.go
 @@ -95,7 +95,10 @@ func (p *OIDCProvider) Redeem(ctx context.Context, redirectURL, code, codeVerifi
@@ -423,7 +423,7 @@ index dbae65de..559131bc 100644
  
  	return p.createSession(ctx, token, false)
 diff --git a/providers/oidc_test.go b/providers/oidc_test.go
-index 3da9d210..fdca5bb3 100644
+index b78bd26..8a67789 100644
 --- a/providers/oidc_test.go
 +++ b/providers/oidc_test.go
 @@ -4,6 +4,7 @@ import (

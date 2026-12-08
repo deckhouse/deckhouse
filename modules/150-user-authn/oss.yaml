@@ -4,7 +4,7 @@
   logo: /images/logos/dex-icon-color.svg
   license: Apache License 2.0
   id: dex
-  version: 2.46.0
+  version: 2.46.1
 
 - name: OAuth2 Proxy
   link: https://github.com/oauth2-proxy/oauth2-proxy
@@ -12,5 +12,5 @@
   logo: https://raw.githubusercontent.com/oauth2-proxy/oauth2-proxy/master/docs/static/img/logos/OAuth2_Proxy_icon.svg
   license: MIT License
   id: oauth2-proxy
-  version: 7.15.5
+  version: 7.15.6
 

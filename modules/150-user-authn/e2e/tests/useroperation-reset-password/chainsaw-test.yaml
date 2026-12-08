@@ -73,6 +73,7 @@ spec:
               set -euo pipefail
               source ../../tests/common/scripts/lib.sh
               wait_dex_client "${NS}" e2e-authn-reset-client
+              wait_dex_config 180 '^[[:space:]]*enablePasswordDB:[[:space:]]*true$'
       cleanup:
         - description: Delete the User and the UserOperations of the test
           script:

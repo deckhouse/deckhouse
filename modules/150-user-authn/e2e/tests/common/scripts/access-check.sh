@@ -42,11 +42,11 @@ ACCESS_MARGIN="${E2E_AUTHN_CACHE_MARGIN:-30}"
 ACCESS_SERVED_TIMEOUT="${E2E_AUTHN_SERVED_TIMEOUT:-300}"
 # The titles of the pages of images/dex-authenticator/templates/error.html.
 ACCESS_PAGE_TITLE_DENIED_EN="No access to this application"
-# The Russian title of the page, in escapes: the no-cyrillic check keeps Cyrillic out of the scripts.
-ACCESS_PAGE_TITLE_DENIED_RU=$'\u041d\u0435\u0442 \u0434\u043e\u0441\u0442\u0443\u043f\u0430 \u043a \u043f\u0440\u0438\u043b\u043e\u0436\u0435\u043d\u0438\u044e'
+# The Russian title of the page, as UTF-8 bytes so the comparison also works in the C locale.
+ACCESS_PAGE_TITLE_DENIED_RU=$'\xd0\x9d\xd0\xb5\xd1\x82 \xd0\xb4\xd0\xbe\xd1\x81\xd1\x82\xd1\x83\xd0\xbf\xd0\xb0 \xd0\xba \xd0\xbf\xd1\x80\xd0\xb8\xd0\xbb\xd0\xbe\xd0\xb6\xd0\xb5\xd0\xbd\xd0\xb8\xd1\x8e'
 ACCESS_PAGE_TITLE_UNAVAILABLE_EN="Access check is temporarily unavailable"
-# The Russian title of the page, in escapes: the no-cyrillic check keeps Cyrillic out of the scripts.
-ACCESS_PAGE_TITLE_UNAVAILABLE_RU=$'\u041f\u0440\u043e\u0432\u0435\u0440\u043a\u0430 \u0434\u043e\u0441\u0442\u0443\u043f\u0430 \u0432\u0440\u0435\u043c\u0435\u043d\u043d\u043e \u043d\u0435\u0434\u043e\u0441\u0442\u0443\u043f\u043d\u0430'
+# The Russian title of the page, as UTF-8 bytes so the comparison also works in the C locale.
+ACCESS_PAGE_TITLE_UNAVAILABLE_RU=$'\xd0\x9f\xd1\x80\xd0\xbe\xd0\xb2\xd0\xb5\xd1\x80\xd0\xba\xd0\xb0 \xd0\xb4\xd0\xbe\xd1\x81\xd1\x82\xd1\x83\xd0\xbf\xd0\xb0 \xd0\xb2\xd1\x80\xd0\xb5\xd0\xbc\xd0\xb5\xd0\xbd\xd0\xbd\xd0\xbe \xd0\xbd\xd0\xb5\xd0\xb4\xd0\xbe\xd1\x81\xd1\x82\xd1\x83\xd0\xbf\xd0\xbd\xd0\xb0'
 
 # access_init <TEST_NAME> <DEXAUTHENTICATOR_NAME> sets ACC_TEST, ACC_DA, ACC_DIR and ACC_HOST (the
 # public domain of the application, kept in the state directory), and discovers Dex and the ingress
