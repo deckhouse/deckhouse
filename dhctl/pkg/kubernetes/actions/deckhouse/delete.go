@@ -25,6 +25,7 @@ import (
 	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/retry"
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -214,6 +215,63 @@ func DeleteD8StorageResources(ctx context.Context, kubeCl *client.KubernetesClie
 		return fmt.Errorf("delete %s %s: %v", cr, obj.GetName(), err)
 	}
 	dhlog.FromContext(ctx).InfoContext(ctx, fmt.Sprintf("%s/%s", obj.GetKind(), obj.GetName()))
+	return nil
+}
+
+func DeleteAllD8ALBResources(ctx context.Context, kubeCl *client.KubernetesClient) error {
+	return retry.NewLoop("Delete Deckhouse ALB CRs", 45, 5*time.Second).WithShowError(false).RunContext(ctx, func() error {
+		for _, gvr := range v1alpha1.D8ALBGVRs() {
+			if err := deleteD8ALBResourcesByGVR(ctx, kubeCl, gvr); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	})
+}
+
+func deleteD8ALBResourcesByGVR(ctx context.Context, kubeCl *client.KubernetesClient, gvr schema.GroupVersionResource) error {
+	listCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	list, err := kubeCl.Dynamic().Resource(gvr).Namespace(metav1.NamespaceAll).List(listCtx, metav1.ListOptions{})
+	if err != nil {
+		if errors.IsNotFound(err) || meta.IsNoMatchError(err) {
+			dhlog.FromContext(ctx).InfoContext(ctx, fmt.Sprintf("Resources kind of %s not found, skipping...", gvr))
+			return nil
+		}
+
+		return fmt.Errorf("get %s: %w", gvr, err)
+	}
+
+	for _, obj := range list.Items {
+		if err := deleteD8ALBResource(ctx, kubeCl, gvr, obj); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func deleteD8ALBResource(ctx context.Context, kubeCl *client.KubernetesClient, gvr schema.GroupVersionResource, obj unstructured.Unstructured) error {
+	delCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	err := kubeCl.Dynamic().Resource(gvr).Namespace(obj.GetNamespace()).Delete(delCtx, obj.GetName(), metav1.DeleteOptions{})
+	if err != nil {
+		if errors.IsNotFound(err) {
+			return nil
+		}
+
+		return fmt.Errorf("delete %s %s: %w", gvr, obj.GetName(), err)
+	}
+
+	if obj.GetNamespace() != "" {
+		dhlog.FromContext(ctx).InfoContext(ctx, fmt.Sprintf("%s/%s/%s", obj.GetKind(), obj.GetNamespace(), obj.GetName()))
+	} else {
+		dhlog.FromContext(ctx).InfoContext(ctx, fmt.Sprintf("%s/%s", obj.GetKind(), obj.GetName()))
+	}
+
 	return nil
 }
 

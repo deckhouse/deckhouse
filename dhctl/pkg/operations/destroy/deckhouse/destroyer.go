@@ -177,6 +177,12 @@ func (d *Destroyer) deleteEntities(ctx context.Context, kubeCl *client.Kubernete
 		return err
 	}
 
+	// ALB gateway-controller stays running after Deckhouse deletion and recreates owned LoadBalancer Services until its CRs are deleted.
+	err = deckhouse.DeleteAllD8ALBResources(ctx, kubeCl)
+	if err != nil {
+		return err
+	}
+
 	err = deckhouse.DeleteServices(ctx, kubeCl)
 	if err != nil {
 		return err

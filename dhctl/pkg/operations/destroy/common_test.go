@@ -182,6 +182,30 @@ func testAddDeckhouseStorageClass(t *testing.T, ctx context.Context, kubeCl *cli
 	}
 }
 
+func testAddDynamicResource(t *testing.T, kubeCl *client.KubernetesClient, gvr schema.GroupVersionResource, r string) testCreatedResource {
+	t.Helper()
+
+	obj := testYAMLToUnstructured(t, r)
+	name := obj.GetName()
+	ns := obj.GetNamespace()
+
+	_, err := kubeCl.Dynamic().Resource(gvr).Namespace(ns).Create(t.Context(), obj, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	return testCreatedResource{
+		name: name,
+		ns:   ns,
+		kind: obj.GetKind(),
+		getFunc: func(t *testing.T, ctx context.Context, kubeCl *client.KubernetesClient) error {
+			t.Helper()
+
+			_, err := kubeCl.Dynamic().Resource(gvr).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
+
+			return err
+		},
+	}
+}
+
 func testCreateResourcesGeneral(t *testing.T, kubeCl *client.KubernetesClient) []testCreatedResource {
 	ctx := t.Context()
 
@@ -463,6 +487,53 @@ spec:
 		createdResources = append(createdResources, testAddDeckhouseStorageClass(t, ctx, kubeCl, sc.gvr, sc.resourceYAML))
 	}
 
+	deckhouseALB := []struct {
+		gvr          schema.GroupVersionResource
+		resourceYAML string
+	}{
+		{
+			gvr: v1alpha1.ClusterALBInstanceGVR,
+			resourceYAML: `
+apiVersion: network.deckhouse.io/v1alpha1
+kind: ClusterALBInstance
+metadata:
+  name: main
+`,
+		},
+		{
+			gvr: v1alpha1.ALBInstanceGVR,
+			resourceYAML: `
+apiVersion: network.deckhouse.io/v1alpha1
+kind: ALBInstance
+metadata:
+  name: team-gw
+  namespace: test
+`,
+		},
+		{
+			gvr: v1alpha1.ClusterRadiusGatewayInstanceGVR,
+			resourceYAML: `
+apiVersion: network.deckhouse.io/v1alpha1
+kind: ClusterRadiusGatewayInstance
+metadata:
+  name: radius
+`,
+		},
+		{
+			gvr: v1alpha1.ClusterDiameterGatewayInstanceGVR,
+			resourceYAML: `
+apiVersion: network.deckhouse.io/v1alpha1
+kind: ClusterDiameterGatewayInstance
+metadata:
+  name: diameter
+`,
+		},
+	}
+
+	for _, alb := range deckhouseALB {
+		createdResources = append(createdResources, testAddDynamicResource(t, kubeCl, alb.gvr, alb.resourceYAML))
+	}
+
 	scDefault := storagev1.StorageClass{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: "default",
@@ -681,6 +752,7 @@ func testCreateFakeKubeClient() *client.KubernetesClient {
 
 	apisToAdd := []apis.ListKindToGVR{
 		v1alpha1.D8StoragesListsGVRs(),
+		v1alpha1.D8ALBListsGVRs(),
 		capi.ListsGVRs(),
 		sapcloud.ListsGVRs(),
 	}

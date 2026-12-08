@@ -21,12 +21,18 @@ import (
 
 	"github.com/stretchr/testify/require"
 	v1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	fakediscovery "k8s.io/client-go/discovery/fake"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/apis/capi"
+	"github.com/deckhouse/deckhouse/dhctl/pkg/apis/deckhouse/v1alpha1"
 	sapcloud "github.com/deckhouse/deckhouse/dhctl/pkg/apis/sapcloudio/v1alpha1"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/kubernetes/client"
 )
@@ -292,4 +298,121 @@ func newCAPICluster(name, infrastructureKind string) *unstructured.Unstructured 
 			},
 		},
 	}}
+}
+
+func TestDeleteAllD8ALBResources(t *testing.T) {
+	newALBClient := func(t *testing.T) *client.KubernetesClient {
+		t.Helper()
+
+		kinds := make(map[schema.GroupVersionResource]string)
+		for listKind, gvr := range v1alpha1.D8ALBListsGVRs() {
+			kinds[gvr] = listKind
+		}
+
+		return client.NewFakeKubernetesClientWithListGVR(kinds)
+	}
+
+	newALBObject := func(kind, namespace, name string) *unstructured.Unstructured {
+		metadata := map[string]any{
+			"name": name,
+		}
+		if namespace != "" {
+			metadata["namespace"] = namespace
+		}
+
+		return &unstructured.Unstructured{
+			Object: map[string]any{
+				"apiVersion": "network.deckhouse.io/v1alpha1",
+				"kind":       kind,
+				"metadata":   metadata,
+			},
+		}
+	}
+
+	t.Run("Deletes all ALB CR kinds", func(t *testing.T) {
+		ctx := t.Context()
+		fakeClient := newALBClient(t)
+
+		fixtures := []struct {
+			gvr schema.GroupVersionResource
+			obj *unstructured.Unstructured
+		}{
+			{v1alpha1.ClusterALBInstanceGVR, newALBObject("ClusterALBInstance", "", "main")},
+			{v1alpha1.ALBInstanceGVR, newALBObject("ALBInstance", "app-ns", "team-gw")},
+			{v1alpha1.ClusterRadiusGatewayInstanceGVR, newALBObject("ClusterRadiusGatewayInstance", "", "radius")},
+			{v1alpha1.ClusterDiameterGatewayInstanceGVR, newALBObject("ClusterDiameterGatewayInstance", "", "diameter")},
+		}
+
+		for _, f := range fixtures {
+			_, err := fakeClient.Dynamic().Resource(f.gvr).Namespace(f.obj.GetNamespace()).Create(ctx, f.obj, metav1.CreateOptions{})
+			require.NoError(t, err)
+		}
+
+		require.NoError(t, DeleteAllD8ALBResources(ctx, fakeClient))
+
+		for _, f := range fixtures {
+			left, err := fakeClient.Dynamic().Resource(f.gvr).Namespace(metav1.NamespaceAll).List(ctx, metav1.ListOptions{})
+			require.NoError(t, err)
+			require.Empty(t, left.Items, "expected %s to be deleted", f.gvr.Resource)
+		}
+	})
+
+	t.Run("Skips missing CRDs and deletes existing ones", func(t *testing.T) {
+		ctx := t.Context()
+		fakeClient := newALBClient(t)
+
+		clusterALB := newALBObject("ClusterALBInstance", "", "main")
+		_, err := fakeClient.Dynamic().Resource(v1alpha1.ClusterALBInstanceGVR).Create(ctx, clusterALB, metav1.CreateOptions{})
+		require.NoError(t, err)
+
+		dyn, ok := fakeClient.Dynamic().(*dynamicfake.FakeDynamicClient)
+		require.True(t, ok)
+		dyn.PrependReactor("list", "clusterradiusgatewayinstances", func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, apierrors.NewNotFound(v1alpha1.ClusterRadiusGatewayInstanceGVR.GroupResource(), "")
+		})
+		dyn.PrependReactor("list", "clusterdiametergatewayinstances", func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, &meta.NoKindMatchError{
+				GroupKind:        schema.GroupKind{Group: "network.deckhouse.io", Kind: "ClusterDiameterGatewayInstance"},
+				SearchedVersions: []string{"v1alpha1"},
+			}
+		})
+
+		require.NoError(t, DeleteAllD8ALBResources(ctx, fakeClient))
+
+		left, err := fakeClient.Dynamic().Resource(v1alpha1.ClusterALBInstanceGVR).List(ctx, metav1.ListOptions{})
+		require.NoError(t, err)
+		require.Empty(t, left.Items)
+	})
+
+	t.Run("Ignores NotFound during delete race", func(t *testing.T) {
+		ctx := t.Context()
+		fakeClient := newALBClient(t)
+
+		clusterALB := newALBObject("ClusterALBInstance", "", "main")
+		_, err := fakeClient.Dynamic().Resource(v1alpha1.ClusterALBInstanceGVR).Create(ctx, clusterALB, metav1.CreateOptions{})
+		require.NoError(t, err)
+
+		dyn, ok := fakeClient.Dynamic().(*dynamicfake.FakeDynamicClient)
+		require.True(t, ok)
+		dyn.PrependReactor("delete", "clusteralbinstances", func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, apierrors.NewNotFound(v1alpha1.ClusterALBInstanceGVR.GroupResource(), "main")
+		})
+
+		require.NoError(t, deleteD8ALBResourcesByGVR(ctx, fakeClient, v1alpha1.ClusterALBInstanceGVR))
+	})
+
+	t.Run("Returns non-NotFound errors", func(t *testing.T) {
+		ctx := t.Context()
+		fakeClient := newALBClient(t)
+
+		dyn, ok := fakeClient.Dynamic().(*dynamicfake.FakeDynamicClient)
+		require.True(t, ok)
+		dyn.PrependReactor("list", "clusteralbinstances", func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, apierrors.NewForbidden(v1alpha1.ClusterALBInstanceGVR.GroupResource(), "", nil)
+		})
+
+		err := deleteD8ALBResourcesByGVR(ctx, fakeClient, v1alpha1.ClusterALBInstanceGVR)
+		require.Error(t, err)
+		require.True(t, apierrors.IsForbidden(err))
+	})
 }
