@@ -10,9 +10,14 @@
   when the ModuleConfig is deleted, and labels or re-applies of unrelated settings are not blocked.
   At bootstrap dhctl creates this ModuleConfig before the policy exists and refuses the modes itself;
   CREATE here catches a ModuleConfig deleted and created again in a running cluster.
+
+  With Module v2 the settings live in the `deckhouse` Module, and the policy checks it instead. Deckhouse
+  itself, which moves the settings there from the ModuleConfig, is let through.
 */ -}}
 {{- if and (include "helm_lib_kind_exists" (list . "ValidatingAdmissionPolicy")) (include "helm_lib_kind_exists" (list . "ValidatingAdmissionPolicyBinding")) }}
 {{- $policyName := "deckhouse-module-registry-validation" }}
+{{- $moduleV2 := .Values.global.moduleV2Enabled | default false }}
+{{- $kind := ternary "Module" "ModuleConfig" $moduleV2 }}
 ---
 apiVersion: {{ include "helm_lib_get_api_version_by_kind" (list . "ValidatingAdmissionPolicy") }}
 kind: ValidatingAdmissionPolicy
@@ -24,12 +29,16 @@ spec:
   matchConstraints:
     resourceRules:
     - apiGroups:   ["deckhouse.io"]
-      apiVersions: ["v1alpha1"]
+      apiVersions: [{{ ternary "v1beta1" "v1alpha1" $moduleV2 | quote }}]
       operations:  ["CREATE", "UPDATE"]
-      resources:   ["moduleconfigs"]
+      resources:   [{{ ternary "modules" "moduleconfigs" $moduleV2 | quote }}]
   matchConditions:
   - name: 'deckhouse-mc'
     expression: 'object.metadata.name == "deckhouse"'
+  {{- if $moduleV2 }}
+  - name: 'exclude-deckhouse'
+    expression: 'request.userInfo.username != "system:serviceaccount:d8-system:deckhouse"'
+  {{- end }}
   validations:
   - expression: |
       !(
@@ -41,12 +50,12 @@ spec:
         )
       )
     message: >-
-      The registry modes Proxy and Local of the `deckhouse` ModuleConfig
+      The registry modes Proxy and Local of the `deckhouse` {{ $kind }}
       (`spec.settings.registry.mode`) belong to the previous implementation
       of the registry module and are not supported. Set
       `spec.settings.registry.mode` to `Unmanaged` or remove the
       `spec.settings.registry` section, and configure the registry in the
-      `registry` ModuleConfig instead: `mode: Managed` with
+      `registry` {{ $kind }} instead: `mode: Managed` with
       `primary.upstream`, and `storage.cache` for an in-cluster cache.
 ---
 apiVersion: {{ include "helm_lib_get_api_version_by_kind" (list . "ValidatingAdmissionPolicyBinding") }}

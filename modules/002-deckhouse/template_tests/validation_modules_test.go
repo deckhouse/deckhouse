@@ -26,8 +26,9 @@ import (
 
 // validation-modules.yaml holds three policies over the module updates: the update policy a
 // ModuleRelease is labeled with is chosen by Deckhouse, and an update window of the deckhouse
-// ModuleConfig or of a ModuleUpdatePolicy has to end after it starts. The expressions are evaluated
-// with admissionPolicyVerdict (admission_policy_verdict_test.go).
+// ModuleConfig or of a ModuleUpdatePolicy has to end after it starts. With Module v2 the windows
+// policies check the Module, which carries both the settings and the update policy. The expressions
+// are evaluated with admissionPolicyVerdict (admission_policy_verdict_test.go).
 
 const (
 	updatePolicyLabelPolicy      = "update-policy-label-objects.deckhouse.io"
@@ -136,6 +137,8 @@ var _ = Describe("Module :: deckhouse :: module update policies ::", func() {
 			Expect(policy(moduleConfigUpdateWindows).Field("spec.matchConstraints.resourceRules").String()).To(MatchJSON(`[
 				{"apiGroups":["deckhouse.io"],"apiVersions":["*"],"operations":["CREATE","UPDATE"],"resources":["moduleconfigs"]}
 			]`))
+			Expect(policy(moduleConfigUpdateWindows).Field("spec.matchConditions.#.name").String()).
+				To(MatchJSON(`["deckhouse-mc","windows-are-set"]`))
 			Expect(bindingActions(moduleConfigUpdateWindows)).To(MatchJSON(`["Deny","Audit"]`))
 		})
 
@@ -152,6 +155,14 @@ var _ = Describe("Module :: deckhouse :: module update policies ::", func() {
 		It("leaves the other ModuleConfigs and the deckhouse one without windows alone", func() {
 			Expect(write("console", updateWindow("22:00", "02:00"))).To(Equal(verdictSkipped))
 			Expect(write("deckhouse")).To(Equal(verdictSkipped))
+		})
+
+		It("leaves the deckhouse ModuleConfig without settings alone", func() {
+			moduleConfig := map[string]any{"metadata": map[string]any{"name": "deckhouse"}, "spec": map[string]any{"version": int64(1)}}
+			request := map[string]any{"operation": "CREATE", "userInfo": map[string]any{"username": "admin@example.com"}}
+			decision, _ := admissionPolicyVerdict(policy(moduleConfigUpdateWindows), request, nil, moduleConfig)
+			Expect(decision).To(Equal(verdictSkipped),
+				"without settings the windows condition has nothing to read, and an error there would fail the request")
 		})
 	})
 
@@ -175,6 +186,8 @@ var _ = Describe("Module :: deckhouse :: module update policies ::", func() {
 			Expect(policy(updatePolicyUpdateWindows).Field("spec.matchConstraints.resourceRules").String()).To(MatchJSON(`[
 				{"apiGroups":["deckhouse.io"],"apiVersions":["*"],"operations":["CREATE","UPDATE"],"resources":["moduleupdatepolicies"]}
 			]`))
+			Expect(policy(updatePolicyUpdateWindows).Field("spec.matchConditions.#.name").String()).
+				To(MatchJSON(`["windows-are-set"]`))
 			Expect(bindingActions(updatePolicyUpdateWindows)).To(MatchJSON(`["Deny","Audit"]`))
 		})
 
@@ -185,6 +198,70 @@ var _ = Describe("Module :: deckhouse :: module update policies ::", func() {
 
 		It("leaves a policy without windows alone", func() {
 			Expect(write()).To(Equal(verdictSkipped))
+		})
+	})
+
+	// With Module v2 the user writes the settings and the update policy of a module to its Module, and
+	// deckhouse moves them there from the ModuleConfig and the ModuleUpdatePolicy.
+	Context("the update windows of a Module with Module v2", func() {
+		BeforeEach(func() {
+			f.ValuesSet("global.moduleV2Enabled", true)
+			render()
+		})
+
+		write := func(policyName, username, name string, spec map[string]any) verdict {
+			module := map[string]any{"metadata": map[string]any{"name": name}, "spec": spec}
+			request := map[string]any{"operation": "UPDATE", "userInfo": map[string]any{"username": username}}
+			decision, _ := admissionPolicyVerdict(policy(policyName), request, module, module)
+			return decision
+		}
+
+		settingsWindows := func(windows ...map[string]any) map[string]any {
+			return map[string]any{"packageVersion": "embedded", "settings": map[string]any{"update": map[string]any{"windows": windows}}}
+		}
+
+		updateWindows := func(windows ...map[string]any) map[string]any {
+			return map[string]any{"packageVersion": "v1.2.3", "update": map[string]any{"mode": "Auto", "windows": windows}}
+		}
+
+		It("reviews the Modules written instead of the ModuleConfigs and the ModuleUpdatePolicies", func() {
+			for name, conditions := range map[string]string{
+				moduleConfigUpdateWindows: `["deckhouse-mc","exclude-deckhouse","windows-are-set"]`,
+				updatePolicyUpdateWindows: `["exclude-deckhouse","windows-are-set"]`,
+			} {
+				Expect(policy(name).Field("spec.matchConstraints.resourceRules").String()).To(MatchJSON(`[
+					{"apiGroups":["deckhouse.io"],"apiVersions":["v1beta1"],"operations":["CREATE","UPDATE"],"resources":["modules"]}
+				]`), name)
+				Expect(policy(name).Field("spec.matchConditions.#.name").String()).To(MatchJSON(conditions), name)
+				Expect(bindingActions(name)).To(MatchJSON(`["Deny","Audit"]`), name)
+			}
+		})
+
+		It("checks the windows in the settings of the deckhouse Module", func() {
+			Expect(write(moduleConfigUpdateWindows, "admin@example.com", "deckhouse", settingsWindows(updateWindow("08:00", "10:30")))).
+				To(Equal(verdictAllowed))
+			Expect(write(moduleConfigUpdateWindows, "admin@example.com", "deckhouse", settingsWindows(updateWindow("22:00", "02:00")))).
+				To(Equal(verdictDenied))
+			Expect(write(moduleConfigUpdateWindows, "admin@example.com", "console", settingsWindows(updateWindow("22:00", "02:00")))).
+				To(Equal(verdictSkipped), "the settings of another module have no update windows of Deckhouse")
+			Expect(write(moduleConfigUpdateWindows, "admin@example.com", "deckhouse", map[string]any{"packageVersion": "embedded"})).
+				To(Equal(verdictSkipped), "a Module may come without settings")
+		})
+
+		It("checks the windows of the update policy of every Module", func() {
+			Expect(write(updatePolicyUpdateWindows, "admin@example.com", "console", updateWindows(updateWindow("08:00", "10:30")))).
+				To(Equal(verdictAllowed))
+			Expect(write(updatePolicyUpdateWindows, "admin@example.com", "console", updateWindows(updateWindow("23:00", "01:00")))).
+				To(Equal(verdictDenied))
+			Expect(write(updatePolicyUpdateWindows, "admin@example.com", "console", map[string]any{"packageVersion": "v1.2.3"})).
+				To(Equal(verdictSkipped))
+		})
+
+		It("lets deckhouse move the settings and the update policies to the Modules", func() {
+			Expect(write(moduleConfigUpdateWindows, "system:serviceaccount:d8-system:deckhouse", "deckhouse", settingsWindows(updateWindow("22:00", "02:00")))).
+				To(Equal(verdictSkipped))
+			Expect(write(updatePolicyUpdateWindows, "system:serviceaccount:d8-system:deckhouse", "console", updateWindows(updateWindow("23:00", "01:00")))).
+				To(Equal(verdictSkipped))
 		})
 	})
 })

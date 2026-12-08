@@ -1,3 +1,7 @@
+{{- /* With Module v2 the user writes the module settings to the Module, and the ModuleConfig only mirrors it. */}}
+{{- $moduleV2 := .Values.global.moduleV2Enabled | default false }}
+{{- $kind := ternary "Module" "ModuleConfig" $moduleV2 }}
+{{- $resource := ternary "module" "moduleconfig" $moduleV2 -}}
 - name: d8.deckhouse.availability
   rules:
   - alert: D8DeckhouseSelfTargetDown
@@ -289,7 +293,7 @@
       plk_labels_as_annotations: "pod"
       summary: Excessive Deckhouse restarts detected.
       description: |
-        Number of restarts in the last hour: {{ $value }}.
+        Number of restarts in the last hour: {{`{{ $value }}`}}.
 
         Excessive Deckhouse restarts indicate a potential issue. Normally, Deckhouse should be up and running continuously.
 
@@ -374,15 +378,15 @@
       plk_create_group_if_not_exists__d8_deckhouse_malfunctioning: "D8DeckhouseMalfunctioning,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
       plk_grouped_by__d8_deckhouse_malfunctioning: "D8DeckhouseMalfunctioning,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
       plk_labels_as_annotations: "module,task_type,hook"
-      summary: Module queue `{{ $labels.module }}` (type `{{ $labels.task_type }}`, hook `{{ $labels.hook }}`) is hung.
+      summary: Module queue `{{`{{ $labels.module }}`}}` (type `{{`{{ $labels.task_type }}`}}`, hook `{{`{{ $labels.hook }}`}}`) is hung.
       description: |
         The module queue head has remained unchanged for more than 10 minutes.
 
         Affected queue:
 
-        - Module: `{{ $labels.module }}`
-        - Task type: `{{ $labels.task_type }}`
-        - Hook: `{{ $labels.hook }}`
+        - Module: `{{`{{ $labels.module }}`}}`
+        - Task type: `{{`{{ $labels.task_type }}`}}`
+        - Hook: `{{`{{ $labels.hook }}`}}`
 
         To investigate the issue, check the logs of the `deckhouse` controller pods:
 
@@ -406,15 +410,15 @@
       plk_create_group_if_not_exists__d8_deckhouse_malfunctioning: "D8DeckhouseMalfunctioning,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
       plk_grouped_by__d8_deckhouse_malfunctioning: "D8DeckhouseMalfunctioning,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
       plk_labels_as_annotations: "module,task_type,hook"
-      summary: Critical module queue `{{ $labels.module }}` (type `{{ $labels.task_type }}`, hook `{{ $labels.hook }}`) is hung.
+      summary: Critical module queue `{{`{{ $labels.module }}`}}` (type `{{`{{ $labels.task_type }}`}}`, hook `{{`{{ $labels.hook }}`}}`) is hung.
       description: |
         The critical module queue head has remained unchanged for more than 10 minutes.
 
         Affected queue:
 
-        - Module: `{{ $labels.module }}`
-        - Task type: `{{ $labels.task_type }}`
-        - Hook: `{{ $labels.hook }}`
+        - Module: `{{`{{ $labels.module }}`}}`
+        - Task type: `{{`{{ $labels.task_type }}`}}`
+        - Hook: `{{`{{ $labels.hook }}`}}`
 
         To investigate the issue, check the logs of the `deckhouse` controller pods:
 
@@ -437,14 +441,14 @@
       plk_create_group_if_not_exists__d8_deckhouse_malfunctioning: "D8DeckhouseMalfunctioning,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
       plk_grouped_by__d8_deckhouse_malfunctioning: "D8DeckhouseMalfunctioning,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
       plk_labels_as_annotations: "module,task_type,hook"
-      summary: Global/Parallel task `{{ $labels.task_type }}` (hook `{{ $labels.hook }}`) is hung.
+      summary: Global/Parallel task `{{`{{ $labels.task_type }}`}}` (hook `{{`{{ $labels.hook }}`}}`) is hung.
       description: |
         The global/parallel task head has remained unchanged for more than 10 minutes.
 
         Affected task:
 
-        - Task type: `{{ $labels.task_type }}`
-        - Hook: `{{ $labels.hook }}`
+        - Task type: `{{`{{ $labels.task_type }}`}}`
+        - Hook: `{{`{{ $labels.hook }}`}}`
 
         To investigate the issue, check the logs of the `deckhouse` controller pods:
 
@@ -471,9 +475,9 @@
       plk_create_group_if_not_exists__d8_deckhouse_malfunctioning: "D8DeckhouseMalfunctioning,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
       plk_grouped_by__d8_deckhouse_malfunctioning: "D8DeckhouseMalfunctioning,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
       plk_labels_as_annotations: "instance,pod"
-      summary: The `{{ $labels.hook }}` Deckhouse global hook is crashing too frequently.
+      summary: The `{{`{{ $labels.hook }}`}}` Deckhouse global hook is crashing too frequently.
       description: |
-        The `{{ $labels.hook }}` hook has failed multiple times in the last `__SCRAPE_INTERVAL_X_4__`.
+        The `{{`{{ $labels.hook }}`}}` hook has failed multiple times in the last `__SCRAPE_INTERVAL_X_4__`.
 
         To investigate the issue, check the logs by running the following command:
 
@@ -500,9 +504,9 @@
       plk_create_group_if_not_exists__d8_deckhouse_malfunctioning: "D8DeckhouseMalfunctioning,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
       plk_grouped_by__d8_deckhouse_malfunctioning: "D8DeckhouseMalfunctioning,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
       plk_labels_as_annotations: "instance,pod"
-      summary: The `{{ $labels.module }}/{{ $labels.hook }}` Deckhouse hook is crashing too frequently.
+      summary: The `{{`{{ $labels.module }}`}}/{{`{{ $labels.hook }}`}}` Deckhouse hook is crashing too frequently.
       description: |
-        The `{{ $labels.hook }}` hook of the `{{ $labels.module }}` module has failed multiple times in the last `__SCRAPE_INTERVAL_X_4__`.
+        The `{{`{{ $labels.hook }}`}}` hook of the `{{`{{ $labels.module }}`}}` module has failed multiple times in the last `__SCRAPE_INTERVAL_X_4__`.
 
         To investigate the issue, check the logs by running the following command:
 
@@ -546,7 +550,7 @@
       plk_create_group_if_not_exists__d8_deckhouse_malfunctioning: "D8DeckhouseMalfunctioning,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
       plk_grouped_by__d8_deckhouse_malfunctioning: "D8DeckhouseMalfunctioning,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
       plk_labels_as_annotations: "instance,pod"
-      summary: Deckhouse is unable to start the `{{ $labels.module }}` module.
+      summary: Deckhouse is unable to start the `{{`{{ $labels.module }}`}}` module.
       description: |
         To investigate the issue, check the logs by running the following command:
 
@@ -568,7 +572,7 @@
       plk_create_group_if_not_exists__d8_deckhouse_malfunctioning: "D8DeckhouseMalfunctioning,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
       plk_grouped_by__d8_deckhouse_malfunctioning: "D8DeckhouseMalfunctioning,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
       plk_labels_as_annotations: "instance,pod"
-      summary: Deckhouse is unable to delete the `{{ $labels.module }}` module.
+      summary: Deckhouse is unable to delete the `{{`{{ $labels.module }}`}}` module.
       description: |
         To investigate the issue, check the logs by running the following command:
 
@@ -590,7 +594,7 @@
       plk_create_group_if_not_exists__d8_deckhouse_malfunctioning: "D8DeckhouseMalfunctioning,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
       plk_grouped_by__d8_deckhouse_malfunctioning: "D8DeckhouseMalfunctioning,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
       plk_labels_as_annotations: "instance,pod"
-      summary: Deckhouse is unable to run the `{{ $labels.hook }}` global hook.
+      summary: Deckhouse is unable to run the `{{`{{ $labels.hook }}`}}` global hook.
       description: |
         To investigate the issue, check the logs by running the following command:
 
@@ -612,7 +616,7 @@
       plk_create_group_if_not_exists__d8_deckhouse_malfunctioning: "D8DeckhouseMalfunctioning,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
       plk_grouped_by__d8_deckhouse_malfunctioning: "D8DeckhouseMalfunctioning,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
       plk_labels_as_annotations: "instance,pod"
-      summary: Deckhouse is unable to run the `{{ $labels.module }}`/`{{ $labels.hook }}` module hook.
+      summary: Deckhouse is unable to run the `{{`{{ $labels.module }}`}}`/`{{`{{ $labels.hook }}`}}` module hook.
       description: |
         To investigate the issue, check the logs by running the following command:
 
@@ -676,7 +680,7 @@
     annotations:
       plk_protocol_version: "1"
       plk_markup_format: "markdown"
-      summary: Deckhouse is being updated to {{ $labels.deployingRelease }}.
+      summary: Deckhouse is being updated to {{`{{ $labels.deployingRelease }}`}}.
 
   - alert: DeckhouseUpdatingFailed
     expr: max by (version) (d8_updating_is_failed) == 1
@@ -690,7 +694,7 @@
       plk_markup_format: "markdown"
       summary: Deckhouse update has failed.
       description: |
-        The Deckhouse update to version {{ $labels.version }} has failed.
+        The Deckhouse update to version {{`{{ $labels.version }}`}} has failed.
 
         Possible reasons:
 
@@ -718,23 +722,23 @@
            d8 k -n d8-system logs -l app=deckhouse --tail=200 | grep -i release
            ```
 
-        1. Ensure that version {{ $labels.version }} of the Deckhouse image is present in the registry. If the cluster uses a mirror, the missing version has to be pulled into it first.
+        1. Ensure that version {{`{{ $labels.version }}`}} of the Deckhouse image is present in the registry. If the cluster uses a mirror, the missing version has to be pulled into it first.
 
   - alert: DeckhouseModuleUpdatingFailedBrokenSequence
     expr: max by(module, registry, actualVersion, version) (d8_module_updating_broken_sequence) > 0
     labels:
       severity_level: "4"
       tier: cluster
-      d8_module: "{{ $labels.module }}"
+      d8_module: "{{`{{ $labels.module }}`}}"
     annotations:
       plk_protocol_version: "1"
       plk_markup_format: "markdown"
       summary: Module update has failed. Updating sequence is broken.
       description: |
-        The '{{ $labels.module }}' module update has failed.
+        The '{{`{{ $labels.module }}`}}' module update has failed.
 
-        Current version: {{ $labels.actualVersion }}.
-        Desired version: {{ $labels.version }}.
+        Current version: {{`{{ $labels.actualVersion }}`}}.
+        Desired version: {{`{{ $labels.version }}`}}.
 
         Attempt to download interim releases failed. Deckhouse updates modules one minor version at a time, so every intermediate version must exist in the registry.
 
@@ -748,13 +752,13 @@
         1. Check which module releases exist and where the sequence stopped:
 
            ```bash
-           d8 k get modulereleases -l module={{ $labels.module }}
+           d8 k get modulereleases -l module={{`{{ $labels.module }}`}}
            ```
 
         1. Read the reason recorded on the release that is not deployed:
 
            ```bash
-           d8 k get modulereleases -l module={{ $labels.module }} -o custom-columns='NAME:.metadata.name,VERSION:.spec.version,PHASE:.status.phase,MESSAGE:.status.message'
+           d8 k get modulereleases -l module={{`{{ $labels.module }}`}} -o custom-columns='NAME:.metadata.name,VERSION:.spec.version,PHASE:.status.phase,MESSAGE:.status.message'
            ```
 
         1. Find the module source that serves this repo. The `registry` label above is a repo URL, not a source name:
@@ -763,38 +767,38 @@
            d8 k get modulesource -o custom-columns='NAME:.metadata.name,REPO:.spec.registry.repo'
            ```
 
-        1. Ensure that every minor version of the '{{ $labels.module }}' module image between {{ $labels.actualVersion }} and {{ $labels.version }} is available in the registry '{{ $labels.registry }}'. If the cluster uses a mirror, the missing versions have to be pulled into it first.
+        1. Ensure that every minor version of the '{{`{{ $labels.module }}`}}' module image between {{`{{ $labels.actualVersion }}`}} and {{`{{ $labels.version }}`}} is available in the registry '{{`{{ $labels.registry }}`}}'. If the cluster uses a mirror, the missing versions have to be pulled into it first.
 
   - alert: DeckhouseModuleUpdatingFailedModuleIsNotValid
     expr: max by(module, registry, version) (d8_module_updating_module_is_not_valid) > 0
     labels:
       severity_level: "4"
       tier: cluster
-      d8_module: "{{ $labels.module }}"
+      d8_module: "{{`{{ $labels.module }}`}}"
     annotations:
       plk_protocol_version: "1"
       plk_markup_format: "markdown"
       summary: Module update has failed. Module is not valid.
       description: |
-        The '{{ $labels.module }}' module update has failed.
+        The '{{`{{ $labels.module }}`}}' module update has failed.
 
-        Desired version: {{ $labels.version }}.
+        Desired version: {{`{{ $labels.version }}`}}.
 
         Possible reasons:
          - The module image is corrupted.
 
-        To resolve this issue, ensure that the {{ $labels.version }} image in the registry '{{ $labels.registry }}' is valid.
+        To resolve this issue, ensure that the {{`{{ $labels.version }}`}} image in the registry '{{`{{ $labels.registry }}`}}' is valid.
 
-        Check which versions of the '{{ $labels.module }}' module are available in the registry:
+        Check which versions of the '{{`{{ $labels.module }}`}}' module are available in the registry:
 
         ```bash
-        d8 cr ls {{ $labels.registry }}/{{ $labels.module }}/release
+        d8 cr ls {{`{{ $labels.registry }}`}}/{{`{{ $labels.module }}`}}/release
         ```
 
         For a private registry, pass the credentials from the corresponding ModuleSource:
 
         ```bash
-        d8 cr ls -u <USERNAME> -p <PASSWORD> {{ $labels.registry }}/{{ $labels.module }}/release
+        d8 cr ls -u <USERNAME> -p <PASSWORD> {{`{{ $labels.registry }}`}}/{{`{{ $labels.module }}`}}/release
         ```
 
         To get the exact error, check Deckhouse logs:
@@ -856,19 +860,19 @@
     for: 3m
     labels:
       tier: cluster
-      d8_module: "{{ $labels.module }}"
+      d8_module: "{{`{{ $labels.module }}`}}"
       severity_level: "5"
     annotations:
       plk_markup_format: markdown
       plk_protocol_version: "1"
-      summary: Module update policy not found for `{{ $labels.moduleRelease }}`.
+      summary: Module update policy not found for `{{`{{ $labels.moduleRelease }}`}}`.
       description: |
-        The module update policy for {{ $labels.moduleRelease }} is missing.
+        The module update policy for {{`{{ $labels.moduleRelease }}`}} is missing.
 
         To resolve this issue, remove the label from the module release using the following command:
 
         ```bash
-        d8 k label mr {{ $labels.moduleRelease }} modules.deckhouse.io/update-policy-
+        d8 k label mr {{`{{ $labels.moduleRelease }}`}} modules.deckhouse.io/update-policy-
         ```
 
         A new suitable policy will be detected automatically.
@@ -878,22 +882,22 @@
     for: 3m
     labels:
       tier: cluster
-      d8_module: "{{ $labels.module }}"
+      d8_module: "{{`{{ $labels.module }}`}}"
       severity_level: "5"
     annotations:
       plk_markup_format: markdown
       plk_protocol_version: "1"
-      summary: Module configuration failed for module {{ $labels.module }}.
+      summary: Module configuration failed for module {{`{{ $labels.module }}`}}.
       description: |
-        Initial config for module {{ $labels.module }} is not valid.
+        Initial config for module {{`{{ $labels.module }}`}} is not valid.
 
         You can get more details via
 
         ```bash
-        d8 k get mr -l module={{ $labels.module }}
+        d8 k get mr -l module={{`{{ $labels.module }}`}}
         ```
 
-        Provided error: {{ $labels.error }}
+        Provided error: {{`{{ $labels.error }}`}}
   - alert: DeckhouseMigratedModuleNotFound
     expr: d8_migrated_module_not_found == 1
     labels:
@@ -907,9 +911,41 @@
       plk_create_group_if_not_exists__d8_deckhouse_malfunctioning: "D8DeckhouseMalfunctioning,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
       plk_grouped_by__d8_deckhouse_malfunctioning: "D8DeckhouseMalfunctioning,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
       plk_labels_as_annotations: "module"
-      summary: Migrated module {{ $labels.module }} was not found in any ModuleSource registry.
+      {{- if $moduleV2 }}
+      summary: Migrated module {{`{{ $labels.module }}`}} has no version in the `deckhouse-modules` package repository.
       description: |
-        Module `{{ $labels.module }}` specified in DeckhouseRelease was moved to an external source and was not found in any available ModuleSource registry. DeckhouseRelease will be locked until the module becomes available in one of the configured ModuleSource registries.
+        Module `{{`{{ $labels.module }}`}}` specified in DeckhouseRelease was moved to an external source, and the `deckhouse-modules` PackageRepository has no version of it. DeckhouseRelease will be locked until a version of the module appears in this repository.
+
+        This may indicate:
+
+        - The `deckhouse-modules` PackageRepository is misconfigured.
+        - The module has not been published to the registry yet.
+        - A network issue is preventing access to the registry.
+
+        To investigate the issue, do the following:
+
+        - Check the `deckhouse-modules` PackageRepository and its conditions:
+
+          ```bash
+          d8 k get packagerepository deckhouse-modules -o yaml
+          ```
+
+        - List the versions of the module found in the repository:
+
+          ```bash
+          d8 k get modulepackageversions -l packages.deckhouse.io/repository=deckhouse-modules,packages.deckhouse.io/package={{`{{ $labels.module }}`}}
+          ```
+
+        - Check the `deckhouse` logs for more details:
+
+          ```bash
+          d8 k -n d8-system logs -f -l app=deckhouse
+          ```
+      {{- end }}
+      {{- if not $moduleV2 }}
+      summary: Migrated module {{`{{ $labels.module }}`}} was not found in any ModuleSource registry.
+      description: |
+        Module `{{`{{ $labels.module }}`}}` specified in DeckhouseRelease was moved to an external source and was not found in any available ModuleSource registry. DeckhouseRelease will be locked until the module becomes available in one of the configured ModuleSource registries.
 
         This may indicate:
 
@@ -942,6 +978,7 @@
           ```bash
           d8 k -n d8-system logs -f -l app=deckhouse
           ```
+      {{- end }}
   - alert: DeckhouseMigratedModuleNotDownloaded
     expr: d8_migrated_module_not_downloaded == 1
     for: 10m
@@ -956,9 +993,40 @@
       plk_create_group_if_not_exists__d8_deckhouse_malfunctioning: "D8DeckhouseMalfunctioning,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
       plk_grouped_by__d8_deckhouse_malfunctioning: "D8DeckhouseMalfunctioning,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
       plk_labels_as_annotations: "module"
-      summary: Migrated module {{ $labels.module }} has not been downloaded yet.
+      {{- if $moduleV2 }}
+      summary: Migrated module {{`{{ $labels.module }}`}} has no ready version in the `deckhouse-modules` package repository yet.
       description: |
-        Module `{{ $labels.module }}` specified in DeckhouseRelease was moved to an external source and is available in a ModuleSource registry, but it has not been downloaded yet (no deployed ModuleRelease exists). DeckhouseRelease will be locked until the module is downloaded.
+        Module `{{`{{ $labels.module }}`}}` specified in DeckhouseRelease was moved to an external source, and the `deckhouse-modules` PackageRepository has versions of it, but none of them is ready: their metadata is not loaded yet, or they are missing from the registry. DeckhouseRelease will be locked until a version of the module is ready.
+
+        This alert is usually temporary while Deckhouse loads the versions of the module from the registry. If the alert persists, this may indicate:
+
+        - The `deckhouse-modules` PackageRepository is misconfigured, preventing the versions from being loaded.
+        - A network issue is preventing access to the registry.
+
+        To investigate the issue, do the following:
+
+        - List the versions of the module and check whether their metadata is loaded (the `MetadataLoaded` column):
+
+          ```bash
+          d8 k get modulepackageversions -l packages.deckhouse.io/repository=deckhouse-modules,packages.deckhouse.io/package={{`{{ $labels.module }}`}}
+          ```
+
+        - Check the `deckhouse-modules` PackageRepository and its conditions:
+
+          ```bash
+          d8 k get packagerepository deckhouse-modules -o yaml
+          ```
+
+        - Check the `deckhouse` logs for more details:
+
+          ```bash
+          d8 k -n d8-system logs -f -l app=deckhouse
+          ```
+      {{- end }}
+      {{- if not $moduleV2 }}
+      summary: Migrated module {{`{{ $labels.module }}`}} has not been downloaded yet.
+      description: |
+        Module `{{`{{ $labels.module }}`}}` specified in DeckhouseRelease was moved to an external source and is available in a ModuleSource registry, but it has not been downloaded yet (no deployed ModuleRelease exists). DeckhouseRelease will be locked until the module is downloaded.
 
         This alert is usually temporary while the module source controller downloads the module from the registry. If the alert persists, this may indicate:
 
@@ -970,7 +1038,7 @@
         - Check the ModuleRelease objects for the module:
 
           ```bash
-          d8 k get mr -l module={{ $labels.module }}
+          d8 k get mr -l module={{`{{ $labels.module }}`}}
           ```
 
         - Check the configured ModuleSources:
@@ -984,6 +1052,7 @@
           ```bash
           d8 k -n d8-system logs -f -l app=deckhouse
           ```
+      {{- end }}
   - alert: D8DeckhouseModuleImageDownloadInterrupted
     expr: max by (module, version) (d8_module_image_download_interrupted) > 0
     labels:
@@ -997,9 +1066,9 @@
       plk_create_group_if_not_exists__d8_deckhouse_malfunctioning: "D8DeckhouseMalfunctioning,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
       plk_grouped_by__d8_deckhouse_malfunctioning: "D8DeckhouseMalfunctioning,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
       plk_labels_as_annotations: "module,version"
-      summary: Download of the {{ $labels.module }} module image was interrupted.
+      summary: Download of the {{`{{ $labels.module }}`}} module image was interrupted.
       description: |
-        Deckhouse Platform was downloading the image of the `{{ $labels.module }}` module, version `{{ $labels.version }}`, from the container registry to build its erofs image, and the download was interrupted. The module version isn't put on the node running Deckhouse Platform until a download completes.
+        Deckhouse Platform was downloading the image of the `{{`{{ $labels.module }}`}}` module, version `{{`{{ $labels.version }}`}}`, from the container registry to build its erofs image, and the download was interrupted. The module version isn't put on the node running Deckhouse Platform until a download completes.
 
         The download is interrupted when it doesn't finish within the registry request timeout, 2 minutes by default, or when the connection to the container registry drops. A slow connection to the container registry is the usual cause.
 
@@ -1014,20 +1083,20 @@
         1. Find the ModuleSource the module is downloaded from and the address of its container registry:
 
            ```bash
-           d8 k get module {{ $labels.module }} -o jsonpath='{.properties.source}'
+           d8 k get module {{`{{ $labels.module }}`}} -o jsonpath='{.properties.source}'
            d8 k get modulesource <SOURCE_NAME> -o jsonpath='{.spec.registry.repo}'
            ```
 
-        1. Check that the image of version `{{ $labels.version }}` is in the container registry:
+        1. Check that the image of version `{{`{{ $labels.version }}`}}` is in the container registry:
 
            ```bash
-           d8 cr ls <REGISTRY_ADDRESS>/{{ $labels.module }}
+           d8 cr ls <REGISTRY_ADDRESS>/{{`{{ $labels.module }}`}}
            ```
 
            For a private registry, pass the credentials from the ModuleSource:
 
            ```bash
-           d8 cr ls -u <USERNAME> -p <PASSWORD> <REGISTRY_ADDRESS>/{{ $labels.module }}
+           d8 cr ls -u <USERNAME> -p <PASSWORD> <REGISTRY_ADDRESS>/{{`{{ $labels.module }}`}}
            ```
 
         1. Check that the node running Deckhouse Platform reaches the container registry and downloads from it fast enough, for example, through a proxy or a firewall rule that changed.
@@ -1037,17 +1106,17 @@
     for: 3m
     labels:
       tier: cluster
-      d8_module: "{{ $labels.module }}"
+      d8_module: "{{`{{ $labels.module }}`}}"
       severity_level: "6"
     annotations:
       plk_markup_format: markdown
       plk_protocol_version: "1"
       summary: Incorrect Deckhouse Platform edition.
       description: |
-        Specify a Deckhouse Platform edition in `{{ $labels.module }}` ModuleConfig.
+        Specify a Deckhouse Platform edition in `{{`{{ $labels.module }}`}}` {{ $kind }}.
 
         ```bash
-        d8 k patch moduleconfig {{ $labels.module }} --type merge --patch '{"spec": {"settings": {"license": {"edition": "DKP_EDITION"}}}}'
+        d8 k patch {{ $resource }} {{`{{ $labels.module }}`}} --type merge --patch '{"spec": {"settings": {"license": {"edition": "DKP_EDITION"}}}}'
         ```
 
         Where `DKP_EDITION` is the edition you want to use: `CE`, `BE`, `EE`, `SE`, or `SE-plus`.
@@ -1092,32 +1161,32 @@
     annotations:
       plk_protocol_version: "1"
       plk_markup_format: "markdown"
-      summary: The `deckhouse` ModuleConfig stores the unsupported registry mode `{{ $labels.mode }}`.
+      summary: The `deckhouse` {{ $kind }} stores the unsupported registry mode `{{`{{ $labels.mode }}`}}`.
       description: |-
-        The `deckhouse` ModuleConfig has `spec.settings.registry.mode: {{ $labels.mode }}`. `Proxy` and `Local` are modes of the v1 implementation of the `registry` module, and they have no effect in Deckhouse Platform 1.78: the registry is managed by the `registry` module and configured in the `registry` ModuleConfig. These values are removed in Deckhouse Platform 1.79, and a `deckhouse` ModuleConfig that still stores one will not pass validation there.
+        The `deckhouse` {{ $kind }} has `spec.settings.registry.mode: {{`{{ $labels.mode }}`}}`. `Proxy` and `Local` are modes of the v1 implementation of the `registry` module, and they have no effect in Deckhouse Platform 1.78: the registry is managed by the `registry` module and configured in the `registry` {{ $kind }}. These values are removed in Deckhouse Platform 1.79, and a `deckhouse` {{ $kind }} that still stores one will not pass validation there.
 
         To resolve this issue, do the following before updating to Deckhouse Platform 1.79:
 
         1. Check the stored value:
 
            ```bash
-           d8 k get moduleconfig deckhouse -o jsonpath='{.spec.settings.registry}'
+           d8 k get {{ $resource }} deckhouse -o jsonpath='{.spec.settings.registry}'
            ```
 
         1. Remove the `spec.settings.registry` section:
 
            ```bash
-           d8 k patch moduleconfig deckhouse --type json -p '[{"op": "remove", "path": "/spec/settings/registry"}]'
+           d8 k patch {{ $resource }} deckhouse --type json -p '[{"op": "remove", "path": "/spec/settings/registry"}]'
            ```
 
            Alternatively, set the mode to `Unmanaged` and drop the `proxy` section, which is allowed only in `Proxy` mode:
 
            ```bash
-           d8 k patch moduleconfig deckhouse --type merge -p '{"spec": {"settings": {"registry": {"mode": "Unmanaged", "proxy": null}}}}'
+           d8 k patch {{ $resource }} deckhouse --type merge -p '{"spec": {"settings": {"registry": {"mode": "Unmanaged", "proxy": null}}}}'
            ```
 
            Both edits are accepted. Switching the mode to `Proxy` or `Local` is refused.
 
-        1. If the cluster needs what the stored mode was set for, an in-cluster registry or cache, configure it in the `registry` ModuleConfig: `mode: Managed` with `primary.upstream`, and `storage.cache` for an in-cluster cache. Removing the stored mode does not change where the cluster pulls images from, so this step is not required to resolve the alert.
+        1. If the cluster needs what the stored mode was set for, an in-cluster registry or cache, configure it in the `registry` {{ $kind }}: `mode: Managed` with `primary.upstream`, and `storage.cache` for an in-cluster cache. Removing the stored mode does not change where the cluster pulls images from, so this step is not required to resolve the alert.
 
-        If the `deckhouse` ModuleConfig is deployed from an external source (e.g. a Git repository), make the same change there so the value is not applied again.
+        If the `deckhouse` {{ $kind }} is deployed from an external source (e.g. a Git repository), make the same change there so the value is not applied again.

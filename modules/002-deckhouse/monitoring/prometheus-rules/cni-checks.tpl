@@ -1,3 +1,5 @@
+{{- /* With Module v2 the user enables and disables modules in the Module, and the ModuleConfig only mirrors it. */}}
+{{- $resource := ternary "module" "moduleconfig" (.Values.global.moduleV2Enabled | default false) -}}
 - name: d8.cni-check
   rules:
     - alert: D8CNIEnabledMoreThanOne
@@ -21,7 +23,7 @@
           1. List the CNI modules and their enabled state:
 
              ```bash
-             d8 k get moduleconfig -o custom-columns='NAME:.metadata.name,ENABLED:.spec.enabled' | grep -E 'NAME|cni-'
+             d8 k get {{ $resource }} -o custom-columns='NAME:.metadata.name,ENABLED:.spec.enabled' | grep -E 'NAME|cni-'
              ```
 
           1. Decide which CNI the cluster must keep. Check which one actually serves the nodes before disabling anything:
@@ -33,7 +35,7 @@
           1. Disable every other CNI module, one at a time:
 
              ```bash
-             d8 k patch moduleconfig <CNI_MODULE_NAME> --type=merge -p '{"spec":{"enabled":false}}'
+             d8 k patch {{ $resource }} <CNI_MODULE_NAME> --type=merge -p '{"spec":{"enabled":false}}'
              ```
 
           Changing the CNI of a running cluster disrupts pod networking. If you are unsure which CNI to keep, contact support before disabling anything.
@@ -49,7 +51,7 @@
         plk_protocol_version: "1"
         plk_create_group_if_not_exists__d8_cni_check: D8CNIMisconfiguration,tier=~tier,prometheus=deckhouse,kubernetes=~kubernetes
         plk_grouped_by__d8_cni_check: D8CNIMisconfiguration,tier=~tier,prometheus=deckhouse,kubernetes=~kubernetes
-        summary: The parameters specified in `ModuleConfig` of `{{ $labels.cni }}` do not match the ones that are actually being used in the cluster.
+        summary: The parameters specified in `ModuleConfig` of `{{`{{ $labels.cni }}`}}` do not match the ones that are actually being used in the cluster.
         description: |
           This happened because there were several sources for configuring CNI parameters in the cluster, and ModuleConfig did not have the highest priority previously.
 

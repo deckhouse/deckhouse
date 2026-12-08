@@ -30,7 +30,9 @@ import (
 // Local of the previous implementation cannot be written to the `deckhouse` ModuleConfig, whether
 // the ModuleConfig is created with them or edited to them. A value already stored is not rewritten,
 // so edits that keep it pass. The expressions are compiled out of the
-// chart template and evaluated with the harness in validation_policy_test.go.
+// chart template and evaluated with the harness in validation_policy_test.go. The harness drops the
+// Helm conditions, so it sees the exclude-deckhouse match condition the policy has only with Module v2,
+// and the kind named in the message as a placeholder.
 
 func TestRegistryModesOfThePreviousImplementationAreRefused(t *testing.T) {
 	policy := loadPolicy(t, "templates/registry/validation.yaml", "deckhouse-mc")
@@ -50,6 +52,16 @@ func TestRegistryModesOfThePreviousImplementationAreRefused(t *testing.T) {
 			object:  moduleConfig("registry", object{"mode": "Unmanaged"}),
 			want:    skipped,
 			detail:  "deckhouse-mc",
+		},
+
+		// -- exclude-deckhouse --------------------------------------------------
+		{
+			// With Module v2 deckhouse moves the settings from the ModuleConfig to the Module itself.
+			name:    "deckhouse writing the Module is not checked",
+			request: moduleRequest("CREATE", "system:serviceaccount:d8-system:deckhouse"),
+			object:  module("deckhouse", registrySettings("Proxy")),
+			want:    skipped,
+			detail:  "exclude-deckhouse",
 		},
 
 		// -- validations --------------------------------------------------------
@@ -73,7 +85,7 @@ func TestRegistryModesOfThePreviousImplementationAreRefused(t *testing.T) {
 			oldObject: moduleConfig("deckhouse", registrySettings("Unmanaged")),
 			object:    moduleConfig("deckhouse", registrySettings("Proxy")),
 			want:      denied,
-			detail:    "`registry` ModuleConfig",
+			detail:    "`mode: Managed`",
 		},
 		{
 			name:      "switching to Local is refused",
@@ -81,7 +93,15 @@ func TestRegistryModesOfThePreviousImplementationAreRefused(t *testing.T) {
 			oldObject: moduleConfig("deckhouse", registrySettings("Direct")),
 			object:    moduleConfig("deckhouse", registrySettings("Local")),
 			want:      denied,
-			detail:    "`registry` ModuleConfig",
+			detail:    "`mode: Managed`",
+		},
+		{
+			name:      "switching the Module to Proxy is refused",
+			request:   moduleRequest("UPDATE", "admin"),
+			oldObject: module("deckhouse", registrySettings("Unmanaged")),
+			object:    module("deckhouse", registrySettings("Proxy")),
+			want:      denied,
+			detail:    "previous implementation",
 		},
 		{
 			name:      "switching from Proxy to Local is refused",
@@ -252,6 +272,43 @@ var _ = Describe("Module :: deckhouse :: helm template :: registry validation po
 		Expect(decide("CREATE", nil, moduleConfig("registry", registrySettings("Proxy")))).To(Equal(verdictSkipped))
 	})
 
+	It("checks the deckhouse ModuleConfig without Module v2", func() {
+		render(func() {})
+
+		policy := f.KubernetesGlobalResource("ValidatingAdmissionPolicy", "deckhouse-module-registry-validation")
+		Expect(policy.Field("spec.matchConstraints.resourceRules").String()).To(MatchJSON(
+			`[{"apiGroups":["deckhouse.io"],"apiVersions":["v1alpha1"],"operations":["CREATE","UPDATE"],"resources":["moduleconfigs"]}]`))
+		Expect(policy.Field("spec.matchConditions.#.name").String()).To(MatchJSON(`["deckhouse-mc"]`))
+		Expect(policy.Field("spec.validations.0.message").String()).To(And(
+			ContainSubstring("of the `deckhouse` ModuleConfig ("),
+			ContainSubstring("in the `registry` ModuleConfig instead"),
+		))
+	})
+
+	It("checks the deckhouse Module with Module v2, except when deckhouse moves the settings there", func() {
+		render(func() {
+			f.ValuesSet("global.moduleV2Enabled", true)
+		})
+
+		policy := f.KubernetesGlobalResource("ValidatingAdmissionPolicy", "deckhouse-module-registry-validation")
+		Expect(policy.Field("spec.matchConstraints.resourceRules").String()).To(MatchJSON(
+			`[{"apiGroups":["deckhouse.io"],"apiVersions":["v1beta1"],"operations":["CREATE","UPDATE"],"resources":["modules"]}]`))
+		Expect(policy.Field("spec.matchConditions.#.name").String()).To(MatchJSON(`["deckhouse-mc","exclude-deckhouse"]`))
+		Expect(policy.Field("spec.validations.0.message").String()).To(And(
+			ContainSubstring("of the `deckhouse` Module ("),
+			ContainSubstring("in the `registry` Module instead"),
+		))
+
+		create := func(username string, newObject object) verdict {
+			decision, _ := admissionPolicyVerdict(policy, moduleRequest("CREATE", username), nil, newObject)
+			return decision
+		}
+		Expect(create("admin", module("deckhouse", registrySettings("Local")))).To(Equal(verdictDenied))
+		Expect(create("admin", module("deckhouse", registrySettings("Unmanaged")))).To(Equal(verdictAllowed))
+		Expect(create("system:serviceaccount:d8-system:deckhouse", module("deckhouse", registrySettings("Local")))).
+			To(Equal(verdictSkipped), "deckhouse moves the settings stored in the ModuleConfig to the Module")
+	})
+
 	It("is not rendered where the API server has no ValidatingAdmissionPolicy", func() {
 		f.ValuesSetFromYaml("global", globalValues)
 		f.ValuesSet("global.modulesImages", GetModulesImages())
@@ -292,6 +349,27 @@ func moduleConfigRequest(operation string) object {
 		"kind":      object{"group": "deckhouse.io", "version": "v1alpha1", "kind": "ModuleConfig"},
 		"userInfo": object{
 			"username": "admin",
+			"groups":   []string{"system:authenticated"},
+		},
+	}
+}
+
+// module is a Module of Module v2: it keeps the settings at the path of the ModuleConfig.
+func module(name string, settings object) object {
+	return object{
+		"apiVersion": "deckhouse.io/v1beta1",
+		"kind":       "Module",
+		"metadata":   object{"name": name},
+		"spec":       object{"packageVersion": "embedded", "settingsVersion": 1, "settings": settings},
+	}
+}
+
+func moduleRequest(operation, username string) object {
+	return object{
+		"operation": operation,
+		"kind":      object{"group": "deckhouse.io", "version": "v1beta1", "kind": "Module"},
+		"userInfo": object{
+			"username": username,
 			"groups":   []string{"system:authenticated"},
 		},
 	}

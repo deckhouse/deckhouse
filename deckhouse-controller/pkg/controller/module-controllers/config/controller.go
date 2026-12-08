@@ -44,7 +44,6 @@ import (
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/confighandler"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/module-controllers/utils"
 	d8edition "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/edition"
-	"github.com/deckhouse/deckhouse/go_lib/configtools"
 	"github.com/deckhouse/deckhouse/go_lib/configtools/conversion"
 	"github.com/deckhouse/deckhouse/go_lib/dependency/extenders"
 	"github.com/deckhouse/deckhouse/go_lib/telemetry"
@@ -82,7 +81,7 @@ func RegisterController(
 		moduleManager:    mm,
 		edition:          edition,
 		metricStorage:    ms,
-		configValidator:  configtools.NewValidator(mm, conversionsStore),
+		configValidator:  NewValidator(mm, conversionsStore),
 		exts:             exts,
 	}
 
@@ -129,7 +128,7 @@ type reconciler struct {
 	handler          *confighandler.Handler
 	moduleManager    moduleManager
 	metricStorage    metricsstorage.Storage
-	configValidator  *configtools.Validator
+	configValidator  *Validator
 	exts             extenders.IExtendersStack
 	logger           *log.Logger
 }

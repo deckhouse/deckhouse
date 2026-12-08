@@ -77,7 +77,6 @@ import (
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/envconfig"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/helpers"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
-	"github.com/deckhouse/deckhouse/go_lib/configtools"
 	"github.com/deckhouse/deckhouse/go_lib/configtools/conversion"
 	"github.com/deckhouse/deckhouse/go_lib/dependency"
 	"github.com/deckhouse/deckhouse/go_lib/dependency/extenders"
@@ -416,7 +415,7 @@ func NewDeckhouseController(
 			runtimeManager.GetClient(),
 			operator.ModuleManager,
 			pkgEngine,
-			configtools.NewValidator(operator.ModuleManager, conversionsStore),
+			moduleconfig.NewValidator(operator.ModuleManager, conversionsStore),
 			loader,
 			operator.MetricStorage,
 			config.NewSchemaStore(nil),

@@ -45,10 +45,10 @@ import (
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha2"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1beta1"
+	moduleconfig "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/module-controllers/config"
 	moduletypes "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/moduleloader/types"
 	d8edition "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/edition"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/helpers"
-	"github.com/deckhouse/deckhouse/go_lib/configtools"
 	"github.com/deckhouse/deckhouse/go_lib/configtools/conversion"
 	"github.com/deckhouse/deckhouse/go_lib/dependency/extenders/moduledependency"
 	"github.com/deckhouse/deckhouse/pkg/log"
@@ -235,13 +235,13 @@ func newTestHandler(t *testing.T, storage *fakeModuleStorage, manager *fakeModul
 func newTestHandlerWithObjects(t *testing.T, storage *fakeModuleStorage, manager *fakeModuleManager, dependencyExtender moduleDependencyExtender, allowExperimental bool, objs ...client.Object) http.Handler {
 	t.Helper()
 
-	return newTestHandlerWithValidator(t, storage, manager, dependencyExtender, allowExperimental, nil, configtools.NewValidator(nil, nil), objs...)
+	return newTestHandlerWithValidator(t, storage, manager, dependencyExtender, allowExperimental, nil, moduleconfig.NewValidator(nil, nil), objs...)
 }
 
 // newTestHandlerWithValidator is the most flexible builder: it also lets a test
 // supply the config validator, which is needed to exercise the
 // configValidator.Validate branch in the handler.
-func newTestHandlerWithValidator(t *testing.T, storage *fakeModuleStorage, manager *fakeModuleManager, dependencyExtender moduleDependencyExtender, allowExperimental bool, allowedExperimental []string, validator *configtools.Validator, objs ...client.Object) http.Handler {
+func newTestHandlerWithValidator(t *testing.T, storage *fakeModuleStorage, manager *fakeModuleManager, dependencyExtender moduleDependencyExtender, allowExperimental bool, allowedExperimental []string, validator *moduleconfig.Validator, objs ...client.Object) http.Handler {
 	t.Helper()
 
 	scheme := runtime.NewScheme()
@@ -951,7 +951,7 @@ func TestModuleConfigValidationHandler_CELTransition(t *testing.T) {
 			// conversion store is required so that validateCR / ExtractLatestSettings
 			// work correctly when spec.version > 0; nil valuesValidator skips the
 			// OpenAPI settings check — we only care about CEL here.
-			validator := configtools.NewValidator(nil, conversion.NewConversionsStore())
+			validator := moduleconfig.NewValidator(nil, conversion.NewConversionsStore())
 
 			// For UPDATE operations, a Module CR must be present in the fake client so
 			// that resolveModuleSource does not short-circuit before validateCELTransition
@@ -1001,7 +1001,7 @@ func TestExtractOldSettings_SkipsWhenNoVersion(t *testing.T) {
 	manager := &fakeModuleManager{enabled: map[string]bool{moduleName: true}}
 	dependencyExtender := moduledependency.NewIExtenderMock(t)
 
-	validator := configtools.NewValidator(nil, conversion.NewConversionsStore())
+	validator := moduleconfig.NewValidator(nil, conversion.NewConversionsStore())
 	handler := newTestHandlerWithValidator(t, storage, manager, dependencyExtender, false, nil, validator)
 
 	// old object has no spec.version and no spec.settings; ExtractLatestSettings
@@ -1030,7 +1030,7 @@ func TestConfigSchema_ReturnsNilForUnknownModule(t *testing.T) {
 	manager := &fakeModuleManager{enabled: map[string]bool{moduleName: true}}
 	dependencyExtender := moduledependency.NewIExtenderMock(t)
 
-	validator := configtools.NewValidator(nil, conversion.NewConversionsStore())
+	validator := moduleconfig.NewValidator(nil, conversion.NewConversionsStore())
 	handler := newTestHandlerWithValidator(t, storage, manager, dependencyExtender, false, nil, validator)
 
 	newCfg := newModuleConfigWithSettings(moduleName, boolPtr(true), 1, map[string]any{"bundle": "Minimal"})
@@ -1480,7 +1480,7 @@ func TestModuleConfigValidationHandler_ConfigValidation(t *testing.T) {
 
 		// a validator with a (empty) conversions store but no values validator emits
 		// a warning for a spec.version without spec.settings
-		validator := configtools.NewValidator(nil, conversion.NewConversionsStore())
+		validator := moduleconfig.NewValidator(nil, conversion.NewConversionsStore())
 		handler := newTestHandlerWithValidator(t, storage, manager, dependencyExtender, false, nil, validator, newModuleCR(moduleName, []string{"alpha"}, ""))
 
 		cfg := newModuleConfigFull(moduleName, boolPtr(true), "alpha", "")
@@ -1677,7 +1677,7 @@ func TestModuleConfigValidationHandler_Experimental(t *testing.T) {
 			}
 
 			moduleCR := newModuleCR(moduleName, []string{"alpha"}, tt.moduleCRStage)
-			handler := newTestHandlerWithValidator(t, storage, manager, dependencyExtender, tt.allowExperimental, tt.allowedExperimental, configtools.NewValidator(nil, nil), moduleCR)
+			handler := newTestHandlerWithValidator(t, storage, manager, dependencyExtender, tt.allowExperimental, tt.allowedExperimental, moduleconfig.NewValidator(nil, nil), moduleCR)
 
 			// CREATE that enables the module triggers the experimental gate
 			review := newModuleConfigAdmissionReview("CREATE", newModuleConfigFull(moduleName, boolPtr(true), "alpha", ""), nil)

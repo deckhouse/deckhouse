@@ -100,14 +100,15 @@ spec:
           && "security.deckhouse.io/heritage-bypass" in oldObject.metadata.labels
           && oldObject.metadata.labels["security.deckhouse.io/heritage-bypass"] == "delete"
         )
-    # Let non-system users tune the scan interval of a protected ModuleSource,
-    # under the same rule as the restart exemption above: the old and the new
-    # object may differ in spec.scanInterval and in nothing else.
-    - name: 'exclude-module-source-scan-interval'
+    # Let non-system users tune the scan interval of a protected ModuleSource or
+    # PackageRepository, which replaces it with Module v2, under the same rule as
+    # the restart exemption above: the old and the new object may differ in
+    # spec.scanInterval and in nothing else.
+    - name: 'exclude-scan-interval'
       expression: |
         !(
           request.operation == "UPDATE"
-          && has(request.kind) && request.kind.kind == "ModuleSource"
+          && has(request.kind) && request.kind.kind in ["ModuleSource", "PackageRepository"]
           && has(object.spec) && has(oldObject.spec)
           // the spec differs at most in scanInterval
           && object.spec.all(k, k == "scanInterval" || (k in oldObject.spec && oldObject.spec[k] == object.spec[k]))
@@ -520,7 +521,7 @@ spec:
           )
         )
       reason: Forbidden
-      messageExpression: '''Creating and updating an StorageClass with the `is-default-class` annotation is forbidden. Use `defaultClusterStorageClass` in ModuleConfig `global`'''
+      messageExpression: '''Creating and updating an StorageClass with the `is-default-class` annotation is forbidden. Use `defaultClusterStorageClass` in {{ ternary "Module" "ModuleConfig" (.Values.global.moduleV2Enabled | default false) }} `global`'''
   auditAnnotations:
     - key: 'source-user'
       valueExpression: "'User: ' + string(request.userInfo.username) + ' tries to add StorageClass with the `is-default-class` annotation'"

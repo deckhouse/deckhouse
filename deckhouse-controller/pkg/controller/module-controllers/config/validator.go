@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package configtools
+package config
 
 import (
 	"fmt"
@@ -29,7 +29,9 @@ import (
 	"github.com/deckhouse/deckhouse/go_lib/configtools/conversion"
 )
 
-// Validator is a validator for values in ModuleConfig.
+// Validator is a validator for values in ModuleConfig. It checks them against the schemas of the addon-operator
+// modules, so only this controller and the ModuleConfig webhook use it, both of them only without Module v2.
+// It goes away with them when Deckhouse drops ModuleConfig.
 type Validator struct {
 	valuesValidator  ValuesValidator
 	conversionsStore *conversion.ConversionsStore

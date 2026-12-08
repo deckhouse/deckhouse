@@ -48,6 +48,8 @@ properties:
     description: |
       Enables the experimental Module v2 controller and installs the Module v2 CRD instead of the legacy Module CRD.
 
+      After Module v2 is enabled, change this parameter only in `Module/global`: `ModuleConfig/global` then mirrors the Module and does not accept changes.
+
       The feature is experimental and not supported under the Deckhouse SLA. Use it with caution.
   prefix:
     type: string

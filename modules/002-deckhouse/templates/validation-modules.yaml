@@ -33,6 +33,8 @@ spec:
 
 ---
 {{/* Check update windows in the deckhouse ModuleConfig */}}
+{{- /* With Module v2 the settings and the update policy live in the Module, and deckhouse itself moves them there from the ModuleConfig and the ModuleUpdatePolicy. */}}
+{{- $moduleV2 := .Values.global.moduleV2Enabled | default false }}
 {{- $policyName := "mc-update-windows.deckhouse.io" }}
 apiVersion: {{ include "helm_lib_get_api_version_by_kind" (list . "ValidatingAdmissionPolicy") }}
 kind: ValidatingAdmissionPolicy
@@ -44,14 +46,19 @@ spec:
   matchConstraints:
     resourceRules:
     - apiGroups:   ["deckhouse.io"]
-      apiVersions: ["*"]
+      apiVersions: [{{ ternary "v1beta1" "*" $moduleV2 | quote }}]
       operations:  ["CREATE", "UPDATE"]
-      resources:   ["moduleconfigs"]
+      resources:   [{{ ternary "modules" "moduleconfigs" $moduleV2 | quote }}]
   matchConditions:
     - name: 'deckhouse-mc'
       expression: 'object.metadata.name == "deckhouse"'
+    {{- if $moduleV2 }}
+    - name: 'exclude-deckhouse'
+      expression: 'request.userInfo.username != "system:serviceaccount:d8-system:deckhouse"'
+    {{- end }}
     - name: 'windows-are-set'
       expression: |
+        has(object.spec.settings) &&
         has(object.spec.settings.update) &&
         has(object.spec.settings.update.windows) &&
         object.spec.settings.update.windows.size() > 0
@@ -71,7 +78,7 @@ spec:
 {{/* End deckhouse windows validation */}}
 
 ---
-{{/* Check update windows in the ModuleUpdatePolicy */}}
+{{/* Check update windows in the ModuleUpdatePolicy, or with Module v2 in every Module, whose spec.update has the same fields */}}
 {{- $policyName := "mup-update-windows.deckhouse.io" }}
 apiVersion: {{ include "helm_lib_get_api_version_by_kind" (list . "ValidatingAdmissionPolicy") }}
 kind: ValidatingAdmissionPolicy
@@ -83,10 +90,14 @@ spec:
   matchConstraints:
     resourceRules:
       - apiGroups:   ["deckhouse.io"]
-        apiVersions: ["*"]
+        apiVersions: [{{ ternary "v1beta1" "*" $moduleV2 | quote }}]
         operations:  ["CREATE", "UPDATE"]
-        resources:   ["moduleupdatepolicies"]
+        resources:   [{{ ternary "modules" "moduleupdatepolicies" $moduleV2 | quote }}]
   matchConditions:
+    {{- if $moduleV2 }}
+    - name: 'exclude-deckhouse'
+      expression: 'request.userInfo.username != "system:serviceaccount:d8-system:deckhouse"'
+    {{- end }}
     - name: 'windows-are-set'
       expression: |
         has(object.spec.update) &&

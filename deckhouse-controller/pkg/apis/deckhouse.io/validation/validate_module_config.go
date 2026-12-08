@@ -37,10 +37,10 @@ import (
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/values/schema/cel"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha2"
+	moduleconfig "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/module-controllers/config"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/module-controllers/utils"
 	d8edition "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/edition"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/helpers"
-	"github.com/deckhouse/deckhouse/go_lib/configtools"
 	metricsstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
 )
 
@@ -76,7 +76,7 @@ func moduleConfigValidationHandler(
 	moduleStorage moduleStorage,
 	metricStorage metricsstorage.Storage,
 	moduleManager moduleManager,
-	configValidator *configtools.Validator,
+	configValidator *moduleconfig.Validator,
 	setting *helpers.DeckhouseSettingsContainer,
 	dependencyExtender moduleDependencyExtender,
 	edition *d8edition.Edition,
@@ -111,7 +111,7 @@ type moduleConfigValidator struct {
 	moduleStorage      moduleStorage
 	metricStorage      metricsstorage.Storage
 	moduleManager      moduleManager
-	configValidator    *configtools.Validator
+	configValidator    *moduleconfig.Validator
 	settings           *helpers.DeckhouseSettingsContainer
 	dependencyExtender moduleDependencyExtender
 	edition            *d8edition.Edition

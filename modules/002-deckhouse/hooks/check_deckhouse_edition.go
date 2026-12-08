@@ -25,41 +25,23 @@ import (
 
 	"github.com/flant/addon-operator/pkg/module_manager/go_hook"
 	"github.com/flant/addon-operator/sdk"
-	"github.com/flant/shell-operator/pkg/kube_events_manager/types"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/deckhouse/deckhouse/pkg/log"
 )
 
 var _ = sdk.RegisterFunc(&go_hook.HookConfig{
 	OnBeforeHelm: &go_hook.OrderedConfig{Order: 10},
-	Kubernetes: []go_hook.KubernetesConfig{
-		{
-			Name:       "moduleconfigs",
-			ApiVersion: "deckhouse.io/v1alpha1",
-			Kind:       "ModuleConfig",
-			NameSelector: &types.NameSelector{
-				MatchNames: []string{"deckhouse"}, // only deckhouse module config
-			},
-			FilterFunc: applyModuleConfigFilter,
-		},
-	},
-}, handleModuleConfigWrap())
+}, handleEditionWrap())
 
 var reEditionFromPath = regexp.MustCompile(`^/deckhouse/(.+)$`)
 var allExpectedEditions = []string{"ce", "be", "ee", "se", "se-plus", "fe", "cse"}
-
-func applyModuleConfigFilter(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
-	edition, _, _ := unstructured.NestedString(obj.Object, "spec", "settings", "license", "edition")
-	return edition, nil // snapshot is a string with edition
-}
 
 func validateEdition(edition string) bool {
 	edition = strings.ToLower(edition)
 	return slices.Contains(allExpectedEditions, edition)
 }
 
-func handleModuleConfigWrap() func(_ context.Context, _ *go_hook.HookInput) error {
+func handleEditionWrap() func(_ context.Context, _ *go_hook.HookInput) error {
 	// skip check for dev
 	versionContent, readErr := os.ReadFile("/deckhouse/version")
 
@@ -113,14 +95,12 @@ func handleModuleConfigWrap() func(_ context.Context, _ *go_hook.HookInput) erro
 			input.Logger.Warn("global value global.modulesImages.registry.path does not match edition regex")
 		}
 
-		// check moduleConfig spec.settings.licence.edition
-		moduleEditions := input.Snapshots.Get("moduleconfigs") // snapshot is a string with edition
-		for _, moduleEditionSnap := range moduleEditions {
-			moduleEdition := moduleEditionSnap.String()
-			if validateEdition(moduleEdition) {
-				found = true
-				return nil
-			}
+		// check the license.edition setting, which the values carry from the deckhouse ModuleConfig, or from
+		// the deckhouse Module with Module v2
+		licenseEdition, ok := input.Values.GetOk("deckhouse.license.edition")
+		if ok && validateEdition(licenseEdition.String()) {
+			found = true
+			return nil
 		}
 
 		// if we reach this point, it means no edition was found

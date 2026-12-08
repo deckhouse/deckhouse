@@ -25,8 +25,8 @@ import (
 	. "github.com/deckhouse/deckhouse/testing/helm"
 )
 
-// Two ValidationWebhooks of webhook-handler/validating/ that check ModuleConfigs. The heritage one is
-// checked in heritage_subresources_test.go.
+// Two ValidationWebhooks of webhook-handler/validating/ that check ModuleConfigs, or the Modules with
+// Module v2. The heritage one is checked in heritage_subresources_test.go.
 
 // handlerSnapshot matches a snapshot the Python handler of a ValidationWebhook reads.
 var handlerSnapshot = regexp.MustCompile(`ctx\.snapshots\.get\(\s*"([^"]+)"`)
@@ -53,7 +53,44 @@ var _ = Describe("Module :: deckhouse :: ModuleConfig validation webhooks ::", f
 		webhook := f.KubernetesGlobalResource("ValidationWebhook", "disable-sds-drbd-module")
 		Expect(webhook.Exists()).To(BeTrue())
 		Expect(webhook.Field("validationObject.rules").String()).To(MatchJSON(moduleConfigRules))
+		Expect(webhook.Field("validationObject.matchConditions").Exists()).To(BeFalse())
 		Expect(webhook.Field("handler.python").String()).To(ContainSubstring(`mc_name == "sds-drbd"`))
+		Expect(webhook.Field("handler.python").String()).To(ContainSubstring(`'moduleconfigs.deckhouse.io "sds-drbd" is deprecated, '`))
+	})
+
+	// With Module v2 the user writes the settings to the Module, and a ModuleConfig only mirrors it.
+	Context("with Module v2", func() {
+		const moduleRules = `[{"apiGroups":["deckhouse.io"],"apiVersions":["v1beta1"],"operations":["CREATE","UPDATE"],"resources":["modules"],"scope":"Cluster"}]`
+		const excludeDeckhouse = `[{"name":"exclude-deckhouse","expression":"request.userInfo.username != \"system:serviceaccount:d8-system:deckhouse\""}]`
+
+		BeforeEach(func() {
+			f.ValuesSet("global.moduleV2Enabled", true)
+			render()
+		})
+
+		It("reviews every Module written, except by deckhouse, which moves the settings there from the ModuleConfigs", func() {
+			for _, name := range []string{"disable-sds-drbd-module", "public-domain-template"} {
+				webhook := f.KubernetesGlobalResource("ValidationWebhook", name)
+				Expect(webhook.Exists()).To(BeTrue(), name)
+				Expect(webhook.Field("validationObject.rules").String()).To(MatchJSON(moduleRules), name)
+				Expect(webhook.Field("validationObject.matchConditions").String()).To(MatchJSON(excludeDeckhouse), name)
+			}
+		})
+
+		It("names the Module in the message about the sds-drbd module", func() {
+			Expect(f.KubernetesGlobalResource("ValidationWebhook", "disable-sds-drbd-module").Field("handler.python").String()).
+				To(ContainSubstring(`'modules.deckhouse.io "sds-drbd" is deprecated, '`))
+		})
+
+		It("reads the cluster domain from the control-plane-manager Module", func() {
+			kubernetes := f.KubernetesGlobalResource("ValidationWebhook", "public-domain-template").Field("context").
+				Get(`#(name=="d8-control-plane-manager-module-config").kubernetes`)
+			Expect(kubernetes.Get("apiVersion").String()).To(Equal("deckhouse.io/v1beta1"))
+			Expect(kubernetes.Get("kind").String()).To(Equal("Module"))
+			Expect(kubernetes.Get("nameSelector.matchNames").String()).To(MatchJSON(`["control-plane-manager"]`))
+			Expect(kubernetes.Get("jqFilter").String()).To(ContainSubstring(".spec.settings.network.clusterDomain"),
+				"the Module keeps the settings at the same path as the ModuleConfig")
+		})
 	})
 
 	Context("publicDomainTemplate", func() {
@@ -63,13 +100,28 @@ var _ = Describe("Module :: deckhouse :: ModuleConfig validation webhooks ::", f
 			webhook := f.KubernetesGlobalResource("ValidationWebhook", "public-domain-template")
 			Expect(webhook.Exists()).To(BeTrue())
 			Expect(webhook.Field("validationObject.rules").String()).To(MatchJSON(moduleConfigRules))
+			Expect(webhook.Field("validationObject.matchConditions").Exists()).To(BeFalse())
 			return webhook.Field("handler.python").String()
 		}
 
 		It("compares the template with the cluster domain the cluster resolved when no configuration names one", func() {
 			f.ValuesSet("global.discovery.clusterDomain", "corp.example")
 
-			Expect(webhook()).To(ContainSubstring(`dns_domains.append("corp.example")`))
+			Expect(webhook()).To(ContainSubstring(`return ["corp.example"]`))
+		})
+
+		It("finds kube-dns ready by the phase of its Module, which the Module carries in both modes", func() {
+			handler := webhook()
+
+			kubernetes := f.KubernetesGlobalResource("ValidationWebhook", "public-domain-template").Field("context").
+				Get(`#(name=="kube-dns-module").kubernetes`)
+			Expect(kubernetes.Get("jqFilter").String()).To(ContainSubstring(`"phase": .status.phase`))
+			Expect(handler).To(ContainSubstring(`kube_dns_phase = snap.filterResult.get("phase")`))
+		})
+
+		It("refuses only a newly written template, so that a stored one keeps the other settings editable", func() {
+			Expect(webhook()).To(ContainSubstring(
+				`if ctx.review.request.operation == "UPDATE" and public_domain_template(ctx.review.request.oldObject) == template:`))
 		})
 
 		It("reads only the snapshots the webhook subscribes to", func() {

@@ -29,8 +29,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
+	moduleconfig "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/module-controllers/config"
 	moduletypes "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/moduleloader/types"
-	"github.com/deckhouse/deckhouse/go_lib/configtools"
 	"github.com/deckhouse/deckhouse/go_lib/configtools/conversion"
 	"github.com/deckhouse/deckhouse/go_lib/dependency/extenders/moduledependency"
 )
@@ -84,7 +84,7 @@ func TestModuleConfigValidationHandler_ControlPlaneManagerNetwork(t *testing.T) 
 	const moduleName = controlPlaneManagerModuleName
 
 	// spec.version=1 with settings needs a non-nil conversions store; the default panics on Get.
-	validator := configtools.NewValidator(nil, conversion.NewConversionsStore())
+	validator := moduleconfig.NewValidator(nil, conversion.NewConversionsStore())
 
 	t.Run("first write with no ClusterConfiguration is allowed", func(t *testing.T) {
 		storage, manager := networkTestHandlerDeps(t)

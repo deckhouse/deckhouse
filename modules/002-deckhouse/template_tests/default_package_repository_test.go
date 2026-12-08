@@ -61,7 +61,8 @@ var _ = Describe("Module :: deckhouse :: default package repository ::", func() 
 			To(Equal(f.KubernetesGlobalResource("ModuleSource", "deckhouse").Field("spec.registry.repo").String()))
 		Expect(repository.Field("spec.registry.dockerCfg").String()).To(Equal(f.ValuesGet("global.modulesImages.registry.dockercfg").String()))
 		Expect(repository.Field("spec.registry.scheme").String()).To(Equal("HTTPS"))
-		Expect(repository.Field("spec.scanInterval").String()).To(Equal("6h"))
+		Expect(repository.Field("spec.scanInterval").Exists()).To(BeFalse(),
+			"the controller sets the default itself, and a value rendered here would undo a user change on the next render")
 	})
 
 	It("passes the registry CA when it is set", func() {

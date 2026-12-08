@@ -990,7 +990,7 @@ alerts:
       severity: "8"
       markupFormat: markdown
     - name: D8CNIEnabledMoreThanOne
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/cni-checks.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/cni-checks.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -1024,7 +1024,7 @@ alerts:
       severity: "2"
       markupFormat: markdown
     - name: D8CNIMisconfigured
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/cni-checks.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/cni-checks.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -1180,7 +1180,7 @@ alerts:
       severity: "4"
       markupFormat: markdown
     - name: D8DeckhouseConfigInvalid
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -1219,7 +1219,7 @@ alerts:
       severity: "5"
       markupFormat: markdown
     - name: D8DeckhouseCouldNotDeleteModule
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -1234,7 +1234,7 @@ alerts:
       severity: "4"
       markupFormat: markdown
     - name: D8DeckhouseCouldNotDiscoverModules
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -1249,7 +1249,7 @@ alerts:
       severity: "4"
       markupFormat: markdown
     - name: D8DeckhouseCouldNotRunGlobalHook
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -1264,7 +1264,7 @@ alerts:
       severity: "5"
       markupFormat: markdown
     - name: D8DeckhouseCouldNotRunModule
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -1279,7 +1279,7 @@ alerts:
       severity: "4"
       markupFormat: markdown
     - name: D8DeckhouseCouldNotRunModuleHook
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -1294,7 +1294,7 @@ alerts:
       severity: "7"
       markupFormat: markdown
     - name: D8DeckhouseCustomTargetDown
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -1325,7 +1325,7 @@ alerts:
       severity: "4"
       markupFormat: markdown
     - name: D8DeckhouseDeprecatedConfigmapManagedByArgoCD
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -1338,7 +1338,7 @@ alerts:
       severity: "4"
       markupFormat: markdown
     - name: D8DeckhouseGlobalHookFailsTooOften
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -1355,7 +1355,7 @@ alerts:
       severity: "9"
       markupFormat: markdown
     - name: D8DeckhouseHasNoAccessToRegistry
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -1396,7 +1396,7 @@ alerts:
       severity: "7"
       markupFormat: markdown
     - name: D8DeckhouseIsHung
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -1455,7 +1455,7 @@ alerts:
       severity: "9"
       markupFormat: markdown
     - name: D8DeckhouseModuleHookFailsTooOften
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -1472,7 +1472,7 @@ alerts:
       severity: "9"
       markupFormat: markdown
     - name: D8DeckhouseModuleImageDownloadInterrupted
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -1514,7 +1514,7 @@ alerts:
       severity: "4"
       markupFormat: markdown
     - name: D8DeckhouseModuleUpdatePolicyNotFound
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -1533,7 +1533,7 @@ alerts:
       severity: "5"
       markupFormat: markdown
     - name: D8DeckhouseModuleValidationError
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -1552,7 +1552,7 @@ alerts:
       severity: "5"
       markupFormat: markdown
     - name: D8DeckhouseObsoleteMonitoringDeckhouseModuleConfig
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -1571,7 +1571,7 @@ alerts:
       severity: "9"
       markupFormat: markdown
     - name: D8DeckhousePodIsNotReady
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -1608,7 +1608,7 @@ alerts:
       severity: "4"
       markupFormat: markdown
     - name: D8DeckhousePodIsNotRunning
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -1645,7 +1645,7 @@ alerts:
       severity: "4"
       markupFormat: markdown
     - name: D8DeckhousePodIsRestartingTooOften
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -1664,7 +1664,7 @@ alerts:
       severity: "9"
       markupFormat: markdown
     - name: D8DeckhouseQueueIsHung
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -1687,7 +1687,7 @@ alerts:
       severity: "6"
       markupFormat: markdown
     - name: D8DeckhouseQueueIsHungCritical
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -1710,7 +1710,7 @@ alerts:
       severity: "4"
       markupFormat: markdown
     - name: D8DeckhouseQueueIsHungGlobal
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -1732,7 +1732,7 @@ alerts:
       severity: "4"
       markupFormat: markdown
     - name: D8DeckhouseRegistryModeUnsupported
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -1769,7 +1769,7 @@ alerts:
       severity: "9"
       markupFormat: markdown
     - name: D8DeckhouseSelfTargetAbsent
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -1806,7 +1806,7 @@ alerts:
       severity: "4"
       markupFormat: markdown
     - name: D8DeckhouseSelfTargetDown
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -1837,7 +1837,7 @@ alerts:
       severity: "4"
       markupFormat: markdown
     - name: D8DeckhouseWatchErrorOccurred
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -7561,7 +7561,7 @@ alerts:
       severity: "4"
       markupFormat: markdown
     - name: DeckhouseEditionNotFound
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -7599,7 +7599,7 @@ alerts:
       severity: "3"
       markupFormat: markdown
     - name: DeckhouseMigratedModuleNotDownloaded
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -7635,7 +7635,7 @@ alerts:
       severity: "6"
       markupFormat: markdown
     - name: DeckhouseMigratedModuleNotFound
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -7678,7 +7678,7 @@ alerts:
       severity: "6"
       markupFormat: markdown
     - name: DeckhouseModuleUpdatingFailedBrokenSequence
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -7721,7 +7721,7 @@ alerts:
       severity: "4"
       markupFormat: markdown
     - name: DeckhouseModuleUpdatingFailedModuleIsNotValid
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -7862,7 +7862,7 @@ alerts:
       severity: "4"
       markupFormat: markdown
     - name: DeckhouseUpdating
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce
@@ -7872,7 +7872,7 @@ alerts:
       severity: "4"
       markupFormat: markdown
     - name: DeckhouseUpdatingFailed
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.yaml
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/deckhouse.tpl
       moduleUrl: 002-deckhouse
       module: deckhouse
       edition: ce

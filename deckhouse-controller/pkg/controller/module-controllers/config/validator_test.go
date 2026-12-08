@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package configtools
+package config
 
 import (
 	"context"
@@ -261,7 +261,8 @@ spec:
 			g := NewWithT(t)
 
 			const magic = 10
-			var kubeConfigManager = NewKubeConfigManagerMock(t).KubeConfigEventChMock.
+			// The module manager reads the channel asynchronously, so a subtest may end before it does.
+			var kubeConfigManager = NewKubeConfigManagerMock(t).KubeConfigEventChMock.Optional().
 				Return(make(chan config.KubeConfigEvent, magic))
 
 			mmc := &module_manager.ModuleManagerConfig{

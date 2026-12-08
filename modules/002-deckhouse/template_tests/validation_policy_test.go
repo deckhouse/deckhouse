@@ -287,14 +287,14 @@ func TestLabelObjectsPolicy(t *testing.T) {
 			want:      denied,
 		},
 
-		// -- exclude-module-source-scan-interval ------------------------------
+		// -- exclude-scan-interval -------------------------------------------
 		{
 			name:      "a scan interval change is allowed",
 			request:   moduleSourceRequest("victor"),
 			oldObject: moduleSource(nil),
 			object:    moduleSourceUpdate(func(o object) { o["spec"].(object)["scanInterval"] = "1m" }),
 			want:      skipped,
-			detail:    "exclude-module-source-scan-interval",
+			detail:    "exclude-scan-interval",
 		},
 		{
 			name:      "dropping the scan interval is allowed",
@@ -302,7 +302,7 @@ func TestLabelObjectsPolicy(t *testing.T) {
 			oldObject: moduleSource(nil),
 			object:    moduleSourceUpdate(func(o object) { delete(o["spec"].(object), "scanInterval") }),
 			want:      skipped,
-			detail:    "exclude-module-source-scan-interval",
+			detail:    "exclude-scan-interval",
 		},
 		{
 			name:      "a scan interval change may not smuggle a release channel",
@@ -341,6 +341,25 @@ func TestLabelObjectsPolicy(t *testing.T) {
 			oldObject: moduleSource(nil),
 			object:    moduleSourceUpdate(func(o object) { o["spec"].(object)["releaseChannel"] = "alpha" }),
 			want:      denied,
+		},
+		{
+			// With Module v2 the modules come from the deckhouse-modules PackageRepository.
+			name:      "a scan interval change of a PackageRepository is allowed",
+			request:   packageRepositoryRequest("victor"),
+			oldObject: packageRepository(nil),
+			object:    packageRepositoryUpdate(func(o object) { o["spec"].(object)["scanInterval"] = "1h" }),
+			want:      skipped,
+			detail:    "exclude-scan-interval",
+		},
+		{
+			name:      "a scan interval change of a PackageRepository may not smuggle a registry",
+			request:   packageRepositoryRequest("victor"),
+			oldObject: packageRepository(nil),
+			object: packageRepositoryUpdate(func(o object) {
+				o["spec"].(object)["scanInterval"] = "1h"
+				o["spec"].(object)["registry"].(object)["repo"] = "evil.example.com/modules"
+			}),
+			want: denied,
 		},
 
 		// -- exclude-application-credentials --------------------------------
@@ -707,12 +726,41 @@ func moduleSource(mutate func(o object)) object {
 	return o
 }
 
-// updated and moduleSourceUpdate mimic what the API server hands to admission:
+func packageRepository(mutate func(o object)) object {
+	o := object{
+		"apiVersion": "deckhouse.io/v1alpha1",
+		"kind":       "PackageRepository",
+		"metadata": object{
+			"name":            "deckhouse-modules",
+			"generation":      int64(2),
+			"resourceVersion": "2001",
+			"managedFields":   []any{object{"manager": "deckhouse"}},
+			"labels":          object{"heritage": "deckhouse"},
+		},
+		"spec": object{
+			"scanInterval": "6h",
+			"registry": object{
+				"repo":   "registry.deckhouse.io/deckhouse/ee/modules",
+				"scheme": "HTTPS",
+			},
+		},
+	}
+	if mutate != nil {
+		mutate(o)
+	}
+	return o
+}
+
+// updated, moduleSourceUpdate and packageRepositoryUpdate mimic what the API server hands to admission:
 // the metadata fields it bumps itself differ, everything else is up to the request.
 func updated(mutate func(o object)) object { return serverSideBump(deployment(nil), mutate) }
 
 func moduleSourceUpdate(mutate func(o object)) object {
 	return serverSideBump(moduleSource(nil), mutate)
+}
+
+func packageRepositoryUpdate(mutate func(o object)) object {
+	return serverSideBump(packageRepository(nil), mutate)
 }
 
 func serverSideBump(o object, mutate func(o object)) object {
@@ -746,6 +794,9 @@ func deleteRequest(kind, username string, groups ...string) object {
 }
 func moduleSourceRequest(username string, groups ...string) object {
 	return admissionRequest("UPDATE", "ModuleSource", username, groups)
+}
+func packageRepositoryRequest(username string, groups ...string) object {
+	return admissionRequest("UPDATE", "PackageRepository", username, groups)
 }
 
 func admissionRequest(operation, kind, username string, groups []string) object {

@@ -1,3 +1,5 @@
+{{- /* With Module v2 the settings live in the Module, and deckhouse itself moves them there from the ModuleConfig. */}}
+{{- $moduleV2 := .Values.global.moduleV2Enabled | default false }}
 ---
 apiVersion: deckhouse.io/v1alpha1
 kind: ValidationWebhook
@@ -7,11 +9,16 @@ metadata:
 validationObject:
   name: disable-sds-drbd-module.deckhouse.io
   group: main
+  {{- if $moduleV2 }}
+  matchConditions:
+  - name: "exclude-deckhouse"
+    expression: 'request.userInfo.username != "system:serviceaccount:d8-system:deckhouse"'
+  {{- end }}
   rules:
   - apiGroups:   ["deckhouse.io"]
-    apiVersions: ["*"]
+    apiVersions: [{{ ternary "v1beta1" "*" $moduleV2 | quote }}]
     operations:  ["CREATE", "UPDATE"]
-    resources:   ["moduleconfigs"]
+    resources:   [{{ ternary "modules" "moduleconfigs" $moduleV2 | quote }}]
     scope:       "Cluster"
 handler:
   python: |
@@ -20,7 +27,7 @@ handler:
         if mc_name == "sds-drbd":
             if ctx.review.request.object.spec.get("enabled"):
                 return (
-                    'moduleconfigs.deckhouse.io "sds-drbd" is deprecated, '
+                    '{{ ternary "modules" "moduleconfigs" $moduleV2 }}.deckhouse.io "sds-drbd" is deprecated, '
                     'please use sds-replicated-volume module instead '
                     '(https://deckhouse.io/modules/sds-replicated-volume/stable/faq.html'
                     '#migrating-from-sds-drbd-module-to-sds-replicated-volume).',

@@ -1839,6 +1839,11 @@
   stageDependencies:
     install:
         - '**/*'
+- add: /ee/fe/modules/002-deckhouse/templates/flant-package-repository.yaml
+  to: /deckhouse/modules/002-deckhouse/templates/flant-package-repository.yaml
+  stageDependencies:
+    install:
+        - '**/*'
 - add: /ee/fe/modules/040-node-manager/templates/ngc-ca-certificate.yaml
   to: /deckhouse/modules/040-node-manager/templates/ngc-ca-certificate.yaml
   stageDependencies:

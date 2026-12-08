@@ -1,3 +1,5 @@
+{{- /* With Module v2 the settings live in the Module, and deckhouse itself moves them there from the ModuleConfig. */}}
+{{- $moduleV2 := .Values.global.moduleV2Enabled | default false }}
 ---
 apiVersion: deckhouse.io/v1alpha1
 kind: ValidationWebhook
@@ -7,11 +9,16 @@ metadata:
 validationObject:
   name: publicdomaintemplate-policy.deckhouse.io
   group: main
+  {{- if $moduleV2 }}
+  matchConditions:
+  - name: "exclude-deckhouse"
+    expression: 'request.userInfo.username != "system:serviceaccount:d8-system:deckhouse"'
+  {{- end }}
   rules:
   - apiGroups:   ["deckhouse.io"]
-    apiVersions: ["*"]
+    apiVersions: [{{ ternary "v1beta1" "*" $moduleV2 | quote }}]
     operations:  ["CREATE", "UPDATE"]
-    resources:   ["moduleconfigs"]
+    resources:   [{{ ternary "modules" "moduleconfigs" $moduleV2 | quote }}]
     scope:       "Cluster"
 context:
   - name: d8-kube-dns-cm-wh
@@ -53,12 +60,12 @@ context:
         - kube-dns
       jqFilter: |-
         {
-          "status": .status.status,
+          "phase": .status.phase,
         }
   - name: d8-control-plane-manager-module-config
     kubernetes:
-      apiVersion: deckhouse.io/v1alpha1
-      kind: ModuleConfig
+      apiVersion: {{ ternary "deckhouse.io/v1beta1" "deckhouse.io/v1alpha1" $moduleV2 }}
+      kind: {{ ternary "Module" "ModuleConfig" $moduleV2 }}
       nameSelector:
         matchNames:
         - control-plane-manager
@@ -70,57 +77,71 @@ handler:
   python: |
     import re
 
+    def corefile_domains(ctx: DotMap) -> list:
+        # The kubernetes plugin of the Corefile lists the cluster domain and its aliases before the
+        # reverse zones: "kubernetes <clusterDomain> <alias>... in-addr.arpa ip6.arpa {".
+        domains = []
+        for snap in ctx.snapshots.get("d8-kube-dns-cm-wh", []):
+            corefile = snap.filterResult.get("kube-dns-conf", "") or ""
+            for zones in re.findall(r'(?<=kubernetes )(.*?)(?=ip6\.arpa)', corefile):
+                domains.extend(zone for zone in zones.split() if zone != "in-addr.arpa")
+        return domains
+
+    def configured_domains(ctx: DotMap) -> list:
+        # clusterDomain resolves the same way everywhere: the control-plane-manager settings
+        # (its ModuleConfig, or its Module with Module v2) win, the deprecated ClusterConfiguration
+        # field is the fallback.
+        mc_domain = ""
+        for snap in ctx.snapshots.get("d8-control-plane-manager-module-config", []):
+            mc_domain = snap.filterResult.get("clusterDomain", "")
+        if mc_domain:
+            return [mc_domain]
+
+        dns_domains = []
+        for snap in ctx.snapshots.get("d8-cluster-configuration", []):
+            domain = snap.filterResult.get("clusterDomain", "")
+            if domain:
+                dns_domains.append(domain)
+        if dns_domains:
+            return dns_domains
+
+        # Neither document sets clusterDomain, so take the domain the cluster resolved:
+        # a cluster without the ClusterConfiguration Secret discovers it from CoreDNS.
+        return ["{{ .Values.global.discovery.clusterDomain }}"]
+
+    def public_domain_template(obj: DotMap) -> str:
+        template = obj.spec.settings.modules.get("publicDomainTemplate", "")
+        if not template:
+            return ""
+        return template.replace("%s.", "")
+
     def validate(ctx: DotMap) -> tuple[Optional[str], bool]:
         mc_name = ctx.review.request.object.metadata.name
         if mc_name != "global":
             return None, True
 
-        module_kube_dns_snapshots = ctx.snapshots.get("kube-dns-module", [])
-        module_status = None
-        for snap in module_kube_dns_snapshots:
-            module_status = snap.filterResult.get("status")
+        template = public_domain_template(ctx.review.request.object)
+        # Only a newly written template is refused. A template already stored passes, so that the
+        # other settings stay editable: the webhook read kube-dns readiness from a field the Module
+        # does not have and never compared the template with clusterDomainAliases before.
+        if ctx.review.request.operation == "UPDATE" and public_domain_template(ctx.review.request.oldObject) == template:
+            return None, True
 
-        if module_status == "Ready":
-            kube_dns_snapshots = ctx.snapshots.get("d8-kube-dns-cm-wh", [])
-            kube_dns_conf = ""
-            for snap in kube_dns_snapshots:
-                kube_dns_conf = snap.filterResult.get("kube-dns-conf", "")
-            dns_domains = re.findall(r'(?<=kubernetes )(.*?)(?=ip6\.arpa)', kube_dns_conf)
-        else:
-            # clusterDomain resolves the same way everywhere: ModuleConfig control-plane-manager
-            # wins, the deprecated ClusterConfiguration field is the fallback.
-            mc_snapshots = ctx.snapshots.get("d8-control-plane-manager-module-config", [])
-            mc_domain = ""
-            for snap in mc_snapshots:
-                mc_domain = snap.filterResult.get("clusterDomain", "")
-
-            dns_domains = []
-            if mc_domain:
-                dns_domains.append(mc_domain)
-            else:
-                cluster_config_snapshots = ctx.snapshots.get("d8-cluster-configuration", [])
-                for snap in cluster_config_snapshots:
-                    domain = snap.filterResult.get("clusterDomain", "")
-                    if domain:
-                        dns_domains.append(domain)
-
-            if not dns_domains:
-                # Neither document sets clusterDomain, so take the domain the cluster resolved:
-                # a cluster without the ClusterConfiguration Secret discovers it from CoreDNS.
-                dns_domains.append("{{ .Values.global.discovery.clusterDomain }}")
-
-        public_domain_template = ctx.review.request.object.spec.settings.modules.get(
-            "publicDomainTemplate", ""
-        )
-        if public_domain_template:
-            public_domain_template = public_domain_template.replace("%s.", "")
+        dns_domains = []
+        kube_dns_phase = None
+        for snap in ctx.snapshots.get("kube-dns-module", []):
+            kube_dns_phase = snap.filterResult.get("phase")
+        if kube_dns_phase == "Ready":
+            dns_domains = corefile_domains(ctx)
+        if not dns_domains:
+            dns_domains = configured_domains(ctx)
 
         for domain in dns_domains:
             domain = domain.strip()
-            if public_domain_template == domain:
+            if template == domain:
                 domain_list = " ".join(d.strip() for d in dns_domains)
                 return (
-                    f'The publicDomainTemplate "%s.{public_domain_template}" MUST NOT '
+                    f'The publicDomainTemplate "%s.{template}" MUST NOT '
                     f'match the one specified in the clusterDomain/clusterDomainAliases '
                     f'parameters of the resource: ["{domain_list}"].',
                     False

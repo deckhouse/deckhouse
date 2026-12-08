@@ -49,11 +49,33 @@ var _ = Describe("Module :: deckhouse :: monitoring ::", func() {
 		Expect(f.RenderError).ShouldNot(HaveOccurred())
 	}
 
+	// helm_lib takes the rules of the .yaml files as they are and renders the .tpl ones as templates.
 	rulesFiles := func() []string {
 		files, err := filepath.Glob("../monitoring/prometheus-rules/*.yaml")
 		Expect(err).ShouldNot(HaveOccurred())
+		templates, err := filepath.Glob("../monitoring/prometheus-rules/*.tpl")
+		Expect(err).ShouldNot(HaveOccurred())
+		files = append(files, templates...)
 		Expect(files).ToNot(BeEmpty())
 		return files
+	}
+
+	ruleName := func(file string) string {
+		return "deckhouse-" + strings.TrimSuffix(filepath.Base(file), filepath.Ext(file))
+	}
+
+	// annotations joins the summaries and descriptions of the alerts of a PrometheusRule.
+	annotations := func(name string) string {
+		rule := f.KubernetesResource("PrometheusRule", "d8-system", name)
+		Expect(rule.Exists()).To(BeTrue(), "the %s rules should be rendered", name)
+
+		var texts []string
+		for _, group := range rule.Field("spec.groups").Array() {
+			for _, alert := range group.Get("rules").Array() {
+				texts = append(texts, alert.Get("annotations.summary").String(), alert.Get("annotations.description").String())
+			}
+		}
+		return strings.Join(texts, "\n")
 	}
 
 	It("renders every dashboard of the module into its folder while prometheus is enabled", func() {
@@ -86,7 +108,7 @@ var _ = Describe("Module :: deckhouse :: monitoring ::", func() {
 		render(`["operator-prometheus-crd"]`)
 
 		for _, file := range rulesFiles() {
-			name := "deckhouse-" + strings.TrimSuffix(filepath.Base(file), ".yaml")
+			name := ruleName(file)
 			rule := f.KubernetesResource("PrometheusRule", "d8-system", name)
 			Expect(rule.Exists()).To(BeTrue(), "the rules of %s should be rendered as %s", file, name)
 			Expect(rule.Field("spec.groups").Array()).ToNot(BeEmpty(), name)
@@ -97,8 +119,32 @@ var _ = Describe("Module :: deckhouse :: monitoring ::", func() {
 		render(`["prometheus", "operator-prometheus"]`)
 
 		for _, file := range rulesFiles() {
-			name := "deckhouse-" + strings.TrimSuffix(filepath.Base(file), ".yaml")
+			name := ruleName(file)
 			Expect(f.KubernetesResource("PrometheusRule", "d8-system", name).Exists()).To(BeFalse(), name)
 		}
+	})
+
+	// With Module v2 the user changes the module settings in the Module, and a migrated module is looked for
+	// in the deckhouse-modules PackageRepository, so the instructions of the alerts follow the mode.
+	It("gives the instructions of the alerts for the Module v2 mode", func() {
+		render(`["operator-prometheus-crd"]`)
+		withoutModuleV2 := annotations("deckhouse-deckhouse") + annotations("deckhouse-cni-checks")
+
+		f.ValuesSet("global.moduleV2Enabled", true)
+		f.HelmRender()
+		Expect(f.RenderError).ShouldNot(HaveOccurred())
+		withModuleV2 := annotations("deckhouse-deckhouse") + annotations("deckhouse-cni-checks")
+
+		Expect(withoutModuleV2).To(ContainSubstring("d8 k patch moduleconfig {{ $labels.module }} --type merge"))
+		Expect(withoutModuleV2).To(ContainSubstring("d8 k patch moduleconfig deckhouse --type json"))
+		Expect(withoutModuleV2).To(ContainSubstring("d8 k patch moduleconfig <CNI_MODULE_NAME>"))
+		Expect(withoutModuleV2).To(ContainSubstring("was not found in any ModuleSource registry"))
+		Expect(withoutModuleV2).ToNot(ContainSubstring("deckhouse-modules"))
+
+		Expect(withModuleV2).To(ContainSubstring("d8 k patch module {{ $labels.module }} --type merge"))
+		Expect(withModuleV2).To(ContainSubstring("d8 k patch module deckhouse --type json"))
+		Expect(withModuleV2).To(ContainSubstring("d8 k patch module <CNI_MODULE_NAME>"))
+		Expect(withModuleV2).To(ContainSubstring("packages.deckhouse.io/package={{ $labels.module }}"))
+		Expect(withModuleV2).ToNot(ContainSubstring("ModuleSource registry"))
 	})
 })
