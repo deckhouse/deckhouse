@@ -38,7 +38,7 @@ import:
   before: install
 secrets:
 - id: GOPROXY
-  value: {{ $.GOPROXY }}
+  env: GOPROXY
 shell:
   install:
   # The version is stamped in because nothing else on a node says which agent it

@@ -65,7 +65,7 @@ mount:
 {{ include "mount points for golang builds" . }}
 secrets:
 - id: GOPROXY
-  value: {{ .GOPROXY }}
+  env: GOPROXY
 - id: DECKHOUSE_PRIVATE_REPO
   value: {{ .DECKHOUSE_PRIVATE_REPO }}
 shell:

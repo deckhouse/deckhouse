@@ -81,7 +81,7 @@ mount:
 {{ include "mount points for golang builds" . }}
 secrets:
 - id: GOPROXY
-  value: {{ .GOPROXY }}
+  env: GOPROXY
 shell:
   beforeInstall:
   - pm install git binutils
@@ -136,7 +136,7 @@ mount:
 {{- end }}
 secrets:
 - id: GOPROXY
-  value: {{ .GOPROXY }}
+  env: GOPROXY
 - id: DECKHOUSE_PRIVATE_REPO
   value: {{ .DECKHOUSE_PRIVATE_REPO }}
 - id: CI_JOB_TOKEN
@@ -229,7 +229,7 @@ import:
   before: install
 secrets:
 - id: GOPROXY
-  value: {{ .GOPROXY }}
+  env: GOPROXY
 - id: SOURCE_REPO
   value: {{ .SOURCE_REPO }}
 - id: DECKHOUSE_PRIVATE_REPO

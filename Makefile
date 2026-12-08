@@ -52,6 +52,7 @@ else ifeq ($(PLATFORM_NAME), arm64)
 	GH_ARCH = arm64
 endif
 
+GALLEON_URL = https://galleon.flant.ru
 # Set proxy for github
 ifeq ($(DISTRO_PACKAGES_PROXY),)
 	GITHUB_URL = https://github.com
@@ -146,7 +147,8 @@ bin/promtool: bin/promtool-${PROMTOOL_VERSION}/promtool
 
 bin/gator-${GATOR_VERSION}/gator:
 	mkdir -p bin/gator-${GATOR_VERSION}
-	curl -sSfL $(GITHUB_URL)/open-policy-agent/gatekeeper/releases/download/v${GATOR_VERSION}/gator-v${GATOR_VERSION}-${GOHOSTOS}-${GOHOSTARCH}.tar.gz -o - | tar zxf - -C bin/gator-${GATOR_VERSION} gator
+	# curl -sSfL $(GITHUB_URL)/open-policy-agent/gatekeeper/releases/download/v${GATOR_VERSION}/gator-v${GATOR_VERSION}-${GOHOSTOS}-${GOHOSTARCH}.tar.gz -o - | tar zxf - -C bin/gator-${GATOR_VERSION} gator
+	curl -sSfL $(GALLEON_URL)/repository/deckhouse-ssdlc-raw/gator/gator-v${GATOR_VERSION}-${GOHOSTOS}-${GOHOSTARCH}.tar.gz -o - | tar zxf - -C bin/gator-${GATOR_VERSION} gator
 
 .PHONY: bin/gator
 bin/gator: bin/gator-${GATOR_VERSION}/gator
@@ -155,7 +157,8 @@ bin/gator: bin/gator-${GATOR_VERSION}/gator
 
 bin/opa-${OPA_VERSION}/opa:
 	mkdir -p bin/opa-${OPA_VERSION}
-	curl -sSfL https://openpolicyagent.org/downloads/v${OPA_VERSION}/opa_${GOHOSTOS}_${GOHOSTARCH}_static -o bin/opa-${OPA_VERSION}/opa
+	# curl -sSfL https://openpolicyagent.org/downloads/v${OPA_VERSION}/opa_${GOHOSTOS}_${GOHOSTARCH}_static -o bin/opa-${OPA_VERSION}/opa
+	curl -sSfL $(GALLEON_URL)/repository/deckhouse-ssdlc-raw/opa/opa-v${OPA_VERSION}-${GOHOSTOS}-${GOHOSTARCH} -o bin/opa-${OPA_VERSION}/opa
 	chmod +x bin/opa-${OPA_VERSION}/opa
 
 .PHONY: bin/opa

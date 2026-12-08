@@ -97,9 +97,6 @@ build:
 
 {{- $_ := set . "SVACE_ANALYZE_SSH_USER" (env "SVACE_ANALYZE_SSH_USER" "user") }}
 
-# goproxy settings
-{{- $_ := set . "GOPROXY" (env "GOPROXY" "https://proxy.golang.org,direct") }}
-
 ---
 # render ssh-static
 {{ include "ssh_static_artifact" (dict "Images" .Images "SOURCE_REPO" .SOURCE_REPO "DistroPackagesProxy" .DistroPackagesProxy) }}
@@ -108,9 +105,9 @@ build:
 ---
 {{ include "dhctl_src_artifact" (dict "gitPrefix" .gitPrefix "Images" .Images) }}
 ---
-{{ include "dhctl_artifact" (dict "Images" .Images "GOPROXY" .GOPROXY "CI_COMMIT_TAG" .CI_COMMIT_TAG "DEFAULT_KUBERNETES_VERSION" .defaultKubernetesVersion "Env" .Env "includeImagesDigests" true "Editions" .Editions) }}
+{{ include "dhctl_artifact" (dict "Images" .Images "CI_COMMIT_TAG" .CI_COMMIT_TAG "DEFAULT_KUBERNETES_VERSION" .defaultKubernetesVersion "Env" .Env "includeImagesDigests" true "Editions" .Editions) }}
 ---
-{{ include "dhctl_artifact" (dict "Images" .Images "GOPROXY" .GOPROXY "CI_COMMIT_TAG" .CI_COMMIT_TAG "DEFAULT_KUBERNETES_VERSION" .defaultKubernetesVersion "Env" .Env "includeImagesDigests" false "Editions" .Editions) }}
+{{ include "dhctl_artifact" (dict "Images" .Images "CI_COMMIT_TAG" .CI_COMMIT_TAG "DEFAULT_KUBERNETES_VERSION" .defaultKubernetesVersion "Env" .Env "includeImagesDigests" false "Editions" .Editions) }}
 ---
 # render images and artifact from .werf
 # WARNING! new images and artifacts should be placed in .werf/werf-YOUR-MAGIC-IMAGES-GROUP.yaml

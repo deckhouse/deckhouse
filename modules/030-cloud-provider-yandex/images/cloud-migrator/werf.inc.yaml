@@ -33,7 +33,7 @@ mount:
 {{ include "mount points for golang builds" . }}
 secrets:
 - id: GOPROXY
-  value: {{ .GOPROXY }}
+  env: GOPROXY
 shell:
   setup:
   - export GOPROXY=$(cat /run/secrets/GOPROXY)

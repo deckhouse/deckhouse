@@ -44,7 +44,7 @@ import:
   before: install
 secrets:
 - id: GOPROXY
-  value: {{ .GOPROXY }}
+  env: GOPROXY
 mount:
 {{ include "mount points for golang builds" . }}
 shell:
