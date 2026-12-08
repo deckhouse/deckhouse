@@ -54,6 +54,10 @@ func Validate(cfg *registryv1alpha1.RegistryConfig) field.ErrorList {
 
 	if cfg.Spec.Primary.Upstream != nil {
 		errs = append(errs, validateUpstream(spec.Child("primary", "upstream"), cfg.Spec.Primary.Upstream)...)
+		if cfg.Spec.Mode != registryv1alpha1.ModeUnmanaged {
+			errs = append(errs, validatePrimaryPath(spec.Child("primary", "upstream", "path"),
+				cfg.Spec.Primary.Upstream.Path)...)
+		}
 	}
 	errs = append(errs, validateStorage(spec.Child("storage"), &cfg.Spec.Storage)...)
 
@@ -82,6 +86,18 @@ func validateAxes(path *field.Path, spec *registryv1alpha1.RegistryConfigSpec) f
 	}
 
 	return errs
+}
+
+// validatePrimaryPath repeats the CRD rule that requires the primary upstream to name its path. The path
+// is the repository the Deckhouse image and the images of its modules are in, and a registry has no
+// repository with an empty name, so a layout without it would leave no node able to pull.
+func validatePrimaryPath(path *field.Path, value string) field.ErrorList {
+	if strings.Trim(value, "/") == "" {
+		return field.ErrorList{field.Required(path,
+			"the repository the Deckhouse images are in, for example /deckhouse/ee; "+
+				"a registry has no repository with an empty name")}
+	}
+	return nil
 }
 
 func validateUpstream(path *field.Path, upstream *registryv1alpha1.Upstream) field.ErrorList {

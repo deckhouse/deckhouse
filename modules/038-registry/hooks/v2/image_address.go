@@ -26,6 +26,8 @@ import (
 	"github.com/flant/addon-operator/pkg/module_manager/go_hook"
 	"github.com/flant/addon-operator/sdk"
 	"github.com/flant/shell-operator/pkg/kube_events_manager/types"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	registryv1alpha1 "github.com/deckhouse/deckhouse/go_lib/registry/apis/deckhouse.io/v1alpha1"
@@ -63,6 +65,7 @@ const (
 	registryNodesSnapName = "registry-nodes"
 	allNodesSnapName      = "all-nodes"
 	currentConfigSnapName = "current-registry-config"
+	upstreamValidSnapName = "upstream-valid"
 
 	// waitingNodeExamples is how many of the nodes holding the address back are named, and no more.
 	// The decision is about all of them; the names are there so that the log line says where to look.
@@ -109,6 +112,16 @@ var _ = sdk.RegisterFunc(
 					MatchNames: []string{registryv1alpha1.SingletonName},
 				},
 				FilterFunc: filterRegistryConfigUID,
+			},
+			{
+				// Whether the controller's probe passed the configured upstream. See `switched`.
+				Name:       upstreamValidSnapName,
+				ApiVersion: registryv1alpha1.GroupVersion.String(),
+				Kind:       "RegistryConfig",
+				NameSelector: &types.NameSelector{
+					MatchNames: []string{registryv1alpha1.SingletonName},
+				},
+				FilterFunc: filterUpstreamValid,
 			},
 			{
 				// Every node, not only the masters: the address is rendered once for the
@@ -172,6 +185,19 @@ func filterRegistryConfigUID(obj *unstructured.Unstructured) (go_hook.FilterResu
 	return string(obj.GetUID()), nil
 }
 
+// filterUpstreamValid reports that UpstreamValid is True for the generation the object is at.
+func filterUpstreamValid(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
+	var config registryv1alpha1.RegistryConfig
+	if err := sdk.FromUnstructured(obj, &config); err != nil {
+		return nil, fmt.Errorf("converting the registry config: %w", err)
+	}
+
+	condition := apimeta.FindStatusCondition(config.Status.Conditions, registryv1alpha1.ConditionUpstreamValid)
+	return condition != nil &&
+		condition.Status == metav1.ConditionTrue &&
+		condition.ObservedGeneration == config.Generation, nil
+}
+
 func handleImageAddress(_ context.Context, input *go_hook.HookInput) error {
 	published, err := readImageAddressState(input)
 	if err != nil {
@@ -208,6 +234,15 @@ func publishedAddress(state imageAddressState, drain *DrainState) (string, strin
 		return "", "the module is leaving the pull path and the cluster is still moving off it"
 	}
 
+	// Not published before the controller's probe passed the upstream. On the first entry into
+	// `Managed` the controller has nothing to hold, so the nodes run on the configured upstream even
+	// when it failed, an empty or wrong path, and report it applied. Here rather than in `switched`,
+	// which the drain asks about another upstream. Once published, the address stays.
+	if !state.AlreadyPublished && !state.UpstreamValid {
+		return "", "the configured upstream has not passed the controller's probe (the UpstreamValid " +
+			"condition of RegistryConfig is not True)"
+	}
+
 	if state.switched() {
 		return registry_const.HostWithPath, ""
 	}
@@ -242,6 +277,10 @@ type imageAddressState struct {
 	// Waiting names the nodes without an applied layout of this period, sorted. The decision
 	// is that this is empty.
 	Waiting []string
+
+	// UpstreamValid reports that the controller's probe passed the configured upstream. Read by
+	// publishedAddress only; a drain asks `switched` about its own destination.
+	UpstreamValid bool
 }
 
 // switched answers whether image references may name the in-cluster registry.
@@ -324,7 +363,11 @@ func readImageAddressState(input *go_hook.HookInput) (imageAddressState, error) 
 		return imageAddressState{}, fmt.Errorf("reading the registry configuration: %w", err)
 	}
 
-	return convergence(configUID, nodes, layouts), nil
+	state := convergence(configUID, nodes, layouts)
+	if valid, err := helpers.SnapshotToSingle[bool](input, upstreamValidSnapName); err == nil {
+		state.UpstreamValid = valid
+	}
+	return state, nil
 }
 
 // convergence is how far the cluster's nodes are from resolving the in-cluster address, as of the

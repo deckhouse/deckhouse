@@ -12,6 +12,14 @@ x-deckhouse-validations:
       (has(self.primary) && has(self.primary.upstream)) ||
       (has(self.storage) && has(self.storage.cache) && self.storage.cache)
     message: "registry: a Managed registry needs a source of images: set 'primary.upstream', or enable 'storage.cache' for an air-gapped cluster."
+  # The path of a Managed upstream is the repository the Deckhouse image and the images of its
+  # modules are in, and a registry has no repository with an empty name: without it no node can
+  # pull. The schema keeps `path` optional field by field, so the rule is here.
+  - expression: |
+      !has(self.mode) || self.mode != 'Managed' ||
+      !has(self.primary) || !has(self.primary.upstream) ||
+      (has(self.primary.upstream.path) && !self.primary.upstream.path.matches('^/*$'))
+    message: "registry: 'primary.upstream.path' must not be empty with mode Managed: it names the repository the Deckhouse images are in, for example /deckhouse/ee."
   # In air-gap there is no upstream to fall back on, so cache completeness must be
   # decidable before it is safe to serve from the cache alone.
   - expression: |
@@ -90,6 +98,8 @@ properties:
             type: string
             description: |
               The repository prefix inside the registry.
+
+              It names the repository containing Deckhouse Platform images, so with `mode: Managed` it cannot be empty.
             x-examples:
               - /deckhouse/ee
           ca:

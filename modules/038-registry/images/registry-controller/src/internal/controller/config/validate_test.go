@@ -82,7 +82,7 @@ func TestValidateAcceptsEveryValidLayout(t *testing.T) {
 			spec: registryv1alpha1.RegistryConfigSpec{
 				Mode: registryv1alpha1.ModeManaged,
 				Primary: registryv1alpha1.PrimarySource{Upstream: &registryv1alpha1.Upstream{
-					Endpoint: registryv1alpha1.Endpoint{Scheme: registryv1alpha1.SchemeHTTP, Host: "registry.local:5000"},
+					Endpoint: registryv1alpha1.Endpoint{Scheme: registryv1alpha1.SchemeHTTP, Host: "registry.local:5000", Path: "/deckhouse/ee"},
 				}},
 			},
 		},
@@ -91,7 +91,7 @@ func TestValidateAcceptsEveryValidLayout(t *testing.T) {
 			spec: registryv1alpha1.RegistryConfigSpec{
 				Mode: registryv1alpha1.ModeManaged,
 				Primary: registryv1alpha1.PrimarySource{Upstream: &registryv1alpha1.Upstream{
-					Endpoint: registryv1alpha1.Endpoint{Host: "[2001:db8::1]:5000"},
+					Endpoint: registryv1alpha1.Endpoint{Host: "[2001:db8::1]:5000", Path: "/deckhouse/ee"},
 				}},
 			},
 		},
@@ -116,6 +116,7 @@ func TestValidateAcceptsEveryValidLayout(t *testing.T) {
 				Primary: registryv1alpha1.PrimarySource{Upstream: &registryv1alpha1.Upstream{
 					Endpoint: registryv1alpha1.Endpoint{
 						Host: "registry.deckhouse.io",
+						Path: "/deckhouse/ee",
 						Auth: &registryv1alpha1.Auth{Auth: "dXNlcjpwYXNz"},
 					},
 				}},
@@ -146,6 +147,26 @@ func TestValidateRejects(t *testing.T) {
 				},
 			},
 			wantErr: "only the singleton object",
+		},
+		{
+			// The path is the repository the Deckhouse images are in: without it no node can pull.
+			name: "a Managed upstream without a path",
+			cfg: newConfig(registryv1alpha1.RegistryConfigSpec{
+				Mode: registryv1alpha1.ModeManaged,
+				Primary: registryv1alpha1.PrimarySource{Upstream: &registryv1alpha1.Upstream{
+					Endpoint: registryv1alpha1.Endpoint{Host: "registry.deckhouse.io"},
+				}},
+			}),
+			wantErr: "spec.primary.upstream.path",
+		},
+		{
+			name: "a Managed upstream with a path of slashes",
+			cfg: newConfig(registryv1alpha1.RegistryConfigSpec{
+				Primary: registryv1alpha1.PrimarySource{Upstream: &registryv1alpha1.Upstream{
+					Endpoint: registryv1alpha1.Endpoint{Host: "registry.deckhouse.io", Path: "/"},
+				}},
+			}),
+			wantErr: "spec.primary.upstream.path",
 		},
 		{
 			name:    "no upstream and no cache leaves nothing to pull from",

@@ -370,7 +370,7 @@ func TestImageAddressConvergence(t *testing.T) {
 // must not protect it here, which is what the first case checks.
 func TestADrainTakesTheAddressAwayWhileItIsStillServed(t *testing.T) {
 	draining := &DrainState{Active: true, References: 3}
-	settled := imageAddressState{Configured: true, Nodes: 2, Layouts: 2, Applied: 2}
+	settled := imageAddressState{Configured: true, Nodes: 2, Layouts: 2, Applied: 2, UpstreamValid: true}
 
 	address, because := publishedAddress(imageAddressState{AlreadyPublished: true}, draining)
 	assert.Empty(t, address, "a published address is withdrawn by a drain, sticky or not")
@@ -417,7 +417,8 @@ metadata:
 		return manifests.String()
 	}
 
-	registryConfig := func(uid string) string {
+	// registryConfigProbed is the RegistryConfig with the controller's verdict on its upstream.
+	registryConfigProbed := func(uid, upstreamValid string) string {
 		return fmt.Sprintf(`
 ---
 apiVersion: deckhouse.io/v1alpha1
@@ -425,10 +426,20 @@ kind: RegistryConfig
 metadata:
   name: registry
   uid: %s
+  generation: 1
 spec:
   mode: Managed
-`, uid)
+status:
+  conditions:
+  - type: UpstreamValid
+    status: %q
+    reason: Probed
+    message: probed
+    observedGeneration: 1
+    lastTransitionTime: "2026-12-07T00:00:00Z"
+`, uid, upstreamValid)
 	}
+	registryConfig := func(uid string) string { return registryConfigProbed(uid, "True") }
 
 	// layouts are every node's RegistryNode, compiled for configUID at generation, with the agent's
 	// report of having applied observed.
@@ -516,4 +527,80 @@ status:
 			Expect(imageAddress()).To(Equal(registry_const.HostWithPath))
 		})
 	})
+
+	// The first entry into Managed with an upstream the probe refused, an empty or wrong path: the
+	// controller has nothing to hold, so the agents apply it and report so.
+	Context("once every agent has applied a layout whose upstream failed the probe", func() {
+		BeforeEach(func() {
+			f.BindingContexts.Set(f.KubeStateSet(cluster() + registryConfigProbed(current, "False") + layouts(current, 4, 4)))
+			f.RunHook()
+		})
+
+		It("does not publish the address", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(imageAddress()).To(BeEmpty())
+		})
+	})
 })
+
+// TestTheAddressWaitsForTheUpstreamToPassTheProbe: the first entry into Managed with an upstream the
+// probe refused leaves the agents applying it and reporting so; the address is not published then. A
+// published address stays, and a drain asks `switched` about its own destination, not this.
+func TestTheAddressWaitsForTheUpstreamToPassTheProbe(t *testing.T) {
+	converged := imageAddressState{Configured: true, Nodes: 2, Layouts: 2, Applied: 2}
+	assert.True(t, converged.switched(), "the convergence a drain reads does not depend on the probe")
+
+	address, because := publishedAddress(converged, nil)
+	assert.Empty(t, address)
+	assert.Contains(t, because, "has not passed the controller's probe")
+
+	converged.UpstreamValid = true
+	address, _ = publishedAddress(converged, nil)
+	assert.Equal(t, registry_const.HostWithPath, address)
+
+	address, _ = publishedAddress(imageAddressState{AlreadyPublished: true}, nil)
+	assert.Equal(t, registry_const.HostWithPath, address, "a published address was taken back")
+}
+
+// TestFilterUpstreamValid: the probe's verdict counts only for the generation it was reached for. A
+// verdict on the previous spec says nothing about the path just written.
+func TestFilterUpstreamValid(t *testing.T) {
+	object := func(generation int64, condition *metav1.Condition) *unstructured.Unstructured {
+		config := &registryv1alpha1.RegistryConfig{
+			TypeMeta:   metav1.TypeMeta{APIVersion: registryv1alpha1.GroupVersion.String(), Kind: "RegistryConfig"},
+			ObjectMeta: metav1.ObjectMeta{Name: registryv1alpha1.SingletonName, Generation: generation},
+		}
+		if condition != nil {
+			config.Status.Conditions = []metav1.Condition{*condition}
+		}
+		raw, err := runtime.DefaultUnstructuredConverter.ToUnstructured(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &unstructured.Unstructured{Object: raw}
+	}
+	valid := func(status metav1.ConditionStatus, generation int64) *metav1.Condition {
+		return &metav1.Condition{
+			Type: registryv1alpha1.ConditionUpstreamValid, Status: status, ObservedGeneration: generation,
+			Reason: "Probed", LastTransitionTime: metav1.Now(),
+		}
+	}
+
+	cases := []struct {
+		name   string
+		object *unstructured.Unstructured
+		want   bool
+	}{
+		{"passed for this generation", object(2, valid(metav1.ConditionTrue, 2)), true},
+		{"passed for the previous generation", object(3, valid(metav1.ConditionTrue, 2)), false},
+		{"failed", object(2, valid(metav1.ConditionFalse, 2)), false},
+		{"not probed yet", object(1, nil), false},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			result, err := filterUpstreamValid(test.object)
+			assert.NoError(t, err)
+			assert.Equal(t, test.want, result)
+		})
+	}
+}

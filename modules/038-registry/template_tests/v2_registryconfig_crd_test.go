@@ -138,6 +138,20 @@ storage:
 `,
 			accepted: false,
 		},
+		{
+			name: "an upstream without a path",
+			registryConfig: `
+mode: Managed
+primary:
+  upstream:
+    scheme: HTTPS
+    host: registry.deckhouse.io
+    path: ""
+storage:
+  cache: false
+`,
+			accepted: false,
+		},
 	} {
 		if row.accepted {
 			It("accepts "+row.name, func() {

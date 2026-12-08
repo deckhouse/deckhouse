@@ -66,6 +66,11 @@ spec:
                 # must be decidable before it is safe to drop the upstream.
                 - rule: 'has(self.mode) && self.mode == ''Unmanaged'' || (has(self.primary) && has(self.primary.upstream)) || (has(self.storage) && has(self.storage.source))'
                   message: "storage.source is required when primary.upstream is not set: in air-gap there is no upstream to fall back on, so cache completeness must be decidable."
+                # The path is the repository the Deckhouse images are in, and a registry has no
+                # repository with an empty name: a layout without it leaves no node able to pull.
+                - rule: 'has(self.mode) && self.mode == ''Unmanaged'' || !has(self.primary) || !has(self.primary.upstream) || (has(self.primary.upstream.path) && !self.primary.upstream.path.matches(''^/*$''))'
+                  fieldPath: .primary.upstream.path
+                  message: "primary.upstream.path is required with mode Managed: it is the repository the Deckhouse images are in, for example /deckhouse/ee."
               properties:
                 mode:
                   type: string
@@ -114,6 +119,8 @@ spec:
                           type: string
                           description: |
                             The repository prefix inside the registry.
+
+                            Required in the `Managed` mode: it is the repository containing Deckhouse Platform images.
                           x-doc-example: '/deckhouse/ee'
                         ca:
                           type: string

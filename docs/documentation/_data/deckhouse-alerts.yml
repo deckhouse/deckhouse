@@ -6432,6 +6432,11 @@ alerts:
         upstream is for — but the change has not taken effect and will not until the check
         passes.
 
+        On the first switch to `mode: Managed` there is no previous upstream to hold: the
+        nodes are laid out for the configured one, but image references stay on the
+        registry the cluster was installed with until the check passes, so workloads keep
+        pulling as before.
+
         The `outcome` label says which of three things is wrong, and they are not the same
         problem:
 

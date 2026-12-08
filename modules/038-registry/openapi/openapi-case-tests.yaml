@@ -82,6 +82,7 @@ positive:
       primary:
         upstream:
           host: registry.local:5000
+          path: /deckhouse/ee
           scheme: HTTP
       storage:
         cache: false
@@ -103,6 +104,28 @@ negative:
         source:
           bundleRef: d8-mirror-bundle
           expectedDigests: 459
+    # Managed with an upstream and no path: the path names the repository the Deckhouse images
+    # are in, and no registry has a repository with an empty name, so no node could pull.
+    - mode: Managed
+      primary:
+        upstream:
+          host: registry.deckhouse.io
+      storage:
+        cache: false
+    - mode: Managed
+      primary:
+        upstream:
+          host: registry.deckhouse.io
+          path: ""
+      storage:
+        cache: true
+    - mode: Managed
+      primary:
+        upstream:
+          host: registry.deckhouse.io
+          path: /
+      storage:
+        cache: false
     # Neither an upstream nor a cache: the nodes would have nothing to pull from.
     - mode: Managed
       storage:
@@ -119,6 +142,7 @@ negative:
       primary:
         upstream:
           host: registry.deckhouse.io
+          path: /deckhouse/ee
           mirrors:
             - host: registry-mirror.example.com
               path: /deckhouse/ee
@@ -131,6 +155,7 @@ negative:
       primary:
         upstream:
           host: registry.deckhouse.io
+          path: /deckhouse/ee
           mirrors:
             - host: registry-mirror.example.com
             - host: registry-mirror.example.com
@@ -143,6 +168,7 @@ negative:
       primary:
         upstream:
           host: registry.deckhouse.io
+          path: /deckhouse/ee
           auth:
             license: "DECKHOUSE_LICENSE_KEY"
             username: user
@@ -154,6 +180,7 @@ negative:
       primary:
         upstream:
           host: registry.deckhouse.io
+          path: /deckhouse/ee
           auth:
             username: user
       storage:
@@ -163,6 +190,7 @@ negative:
       primary:
         upstream:
           host: registry.deckhouse.io
+          path: /deckhouse/ee
           auth:
             password: password
       storage:
@@ -179,6 +207,7 @@ negative:
       primary:
         upstream:
           host: registry.deckhouse.io
+          path: /deckhouse/ee
           mirrors:
             - scheme: HTTPS
       storage:
@@ -188,6 +217,7 @@ negative:
       primary:
         upstream:
           host: https://registry.deckhouse.io
+          path: /deckhouse/ee
       storage:
         cache: false
     # A path in the host: it belongs in `path`.
@@ -202,6 +232,7 @@ negative:
       primary:
         upstream:
           host: registry.deckhouse.io
+          path: /deckhouse/ee
           mirrors:
             - host: https://registry-mirror.example.com
       storage:
@@ -211,6 +242,7 @@ negative:
       primary:
         upstream:
           host: registry.deckhouse.io
+          path: /deckhouse/ee
           scheme: FTP
       storage:
         cache: false

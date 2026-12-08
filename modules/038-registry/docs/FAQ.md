@@ -458,7 +458,8 @@ a state that is easy to miss otherwise.
   one. The `outcome` label tells the problems apart: `unreachable` — network or the registry
   itself; `auth` — usually an expired license key; `sentinel` — the registry responded and
   accepted the credentials, but does not contain the DP images (usually a wrong
-  repository path).
+  repository path). On the first switch to `mode: Managed` there is no previous upstream:
+  image references stay on the registry the cluster was installed with until the check passes.
 
 `D8RegistryUpstreamRejected`
 : A RegistryUpstream resource was not accepted, so pulls for the registry it names are not

@@ -410,6 +410,72 @@ func TestRegistryConfigTwoAxes(t *testing.T) {
 	}
 }
 
+// TestRegistryConfigPrimaryPath covers the rule that a Managed upstream names its path: the
+// repository the Deckhouse images are in. Without it the layout points every node at a repository
+// with an empty name, which no registry has.
+func TestRegistryConfigPrimaryPath(t *testing.T) {
+	s := structuralOf(t, loadCRD(t, "registryconfig.yaml"), "v1alpha1")
+
+	upstream := func(path ...string) map[string]any {
+		out := map[string]any{"scheme": "HTTPS", "host": "registry.deckhouse.io"}
+		if len(path) > 0 {
+			out["path"] = path[0]
+		}
+		return out
+	}
+	withUpstream := func(mode string, upstream map[string]any) map[string]any {
+		spec := map[string]any{
+			"primary": map[string]any{"upstream": upstream},
+			"storage": map[string]any{"cache": false},
+		}
+		if mode != "" {
+			spec["mode"] = mode
+		}
+		return spec
+	}
+
+	tests := []struct {
+		name     string
+		spec     map[string]any
+		rejected bool
+	}{
+		{name: "a path with a leading slash", spec: withUpstream("Managed", upstream("/deckhouse/ee"))},
+		{name: "a path without a leading slash", spec: withUpstream("Managed", upstream("deckhouse/ee"))},
+		{name: "no path", spec: withUpstream("Managed", upstream()), rejected: true},
+		{name: "an empty path", spec: withUpstream("Managed", upstream("")), rejected: true},
+		{name: "a path of slashes only", spec: withUpstream("Managed", upstream("//")), rejected: true},
+		{name: "no path with the mode left to its default", spec: withUpstream("", upstream()), rejected: true},
+		{
+			name: "Unmanaged owns nothing, so an upstream without a path is its own business",
+			spec: withUpstream("Unmanaged", upstream("")),
+		},
+		{
+			name: "air-gap has no upstream to name a path for",
+			spec: map[string]any{
+				"mode": "Managed",
+				"storage": map[string]any{"cache": true, "source": map[string]any{
+					"bundleRef": "d8-mirror-bundle", "expectedDigests": int64(459),
+				}},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			errs := validateSpec(t, s, tt.spec)
+
+			if !tt.rejected {
+				assert.Empty(t, errs.ToAggregate(), "spec should be accepted")
+				return
+			}
+
+			require.Len(t, errs, 1, "spec should be rejected by the path rule alone")
+			assert.Contains(t, errs[0].Field, "primary.upstream.path")
+			assert.Contains(t, errs[0].Error(), "primary.upstream.path is required with mode Managed")
+		})
+	}
+}
+
 // TestRegistryConfigListMapKeys guards the merge semantics of the status
 // conditions: without a listType=map the conditions of different writers would
 // clobber each other on apply.
