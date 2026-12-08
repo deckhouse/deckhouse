@@ -33,7 +33,7 @@ var nodeDrainingGauge = prometheus.NewGaugeVec(
 		Name: "d8_node_draining",
 		Help: "Set to 1 while the node carries a failed drain, see the drain-failed annotation for the error",
 	},
-	[]string{"node"},
+	[]string{"node", "node_group"},
 )
 
 func init() {
@@ -41,7 +41,7 @@ func init() {
 }
 
 func clearDrainMetric(nodeName string) {
-	nodeDrainingGauge.DeleteLabelValues(nodeName)
+	nodeDrainingGauge.DeletePartialMatch(prometheus.Labels{"node": nodeName})
 }
 
 // syncDrainMetric raises the gauge for a node carrying the drain-failed marker.
@@ -53,8 +53,8 @@ func clearDrainMetric(nodeName string) {
 // starts a retry may read the node from a cache older than the marker, and
 // clearing there would drop the gauge for the whole of the next attempt. Setting
 // a series that already exists is idempotent, so no scrape sees a gap.
-func syncDrainMetric(nodeName string, annotations map[string]string) {
+func syncDrainMetric(nodeName, nodeGroup string, annotations map[string]string) {
 	if _, failed := annotations[nodecommon.DrainFailedAnnotation]; failed {
-		nodeDrainingGauge.WithLabelValues(nodeName).Set(1)
+		nodeDrainingGauge.WithLabelValues(nodeName, nodeGroup).Set(1)
 	}
 }

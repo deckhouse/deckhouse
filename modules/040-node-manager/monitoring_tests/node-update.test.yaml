@@ -1,0 +1,27 @@
+# Tests of monitoring/prometheus-rules/node-update.yaml.
+rule_files:
+  - node-update.yaml
+evaluation_interval: 1m
+
+tests:
+  - name: NodeStuckInDraining fires on Engine nodes without node_group_node_status and ignores deleted nodes
+    interval: 1m
+    input_series:
+      - series: 'd8_node_draining{node="engine-1", node_group="engine"}'
+        values: '1+0x10'
+      - series: 'kube_node_status_condition{node="engine-1", condition="Ready", status="true"}'
+        values: '1+0x10'
+      # Deleted node has no kube_node_status_condition and must not fire.
+      - series: 'd8_node_draining{node="deleted-1", node_group="engine"}'
+        values: '1+0x10'
+      # Node whose drain succeeds at minute 2 must not reach the 5m threshold.
+      - series: 'd8_node_draining{node="recovered-1", node_group="worker"}'
+        values: '1x2 _x9'
+      - series: 'kube_node_status_condition{node="recovered-1", condition="Ready", status="true"}'
+        values: '1+0x10'
+    promql_expr_test:
+      - eval_time: 6m
+        expr: ALERTS{alertname="NodeStuckInDraining", alertstate="firing"}
+        exp_samples:
+          - labels: 'ALERTS{alertname="NodeStuckInDraining", alertstate="firing", node="engine-1", node_group="engine", severity_level="6", tier="cluster"}'
+            value: 1

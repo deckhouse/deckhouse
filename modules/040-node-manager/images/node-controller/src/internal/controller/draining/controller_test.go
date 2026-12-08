@@ -381,11 +381,10 @@ func TestReconcile_EvictionEndsBadly(t *testing.T) {
 			if !updated.Spec.Unschedulable {
 				t.Fatal("a node whose eviction failed must stay cordoned")
 			}
-			// Both outcomes have to reach NodeStuckInDraining. This gauge is the
-			// only term of that alert's expression a drain moves: the other two
-			// are node_group_node_status, whose max over the statuses is 1 for
-			// every node updateapproval tracks, and kube_node_status_condition.
-			if got := metricValue(t, nodeName); got != 1 {
+			// Both outcomes have to reach NodeStuckInDraining. This gauge carries both
+			// node and node_group so the alert works for DeckhouseEngine nodes too,
+			// where updateapproval does not emit node_group_node_status.
+			if got := metricValueWithGroup(t, nodeName, nodeGroupName); got != 1 {
 				t.Fatalf("failure gauge = %v, want 1", got)
 			}
 		})
@@ -481,7 +480,8 @@ func TestReconcile_WithdrawnRequestCancelsEviction(t *testing.T) {
 	h := newHarness(t, fake.NewSimpleClientset(), node(map[string]string{
 		nodecommon.DrainFailedAnnotation: "boom",
 	}, true))
-	nodeDrainingGauge.WithLabelValues(nodeName).Set(1)
+
+	nodeDrainingGauge.WithLabelValues(nodeName, nodeGroupName).Set(1)
 	t.Cleanup(func() { clearDrainMetric(nodeName) })
 
 	h.blockUntilCancelled(t)
@@ -552,7 +552,8 @@ func TestReconcile_FailedEvictionIsRetriedWithAFreshTask(t *testing.T) {
 // behalf of an object nobody can see.
 func TestReconcile_DeletedNodeCancelsItsEviction(t *testing.T) {
 	h := newHarness(t, fake.NewSimpleClientset())
-	nodeDrainingGauge.WithLabelValues(nodeName).Set(1)
+
+	nodeDrainingGauge.WithLabelValues(nodeName, nodeGroupName).Set(1)
 	t.Cleanup(func() { clearDrainMetric(nodeName) })
 
 	h.blockUntilCancelled(t)
@@ -750,17 +751,82 @@ func (w *captureWatcher) WithEventFilter(p predicate.Predicate) {
 	w.predicate = p
 }
 
+func metricValueWithGroup(t *testing.T, name, group string) float64 {
+	t.Helper()
+
+	ch := make(chan prometheus.Metric, 16)
+	nodeDrainingGauge.Collect(ch)
+	close(ch)
+
+	var total float64
+
+	for metric := range ch {
+		m := &dto.Metric{}
+		if err := metric.Write(m); err != nil {
+			t.Fatalf("write metric: %v", err)
+		}
+
+		var gotNode, gotGroup string
+
+		for _, lp := range m.GetLabel() {
+			switch lp.GetName() {
+			case "node":
+				gotNode = lp.GetValue()
+			case "node_group":
+				gotGroup = lp.GetValue()
+			}
+		}
+
+		if gotNode == name && gotGroup == group {
+			total += m.GetGauge().GetValue()
+		}
+	}
+
+	return total
+}
+
 // syncDrainMetric only ever sets the gauge. The pass that starts a retry can read
 // the Node from a cache written before the failure was recorded, and clearing the
 // gauge there would drop NodeStuckInDraining for that attempt.
 func TestSyncDrainMetric_OnlyEverRaisesTheGauge(t *testing.T) {
 	t.Cleanup(func() { clearDrainMetric(nodeName) })
 
-	syncDrainMetric(nodeName, map[string]string{nodecommon.DrainFailedAnnotation: "boom"})
-	syncDrainMetric(nodeName, nil)
+	syncDrainMetric(nodeName, nodeGroupName, map[string]string{nodecommon.DrainFailedAnnotation: "boom"})
+	syncDrainMetric(nodeName, nodeGroupName, nil)
 
-	if got := metricValue(t, nodeName); got != 1 {
+	if got := metricValueWithGroup(t, nodeName, nodeGroupName); got != 1 {
 		t.Fatalf("failure gauge = %v, want it left at 1", got)
+	}
+}
+
+// clearDrainMetric must clear a node's series without needing node_group, because
+// cleanupDeletedNode runs after the Node object is already gone.
+func TestSyncDrainMetric_CarriesNodeGroupAndClearsByNode(t *testing.T) {
+	const (
+		otherNode  = "node-2"
+		otherGroup = "other-worker"
+	)
+
+	t.Cleanup(func() {
+		clearDrainMetric(nodeName)
+		clearDrainMetric(otherNode)
+	})
+
+	syncDrainMetric(nodeName, nodeGroupName, map[string]string{nodecommon.DrainFailedAnnotation: "boom"})
+	syncDrainMetric(otherNode, otherGroup, map[string]string{nodecommon.DrainFailedAnnotation: "boom"})
+
+	if got := metricValueWithGroup(t, nodeName, nodeGroupName); got != 1 {
+		t.Fatalf("failure gauge with node_group = %v, want 1", got)
+	}
+
+	clearDrainMetric(nodeName)
+
+	if got := metricValueWithGroup(t, nodeName, nodeGroupName); got != 0 {
+		t.Fatalf("failure gauge after clearDrainMetric = %v, want 0", got)
+	}
+
+	if got := metricValueWithGroup(t, otherNode, otherGroup); got != 1 {
+		t.Fatalf("unrelated node failure gauge = %v, want 1", got)
 	}
 }
 

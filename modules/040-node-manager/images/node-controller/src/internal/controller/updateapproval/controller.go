@@ -78,6 +78,13 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 	logger.V(1).Info("updateapproval input snapshot", "nodegroup", ng.Name, "nodeType", ng.Spec.NodeType, "statusDesired", ng.Status.Desired, "statusReady", ng.Status.Ready, "statusNodes", ng.Status.Nodes)
 
+	if v1.IsDeckhouseEngine(ng.Spec.SystemType) {
+		uametrics.DeleteNodeGroupMetrics(ng.Name)
+		logger.V(1).Info("skipping bashible update approval for DeckhouseEngine nodegroup", "nodegroup", ng.Name)
+
+		return ctrl.Result{}, nil
+	}
+
 	kubeSvc := kubeclient.Client{Client: r.Client}
 	engineSvc := engine.Processor{
 		Kube:              kubeSvc,
