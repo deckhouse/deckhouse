@@ -214,7 +214,7 @@ Let's see how it works on the example:
 
 1. A cluster consists of three nodes: `master`, `workerA`, and `workerB`. The worker nodes have the Fencing mechanism enabled. The `linux-vm` virtual machine is running on the `workerA` node.
 1. A problem occurs on the `workerA` node (power outage, no network connection, etc.).
-1. The controller checks the node availability and finds that `workerA` is unavailable.
-1. The controller removes the `workerA` node from the cluster.
+1. Fencing stops the `workerA` node and sets the `node.kubernetes.io/out-of-service` taint on it. The time depends on the fencing mode of the node group.
+1. The fencing controller deletes the pods of the `workerA` node, including the pod of the `linux-vm` virtual machine, and waits until the volumes of the node are detached.
 1. The `linux-vm` virtual machine is started on another suitable node (`workerB`).
    ![ColdStandBy mechanism diagram](/../../../../../images/virtualization-platform/coldstandby.png)

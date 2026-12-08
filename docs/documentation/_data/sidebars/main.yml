@@ -447,6 +447,10 @@ entries:
                     ru: Хаос-инжиниринг
                   url: /admin/configuration/high-reliability-and-availability/chaos-engineering.html
                 - title:
+                    en: Automatic evacuation of failed nodes (fencing)
+                    ru: Автоматическая эвакуация нагрузки с отказавшего узла (fencing)
+                  url: /admin/configuration/high-reliability-and-availability/fencing.html
+                - title:
                     en: Virtual machine fault tolerance and balancing
                     ru: Отказоустойчивость и балансировка виртуальных машин
                   url: /admin/configuration/high-reliability-and-availability/vm-reliability.html
