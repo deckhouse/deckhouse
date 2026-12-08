@@ -49,8 +49,9 @@ func init() {
 }
 
 const (
-	bashibleSource = "bashible"
-	userSource     = "user"
+	bashibleSource            = "bashible"
+	userSource                = "user"
+	nodeOperationSourcePrefix = nodecommon.NodeOperationDrainSource + "/"
 
 	// spotTerminationLabel is set by the cloud provider when the cloud announces that the spot
 	// instance behind this node is about to be reclaimed
@@ -157,9 +158,11 @@ func (r *Reconciler) reconcileNode(ctx context.Context, node *corev1.Node) (_ ct
 		// anything that is still being attempted.
 		clearDrainMetric(node.Name)
 		delete(node.Annotations, nodecommon.DrainFailedAnnotation)
-		if state.recordedFor == userSource && !state.unschedulable {
-			logger.Info("removing a stale drained=user annotation")
+		if (state.recordedFor == userSource || strings.HasPrefix(state.recordedFor, nodeOperationSourcePrefix)) && !state.unschedulable {
+			logger.Info("removing a stale drained annotation after uncordon", "source", state.recordedFor)
 			delete(node.Annotations, nodecommon.DrainedAnnotation)
+
+			state.recordedFor = ""
 		}
 		// A spot node whose drain is over has no reason to live: deleting its Instance releases
 		// the VM. A drain still in flight wins (it is not over on this branch), so a stale drained
@@ -170,12 +173,10 @@ func (r *Reconciler) reconcileNode(ctx context.Context, node *corev1.Node) (_ ct
 		return ctrl.Result{}, nil
 	}
 
-	// A hand drain's marker is cleared before a new drain starts. Left there, it
-	// would be read as the new drain's result: finishDrain writes the same
-	// drained=user value, so an unchanged annotation would not show the new drain
-	// finishing.
-	if state.recordedFor == userSource {
-		logger.Info("removing an existing drained=user annotation before a new drain")
+	// Clear any previous drained marker before starting a new drain so callers
+	// (e.g. bashible reboot wait) cannot mistake an earlier drain for this one.
+	if state.recordedFor != "" {
+		logger.Info("removing an existing drained annotation before a new drain", "source", state.recordedFor)
 		delete(node.Annotations, nodecommon.DrainedAnnotation)
 		return ctrl.Result{}, nil
 	}
@@ -192,7 +193,8 @@ func (r *Reconciler) reconcileNode(ctx context.Context, node *corev1.Node) (_ ct
 	if err := r.startDrain(ctx, logger, node, state.requestedBy); err != nil {
 		return ctrl.Result{}, err
 	}
-	if !strings.HasPrefix(state.requestedBy, nodecommon.NodeOperationDrainSource+"/") {
+
+	if !strings.HasPrefix(state.requestedBy, nodeOperationSourcePrefix) {
 		return ctrl.Result{}, nil
 	}
 	// Nothing on the node changes while pods stop or an eviction is refused, so
@@ -204,7 +206,7 @@ func (r *Reconciler) reconcileNode(ctx context.Context, node *corev1.Node) (_ ct
 // are left and which of its evictions are refused, and that nothing is once the
 // drain is collected.
 func (r *Reconciler) reportEviction(ctx context.Context, nodeName, source string) error {
-	uid, ofOperation := strings.CutPrefix(source, nodecommon.NodeOperationDrainSource+"/")
+	uid, ofOperation := strings.CutPrefix(source, nodeOperationSourcePrefix)
 	if !ofOperation {
 		return nil
 	}

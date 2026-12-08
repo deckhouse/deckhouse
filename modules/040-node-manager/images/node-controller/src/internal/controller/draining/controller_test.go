@@ -30,6 +30,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -48,6 +49,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	v1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
+	deckhousev1alpha2 "github.com/deckhouse/node-controller/api/deckhouse.io/v1alpha2"
 	nodecommon "github.com/deckhouse/node-controller/internal/common"
 	"github.com/deckhouse/node-controller/internal/register"
 	"github.com/deckhouse/node-controller/internal/task"
@@ -82,6 +84,10 @@ func newHarness(t *testing.T, kubeClient kubernetes.Interface, objs ...runtime.O
 	}
 	if err := v1.AddToScheme(scheme); err != nil {
 		t.Fatalf("add v1 scheme: %v", err)
+	}
+
+	if err := deckhousev1alpha2.AddToScheme(scheme); err != nil {
+		t.Fatalf("add v1alpha2 scheme: %v", err)
 	}
 	cl := fakeclient.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(objs...).Build()
 
@@ -298,6 +304,17 @@ func TestReconcile_NoLiveRequest(t *testing.T) {
 			annotations: map[string]string{nodecommon.DrainedAnnotation: userSource},
 		},
 		{
+			name:        "a stale drained=node-operation/<uid> is dropped from a schedulable node",
+			annotations: map[string]string{nodecommon.DrainedAnnotation: nodeOperationSourcePrefix + "op-uid"},
+		},
+		{
+			name:              "a drained=node-operation/<uid> is kept while the node is still cordoned",
+			annotations:       map[string]string{nodecommon.DrainedAnnotation: nodeOperationSourcePrefix + "op-uid"},
+			unschedulable:     true,
+			want:              map[string]string{nodecommon.DrainedAnnotation: nodeOperationSourcePrefix + "op-uid"},
+			wantUnschedulable: true,
+		},
+		{
 			// On a cordoned node it still marks a drain somebody is dealing
 			// with, so it is left where it is.
 			name:              "drained=user stays on a cordoned node",
@@ -330,6 +347,75 @@ func TestReconcile_NoLiveRequest(t *testing.T) {
 			assertAnnotations(t, updated, tc.want)
 			if updated.Spec.Unschedulable != tc.wantUnschedulable {
 				t.Fatalf("unschedulable = %v, want %v", updated.Spec.Unschedulable, tc.wantUnschedulable)
+			}
+		})
+	}
+}
+
+func TestReconcile_ClearsStaleDrainedBeforeCordoningNewDrain(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		staleDrained string
+	}{
+		{name: "stale drained=node-operation/<uid>", staleDrained: nodeOperationSourcePrefix + "op-uid"},
+		{name: "stale drained=bashible", staleDrained: bashibleSource},
+		{name: "stale legacy drained empty value", staleDrained: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, fake.NewSimpleClientset(), nodeGroup(nil), node(map[string]string{
+				nodecommon.DrainingAnnotation: bashibleSource,
+				nodecommon.DrainedAnnotation:  tc.staleDrained,
+			}, false))
+
+			h.reconcile(t)
+
+			first := h.node(t)
+			if _, exists := first.Annotations[nodecommon.DrainedAnnotation]; exists {
+				t.Fatalf("stale drained annotation must be cleared before cordoning, got %+v", first.Annotations)
+			}
+
+			if first.Spec.Unschedulable {
+				t.Fatal("node must not be cordoned on the same pass that drops a stale drained marker")
+			}
+
+			h.mustDrain(t)
+
+			finished := h.node(t)
+			assertAnnotations(t, finished, map[string]string{nodecommon.DrainedAnnotation: bashibleSource})
+
+			if !finished.Spec.Unschedulable {
+				t.Fatal("a drained node must stay cordoned")
+			}
+		})
+	}
+}
+
+func TestReconcile_NoLiveRequest_SpotNodeDoesNotDeleteInstanceAfterDroppingStaleDrained(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		staleDrained string
+	}{
+		{name: "stale drained=node-operation/<uid>", staleDrained: nodeOperationSourcePrefix + "op-uid"},
+		{name: "stale drained=user", staleDrained: userSource},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := node(map[string]string{nodecommon.DrainedAnnotation: tc.staleDrained}, false)
+			n.Labels[spotTerminationLabel] = "true"
+			inst := &deckhousev1alpha2.Instance{ObjectMeta: metav1.ObjectMeta{Name: nodeName}}
+
+			h := newHarness(t, fake.NewSimpleClientset(), n, inst)
+			h.reconcile(t)
+
+			updated := h.node(t)
+			assertAnnotations(t, updated, nil)
+
+			gotInst := &deckhousev1alpha2.Instance{}
+			if err := h.Client.Get(t.Context(), types.NamespacedName{Name: nodeName}, gotInst); err != nil {
+				if apierrors.IsNotFound(err) {
+					t.Fatal("spot Instance must not be deleted when stale drained annotation was dropped on a schedulable node")
+				}
+
+				t.Fatalf("get Instance: %v", err)
 			}
 		})
 	}

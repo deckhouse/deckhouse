@@ -31,10 +31,12 @@ import (
 	v1alpha1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1alpha1"
 )
 
-// holdDrain puts the finalizer on a Drain before it writes its request, so a Drain
-// deleted without the finalizer has left nothing on the node.
+// holdDrain puts the finalizer on an operation before it writes a drain request,
+// so deleting it while active still cleans up its marker (and for Reboot or
+// Disruption, its cordon). Unapproved Disruptions and drain-skipping operations
+// touch nothing on the node and need no finalizer.
 func (r *Reconciler) holdDrain(ctx context.Context, op *v1alpha1.NodeOperation) error {
-	if op.Spec.Type != v1alpha1.NodeOperationTypeDrain || controllerutil.ContainsFinalizer(op, drainFinalizer) {
+	if skipDrain(op) || waitingForApproval(op) || controllerutil.ContainsFinalizer(op, drainFinalizer) {
 		return nil
 	}
 	patch := client.MergeFromWithOptions(op.DeepCopy(), client.MergeFromWithOptimisticLock{})
@@ -45,19 +47,26 @@ func (r *Reconciler) holdDrain(ctx context.Context, op *v1alpha1.NodeOperation) 
 	return nil
 }
 
-// cancel lets a deleted Drain go. A running one withdraws its request; a failed one
-// is released like any failed operation; a completed one keeps the node out.
+// cancel cleans up a deleted NodeOperation before removing its finalizer:
+// an active Drain withdraws its request (keeping the cordon), a completed Drain
+// leaves the node cordoned, an already handed-over Reboot/Disruption (InProgress)
+// does not uncordon a rebooting node, and a pre-handover or failed operation
+// releases its marker and restores the pre-operation cordon state.
 func (r *Reconciler) cancel(ctx context.Context, op *v1alpha1.NodeOperation, logger logr.Logger) error {
 	if !controllerutil.ContainsFinalizer(op, drainFinalizer) {
 		return nil
 	}
 	switch {
-	case op.Status.Phase == v1alpha1.NodeOperationPhaseFailed:
-		if err := r.releaseNode(ctx, op, logger); err != nil {
+	case op.Spec.Type == v1alpha1.NodeOperationTypeDrain && !terminal(op):
+		if err := r.withdrawDrain(ctx, op, logger); err != nil {
 			return err
 		}
-	case !terminal(op):
-		if err := r.withdrawDrain(ctx, op, logger); err != nil {
+	case op.Spec.Type == v1alpha1.NodeOperationTypeDrain && op.Status.Phase == v1alpha1.NodeOperationPhaseCompleted:
+		// A completed Drain intentionally keeps the node cordoned.
+	case op.Status.Phase == v1alpha1.NodeOperationPhaseInProgress:
+		// Already handed over to the node (e.g. rebooting): do not uncordon prematurely.
+	default:
+		if err := r.releaseNode(ctx, op, logger); err != nil {
 			return err
 		}
 	}

@@ -83,7 +83,32 @@ func (r *Reconciler) reconcileDisruption(ctx context.Context, ng *v1.NodeGroup, 
 		return ctrl.Result{RequeueAfter: wait}, nil
 	}
 
+	if windows := approvalWindows(ng); len(windows) > 0 && !ua.IsInAllowedWindow(windows, time.Now()) {
+		logger.V(1).Info("deferring disruption approval outside maintenance window",
+			"node", node.Name, "nodeGroup", ng.Name, "configGeneration", nc.Generation)
+		return ctrl.Result{RequeueAfter: time.Minute}, nil
+	}
+
 	return ctrl.Result{}, r.createApproval(ctx, ng, node, nc, logger)
+}
+
+func approvalWindows(ng *v1.NodeGroup) []v1.DisruptionWindow {
+	if ng.Spec.Disruptions == nil {
+		return nil
+	}
+
+	switch v1.DisruptionApprovalMode(ua.GetApprovalMode(ng)) {
+	case v1.DisruptionApprovalModeAutomatic:
+		if ng.Spec.Disruptions.Automatic != nil {
+			return ng.Spec.Disruptions.Automatic.Windows
+		}
+	case v1.DisruptionApprovalModeRollingUpdate:
+		if ng.Spec.Disruptions.RollingUpdate != nil {
+			return ng.Spec.Disruptions.RollingUpdate.Windows
+		}
+	}
+
+	return nil
 }
 
 // approvalState is what the API server knows about one revision's approvals:

@@ -715,3 +715,95 @@ func TestDisruptionCauseLeavesOutTheScheduledAttempt(t *testing.T) {
 	}}
 	require.Equal(t, "kernel module(s) example would be loaded into the running kernel", disruptionCause(nc))
 }
+
+func TestReconcileDisruptionMaintenanceWindows(t *testing.T) {
+	const uid = "config-uid"
+
+	nowUTC := time.Now().UTC()
+	dayNames := []string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"}
+	today := dayNames[nowUTC.Weekday()]
+	otherDay := dayNames[(nowUTC.Weekday()+2)%7]
+
+	closedWindow := []v1.DisruptionWindow{{From: "02:00", To: "03:00", Days: []string{otherDay}}}
+	openWindow := []v1.DisruptionWindow{{From: "00:00", To: "00:00", Days: []string{today}}}
+
+	tests := []struct {
+		name         string
+		disruptions  *v1.DisruptionsSpec
+		expOps       int
+		expApproved  bool
+		expRequeueAt time.Duration
+	}{
+		{
+			name: "automatic deferred outside maintenance window",
+			disruptions: &v1.DisruptionsSpec{
+				ApprovalMode: v1.DisruptionApprovalModeAutomatic,
+				Automatic:    &v1.AutomaticDisruptionSpec{Windows: closedWindow},
+			},
+			expOps:       0,
+			expRequeueAt: time.Minute,
+		},
+		{
+			name: "automatic allowed inside maintenance window",
+			disruptions: &v1.DisruptionsSpec{
+				ApprovalMode: v1.DisruptionApprovalModeAutomatic,
+				Automatic:    &v1.AutomaticDisruptionSpec{Windows: openWindow},
+			},
+			expOps:      1,
+			expApproved: true,
+		},
+		{
+			name: "rolling update deferred outside maintenance window",
+			disruptions: &v1.DisruptionsSpec{
+				ApprovalMode:  v1.DisruptionApprovalModeRollingUpdate,
+				RollingUpdate: &v1.RollingUpdateDisruptionSpec{Windows: closedWindow},
+			},
+			expOps:       0,
+			expRequeueAt: time.Minute,
+		},
+		{
+			name: "rolling update allowed inside maintenance window",
+			disruptions: &v1.DisruptionsSpec{
+				ApprovalMode:  v1.DisruptionApprovalModeRollingUpdate,
+				RollingUpdate: &v1.RollingUpdateDisruptionSpec{Windows: openWindow},
+			},
+			expOps:      1,
+			expApproved: true,
+		},
+		{
+			name: "manual creates unapproved operation despite closed windows",
+			disruptions: &v1.DisruptionsSpec{
+				ApprovalMode: v1.DisruptionApprovalModeManual,
+				Automatic:    &v1.AutomaticDisruptionSpec{Windows: closedWindow},
+			},
+			expOps:      1,
+			expApproved: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ng := nodeGroupWithNodes(2)
+			ng.Spec.Disruptions = tc.disruptions
+
+			cl := operationsClient(t)
+			r := &Reconciler{sources: &sourceReader{Reader: cl}}
+			r.Client = cl
+			r.Recorder = record.NewFakeRecorder(10)
+
+			result, err := r.reconcileDisruption(t.Context(), ng,
+				&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker-0"}}, askingNodeConfig("worker-0", uid, 4), logr.Discard())
+			require.NoError(t, err)
+			require.Equal(t, tc.expRequeueAt, result.RequeueAfter)
+
+			ops := &v1alpha1.NodeOperationList{}
+			require.NoError(t, cl.List(t.Context(), ops))
+			require.Len(t, ops.Items, tc.expOps)
+
+			if tc.expOps > 0 {
+				require.NotNil(t, ops.Items[0].Spec.Approved)
+				require.Equal(t, tc.expApproved, *ops.Items[0].Spec.Approved)
+			}
+		})
+	}
+}

@@ -81,19 +81,20 @@ func (p Processor) ProcessUpdatedNodes(ctx context.Context, ng *v1.NodeGroup, no
 		}
 
 		logger.Info("node is up to date", "node", node.Name, "nodegroup", ng.Name)
+		annotations := map[string]interface{}{
+			ua.ApprovedAnnotation:           nil,
+			ua.WaitingForApprovalAnnotation: nil,
+			ua.DisruptionRequiredAnnotation: nil,
+			ua.DisruptionApprovedAnnotation: nil,
+		}
 		patch := map[string]interface{}{
 			"metadata": map[string]interface{}{
-				"annotations": map[string]interface{}{
-					ua.ApprovedAnnotation:           nil,
-					ua.WaitingForApprovalAnnotation: nil,
-					ua.DisruptionRequiredAnnotation: nil,
-					ua.DisruptionApprovedAnnotation: nil,
-					ua.DrainedAnnotation:            nil,
-				},
+				"annotations": annotations,
 			},
 		}
 		if node.IsDrained {
 			logger.V(1).Info("up-to-date node is drained, removing unschedulable", "node", node.Name, "nodegroup", ng.Name)
+			annotations[ua.DrainedAnnotation] = nil
 			patch["spec"] = map[string]interface{}{"unschedulable": nil}
 		}
 		logger.Info(
@@ -122,7 +123,7 @@ func (p Processor) ApproveDisruptions(ctx context.Context, ng *v1.NodeGroup, nod
 	}
 
 	for _, node := range nodes {
-		if !node.IsApproved || node.IsDraining || (!node.IsDisruptionRequired && !node.IsRollingUpdate) || node.IsDisruptionApproved {
+		if !node.IsApproved || node.HasDraining || (!node.IsDisruptionRequired && !node.IsRollingUpdate) || node.IsDisruptionApproved {
 			continue
 		}
 

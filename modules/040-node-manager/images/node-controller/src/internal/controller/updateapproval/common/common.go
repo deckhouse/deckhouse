@@ -55,6 +55,7 @@ type NodeInfo struct {
 	IsWaitingForApproval bool
 	IsDisruptionRequired bool
 	IsUnschedulable      bool
+	HasDraining          bool
 	IsDraining           bool
 	IsDrained            bool
 	IsRollingUpdate      bool
@@ -79,8 +80,11 @@ func BuildNodeInfo(node *corev1.Node) NodeInfo {
 	_, info.IsDisruptionApproved = annotations[DisruptionApprovedAnnotation]
 	_, info.IsRollingUpdate = annotations[RollingUpdateAnnotation]
 
-	if v, ok := annotations[DrainingAnnotation]; ok && v == "bashible" {
-		info.IsDraining = true
+	if v, ok := annotations[DrainingAnnotation]; ok {
+		info.HasDraining = true
+		if v == "bashible" {
+			info.IsDraining = true
+		}
 	}
 	if v, ok := annotations[DrainedAnnotation]; ok && v == "bashible" {
 		info.IsDrained = true

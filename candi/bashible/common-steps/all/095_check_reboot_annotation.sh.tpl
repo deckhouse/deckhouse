@@ -22,9 +22,11 @@ if [[ $REBOOT_ANNOTATION != "null" ]]
     # and giving up here would only restart the same wait on the next bashible run.
     while true
       do
-        DRAINING_ANNOTATION="$( bb-curl-kube "/api/v1/nodes/$D8_NODE_HOSTNAME" |jq -r '.metadata.annotations."update.node.deckhouse.io/draining"' )"
-        DRAINED_ANNOTATION="$( bb-curl-kube "/api/v1/nodes/$D8_NODE_HOSTNAME" |jq -r '.metadata.annotations."update.node.deckhouse.io/drained"' )"
-        if [[ $DRAINED_ANNOTATION != "null" ]]
+        NODE_JSON="$( bb-curl-kube "/api/v1/nodes/$D8_NODE_HOSTNAME" )"
+        DRAINING_ANNOTATION="$( jq -r '.metadata.annotations."update.node.deckhouse.io/draining"' <<<"$NODE_JSON" )"
+        DRAINED_ANNOTATION="$( jq -r '.metadata.annotations."update.node.deckhouse.io/drained"' <<<"$NODE_JSON" )"
+        NODE_UNSCHEDULABLE="$( jq -r '.spec.unschedulable // false' <<<"$NODE_JSON" )"
+        if [[ $DRAINING_ANNOTATION == "null" && $DRAINED_ANNOTATION != "null" && $NODE_UNSCHEDULABLE == "true" ]]
           then
             # node is drained, could be rebooted asap
             bb-flag-set reboot
