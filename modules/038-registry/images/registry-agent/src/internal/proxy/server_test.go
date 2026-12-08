@@ -18,6 +18,7 @@ package proxy
 
 import (
 	"context"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -64,6 +65,10 @@ type registryStub struct {
 
 	// delay before answering, to exercise the timeout.
 	delay time.Duration
+
+	// tls serves over TLS, with a certificate of the test server's own authority, which nothing
+	// trusts unless told to: an upstream behind a private authority.
+	tls bool
 
 	server *httptest.Server
 
@@ -136,7 +141,11 @@ func (s *registryStub) start(t *testing.T) *registryStub {
 		_, _ = writer.Write([]byte(`{"token":"issued-` + s.name + `","expires_in":300}`))
 	})
 
-	s.server = httptest.NewServer(mux)
+	if s.tls {
+		s.server = httptest.NewTLSServer(mux)
+	} else {
+		s.server = httptest.NewServer(mux)
+	}
 	t.Cleanup(s.server.Close)
 	return s
 }
@@ -487,7 +496,7 @@ func TestAttemptCredentialRelay(t *testing.T) {
 				Host:   target.host(t),
 				Path:   "/v2/one/manifests/v1",
 				Auth:   tt.ours,
-			})
+			}, KindPassThrough)
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = response.Body.Close() })
 
@@ -527,6 +536,262 @@ func TestServeRelaysTheChallenge(t *testing.T) {
 
 	assert.Equal(t, http.StatusUnauthorized, response.StatusCode)
 	assert.Contains(t, response.Header.Get("WWW-Authenticate"), "Basic")
+}
+
+// TestServeTakesAPublicTokenUpstream is a public upstream with token authentication — the CE
+// edition's own registry, or a Harbor, Nexus or Artifactory open to anonymous pulls — configured
+// with no credentials. Whoever asks with none, the agent answers the challenge: a process on the
+// node was told on `/v2/` that the agent wants no authentication and never answers one, and the
+// container runtime answers it over its connection to the agent, which does not trust the
+// upstream's own authority.
+func TestServeTakesAPublicTokenUpstream(t *testing.T) {
+	// upstreamAddress stands for the upstream's own host, known only once it is listening.
+	const upstreamAddress = "the upstream's own address"
+
+	tests := []struct {
+		name string
+		// namespace is the client's `ns`: none for a process on the node, a registry for the runtime.
+		namespace string
+		path      string
+		// scope is what the token must be asked for: the repository on the upstream, after the
+		// path was rewritten for it.
+		scope string
+	}{
+		{
+			name:  "a process asking for a module source under the image set",
+			path:  "/v2/system/deckhouse/modules/tags/list",
+			scope: "repository:deckhouse/ce/modules:pull",
+		},
+		{
+			name:  "a process asking for a repository beside the image set",
+			path:  "/v2/flant/modules/tags/list",
+			scope: "repository:flant/modules:pull",
+		},
+		{
+			name:      "the runtime pulling by the in-cluster address",
+			namespace: constant.Host,
+			path:      "/v2/system/deckhouse/one/manifests/v1",
+			scope:     "repository:deckhouse/ce/one:pull",
+		},
+		{
+			name:      "the runtime pulling by the upstream's own address",
+			namespace: upstreamAddress,
+			path:      "/v2/deckhouse/ce/one/manifests/v1",
+			scope:     "repository:deckhouse/ce/one:pull",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			upstream := (&registryStub{name: "upstream", challenge: "bearer", public: true, body: "content"}).start(t)
+			server := newServer(&registryv1alpha1.RegistryNodeSpec{
+				Backends: []registryv1alpha1.Backend{
+					insecureBackend(registryv1alpha1.BackendUpstream, upstream, t, "/deckhouse/ce", nil),
+				},
+			})
+			namespace := tt.namespace
+			if namespace == upstreamAddress {
+				namespace = upstream.host(t)
+			}
+
+			for range 2 {
+				response := pull(t, server, namespace, tt.path)
+				require.Equal(t, http.StatusOK, response.StatusCode)
+				assert.Equal(t, "content", bodyOf(t, response))
+			}
+
+			assert.Equal(t, []string{tt.scope}, upstream.scopes.Load().([]string),
+				"one token, for the repository the request went to, kept for the next request")
+		})
+	}
+}
+
+// TestServeTakesAPrivateAuthorityUpstreamForTheRuntime is the pull a node could not make at all: an
+// upstream open to anonymous pulls behind a private authority — a corporate Harbor, Nexus or
+// Artifactory — with its token service behind the same one, configured with `ca` and no credentials.
+// The runtime trusts the agent's authority and the system's, never the upstream's, so a challenge
+// relayed to it ended in a certificate error at the token service. The agent holds the authority, and
+// answers it.
+func TestServeTakesAPrivateAuthorityUpstreamForTheRuntime(t *testing.T) {
+	upstream := (&registryStub{name: "upstream", challenge: "bearer", public: true, body: "manifest", tls: true}).start(t)
+	authority := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: upstream.server.Certificate().Raw})
+	server := newServer(&registryv1alpha1.RegistryNodeSpec{
+		Backends: []registryv1alpha1.Backend{{
+			Name: registryv1alpha1.BackendUpstream,
+			Endpoint: registryv1alpha1.Endpoint{
+				Scheme: registryv1alpha1.SchemeHTTPS,
+				Host:   upstream.host(t),
+				Path:   "/deckhouse/ce",
+				CA:     string(authority),
+			},
+		}},
+	})
+
+	response := pull(t, server, constant.Host, "/v2/system/deckhouse/one/manifests/v1")
+
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	assert.Equal(t, "manifest", bodyOf(t, response))
+	assert.Equal(t, []string{"repository:deckhouse/ce/one:pull"}, upstream.scopes.Load().([]string))
+}
+
+// TestServeTakesAPublicTokenUpstreamOnHead is how the Deckhouse controller resolves a digest: a 401 to
+// HEAD has no body, only the challenge, and the anonymous answer has to work from that alone.
+func TestServeTakesAPublicTokenUpstreamOnHead(t *testing.T) {
+	upstream := (&registryStub{name: "upstream", challenge: "bearer", public: true}).start(t)
+	server := newServer(&registryv1alpha1.RegistryNodeSpec{
+		Backends: []registryv1alpha1.Backend{
+			insecureBackend(registryv1alpha1.BackendUpstream, upstream, t, "/deckhouse/ce", nil),
+		},
+	})
+	front := httptest.NewServer(server.Handler())
+	t.Cleanup(front.Close)
+
+	request, err := http.NewRequest(http.MethodHead,
+		front.URL+"/v2/system/deckhouse/release-channel/manifests/stable", nil)
+	require.NoError(t, err)
+	response, err := http.DefaultClient.Do(request)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = response.Body.Close() })
+
+	assert.Equal(t, http.StatusOK, response.StatusCode)
+	assert.Equal(t, "sha256:upstream", response.Header.Get("Docker-Content-Digest"))
+	assert.Equal(t, []string{"repository:deckhouse/ce/release-channel:pull"}, upstream.scopes.Load().([]string))
+}
+
+// TestServeFallsBackToAPublicTokenUpstreamAnonymously is a layout with the cache: a process is served by
+// the store with the agent's credentials, and when the store fails, the public upstream behind it is
+// asked anonymously, with a token.
+func TestServeFallsBackToAPublicTokenUpstreamAnonymously(t *testing.T) {
+	storage := (&registryStub{
+		name: "storage", challenge: "basic", username: "user", password: "pass", status: http.StatusServiceUnavailable,
+	}).start(t)
+	upstream := (&registryStub{name: "upstream", challenge: "bearer", public: true, body: "tags"}).start(t)
+	server := newServer(&registryv1alpha1.RegistryNodeSpec{
+		Backends: []registryv1alpha1.Backend{
+			insecureBackend(registryv1alpha1.BackendStorage, storage, t, constant.Path,
+				&registryv1alpha1.Auth{Username: "user", Password: "pass"}),
+			insecureBackend(registryv1alpha1.BackendUpstream, upstream, t, "/deckhouse/ce", nil),
+		},
+	})
+
+	response := pull(t, server, "", "/v2/system/deckhouse/modules/tags/list")
+
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	assert.Equal(t, "tags", bodyOf(t, response))
+	assert.NotEmpty(t, storage.asked(), "the store is asked first")
+	assert.Equal(t, []string{"repository:deckhouse/ce/modules:pull"}, upstream.scopes.Load().([]string))
+}
+
+// TestServeLeavesAThirdPartyChallengeToTheRuntime is the other side of
+// TestServeTakesAPublicTokenUpstream: a registry the image set does not live on — here one routed by an
+// additional route — is the runtime's to answer, with the pod's pull secret where there is one, so the
+// agent does not stand in for it.
+func TestServeLeavesAThirdPartyChallengeToTheRuntime(t *testing.T) {
+	upstream := (&registryStub{name: "upstream", body: "manifest"}).start(t)
+	other := (&registryStub{name: "other", challenge: "bearer", public: true, body: "manifest"}).start(t)
+	server := newServer(&registryv1alpha1.RegistryNodeSpec{
+		Backends: []registryv1alpha1.Backend{
+			insecureBackend(registryv1alpha1.BackendUpstream, upstream, t, "/deckhouse/ce", nil),
+		},
+		AdditionalRoutes: []registryv1alpha1.Route{{
+			Match:    "images.example.com",
+			Endpoint: registryv1alpha1.Endpoint{Scheme: registryv1alpha1.SchemeHTTP, Host: other.host(t)},
+		}},
+	})
+
+	response := pull(t, server, "images.example.com", "/v2/library/one/manifests/v1")
+
+	assert.Equal(t, http.StatusUnauthorized, response.StatusCode)
+	assert.Contains(t, response.Header.Get("WWW-Authenticate"), "Bearer")
+	assert.Zero(t, other.tokens.Load())
+}
+
+// TestServeLeavesAChallengeToAProcessWithCredentials keeps the agent's anonymous answer from taking
+// anything away from a process on the node: what it brings is passed on, and a challenge the agent
+// cannot answer reaches it as before.
+func TestServeLeavesAChallengeToAProcessWithCredentials(t *testing.T) {
+	tests := []struct {
+		name string
+		// public has the token service issue a token to anyone.
+		public bool
+		// authorization is what the client sends, empty for nothing.
+		authorization string
+		// exchanged says whether the agent asks for an anonymous token.
+		exchanged bool
+	}{
+		{
+			// Its own credentials are the only way into a private upstream the cluster was given no
+			// account for; an anonymous token in their place would lock it out.
+			name:          "a process with credentials gets the challenge and keeps its own",
+			public:        true,
+			authorization: "Bearer the-pods-own-token",
+		},
+		{
+			// A refusal of an anonymous token is answered as before the agent asked for one: with the
+			// upstream's challenge, not a 502, and with no failover state changed.
+			name:      "a private upstream refusing an anonymous token relays its challenge",
+			exchanged: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			upstream := (&registryStub{
+				name: "upstream", challenge: "bearer", public: tt.public, username: "user", password: "pass",
+			}).start(t)
+			server := newServer(&registryv1alpha1.RegistryNodeSpec{
+				Backends: []registryv1alpha1.Backend{
+					insecureBackend(registryv1alpha1.BackendUpstream, upstream, t, "/deckhouse/ee", nil),
+				},
+			})
+
+			front := httptest.NewServer(server.Handler())
+			t.Cleanup(front.Close)
+			request, err := http.NewRequest(http.MethodGet, front.URL+"/v2/system/deckhouse/one/manifests/v1", nil)
+			require.NoError(t, err)
+			if tt.authorization != "" {
+				request.Header.Set("Authorization", tt.authorization)
+			}
+			response, err := http.DefaultClient.Do(request)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = response.Body.Close() })
+
+			assert.Equal(t, http.StatusUnauthorized, response.StatusCode)
+			assert.Contains(t, response.Header.Get("WWW-Authenticate"), "Bearer")
+			assert.Equal(t, tt.authorization, upstream.headers.Load().(http.Header).Get("Authorization"))
+			if tt.exchanged {
+				assert.Positive(t, upstream.tokens.Load())
+			} else {
+				assert.Zero(t, upstream.tokens.Load())
+			}
+			assert.Equal(t, []string{"Upstream"}, server.Usable([]string{"Upstream"}),
+				"a refusal is an answer, not a failed target")
+		})
+	}
+}
+
+// TestServeRelaysARefusalOfAnAnonymousToken is a token service that issues a token to anyone and a
+// repository the token grants nothing on, as Docker Hub does for a private one. The refusal of the
+// token reaches the process as the challenge did before the agent answered it: a 401, not a 502, and
+// the upstream is not held to have failed.
+func TestServeRelaysARefusalOfAnAnonymousToken(t *testing.T) {
+	upstream := (&registryStub{
+		name: "upstream", challenge: "bearer", public: true,
+		answer: func(string) (int, string) { return http.StatusUnauthorized, "" },
+	}).start(t)
+	server := newServer(&registryv1alpha1.RegistryNodeSpec{
+		Backends: []registryv1alpha1.Backend{
+			insecureBackend(registryv1alpha1.BackendUpstream, upstream, t, "/deckhouse/ce", nil),
+		},
+	})
+
+	response := pull(t, server, "", "/v2/system/deckhouse/one/manifests/v1")
+
+	assert.Equal(t, http.StatusUnauthorized, response.StatusCode)
+	assert.Equal(t, int32(1), upstream.tokens.Load())
+	assert.Equal(t, "Bearer issued-upstream", upstream.headers.Load().(http.Header).Get("Authorization"),
+		"the request was asked again with the token")
+	assert.Equal(t, []string{"Upstream"}, server.Usable([]string{"Upstream"}))
 }
 
 func TestServePassesThroughAnUnconfiguredRegistry(t *testing.T) {

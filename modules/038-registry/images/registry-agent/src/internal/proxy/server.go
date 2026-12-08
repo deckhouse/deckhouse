@@ -308,7 +308,7 @@ func (s *Server) forward(writer http.ResponseWriter, request *http.Request) {
 		// When the attempt began, not when it failed, is what tells a repeat from the same
 		// outage seen late — see demotions.fail.
 		started := s.demoted.clock()
-		response, err := s.attempt(request.Context(), request, target)
+		response, err := s.attempt(request.Context(), request, target, decision.Kind)
 		if err != nil {
 			lastError = err
 			// The client gave up: containerd abandons a pull for reasons of its own, and an
@@ -579,9 +579,9 @@ func (s *Server) failover(target, reason string) {
 	s.Metrics.Failovers.WithLabelValues(target, reason).Inc()
 }
 
-// attempt sends the request to one target.
+// attempt sends the request to one target, for a decision of the kind given.
 func (s *Server) attempt(
-	ctx context.Context, original *http.Request, target *Target,
+	ctx context.Context, original *http.Request, target *Target, kind Kind,
 ) (*http.Response, error) {
 	// The challenge and the token are asked over the client every other request uses; only the
 	// transfer itself goes over its own connection — see transfer.
@@ -630,13 +630,34 @@ func (s *Server) attempt(
 		}
 	}
 
+	// The image set's own upstream is asked for anonymously too, where the cluster holds no
+	// credentials for it and the client brought none — whoever the client is. A challenge relayed
+	// instead was answered by nobody:
+	//
+	//   - a process on the node was told on `/v2/` that the agent wants no authentication, so it never
+	//     tries: the Deckhouse controller listing a module source on a public upstream got that
+	//     upstream's 401 and stopped there;
+	//   - the container runtime does try, but at the token service the challenge names, over its
+	//     connection to the agent, which trusts the system's authorities and the agent's own and not
+	//     the upstream's `ca`. Behind a private authority — a corporate Harbor, Nexus or Artifactory
+	//     with no account given to the cluster — every token was refused on the certificate, and the
+	//     node pulled nothing.
+	//
+	// The agent holds that authority, so it asks. A client that brought credentials keeps them, and
+	// a challenge the agent cannot answer reaches the client as before — see retryAnonymously. A
+	// registry the image set does not live on is the client's to answer, as it always was: its pull
+	// may need a pod's pull secret, which only the runtime has.
+	anonymous := target.Auth.IsEmpty() && (target.Mirror != "" ||
+		(ownUpstream(kind) && original.Header.Get("Authorization") == ""))
+
 	switch {
-	case target.Auth.IsEmpty() && target.Mirror != "":
+	case anonymous:
 		// A mirror the cluster holds no credentials for is asked anonymously. The client's own are
 		// never its to see: they were offered to whatever challenged the client, which was a backend
 		// or the registry the client named, and a mirror is trusted with no more than its
-		// availability. Anonymously still means with a token where the mirror wants one, as a
-		// public Harbor project does — see retryAnonymously.
+		// availability. A process that brought none is asked the same way. Anonymously still means
+		// with a token where the target wants one, as a public Harbor project or the CE registry
+		// does — see retryAnonymously.
 		s.auth.authorizeAnonymously(request, target)
 	case target.Auth.IsEmpty():
 		// A target we hold no credentials for, reached with the client's own instead.
@@ -672,8 +693,7 @@ func (s *Server) attempt(
 	}
 
 	response, err := sender.Do(request)
-	if err == nil && target.Auth.IsEmpty() && target.Mirror != "" &&
-		response.StatusCode == http.StatusUnauthorized {
+	if err == nil && anonymous && response.StatusCode == http.StatusUnauthorized {
 		response, err = s.retryAnonymously(ctx, client, sender, request, target, response)
 	}
 	if err != nil {
@@ -695,6 +715,9 @@ func (s *Server) attempt(
 // public project on a registry with token authentication — the usual Harbor proxy cache — refused
 // every request, and the mirror was never used. Any other challenge is left as it is, a refusal.
 //
+// The same for the image set's own upstream, asked by a client that brought no credentials — see
+// attempt.
+//
 // The token is asked for over client, as every authentication exchange is; the request is asked
 // again over sender, the client it was sent with the first time — see transfer.
 func (s *Server) retryAnonymously(
@@ -709,6 +732,15 @@ func (s *Server) retryAnonymously(
 	if !bearer {
 		return response, nil
 	}
+	if err != nil && target.Mirror == "" {
+		// Not a mirror, so not a target that failed: the challenge goes back as it came, as it did
+		// before the agent tried to answer it, and the order targets are tried in stays as it was.
+		if ctx.Err() == nil {
+			s.Log.Warn("an anonymous token was not issued, relaying the challenge",
+				"target", target.Name, "host", target.Host, "error", err.Error())
+		}
+		return response, nil
+	}
 	_ = response.Body.Close()
 	if err != nil {
 		return nil, err
@@ -717,6 +749,14 @@ func (s *Server) retryAnonymously(
 	retry := request.Clone(ctx)
 	retry.Header.Set("Authorization", "Bearer "+token)
 	return sender.Do(retry)
+}
+
+// ownUpstream reports whether a decision of this kind is answered by the image set's own backends —
+// the store, and the upstream it is filled from, by the image set's paths or beside them — rather
+// than by a registry the image set does not live on: an additional route, a registry the cluster
+// holds credentials for by its own name, or one nobody configured.
+func ownUpstream(kind Kind) bool {
+	return kind == KindPrimary || kind == KindUpstreamSibling
 }
 
 // transfer reports whether a request fetches a blob — the bytes of an image rather than a

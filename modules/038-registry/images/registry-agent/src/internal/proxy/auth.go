@@ -75,9 +75,10 @@ type tokenKey struct {
 	host  string
 	scope string
 
-	// anonymous marks a token obtained with no credentials, for a mirror the cluster holds none
-	// for. Kept apart from a token issued on credentials for the same host and scope, which may
-	// grant what an anonymous one does not.
+	// anonymous marks a token obtained with no credentials: for a mirror the cluster holds none
+	// for, or for a process on the node that brought none — see Server.attempt. Kept apart from a
+	// token issued on credentials for the same host and scope, which may grant what an anonymous
+	// one does not.
 	anonymous bool
 }
 
@@ -235,9 +236,9 @@ func (a *authenticator) fly(
 }
 
 // authorizeAnonymously adds the token held for a target the cluster has no credentials for, if one
-// is held. Nothing is asked of the target first: most registries a mirror is reached on want nothing
-// at all, and a probe on every request by digest would double what each costs. One that wants a token
-// says so with its answer — see anonymousToken.
+// is held. Nothing is asked of the target first: most registries reached this way want nothing at
+// all, and a probe on every request would double what each costs. One that wants a token says so
+// with its answer — see anonymousToken.
 func (a *authenticator) authorizeAnonymously(request *http.Request, target *Target) {
 	scope, err := tokenScope(target)
 	if err != nil {
