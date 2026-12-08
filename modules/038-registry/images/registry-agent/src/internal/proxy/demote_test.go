@@ -610,7 +610,7 @@ func TestServeSpeaksHTTP2ToATargetThatOffersIt(t *testing.T) {
 
 	server := newServer(nil)
 	original := httptest.NewRequest(http.MethodGet, "/v2/system/deckhouse/one/manifests/v1", nil)
-	response, err := server.attempt(context.Background(), original, target)
+	response, err := server.attempt(context.Background(), original, target, KindPrimary)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = response.Body.Close() })
 
@@ -665,7 +665,7 @@ func TestServeFetchesBlobsOverHTTP1(t *testing.T) {
 			CA:     authority,
 			Auth:   &registryv1alpha1.Auth{Username: "reader", Password: "dh-test-secret-0123456789abcdef"},
 		}
-		response, err := server.attempt(context.Background(), httptest.NewRequest(method, path, nil), target)
+		response, err := server.attempt(context.Background(), httptest.NewRequest(method, path, nil), target, KindPrimary)
 		require.NoError(t, err)
 		_, _ = io.Copy(io.Discard, response.Body)
 		_ = response.Body.Close()
