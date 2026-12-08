@@ -1008,6 +1008,8 @@
     ECR. The same applies to any other provider step a Static node relied on.
  - **[node-manager]** Alert when a NodeGroup uses the deprecated built-in GPU support while the `gpu` module is disabled. [#22142](https://github.com/deckhouse/deckhouse/pull/22142)
  - **[node-manager]** Bump Deckhouse Engine to v0.1.22 and nodelet to v0.1.26; remove `spec.network.hostname` from NodeConfig.
+ - **[node-manager]** Bump Deckhouse Engine to v0.1.23 (kernel v6.12.118-lvc36-signed, initramfs v0.1.13) and nodelet to v0.1.27; mark `spec.kubelet.bootstrapToken` as sensitive in NodeConfig CRD.
+    Callers without access to nodeconfigs/sensitive now receive <omitted> instead of spec.kubelet.bootstrapToken.
  - **[node-manager]** CAPI machine templates use the v2 provider contract - one file per provider, generation-numbered names, and a rollout decision made by comparing InstanceClass values instead of hashing serialized bytes. [#21793](https://github.com/deckhouse/deckhouse/pull/21793)
  - **[node-manager]** Deckhouse Engine nodes get a maintenance web UI and console screen with a temporary network edit (nodelet v0.1.23, Engine image v0.1.20).
     Deckhouse Engine nodes reboot into the new OS image by their NodeGroup update rules. On these nodes the new agent restarts containerd once.
@@ -1073,6 +1075,7 @@
     
     From this release the platform records which implementation a cluster runs, so a later release
     can refuse to install on a cluster still running the previous one.
+ - **[registry]** On FE, ModuleSource `flant` is read from the registry cache in `Managed` mode, including air-gapped clusters.
  - **[registry]** Removed the v1 registry implementation (used up to and including DP 1.77); the Proxy and Local modes of the deckhouse ModuleConfig can be neither installed nor updated to 1.78.
     An update to 1.78 from DP 1.77.1 or later is blocked while the cluster runs Proxy or Local of the v1 registry implementation, or Direct without the registry ModuleConfig.
     Migrate the cluster to the registry module on 1.77 before updating (see the registry module FAQ), and update to 1.78 only from DP 1.77.1 or later.
@@ -1310,6 +1313,8 @@
  - **[candi]** Explicitly set kubelet nodeStatusReportFrequency to 1m so the full Node object is no longer rewritten in etcd every 10s. [#22175](https://github.com/deckhouse/deckhouse/pull/22175)
     Kubelet config is updated and kubelet is reloaded on all nodes. Node .status fields (capacity, allocatable, images, condition heartbeat timestamps) now refresh once per minute instead of every 10s
  - **[candi]** Fix a flaky containerd-integrity check that could trigger spurious full containerd wipes and reboots. [#22597](https://github.com/deckhouse/deckhouse/pull/22597)
+ - **[candi]** Fix containerd and kubelet startup during node bootstrap on Astra Linux with mandatory integrity control enabled.
+    On Astra Linux nodes, bashible restarts Deckhouse-managed containerd and kubelet when it first applies the integrity labels.
  - **[candi]** Fix hanging sysctl tuner on nodes with many loop and dm devices [#22750](https://github.com/deckhouse/deckhouse/pull/22750)
  - **[candi]** Fix node bootstrap hanging forever when a systemd swap unit is regenerated while being stopped (zram-generator). [#22843](https://github.com/deckhouse/deckhouse/pull/22843)
  - **[candi]** Fixed an intermittent bootstrap hang where kube-apiserver never started because kubelet read its manifest while it was being written.
@@ -1319,6 +1324,8 @@
  - **[candi]** New nodes reboot on the first bashible run again when a step requests it. Only the first master skips this reboot.
  - **[candi]** Persist `net.core.bpf_jit_harden` for GPU nodes in an own sysctl drop-in instead of editing distribution files that may be absent. [#22142](https://github.com/deckhouse/deckhouse/pull/22142)
  - **[candi]** Prevent shell command injection through proxy settings in ClusterConfiguration. [#22760](https://github.com/deckhouse/deckhouse/pull/22760)
+ - **[candi]** Restore node bootstrap on Astra Linux SE 1.8.3 and 1.8.5 with mandatory integrity control enabled.
+    On affected nodes, Bashible restarts containerd and kubelet after removing the service overrides.
  - **[candi]** Revert feature gate DRADeviceTaints [#21724](https://github.com/deckhouse/deckhouse/pull/21724)
  - **[candi]** Svace enabled in builder/golang from base-images
  - **[candi]** The first master bootstrap waits for `kube-apiserver` readiness instead of failing the control-plane step on `connection refused`.
@@ -1391,6 +1398,7 @@
  - **[cloud-provider-vcd]** Fixes an intermittent "network still in use" error during cluster deletion with the WithNAT placement strategy. [#22306](https://github.com/deckhouse/deckhouse/pull/22306)
  - **[cloud-provider-vcd]** Fixes cluster bootstrap getting stuck when `capcd-controller-manager` cannot reach the API server and DNS before the CNI is ready. [#23340](https://github.com/deckhouse/deckhouse/pull/23340)
  - **[cloud-provider-vcd]** Fixes the module getting stuck in Error on upgrade from 1.76 because of the immutable selector of the `capcd-controller-manager` Deployment.
+ - **[cloud-provider-vcd]** Restores legacy cloud discovery and infrastructure reconciliation on VMware Cloud Director 10.3 by pinning govcd v2.21.0.
  - **[cloud-provider-vcd]** Run the csi-node DaemonSet under the dedicated `csi` ServiceAccount instead of `default`. [#22862](https://github.com/deckhouse/deckhouse/pull/22862)
  - **[cloud-provider-vcd]** optimize VM cache refresh and avoid blocking cache reads
  - **[cloud-provider-vcd]** preserve VM not-found errors to allow orphaned Node cleanup
@@ -1626,6 +1634,7 @@
  - **[dhctl]** Fix cri preflight checks in dhctl.
  - **[dhctl]** Fix dhctl UI/UX. [#23133](https://github.com/deckhouse/deckhouse/pull/23133)
  - **[dhctl]** Fix dhctl converge issues. [#21751](https://github.com/deckhouse/deckhouse/pull/21751)
+ - **[dhctl]** Fix reading discovered node name and IP during bootstrap and static cluster destroy on nodes with umask 027/077.
  - **[dhctl]** Fix the static-instances-ssh-access preflight check failing with "read-only file system" when the installer runs in a pod. [#21957](https://github.com/deckhouse/deckhouse/pull/21957)
  - **[dhctl]** Fixed `dhctl destroy` hanging on CAPI Machines blocked by the node-manager pre-drain hook.
  - **[dhctl]** Fixed destructive `dhctl converge` failures by isolating per-node readiness SSH clients and stopping them before node removal. [#21328](https://github.com/deckhouse/deckhouse/pull/21328)
@@ -1640,6 +1649,7 @@
  - **[dhctl]** Refactor retries in dhctl. [#21341](https://github.com/deckhouse/deckhouse/pull/21341)
  - **[dhctl]** Refresh control-plane SSH hosts from infrastructure states during master node converge.
  - **[dhctl]** Restoring of handling api_server_url and api_server_token in dhctl [#23292](https://github.com/deckhouse/deckhouse/pull/23292)
+ - **[dhctl]** The `node-resolve-hostname` preflight check warns instead of stopping the bootstrap when the node cannot resolve its own hostname; it stopped OpenStack installations on images that do not add the hostname to `/etc/hosts`.
  - **[dhctl]** The bootstrap terminal no longer shows glued lines, FAILED for bashible step attempts that recovered, or "Unhandled Error" from client-go.
  - **[dhctl]** When dhctl cannot pull the provider bundle from an air-gapped cluster's own store (for example during destroy), the error says that this dhctl may be of another release than the cluster or that the store lacks the image, and how to provide the bundle, instead of pointing at registry credentials from a configuration that was not given.
  - **[dhctl]** dhctl bootstrap-phase install-deckhouse now restores releaseChannel and modules.https after installation.
@@ -1654,8 +1664,10 @@
  - **[dhctl]** fixed DKP installation with registries that omit the Docker-Distribution-API-Version header by validating registry access through Deckhouse image resolution. [#22261](https://github.com/deckhouse/deckhouse/pull/22261)
  - **[dhctl]** trim grpc check response, increase grpc message size [#21757](https://github.com/deckhouse/deckhouse/pull/21757)
  - **[docs]** Documented automatic application updates and version compatibility rules, including their defaults and `upgrade.from`.
+ - **[docs]** List Astra Linux Special Edition 1.8.7 as supported in all Deckhouse 1.78 editions.
  - **[docs]** The documentation of external cloud provider modules shows the provider cluster configuration (for example, `DVPClusterConfiguration`).
  - **[documentation]** Fix a memory leak in the documentation builder so memory is released between builds; add CPU/memory limits and an opt-in profiling endpoint. [#21816](https://github.com/deckhouse/deckhouse/pull/21816)
+ - **[documentation]** Module documentation renders on licensed editions in the `Managed` registry mode docs-builder can read the upstream credentials.
  - **[global-hooks]** Fixed falling back to default ingress class 'nginx'.
  - **[global-hooks]** Removed the `applications.update` global parameter; the update settings of an application are set only in its `spec.update`.
     If the `global` ModuleConfig sets `applications.update`, remove the parameter before the update, otherwise the global settings fail validation.
@@ -1745,6 +1757,7 @@
  - **[multitenancy-manager]** A namespace with an empty projects.deckhouse.io/project label is no longer counted towards the project of the same name, and the empty value can no longer be set by hand.
     Grant policies stop selecting such a namespace by the labels of the same-name Project, and its AvailableClusterResource catalog is removed. The namespace is still not adopted into a project. Setting the empty value on a namespace by hand is refused, including re-creating a namespace from a manifest that has it.
  - **[multitenancy-manager]** A project namespace whose `d8-project-quota` kube-controller-manager has not calculated for 5 minutes accepts objects without the quota until it is calculated, and the `D8ProjectQuotaNotCalculated` alert fires.
+ - **[multitenancy-manager]** A project no longer stays in Terminating indefinitely when its namespace is created again under the same name while the project is being deleted, and the new namespace becomes a project of its own. The rollback of an interrupted first install of a project no longer deletes its namespace, and only the project template, not a label on the live namespace, keeps the namespace when the project is deleted. When the template is gone or does not render, the deletion of the project keeps its main namespace, with the objects of the release in it, and its additional namespaces, and reports the NamespaceKept event.
  - **[multitenancy-manager]** A project parameter can no longer inject objects into the rendered project manifests. [#21756](https://github.com/deckhouse/deckhouse/pull/21756)
     Values taken from `Project.spec.parameters` are now quoted where they are substituted into the
     shipped project templates, and a parameter that changes the structure of the rendered manifests
@@ -1889,6 +1902,7 @@
  - **[node-manager]** Fix CVEs in fencing-agent and cluster-autoscaler images (CVE-2026-56852, GHSA-hrxh-6v49-42gf, CVE-2026-46600). [#22377](https://github.com/deckhouse/deckhouse/pull/22377)
  - **[node-manager]** Fix NodeCapacity calculation. [#22675](https://github.com/deckhouse/deckhouse/pull/22675)
  - **[node-manager]** Fix `StaticInstance` getting stuck in a bootstrap loop after cleanup, and status patches failing on legacy conditions.
+ - **[node-manager]** Fix coexistence between NodeOperation and annotation-based node draining, clean up deleted Reboot/Disruption operations, and respect Automatic and RollingUpdate disruption windows on Engine nodes.
  - **[node-manager]** Fix create_rbac_and_certificate_for_kubernetes_api_proxy hook behavior. [#21622](https://github.com/deckhouse/deckhouse/pull/21622)
  - **[node-manager]** Fix d8-shutdown-inhibitor failing to start on nodes where another package overrides the logind inhibit delay. [#22513](https://github.com/deckhouse/deckhouse/pull/22513)
  - **[node-manager]** Fixed Deckhouse Engine nodes failing to mount their data disks and rolling back their configuration in a loop - the Engine image v0.1.14 ships the `libtinfo` library that `lsblk` needs.
@@ -1911,6 +1925,7 @@
     and creating an `SSHCredentials` with `<omitted>` fails with `422 Invalid` — editing still works.
     Treat previously exposed keys as leaked and rotate them. With `apiserver.encryptionEnabled` on,
     rewrite existing objects to encrypt them: `d8 k get sshcredentials -o json | d8 k replace -f -`.
+ - **[node-manager]** Hold NodeConfig spec updates while an approved Disruption is active and fail superseded pre-handover Disruption NodeOperations.
  - **[node-manager]** Hooks `discover_standby_ng` and `set_ng_priorities` run in the module queue, so one NodeGroup change no longer queues a second module run.
  - **[node-manager]** Increase the capi-controller-manager VPA maximum memory recommendation to prevent health-check failures and restarts under memory pressure. [#23184](https://github.com/deckhouse/deckhouse/pull/23184)
  - **[node-manager]** Keep master controller pod templates invariant when additional masters join and drop redundant anti-affinity on single-replica node-group-exporter.
@@ -1930,6 +1945,7 @@
     A StaticInstance whose connectivity check fails now keeps its reservation for the whole bootstrap window instead of returning to the pool on every failed attempt, and the bootstrap (20 min) and cleanup (10 min) timeouts, which previously never fired, are now reachable.
     If nothing ever ran on the host, the bootstrap timeout returns the instance to the pool after 20 minutes as before.
     If the host was already bootstrapped in part, the instance returns only through MachineHealthCheck remediation (nodeStartupTimeoutSeconds: 1200) plus the cleanup timeout, so it becomes available again roughly 20 + 10 minutes after the failure, and remediation reboots the host as part of the cleanup.
+ - **[node-manager]** Stop firing false D8ProblematicNodeGroupConfiguration alerts on Deckhouse Engine nodes and keep NodeStuckInDraining working without node_group_node_status.
  - **[node-manager]** The `NodeGroup` CRD now rejects `spec.kubelet.containerLogMaxFiles` values below 2, which kubelet refuses to start with.
  - **[node-manager]** The discover_standby_ng hook patches NodeGroup status only when the standby value changes and ignores changes of NodeGroups without standby.
  - **[node-manager]** Validate NodeGroup InstanceClass kinds dynamically using installed cloud-provider registrations. [#22018](https://github.com/deckhouse/deckhouse/pull/22018)
@@ -1964,6 +1980,7 @@
  - **[registry-packages-proxy]** registry-packages-proxy no longer tolerates keys from `customTolerationKeys`.
     registry-packages-proxy does not run on a master tainted with a key from `global.modules.placement.customTolerationKeys`. Remove such taints from the master NodeGroup before the update.
  - **[registry]** A RegistryOperation no longer stays active for 24 hours when a storage replica is gone mid-operation. A replica that stops holding the collection lease while it collects, or whose node is not Ready for ten minutes while it waits, fails with the reason `ReplicaLost`.
+ - **[registry]** A registry cache replica on a newly joined control-plane node restarts to serve the reissued certificate with its own address.
  - **[registry]** A restart of Deckhouse no longer removes RegistryNode objects in the Managed mode, which stopped a bootstrap from a bundle at waiting for Deckhouse to become ready.
  - **[registry]** Add SecurityPolicyException for registry v2
     Registry storage will restart once ofter update
@@ -1984,7 +2001,11 @@
  - **[registry]** Preserve registry mirror credentials when clients without sensitive access edit mirror lists.
  - **[registry]** Registry credentials in RegistryConfig and RegistryUpstream are now hidden from unauthorized API readers.
  - **[registry]** Require brackets around IPv6 upstream registry URL hosts and accept bracketed addresses with or without a port.
+ - **[registry]** Returning to `Managed` publishes the in-cluster image address only after every node has applied the layout of the current configuration.
+ - **[registry]** Switching from `Managed` to `Unmanaged` moves the cluster to `primary.upstream` only once the module has accepted that upstream and every node pulls from it, so the control plane is no longer sent to a registry it cannot pull from.
+    Until then the cluster stays on the in-cluster registry and the new `D8RegistryDrainWaitsForUpstream` alert fires after 10 minutes. If the upstream never passes the check, set the module to `Managed` again with a working `primary.upstream`.
  - **[registry]** Switching the module from `Managed` to `Unmanaged` removes the `RegistryNode` objects as the agent leaves each node.
+ - **[registry]** The `D8RegistryNodeForeignRegistryConfig` alert no longer fires for containerd v1 nodes while the module is in the `Unmanaged` mode, where such files are still merged; this stops it from firing on every cluster with the `virtualization` module.
  - **[registry]** The `host` of the upstream registry and its mirrors is validated as a host with an optional port; the license and the password are marked as sensitive in the settings schema.
     A ModuleConfig `registry` with a scheme or a path in `primary.upstream.host` or `primary.upstream.mirrors[].host` fails validation after the update. Move them to `scheme` and `path` before updating.
  - **[registry]** The `registry.deckhouse.io` API (RegistryImage) is registered only with the cache turned on, so without the cache, namespaces no longer stay `Terminating` while `registry-controller` is unavailable.
@@ -2003,6 +2024,8 @@
  - **[registry]** The registry agent no longer sends the node's cache credentials for repositories outside `system/deckhouse` requested by a cache replica address.
     Pulls of images pushed into the in-cluster cache outside `system/deckhouse` as `<master IP>:5001/<repository>` are no longer authorized with the node's credentials and are refused.
  - **[registry]** The registry agent no longer waits for an unreachable cache leader on every pull. Recently failed registries are tried last, connections time out faster, and dead HTTP/2 connections are detected by pings.
+ - **[registry]** The registry cache counts an image as held only when it can serve it from the image's own repository, so the cache is no longer reported full, and air-gap is not allowed, while some layers are linked only elsewhere.
+    After the update, a cache with such gaps reports itself incomplete until it links them. A connected cluster refills them from the upstream. In an air-gapped one, a new `d8 mirror push` repairs single-platform images the cache holds by digest, and skips images it holds under the bundle's tags and child manifests of a multi-arch index already in the cache.
  - **[registry]** The registry cache endpoint on nodes no longer moves to the first replica while the storage leader changes; it stays put until the new leader takes over.
  - **[registry]** The registry cache keeps and fills the images of modules run through a ModulePullOverride, so garbage collection no longer deletes images their pods run on.
     The registry-storage pods on master nodes restart one by one.
@@ -2435,6 +2458,7 @@
     The descheduler Pod restarts once on upgrade. By default, logs are now much shorter (`Warning` level).
  - **[docs]** Added ability to to specify localized title and description in OpenAPI example to render them in the documentation. [#21636](https://github.com/deckhouse/deckhouse/pull/21636)
  - **[docs]** Docs about publishAPI parameter (in according to PR 18628 and 23108 ) was edited, info about kubeconfig generator domain was removed. [#23041](https://github.com/deckhouse/deckhouse/pull/23041)
+ - **[docs]** List Astra Linux SE 1.8.7 as supported for Deckhouse EE with mandatory integrity control disabled.
  - **[docs]** Make PublicDomainTemplate for Applications with two placeholders instead of three. [#21747](https://github.com/deckhouse/deckhouse/pull/21747)
  - **[documentation]** Module's openAPI was updated to support disabling creating Ingress/Gateway API resources. [#22280](https://github.com/deckhouse/deckhouse/pull/22280)
  - **[documentation]** module Ingress resources migrated from unsafe NGINX snippet annotations
