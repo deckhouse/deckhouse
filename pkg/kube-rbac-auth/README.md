@@ -107,6 +107,8 @@ The rights of Prometheus stay as they were: it still needs `get` on the resource
   `/metrics` matches only itself, `/metrics/` matches the subtree, and the longest pattern wins.
   A request that matches no rule and no excluded path gets `404`, as with kube-rbac-proxy.
   A path that `http.ServeMux` does not accept, or two paths it cannot choose between, such as `/a/{x}` and `/a/{y}`, make `New` return an error.
+  An application with its own router may leave `Rules` empty and wrap each route with `Middleware.Require(attrs)`:
+  the route then needs access to `attrs`, and `Rules` and `ExcludePaths` do not apply to it.
 - `ExcludePaths`: `path.Match` patterns, such as `/healthz` or `/ready*`, served without any check.
   Use them for probes: kubelet does not send a token.
 - `ClientCAFile`: a PEM bundle of the CAs that sign client certificates. Not set by default:

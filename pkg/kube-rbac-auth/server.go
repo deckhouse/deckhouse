@@ -58,17 +58,22 @@ type ServerConfig struct {
 	Logger Logger
 }
 
+// NewTLSConfig loads a reloadable serving certificate for an application-owned HTTPS listener.
+func NewTLSConfig(cfg ServerConfig) (*tls.Config, error) {
+	if (cfg.CertFile == "") != (cfg.KeyFile == "") {
+		return nil, errors.New("certFile and keyFile must be set together")
+	}
+	return newTLSConfig(cfg, loggerOrDefault(cfg.Logger))
+}
+
 // ListenAndServeTLS serves until ctx is done and then shuts the server down gracefully.
 func ListenAndServeTLS(ctx context.Context, cfg ServerConfig) error {
 	if cfg.Handler == nil {
 		return errors.New("handler is required")
 	}
-	if (cfg.CertFile == "") != (cfg.KeyFile == "") {
-		return errors.New("certFile and keyFile must be set together")
-	}
 	log := loggerOrDefault(cfg.Logger)
 
-	tlsConfig, err := newTLSConfig(cfg, log)
+	tlsConfig, err := NewTLSConfig(cfg)
 	if err != nil {
 		return err
 	}

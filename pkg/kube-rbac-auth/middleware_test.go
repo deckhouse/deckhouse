@@ -320,6 +320,37 @@ func TestVerbs(t *testing.T) {
 	}
 }
 
+func TestRequireChecksAccessToItsResource(t *testing.T) {
+	api := &fakeAPI{allowed: true, tokenOK: true}
+	m, err := New(api.client(), Config{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	other := metricsAttrs
+	other.Subresource = "http"
+	handler := m.Require(other)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/any/path", nil))
+	expectCode(t, rec, http.StatusUnauthorized)
+
+	req := httptest.NewRequest(http.MethodGet, "/any/path", nil)
+	req.Header.Set("Authorization", "Bearer "+validToken)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	expectCode(t, rec, http.StatusNoContent)
+	if got := api.lastSpec.ResourceAttributes.Subresource; got != "http" {
+		t.Fatalf("subresource = %q, want http", got)
+	}
+
+	// Without rules, Handler protects nothing and answers 404, as for an unknown path.
+	rec = httptest.NewRecorder()
+	m.Handler(handler).ServeHTTP(rec, req)
+	expectCode(t, rec, http.StatusNotFound)
+}
+
 // Every path the config accepts must be accepted by the mux of the handler: the mux panics otherwise.
 func TestAcceptedRulePathsDoNotPanic(t *testing.T) {
 	e := newEnv(t, Config{Rules: []Rule{
@@ -337,7 +368,6 @@ func TestAcceptedRulePathsDoNotPanic(t *testing.T) {
 
 func TestInvalidConfig(t *testing.T) {
 	for name, cfg := range map[string]Config{
-		"no rules":          {},
 		"relative path":     {Rules: []Rule{{Path: "metrics", ResourceAttributes: metricsAttrs}}},
 		"duplicate path":    {Rules: []Rule{{Path: "/m", ResourceAttributes: metricsAttrs}, {Path: "/m", ResourceAttributes: metricsAttrs}}},
 		"no resource":       {Rules: []Rule{{Path: "/m"}}},

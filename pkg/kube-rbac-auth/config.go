@@ -15,7 +15,6 @@
 package kuberbacauth
 
 import (
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -95,7 +94,7 @@ func loggerOrDefault(l Logger) Logger {
 	return l
 }
 
-// Config configures the Middleware. Only Rules is required.
+// Config configures the Middleware. Handler needs Rules; an application that protects its routes with Require needs none.
 type Config struct {
 	Rules []Rule `json:"rules"`
 
@@ -133,9 +132,6 @@ type Config struct {
 }
 
 func (c *Config) validate() error {
-	if len(c.Rules) == 0 {
-		return errors.New("at least one rule is required")
-	}
 	seen := make(map[string]struct{}, len(c.Rules))
 	// mux gets the paths the way the handler registers them: it panics on a path it does not accept.
 	mux := http.NewServeMux()

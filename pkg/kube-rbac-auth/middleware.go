@@ -130,6 +130,14 @@ func (m *Middleware) Handler(next http.Handler) http.Handler {
 	})
 }
 
+// Require returns a middleware that admits only requests with access to attrs, whose Resource is required;
+// Rules and ExcludePaths do not apply.
+func (m *Middleware) Require(attrs ResourceAttributes) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return m.protect(attrs, next)
+	}
+}
+
 // ClientCAs returns a copy of the CAs that sign the accepted client certificates, or nil
 // if client certificates are turned off. A server names them in the handshake, so a client
 // with several certificates sends the right one: see ServerConfig.ClientCAs.
