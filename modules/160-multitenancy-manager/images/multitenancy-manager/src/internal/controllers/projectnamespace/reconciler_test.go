@@ -34,6 +34,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"controller/apis/deckhouse.io/v1alpha1"
 	"controller/apis/deckhouse.io/v1alpha3"
@@ -104,6 +105,56 @@ func TestReconcile_CreatesNamespaceAndStatus(t *testing.T) {
 	assert.Contains(t, got.Finalizers, v1alpha3.ProjectNamespaceFinalizer)
 	require.Len(t, got.Status.Conditions, 1)
 	assert.Equal(t, corev1.ConditionTrue, got.Status.Conditions[0].Status)
+}
+
+// A project managed through its main namespace is deleted with that namespace, additional namespaces
+// included. The first ProjectNamespace takes the project out of the mode, the main namespace first,
+// before its namespace is created.
+func TestReconcile_TheFirstProjectNamespaceEndsTheModeBeforeItsNamespace(t *testing.T) {
+	proj := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{
+		Name:        "team-a",
+		Labels:      map[string]string{v1alpha3.LabelManagedThroughNamespace: "true"},
+		Annotations: map[string]string{v1alpha3.ProjectAnnotationAdoptedGeneration: "1"},
+	}}
+	pn := projectNamespace("backend", "team-a", "backend")
+	main := mainNamespace("team-a", "{}", map[string]string{v1alpha3.LabelManagedThroughNamespace: "true"})
+	scheme := runtime.NewScheme()
+	for _, add := range []func(*runtime.Scheme) error{corev1.AddToScheme, coordinationv1.AddToScheme, admissionregistrationv1.AddToScheme, v1alpha1.AddToScheme, v1alpha3.AddToScheme} {
+		require.NoError(t, add(scheme))
+	}
+	var writes []string
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(proj, pn, main).
+		WithStatusSubresource(&v1alpha3.ProjectNamespace{}).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Update: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+				switch obj.(type) {
+				case *corev1.Namespace:
+					writes = append(writes, "update namespace "+obj.GetName())
+				case *v1alpha3.Project:
+					writes = append(writes, "update project "+obj.GetName())
+				}
+				return cl.Update(ctx, obj, opts...)
+			},
+			Create: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+				if _, ok := obj.(*corev1.Namespace); ok {
+					writes = append(writes, "create namespace "+obj.GetName())
+				}
+				return cl.Create(ctx, obj, opts...)
+			},
+		}).Build()
+	r := &Reconciler{Client: c, Recorder: record.NewFakeRecorder(20)}
+
+	runReconcile(t, r, "team-a", "backend")
+	runReconcile(t, r, "team-a", "backend")
+
+	require.GreaterOrEqual(t, len(writes), 3)
+	assert.Equal(t, []string{"update namespace team-a", "update project team-a", "create namespace team-a-backend"}, writes[:3])
+	got := new(v1alpha3.Project)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "team-a"}, got))
+	assert.False(t, got.ManagedThroughNamespace())
+	live := new(corev1.Namespace)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "team-a"}, live))
+	assert.NotContains(t, live.Labels, v1alpha3.LabelManagedThroughNamespace)
 }
 
 // In an edition where a project has only its main namespace, a ProjectNamespace that gets past the
@@ -186,6 +237,53 @@ func TestReconcile_DeletionRemovesNamespaceAndFinalizer(t *testing.T) {
 	assert.True(t, k8serrors.IsNotFound(err), "the object must be gone once the finalizer is removed")
 }
 
+// The additional namespace is deleted on the UID that was read: a namespace created again under the
+// same name, for the same project, meanwhile -- a stale cache still shows the old one -- is not
+// deleted in its place. A namespace already on its way out is not deleted again.
+func TestDeleteNamespace_DeletesOnlyTheNamespaceItRead(t *testing.T) {
+	scheme := runtime.NewScheme()
+	require.NoError(t, corev1.AddToScheme(scheme))
+	require.NoError(t, v1alpha3.AddToScheme(scheme))
+	recreated := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+		Name:   "team-a-backend",
+		UID:    "new-namespace",
+		Labels: map[string]string{v1alpha3.ResourceLabelProject: "team-a"},
+	}}
+	server := fake.NewClientBuilder().WithScheme(scheme).WithObjects(recreated).Build()
+	// The cache has not seen the old namespace go yet.
+	stale := interceptor.NewClient(server.(client.WithWatch), interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if err := c.Get(ctx, key, obj, opts...); err != nil {
+				return err
+			}
+			if ns, ok := obj.(*corev1.Namespace); ok {
+				ns.UID = "old-namespace"
+			}
+			return nil
+		},
+		// The API server refuses a delete whose UID precondition names another object.
+		Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+			options := new(client.DeleteOptions)
+			options.ApplyOptions(opts)
+			live := new(corev1.Namespace)
+			if err := c.Get(ctx, client.ObjectKeyFromObject(obj), live); err != nil {
+				return err
+			}
+			if options.Preconditions != nil && options.Preconditions.UID != nil && *options.Preconditions.UID != live.UID {
+				return k8serrors.NewConflict(corev1.Resource("namespaces"), obj.GetName(), nil)
+			}
+			return c.Delete(ctx, obj, opts...)
+		},
+	})
+	r := &Reconciler{Client: stale, Recorder: record.NewFakeRecorder(20)}
+
+	require.NoError(t, r.deleteNamespace(context.Background(), "team-a-backend", "team-a"))
+
+	got := new(corev1.Namespace)
+	require.NoError(t, server.Get(context.Background(), client.ObjectKey{Name: "team-a-backend"}, got), "the namespace created again must stay")
+	assert.Equal(t, types.UID("new-namespace"), got.UID)
+}
+
 func TestReconcile_ProjectGoneCleansUp(t *testing.T) {
 	// no Project object: a ProjectNamespace whose project disappeared must clean up its namespace.
 	pn := projectNamespace("backend", "team-a", "backend")
@@ -201,6 +299,64 @@ func TestReconcile_ProjectGoneCleansUp(t *testing.T) {
 	ns := &corev1.Namespace{}
 	err := c.Get(context.Background(), client.ObjectKey{Name: "team-a-backend"}, ns)
 	assert.True(t, k8serrors.IsNotFound(err), "the namespace of an orphaned ProjectNamespace must be removed")
+}
+
+// The additional namespaces of a deleted project follow its main namespace: when the deletion left the
+// main namespace in place -- the template keeps it, or the template is gone and cannot say -- they stay
+// too; while the project is still being deleted they wait for the main namespace to go; a deleted
+// ProjectNamespace takes its namespace with it all the same.
+func TestReconcile_AdditionalNamespacesFollowTheMainNamespace(t *testing.T) {
+	now := metav1.Now()
+	deleting := func() *v1alpha3.Project {
+		return &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "team-a", DeletionTimestamp: &now,
+			Finalizers: []string{v1alpha3.ProjectFinalizer}}}
+	}
+	main := func(terminating bool) *corev1.Namespace {
+		ns := mainNamespace("team-a", "{}", nil)
+		if terminating {
+			ns.DeletionTimestamp = &now
+			ns.Finalizers = []string{"kubernetes"}
+		}
+		return ns
+	}
+	tests := []struct {
+		name       string
+		project    *v1alpha3.Project
+		main       *corev1.Namespace
+		pnsDeleted bool
+		deleted    bool
+		requeue    bool
+	}{
+		{name: "the project is gone and its main namespace stays", main: main(false)},
+		{name: "the project is being deleted and its main namespace is there", project: deleting(), main: main(false), requeue: true},
+		{name: "the project is being deleted and its main namespace is terminating", project: deleting(), main: main(true), deleted: true},
+		{name: "the project and its main namespace are gone", deleted: true},
+		{name: "the ProjectNamespace is deleted", project: &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "team-a"}}, main: main(false), pnsDeleted: true, deleted: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pn := projectNamespace("backend", "team-a", "backend")
+			pn.Finalizers = []string{v1alpha3.ProjectNamespaceFinalizer}
+			if tt.pnsDeleted {
+				pn.DeletionTimestamp = &now
+			}
+			objects := []client.Object{pn, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+				Name: "team-a-backend", Labels: map[string]string{v1alpha3.ResourceLabelProject: "team-a"}}}}
+			if tt.project != nil {
+				objects = append(objects, tt.project)
+			}
+			if tt.main != nil {
+				objects = append(objects, tt.main)
+			}
+			r, c := newReconciler(t, objects...)
+
+			res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "team-a", Name: "backend"}})
+			require.NoError(t, err)
+			assert.Equal(t, tt.requeue, res.RequeueAfter > 0)
+			err = c.Get(context.Background(), client.ObjectKey{Name: "team-a-backend"}, new(corev1.Namespace))
+			assert.Equal(t, tt.deleted, k8serrors.IsNotFound(err), "the additional namespace deleted: %v", err)
+		})
+	}
 }
 
 func TestReconcile_RefusesForeignNamespace(t *testing.T) {

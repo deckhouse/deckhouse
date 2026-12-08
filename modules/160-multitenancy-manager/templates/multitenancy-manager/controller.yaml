@@ -99,6 +99,15 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
+            # How many projects the controller reconciles at once, and the ceiling of the requests per
+            # second of its Helm releases, shared by them; the controller backs off below it when the API
+            # server throttles it or its writes slow down.
+            - name: PROJECT_WORKERS
+              value: "4"
+            - name: HELM_QPS
+              value: "40"
+            - name: HELM_BURST
+              value: "80"
           ports:
             - containerPort: 9090
               name: healthz

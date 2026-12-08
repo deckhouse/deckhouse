@@ -19,8 +19,10 @@ package main
 import (
 	"context"
 	"fmt"
+	"math"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -72,6 +74,7 @@ import (
 	"controller/internal/grantcache"
 	"controller/internal/helm"
 	"controller/internal/jsonpath"
+	projectmanager "controller/internal/manager/project"
 	quotamigration "controller/internal/migration"
 	"controller/internal/namespaces"
 	"controller/internal/quota"
@@ -83,6 +86,7 @@ import (
 	clusterprojectrolebindingwebhook "controller/internal/webhook/clusterprojectrolebinding"
 	grantableclusterresourcedefinitionwebhook "controller/internal/webhook/grantableclusterresourcedefinition"
 	grantableclusterresourcereferencewebhook "controller/internal/webhook/grantableclusterresourcereference"
+	namespacewebhook "controller/internal/webhook/namespace"
 	projectwebhook "controller/internal/webhook/project"
 	projectnamespacewebhook "controller/internal/webhook/projectnamespace"
 	projectrolebindingwebhook "controller/internal/webhook/projectrolebinding"
@@ -205,8 +209,10 @@ func main() {
 		fatal(logger, err, "hold the controllers")
 	}
 
-	// initialize helm client
-	helmClient, err := helm.New(helmNamespace, helmTemplatesPath, logger)
+	// initialize helm client: a configuration and a release at a time per worker of the project
+	// controller, under one ceiling of requests
+	limits := projectLimits(os.Getenv, logger)
+	helmClient, err := helm.New(helmNamespace, helmTemplatesPath, logger, limits)
 	if err != nil {
 		fatal(logger, err, "initialize helm client")
 	}
@@ -219,7 +225,7 @@ func main() {
 	migration := startup.NewMigration()
 
 	// register project controller
-	if err = projectcontroller.Register(runtimeManager, helmClient, logger, migration); err != nil {
+	if err = projectcontroller.Register(runtimeManager, helmClient, logger, migration, limits.Workers); err != nil {
 		fatal(logger, err, "register project controller")
 	}
 
@@ -248,7 +254,7 @@ func main() {
 	}
 
 	// register namespace controller
-	if err = namespacecontroller.Register(runtimeManager, logger, migration); err != nil {
+	if err = namespacecontroller.Register(runtimeManager, logger, migration, previousPodsTimeout); err != nil {
 		fatal(logger, err, "register namespace controller")
 	}
 
@@ -268,6 +274,10 @@ func main() {
 	projectwebhook.Register(runtimeManager, helmClient, quotaKeys)
 	// register the webhook that lets a project go only with the right to delete its namespaces
 	projectwebhook.RegisterDelete(runtimeManager)
+	// register the webhook that keeps the adopted-namespace-uid annotation through a replace of a project
+	projectwebhook.RegisterAdoptedNamespace(runtimeManager)
+	// register the webhook that keeps the module keys of a project namespace through a replace
+	namespacewebhook.Register(runtimeManager)
 
 	// register template webhook
 	templatewebhook.Register(runtimeManager, serviceAccount)
@@ -525,9 +535,11 @@ func setupRuntimeManager(logger logr.Logger, watchError toolscache.WatchErrorHan
 				Field: fields.OneTermEqualSelector("metadata.name", quota.LedgerCertsSecretName)},
 			// the ProjectQuotaStatus controller sums the load balancers; the Services keep only what it counts by
 			&corev1.Service{}: {Transform: evaluator.TrimService},
-			// Every replica keeps the namespaces and the projects for the grant webhooks; nothing reads
-			// their managedFields from the cache (the Helm takeover reads them as unstructured, uncached).
-			&corev1.Namespace{}: {Transform: cache.TransformStripManagedFields()},
+			// Every replica keeps the namespaces and the projects for the grant webhooks without their
+			// managedFields (the Helm takeover reads them as unstructured, uncached). The metadata of the
+			// namespaces keeps the apply entries of the controller, which the project controller reads to
+			// skip an apply of a main namespace that would change nothing.
+			&corev1.Namespace{}: {Transform: projectmanager.NamespaceCacheTransform()},
 			&v1alpha3.Project{}: {Transform: cache.TransformStripManagedFields()},
 		}},
 		// The grant-violation series (d8_cluster_objects_grant_violated), the project-name pairs
@@ -621,4 +633,53 @@ func runQuotaLedger() {
 	if err := ledger.Run(ctrl.SetupSignalHandler(), opts); err != nil {
 		fatal(logger, err, "run the quota ledger")
 	}
+}
+
+const (
+	// projectWorkersEnv, helmQPSEnv and helmBurstEnv set how many projects the controller reconciles at
+	// once and the ceiling of the requests of its Helm client; the Deployment sets them.
+	projectWorkersEnv = "PROJECT_WORKERS"
+	helmQPSEnv        = "HELM_QPS"
+	helmBurstEnv      = "HELM_BURST"
+
+	// defaultProjectWorkers: an upgrade of a project without a limit takes 1 to 2 seconds, about 30
+	// requests of 30 to 60 ms with the admission webhooks, so 4 workers make 2 to 4 upgrades a second,
+	// more than the Helm ceiling lets through. More workers add only concurrent writes to the API server
+	// and its webhooks.
+	defaultProjectWorkers = 4
+	maxProjectWorkers     = 16
+	maxHelmQPS            = 200
+	maxHelmBurst          = 400
+)
+
+// projectLimits reads the number of workers of the project controller and the limits of the Helm client
+// from the environment. A value that is not a number or is out of range is logged and replaced with the
+// default, or with the bound it crossed: the controller starts with sane limits rather than not at all.
+func projectLimits(getenv func(string) string, logger logr.Logger) helm.Limits {
+	workers := envInt(getenv, projectWorkersEnv, defaultProjectWorkers, 1, maxProjectWorkers, logger)
+	qps := envInt(getenv, helmQPSEnv, helm.DefaultQPS, helm.MinQPS, maxHelmQPS, logger)
+	defaultBurst := helm.DefaultBurst
+	if qps != helm.DefaultQPS {
+		defaultBurst = 2 * qps
+	}
+	burst := envInt(getenv, helmBurstEnv, min(defaultBurst, maxHelmBurst), qps, maxHelmBurst, logger)
+	return helm.Limits{Workers: workers, QPS: float64(qps), Burst: burst}
+}
+
+func envInt(getenv func(string) string, name string, fallback, lowest, highest int, logger logr.Logger) int {
+	raw := getenv(name)
+	if raw == "" {
+		return fallback
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil || value > math.MaxInt32 {
+		logger.Info("the value is not a number, the default is used", "env", name, "value", raw, "default", fallback)
+		return fallback
+	}
+	if value < lowest || value > highest {
+		bounded := min(max(value, lowest), highest)
+		logger.Info("the value is out of range, the bound is used", "env", name, "value", value, "min", lowest, "max", highest, "used", bounded)
+		return bounded
+	}
+	return value
 }

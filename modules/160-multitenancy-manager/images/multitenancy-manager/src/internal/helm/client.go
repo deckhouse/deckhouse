@@ -36,6 +36,7 @@ import (
 	"helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/releaseutil"
 	"helm.sh/helm/v3/pkg/storage/driver"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/cli-runtime/pkg/genericclioptions"
 	"k8s.io/client-go/rest"
 
@@ -60,12 +61,21 @@ func init() {
 }
 
 type Client struct {
-	conf      *action.Configuration
+	// conf is the configuration the client reads and edits the stored revisions with and reads discovery
+	// through; the actions run with the configurations of actions.
+	conf *action.Configuration
+	// actions holds a configuration per worker of the project controller (see configPool); nil runs the
+	// actions with conf.
+	actions configPool
+	// locks keeps two releases or deletes off one release (see releaseLocks).
+	locks     releaseLocks
 	templates map[string][]byte
 	opts      *options
 	logger    logr.Logger
 	// dropped returns the namespaces the project dropped (namespaces.Dropped); nil reads none.
 	dropped DroppedNamespaces
+	// catalog keeps the api versions of the cluster between releases; nil reads discovery on every one.
+	catalog *apiCatalog
 }
 
 // DroppedNamespaces returns the namespaces that carry the label of the project but are not namespaces
@@ -83,30 +93,53 @@ type options struct {
 	Timeout    time.Duration
 }
 
+// Limits are how many releases the client runs at once and how many requests a second it sends.
+type Limits struct {
+	// Workers is the number of releases the client runs at once: the workers of the project controller.
+	Workers int
+	// QPS and Burst are the ceiling of the requests of the client, shared by all of its releases; the
+	// client backs off below QPS when the API server throttles it or slows down (see adaptiveLimiter).
+	QPS   float64
+	Burst int
+}
+
 // New initializes helm client with secret backend storage in `namespace` arg namespace.
-func New(namespace, templatesPath string, logger logr.Logger) (*Client, error) {
+func New(namespace, templatesPath string, logger logr.Logger, limits Limits) (*Client, error) {
 	cli := &Client{
 		opts: &options{
 			HistoryMax: 3,
 			Timeout:    15 * time.Second,
 		},
-		conf: &action.Configuration{
-			Capabilities: chartutil.DefaultCapabilities,
-		},
 		logger:    logger.WithName("helm"),
 		templates: make(map[string][]byte),
 	}
 
-	cli.logger.Info("initializing action config")
-	if err := cli.initActionConfig(namespace); err != nil {
+	// create the rest config instance with ServiceAccount values loaded in them
+	config, err := rest.InClusterConfig()
+	if err != nil {
+		return nil, fmt.Errorf("initialize cluster rest config: %w", err)
+	}
+	limiter := newAdaptiveLimiter(limits.QPS, limits.Burst)
+
+	cli.logger.Info("initializing action config", "workers", limits.Workers, "qps", limits.QPS, "burst", limits.Burst)
+	if cli.conf, err = cli.newActionConfig(config, namespace, limiter); err != nil {
 		return nil, fmt.Errorf("initialize action config: %w", err)
 	}
+	confs := make([]*action.Configuration, 0, max(limits.Workers, 1))
+	for range max(limits.Workers, 1) {
+		conf, err := cli.newActionConfig(config, namespace, limiter)
+		if err != nil {
+			return nil, fmt.Errorf("initialize action config: %w", err)
+		}
+		confs = append(confs, conf)
+	}
+	cli.actions = newConfigPool(confs)
 
-	var err error
 	cli.templates, err = parseHelmTemplates(templatesPath)
 	if err != nil {
 		return nil, fmt.Errorf("parse helm templates: %w", err)
 	}
+	cli.catalog = newAPICatalog(cli.discoverAPI)
 
 	cli.logger.Info("client initialized")
 	return cli, nil
@@ -145,21 +178,32 @@ func parseHelmTemplates(templatesPath string) (map[string][]byte, error) {
 	return helmTemplates, nil
 }
 
-func (c *Client) initActionConfig(namespace string) error {
-	// create the rest config instance with ServiceAccount values loaded in them
-	config, err := rest.InClusterConfig()
-	if err != nil {
-		return fmt.Errorf("initialize cluster rest config: %w", err)
+// newActionConfig makes a configuration of its own: its kube client and its storage client. Every
+// request it sends waits for the limiter shared by the configurations of the client, and reports its
+// answer to it.
+func (c *Client) newActionConfig(config *rest.Config, namespace string, limiter *adaptiveLimiter) (*action.Configuration, error) {
+	conf := &action.Configuration{Capabilities: chartutil.DefaultCapabilities}
+	if err := conf.Init(limitedConfigFlags(config, namespace, limiter), namespace, helmDriver, c.DebugLog); err != nil {
+		return nil, err
 	}
+	return conf, nil
+}
 
+// limitedConfigFlags are the flags of a configuration: the server and the credentials of the config, and
+// every REST config made from them waits for the limiter and reports its answers to it.
+func limitedConfigFlags(config *rest.Config, namespace string, limiter *adaptiveLimiter) *genericclioptions.ConfigFlags {
 	// create the ConfigFlags struct instance with initialized values from ServiceAccount
 	kubeConfig := genericclioptions.NewConfigFlags(false)
 	kubeConfig.APIServer = &config.Host
 	kubeConfig.BearerToken = &config.BearerToken
 	kubeConfig.CAFile = &config.CAFile
 	kubeConfig.Namespace = &namespace
-
-	return c.conf.Init(kubeConfig, namespace, helmDriver, c.DebugLog)
+	kubeConfig.WrapConfigFn = func(restConfig *rest.Config) *rest.Config {
+		restConfig.RateLimiter = limiter
+		restConfig.Wrap(limiter.wrap)
+		return restConfig
+	}
+	return kubeConfig
 }
 
 // DebugLog passes the log of Helm to the controller log. Helm writes there its debug output and also the
@@ -186,13 +230,31 @@ func (c *Client) DebugLog(format string, args ...any) {
 // caller must analyze the manifests separately to obtain RoleRefs.
 type ReleaseOutcome struct {
 	RoleRefs []BindingRoleRef
-	Applied  bool
+	// Namespace is the main namespace of a project whose namespace stays out of the release
+	// (v1alpha3.Project.NamespaceOutsideRelease), as the render makes it, for the project manager to
+	// apply; nil for any other project. Like RoleRefs, it is set only where the post-renderer ran.
+	Namespace *unstructured.Unstructured
+	// NamespaceOnce is the main namespace of such a project that the template renders as unmanaged, as
+	// the template makes it, set where the render creates the unmanaged objects (a first install, or the
+	// restore of a main namespace that is gone): the project manager applies it once, before Namespace.
+	NamespaceOnce *unstructured.Unstructured
+	Applied       bool
 }
+
+// ApplyNamespace applies the main namespace of a project whose namespace stays out of its release as
+// the template makes it (ReleaseOutcome.NamespaceOnce). Given to Upgrade or UpgradeManifests, it runs from
+// the post-renderer, before Helm writes a revision: the namespace that only a first install or a restore
+// of the namespace applies is then applied before the release is recorded, and a process cut off after
+// the record cannot leave it out. An error stops the release before anything is recorded, so the next
+// reconcile installs it again and applies the namespace again. The outcome then carries no NamespaceOnce.
+// It must not call the client: it runs under the lock of the release.
+type ApplyNamespace func(ctx context.Context, namespace *unstructured.Unstructured) error
 
 // Upgrade renders a legacy resourcesTemplate (helm-string) template and installs/upgrades the project
 // release from it. beforeUpgrade, if given, runs where the upgrade is about to replace a deployed
 // revision (see release). reapply upgrades a release that is up to date as well (see release).
-func (c *Client) Upgrade(ctx context.Context, project *v1alpha3.Project, template *v1alpha1.ProjectTemplate, beforeUpgrade BeforeUpgrade, reapply bool) (ReleaseOutcome, error) {
+// applyOnce, if given, applies the namespace as the template makes it (see ApplyNamespace).
+func (c *Client) Upgrade(ctx context.Context, project *v1alpha3.Project, template *v1alpha1.ProjectTemplate, beforeUpgrade BeforeUpgrade, reapply bool, applyOnce ApplyNamespace) (ReleaseOutcome, error) {
 	values := buildValues(project, template, templateParameters(project, template))
 
 	// Repeated here rather than left to admission: the release is applied with cluster-admin, and a
@@ -211,6 +273,7 @@ func (c *Client) Upgrade(ctx context.Context, project *v1alpha3.Project, templat
 		beforeApply:   beforeApply,
 		beforeUpgrade: beforeUpgrade,
 		reapply:       reapply,
+		applyOnce:     applyOnce,
 	})
 }
 
@@ -220,8 +283,9 @@ func (c *Client) Upgrade(ctx context.Context, project *v1alpha3.Project, templat
 // while Helm still drives the release lifecycle (install/upgrade/prune/history). The hash is taken
 // over the rendered manifests so a structural or parameter change re-applies the release.
 // beforeUpgrade, if given, runs where the upgrade is about to replace a deployed revision (see
-// release). reapply upgrades a release that is up to date as well (see release).
-func (c *Client) UpgradeManifests(ctx context.Context, project *v1alpha3.Project, manifests string, beforeUpgrade BeforeUpgrade, reapply bool) (ReleaseOutcome, error) {
+// release). reapply upgrades a release that is up to date as well (see release). applyOnce, if given,
+// applies the namespace as the template makes it (see ApplyNamespace).
+func (c *Client) UpgradeManifests(ctx context.Context, project *v1alpha3.Project, manifests string, beforeUpgrade BeforeUpgrade, reapply bool, applyOnce ApplyNamespace) (ReleaseOutcome, error) {
 	// No injection check on this path: the parameters never reach a template engine here -- the
 	// objects are built from the schema and handed to the post-renderer as they are.
 	return c.release(ctx, project, releaseSource{
@@ -231,6 +295,7 @@ func (c *Client) UpgradeManifests(ctx context.Context, project *v1alpha3.Project
 		manifests:     manifests,
 		beforeUpgrade: beforeUpgrade,
 		reapply:       reapply,
+		applyOnce:     applyOnce,
 	})
 }
 
@@ -255,6 +320,9 @@ type releaseSource struct {
 	// is missing. The unmanaged objects of the template, which otherwise only a first install creates,
 	// are rendered too, but only those in the main namespace (see postRenderer.restoreMainNamespace).
 	reapply bool
+	// applyOnce, if given, applies the namespace as the template makes it from the post-renderer (see
+	// ApplyNamespace).
+	applyOnce ApplyNamespace
 }
 
 // release runs the shared install/upgrade machinery: discovery, history lookup, up-to-date short
@@ -266,18 +334,33 @@ func (c *Client) release(ctx context.Context, project *v1alpha3.Project, source 
 		return ReleaseOutcome{}, errRenderOnly
 	}
 
-	versions, clusterScoped, err := c.discoverAPI()
-	if err != nil {
-		return ReleaseOutcome{}, fmt.Errorf("discover api: %w", err)
-	}
-
 	// The Helm release name is derived from the project name: it equals the project name when it fits
 	// Helm's 53-char limit and is deterministically shortened otherwise (see ReleaseName). The project
 	// namespace stays the raw project name.
 	rel := ReleaseName(project.Name)
+	defer c.locks.lock(rel)()
 
-	// action.History exposes no context or timeout; the lookup is a single, bounded API read.
-	releases, err := action.NewHistory(c.conf).Run(rel)
+	versions, clusterScoped, err := c.apiVersions()
+	if err != nil {
+		return ReleaseOutcome{}, fmt.Errorf("discover api: %w", err)
+	}
+
+	// The storage exposes no context or timeout; the lookup is a single, bounded API read.
+	releases, err := c.conf.Releases.History(rel)
+	switch {
+	case errors.Is(err, driver.ErrReleaseNotFound) && !project.NamespaceOutsideRelease():
+		// A project without a release gets its main namespace out of the release before the first
+		// install: the project manager marks the project and renders it again.
+		return ReleaseOutcome{}, fmt.Errorf("%w: %s", ErrNoRelease, rel)
+	case err == nil && project.NamespaceOutsideRelease() && revisionsHoldNamespace(releases):
+		// The main namespace of the project stays out of the release. A stored revision that holds it --
+		// written by an older controller during a rollout, or after a rollback to it -- would make the
+		// upgrade below delete the namespace as an object that left the release, and the rollback of a
+		// pending revision would apply it again first. The project manager takes it out of every revision
+		// once the namespace carries the keep annotation (see ForgetNamespace); until then nothing is
+		// rendered.
+		return ReleaseOutcome{}, fmt.Errorf("%w: %s", ErrNamespaceInRelease, rel)
+	}
 	isFirstInstall := false
 	if err != nil {
 		if errors.Is(err, driver.ErrReleaseNotFound) {
@@ -291,20 +374,32 @@ func (c *Client) release(ctx context.Context, project *v1alpha3.Project, source 
 			}
 
 			post := newPostRenderer(project, versions, c.logger, isFirstInstall)
+			post.known = c.knows
 			post.manifests = source.manifests
-			install := action.NewInstall(c.conf)
-			install.ReleaseName = rel
-			install.Timeout = c.opts.Timeout
-			install.UseReleaseName = true
-			install.Labels = map[string]string{
-				v1alpha3.ReleaseLabelHashsum: source.hash,
+			post.applyOnce, post.ctx = source.applyOnce, ctx
+			err = c.withAction(ctx, func(conf *action.Configuration) error {
+				install := action.NewInstall(conf)
+				install.ReleaseName = rel
+				install.Timeout = c.opts.Timeout
+				install.UseReleaseName = true
+				install.Labels = map[string]string{
+					v1alpha3.ReleaseLabelHashsum: source.hash,
+				}
+				install.PostRenderer = post
+				installed, err := install.RunWithContext(ctx, source.chart, source.values)
+				if err != nil {
+					return err
+				}
+				return confirmInstalled(conf, installed)
+			})
+			if post.onceErr != nil {
+				return ReleaseOutcome{}, fmt.Errorf("install the release: %w", post.onceErr)
 			}
-			install.PostRenderer = post
-			if _, err = install.RunWithContext(ctx, source.chart, source.values); err != nil {
+			if err != nil {
 				return ReleaseOutcome{}, fmt.Errorf("install the release: %w", err)
 			}
 			c.logger.Info("the release installed", "release", rel, "namespace", project.Name)
-			return ReleaseOutcome{RoleRefs: post.referencedRoles, Applied: true}, nil
+			return ReleaseOutcome{RoleRefs: post.referencedRoles, Namespace: post.namespace, NamespaceOnce: post.outcomeNamespaceOnce(), Applied: true}, nil
 		}
 		return ReleaseOutcome{}, fmt.Errorf("retrieve history for the release: %w", err)
 	}
@@ -326,14 +421,23 @@ func (c *Client) release(ctx context.Context, project *v1alpha3.Project, source 
 		}
 	}
 
-	// A pending revision is rolled back before beforeUpgrade runs, and the history is read again, so
-	// beforeUpgrade sees the revision the upgrade replaces: the rollback deploys the latest revision
-	// that is not pending, which may be a failed one newer than the deployed one, and a rollback
-	// re-adds what that revision holds. Helm adopts a live object only on an upgrade, so the rollback
-	// of a pending switch fails while the cluster holds an object the switch kept or left: the failed
-	// rollback is recorded as a failed revision, and the next reconcile upgrades from the deployed one.
+	// A pending revision is ended before beforeUpgrade runs (see rollbackLatestRelease), and the history
+	// is read again, so beforeUpgrade sees the revision the upgrade replaces: a cut-off first install is
+	// marked failed and the upgrade replaces it, and a rollback deploys the latest revision that is not
+	// pending, which may be a failed one newer than the deployed one, and re-adds what that revision
+	// holds. Helm adopts a live object only on an upgrade, so the rollback of a pending switch fails
+	// while the cluster holds an object the switch kept or left: the failed rollback is recorded as a
+	// failed revision, and the next reconcile upgrades from the deployed one.
+	//
+	// The upgrade of a release none of whose revisions was ever deployed is its first install, and it
+	// renders as one: the unmanaged objects of the template, which only a first install creates, and the
+	// main namespace as the template makes it. Such a release has only first installs that failed -- the
+	// API server refused an object, or the process was cut off and recorded the revision as failed or
+	// left it pending -- and they may have stopped before they created anything; no later upgrade renders
+	// those objects.
+	isFirstInstall = neverDeployed(releases)
 	if releases[0].Info.Status.IsPending() {
-		if err = c.rollbackLatestRelease(releases); err != nil {
+		if err = c.rollbackLatestRelease(ctx, releases); err != nil {
 			return ReleaseOutcome{}, fmt.Errorf("rollback latest release: %w", err)
 		}
 		if releases, err = c.history(rel); err != nil {
@@ -348,7 +452,7 @@ func (c *Client) release(ctx context.Context, project *v1alpha3.Project, source 
 	}
 
 	if source.beforeUpgrade != nil && deployed != nil {
-		change, err := c.releaseChange(project, deployed, source.chart, source.values, source.manifests, frozen, versions)
+		change, err := c.releaseChange(project, deployed, source.chart, source.values, source.manifests, frozen, versions, isFirstInstall)
 		if err != nil {
 			return ReleaseOutcome{}, fmt.Errorf("read what the upgrade changes: %w", err)
 		}
@@ -361,25 +465,74 @@ func (c *Client) release(ctx context.Context, project *v1alpha3.Project, source 
 	}
 
 	post := newPostRenderer(project, versions, c.logger, isFirstInstall)
+	post.known = c.knows
 	post.manifests = source.manifests
 	post.frozen = frozen
 	post.restoreMainNamespace = source.reapply
 	post.clusterScoped = clusterScoped
-	upgrade := action.NewUpgrade(c.conf)
-	upgrade.Install = true
-	upgrade.MaxHistory = int(c.opts.HistoryMax)
-	upgrade.Timeout = c.opts.Timeout
-	upgrade.Labels = map[string]string{
-		v1alpha3.ReleaseLabelHashsum: source.hash,
+	post.applyOnce, post.ctx = source.applyOnce, ctx
+	err = c.withAction(ctx, func(conf *action.Configuration) error {
+		upgrade := action.NewUpgrade(conf)
+		upgrade.Install = true
+		upgrade.MaxHistory = int(c.opts.HistoryMax)
+		upgrade.Timeout = c.opts.Timeout
+		upgrade.Labels = map[string]string{
+			v1alpha3.ReleaseLabelHashsum: source.hash,
+		}
+		upgrade.PostRenderer = post
+		_, err := upgrade.RunWithContext(ctx, rel, source.chart, source.values)
+		return err
+	})
+	if post.onceErr != nil {
+		return ReleaseOutcome{}, fmt.Errorf("upgrade the release: %w", post.onceErr)
 	}
-	upgrade.PostRenderer = post
-
-	if _, err = upgrade.RunWithContext(ctx, rel, source.chart, source.values); err != nil {
+	if err != nil {
 		return ReleaseOutcome{}, fmt.Errorf("upgrade the release: %w", err)
 	}
 
 	c.logger.Info("the release upgraded", "release", rel, "namespace", project.Name)
-	return ReleaseOutcome{RoleRefs: post.referencedRoles, Applied: true}, nil
+	return ReleaseOutcome{RoleRefs: post.referencedRoles, Namespace: post.namespace, NamespaceOnce: post.outcomeNamespaceOnce(), Applied: true}, nil
+}
+
+// neverDeployed reports whether no revision of the release was ever deployed: every revision is a first
+// install that failed or was left pending. A revision that was deployed is deployed or superseded, and
+// Helm never prunes the latest deployed one from the history (storage.removeLeastRecent); a pending
+// upgrade or rollback, or a revision without a status, is taken as deployed before.
+func neverDeployed(releases []*release.Release) bool {
+	for _, revision := range releases {
+		if revision.Info == nil {
+			return false
+		}
+		switch revision.Info.Status {
+		case release.StatusFailed, release.StatusPendingInstall:
+		default:
+			return false
+		}
+	}
+	return len(releases) > 0
+}
+
+// confirmInstalled reads back the revision an install recorded and records it again when it is not
+// deployed. Helm swallows a failure of the last write of an install, the one that turns the
+// pending-install revision into deployed (pkg/action/install.go, performInstall): the install reports
+// success while the revision stays pending, the project is Deployed, and the next reconcile takes the
+// release for a cut-off install. The storage reads the API server, not a cache. The release the install
+// returns is the deployed one; a write that fails again fails the install, and the reconcile retries it.
+func confirmInstalled(conf *action.Configuration, installed *release.Release) error {
+	if installed == nil {
+		return nil
+	}
+	stored, err := conf.Releases.Get(installed.Name, installed.Version)
+	if err != nil {
+		return fmt.Errorf("read revision %d of the installed release: %w", installed.Version, err)
+	}
+	if stored.Info != nil && stored.Info.Status == release.StatusDeployed {
+		return nil
+	}
+	if err := conf.Releases.Update(installed); err != nil {
+		return fmt.Errorf("record revision %d of the installed release as deployed: %w", installed.Version, err)
+	}
+	return nil
 }
 
 // CurrentRelease reads the deployed revision of the release of the project, the one the next
@@ -407,9 +560,11 @@ func (c *Client) CurrentRelease(ctx context.Context, projectName string) (*Proje
 }
 
 // history reads the revisions of the release newest first, none when there is no release. Like
-// action.History, it accepts no context; the read is a single, bounded API call.
+// action.History, it accepts no context; the read is a single, bounded API call. It reads the storage
+// itself, as action.History does after it checks that the cluster is reachable, which would make the
+// kube client of the configuration and is not safe for concurrent use.
 func (c *Client) history(rel string) ([]*release.Release, error) {
-	releases, err := action.NewHistory(c.conf).Run(rel)
+	releases, err := c.conf.Releases.History(rel)
 	if err != nil {
 		if errors.Is(err, driver.ErrReleaseNotFound) {
 			return nil, nil
@@ -418,6 +573,21 @@ func (c *Client) history(rel string) ([]*release.Release, error) {
 	}
 	releaseutil.Reverse(releases, releaseutil.SortByRevision)
 	return releases, nil
+}
+
+// apiVersions returns the api versions served by the cluster and, of them, the cluster-scoped ones, from
+// the catalog of the client, or from discovery when it has none.
+func (c *Client) apiVersions() (map[string]struct{}, map[string]struct{}, error) {
+	if c.catalog == nil {
+		return c.discoverAPI()
+	}
+	return c.catalog.get()
+}
+
+// knows reports whether the cluster serves the api version, reading discovery again for a version the
+// catalog of the client does not know (see apiCatalog.has).
+func (c *Client) knows(version string) bool {
+	return c.catalog != nil && c.catalog.has(version)
 }
 
 // discoverAPI returns the api versions served by the cluster and, of them, the cluster-scoped ones,
@@ -558,14 +728,42 @@ func mergeWithDefaults(schema *spec.Schema, projectValues map[string]any) map[st
 	return validate.MergeDefaults(schema, projectValues)
 }
 
-func (c *Client) rollbackLatestRelease(releases []*release.Release) error {
+// rollbackLatestRelease ends the pending revision a cut-off operation left, the latest of releases, so
+// that the upgrade can run: Helm refuses to upgrade over a pending revision.
+//
+// A first install that was cut off -- the process killed, or the last write of the install lost --
+// leaves revision 1 pending-install. It is marked failed, and the upgrade that follows takes it for the
+// current revision, as Helm upgrades from the latest failed revision when none is deployed: the objects
+// the install made stay, the missing ones are created, and the reconcile goes on. An uninstall would
+// delete the objects of the revision first, and the upgrade after it would fail for want of a deployed
+// revision. The caller holds the lock of the release, and only the leader writes releases.
+//
+// A cut-off upgrade or rollback is rolled back to the latest revision that is not pending; a pending
+// revision with none before it is uninstalled.
+func (c *Client) rollbackLatestRelease(ctx context.Context, releases []*release.Release) error {
 	latestRelease := releases[0]
 
+	if latestRelease.Info.Status == release.StatusPendingInstall {
+		latestRelease.SetStatus(release.StatusFailed, "the install was cut off before it was recorded as deployed")
+		if err := c.conf.Releases.Update(latestRelease); err != nil {
+			return fmt.Errorf("record the cut-off install of the release as failed: %w", err)
+		}
+		return nil
+	}
+
 	if latestRelease.Version == 1 || c.opts.HistoryMax == 1 || len(releases) == 1 {
-		uninstall := action.NewUninstall(c.conf)
-		uninstall.KeepHistory = false
-		_, err := uninstall.Run(latestRelease.Name)
-		return err
+		// The uninstall deletes the objects of the revision by kind and name, and the namespace a cut-off
+		// first install took over may hold a workload: the project namespace is never deleted through
+		// Helm, the revision the uninstall deletes lets go of it first. The next install takes it over again.
+		if err := c.forgetNamespaces(latestRelease.Name); err != nil {
+			return err
+		}
+		return c.withAction(ctx, func(conf *action.Configuration) error {
+			uninstall := action.NewUninstall(conf)
+			uninstall.KeepHistory = false
+			_, err := uninstall.Run(latestRelease.Name)
+			return err
+		})
 	}
 
 	previousVersion := latestRelease.Version - 1
@@ -576,11 +774,12 @@ func (c *Client) rollbackLatestRelease(releases []*release.Release) error {
 		}
 	}
 
-	rollback := action.NewRollback(c.conf)
-	rollback.Version = previousVersion
-	rollback.CleanupOnFail = true
-
-	return rollback.Run(latestRelease.Name)
+	return c.withAction(ctx, func(conf *action.Configuration) error {
+		rollback := action.NewRollback(conf)
+		rollback.Version = previousVersion
+		rollback.CleanupOnFail = true
+		return rollback.Run(latestRelease.Name)
+	})
 }
 
 // Delete deletes resources. The Helm uninstall API does not accept a context, so ctx is honoured by
@@ -595,17 +794,143 @@ func (c *Client) Delete(ctx context.Context, projectName string) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("uninstall the '%s' release: %w", rel, err)
 	}
+	defer c.locks.lock(rel)()
 
-	uninstall := action.NewUninstall(c.conf)
-	uninstall.KeepHistory = false
-	uninstall.IgnoreNotFound = true
-	uninstall.Timeout = c.opts.Timeout
+	if err := c.forgetNamespaces(rel); err != nil {
+		return err
+	}
 
-	if _, err := uninstall.Run(rel); err != nil {
+	err := c.withAction(ctx, func(conf *action.Configuration) error {
+		uninstall := action.NewUninstall(conf)
+		uninstall.KeepHistory = false
+		uninstall.IgnoreNotFound = true
+		uninstall.Timeout = c.opts.Timeout
+		_, err := uninstall.Run(rel)
+		return err
+	})
+	if err != nil {
 		return fmt.Errorf("uninstall the '%s' release: %w", rel, err)
 	}
 
 	c.logger.Info("the release deleted", "release", rel)
+	return nil
+}
+
+// forgetNamespaces drops the Namespace objects from the latest revision of the release, the one the
+// uninstall deletes the objects of, so that the uninstall leaves the namespace alone. Helm deletes the
+// objects of a release by kind and name: a namespace created under the name of the project while the
+// project was being deleted would be deleted in place of the one the release made. The project
+// manager deletes the namespace of the project itself, by its UID.
+func (c *Client) forgetNamespaces(rel string) error {
+	return c.dropFromRevisions(rel, false, isNamespace)
+}
+
+// ForgetMainNamespaceObjects drops from the latest revision of the release of the project, the one an
+// uninstall deletes the objects of, the main namespace and every object in it, so that the uninstall
+// leaves them alone. The project manager calls it when the namespace named like the project is no
+// longer the project's -- created again by somebody else -- or is gone: Helm deletes the objects of a
+// release by kind, namespace and name, so it would delete the objects of the same names that the new
+// namespace holds. The objects of the old namespace went with it. Cluster-scoped objects and the
+// objects of the other namespaces of the project are still deleted by the uninstall.
+func (c *Client) ForgetMainNamespaceObjects(_ context.Context, projectName string) error {
+	if c.conf == nil {
+		return errRenderOnly
+	}
+	return c.dropFromRevisions(ReleaseName(projectName), false, func(kind, namespace string) bool {
+		return kind == "Namespace" || namespace == projectName
+	})
+}
+
+// ErrNoRelease is returned for a project that has no release yet and whose main namespace is not yet
+// marked to stay out of the release (v1alpha3.Project.NamespaceOutsideRelease): the project manager marks
+// it before the first install.
+var ErrNoRelease = errors.New("the project has no release yet")
+
+// ErrNamespaceInRelease is returned for a project whose main namespace stays out of its release while a
+// stored revision of the release still holds it: nothing is rendered until ForgetNamespace takes the
+// namespace out of the revisions.
+var ErrNamespaceInRelease = errors.New("the namespace of the project is still in its release")
+
+// HasRelease reports whether the project has a release: a stored revision of any status.
+func (c *Client) HasRelease(_ context.Context, projectName string) (bool, error) {
+	if c.conf == nil {
+		return false, errRenderOnly
+	}
+	rel := ReleaseName(projectName)
+	history, err := c.conf.Releases.History(rel)
+	if errors.Is(err, driver.ErrReleaseNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("get the history of the '%s' release: %w", rel, err)
+	}
+	return len(history) > 0, nil
+}
+
+// ForgetNamespace takes the Namespace objects out of every stored revision of the release of the
+// project, so that no upgrade, rollback or uninstall of it deletes or applies the namespace. The project
+// manager calls it once the namespace carries the keep annotation, which stops an upgrade from deleting
+// it should a revision ever hold it again.
+func (c *Client) ForgetNamespace(_ context.Context, projectName string) error {
+	if c.conf == nil {
+		return errRenderOnly
+	}
+	return c.dropNamespacesFromRevisions(ReleaseName(projectName), true)
+}
+
+// revisionsHoldNamespace reports whether a manifest of the revisions has a Namespace object. A manifest
+// that does not parse may hold one, and counts as if it did.
+func revisionsHoldNamespace(revisions []*release.Release) bool {
+	for _, revision := range revisions {
+		// Most revisions name no Namespace at all, and these need no parsing.
+		if revision == nil || !strings.Contains(revision.Manifest, "Namespace") {
+			continue
+		}
+		if _, held, err := withoutObjects(revision.Manifest, isNamespace); err != nil || held {
+			return true
+		}
+	}
+	return false
+}
+
+// dropNamespacesFromRevisions drops the Namespace objects from the latest revision of the release, or
+// from every revision when every is set, and reports nothing for a release that does not exist.
+func (c *Client) dropNamespacesFromRevisions(rel string, every bool) error {
+	return c.dropFromRevisions(rel, every, isNamespace)
+}
+
+// isNamespace picks the Namespace objects of a manifest.
+func isNamespace(kind, _ string) bool { return kind == "Namespace" }
+
+// dropFromRevisions drops the objects drop picks from the latest revision of the release, or from every
+// revision when every is set, and stores the revisions it changed; a release that does not exist has
+// nothing to drop.
+func (c *Client) dropFromRevisions(rel string, every bool, drop func(kind, namespace string) bool) error {
+	history, err := c.conf.Releases.History(rel)
+	if errors.Is(err, driver.ErrReleaseNotFound) || err == nil && len(history) == 0 {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("get the history of the '%s' release: %w", rel, err)
+	}
+	releaseutil.SortByRevision(history)
+	if !every {
+		history = history[len(history)-1:]
+	}
+
+	for _, revision := range history {
+		manifest, dropped, err := withoutObjects(revision.Manifest, drop)
+		if err != nil {
+			return fmt.Errorf("read the manifest of revision %d of the '%s' release: %w", revision.Version, rel, err)
+		}
+		if !dropped {
+			continue
+		}
+		revision.Manifest = manifest
+		if err := c.conf.Releases.Update(revision); err != nil {
+			return fmt.Errorf("drop objects from revision %d of the '%s' release: %w", revision.Version, rel, err)
+		}
+	}
 	return nil
 }
 
@@ -625,7 +950,7 @@ func (c *Client) AnalyzeRendered(project *v1alpha3.Project, template *v1alpha1.P
 		return ReleaseOutcome{}, fmt.Errorf("post render: %w", err)
 	}
 
-	return ReleaseOutcome{RoleRefs: renderer.referencedRoles}, nil
+	return ReleaseOutcome{RoleRefs: renderer.referencedRoles, Namespace: renderer.namespace}, nil
 }
 
 // AnalyzeManifests returns the binding roleRefs of natively rendered manifests (the
@@ -637,7 +962,7 @@ func (c *Client) AnalyzeManifests(project *v1alpha3.Project, manifests string) (
 	if _, err := renderer.Run(bytes.NewBuffer(nil)); err != nil {
 		return ReleaseOutcome{}, fmt.Errorf("post render: %w", err)
 	}
-	return ReleaseOutcome{RoleRefs: renderer.referencedRoles}, nil
+	return ReleaseOutcome{RoleRefs: renderer.referencedRoles, Namespace: renderer.namespace}, nil
 }
 
 // ValidateManifests checks natively rendered manifests for the namespace-override warning (the
@@ -672,6 +997,12 @@ func (c *Client) ValidateRender(project *v1alpha3.Project, template *v1alpha1.Pr
 	}
 
 	return renderer.warning
+}
+
+// RenderTemplate renders the Helm text of a legacy project template for the project as it is, before
+// the post-renderer: what the template itself says about the objects of the project.
+func (c *Client) RenderTemplate(project *v1alpha3.Project, template *v1alpha1.ProjectTemplate) (string, error) {
+	return c.renderTemplate(project, template, templateParameters(project, template))
 }
 
 // renderTemplate renders a legacy resourcesTemplate template from parameters (see buildValues) without

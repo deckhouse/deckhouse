@@ -49,10 +49,6 @@ requirements:
   # the registry mode, and none refuses an update by the version it starts from.
   "registryImplementation": "V2" # modules/038-registry/requirements/check.go
   "pssDefaultPolicyImplicitPrivileged": "false" # modules/015-admission-policy-engine/requirements/check.go
-  # This release turns every namespace outside a project into a project of its own. The check that
-  # matters is the one of 1.77 (modules/160-multitenancy-manager/requirements/check.go there); a 1.77
-  # patch without it lets this release through, as an unregistered key passes.
-  "multitenancyManagerNamespacesToBeAdopted": "false" # modules/160-multitenancy-manager/requirements/check.go
   # "checkContainerdV1NodesPresent": "false" # modules/040-node-manager/requirements/check.go; injected with 'true' only for CSE via .werf/werf-release-channel.yaml (CSE drops containerd v1)
 
 # map of disruptions, associated with a specific release. You have to register check functions before specified release

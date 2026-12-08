@@ -45,6 +45,10 @@ import (
 // leftover-marker sweeps. Helm upgrades stay serial on the project controller.
 const WorkLimit = 8
 
+// deletedProjectPoll is how often a namespace whose name a Project being deleted still holds is tried
+// again. The Project goes as soon as the namespace it made is gone, so the wait is short.
+const deletedProjectPoll = 5 * time.Second
+
 type Manager struct {
 	client client.Client
 	// reader reads a namespace past the informer cache where a stale copy would decide wrongly: whether
@@ -115,19 +119,40 @@ func (m *Manager) Adopt(ctx context.Context, namespace *corev1.Namespace) (ctrl.
 		m.logger.Info("the namespace is named like a virtual project, so no project of its own can be made for it, create the namespace again under another name", "namespace", namespace.Name)
 		return ctrl.Result{}, nil
 	}
-	if delay := helm.StampHoldoff(namespace); delay > 0 {
-		return ctrl.Result{RequeueAfter: delay}, nil
+	existing, err := m.projectOf(ctx, namespace.Name)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	// The Project of that name is still being deleted: the namespace was created again before the old
+	// one and its Project were gone. Nothing wakes the namespace up once that Project goes -- this
+	// controller does not watch Projects -- so the adoption is retried until then, and the namespace
+	// is not stamped for a release that is going away.
+	if existing != nil && !existing.DeletionTimestamp.IsZero() {
+		m.logger.Info("the project of the namespace name is being deleted, adopt the namespace once it is gone", "namespace", namespace.Name)
+		return ctrl.Result{RequeueAfter: deletedProjectPoll}, nil
+	}
+	// A Project of the name that this adoption did not make (created by a privileged writer, or by an
+	// earlier version) takes the namespace into its Helm release, and Helm needs the ownership metadata
+	// on it for that. The namespace of a project this adoption made stays out of the release, and its
+	// ownership metadata stays with whoever created it.
+	stamp := existing != nil && !existing.NamespaceOutsideRelease()
+	// A Helm or Argo install that created the namespace may write its release annotations a moment
+	// later: the stamp waits for them. The adoption itself does not wait, as it stamps nothing.
+	if stamp {
+		if delay := helm.StampHoldoff(namespace); delay > 0 {
+			return ctrl.Result{RequeueAfter: delay}, nil
+		}
 	}
 
-	// One write: Helm ownership (needed even when a same-name Project already exists)
-	// plus leftover retired markers. Callers already hold the namespace; do not Get it again.
+	// One write: Helm ownership where it is needed, plus leftover retired markers. Callers already hold
+	// the namespace; do not Get it again.
 	terminating := false
 	if err := m.persistNamespace(ctx, namespace, func(ns *corev1.Namespace) bool {
 		if !ns.DeletionTimestamp.IsZero() {
 			terminating = true
 			return false
 		}
-		stamped := helm.ApplyReleaseOwnership(ns, helm.ReleaseName(ns.Name))
+		stamped := stamp && helm.ApplyReleaseOwnership(ns, helm.ReleaseName(ns.Name))
 		cleared := applyClearRetiredMarkers(ns)
 		return stamped || cleared
 	}); errors.Is(err, errNamespaceGone) {
@@ -152,24 +177,58 @@ func (m *Manager) Adopt(ctx context.Context, namespace *corev1.Namespace) (ctrl.
 		return ctrl.Result{}, nil
 	}
 
-	project := new(v1alpha3.Project)
-	switch err := m.client.Get(ctx, client.ObjectKey{Name: namespace.Name}, project); {
-	case err == nil:
+	// The Project of the name is managed through the namespace deleted before this one was created under the
+	// name: the reconcile of the project deletes it, and nothing wakes the namespace up after that. The
+	// adoption is retried until then, as for a Project being deleted.
+	if existing != nil && MadeForAnotherNamespace(existing, live) {
+		m.logger.Info("the project of the namespace name was made for a namespace deleted before, adopt the namespace once the project is gone", "namespace", namespace.Name)
+		return ctrl.Result{RequeueAfter: deletedProjectPoll}, nil
+	}
+	if existing != nil {
 		return ctrl.Result{}, nil
-	case !apierrors.IsNotFound(err):
-		return ctrl.Result{}, fmt.Errorf("get the '%s' project: %w", namespace.Name, err)
 	}
 
-	template := TemplateFor(namespace)
-	project = &v1alpha3.Project{
+	// The project is managed through the namespace: the namespace gets the mode label first, the
+	// Project second, as the mode ends on the namespace first too (see LabelManagedThroughNamespace).
+	if err := m.persistNamespace(ctx, live, func(ns *corev1.Namespace) bool {
+		if ns.Labels[v1alpha3.LabelManagedThroughNamespace] == "true" {
+			return false
+		}
+		if ns.Labels == nil {
+			ns.Labels = map[string]string{}
+		}
+		ns.Labels[v1alpha3.LabelManagedThroughNamespace] = "true"
+		return true
+	}); errors.Is(err, errNamespaceGone) {
+		m.logger.Info("the namespace is gone, do not adopt it", "namespace", namespace.Name)
+		return ctrl.Result{}, nil
+	} else if err != nil {
+		return ctrl.Result{}, err
+	}
+
+	// The Project records the UID of the namespace it is made for, which tells it from a namespace
+	// created later under the same name, and is marked to keep the namespace out of its release. The
+	// template and the parameters come from the namespace as read past the cache, so that the first
+	// render reproduces what the namespace carries now. A new Project has generation 1, which the
+	// adopted generation records.
+	template := TemplateFor(live)
+	project := &v1alpha3.Project{
 		TypeMeta: metav1.TypeMeta{
 			APIVersion: v1alpha3.SchemeGroupVersion.String(),
 			Kind:       v1alpha3.ProjectKind,
 		},
-		ObjectMeta: metav1.ObjectMeta{Name: namespace.Name},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:   namespace.Name,
+			Labels: map[string]string{v1alpha3.LabelManagedThroughNamespace: "true"},
+			Annotations: map[string]string{
+				v1alpha3.ProjectAnnotationAdoptedNamespaceUID:     string(live.UID),
+				v1alpha3.ProjectAnnotationNamespaceOutsideRelease: "true",
+				v1alpha3.ProjectAnnotationAdoptedGeneration:       "1",
+			},
+		},
 		Spec: v1alpha3.ProjectSpec{
 			ProjectTemplateName: template,
-			Parameters:          ParametersFor(namespace, template),
+			Parameters:          ParametersFor(live, template),
 		},
 	}
 	// The owners of the namespace own its Project too, so that the garbage collector deletes both
@@ -182,6 +241,18 @@ func (m *Manager) Adopt(ctx context.Context, namespace *corev1.Namespace) (ctrl.
 	}
 
 	return ctrl.Result{}, nil
+}
+
+// projectOf returns the Project of the name, or nil when there is none.
+func (m *Manager) projectOf(ctx context.Context, name string) (*v1alpha3.Project, error) {
+	project := new(v1alpha3.Project)
+	switch err := m.client.Get(ctx, client.ObjectKey{Name: name}, project); {
+	case apierrors.IsNotFound(err):
+		return nil, nil
+	case err != nil:
+		return nil, fmt.Errorf("get the '%s' project: %w", name, err)
+	}
+	return project, nil
 }
 
 // Migrate gives a template to every project that still lacks one: the projects the previous version

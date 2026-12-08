@@ -18,7 +18,13 @@ package project
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -30,17 +36,22 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/record"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/yaml"
 
 	"controller/apis/deckhouse.io/v1alpha1"
 	"controller/apis/deckhouse.io/v1alpha2"
 	"controller/apis/deckhouse.io/v1alpha3"
 	"controller/internal/helm"
+	"controller/internal/render"
 	rolebinding "controller/internal/rolebinding"
 )
 
@@ -66,6 +77,41 @@ type fakeHelmClient struct {
 	// renderer renders spec.manifests of a template, as the controller does; without it there is
 	// nothing to render.
 	renderer *helm.Client
+	// forgotMainNamespaceObjects counts the ForgetMainNamespaceObjects calls.
+	forgotMainNamespaceObjects int
+	// renderedTemplate and renderTemplateErr are what RenderTemplate returns.
+	renderedTemplate  string
+	renderTemplateErr error
+	// noRelease makes the project have no release, as helm.Client sees it: HasRelease reports false,
+	// and an upgrade of a project not marked to keep its namespace out of the release returns
+	// helm.ErrNoRelease. A successful upgrade installs the release.
+	noRelease bool
+	// namespaceInRelease makes a stored revision hold the main namespace: an upgrade of a marked project
+	// returns helm.ErrNamespaceInRelease until ForgetNamespace.
+	namespaceInRelease bool
+	// forgotNamespace counts the ForgetNamespace calls.
+	forgotNamespace int
+	// duringUpgrade, when set, runs inside Upgrade and UpgradeManifests, before they return.
+	duringUpgrade func(ctx context.Context)
+}
+
+func (f *fakeHelmClient) HasRelease(context.Context, string) (bool, error) {
+	return !f.noRelease, nil
+}
+
+func (f *fakeHelmClient) ForgetNamespace(context.Context, string) error {
+	f.forgotNamespace++
+	f.namespaceInRelease = false
+	return nil
+}
+
+func (f *fakeHelmClient) ForgetMainNamespaceObjects(context.Context, string) error {
+	f.forgotMainNamespaceObjects++
+	return nil
+}
+
+func (f *fakeHelmClient) RenderTemplate(*v1alpha3.Project, *v1alpha1.ProjectTemplate) (string, error) {
+	return f.renderedTemplate, f.renderTemplateErr
 }
 
 func (f *fakeHelmClient) RenderManifests(project *v1alpha3.Project, manifests string, parametersSchema map[string]any) (string, error) {
@@ -80,30 +126,57 @@ func (f *fakeHelmClient) CurrentRelease(context.Context, string) (*helm.ProjectR
 	return f.current, nil
 }
 
-func (f *fakeHelmClient) UpgradeManifests(ctx context.Context, project *v1alpha3.Project, manifests string, beforeUpgrade helm.BeforeUpgrade, reapply bool) (helm.ReleaseOutcome, error) {
+func (f *fakeHelmClient) UpgradeManifests(ctx context.Context, project *v1alpha3.Project, manifests string, beforeUpgrade helm.BeforeUpgrade, reapply bool, applyOnce helm.ApplyNamespace) (helm.ReleaseOutcome, error) {
 	f.upgradeCalls++
 	f.reapplies = append(f.reapplies, reapply)
 	f.seenManifests = manifests
 	f.seenNamespaces = append([]v1alpha3.NamespaceStatus(nil), project.Status.Namespaces...)
-	return f.upgrade(ctx, beforeUpgrade)
+	return f.upgrade(ctx, project, beforeUpgrade, applyOnce)
 }
 
-func (f *fakeHelmClient) Upgrade(ctx context.Context, _ *v1alpha3.Project, _ *v1alpha1.ProjectTemplate, beforeUpgrade helm.BeforeUpgrade, reapply bool) (helm.ReleaseOutcome, error) {
+func (f *fakeHelmClient) Upgrade(ctx context.Context, project *v1alpha3.Project, _ *v1alpha1.ProjectTemplate, beforeUpgrade helm.BeforeUpgrade, reapply bool, applyOnce helm.ApplyNamespace) (helm.ReleaseOutcome, error) {
 	f.upgradeCalls++
 	f.reapplies = append(f.reapplies, reapply)
-	return f.upgrade(ctx, beforeUpgrade)
+	return f.upgrade(ctx, project, beforeUpgrade, applyOnce)
 }
 
-func (f *fakeHelmClient) upgrade(ctx context.Context, beforeUpgrade helm.BeforeUpgrade) (helm.ReleaseOutcome, error) {
+// applyNamespaceOnce applies the namespace as the template makes it the way the post-renderer of
+// helm.Client does, before the release is recorded, and returns the outcome without it.
+func applyNamespaceOnce(ctx context.Context, outcome helm.ReleaseOutcome, applyOnce helm.ApplyNamespace) (helm.ReleaseOutcome, error) {
+	if applyOnce == nil || outcome.NamespaceOnce == nil {
+		return outcome, nil
+	}
+	if err := applyOnce(ctx, outcome.NamespaceOnce.DeepCopy()); err != nil {
+		return helm.ReleaseOutcome{}, err
+	}
+	outcome.NamespaceOnce = nil
+	return outcome, nil
+}
+
+func (f *fakeHelmClient) upgrade(ctx context.Context, project *v1alpha3.Project, beforeUpgrade helm.BeforeUpgrade, applyOnce helm.ApplyNamespace) (helm.ReleaseOutcome, error) {
+	switch {
+	case f.noRelease && !project.NamespaceOutsideRelease():
+		return helm.ReleaseOutcome{}, helm.ErrNoRelease
+	case f.namespaceInRelease && project.NamespaceOutsideRelease():
+		return helm.ReleaseOutcome{}, helm.ErrNamespaceInRelease
+	}
+	defer func() { f.noRelease = false }()
+	if f.duringUpgrade != nil {
+		f.duringUpgrade(ctx)
+	}
 	if f.change != nil && beforeUpgrade != nil {
 		if err := beforeUpgrade(ctx, *f.change); err != nil {
 			return helm.ReleaseOutcome{}, err
 		}
 	}
+	outcome, err := applyNamespaceOnce(ctx, f.applyResult, applyOnce)
+	if err != nil {
+		return helm.ReleaseOutcome{}, err
+	}
 	if f.upgradeErr != nil {
 		return helm.ReleaseOutcome{}, f.upgradeErr
 	}
-	return f.applyResult, nil
+	return outcome, nil
 }
 
 func (f *fakeHelmClient) AnalyzeRendered(*v1alpha3.Project, *v1alpha1.ProjectTemplate) (helm.ReleaseOutcome, error) {
@@ -125,6 +198,635 @@ func structuredTemplate() *v1alpha2.ProjectTemplate {
 			NetworkPolicy: &v1alpha2.NetworkPolicySpec{Mode: v1alpha2.LiteralParam(v1alpha2.NetworkPolicyModeIsolated)},
 		},
 	}
+}
+
+// appliedNamespace records an apply or a create of a Namespace: its field manager, the labels and
+// annotations it carries and the UID it names.
+type appliedNamespace struct {
+	owner       string
+	name        string
+	labels      map[string]string
+	annotations map[string]string
+	uid         types.UID
+	create      bool
+}
+
+// namespaceApplies emulates server-side apply and create of Namespaces as the API server handles them,
+// which the fake client does not: a create gives the namespace newUID, an apply that names a UID is
+// refused with a conflict when the namespace is missing or has another UID, an apply without one creates
+// a missing namespace with newUID, and otherwise an apply merges its labels and annotations into the live
+// namespace. An apply makes the apply entry of its field manager in managedFields own exactly its labels
+// and annotations, as the API server does. Every apply and create is recorded in applies when it is not
+// nil. Other writes go to the client as they are.
+func namespaceApplies(applies *[]appliedNamespace, newUID string) interceptor.Funcs {
+	record := func(entry appliedNamespace) {
+		if applies != nil {
+			*applies = append(*applies, entry)
+		}
+	}
+	return interceptor.Funcs{
+		Patch: func(ctx context.Context, c client.WithWatch, object client.Object, patch client.Patch, opts ...client.PatchOption) error {
+			applied, ok := object.(*unstructured.Unstructured)
+			if !ok || patch.Type() != types.ApplyPatchType || applied.GetKind() != "Namespace" {
+				return c.Patch(ctx, object, patch, opts...)
+			}
+			options := new(client.PatchOptions)
+			options.ApplyOptions(opts)
+			record(appliedNamespace{owner: options.FieldManager, name: applied.GetName(),
+				labels: applied.GetLabels(), annotations: applied.GetAnnotations(), uid: applied.GetUID()})
+			live := new(corev1.Namespace)
+			switch err := c.Get(ctx, client.ObjectKey{Name: applied.GetName()}, live); {
+			case apierrors.IsNotFound(err) && applied.GetUID() != "":
+				return apierrors.NewConflict(corev1.Resource("namespaces"), applied.GetName(), errors.New("precondition failed: UID in precondition: "+string(applied.GetUID())+", UID in object meta: "))
+			case apierrors.IsNotFound(err):
+				live = &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: applied.GetName(), UID: types.UID(newUID), Labels: applied.GetLabels(), Annotations: applied.GetAnnotations()}}
+				ownApply(live, options.FieldManager, applied)
+				if err := c.Create(ctx, live); err != nil {
+					return err
+				}
+			case err != nil:
+				return err
+			case applied.GetUID() != "" && applied.GetUID() != live.UID:
+				return apierrors.NewConflict(corev1.Resource("namespaces"), applied.GetName(), errors.New("precondition failed: UID in precondition: "+string(applied.GetUID())+", UID in object meta: "+string(live.UID)))
+			default:
+				if live.Labels == nil {
+					live.Labels = map[string]string{}
+				}
+				if live.Annotations == nil {
+					live.Annotations = map[string]string{}
+				}
+				maps.Copy(live.Labels, applied.GetLabels())
+				maps.Copy(live.Annotations, applied.GetAnnotations())
+				ownApply(live, options.FieldManager, applied)
+				if err := c.Update(ctx, live); err != nil {
+					return err
+				}
+			}
+			// The response of an apply is the live object.
+			applied.SetUID(live.UID)
+			applied.SetLabels(live.Labels)
+			applied.SetAnnotations(live.Annotations)
+			applied.SetResourceVersion(live.ResourceVersion)
+			return nil
+		},
+		Create: func(ctx context.Context, c client.WithWatch, object client.Object, opts ...client.CreateOption) error {
+			created, ok := object.(*corev1.Namespace)
+			if !ok {
+				return c.Create(ctx, object, opts...)
+			}
+			options := new(client.CreateOptions)
+			options.ApplyOptions(opts)
+			record(appliedNamespace{owner: options.FieldManager, name: created.Name,
+				labels: maps.Clone(created.Labels), annotations: maps.Clone(created.Annotations), create: true})
+			created.UID = types.UID(newUID)
+			return c.Create(ctx, created, opts...)
+		},
+	}
+}
+
+// ownApply makes the apply entry of the field manager owner in the managedFields of the namespace own
+// the labels and annotations of applied, as a server-side apply does.
+func ownApply(namespace *corev1.Namespace, owner string, applied *unstructured.Unstructured) {
+	entries := slices.DeleteFunc(namespace.ManagedFields, func(entry metav1.ManagedFieldsEntry) bool {
+		return entry.Manager == owner && entry.Operation == metav1.ManagedFieldsOperationApply
+	})
+	namespace.ManagedFields = append(entries, applyEntry(owner, applied.GetLabels(), applied.GetAnnotations()))
+}
+
+// applyEntry is the managedFields entry of a server-side apply by owner of the labels and annotations.
+func applyEntry(owner string, labels, annotations map[string]string) metav1.ManagedFieldsEntry {
+	owned := func(keys map[string]string) map[string]any {
+		fields := make(map[string]any, len(keys))
+		for key := range keys {
+			fields["f:"+key] = map[string]any{}
+		}
+		return fields
+	}
+	metadata := map[string]any{}
+	if len(labels) > 0 {
+		metadata["f:labels"] = owned(labels)
+	}
+	if len(annotations) > 0 {
+		metadata["f:annotations"] = owned(annotations)
+	}
+	entry := metav1.ManagedFieldsEntry{Manager: owner, Operation: metav1.ManagedFieldsOperationApply, APIVersion: "v1", FieldsType: "FieldsV1"}
+	if len(metadata) > 0 {
+		raw, err := json.Marshal(map[string]any{"f:metadata": metadata})
+		if err != nil {
+			panic(err)
+		}
+		entry.FieldsV1 = &metav1.FieldsV1{Raw: raw}
+	}
+	return entry
+}
+
+// adoptedProjectManager builds a manager over the given objects whose client handles the applies and
+// creates of Namespaces as namespaceApplies does and records them.
+func adoptedProjectManager(t *testing.T, newUID string, objs ...client.Object) (*Manager, client.Client, *[]appliedNamespace) {
+	t.Helper()
+	scheme := runtime.NewScheme()
+	for _, add := range []func(*runtime.Scheme) error{corev1.AddToScheme, rbacv1.AddToScheme, v1alpha1.AddToScheme, v1alpha2.AddToScheme, v1alpha3.AddToScheme} {
+		require.NoError(t, add(scheme))
+	}
+	applies := new([]appliedNamespace)
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).WithStatusSubresource(&v1alpha3.Project{}).
+		WithInterceptorFuncs(namespaceApplies(applies, newUID)).Build()
+	return New(c, &fakeHelmClient{}, logr.Discard()), c, applies
+}
+
+func adoptedProject(uid string) *v1alpha3.Project {
+	return &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{
+		Name: "proj",
+		Annotations: map[string]string{
+			v1alpha3.ProjectAnnotationAdoptedNamespaceUID:     uid,
+			v1alpha3.ProjectAnnotationNamespaceOutsideRelease: "true",
+		},
+	}}
+}
+
+// outsideReleaseProject is a project made by hand whose main namespace stays out of its release.
+func outsideReleaseProject() *v1alpha3.Project {
+	return &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{
+		Name:        "proj",
+		Annotations: map[string]string{v1alpha3.ProjectAnnotationNamespaceOutsideRelease: "true"},
+	}}
+}
+
+func renderedAdoptedNamespace() *unstructured.Unstructured {
+	namespace := new(unstructured.Unstructured)
+	namespace.SetAPIVersion("v1")
+	namespace.SetKind("Namespace")
+	namespace.SetName("proj")
+	namespace.SetLabels(map[string]string{
+		v1alpha3.ResourceLabelHeritage: v1alpha3.ResourceHeritageMultitenancy,
+		v1alpha3.ResourceLabelProject:  "proj",
+		v1alpha3.ResourceLabelTemplate: "tmpl",
+		v1alpha3.NamespaceLabelAdopted: "true",
+	})
+	return namespace
+}
+
+// The namespace of an adopted project stays out of its release, so the controller applies the labels
+// and annotations of the project to it, both when the release changed and when it was up to date.
+func TestUpgradeResources_AppliesTheNamespaceOfAnAdoptedProject(t *testing.T) {
+	for _, applied := range []bool{true, false} {
+		t.Run(fmt.Sprintf("release applied %v", applied), func(t *testing.T) {
+			ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj", UID: "uid-proj", Labels: map[string]string{helm.ResourceLabelManagedBy: "pulumi"}}}
+			project := adoptedProject("uid-proj")
+			m, _, applies := adoptedProjectManager(t, "", ns, project)
+			fh := &fakeHelmClient{
+				applyResult:   helm.ReleaseOutcome{Applied: applied, Namespace: renderedAdoptedNamespace()},
+				analyzeResult: helm.ReleaseOutcome{Namespace: renderedAdoptedNamespace()},
+			}
+			m.helmClient = fh
+
+			_, err := m.upgradeResources(context.Background(), project, structuredTemplate())
+			require.NoError(t, err)
+
+			require.Len(t, *applies, 1)
+			assert.Equal(t, mainNamespaceFieldOwner, (*applies)[0].owner)
+			assert.Equal(t, renderedAdoptedNamespace().GetLabels(), (*applies)[0].labels)
+		})
+	}
+}
+
+// The namespace of an adopted project is gone: the release does not hold it, so the controller creates
+// it before the upgrade, under a field manager of its own, and records the UID of the new namespace on
+// the Project.
+func TestUpgradeResources_CreatesTheMissingNamespaceOfAnAdoptedProject(t *testing.T) {
+	project := adoptedProject("uid-old")
+	m, c, applies := adoptedProjectManager(t, "uid-new", project)
+	fh := &fakeHelmClient{applyResult: helm.ReleaseOutcome{Applied: true, Namespace: renderedAdoptedNamespace()}}
+	m.helmClient = fh
+
+	_, err := m.upgradeResources(context.Background(), project, structuredTemplate())
+	require.NoError(t, err)
+
+	require.Len(t, *applies, 2)
+	assert.Equal(t, mainNamespaceCreateFieldOwner, (*applies)[0].owner, "the namespace is created first, by a field manager of its own")
+	assert.Equal(t, mainNamespaceFieldOwner, (*applies)[1].owner)
+	assert.Equal(t, []bool{true}, fh.reapplies, "the objects of the release are restored into the new namespace")
+
+	got := new(v1alpha3.Project)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "proj"}, got))
+	assert.Equal(t, "uid-new", got.Annotations[v1alpha3.ProjectAnnotationAdoptedNamespaceUID])
+}
+
+// The namespace of an adopted project is not stamped with the Helm ownership metadata: it stays out of
+// the release, and the metadata stays with whoever created the namespace.
+func TestStampReleaseOwnership_LeavesTheNamespaceOfAnAdoptedProject(t *testing.T) {
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj", UID: "uid-proj", Labels: map[string]string{helm.ResourceLabelManagedBy: "pulumi"}}}
+	m, c, _ := adoptedProjectManager(t, "", ns, adoptedProject("uid-proj"))
+
+	require.NoError(t, m.stampReleaseOwnership(context.Background(), adoptedProject("uid-proj")))
+
+	got := new(corev1.Namespace)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "proj"}, got))
+	assert.Equal(t, "pulumi", got.Labels[helm.ResourceLabelManagedBy])
+	assert.NotContains(t, got.Annotations, helm.ResourceAnnotationReleaseName)
+}
+
+// staticReader is an apiReader that returns the namespace it holds, whatever was written through the
+// client: what a read past the cache sees when a write has not landed.
+type staticReader struct {
+	client.Reader
+	namespace *corev1.Namespace
+}
+
+func (r staticReader) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if ns, ok := obj.(*corev1.Namespace); ok && r.namespace != nil && key.Name == r.namespace.Name {
+		r.namespace.DeepCopyInto(ns)
+		return nil
+	}
+	return r.Reader.Get(ctx, key, obj, opts...)
+}
+
+// A new project has no release: it is marked to keep its main namespace out of the release before the
+// first install, its namespace is created by the controller and the apply carries the UID of the
+// created namespace and the outside-release label.
+func TestUpgradeResources_MarksANewProjectBeforeTheFirstInstall(t *testing.T) {
+	project := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "proj"}}
+	m, c, applies := adoptedProjectManager(t, "uid-new", project)
+	current := new(v1alpha3.Project)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "proj"}, current))
+	rendered := renderedAdoptedNamespace()
+	rendered.SetLabels(map[string]string{v1alpha3.ResourceLabelProject: "proj", v1alpha3.NamespaceLabelOutsideRelease: "true"})
+	fh := &fakeHelmClient{noRelease: true, applyResult: helm.ReleaseOutcome{Applied: true, Namespace: rendered}}
+	m.helmClient = fh
+
+	_, err := m.upgradeResources(context.Background(), current, structuredTemplate())
+	require.NoError(t, err)
+
+	got := new(v1alpha3.Project)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "proj"}, got))
+	assert.Equal(t, "true", got.Annotations[v1alpha3.ProjectAnnotationNamespaceOutsideRelease])
+	assert.Equal(t, got.ResourceVersion, current.ResourceVersion, "the project in hand carries the write")
+	assert.NotContains(t, got.Annotations, v1alpha3.ProjectAnnotationAdoptedNamespaceUID, "a project made by hand records no UID")
+	assert.Equal(t, 2, fh.upgradeCalls, "the upgrade runs again once the project is marked")
+
+	require.Len(t, *applies, 2)
+	assert.True(t, (*applies)[0].create, "the controller creates the namespace")
+	assert.Equal(t, "true", (*applies)[0].labels[v1alpha3.NamespaceLabelOutsideRelease])
+	assert.NotContains(t, (*applies)[0].labels, v1alpha3.ResourceLabelHeritage, "the apply decides the heritage label")
+	assert.Equal(t, mainNamespaceFieldOwner, (*applies)[1].owner)
+	assert.Equal(t, types.UID("uid-new"), (*applies)[1].uid, "the apply is for the namespace just created")
+}
+
+// The mark is written on the resourceVersion of the project as read: a project changed since then is
+// not marked, and its next reconcile decides again.
+func TestUpgradeResources_DoesNotMarkAProjectChangedSinceItWasRead(t *testing.T) {
+	project := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "proj"}}
+	m, c, _ := adoptedProjectManager(t, "uid-new", project)
+	stale := new(v1alpha3.Project)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "proj"}, stale))
+	changed := stale.DeepCopy()
+	changed.Labels = map[string]string{"team": "a"}
+	require.NoError(t, c.Update(context.Background(), changed))
+	m.helmClient = &fakeHelmClient{noRelease: true}
+
+	_, err := m.upgradeResources(context.Background(), stale, structuredTemplate())
+	require.Error(t, err)
+	assert.True(t, apierrors.IsConflict(err), err.Error())
+
+	got := new(v1alpha3.Project)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "proj"}, got))
+	assert.NotContains(t, got.Annotations, v1alpha3.ProjectAnnotationNamespaceOutsideRelease)
+}
+
+// A rollout: an older controller installed the release of a new project with the namespace in it and
+// stamped the namespace. The new controller finds a release and no mark, so the project stays on the path
+// of the projects made before: it is not marked, the namespace keeps the stamp and nothing applies it.
+func TestHandle_ARolloutLeavesAProjectAnOlderControllerInstalledInItsRelease(t *testing.T) {
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj", UID: "uid-proj",
+		Labels:      map[string]string{helm.ResourceLabelManagedBy: helm.ManagedByHelm, v1alpha3.ResourceLabelProject: "proj"},
+		Annotations: map[string]string{helm.ResourceAnnotationReleaseName: "proj", helm.ResourceAnnotationReleaseNamespace: ""}}}
+	project := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "proj"}}
+	m, c, applies := adoptedProjectManager(t, "", ns, project)
+	fh := &fakeHelmClient{applyResult: helm.ReleaseOutcome{Applied: true}}
+	m.helmClient = fh
+
+	require.NoError(t, m.stampReleaseOwnership(context.Background(), project))
+	_, err := m.upgradeResources(context.Background(), project, structuredTemplate())
+	require.NoError(t, err)
+
+	got := new(v1alpha3.Project)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "proj"}, got))
+	assert.NotContains(t, got.Annotations, v1alpha3.ProjectAnnotationNamespaceOutsideRelease)
+	assert.Empty(t, *applies, "the release holds the namespace, nothing applies it")
+	assert.Zero(t, fh.forgotNamespace)
+	live := new(corev1.Namespace)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "proj"}, live))
+	assert.True(t, helm.HasOwnReleaseStamp(live, "proj"))
+}
+
+// A project made before, whose namespace is stamped, is not marked and costs no read of its release
+// history.
+func TestStampReleaseOwnership_DoesNotMarkAProjectMadeBefore(t *testing.T) {
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj", UID: "uid-proj",
+		Labels:      map[string]string{helm.ResourceLabelManagedBy: helm.ManagedByHelm, v1alpha3.ResourceLabelProject: "proj"},
+		Annotations: map[string]string{helm.ResourceAnnotationReleaseName: "proj", helm.ResourceAnnotationReleaseNamespace: ""}}}
+	project := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "proj"}}
+	m, c, _ := adoptedProjectManager(t, "", ns, project)
+	m.helmClient = &fakeHelmClient{noRelease: true}
+
+	require.NoError(t, m.stampReleaseOwnership(context.Background(), project))
+
+	got := new(v1alpha3.Project)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "proj"}, got))
+	assert.NotContains(t, got.Annotations, v1alpha3.ProjectAnnotationNamespaceOutsideRelease, "a stamped namespace is not asked about")
+}
+
+// A project made by hand for a namespace that is already there and has no release yet is marked instead
+// of stamped: the namespace keeps the managed-by label of its creator.
+func TestStampReleaseOwnership_MarksANewProjectOfAnExistingNamespace(t *testing.T) {
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj", UID: "uid-proj", Labels: map[string]string{helm.ResourceLabelManagedBy: "pulumi"}}}
+	project := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "proj"}}
+	m, c, _ := adoptedProjectManager(t, "", ns, project)
+	current := new(v1alpha3.Project)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "proj"}, current))
+	m.helmClient = &fakeHelmClient{noRelease: true}
+
+	require.NoError(t, m.stampReleaseOwnership(context.Background(), current))
+
+	assert.True(t, current.NamespaceOutsideRelease())
+	live := new(corev1.Namespace)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "proj"}, live))
+	assert.Equal(t, "pulumi", live.Labels[helm.ResourceLabelManagedBy])
+	assert.NotContains(t, live.Annotations, helm.ResourceAnnotationReleaseName)
+}
+
+// A Project replaced by a manifest without the mark (Argo CD with Replace=true), past the webhook that
+// puts it back, gets it back from the label on its namespace, and does not take the namespace into its
+// release: the namespace is not stamped.
+func TestStampReleaseOwnership_PutsBackTheMarkALostProjectHad(t *testing.T) {
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj", UID: "uid-proj", Labels: map[string]string{
+		v1alpha3.ResourceLabelProject: "proj", v1alpha3.NamespaceLabelOutsideRelease: "true",
+	}}}
+	project := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "proj"}}
+	m, c, _ := adoptedProjectManager(t, "", ns, project)
+	current := new(v1alpha3.Project)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "proj"}, current))
+
+	require.NoError(t, m.stampReleaseOwnership(context.Background(), current))
+
+	assert.True(t, current.NamespaceOutsideRelease())
+	live := new(corev1.Namespace)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "proj"}, live))
+	assert.NotContains(t, live.Labels, helm.ResourceLabelManagedBy)
+	assert.NotContains(t, live.Annotations, helm.ResourceAnnotationReleaseName)
+}
+
+// The label of another project's namespace does not mark a project: only a namespace of the project counts.
+func TestStampReleaseOwnership_DoesNotTakeTheMarkFromAnotherProjectsNamespace(t *testing.T) {
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj", UID: "uid-proj", Labels: map[string]string{
+		v1alpha3.ResourceLabelProject: "other", v1alpha3.NamespaceLabelOutsideRelease: "true",
+	}}}
+	project := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "proj"}}
+	m, c, _ := adoptedProjectManager(t, "", ns, project)
+	current := new(v1alpha3.Project)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "proj"}, current))
+
+	_ = m.stampReleaseOwnership(context.Background(), current)
+
+	assert.False(t, current.NamespaceOutsideRelease())
+}
+
+// A project made by hand whose namespace another Helm release owns is refused while the namespace does
+// not carry the label of the project; once the project took the namespace, the release does not stop it.
+// A project made for an existing namespace takes it as it is.
+func TestStampReleaseOwnership_RefusesAForeignReleaseOnlyBeforeTheProjectTakesTheNamespace(t *testing.T) {
+	foreign := map[string]string{helm.ResourceAnnotationReleaseName: "app", helm.ResourceAnnotationReleaseNamespace: "proj"}
+	cases := []struct {
+		name    string
+		labels  map[string]string
+		project *v1alpha3.Project
+		refused bool
+	}{
+		{name: "not taken yet", project: outsideReleaseProject(), refused: true},
+		{name: "taken", labels: map[string]string{v1alpha3.ResourceLabelProject: "proj"}, project: outsideReleaseProject()},
+		{name: "adopted", project: adoptedProject("uid-proj")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj", UID: "uid-proj", Labels: tc.labels, Annotations: foreign}}
+			m, _, _ := adoptedProjectManager(t, "", ns, tc.project)
+
+			err := m.stampReleaseOwnership(context.Background(), tc.project)
+			if tc.refused {
+				assert.ErrorIs(t, err, helm.ErrForeignRelease)
+				return
+			}
+			assert.NoError(t, err)
+		})
+	}
+}
+
+// installOnceHelm is a Helm client that records the release on its first upgrade, the first install, which
+// hands out the main namespace as the template makes it; every later upgrade finds the release up to date.
+type installOnceHelm struct {
+	*fakeHelmClient
+	once     *unstructured.Unstructured
+	recorded bool
+}
+
+func (h *installOnceHelm) UpgradeManifests(ctx context.Context, project *v1alpha3.Project, manifests string, beforeUpgrade helm.BeforeUpgrade, reapply bool, applyOnce helm.ApplyNamespace) (helm.ReleaseOutcome, error) {
+	if h.recorded {
+		return helm.ReleaseOutcome{Applied: false}, nil
+	}
+	outcome, err := applyNamespaceOnce(ctx, helm.ReleaseOutcome{Applied: true, Namespace: renderedAdoptedNamespace(), NamespaceOnce: h.once.DeepCopy()}, applyOnce)
+	if err != nil {
+		return helm.ReleaseOutcome{}, err
+	}
+	h.recorded = true
+	return outcome, nil
+}
+
+// The main namespace as the template makes it is applied once, by the first install. An apply that did
+// not happen after the install was recorded -- the leader killed right after the last write of Helm, or
+// the apply refused -- was never made up for: the next reconcile finds the release up to date, and the
+// namespace stayed without the labels of the template for good. The apply goes before the release is
+// recorded, so a release that is recorded has it.
+func TestUpgradeResources_AppliesTheNamespaceOnceBeforeTheReleaseIsRecorded(t *testing.T) {
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj", UID: "uid-proj"}}
+	project := outsideReleaseProject()
+	m, c, applies := adoptedProjectManager(t, "", ns, project)
+	once := renderedAdoptedNamespace()
+	once.SetLabels(map[string]string{v1alpha3.ResourceLabelProject: "proj", "team": "a"})
+	m.helmClient = &installOnceHelm{fakeHelmClient: &fakeHelmClient{analyzeResult: helm.ReleaseOutcome{Namespace: renderedAdoptedNamespace()}}, once: once}
+	refused := false
+	m.client = interceptor.NewClient(c.(client.WithWatch), interceptor.Funcs{
+		Patch: func(ctx context.Context, cl client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+			options := new(client.PatchOptions)
+			options.ApplyOptions(opts)
+			if options.FieldManager == mainNamespaceCreateFieldOwner && !refused {
+				refused = true
+				return apierrors.NewServiceUnavailable("the API server is restarting")
+			}
+			return cl.Patch(ctx, obj, patch, opts...)
+		},
+	})
+
+	_, err := m.upgradeResources(context.Background(), project, structuredTemplate())
+	require.Error(t, err, "the apply of the namespace as the template makes it is refused")
+	_, err = m.upgradeResources(context.Background(), project, structuredTemplate())
+	require.NoError(t, err)
+
+	live := new(corev1.Namespace)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "proj"}, live))
+	assert.Equal(t, "a", live.Labels["team"], "the namespace gets the labels of the template")
+	owners := make([]string, 0, len(*applies))
+	for _, applied := range *applies {
+		owners = append(owners, applied.owner)
+	}
+	assert.Contains(t, owners, mainNamespaceCreateFieldOwner)
+}
+
+// The namespace of a Helm release other than the project's -- a chart that created it -- does not get the
+// keep annotation: no release of the project ever holds it, and keep would change what an upgrade of that
+// release does to it. A namespace that names no release, or the release of the project, gets it.
+func TestUpgradeResources_DoesNotKeepTheNamespaceOfAForeignRelease(t *testing.T) {
+	tests := []struct {
+		name        string
+		annotations map[string]string
+		keep        bool
+	}{
+		{name: "another release", annotations: map[string]string{helm.ResourceAnnotationReleaseName: "lab-ns2", helm.ResourceAnnotationReleaseNamespace: "lab"}},
+		{name: "another release in the storage namespace", annotations: map[string]string{helm.ResourceAnnotationReleaseName: "other", helm.ResourceAnnotationReleaseNamespace: ""}},
+		{name: "no release", keep: true},
+		{name: "the release of the project", annotations: map[string]string{helm.ResourceAnnotationReleaseName: "proj", helm.ResourceAnnotationReleaseNamespace: ""}, keep: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj", UID: "uid-proj", Annotations: tt.annotations}}
+			project := adoptedProject("uid-proj")
+			m, _, applies := adoptedProjectManager(t, "", ns, project)
+			rendered := renderedAdoptedNamespace()
+			rendered.SetAnnotations(map[string]string{helm.ResourcePolicy: helm.ResourcePolicyKeep})
+			m.helmClient = &fakeHelmClient{applyResult: helm.ReleaseOutcome{Applied: true, Namespace: rendered, NamespaceOnce: rendered.DeepCopy()}}
+
+			_, err := m.upgradeResources(context.Background(), project, structuredTemplate())
+			require.NoError(t, err)
+
+			require.Len(t, *applies, 2)
+			for _, applied := range *applies {
+				_, has := applied.annotations[helm.ResourcePolicy]
+				assert.Equal(t, tt.keep, has, applied.owner)
+			}
+		})
+	}
+}
+
+// The namespace was deleted after the reconcile read it: the apply names its UID, so the API server
+// refuses it instead of creating an empty namespace without the objects of the release.
+func TestUpgradeResources_DoesNotCreateANamespaceDeletedSinceItWasRead(t *testing.T) {
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj", UID: "uid-proj"}}
+	project := outsideReleaseProject()
+	m, c, _ := adoptedProjectManager(t, "uid-new", ns, project)
+	m.helmClient = &fakeHelmClient{
+		applyResult: helm.ReleaseOutcome{Applied: true, Namespace: renderedAdoptedNamespace()},
+		duringUpgrade: func(ctx context.Context) {
+			require.NoError(t, c.Delete(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj"}}))
+		},
+	}
+
+	_, err := m.upgradeResources(context.Background(), project, structuredTemplate())
+	require.ErrorIs(t, err, errNamespaceReplaced)
+
+	err = c.Get(context.Background(), client.ObjectKey{Name: "proj"}, new(corev1.Namespace))
+	assert.True(t, apierrors.IsNotFound(err), "the namespace must not come back empty")
+}
+
+// The namespace was created again by somebody else after the reconcile read it: the apply is refused and
+// the new namespace is left as it is.
+func TestUpgradeResources_DoesNotApplyANamespaceCreatedAgainSinceItWasRead(t *testing.T) {
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj", UID: "uid-proj"}}
+	project := outsideReleaseProject()
+	m, c, _ := adoptedProjectManager(t, "", ns, project)
+	m.helmClient = &fakeHelmClient{
+		applyResult: helm.ReleaseOutcome{Applied: true, Namespace: renderedAdoptedNamespace()},
+		duringUpgrade: func(ctx context.Context) {
+			require.NoError(t, c.Delete(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj"}}))
+			require.NoError(t, c.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj", UID: "uid-other", Labels: map[string]string{"owner": "someone"}}}))
+		},
+	}
+
+	_, err := m.upgradeResources(context.Background(), project, structuredTemplate())
+	require.ErrorIs(t, err, errNamespaceReplaced)
+
+	live := new(corev1.Namespace)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "proj"}, live))
+	assert.Equal(t, map[string]string{"owner": "someone"}, live.Labels)
+}
+
+// The namespace the reconcile did not find appeared before the controller created it: the controller
+// does not take it, and the next reconcile checks whose it is first.
+func TestUpgradeResources_DoesNotTakeANamespaceThatAppearedBeforeTheCreate(t *testing.T) {
+	project := outsideReleaseProject()
+	m, c, applies := adoptedProjectManager(t, "uid-new", project)
+	require.NoError(t, c.Create(context.Background(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj", UID: "uid-other", Labels: map[string]string{"owner": "someone"}}}))
+	*applies = nil
+	missing := true
+	m.client = interceptor.NewClient(c.(client.WithWatch), interceptor.Funcs{
+		Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if _, ok := obj.(*corev1.Namespace); ok && missing {
+				missing = false
+				return apierrors.NewNotFound(corev1.Resource("namespaces"), key.Name)
+			}
+			return cl.Get(ctx, key, obj, opts...)
+		},
+	})
+	fh := &fakeHelmClient{applyResult: helm.ReleaseOutcome{Applied: true, Namespace: renderedAdoptedNamespace()}}
+	m.helmClient = fh
+
+	_, err := m.upgradeResources(context.Background(), project, structuredTemplate())
+	require.ErrorIs(t, err, errNamespaceAppeared)
+	assert.Zero(t, fh.upgradeCalls, "nothing is installed into a namespace that is not the project's yet")
+
+	live := new(corev1.Namespace)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "proj"}, live))
+	assert.Equal(t, map[string]string{"owner": "someone"}, live.Labels)
+}
+
+// A marked project whose release holds the namespace -- written by an older controller during a rollout
+// -- gets the keep annotation on the namespace, confirmed past the cache, loses the stamp of its release,
+// and only then do the revisions let go of the namespace; the upgrade runs again.
+func TestUpgradeResources_TakesTheNamespaceOutOfTheReleaseAfterAConfirmedKeep(t *testing.T) {
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj", UID: "uid-proj",
+		Labels:      map[string]string{helm.ResourceLabelManagedBy: helm.ManagedByHelm, v1alpha3.ResourceLabelProject: "proj"},
+		Annotations: map[string]string{helm.ResourceAnnotationReleaseName: "proj", helm.ResourceAnnotationReleaseNamespace: ""}}}
+	project := outsideReleaseProject()
+	m, c, applies := adoptedProjectManager(t, "", ns, project)
+	fh := &fakeHelmClient{namespaceInRelease: true, applyResult: helm.ReleaseOutcome{Applied: true, Namespace: renderedAdoptedNamespace()}}
+	m.helmClient = fh
+
+	_, err := m.upgradeResources(context.Background(), project, structuredTemplate())
+	require.NoError(t, err)
+
+	require.NotEmpty(t, *applies)
+	assert.Equal(t, keepFieldOwner, (*applies)[0].owner)
+	assert.Equal(t, types.UID("uid-proj"), (*applies)[0].uid)
+	assert.Equal(t, 1, fh.forgotNamespace)
+	assert.Equal(t, 2, fh.upgradeCalls)
+	live := new(corev1.Namespace)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "proj"}, live))
+	assert.Equal(t, helm.ResourcePolicyKeep, live.Annotations[helm.ResourcePolicy])
+	assert.False(t, helm.HasOwnReleaseStamp(live, "proj"), "the stamp of the release goes")
+}
+
+// The read past the cache does not show the keep annotation: the revisions keep the namespace, as an
+// upgrade without it in the release would delete it.
+func TestUpgradeResources_DoesNotForgetTheNamespaceWithoutAConfirmedKeep(t *testing.T) {
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj", UID: "uid-proj", Labels: map[string]string{v1alpha3.ResourceLabelProject: "proj"}}}
+	project := outsideReleaseProject()
+	m, _, _ := adoptedProjectManager(t, "", ns, project)
+	m.apiReader = staticReader{Reader: m.apiReader, namespace: ns.DeepCopy()}
+	fh := &fakeHelmClient{namespaceInRelease: true}
+	m.helmClient = fh
+
+	_, err := m.upgradeResources(context.Background(), project, structuredTemplate())
+	require.Error(t, err)
+	assert.Zero(t, fh.forgotNamespace)
+	assert.Equal(t, 1, fh.upgradeCalls)
 }
 
 // TestUpgradeResourcesRecomputesOnUpToDate pins the fix for the roleRefs staleness: when the release is
@@ -149,7 +851,8 @@ func TestUpgradeResourcesRecomputesOnUpToDate(t *testing.T) {
 // TestUpgradeResourcesReusesApplyOutcome pins the perf side: when the release IS (re)applied the apply
 // post-render already yields the roleRefs, so no second analysis pass runs.
 func TestUpgradeResourcesReusesApplyOutcome(t *testing.T) {
-	m, _ := newManager(t)
+	project := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "proj"}}
+	m, _ := newManager(t, project)
 	fh := &fakeHelmClient{
 		applyResult: helm.ReleaseOutcome{
 			Applied:  true,
@@ -158,7 +861,7 @@ func TestUpgradeResourcesReusesApplyOutcome(t *testing.T) {
 	}
 	m.helmClient = fh
 
-	refs, err := m.upgradeResources(context.Background(), &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "proj"}}, structuredTemplate())
+	refs, err := m.upgradeResources(context.Background(), project, structuredTemplate())
 	require.NoError(t, err)
 	assert.Len(t, refs, 1)
 	assert.Equal(t, 0, fh.analyzeCalls, "an applied release must not trigger a second post-render pass")
@@ -747,6 +1450,313 @@ func TestDelete_KeepsFinalizerWhileNamespaceExists(t *testing.T) {
 	}
 }
 
+// deletingProjectWith builds a manager over a project that is being deleted and the given namespace.
+func deletingProjectWith(t *testing.T, namespace *corev1.Namespace) (*Manager, client.Client, *v1alpha3.Project) {
+	t.Helper()
+	scheme := runtime.NewScheme()
+	for _, add := range []func(*runtime.Scheme) error{corev1.AddToScheme, v1alpha1.AddToScheme, v1alpha2.AddToScheme, v1alpha3.AddToScheme} {
+		require.NoError(t, add(scheme))
+	}
+	deletedAt := metav1.NewTime(time.Now().Add(-time.Minute).Truncate(time.Second))
+	project := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{
+		Name:              "proj",
+		Finalizers:        []string{v1alpha3.ProjectFinalizer},
+		DeletionTimestamp: &deletedAt,
+	}}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(project, namespace).WithStatusSubresource(&v1alpha3.Project{}).Build()
+	return New(c, &fakeHelmClient{}, logr.Discard()), c, project
+}
+
+// The namespace of the project is gone, and a namespace of the same name was created before the
+// finalizer went: CI and GitOps tools delete and create a namespace in a loop. The new namespace is
+// not the project's, so the project must not wait for it: it would wait forever, as nothing deletes
+// that namespace, and nothing can remove the finalizer of the project either.
+func TestDelete_LetsGoOfANamespaceCreatedAfterTheProjectWasDeleted(t *testing.T) {
+	recreated := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+		Name: "proj",
+		UID:  "new-namespace",
+		// What the namespace controller has stamped on it while the project was still there.
+		Labels: map[string]string{helm.ResourceLabelManagedBy: helm.ManagedByHelm},
+		Annotations: map[string]string{
+			helm.ResourceAnnotationReleaseName:      "proj",
+			helm.ResourceAnnotationReleaseNamespace: "",
+		},
+	}}
+	m, c, project := deletingProjectWith(t, recreated)
+
+	res, err := m.Delete(context.Background(), project)
+	require.NoError(t, err)
+	assert.Zero(t, res.RequeueAfter, "the project must not wait for a namespace that is not its own")
+
+	err = c.Get(context.Background(), client.ObjectKey{Name: "proj"}, new(v1alpha3.Project))
+	assert.True(t, apierrors.IsNotFound(err), "the finalizer must go, got %v", err)
+
+	got := new(corev1.Namespace)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "proj"}, got), "the new namespace must be left alone")
+	assert.True(t, got.DeletionTimestamp.IsZero(), "the new namespace must not be deleted")
+	assert.Equal(t, 1, m.helmClient.(*fakeHelmClient).forgotMainNamespaceObjects,
+		"the uninstall must not delete objects of the same names in the new namespace")
+}
+
+// The project deletes its namespace on the UID it read: a namespace created under the name between the
+// read and the delete is a different object, and the API server refuses to delete it on that UID.
+func TestDelete_DeletesItsNamespaceOnTheUIDItRead(t *testing.T) {
+	own := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj", UID: "own-namespace",
+		Labels: map[string]string{v1alpha3.ResourceLabelProject: "proj"}, Finalizers: []string{"kubernetes"}}}
+	scheme := runtime.NewScheme()
+	for _, add := range []func(*runtime.Scheme) error{corev1.AddToScheme, v1alpha1.AddToScheme, v1alpha2.AddToScheme, v1alpha3.AddToScheme} {
+		require.NoError(t, add(scheme))
+	}
+	deletedAt := metav1.NewTime(time.Now().Add(-time.Minute).Truncate(time.Second))
+	project := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "proj", Finalizers: []string{v1alpha3.ProjectFinalizer}, DeletionTimestamp: &deletedAt}}
+	var preconditions []*metav1.Preconditions
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(project, own).WithStatusSubresource(&v1alpha3.Project{}).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Delete: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+				if _, ok := obj.(*corev1.Namespace); ok {
+					options := new(client.DeleteOptions)
+					options.ApplyOptions(opts)
+					preconditions = append(preconditions, options.Preconditions)
+				}
+				return cl.Delete(ctx, obj, opts...)
+			},
+		}).Build()
+	m := New(c, &fakeHelmClient{}, logr.Discard())
+
+	_, err := m.Delete(context.Background(), project)
+	require.NoError(t, err)
+	require.Len(t, preconditions, 1, "the namespace is deleted once")
+	require.NotNil(t, preconditions[0])
+	require.NotNil(t, preconditions[0].UID)
+	assert.Equal(t, types.UID("own-namespace"), *preconditions[0].UID)
+}
+
+// The uninstall deletes the objects of the release in the namespace of the project only while that
+// namespace is the project's; a namespace that is gone takes them with it.
+func TestDelete_ForgetsTheObjectsOfTheMainNamespaceOnlyWhenItIsLost(t *testing.T) {
+	own := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj", UID: "own",
+		Labels: map[string]string{v1alpha3.ResourceLabelProject: "proj"}, Finalizers: []string{"kubernetes"}}}
+	m, _, project := deletingProjectWith(t, own)
+	_, err := m.Delete(context.Background(), project)
+	require.NoError(t, err)
+	assert.Zero(t, m.helmClient.(*fakeHelmClient).forgotMainNamespaceObjects, "the uninstall deletes the objects of the namespace of the project")
+
+	other := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "other"}}
+	m, _, project = deletingProjectWith(t, other)
+	_, err = m.Delete(context.Background(), project)
+	require.NoError(t, err)
+	assert.Equal(t, 1, m.helmClient.(*fakeHelmClient).forgotMainNamespaceObjects, "a namespace that is gone holds none of them")
+}
+
+// The namespace of the project is still there and is not being deleted: the uninstall did not reach
+// it, or the release was gone already. The project deletes its namespace itself instead of waiting
+// for an uninstall that will never delete it.
+func TestDelete_DeletesItsOwnNamespaceTheUninstallMissed(t *testing.T) {
+	own := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+		Name:   "proj",
+		UID:    "own-namespace",
+		Labels: map[string]string{v1alpha3.ResourceLabelProject: "proj", v1alpha3.ResourceLabelHeritage: v1alpha3.ResourceHeritageMultitenancy},
+	}}
+	m, c, project := deletingProjectWith(t, own)
+
+	_, err := m.Delete(context.Background(), project)
+	require.NoError(t, err)
+
+	got := new(corev1.Namespace)
+	err = c.Get(context.Background(), client.ObjectKey{Name: "proj"}, got)
+	if err == nil {
+		assert.False(t, got.DeletionTimestamp.IsZero(), "the project must delete its own namespace")
+		return
+	}
+	assert.True(t, apierrors.IsNotFound(err), "the project must delete its own namespace, got %v", err)
+}
+
+// The informer cache can lag behind: right after the uninstall it may not have the namespace yet, or
+// have an older copy. The project decides whether its namespace is there, and whether it is its own,
+// on what the API server says: deciding on the cache would drop the finalizer and leave behind a
+// namespace that carries the project label and that nobody but the controller may delete.
+func TestDelete_DecidesOnTheNamespaceTheAPIServerHas(t *testing.T) {
+	own := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+		Name:   "proj",
+		UID:    "own-namespace",
+		Labels: map[string]string{v1alpha3.ResourceLabelProject: "proj", v1alpha3.ResourceLabelHeritage: v1alpha3.ResourceHeritageMultitenancy},
+	}}
+	_, server, project := deletingProjectWith(t, own)
+	lagging := interceptor.NewClient(server.(client.WithWatch), interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if _, ok := obj.(*corev1.Namespace); ok {
+				return apierrors.NewNotFound(corev1.Resource("namespaces"), key.Name)
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+	})
+	m := New(lagging, &fakeHelmClient{}, logr.Discard(), WithAPIReader(server))
+
+	_, err := m.Delete(context.Background(), project)
+	require.NoError(t, err)
+
+	got := new(corev1.Namespace)
+	err = server.Get(context.Background(), client.ObjectKey{Name: "proj"}, got)
+	if err == nil {
+		assert.False(t, got.DeletionTimestamp.IsZero(), "the project must delete its own namespace the cache does not show yet")
+		require.NoError(t, server.Get(context.Background(), client.ObjectKey{Name: "proj"}, new(v1alpha3.Project)),
+			"the project must wait for its namespace")
+		return
+	}
+	assert.True(t, apierrors.IsNotFound(err), "the project must delete its own namespace the cache does not show yet, got %v", err)
+}
+
+// requireNamespaceDeleted asserts that the deletion of the project deleted its namespace.
+func requireNamespaceDeleted(t *testing.T, c client.Client) {
+	t.Helper()
+	got := new(corev1.Namespace)
+	err := c.Get(context.Background(), client.ObjectKey{Name: "proj"}, got)
+	if err == nil {
+		assert.False(t, got.DeletionTimestamp.IsZero(), "the project must delete its own namespace")
+		return
+	}
+	assert.True(t, apierrors.IsNotFound(err), "the project must delete its own namespace, got %v", err)
+}
+
+// requireNamespaceLeft asserts that the deletion of the project left its namespace and let the project
+// go.
+func requireNamespaceLeft(t *testing.T, c client.Client) {
+	t.Helper()
+	got := new(corev1.Namespace)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "proj"}, got))
+	assert.True(t, got.DeletionTimestamp.IsZero(), "the kept namespace must not be deleted")
+	err := c.Get(context.Background(), client.ObjectKey{Name: "proj"}, new(v1alpha3.Project))
+	assert.True(t, apierrors.IsNotFound(err), "the finalizer must go, got %v", err)
+}
+
+func ownNamespace(labels, annotations map[string]string) *corev1.Namespace {
+	all := map[string]string{v1alpha3.ResourceLabelProject: "proj"}
+	for k, v := range labels {
+		all[k] = v
+	}
+	return &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj", UID: "own-namespace", Labels: all, Annotations: annotations}}
+}
+
+// A template may mark the main namespace unmanaged, or give it the helm.sh/resource-policy: keep
+// annotation: the release used to leave such a namespace in place, and so does the deletion of the
+// project, without waiting for it. The template decides, through what it renders.
+func TestDelete_LeavesTheNamespaceTheTemplateKeeps(t *testing.T) {
+	for name, rendered := range map[string]string{
+		"unmanaged": "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: proj\n  labels:\n    projects.deckhouse.io/unmanaged: \"true\"\n",
+		"keep":      "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: proj\n  annotations:\n    helm.sh/resource-policy: keep\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, c, project := deletingProjectWith(t, ownNamespace(nil, nil))
+			require.NoError(t, c.Create(context.Background(), &v1alpha2.ProjectTemplate{ObjectMeta: metav1.ObjectMeta{Name: "helm"},
+				Spec: v1alpha2.ProjectTemplateSpec{ResourcesTemplate: rendered}}))
+			project.Spec.ProjectTemplateName = "helm"
+			fh := &fakeHelmClient{renderedTemplate: rendered}
+			m.helmClient = fh
+
+			res, err := m.Delete(context.Background(), project)
+			require.NoError(t, err)
+			assert.Zero(t, res.RequeueAfter)
+			requireNamespaceLeft(t, c)
+			// a namespace the template keeps loses the objects of the release, as Helm does
+			assert.Zero(t, fh.forgotMainNamespaceObjects)
+			assertOrphaned(t, c, v1alpha3.OrphanedKept)
+		})
+	}
+}
+
+// assertOrphaned asserts the orphaned label of the namespace of the project, "" for none.
+func assertOrphaned(t *testing.T, c client.Client, want string) {
+	t.Helper()
+	ns := new(corev1.Namespace)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "proj"}, ns))
+	assert.Equal(t, want, ns.Labels[v1alpha3.NamespaceLabelOrphaned])
+}
+
+// The unmanaged label and the keep annotation on the live namespace do not keep it: anybody who may
+// update the namespace could put them there, and would stop the deletion of the namespace with its
+// project. Only the template keeps the namespace.
+func TestDelete_TheMarksOnTheLiveNamespaceDoNotKeepIt(t *testing.T) {
+	marked := ownNamespace(map[string]string{v1alpha3.ResourceLabelUnmanaged: "true"}, map[string]string{"helm.sh/resource-policy": "keep"})
+	m, c, project := deletingProjectWith(t, marked)
+	require.NoError(t, c.Create(context.Background(), &v1alpha2.ProjectTemplate{ObjectMeta: metav1.ObjectMeta{Name: "helm"},
+		Spec: v1alpha2.ProjectTemplateSpec{ResourcesTemplate: "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: settings\n"}}))
+	project.Spec.ProjectTemplateName = "helm"
+	m.helmClient = &fakeHelmClient{renderedTemplate: "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: proj\n"}
+
+	_, err := m.Delete(context.Background(), project)
+	require.NoError(t, err)
+	requireNamespaceDeleted(t, c)
+}
+
+// A template that is gone or does not render cannot say whether it keeps the namespace. The namespace
+// stays, as losing it cannot be undone, the project gets an event that says why, and the project goes.
+func TestDelete_LeavesTheNamespaceWhenTheTemplateCannotSay(t *testing.T) {
+	tests := []struct {
+		name     string
+		template *v1alpha2.ProjectTemplate
+		fh       *fakeHelmClient
+		reason   string
+	}{
+		{name: "the template is gone", fh: &fakeHelmClient{}, reason: "the 'helm' project template is gone"},
+		{name: "the template does not render",
+			template: &v1alpha2.ProjectTemplate{ObjectMeta: metav1.ObjectMeta{Name: "helm"},
+				Spec: v1alpha2.ProjectTemplateSpec{ResourcesTemplate: "{{ fail }}"}},
+			fh:     &fakeHelmClient{renderTemplateErr: errors.New("parse error")},
+			reason: "the 'helm' project template does not render: parse error"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, c, project := deletingProjectWith(t, ownNamespace(nil, nil))
+			if tt.template != nil {
+				require.NoError(t, c.Create(context.Background(), tt.template))
+			}
+			project.Spec.ProjectTemplateName = "helm"
+			m.helmClient = tt.fh
+			recorder := record.NewFakeRecorder(10)
+			m.recorder = recorder
+
+			res, err := m.Delete(context.Background(), project)
+			require.NoError(t, err)
+			assert.Zero(t, res.RequeueAfter)
+			requireNamespaceLeft(t, c)
+			require.Len(t, recorder.Events, 1)
+			event := <-recorder.Events
+			assert.Contains(t, event, "Warning NamespaceKept")
+			assert.Contains(t, event, tt.reason)
+			// the uninstall leaves the objects of the release in the namespace, so the namespace keeps
+			// the isolation and the quota of the project
+			assert.Equal(t, 1, tt.fh.forgotMainNamespaceObjects, "the objects of the kept namespace must stay out of the uninstall")
+			assert.Contains(t, event, "projects.deckhouse.io/orphaned=kept", "the event says how to remove the namespaces")
+			assertOrphaned(t, c, v1alpha3.OrphanedKept)
+		})
+	}
+}
+
+// The keep annotation alone does not keep the namespace from the deletion of its project: the
+// controller puts it on the namespace of every project so that no upgrade of a release deletes the
+// namespace, and the project deletes its namespace itself. Only the unmanaged label of the template
+// keeps it.
+func TestDelete_DeletesItsOwnNamespaceDespiteTheKeepAnnotation(t *testing.T) {
+	own := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+		Name:        "proj",
+		UID:         "own-namespace",
+		Labels:      map[string]string{v1alpha3.ResourceLabelProject: "proj", v1alpha3.ResourceLabelHeritage: v1alpha3.ResourceHeritageMultitenancy},
+		Annotations: map[string]string{"helm.sh/resource-policy": "keep"},
+	}}
+	m, c, project := deletingProjectWith(t, own)
+
+	_, err := m.Delete(context.Background(), project)
+	require.NoError(t, err)
+
+	got := new(corev1.Namespace)
+	err = c.Get(context.Background(), client.ObjectKey{Name: "proj"}, got)
+	if err == nil {
+		assert.False(t, got.DeletionTimestamp.IsZero(), "the project must delete its own namespace")
+		return
+	}
+	assert.True(t, apierrors.IsNotFound(err), "the project must delete its own namespace, got %v", err)
+}
+
 // The poll starts fast and slows down with the time the namespace has spent terminating, so a
 // namespace that never finishes costs a reconcile a minute rather than twenty.
 func TestNamespaceDeletionPollGrows(t *testing.T) {
@@ -847,4 +1857,231 @@ func TestUpgradeResourcesSkipsADeletingProject(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, fh.upgradeCalls, "a Project that is being deleted is not upgraded")
 	assert.Zero(t, fh.analyzeCalls, "nor are its manifests analyzed")
+}
+
+// A pass that finds the project as the pass before left it, the case of every project after a start of the
+// controller, writes nothing: not the status, whose conditions are set again at the current time, not the
+// project, not the main namespace that stays out of the release, and it deletes no administrators binding
+// that is not there. The stored conditions keep their times.
+func TestHandle_WritesNothingOnASettledProject(t *testing.T) {
+	for _, outside := range []bool{false, true} {
+		t.Run(fmt.Sprintf("namespace out of the release %v", outside), func(t *testing.T) {
+			ctx := context.Background()
+			project := &v1alpha3.Project{
+				ObjectMeta: metav1.ObjectMeta{Name: "proj"},
+				Spec:       v1alpha3.ProjectSpec{ProjectTemplateName: "tmpl"},
+			}
+			namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+				Name:              "proj",
+				UID:               "uid-proj",
+				CreationTimestamp: metav1.NewTime(time.Now().Add(-time.Hour)),
+				Labels:            map[string]string{v1alpha3.ResourceLabelProject: "proj"},
+			}}
+			outcome := helm.ReleaseOutcome{}
+			if outside {
+				project.Annotations = map[string]string{v1alpha3.ProjectAnnotationNamespaceOutsideRelease: "true"}
+				rendered := renderedAdoptedNamespace()
+				rendered.SetLabels(map[string]string{v1alpha3.ResourceLabelProject: "proj", v1alpha3.NamespaceLabelOutsideRelease: "true"})
+				rendered.SetAnnotations(map[string]string{helm.ResourcePolicy: helm.ResourcePolicyKeep})
+				outcome.Namespace = rendered
+			} else {
+				namespace.Labels[helm.ResourceLabelManagedBy] = helm.ManagedByHelm
+				namespace.Annotations = map[string]string{
+					helm.ResourceAnnotationReleaseName:      helm.ReleaseName("proj"),
+					helm.ResourceAnnotationReleaseNamespace: "",
+				}
+			}
+
+			scheme := runtime.NewScheme()
+			for _, add := range []func(*runtime.Scheme) error{corev1.AddToScheme, rbacv1.AddToScheme, v1alpha1.AddToScheme, v1alpha2.AddToScheme, v1alpha3.AddToScheme} {
+				require.NoError(t, add(scheme))
+			}
+			counted := new(writes)
+			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(structuredTemplate(), project, namespace).
+				WithStatusSubresource(&v1alpha3.Project{}).
+				WithInterceptorFuncs(counted.funcs(namespaceApplies(nil, ""))).Build()
+			m := New(c, &fakeHelmClient{applyResult: outcome, analyzeResult: outcome}, logr.Discard())
+
+			_, err := m.Handle(ctx, storedProject(t, c))
+			require.NoError(t, err)
+			settled := storedProject(t, c)
+			require.Equal(t, v1alpha3.ProjectStateDeployed, settled.Status.State, "conditions: %+v", settled.Status.Conditions)
+
+			// the conditions as an earlier pass left them, an hour ago
+			hourAgo := metav1.NewTime(time.Now().Add(-time.Hour).Truncate(time.Second))
+			for i := range settled.Status.Conditions {
+				settled.Status.Conditions[i].LastTransitionTime = hourAgo
+				settled.Status.Conditions[i].LastProbeTime = hourAgo
+			}
+			require.NoError(t, c.Status().Update(ctx, settled))
+			before := storedProject(t, c)
+
+			counted.counting = true
+			_, err = m.Handle(ctx, storedProject(t, c))
+			require.NoError(t, err)
+
+			assert.Empty(t, counted.made, "the second pass writes nothing")
+			after := storedProject(t, c)
+			assert.Equal(t, before.ResourceVersion, after.ResourceVersion)
+			for _, cond := range after.Status.Conditions {
+				assert.True(t, cond.LastTransitionTime.Equal(&hourAgo), "%s keeps its lastTransitionTime", cond.Type)
+				assert.True(t, cond.LastProbeTime.Equal(&hourAgo), "%s keeps its lastProbeTime", cond.Type)
+			}
+		})
+	}
+}
+
+// The apply of the main namespace of a project that stays out of its release is not sent when the namespace
+// is what it would make it: the namespace has the labels and annotations of the render, and the apply
+// entry of the field manager owns exactly them. Any other namespace gets the apply.
+func TestApplyMainNamespace_SkipsAnApplyThatChangesNothing(t *testing.T) {
+	rendered := func() *unstructured.Unstructured {
+		namespace := renderedAdoptedNamespace()
+		namespace.SetLabels(map[string]string{v1alpha3.ResourceLabelProject: "proj", v1alpha3.NamespaceLabelOutsideRelease: "true"})
+		namespace.SetAnnotations(map[string]string{helm.ResourcePolicy: helm.ResourcePolicyKeep})
+		return namespace
+	}
+	labels := map[string]string{v1alpha3.ResourceLabelProject: "proj", v1alpha3.NamespaceLabelOutsideRelease: "true", "team": "a"}
+	annotations := map[string]string{helm.ResourcePolicy: helm.ResourcePolicyKeep}
+	owned := applyEntry(mainNamespaceFieldOwner, rendered().GetLabels(), rendered().GetAnnotations())
+
+	tests := []struct {
+		name        string
+		labels      map[string]string
+		annotations map[string]string
+		entries     []metav1.ManagedFieldsEntry
+		uid         types.UID
+		applied     bool
+	}{
+		{name: "the namespace as the apply makes it", entries: []metav1.ManagedFieldsEntry{owned}},
+		{
+			name:    "a label of the render has another value",
+			labels:  map[string]string{v1alpha3.ResourceLabelProject: "other", v1alpha3.NamespaceLabelOutsideRelease: "true"},
+			entries: []metav1.ManagedFieldsEntry{owned},
+			applied: true,
+		},
+		{
+			name:        "an annotation of the render is missing",
+			annotations: map[string]string{},
+			entries:     []metav1.ManagedFieldsEntry{owned},
+			applied:     true,
+		},
+		{
+			name:    "the apply owns a label the render no longer has",
+			entries: []metav1.ManagedFieldsEntry{applyEntry(mainNamespaceFieldOwner, labels, annotations)},
+			applied: true,
+		},
+		{
+			name:    "another field manager owns the labels",
+			entries: []metav1.ManagedFieldsEntry{applyEntry("helm", rendered().GetLabels(), rendered().GetAnnotations())},
+			applied: true,
+		},
+		{
+			name: "the entry of the field manager is of an update",
+			entries: func() []metav1.ManagedFieldsEntry {
+				entry := owned
+				entry.Operation = metav1.ManagedFieldsOperationUpdate
+				return []metav1.ManagedFieldsEntry{entry}
+			}(),
+			applied: true,
+		},
+		{name: "no managedFields", applied: true},
+		{name: "a namespace of another UID", entries: []metav1.ManagedFieldsEntry{owned}, uid: "uid-other", applied: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.labels == nil {
+				tt.labels = labels
+			}
+			if tt.annotations == nil {
+				tt.annotations = annotations
+			}
+			if tt.uid == "" {
+				tt.uid = "uid-proj"
+			}
+			ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj", UID: tt.uid, Labels: tt.labels, Annotations: tt.annotations, ManagedFields: tt.entries}}
+			m, _, applies := adoptedProjectManager(t, "", ns)
+
+			_ = m.applyMainNamespace(context.Background(), helm.ReleaseOutcome{Namespace: rendered()}, "uid-proj", false, false)
+
+			if tt.applied {
+				require.Len(t, *applies, 1, "the apply is sent")
+				assert.Equal(t, mainNamespaceFieldOwner, (*applies)[0].owner)
+			} else {
+				assert.Empty(t, *applies, "the apply would change nothing")
+			}
+		})
+	}
+}
+
+// The main namespace as the render makes it -- from the built-in default template, from a template whose
+// objects hold the namespace, from one that holds none and from one that renders it as unmanaged -- is
+// applied once: the next pass, which finds the release up to date and takes the namespace from the
+// analysis of the render, sends no apply.
+func TestApplyMainNamespace_AppliesARenderOnce(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "templates", "default.yaml"))
+	require.NoError(t, err)
+	defaultTemplate := new(v1alpha2.ProjectTemplate)
+	require.NoError(t, yaml.Unmarshal(raw, defaultTemplate))
+	project := func() *v1alpha3.Project {
+		return &v1alpha3.Project{
+			ObjectMeta: metav1.ObjectMeta{Name: "proj", Annotations: map[string]string{v1alpha3.ProjectAnnotationNamespaceOutsideRelease: "true"}},
+			Spec:       v1alpha3.ProjectSpec{ProjectTemplateName: defaultTemplate.Name, Parameters: map[string]any{"podSecurityProfile": "Baseline"}},
+		}
+	}
+	fromDefault, err := render.ManifestsOnto(defaultTemplate, project(), nil)
+	require.NoError(t, err)
+
+	renderer, err := helm.NewRenderOnly("../../../helmlib", logr.Discard())
+	require.NoError(t, err)
+	for name, manifests := range map[string]string{
+		"the default template": fromDefault,
+		"objects holding the namespace": "---\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: proj\n  labels:\n    security.deckhouse.io/pod-policy: baseline\n  annotations:\n    team: a\n" +
+			"---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: settings\n",
+		"objects without the namespace": "---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: settings\n",
+		"an unmanaged namespace": "---\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: proj\n  labels:\n    " + v1alpha3.ResourceLabelUnmanaged + ": \"true\"\n    team: a\n" +
+			"---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: settings\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			outcome, err := renderer.AnalyzeManifests(project(), manifests)
+			require.NoError(t, err)
+			require.NotNil(t, outcome.Namespace, "the render hands the namespace over")
+			assert.True(t, onlyNameLabelsAnnotations(outcome.Namespace), "the render carries only metadata: %v", outcome.Namespace.Object)
+
+			ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj", UID: "uid-proj"}}
+			m, _, applies := adoptedProjectManager(t, "", ns)
+			for range 2 {
+				require.NoError(t, m.applyMainNamespace(context.Background(), outcome, "uid-proj", false, false))
+			}
+			assert.Len(t, *applies, 1, "the second pass sends no apply")
+		})
+	}
+}
+
+// The metadata of the namespace comes from an informer of its own, which can lag behind the Namespace whose
+// change woke the project: the apply is sent then, whatever the metadata shows.
+func TestApplyMainNamespace_AppliesWhenTheMetadataLags(t *testing.T) {
+	rendered := renderedAdoptedNamespace()
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+		Name: "proj", UID: "uid-proj", Labels: rendered.GetLabels(),
+		ManagedFields: []metav1.ManagedFieldsEntry{applyEntry(mainNamespaceFieldOwner, rendered.GetLabels(), nil)},
+	}}
+	scheme := runtime.NewScheme()
+	require.NoError(t, corev1.AddToScheme(scheme))
+	applies := new([]appliedNamespace)
+	funcs := namespaceApplies(applies, "")
+	funcs.Get = func(ctx context.Context, c client.WithWatch, key client.ObjectKey, object client.Object, opts ...client.GetOption) error {
+		if err := c.Get(ctx, key, object, opts...); err != nil {
+			return err
+		}
+		if metadata, ok := object.(*metav1.PartialObjectMetadata); ok {
+			metadata.ResourceVersion = "1"
+		}
+		return nil
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(ns).WithInterceptorFuncs(funcs).Build()
+	m := New(c, &fakeHelmClient{}, logr.Discard())
+
+	require.NoError(t, m.applyMainNamespace(context.Background(), helm.ReleaseOutcome{Namespace: rendered}, "uid-proj", false, false))
+	assert.Len(t, *applies, 1, "the metadata of another resourceVersion does not count")
 }

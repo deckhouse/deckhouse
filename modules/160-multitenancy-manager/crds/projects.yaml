@@ -170,7 +170,7 @@ spec:
                         format: date-time
                         type: string
                       lastProbeTime:
-                        description: Time of the last check of the condition.
+                        description: Time of the last check that changed the status or the message of the condition.
                         format: date-time
                         type: string
                 # The controller writes keptObjects and manifestObjects at v1alpha3, and this version
@@ -564,7 +564,7 @@ spec:
                         format: date-time
                         type: string
                       lastProbeTime:
-                        description: Time of the last check of the condition.
+                        description: Time of the last check that changed the status or the message of the condition.
                         format: date-time
                         type: string
                 keptObjects:

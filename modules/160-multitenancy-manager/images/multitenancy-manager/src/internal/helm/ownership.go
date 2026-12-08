@@ -119,6 +119,26 @@ func oursReleaseNamespace(relNS string) bool {
 	return relNS == "" || relNS == ReleaseStorageNamespace
 }
 
+// HasOwnReleaseStamp reports whether ns carries exactly the Helm ownership metadata the controller stamps
+// for the release: app.kubernetes.io/managed-by: Helm, the release name and an empty release namespace.
+// Metadata that differs in any of the three is someone else's.
+func HasOwnReleaseStamp(ns *corev1.Namespace, releaseName string) bool {
+	if ns == nil {
+		return false
+	}
+	releaseNamespace, hasReleaseNamespace := ns.Annotations[ResourceAnnotationReleaseNamespace]
+	return ns.Labels[ResourceLabelManagedBy] == ManagedByHelm &&
+		ns.Annotations[ResourceAnnotationReleaseName] == releaseName &&
+		hasReleaseNamespace && releaseNamespace == ""
+}
+
+// RemoveReleaseStamp takes the Helm ownership metadata off ns in memory.
+func RemoveReleaseStamp(ns *corev1.Namespace) {
+	delete(ns.Labels, ResourceLabelManagedBy)
+	delete(ns.Annotations, ResourceAnnotationReleaseName)
+	delete(ns.Annotations, ResourceAnnotationReleaseNamespace)
+}
+
 // ApplyReleaseOwnership writes Helm ownership metadata onto ns in memory. It
 // returns true when the object changed and must be persisted. A terminating
 // namespace is left alone: there is nothing to stamp. A namespace that already

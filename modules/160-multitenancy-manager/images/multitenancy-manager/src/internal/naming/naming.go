@@ -72,6 +72,14 @@ var ManagedNamespaceLabels = []string{
 	NamespaceRoleLabel,
 	// the labels the admission policies and the webhooks of the project quota select namespaces by
 	"projects.deckhouse.io/quota",
+	// the main namespace of a project made for a namespace that already existed
+	"projects.deckhouse.io/adopted",
+	// the main namespace of a project that stays out of its Helm release
+	"projects.deckhouse.io/namespace-outside-release",
+	// a namespace of a project that is gone
+	"projects.deckhouse.io/orphaned",
+	// the main namespace of a project managed through it
+	"projects.deckhouse.io/managed-through-namespace",
 	"quota.projects.deckhouse.io/vm",
 	"quota.projects.deckhouse.io/lb",
 	"multitenancy.deckhouse.io/project-managed-by-namespace",
@@ -86,6 +94,19 @@ var ManagedNamespaceLabels = []string{
 const (
 	NodeSelectorAnnotation = "scheduler.alpha.kubernetes.io/node-selector"
 	TolerationsAnnotation  = "scheduler.alpha.kubernetes.io/defaultTolerations"
+)
+
+// TemplateParameterLabels and TemplateParameterAnnotations are the keys of the module that a template
+// renders on the main namespace from its parameters, and that adoption reads back from a namespace
+// (namespace.TemplateFor, namespace.ParametersFor). On the namespace of a project managed through it they
+// go from the namespace into the project.
+var (
+	TemplateParameterLabels = []string{
+		"security.deckhouse.io/pod-policy",
+		"extended-monitoring.deckhouse.io/enabled",
+		"security-scanning.deckhouse.io/enabled",
+	}
+	TemplateParameterAnnotations = []string{NodeSelectorAnnotation, TolerationsAnnotation}
 )
 
 // TemplateLabelsAnnotation lists, as a JSON object, the labels a project template puts on the

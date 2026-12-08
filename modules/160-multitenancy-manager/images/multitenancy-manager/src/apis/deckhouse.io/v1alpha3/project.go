@@ -67,6 +67,51 @@ const (
 	// entries of the Project's ownerReferences and leaves the others as they are.
 	ProjectAnnotationNamespaceOwners = "projects.deckhouse.io/namespace-owners"
 
+	// ProjectAnnotationAdoptedNamespaceUID holds the UID of the main namespace of a project the
+	// controller made for a namespace that already existed. Only the controller sets and changes the
+	// annotation; it is never removed.
+	ProjectAnnotationAdoptedNamespaceUID = "projects.deckhouse.io/adopted-namespace-uid"
+
+	// NamespaceLabelAdopted marks the main namespace of a project that has the
+	// ProjectAnnotationAdoptedNamespaceUID annotation.
+	NamespaceLabelAdopted = "projects.deckhouse.io/adopted"
+
+	// ProjectAnnotationNamespaceOutsideRelease marks a project whose main namespace stays out of its
+	// Helm release: the controller applies the labels and annotations of the project to the namespace
+	// itself, and leaves the Helm ownership metadata on it to whoever created it. The controller sets it
+	// only while the project has no release -- on a project it makes for an existing namespace, and on a
+	// new project before its first install -- so the release of a project made before never loses the
+	// namespace. Nobody else sets, changes or removes it, and it is never removed.
+	ProjectAnnotationNamespaceOutsideRelease = "projects.deckhouse.io/namespace-outside-release"
+
+	// NamespaceLabelOrphaned is on a namespace that carries the label of a project that is gone, with
+	// OrphanedKept or OrphanedLost. Only the controller sets it; the admission policies let whoever may
+	// update or delete such a namespace delete it or take the project label off it.
+	NamespaceLabelOrphaned = "projects.deckhouse.io/orphaned"
+	// OrphanedKept is the state of a namespace that the deletion of its project left in place: the
+	// template keeps it, or cannot say whether it does.
+	OrphanedKept = "kept"
+	// OrphanedLost is the state of a namespace whose project went some other way.
+	OrphanedLost = "lost"
+
+	// NamespaceLabelOutsideRelease marks the main namespace of a project with the
+	// ProjectAnnotationNamespaceOutsideRelease annotation. The admission policies of the module read it
+	// on the namespace, where they cannot read the Project.
+	NamespaceLabelOutsideRelease = "projects.deckhouse.io/namespace-outside-release"
+
+	// LabelManagedThroughNamespace is on a project made for an existing namespace, and on that
+	// namespace, while the project is managed through the namespace: the namespace may be deleted
+	// directly, which deletes the project, and the template parameters it carries go into the project.
+	// The controller sets it on adoption and takes it off, from the namespace first, once the spec of the
+	// project is changed by anybody but the controller or the project gets a ProjectNamespace. Nobody
+	// else sets or removes it. The mode is gone in the next minor release.
+	LabelManagedThroughNamespace = "projects.deckhouse.io/managed-through-namespace"
+
+	// ProjectAnnotationAdoptedGeneration holds the metadata.generation of a project managed through its
+	// namespace after the last write of its spec by the controller. A larger generation means that
+	// somebody else changed the spec, and the project leaves the mode.
+	ProjectAnnotationAdoptedGeneration = "projects.deckhouse.io/adopted-generation"
+
 	ProjectFinalizer = "projects.deckhouse.io/project-exists"
 
 	ProjectLabelVirtualProject = "projects.deckhouse.io/virtual-project"
@@ -411,6 +456,23 @@ func (p *Project) IsVirtual() bool {
 		return true
 	}
 	return p.Labels[ProjectLabelVirtualProject] == "true" && IsVirtualProjectName(p.Name)
+}
+
+// NamespaceOutsideRelease reports whether the main namespace of the project stays out of its Helm
+// release (ProjectAnnotationNamespaceOutsideRelease).
+func (p *Project) NamespaceOutsideRelease() bool {
+	return p.Annotations[ProjectAnnotationNamespaceOutsideRelease] == "true"
+}
+
+// Adopted reports whether the controller made the project for a namespace that already existed.
+func (p *Project) Adopted() bool {
+	_, ok := p.Annotations[ProjectAnnotationAdoptedNamespaceUID]
+	return ok
+}
+
+// ManagedThroughNamespace reports whether the project is managed through its namespace.
+func (p *Project) ManagedThroughNamespace() bool {
+	return p.Labels[LabelManagedThroughNamespace] == "true"
 }
 
 // IsVirtualProjectName reports whether the name is one of the platform's virtual projects. A namespace

@@ -42,10 +42,10 @@ const (
 	// resourcesTemplate text from the release values through the Helm template engine (helmlib).
 	helmTextChartTemplate = "templates/template.yaml"
 
-	// resourcePolicy is the annotation Helm reads before it deletes an object that left the release;
-	// with resourcePolicyKeep it leaves the object in place.
-	resourcePolicy     = "helm.sh/resource-policy"
-	resourcePolicyKeep = "keep"
+	// ResourcePolicy is the annotation Helm reads before it deletes an object that left the release;
+	// with ResourcePolicyKeep it leaves the object in place.
+	ResourcePolicy     = "helm.sh/resource-policy"
+	ResourcePolicyKeep = "keep"
 )
 
 // ProjectRelease is what the project manager reads of a deployed revision of a project release: how
@@ -165,6 +165,7 @@ func deployedRevision(releases []*release.Release) *release.Release {
 // upgraded from the chart and the values, or from the native manifests: what the post-renderer
 // passes of their render, a kind the cluster does not serve left out as the upgrade leaves it out.
 // The post-renderer runs on a copy of the project, so the status the upgrade fills stays as it is.
+// firstInstall renders as a first install does, for the upgrade that finishes a cut-off one.
 func (c *Client) releaseChange(
 	project *v1alpha3.Project,
 	deployed *release.Release,
@@ -173,6 +174,7 @@ func (c *Client) releaseChange(
 	manifests string,
 	frozen string,
 	versions map[string]struct{},
+	firstInstall bool,
 ) (ReleaseChange, error) {
 	summary, err := newProjectRelease(deployed)
 	if err != nil {
@@ -185,7 +187,7 @@ func (c *Client) releaseChange(
 			return ReleaseChange{}, err
 		}
 	}
-	post := newPostRenderer(project.DeepCopy(), versions, c.logger, false)
+	post := newPostRenderer(project.DeepCopy(), versions, c.logger, firstInstall)
 	post.manifests = manifests
 	post.frozen = frozen
 	out, err := post.Run(bytes.NewBufferString(rendered))
@@ -249,6 +251,38 @@ func frozenManifests(manifest string, namespaces map[string]struct{}) (string, e
 	return builder.String(), nil
 }
 
+// withoutObjects returns the manifest without the objects drop picks by kind and namespace, keeping the
+// order of the other documents, and whether it dropped any.
+func withoutObjects(manifest string, drop func(kind, namespace string) bool) (string, bool, error) {
+	docs := releaseutil.SplitManifests(manifest)
+	keys := make([]string, 0, len(docs))
+	for key := range docs {
+		keys = append(keys, key)
+	}
+	sort.Sort(releaseutil.BySplitManifestsOrder(keys))
+
+	dropped := false
+	var builder strings.Builder
+	for _, key := range keys {
+		var head struct {
+			Kind     string `json:"kind"`
+			Metadata struct {
+				Namespace string `json:"namespace"`
+			} `json:"metadata"`
+		}
+		if err := yaml.Unmarshal([]byte(docs[key]), &head); err != nil {
+			return "", false, fmt.Errorf("parse a manifest document: %w", err)
+		}
+		if drop(head.Kind, head.Metadata.Namespace) {
+			dropped = true
+			continue
+		}
+		builder.WriteString("\n---\n")
+		builder.WriteString(docs[key])
+	}
+	return builder.String(), dropped, nil
+}
+
 // manifestObjects lists the objects of a manifest, sorted by kind, namespace and name.
 func manifestObjects(manifest string) ([]ReleaseObject, error) {
 	docs := releaseutil.SplitManifests(manifest)
@@ -276,11 +310,45 @@ func manifestObjects(manifest string) ([]ReleaseObject, error) {
 			Namespace:  head.Metadata.Namespace,
 			Name:       head.Metadata.Name,
 			Heritage:   head.Metadata.Labels[v1alpha3.ResourceLabelHeritage] == v1alpha3.ResourceHeritageMultitenancy,
-			Keep:       head.Metadata.Annotations[resourcePolicy] == resourcePolicyKeep,
+			Keep:       head.Metadata.Annotations[ResourcePolicy] == ResourcePolicyKeep,
 		})
 	}
 	slices.SortFunc(objects, func(a, b ReleaseObject) int {
 		return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Name, b.Name))
 	})
 	return objects, nil
+}
+
+// NamespaceKeptIn reports whether the manifests a project template renders keep the main namespace of
+// the project when the project is deleted: the Namespace named like the project carries the
+// projects.deckhouse.io/unmanaged label or the helm.sh/resource-policy: keep annotation, the marks a
+// Helm release left such an object alone by. It is read from the render of the template, not from the
+// live namespace, where anybody who may update the namespace could put either mark.
+func NamespaceKeptIn(manifests, projectName string) (bool, error) {
+	for _, doc := range releaseutil.SplitManifests(manifests) {
+		object := new(unstructured.Unstructured)
+		if err := yaml.Unmarshal([]byte(doc), &object.Object); err != nil {
+			return false, fmt.Errorf("parse a manifest document: %w", err)
+		}
+		objects := []unstructured.Unstructured{*object}
+		if object.IsList() {
+			list, err := object.ToList()
+			if err != nil {
+				return false, fmt.Errorf("read a list in the manifests: %w", err)
+			}
+			objects = list.Items
+		}
+		for _, item := range objects {
+			if item.GetKind() != "Namespace" || item.GetName() != projectName {
+				continue
+			}
+			if _, unmanaged := item.GetLabels()[v1alpha3.ResourceLabelUnmanaged]; unmanaged {
+				return true, nil
+			}
+			if item.GetAnnotations()[ResourcePolicy] == ResourcePolicyKeep {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }

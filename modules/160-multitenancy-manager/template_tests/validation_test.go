@@ -38,6 +38,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/version"
 	"k8s.io/apiserver/pkg/admission"
 	admissioncel "k8s.io/apiserver/pkg/admission/plugin/cel"
+	"k8s.io/apiserver/pkg/admission/plugin/webhook/predicates/rules"
 	celconfig "k8s.io/apiserver/pkg/apis/cel"
 	"k8s.io/apiserver/pkg/authentication/user"
 	"k8s.io/apiserver/pkg/authorization/authorizer"
@@ -303,6 +304,208 @@ var _ = Describe("Module :: multitenancy-manager :: helm template :: namespace o
 			}
 		}
 	})
+
+	// The main namespace of a project that stays out of its Helm release -- made for a namespace that
+	// already existed, or new since the mark -- carries the outside-release label: its Helm ownership
+	// metadata belongs to whoever created it (Pulumi, a Helm chart) and may be changed. The label and the
+	// adopted label are the controller's alone, a CREATE included.
+	It("leaves the Helm ownership metadata of a namespace outside the release to its creator", func() {
+		for _, name := range []string{namespaceOwnershipPolicyName, "d8-multitenancy-manager"} {
+			policy := compileRenderedPolicy(hec.KubernetesGlobalResource("ValidatingAdmissionPolicy", name).ToYaml())
+
+			project := func(extra map[string]string) map[string]string {
+				labels := map[string]string{
+					"heritage":                      "multitenancy-manager",
+					"projects.deckhouse.io/project": "team",
+					"app.kubernetes.io/managed-by":  "Helm",
+				}
+				for k, v := range extra {
+					labels[k] = v
+				}
+				return labels
+			}
+			const outside = "projects.deckhouse.io/namespace-outside-release"
+			marked := project(map[string]string{outside: "true"})
+			adopted := project(map[string]string{outside: "true", "projects.deckhouse.io/adopted": "true"})
+			const prefix = "The projects.deckhouse.io/adopted and projects.deckhouse.io/namespace-outside-release labels are set"
+			cases := []struct {
+				name           string
+				username       string
+				old, new       map[string]string
+				oldAnn, newAnn map[string]string
+				allowed        bool
+				messagePrefix  string
+			}{
+				{name: "Pulumi sets its managed-by label on a namespace outside the release", username: projectAdministrator,
+					old: marked, new: project(map[string]string{outside: "true", "app.kubernetes.io/managed-by": "pulumi"}), allowed: true},
+				{name: "a Helm chart sets its release annotations on an adopted namespace", username: projectAdministrator,
+					old: adopted, new: adopted, newAnn: map[string]string{"meta.helm.sh/release-name": "chart", "meta.helm.sh/release-namespace": "ops"}, allowed: true},
+				{name: "a user changes the managed-by label of a namespace in the release", username: projectAdministrator,
+					old: project(nil), new: project(map[string]string{"app.kubernetes.io/managed-by": "pulumi"})},
+				{name: "the adopted label alone does not free the metadata", username: projectAdministrator,
+					old: project(map[string]string{"projects.deckhouse.io/adopted": "true"}),
+					new: project(map[string]string{"projects.deckhouse.io/adopted": "true", "app.kubernetes.io/managed-by": "pulumi"})},
+				{name: "a user removes the outside-release label", username: projectAdministrator,
+					old: marked, new: project(nil), messagePrefix: prefix},
+				{name: "a user adds the outside-release label", username: projectAdministrator,
+					old: project(nil), new: marked, messagePrefix: prefix},
+				{name: "a user removes the adopted label", username: projectAdministrator,
+					old: adopted, new: marked, messagePrefix: prefix},
+				{name: "a user changes a module label of a namespace outside the release", username: projectAdministrator,
+					old: marked, new: project(map[string]string{outside: "true", "projects.deckhouse.io/project": "other"})},
+				{name: "the controller labels the namespace it took out of the release", username: controllerServiceAccount,
+					old: project(nil), new: marked, allowed: true},
+			}
+			if name == namespaceOwnershipPolicyName {
+				type create = struct {
+					name           string
+					username       string
+					old, new       map[string]string
+					oldAnn, newAnn map[string]string
+					allowed        bool
+					messagePrefix  string
+				}
+				cases = append(cases,
+					create{name: "a user creates a namespace with the adopted label", username: projectAdministrator,
+						new: map[string]string{"projects.deckhouse.io/adopted": "true"}, messagePrefix: prefix},
+					create{name: "a user creates a namespace with the outside-release label", username: projectAdministrator,
+						new: map[string]string{outside: "true"}, messagePrefix: prefix},
+					create{name: "the controller creates the main namespace of a project", username: controllerServiceAccount,
+						new: map[string]string{outside: "true", "projects.deckhouse.io/project": "team"}, allowed: true})
+			}
+			for _, tc := range cases {
+				label := name + ": " + tc.name
+				allowed, message, err := policy.admit(namespaceWriteWithAnnotations(tc.username, tc.old, tc.new, tc.oldAnn, tc.newAnn), nil)
+				Expect(err).ToNot(HaveOccurred(), label)
+				Expect(allowed).To(Equal(tc.allowed), label)
+				if !allowed && tc.messagePrefix != "" && name == namespaceOwnershipPolicyName {
+					Expect(message).To(HavePrefix(tc.messagePrefix), label)
+				}
+			}
+		}
+	})
+
+	// The keep annotation stops a Helm release of the project, kept by an older controller during a
+	// rollout, from deleting the main namespace of a project that stays out of the release. Nobody but the
+	// controller takes it off or changes it there; adding it is not refused, and other namespaces -- the
+	// additional ones, those of a project whose release holds its namespace -- are left as they were.
+	// The finalize and status subresources of a Namespace write its metadata as well, so the policies match
+	// them as an update of the namespace: through them, a user allowed to update only a subresource does
+	// not change the keys of the module, and does not take the kubernetes finalizer off a namespace of a
+	// project. The namespace controller of kube-controller-manager still finalizes a namespace that is
+	// being deleted.
+	It("holds the finalize and status subresources of a project namespace", func() {
+		heritage := hec.KubernetesGlobalResource("ValidatingAdmissionPolicy", "d8-multitenancy-manager").ToYaml()
+		ownership := hec.KubernetesGlobalResource("ValidatingAdmissionPolicy", namespaceOwnershipPolicyName).ToYaml()
+		project := map[string]string{"heritage": "multitenancy-manager", "projects.deckhouse.io/project": "team", "projects.deckhouse.io/project-template": "simple"}
+		with := func(extra map[string]string) map[string]string {
+			labels := maps.Clone(project)
+			maps.Copy(labels, extra)
+			return labels
+		}
+		kubernetes := []string{"kubernetes"}
+
+		for _, subresource := range []string{"finalize", "status"} {
+			for name, rendered := range map[string]string{"d8-multitenancy-manager": heritage, namespaceOwnershipPolicyName: ownership} {
+				Expect(policyMatches(rendered, namespaceSubresourceWrite(projectAdministrator, subresource, project, project, kubernetes, kubernetes))).
+					To(BeTrue(), "%s matches namespaces/%s", name, subresource)
+			}
+
+			policies := map[string]compiledPolicy{
+				"d8-multitenancy-manager":    compileRenderedPolicy(heritage),
+				namespaceOwnershipPolicyName: compileRenderedPolicy(ownership),
+			}
+			for _, tc := range []struct {
+				name               string
+				username           string
+				oldLabels, labels  map[string]string
+				finalizers         []string
+				allowed            bool
+				onlySubresourceFor string
+			}{
+				{name: "a user raises the pod policy", username: projectAdministrator, oldLabels: project,
+					labels: with(map[string]string{"security.deckhouse.io/pod-policy": "privileged"}), finalizers: kubernetes},
+				{name: "a user changes heritage", username: projectAdministrator, oldLabels: project,
+					labels: with(map[string]string{"heritage": "zz"}), finalizers: kubernetes},
+				{name: "a user takes the project label off", username: projectAdministrator, oldLabels: project,
+					labels: map[string]string{"heritage": "multitenancy-manager"}, finalizers: kubernetes},
+				{name: "a user takes the kubernetes finalizer off", username: projectAdministrator, oldLabels: project,
+					labels: project, finalizers: []string{}, onlySubresourceFor: "d8-multitenancy-manager"},
+				{name: "a user sets a label of nobody", username: projectAdministrator, oldLabels: project,
+					labels: with(map[string]string{"team": "a"}), finalizers: kubernetes, allowed: true},
+				{name: "the namespace controller finalizes the namespace", username: namespaceController, oldLabels: project,
+					labels: project, finalizers: []string{}, allowed: true},
+			} {
+				if subresource == "status" && tc.onlySubresourceFor != "" {
+					// the status subresource keeps the stored spec, so it cannot take a finalizer off
+					continue
+				}
+				for name, policy := range policies {
+					if tc.onlySubresourceFor != "" && tc.onlySubresourceFor != name {
+						continue
+					}
+					label := name + ": " + subresource + ": " + tc.name
+					allowed, _, err := policy.admit(namespaceSubresourceWrite(tc.username, subresource, tc.oldLabels, tc.labels, kubernetes, tc.finalizers), nil)
+					Expect(err).ToNot(HaveOccurred(), label)
+					if tc.allowed {
+						Expect(allowed).To(BeTrue(), label)
+						continue
+					}
+					if name == namespaceOwnershipPolicyName && tc.name == "a user raises the pod policy" {
+						// the ownership policy holds the keys of a namespace the module owned, the pod policy among them
+						Expect(allowed).To(BeFalse(), label)
+						continue
+					}
+					Expect(allowed).To(BeFalse(), label)
+				}
+			}
+		}
+	})
+
+	It("keeps the keep annotation on the main namespace of a project outside its release", func() {
+		policy := compileRenderedPolicy(hec.KubernetesGlobalResource("ValidatingAdmissionPolicy", namespaceOwnershipPolicyName).ToYaml())
+		const outside = "projects.deckhouse.io/namespace-outside-release"
+		marked := map[string]string{"heritage": "multitenancy-manager", "projects.deckhouse.io/project": "team", outside: "true"}
+		inRelease := map[string]string{"heritage": "multitenancy-manager", "projects.deckhouse.io/project": "team"}
+		unmanaged := map[string]string{"projects.deckhouse.io/project": "team", outside: "true"}
+		keep := map[string]string{"helm.sh/resource-policy": "keep"}
+		const prefix = "The namespace belongs to the team Project. Its helm.sh/resource-policy=keep annotation"
+		cases := []struct {
+			name           string
+			username       string
+			old, new       map[string]string
+			oldAnn, newAnn map[string]string
+			allowed        bool
+		}{
+			{name: "a user removes keep", username: projectAdministrator, old: marked, new: marked, oldAnn: keep},
+			{name: "a user removes keep from a main namespace without heritage", username: projectAdministrator, old: unmanaged, new: unmanaged, oldAnn: keep},
+			{name: "a user changes keep", username: projectAdministrator, old: marked, new: marked, oldAnn: keep,
+				newAnn: map[string]string{"helm.sh/resource-policy": "delete"}},
+			{name: "a user keeps keep and edits another annotation", username: projectAdministrator, old: marked, new: marked, oldAnn: keep,
+				newAnn: map[string]string{"helm.sh/resource-policy": "keep", "team": "a"}, allowed: true},
+			{name: "a user adds keep", username: projectAdministrator, old: marked, new: marked, newAnn: keep, allowed: true},
+			{name: "the controller removes keep", username: controllerServiceAccount, old: marked, new: marked, oldAnn: keep, allowed: true},
+			{name: "a chart removes its keep from a namespace of a project whose release holds it", username: projectAdministrator,
+				old: inRelease, new: inRelease, oldAnn: keep, allowed: true},
+			{name: "a chart removes its keep from an additional namespace", username: projectAdministrator,
+				old:    map[string]string{"heritage": "multitenancy-manager", "projects.deckhouse.io/project": "team", "projects.deckhouse.io/namespace-role": "additional"},
+				new:    map[string]string{"heritage": "multitenancy-manager", "projects.deckhouse.io/project": "team", "projects.deckhouse.io/namespace-role": "additional"},
+				oldAnn: keep, allowed: true},
+			{name: "an empty project label does not hold keep", username: projectAdministrator,
+				old: map[string]string{"projects.deckhouse.io/project": "", outside: "true"}, new: map[string]string{"projects.deckhouse.io/project": "", outside: "true"},
+				oldAnn: keep, allowed: true},
+			{name: "a user removes keep from a namespace of no project", username: projectAdministrator, old: map[string]string{"team": "a"},
+				new: map[string]string{"team": "a"}, oldAnn: keep, allowed: true},
+		}
+		for _, tc := range cases {
+			allowed, message, err := policy.admit(namespaceWriteWithAnnotations(tc.username, tc.old, tc.new, tc.oldAnn, tc.newAnn), nil)
+			Expect(err).ToNot(HaveOccurred(), tc.name)
+			Expect(allowed).To(Equal(tc.allowed), tc.name)
+			if !allowed {
+				Expect(message).To(HavePrefix(prefix), tc.name)
+			}
+		}
+	})
 })
 
 var _ = Describe("Module :: multitenancy-manager :: helm template :: manifests policy", func() {
@@ -462,13 +665,19 @@ func keptObjectUpdate(username string) admission.Attributes {
 // namespaceWrite is a write of the team namespace with the labels: a create when oldLabels is nil, an
 // update from them otherwise.
 func namespaceWrite(username string, oldLabels, newLabels map[string]string) admission.Attributes {
+	return namespaceWriteWithAnnotations(username, oldLabels, newLabels, nil, nil)
+}
+
+// namespaceWriteWithAnnotations is namespaceWrite with the annotations of the old and the new namespace.
+func namespaceWriteWithAnnotations(username string, oldLabels, newLabels, oldAnnotations, newAnnotations map[string]string) admission.Attributes {
 	gvk := schema.GroupVersionKind{Version: "v1", Kind: "Namespace"}
 	gvr := schema.GroupVersionResource{Version: "v1", Resource: "namespaces"}
-	namespace := func(labels map[string]string) *unstructured.Unstructured {
+	namespace := func(labels, annotations map[string]string) *unstructured.Unstructured {
 		object := new(unstructured.Unstructured)
 		object.SetGroupVersionKind(gvk)
 		object.SetName("team")
 		object.SetLabels(labels)
+		object.SetAnnotations(annotations)
 		return object
 	}
 	// The old object stays a nil interface on create: a typed nil pointer counts as present.
@@ -476,10 +685,45 @@ func namespaceWrite(username string, oldLabels, newLabels map[string]string) adm
 	var oldObject runtime.Object
 	if oldLabels != nil {
 		operation = admission.Update
-		oldObject = namespace(oldLabels)
+		oldObject = namespace(oldLabels, oldAnnotations)
 	}
-	return admission.NewAttributesRecord(namespace(newLabels), oldObject, gvk, "", "team", gvr, "", operation, nil, false,
+	return admission.NewAttributesRecord(namespace(newLabels, newAnnotations), oldObject, gvk, "", "team", gvr, "", operation, nil, false,
 		&user.DefaultInfo{Name: username, Groups: groupsOf(username)})
+}
+
+// namespaceSubresourceWrite is an update of the team namespace through its subresource (finalize or
+// status), with the labels and the spec.finalizers of the stored and of the written namespace.
+func namespaceSubresourceWrite(username, subresource string, oldLabels, newLabels map[string]string, oldFinalizers, newFinalizers []string) admission.Attributes {
+	gvk := schema.GroupVersionKind{Version: "v1", Kind: "Namespace"}
+	gvr := schema.GroupVersionResource{Version: "v1", Resource: "namespaces"}
+	namespace := func(labels map[string]string, finalizers []string) *unstructured.Unstructured {
+		object := new(unstructured.Unstructured)
+		object.SetGroupVersionKind(gvk)
+		object.SetName("team")
+		object.SetLabels(labels)
+		values := make([]any, 0, len(finalizers))
+		for _, finalizer := range finalizers {
+			values = append(values, finalizer)
+		}
+		Expect(unstructured.SetNestedSlice(object.Object, values, "spec", "finalizers")).To(Succeed())
+		return object
+	}
+	return admission.NewAttributesRecord(namespace(newLabels, newFinalizers), namespace(oldLabels, oldFinalizers), gvk, "", "team", gvr,
+		subresource, admission.Update, nil, false, &user.DefaultInfo{Name: username, Groups: groupsOf(username)})
+}
+
+// policyMatches reports whether a resource rule of the rendered policy matches the request, as the API
+// server matches it, subresources included.
+func policyMatches(renderedPolicy string, attributes admission.Attributes) bool {
+	var policy admissionregistrationv1.ValidatingAdmissionPolicy
+	Expect(yaml.UnmarshalStrict([]byte(renderedPolicy), &policy)).To(Succeed())
+	for _, rule := range policy.Spec.MatchConstraints.ResourceRules {
+		matcher := rules.Matcher{Rule: rule.RuleWithOperations, Attr: attributes}
+		if matcher.Matches() {
+			return true
+		}
+	}
+	return false
 }
 
 // ruleAttributes is a write of an AuthorizationRule of the level in the main namespace of the proj
@@ -854,7 +1098,7 @@ var _ = Describe("Module :: multitenancy-manager :: helm template :: heritage po
 			Expect(err).ToNot(HaveOccurred(), tc.name)
 			Expect(allowed).To(Equal(tc.allowed), tc.name)
 			if !allowed {
-				Expect(message).To(ContainSubstring("This resource is managed by proj Project"), tc.name)
+				Expect(message).To(ContainSubstring("This resource is managed by the proj Project"), tc.name)
 			}
 		}
 	})
@@ -862,6 +1106,169 @@ var _ = Describe("Module :: multitenancy-manager :: helm template :: heritage po
 
 // projectNamespaceUpdate is an update of the main namespace of the proj project that edit makes. The stored
 // namespace has the given ownerReferences.
+// namespaceDelete is a delete of the team namespace with the labels.
+func namespaceDelete(username string, labels map[string]string) admission.Attributes {
+	gvk := schema.GroupVersionKind{Version: "v1", Kind: "Namespace"}
+	gvr := schema.GroupVersionResource{Version: "v1", Resource: "namespaces"}
+	stored := new(unstructured.Unstructured)
+	stored.SetGroupVersionKind(gvk)
+	stored.SetName("team")
+	stored.SetLabels(labels)
+	return admission.NewAttributesRecord(nil, stored, gvk, "", "team", gvr, "", admission.Delete, nil, false,
+		&user.DefaultInfo{Name: username, Groups: groupsOf(username)})
+}
+
+var _ = Describe("Module :: multitenancy-manager :: helm template :: a project namespace managed through itself", func() {
+	hec := SetupHelmConfig("")
+
+	BeforeEach(func() {
+		renderPolicies(hec)
+	})
+
+	project := func(extra map[string]string) map[string]string {
+		labels := map[string]string{"heritage": "multitenancy-manager", "projects.deckhouse.io/project": "team",
+			"security.deckhouse.io/pod-policy": "baseline"}
+		for k, v := range extra {
+			labels[k] = v
+		}
+		return labels
+	}
+	through := map[string]string{"projects.deckhouse.io/managed-through-namespace": "true"}
+
+	// A namespace of a project that is gone carries the orphaned label, which only the controller sets:
+	// whoever may delete or update it deletes it, or takes the labels of the module off to make it a project
+	// of its own. Without the label the namespace stays the project's.
+	It("lets a user delete or release a namespace of a project that is gone", func() {
+		heritage := compileRenderedPolicy(hec.KubernetesGlobalResource("ValidatingAdmissionPolicy", "d8-multitenancy-manager").ToYaml())
+		ownership := compileRenderedPolicy(hec.KubernetesGlobalResource("ValidatingAdmissionPolicy", namespaceOwnershipPolicyName).ToYaml())
+		const orphanedKey = "projects.deckhouse.io/orphaned"
+		lost := project(map[string]string{orphanedKey: "lost", "projects.deckhouse.io/namespace-outside-release": "true"})
+		kept := project(map[string]string{orphanedKey: "kept"})
+		released := map[string]string{"team": "a"}
+
+		for _, tc := range []struct {
+			name    string
+			labels  map[string]string
+			allowed bool
+		}{
+			{name: "a lost namespace", labels: lost, allowed: true},
+			{name: "a kept namespace", labels: kept, allowed: true},
+			{name: "a namespace of a project", labels: project(nil)},
+			{name: "an empty orphaned label", labels: project(map[string]string{orphanedKey: ""})},
+		} {
+			allowed, _, err := heritage.admit(namespaceDelete(projectAdministrator, tc.labels), nil)
+			Expect(err).ToNot(HaveOccurred(), "delete: "+tc.name)
+			Expect(allowed).To(Equal(tc.allowed), "delete: "+tc.name)
+		}
+
+		for _, tc := range []struct {
+			name     string
+			username string
+			old, new map[string]string
+			oldAnn   map[string]string
+			allowed  bool
+			prefix   string
+		}{
+			{name: "a user takes the labels of the module off a lost namespace", username: projectAdministrator, old: lost, new: released,
+				oldAnn: map[string]string{"helm.sh/resource-policy": "keep"}, allowed: true},
+			{name: "a user takes the labels of the module off a kept namespace", username: projectAdministrator, old: kept, new: released, allowed: true},
+			{name: "a user takes the orphaned label off", username: projectAdministrator, old: kept, new: project(nil), allowed: true},
+			{name: "a user puts the orphaned label on a namespace of a project", username: projectAdministrator, old: project(nil), new: kept,
+				prefix: "The projects.deckhouse.io/orphaned label is set by the multitenancy-manager controller"},
+			{name: "a user changes the orphaned label", username: projectAdministrator, old: lost, new: project(map[string]string{orphanedKey: "kept", "projects.deckhouse.io/namespace-outside-release": "true"}),
+				prefix: "The projects.deckhouse.io/orphaned label is set by the multitenancy-manager controller"},
+			{name: "a user creates a namespace with the orphaned label", username: projectAdministrator, new: map[string]string{orphanedKey: "lost"},
+				prefix: "The projects.deckhouse.io/orphaned label is set by the multitenancy-manager controller"},
+			{name: "a user takes the project label off a namespace of a project", username: projectAdministrator, old: project(nil), new: released},
+			{name: "the controller labels an orphan", username: controllerServiceAccount, old: project(nil), new: lost, allowed: true},
+		} {
+			allowed, message, err := ownership.admit(namespaceWriteWithAnnotations(tc.username, tc.old, tc.new, tc.oldAnn, nil), nil)
+			Expect(err).ToNot(HaveOccurred(), tc.name)
+			Expect(allowed).To(Equal(tc.allowed), tc.name)
+			if !allowed && tc.prefix != "" {
+				Expect(message).To(HavePrefix(tc.prefix), tc.name)
+			}
+		}
+	})
+
+	// The namespace of a project managed through it may be deleted directly, which deletes the project;
+	// the namespace of any other project may not.
+	It("lets a user delete the namespace of a project managed through it", func() {
+		policy := compileRenderedPolicy(hec.KubernetesGlobalResource("ValidatingAdmissionPolicy", "d8-multitenancy-manager").ToYaml())
+		for _, tc := range []struct {
+			name    string
+			labels  map[string]string
+			allowed bool
+		}{
+			{name: "managed through the namespace", labels: project(through), allowed: true},
+			{name: "managed through the project", labels: project(nil)},
+			{name: "the mode label with another value", labels: project(map[string]string{"projects.deckhouse.io/managed-through-namespace": "false"})},
+		} {
+			allowed, _, err := policy.admit(namespaceDelete(projectAdministrator, tc.labels), nil)
+			Expect(err).ToNot(HaveOccurred(), tc.name)
+			Expect(allowed).To(Equal(tc.allowed), tc.name)
+		}
+	})
+
+	// The template parameters on the namespace of a project managed through it are the namespace's own:
+	// the controller takes them into the project. The other keys of the module stay the controller's.
+	It("lets a user change the template parameters on the namespace of a project managed through it", func() {
+		for _, name := range []string{namespaceOwnershipPolicyName, "d8-multitenancy-manager"} {
+			policy := compileRenderedPolicy(hec.KubernetesGlobalResource("ValidatingAdmissionPolicy", name).ToYaml())
+			for _, tc := range []struct {
+				name           string
+				old, new       map[string]string
+				oldAnn, newAnn map[string]string
+				allowed        bool
+			}{
+				{name: "a pod policy is changed in the mode", old: project(through),
+					new: project(map[string]string{"projects.deckhouse.io/managed-through-namespace": "true", "security.deckhouse.io/pod-policy": "restricted"}), allowed: true},
+				{name: "monitoring is turned on in the mode", old: project(through),
+					new: project(map[string]string{"projects.deckhouse.io/managed-through-namespace": "true", "extended-monitoring.deckhouse.io/enabled": ""}), allowed: true},
+				{name: "a node selector is set in the mode", old: project(through), new: project(through),
+					newAnn: map[string]string{"scheduler.alpha.kubernetes.io/node-selector": "role=app"}, allowed: true},
+				{name: "a pod policy is changed outside the mode", old: project(nil),
+					new: project(map[string]string{"security.deckhouse.io/pod-policy": "restricted"})},
+				{name: "the project label is changed in the mode", old: project(through),
+					new: project(map[string]string{"projects.deckhouse.io/managed-through-namespace": "true", "projects.deckhouse.io/project": "other"})},
+				{name: "the mode label is removed", old: project(through), new: project(nil)},
+				{name: "the mode label is set", old: project(nil), new: project(through)},
+			} {
+				label := name + ": " + tc.name
+				allowed, _, err := policy.admit(namespaceWriteWithAnnotations(projectAdministrator, tc.old, tc.new, tc.oldAnn, tc.newAnn), nil)
+				Expect(err).ToNot(HaveOccurred(), label)
+				Expect(allowed).To(Equal(tc.allowed), label)
+			}
+		}
+	})
+
+	// The mode label opens the namespace to direct deletes and changes, so nobody but the controller sets
+	// it, on a namespace being created as well.
+	It("leaves the mode label to the controller", func() {
+		policy := compileRenderedPolicy(hec.KubernetesGlobalResource("ValidatingAdmissionPolicy", namespaceOwnershipPolicyName).ToYaml())
+		const prefix = "The projects.deckhouse.io/managed-through-namespace label is set by the multitenancy-manager controller"
+		for _, tc := range []struct {
+			name     string
+			username string
+			old, new map[string]string
+			allowed  bool
+		}{
+			{name: "a user creates a namespace with it", username: projectAdministrator, new: through},
+			{name: "a user sets it on a namespace", username: projectAdministrator, old: map[string]string{"team": "a"}, new: through},
+			{name: "a user removes it", username: projectAdministrator, old: project(through), new: project(nil)},
+			{name: "the controller sets it", username: controllerServiceAccount, old: map[string]string{"team": "a"}, new: through, allowed: true},
+			{name: "the controller removes it", username: controllerServiceAccount, old: project(through), new: project(nil), allowed: true},
+		} {
+			allowed, message, err := policy.admit(namespaceWriteWithAnnotations(tc.username, tc.old, tc.new, nil, nil), nil)
+			Expect(err).ToNot(HaveOccurred(), tc.name)
+			Expect(allowed).To(Equal(tc.allowed), tc.name)
+			if !allowed {
+				Expect(message).To(HavePrefix(prefix), tc.name)
+			}
+		}
+	})
+})
+
 func projectNamespaceUpdate(username string, owners []any, edit func(*unstructured.Unstructured)) admission.Attributes {
 	gvk := schema.GroupVersionKind{Version: "v1", Kind: "Namespace"}
 	gvr := schema.GroupVersionResource{Version: "v1", Resource: "namespaces"}

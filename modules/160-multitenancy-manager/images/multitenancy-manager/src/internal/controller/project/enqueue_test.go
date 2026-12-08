@@ -125,6 +125,61 @@ func TestNamespaceWatchPredicate_HelmOwnershipChange(t *testing.T) {
 	assert.False(t, p.Update(event.UpdateEvent{ObjectOld: oldNS, ObjectNew: same}))
 }
 
+// The keep annotation and the outside-release label of a main namespace that stays out of the release
+// wake the project when anybody changes them, so that the apply puts them back at once.
+func TestNamespaceWatchPredicate_OutsideReleaseKeysChange(t *testing.T) {
+	oldNS := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+		Name:        "foo",
+		Labels:      map[string]string{v1alpha3.ResourceLabelProject: "foo", v1alpha3.NamespaceLabelOutsideRelease: "true"},
+		Annotations: map[string]string{helm.ResourcePolicy: helm.ResourcePolicyKeep},
+	}}
+	cases := map[string]func(*corev1.Namespace){
+		"keep removed":                  func(ns *corev1.Namespace) { delete(ns.Annotations, helm.ResourcePolicy) },
+		"keep changed":                  func(ns *corev1.Namespace) { ns.Annotations[helm.ResourcePolicy] = "delete" },
+		"outside-release label removed": func(ns *corev1.Namespace) { delete(ns.Labels, v1alpha3.NamespaceLabelOutsideRelease) },
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			newNS := oldNS.DeepCopy()
+			change(newNS)
+			assert.True(t, namespaceWatchPredicate{}.Update(event.UpdateEvent{ObjectOld: oldNS, ObjectNew: newNS}))
+		})
+	}
+}
+
+// A change of a template parameter on the namespace of a project managed through it wakes the project,
+// which takes it into its spec; the same change on the namespace of a project managed through the Project
+// does not, and the mode label itself always does.
+func TestNamespaceWatchPredicate_ManagedThroughNamespace(t *testing.T) {
+	p := namespaceWatchPredicate{}
+	ns := func(labels, annotations map[string]string) *corev1.Namespace {
+		all := map[string]string{v1alpha3.ResourceLabelProject: "foo"}
+		for k, v := range labels {
+			all[k] = v
+		}
+		return &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "foo", Labels: all, Annotations: annotations}}
+	}
+	through := map[string]string{v1alpha3.LabelManagedThroughNamespace: "true"}
+	withPolicy := map[string]string{v1alpha3.LabelManagedThroughNamespace: "true", "security.deckhouse.io/pod-policy": "restricted"}
+
+	tests := []struct {
+		name     string
+		old, new *corev1.Namespace
+		wakes    bool
+	}{
+		{name: "a pod policy in the mode", old: ns(through, nil), new: ns(withPolicy, nil), wakes: true},
+		{name: "a node selector in the mode", old: ns(through, nil), new: ns(through, map[string]string{"scheduler.alpha.kubernetes.io/node-selector": "role=app"}), wakes: true},
+		{name: "a pod policy outside the mode", old: ns(nil, nil), new: ns(map[string]string{"security.deckhouse.io/pod-policy": "restricted"}, nil)},
+		{name: "the mode label goes", old: ns(through, nil), new: ns(nil, nil), wakes: true},
+		{name: "an unrelated label in the mode", old: ns(through, nil), new: ns(map[string]string{v1alpha3.LabelManagedThroughNamespace: "true", "team": "a"}, nil)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.wakes, p.Update(event.UpdateEvent{ObjectOld: tt.old, ObjectNew: tt.new}))
+		})
+	}
+}
+
 func requestNames(reqs []reconcile.Request) []string {
 	out := make([]string, 0, len(reqs))
 	for _, req := range reqs {

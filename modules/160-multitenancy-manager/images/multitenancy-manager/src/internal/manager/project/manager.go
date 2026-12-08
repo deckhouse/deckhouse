@@ -30,7 +30,11 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
+	"k8s.io/client-go/tools/record"
 	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -41,6 +45,7 @@ import (
 	"controller/apis/deckhouse.io/v1alpha3"
 	"controller/internal/helm"
 	namespacemanager "controller/internal/manager/namespace"
+	"controller/internal/naming"
 	"controller/internal/render"
 	rolebinding "controller/internal/rolebinding"
 	"controller/internal/startup"
@@ -51,13 +56,17 @@ import (
 // interface rather than the concrete client lets Handle/upgradeResources be unit-tested with a fake
 // (the concrete *helm.Client satisfies it).
 type helmClient interface {
-	Upgrade(ctx context.Context, project *v1alpha3.Project, template *v1alpha1.ProjectTemplate, beforeUpgrade helm.BeforeUpgrade, reapply bool) (helm.ReleaseOutcome, error)
-	UpgradeManifests(ctx context.Context, project *v1alpha3.Project, manifests string, beforeUpgrade helm.BeforeUpgrade, reapply bool) (helm.ReleaseOutcome, error)
+	Upgrade(ctx context.Context, project *v1alpha3.Project, template *v1alpha1.ProjectTemplate, beforeUpgrade helm.BeforeUpgrade, reapply bool, applyOnce helm.ApplyNamespace) (helm.ReleaseOutcome, error)
+	UpgradeManifests(ctx context.Context, project *v1alpha3.Project, manifests string, beforeUpgrade helm.BeforeUpgrade, reapply bool, applyOnce helm.ApplyNamespace) (helm.ReleaseOutcome, error)
 	AnalyzeRendered(project *v1alpha3.Project, template *v1alpha1.ProjectTemplate) (helm.ReleaseOutcome, error)
 	AnalyzeManifests(project *v1alpha3.Project, manifests string) (helm.ReleaseOutcome, error)
 	RenderManifests(project *v1alpha3.Project, manifests string, parametersSchema map[string]any) (string, error)
+	RenderTemplate(project *v1alpha3.Project, template *v1alpha1.ProjectTemplate) (string, error)
+	ForgetMainNamespaceObjects(ctx context.Context, projectName string) error
 	CurrentRelease(ctx context.Context, projectName string) (*helm.ProjectRelease, error)
 	Delete(ctx context.Context, projectName string) error
+	HasRelease(ctx context.Context, projectName string) (bool, error)
+	ForgetNamespace(ctx context.Context, projectName string) error
 }
 
 const (
@@ -123,6 +132,8 @@ type Manager struct {
 	manifestsClients ManifestsClients
 	// manifestsApplied holds, per project name, the appliedManifests of its last apply.
 	manifestsApplied sync.Map
+	// recorder reports events on projects; without it nothing is reported.
+	recorder record.EventRecorder
 }
 
 func New(client client.Client, helmClient helmClient, logger logr.Logger, opts ...Option) *Manager {
@@ -220,9 +231,20 @@ func (m *Manager) Handle(ctx context.Context, project *v1alpha3.Project) (ctrl.R
 		return ctrl.Result{}, err
 	}
 
-	// Defense in depth: Adopt stamps Helm ownership, but a Project that already existed
-	// (or whose Adopt raced) can still reach the first upgrade without the metadata.
-	if err := helm.StampReleaseOwnership(ctx, m.client, project.Name); err != nil {
+	// A project managed through its namespace is deleted with the namespace, leaves the mode, or takes
+	// the template parameters of the namespace, before anything below can create the namespace again.
+	if done, err := m.handleNamespaceMode(ctx, project); done || err != nil {
+		if err != nil {
+			m.logger.Error(err, "failed to handle the project managed through its namespace", "project", project.Name)
+		}
+		return ctrl.Result{}, err
+	}
+
+	// A project whose release holds its main namespace needs the Helm ownership metadata on it: Adopt
+	// stamps it, but a Project that already existed (or whose Adopt raced) can still reach an upgrade
+	// without it. A project whose namespace stays out of the release is refused only a namespace that
+	// another Helm release owns and the project has not taken yet.
+	if err := m.stampReleaseOwnership(ctx, project); err != nil {
 		var holdoff helm.StampHoldoffError
 		if errors.As(err, &holdoff) {
 			return ctrl.Result{RequeueAfter: holdoff.Remaining}, nil
@@ -386,6 +408,9 @@ func (m *Manager) handleTemplate(ctx context.Context, project *v1alpha3.Project)
 
 	m.logger.V(1).Info("upgrade resources for the project", "project", project.Name, "template", projectTemplate.Name)
 	refs, err := m.upgradeResources(ctx, project, projectTemplate)
+	if errors.Is(err, errProjectEnded) {
+		return true, nil
+	}
 	if err != nil {
 		return m.failAndRequeue(ctx, project, v1alpha3.ProjectConditionProjectResourcesUpgraded,
 			fmt.Errorf("upgrade project resources: %w", err))
@@ -415,22 +440,74 @@ func (m *Manager) handleTemplate(ctx context.Context, project *v1alpha3.Project)
 // A Project that is being deleted is not upgraded at all: the garbage collector may be deleting it
 // together with its namespace, and an upgrade with a changed release hash would create the namespace
 // again just as a reapply would. Its deletion wakes the project, and the reconcile then deletes it.
+//
+// A project without a release is marked to keep its main namespace out of the release before the first
+// install (helm.ErrNoRelease), and a marked project whose release still holds the namespace gets it out
+// first (helm.ErrNamespaceInRelease); either way the upgrade runs once more.
 func (m *Manager) upgradeResources(ctx context.Context, project *v1alpha3.Project, template *v1alpha2.ProjectTemplate) ([]helm.BindingRoleRef, error) {
 	if !project.DeletionTimestamp.IsZero() {
 		return nil, nil
 	}
 
+	refs, err := m.upgradeResourcesOnce(ctx, project, template)
+	switch {
+	case errors.Is(err, helm.ErrNoRelease):
+		if err := m.markNamespaceOutsideRelease(ctx, project); err != nil {
+			return nil, err
+		}
+	case errors.Is(err, helm.ErrNamespaceInRelease):
+		if err := m.takeNamespaceOutOfRelease(ctx, project); err != nil {
+			return nil, err
+		}
+	default:
+		return refs, err
+	}
+	return m.upgradeResourcesOnce(ctx, project, template)
+}
+
+// upgradeResourcesOnce is one attempt of upgradeResources.
+func (m *Manager) upgradeResourcesOnce(ctx context.Context, project *v1alpha3.Project, template *v1alpha2.ProjectTemplate) ([]helm.BindingRoleRef, error) {
 	liveLabels := map[string]string{}
 	reapply := false
+	// uid is the UID of the main namespace the apply of a project whose namespace stays out of the
+	// release is for (see applyMainNamespace).
+	var uid types.UID
+	// foreign is set for a namespace that names another Helm release (see applyMainNamespace).
+	foreign := false
 	namespace := new(corev1.Namespace)
 	switch err := m.client.Get(ctx, client.ObjectKey{Name: project.Name}, namespace); {
 	case err == nil:
 		liveLabels = namespace.Labels
+		uid = namespace.UID
+		foreign = helm.ForeignRelease(namespace, helm.ReleaseName(project.Name)) != ""
+	case apierrors.IsNotFound(err) && project.ManagedThroughNamespace():
+		// The namespace of a project managed through it is never created again: a namespace that is gone
+		// was deleted directly, and the project goes with it (handleNamespaceMode, on the next reconcile
+		// that its deletion starts). The cache may not have seen the namespace yet as well.
+		return nil, fmt.Errorf("the '%s' namespace of the project managed through it is not there", project.Name)
 	case apierrors.IsNotFound(err):
 		reapply = true
 		m.manifestsApplied.Delete(project.Name)
+		// The release does not hold the main namespace of such a project, so it cannot create it: the
+		// namespace is created first for the objects of the release to land in.
+		if project.NamespaceOutsideRelease() {
+			created, err := m.createMainNamespace(ctx, project)
+			if err != nil {
+				return nil, err
+			}
+			uid = created
+		}
 	default:
 		return nil, fmt.Errorf("get the '%s' namespace: %w", project.Name, err)
+	}
+
+	// The namespace as the template makes it, which only a first install or a restore of the namespace
+	// hands out, is applied from inside the release, before Helm records it (see helm.ApplyNamespace): an
+	// apply after the record would be lost for good to a leader cut off in between, as the next reconcile
+	// finds the release up to date.
+	throughNamespace := project.ManagedThroughNamespace()
+	applyOnce := func(ctx context.Context, once *unstructured.Unstructured) error {
+		return m.applyNamespaceAs(ctx, withoutKeep(withoutTemplateParameters(once, throughNamespace), foreign), uid, mainNamespaceCreateFieldOwner)
 	}
 
 	if isStructured(template) {
@@ -438,8 +515,8 @@ func (m *Manager) upgradeResources(ctx context.Context, project *v1alpha3.Projec
 		if err != nil {
 			return nil, fmt.Errorf("render the project template: %w", err)
 		}
-		outcome, err := m.helmClient.UpgradeManifests(ctx, project, manifests, m.beforeUpgrade(project), reapply)
-		if ferr := m.finishManifestHandover(ctx, project); ferr != nil {
+		outcome, err := m.helmClient.UpgradeManifests(ctx, project, manifests, m.beforeUpgrade(project), reapply, applyOnce)
+		if ferr := m.finishRelease(ctx, project, err == nil && outcome.Applied); ferr != nil {
 			return nil, ferr
 		}
 		if err != nil {
@@ -456,12 +533,15 @@ func (m *Manager) upgradeResources(ctx context.Context, project *v1alpha3.Projec
 				return nil, nil
 			}
 		}
+		if err := m.applyMainNamespace(ctx, outcome, uid, project.ManagedThroughNamespace(), foreign); err != nil {
+			return nil, err
+		}
 		return outcome.RoleRefs, nil
 	}
 
 	legacy := LegacyTemplate(template)
-	outcome, err := m.helmClient.Upgrade(ctx, project, legacy, m.beforeUpgrade(project), reapply)
-	if ferr := m.finishManifestHandover(ctx, project); ferr != nil {
+	outcome, err := m.helmClient.Upgrade(ctx, project, legacy, m.beforeUpgrade(project), reapply, applyOnce)
+	if ferr := m.finishRelease(ctx, project, err == nil && outcome.Applied); ferr != nil {
 		return nil, ferr
 	}
 	if err != nil {
@@ -474,7 +554,351 @@ func (m *Manager) upgradeResources(ctx context.Context, project *v1alpha3.Projec
 			return nil, nil
 		}
 	}
+	if err := m.applyMainNamespace(ctx, outcome, uid, project.ManagedThroughNamespace(), foreign); err != nil {
+		return nil, err
+	}
 	return outcome.RoleRefs, nil
+}
+
+var errProjectEnded = errors.New("the project being reconciled is gone or terminating")
+
+// finishRelease checks the Project directly after Helm writes a revision. The cached Project may
+// have disappeared during install or upgrade. Leave the release and its objects in place in that case.
+func (m *Manager) finishRelease(ctx context.Context, project *v1alpha3.Project, applied bool) error {
+	if applied {
+		var live v1alpha3.Project
+		err := m.apiReader.Get(ctx, client.ObjectKeyFromObject(project), &live)
+		switch {
+		case apierrors.IsNotFound(err):
+			return errProjectEnded
+		case err != nil:
+			return fmt.Errorf("read project %q after applying its release: %w", project.Name, err)
+		case live.UID != project.UID || !live.DeletionTimestamp.IsZero():
+			return errProjectEnded
+		}
+	}
+	return m.finishManifestHandover(ctx, project)
+}
+
+// mainNamespaceFieldOwner is the field manager of the labels and annotations the controller applies to
+// the main namespace of a project that stays out of its release.
+const mainNamespaceFieldOwner = "multitenancy-manager/namespace"
+
+// mainNamespaceCreateFieldOwner is the field manager that creates the main namespace of such a project
+// when it is gone. It is not mainNamespaceFieldOwner, so that the apply alone decides which labels and
+// annotations of the template the namespace carries.
+const mainNamespaceCreateFieldOwner = "multitenancy-manager/namespace-create"
+
+// keepFieldOwner is the field manager of the helm.sh/resource-policy: keep annotation the controller puts
+// on a namespace before it takes the namespace out of the release of its project.
+const keepFieldOwner = "multitenancy-manager/keep"
+
+// errNamespaceReplaced is returned when the main namespace the apply was for is gone or was created
+// again: the next reconcile reads the namespace afresh.
+var errNamespaceReplaced = errors.New("the namespace was deleted or created again since it was read")
+
+// errNamespaceAppeared is returned when the main namespace the controller was about to create appeared
+// in the meantime: the next reconcile checks whose it is before it takes it.
+var errNamespaceAppeared = errors.New("the namespace appeared since it was read")
+
+// stampReleaseOwnership stamps the Helm ownership metadata on the main namespace of a project whose
+// release holds it. A project whose namespace stays out of the release is only refused a namespace
+// another Helm release owns (see refuseForeignRelease). A project with no release yet, made for a
+// namespace that is already there, is marked to keep the namespace out of the release instead of being
+// stamped: only such a namespace, present and still unstamped, costs a read of the release history.
+//
+// A project that lost the mark -- a manifest that replaces the whole Project, written past the webhook
+// that puts the mark back -- gets it back when its namespace carries the label of a namespace outside
+// the release, which only the controller sets: the project does not take its namespace into the release.
+func (m *Manager) stampReleaseOwnership(ctx context.Context, project *v1alpha3.Project) error {
+	if project.NamespaceOutsideRelease() {
+		return m.refuseForeignRelease(ctx, project)
+	}
+	namespace := new(corev1.Namespace)
+	switch err := m.client.Get(ctx, client.ObjectKey{Name: project.Name}, namespace); {
+	case apierrors.IsNotFound(err):
+		return nil
+	case err != nil:
+		return fmt.Errorf("get the '%s' namespace: %w", project.Name, err)
+	}
+	if namespace.Labels[v1alpha3.NamespaceLabelOutsideRelease] == "true" && ownsNamespace(project, namespace) {
+		return m.markNamespaceOutsideRelease(ctx, project)
+	}
+	ours := helm.ReleaseName(project.Name)
+	if helm.ForeignRelease(namespace, ours) == "" && helm.ApplyReleaseOwnership(namespace.DeepCopy(), ours) {
+		released, err := m.helmClient.HasRelease(ctx, project.Name)
+		if err != nil {
+			return err
+		}
+		if !released {
+			return m.markNamespaceOutsideRelease(ctx, project)
+		}
+	}
+	return helm.StampReleaseOwnership(ctx, m.client, project.Name)
+}
+
+// refuseForeignRelease returns helm.ErrForeignRelease for a project made by hand whose main namespace
+// another Helm release owns while the namespace does not carry the label of the project yet. The
+// namespace stays out of the release of the project, so the metadata of that release would not stop the
+// project, but the project does not take a namespace whose owner did not give it up, as a project whose
+// release holds its namespace does not. Once the project has taken the namespace, a release named on it
+// does not stop the project. A project made for an existing namespace takes it as it is.
+func (m *Manager) refuseForeignRelease(ctx context.Context, project *v1alpha3.Project) error {
+	if project.Adopted() {
+		return nil
+	}
+	namespace := new(corev1.Namespace)
+	switch err := m.client.Get(ctx, client.ObjectKey{Name: project.Name}, namespace); {
+	case apierrors.IsNotFound(err):
+		return nil
+	case err != nil:
+		return fmt.Errorf("get the '%s' namespace: %w", project.Name, err)
+	}
+	if namespace.Labels[v1alpha3.ResourceLabelProject] == project.Name {
+		return nil
+	}
+	if foreign := helm.ForeignRelease(namespace, helm.ReleaseName(project.Name)); foreign != "" {
+		return fmt.Errorf("%w %q", helm.ErrForeignRelease, foreign)
+	}
+	return nil
+}
+
+// markNamespaceOutsideRelease marks a project that has no release to keep its main namespace out of the
+// release (v1alpha3.ProjectAnnotationNamespaceOutsideRelease). The write is conditional on the
+// resourceVersion of the project as read: a project changed since then is reconciled again.
+func (m *Manager) markNamespaceOutsideRelease(ctx context.Context, project *v1alpha3.Project) error {
+	marked := project.DeepCopy()
+	if marked.Annotations == nil {
+		marked.Annotations = make(map[string]string, 1)
+	}
+	marked.Annotations[v1alpha3.ProjectAnnotationNamespaceOutsideRelease] = "true"
+	if err := m.client.Patch(ctx, marked, client.MergeFromWithOptions(project, client.MergeFromWithOptimisticLock{})); err != nil {
+		return fmt.Errorf("mark the '%s' project to keep its namespace out of its release: %w", project.Name, err)
+	}
+	project.Annotations = marked.Annotations
+	project.ResourceVersion = marked.ResourceVersion
+	m.logger.Info("the project has no release, its namespace stays out of the release", "project", project.Name)
+	return nil
+}
+
+// takeNamespaceOutOfRelease takes the main namespace of a project that stays out of its release out of
+// the stored revisions that hold it -- written by an older controller during a rollout, or after a
+// rollback to it -- in an order that no upgrade, rollback or uninstall of the release can break:
+//
+//  1. the namespace gets the helm.sh/resource-policy: keep annotation, under a field manager of its
+//     own, and is read past the cache to confirm it: an upgrade that finds the namespace left the
+//     release reads it from the cluster and does not delete an object with the annotation;
+//  2. the Helm ownership metadata the older controller stamped for this release goes, when all of it is
+//     this release's and nobody else's;
+//  3. every stored revision of the release lets go of the namespace.
+//
+// Each step is idempotent, so a restart or a new leader in between only repeats it. A namespace that is
+// gone needs no annotation: the revisions let go of it, and the reconcile creates it.
+func (m *Manager) takeNamespaceOutOfRelease(ctx context.Context, project *v1alpha3.Project) error {
+	namespace := new(corev1.Namespace)
+	switch err := m.apiReader.Get(ctx, client.ObjectKey{Name: project.Name}, namespace); {
+	case apierrors.IsNotFound(err):
+		namespace = nil
+	case err != nil:
+		return fmt.Errorf("get the '%s' namespace: %w", project.Name, err)
+	}
+	if namespace != nil && namespace.DeletionTimestamp.IsZero() {
+		if err := m.keepNamespace(ctx, namespace); err != nil {
+			return err
+		}
+		if err := m.removeOwnReleaseStamp(ctx, project.Name); err != nil {
+			return err
+		}
+	}
+	if err := m.helmClient.ForgetNamespace(ctx, project.Name); err != nil {
+		return fmt.Errorf("take the '%s' namespace out of its release: %w", project.Name, err)
+	}
+	m.logger.Info("the project namespace left the release of the project", "project", project.Name)
+	return nil
+}
+
+// keepNamespace puts the helm.sh/resource-policy: keep annotation on the namespace and confirms it with a
+// read past the cache. The apply carries the UID of the namespace, so it never creates a namespace that
+// is gone.
+func (m *Manager) keepNamespace(ctx context.Context, namespace *corev1.Namespace) error {
+	keep := new(unstructured.Unstructured)
+	keep.SetAPIVersion("v1")
+	keep.SetKind("Namespace")
+	keep.SetName(namespace.Name)
+	keep.SetUID(namespace.UID)
+	keep.SetAnnotations(map[string]string{helm.ResourcePolicy: helm.ResourcePolicyKeep})
+	if err := m.client.Patch(ctx, keep, client.Apply, client.FieldOwner(keepFieldOwner), client.ForceOwnership); err != nil {
+		return fmt.Errorf("put the keep annotation on the '%s' namespace: %w", namespace.Name, err)
+	}
+
+	confirmed := new(corev1.Namespace)
+	if err := m.apiReader.Get(ctx, client.ObjectKey{Name: namespace.Name}, confirmed); err != nil {
+		return fmt.Errorf("confirm the keep annotation of the '%s' namespace: %w", namespace.Name, err)
+	}
+	if confirmed.UID != namespace.UID || confirmed.Annotations[helm.ResourcePolicy] != helm.ResourcePolicyKeep {
+		return fmt.Errorf("the '%s' namespace does not carry the keep annotation yet", namespace.Name)
+	}
+	return nil
+}
+
+// removeOwnReleaseStamp takes off the namespace the Helm ownership metadata stamped for the release of
+// the project -- app.kubernetes.io/managed-by: Helm and the meta.helm.sh annotations naming this release
+// -- when all three are this release's. Anything else on those keys belongs to someone else and stays.
+// The namespace is read past the cache and written on its resourceVersion.
+func (m *Manager) removeOwnReleaseStamp(ctx context.Context, projectName string) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		namespace := new(corev1.Namespace)
+		if err := m.apiReader.Get(ctx, client.ObjectKey{Name: projectName}, namespace); err != nil {
+			return client.IgnoreNotFound(err)
+		}
+		if !helm.HasOwnReleaseStamp(namespace, helm.ReleaseName(projectName)) {
+			return nil
+		}
+		helm.RemoveReleaseStamp(namespace)
+		return m.client.Update(ctx, namespace)
+	})
+}
+
+// applyMainNamespace applies the main namespace of a project that stays out of its release as the render
+// made it: the labels and annotations of the project and its template. The apply runs on every
+// reconcile, also when the release was up to date, so a namespace whose earlier apply failed gets them;
+// an apply that the cache shows would change nothing is not sent (see namespaceApplied), so a pass that
+// finds the namespace as it was, such as the one of every project after a start of the controller, makes
+// no request for it. A main namespace that the template renders as unmanaged
+// gets the labels and annotations of the template once, where the render creates the unmanaged objects,
+// under the field manager that creates the namespace; the apply of every reconcile carries only the keys
+// of the module then, and does not take the ones of the template off.
+//
+// On the namespace of a project managed through it the template parameters are the namespace's own:
+// they go from the namespace into the project, not the other way. The apply leaves them out, so that an
+// apply made on a cache that has not seen a change of the namespace yet does not put an old value back
+// over it, and so does the apply of the namespace as the template makes it.
+//
+// Each apply carries the UID of the namespace it is for: an apply by name alone would create a namespace
+// that was deleted since it was read, without the objects of the release, or take a namespace created
+// again by somebody else. The API server refuses such an apply with a conflict, and the next reconcile
+// reads the namespace afresh. An outcome without a namespace, the case of any other project, does
+// nothing.
+//
+// A namespace that names another Helm release (foreign) does not get the keep annotation: no release of
+// the project, of this controller or of an older one, ever holds such a namespace -- an older controller
+// stops at HelmOwnership instead of taking it -- so there is no upgrade of ours to guard it from, and keep
+// would change what a helm upgrade of its own release does to it. A keep the apply put there before goes.
+func (m *Manager) applyMainNamespace(ctx context.Context, outcome helm.ReleaseOutcome, uid types.UID, throughNamespace, foreign bool) error {
+	if outcome.Namespace == nil {
+		return nil
+	}
+	if outcome.NamespaceOnce != nil {
+		once := withoutKeep(withoutTemplateParameters(outcome.NamespaceOnce, throughNamespace), foreign)
+		if err := m.applyNamespaceAs(ctx, once, uid, mainNamespaceCreateFieldOwner); err != nil {
+			return err
+		}
+	}
+	return m.applyNamespaceAs(ctx, withoutKeep(withoutTemplateParameters(outcome.Namespace, throughNamespace), foreign), uid, mainNamespaceFieldOwner)
+}
+
+// withoutKeep returns the namespace without the helm.sh/resource-policy annotation when drop is set, and
+// the namespace itself otherwise.
+func withoutKeep(namespace *unstructured.Unstructured, drop bool) *unstructured.Unstructured {
+	if !drop {
+		return namespace
+	}
+	stripped := namespace.DeepCopy()
+	annotations := stripped.GetAnnotations()
+	delete(annotations, helm.ResourcePolicy)
+	stripped.SetAnnotations(annotations)
+	return stripped
+}
+
+// withoutTemplateParameters returns the namespace without the labels and annotations of the template
+// parameters when the project is managed through its namespace, and the namespace itself otherwise.
+func withoutTemplateParameters(namespace *unstructured.Unstructured, throughNamespace bool) *unstructured.Unstructured {
+	if !throughNamespace {
+		return namespace
+	}
+	stripped := namespace.DeepCopy()
+	labels, annotations := stripped.GetLabels(), stripped.GetAnnotations()
+	for _, key := range naming.TemplateParameterLabels {
+		delete(labels, key)
+	}
+	for _, key := range naming.TemplateParameterAnnotations {
+		delete(annotations, key)
+	}
+	stripped.SetLabels(labels)
+	stripped.SetAnnotations(annotations)
+	return stripped
+}
+
+// applyNamespaceAs applies the namespace of the UID under the field manager owner, unless the cache shows
+// that the apply would change nothing.
+func (m *Manager) applyNamespaceAs(ctx context.Context, namespace *unstructured.Unstructured, uid types.UID, owner string) error {
+	if uid == "" {
+		return fmt.Errorf("apply the '%s' namespace: %w", namespace.GetName(), errNamespaceReplaced)
+	}
+	if m.namespaceApplied(ctx, namespace, uid, owner) {
+		return nil
+	}
+	apply := namespace.DeepCopy()
+	apply.SetUID(uid)
+	switch err := m.client.Patch(ctx, apply, client.Apply, client.FieldOwner(owner), client.ForceOwnership); {
+	case apierrors.IsConflict(err), apierrors.IsNotFound(err):
+		return fmt.Errorf("apply the '%s' namespace: %w: %w", namespace.GetName(), errNamespaceReplaced, err)
+	case err != nil:
+		return fmt.Errorf("apply the '%s' namespace: %w", namespace.GetName(), err)
+	}
+	return nil
+}
+
+// createMainNamespace creates the main namespace of a project that stays out of its release when it is
+// gone, with the labels that make it the namespace of the project, and returns its UID. The heritage
+// label is left to the apply that follows: a main namespace that the template renders as unmanaged does
+// not carry it. A namespace that appeared in the meantime is not taken: the next reconcile checks whose it is first. A project made for
+// an existing namespace records the UID of the new one: the UID of the namespace the project was made
+// for no longer names its namespace.
+func (m *Manager) createMainNamespace(ctx context.Context, project *v1alpha3.Project) (types.UID, error) {
+	namespace := &corev1.Namespace{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: project.Name,
+			Labels: map[string]string{
+				v1alpha3.ResourceLabelProject:         project.Name,
+				v1alpha3.NamespaceLabelOutsideRelease: "true",
+			},
+			Annotations: map[string]string{helm.ResourcePolicy: helm.ResourcePolicyKeep},
+		},
+	}
+	if project.Adopted() {
+		namespace.Labels[v1alpha3.NamespaceLabelAdopted] = "true"
+	}
+	switch err := m.client.Create(ctx, namespace, client.FieldOwner(mainNamespaceCreateFieldOwner)); {
+	case apierrors.IsAlreadyExists(err):
+		return "", fmt.Errorf("create the '%s' namespace: %w", project.Name, errNamespaceAppeared)
+	case err != nil:
+		return "", fmt.Errorf("create the '%s' namespace: %w", project.Name, err)
+	}
+
+	uid := string(namespace.UID)
+	if !project.Adopted() || uid == "" || project.Annotations[v1alpha3.ProjectAnnotationAdoptedNamespaceUID] == uid {
+		return namespace.UID, nil
+	}
+	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		current := new(v1alpha3.Project)
+		if err := m.client.Get(ctx, client.ObjectKey{Name: project.Name}, current); err != nil {
+			return fmt.Errorf("get the '%s' project: %w", project.Name, err)
+		}
+		if current.Annotations == nil {
+			current.Annotations = make(map[string]string, 1)
+		}
+		current.Annotations[v1alpha3.ProjectAnnotationAdoptedNamespaceUID] = uid
+		if err := m.client.Update(ctx, current); err != nil {
+			return err
+		}
+		project.Annotations = current.Annotations
+		project.ResourceVersion = current.ResourceVersion
+		return nil
+	}); err != nil {
+		return "", fmt.Errorf("record the UID of the '%s' namespace: %w", project.Name, err)
+	}
+	return namespace.UID, nil
 }
 
 // applyTemplateRolesCondition evaluates the roleRefs rendered by a template and sets the
@@ -615,6 +1039,39 @@ func (m *Manager) Delete(ctx context.Context, project *v1alpha3.Project) (ctrl.R
 		return ctrl.Result{}, err
 	}
 
+	// The namespace of the project is deleted here, by its UID, rather than by the uninstall below: Helm
+	// deletes the objects of a release by name, so it would delete a namespace created under the same
+	// name after this one is gone just the same. The uninstall leaves the namespace out (see
+	// helm.Client.Delete).
+	fate, err := m.namespaceKeptOnDelete(ctx, project)
+	if err != nil {
+		m.logger.Error(err, "failed to decide whether the template keeps the project namespace", "project", project.Name)
+		return ctrl.Result{}, err
+	}
+	kept := fate != namespaceDeleted
+	if !kept {
+		if err := m.deleteOwnNamespace(ctx, project); err != nil {
+			m.logger.Error(err, "failed to delete the project namespace", "project", project.Name)
+			return ctrl.Result{}, err
+		}
+	}
+
+	// A namespace named like the project that is not the project's, or none, holds none of the objects of
+	// the release: the uninstall must not delete objects of the same names in a namespace created again.
+	// A namespace kept because the template cannot say keeps the objects of the release too: it stays so
+	// that nothing in it is lost, its network policies and quotas included. A namespace the template keeps
+	// loses them, as it did when Helm uninstalled the release.
+	forget := m.forgetObjectsOfALostNamespace
+	if fate == namespaceKeptUnknown {
+		forget = func(ctx context.Context, project *v1alpha3.Project) error {
+			return m.helmClient.ForgetMainNamespaceObjects(ctx, project.Name)
+		}
+	}
+	if err := forget(ctx, project); err != nil {
+		m.logger.Error(err, "failed to keep the objects of the namespace out of the uninstall", "project", project.Name)
+		return ctrl.Result{}, err
+	}
+
 	// delete helm-managed resources
 	if err := m.helmClient.Delete(ctx, project.Name); err != nil {
 		// TODO: add error to the project`s status
@@ -622,19 +1079,42 @@ func (m *Manager) Delete(ctx context.Context, project *v1alpha3.Project) (ctrl.R
 		return ctrl.Result{}, err
 	}
 
-	// The uninstall above only issues the deletes; it does not wait for them. The namespace is part
-	// of the release, and its own removal is what takes the time: every object inside has to go
-	// first. Dropping the finalizer here would make the Project vanish while the namespace is still
-	// Terminating -- so "kubectl delete project" returns at once, where "kubectl delete ns" used to
-	// block until the environment was gone, and a script that relied on that ordering breaks. The
-	// finalizer therefore stays until the namespace is really gone; the Project sits in Terminating
-	// exactly as long as its namespace does, which is what the old contract promised.
+	// The deletes above are only issued; nothing waits for them. The removal of the namespace is what
+	// takes the time: every object inside has to go first. Dropping the finalizer here would make the
+	// Project vanish while the namespace is still Terminating -- so "kubectl delete project" returns
+	// at once, where "kubectl delete ns" used to block until the environment was gone, and a script
+	// that relied on that ordering breaks. The finalizer therefore stays until the namespace is really
+	// gone; the Project sits in Terminating exactly as long as its namespace does, which is what the
+	// old contract promised.
+	//
+	// The namespace is read past the cache: a cache that has not seen it yet, or still has an older
+	// copy, would make the finalizer go and leave behind a namespace that carries the project label.
 	namespace := new(corev1.Namespace)
-	switch err := m.client.Get(ctx, client.ObjectKey{Name: project.Name}, namespace); {
+	switch err := m.apiReader.Get(ctx, client.ObjectKey{Name: project.Name}, namespace); {
 	case err == nil:
 		if namespace.DeletionTimestamp.IsZero() {
-			// Not even terminating: the uninstall did not reach it (a foreign release owns it, or the
-			// delete was dropped). Retrying the uninstall is what the next reconcile does.
+			if !ownsNamespace(project, namespace) {
+				// A namespace named like the project that the project did not make: one created after
+				// the namespace of the project was gone, or one the project never took over because
+				// another Helm release owns it. Nothing here deletes it, so waiting for it would keep
+				// the Project, and the finalizer nobody else may remove, forever. It is left as it
+				// is. A namespace created after the deletion began is adopted into a project of its
+				// own once this one is gone; one that was there all along waits for its next change.
+				m.logger.Info("the namespace named like the project is not the project's, leaving it", "project", project.Name, "namespace", namespace.UID)
+				break
+			}
+			if kept {
+				// The template keeps the namespace, or cannot say whether it does: the project does not
+				// delete it. The namespace keeps the label of a project that is gone, and the orphaned label
+				// lets whoever may delete or update it do so (see namespacemanager.LabelOrphaned).
+				state := v1alpha3.OrphanedKept
+				if err := namespacemanager.LabelOrphaned(ctx, m.client, namespace.Name, namespace.UID, &state); err != nil {
+					return ctrl.Result{}, err
+				}
+				m.logger.Info("the project namespace is kept, leaving it", "project", project.Name)
+				break
+			}
+			// The delete issued above has not reached the cache yet.
 			m.logger.Info("the project namespace is not terminating yet, waiting", "project", project.Name)
 			return ctrl.Result{RequeueAfter: namespaceDeletionPoll}, nil
 		}
@@ -670,6 +1150,137 @@ func (m *Manager) Delete(ctx context.Context, project *v1alpha3.Project) (ctrl.R
 
 	m.logger.Info("the project deleted", "project", project.Name)
 	return ctrl.Result{}, nil
+}
+
+// forgetObjectsOfALostNamespace keeps the objects of the main namespace out of the uninstall of the
+// release when the namespace named like the project, as read past the cache, is gone or is not the
+// project's: the objects of the release went with the namespace of the project, and those of the same
+// names in a namespace created again belong to whoever created it.
+func (m *Manager) forgetObjectsOfALostNamespace(ctx context.Context, project *v1alpha3.Project) error {
+	namespace := new(corev1.Namespace)
+	switch err := m.apiReader.Get(ctx, client.ObjectKey{Name: project.Name}, namespace); {
+	case apierrors.IsNotFound(err):
+	case err != nil:
+		return fmt.Errorf("get the '%s' namespace: %w", project.Name, err)
+	case ownsNamespace(project, namespace):
+		return nil
+	}
+	return m.helmClient.ForgetMainNamespaceObjects(ctx, project.Name)
+}
+
+// ownsNamespace reports whether the namespace named like the project is the main namespace of the
+// project: the release of the project labels it with the project. Only the module sets the label, so
+// a namespace created by anyone else after the namespace of the project was deleted does not have it.
+func ownsNamespace(project *v1alpha3.Project, namespace *corev1.Namespace) bool {
+	if namespace.Labels[v1alpha3.ResourceLabelProject] != project.Name {
+		return false
+	}
+	// A project made for an existing namespace records the UID of its namespace: a namespace under the
+	// name with another UID was created after that one, and is not the project's even with its label.
+	recorded, ok := project.Annotations[v1alpha3.ProjectAnnotationAdoptedNamespaceUID]
+	return !ok || recorded == string(namespace.UID)
+}
+
+// namespaceFate is what the deletion of a project does with its main namespace.
+type namespaceFate int
+
+const (
+	// namespaceDeleted: the deletion of the project deletes the namespace, or there is none to keep.
+	namespaceDeleted namespaceFate = iota
+	// namespaceKeptByTemplate: the template keeps the namespace.
+	namespaceKeptByTemplate
+	// namespaceKeptUnknown: the template is gone or does not render, so the namespace stays as it is.
+	namespaceKeptUnknown
+)
+
+// namespaceKeptOnDelete decides whether the deletion of the project leaves its main namespace. It reads
+// the namespace past the cache, and only a live namespace of the project needs a decision. The project
+// template decides, as it did when the namespace was in the release of the project: a Namespace that
+// the template renders with the projects.deckhouse.io/unmanaged label or the helm.sh/resource-policy:
+// keep annotation stays. The marks on the live namespace do not count: anybody who may update the
+// namespace could put them there, and the controller puts keep on every project namespace.
+//
+// A template that is gone or no longer renders cannot say: the namespace stays then with everything in
+// it, as losing it with its contents cannot be undone, and the project gets an event that names the
+// reason. The project is deleted all the same.
+func (m *Manager) namespaceKeptOnDelete(ctx context.Context, project *v1alpha3.Project) (namespaceFate, error) {
+	namespace := new(corev1.Namespace)
+	switch err := m.apiReader.Get(ctx, client.ObjectKey{Name: project.Name}, namespace); {
+	case apierrors.IsNotFound(err):
+		return namespaceDeleted, nil
+	case err != nil:
+		return namespaceDeleted, fmt.Errorf("get the '%s' namespace: %w", project.Name, err)
+	}
+	if !namespace.DeletionTimestamp.IsZero() || !ownsNamespace(project, namespace) {
+		return namespaceDeleted, nil
+	}
+
+	template, err := m.projectTemplateByName(ctx, project.Spec.ProjectTemplateName)
+	if err != nil {
+		return namespaceDeleted, err
+	}
+	var reason string
+	if template == nil {
+		reason = fmt.Sprintf("the '%s' project template is gone", project.Spec.ProjectTemplateName)
+	} else {
+		kept, err := m.templateKeepsNamespace(project, template)
+		if err == nil {
+			if !kept {
+				return namespaceDeleted, nil
+			}
+			m.logger.Info("the template keeps the project namespace", "project", project.Name, "template", template.Name)
+			return namespaceKeptByTemplate, nil
+		}
+		reason = fmt.Sprintf("the '%s' project template does not render: %v", template.Name, err)
+	}
+
+	m.logger.Info("the project namespace stays, as the template cannot say whether it keeps it", "project", project.Name, "reason", reason)
+	if m.recorder != nil {
+		m.recorder.Eventf(project, corev1.EventTypeWarning, "NamespaceKept",
+			"The '%s' namespace and the additional namespaces of the project are left in place because %s, and it is unknown whether the template keeps the namespace. "+
+				"They get the %s=%s label. Delete them, or remove the %s label from each to make it a project of its own.",
+			project.Name, reason, v1alpha3.NamespaceLabelOrphaned, v1alpha3.OrphanedKept, v1alpha3.ResourceLabelProject)
+	}
+	return namespaceKeptUnknown, nil
+}
+
+// templateKeepsNamespace renders the project template for the project and reports whether it keeps the
+// main namespace (helm.NamespaceKeptIn).
+func (m *Manager) templateKeepsNamespace(project *v1alpha3.Project, template *v1alpha2.ProjectTemplate) (bool, error) {
+	var manifests string
+	var err error
+	if isStructured(template) {
+		manifests, err = render.ManifestsOnto(template, project, nil)
+	} else {
+		manifests, err = m.helmClient.RenderTemplate(project, LegacyTemplate(template))
+	}
+	if err != nil {
+		return false, err
+	}
+	return helm.NamespaceKeptIn(manifests, project.Name)
+}
+
+// deleteOwnNamespace deletes the main namespace of a project that is being deleted while it is still
+// the project's. The namespace is read past the cache, and the delete is made on the UID that was
+// read, so a namespace that replaced it under the same name meanwhile is not touched.
+func (m *Manager) deleteOwnNamespace(ctx context.Context, project *v1alpha3.Project) error {
+	namespace := new(corev1.Namespace)
+	switch err := m.apiReader.Get(ctx, client.ObjectKey{Name: project.Name}, namespace); {
+	case apierrors.IsNotFound(err):
+		return nil
+	case err != nil:
+		return fmt.Errorf("get the '%s' namespace: %w", project.Name, err)
+	}
+	if !namespace.DeletionTimestamp.IsZero() || !ownsNamespace(project, namespace) {
+		return nil
+	}
+
+	uid := namespace.UID
+	err := m.client.Delete(ctx, namespace, client.Preconditions{UID: &uid})
+	if err != nil && !apierrors.IsNotFound(err) && !apierrors.IsConflict(err) {
+		return fmt.Errorf("delete the '%s' namespace: %w", project.Name, err)
+	}
+	return nil
 }
 
 // ensureTemplateName replaces an explicitly empty spec.projectTemplateName with the minimal template

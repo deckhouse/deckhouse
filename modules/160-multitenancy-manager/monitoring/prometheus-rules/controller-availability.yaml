@@ -38,7 +38,7 @@
         1. A pod that is running but not ready may wait for the conversion of the CRDs. The controller does not start until each of the `clusterresourcegrantpolicies.multitenancy.deckhouse.io`, `projects.deckhouse.io` and `projecttemplates.deckhouse.io` CRDs converts through the webhook: until then, the API server would show it objects of an older version with only `apiVersion` rewritten. Look for the wait in the log:
 
            ```bash
-           d8 k -n d8-multitenancy-manager logs deploy/multitenancy-manager -c multitenancy-manager | grep 'conversion'
+           d8 k -n d8-multitenancy-manager logs -l app=multitenancy-manager -c multitenancy-manager --tail=-1 --prefix | grep 'conversion'
            ```
 
            - `hold the controller until the webhook-handler of the deckhouse module registers the conversion webhook of the CRDs` means that the controller waits; the line names the CRDs and their current conversion strategy.

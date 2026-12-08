@@ -43,17 +43,19 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"controller/apis/deckhouse.io/v1alpha1"
+	"controller/apis/deckhouse.io/v1alpha2"
 	"controller/apis/deckhouse.io/v1alpha3"
 	"controller/internal/helm"
 	"controller/internal/impersonate"
 	projectmanager "controller/internal/manager/project"
+	"controller/internal/naming"
 	"controller/internal/rolebinding"
 	"controller/internal/startup"
 )
 
 const controllerName = "d8-project-controller"
 
-func Register(runtimeManager manager.Manager, helmClient *helm.Client, logger logr.Logger, migration *startup.Migration) error {
+func Register(runtimeManager manager.Manager, helmClient *helm.Client, logger logr.Logger, migration *startup.Migration, workers int) error {
 	// spec.manifests of a template is applied as the user of the project, not as the controller
 	manifestsClients := impersonate.NewClients(runtimeManager.GetConfig(), runtimeManager.GetScheme(), runtimeManager.GetRESTMapper())
 	r := &reconciler{
@@ -61,7 +63,8 @@ func Register(runtimeManager manager.Manager, helmClient *helm.Client, logger lo
 		logger: logger.WithName(controllerName),
 		client: runtimeManager.GetClient(),
 		manager: projectmanager.New(runtimeManager.GetClient(), helmClient, logger,
-			projectmanager.WithManifestsClients(manifestsClients), projectmanager.WithAPIReader(runtimeManager.GetAPIReader())),
+			projectmanager.WithManifestsClients(manifestsClients), projectmanager.WithAPIReader(runtimeManager.GetAPIReader()),
+			projectmanager.WithEventRecorder(runtimeManager.GetEventRecorderFor(controllerName))),
 	}
 
 	r.init.Add(1)
@@ -94,14 +97,18 @@ func Register(runtimeManager manager.Manager, helmClient *helm.Client, logger lo
 
 	r.logger.Info("initialize project controller")
 	return ctrl.NewControllerManagedBy(runtimeManager).
-		For(&v1alpha3.Project{}, builder.WithPredicates(predicate.Or(
-			predicate.AnnotationChangedPredicate{},
-			predicate.GenerationChangedPredicate{},
-			customPredicate[client.Object]{logger: logger},
-			predicate.Funcs{UpdateFunc: ownLabelsDrifted},
-		))).
-		Watches(&corev1.Namespace{}, namespaceProjectHandler{},
+		// the name the builder gave the controller from For(&v1alpha3.Project{}), kept for its metrics
+		Named("project").
+		WithOptions(projectControllerOptions(workers)).
+		// a project that has never reconciled, and one whose release an operation left pending or failed,
+		// goes before the upgrades of the others
+		Watches(&v1alpha3.Project{}, newProjectEventHandler(runtimeManager.GetAPIReader(), r.logger),
+			builder.WithPredicates(projectPredicate(logger))).
+		Watches(&corev1.Namespace{}, namespaceEventHandler(),
 			builder.WithPredicates(namespaceWatchPredicate{})).
+		// a template that appears or whose spec changes wakes the projects that have not reconciled to it
+		Watches(&v1alpha2.ProjectTemplate{}, templateProjectsHandler(runtimeManager.GetClient()),
+			builder.WithPredicates(templateChangePredicate{})).
 		// the handover of a Helm text release waits for d8-project-quota of the main namespace; the
 		// ones of the other namespaces move with every object created there and wake only the
 		// ProjectQuotaStatus, whose status the project mirrors
@@ -118,6 +125,62 @@ func Register(runtimeManager manager.Manager, helmClient *helm.Client, logger lo
 		Watches(&rbacv1.RoleBinding{}, standardFieldHandler(manifestsFanOutName), builder.WithPredicates(manifestsFanOutCreated())).
 		Complete(projectController)
 }
+
+// projectPredicate passes the events of a project that the controller reconciles it on. A creation
+// passes, the listing of a start or of a change of leader among them: every project reconciles then, and
+// its release is upgraded where its hash is not the one the controller renders now, a release of an older
+// controller included. A start writes nothing into the projects to get there.
+func projectPredicate(logger logr.Logger) predicate.Predicate {
+	return predicate.Or(
+		predicate.AnnotationChangedPredicate{},
+		predicate.GenerationChangedPredicate{},
+		customPredicate[client.Object]{logger: logger},
+		predicate.Funcs{UpdateFunc: ownLabelsDrifted},
+	)
+}
+
+// templateProjectsHandler enqueues the projects of a template whose status.templateGeneration is not the
+// generation of the template: the ones that have not reconciled to its current spec. It reads the
+// projects from the cache and writes nothing, so a start or a change of leader, which sees every template
+// as created, costs no write; the projects reconcile there from their own listing in any case.
+func templateProjectsHandler(reader client.Reader) handler.EventHandler {
+	return handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, object client.Object) []reconcile.Request {
+		return staleTemplateProjects(ctx, reader, object)
+	})
+}
+
+// staleTemplateProjects lists the projects of the template, by their template label, that have not
+// reconciled to its generation.
+func staleTemplateProjects(ctx context.Context, reader client.Reader, template client.Object) []reconcile.Request {
+	projects := new(v1alpha3.ProjectList)
+	if err := reader.List(ctx, projects, client.MatchingLabels{v1alpha3.ResourceLabelTemplate: template.GetName()}); err != nil {
+		return nil
+	}
+	var requests []reconcile.Request
+	for i := range projects.Items {
+		project := &projects.Items[i]
+		if project.Status.TemplateGeneration == template.GetGeneration() {
+			continue
+		}
+		requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKey{Name: project.Name}})
+	}
+	return requests
+}
+
+// templateChangePredicate passes a template that appears and one whose spec changed (its generation).
+type templateChangePredicate struct {
+	predicate.Funcs
+}
+
+func (templateChangePredicate) Create(event.CreateEvent) bool { return true }
+
+func (templateChangePredicate) Update(e event.UpdateEvent) bool {
+	return e.ObjectOld != nil && e.ObjectNew != nil && e.ObjectOld.GetGeneration() != e.ObjectNew.GetGeneration()
+}
+
+func (templateChangePredicate) Delete(event.DeleteEvent) bool { return false }
+
+func (templateChangePredicate) Generic(event.GenericEvent) bool { return false }
 
 // manifestsFanOutName is the name of the RoleBinding that the d8-manifests ProjectRoleBinding fans
 // out into every namespace of the project.
@@ -171,6 +234,15 @@ func standardFieldRequests(object client.Object, names ...string) []reconcile.Re
 		return nil
 	}
 	return []reconcile.Request{{NamespacedName: client.ObjectKey{Name: project}}}
+}
+
+// namespaceEventHandler is the handler of the namespace events of the project controller. The listing of a
+// start, and a resync, put the projects at handler.LowPriority as the listing of the projects does, and a
+// change of a namespace at 0. The handler adds by Add, which a priority queue takes at 0: every namespace of
+// the listing raised its project to 0, so the projects of the listing had no priority below a change, and a
+// project changed during the upgrades of a start waited for its turn in the order of the listing.
+func namespaceEventHandler() handler.EventHandler {
+	return handler.WithLowPriorityWhenUnchanged[client.Object, reconcile.Request](namespaceProjectHandler{})
 }
 
 // namespaceProjectHandler wakes the owning real project and the virtual project
@@ -259,7 +331,45 @@ func (namespaceWatchPredicate) Update(e event.UpdateEvent) bool {
 	if oldProject != newProject || oldHeritage != newHeritage {
 		return true
 	}
-	return helmOwnershipChanged(e.ObjectOld, e.ObjectNew)
+	return helmOwnershipChanged(e.ObjectOld, e.ObjectNew) || outsideReleaseKeysChanged(e.ObjectOld, e.ObjectNew) ||
+		throughNamespaceChanged(e.ObjectOld, e.ObjectNew)
+}
+
+// outsideReleaseKeysChanged reports a change of the keys the project manager applies to the main namespace
+// of a project that stays out of its release and must have back at once: the keep annotation, which stops
+// an upgrade by an older controller from deleting the namespace, and the label the admission policies
+// read.
+func outsideReleaseKeysChanged(oldObj, newObj client.Object) bool {
+	return oldObj.GetAnnotations()[helm.ResourcePolicy] != newObj.GetAnnotations()[helm.ResourcePolicy] ||
+		oldObj.GetLabels()[v1alpha3.NamespaceLabelOutsideRelease] != newObj.GetLabels()[v1alpha3.NamespaceLabelOutsideRelease]
+}
+
+// throughNamespaceChanged reports a change that a project managed through its namespace acts on: the mode
+// label of the namespace, and, while either side carries it, a template parameter of the namespace.
+func throughNamespaceChanged(oldObj, newObj client.Object) bool {
+	oldL, newL := oldObj.GetLabels(), newObj.GetLabels()
+	if oldL[v1alpha3.LabelManagedThroughNamespace] != newL[v1alpha3.LabelManagedThroughNamespace] {
+		return true
+	}
+	if newL[v1alpha3.LabelManagedThroughNamespace] != "true" {
+		return false
+	}
+	for _, key := range naming.TemplateParameterLabels {
+		oldV, oldOK := oldL[key]
+		newV, newOK := newL[key]
+		if oldOK != newOK || oldV != newV {
+			return true
+		}
+	}
+	oldA, newA := oldObj.GetAnnotations(), newObj.GetAnnotations()
+	for _, key := range naming.TemplateParameterAnnotations {
+		oldV, oldOK := oldA[key]
+		newV, newOK := newA[key]
+		if oldOK != newOK || oldV != newV {
+			return true
+		}
+	}
+	return false
 }
 
 func helmOwnershipChanged(oldObj, newObj client.Object) bool {

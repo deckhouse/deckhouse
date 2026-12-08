@@ -170,6 +170,15 @@ func (m *Manager) reconcileAdministrators(ctx context.Context, project *v1alpha3
 	binding := &v1alpha3.ProjectRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: v1alpha3.ProjectAdministratorsBinding, Namespace: project.Name}}
 
 	if len(project.Spec.Administrators) == 0 {
+		// Only a binding the cache has is deleted: a delete of one that is not there is a request on every
+		// pass of every project without administrators. A binding the cache has not seen yet wakes the
+		// project when it comes (the controller watches it), and that pass deletes it.
+		switch err := m.client.Get(ctx, client.ObjectKeyFromObject(binding), binding); {
+		case apierrors.IsNotFound(err):
+			return nil
+		case err != nil:
+			return fmt.Errorf("get the administrators binding: %w", err)
+		}
 		if err := m.client.Delete(ctx, binding); err != nil && !apierrors.IsNotFound(err) {
 			return fmt.Errorf("delete the administrators binding: %w", err)
 		}

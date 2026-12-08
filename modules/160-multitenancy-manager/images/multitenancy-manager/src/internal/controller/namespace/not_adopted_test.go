@@ -19,6 +19,7 @@ package namespace
 import (
 	"context"
 	"maps"
+	"slices"
 	"testing"
 	"time"
 
@@ -29,6 +30,7 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"controller/apis/deckhouse.io/v1alpha3"
@@ -48,7 +50,7 @@ func TestNotAdoptedReport(t *testing.T) {
 		namespace("upmeter-probe", nil),
 	)
 	t.Cleanup(notAdopted.Reset)
-	reporter := newNotAdoptedReporter(r.client, logr.Discard())
+	reporter := newNotAdoptedReporter(r.client, logr.Discard(), 0)
 	require.NoError(t, reporter.report(context.Background()))
 	assert.Equal(t, 1, testutil.CollectAndCount(notAdopted))
 	assert.InDelta(t, float64(created.Unix()), testutil.ToFloat64(notAdopted.WithLabelValues("waiting")), 0)
@@ -60,6 +62,34 @@ func TestNotAdoptedReport(t *testing.T) {
 	require.NoError(t, reporter.report(context.Background()))
 	assert.Zero(t, testutil.CollectAndCount(notAdopted))
 	assert.False(t, reporter.NeedLeaderElection(), "reported while no replica leads")
+}
+
+// A namespace adopted already -- named by a Project that records its UID -- is not reported while it waits
+// for the first reconcile of its project, which may come long after the adoption on a large cluster. A
+// Project of the name that records another UID does not hide it, and neither does the label of the mode
+// alone: the adoption labels the namespace before it creates the Project, and a creation that admission
+// refuses leaves the label on a namespace that is no project and skips the checks of one.
+func TestNotAdoptedReport_SkipsAdoptedNamespaces(t *testing.T) {
+	created := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
+	namespace := func(name string, labels map[string]string) *corev1.Namespace {
+		return &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID("uid-" + name), Labels: labels, CreationTimestamp: metav1.NewTime(created)}}
+	}
+	project := func(name, uid string) *v1alpha3.Project {
+		return &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: name, Annotations: map[string]string{v1alpha3.ProjectAnnotationAdoptedNamespaceUID: uid}}}
+	}
+	inMode := map[string]string{v1alpha3.LabelManagedThroughNamespace: "true"}
+	r := newReconciler(t,
+		namespace("waiting", nil),
+		namespace("label-only", inMode),
+		namespace("in-mode", inMode), project("in-mode", "uid-in-mode"),
+		namespace("recorded", nil), project("recorded", "uid-recorded"),
+		namespace("created-again", nil), project("created-again", "uid-old"),
+		namespace("in-mode-created-again", inMode), project("in-mode-created-again", "uid-old"),
+	)
+	t.Cleanup(notAdopted.Reset)
+	reporter := newNotAdoptedReporter(r.client, logr.Discard(), 0)
+	require.NoError(t, reporter.report(context.Background()))
+	assert.ElementsMatch(t, []string{"waiting", "label-only", "created-again", "in-mode-created-again"}, slices.Collect(maps.Keys(reporter.reported)))
 }
 
 // recordingGauge keeps the series the reporter sets and, after every write, the names that have one,
@@ -91,7 +121,7 @@ func TestNotAdoptedReportNeverDropsASeriesThatStays(t *testing.T) {
 	}
 	r := newReconciler(t, namespace("stays"), namespace("leaves"))
 	gauge := &recordingGauge{series: map[string]float64{}}
-	reporter := newNotAdoptedReporter(r.client, logr.Discard())
+	reporter := newNotAdoptedReporter(r.client, logr.Discard(), 0)
 	reporter.gauge = gauge
 	ctx := context.Background()
 
@@ -127,4 +157,36 @@ func TestNotAdoptedLabelsDoNotCollideWithTargetLabels(t *testing.T) {
 	for _, target := range []string{"namespace", "pod", "container", "service", "endpoint", "job", "instance"} {
 		assert.NotContains(t, description, "{"+target+"}")
 	}
+}
+
+// After a start of the controller pod, a namespace is reported as waiting from the end of the wait of
+// the pod for the pods of the other revisions, not from its creation: a namespace that lived on the old
+// version, created an hour before, is not adopted before the new pod leads, and its old creation time
+// raised the alert on every update of the module. A namespace created after that wait is reported from its
+// creation, as before.
+func TestNotAdoptedReport_WaitsFromTheStartOfThePod(t *testing.T) {
+	start := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	const startupWait = 10 * time.Minute
+	namespace := func(name string, created time.Time) *corev1.Namespace {
+		return &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name, CreationTimestamp: metav1.NewTime(created)}}
+	}
+	r := newReconciler(t,
+		namespace("from-the-old-version", start.Add(-time.Hour)),
+		namespace("created-later", start.Add(startupWait+5*time.Minute)),
+	)
+	t.Cleanup(notAdopted.Reset)
+	reporter := newNotAdoptedReporter(r.client, logr.Discard(), startupWait)
+	reporter.now = func() time.Time { return start }
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- reporter.Start(ctx) }()
+	require.Eventually(t, func() bool { return testutil.CollectAndCount(notAdopted) == 2 }, 5*time.Second, 10*time.Millisecond)
+	cancel()
+	require.NoError(t, <-done)
+
+	assert.InDelta(t, float64(start.Add(startupWait).Unix()), testutil.ToFloat64(notAdopted.WithLabelValues("from-the-old-version")), 0,
+		"waiting from the end of the wait of the pod")
+	assert.InDelta(t, float64(start.Add(startupWait+5*time.Minute).Unix()), testutil.ToFloat64(notAdopted.WithLabelValues("created-later")), 0,
+		"waiting from its creation")
 }

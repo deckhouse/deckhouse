@@ -19,6 +19,7 @@ package helm
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -310,7 +311,7 @@ func TestClient_ReleaseChange(t *testing.T) {
 	t.Run("a Helm text", func(t *testing.T) {
 		t.Parallel()
 		values := buildValues(project, template, templateParameters(project, template))
-		change, err := c.releaseChange(project, helmTextRelease(helmTextManifest), buildChart(templates, project.Name), values, "", "", changeVersions)
+		change, err := c.releaseChange(project, helmTextRelease(helmTextManifest), buildChart(templates, project.Name), values, "", "", changeVersions, false)
 		require.NoError(t, err)
 
 		assert.False(t, change.Native)
@@ -327,7 +328,7 @@ func TestClient_ReleaseChange(t *testing.T) {
 	t.Run("native manifests", func(t *testing.T) {
 		t.Parallel()
 		manifests := "---\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: proj\n---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: native\n"
-		change, err := c.releaseChange(project, helmTextRelease(helmTextManifest), buildEmptyChart(project.Name), map[string]any{}, manifests, "", changeVersions)
+		change, err := c.releaseChange(project, helmTextRelease(helmTextManifest), buildEmptyChart(project.Name), map[string]any{}, manifests, "", changeVersions, false)
 		require.NoError(t, err)
 
 		assert.True(t, change.Native)
@@ -396,6 +397,7 @@ func TestClient_ReleaseRunsBeforeUpgrade(t *testing.T) {
 	project := &v1alpha3.Project{}
 	project.Name = "proj"
 	project.Spec.ProjectTemplateName = "custom"
+	project.Annotations = map[string]string{v1alpha3.ProjectAnnotationNamespaceOutsideRelease: "true"}
 	text := func(configMap string) *v1alpha1.ProjectTemplate {
 		return &v1alpha1.ProjectTemplate{Spec: v1alpha1.ProjectTemplateSpec{
 			ResourcesTemplate: "---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: " + configMap + "\n",
@@ -408,15 +410,15 @@ func TestClient_ReleaseRunsBeforeUpgrade(t *testing.T) {
 		return nil
 	}
 
-	_, err := c.Upgrade(ctx, project, text("first"), record, false)
+	_, err := c.Upgrade(ctx, project, text("first"), record, false, nil)
 	require.NoError(t, err)
 	assert.Empty(t, changes, "a first install replaces nothing")
 
-	_, err = c.Upgrade(ctx, project, text("first"), record, false)
+	_, err = c.Upgrade(ctx, project, text("first"), record, false, nil)
 	require.NoError(t, err)
 	assert.Empty(t, changes, "a release that is up to date is not upgraded")
 
-	outcome, err := c.Upgrade(ctx, project, text("second"), record, false)
+	outcome, err := c.Upgrade(ctx, project, text("second"), record, false, nil)
 	require.NoError(t, err)
 	assert.True(t, outcome.Applied)
 	require.Len(t, changes, 1)
@@ -427,8 +429,7 @@ func TestClient_ReleaseRunsBeforeUpgrade(t *testing.T) {
 	assert.Contains(t, changes[0].Deployed.Objects, ReleaseObject{APIVersion: "v1", Kind: "ConfigMap", Namespace: "proj", Name: "first", Heritage: true})
 	assert.Equal(t, []ReleaseObject{
 		{APIVersion: "v1", Kind: "ConfigMap", Namespace: "proj", Name: "second", Heritage: true},
-		{APIVersion: "v1", Kind: "Namespace", Name: "proj", Heritage: true},
-	}, changes[0].Targets)
+	}, changes[0].Targets, "the namespace stays out of the release of the marked project")
 
 	current, err := c.CurrentRelease(ctx, project.Name)
 	require.NoError(t, err)
@@ -437,13 +438,13 @@ func TestClient_ReleaseRunsBeforeUpgrade(t *testing.T) {
 
 	manifests := "---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: native\n"
 	refused := errors.New("refused")
-	_, err = c.UpgradeManifests(ctx, project, manifests, func(context.Context, ReleaseChange) error { return refused }, false)
+	_, err = c.UpgradeManifests(ctx, project, manifests, func(context.Context, ReleaseChange) error { return refused }, false, nil)
 	require.ErrorIs(t, err, refused)
 	current, err = c.CurrentRelease(ctx, project.Name)
 	require.NoError(t, err)
 	assert.Equal(t, 2, current.Revision, "an error before the upgrade leaves the release as it is")
 
-	_, err = c.UpgradeManifests(ctx, project, manifests, record, false)
+	_, err = c.UpgradeManifests(ctx, project, manifests, record, false, nil)
 	require.NoError(t, err)
 	require.Len(t, changes, 2)
 	assert.True(t, changes[1].Native)
@@ -471,14 +472,15 @@ func TestClient_ReleaseRollsBackBeforeUpgrade(t *testing.T) {
 	project := &v1alpha3.Project{}
 	project.Name = "proj"
 	project.Spec.ProjectTemplateName = "custom"
+	project.Annotations = map[string]string{v1alpha3.ProjectAnnotationNamespaceOutsideRelease: "true"}
 	text := func(configMap string) *v1alpha1.ProjectTemplate {
 		return &v1alpha1.ProjectTemplate{Spec: v1alpha1.ProjectTemplateSpec{
 			ResourcesTemplate: "---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: " + configMap + "\n",
 		}}
 	}
-	_, err := c.Upgrade(ctx, project, text("first"), nil, false)
+	_, err := c.Upgrade(ctx, project, text("first"), nil, false, nil)
 	require.NoError(t, err)
-	_, err = c.Upgrade(ctx, project, text("second"), nil, false)
+	_, err = c.Upgrade(ctx, project, text("second"), nil, false, nil)
 	require.NoError(t, err)
 
 	deployed, err := c.conf.Releases.Get("proj", 2)
@@ -494,11 +496,11 @@ func TestClient_ReleaseRollsBackBeforeUpgrade(t *testing.T) {
 	require.NoError(t, c.conf.Releases.Create(revision(4, release.StatusPendingUpgrade, "pending")))
 
 	var changes []ReleaseChange
-	_, err = c.UpgradeManifests(ctx, project, "---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: native\n",
-		func(_ context.Context, change ReleaseChange) error {
-			changes = append(changes, change)
-			return nil
-		}, false)
+	_, err = c.UpgradeManifests(ctx, project, "---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: native\n", func(_ context.Context, change ReleaseChange) error {
+		changes = append(changes, change)
+		return nil
+	}, false, nil)
+
 	require.NoError(t, err)
 	require.Len(t, changes, 1)
 	assert.Equal(t, 5, changes[0].Deployed.Revision, "the revision the rollback deployed")
@@ -520,17 +522,18 @@ func TestClient_ReleaseReappliesUpToDateRelease(t *testing.T) {
 	project := &v1alpha3.Project{}
 	project.Name = "proj"
 	project.Spec.ProjectTemplateName = "custom"
+	project.Annotations = map[string]string{v1alpha3.ProjectAnnotationNamespaceOutsideRelease: "true"}
 	manifests := "---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: native\n"
 
-	outcome, err := c.UpgradeManifests(ctx, project, manifests, nil, false)
+	outcome, err := c.UpgradeManifests(ctx, project, manifests, nil, false, nil)
 	require.NoError(t, err)
 	require.True(t, outcome.Applied, "the first install applies the release")
 
-	outcome, err = c.UpgradeManifests(ctx, project, manifests, nil, false)
+	outcome, err = c.UpgradeManifests(ctx, project, manifests, nil, false, nil)
 	require.NoError(t, err)
 	assert.False(t, outcome.Applied, "an up-to-date release is not upgraded without reapply")
 
-	outcome, err = c.UpgradeManifests(ctx, project, manifests, nil, true)
+	outcome, err = c.UpgradeManifests(ctx, project, manifests, nil, true, nil)
 	require.NoError(t, err)
 	assert.True(t, outcome.Applied, "reapply upgrades an up-to-date release")
 
@@ -554,6 +557,7 @@ func TestClient_ReleaseLeavesTheObjectsOfDroppedNamespaces(t *testing.T) {
 	project := &v1alpha3.Project{}
 	project.Name = "proj"
 	project.Spec.ProjectTemplateName = "custom"
+	project.Annotations = map[string]string{v1alpha3.ProjectAnnotationNamespaceOutsideRelease: "true"}
 	policy := func(namespace, version string) string {
 		return "---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: policy\n  namespace: " + namespace + "\ndata:\n  version: " + version + "\n"
 	}
@@ -583,14 +587,14 @@ func TestClient_ReleaseLeavesTheObjectsOfDroppedNamespaces(t *testing.T) {
 
 	// A commercial edition: the template renders into both namespaces.
 	project.Status.Namespaces = both
-	_, err := c.UpgradeManifests(ctx, project, policy("proj", "1")+policy("proj-db", "1"), nil, false)
+	_, err := c.UpgradeManifests(ctx, project, policy("proj", "1")+policy("proj-db", "1"), nil, false, nil)
 	require.NoError(t, err)
 	require.Equal(t, "1", deployedPolicy("proj-db"))
 
 	// CE: proj-db is dropped, the template changes and renders into the main namespace alone.
 	project.Status.Namespaces = both[:1]
 	dropped = map[string]struct{}{"proj-db": {}}
-	_, err = c.UpgradeManifests(ctx, project, policy("proj", "2"), nil, false)
+	_, err = c.UpgradeManifests(ctx, project, policy("proj", "2"), nil, false, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "2", deployedPolicy("proj"))
 	assert.Equal(t, "1", deployedPolicy("proj-db"), "the object stays in the release as it was")
@@ -598,7 +602,7 @@ func TestClient_ReleaseLeavesTheObjectsOfDroppedNamespaces(t *testing.T) {
 	// Back to a commercial edition: proj-db is the project's again and follows the template.
 	project.Status.Namespaces = both
 	dropped = nil
-	_, err = c.UpgradeManifests(ctx, project, policy("proj", "3")+policy("proj-db", "3"), nil, false)
+	_, err = c.UpgradeManifests(ctx, project, policy("proj", "3")+policy("proj-db", "3"), nil, false, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "3", deployedPolicy("proj-db"))
 }
@@ -626,4 +630,266 @@ func TestFrozenManifests(t *testing.T) {
 	frozen, err = frozenManifests(manifest, nil)
 	require.NoError(t, err)
 	assert.Empty(t, frozen)
+}
+
+// addNamespaceToRevisions puts the main namespace of the project into every stored revision of its
+// release, as a controller that keeps the namespace in the release writes them.
+func addNamespaceToRevisions(t *testing.T, c *Client, name string) {
+	t.Helper()
+	history, err := c.conf.Releases.History(ReleaseName(name))
+	require.NoError(t, err)
+	for _, revision := range history {
+		revision.Manifest += "---\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: " + name +
+			"\n  labels:\n    " + v1alpha3.ResourceLabelHeritage + ": " + v1alpha3.ResourceHeritageMultitenancy + "\n"
+		require.NoError(t, c.conf.Releases.Update(revision))
+	}
+}
+
+// The main namespace of a project marked to keep it out of the release -- made for a namespace that
+// already existed, or new -- stays out of the release: the release does not hold it, so neither an
+// upgrade nor an uninstall can delete it, and the render hands it to the project manager to apply
+// instead, with the outside-release label and the keep annotation. The namespace of a project made
+// before stays in the release, and a project without a release and the mark is not installed.
+func TestClient_ReleaseKeepsTheNamespaceOfAMarkedProjectOut(t *testing.T) {
+	t.Parallel()
+
+	manifests := "---\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: proj\n  labels:\n    security.deckhouse.io/pod-policy: baseline\n" +
+		"---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: settings\n"
+	project := func(marked, adopted bool) *v1alpha3.Project {
+		p := &v1alpha3.Project{}
+		p.Name = "proj"
+		p.Spec.ProjectTemplateName = "custom"
+		p.Annotations = map[string]string{}
+		if marked {
+			p.Annotations[v1alpha3.ProjectAnnotationNamespaceOutsideRelease] = "true"
+		}
+		if adopted {
+			p.Annotations[v1alpha3.ProjectAnnotationAdoptedNamespaceUID] = "uid-proj"
+		}
+		return p
+	}
+
+	for _, adopted := range []bool{true, false} {
+		t.Run(fmt.Sprintf("marked, adopted %v", adopted), func(t *testing.T) {
+			t.Parallel()
+			c := newReleaseClient(t)
+			outcome, err := c.UpgradeManifests(context.Background(), project(true, adopted), manifests, nil, false, nil)
+			require.NoError(t, err)
+
+			current, err := c.CurrentRelease(context.Background(), "proj")
+			require.NoError(t, err)
+			assert.NotContains(t, current.Objects, ReleaseObject{APIVersion: "v1", Kind: "Namespace", Name: "proj", Heritage: true})
+			assert.Contains(t, current.Objects, ReleaseObject{APIVersion: "v1", Kind: "ConfigMap", Namespace: "proj", Name: "settings", Heritage: true})
+
+			require.NotNil(t, outcome.Namespace, "the render hands the namespace to the project manager")
+			want := map[string]string{
+				"security.deckhouse.io/pod-policy":    "baseline",
+				v1alpha3.ResourceLabelHeritage:        v1alpha3.ResourceHeritageMultitenancy,
+				v1alpha3.ResourceLabelProject:         "proj",
+				v1alpha3.ResourceLabelTemplate:        "custom",
+				v1alpha3.NamespaceLabelOutsideRelease: "true",
+			}
+			if adopted {
+				want[v1alpha3.NamespaceLabelAdopted] = "true"
+			}
+			assert.Equal(t, want, outcome.Namespace.GetLabels())
+			assert.Equal(t, ResourcePolicyKeep, outcome.Namespace.GetAnnotations()[ResourcePolicy], "every apply carries keep")
+			assert.Nil(t, outcome.NamespaceOnce)
+
+			analyzed, err := c.AnalyzeManifests(project(true, adopted), manifests)
+			require.NoError(t, err)
+			require.NotNil(t, analyzed.Namespace, "a reconcile that finds the release up to date applies the namespace as well")
+			assert.Equal(t, outcome.Namespace.GetLabels(), analyzed.Namespace.GetLabels())
+		})
+	}
+
+	// The stored release of a marked project holds the namespace: an older controller wrote it during a
+	// rollout. An upgrade deletes what left the release, so nothing is rendered until the namespace
+	// leaves every stored revision (ForgetNamespace), and Helm never sees it go.
+	t.Run("marked, the stored release holds the namespace", func(t *testing.T) {
+		t.Parallel()
+		c := newReleaseClient(t)
+		recorder := &buildRecorder{PrintingKubeClient: &kubefake.PrintingKubeClient{Out: io.Discard}}
+		c.conf.KubeClient = recorder
+		_, err := c.UpgradeManifests(context.Background(), project(true, false), manifests, nil, false, nil)
+		require.NoError(t, err)
+		addNamespaceToRevisions(t, c, "proj")
+		recorder.built = nil
+
+		more := manifests + "---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: more\n"
+		_, err = c.UpgradeManifests(context.Background(), project(true, false), more, nil, false, nil)
+		require.ErrorIs(t, err, ErrNamespaceInRelease)
+		assert.Empty(t, recorder.built, "nothing is rendered while a revision holds the namespace")
+
+		require.NoError(t, c.ForgetNamespace(context.Background(), "proj"))
+		_, err = c.UpgradeManifests(context.Background(), project(true, false), more, nil, false, nil)
+		require.NoError(t, err)
+		for _, built := range recorder.built {
+			assert.NotContains(t, built, "kind: Namespace", "the upgrade must not see the namespace in any revision")
+		}
+		history, err := c.conf.Releases.History("proj")
+		require.NoError(t, err)
+		for _, revision := range history {
+			assert.NotContains(t, revision.Manifest, "kind: Namespace", "revision %d", revision.Version)
+		}
+	})
+
+	// A project on a template that renders nothing but the namespace has an empty release once the
+	// namespace stays out of it: Helm installs it and finds it up to date afterwards.
+	t.Run("marked, nothing but the namespace", func(t *testing.T) {
+		t.Parallel()
+		c := newReleaseClient(t)
+		only := "---\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: proj\n"
+		outcome, err := c.UpgradeManifests(context.Background(), project(true, false), only, nil, false, nil)
+		require.NoError(t, err)
+		assert.True(t, outcome.Applied)
+		require.NotNil(t, outcome.Namespace)
+
+		current, err := c.CurrentRelease(context.Background(), "proj")
+		require.NoError(t, err)
+		require.NotNil(t, current)
+		assert.Empty(t, current.Objects)
+
+		again, err := c.UpgradeManifests(context.Background(), project(true, false), only, nil, false, nil)
+		require.NoError(t, err)
+		assert.False(t, again.Applied, "the empty release is up to date")
+	})
+
+	// A project without the mark and without a release is not installed: the project manager marks it
+	// first. Nothing is stored.
+	t.Run("a new project without the mark", func(t *testing.T) {
+		t.Parallel()
+		c := newReleaseClient(t)
+		_, err := c.UpgradeManifests(context.Background(), project(false, false), manifests, nil, false, nil)
+		require.ErrorIs(t, err, ErrNoRelease)
+		has, err := c.HasRelease(context.Background(), "proj")
+		require.NoError(t, err)
+		assert.False(t, has)
+	})
+
+	// A project made before -- by an older controller, also during a rollout -- has a release that holds
+	// the namespace and no mark: its namespace stays in the release, as before.
+	t.Run("made before", func(t *testing.T) {
+		t.Parallel()
+		c := newReleaseClient(t)
+		_, err := c.UpgradeManifests(context.Background(), project(true, false), manifests, nil, false, nil)
+		require.NoError(t, err)
+		addNamespaceToRevisions(t, c, "proj")
+
+		outcome, err := c.UpgradeManifests(context.Background(), project(false, false), manifests+"---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: more\n", nil, false, nil)
+		require.NoError(t, err)
+		assert.Nil(t, outcome.Namespace)
+
+		current, err := c.CurrentRelease(context.Background(), "proj")
+		require.NoError(t, err)
+		assert.Contains(t, current.Objects, ReleaseObject{APIVersion: "v1", Kind: "Namespace", Name: "proj", Heritage: true})
+	})
+
+	// A main namespace that the template renders as unmanaged is applied in full only where the render
+	// creates the unmanaged objects; every apply carries only the keys of the module, so a later render,
+	// which skips the namespace, does not take the labels of the template off it.
+	t.Run("marked, an unmanaged namespace", func(t *testing.T) {
+		t.Parallel()
+		c := newReleaseClient(t)
+		unmanaged := "---\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: proj\n  labels:\n    " + v1alpha3.ResourceLabelUnmanaged + ": \"true\"\n    team: a\n" +
+			"---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: settings\n"
+		module := map[string]string{
+			v1alpha3.ResourceLabelProject:         "proj",
+			v1alpha3.ResourceLabelTemplate:        "custom",
+			v1alpha3.NamespaceLabelOutsideRelease: "true",
+		}
+
+		first, err := c.UpgradeManifests(context.Background(), project(true, false), unmanaged, nil, false, nil)
+		require.NoError(t, err)
+		require.NotNil(t, first.NamespaceOnce, "the first install applies the namespace as the template makes it")
+		assert.Equal(t, "a", first.NamespaceOnce.GetLabels()["team"])
+		assert.NotContains(t, first.NamespaceOnce.GetLabels(), v1alpha3.ResourceLabelHeritage)
+		require.NotNil(t, first.Namespace)
+		assert.Equal(t, module, first.Namespace.GetLabels())
+
+		later, err := c.UpgradeManifests(context.Background(), project(true, false), unmanaged+"---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: more\n", nil, false, nil)
+		require.NoError(t, err)
+		assert.Nil(t, later.NamespaceOnce)
+		require.NotNil(t, later.Namespace)
+		assert.Equal(t, module, later.Namespace.GetLabels(), "a later render keeps to the keys of the module")
+		assert.Equal(t, ResourcePolicyKeep, later.Namespace.GetAnnotations()[ResourcePolicy])
+
+		restored, err := c.UpgradeManifests(context.Background(), project(true, false), unmanaged+"---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: more\n", nil, true, nil)
+		require.NoError(t, err)
+		require.NotNil(t, restored.NamespaceOnce, "a namespace that is gone is restored as the template makes it")
+	})
+}
+
+// lostUpdates is a release driver whose next lose updates fail, as a write to an API server that goes
+// away does: the request is not retried and leaves no trace on the server. It stores copies, as the
+// secrets in the API server are: the memory driver keeps the release it is given, and a change Helm
+// makes to it afterwards would reach the storage without a write.
+type lostUpdates struct {
+	driver.Driver
+	lose int
+}
+
+func (d *lostUpdates) Create(key string, rls *release.Release) error {
+	return d.Driver.Create(key, storedCopy(rls))
+}
+
+func (d *lostUpdates) Update(key string, rls *release.Release) error {
+	if d.lose > 0 {
+		d.lose--
+		return errors.New("the API server went away")
+	}
+	return d.Driver.Update(key, storedCopy(rls))
+}
+
+// storedCopy copies the release down to its info, the part a write changes.
+func storedCopy(rls *release.Release) *release.Release {
+	stored := *rls
+	if rls.Info != nil {
+		info := *rls.Info
+		stored.Info = &info
+	}
+	return &stored
+}
+
+// Helm swallows a failure of the last write of an install, the one that records the revision as
+// deployed, and reports success: the revision stays pending-install, and the project was Deployed over a
+// release the next reconcile took for a cut-off install. The install is read back past any cache and
+// recorded again; a write that fails again fails the install.
+func TestClient_ReleaseConfirmsTheInstalledRevision(t *testing.T) {
+	t.Parallel()
+
+	// every subtest renders its own project: the post-renderer fills its status
+	project := func() *v1alpha3.Project {
+		project := &v1alpha3.Project{}
+		project.Name = "proj"
+		project.Spec.ProjectTemplateName = "custom"
+		project.Annotations = map[string]string{v1alpha3.ProjectAnnotationNamespaceOutsideRelease: "true"}
+		return project
+	}
+	text := &v1alpha1.ProjectTemplate{Spec: v1alpha1.ProjectTemplateSpec{
+		ResourcesTemplate: "---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: settings\n",
+	}}
+
+	t.Run("the lost write is recorded again", func(t *testing.T) {
+		t.Parallel()
+		c := newReleaseClient(t)
+		c.conf.Releases = storage.Init(&lostUpdates{Driver: driver.NewMemory(), lose: 1})
+
+		_, err := c.Upgrade(context.Background(), project(), text, nil, false, nil)
+		require.NoError(t, err)
+
+		stored, err := c.conf.Releases.Get("proj", 1)
+		require.NoError(t, err)
+		assert.Equal(t, release.StatusDeployed, stored.Info.Status, "the installed revision is recorded as deployed")
+	})
+
+	t.Run("a write that fails again fails the install", func(t *testing.T) {
+		t.Parallel()
+		c := newReleaseClient(t)
+		c.conf.Releases = storage.Init(&lostUpdates{Driver: driver.NewMemory(), lose: 2})
+
+		_, err := c.Upgrade(context.Background(), project(), text, nil, false, nil)
+		require.Error(t, err, "the project is not Deployed over a revision that is not recorded")
+		assert.ErrorContains(t, err, "the API server went away")
+	})
 }

@@ -221,7 +221,12 @@ The rules for working with ProjectNamespace:
 - A ProjectNamespace can only be created in the main namespace of a project. It cannot be "nested" into an additional namespace or a foreign project.
 - The resulting name must be free. The request is rejected when a namespace with that name exists and is not a namespace of this project, when a project has that name, or when another ProjectNamespace already claims it (the ProjectNamespace `a-backend` of project `team` and the ProjectNamespace `backend` of project `team-a` both claim `team-a-backend`).
 - The request is also rejected when the ServiceAccounts of a namespace with the resulting name are still named among the subjects of a ClusterProjectRoleBinding, or of a ProjectRoleBinding of another project that the resulting name extends with a dash and a suffix (`team` for `team-a-backend` of project `team-a`). Remove these subjects from the binding first. A ProjectRoleBinding of the same project is no obstacle, and the ServiceAccounts it names get the rights back once the namespace is created again.
-- Deleting a ProjectNamespace deletes its namespace. Deleting the project deletes all of its namespaces.
+- Deleting a ProjectNamespace deletes its namespace.
+  Deleting the project deletes all of its namespaces.
+  If the template keeps the main namespace (a Namespace with the `projects.deckhouse.io/unmanaged` label or the `helm.sh/resource-policy: keep` annotation), or the template is deleted or no longer renders, deleting the project leaves the main namespace and the additional namespaces in place; in the second case the project gets the `NamespaceKept` event.
+  Such namespaces get the `projects.deckhouse.io/orphaned: kept` label.
+  A user allowed to delete or update such a namespace can delete it, or remove the `projects.deckhouse.io/project` label to make it a project of its own.
+  A namespace whose project was deleted bypassing the controller, for example after its finalizer was removed by hand, gets the `projects.deckhouse.io/orphaned: lost` label and raises the [`D8ProjectNamespaceLost`](/products/kubernetes-platform/documentation/v1/reference/alerts.html#multitenancy-manager-d8projectnamespacelost) alert.
 - A namespace with the resulting name that is not a namespace of this project is never taken into it, even when it appears after the ProjectNamespace was created. The ProjectNamespace then does not become ready, and deleting it leaves the namespace as it is.
 - A project can be deleted only by a user allowed to delete each of its namespaces (the `delete` verb on `namespaces`): the main namespace and every namespace labeled `projects.deckhouse.io/project: <project name>`. Otherwise the request is refused, and the refusal names the namespace the user may not delete. A namespace that does not exist is not checked. The identities the Project webhook skips (see [Who bypasses admission](#who-bypasses-admission)) delete projects without this check.
 
@@ -287,7 +292,11 @@ A namespace created directly (for example, `d8 k create ns my-app`) becomes a pr
 
 - the template is picked from what the namespace already carries: `secure` if it has the `security-scanning.deckhouse.io/enabled` label, `default` if it has `security.deckhouse.io/pod-policy` or `extended-monitoring.deckhouse.io/enabled`, and `simple` otherwise;
 - the project parameters are filled in from the current state of the namespace, so nothing inside it changes: the network policy stays unrestricted and the Pod Security Standard keeps the value the namespace already had;
-- from then on the project is the source of truth and is edited like any other project. The namespace of the project cannot be deleted directly: the request is refused with the `Manual modification is forbidden` message. To remove the environment, delete the Project: `d8 k delete project <NAME>` deletes the namespace with it and returns once the namespace is gone. Only a user allowed to delete the namespace can delete its Project (see [Additional project namespaces](#additional-project-namespaces)).
+- the project and the namespace get the `projects.deckhouse.io/managed-through-namespace: "true"` label.
+  While the label is there, the project can be managed through its namespace (see [Managing an adopted project through its namespace](#managing-an-adopted-project-through-its-namespace)).
+
+The main namespace of a project created after the update to Deckhouse Platform 1.78.5, or made for an existing namespace, is not part of the Helm release of the project.
+The controller marks such a project with the internal `projects.deckhouse.io/namespace-outside-release` annotation.
 
 Users can create a namespace directly only while the [`allowNamespacesWithoutProjects`](configuration.html#parameters-allownamespaceswithoutprojects) parameter is `true` (the default). With `false`, only cluster administrators (`system:masters`, `system:sudouser`), Deckhouse, the module controller and system components create namespaces directly (see [Who bypasses admission](#who-bypasses-admission)). Other users create a Project or a ProjectNamespace instead.
 
@@ -299,7 +308,8 @@ A namespace whose name is longer than 61 characters (the Project name limit) is 
 
 So that no namespace stays outside a project, the `d8-multitenancy-manager-namespace-adoption` ValidatingAdmissionPolicy refuses to create a namespace whose name is longer than 61 characters, starts with `upmeter-` or is `deckhouse`, and to put the `heritage: upmeter` label on a namespace.
 The policy works whatever `allowNamespacesWithoutProjects` says and lets through the users and groups listed for the `d8-multitenancy-manager-namespace-creation` policy in [Who bypasses admission](#who-bypasses-admission).
-A namespace that stays without a project for 10 minutes, for example while no replica of the module controller leads, raises the [`D8NamespaceNotAdopted`](/products/kubernetes-platform/documentation/v1/reference/alerts.html#multitenancy-manager-d8namespacenotadopted) alert.
+A namespace that stays without a project for 10 minutes after it is created and for 20 minutes after the latest start of a controller pod, for example while no replica of the module controller leads, raises the [`D8NamespaceNotAdopted`](/products/kubernetes-platform/documentation/v1/reference/alerts.html#multitenancy-manager-d8namespacenotadopted) alert.
+So the alert does not fire while the module is being updated.
 The controller pods export the metric of the alert, so the alert is not raised while none of the pods is `Ready`.
 
 The policy does not change the namespaces that exist already, so a namespace that was created before it, with one of these names or with the `heritage: upmeter` label, stays outside every project. To list the namespaces that belong to no project and are not system ones, run:
@@ -315,12 +325,22 @@ On adoption, a namespace that gets the `default` or `secure` template because of
 
 To change the profile later, set `podSecurityProfile` in the project. For a project on `simple`, first move it to `default` with `networkPolicy: NotRestricted`, `requiredRequests: false` and `extendedMonitoringEnabled: false`, so that nothing else changes.
 
-A namespace that already belongs to another Helm release (its `meta.helm.sh/release-name` annotation names a release other than the project's) is not taken over: the project gets the `HelmOwnership` condition with the name of the foreign release and retries, and the namespace is left as it is. Remove the foreign release or its ownership annotations to let the project proceed.
+A namespace that already belongs to another Helm release (its `meta.helm.sh/release-name` annotation names a release other than the project's) is adopted all the same.
+It stays out of the Helm release of the project, and its `app.kubernetes.io/managed-by` label and `meta.helm.sh/*` annotations stay as its creator set them.
+A project created by hand for such a namespace does not take it over.
+The project gets the `HelmOwnership` condition with the name of the foreign release and retries, and the namespace is left as it is.
+Remove the foreign release or its ownership annotations to let the project proceed.
+Once such a project has taken the namespace, a Helm release named on it no longer stops the project.
+A project created before Deckhouse Platform 1.78.5 keeps its namespace in its own Helm release and gets the `HelmOwnership` condition whenever another release is named on the namespace.
 
 Existing RoleBinding and AuthorizationRule objects inside the namespace keep working after adoption. The namespace Admin is **not** copied into `.spec.administrators` and does **not** become `d8:project:admin`: that role additionally manages ProjectRoleBinding resources, which is a wider contract than in-namespace Admin. To make the team lead a project administrator, a platform operator adds them to `.spec.administrators` or creates a ProjectRoleBinding. The namespace Admin role allows only `get`, `list` and `watch` on the Namespace object.
 
 The labels and annotations the module sets — `heritage`, `projects.deckhouse.io/*`, `quota.projects.deckhouse.io/vm`, `quota.projects.deckhouse.io/lb`, `security.deckhouse.io/pod-policy`, `extended-monitoring.deckhouse.io/enabled`, `security-scanning.deckhouse.io/enabled`, `app.kubernetes.io/managed-by`, `meta.helm.sh/*`, the node-selector and tolerations annotations — are changed through the Project and its template;
-any other label or annotation (`istio-injection`, a Pod Security label, a GitOps tracking annotation) can still be set directly on the Namespace by anyone whose RBAC allows it, and the controller does not touch it. The `spec` and finalizers of the Namespace, and its deletion, stay with the controller.
+any other label or annotation (`istio-injection`, a Pod Security label, a GitOps tracking annotation) can still be set directly on the Namespace by anyone whose RBAC allows it, and the controller does not touch it.
+The `spec` and finalizers of the Namespace, and its deletion, stay with the controller, except for a project managed through its namespace (see [Managing an adopted project through its namespace](#managing-an-adopted-project-through-its-namespace)).
+On the main namespace of a project made for an existing namespace or created after the update to Deckhouse Platform 1.78.5 (the `projects.deckhouse.io/namespace-outside-release` label), the `app.kubernetes.io/managed-by` label and the `meta.helm.sh/*` annotations are not keys of the module.
+They belong to whoever created the namespace and can be changed directly.
+The `helm.sh/resource-policy: keep` annotation stays on such a namespace.
 
 This includes the labels and annotations the namespace had before it became a project.
 Adoption does not copy them into the project, so the project release does not own them,
@@ -363,6 +383,34 @@ To change the template of such a project, set another template in `.spec.project
 {% alert level="warning" %}
 If the namespace already has an object of the same kind and name as one that the new template creates, for example the `isolated` NetworkPolicy, the project switches to `Error`, and the `ResourcesUpgraded` condition names the object. Delete or rename the object first.
 {% endalert %}
+
+### Managing an adopted project through its namespace
+
+A project that the module created for an existing namespace carries the `projects.deckhouse.io/managed-through-namespace: "true"` label. While the label is there, the tools that create and delete namespaces by themselves, for example, Argo CD or a CI pipeline, keep working with the namespace:
+
+- The namespace can be deleted directly by any user who is allowed to delete namespaces. The module then deletes the Project. A namespace created again under the same name becomes a new project.
+- The `security.deckhouse.io/pod-policy`, `extended-monitoring.deckhouse.io/enabled` and `security-scanning.deckhouse.io/enabled` labels and the `scheduler.alpha.kubernetes.io/node-selector` and `scheduler.alpha.kubernetes.io/defaultTolerations` annotations can be changed on the namespace. The module carries the change over to the template and parameters of the Project in the same way as when it created the project.
+- The other labels and annotations that the module sets cannot be changed directly.
+
+Only the module sets and removes the label.
+It removes the label permanently when the Project is changed by anyone other than the module or gets an additional namespace.
+From then on, the namespace can be changed and deleted only through the Project, like the namespace of any other project.
+The module notices such a change within seconds.
+A namespace deleted directly in that time still deletes the Project.
+
+Managing projects through their namespace is a temporary mechanism that goes away in Deckhouse Platform 1.79.
+Starting from this version, projects can be changed and deleted only through respective Project objects.
+Before updating to 1.79, change the tools to manage Project objects instead of namespaces, and use ProjectNamespace objects to manage additional namespaces.
+While namespaces of such projects are changed or deleted directly, the [`D8ProjectNamespacesManagedDirectly`](/products/kubernetes-platform/documentation/v1/reference/alerts.html#multitenancy-manager-d8projectnamespacesmanageddirectly) alert is raised.
+It resolves 24 hours after the last such change.
+
+The projects that the module created before Deckhouse Platform 1.78.5 do not have the label, and their namespaces are changed and deleted only through the Project.
+
+To list the projects that are managed through their namespaces, run:
+
+```bash
+d8 k get projects -l projects.deckhouse.io/managed-through-namespace=true
+```
 
 ## Standard project fields
 
@@ -1174,6 +1222,10 @@ Objects with the `projects.deckhouse.io/unmanaged` label:
 - are not tracked in the project status;
 - get the `projects.deckhouse.io/project` and `projects.deckhouse.io/project-template` labels, but **not** the `heritage: multitenancy-manager` label;
 - get the `helm.sh/resource-policy: keep` annotation, so the project release does not delete them.
+
+The main namespace of a project created before Deckhouse Platform 1.78.5 is an exception, as the Helm release of such a project holds it.
+It stays in the release as the template renders it, so a change of the template reaches it on the next upgrade, and a change made by hand to a field the template renders is reverted.
+It keeps the `helm.sh/resource-policy: keep` annotation and does not get the `heritage: multitenancy-manager` label.
 
 {% alert level="warning" %}
 After it is created, an `unmanaged` object does not depend on the template and must be managed manually.

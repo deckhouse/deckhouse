@@ -1,0 +1,53 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: project-delete-recreate
+spec:
+  description: >-
+    A namespace is deleted together with its Project and created again under the same name while the
+    Project is still being deleted, the way CI pipelines and GitOps tools recreate an environment.
+    The Project must finish deleting instead of waiting for the new namespace, and the new namespace
+    must become a project of its own. The window between the old namespace being gone and the
+    Project losing its finalizer is about 100 ms, so the case recreates the namespace in a tight loop
+    and repeats the attempt several times. Before the fix an attempt that hit the window left the
+    Project in Terminating for good and the new namespace without a project.
+  concurrent: false
+  timeouts:
+    exec: 15m
+  catch:
+    - description: Show the project and the namespace on failure
+      script:
+        content: |
+          kubectl get project e2e-mtm-recreate -o yaml || true
+          kubectl get ns e2e-mtm-recreate -o yaml || true
+    - description: Show the multitenancy-manager controller logs on failure
+      podLogs:
+        namespace: d8-multitenancy-manager
+        selector: app=multitenancy-manager
+        container: multitenancy-manager
+        tail: 300
+  steps:
+    - name: prerequisites
+      description: Make sure the multitenancy-manager module is enabled and converged
+      try:
+        - description: Ensure the multitenancy-manager module is Ready
+          script:
+            timeout: 20m
+            content: bash ../common/scripts/ensure-module.sh multitenancy-manager
+
+    - name: delete-and-recreate
+      description: Delete the Project and create its namespace again until the new namespace wins the race
+      try:
+        - description: Recreate the namespace while its Project is deleted, several times
+          script:
+            timeout: 14m
+            content: bash scripts/recreate.sh e2e-mtm-recreate 10
+
+    - name: cleanup
+      description: Delete the project with its namespace
+      try:
+        - description: Delete the e2e-mtm-recreate project
+          script:
+            timeout: 3m
+            content: |
+              kubectl delete project e2e-mtm-recreate --ignore-not-found --timeout=150s

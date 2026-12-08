@@ -124,7 +124,7 @@ func TestIsAdoptionCandidate(t *testing.T) {
 	}
 }
 
-func TestReconcile_HoldsOffYoungOrphanNamespace(t *testing.T) {
+func TestReconcile_AdoptsAYoungOrphanNamespaceAtOnce(t *testing.T) {
 	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
 		Name:              "team-a",
 		CreationTimestamp: metav1.Now(),
@@ -133,10 +133,10 @@ func TestReconcile_HoldsOffYoungOrphanNamespace(t *testing.T) {
 	r := newReconciler(t, ns)
 	res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: "team-a"}})
 	require.NoError(t, err)
-	assert.Greater(t, res.RequeueAfter, time.Duration(0))
+	assert.Zero(t, res.RequeueAfter)
 
-	err = r.client.Get(context.Background(), client.ObjectKey{Name: "team-a"}, new(v1alpha3.Project))
-	assert.True(t, apierrors.IsNotFound(err), "a young namespace must not be adopted yet")
+	require.NoError(t, r.client.Get(context.Background(), client.ObjectKey{Name: "team-a"}, new(v1alpha3.Project)),
+		"the adoption stamps nothing, so it does not wait for a Helm install")
 }
 
 func TestReconcile_AdoptsOrphanNamespace(t *testing.T) {
@@ -292,7 +292,7 @@ func TestRegisterMakesOneController(t *testing.T) {
 	mgr, err := ctrl.NewManager(&rest.Config{Host: "https://127.0.0.1:1"}, ctrl.Options{Scheme: scheme,
 		Metrics: metricsserver.Options{BindAddress: "0"}, HealthProbeBindAddress: "0"})
 	require.NoError(t, err)
-	require.NoError(t, Register(mgr, logr.Discard(), nil))
+	require.NoError(t, Register(mgr, logr.Discard(), nil, 0))
 
 	nothing := reconcile.Func(func(context.Context, reconcile.Request) (reconcile.Result, error) { return reconcile.Result{}, nil })
 	_, err = controller.New(controllerName, mgr, controller.Options{Reconciler: nothing})
