@@ -104,6 +104,16 @@ metadata:
   name: engine
 spec:
   nodeType: Static
+  systemType: DeckhouseEngine
+  fencing:
+    mode: Normal
+---
+apiVersion: deckhouse.io/v1
+kind: NodeGroup
+metadata:
+  name: legacy-engine
+spec:
+  nodeType: Static
   systemType: Immutable
   fencing:
     mode: Normal
@@ -161,20 +171,21 @@ var _ = Describe("Modules :: node-manager :: hooks :: fencing :: node_group_mode
 				"explicit-disabled": "Disabled",
 				"no-fencing":        "Disabled",
 				"engine":            "Normal",
+				"legacy-engine":     "Normal",
 				"explicit-mutable":  "Disabled",
 			}))
 		})
 
-		It("Must set the Engine flag for systemType Immutable only", func() {
+		It("Must recognize DeckhouseEngine and the legacy Immutable system type", func() {
 			Expect(f).To(ExecuteSuccessfully())
 
 			engines := map[string]bool{}
 			for name, ng := range f.ValuesGet("nodeManager.internal.fencing.nodeGroups").Map() {
 				engines[name] = ng.Get("engine").Bool()
 			}
-			Expect(engines).To(HaveLen(10))
+			Expect(engines).To(HaveLen(11))
 			for name, engine := range engines {
-				Expect(engine).To(Equal(name == "engine"), name)
+				Expect(engine).To(Equal(name == "engine" || name == "legacy-engine"), name)
 			}
 		})
 

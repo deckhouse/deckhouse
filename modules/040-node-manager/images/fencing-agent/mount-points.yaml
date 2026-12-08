@@ -1,3 +1,4 @@
 dirs:
+  - /dev/fencing
   - /var/run/fencing-agent
   - /etc/fencing/memberlist-key

@@ -37,6 +37,9 @@ const (
 	readInterval = 200 * time.Millisecond
 	// decisionTTL: a decision older than two reads does not let the agent feed.
 	decisionTTL = 2 * readInterval
+	// declareSuicideRetryInterval bounds a transient memberlist error after a
+	// witness has already been selected. The stop stays final while retries run.
+	declareSuicideRetryInterval = 500 * time.Millisecond
 )
 
 // witness is an answer SEE that is fresher by more than witnessFresherBy. It
@@ -93,21 +96,26 @@ type Engine struct {
 	final     bool
 	poll      *poll
 	witnesses []witness
+	// suicide is the witness for a DeclareSuicide that could not be sent yet.
+	// The feed stop is already final; retries only preserve the attestation path.
+	suicide *witness
 	// seeAnswers keep the time of each own answer SEE. Only a DeclareSuicide
 	// to one of them not older than ControlPlaneLostAfter is accepted.
 	seeAnswers map[seeAnswer]time.Time
 
-	pollTimer *time.Timer
+	pollTimer    *time.Timer
+	suicideTimer *time.Timer
 }
 
 // New makes an Engine. It does not decide until SetParams.
 func New(deps Deps, logger *log.Logger) *Engine {
 	return &Engine{
-		deps:       deps,
-		logger:     logger,
-		seeAnswers: make(map[seeAnswer]time.Time),
-		decided:    make(chan struct{}),
-		pollTimer:  stoppedTimer(),
+		deps:         deps,
+		logger:       logger,
+		seeAnswers:   make(map[seeAnswer]time.Time),
+		decided:      make(chan struct{}),
+		pollTimer:    stoppedTimer(),
+		suicideTimer: stoppedTimer(),
 	}
 }
 
@@ -153,6 +161,8 @@ func (e *Engine) Run(ctx context.Context) error {
 			event = func(now time.Time) { e.onMessage(msg, now) }
 		case <-e.pollTimer.C:
 			event = e.onPollTimer
+		case <-e.suicideTimer.C:
+			event = e.onSuicideRetry
 		}
 		e.handle(event)
 	}
@@ -328,10 +338,39 @@ func (e *Engine) declareSuicide(w witness) {
 	e.final = true
 	e.deps.Finalize()
 	if err := e.deps.Transport.Send(peer, domain.DeclareSuicide{PollID: w.pollID}); err != nil {
+		e.suicide = &w
+		e.suicideTimer.Reset(declareSuicideRetryInterval)
 		e.logger.Warn("send DeclareSuicide", "witness", w.peer, "poll_id", w.pollID, "error", err.Error())
 		return
 	}
 	e.logger.Warn("DeclareSuicide sent, the stop of the feed is final", "witness", w.peer, "poll_id", w.pollID,
+		"stopped_for", time.Since(e.stoppedAt).String())
+}
+
+// onSuicideRetry preserves the attestation path after a transient transport
+// error. The watchdog stop is already final, so a retry never resumes the feed.
+func (e *Engine) onSuicideRetry(_ time.Time) {
+	if e.suicide == nil {
+		return
+	}
+
+	w := *e.suicide
+	peer, ok := e.deps.Transport.Peer(w.peer)
+	if !ok {
+		e.suicideTimer.Reset(declareSuicideRetryInterval)
+
+		return
+	}
+
+	if err := e.deps.Transport.Send(peer, domain.DeclareSuicide{PollID: w.pollID}); err != nil {
+		e.suicideTimer.Reset(declareSuicideRetryInterval)
+		e.logger.Warn("retry DeclareSuicide", "witness", w.peer, "poll_id", w.pollID, "error", err.Error())
+
+		return
+	}
+
+	e.suicide = nil
+	e.logger.Warn("DeclareSuicide sent on retry, the stop of the feed is final", "witness", w.peer, "poll_id", w.pollID,
 		"stopped_for", time.Since(e.stoppedAt).String())
 }
 

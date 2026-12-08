@@ -12,9 +12,9 @@ spec:
   nodeGroups: [{{ $name | quote }}]
   bundles: ["*"]
   content: |
-    bb-sync-file /etc/udev/rules.d/60-watchdog.rules - <<"EOF"
-    KERNEL=="watchdog*", OWNER="64535", GROUP="root", MODE="0660"
-    EOF
+    # Fencing uses only softdog. The script gives the agent its own device node of softdog,
+    # so no udev rule changes the owner of the other watchdogs.
+    rm -f /etc/udev/rules.d/60-watchdog.rules
 
     bb-event-on 'nodegroup-watchdog-service-changed' '_nodegroup_watchdog_service'
     function _nodegroup_watchdog_service() {
@@ -42,25 +42,42 @@ spec:
     bb-sync-file /opt/deckhouse/bin/nodegroup-watchdog.sh - nodegroup-watchdog-service-changed <<-"EOF"
     #!/bin/bash
 
-    WD="/dev/watchdog"
+    # The agent opens only this device node. /dev/watchdog always leads to watchdog0, and
+    # watchdog0 can be a hardware watchdog: softdog gets the first free number when it loads.
+    # The pod mounts the directory, so it sees a new device node without a restart.
+    WD="/dev/fencing/watchdog"
 
-    ensure_dev() {
-      if [ -e "${WD}" ]; then
-        chown 64535:root "${WD}"
-        chmod 0660 "${WD}"
-        return 0
-      fi
-
-      local minor
-      minor=$(awk '/watchdog$/{print $1}' /proc/misc 2>/dev/null)
-      if [ -n "${minor}" ]; then
-        mknod "${WD}" c 10 "${minor}"
-        chown 64535:root "${WD}"
-        chmod 0660 "${WD}"
-        return 0
-      fi
+    # softdog_dev prints the device number of softdog as "major:minor".
+    softdog_dev() {
+      local dir
+      for dir in /sys/class/watchdog/watchdog*; do
+        if [ "$(cat "${dir}/identity" 2>/dev/null)" = "Software Watchdog" ]; then
+          cat "${dir}/dev"
+          return 0
+        fi
+      done
 
       return 1
+    }
+
+    # ensure_dev makes WD the device node of softdog. It does not touch the other watchdogs.
+    ensure_dev() {
+      local dev major minor
+      dev=$(softdog_dev) || return 1
+      major=${dev%%:*}
+      minor=${dev##*:}
+
+      mkdir -p "$(dirname "${WD}")"
+
+      # A device node with another number is left from softdog that was loaded before.
+      if [ ! -c "${WD}" ] || [ "$(stat -c '%t:%T' "${WD}")" != "$(printf '%x:%x' "${major}" "${minor}")" ]; then
+        rm -f "${WD}.new"
+        mknod "${WD}.new" c "${major}" "${minor}" || return 1
+        mv -f "${WD}.new" "${WD}"
+      fi
+
+      chown 64535:root "${WD}"
+      chmod 0660 "${WD}"
     }
 
     start_wd() {
@@ -71,7 +88,7 @@ spec:
         # The soft_panic value cannot be read from sysfs, so an idle module always reloads.
         rmmod softdog || { echo "ERROR: cannot unload softdog" >&2; exit 1; }
       elif [ -n "${refs}" ]; then
-        ensure_dev
+        ensure_dev || { echo "ERROR: softdog is loaded, but /sys/class/watchdog has no softdog" >&2; exit 1; }
         echo "softdog is in use, keeping the loaded module"
         return 0
       fi
@@ -79,25 +96,30 @@ spec:
       modprobe softdog soft_panic=1
 
       local retries=0
-      while [ ! -e "${WD}" ] && [ "${retries}" -lt 10 ]; do
+      until ensure_dev; do
+        if [ "${retries}" -ge 10 ]; then
+          echo "ERROR: /sys/class/watchdog has no softdog after modprobe softdog" >&2
+          exit 1
+        fi
         sleep 0.5
         retries=$((retries + 1))
       done
-
-      if ! ensure_dev; then
-        echo "ERROR: ${WD} was not created after modprobe softdog" >&2
-        exit 1
-      fi
     }
 
     stop_wd() {
-      while [[ $(lsof "${WD}" 2>/dev/null | tail -n +2 | wc -l) -ge 1 ]]; do
-        fuser "${WD}" -k -TERM
-        sleep 1
-      done
+      # Only the processes that hold WD stop. The holders of the other watchdogs continue.
+      local dev major minor
+      dev=$(softdog_dev) || return 0
+      major=${dev%%:*}
+      minor=${dev##*:}
+      if [ -c "${WD}" ] && [ "$(stat -c '%t:%T' "${WD}")" = "$(printf '%x:%x' "${major}" "${minor}")" ]; then
+        while fuser -s "${WD}"; do
+          fuser -s -k -TERM "${WD}"
+          sleep 1
+        done
+      fi
       rmmod softdog
     }
-
 
     case "$1" in
         start)
@@ -114,6 +136,10 @@ spec:
     EOF
 
     chmod +x /opt/deckhouse/bin/nodegroup-watchdog.sh
+    # Configure the driver before publishing its device, including on an
+    # unchanged pass after an external module reload. The delayed service
+    # event may run later; an in-use module is kept by start_wd.
+    /opt/deckhouse/bin/nodegroup-watchdog.sh start
   {{- end }}
 {{- end }}
 {{- end }}

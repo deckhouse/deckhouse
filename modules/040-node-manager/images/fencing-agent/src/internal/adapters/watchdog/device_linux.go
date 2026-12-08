@@ -28,6 +28,8 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/deckhouse/deckhouse/pkg/log"
+
+	"fencing-agent/internal/domain"
 )
 
 const (
@@ -69,10 +71,19 @@ type device struct {
 	fallbackOnce sync.Once
 }
 
-// Open opens the watchdog device and reads its capabilities. The open starts
-// the timer of an inactive device. The caller owns the returned Device and
-// must MagicClose it to disarm.
+// Open opens the watchdog device and reads its capabilities. It opens only
+// softdog: sysfs must show softdog at the device number before the open. The
+// open starts the timer of an inactive device. The caller owns the returned
+// Device and must MagicClose it to disarm.
 func Open(path string, logger *log.Logger) (Device, error) {
+	return openIn(sysfsClassWatchdog, path, logger)
+}
+
+func openIn(root, path string, logger *log.Logger) (Device, error) {
+	if err := checkSoftdogIn(root, path); err != nil {
+		return nil, err
+	}
+
 	file, err := os.OpenFile(path, os.O_WRONLY, 0)
 	if err != nil {
 		return nil, fmt.Errorf("open watchdog device %q: %w", path, err)
@@ -81,6 +92,9 @@ func Open(path string, logger *log.Logger) (Device, error) {
 	d := &device{path: path, logger: logger, file: file}
 
 	caps, err := d.readSupport()
+	if err == nil && caps.Identity != domain.SoftdogIdentity {
+		err = fmt.Errorf("%w: the driver of %s is %q, not softdog", domain.ErrWatchdogStale, path, caps.Identity)
+	}
 	if err != nil {
 		// The open already armed the device, so disarm before reporting: a failed
 		// capability read must not cost the Node a panic.

@@ -26,7 +26,6 @@ set -eu
 # shellcheck disable=SC2034 # used by the steps that source this file
 AGENT_NAMESPACE=d8-cloud-instance-manager
 STATE_DIR="${TMPDIR:-/tmp}/fencing-agent-engine-${NAMESPACE}"
-WATCHDOG_SYSFS=/sys/class/watchdog/watchdog0
 mkdir -p "${STATE_DIR}"
 
 # group_nodes lists the Ready nodes of the group under test, one per line.
@@ -82,7 +81,7 @@ on_node() {
 }
 
 node_read() {
-  on_node "$1" cat "$2" | tr -d '[:space:]'
+  on_node "$1" cat "$2" | tr -d '\r\n'
 }
 
 # expect_eq <what> <got> <want>
@@ -116,8 +115,23 @@ profile_timeout_seconds() {
   duration_seconds "${timeout}"
 }
 
+watchdog_sysfs() {
+  on_node "$1" sh -c 'for dir in /sys/class/watchdog/watchdog*; do
+    if [ "$(cat "$dir/identity" 2>/dev/null)" = "Software Watchdog" ]; then
+      printf "%s\n" "$dir"
+      exit 0
+    fi
+  done
+  exit 1'
+}
+
+watchdog_read() {
+  dir=$(watchdog_sysfs "$1") || return 1
+  node_read "$1" "${dir}/$2"
+}
+
 watchdog_state() {
-  node_read "$1" "${WATCHDOG_SYSFS}/state"
+  watchdog_read "$1" state
 }
 
 # node_event_count <node> <reason> counts the agent's Events of that reason.

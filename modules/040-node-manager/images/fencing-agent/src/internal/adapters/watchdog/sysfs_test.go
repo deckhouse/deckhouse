@@ -18,10 +18,14 @@ package watchdog
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+
+	"fencing-agent/internal/domain"
 )
 
 // A cdev number, as /dev/watchdog1 would have, unlike the misc number of the
@@ -31,7 +35,9 @@ const (
 	testMinor = 1
 )
 
-func fakeSysfsEntry(t *testing.T, root, name, deviceNumber, nowayoutValue string) {
+// fakeWatchdog creates the sysfs entry of a watchdog with this device number
+// and identity.
+func fakeWatchdog(t *testing.T, root, name, deviceNumber, identity string) {
 	t.Helper()
 
 	dir := filepath.Join(root, name)
@@ -39,15 +45,24 @@ func fakeSysfsEntry(t *testing.T, root, name, deviceNumber, nowayoutValue string
 		t.Fatalf("create sysfs entry: %v", err)
 	}
 
-	if err := os.WriteFile(filepath.Join(dir, "dev"), []byte(deviceNumber+"\n"), 0o644); err != nil {
-		t.Fatalf("write dev: %v", err)
+	for attr, value := range map[string]string{"dev": deviceNumber, "identity": identity} {
+		if err := os.WriteFile(filepath.Join(dir, attr), []byte(value+"\n"), 0o644); err != nil {
+			t.Fatalf("write %s: %v", attr, err)
+		}
 	}
+}
+
+// fakeSysfsEntry creates the sysfs entry of a softdog.
+func fakeSysfsEntry(t *testing.T, root, name, deviceNumber, nowayoutValue string) {
+	t.Helper()
+
+	fakeWatchdog(t, root, name, deviceNumber, domain.SoftdogIdentity)
 
 	if nowayoutValue == "" {
 		return
 	}
 
-	if err := os.WriteFile(filepath.Join(dir, "nowayout"), []byte(nowayoutValue+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, name, "nowayout"), []byte(nowayoutValue+"\n"), 0o644); err != nil {
 		t.Fatalf("write nowayout: %v", err)
 	}
 }
@@ -57,7 +72,11 @@ func TestNowayoutReadsTheEntryMatchingTheDeviceNumber(t *testing.T) {
 
 	// Only the device number identifies the entry, so the decoy must not be read.
 	fakeSysfsEntry(t, root, "watchdog7", "251:1", "0")
-	fakeSysfsEntry(t, root, "watchdog3", "251:0", "1")
+	fakeWatchdog(t, root, "watchdog3", "251:0", "iTCO_wdt")
+
+	if err := os.WriteFile(filepath.Join(root, "watchdog3", "nowayout"), []byte("1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	blocked, err := nowayoutIn(root, testMajor, testMinor)
 	if err != nil {
@@ -181,5 +200,104 @@ func TestActiveReadsTheState(t *testing.T) {
 				t.Fatalf("activeIn = %t, %v; want %t, error %t", active, err, tt.active, tt.err)
 			}
 		})
+	}
+}
+
+// softdogAndHardware are the two orders of loading: softdog after a hardware
+// watchdog, and softdog before it.
+var softdogAndHardware = []struct {
+	name              string
+	softdog, hardware string
+	softdogNumber     uint32
+	hardwareNumber    uint32
+}{
+	{name: "hardware watchdog first", softdog: "watchdog1", hardware: "watchdog0", softdogNumber: 1, hardwareNumber: 0},
+	{name: "softdog first", softdog: "watchdog0", hardware: "watchdog1", softdogNumber: 0, hardwareNumber: 1},
+}
+
+func fakeSoftdogAndHardware(t *testing.T, softdog, hardware string, softdogNumber, hardwareNumber uint32) string {
+	t.Helper()
+
+	root := t.TempDir()
+	fakeWatchdog(t, root, hardware, fmt.Sprintf("251:%d", hardwareNumber), "iTCO_wdt")
+	fakeSysfsEntry(t, root, softdog, fmt.Sprintf("251:%d", softdogNumber), "0")
+
+	return root
+}
+
+// The agent finds softdog by its identity, not by its number, and refuses the
+// hardware watchdog.
+func TestOnlySoftdogIsAccepted(t *testing.T) {
+	for _, tt := range softdogAndHardware {
+		t.Run(tt.name, func(t *testing.T) {
+			root := fakeSoftdogAndHardware(t, tt.softdog, tt.hardware, tt.softdogNumber, tt.hardwareNumber)
+
+			dir, err := softdogDirIn(root, testMajor, tt.softdogNumber)
+			if err != nil || filepath.Base(dir) != tt.softdog {
+				t.Fatalf("softdogDirIn(softdog) = %q, %v; want %s", dir, err, tt.softdog)
+			}
+
+			// A device in the pod with the number of the hardware watchdog is a
+			// stale device: softdog is loaded with another number.
+			if _, err := softdogDirIn(root, testMajor, tt.hardwareNumber); !errors.Is(err, domain.ErrWatchdogStale) {
+				t.Errorf("softdogDirIn(hardware) = %v, want ErrWatchdogStale", err)
+			}
+
+			if _, err := activeIn(root, testMajor, tt.hardwareNumber); err == nil {
+				t.Error("activeIn read the state of the hardware watchdog")
+			}
+
+			if _, err := nowayoutIn(root, testMajor, tt.hardwareNumber); err == nil {
+				t.Error("nowayoutIn read nowayout of the hardware watchdog")
+			}
+		})
+	}
+}
+
+// /dev/watchdog always leads to watchdog0, so a restart of the agent does not
+// change it: a hardware watchdog0 is a missing softdog, not a stale device.
+func TestLegacyDeviceOfAHardwareWatchdogIsAMissingSoftdog(t *testing.T) {
+	root := fakeSoftdogAndHardware(t, "watchdog1", "watchdog0", 1, 0)
+
+	_, err := softdogDirIn(root, miscMajor, legacyWatchdogMinor)
+	if !errors.Is(err, fs.ErrNotExist) || errors.Is(err, domain.ErrWatchdogStale) {
+		t.Fatalf("softdogDirIn(/dev/watchdog) = %v, want a missing device", err)
+	}
+}
+
+// Without softdog a restart of the agent does not help: the device is missing.
+func TestHardwareWatchdogWithoutSoftdogIsAMissingSoftdog(t *testing.T) {
+	root := t.TempDir()
+	fakeWatchdog(t, root, "watchdog0", "251:0", "iTCO_wdt")
+
+	_, err := softdogDirIn(root, testMajor, 0)
+	if !errors.Is(err, fs.ErrNotExist) || errors.Is(err, domain.ErrWatchdogStale) {
+		t.Fatalf("softdogDirIn = %v, want a missing device", err)
+	}
+}
+
+func TestDevicesListsEveryWatchdog(t *testing.T) {
+	root := fakeSoftdogAndHardware(t, "watchdog1", "watchdog0", 1, 0)
+
+	devices, err := devicesIn(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := []Info{
+		{Name: "watchdog0", Identity: "iTCO_wdt"},
+		{Name: "watchdog1", Identity: domain.SoftdogIdentity, Nowayout: "0"},
+	}
+	if !slices.Equal(devices, want) {
+		t.Fatalf("devicesIn = %+v, want %+v", devices, want)
+	}
+
+	if devices[0].Softdog() || !devices[1].Softdog() {
+		t.Fatalf("Softdog() is wrong: %+v", devices)
+	}
+
+	none, err := devicesIn(filepath.Join(root, "absent"))
+	if err != nil || len(none) != 0 {
+		t.Fatalf("devicesIn without the class directory = %v, %v; want no device", none, err)
 	}
 }

@@ -52,7 +52,9 @@ nodeGroups:
 	It("loads softdog with soft_panic=1 and gives the device to uid 64535 on every fenced group", func() {
 		for _, name := range []string{"slow", "normal", "critical"} {
 			content := softdog(name)
-			Expect(content).To(ContainSubstring(`KERNEL=="watchdog*", OWNER="64535", GROUP="root", MODE="0660"`), name)
+			Expect(content).NotTo(ContainSubstring(`KERNEL=="watchdog*"`), name)
+			Expect(content).To(ContainSubstring(`WD="/dev/fencing/watchdog"`), name)
+			Expect(content).To(ContainSubstring(`"Software Watchdog"`), name)
 			Expect(content).To(ContainSubstring("modprobe softdog soft_panic=1"), name)
 			Expect(content).To(ContainSubstring("mknod"), name)
 			Expect(content).To(ContainSubstring(`chown 64535:root "${WD}"`), name)

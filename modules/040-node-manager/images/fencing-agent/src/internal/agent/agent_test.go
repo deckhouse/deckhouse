@@ -48,6 +48,7 @@ import (
 	"fencing-agent/internal/adapters/metrics"
 	"fencing-agent/internal/adapters/nodestatus"
 	"fencing-agent/internal/adapters/proxyclient"
+	wdadapter "fencing-agent/internal/adapters/watchdog"
 	"fencing-agent/internal/config"
 	"fencing-agent/internal/controllers/localapi"
 	"fencing-agent/internal/domain"
@@ -198,7 +199,7 @@ func (n *fakeNetwork) Leave() {
 
 type fakeStatus struct {
 	j *journal
-	// legacyErr is the error of RemoveLegacyLabels.
+	// legacyErr is the error of RemoveLegacyMetadata.
 	legacyErr error
 	// writeErr is the error of WriteCondition.
 	writeErr error
@@ -225,7 +226,7 @@ func (s fakeStatus) WriteCondition(_ context.Context, reason domain.Reason, _ st
 	return nil
 }
 
-func (s fakeStatus) RemoveLegacyLabels(context.Context) error {
+func (s fakeStatus) RemoveLegacyMetadata(context.Context) error {
 	if s.legacyErr != nil {
 		return s.legacyErr
 	}
@@ -399,7 +400,10 @@ func newTestAgent(t *testing.T) *testAgent {
 		metrics:  nopMetrics{},
 		nowayout: func() (bool, error) { return false, nil },
 		active:   func() (bool, error) { return false, nil },
-		readyz:   func(context.Context) error { return errors.New("not ready") },
+		watchdogs: func() ([]wdadapter.Info, error) {
+			return []wdadapter.Info{{Name: "watchdog0", Identity: "iTCO_wdt"}, {Name: "watchdog1", Identity: "Software Watchdog"}}, nil
+		},
+		readyz: func(context.Context) error { return errors.New("not ready") },
 		decide: func(d decision.Deps) Engine {
 			ta.engine.deps = d
 
@@ -1018,6 +1022,7 @@ func TestReady(t *testing.T) {
 		{"invalid key", domain.ReasonInvalidKey, true, compatible, 1, false},
 		{"kernel.panic mismatch", domain.ReasonKernelPanicMismatch, true, compatible, 1, true},
 		{"no watchdog device", domain.ReasonWatchdogDeviceMissing, true, compatible, 1, true},
+		{"another process holds softdog", domain.ReasonWatchdogDeviceBusy, true, compatible, 1, true},
 		{"maintenance", domain.ReasonMaintenance, true, compatible, 1, true},
 		{"single node", domain.ReasonNoEvacuationTarget, true, nil, 0, true},
 		{"disabled group", domain.ReasonGroupDisabled, true, compatible, 1, true},

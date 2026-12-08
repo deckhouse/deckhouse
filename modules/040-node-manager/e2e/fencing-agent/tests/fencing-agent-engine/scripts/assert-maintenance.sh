@@ -27,11 +27,11 @@ condition_is() {
   expect_eq "${node}: condition Fencing status" "$(node_condition "${node}" status)" "$1" &&
     expect_eq "${node}: condition Fencing reason" "$(node_condition "${node}" reason)" "$2"
 }
-reported() { [ "$(node_event_count "${node}" WatchdogDisarmed)" -ge 1 ]; }
+reported() { [ "$(node_event_count "${node}" Maintenance)" -ge 1 ]; }
 
 kubectl annotate node "${node}" node-manager.deckhouse.io/fencing-disable= --overwrite
 retry 120 "watchdog disarmed for maintenance" disarmed
-retry 60 "WatchdogDisarmed Event" reported
+retry 60 "Maintenance Event" reported
 retry 120 "condition Fencing is False/Maintenance" condition_is False Maintenance
 
 # Longer than any profile timeout: a disarm the kernel ignored would show here.

@@ -123,22 +123,28 @@ func patchCount(client *fake.Clientset, subresource string) int {
 	return n
 }
 
-func TestRemoveLegacyLabels(t *testing.T) {
-	w, client, _ := newWriter(t, node1())
+func TestRemoveLegacyMetadata(t *testing.T) {
+	node := node1()
+	node.Annotations = map[string]string{legacyHardwareWatchdogAnnotation: "true", "keep": "me"}
+	w, client, _ := newWriter(t, node)
 
-	if err := w.RemoveLegacyLabels(context.Background()); err != nil {
+	if err := w.RemoveLegacyMetadata(context.Background()); err != nil {
 		t.Fatalf("remove legacy labels: %v", err)
 	}
 
 	if labels := getNode(t, client).Labels; len(labels) != 1 || labels["keep"] != "me" {
 		t.Errorf("labels are %v, want only keep=me", labels)
 	}
+
+	if annotations := getNode(t, client).Annotations; len(annotations) != 1 || annotations["keep"] != "me" {
+		t.Errorf("annotations are %v, want only keep=me", annotations)
+	}
 }
 
-func TestLegacyLabelsAreRemovedOnce(t *testing.T) {
+func TestLegacyMetadataIsRemovedOnce(t *testing.T) {
 	w, client, _ := newWriter(t, node1())
 
-	if err := w.RemoveLegacyLabels(context.Background()); err != nil {
+	if err := w.RemoveLegacyMetadata(context.Background()); err != nil {
 		t.Fatalf("remove legacy labels: %v", err)
 	}
 
@@ -157,7 +163,7 @@ func TestLegacyLabelsAreRemovedOnce(t *testing.T) {
 	}
 
 	want := []string{
-		`{"metadata":{"labels":{"node-manager.deckhouse.io/fencing-enabled":null,"node-manager.deckhouse.io/fencing-mode":null}}}`,
+		`{"metadata":{"annotations":{"` + legacyHardwareWatchdogAnnotation + `":null},"labels":{"node-manager.deckhouse.io/fencing-enabled":null,"node-manager.deckhouse.io/fencing-mode":null}}}`,
 		`{"metadata":{"annotations":{"` + ProfileAnnotation + `":"slow"}}}`,
 	}
 	if !slices.Equal(patches, want) {
@@ -270,12 +276,14 @@ func TestEventsOnReasonChangeOnly(t *testing.T) {
 	w.SetCondition(domain.ReasonArmed, "watchdog is armed")
 	w.SetCondition(domain.ReasonKernelPanicMismatch, "kernel.panic is 10")
 	w.SetCondition(domain.ReasonWatchdogDeviceMissing, "no device")
+	w.SetCondition(domain.ReasonWatchdogDeviceBusy, "held by systemd")
 
 	want := []recordedEvent{
 		{"Normal", "WaitingForControlPlane", "WaitingForControlPlane"},
 		{"Normal", "Armed", "watchdog is armed"},
 		{"Warning", "KernelPanicMismatch", "kernel.panic is 10"},
 		{"Warning", "WatchdogDeviceMissing", "no device"},
+		{"Warning", "WatchdogDeviceBusy", "held by systemd"},
 	}
 
 	if len(events.events) != len(want) {
@@ -366,7 +374,7 @@ func TestSettersDoNotBlockWhileTheAPIFails(t *testing.T) {
 
 // The start of the agent removes the 1.0 labels before the arm. An API server
 // that accepts the request and does not answer must not stop the start.
-func TestRemoveLegacyLabelsHasATimeout(t *testing.T) {
+func TestRemoveLegacyMetadataHasATimeout(t *testing.T) {
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		<-release
@@ -385,12 +393,12 @@ func TestRemoveLegacyLabelsHasATimeout(t *testing.T) {
 	w := New(client, nodeName, &fakeEvents{}, metrics.New(nodeName), log.NewNop())
 
 	start := time.Now()
-	if err := w.RemoveLegacyLabels(context.Background()); err == nil {
-		t.Fatal("RemoveLegacyLabels returned nil without an answer of the API server")
+	if err := w.RemoveLegacyMetadata(context.Background()); err == nil {
+		t.Fatal("RemoveLegacyMetadata returned nil without an answer of the API server")
 	}
 
 	if d := time.Since(start); d > 5*writeTimeout {
-		t.Fatalf("RemoveLegacyLabels returned after %v, want about %v", d, writeTimeout)
+		t.Fatalf("RemoveLegacyMetadata returned after %v, want about %v", d, writeTimeout)
 	}
 }
 

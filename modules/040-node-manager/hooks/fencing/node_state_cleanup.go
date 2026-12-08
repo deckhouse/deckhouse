@@ -38,10 +38,11 @@ const (
 	agentPodsLeftSnapshot = "fencing_agent_pods_left"
 )
 
-// nodeStateAnnotations are the annotations that the agent writes on its Node.
+// nodeStateAnnotations belong to current or earlier agent versions.
 var nodeStateAnnotations = []string{
 	"node-manager.deckhouse.io/fencing-profile",
 	"node-manager.deckhouse.io/fencing-cp-source",
+	"node-manager.deckhouse.io/fencing-hardware-watchdog",
 }
 
 // fencingNodeState tells which state of the agent is on a Node.

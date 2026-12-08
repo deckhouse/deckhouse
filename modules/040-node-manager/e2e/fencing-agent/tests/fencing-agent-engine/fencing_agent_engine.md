@@ -9,7 +9,7 @@ On an Engine node neither bashible nor the `enable-watchdog-for-nodegroup-<ng>.s
 | What | Mutable node | Engine node |
 | ---- | ------------ | ----------- |
 | `softdog` | `modprobe softdog soft_panic=1` | built into the kernel, `softdog.soft_panic=1` on the UKI cmdline |
-| `/dev/watchdog` owned by uid 64535, mode 0660 | udev rule written by bashible | udev rule shipped in the rootfs |
+| Device node of softdog owned by uid 64535, mode 0660 | `/dev/fencing/watchdog`, made by the NodeGroupConfiguration script for the watchdog with the identity `Software Watchdog` | `/dev/watchdogN`, found by identity in sysfs; permissions come from the rootfs udev rules |
 | Watchdog timeout | fencing-agent, `WDIOC_SETTIMEOUT` with the FencingSLAProfile timeout | the same — a built-in softdog cannot take `soft_margin` any other way |
 | `kernel.panic=0` for a fenced group | `041_configure_sysctl_tuner.sh` | node-controller publishes it in NodeConfig `spec.kernel.sysctl`, nodelet applies it |
 
@@ -35,11 +35,11 @@ The test checks every row on the live nodes, then checks that the planned paths 
 | ---- | ---- | ----------- |
 | 1 | `preflight` | The group is `Immutable`, has Ready nodes and no `spec.fencing`; records every node's `bootID` and the number of other fenced groups |
 | 2 | `deploy-probe` | Deploys an unprivileged probe DaemonSet on the group (restricted Pod Security Standard) |
-| 3 | `assert-baseline` | NodeConfig and the node have `kernel.panic=10`; `watchdog0` is `Software Watchdog`, `nowayout=0`, `inactive`; `/proc/cmdline` has `softdog.soft_panic=1` |
+| 3 | `assert-baseline` | NodeConfig and the node have `kernel.panic=10`; the device with identity `Software Watchdog`, `nowayout=0`, `inactive`; `/proc/cmdline` has `softdog.soft_panic=1` |
 | 4 | `enable-fencing` | Sets `spec.fencing.mode: Critical`; cleanup always removes it and the maintenance annotation |
-| 5 | `wait-for-agents` | `fencing-agent-<group>` is ready (the agent opened `/dev/watchdog` as uid 64535); every node has the condition `Fencing` `True`/`Armed`, the annotations `fencing-profile=critical` and `fencing-cp-source` (`proxy` or `self`), and no `fencing-enabled` or `fencing-mode` label of fencing 1.0 |
-| 6 | `assert-fenced` | NodeConfig and the node have `kernel.panic=0`; `watchdog0` is `active` with the timeout of the group's FencingSLAProfile; a `WatchdogArmed` Event per node |
-| 7 | `assert-maintenance` | `node-manager.deckhouse.io/fencing-disable` on one node disarms the watchdog (`inactive`, `WatchdogDisarmed` Event); the condition `Fencing` is `False`/`Maintenance`; after the profile timeout the node is still on the same boot; removing the annotation re-arms it and the condition is `True`/`Armed` |
+| 5 | `wait-for-agents` | `fencing-agent-<group>` is ready (the agent opened the selected softdog device as uid 64535); every node has the condition `Fencing` `True`/`Armed`, the annotations `fencing-profile=critical` and `fencing-cp-source` (`proxy` or `self`), and no `fencing-enabled` or `fencing-mode` label of fencing 1.0 |
+| 6 | `assert-fenced` | NodeConfig and the node have `kernel.panic=0`; the selected softdog is `active` with the timeout of the group's FencingSLAProfile; an `Armed` Event per node |
+| 7 | `assert-maintenance` | `node-manager.deckhouse.io/fencing-disable` on one node disarms the watchdog (`inactive`, `Maintenance` Event); the condition `Fencing` is `False`/`Maintenance`; after the profile timeout the node is still on the same boot; removing the annotation re-arms it and the condition is `True`/`Armed` |
 | 8 | `restart-agents` | Deletes every agent pod of the group at once; the new agents re-arm and no node is reset |
 | 9 | `disable-fencing` | Removes `spec.fencing`; the condition `Fencing` is `False`/`GroupDisabled` and the annotation `fencing-profile` is `disabled` while another group is fenced, or the DaemonSet, the condition and the annotations are gone when no group is |
 | 10 | `assert-unfenced` | NodeConfig and the node are back to `kernel.panic=10`, the watchdog is `inactive`, no node was reset |

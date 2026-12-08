@@ -76,6 +76,47 @@ spec:
         node.deckhouse.io/group: {{ $name | quote }}
       automountServiceAccountToken: true
       serviceAccountName: fencing-agent
+      {{- if $ng.engine }}
+      # Engine does not run NodeGroupConfiguration. Prepare only these runtime
+      # paths before starting the agent as uid 64535; never open a watchdog here.
+      initContainers:
+        - name: prepare-engine-runtime
+          image: {{ include "helm_lib_module_image" (list $ctx "fencingAgent") }}
+          command: ["/prepare-engine"]
+          {{- if $armed }}
+          args: ["--watchdog"]
+          {{- end }}
+          securityContext:
+            runAsUser: 0
+            runAsNonRoot: false
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+              add:
+                - CHOWN
+                - FOWNER
+                - DAC_OVERRIDE
+                {{- if $armed }}
+                - MKNOD
+                {{- end }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 20Mi
+            limits:
+              memory: 64Mi
+          volumeMounts:
+            - name: socket
+              mountPath: /var/run/fencing-agent
+            {{- if $armed }}
+            - name: watchdog
+              mountPath: /dev/fencing
+            - name: watchdog-sysfs
+              mountPath: /sys
+              readOnly: true
+            {{- end }}
+      {{- end }}
       containers:
         - name: fencing-agent
           securityContext:
@@ -101,7 +142,7 @@ spec:
             - name: LOG_LEVEL
               value: info
             - name: WATCHDOG_DEVICE
-              value: /dev/watchdog
+              value: /dev/fencing/watchdog
             - name: API_SOCKET_PATH
               value: /var/run/fencing-agent/fencing-agent.sock
             - name: HEALTH_PROBE_BIND_ADDRESS
@@ -143,9 +184,14 @@ spec:
             limits:
               memory: 256Mi
           volumeMounts:
+            {{- if $ng.engine }}
+            - name: watchdog-sysfs
+              mountPath: /sys
+              readOnly: true
+            {{- end }}
             {{- if $armed }}
             - name: watchdog
-              mountPath: /dev/watchdog
+              mountPath: /dev/fencing
             {{- end }}
             - name: socket
               mountPath: /var/run/fencing-agent
@@ -198,11 +244,22 @@ spec:
               {{- include "helm_lib_container_kube_rbac_proxy_resources" $ctx | nindent 14 }}
       terminationGracePeriodSeconds: 10
       volumes:
+        {{- if $ng.engine }}
+        # sysfs class entries link into /sys/devices, so mount the complete tree
+        # read-only rather than mounting only /sys/class/watchdog.
+        - name: watchdog-sysfs
+          hostPath:
+            path: /sys
+            type: Directory
+        {{- end }}
         {{- if $armed }}
+        {{- /* NodeGroupConfiguration or the Engine init container publishes softdog here. */}}
+        {{- /* The pod does not wait for the device: the agent sees the device node when the script */}}
+        {{- /* makes it. Engine prepares the same directory without bashible. */}}
         - name: watchdog
           hostPath:
-            path: /dev/watchdog
-            type: CharDevice
+            path: /dev/fencing
+            type: DirectoryOrCreate
         {{- end }}
         - name: socket
           hostPath:

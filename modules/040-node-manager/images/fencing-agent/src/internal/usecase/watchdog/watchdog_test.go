@@ -89,7 +89,9 @@ func (j *journal) index(entry string, from int) int {
 }
 
 type fakeDevice struct {
-	j            *journal
+	j *journal
+	// identity is the identity of the driver. Empty is softdog.
+	identity     string
 	noSetTimeout bool
 	noMagic      bool
 	// accepted returns the timeout that the driver keeps after WDIOC_SETTIMEOUT.
@@ -101,7 +103,14 @@ type fakeDevice struct {
 	keepAliveErr error
 }
 
-func (d *fakeDevice) Identity() string          { return "Software Watchdog" }
+func (d *fakeDevice) Identity() string {
+	if d.identity == "" {
+		return domain.SoftdogIdentity
+	}
+
+	return d.identity
+}
+
 func (d *fakeDevice) SetTimeoutSupported() bool { return !d.noSetTimeout }
 func (d *fakeDevice) MagicCloseSupported() bool { return !d.noMagic }
 
@@ -388,6 +397,13 @@ func TestDoesNotArmWhileAConditionIsFalse(t *testing.T) {
 			message: "no fresh decision",
 		},
 		{
+			name:    "the driver is not softdog",
+			prepare: func(h *harness) { h.device.identity = "iTCO_wdt" },
+			reason:  domain.ReasonWatchdogDeviceMissing,
+			message: "not softdog",
+			opened:  true,
+		},
+		{
 			name: "the driver keeps another timeout",
 			prepare: func(h *harness) {
 				h.device.accepted = func(time.Duration) time.Duration { return 60 * time.Second }
@@ -408,6 +424,13 @@ func TestDoesNotArmWhileAConditionIsFalse(t *testing.T) {
 			prepare: func(h *harness) { h.device.noMagic = true },
 			reason:  domain.ReasonWatchdogTimeoutMismatch,
 			message: "no WDIOF_MAGICCLOSE",
+			opened:  true,
+		},
+		{
+			name:    "the driver is not softdog after the open",
+			prepare: func(h *harness) { h.device.identity = "iTCO_wdt" },
+			reason:  domain.ReasonWatchdogDeviceMissing,
+			message: "iTCO_wdt",
 			opened:  true,
 		},
 		{
@@ -451,8 +474,16 @@ func TestDoesNotArmWhileAConditionIsFalse(t *testing.T) {
 		{
 			name:    "another process holds the device",
 			prepare: func(h *harness) { h.openErr = fmt.Errorf("open /dev/watchdog: %w", syscall.EBUSY) },
-			reason:  domain.ReasonWatchdogTimeoutMismatch,
+			reason:  domain.ReasonWatchdogDeviceBusy,
 			message: "busy",
+		},
+		{
+			name: "the device is not softdog, and softdog has another device number",
+			prepare: func(h *harness) {
+				h.nowayout = fmt.Errorf("%w: the watchdog watchdog0 is %q, not softdog", domain.ErrWatchdogStale, "iTCO_wdt")
+			},
+			reason:  domain.ReasonWatchdogDeviceMissing,
+			message: "iTCO_wdt",
 		},
 	}
 
@@ -1226,7 +1257,66 @@ func TestResumeAfterDisarmDoesNothing(t *testing.T) {
 	}
 }
 
-func TestResumeEndsAtTheFirstDecision(t *testing.T) {
+func TestResumeAfterFirstDecisionWhileManagerCannotArm(t *testing.T) {
+	for _, maintenance := range []bool{false, true} {
+		t.Run(fmt.Sprintf("maintenance=%t", maintenance), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := newResumeHarness(t, critical)
+				if maintenance {
+					h.node.maintenance(domain.FencingDisableAnnotation)
+				} else {
+					h.write("panic", "10\n")
+				}
+				h.setBool(&h.shouldFeed, true)
+				close(h.decided)
+				h.step()
+				h.wantArmed(false)
+
+				var visible atomic.Bool
+				done := h.resume(&visible)
+				synctest.Wait()
+				visible.Store(true)
+				time.Sleep(resumeInterval)
+				synctest.Wait()
+
+				if !returned(done) || h.get(&h.active) || h.j.count("magicclose") != 1 || h.j.count("keepalive") != 0 {
+					t.Fatalf("journal = %v, active = %v: want recovery of the unowned timer after the first decision", h.j.all(), h.get(&h.active))
+				}
+			})
+		})
+	}
+}
+
+func TestResumeDoesNotDisarmAnIrreversibleTimer(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		stop func(*Manager)
+	}{
+		{name: "final", stop: func(m *Manager) { m.Finalize() }},
+		{name: "proven", stop: func(m *Manager) { m.SetProven("Proven") }},
+	} {
+		for _, duringProbe := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/duringProbe=%t", tc.name, duringProbe), func(t *testing.T) {
+				h := newResumeHarness(t, critical)
+				close(h.decided)
+				if !duringProbe {
+					tc.stop(h.m)
+				}
+				h.m.Resume(t.Context(), func(context.Context) bool {
+					if duringProbe {
+						tc.stop(h.m)
+					}
+					return true
+				})
+				if !h.get(&h.active) || h.j.count("open") != 0 || h.j.count("magicclose") != 0 || h.j.count("keepalive") != 0 {
+					t.Fatalf("journal = %v, active = %v: an irreversible timer must keep running", h.j.all(), h.get(&h.active))
+				}
+			})
+		}
+	}
+}
+
+func TestResumeWaitsForControlPlaneAfterTheFirstDecision(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newResumeHarness(t, critical)
 
@@ -1237,13 +1327,17 @@ func TestResumeEndsAtTheFirstDecision(t *testing.T) {
 		time.Sleep(resumeInterval)
 		synctest.Wait()
 
-		// After the first decision the steps own the device.
+		if returned(done) {
+			t.Fatal("the first decision must not leave the active timer unowned")
+		}
+
+		// Only an actual arm transfers ownership from startup recovery.
 		visible.Store(true)
 		time.Sleep(time.Second)
 		synctest.Wait()
 
-		if !returned(done) || h.j.count("open") != 0 || h.j.count("magicclose") != 0 {
-			t.Fatalf("journal = %v, want the end of Resume without an open", h.j.all())
+		if !returned(done) || h.j.count("open") != 1 || h.j.count("magicclose") != 1 {
+			t.Fatalf("journal = %v, want recovery of the unowned timer", h.j.all())
 		}
 	})
 }
@@ -1490,12 +1584,14 @@ func TestCloseOfAnUnarmedAgent(t *testing.T) {
 }
 
 // A stale bind mount of the device in the pod gives "permission denied" on
-// each open. After staleDeviceDenials such refusals in sequence the manager
-// asks to stop the agent: the restart of the container makes a new bind mount.
-// A successful open resets the count. A missing device does not count.
+// each open, or a device that is not softdog while softdog has another device
+// number. After staleDeviceOpens such refusals in sequence the manager asks to
+// stop the agent: the restart of the container makes a new bind mount. A
+// successful open resets the count. A missing device does not count.
 func TestStaleDeviceStopsTheAgent(t *testing.T) {
 	denied := fmt.Errorf("open watchdog device %q: %w", "/dev/watchdog", fs.ErrPermission)
 	missing := fmt.Errorf("open watchdog device %q: %w", "/dev/watchdog", fs.ErrNotExist)
+	moved := fmt.Errorf("%w: the watchdog watchdog1 is %q, not softdog", domain.ErrWatchdogStale, "iTCO_wdt")
 
 	for _, tt := range []struct {
 		name  string
@@ -1503,6 +1599,8 @@ func TestStaleDeviceStopsTheAgent(t *testing.T) {
 		want  int
 	}{
 		{"three refusals", []error{denied, denied, denied}, 1},
+		{"softdog has another device number", []error{moved, moved, moved}, 1},
+		{"mixed stale refusals", []error{moved, denied, moved}, 1},
 		{"a refusal, then a successful open", []error{denied, denied, nil, denied, denied}, 0},
 		{"a missing device", []error{missing, missing, missing, missing}, 0},
 	} {
@@ -1534,5 +1632,70 @@ func TestStaleDeviceStopsTheAgent(t *testing.T) {
 				t.Fatalf("stop requests = %d (%v), want %d; journal %v", len(fails), fails, tt.want, h.j.all())
 			}
 		})
+	}
+}
+
+// Another process holds softdog. The agent does not arm, tells the reason and
+// tries again later. It does not stop the agent: a restart does not help.
+func TestBusySoftdogIsAReasonOfItsOwn(t *testing.T) {
+	h := newHarness(t, critical)
+
+	var fails []error
+
+	h.m.deps.Fail = func(err error) { fails = append(fails, err) }
+	h.held = true
+
+	retry := func() {
+		h.m.mu.Lock()
+		h.m.retryAt = time.Time{}
+		h.m.mu.Unlock()
+		h.step()
+	}
+
+	for range staleDeviceOpens {
+		retry()
+	}
+
+	h.wantArmed(false)
+	h.wantReason(domain.ReasonWatchdogDeviceBusy)
+	h.wantMessage("RuntimeWatchdogSec")
+
+	if len(fails) != 0 {
+		t.Fatalf("stop requests = %v, want none", fails)
+	}
+
+	// The holder closes the device. The agent arms at the next try.
+	h.setBool(&h.held, false)
+	retry()
+
+	h.wantArmed(true)
+	h.wantReason(domain.ReasonArmed)
+}
+
+// The opened descriptor is checked on recovery, not only on a fresh arm.
+// A mismatch is cleaned up and never reported as a successful recovery.
+func TestCloseActiveRejectsWrongIdentity(t *testing.T) {
+	h := newHarness(t, critical)
+	h.active = true
+	h.device.identity = "iTCO_wdt"
+	if h.m.closeActive("test driver replacement") {
+		t.Fatal("closeActive accepted a non-softdog descriptor")
+	}
+	if h.j.count("settimeout") != 0 || h.j.count("keepalive") != 0 {
+		t.Fatalf("recovery configured a foreign driver: %v", h.j.all())
+	}
+	if h.j.count("magicclose") != 1 {
+		t.Fatalf("the unexpected descriptor was not cleaned up: %v", h.j.all())
+	}
+}
+
+func TestCloseActiveChecksBeforeOpening(t *testing.T) {
+	for _, err := range []error{domain.ErrWatchdogStale, errors.New("cannot read identity")} {
+		h := newHarness(t, critical)
+		h.active = true
+		h.nowayout = err
+		if h.m.closeActive("test pre-open refusal") || h.opens != 0 {
+			t.Fatalf("closeActive opened an unverified device: %v", h.j.all())
+		}
 	}
 }

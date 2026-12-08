@@ -65,7 +65,7 @@ func applyNodeGroupFilter(obj *unstructured.Unstructured) (go_hook.FilterResult,
 		Name:            obj.GetName(),
 		Mode:            mode,
 		WatchdogTimeout: timeout,
-		Engine:          systemType == "Immutable",
+		Engine:          systemType == "DeckhouseEngine" || systemType == "Immutable",
 	}, nil
 }
 
@@ -102,7 +102,8 @@ func normalizeMode(mode, edition string) string {
 	}
 }
 
-// handleNodeGroupModes writes the mode and the Engine flag (systemType Immutable) of every NodeGroup. It is the only writer of nodeManager.internal.fencing.nodeGroups.
+// handleNodeGroupModes writes the mode and the Engine flag (including the legacy
+// Immutable name) of every NodeGroup. It is the only writer of nodeManager.internal.fencing.nodeGroups.
 func handleNodeGroupModes(_ context.Context, input *go_hook.HookInput) error {
 	edition := input.Values.Get("global.deckhouseEdition").String()
 	nodeGroups := make(map[string]map[string]any)
