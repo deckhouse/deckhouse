@@ -132,6 +132,24 @@ tests:
           - labels: 'ALERTS{alertname="D8FencingWatchdogDeviceMissing", alertstate="firing", node="w2", severity_level="6", tier="cluster"}'
             value: 1
 
+  - name: D8FencingWatchdogDeviceBusy rises after 10 minutes
+    interval: 1m
+    input_series:
+      - series: 'd8_fencing_agent_condition{node="w3", reason="WatchdogDeviceBusy"}'
+        values: '1+0x30'
+      # Another reason does not raise the alert.
+      - series: 'd8_fencing_agent_condition{node="w4", reason="Armed"}'
+        values: '1+0x30'
+    promql_expr_test:
+      - eval_time: 9m
+        expr: ALERTS{alertname="D8FencingWatchdogDeviceBusy", alertstate="firing"}
+        exp_samples: []
+      - eval_time: 11m
+        expr: ALERTS{alertname="D8FencingWatchdogDeviceBusy", alertstate="firing"}
+        exp_samples:
+          - labels: 'ALERTS{alertname="D8FencingWatchdogDeviceBusy", alertstate="firing", node="w3", severity_level="6", tier="cluster"}'
+            value: 1
+
   - name: D8FencingNodeIPMismatch rises after 10 minutes
     interval: 1m
     input_series:

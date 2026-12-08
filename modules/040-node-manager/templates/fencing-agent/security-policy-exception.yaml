@@ -10,8 +10,20 @@ metadata:
   namespace: d8-cloud-instance-manager
   {{- include "helm_lib_module_labels" (list $ (dict "app" "fencing-agent")) | nindent 2 }}
 spec:
-  {{- if $armed }}
+  {{- if or $armed $ng.engine }}
   securityContext:
+    {{- if $ng.engine }}
+    runAsNonRoot:
+      allowedValue: false
+      metadata:
+        description: The Engine init container prepares the root-owned runtime directories; the agent still runs as uid 64535.
+    runAsUser:
+      allowedValues:
+        - 0
+      metadata:
+        description: UID 0 is used only by the Engine runtime preparation init container.
+    {{- end }}
+    {{- if $armed }}
     appArmorProfile:
       allowedValues:
         - unconfined
@@ -35,15 +47,28 @@ spec:
       metadata:
         description: |
           Required because the container runs in privileged mode
+    {{- end }}
     capabilities:
       allowedValues:
         add:
+          {{- if $armed }}
           - NET_RAW
+          {{- end }}
+          {{- if $ng.engine }}
+          - CHOWN
+          - FOWNER
+          - DAC_OVERRIDE
+          {{- if $armed }}
+          - MKNOD
+          {{- end }}
+          {{- end }}
         drop:
           - ALL
       metadata:
         description: |
-          NET_RAW is the only added capability; all other caps dropped
+          The armed agent uses NET_RAW. Engine runtime preparation uses CHOWN, FOWNER
+          and DAC_OVERRIDE for the mounted directories, and MKNOD only in armed groups
+          to publish a softdog alias without opening it. All other capabilities are dropped.
   {{- end }}
   network:
     hostNetwork:
@@ -64,11 +89,17 @@ spec:
         description: hostPath volumes needed for watchdog and socket access
     hostPath:
       allowedValues:
+        {{- if $ng.engine }}
+        - path: /sys
+          readOnly: true
+          metadata:
+            description: Read-only host sysfs for softdog identity, device number and safety checks on Engine.
+        {{- end }}
         {{- if $armed }}
-        - path: /dev/watchdog
+        - path: /dev/fencing
           readOnly: false
           metadata:
-            description: Access to the hardware watchdog device for node fencing.
+            description: The directory of the softdog device node for node fencing.
         {{- end }}
         - path: /var/run/fencing-agent
           readOnly: false

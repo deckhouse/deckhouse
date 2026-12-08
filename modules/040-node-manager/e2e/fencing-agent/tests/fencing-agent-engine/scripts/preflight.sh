@@ -19,7 +19,13 @@
 . ./scripts/lib.sh
 
 system_type=$(kubectl get nodegroup "${NODE_GROUP}" -o jsonpath='{.spec.systemType}')
-expect_eq "NodeGroup ${NODE_GROUP} spec.systemType" "${system_type}" "Immutable"
+case "${system_type}" in
+  DeckhouseEngine|Immutable) ;;
+  *)
+    echo "NodeGroup ${NODE_GROUP} is not a Deckhouse Engine group: ${system_type}" >&2
+    exit 1
+    ;;
+esac
 
 mode=$(kubectl get nodegroup "${NODE_GROUP}" -o jsonpath='{.spec.fencing.mode}')
 if [ -n "${mode}" ] && [ "${mode}" != "Disabled" ]; then

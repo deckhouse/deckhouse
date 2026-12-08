@@ -2,5 +2,4 @@ apiVersion: deckhouse.io/v1
 kind: NodeGroup
 metadata:
   name: ($nodeGroup)
-spec:
-  systemType: Immutable
+(spec.systemType == 'DeckhouseEngine' || spec.systemType == 'Immutable'): true

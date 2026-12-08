@@ -26,8 +26,11 @@ shell:
   setup:
   - cd /src
   - CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o fencing-agent ./cmd/main.go
+  - CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o prepare-engine ./cmd/prepare-engine
   - chown 64535:64535 /src/fencing-agent
   - chmod 0700 /src/fencing-agent
+  - chown 0:0 /src/prepare-engine
+  - chmod 0555 /src/prepare-engine
 ---
 image: {{ .ModuleName }}/{{ .ImageName }}
 from: {{ index $.Images "base/distroless" }}
@@ -35,6 +38,10 @@ import:
 - from: {{ .ModuleName }}/{{ .ImageName }}-artifact
   add: /src/fencing-agent
   to: /fencing-agent
+  before: setup
+- from: {{ .ModuleName }}/{{ .ImageName }}-artifact
+  add: /src/prepare-engine
+  to: /prepare-engine
   before: setup
 {{- include "image mount points" . }}
 imageSpec:

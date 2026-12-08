@@ -121,7 +121,7 @@ type NodeStatus interface {
 	Flush(ctx context.Context) error
 	// WriteCondition writes the Fencing condition now, with one request.
 	WriteCondition(ctx context.Context, reason domain.Reason, message string) error
-	RemoveLegacyLabels(ctx context.Context) error
+	RemoveLegacyMetadata(ctx context.Context) error
 }
 
 // Engine is the decision engine.
@@ -147,6 +147,8 @@ type Agent struct {
 	open     func() (watchdog.Device, error)
 	nowayout func() (bool, error)
 	active   func() (bool, error)
+	// watchdogs lists the watchdogs of the node.
+	watchdogs func() ([]wdadapter.Info, error)
 	// upstreams reads /upstreams of the local kubernetes-api-proxy.
 	upstreams func(ctx context.Context) (proxyclient.Upstreams, error)
 	// readyz probes /readyz through the API client of the agent. readyzCluster
@@ -255,6 +257,7 @@ func New(env config.Env, deps Deps, logger *log.Logger) (*Agent, error) {
 		},
 		nowayout:      func() (bool, error) { return wdadapter.Nowayout(env.WatchdogDevice) },
 		active:        func() (bool, error) { return wdadapter.Active(env.WatchdogDevice) },
+		watchdogs:     wdadapter.Devices,
 		upstreams:     proxy.Upstreams,
 		readyz:        func(ctx context.Context) error { return apiReady(ctx, deps.K8sClient) },
 		readyzCluster: readyzCluster,
@@ -356,6 +359,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 
 	a.logger.Info("fencing-agent starting", "node", a.env.NodeName)
+	a.reportWatchdogs()
 
 	// The device of the previous process can be armed. Disarm it when the
 	// control plane is visible, without the configuration. With the own
@@ -409,6 +413,26 @@ func (a *Agent) Run(ctx context.Context) error {
 	return nil
 }
 
+// reportWatchdogs logs the watchdogs of the node for diagnostics. It does not
+// open them or publish node metadata. The agent uses only the prepared softdog.
+func (a *Agent) reportWatchdogs() {
+	devices, err := a.watchdogs()
+	if err != nil {
+		a.logger.Warn("cannot list the watchdogs of the node", "error", err)
+
+		return
+	}
+
+	for _, d := range devices {
+		a.logger.Info("watchdog of the node", "name", d.Name, "identity", d.Identity, "state", d.State,
+			"nowayout", d.Nowayout, "timeout", d.Timeout, "used", d.Softdog())
+	}
+
+	if len(devices) == 0 {
+		a.logger.Info("the node has no watchdog")
+	}
+}
+
 // fail stops Run with err without the planned stop. It does not block.
 func (a *Agent) fail(err error) {
 	select {
@@ -420,9 +444,9 @@ func (a *Agent) fail(err error) {
 // work does the start steps in a fixed order and then applies each new
 // Settings, one at a time.
 func (a *Agent) work(ctx context.Context, g *errgroup.Group, view *cpView) error {
-	if err := a.status.RemoveLegacyLabels(ctx); err != nil {
+	if err := a.status.RemoveLegacyMetadata(ctx); err != nil {
 		// The status writer tries again by itself.
-		a.logger.Warn("remove the fencing 1.0 labels", "error", err)
+		a.logger.Warn("remove legacy fencing metadata", "error", err)
 	}
 
 	var s config.Settings

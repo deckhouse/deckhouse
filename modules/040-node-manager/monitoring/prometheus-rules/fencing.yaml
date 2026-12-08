@@ -113,10 +113,11 @@
           ```
 
     - alert: D8FencingWatchdogDeviceMissing
-      # A new agent pod does not start without /dev/watchdog. So the reason usually comes from a pod of the
-      # previous revision, which has no watchdog volume. The DaemonSet replaces such pods while bashible loads
-      # softdog node by node. 30 minutes is the same wait as in D8FencingKernelPanicMismatch: a group that just
-      # got a mode does not raise the alert, and a stopped rollout does.
+      # The agent pod starts before bashible makes the device node of softdog, and a pod of the previous
+      # revision of a Disabled group has no watchdog volume. So the reason is usual while bashible runs the
+      # NodeGroupConfiguration script node by node and while the DaemonSet replaces the pods. 30 minutes is the
+      # same wait as in D8FencingKernelPanicMismatch: a group that just got a mode does not raise the alert, and
+      # a stopped bashible or rollout does.
       expr: |
         max by (node) (d8_fencing_agent_condition{reason="WatchdogDeviceMissing"}) == 1
       for: 30m
@@ -126,30 +127,67 @@
       annotations:
         plk_markup_format: markdown
         plk_protocol_version: "1"
-        summary: The fencing agent on node {{ $labels.node }} has no watchdog device.
+        summary: The fencing agent on node {{ $labels.node }} has no softdog device.
         description: |
-          The fencing agent on the node `{{ $labels.node }}` has no watchdog device for 30 minutes. The agent does not arm the watchdog, so the node is not protected.
+          The fencing agent on the node `{{ $labels.node }}` has no `softdog` device for 30 minutes. The agent does not arm the watchdog, so the node is not protected.
 
-          A new agent pod does not start without `/dev/watchdog`. Thus, usually this agent runs in a pod of the previous revision without the watchdog device, and the DaemonSet did not replace this pod yet. On the node, `softdog` and `/dev/watchdog` can be present.
+          Fencing uses only `softdog` through the prepared device node `/dev/fencing/watchdog`. On mutable nodes, the NodeGroupConfiguration script prepares it. On Deckhouse Engine, the `prepare-engine-runtime` init container selects `Software Watchdog` in host sysfs and prepares this device with owner `64535:0` and mode `0660`. The agent does not search for `/dev/watchdogN` in its container. It checks the device identity in sysfs before opening it and verifies the opened descriptor again.
 
           Do these checks:
 
-          1. Check the rollout of the DaemonSet of the node group. Find the agent pods of the group in the states `ContainerCreating` (with the `FailedMount` event) or `Terminating` on other nodes. Such a pod stops the rollout. A pod does not start if the NodeGroupConfiguration step failed on its node. A pod stays `Terminating` if its node is `NotReady`.
+          1. Read the `Fencing` condition and check that host sysfs identifies `Software Watchdog` and that the prepared alias exists:
+
+             ```bash
+             d8 k get node {{ $labels.node }} -o jsonpath='{.status.conditions[?(@.type=="Fencing")]}' | jq
+             # Run these commands on the node:
+             grep . /sys/class/watchdog/watchdog*/identity /sys/class/watchdog/watchdog*/dev
+             ls -ln /dev/fencing/watchdog
+             ```
+
+          2. On mutable nodes, check that bashible ran the NodeGroupConfiguration `enable-watchdog-for-nodegroup-*` without errors and loaded `softdog`:
+
+             ```bash
+             journalctl -u bashible --since -1h
+             lsmod | grep softdog
+             ```
+
+             On Deckhouse Engine, check the init container logs instead. The booted kernel must include `softdog`; it is not loaded by bashible:
+
+             ```bash
+             d8 k -n d8-cloud-instance-manager logs -l app=fencing-agent,node-group-name=<group> -c prepare-engine-runtime --tail=100
+             ```
+
+          3. Check the rollout of the DaemonSet of the node group. A pod of the previous revision can have no watchdog device. A pod stays `Terminating` if its node is `NotReady`, and such a pod stops the rollout.
 
              ```bash
              d8 k -n d8-cloud-instance-manager rollout status ds/fencing-agent-<group>
              d8 k -n d8-cloud-instance-manager get pods -l app=fencing-agent,node-group-name=<group> -o wide
-             d8 k -n d8-cloud-instance-manager get events --field-selector reason=FailedMount
              ```
 
-          2. On the node, check that bashible ran the NodeGroupConfiguration `enable-watchdog-for-nodegroup-*` without errors, that `softdog` is loaded and that `/dev/watchdog` is present:
+    - alert: D8FencingWatchdogDeviceBusy
+      expr: |
+        max by (node) (d8_fencing_agent_condition{reason="WatchdogDeviceBusy"}) == 1
+      for: 10m
+      labels:
+        tier: cluster
+        severity_level: "6"
+      annotations:
+        plk_markup_format: markdown
+        plk_protocol_version: "1"
+        summary: Another process holds the softdog watchdog on node {{ $labels.node }}.
+        description: |
+          On the node `{{ $labels.node }}`, another process holds the `softdog` watchdog. Only one process can open a watchdog. The fencing agent does not arm the watchdog, so the node is not protected. The agent does not stop the other process.
 
-             ```bash
-             d8 k get node {{ $labels.node }} -o jsonpath='{.status.conditions[?(@.type=="Fencing")]}' | jq
-             journalctl -u bashible --since -1h
-             lsmod | grep softdog
-             ls -l /dev/watchdog
-             ```
+          Usually, the other process is systemd with the `RuntimeWatchdogSec` setting, or a watchdog daemon. Turn off the use of `softdog` in that process. The agent tries again every 10 seconds.
+
+          To find the process:
+
+          ```bash
+          d8 k get node {{ $labels.node }} -o jsonpath='{.status.conditions[?(@.type=="Fencing")]}' | jq
+          grep . /sys/class/watchdog/watchdog*/identity
+          fuser -v /dev/watchdog*
+          systemctl show --property RuntimeWatchdogUSec
+          ```
 
     - alert: D8FencingNodeIPMismatch
       expr: |

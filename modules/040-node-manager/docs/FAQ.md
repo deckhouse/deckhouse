@@ -1810,7 +1810,8 @@ Note the following:
 - Deckhouse does not let you change the mode of a node group while a node of the group has a FencingFailedNodeState object. Refer to [Known limitations of the evacuation](#known-limitations-of-the-evacuation).
 - The fencing agent runs on all nodes of the cluster when at least one node group has a mode other than `Disabled`. On the nodes of a `Disabled` group, the agent only takes part in the failure detection. It does not arm the watchdog.
 - Fencing sets the `kernel.panic` kernel parameter to `0` on the nodes of the groups with a mode other than `Disabled`. A node does not restart by itself after a fencing panic.
-- When you set a mode other than `Disabled` for a group, the new agent pod on a node starts only after bashible loads `softdog` and `/dev/watchdog` appears. Until then, the pod stays in the `ContainerCreating` state with the `FailedMount` event, and the agent does not work on the node. If the group already has agent pods, the DaemonSet replaces them by 10 percent of the nodes at a time. On Deckhouse Engine nodes, `softdog` is built into the kernel, and the pod does not wait. If a node waits for more than 5 minutes, the `D8FencingAgentDown` alert rises. When bashible loads `softdog`, the pod starts and the alert stops. No action is necessary. If the pod does not start, check the bashible logs on the node.
+- When you set a mode other than `Disabled` for a group, the new agent pod on a node starts at once. If the group already has agent pods, the DaemonSet replaces them by 10 percent of the nodes at a time. The agent arms the watchdog only after the softdog alias is prepared: by bashible on mutable nodes or by the init container on Deckhouse Engine. Until then, the reason of the `Fencing` condition is `WatchdogDeviceMissing`. No action is necessary. If the reason stays for 30 minutes, the `D8FencingWatchdogDeviceMissing` alert rises. Then check the bashible logs on mutable nodes or the `prepare-engine-runtime` init container logs on Deckhouse Engine.
+- On mutable nodes, when you update Deckhouse, the agent pods also start at once, before bashible runs the new NodeGroupConfiguration script on the node. The agent waits for the script to configure softdog and create `/dev/fencing/watchdog`. Until then it reports `WatchdogDeviceMissing`.
 
 ## How do I check the fencing state of the nodes?
 
@@ -1834,13 +1835,26 @@ When fencing stops a node after the loss of the connection to the API server, th
 
 ## What are the limits of softdog?
 
-Fencing uses the `softdog` kernel module as the watchdog. Deckhouse loads the module with the `soft_panic=1` parameter. If the fencing agent does not reset the timer, the timer expires and the kernel panics.
+Fencing uses only the `softdog` kernel module as the watchdog. Deckhouse Platform loads the module with the `soft_panic=1` parameter. If the fencing agent does not reset the timer, the timer expires and the kernel panics.
 
-`softdog` is a timer of the same kernel that it must protect. If the kernel has a hard lockup, the timer does not work and the node does not panic. If the node has a hardware watchdog, use it instead of `softdog`. A hardware watchdog works also when the kernel hangs.
+`Softdog` is a timer of the same kernel that it must protect. If the kernel has a hard lockup, the timer does not work and the node does not panic. This is a known risk of fencing.
+
+A node can also have a hardware watchdog, for example, `iTCO_wdt`, `i6300ESB timer` or IPMI. Fencing does not use the hardware watchdog:
+
+- The agent does not open the hardware watchdog and does not change its timeout. Fencing does not change the owner of its device and does not stop the processes that hold it.
+- The NodeGroupConfiguration script finds `softdog` by its identity `Software Watchdog` in `/sys/class/watchdog`. The number of `softdog` depends on the load order of the drivers, and `/dev/watchdog` always points to `watchdog0`. Thus, the script makes the device node `/dev/fencing/watchdog` for `softdog`. The agent uses this device node. On mutable nodes, the agent waits for this prepared device.
+- Before and after the open, the agent makes sure that the device is `softdog`. If the device is not `softdog`, the agent does not arm the watchdog and shows the `WatchdogDeviceMissing` reason.
+- At the start, the agent writes the list of the watchdogs of the node to its log for diagnostics. It does not publish a hardware watchdog annotation and does not use hardware watchdogs for fencing.
+
+Only one process can open `softdog`. If another process holds it, for example, systemd with the `RuntimeWatchdogSec` setting, the agent does not arm the watchdog and shows the `WatchdogDeviceBusy` reason. The agent does not stop that process. Turn off the use of `softdog` in that process.
+
+The sysfs check and opening the device are separate operations. If a driver is replaced between them, the descriptor check detects the mismatch and the agent attempts Magic Close. These checks do not make concurrent driver replacement atomic.
 
 ### Deckhouse Engine nodes
 
-On nodes of groups with `systemType: DeckhouseEngine`, `softdog` is built into the kernel. The NodeGroupConfiguration script does not run on these nodes.
+On nodes of groups with `systemType: DeckhouseEngine`, `softdog` is built into the kernel. The NodeGroupConfiguration script does not run on these nodes. An init container prepares `/var/run/fencing-agent` with owner `64535:0` and mode `0700`. For an armed group it also finds `Software Watchdog` in host sysfs and atomically publishes its device as `/dev/fencing/watchdog`, with owner `64535:0` and mode `0660`. It does not open or arm the watchdog and does not change the original `/dev/watchdogN` devices. The agent uses only this prepared alias and does not search for `/dev/watchdogN` in its container. It can use softdog when a hardware watchdog occupies index 0; its identity, nowayout and timeout checks still apply.
+
+This preparation also runs for a Deckhouse Engine node group in the `Disabled` mode while fencing is enabled elsewhere, but then only prepares the diagnostic socket directory. The init container runs as `root` with `CHOWN`, `FOWNER`, and `DAC_OVERRIDE` privileges and, only in armed groups, `MKNOD`. The agent continues to run as a user with UID `64535`. Host sysfs is mounted read-only. This works independently of rootfs tmpfiles rules. The booted UKI must still provide softdog with `softdog.soft_panic=1`, and nodelet must apply `kernel.panic=0` before the agent can arm it. If softdog is absent, the init container allows the agent to start and report `WatchdogDeviceMissing`.
 
 If you installed a node before the Deckhouse Engine release with the built-in `softdog`, the node does not have the built-in `softdog`. The node gets `softdog` only after you reinstall it or update its boot partition.
 
@@ -2036,6 +2050,8 @@ The fencing-controller gives these alerts:
 The alerts of the controller exist only while the controller works, that is, while at least one node group has a mode other than `Disabled`.
 
 The `D8FencingWatchdogDeviceMissing` alert of the fencing agent rises when the agent has no watchdog device for 30 minutes. The agent does not arm the watchdog, so the controller never sets the taint on this node. Usually the DaemonSet of the node group did not replace the agent pod of the previous revision yet.
+
+The `D8FencingWatchdogDeviceBusy` alert of the fencing agent rises when another process holds `softdog` for 10 minutes. The agent does not arm the watchdog. For details, refer to ["What are the limits of softdog?"](#what-are-the-limits-of-softdog)
 
 ### Known limitations of the evacuation
 

@@ -25,11 +25,11 @@ published() { expect_eq "$1: NodeConfig kernel.panic" "$(nodeconfig_panic "$1")"
 applied() { expect_eq "$1: kernel.panic" "$(node_read "$1" /proc/sys/kernel/panic)" "0"; }
 armed() {
   expect_eq "$1: watchdog state" "$(watchdog_state "$1")" "active" &&
-    expect_eq "$1: watchdog timeout" "$(node_read "$1" "${WATCHDOG_SYSFS}/timeout")" "${want_timeout}"
+    expect_eq "$1: watchdog timeout" "$(watchdog_read "$1" timeout)" "${want_timeout}"
 }
 announced() {
-  if [ "$(node_event_count "$1" WatchdogArmed)" -lt 1 ]; then
-    echo "$1: no WatchdogArmed Event" >&2
+  if [ "$(node_event_count "$1" Armed)" -lt 1 ]; then
+    echo "$1: no Armed Event" >&2
     return 1
   fi
 }
@@ -37,4 +37,4 @@ announced() {
 retry 300 "NodeConfig kernel.panic=0" for_each_node published
 retry 300 "kernel.panic=0 applied on the nodes" for_each_node applied
 retry 300 "watchdog armed with the profile timeout" for_each_node armed
-retry 120 "WatchdogArmed Events" for_each_node announced
+retry 120 "Armed Events" for_each_node announced

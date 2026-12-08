@@ -39,21 +39,20 @@ func TestResumeIsLoggedAtTheFirstFeed(t *testing.T) {
 	h.stopEngine()
 	h.step()
 
-	h.m.ResumeFeed()
-
-	if got := resumed(); got != 0 {
-		t.Fatalf("resume lines = %d after the decision without a feed, want 0; log %q", got, out.String())
-	}
-
 	h.device.keepAliveErr = errors.New("write /dev/watchdog: input/output error")
-	h.setBool(&h.shouldFeed, true)
-	h.step()
+	if h.m.ResumeFeed() || !h.m.Stopped() {
+		t.Fatal("a failed immediate feed resumed the watchdog")
+	}
 
 	if got := resumed(); got != 0 {
 		t.Fatalf("resume lines = %d after a failed feed, want 0; log %q", got, out.String())
 	}
 
 	h.device.keepAliveErr = nil
+	if !h.m.ResumeFeed() {
+		t.Fatal("a successful immediate feed did not resume the watchdog")
+	}
+	h.setBool(&h.shouldFeed, true)
 	h.step()
 	h.step()
 
@@ -84,11 +83,15 @@ func TestResumeFeedAfterTheStop(t *testing.T) {
 		t.Fatalf("ResumeFeed after the stop: resumed=false or stopped/final; journal %v", h.j.all())
 	}
 
+	if got := h.j.count("keepalive"); got != 2 {
+		t.Fatalf("feeds immediately after ResumeFeed = %d, want 2 (one before the stop and one at resume)", got)
+	}
+
 	h.setBool(&h.shouldFeed, true)
 	h.step()
 
-	if got := h.j.count("keepalive"); got != 2 {
-		t.Fatalf("feeds = %d, want 2 (before the stop and after the resume)", got)
+	if got := h.j.count("keepalive"); got != 3 {
+		t.Fatalf("feeds = %d, want 3 (before the stop, at resume and at the next step)", got)
 	}
 }
 

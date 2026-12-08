@@ -4,7 +4,7 @@ metadata:
   name: fencing-agent-engine
 spec:
   description: |
-    Verifies fencing on a Deckhouse Engine (systemType: Immutable)
+    Verifies fencing on a Deckhouse Engine (systemType: DeckhouseEngine or Immutable)
     NodeGroup, where no bashible or NodeGroupConfiguration runs: softdog is built
     into the kernel with soft_panic=1, the agent applies the profile timeout with
     WDIOC_SETTIMEOUT, and node-controller publishes kernel.panic=0 through
@@ -98,7 +98,7 @@ spec:
             namespace: d8-cloud-instance-manager
             selector: app=fencing-agent
         - script:
-            content: kubectl get nodeconfigs.internal.deckhouse.io -o yaml
+            content: kubectl get nodeconfigs.internal.deckhouse.io -o json | jq '[.items[] | {name:.metadata.name,panic:.spec.kernel.sysctl["kernel.panic"]}]'
 
     - name: assert-maintenance
       try:

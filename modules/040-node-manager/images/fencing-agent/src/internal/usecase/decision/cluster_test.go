@@ -17,8 +17,10 @@ limitations under the License.
 package decision
 
 import (
+	"errors"
 	"fmt"
 	"slices"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -358,6 +360,41 @@ func TestNoResumeAfterDeclareSuicide(t *testing.T) {
 		fired(t, x)
 		if x.resumed() != 0 {
 			t.Errorf("resumes %d after DeclareSuicide, want 0", x.resumed())
+		}
+	})
+}
+
+// A transient transport error must not lose the attestation. The first
+// DeclareSuicide send fails, then the engine retries while keeping the stop
+// final and never resumes the watchdog feed.
+func TestDeclareSuicideRetriesAfterTransportError(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newCluster(t, critical)
+		c.agents(true, "p1", "p2", "p3")
+		x := c.agent("x", true)
+
+		failSend := atomic.Bool{}
+		failed := atomic.Bool{}
+		c.setFail(func(from, _ string) error {
+			if from == "x" && failSend.Load() && failed.CompareAndSwap(false, true) {
+				return errors.New("transient transport error")
+			}
+
+			return nil
+		})
+
+		warmUp()
+		x.cp.reach.Store(false)
+		if !waitFor(critical.params.ControlPlaneLostAfter+3*s, x.stopped) {
+			t.Fatal("no stop")
+		}
+		failSend.Store(true)
+
+		if !waitFor(critical.params.ControlPlaneLostAfter+4*s, func() bool { return len(c.declared("x")) >= 2 }) {
+			t.Fatalf("DeclareSuicide sends = %d, want the initial send and a retry", len(c.declared("x")))
+		}
+		if x.resumed() != 0 {
+			t.Fatalf("resumes after DeclareSuicide retry = %d, want 0", x.resumed())
 		}
 	})
 }

@@ -76,7 +76,7 @@ func (t noPeers) Received() <-chan domain.Message      { return t.in }
 
 type feedDevice struct{ feeds atomic.Int64 }
 
-func (*feedDevice) Identity() string                   { return "softdog" }
+func (*feedDevice) Identity() string                   { return domain.SoftdogIdentity }
 func (*feedDevice) SetTimeoutSupported() bool          { return true }
 func (*feedDevice) MagicCloseSupported() bool          { return true }
 func (d *feedDevice) KeepAlive() error                 { d.feeds.Add(1); return nil }
@@ -503,8 +503,7 @@ func (l *syncLog) count(part string) int {
 	return strings.Count(l.buf.String(), part)
 }
 
-// The decision to feed again is not the feed. The log tells that the feed
-// resumed only after the device gets the first feed after the resume.
+// Recovery feeds immediately between scheduled steps and logs the successful feed once.
 func TestResumeIsLoggedAfterTheFeed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		out := &syncLog{}
@@ -525,12 +524,12 @@ func TestResumeIsLoggedAfterTheFeed(t *testing.T) {
 		n.cp <- domain.CPState{Visible: true, Seen: true, ReadAt: time.Now()}
 		synctest.Wait()
 
-		if !n.engine.ShouldFeed() || n.device.feeds.Load() != before {
-			t.Fatalf("decision to feed %v, feeds %d; want the decision without a feed", n.engine.ShouldFeed(), n.device.feeds.Load()-before)
+		if !n.engine.ShouldFeed() || n.device.feeds.Load() != before+1 {
+			t.Fatalf("decision to feed %v, feeds %d; want an immediate feed", n.engine.ShouldFeed(), n.device.feeds.Load()-before)
 		}
 
-		if got := out.count("feed resumed"); got != 0 {
-			t.Fatalf("lines about the resumed feed = %d before the feed, want 0", got)
+		if got := out.count("feed resumed"); got != 1 {
+			t.Fatalf("lines about the resumed feed = %d after the immediate feed, want 1", got)
 		}
 
 		n.read(true, s)

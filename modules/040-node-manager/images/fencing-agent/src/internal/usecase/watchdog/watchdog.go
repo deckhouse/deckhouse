@@ -77,9 +77,9 @@ const (
 	// engineStop is the cause of the stop of the feed by the decision engine.
 	engineStop = "the decision engine stopped it"
 
-	// staleDeviceDenials is the number of the opens in sequence that fail with
-	// "permission denied" before the manager stops the agent.
-	staleDeviceDenials = 3
+	// staleDeviceOpens is the number of the opens in sequence that show a stale
+	// device before the manager stops the agent.
+	staleDeviceOpens = 3
 )
 
 // Params come from the profile of the node group.
@@ -94,7 +94,9 @@ type Params struct {
 }
 
 type Deps struct {
-	// Open opens the device. Open starts the timer.
+	// Open opens the device. Open starts the timer. Open, Nowayout and Active
+	// refuse a device that is not softdog with an error: the agent uses only
+	// softdog. After the open the manager checks the identity again.
 	Open func() (Device, error)
 	// Nowayout tells whether the kernel ignores Magic Close. It does not open the device.
 	Nowayout func() (bool, error)
@@ -136,9 +138,6 @@ type Manager struct {
 	// stopped is set when the feed of the armed device stops. ResumeFeed
 	// resets it until final is set.
 	stopped bool
-	// resumed is set by ResumeFeed. The first feed after it writes the log
-	// line about the resumed feed and resets it.
-	resumed bool
 	// final is set by Finalize and by the phase Proven. After it the stop
 	// does not reverse.
 	final bool
@@ -153,8 +152,8 @@ type Manager struct {
 	kernelCheckedAt time.Time
 	kernelMismatch  string
 	retryAt         time.Time
-	// denials counts the opens in sequence that fail with "permission denied".
-	denials int
+	// staleOpens counts the opens in sequence that show a stale device.
+	staleOpens int
 
 	reason, publishedReason   domain.Reason
 	message, publishedMessage string
@@ -244,9 +243,11 @@ func (m *Manager) Run(ctx context.Context) {
 // process stopped without Magic Close. Resume reads the control plane in each
 // resumeInterval. When visible is true, Resume does Magic Close, and the steps
 // arm the device as usual. When visible is false, Resume does not touch the
-// device, and the watchdog expires. The wait stops at the arm, at the first
-// decision of the engine and at Disarm. Resume does not open a device that is
-// not active. Call Resume before Start.
+// device, and the watchdog expires. The wait stops when the steps take the
+// device or at Disarm. A decision alone does not mean that the steps can arm:
+// maintenance or invalid kernel settings can keep the timer unowned. Resume
+// does not open an inactive device or disarm after an irreversible stop or a
+// Proven phase. Call Resume before Start.
 func (m *Manager) Resume(ctx context.Context, visible func(ctx context.Context) bool) {
 	if !m.active() {
 		return
@@ -259,7 +260,7 @@ func (m *Manager) Resume(ctx context.Context, visible func(ctx context.Context) 
 		ok := visible(ctx)
 
 		m.mu.Lock()
-		waits := !m.closed && m.device == nil && !m.decided()
+		waits := !m.closed && !m.stopped && !m.final && m.provenPhase == "" && m.device == nil
 
 		if waits && ok && m.closeActive("the control plane is visible at the agent start") {
 			m.set(domain.ReasonWaitingForControlPlane, "the watchdog that the previous agent process left armed is disarmed")
@@ -339,8 +340,7 @@ func (m *Manager) StopFeed() bool {
 	return true
 }
 
-// ResumeFeed lets the steps feed again after StopFeed. The first feed comes at
-// the next step and writes the log line about the resumed feed. ResumeFeed
+// ResumeFeed feeds immediately after StopFeed and lets the steps feed again. ResumeFeed
 // tells whether the feed may go on. It does not resume after Finalize, after
 // the phase Proven and after Close.
 func (m *Manager) ResumeFeed() bool {
@@ -351,10 +351,26 @@ func (m *Manager) ResumeFeed() bool {
 		return false
 	}
 
-	if m.stopped {
-		m.stopped, m.resumed = false, true
-		m.set(domain.ReasonArmed, "")
+	if !m.stopped {
+		return true
 	}
+
+	// ResumeFeed is called when the watchdog may be close to expiry. Feed it
+	// before publishing the resumed state; waiting for the next Manager.Run
+	// interval leaves a race with the watchdog timeout.
+	if m.timeout != m.params.Timeout && !m.setTimeout() {
+		return false
+	}
+
+	if err := m.device.KeepAlive(); err != nil {
+		m.logger.Error("feed watchdog while resuming", "error", err)
+
+		return false
+	}
+
+	m.stopped = false
+	m.logger.Warn("Watchdog feed resumed: the device got the first feed after the stop by the decision engine")
+	m.set(domain.ReasonArmed, "")
 
 	return true
 }
@@ -555,9 +571,6 @@ func (m *Manager) feed() {
 
 	if err := m.device.KeepAlive(); err != nil {
 		m.logger.Error("feed watchdog", "error", err)
-	} else if m.resumed {
-		m.resumed = false
-		m.logger.Warn("Watchdog feed resumed: the device got the first feed after the stop by the decision engine")
 	}
 
 	m.set(domain.ReasonArmed, "")
@@ -606,64 +619,57 @@ func (m *Manager) arm() {
 	}
 
 	if err := m.open(); err != nil {
-		if deviceMissing(err) {
+		switch {
+		case errors.Is(err, syscall.EBUSY):
+			// The agent does not stop the holder: it can be systemd or a daemon
+			// that the administrator configured.
+			m.set(domain.ReasonWatchdogDeviceBusy, fmt.Sprintf("another process holds softdog %s, for example systemd with RuntimeWatchdogSec: %v", m.deps.DevicePath, err))
+		case deviceMissing(err) || errors.Is(err, domain.ErrWatchdogStale):
 			// The node setup gives the device later. The next try finds it.
 			m.set(domain.ReasonWatchdogDeviceMissing, fmt.Sprintf("the watchdog device %s is not available in the pod: %v", m.deps.DevicePath, err))
-		} else {
+		default:
 			m.set(domain.ReasonWatchdogTimeoutMismatch, err.Error())
 		}
 
 		m.retryAt = time.Now().Add(CheckInterval)
-		m.countDenial(err)
+		m.countStale(err)
 
 		return
 	}
 
-	m.denials = 0
+	m.staleOpens = 0
 	m.logger.Info("watchdog armed", "identity", m.device.Identity(), "timeout", m.timeout.String())
 	m.set(domain.ReasonArmed, "")
 }
 
-// countDenial counts an open that fails with "permission denied". Such opens
-// in sequence come from a stale bind mount of the device in the pod: the
-// kernel module softdog was loaded again, and the host has a new device. The
-// mount stays stale until the container restarts, so after
-// staleDeviceDenials of them the manager stops the agent. The device is not
-// armed: the open failed. The caller holds mu.
-func (m *Manager) countDenial(err error) {
-	if !errors.Is(err, fs.ErrPermission) {
-		m.denials = 0
+// countStale counts an open that shows a stale bind mount of the device in
+// the pod: the open fails with "permission denied", or the device is not
+// softdog while softdog has another device number. The kernel module softdog
+// was loaded again, and the host has a new device. The mount stays stale until
+// the container restarts, so after staleDeviceOpens of them in sequence the
+// manager stops the agent. The device is not armed: the open failed. The
+// caller holds mu.
+func (m *Manager) countStale(err error) {
+	if !errors.Is(err, fs.ErrPermission) && !errors.Is(err, domain.ErrWatchdogStale) {
+		m.staleOpens = 0
 
 		return
 	}
 
-	m.denials++
-	if m.denials < staleDeviceDenials || m.device != nil || m.deps.Fail == nil {
+	m.staleOpens++
+	if m.staleOpens < staleDeviceOpens || m.device != nil || m.deps.Fail == nil {
 		return
 	}
 
 	m.logger.Error("the watchdog device in the pod is stale: the agent stops, and the restart of the container gives a new device",
-		"device", m.deps.DevicePath, "denials", m.denials, "error", err)
+		"device", m.deps.DevicePath, "opens", m.staleOpens, "error", err)
 	m.deps.Fail(fmt.Errorf("the watchdog device %s in the pod is stale: %w", m.deps.DevicePath, err))
 }
 
 // open opens the device and confirms the watchdog timeout. After a refusal it closes the
 // device with Magic Close. The caller holds mu.
 func (m *Manager) open() error {
-	nowayout, err := m.deps.Nowayout()
-	if deviceMissing(err) {
-		return err
-	}
-
-	if err != nil {
-		return fmt.Errorf("cannot read the nowayout setting of the watchdog: %w", err)
-	}
-
-	if nowayout {
-		return errors.New("the watchdog driver has nowayout: Magic Close cannot disarm it")
-	}
-
-	device, err := m.deps.Open()
+	device, err := m.openDevice()
 	if err != nil {
 		return err
 	}
@@ -693,6 +699,35 @@ func (m *Manager) open() error {
 	m.meta.armed = true
 
 	return nil
+}
+
+// openDevice applies the same checks to arming and to recovery of a timer
+// left active by a previous process. The adapter verifies sysfs before open.
+func (m *Manager) openDevice() (Device, error) {
+	nowayout, err := m.deps.Nowayout()
+	if deviceMissing(err) || errors.Is(err, domain.ErrWatchdogStale) {
+		return nil, err
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("cannot read the nowayout setting of the watchdog: %w", err)
+	}
+
+	if nowayout {
+		return nil, errors.New("the watchdog driver has nowayout: Magic Close cannot disarm it")
+	}
+
+	device, err := m.deps.Open()
+	if err != nil {
+		return nil, err
+	}
+
+	if device.Identity() != domain.SoftdogIdentity {
+		err := fmt.Errorf("%w: the driver of %s is %q, not softdog", domain.ErrWatchdogStale, m.deps.DevicePath, device.Identity())
+		return nil, errors.Join(err, device.MagicClose())
+	}
+
+	return device, nil
 }
 
 // deviceMissing tells whether the error is a missing device node or a device
@@ -732,14 +767,15 @@ func (m *Manager) active() bool {
 
 // closeActive does Magic Close on the active device that the agent does not
 // hold. It does not open a device that is not active: the open starts the
-// timer, and with nowayout Magic Close does not stop it. It returns true after
+// timer, and with nowayout Magic Close does not stop it. It does not open a
+// device that is not softdog: Active and Open refuse it. It returns true after
 // Magic Close. The caller holds mu, so the open does not collide with arm.
 func (m *Manager) closeActive(why string) bool {
 	if !m.active() {
 		return false
 	}
 
-	device, err := m.deps.Open()
+	device, err := m.openDevice()
 	if err != nil {
 		m.logger.Error("open the active watchdog", "error", err)
 
@@ -771,7 +807,6 @@ func (m *Manager) magicClose(why string) {
 
 	m.device = nil
 	m.timeout = 0
-	m.resumed = false
 	m.setArmed(false)
 	m.meta.armed = false
 }

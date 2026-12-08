@@ -45,7 +45,7 @@ func ready(reason domain.Reason, cpWorking bool, peers []domain.Peer, members in
 	switch reason {
 	case domain.ReasonArmed, domain.ReasonGroupDisabled,
 		domain.ReasonMaintenance, domain.ReasonNoEvacuationTarget, domain.ReasonKernelPanicMismatch,
-		domain.ReasonWatchdogDeviceMissing:
+		domain.ReasonWatchdogDeviceMissing, domain.ReasonWatchdogDeviceBusy:
 		return true
 	default:
 		return false

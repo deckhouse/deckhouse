@@ -21,8 +21,8 @@ check() {
   node=$1
   expect_eq "${node}: NodeConfig kernel.panic" "$(nodeconfig_panic "${node}")" "10" &&
     expect_eq "${node}: kernel.panic" "$(node_read "${node}" /proc/sys/kernel/panic)" "10" &&
-    expect_eq "${node}: watchdog identity" "$(on_node "${node}" cat "${WATCHDOG_SYSFS}/identity")" "Software Watchdog" &&
-    expect_eq "${node}: watchdog nowayout" "$(node_read "${node}" "${WATCHDOG_SYSFS}/nowayout")" "0" &&
+    expect_eq "${node}: watchdog identity" "$(watchdog_read "${node}" identity)" "Software Watchdog" &&
+    expect_eq "${node}: watchdog nowayout" "$(watchdog_read "${node}" nowayout)" "0" &&
     expect_eq "${node}: watchdog state" "$(watchdog_state "${node}")" "inactive" &&
     if ! on_node "${node}" cat /proc/cmdline | grep -qw 'softdog.soft_panic=1'; then
       echo "${node}: softdog.soft_panic=1 is not on the kernel cmdline; the node runs an Engine release older than the one that built softdog in" >&2

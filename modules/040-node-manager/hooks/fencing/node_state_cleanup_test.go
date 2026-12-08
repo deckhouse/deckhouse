@@ -33,6 +33,7 @@ metadata:
   annotations:
     node-manager.deckhouse.io/fencing-profile: slow
     node-manager.deckhouse.io/fencing-cp-source: proxy
+    node-manager.deckhouse.io/fencing-hardware-watchdog: "false"
     node-manager.deckhouse.io/fencing-disable: ""
 status:
   conditions:
@@ -162,6 +163,7 @@ var _ = Describe("Modules :: node-manager :: hooks :: fencing :: node_state_clea
 				annotations := f.KubernetesGlobalResource("Node", "worker-1").Field("metadata.annotations").Map()
 				Expect(annotations).NotTo(HaveKey("node-manager.deckhouse.io/fencing-profile"))
 				Expect(annotations).NotTo(HaveKey("node-manager.deckhouse.io/fencing-cp-source"))
+				Expect(annotations).NotTo(HaveKey("node-manager.deckhouse.io/fencing-hardware-watchdog"))
 			})
 		})
 	})

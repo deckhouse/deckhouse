@@ -312,7 +312,7 @@ var _ = Describe("Module :: node-manager :: helm template :: fencing agent", fun
 			Expect(armed.Get("capabilities.add.0").String()).To(Equal("NET_RAW"))
 			Expect(armed.Get("seLinuxOptions.type").String()).To(Equal("spc_t"))
 			Expect(agent("worker").Field(`spec.template.metadata.annotations.container\.apparmor\.security\.beta\.kubernetes\.io/fencing-agent`).String()).To(Equal("unconfined"))
-			Expect(hostPaths(agent("worker"), "spec.template.spec.volumes.#.hostPath")).To(ConsistOf("/dev/watchdog", "/var/run/fencing-agent"))
+			Expect(hostPaths(agent("worker"), "spec.template.spec.volumes.#.hostPath")).To(ConsistOf("/dev/fencing", "/var/run/fencing-agent"))
 
 			disabled := agent("master").Field("spec.template.spec.containers.0.securityContext")
 			Expect(disabled.Get("privileged").Exists()).To(BeFalse())
@@ -400,6 +400,59 @@ upstreams:
 			Expect(envNames(agent("engine"))).NotTo(ContainElement("KUBERNETES_SERVICE_PORT"))
 			Expect(envNames(agent("worker"))).To(ContainElements("KUBERNETES_SERVICE_HOST", "KUBERNETES_SERVICE_PORT"))
 		})
+
+		It("uses only the prepared softdog alias on Engine and mutable nodes", func() {
+			for _, ng := range []string{"engine", "worker"} {
+				Expect(agent(ng).Field(`spec.template.spec.containers.0.env.#(name=="WATCHDOG_DEVICE").value`).String()).To(Equal("/dev/fencing/watchdog"), ng)
+				Expect(envNames(agent(ng))).NotTo(ContainElement("WATCHDOG_DISCOVER"), ng)
+			}
+		})
+
+		It("does not wait for the device node of softdog", func() {
+			for _, ng := range []string{"engine", "worker"} {
+				volume := agent(ng).Field(`spec.template.spec.volumes.#(name=="watchdog").hostPath`)
+				Expect(volume.Get("path").String()).To(Equal("/dev/fencing"), ng)
+				Expect(volume.Get("type").String()).To(Equal("DirectoryOrCreate"), ng)
+			}
+		})
+
+		It("prepares Engine runtime before the non-root agent without opening the watchdog", func() {
+			init := agent("engine").Field("spec.template.spec.initContainers.0")
+			Expect(init.Get("name").String()).To(Equal("prepare-engine-runtime"))
+			Expect(init.Get("command.0").String()).To(Equal("/prepare-engine"))
+			Expect(init.Get("args.0").String()).To(Equal("--watchdog"))
+			Expect(init.Get("securityContext.runAsUser").Int()).To(Equal(int64(0)))
+			Expect(init.Get("securityContext.allowPrivilegeEscalation").Bool()).To(BeFalse())
+			Expect(init.Get("securityContext.privileged").Exists()).To(BeFalse())
+			Expect(init.Get("securityContext.capabilities.add.#").Int()).To(Equal(int64(4)))
+			Expect(agent("engine").Field("spec.template.spec.securityContext.runAsUser").Int()).To(Equal(int64(64535)))
+			Expect(agent("worker").Field("spec.template.spec.initContainers").Exists()).To(BeFalse())
+			Expect(exception("engine").Field("spec.securityContext.runAsUser.allowedValues.0").Int()).To(Equal(int64(0)))
+		})
+
+		It("mounts host sysfs read-only for Engine identity checks and symlink targets", func() {
+			volume := agent("engine").Field(`spec.template.spec.volumes.#(name=="watchdog-sysfs").hostPath`)
+			Expect(volume.Get("path").String()).To(Equal("/sys"))
+			Expect(volume.Get("type").String()).To(Equal("Directory"))
+			for _, container := range []string{"containers.0", "initContainers.0"} {
+				mount := agent("engine").Field(`spec.template.spec.` + container + `.volumeMounts.#(name=="watchdog-sysfs")`)
+				Expect(mount.Get("readOnly").Bool()).To(BeTrue())
+			}
+			Expect(agent("worker").Field(`spec.template.spec.volumes.#(name=="watchdog-sysfs")`).Exists()).To(BeFalse())
+		})
+
+		It("prepares only the socket for a Disabled Engine group", func() {
+			render(`nodeGroups: {engine: {mode: Disabled, engine: true}, worker: {mode: Normal}}`)
+			init := agent("engine").Field("spec.template.spec.initContainers.0")
+			Expect(init.Get("command.0").String()).To(Equal("/prepare-engine"))
+			Expect(init.Get("args").Exists()).To(BeFalse())
+			Expect(init.Get("volumeMounts.#").Int()).To(Equal(int64(1)))
+			Expect(init.Get("volumeMounts.0.name").String()).To(Equal("socket"))
+			Expect(init.Get("securityContext.capabilities.add.#").Int()).To(Equal(int64(3)))
+			Expect(agent("engine").Field(`spec.template.spec.volumes.#(name=="watchdog")`).Exists()).To(BeFalse())
+			Expect(agent("engine").Field("spec.template.spec.containers.0.securityContext.privileged").Exists()).To(BeFalse())
+			Expect(exception("engine").Field("spec.securityContext.capabilities.allowedValues.add.#").Int()).To(Equal(int64(3)))
+		})
 	})
 
 	Context("the key of memberlist", func() {
@@ -469,7 +522,7 @@ upstreams:
 			Expect(armed.Field("spec.securityContext.privileged.allowedValue").Bool()).To(BeTrue())
 			Expect(armed.Field("spec.securityContext.capabilities.allowedValues.add").Array()).To(HaveLen(1))
 			Expect(armed.Field("spec.securityContext.capabilities.allowedValues.add.0").String()).To(Equal("NET_RAW"))
-			Expect(hostPaths(armed, "spec.volumes.hostPath.allowedValues")).To(ConsistOf("/dev/watchdog", "/var/run/fencing-agent"))
+			Expect(hostPaths(armed, "spec.volumes.hostPath.allowedValues")).To(ConsistOf("/dev/fencing", "/var/run/fencing-agent"))
 		})
 
 		It("allows the host network and no privilege to a Disabled group", func() {

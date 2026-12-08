@@ -16,6 +16,18 @@ limitations under the License.
 
 package domain
 
+import "errors"
+
+// SoftdogIdentity is the identity of softdog in sysfs and in WDIOC_GETSUPPORT.
+// The agent uses only softdog.
+const SoftdogIdentity = "Software Watchdog"
+
+// ErrWatchdogStale tells that the watchdog device in the pod is not softdog,
+// while softdog has another device number. softdog was loaded again after the
+// start of the container, and only a restart of the container gives the new
+// device.
+var ErrWatchdogStale = errors.New("the watchdog device in the pod is stale")
+
 // Reason is the reason of the Fencing condition on the own Node.
 type Reason string
 
@@ -29,6 +41,7 @@ const (
 	ReasonNoEvacuationTarget      Reason = "NoEvacuationTarget"
 	ReasonWatchdogTimeoutMismatch Reason = "WatchdogTimeoutMismatch"
 	ReasonWatchdogDeviceMissing   Reason = "WatchdogDeviceMissing"
+	ReasonWatchdogDeviceBusy      Reason = "WatchdogDeviceBusy"
 	ReasonKernelPanicMismatch     Reason = "KernelPanicMismatch"
 	ReasonInvalidKey              Reason = "InvalidKey"
 	ReasonNodeIPMismatch          Reason = "NodeIPMismatch"

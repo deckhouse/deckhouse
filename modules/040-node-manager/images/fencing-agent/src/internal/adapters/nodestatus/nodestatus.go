@@ -42,6 +42,9 @@ const (
 	ProfileAnnotation = "node-manager.deckhouse.io/fencing-profile"
 	// CPSourceAnnotation holds the source of the control plane state.
 	CPSourceAnnotation = "node-manager.deckhouse.io/fencing-cp-source"
+	// legacyHardwareWatchdogAnnotation was diagnostic only. Remove values left
+	// by earlier agent builds together with the legacy fencing labels.
+	legacyHardwareWatchdogAnnotation = "node-manager.deckhouse.io/fencing-hardware-watchdog"
 
 	conditionType = "Fencing"
 
@@ -184,9 +187,9 @@ func (w *Writer) SetProfile(name string) {
 	w.signal()
 }
 
-// RemoveLegacyLabels removes the labels of the agent 1.0 from the Node. It makes
-// one write. On an error Run repeats it, so the caller may go on.
-func (w *Writer) RemoveLegacyLabels(ctx context.Context) error {
+// RemoveLegacyMetadata removes the labels of agent 1.0 and the retired hardware
+// watchdog annotation. It makes one write. Run retries errors in the background.
+func (w *Writer) RemoveLegacyMetadata(ctx context.Context) error {
 	w.mu.Lock()
 	w.want.dropLegacy = true
 	w.mu.Unlock()
@@ -211,7 +214,8 @@ func (w *Writer) Flush(ctx context.Context) error {
 
 	var errs []error
 
-	if want.profile != w.done.profile || want.cpSource != w.done.cpSource || (want.dropLegacy && !w.done.dropLegacy) {
+	if want.profile != w.done.profile || want.cpSource != w.done.cpSource ||
+		(want.dropLegacy && !w.done.dropLegacy) {
 		if err := w.patchMetadata(ctx, want); err != nil {
 			errs = append(errs, err)
 		} else {
@@ -268,17 +272,18 @@ func (w *Writer) patchMetadata(ctx context.Context, want state) error {
 		annotations[CPSourceAnnotation] = string(want.cpSource)
 	}
 
-	if len(annotations) > 0 {
-		meta["annotations"] = annotations
-	}
-
 	if want.dropLegacy && !w.done.dropLegacy {
+		annotations[legacyHardwareWatchdogAnnotation] = nil
 		labels := map[string]any{}
 		for _, label := range legacyLabels {
 			labels[label] = nil
 		}
 
 		meta["labels"] = labels
+	}
+
+	if len(annotations) > 0 {
+		meta["annotations"] = annotations
 	}
 
 	data, err := json.Marshal(map[string]any{"metadata": meta})
@@ -326,7 +331,7 @@ func (w *Writer) record(reason domain.Reason, message string) {
 	}
 
 	switch reason {
-	case domain.ReasonWatchdogTimeoutMismatch, domain.ReasonWatchdogDeviceMissing, domain.ReasonKernelPanicMismatch,
+	case domain.ReasonWatchdogTimeoutMismatch, domain.ReasonWatchdogDeviceMissing, domain.ReasonWatchdogDeviceBusy, domain.ReasonKernelPanicMismatch,
 		domain.ReasonInvalidKey, domain.ReasonNodeIPMismatch:
 		w.events.Warning(string(reason), message)
 	default:
