@@ -72,8 +72,8 @@ const (
 	// drain annotations are a single slot shared with "bashible" and "user".
 	drainingSource = nodecommon.NodeOperationDrainSource
 
-	// drainFinalizer holds a deleted Drain until its request is off the node:
-	// deleting a running Drain is how it is cancelled.
+	// drainFinalizer holds a deleted Drain, Reboot, or Disruption until its
+	// drain request (and cordon, when applicable) is cleaned up from the node.
 	drainFinalizer = "node-manager.deckhouse.io/drain-request"
 
 	// nodeOperationKind is how a Drain the previous controller created names

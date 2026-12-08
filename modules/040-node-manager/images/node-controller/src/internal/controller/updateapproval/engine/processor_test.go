@@ -620,4 +620,160 @@ func TestNeedDrainNode(t *testing.T) {
 	}
 }
 
+func TestProcessUpdatedNodes_PreservesForeignDrainedAnnotation(t *testing.T) {
+	n := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "n1",
+			Annotations: map[string]string{
+				ua.ApprovedAnnotation: "",
+				ua.DrainedAnnotation:  "node-operation/op-uid",
+			},
+		},
+		Spec: corev1.NodeSpec{Unschedulable: true},
+	}
+	p, cl := newProcessor(t, n)
+	ng := &v1.NodeGroup{ObjectMeta: metav1.ObjectMeta{Name: "worker"}}
+	info := ua.BuildNodeInfo(n)
+	info.ConfigurationChecksum = "abc"
+	info.IsReady = true
+
+	finished, err := p.ProcessUpdatedNodes(t.Context(), ng, []ua.NodeInfo{info}, "abc")
+	if err != nil {
+		t.Fatalf("ProcessUpdatedNodes: %v", err)
+	}
+	if !finished {
+		t.Fatalf("expected cleanup to run")
+	}
+
+	got := &corev1.Node{}
+	if err := cl.Get(t.Context(), types.NamespacedName{Name: "n1"}, got); err != nil {
+		t.Fatalf("get node: %v", err)
+	}
+	if got.Annotations[ua.DrainedAnnotation] != "node-operation/op-uid" {
+		t.Fatalf("foreign drained annotation was removed or altered: %+v", got.Annotations)
+	}
+	if !got.Spec.Unschedulable {
+		t.Fatalf("node with foreign drained annotation must stay cordoned")
+	}
+}
+
+func TestApproveDisruptions_SkipsNodeWithForeignDraining(t *testing.T) {
+	tests := []struct {
+		name        string
+		annotations map[string]string
+		ng          *v1.NodeGroup
+		withInst    bool
+	}{
+		{
+			name: "automatic needing drain",
+			annotations: map[string]string{
+				ua.ApprovedAnnotation:           "",
+				ua.DisruptionRequiredAnnotation: "",
+				ua.DrainingAnnotation:           "node-operation/op-uid",
+			},
+			ng: &v1.NodeGroup{
+				ObjectMeta: metav1.ObjectMeta{Name: "worker"},
+				Status:     v1.NodeGroupStatus{Ready: 3},
+			},
+		},
+		{
+			name: "automatic with drainBeforeApproval disabled",
+			annotations: map[string]string{
+				ua.ApprovedAnnotation:           "",
+				ua.DisruptionRequiredAnnotation: "",
+				ua.DrainingAnnotation:           "node-operation/op-uid",
+			},
+			ng: &v1.NodeGroup{
+				ObjectMeta: metav1.ObjectMeta{Name: "worker"},
+				Spec: v1.NodeGroupSpec{
+					Disruptions: &v1.DisruptionsSpec{
+						ApprovalMode: v1.DisruptionApprovalModeAutomatic,
+						Automatic:    &v1.AutomaticDisruptionSpec{DrainBeforeApproval: new(false)},
+					},
+				},
+				Status: v1.NodeGroupStatus{Ready: 3},
+			},
+		},
+		{
+			name: "automatic with stale bashible drained",
+			annotations: map[string]string{
+				ua.ApprovedAnnotation:           "",
+				ua.DisruptionRequiredAnnotation: "",
+				ua.DrainingAnnotation:           "node-operation/op-uid",
+				ua.DrainedAnnotation:            "bashible",
+			},
+			ng: &v1.NodeGroup{
+				ObjectMeta: metav1.ObjectMeta{Name: "worker"},
+				Status:     v1.NodeGroupStatus{Ready: 3},
+			},
+		},
+		{
+			name: "rolling update skips instance deletion",
+			annotations: map[string]string{
+				ua.ApprovedAnnotation:      "",
+				ua.RollingUpdateAnnotation: "",
+				ua.DrainingAnnotation:      "node-operation/op-uid",
+			},
+			ng: &v1.NodeGroup{
+				ObjectMeta: metav1.ObjectMeta{Name: "worker"},
+				Spec: v1.NodeGroupSpec{
+					Disruptions: &v1.DisruptionsSpec{ApprovalMode: v1.DisruptionApprovalModeRollingUpdate},
+				},
+				Status: v1.NodeGroupStatus{Ready: 3},
+			},
+			withInst: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			n := &corev1.Node{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:        "n1",
+					Annotations: tc.annotations,
+				},
+			}
+			objs := []client.Object{n}
+
+			var inst *unstructured.Unstructured
+			if tc.withInst {
+				inst = &unstructured.Unstructured{}
+				inst.SetGroupVersionKind(schema.GroupVersionKind{Group: "deckhouse.io", Version: "v1alpha2", Kind: "Instance"})
+				inst.SetName("n1")
+				objs = append(objs, inst)
+			}
+
+			p, cl := newProcessor(t, objs...)
+			info := ua.BuildNodeInfo(n)
+
+			acted, err := p.ApproveDisruptions(t.Context(), tc.ng, []ua.NodeInfo{info})
+			if err != nil {
+				t.Fatalf("ApproveDisruptions: %v", err)
+			}
+
+			if acted {
+				t.Fatalf("ApproveDisruptions must skip node with foreign draining annotation")
+			}
+
+			ann := getNodeAnnotations(t, cl, "n1")
+			if ann[ua.DrainingAnnotation] != "node-operation/op-uid" {
+				t.Fatalf("draining annotation changed to %q, want node-operation/op-uid", ann[ua.DrainingAnnotation])
+			}
+
+			if _, approved := ann[ua.DisruptionApprovedAnnotation]; approved {
+				t.Fatalf("disruption-approved must not be set while foreign draining is active")
+			}
+
+			if tc.withInst {
+				got := &unstructured.Unstructured{}
+				got.SetGroupVersionKind(inst.GroupVersionKind())
+
+				if err := cl.Get(t.Context(), types.NamespacedName{Name: "n1"}, got); err != nil {
+					t.Fatalf("instance must not be deleted while foreign draining is active: %v", err)
+				}
+			}
+		})
+	}
+}
+
 func ptr[T any](v T) *T { return &v }

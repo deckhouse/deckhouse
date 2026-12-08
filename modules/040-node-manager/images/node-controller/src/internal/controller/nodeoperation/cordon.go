@@ -87,17 +87,25 @@ func (r *Reconciler) releaseNode(ctx context.Context, op *v1alpha1.NodeOperation
 		}
 		return err
 	}
+	// If the operation is owned by a specific Node UID (set by adopt), do not
+	// touch a recreated Node that reused the same name.
+	for _, ref := range op.OwnerReferences {
+		if ref.Kind == "Node" && ref.UID != node.UID {
+			return nil
+		}
+	}
 	marker := drainMarker(op)
 	ours := node.Annotations[nodecommon.DrainingAnnotation] == marker ||
 		node.Annotations[nodecommon.DrainedAnnotation] == marker
+	_, hasDraining := node.Annotations[nodecommon.DrainingAnnotation]
+	_, hasDrained := node.Annotations[nodecommon.DrainedAnnotation]
 	// An operation that inherited an active cordon from a predecessor can end
 	// before writing its own drain marker. Release that markerless cordon while
 	// the operation is still closing (never on later reconciles of a terminal one).
 	inheritedCordon := !ours && !terminal(op) && !skipDrain(op) &&
 		node.Spec.Unschedulable &&
 		op.Status.NodeWasUnschedulable != nil && !*op.Status.NodeWasUnschedulable &&
-		node.Annotations[nodecommon.DrainingAnnotation] == "" &&
-		node.Annotations[nodecommon.DrainedAnnotation] == ""
+		!hasDraining && !hasDrained
 	if !ours && !inheritedCordon {
 		return nil
 	}

@@ -25,6 +25,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -820,4 +821,234 @@ func TestSupersededInheritedCordonWithoutMarkerReleasesNode(t *testing.T) {
 	gotNode := &corev1.Node{}
 	require.NoError(t, c.Get(context.Background(), types.NamespacedName{Name: node.Name}, gotNode))
 	require.False(t, gotNode.Spec.Unschedulable, "inherited cordon without marker must be released on supersede")
+}
+
+func TestSupersededPreservesCordonWhenEmptyDrainAnnotationExists(t *testing.T) {
+	tests := []struct {
+		name       string
+		annotation string
+	}{
+		{name: "legacy empty draining annotation", annotation: nodecommon.DrainingAnnotation},
+		{name: "legacy empty drained annotation", annotation: nodecommon.DrainedAnnotation},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			scheme := runtime.NewScheme()
+			require.NoError(t, corev1.AddToScheme(scheme))
+			require.NoError(t, v1alpha1.AddToScheme(scheme))
+			require.NoError(t, internalv1alpha1.AddToScheme(scheme))
+
+			node := groupedNode("worker-0")
+			node.Spec.Unschedulable = true
+			node.Annotations = map[string]string{tc.annotation: ""}
+
+			nc := &internalv1alpha1.NodeConfig{
+				ObjectMeta: metav1.ObjectMeta{Name: node.Name, UID: "cfg-uid", Generation: 6},
+			}
+			op := &v1alpha1.NodeOperation{
+				ObjectMeta: metav1.ObjectMeta{Name: "op-b", UID: "op-b-uid", CreationTimestamp: metav1.Now()},
+				Spec: v1alpha1.NodeOperationSpec{
+					Type:             v1alpha1.NodeOperationTypeDisruption,
+					NodeName:         node.Name,
+					NodeConfigUID:    nc.UID,
+					ConfigGeneration: new(int64(5)),
+					Approved:         new(true),
+				},
+				Status: v1alpha1.NodeOperationStatus{
+					Phase:                v1alpha1.NodeOperationPhaseApproved,
+					NodeWasUnschedulable: new(false),
+				},
+			}
+
+			c := fake.NewClientBuilder().WithScheme(scheme).
+				WithObjects(node, nc, op).
+				WithStatusSubresource(&v1alpha1.NodeOperation{}).
+				WithIndex(&v1alpha1.NodeOperation{}, v1alpha1.NodeOperationNodeNameField, func(obj client.Object) []string {
+					return []string{obj.(*v1alpha1.NodeOperation).Spec.NodeName}
+				}).
+				Build()
+
+			r := &Reconciler{apiReader: c}
+			r.InjectClient(c)
+			r.InjectRecorder(record.NewFakeRecorder(10))
+
+			reconcileOperation(t, r, op.Name)
+
+			gotOp := getOp(t, c, op.Name)
+			require.Equal(t, v1alpha1.NodeOperationPhaseFailed, gotOp.Status.Phase)
+			require.Equal(t, "Superseded", gotOp.Status.Reason)
+
+			gotNode := &corev1.Node{}
+			require.NoError(t, c.Get(t.Context(), types.NamespacedName{Name: node.Name}, gotNode))
+			require.True(t, gotNode.Spec.Unschedulable, "existing empty drain marker belongs to bashible and must not be uncordoned")
+		})
+	}
+}
+
+func TestDeletingActiveRebootReleasesDrainAndCordon(t *testing.T) {
+	node := groupedNode("worker-0")
+	op := rebootOf(node)
+	r, c, _ := phaseRecordingReconciler(t, node, op)
+
+	reconcileOperation(t, r, op.Name)
+
+	ctx := t.Context()
+	n := &corev1.Node{}
+	require.NoError(t, c.Get(ctx, types.NamespacedName{Name: node.Name}, n))
+	require.Equal(t, drainMarker(op), n.Annotations[nodecommon.DrainingAnnotation])
+	n.Spec.Unschedulable = true
+	require.NoError(t, c.Update(ctx, n))
+
+	fresh := getOp(t, c, op.Name)
+	require.Contains(t, fresh.Finalizers, drainFinalizer)
+	require.NoError(t, c.Delete(ctx, fresh))
+
+	reconcileOperation(t, r, op.Name)
+
+	require.True(t, apierrors.IsNotFound(c.Get(ctx, types.NamespacedName{Name: op.Name}, &v1alpha1.NodeOperation{})),
+		"deleting an active Reboot must remove its finalizer so the object is deleted")
+
+	n = &corev1.Node{}
+	require.NoError(t, c.Get(ctx, types.NamespacedName{Name: node.Name}, n))
+	require.Empty(t, n.Annotations[nodecommon.DrainingAnnotation])
+	require.False(t, n.Spec.Unschedulable, "deleting an active Reboot must release its cordon")
+}
+
+func TestDeletingInProgressRebootKeepsCordon(t *testing.T) {
+	node := groupedNode("worker-0")
+	op := rebootOf(node)
+	r, c, _ := phaseRecordingReconciler(t, node, op)
+
+	reconcileOperation(t, r, op.Name)
+	finishEviction(t, c, node.Name)
+	reconcileOperation(t, r, op.Name)
+
+	ctx := t.Context()
+	fresh := getOp(t, c, op.Name)
+	require.Equal(t, v1alpha1.NodeOperationPhaseInProgress, fresh.Status.Phase)
+	require.NoError(t, c.Delete(ctx, fresh))
+
+	reconcileOperation(t, r, op.Name)
+
+	require.True(t, apierrors.IsNotFound(c.Get(ctx, types.NamespacedName{Name: op.Name}, &v1alpha1.NodeOperation{})),
+		"deleting an InProgress Reboot must remove its finalizer so the object is deleted")
+
+	n := &corev1.Node{}
+	require.NoError(t, c.Get(ctx, types.NamespacedName{Name: node.Name}, n))
+	require.True(t, n.Spec.Unschedulable, "deleting an InProgress Reboot must not uncordon a rebooting node")
+}
+
+func TestDeletingFailedRebootReleasesDrainAndCordon(t *testing.T) {
+	node := groupedNode("worker-0")
+	op := rebootOf(node)
+	r, c, _ := phaseRecordingReconciler(t, node, op)
+
+	reconcileOperation(t, r, op.Name)
+
+	ctx := t.Context()
+	n := &corev1.Node{}
+	require.NoError(t, c.Get(ctx, types.NamespacedName{Name: node.Name}, n))
+	n.Spec.Unschedulable = true
+	require.NoError(t, c.Update(ctx, n))
+
+	fresh := getOp(t, c, op.Name)
+	fresh.Status.Phase = v1alpha1.NodeOperationPhaseFailed
+	require.NoError(t, c.Status().Update(ctx, fresh))
+
+	fresh = getOp(t, c, op.Name)
+	require.NoError(t, c.Delete(ctx, fresh))
+
+	reconcileOperation(t, r, op.Name)
+
+	require.True(t, apierrors.IsNotFound(c.Get(ctx, types.NamespacedName{Name: op.Name}, &v1alpha1.NodeOperation{})),
+		"deleting a Failed Reboot must remove its finalizer so the object is deleted")
+
+	n = &corev1.Node{}
+	require.NoError(t, c.Get(ctx, types.NamespacedName{Name: node.Name}, n))
+	require.Empty(t, n.Annotations[nodecommon.DrainingAnnotation])
+	require.False(t, n.Spec.Unschedulable, "deleting a Failed Reboot must release its marker and cordon")
+}
+
+func TestHoldDrainSkipsFinalizerWhenNoDrainNeeded(t *testing.T) {
+	tests := []struct {
+		name string
+		op   func(node *corev1.Node) *v1alpha1.NodeOperation
+	}{
+		{
+			name: "skipDrain Reboot",
+			op: func(node *corev1.Node) *v1alpha1.NodeOperation {
+				op := rebootOf(node)
+				op.Spec.Drain = &v1alpha1.NodeOperationDrainSpec{Skip: true}
+
+				return op
+			},
+		},
+		{
+			name: "unapproved Disruption",
+			op: func(node *corev1.Node) *v1alpha1.NodeOperation {
+				return &v1alpha1.NodeOperation{
+					ObjectMeta: metav1.ObjectMeta{Name: "unapproved-disruption", UID: "op-uid", CreationTimestamp: metav1.Now()},
+					Spec: v1alpha1.NodeOperationSpec{
+						Type:             v1alpha1.NodeOperationTypeDisruption,
+						NodeName:         node.Name,
+						NodeConfigUID:    "cfg-uid",
+						ConfigGeneration: new(int64(1)),
+						Approved:         new(false),
+					},
+				}
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			node := groupedNode("worker-0")
+			op := tc.op(node)
+			r, c, _ := phaseRecordingReconciler(t, node, op)
+
+			reconcileOperation(t, r, op.Name)
+
+			got := getOp(t, c, op.Name)
+			require.NotContains(t, got.Finalizers, drainFinalizer)
+		})
+	}
+}
+
+func TestReleaseNodeSkipsRecreatedNodeWithDifferentUID(t *testing.T) {
+	scheme := runtime.NewScheme()
+	require.NoError(t, corev1.AddToScheme(scheme))
+	require.NoError(t, v1alpha1.AddToScheme(scheme))
+
+	recreatedNode := groupedNode("worker-0")
+	recreatedNode.UID = "new-node-uid"
+	recreatedNode.Spec.Unschedulable = true
+
+	op := &v1alpha1.NodeOperation{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "old-reboot", UID: "op-uid",
+			OwnerReferences: []metav1.OwnerReference{{Kind: "Node", Name: recreatedNode.Name, UID: "old-node-uid"}},
+		},
+		Spec: v1alpha1.NodeOperationSpec{Type: v1alpha1.NodeOperationTypeReboot, NodeName: recreatedNode.Name},
+		Status: v1alpha1.NodeOperationStatus{
+			Phase:                v1alpha1.NodeOperationPhasePending,
+			NodeWasUnschedulable: ptr.To(false),
+		},
+	}
+
+	c := fake.NewClientBuilder().WithScheme(scheme).
+		WithObjects(recreatedNode, op).
+		WithIndex(&v1alpha1.NodeOperation{}, v1alpha1.NodeOperationNodeNameField, func(obj client.Object) []string {
+			return []string{obj.(*v1alpha1.NodeOperation).Spec.NodeName}
+		}).
+		Build()
+
+	r := &Reconciler{apiReader: c}
+	r.InjectClient(c)
+
+	require.NoError(t, r.releaseNode(t.Context(), op, ctrl.Log))
+
+	got := &corev1.Node{}
+	require.NoError(t, c.Get(t.Context(), types.NamespacedName{Name: recreatedNode.Name}, got))
+	require.True(t, got.Spec.Unschedulable, "releaseNode must not uncordon a recreated Node with a different UID")
 }

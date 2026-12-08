@@ -74,6 +74,7 @@ func TestBuildNodeInfo(t *testing.T) {
 				IsDisruptionApproved:  true,
 				IsRollingUpdate:       true,
 				IsUnschedulable:       true,
+				HasDraining:           true,
 				IsDraining:            true,
 				IsDrained:             true,
 			},
@@ -94,7 +95,7 @@ func TestBuildNodeInfo(t *testing.T) {
 					},
 				},
 			},
-			want: NodeInfo{Name: "n2"},
+			want: NodeInfo{Name: "n2", HasDraining: true},
 		},
 	}
 
