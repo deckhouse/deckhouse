@@ -59,6 +59,10 @@ func SetNodeStatusMetrics(nodeName, nodeGroup, nodeStatus string) {
 	}
 }
 
+func DeleteNodeGroupMetrics(nodeGroup string) {
+	updateApprovalNodeGroupNodeStatus.DeletePartialMatch(prometheus.Labels{"node_group": nodeGroup})
+}
+
 func CalculateNodeStatus(node ua.NodeInfo, ng *v1.NodeGroup, desiredChecksum string) string {
 	approvalMode := ua.GetApprovalMode(ng)
 

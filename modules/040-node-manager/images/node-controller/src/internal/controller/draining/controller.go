@@ -141,7 +141,7 @@ func (r *Reconciler) reconcileNode(ctx context.Context, node *corev1.Node) (_ ct
 		// Reads the annotations this pass is about to write, so the gauge goes up
 		// for a failure recorded here and for one an earlier run of this controller
 		// left on the node.
-		syncDrainMetric(node.Name, node.Annotations)
+		syncDrainMetric(node.Name, node.Labels[nodecommon.NodeGroupLabel], node.Annotations)
 
 		if err := patchHelper.Patch(ctx, node); err != nil {
 			resErr = errors.Join(resErr, fmt.Errorf("failed to patch Node %s: %w", node.Name, err))

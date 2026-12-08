@@ -241,8 +241,6 @@
     expr: |
       max by (node, node_group) (
         d8_node_draining *
-        # Any status, not just Draining: an update-driven drain reports DrainingForDisruption.
-        on (node) group_left (node_group) (max by (node, node_group) (node_group_node_status)) *
         on (node) group_left () (max by (node) ((kube_node_status_condition == 1)))
       ) > 0
     for: 5m

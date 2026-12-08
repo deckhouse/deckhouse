@@ -38,7 +38,8 @@ func TestPromtoolRules(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	for _, rules := range []string{"fencing.yaml", "fencing-controller.yaml", "node-group-deprecate.yaml"} {
+
+	for _, rules := range []string{"fencing.yaml", "fencing-controller.yaml", "node-group-deprecate.yaml", "node-update.yaml"} {
 		body, err := os.ReadFile(filepath.Join(rulesDir, rules))
 		if err != nil {
 			t.Fatal(err)

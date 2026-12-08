@@ -28,6 +28,7 @@ import (
 	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	v1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
 	ua "github.com/deckhouse/node-controller/internal/controller/updateapproval/common"
@@ -304,4 +305,141 @@ func TestReconcile_ConcurrencyLimit_OnlyOneApproved(t *testing.T) {
 	if approvedCount != 1 {
 		t.Fatalf("expected exactly 1 node approved, got %d (n1=%v, n2=%v)", approvedCount, n1Approved, n2Approved)
 	}
+}
+
+func TestReconcile_DeckhouseEngine_Skipped(t *testing.T) {
+	cases := []struct {
+		name       string
+		systemType v1.SystemType
+		ngName     string
+		nodeName   string
+	}{
+		{
+			name:       "DeckhouseEngine",
+			systemType: v1.SystemTypeDeckhouseEngine,
+			ngName:     "engine-workers",
+			nodeName:   "engine-skip-n1",
+		},
+		{
+			name:       "LegacyImmutable",
+			systemType: v1.SystemTypeLegacyImmutable,
+			ngName:     "legacy-immutable-workers",
+			nodeName:   "legacy-immutable-skip-n1",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ng := &v1.NodeGroup{
+				ObjectMeta: metav1.ObjectMeta{Name: tc.ngName},
+				Spec: v1.NodeGroupSpec{
+					NodeType:   v1.NodeTypeStatic,
+					SystemType: tc.systemType,
+				},
+			}
+			secret := makeChecksumSecret(map[string]string{tc.ngName: "abc123"})
+			node := makeReadyNode(tc.nodeName, tc.ngName, map[string]string{
+				ua.WaitingForApprovalAnnotation: "",
+			})
+
+			r := newTestReconciler(t, ng, secret, node)
+			reconcileUA(t, r, tc.ngName)
+
+			updated := getNode(t, r, tc.nodeName)
+			if _, ok := updated.Annotations[ua.ApprovedAnnotation]; ok {
+				t.Fatalf("expected %s node not to receive bashible approved annotation", tc.systemType)
+			}
+
+			families, err := ctrlmetrics.Registry.Gather()
+			if err != nil {
+				t.Fatalf("gather metrics: %v", err)
+			}
+
+			for _, fam := range families {
+				if fam.GetName() != "node_group_node_status" {
+					continue
+				}
+
+				for _, m := range fam.GetMetric() {
+					for _, lp := range m.GetLabel() {
+						if lp.GetName() == "node" && lp.GetValue() == tc.nodeName {
+							t.Fatalf("expected no node_group_node_status metric for %s node %s", tc.systemType, tc.nodeName)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestReconcile_TransitionToDeckhouseEngine_ClearsStaleMetrics(t *testing.T) {
+	const (
+		engineNG  = "transition-engine"
+		engineNd  = "transition-engine-n1"
+		genericNG = "transition-other-generic"
+		genericNd = "transition-other-generic-n1"
+	)
+
+	ng := &v1.NodeGroup{
+		ObjectMeta: metav1.ObjectMeta{Name: engineNG},
+		Spec:       v1.NodeGroupSpec{NodeType: v1.NodeTypeStatic},
+	}
+	otherNG := &v1.NodeGroup{
+		ObjectMeta: metav1.ObjectMeta{Name: genericNG},
+		Spec:       v1.NodeGroupSpec{NodeType: v1.NodeTypeStatic},
+	}
+	secret := makeChecksumSecret(map[string]string{
+		engineNG:  "abc123",
+		genericNG: "abc123",
+	})
+	node := makeReadyNode(engineNd, engineNG, nil)
+	otherNode := makeReadyNode(genericNd, genericNG, nil)
+
+	r := newTestReconciler(t, ng, otherNG, secret, node, otherNode)
+	reconcileUA(t, r, engineNG)
+	reconcileUA(t, r, genericNG)
+
+	if !hasNodeGroupStatusMetric(t, engineNG) {
+		t.Fatalf("expected node_group_node_status metric for %s before transition", engineNG)
+	}
+
+	ng.Spec.SystemType = v1.SystemTypeDeckhouseEngine
+	if err := r.Client.Update(t.Context(), ng); err != nil {
+		t.Fatalf("update nodegroup systemType: %v", err)
+	}
+
+	reconcileUA(t, r, engineNG)
+
+	if hasNodeGroupStatusMetric(t, engineNG) {
+		t.Fatalf("expected stale node_group_node_status metrics for %s to be cleared after transition to DeckhouseEngine", engineNG)
+	}
+
+	if !hasNodeGroupStatusMetric(t, genericNG) {
+		t.Fatalf("expected node_group_node_status metrics for unrelated group %s to remain", genericNG)
+	}
+}
+
+func hasNodeGroupStatusMetric(t *testing.T, ngName string) bool {
+	t.Helper()
+
+	families, err := ctrlmetrics.Registry.Gather()
+	if err != nil {
+		t.Fatalf("gather metrics: %v", err)
+	}
+
+	for _, fam := range families {
+		if fam.GetName() != "node_group_node_status" {
+			continue
+		}
+
+		for _, m := range fam.GetMetric() {
+			for _, lp := range m.GetLabel() {
+				if lp.GetName() == "node_group" && lp.GetValue() == ngName {
+					return true
+				}
+			}
+		}
+	}
+
+	return false
 }

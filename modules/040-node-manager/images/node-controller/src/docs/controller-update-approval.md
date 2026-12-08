@@ -6,9 +6,11 @@
 
 ## Purpose
 
-Manages the node update lifecycle: approving updates, handling disruptions,
+Manages the bashible node update lifecycle: approving updates, handling disruptions,
 managing drain-before-disruption, and cleaning up after successful updates.
 Operates per-NodeGroup with concurrency control based on `spec.update.maxConcurrent`.
+`NodeGroup`s with `DeckhouseEngine` (or legacy `Immutable`) `spec.systemType` are skipped
+and any stale `node_group_node_status` metrics for them are cleared.
 
 ## Watched Resources
 
