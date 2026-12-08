@@ -4,7 +4,7 @@
 {%- for page in searchedpages %}
 {%- if page.name == 'CR.md' or page.name == 'CR_RU.md' or page.name == 'CONFIGURATION.md' or page.name == 'CONFIGURATION_RU.md' or page.name == 'CLUSTER_CONFIGURATION.md' or page.name == 'CLUSTER_CONFIGURATION_RU.md' %}{% continue %}{% endif %}
 {%- assign bc_items = page | get_breadcrumb_titles: page.sidebar -%}
-{"title": "{{ page.title | escape }}",
+{"title": {{ page.title | strip | escape | jsonify }},
 "url": "{{ page.url | remove_first: "/" | regex_replace: '^(ru/|en/)', '' }}",
 "keywords": {{ page.search | jsonify }},
 {%- if page.searchBoost %}
@@ -17,7 +17,7 @@
 {%- endfor -%}
 {%- assign faqpages = site.pages | where: "faqIndexPage", true | where: "lang", page.lang %}
 {%- for faqpage in faqpages %}
-,{"title": "{{ faqpage.title | escape }}",
+,{"title": {{ faqpage.title | strip | escape | jsonify }},
 "url": "{{ faqpage.url | remove_first: "/" | regex_replace: '^(ru/|en/)', '' }}",
 "keywords": {{ faqpage.search | jsonify }},
 "content": {{ faqpage.description | jsonify }} }
@@ -25,7 +25,7 @@
 {%- assign searchedpages = site.faq | where: "searchable", true | where: "lang", page.lang %}
 {%- if faqpages.size > 0 and searchedpages.size > 0 %},{% endif %}
 {%- for page in searchedpages %}
-{"title": "{{ page.title | escape }}",
+{"title": {{ page.title | strip | escape | jsonify }},
 "url": "faq.html#{{ page.title | slugify | truncate: 64, "" }}",
 "keywords": {{ page.search | jsonify }},
 "bc": ["FAQ"],
@@ -46,11 +46,11 @@
   {%- endif %}
 {%- endif %}
 {
-"name": "{{ item.name }}",
-"module": "{{ item.module | default: "global" }}",
+"name": {{ item.name | default: "" | jsonify }},
+"module": {{ item.module | default: "global" | jsonify }},
 "moduletype": "embedded",
-"url": "{{ page_canonical_url }}",
-"resName": "{{ item.resourceName | escape }}",
+"url": {{ page_canonical_url | jsonify }},
+"resName": {{ item.resourceName | default: "" | escape | jsonify }},
 {%- if item.isResource %}
 "isResource": "true",
 {%- endif %}
@@ -60,7 +60,7 @@
 {%- if keywords.size > 0 %}
 "keywords": {{ keywords | jsonify }},
 {%- endif %}
-"path": "{{ item.pathString | escape }}",
+"path": {{ item.pathString | default: "" | escape | jsonify }},
 "content": {{ item.content | default: '' | normalizeSearchContent | jsonify -}}
 }
 {%- unless forloop.last %},{% endunless %}
