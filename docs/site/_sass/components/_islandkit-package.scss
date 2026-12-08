@@ -5,6 +5,8 @@
 // The footer: one design for both languages, the main site's new brand (the
 // package's footer-ru), on the <footer> element itself - a div.footer elsewhere
 // on the site is a card's, not this.
+// The feedback block ("Was this page useful?"): one design for both languages,
+// on its mount point .feedback (_includes/feedback.html).
 //
 // Keep this file to the package alone. A build from the islandKit snapshot
 // (_tools/islandkit/snapshot.mjs) compiles exactly this file ahead of time and
@@ -23,3 +25,4 @@ $footer: 'footer.footer';
 @include islands.header-ru($scope: $ru);
 @include islands.header-page-type($ru);
 @include islands.footer-ru($scope: $footer);
+@include islands.feedback-docs($scope: '.feedback');

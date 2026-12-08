@@ -1,4 +1,4 @@
-# Site Header and Footer: islandKit
+# Site Header, Footer and Feedback Block: islandKit
 
 The header is rendered by the `site-header` component from the `@web/islandkit` package, and its appearance is defined by
 the `@web/deckhouse-islands` package, which is shared with the WordPress site. Both are located in
@@ -36,6 +36,28 @@ lose the link in both places.
 
 Inside a cluster the footer is the same island with the language link and the copyright only
 (`footer-module-{en,ru}.html`), and without the link in the edition built in one language.
+
+## Feedback Block
+
+"Was this page useful?" under a page is the `page-feedback` island of the same release, one
+design for both languages (the package's `feedback-docs` mixin). Unlike the header and the
+footer it is an **interactive** island: there is nothing to index, so `render-header.mjs` prints
+nothing for it. `../../_includes/feedback.html` prints the mount point and the island's data,
+and the island draws the block when the reader scrolls to it. Documentation pages and module
+pages get it through SSI (`/includes/feedback.html`), as before; inside a cluster there is none.
+
+- Where answers go — `feedback_form` in `../../_config.yml`. The first answer on a page is
+  posted to `endpoint`; everything after it — the other button, the details from the form —
+  replaces that answer at `update_endpoint`, by the token the collector returned for it. The
+  reader can change their answer at any time (`cooldownMinutes: 0` in the island's data). The collector files answers by form type and the page's
+  host name, so a stage or a local build files its answers apart from the production sites.
+- The strings — `feedback` in `../../_data/i18n.yaml`: the interface strings reach the island
+  in `#ik-messages` (`../../_includes/head-site.html`), the reasons offered after a "no" in its
+  data.
+- The answers a reader gave are kept in the `userFeedback` cookie, in the format of the earlier
+  script, so readers who answered before still see their answer marked. The collector's tokens
+  for them are kept in the browser's `localStorage` (`userFeedback-tickets`), not in the cookie,
+  so a later visit still replaces the same answer.
 
 ## How This Gets Included in the Build
 
@@ -108,6 +130,8 @@ instead. That is why only this file may include the mixins of the package.
 | `../../images/footer/` | the footer's wordmark, social icons and the language link's globe, drawn white |
 | `../../_sass/components/_islandkit-footer.scss` | the page frame around the footer: pressed to the bottom of a short page |
 | `../../_includes/footer.html`, `../../_includes/footer_ru.html` | the page's `<footer>` element with the island's fragment; the scripts and forms next to it stay outside |
+| `../../_includes/feedback.html` | the feedback block's mount point and data: where answers go, the reasons, the cookie |
+| `../../_sass/components/_islandkit-feedback.scss` | the page frame around the feedback block: the rule above it and the space under it |
 | `../../_sass/components/_islandkit-header.scss` | integrates styling from the `@web/deckhouse-islands` package (WordPress design) with this site’s sections: English — `.header` without `.header--ik-ru`, Russian — `.header--ik-ru`. The documentation section has its own Russian header frame and section tree in the collapsed card |
 | `../../_includes/header.html` | entry point for English pages: selects the product-specific snippet |
 | `../../_includes/header_ru.html` | entry point for Russian pages |

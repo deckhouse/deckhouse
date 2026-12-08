@@ -155,6 +155,23 @@ the first time the user clicks the download button — see loadPdfLibraries().
 {%- comment -%} Interface strings of scripts that must not carry Russian text themselves. {%- endcomment -%}
 <script type="application/json" id="docs-ui-text">{"contents":{{ site.data.i18n.common['contents'][page.lang] | jsonify }},"close":{{ site.data.i18n.common['close'][page.lang] | jsonify }}}</script>
 <script type="application/json" id="ik-context">{"host":"docs","locale":"{{ page.lang }}"}</script>
+{%- comment -%} The islands' interface strings: one block per page, the page's language. {%- endcomment -%}
+{%- assign fb = site.data.i18n.feedback %}
+<script type="application/json" id="ik-messages">{
+  "feedback.question": {{ fb.question[page.lang] | jsonify }},
+  "feedback.yes": {{ fb.yes[page.lang] | jsonify }},
+  "feedback.no": {{ fb.no[page.lang] | jsonify }},
+  "feedback.yesTitle": {{ fb.yes_title[page.lang] | jsonify }},
+  "feedback.noTitle": {{ fb.no_title[page.lang] | jsonify }},
+  "feedback.yesPlaceholder": {{ fb.yes_placeholder[page.lang] | jsonify }},
+  "feedback.noPlaceholder": {{ fb.no_placeholder[page.lang] | jsonify }},
+  "feedback.send": {{ fb.send[page.lang] | jsonify }},
+  "feedback.doneTitle": {{ fb.done_title[page.lang] | jsonify }},
+  "feedback.doneText": {{ fb.done_text[page.lang] | jsonify }},
+  "feedback.later": {{ fb.later[page.lang] | jsonify }},
+  "feedback.errorTitle": {{ fb.error_title[page.lang] | jsonify }},
+  "feedback.errorText": {{ fb.error_text[page.lang] | jsonify }}
+}</script>
 <script type="module" src="/assets/islandkit/{{ site.data.islandkit_header.assetVersion }}/standalone.js"></script>
 {%- if page.lang == "ru" %}
 <script type="text/javascript" src="/assets/js/islandkit-doc-tree.js?v={{ assetHash }}"></script>
@@ -162,9 +179,6 @@ the first time the user clicks the download button — see loadPdfLibraries().
 
 <script type="text/javascript" src="/assets/js/channel-list.js?v={{ assetHash }}"></script>
 
-{%- unless site.mode == "module" %}
-<script type="text/javascript" src="/assets/js/feedback.js?v={{ assetHash }}"></script>
-{%- endunless %}
 
 <script>
     $(document).ready(function() {

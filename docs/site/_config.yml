@@ -35,6 +35,18 @@ chat_script_url:
   en: "https://crm.flant.ru/upload/crm/site_button/loader_2_qurrbf.js"
   ru: "https://crm.flant.ru/upload/crm/site_button/loader_3_20bbbd.js"
 
+# "Was this page useful?" under the documentation (the page-feedback island, _includes/feedback.html).
+# The first answer on a page is posted to `endpoint`; everything after it - the other button,
+# the details from the form - replaces that answer at `update_endpoint`, by the token the
+# collector returned for it. The collector files answers by form type and the page's host name,
+# so every host the site is served from gets a form of its own.
+feedback_form:
+  endpoint: https://forms.flant.ru/api/v1/form-submissions/send
+  update_endpoint: https://forms.flant.ru/api/v1/form-submissions/{id}/update
+  type: review-form
+  # The cookie the earlier script kept the answers in: readers keep their marked answers.
+  cookie: userFeedback
+
 social_links:
   ru:
     telegram: https://t.me/deckhouse_ru

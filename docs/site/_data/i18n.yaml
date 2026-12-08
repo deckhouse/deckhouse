@@ -376,45 +376,63 @@ comparison:
     ru: "Кроме следующих параметров:<br />"
 
 feedback:
-  thanks:
-    en: Thanks for the review!
-    ru: Спасибо за&nbsp;оценку!
-  useful:
-    en: Was the page useful?
-    ru: Была&nbsp;ли страница полезна?
-  response_processed:
-    en: Your response is&nbsp;being processed, and changes can be&nbsp;made in&nbsp;5&nbsp;minutes.
-    ru: Ваш отклик обрабатывается, внести изменения можно будет через 5&nbsp;минут.
-  error_happened:
-    en: An error has occurred
-    ru: Произошла ошибка
-  try_later:
-    en: Please try again later
-    ru: Пожалуйста, попробуйте позже
-  tell_us_what_you_didnt_like:
-    en: Tell&nbsp;us what you didn&rsquo;t like.
-    ru: Расскажите, что не&nbsp;понравилось.
-  not_useful:
-    en: Little useful
-    ru: Мало полезного
-  there_are_errors:
-    en: There are errors
-    ru: Есть ошибки
-  written_incomprehensibly:
-    en: It&rsquo;s written incomprehensibly
-    ru: Непонятно написано
-  outdated_information:
-    en: Outdated information
-    ru: Устаревшая информация
-  other:
-    en: Other
-    ru: Другое
-  share_the_details:
-    en: Share the details
-    ru: Поделитесь деталями
+  # The page-feedback island: interface strings (head-site.html, #ik-messages) and the
+  # reasons offered after a "no" (feedback.html). Plain text: the island prints them as is.
+  question:
+    en: Was this page helpful?
+    ru: Была ли страница полезна?
+  "yes":
+    en: "Yes"
+    ru: Да
+  "no":
+    en: "No"
+    ru: Нет
+  yes_title:
+    en: Thanks for your rating! What could we improve or add?
+    ru: Спасибо за оценку! Поделитесь, что можно улучшить или дополнить?
+  no_title:
+    en: Thanks for your rating! What should we look into?
+    ru: Спасибо за оценку! На что нам обратить внимание?
+  yes_placeholder:
+    en: We welcome your additions or just your comments
+    ru: Будем рады вашим дополнениям или просто комментариям
+  no_placeholder:
+    en: Tell us the section, step, or command you had questions about
+    ru: Укажите раздел, шаг или команду, по которым возникли вопросы
   send:
     en: Send
     ru: Отправить
+  done_title:
+    en: Thank you for the detailed feedback!
+    ru: Спасибо за подробный отзыв!
+  done_text:
+    en: The documentation team has already received it and will review it to improve the content
+    ru: Команда документации уже получила его и обязательно изучит, чтобы улучшить контент
+  later:
+    en: You can change your choice in 5 minutes
+    ru: Изменить выбор можно будет через 5 минут
+  error_title:
+    en: An error has occurred
+    ru: Произошла ошибка
+  error_text:
+    en: Please try again later
+    ru: Пожалуйста, попробуйте позже
+  reasons:
+    incomplete:
+      en: Incomplete information
+      ru: Неполная информация
+    unclear:
+      en: Hard to understand
+      ru: Сложно для понимания
+    outdated:
+      en: Outdated information
+      ru: Устаревшие данные
+    mistakes:
+      en: Error in the text
+      ru: Ошибка в тексте
+    other:
+      en: Other
+      ru: Другое
 
 features:
   experimental:

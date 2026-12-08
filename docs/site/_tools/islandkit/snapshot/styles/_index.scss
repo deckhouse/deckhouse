@@ -9,3 +9,4 @@
 @mixin header-page-type($args...) { $_: meta.keywords($args); }
 @mixin header-ru($args...) { $_: meta.keywords($args); }
 @mixin footer-ru($args...) { $_: meta.keywords($args); }
+@mixin feedback-docs($args...) { $_: meta.keywords($args); }

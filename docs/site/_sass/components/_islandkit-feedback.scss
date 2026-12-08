@@ -1,0 +1,12 @@
+// Island feedback block styling.
+//
+// "Was this page useful?" is the page-feedback island, one design for both languages. Its look
+// comes from the @web/deckhouse-islands package, included with this site's scope in
+// _islandkit-package.scss. What stays here is the page's frame around the block, which the
+// island does not own: the rule above it and the space under it, as the earlier block had.
+
+.feedback {
+  margin-bottom: 40px;
+  padding-top: 20px;
+  border-top: 1px solid #5e6697;
+}
