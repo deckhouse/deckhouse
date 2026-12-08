@@ -1,5 +1,12 @@
 export WERF_PLATFORM=linux/amd64
 
+# The Go images take GOPROXY as a werf secret from the environment, and werf
+# fails when the variable is not set. A pipeline sets it; by hand the public
+# proxy is the default.
+ifeq ($(strip $(GOPROXY)),)
+export GOPROXY := https://proxy.golang.org/
+endif
+
 .DEFAULT_GOAL := help
 
 ROOT_DIR := ../..
