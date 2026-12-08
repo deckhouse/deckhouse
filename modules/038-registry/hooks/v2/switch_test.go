@@ -80,7 +80,105 @@ func TestGateDecide(t *testing.T) {
 		// from. Then this implementation serves the same address from that configuration and the
 		// node agent takes over the runtime configuration; the address never goes unserved.
 		name:    "Direct, with the module's own configuration already written",
+		gate:    gate{Legacy: &legacyState{Mode: "Direct"}, ModuleConfigured: true, VerifyUpstream: upstreamServes},
+		enabled: true,
+	}, {
+		// The configuration is written, but its upstream does not serve the image Deckhouse runs: a
+		// path left out or mistyped. Opening would point every node at it at once, and the deckhouse
+		// pod would be among the pods that cannot pull.
+		name: "Direct, configured with an upstream that does not serve the Deckhouse image",
+		gate: gate{
+			Legacy: &legacyState{Mode: "Direct"}, ModuleConfigured: true, VerifyUpstream: upstreamLacksImage,
+		},
+		enabled: false,
+		blocked: upstreamLacksImage(),
+	}, {
+		// A handover to the configuration with nothing to check it with is refused, not admitted.
+		name:    "Direct, configured, with no way to check the upstream",
 		gate:    gate{Legacy: &legacyState{Mode: "Direct"}, ModuleConfigured: true},
+		enabled: false,
+		blocked: upstreamCheckFailed + "there is nothing to check it with",
+	}, {
+		// The check is asked last: a state that is refused anyway is not worth a request to the
+		// registry, and its reason must not be replaced by the check's.
+		name: "Direct, configured, but on its way somewhere else, is refused before the upstream is asked",
+		gate: gate{
+			Legacy:           &legacyState{Mode: "Direct", TargetMode: "Local"},
+			ModuleConfigured: true,
+			VerifyUpstream:   upstreamNotAsked,
+		},
+		enabled: false,
+		blocked: `transitioning to "Local"`,
+	}, {
+		// The same handover from `Unmanaged`: the configuration takes the nodes over just the same.
+		name: "Unmanaged, configured with an upstream that does not serve the Deckhouse image",
+		gate: gate{
+			Legacy: &legacyState{Mode: "Unmanaged"}, ModuleConfigured: true, VerifyUpstream: upstreamLacksImage,
+		},
+		enabled: false,
+		blocked: upstreamLacksImage(),
+	}, {
+		// Unmanaged with the module left Unmanaged changes nothing on the nodes.
+		name:    "Unmanaged, with the module not configured, does not ask the upstream",
+		gate:    gate{Legacy: &legacyState{Mode: "Unmanaged"}, VerifyUpstream: upstreamNotAsked},
+		enabled: true,
+	}, {
+		// No v1 trace: a cluster installed with this implementation, whose installer has already pulled
+		// from the configured upstream.
+		name:    "a cluster with no previous state, configured, does not ask the upstream",
+		gate:    gate{ModuleConfigured: true, VerifyUpstream: upstreamNotAsked},
+		enabled: true,
+	}, {
+		// The values are what the module deploys. A ModuleConfig with no `primary`, which is how an
+		// air-gapped one is written, is not actionable, and the check must not hang on it.
+		name: "Unmanaged, with values that deploy Managed while the ModuleConfig names no primary",
+		gate: gate{
+			Legacy: &legacyState{Mode: "Unmanaged"}, ValuesManaged: true, VerifyUpstream: upstreamLacksImage,
+		},
+		enabled: false,
+		blocked: upstreamLacksImage(),
+	}, {
+		// The gate's own record of a refusal is a v1 trace: the one left once the update deleted
+		// `registry-state` on a cluster where the v1 implementation wrote no node configuration.
+		name:    "only the record of a refusal is left",
+		gate:    gate{HandoverPending: true, ValuesManaged: true, VerifyUpstream: upstreamLacksImage},
+		enabled: false,
+		blocked: upstreamLacksImage(),
+	}, {
+		// The record is no reason to refuse by itself: a configuration that manages nothing opens.
+		name:    "only the record of a refusal is left, with the module not configured",
+		gate:    gate{HandoverPending: true, VerifyUpstream: upstreamNotAsked},
+		enabled: true,
+	}, {
+		// Opened on an earlier pass of this process, before the marker appeared: the network is not
+		// asked again and cannot close it.
+		name: "a gate this process already opened is not asked again",
+		gate: gate{
+			Legacy:           &legacyState{Mode: "Direct"},
+			ModuleConfigured: true,
+			AlreadyOpen:      true,
+			VerifyUpstream:   upstreamNotAsked,
+		},
+		enabled: true,
+	}, {
+		// A refusal given earlier in this process is a v1 trace: the record of it and the deletion of
+		// registry-state arrive by separate watches.
+		name:    "only an earlier refusal of this process is left",
+		gate:    gate{RefusedBefore: true, ValuesManaged: true, VerifyUpstream: upstreamLacksImage},
+		enabled: false,
+		blocked: upstreamLacksImage(),
+	}, {
+		name:    "an earlier refusal, with the module not configured",
+		gate:    gate{RefusedBefore: true, VerifyUpstream: upstreamNotAsked},
+		enabled: true,
+	}, {
+		name: "after the handover the upstream is not asked",
+		gate: gate{
+			AlreadySwitched:  true,
+			Legacy:           &legacyState{Mode: "Direct"},
+			ModuleConfigured: true,
+			VerifyUpstream:   upstreamNotAsked,
+		},
 		enabled: true,
 	}, {
 		// Without that configuration there is nothing to serve the address WITH, and switching on
@@ -177,6 +275,18 @@ func TestGateDecide(t *testing.T) {
 			EngineOnly:       true,
 		},
 		enabled: true,
+	}, {
+		// The node agents on an Engine cluster pull from the configured upstream as well, so the
+		// handover to it is checked there too.
+		name: "an Engine cluster configured with an upstream that does not serve the Deckhouse image",
+		gate: gate{
+			Legacy:           &legacyState{Mode: modeDirect},
+			EngineOnly:       true,
+			ModuleConfigured: true,
+			VerifyUpstream:   upstreamLacksImage,
+		},
+		enabled: false,
+		blocked: upstreamLacksImage(),
 	}, {
 		// The line this is drawn at. One bashible group means nodes the legacy
 		// implementation can still write to, so the handover is asked in full.
@@ -280,9 +390,18 @@ func TestGateReadsTheNodeConfigurationTheV1ImplementationLeft(t *testing.T) {
 		blocked: `the cluster is in the "Proxy" mode`,
 	}, {
 		// `Direct` asks the same question of this witness as of the state.
-		name:    "a v1 Direct node configuration with the module configured",
-		gate:    gate{NodeConfig: &legacyNodeConfig{Mode: modeDirect}, ModuleConfigured: true},
+		name: "a v1 Direct node configuration with the module configured",
+		gate: gate{
+			NodeConfig: &legacyNodeConfig{Mode: modeDirect}, ModuleConfigured: true, VerifyUpstream: upstreamServes,
+		},
 		enabled: true,
+	}, {
+		name: "a v1 Direct node configuration, configured with an upstream that does not serve the image",
+		gate: gate{
+			NodeConfig: &legacyNodeConfig{Mode: modeDirect}, ModuleConfigured: true, VerifyUpstream: upstreamLacksImage,
+		},
+		enabled: false,
+		blocked: upstreamLacksImage(),
 	}, {
 		name:    "a v1 Direct node configuration with nothing configured",
 		gate:    gate{NodeConfig: &legacyNodeConfig{Mode: modeDirect}},

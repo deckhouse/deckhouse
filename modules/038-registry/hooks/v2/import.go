@@ -133,6 +133,14 @@ type moduleConfigFacts struct {
 	// Managed reports `mode: Managed`. Without it, settings are present and applied to nothing:
 	// the default mode manages no registry, which the schema also says in its own words.
 	Managed bool `json:"managed"`
+
+	// UpstreamHost is primary.upstream.host, and HasPath reports that primary.upstream.path names
+	// something. Read for the one field this module fills in, see upstream_path.go.
+	UpstreamHost string `json:"upstreamHost,omitempty"`
+	HasPath      bool   `json:"hasPath,omitempty"`
+
+	// PathFilled reports that this module has filled in the path once already.
+	PathFilled bool `json:"pathFilled,omitempty"`
 }
 
 // Actionable is the question the gate asks: is this a configuration this module can serve images
@@ -150,8 +158,23 @@ func filterModuleConfig(obj *unstructured.Unstructured) (go_hook.FilterResult, e
 
 	_, hasPrimary := settings["primary"]
 	mode, _ := settings["mode"].(string)
+	host, _, err := unstructured.NestedString(settings, "primary", "upstream", "host")
+	if err != nil {
+		return nil, fmt.Errorf("reading primary.upstream.host of the registry ModuleConfig: %w", err)
+	}
+	path, _, err := unstructured.NestedString(settings, "primary", "upstream", "path")
+	if err != nil {
+		return nil, fmt.Errorf("reading primary.upstream.path of the registry ModuleConfig: %w", err)
+	}
+	_, filled := obj.GetAnnotations()[UpstreamPathFilledAnnotation]
 
-	return moduleConfigFacts{HasPrimary: hasPrimary, Managed: mode == "Managed"}, nil
+	return moduleConfigFacts{
+		HasPrimary:   hasPrimary,
+		Managed:      mode == "Managed",
+		UpstreamHost: host,
+		HasPath:      strings.Trim(path, "/") != "",
+		PathFilled:   filled,
+	}, nil
 }
 
 func handleImport(_ context.Context, input *go_hook.HookInput) error {

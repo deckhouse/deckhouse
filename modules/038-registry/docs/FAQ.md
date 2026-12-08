@@ -180,6 +180,20 @@ handover of that address: no switch through `Unmanaged` is needed, and no compon
    DP 1.77 stores these settings without acting on them, so nothing changes in the
    cluster until the upgrade.
 
+   If `path` is left out and `host` is the host of `registry.direct.imagesRepo`, the module fills
+   in `path` from it once and records that in the `registry.deckhouse.io/upstream-path-filled-from`
+   annotation of the ModuleConfig. If the ModuleConfig is kept in Git, set `path` there: the module
+   writes it into the cluster only once, and on DP 1.78 a ModuleConfig with `mode: Managed` and no
+   `path` is refused when written. Before the handover, the module checks that the registry serves
+   the image Deckhouse runs at `<host>/<path>:<tag>`. If the image is not there (most often `path`
+   is missing or wrong), the registry rejects the credentials, or it cannot be reached from the
+   master nodes, the handover waits, nothing in the cluster changes, and the
+   [`D8RegistryMigrationPending`](#what-do-the-registry-alerts-mean) alert gives the reason. After
+   `primary.upstream` is fixed, the handover happens within a minute. A configuration without
+   `primary.upstream`, an air-gapped cache, is refused the same way: the cache is created by the
+   handover and is empty, so configure the upstream first and remove it after the handover, once
+   the cache is full.
+
 1. Upgrade the cluster. The handover happens on the module's next reconciliation, and pulls
    keep working throughout: the Service and the proxy of the v1 implementation keep
    serving the in-cluster address until the module's agent has taken it over on every node, and
@@ -392,20 +406,22 @@ images. Most of them report a state where everything works, but not the way the 
 a state that is easy to miss otherwise.
 
 `D8RegistryMigrationPending`
-: The module has not taken over from the v1 implementation, used up to and including DP 1.77,
-  and the alert's reason says why. If the reason names the `Direct` mode, configure the module as
+: The module has not taken over from the v1 implementation, used up to and including DP 1.77, and
+  the alert's reason says why. If the reason names the `Direct` mode, configure the module as
   described in [migrating from Direct mode](#how-do-i-migrate-from-direct-mode): the module then
-  takes over on its own. Any other reason (the `Proxy` or `Local` mode, a transition, no recorded
-  mode, or a state that cannot be read) means a state that is not supported. A cluster gets there
-  only through an update that bypassed the `registryImplementation` release requirement: a forced
-  release, an edited image, or a jump from a release older than DP 1.77.1. DP 1.78 does not
-  deploy the v1 implementation, and the update removed the components that managed its node
-  services on the masters, so those services were stopped or keep running with nothing to manage
-  them. Images already on a node keep working; pulling any other image may fail. Do not change
-  the `registry` or `deckhouse` ModuleConfigs and do not delete the `registry-*` secrets in
-  `d8-system`: those secrets keep the current implementation from being deployed next to what
-  the v1 implementation left. Contact Deckhouse Platform technical support. See also
-  [which implementation the cluster is running](#which-implementation-is-my-cluster-running).
+  takes over on its own. If the reason starts with `the check of primary.upstream`, the module's
+  configuration would leave the nodes unable to pull the image Deckhouse runs: fix it as the reason
+  says, and the module takes over within a minute. Any other reason (the `Proxy` or `Local` mode, a
+  transition, no recorded mode, or a state that cannot be read) means a state that is not
+  supported. A cluster gets there only through an update that bypassed the `registryImplementation`
+  release requirement: a forced release, an edited image, or a jump from a release older than DP
+  1.77.1. DP 1.78 does not deploy the v1 implementation, and the update removed the components that
+  managed its node services on the masters, so those services were stopped or keep running with
+  nothing to manage them. Images already on a node keep working; pulling any other image may fail.
+  Do not change the `registry` or `deckhouse` ModuleConfigs and do not delete the `registry-*`
+  secrets in `d8-system`: those secrets keep the current implementation from being deployed next to
+  what the v1 implementation left. Contact Deckhouse Platform technical support. See also [which
+  implementation the cluster is running](#which-implementation-is-my-cluster-running).
 
 `D8RegistryConfigInvalid`
 : The configuration was rejected; the cluster keeps working with the previous one. The reason

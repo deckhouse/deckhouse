@@ -155,5 +155,9 @@ func legacyLeftovers() []string {
 	return []string{
 		InitSecretName,
 		LegacyStateSecretName,
+		// The gate's records of a refused handover and of the path it filled in, which have nothing to
+		// keep once the handover is recorded. See gate.HandoverPending and upstream_path.go.
+		HandoverPendingSecretName,
+		UpstreamPathFilledSecretName,
 	}
 }

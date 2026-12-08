@@ -26,7 +26,9 @@ import (
 	"github.com/flant/addon-operator/sdk"
 	"github.com/flant/shell-operator/pkg/kube_events_manager/types"
 	v1core "k8s.io/api/core/v1"
+	v1meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/yaml"
 
 	"github.com/deckhouse/deckhouse/go_lib/dependency/requirements"
@@ -53,13 +55,19 @@ const (
 	// whose answer has expired and could switch the cluster back under itself.
 	SwitchSecretName = "registry-v2-switch"
 
+	// HandoverPendingSecretName records that this gate has refused a handover from the v1
+	// implementation, see gate.HandoverPending. Removed with the v1 leftovers once the handover is
+	// recorded, see legacyLeftovers.
+	HandoverPendingSecretName = "registry-v2-handover-pending"
+
 	// LegacyStateSecretName is where the legacy implementation persists its state
 	// machine.
 	LegacyStateSecretName = "registry-state"
 
-	switchSnapName      = "v2-switch"
-	legacyStateSnapName = "legacy-state"
-	nodeGroupSnapName   = "node-groups"
+	switchSnapName          = "v2-switch"
+	handoverPendingSnapName = "handover-pending"
+	legacyStateSnapName     = "legacy-state"
+	nodeGroupSnapName       = "node-groups"
 
 	// legacyNodeConfigSnapName is `registry-bashible-config` as the gate reads it: for what the v1
 	// implementation left in it, not for its existence. Its own name rather than the one hook.go
@@ -81,6 +89,13 @@ const (
 	// legacyState is a local copy: the two implementations share no code, and this is a string
 	// read out of a Secret the other one writes.
 	modeDirect = "Direct"
+
+	// switchRecheckSchedule re-reads the probe hook's verdict at the 30th second of every minute, half a
+	// minute after the probe hook asks the registry (upstream_probe.go).
+	switchRecheckSchedule = "30 * * * * *"
+
+	// managedMode is this module's own mode that takes over the pull path.
+	managedMode = "Managed"
 
 	// modeProxy and modeLocal are the v1 modes that run node services of their own, spelled out for
 	// the reason modeDirect is.
@@ -173,6 +188,15 @@ var _ = sdk.RegisterFunc(
 		// everything it produces is conditional on the answer here.
 		OnBeforeHelm: &go_hook.OrderedConfig{Order: 5},
 		Queue:        "/modules/registry/v2",
+		// The scheduled pass is what reads the probe's verdict, and addon-operator drops schedule
+		// events until its first converge is done: after an update, for as long as every module
+		// takes to roll out. See upstream_probe.go.
+		Settings: &go_hook.HookConfigSettings{EnableSchedulesOnStartup: true},
+		// For a handover held on its upstream check: see switchRecheckSchedule. On every other
+		// pass the answer does not change between events, and the pass is cheap.
+		Schedule: []go_hook.ScheduleConfig{
+			{Name: "recheck-upstream", Crontab: switchRecheckSchedule},
+		},
 		Kubernetes: []go_hook.KubernetesConfig{
 			{
 				Name:       switchSnapName,
@@ -180,6 +204,18 @@ var _ = sdk.RegisterFunc(
 				Kind:       "Secret",
 				NameSelector: &types.NameSelector{
 					MatchNames: []string{SwitchSecretName},
+				},
+				NamespaceSelector: &types.NamespaceSelector{
+					NameSelector: &types.NameSelector{MatchNames: []string{"d8-system"}},
+				},
+				FilterFunc: filterSwitchSecret,
+			},
+			{
+				Name:       handoverPendingSnapName,
+				ApiVersion: "v1",
+				Kind:       "Secret",
+				NameSelector: &types.NameSelector{
+					MatchNames: []string{HandoverPendingSecretName},
 				},
 				NamespaceSelector: &types.NamespaceSelector{
 					NameSelector: &types.NameSelector{MatchNames: []string{"d8-system"}},
@@ -231,6 +267,59 @@ var _ = sdk.RegisterFunc(
 				ApiVersion: "deckhouse.io/v1",
 				Kind:       "NodeGroup",
 				FilterFunc: filterNodeGroupSystemType,
+			},
+			{
+				// The deckhouse Deployment, for the tag of the image the upstream check asks for. Read
+				// when the check runs, not acted on: a new tag arrives with a release, and the module
+				// runs again then anyway.
+				Name:       deckhouseImageSnapName,
+				ApiVersion: "apps/v1",
+				Kind:       "Deployment",
+				NameSelector: &types.NameSelector{
+					MatchNames: []string{"deckhouse"},
+				},
+				NamespaceSelector: &types.NamespaceSelector{
+					NameSelector: &types.NameSelector{MatchNames: []string{"d8-system"}},
+				},
+				ExecuteHookOnEvents: ptr.To(false),
+				FilterFunc:          filterDeckhouseImage,
+			},
+			{
+				// The record that this module has filled in the path once. See upstream_path.go.
+				Name:       pathFilledSnapName,
+				ApiVersion: "v1",
+				Kind:       "Secret",
+				NameSelector: &types.NameSelector{
+					MatchNames: []string{UpstreamPathFilledSecretName},
+				},
+				NamespaceSelector: &types.NamespaceSelector{
+					NameSelector: &types.NameSelector{MatchNames: []string{"d8-system"}},
+				},
+				FilterFunc: filterSwitchSecret,
+			},
+			{
+				// Where the v1 implementation pulls from, for the path this module fills in when the
+				// operator left it out. See upstream_path.go. The repository only, never the credentials
+				// beside it.
+				Name:       deckhouseModuleConfigSnapName,
+				ApiVersion: "deckhouse.io/v1alpha1",
+				Kind:       "ModuleConfig",
+				NameSelector: &types.NameSelector{
+					MatchNames: []string{"deckhouse"},
+				},
+				FilterFunc: filterDeckhouseImagesRepo,
+			},
+			{
+				Name:       legacyRegistrySecretSnapName,
+				ApiVersion: "v1",
+				Kind:       "Secret",
+				NameSelector: &types.NameSelector{
+					MatchNames: []string{DeckhouseRegistrySecretName},
+				},
+				NamespaceSelector: &types.NamespaceSelector{
+					NameSelector: &types.NameSelector{MatchNames: []string{"d8-system"}},
+				},
+				FilterFunc: filterRegistryAddress,
 			},
 		},
 	},
@@ -328,7 +417,10 @@ func filterLegacyNodeConfig(obj *unstructured.Unstructured) (go_hook.FilterResul
 }
 
 func handleSwitch(_ context.Context, input *go_hook.HookInput) error {
-	enabled, reason := readGate(input).decide()
+	g := readGate(input)
+	enabled, reason := g.decide()
+	recordHandoverPending(input, g, enabled)
+	fillUpstreamPath(input, g, readPathFill(input))
 
 	// Expired and set again on every pass, so the series lives exactly as long as the refusal:
 	// D8RegistryMigrationPending waits five minutes before firing, and it can only fire on a reason
@@ -353,6 +445,33 @@ func handleSwitch(_ context.Context, input *go_hook.HookInput) error {
 	values.Set(current)
 
 	return nil
+}
+
+// recordHandoverPending writes `registry-v2-handover-pending` on a refusal that a v1 trace was seen
+// for, so that the next pass sees one too. See gate.HandoverPending. Removed by the cleanup once the
+// handover is recorded.
+func recordHandoverPending(input *go_hook.HookInput, g gate, enabled bool) {
+	if enabled || g.HandoverPending || !g.hasV1Trace() {
+		return
+	}
+
+	input.PatchCollector.CreateOrUpdate(&v1core.Secret{
+		TypeMeta: v1meta.TypeMeta{APIVersion: "v1", Kind: "Secret"},
+		ObjectMeta: v1meta.ObjectMeta{
+			Name:      HandoverPendingSecretName,
+			Namespace: "d8-system",
+			Labels: map[string]string{
+				"heritage": "deckhouse",
+				"module":   "registry",
+			},
+			Annotations: map[string]string{
+				"registry.deckhouse.io/description": "The registry module refused to take over from its v1 " +
+					"implementation, and the reason is in the D8RegistryMigrationPending alert. Do not " +
+					"delete: it keeps the module checking its configuration until it takes over.",
+			},
+		},
+		Type: v1core.SecretTypeOpaque,
+	})
 }
 
 // recordImplementation publishes which implementation the cluster is running, for the
@@ -419,6 +538,39 @@ type gate struct {
 	// reads, so a bashible group added later finds the question already answered — which is
 	// the wanted answer, since by then this implementation is the one configuring it.
 	EngineOnly bool
+
+	// VerifyUpstream answers whether the upstream the module's configuration names serves the image
+	// Deckhouse runs: the reason the handover has to wait, empty when it does. Asked only for a
+	// handover that this configuration takes effect with, see handsOverToConfiguration.
+	VerifyUpstream func() string
+
+	// HandoverPending reports that this gate has refused a handover on a cluster with a v1 trace and
+	// recorded it in `registry-v2-handover-pending`. A v1 trace of its own, read only by
+	// handsOverToConfiguration.
+	//
+	// The other traces do not outlive a refusal on every cluster. The update deletes
+	// `registry-state`, and the v1 implementation wrote `registry-bashible-config` in `Unmanaged` only
+	// when it was given a registry to configure. On such a cluster the pass after a refusal found no
+	// trace, did not check the configuration and opened onto the one it had just refused.
+	HandoverPending bool
+
+	// ValuesManaged reports `mode: Managed` in the module's values, which is what the module deploys
+	// once the gate opens. Asked together with ModuleConfigured rather than instead of it: the
+	// ModuleConfig names a configuration actionable only with `primary`, and an air-gapped one may
+	// have none, while either of the two may run ahead of the other for a pass.
+	ValuesManaged bool
+
+	// AlreadyOpen reports that this gate opened on an earlier pass of this process: the values keep
+	// it until the marker secret appears. The upstream is then not asked again. A Helm run that
+	// failed after the gate opened would otherwise have the gate close over a half-deployed
+	// implementation, once the verdict expired, on a moment the registry did not answer.
+	AlreadyOpen bool
+
+	// RefusedBefore reports that this gate refused on an earlier pass of this process, which the
+	// values keep in switchBlockedReason. A refusal is only ever given with a v1 trace, so this is one
+	// too: the record of a refusal in registry-v2-handover-pending and the deletion of registry-state
+	// arrive by separate watches, and a pass that sees the deletion first must not open the gate.
+	RefusedBefore bool
 }
 
 // decide answers whether the current implementation is active, and if not, why.
@@ -439,12 +591,55 @@ type gate struct {
 // every node in the cluster. The two implementations configure the same thing — which
 // registry the container runtime asks, and with which credentials — and enabling both
 // would not merge those answers, it would race them.
+//
+// The one input that is not a fact read from the cluster is VerifyUpstream, which asks the
+// configured registry. It is asked last, and only when everything else admits the handover.
 func (g gate) decide() (bool, string) {
 	if g.AlreadySwitched {
 		// The question this gate asks is about a moment that has passed.
 		return true, ""
 	}
 
+	if enabled, reason := g.decideHandover(); !enabled {
+		return false, reason
+	}
+
+	if g.handsOverToConfiguration() && !g.AlreadyOpen {
+		if g.VerifyUpstream == nil {
+			return false, upstreamCheckFailed + "there is nothing to check it with; " + handoverWaits
+		}
+		if refusal := g.VerifyUpstream(); refusal != "" {
+			return false, refusal
+		}
+	}
+
+	return true, ""
+}
+
+// handsOverToConfiguration reports that opening the gate moves a cluster the v1 implementation has
+// managed onto the module's own `Managed` configuration, which then points every node at its
+// upstream, or at its cache.
+//
+// A cluster with no v1 trace is not asked: it was installed with this implementation, and the
+// installer has already pulled from the same upstream or filled the same cache. A configuration that
+// is not `Managed` changes nothing on the nodes, so there is nothing to check either.
+func (g gate) handsOverToConfiguration() bool {
+	if !g.ModuleConfigured && !g.ValuesManaged {
+		return false
+	}
+	return g.hasV1Trace()
+}
+
+// hasV1Trace reports that the v1 implementation has managed this cluster, as far as anything left in
+// it says.
+func (g gate) hasV1Trace() bool {
+	return g.Legacy != nil || g.NodeConfig != nil || g.LegacyUnreadable != nil || g.HandoverPending ||
+		g.RefusedBefore
+}
+
+// decideHandover answers from the v1 traces alone: whether the v1 implementation has let go of the
+// pull path, or is in a state this one takes over from.
+func (g gate) decideHandover() (bool, string) {
 	if g.EngineOnly {
 		// No node here has a bashible writer, so there is no second writer to wait for —
 		// including when the state below cannot be read at all, which on any other cluster
@@ -530,9 +725,14 @@ func (g gate) decideState(state legacyState) (bool, string) {
 	return true, ""
 }
 
-// readGate collects what the decision needs from the snapshots.
+// readGate collects what the decision needs from the snapshots, and the check of the upstream for
+// it to ask.
 func readGate(input *go_hook.HookInput) gate {
 	result := gate{}
+
+	if _, err := helpers.SnapshotToSingle[string](input, handoverPendingSnapName); err == nil {
+		result.HandoverPending = true
+	}
 
 	if _, err := helpers.SnapshotToSingle[string](input, switchSnapName); err == nil {
 		result.AlreadySwitched = true
@@ -577,7 +777,43 @@ func readGate(input *go_hook.HookInput) gate {
 		result.ModuleConfigured = facts.Actionable()
 	}
 
+	// A configuration that cannot be read is not `Managed` here: the check then refuses it on its own,
+	// when the ModuleConfig asks for it.
+	if settings, err := readSettings(input); err == nil {
+		result.ValuesManaged = settings.Mode == managedMode
+	}
+	current := accessor(input).Get()
+	result.AlreadyOpen = current.Enabled
+	result.RefusedBefore = current.SwitchBlockedReason != ""
+
+	result.VerifyUpstream = upstreamVerifier(input)
+
 	return result
+}
+
+// upstreamVerifier builds the check VerifyUpstream runs, from the module's values rather than from
+// the ModuleConfig snapshot: the values hold the credentials, and a snapshot must not. It reads the
+// verdict of the probe hook and never asks the registry itself.
+func upstreamVerifier(input *go_hook.HookInput) func() string {
+	return func() string {
+		settings, err := readSettings(input)
+		if err != nil {
+			input.Logger.Warn("cannot read the registry settings to check the configured upstream",
+				"error", err.Error())
+			return upstreamCheckFailed + "the registry settings cannot be read; " + handoverWaits
+		}
+		if settings.Mode != managedMode {
+			// Asked when either the ModuleConfig or the values say `Managed`, so values that do not
+			// are values the change has not reached yet: a pass on a Kubernetes event can run before
+			// it. With no upstream in them there would be nothing to ask, and the check would pass for
+			// a configuration that is not the one written. The run the change triggers asks again.
+			return upstreamCheckFailed + "the registry ModuleConfig is not applied to the module yet; " +
+				handoverWaits
+		}
+
+		image, _ := helpers.SnapshotToSingle[string](input, deckhouseImageSnapName)
+		return gateVerdict(buildRegistryConfig(settings).Primary.Upstream, image)
+	}
 }
 
 // engineOnly answers whether bashible has a node to configure anywhere in this cluster.

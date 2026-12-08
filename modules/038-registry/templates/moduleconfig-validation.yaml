@@ -1,0 +1,59 @@
+{{- /*
+  primary.upstream.path names the repository the Deckhouse image and the images of its modules are
+  in, so `mode: Managed` with an upstream and no path leaves no node able to pull. The schema keeps
+  the path optional, so that a ModuleConfig already stored without one keeps validating; this policy
+  refuses it when written, the way 002-deckhouse refuses the v1 registry modes: a CREATE, or an
+  UPDATE that turns a configuration with a path into one without. A ModuleConfig stored without a
+  path stays editable, and the handover from the v1 implementation fills the path in for it (see
+  hooks/v2/upstream_path.go).
+
+  Rendered whenever the module is, not only once it manages the pull path: the handover reads the
+  same configuration.
+*/ -}}
+{{- $policyName := "registry-upstream-path.deckhouse.io" }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $policyName }}
+  {{- include "helm_lib_module_labels" (list . (dict "app" .Chart.Name)) | nindent 2 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups:   ["deckhouse.io"]
+      apiVersions: ["v1alpha1"]
+      operations:  ["CREATE", "UPDATE"]
+      resources:   ["moduleconfigs"]
+  matchConditions:
+  - name: registry-moduleconfig
+    expression: 'object.metadata.name == "registry"'
+  variables:
+  - name: pathless
+    expression: >-
+      object.?spec.?settings.?mode.orValue("") == "Managed" &&
+      object.?spec.?settings.?primary.?upstream.hasValue() &&
+      object.?spec.?settings.?primary.?upstream.?path.orValue("").matches("^/*$")
+  - name: wasPathless
+    expression: >-
+      request.operation == "UPDATE" &&
+      oldObject.?spec.?settings.?mode.orValue("") == "Managed" &&
+      oldObject.?spec.?settings.?primary.?upstream.hasValue() &&
+      oldObject.?spec.?settings.?primary.?upstream.?path.orValue("").matches("^/*$")
+  validations:
+  - expression: '!variables.pathless || variables.wasPathless'
+    reason: Invalid
+    message: >-
+      `primary.upstream.path` of the `registry` ModuleConfig is empty. It names the
+      repository the Deckhouse images are in (for example /deckhouse/ee, the path part
+      of `imagesRepo`), and with `mode: Managed` no node could pull without it. Set
+      `primary.upstream.path`.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $policyName }}
+  {{- include "helm_lib_module_labels" (list . (dict "app" .Chart.Name)) | nindent 2 }}
+spec:
+  policyName: {{ $policyName }}
+  validationActions: [Deny]

@@ -38,6 +38,17 @@
           credentials stay the same, plus `ca` if the registry requires one. The handover
           happens on the module's next reconciliation and this alert clears.
 
+        - The reason starts with **`the check of primary.upstream`**: the module is
+          configured, but before the handover it asked the registry in `primary.upstream` for
+          the image Deckhouse runs, `<host>/<path>:<tag>`, and did not get it. Most often
+          `path` is missing or wrong, or the credentials do not give access to it. A
+          configuration without `primary.upstream`, an air-gapped cache, is refused as well:
+          the cache is created by the handover and is empty, so the upstream has to be set
+          first and removed after the handover, once the cache is full. The handover waits
+          and nothing in the cluster changes. Fix `primary.upstream` in the `registry`
+          ModuleConfig as the reason says; the check is repeated every minute and on every
+          change of the configuration, and the handover happens once it passes.
+
         - The reason names the **`Proxy`** or **`Local`** mode, says the v1
           implementation is **transitioning**, has **not recorded a mode**, or that its
           state or node configuration **cannot be read**. This state is not supported.

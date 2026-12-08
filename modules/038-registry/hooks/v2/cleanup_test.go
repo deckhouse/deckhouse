@@ -34,6 +34,10 @@ func TestTheCleanupDeletesOnlyWhatHasNoOwnerAndNoReader(t *testing.T) {
 		"the installer's PKI hand-off has no reader once a cluster runs, and holds credentials")
 	assert.Contains(t, deleted, LegacyStateSecretName,
 		"the previous implementation's state machine is what the handover left behind")
+	assert.Contains(t, deleted, HandoverPendingSecretName,
+		"the gate's record of a refused handover has no reader once the handover is recorded")
+	assert.Contains(t, deleted, UpstreamPathFilledSecretName,
+		"the record of the path the module filled in has no reader once the handover is recorded")
 
 	spared := map[string]string{
 		"registry-pki": "it is the TLS material the legacy in-cluster proxy serves the pull path " +
