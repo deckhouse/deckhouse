@@ -101,8 +101,8 @@ Without [Fencing](../../../glossary.html#fencing), the mechanism doesn't work. A
 Here's the recovery sequence, using a cluster of three nodes, `master`, `workerA`, and `workerB`, where Fencing is enabled on both [worker nodes](../../../glossary.html#worker-node) and the `linux-vm` VM runs on `workerA`:
 
 1. The `workerA` node fails, for example because of a power or network loss.
-1. The controller checks node availability and finds that `workerA` doesn't respond.
-1. The controller removes `workerA` from the cluster.
+1. [Fencing](fencing.html) stops `workerA` and sets the `node.kubernetes.io/out-of-service` taint on it. The time depends on the fencing mode of the node group.
+1. The fencing controller deletes the pods of `workerA`, including the pod of the `linux-vm` VM, and waits until the volumes of the node are detached.
 1. The `linux-vm` VM starts on another suitable node, `workerB` in this example.
 
 ![ColdStandby mechanism diagram](../../../images/virtualization/coldstandby.png)

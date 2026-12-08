@@ -102,8 +102,8 @@ spec:
 Порядок восстановления на примере кластера из трёх узлов `master`, `workerA` и `workerB`, где Fencing включён [на обоих worker-узлах](../../../glossary.html#worker-node), а ВМ `linux-vm` запущена на `workerA`:
 
 1. Узел `workerA` отказывает, например из-за потери питания или сети.
-1. Контроллер проверяет доступность узлов и обнаруживает, что `workerA` не отвечает.
-1. Контроллер удаляет `workerA` из кластера.
+1. Механизм [fencing](./fencing.html) останавливает `workerA` и устанавливает на него taint `node.kubernetes.io/out-of-service`. Время зависит от режима fencing группы узлов.
+1. Fencing-controller удаляет поды `workerA`, включая под ВМ `linux-vm`, и ждёт отключения томов узла.
 1. ВМ `linux-vm` запускается на другом подходящем узле, в примере это `workerB`.
 
 ![Схема работы механизма ColdStandby](../../../images/virtualization/coldstandby.ru.png)
