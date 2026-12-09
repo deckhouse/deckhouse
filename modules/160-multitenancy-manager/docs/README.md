@@ -109,8 +109,8 @@ This mechanism works independently of RBAC. RBAC determines *who can create and 
 
 The following resources are used to manage access to cluster-wide resources:
 
-* [GrantableClusterResourceDefinition](./cr.html#grantableclusterresourcedefinition) registers a type of cluster-wide resource whose access can be managed. These resources are provided by Deckhouse Platform or by module developers.
-* [GrantableClusterResourceReference](./cr.html#grantableclusterresourcereference) defines where a registered cluster-wide resource is used, for example, which resource field contains a reference to it. These resources are provided by modules.
+* [GrantableClusterResourceDefinition](./cr.html#grantableclusterresourcedefinition) registers a type of cluster-wide resource whose access can be managed. These resources are provided by Deckhouse Platform or by module developers. For the resources of software installed separately, such as a third-party operator, a cluster administrator creates them.
+* [GrantableClusterResourceReference](./cr.html#grantableclusterresourcereference) defines where a registered cluster-wide resource is used, for example, which resource field contains a reference to it. These resources are provided by modules, or created by a cluster administrator for the fields of separately installed software.
 * [ClusterResourceGrantPolicy](./cr.html#clusterresourcegrantpolicy) defines access rules. Using labels, a cluster administrator selects the projects to which the policy applies and defines the allowed and denied resources, as well as the resource used by default.
 * In every namespace of every project, the controller keeps an [AvailableClusterResource](./cr.html#availableclusterresource) for each GrantableClusterResourceDefinition. It lists the cluster-wide resources available to the project under the policies that apply and is read-only.
 * When an object is created or modified, webhooks check whether it is allowed to use the specified cluster-wide resource. When an object is created, the resource configured as the project default can also be inserted automatically.
@@ -265,8 +265,8 @@ With this registration, creating and changing Ingresses in project namespaces de
 
 | Resource | Scope | Created by | Manual creation | Purpose |
 | --- | --- | --- | --- | --- |
-| [GrantableClusterResourceDefinition](./cr.html#grantableclusterresourcedefinition) | Cluster | Module developer or Deckhouse Platform | Allowed for custom resources | Registers a type of cluster-wide resource whose access can be managed |
-| [GrantableClusterResourceReference](./cr.html#grantableclusterresourcereference) | Cluster | Module developer | Allowed for fields of custom resources | Defines where a registered cluster-wide resource is used |
+| [GrantableClusterResourceDefinition](./cr.html#grantableclusterresourcedefinition) | Cluster | Module developer, Deckhouse Platform or cluster administrator | Allowed for custom resources | Registers a type of cluster-wide resource whose access can be managed |
+| [GrantableClusterResourceReference](./cr.html#grantableclusterresourcereference) | Cluster | Module developer or cluster administrator | Allowed for fields of custom resources | Defines where a registered cluster-wide resource is used |
 | [ClusterResourceGrantPolicy](./cr.html#clusterresourcegrantpolicy) | Cluster | Cluster administrator | Required | Defines allowed and denied resources, as well as the resource used by the project by default |
 | [AvailableClusterResource](./cr.html#availableclusterresource) | Namespace | Controller (automatically) | Prohibited (protected by a webhook) | Read-only catalog of resources available to the project |
 

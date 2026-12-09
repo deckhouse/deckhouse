@@ -1667,6 +1667,54 @@ The field has these rules:
 - The names that start with `project-` are reserved for the service policies, and a service policy is changed only through `spec.grants` of its project.
 - `deckhouse.io/v1alpha2` has no place for the field, so a change of a project that has `spec.grants` through that version, a write of its status included, is rejected: it would erase the field. Change such a project through `deckhouse.io/v1alpha3`.
 
+#### Restricting access to resources of a third-party operator
+
+Unlike the resources registered by Deckhouse Platform, the resources of software that is installed separately, such as a third-party operator, are registered by a cluster administrator.
+
+For example, an operator adds the cluster-wide DatabaseClass resource and the Database resource that names DatabaseClass in `spec.className`. To restrict which DatabaseClass resources a project may use, do the following:
+
+1. Register DatabaseClass by creating the GrantableClusterResourceDefinition resource:
+
+   ```yaml
+   apiVersion: multitenancy.deckhouse.io/v1alpha1
+   kind: GrantableClusterResourceDefinition
+   metadata:
+     name: databaseclasses
+   spec:
+     grantedResource:
+       apiGroup: db.example.com
+       kind: DatabaseClass
+     enforcement: Managed
+     defaultAvailability: All
+   ```
+
+1. Register the field of Database that references the DatabaseClass by creating a GrantableClusterResourceReference resource:
+
+   ```yaml
+   apiVersion: multitenancy.deckhouse.io/v1alpha1
+   kind: GrantableClusterResourceReference
+   metadata:
+     name: databaseclasses-database
+   spec:
+     grantableClusterResourceName: databaseclasses
+     rule:
+       apiGroups: ["db.example.com"]
+       apiVersions: ["*"]
+       resources: ["databases"]
+     fieldPaths:
+       - path: $.spec.className
+   ```
+
+1. Restrict DatabaseClass available to the project with a ClusterResourceGrantPolicy, as for the resources registered by Deckhouse Platform (for details, see ["Restricting StorageClass for a project"](#restricting-storageclass-for-a-project)).
+
+Without registering the field in a GrantableClusterResourceReference, its field is not checked. A policy changes only the contents of AvailableClusterResource of the project. The parameters of both resources and more examples are described in ["For module developers"](#for-module-developers).
+
+Things to consider when registering resources:
+
+- Creating, changing and deleting GrantableClusterResourceDefinition and GrantableClusterResourceReference objects is allowed to the `ClusterAdmin` access level and above and, in the role model of the [`user-authz`](/modules/user-authz/) module, to users with the `system-capability.multitenancy-manager.edit` capability.
+- The objects registered by Deckhouse Platform and its modules have the `heritage: deckhouse` label and cannot be changed. A repeated registration of GrantableClusterResourceDefinition, GrantableClusterResourceReference or the field does not lift the restrictions. A request is allowed only when it meets requirements of every GrantableClusterResourceReference that applies to it.
+- Once a GrantableClusterResourceReference is created, creating and changing the objects it lists in project namespaces depends on the availability of the `multitenancy-manager` module, includig the writes of the operator's own controllers. As long as the module controller is unavailable, requests are rejected.
+
 ### For project users
 
 Project users can view the cluster-wide resources available to them and check the values used by default.

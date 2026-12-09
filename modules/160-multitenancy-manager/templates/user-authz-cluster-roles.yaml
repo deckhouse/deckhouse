@@ -72,6 +72,20 @@ rules:
   - get
   - list
   - watch
+# Cluster administrators register the cluster-wide resources of software they install themselves, such
+# as a third-party operator, and the fields that reference them. Deckhouse Platform modules ship their
+# own registrations; reading them is granted to cluster editors.
+- apiGroups:
+  - multitenancy.deckhouse.io
+  resources:
+  - grantableclusterresourcedefinitions
+  - grantableclusterresourcereferences
+  verbs:
+  - create
+  - delete
+  - deletecollection
+  - patch
+  - update
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -81,7 +95,7 @@ metadata:
   name: d8:user-authz:multitenancy-manager:cluster-editor
   {{- include "helm_lib_module_labels" (list .) | nindent 2 }}
 rules:
-# Cluster editors view the module-shipped registrations and reference paths (read-only — nobody creates them).
+# Cluster editors view the registrations and reference paths; cluster administrators write them.
 - apiGroups:
   - multitenancy.deckhouse.io
   resources:

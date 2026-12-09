@@ -49,13 +49,16 @@ rules:
   - update
   - patch
   - delete
-# Cluster operators author the per-project availability policies. The registrations and reference paths
-# (grantableclusterresource{definitions,references}) are shipped by the module and are not creatable —
-# read-only via the view role. The catalog (availableclusterresources) is controller-rendered too.
+# Cluster operators author the per-project availability policies, and register the cluster-wide
+# resources of software they install themselves, such as a third-party operator, together with the
+# fields that reference them (grantableclusterresource{definitions,references}). Deckhouse Platform
+# modules ship their own registrations. The catalog (availableclusterresources) is controller-rendered.
 - apiGroups:
   - multitenancy.deckhouse.io
   resources:
   - clusterresourcegrantpolicies
+  - grantableclusterresourcedefinitions
+  - grantableclusterresourcereferences
   verbs:
   - create
   - update

@@ -1676,6 +1676,54 @@ spec:
 - Имена, начинающиеся с `project-`, зарезервированы за служебными политиками, а служебная политика меняется только через `spec.grants` своего проекта.
 - В `deckhouse.io/v1alpha2` нет места для этого поля, поэтому изменение проекта, у которого задан `spec.grants`, через эту версию, в том числе запись его статуса, отклоняется: оно стёрло бы это поле. Меняйте такой проект через `deckhouse.io/v1alpha3`.
 
+#### Ограничение доступа к ресурсам стороннего оператора
+
+В отличие от ресурсов, регистрируемых Deckhouse Platform, ресурсы ПО, установленного отдельно (например, стороннего оператора), регистрирует администратор кластера.
+
+Например, сторонний оператор добавляет cluster-wide-ресурс DatabaseClass и ресурс Database, который ссылается на DatabaseClass в поле `spec.className`. Чтобы ограничить, какие DatabaseClass доступны проекту, выполните следующее:
+
+1. Зарегистрируйте DatabaseClass, создав ресурс GrantableClusterResourceDefinition:
+
+   ```yaml
+   apiVersion: multitenancy.deckhouse.io/v1alpha1
+   kind: GrantableClusterResourceDefinition
+   metadata:
+     name: databaseclasses
+   spec:
+     grantedResource:
+       apiGroup: db.example.com
+       kind: DatabaseClass
+     enforcement: Managed
+     defaultAvailability: All
+   ```
+
+1. Зарегистрируйте поле ресурса Database, в котором указывается ссылка на DatabaseClass, создав ресурс GrantableClusterResourceReference:
+
+   ```yaml
+   apiVersion: multitenancy.deckhouse.io/v1alpha1
+   kind: GrantableClusterResourceReference
+   metadata:
+     name: databaseclasses-database
+   spec:
+     grantableClusterResourceName: databaseclasses
+     rule:
+       apiGroups: ["db.example.com"]
+       apiVersions: ["*"]
+       resources: ["databases"]
+     fieldPaths:
+       - path: $.spec.className
+   ```
+
+1. Ограничьте список доступных проекту классов DatabaseClass с помощью ClusterResourceGrantPolicy так же, как ресурсы, зарегистрированные Deckhouse Platform (подробнее — [в разделе «Ограничение StorageClass для проекта»](#ограничение-storageclass-для-проекта)).
+
+Без регистрации поля с помощью GrantableClusterResourceReference его значение не проверяется. Политика меняет только содержимое AvailableClusterResource проекта. Параметры обоих ресурсов и другие примеры описаны [в разделе «Для разработчиков модулей»](#для-разработчиков-модулей).
+
+Особенности регистрации ресурсов:
+
+- Создавать, изменять и удалять объекты GrantableClusterResourceDefinition и GrantableClusterResourceReference могут пользователи с уровнем доступа `ClusterAdmin` и выше, а в ролевой модели [модуля `user-authz`](/modules/user-authz/) — пользователи с возможностью (capability) `system-capability.multitenancy-manager.edit`.
+- Объекты, которые регистрируют Deckhouse Platform и модули платформы, имеют лейбл `heritage: deckhouse`, и изменить их нельзя. Повторная регистрация GrantableClusterResourceDefinition, GrantableClusterResourceReference или поля не позволяет снять ограничения. Запрос разрешается, только если он соответствует требованиям всех применимых к нему объектов GrantableClusterResourceReference.
+- После создания GrantableClusterResourceReference создание и изменение перечисленных в нём объектов в неймспейсах проектов зависит от доступности модуля `multitenancy-manager`, в том числе запись, которую выполняют контроллеры самого оператора. Пока контроллер модуля недоступен, запросы отклоняются.
+
 ### Для пользователей проекта
 
 Пользователи проекта могут просматривать доступные им cluster-wide-ресурсы, а также проверять значения, используемые по умолчанию.

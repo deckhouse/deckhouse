@@ -922,6 +922,8 @@ write:
     - expansion.gatekeeper.sh/expansiontemplate
     - externaldata.gatekeeper.sh/providers
     - limitranges
+    - multitenancy.deckhouse.io/grantableclusterresourcedefinitions
+    - multitenancy.deckhouse.io/grantableclusterresourcereferences
     - mutations.gatekeeper.sh/assign
     - mutations.gatekeeper.sh/assignimage
     - mutations.gatekeeper.sh/assignmetadata
