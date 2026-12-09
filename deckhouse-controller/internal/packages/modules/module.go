@@ -105,7 +105,8 @@ type Module struct {
 
 	metricStorage metricsstorage.Storage
 
-	globalValuesGetter GlobalValuesGetter
+	globalValuesGetter   GlobalValuesGetter
+	globalSettingsGetter GlobalValuesGetter
 
 	logger *log.Logger
 }
@@ -135,7 +136,8 @@ type Config struct {
 
 	MetricStorage metricsstorage.Storage
 
-	GlobalValuesGetter GlobalValuesGetter
+	GlobalValuesGetter   GlobalValuesGetter
+	GlobalSettingsGetter GlobalValuesGetter // Global's settings, exposed to hooks as ConfigValues.global
 }
 
 type GlobalValuesGetter func() addonutils.Values
@@ -162,6 +164,7 @@ func NewModuleByConfig(name string, cfg *Config, logger *log.Logger) (*Module, e
 	m.scheduleManager = cfg.ScheduleManager
 	m.kubeEventsManager = cfg.KubeEventsManager
 	m.globalValuesGetter = cfg.GlobalValuesGetter
+	m.globalSettingsGetter = cfg.GlobalSettingsGetter
 	m.logger = logger
 
 	parsed, err := semver.NewVersion(m.definition.Version)
@@ -372,6 +375,22 @@ func (m *Module) GetValues() addonutils.Values {
 		addonutils.Values{"global": m.globalValuesGetter()},
 		moduleValues,
 		addonutils.Values{addonutils.ModuleNameToValuesKey(m.name): moduleValues},
+	)
+}
+
+// getHookConfigValues exposes settings with schema defaults flat and, as addon-operator did, under the module key and global.
+func (m *Module) getHookConfigValues() addonutils.Values {
+	settings := m.values.GetSettings()
+
+	global := addonutils.Values{}
+	if m.globalSettingsGetter != nil {
+		global = m.globalSettingsGetter()
+	}
+
+	return addonutils.MergeValues(
+		settings,
+		addonutils.Values{"global": global},
+		addonutils.Values{addonutils.ModuleNameToValuesKey(m.name): settings},
 	)
 }
 
@@ -659,7 +678,7 @@ func (m *Module) execHook(ctx context.Context, h hooks.Hook, bctx []bctx.Binding
 	span.SetAttributes(attribute.String("hook", h.GetName()))
 	span.SetAttributes(attribute.String("package", m.GetName()))
 
-	hookConfigValues := m.values.GetSettings()
+	hookConfigValues := m.getHookConfigValues()
 	hookValues := m.GetValues()
 	hookVersion := h.GetConfigVersion()
 

@@ -1,7 +1,10 @@
 type: object
 properties:
   globalVersion:
-    description: Явно заданная версия control plane Istio, который обслуживает data plane по умолчанию (namespace с лейблом `istio-injection=enabled`, но не `istio.io/rev=`).
+    description: |
+      Явно заданная версия control plane Istio, который обслуживает data plane по умолчанию (namespace с лейблом `istio-injection=enabled`, но не `istio.io/rev=`).
+
+      Если параметр не задан, сохраняется версия работающего control plane; при новой установке используется `1.27`.
   additionalVersions:
     description: Дополнительные версии control plane Istio, которые будут установлены. Они будут обслуживать namespace'ы, где явно указана версия с помощью лейбла `istio.io/rev=`.
   outboundTrafficPolicyMode:

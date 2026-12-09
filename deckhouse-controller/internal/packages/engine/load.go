@@ -119,6 +119,7 @@ func (l *packageLoader) loadModule(ctx context.Context, image model.Image) (mode
 	conf.KubeEventsManager = l.shared.kubeEventsManager
 	conf.MetricStorage = l.shared.metricStorage
 	conf.GlobalValuesGetter = l.global.GetValues
+	conf.GlobalSettingsGetter = l.global.GetSettings
 
 	module, err := modules.NewModuleByConfig(image.Name, conf, l.logger)
 	if err != nil {

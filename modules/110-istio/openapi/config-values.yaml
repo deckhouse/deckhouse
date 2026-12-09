@@ -4,9 +4,11 @@ properties:
   globalVersion:
     type: string
     enum: ["1.25", "1.27", "1.29"]
-    description: Specific version of Istio control-plane which handles unspecific versions of data plane (namespaces with `istio-injection=enabled` label, not `istio.io/rev=`).
+    description: |
+      Specific version of Istio control-plane which handles unspecific versions of data plane (namespaces with `istio-injection=enabled` label, not `istio.io/rev=`).
+
+      If not set, the version of the running control plane is kept; a new installation gets `1.27`.
     x-examples: ["1.29"]
-    default: "1.27"
   additionalVersions:
     type: array
     description: |

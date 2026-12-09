@@ -19,6 +19,11 @@ package hooks
 import (
 	"encoding/json"
 	"testing"
+
+	. "github.com/onsi/ginkgo"
+	. "github.com/onsi/gomega"
+
+	. "github.com/deckhouse/deckhouse/testing/hooks"
 )
 
 func TestPublishAPIConfigUnmarshalJSON_SupportsLegacyEnable(t *testing.T) {
@@ -52,3 +57,70 @@ func TestPublishAPIConfigUnmarshalJSON_PrefersEnabledOverLegacyEnable(t *testing
 		t.Fatalf("expected enabled=true to win over legacy enable, got %v", *config.Enabled)
 	}
 }
+
+var _ = Describe("Control plane manager hooks :: publish api from cm ::", func() {
+	const (
+		ingressConfigPath = "controlPlaneManager.apiserver.publishAPI.ingress"
+		migrationCM       = `
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: d8-publishapi-config-migration
+  namespace: kube-system
+data:
+  config: '{"enabled":true,"ingressClass":"from-cm"}'
+`
+	)
+
+	f := HookExecutionConfigInit(`{"controlPlaneManager":{"apiserver":{"publishAPI":{"ingress":{}}},"internal":{}}}`, `{}`)
+
+	Context("Settings hold only the schema defaults", func() {
+		BeforeEach(func() {
+			f.KubeStateSet(migrationCM)
+			f.BindingContexts.Set(f.GenerateBeforeHelmContext())
+			f.ConfigValuesSetFromYaml(ingressConfigPath, []byte(`{"enabled":false,"addKubeconfigGeneratorEntry":true,"https":{"mode":"SelfSigned","global":{}}}`))
+			f.RunHook()
+		})
+
+		It("Takes the settings from the migration ConfigMap", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet(ingressConfigPath + ".enabled").Bool()).To(BeTrue())
+			Expect(f.ValuesGet(ingressConfigPath + ".ingressClass").String()).To(Equal("from-cm"))
+		})
+	})
+
+	Context("Settings are switched back to the schema defaults without the migration ConfigMap", func() {
+		BeforeEach(func() {
+			f.KubeStateSet("")
+			f.BindingContexts.Set(f.GenerateBeforeHelmContext())
+			f.ConfigValuesSetFromYaml(ingressConfigPath, []byte(`{"enabled":true}`))
+			f.RunHook()
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet(ingressConfigPath + ".enabled").Bool()).To(BeTrue())
+
+			f.ConfigValuesSetFromYaml(ingressConfigPath, []byte(`{"enabled":false}`))
+			f.RunHook()
+		})
+
+		It("Takes the settings from the ModuleConfig", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet(ingressConfigPath + ".enabled").Bool()).To(BeFalse())
+		})
+	})
+
+	Context("Settings differ from the schema defaults", func() {
+		BeforeEach(func() {
+			f.KubeStateSet(migrationCM)
+			f.BindingContexts.Set(f.GenerateBeforeHelmContext())
+			f.ConfigValuesSetFromYaml(ingressConfigPath, []byte(`{"enabled":true,"ingressClass":"from-mc","https":{"mode":"SelfSigned","global":{}}}`))
+			f.RunHook()
+		})
+
+		It("Takes the settings from the ModuleConfig", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet(ingressConfigPath + ".ingressClass").String()).To(Equal("from-mc"))
+			Expect(f.ValuesGet(ingressConfigPath + ".addKubeconfigGeneratorEntry").Bool()).To(BeTrue())
+		})
+	})
+})

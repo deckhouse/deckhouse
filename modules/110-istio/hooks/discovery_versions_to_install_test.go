@@ -52,7 +52,6 @@ internal:
     "1.25": {"fullVersion": "1.25.2"},
     "1.27": {"fullVersion": "1.27.9"}
   }
-globalVersion: "1.27" # default version "from openapi/values.yaml"
 `
 			f.ValuesSetFromYaml("istio", []byte(values))
 
@@ -83,7 +82,6 @@ internal:
     "1.29": {"fullVersion": "1.29.6"}
   }
   globalVersion: "1.29"
-globalVersion: "1.27" # default version "from openapi/values.yaml"
 `
 			f.ValuesSetFromYaml("istio", []byte(values))
 			f.RunHook()
@@ -94,6 +92,29 @@ globalVersion: "1.27" # default version "from openapi/values.yaml"
 			Expect(f.ValuesGet("istio.internal.globalVersion").String()).To(Equal("1.29"))
 
 			assertTelemetryMetrics(f, "1.29.6")
+		})
+	})
+
+	Context("globalVersion of a new installation in ModuleConfig and another version previously discovered", func() {
+		BeforeEach(func() {
+			f.KubeStateSet("") // to re-init fake api client (reset KubeState)
+
+			values := `
+internal:
+  versionMap: {
+    "1.25": {"fullVersion": "1.25.2"},
+    "1.27": {"fullVersion": "1.27.9"}
+  }
+  globalVersion: "1.25"
+`
+			f.ValuesSetFromYaml("istio", []byte(values))
+			f.ConfigValuesSet("istio.globalVersion", defaultGlobalVersion)
+			f.RunHook()
+		})
+		It("globalVersion should be gathered from ModuleConfig", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet("istio.internal.versionsToInstall").AsStringSlice()).To(Equal([]string{"1.27"}))
+			Expect(f.ValuesGet("istio.internal.globalVersion").String()).To(Equal("1.27"))
 		})
 	})
 
@@ -108,7 +129,6 @@ internal:
     "1.27": {"fullVersion": "1.27.9"},
     "1.29": {"fullVersion": "1.29.6"},
   }
-globalVersion: "1.27" # default version "from openapi/values.yaml"
 `
 			f.ValuesSetFromYaml("istio", []byte(values))
 
@@ -153,7 +173,6 @@ internal:
     "1.27": {"fullVersion": "1.27.9"},
     "1.29": {"fullVersion": "1.29.6"},
   }
-globalVersion: "1.27" # default version "from openapi/values.yaml"
 `
 			f.ValuesSetFromYaml("istio", []byte(values))
 
@@ -200,7 +219,6 @@ internal:
     "1.27": {"fullVersion": "1.27.9"},
     "1.29": {"fullVersion": "1.29.6"}
   }
-globalVersion: "1.27" # default version "from openapi/values.yaml"
 `
 			f.ValuesSetFromYaml("istio", []byte(values))
 			f.ConfigValuesSet("istio.globalVersion", "1.25")

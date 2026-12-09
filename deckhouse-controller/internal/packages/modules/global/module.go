@@ -545,7 +545,7 @@ func (m *Module) execHook(ctx context.Context, h hooks.GlobalHook, bctx []bctx.B
 	span.SetAttributes(attribute.String("hook", h.GetName()))
 	span.SetAttributes(attribute.String("package", m.GetName()))
 
-	hookConfigValues := m.values.GetSettings()
+	hookConfigValues := m.getHookConfigValues()
 	hookValues := m.GetValues()
 	hookVersion := h.GetConfigVersion()
 
@@ -607,6 +607,13 @@ func (m *Module) execHook(ctx context.Context, h hooks.GlobalHook, bctx []bctx.B
 	}
 
 	return nil
+}
+
+// getHookConfigValues exposes settings with schema defaults flat and, as addon-operator did, under the global key.
+func (m *Module) getHookConfigValues() addonutils.Values {
+	settings := m.values.GetSettings()
+
+	return addonutils.MergeValues(settings, addonutils.Values{"global": settings})
 }
 
 // filterEnabledFromValuesPatch pulls the dynamic enable signals out of a global hook's values patch,

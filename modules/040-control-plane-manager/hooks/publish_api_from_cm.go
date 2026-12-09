@@ -20,6 +20,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"reflect"
 
 	"github.com/flant/addon-operator/pkg/module_manager/go_hook"
 	"github.com/flant/addon-operator/sdk"
@@ -119,9 +121,12 @@ func filterPublishAPIConfigMap(unstructured *unstructured.Unstructured) (go_hook
 }
 
 func handlePublishAPIConfig(_ context.Context, input *go_hook.HookInput) error {
-	if input.ConfigValues.Get("controlPlaneManager.apiserver.publishAPI.ingress").Exists() {
-		input.Logger.Info("Publish API ingress settings are set in moduleconfig control-plane-manager, setting values from said moduleconfig")
+	publishAPIConfigSnaps, err := sdkobjectpatch.UnmarshalToStruct[Config](input.Snapshots, "cm_publishapi_config_migration")
+	if err != nil {
+		return fmt.Errorf("failed to unmarshal cm_publishapi_config_migration snapshot: %w", err)
+	}
 
+	if input.ConfigValues.Get("controlPlaneManager.apiserver.publishAPI.ingress").Exists() {
 		mcValues := input.ConfigValues.Get("controlPlaneManager.apiserver.publishAPI.ingress").Value()
 
 		// Manually set defaults as in OpenAPI because they are missing when patching via hook from Value() data.
@@ -152,14 +157,13 @@ func handlePublishAPIConfig(_ context.Context, input *go_hook.HookInput) error {
 			httpsMap["mode"] = "SelfSigned"
 		}
 
-		input.Values.Set("controlPlaneManager.apiserver.publishAPI.ingress", mcValues)
-		return nil
+		// Settings equal to the schema defaults are not set by the user: the migration ConfigMap wins if it exists.
+		if !isDefaultPublishAPIIngress(rootMap) || len(publishAPIConfigSnaps) == 0 {
+			input.Logger.Info("Publish API ingress settings are set in moduleconfig control-plane-manager, setting values from said moduleconfig")
+			input.Values.Set("controlPlaneManager.apiserver.publishAPI.ingress", mcValues)
+			return nil
+		}
 	}
-	publishAPIConfigSnaps, err := sdkobjectpatch.UnmarshalToStruct[Config](input.Snapshots, "cm_publishapi_config_migration")
-	if err != nil {
-		return fmt.Errorf("failed to unmarshal cm_publishapi_config_migration snapshot: %w", err)
-	}
-
 	if len(publishAPIConfigSnaps) == 0 {
 		input.Logger.Info("Configmap 'd8-publishapi-config-migration' is empty or does not exist, skipping")
 		return nil
@@ -185,6 +189,24 @@ func handlePublishAPIConfig(_ context.Context, input *go_hook.HookInput) error {
 	}
 
 	return nil
+}
+
+// isDefaultPublishAPIIngress reports whether normalized ingress settings hold only the schema defaults.
+func isDefaultPublishAPIIngress(ingress map[string]interface{}) bool {
+	trimmed := maps.Clone(ingress)
+	if https, ok := ingress["https"].(map[string]interface{}); ok {
+		https = maps.Clone(https)
+		if global, ok := https["global"].(map[string]interface{}); ok && len(global) == 0 {
+			delete(https, "global")
+		}
+		trimmed["https"] = https
+	}
+
+	return reflect.DeepEqual(trimmed, map[string]interface{}{
+		"enabled":                     false,
+		"addKubeconfigGeneratorEntry": true,
+		"https":                       map[string]interface{}{"mode": "SelfSigned"},
+	})
 }
 
 func setBoolPtrValue(input *go_hook.HookInput, key string, value *bool) {

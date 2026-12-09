@@ -32,6 +32,9 @@ import (
 	"github.com/deckhouse/deckhouse/modules/110-istio/hooks/lib/istio_versions"
 )
 
+// defaultGlobalVersion is the control plane version of a new installation without globalVersion in ModuleConfig.
+const defaultGlobalVersion = "1.27"
+
 var _ = sdk.RegisterFunc(&go_hook.HookConfig{
 	OnStartup:    &go_hook.OrderedConfig{Order: 5},
 	OnBeforeHelm: &go_hook.OrderedConfig{Order: 5},
@@ -66,9 +69,9 @@ func revisionsDiscovery(_ context.Context, input *go_hook.HookInput, dc dependen
 		}
 	}
 
-	// couldn't discover globalVersion — let's use default value from openapi/config-values.yaml
+	// couldn't discover globalVersion — a new installation gets the default version
 	if globalVersion == "" {
-		globalVersion = input.Values.Get("istio.globalVersion").String()
+		globalVersion = defaultGlobalVersion
 	}
 
 	var additionalVersionsResult = input.ConfigValues.Get("istio.additionalVersions").Array()
