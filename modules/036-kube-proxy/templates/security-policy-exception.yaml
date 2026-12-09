@@ -15,6 +15,10 @@ spec:
           kube-proxy must run privileged to write host network sysctls under /proc/sys
           (conntrack timeouts, route_localnet) and to manage iptables/nftables rules
           for ClusterIP/NodePort services.
+    allowPrivilegeEscalation:
+      allowedValue: true
+      metadata:
+        description: Kubernetes requires this for the privileged kube-proxy container that writes host network sysctls.
     runAsNonRoot:
       allowedValue: false
       metadata:

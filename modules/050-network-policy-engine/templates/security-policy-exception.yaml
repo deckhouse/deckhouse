@@ -14,6 +14,10 @@ spec:
         description: |
           kube-router must run privileged to enforce NetworkPolicy firewall rules
           via iptables on the host network namespace.
+    allowPrivilegeEscalation:
+      allowedValue: true
+      metadata:
+        description: Kubernetes requires this for the privileged kube-router container that programs the host firewall.
     runAsNonRoot:
       allowedValue: false
       metadata:
