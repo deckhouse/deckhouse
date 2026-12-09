@@ -26,7 +26,7 @@ import (
 
 // cni-migration/ switches a cluster from one CNI to another: a manager on a master and an agent on
 // every node. global-hooks/detect_cni_migration.go sets cniMigrationEnabled and cniMigrationName while
-// a CNIMigration exists, and cniMigrationWebhooksDisable until it has succeeded.
+// a CNIMigration exists, and cniMigrationWebhooksDisable while admission must be disabled.
 
 const (
 	cniMigrationName           = "cilium-to-flannel"
@@ -105,14 +105,18 @@ var _ = Describe("Module :: deckhouse :: CNI migration ::", func() {
 
 		It("lets the manager drive the migration and the CNI modules", func() {
 			Expect(roleGrants(f.KubernetesGlobalResource("ClusterRole", "d8:cni-migration-manager"))).To(Equal(map[string][]string{
-				"network.deckhouse.io/cnimigrations":            {"get", "list", "patch", "update", "watch"},
-				"network.deckhouse.io/cninodemigrations":        {"get", "list", "patch", "update", "watch"},
-				"network.deckhouse.io/cnimigrations/status":     {"get", "patch", "update"},
-				"network.deckhouse.io/cninodemigrations/status": {"get", "patch", "update"},
-				"deckhouse.io/moduleconfigs":                    {"get", "list", "patch", "update", "watch"},
+				"network.deckhouse.io/cnimigrations":                 {"get", "list", "patch", "update", "watch"},
+				"network.deckhouse.io/cninodemigrations":             {"get", "list", "patch", "update", "watch"},
+				"network.deckhouse.io/cnimigrations/status":          {"get", "patch", "update"},
+				"network.deckhouse.io/cninodemigrations/status":      {"get", "patch", "update"},
+				"deckhouse.io/moduleconfigs":                         {"create", "get", "list", "patch", "update", "watch"},
+				"deckhouse.io/moduleconfigs:vertical-pod-autoscaler": {"delete"},
+				"configmaps:control-plane-configurator":              {"get"},
+				"apps/deployments:vpa-updater":                       {"get"},
 
 				"pods":            rbacReadVerbs,
 				"services":        rbacReadVerbs,
+				"namespaces":      {"get"},
 				"nodes":           rbacReadVerbs,
 				"apps/daemonsets": rbacReadVerbs,
 
@@ -222,7 +226,7 @@ var _ = Describe("Module :: deckhouse :: CNI migration ::", func() {
 			return f.KubernetesResource("ConfigMap", "d8-system", "control-plane-configurator")
 		}
 
-		It("asks control-plane-manager to turn the admission webhooks off until the migration has succeeded", func() {
+		It("asks control-plane-manager to turn the admission webhooks off while the migration needs admission disabled", func() {
 			f.ValuesSet("global.internal.cniMigrationWebhooksDisable", true)
 			f.HelmRender()
 			Expect(f.RenderError).ShouldNot(HaveOccurred())

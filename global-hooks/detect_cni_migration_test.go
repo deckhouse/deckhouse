@@ -17,6 +17,8 @@ limitations under the License.
 package hooks
 
 import (
+	"fmt"
+
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
 
@@ -57,8 +59,47 @@ spec:
 			Expect(f).To(ExecuteSuccessfully())
 			Expect(f.ValuesGet("global.internal.cniMigrationEnabled").Bool()).To(BeTrue())
 			Expect(f.ValuesGet("global.internal.cniMigrationName").String()).To(Equal("test-migration"))
-			Expect(f.ValuesGet("global.internal.cniMigrationWebhooksDisable").Bool()).To(BeTrue())
+			Expect(f.ValuesGet("global.internal.cniMigrationWebhooksDisable").Exists()).To(BeFalse())
 		})
+	})
+
+	Context("Admission and VPA ordering", func() {
+		for _, tc := range []struct {
+			name, metadata, status string
+			disable                bool
+		}{
+			{name: "waits for VPA to stop", status: "    - {type: VPADisabled, status: 'False'}"},
+			{name: "disables admission after VPA stops", status: "    - {type: VPADisabled, status: 'True'}", disable: true},
+			{name: "keeps admission disabled after pod restarts while webhook pods are pending",
+				status: "    - {type: VPADisabled, status: 'True'}\n    - {type: PodsRestarted, status: 'True'}\n    - {type: WebhookPodsReady, status: 'False'}", disable: true},
+			{name: "restores admission once webhook pods are ready",
+				status: "    - {type: VPADisabled, status: 'True'}\n    - {type: PodsRestarted, status: 'True'}\n    - {type: WebhookPodsReady, status: 'True'}"},
+			{name: "does not disable admission again for an older manager that finished waiting for webhook pods",
+				status: "    - {type: VPADisabled, status: 'True'}\n    - {type: PodsRestarted, status: 'True'}"},
+			{name: "restores admission on deletion", metadata: "  deletionTimestamp: '2026-11-30T16:10:00Z'",
+				status: "    - {type: VPADisabled, status: 'True'}"},
+			{name: "preserves disabled admission when adopting a legacy migration",
+				status: "    - {type: EnvironmentPrepared, status: 'True'}", disable: true},
+		} {
+			It(tc.name, func() {
+				f.BindingContexts.Set(f.KubeStateSet(fmt.Sprintf(`
+apiVersion: network.deckhouse.io/v1alpha1
+kind: CNIMigration
+metadata:
+  name: test-migration
+%s
+spec:
+  targetCNI: cilium
+status:
+  phase: Preparing
+  conditions:
+%s
+`, tc.metadata, tc.status)))
+				f.RunHook()
+				Expect(f).To(ExecuteSuccessfully())
+				Expect(f.ValuesGet("global.internal.cniMigrationWebhooksDisable").Bool()).To(Equal(tc.disable))
+			})
+		}
 	})
 
 	Context("Multiple CNIMigration resources exist", func() {

@@ -17,6 +17,7 @@ This document describes the procedure for changing the network plugin (CNI) in a
 * During the migration process, all pods in the cluster using the network (in PodNetwork) created by the current CNI will be restarted. This will cause an interruption in service availability. To minimize the risks of losing critical data, it is highly recommended to stop the operation of the most critical application services yourself before carrying out the work.
 * It is recommended to carry out work during an agreed maintenance window.
 * Before carrying out work, it is necessary to disable external cluster management systems (CI/CD, GitOps, ArgoCD, etc.) that may conflict with the process (e.g., trying to restore deleted pods prematurely or rolling back settings). Also, ensure that the cluster management system does not enable the old CNI module.
+* The `vertical-pod-autoscaler` module is disabled for the duration of the migration. Its original configuration is restored in the `RestoringCluster` phase. Do not change the `vertical-pod-autoscaler` ModuleConfig until the migration is complete.
 {% endalert %}
 
 Supported CNI switching modes (rows are the current CNI, columns are the target CNI):
@@ -29,7 +30,35 @@ Supported CNI switching modes (rows are the current CNI, columns are the target 
 | cilium (native)  |      🟩       |        🟩        |       🟩        |       🟫        |       🟨       |
 | cilium (vxlan)   |      🟩       |        🟩        |       🟩        |       🟨        |       🟫       |
 
-There are several methods to switch CNI in a DP cluster.
+There are several methods to switch CNI in a Deckhouse Platform cluster, described below. Regardless of the method, prepare the [target CNI configuration](#preparing-cilium-with-native-routing) before starting the migration.
+
+## Preparing Cilium with native routing
+
+Use this configuration when switching from `simple-bridge` or Flannel in `HostGW` mode if all nodes share an L2 domain.
+
+Keep the `cni-cilium` module disabled while the current CNI is running. The migration tool enables it. Before starting the migration, set the parameters in the `cni-cilium` ModuleConfig:
+
+```yaml
+apiVersion: deckhouse.io/v1alpha1
+kind: ModuleConfig
+metadata:
+  name: cni-cilium
+spec:
+  enabled: false
+  version: 1
+  settings:
+    tunnelMode: Disabled
+    bpfLBMode: SNAT
+    createNodeRoutes: true
+    masqueradeMode: Netfilter
+```
+
+Parameters in the example:
+
+* `tunnelMode: Disabled`: Traffic between pods is sent without tunneling.
+* `createNodeRoutes: true`: Cilium creates routes to pods on other nodes.
+* `bpfLBMode: SNAT`: Traffic from the client to the pod and back passes through NAT, and the sender's address is not preserved.
+* `masqueradeMode: Netfilter`: Netfilter masquerades pod traffic that leaves the cluster. [EgressGateway](/modules/cni-cilium/cr.html#egressgateway) does not work in this mode: it requires the `BPF` mode.
 
 ## Method 1: Using the d8 network cni-migration command group of the d8 utility (automated switching)
 
@@ -61,13 +90,14 @@ You will see a dynamic interface with the following information:
 
 Main phases of the process:
 
-1. **Preparing**: Validating the request and waiting for the environment to be ready (e.g., webhooks disabled).
+1. **Preparing**: Validating the request, temporarily disabling the `vertical-pod-autoscaler` module, and waiting for the environment to be ready (e.g., webhooks disabled).
 1. **WaitingForAgents**: Waiting for migration agents to start on all nodes.
 1. **EnablingTargetCNI**: Enabling the target CNI module in the DP configuration.
 1. **DisablingCurrentCNI**: Disabling the current CNI module.
 1. **CleaningNodes**: Agents clean up the network settings of the current CNI on the nodes.
 1. **WaitingTargetCNI**: Waiting for the new CNI pods (DaemonSet) to be ready.
 1. **RestartingPods**: Restarting application pods to switch them to the new network.
+1. **RestoringCluster**: Waiting for webhook pods to be ready and for admission webhooks to be re-enabled on all control-plane nodes, then restoring the original VPA configuration.
 1. **Completed**: Migration successfully completed.
 
 ### Completion and cleanup

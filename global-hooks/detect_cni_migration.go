@@ -38,33 +38,37 @@ var _ = sdk.RegisterFunc(&go_hook.HookConfig{
 }, detectCNIMigration)
 
 type CNIMigrationInfo struct {
-	Name        string
-	Created     int64
-	IsSucceeded bool
+	Name                    string
+	Created                 int64
+	IsSucceeded             bool
+	IsDeleting              bool
+	LegacyAdmissionDisabled bool
+	VPADisabled             bool
+	WebhookPodsReady        bool
 }
 
 func applyCNIMigrationFilter(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
-	isSucceeded := false
-	conditions, found, _ := unstructured.NestedSlice(obj.Object, "status", "conditions")
-	if found {
-		for _, c := range conditions {
-			cond, ok := c.(map[string]any)
-			if !ok {
-				continue
-			}
-			typeStr, _ := cond["type"].(string)
-			statusStr, _ := cond["status"].(string)
-			if typeStr == "Succeeded" && statusStr == "True" {
-				isSucceeded = true
-				break
-			}
+	conditions, _, _ := unstructured.NestedSlice(obj.Object, "status", "conditions")
+	status := make(map[string]string, len(conditions))
+	for _, condition := range conditions {
+		if c, ok := condition.(map[string]any); ok {
+			name, _ := c["type"].(string)
+			value, _ := c["status"].(string)
+			status[name] = value
 		}
 	}
 
+	phase, _, _ := unstructured.NestedString(obj.Object, "status", "phase")
+	webhookPodsReady, hasWebhookCondition := status["WebhookPodsReady"]
 	return CNIMigrationInfo{
-		Name:        obj.GetName(),
-		Created:     obj.GetCreationTimestamp().UnixNano(),
-		IsSucceeded: isSucceeded,
+		Name:                    obj.GetName(),
+		Created:                 obj.GetCreationTimestamp().UnixNano(),
+		IsSucceeded:             status["Succeeded"] == "True",
+		IsDeleting:              !obj.GetDeletionTimestamp().IsZero(),
+		LegacyAdmissionDisabled: phase != "" && status["VPADisabled"] == "",
+		VPADisabled:             status["VPADisabled"] == "True",
+		// Older managers reported webhook readiness as part of PodsRestarted.
+		WebhookPodsReady: webhookPodsReady == "True" || (!hasWebhookCondition && status["PodsRestarted"] == "True"),
 	}, nil
 }
 
@@ -113,14 +117,11 @@ func detectCNIMigration(_ context.Context, input *go_hook.HookInput) error {
 	input.Values.Set("global.internal.cniMigrationName", activeMigration.Name)
 	input.Values.Set("global.internal.cniMigrationEnabled", true)
 
-	// Check if it is finished (Succeeded condition is True)
-	if activeMigration.IsSucceeded {
-		// Migration is done. Re-enable external webhooks by removing the ignore flag.
-		input.Values.Remove("global.internal.cniMigrationWebhooksDisable")
-	} else {
-		// Migration is in progress. Disable external validating/mutating webhooks
-		// to prevent them from blocking pod restarts or other migration actions.
+	if !activeMigration.IsSucceeded && !activeMigration.IsDeleting && !activeMigration.WebhookPodsReady &&
+		(activeMigration.VPADisabled || activeMigration.LegacyAdmissionDisabled) {
 		input.Values.Set("global.internal.cniMigrationWebhooksDisable", true)
+	} else {
+		input.Values.Remove("global.internal.cniMigrationWebhooksDisable")
 	}
 
 	return nil

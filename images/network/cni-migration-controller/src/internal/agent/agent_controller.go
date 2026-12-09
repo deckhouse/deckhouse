@@ -22,6 +22,7 @@ import (
 	"math/rand"
 	"os"
 	"reflect"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -49,6 +50,7 @@ const (
 // CNIAgentReconciler reconciles a CNINodeMigration object on a specific node
 type CNIAgentReconciler struct {
 	client.Client
+	APIReader     client.Reader
 	Scheme        *runtime.Scheme
 	MigrationName string
 }
@@ -69,45 +71,38 @@ func (r *CNIAgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 
 	// Fetch CNINodeMigration
 	nodeMigration := &cnimigrationv1alpha1.CNINodeMigration{}
-	if err := r.Get(ctx, req.NamespacedName, nodeMigration); err != nil {
-		if errors.IsNotFound(err) {
-			// If CNINodeMigration does not exist, check if we should create it.
-			activeMigration := &cnimigrationv1alpha1.CNIMigration{}
-			if getErr := r.Get(ctx, types.NamespacedName{Name: r.MigrationName}, activeMigration); getErr != nil {
-				return ctrl.Result{}, client.IgnoreNotFound(getErr)
-			}
-
-			// Create CNINodeMigration
-			logger.Info("Creating CNINodeMigration for node", "node", nodeName)
-			newNodeMigration := &cnimigrationv1alpha1.CNINodeMigration{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: nodeName,
-				},
-			}
-
-			// Set OwnerReference so that CNINodeMigration is automatically deleted
-			// by Kubernetes Garbage Collector when the parent CNIMigration is deleted.
-			if err = controllerutil.SetControllerReference(activeMigration, newNodeMigration, r.Scheme); err != nil {
-				return ctrl.Result{}, fmt.Errorf("failed to set owner reference: %w", err)
-			}
-
-			if err = r.Create(ctx, newNodeMigration); err != nil {
-				return ctrl.Result{}, err
-			}
-			// Requeue to process the newly created resource
-			return ctrl.Result{Requeue: true}, nil //nolint:staticcheck // Requeue keeps the rate limiter backoff; RequeueAfter would change the retry timing
-		}
-		return ctrl.Result{}, err
+	nodeErr := r.Get(ctx, req.NamespacedName, nodeMigration)
+	if client.IgnoreNotFound(nodeErr) != nil {
+		return ctrl.Result{}, nodeErr
 	}
 
-	// Create a patch helper
-	originalNodeMigration := nodeMigration.DeepCopy()
-
-	// Fetch parent CNIMigration to know the TargetCNI and current state
+	// The child watch can observe garbage collection before the parent cache sees the deletion.
+	// Read the parent directly before acting on the child's state.
 	cniMigration := &cnimigrationv1alpha1.CNIMigration{}
-	if err := r.Get(ctx, types.NamespacedName{Name: r.MigrationName}, cniMigration); err != nil {
+	if err := r.APIReader.Get(ctx, types.NamespacedName{Name: r.MigrationName}, cniMigration); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	if !cniMigration.DeletionTimestamp.IsZero() ||
+		cniMigration.Status.Phase == cnimigrationv1alpha1.PhaseCompleted ||
+		r.hasParentCondition(cniMigration, cnimigrationv1alpha1.ConditionSucceeded) {
+		return ctrl.Result{}, nil
+	}
+
+	if errors.IsNotFound(nodeErr) {
+		logger.Info("Creating CNINodeMigration for node", "node", nodeName)
+		nodeMigration.Name = nodeName
+		// The Kubernetes garbage collector deletes the child with its parent.
+		if err := controllerutil.SetControllerReference(cniMigration, nodeMigration, r.Scheme); err != nil {
+			return ctrl.Result{}, fmt.Errorf("failed to set owner reference: %w", err)
+		}
+
+		if err := r.Create(ctx, nodeMigration); err != nil {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{Requeue: true}, nil //nolint:staticcheck // Requeue keeps the rate limiter backoff; RequeueAfter would change the retry timing
+	}
+
+	originalNodeMigration := nodeMigration.DeepCopy()
 
 	// 0. Prepare Phase: continuously annotate pods.
 	// Check: The global migration has been initialized (EnvironmentPrepared is True)
@@ -163,7 +158,12 @@ func (r *CNIAgentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 			}
 
 			logger.Info("Starting node cleanup")
-			if err := RunCleanup(ctx, cniMigration.Status.CurrentCNI); err != nil {
+			err := RunCleanup(ctx, cniMigration.Status.CurrentCNI)
+			// With Cilium, node-local-dns uses a local redirect policy instead of a host interface.
+			if err == nil && strings.EqualFold(cniMigration.Spec.TargetCNI, cnimigrationv1alpha1.CNINameCilium) {
+				err = deleteInterfaces(logger, []string{"nodelocaldns"})
+			}
+			if err != nil {
 				logger.Error(err, "Cleanup failed")
 				_ = r.setNodeCondition(
 					ctx,

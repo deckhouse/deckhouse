@@ -100,6 +100,7 @@ func main() {
 
 		if err := (&manager.CNIMigrationReconciler{
 			Client:        mgr.GetClient(),
+			APIReader:     mgr.GetAPIReader(),
 			Scheme:        mgr.GetScheme(),
 			MigrationName: migrationName,
 		}).SetupWithManager(mgr); err != nil {
@@ -153,6 +154,7 @@ func main() {
 
 		if err := (&agent.CNIAgentReconciler{
 			Client:        mgr.GetClient(),
+			APIReader:     mgr.GetAPIReader(),
 			Scheme:        mgr.GetScheme(),
 			MigrationName: migrationName,
 		}).SetupWithManager(mgr); err != nil {

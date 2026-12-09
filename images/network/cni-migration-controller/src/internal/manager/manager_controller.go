@@ -25,6 +25,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -58,6 +59,7 @@ var CNIDaemonSetMap = map[string]string{
 // CNIMigrationReconciler reconciles a CNIMigration object
 type CNIMigrationReconciler struct {
 	client.Client
+	APIReader     client.Reader
 	Scheme        *runtime.Scheme
 	MigrationName string
 }
@@ -76,6 +78,10 @@ func (r *CNIMigrationReconciler) Reconcile(ctx context.Context, req ctrl.Request
 			return ctrl.Result{}, nil
 		}
 		return ctrl.Result{}, err
+	}
+
+	if !cniMigration.DeletionTimestamp.IsZero() {
+		return r.reconcileDeletion(ctx, cniMigration)
 	}
 
 	// Create a patch helper
@@ -123,12 +129,24 @@ func (r *CNIMigrationReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		}
 	}
 
+	if r.hasCondition(cniMigration, cnimigrationv1alpha1.ConditionSucceeded) {
+		return ctrl.Result{}, nil
+	}
+	if !r.hasCondition(cniMigration, cnimigrationv1alpha1.ConditionVPADisabled) {
+		return r.prepareVPADisable(ctx, cniMigration)
+	}
+
 	// State machine steps
 	steps := []struct {
 		condition string
 		phase     string
 		handler   func(context.Context, *cnimigrationv1alpha1.CNIMigration) (bool, string, error)
 	}{
+		{
+			condition: cnimigrationv1alpha1.ConditionAdmissionWebhooksDisabled,
+			phase:     cnimigrationv1alpha1.PhasePreparing,
+			handler:   r.ensureAdmissionWebhooksDisabled,
+		},
 		{
 			condition: cnimigrationv1alpha1.ConditionEnvironmentPrepared,
 			phase:     cnimigrationv1alpha1.PhasePreparing,
@@ -165,6 +183,21 @@ func (r *CNIMigrationReconciler) Reconcile(ctx context.Context, req ctrl.Request
 			handler:   r.ensurePodsRestarted,
 		},
 		{
+			condition: cnimigrationv1alpha1.ConditionWebhookPodsReady,
+			phase:     cnimigrationv1alpha1.PhaseRestoringCluster,
+			handler:   r.ensureWebhookPodsReady,
+		},
+		{
+			condition: cnimigrationv1alpha1.ConditionAdmissionWebhooksEnabled,
+			phase:     cnimigrationv1alpha1.PhaseRestoringCluster,
+			handler:   r.ensureAdmissionWebhooksEnabled,
+		},
+		{
+			condition: cnimigrationv1alpha1.ConditionVPAConfigRestored,
+			phase:     cnimigrationv1alpha1.PhaseRestoringCluster,
+			handler:   r.ensureVPAConfigRestored,
+		},
+		{
 			condition: cnimigrationv1alpha1.ConditionSucceeded,
 			phase:     cnimigrationv1alpha1.PhaseCompleted,
 			handler:   r.ensureSucceeded,
@@ -175,9 +208,14 @@ func (r *CNIMigrationReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		if r.hasCondition(cniMigration, step.condition) {
 			continue
 		}
+		// Older managers already confirmed the disable flags as part of EnvironmentPrepared.
+		if step.condition == cnimigrationv1alpha1.ConditionAdmissionWebhooksDisabled &&
+			r.hasCondition(cniMigration, cnimigrationv1alpha1.ConditionEnvironmentPrepared) {
+			continue
+		}
 
 		// Update Phase to current step
-		if cniMigration.Status.Phase != step.phase {
+		if step.phase != cnimigrationv1alpha1.PhaseCompleted && cniMigration.Status.Phase != step.phase {
 			cniMigration.Status.Phase = step.phase
 			if err := r.Status().Patch(ctx, cniMigration, client.MergeFrom(originalCNIMigration)); err != nil {
 				return ctrl.Result{}, err
@@ -219,13 +257,17 @@ func (r *CNIMigrationReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		}
 
 		// Success
-		if err := r.setCondition(
+		if msg == "" {
+			msg = "Step completed successfully"
+		}
+		if err := r.setPhaseCondition(
 			ctx,
 			cniMigration,
+			step.phase,
 			step.condition,
 			metav1.ConditionTrue,
 			"Success",
-			"Step completed successfully",
+			msg,
 		); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -308,37 +350,27 @@ func (r *CNIMigrationReconciler) setCondition(
 	status metav1.ConditionStatus,
 	reason, message string,
 ) error {
-	// Create a local snapshot for patching
+	return r.setPhaseCondition(ctx, m, "", condType, status, reason, message)
+}
+
+func (r *CNIMigrationReconciler) setPhaseCondition(
+	ctx context.Context,
+	m *cnimigrationv1alpha1.CNIMigration,
+	phase, condition string,
+	status metav1.ConditionStatus,
+	reason, message string,
+) error {
 	original := m.DeepCopy()
-
-	newCond := metav1.Condition{
-		Type:               condType,
-		Status:             status,
-		LastTransitionTime: metav1.Now(),
-		Reason:             reason,
-		Message:            message,
+	changed := meta.SetStatusCondition(&m.Status.Conditions, metav1.Condition{
+		Type: condition, Status: status, Reason: reason, Message: message,
+	})
+	if phase != "" && m.Status.Phase != phase {
+		m.Status.Phase = phase
+		changed = true
 	}
-
-	found := false
-	for i, c := range m.Status.Conditions {
-		if c.Type == condType {
-			if c.Status == status && c.Reason == reason && c.Message == message {
-				return nil
-			}
-			// Update LastTransitionTime if Status OR Reason changed.
-			if c.Status == status && c.Reason == reason {
-				newCond.LastTransitionTime = c.LastTransitionTime
-			}
-
-			m.Status.Conditions[i] = newCond
-			found = true
-			break
-		}
+	if !changed {
+		return nil
 	}
-	if !found {
-		m.Status.Conditions = append(m.Status.Conditions, newCond)
-	}
-
 	return r.Status().Patch(ctx, m, client.MergeFrom(original))
 }
 
@@ -387,28 +419,29 @@ func (r *CNIMigrationReconciler) isModuleEnabled(ctx context.Context, moduleName
 	return false, nil
 }
 
-func (r *CNIMigrationReconciler) ensureEnvironmentPrepared(
-	ctx context.Context,
-	m *cnimigrationv1alpha1.CNIMigration,
-) (bool, string, error) {
+func validateTargetCNI(m *cnimigrationv1alpha1.CNIMigration) error {
 	if m.Spec.TargetCNI == "" {
-		return false, "", fmt.Errorf("targetCNI is not set")
+		return fmt.Errorf("targetCNI is not set")
 	}
 
 	targetCNI := strings.ToLower(m.Spec.TargetCNI)
 	if _, ok := CNIDaemonSetMap[targetCNI]; !ok {
-		return false, "", fmt.Errorf("unsupported target CNI: %s", m.Spec.TargetCNI)
+		return fmt.Errorf("unsupported target CNI: %s", m.Spec.TargetCNI)
 	}
 
 	if strings.EqualFold(m.Spec.TargetCNI, m.Status.CurrentCNI) {
-		return false, "", fmt.Errorf("target CNI (%s) is same as current CNI", m.Spec.TargetCNI)
+		return fmt.Errorf("target CNI (%s) is same as current CNI", m.Spec.TargetCNI)
 	}
 
-	// Wait for webhooks to be disabled globally by checking kube-apiserver pods
-	if disabled, msg, err := r.checkWebhooksDisabled(ctx); err != nil {
+	return nil
+}
+
+func (r *CNIMigrationReconciler) ensureEnvironmentPrepared(
+	ctx context.Context,
+	m *cnimigrationv1alpha1.CNIMigration,
+) (bool, string, error) {
+	if err := validateTargetCNI(m); err != nil {
 		return false, "", err
-	} else if !disabled {
-		return false, msg, nil
 	}
 
 	// Wait for control-plane-manager DaemonSet to be fully rolled out and ready
@@ -419,7 +452,7 @@ func (r *CNIMigrationReconciler) ensureEnvironmentPrepared(
 		return false, msg, nil
 	}
 
-	return true, "", nil
+	return true, "Control plane ready for CNI switch", nil
 }
 
 func (r *CNIMigrationReconciler) checkControlPlaneManagerReady(ctx context.Context) (bool, string, error) {
@@ -855,7 +888,7 @@ func (r *CNIMigrationReconciler) ensureTargetCNIReady(
 
 func (r *CNIMigrationReconciler) ensurePodsRestarted(
 	ctx context.Context,
-	_ *cnimigrationv1alpha1.CNIMigration,
+	m *cnimigrationv1alpha1.CNIMigration,
 ) (bool, string, error) {
 	nodeMigrations := &cnimigrationv1alpha1.CNINodeMigrationList{}
 	if err := r.List(ctx, nodeMigrations); err != nil {
@@ -890,14 +923,29 @@ func (r *CNIMigrationReconciler) ensurePodsRestarted(
 		), nil
 	}
 
-	// Wait for all webhook-related pods to be ready before declaring the migration as finished
-	if ok, msg, err := r.checkWebhookPodsReady(ctx); err != nil {
-		return false, "", err
-	} else if !ok {
-		return false, msg, nil
+	// Publish the separate readiness condition before PodsRestarted becomes true.
+	// Without it the hook interprets PodsRestarted as also confirming webhook readiness.
+	const condition = cnimigrationv1alpha1.ConditionWebhookPodsReady
+	if meta.FindStatusCondition(m.Status.Conditions, condition) == nil {
+		if err := r.setCondition(ctx, m, condition, metav1.ConditionFalse, "Pending", "Webhook readiness has not been checked"); err != nil {
+			return false, "", err
+		}
 	}
+	return true, "Agents finished deleting pods using the previous CNI", nil
+}
 
-	return true, "", nil
+func (r *CNIMigrationReconciler) ensureWebhookPodsReady(
+	ctx context.Context,
+	m *cnimigrationv1alpha1.CNIMigration,
+) (bool, string, error) {
+	if meta.FindStatusCondition(m.Status.Conditions, cnimigrationv1alpha1.ConditionWebhookPodsReady) == nil {
+		// In-flight migrations from older managers already checked readiness in PodsRestarted.
+		return true, "Webhook pods are ready", nil
+	}
+	if ready, msg, err := r.checkWebhookPodsReady(ctx); !ready || err != nil {
+		return false, msg, err
+	}
+	return true, "Webhook pods are ready", nil
 }
 
 func (r *CNIMigrationReconciler) checkWebhookPodsReady(ctx context.Context) (bool, string, error) {
@@ -949,6 +997,17 @@ func (r *CNIMigrationReconciler) checkWebhookPodsReady(ctx context.Context) (boo
 				svc := &corev1.Service{}
 				if err := r.Get(ctx, types.NamespacedName{Name: svcName, Namespace: ns}, svc); err != nil {
 					if errors.IsNotFound(err) {
+						// A cluster-scoped webhook configuration can outlive its backend namespace.
+						namespace := &corev1.Namespace{}
+						namespaceErr := r.APIReader.Get(ctx, types.NamespacedName{Name: ns}, namespace)
+						if errors.IsNotFound(namespaceErr) {
+							ctrl.Log.Info("Skipping webhook with missing backend namespace",
+								"kind", kind, "configuration", name, "namespace", ns, "service", svcName)
+							continue
+						}
+						if namespaceErr != nil {
+							return false, "", fmt.Errorf("checking webhook backend namespace %s: %w", ns, namespaceErr)
+						}
 						return false, fmt.Sprintf(
 							"Waiting for service %s/%s for %s %s",
 							ns,
@@ -1008,8 +1067,18 @@ func (r *CNIMigrationReconciler) checkWebhookPodsReady(ctx context.Context) (boo
 	return true, "", nil
 }
 
-func (r *CNIMigrationReconciler) ensureSucceeded(
+func (r *CNIMigrationReconciler) ensureVPAConfigRestored(
 	ctx context.Context,
+	m *cnimigrationv1alpha1.CNIMigration,
+) (bool, string, error) {
+	if err := r.restoreVPAModule(ctx, m); err != nil {
+		return false, "", err
+	}
+	return true, "Original VPA configuration restored", nil
+}
+
+func (r *CNIMigrationReconciler) ensureSucceeded(
+	_ context.Context,
 	m *cnimigrationv1alpha1.CNIMigration,
 ) (bool, string, error) {
 	ctrl.Log.Info("Migration successfully completed", "migration", m.Name)
@@ -1024,7 +1093,10 @@ func (r *CNIMigrationReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Complete(r)
 }
 
-func (r *CNIMigrationReconciler) checkWebhooksDisabled(ctx context.Context) (bool, string, error) {
+func (r *CNIMigrationReconciler) ensureAdmissionWebhooksDisabled(
+	ctx context.Context,
+	_ *cnimigrationv1alpha1.CNIMigration,
+) (bool, string, error) {
 	podList := &corev1.PodList{}
 	if err := r.List(
 		ctx,
@@ -1063,7 +1135,7 @@ func (r *CNIMigrationReconciler) checkWebhooksDisabled(ctx context.Context) (boo
 		}
 	}
 
-	return true, "", nil
+	return true, "Admission webhooks disabled on kube-apiserver", nil
 }
 
 func isPodReady(pod *corev1.Pod) bool {

@@ -32,8 +32,11 @@ const (
 	PhaseCleaningNodes       = "CleaningNodes"
 	PhaseWaitingTargetCNI    = "WaitingTargetCNI"
 	PhaseRestartingPods      = "RestartingPods"
+	PhaseRestoringCluster    = "RestoringCluster"
 	PhaseCompleted           = "Completed"
 
+	ConditionVPADisabled               = "VPADisabled"
+	ConditionAdmissionWebhooksDisabled = "AdmissionWebhooksDisabled"
 	ConditionEnvironmentPrepared       = "EnvironmentPrepared"
 	ConditionCurrentCNIDetectionFailed = "CurrentCNIDetectionFailed"
 	ConditionAgentsReady               = "AgentsReady"
@@ -42,6 +45,9 @@ const (
 	ConditionNodesCleaned              = "NodesCleaned"
 	ConditionTargetCNIReady            = "TargetCNIReady"
 	ConditionPodsRestarted             = "PodsRestarted"
+	ConditionWebhookPodsReady          = "WebhookPodsReady"
+	ConditionAdmissionWebhooksEnabled  = "AdmissionWebhooksEnabled"
+	ConditionVPAConfigRestored         = "VPAConfigRestored"
 	ConditionSucceeded                 = "Succeeded"
 )
 
