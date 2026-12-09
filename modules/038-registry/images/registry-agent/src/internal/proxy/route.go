@@ -266,11 +266,21 @@ func Resolve(
 		Targets: []Target{{
 			Name:   namespace,
 			Scheme: registryv1alpha1.SchemeHTTPS,
-			Host:   namespace,
+			Host:   passThroughHost(namespace),
 			Path:   requestPath,
 			CA:     storageAuthority(spec, namespace),
 		}},
 	}, nil
+}
+
+// Mirrors containerd's remotes/docker/config/hosts.go ConfigureHosts: docker.io is the
+// image reference domain, while the OCI registry API is served on registry-1.docker.io.
+func passThroughHost(namespace string) string {
+	if equalHost(namespace, "docker.io") {
+		return "registry-1.docker.io"
+	}
+
+	return namespace
 }
 
 // storageAuthority is the authority that verifies the in-cluster cache, when the host is one
