@@ -216,9 +216,9 @@ An account with an active lock retains the lock and its second factor until the 
 
 ### Checking provider connectivity
 
-The `user-authn` controller checks the connectivity of every enabled [DexProvider](/modules/user-authn/cr.html#dexprovider) and every [TokenExchangeProvider](/modules/user-authn/cr.html#tokenexchangeprovider). For each such provider it creates a [DexProviderCheck](/modules/user-authn/cr.html#dexprovidercheck) and writes the result to its `status`. The check runs again every hour and after every change of the provider. The provider page in the [Deckhouse Platform web UI](../../../../glossary.html#web-ui) shows the result, and its "Check connection" action runs the check again.
+The `user-authn` controller checks the connectivity of every enabled [DexProvider](/modules/user-authn/cr.html#dexprovider) and every [TokenExchangeProvider](/modules/user-authn/cr.html#tokenexchangeprovider). For each DexProvider and TokenExchangeProvider check, it creates a [DexProviderCheck](/modules/user-authn/cr.html#dexprovidercheck) and writes the result to its `status`. The check runs again every hour and after every change of the provider. The provider page in the [Deckhouse Platform web UI](../../../../glossary.html#web-ui) shows the result, and its "Check connection" action runs the check again.
 
-The check of a DexProvider verifies that:
+The DexProvider check is performed to verify that:
 
 - the DexProvider exists and is enabled;
 - the Dex discovery endpoint inside the cluster is reachable;
@@ -226,16 +226,21 @@ The check of a DexProvider verifies that:
 
 For OIDC providers, the discovery document and JWKS are also read. For LDAP providers, TCP/TLS/StartTLS reachability is checked and, if Kerberos is enabled, the presence of the keytab Secret. The check also verifies that the provider accepts the client or service account credentials (GitHub, GitLab, Bitbucket Cloud, Crowd, OIDC, bind in LDAP) and warns about disabled TLS verification and certificates that expire soon. The check does not perform a full sign-in flow and does not check the password of a test user.
 
-The check of a TokenExchangeProvider verifies that the provider is ready (its `Ready` condition) and that Dex is reachable. If the keys are read from the discovery document, it also verifies that:
+The TokenExchangeProvider check is performed to verify that the provider is ready (its `Ready` condition) and that Dex is reachable. If the keys are read from the discovery document, it also verifies that:
 
 - the discovery document can be read over TLS with the certificate authority (CA) certificate from `spec.keys.discovery.caData` and the system roots;
 - the issuer in the document equals `spec.issuer`;
 - the key set (`jwks_uri`) is served over HTTPS and holds at least one key.
 
-The check of a DexProvider has the name of the provider, and the check of a TokenExchangeProvider is named `tokenexchangeprovider.<NAME>`. To read the result:
+The DexProviderCheck containing the results of a DexProvider check has the same name as the provider. To view the results, run:
 
 ```shell
 d8 k get dexproviderchecks github -o yaml
+```
+
+The DexProviderCheck containing the results of a TokenExchangeProvider check is named `tokenexchangeprovider.<NAME>`, where `<NAME>` is the provider name. To view the results, run:
+
+```shell
 d8 k get dexproviderchecks tokenexchangeprovider.gitlab-ci -o yaml
 ```
 

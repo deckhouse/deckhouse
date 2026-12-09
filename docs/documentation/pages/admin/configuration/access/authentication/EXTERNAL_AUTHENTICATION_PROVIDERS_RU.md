@@ -212,9 +212,9 @@ spec:
 
 ### Проверка подключения провайдера
 
-Контроллер `user-authn` проверяет подключение каждого включённого [DexProvider](/modules/user-authn/cr.html#dexprovider) и каждого [TokenExchangeProvider](/modules/user-authn/cr.html#tokenexchangeprovider). Для каждого такого провайдера он создаёт [DexProviderCheck](/modules/user-authn/cr.html#dexprovidercheck) и записывает результат проверки в его `status`. Проверка повторяется каждый час и после каждого изменения провайдера. Страница провайдера в [веб-интерфейсе Deckhouse Platform](../../../../glossary.html#web-ui) показывает результат, а действие «Проверить подключение» запускает проверку заново.
+Контроллер `user-authn` проверяет подключение каждого включённого [DexProvider](/modules/user-authn/cr.html#dexprovider) и каждого [TokenExchangeProvider](/modules/user-authn/cr.html#tokenexchangeprovider). Для каждой проверки DexProvider и TokenExchangeProvider он создаёт ресурс [DexProviderCheck](/modules/user-authn/cr.html#dexprovidercheck) и записывает результат проверки в его `status`. Проверка повторяется каждый час и после каждого изменения провайдера. Страница провайдера в [веб-интерфейсе Deckhouse Platform](../../../../glossary.html#web-ui) показывает результат, а действие «Проверить подключение» запускает проверку заново.
 
-Проверка DexProvider убеждается в следующем:
+Проверка DexProvider выполняется, чтобы убедиться в следующем:
 
 - DexProvider существует и включён;
 - эндпоинт Dex discovery внутри кластера доступен;
@@ -222,16 +222,21 @@ spec:
 
 Для OIDC-провайдеров дополнительно читаются discovery-документ и JWKS. Для LDAP-провайдеров проверяется доступность TCP/TLS/StartTLS и, если включён Kerberos, наличие секрета с keytab. Также проверяется, что провайдер принимает учётные данные клиента или сервисной учётной записи (GitHub, GitLab, Bitbucket Cloud, Crowd, OIDC, bind в LDAP), и выводятся предупреждения об отключённой проверке TLS и о сертификатах, срок действия которых скоро истекает. Проверка не выполняет полный сценарий входа и не проверяет пароль тестового пользователя.
 
-Проверка TokenExchangeProvider убеждается, что провайдер готов (условие `Ready`) и Dex доступен. Если ключи читаются из discovery-документа, она также убеждается в следующем:
+Проверка TokenExchangeProvider выполняется, чтобы убедиться в том, что провайдер готов (условие `Ready`) и Dex доступен. Если ключи читаются из discovery-документа, она также убеждается в следующем:
 
 - discovery-документ читается по TLS с сертификатом центра сертификации (CA) из `spec.keys.discovery.caData` и системными корневыми сертификатами;
 - издатель в документе совпадает с `spec.issuer`;
 - набор ключей (`jwks_uri`) отдаётся по HTTPS и содержит хотя бы один ключ.
 
-Проверка DexProvider называется так же, как провайдер, проверка TokenExchangeProvider — `tokenexchangeprovider.<NAME>`. Чтобы посмотреть результат:
+Ресурс DexProviderCheck с результатами проверки DexProvider называется так же как провайдер. Для просмотра результатов проверки используйте команду:
 
 ```shell
 d8 k get dexproviderchecks github -o yaml
+```
+
+Ресурс DexProviderCheck с результатами проверки TokenExchangeProvider получает имя вида `tokenexchangeprovider.<NAME>` (где `<NAME>` — имя провайдера). Для просмотра результатов проверки используйте команду:
+
+```shell
 d8 k get dexproviderchecks tokenexchangeprovider.gitlab-ci -o yaml
 ```
 

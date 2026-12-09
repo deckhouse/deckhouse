@@ -32,9 +32,9 @@ In the examples below, `<DEX_DOMAIN>` is the Dex domain. It is the [`publicDomai
 
 ### Checking provider connectivity
 
-The `user-authn` controller checks the connectivity of every enabled [DexProvider](cr.html#dexprovider) and every [TokenExchangeProvider](cr.html#tokenexchangeprovider). For each such provider it creates a [DexProviderCheck](cr.html#dexprovidercheck) and writes the result to its `status`. The check runs again every hour and after every change of the provider. The provider page in the Deckhouse Platform web UI shows the result, and its "Check connection" action runs the check again.
+The `user-authn` controller checks the connectivity of every enabled [DexProvider](cr.html#dexprovider) and every [TokenExchangeProvider](cr.html#tokenexchangeprovider). For each DexProvider and TokenExchangeProvider check, it creates a [DexProviderCheck](cr.html#dexprovidercheck) and writes the result to its `status`. The check runs again every hour and after every change of the provider. The provider page in the Deckhouse Platform web UI shows the result, and its "Check connection" action runs the check again.
 
-The check of a DexProvider verifies that:
+The DexProvider check is performed to verify that:
 
 - the DexProvider exists and is enabled;
 - the Dex discovery endpoint inside the cluster is reachable;
@@ -42,16 +42,21 @@ The check of a DexProvider verifies that:
 
 For OIDC providers, the check also reads the discovery document and JWKS. For LDAP providers, it verifies TCP/TLS/StartTLS reachability and, when Kerberos is enabled, that the keytab Secret exists. The check also verifies that the provider accepts the client or service account credentials (GitHub, GitLab, Bitbucket Cloud, Crowd, OIDC, LDAP bind) and warns about disabled TLS verification and certificates that expire soon. The check does not perform a full login flow and does not validate a test user password.
 
-The check of a TokenExchangeProvider verifies that the provider is ready (its `Ready` condition) and that Dex is reachable. If the keys are read from the discovery document, it also verifies that:
+The TokenExchangeProvider check is performed to verify that the provider is ready (its `Ready` condition) and that Dex is reachable. If the keys are read from the discovery document, it also verifies that:
 
 - the discovery document can be read over TLS with the certificate authority (CA) certificate from `spec.keys.discovery.caData` and the system roots;
 - the issuer in the document equals `spec.issuer`;
 - the key set (`jwks_uri`) is served over HTTPS and holds at least one key.
 
-The check of a DexProvider has the name of the provider, and the check of a TokenExchangeProvider is named `tokenexchangeprovider.<NAME>`. To read the result:
+The DexProviderCheck containing the results of a DexProvider check has the same name as the provider. To view the results, run:
 
 ```shell
 d8 k get dexproviderchecks github -o yaml
+```
+
+The DexProviderCheck containing the results of a TokenExchangeProvider check is named `tokenexchangeprovider.<NAME>`, where `<NAME>` is the provider name. To view the results, run:
+
+```shell
 d8 k get dexproviderchecks tokenexchangeprovider.gitlab-ci -o yaml
 ```
 
@@ -889,7 +894,7 @@ A DexProvider named `commander` exchanges tokens without the parameter too, and 
 The parameter can only be turned off; nobody but the module can set `true`. During the upgrade from a release without this parameter, the module sets it once on the existing `OIDC` and `Gitlab` providers.
 It sets `true` if some DexClient has the `dexclient.deckhouse.io/allow-access-to-kubernetes` annotation, so that a cluster that may exchange tokens keeps doing it, and `false` otherwise. A DexAuthenticator with access to Kubernetes does not count. Its oauth2-proxy never exchanges tokens, and exchange with its client secret is not kept. The parameter and token exchange through a DexProvider will be removed in a future release.
 
-While a DexProvider other than `commander` exchanges tokens, the `D8UserAuthnDexProviderTokenExchangeDeprecated` alert fires. Move the exchange to a TokenExchangeProvider as described in [Migration from DexProvider](/products/kubernetes-platform/documentation/v1/admin/configuration/access/authorization/ci_cd.html#migration-from-dexprovider), then set `spec.tokenExchange.enabled: false`.
+While a DexProvider other than `commander` exchanges tokens, the [`D8UserAuthnDexProviderTokenExchangeDeprecated`](/products/kubernetes-platform/documentation/v1/reference/alerts.html#user-authn-d8userauthndexprovidertokenexchangedeprecated) alert fires. Move the exchange to a TokenExchangeProvider as described in [Migration from DexProvider](/products/kubernetes-platform/documentation/v1/admin/configuration/access/authorization/ci_cd.html#migration-from-dexprovider), then set `spec.tokenExchange.enabled: false`.
 
 ## Browser sessions of Dex
 
