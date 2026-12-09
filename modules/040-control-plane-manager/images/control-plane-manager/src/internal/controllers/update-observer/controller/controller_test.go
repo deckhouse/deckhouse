@@ -75,7 +75,8 @@ type ControllerTestSuite struct {
 
 func (suite *ControllerTestSuite) TestConfigMapIsValid() {
 	// Pin a small deterministic feature gates map so golden fixtures stay decoupled from
-	// candi/feature_gates_map.yml updates while still exercising StatusForVersion end-to-end.
+	// modules/040-control-plane-manager/feature_gates_map.yml updates while still exercising
+	// StatusForVersion end-to-end.
 	originalByVersion := featuregates.ByVersion
 	featuregates.ByVersion = map[string]featuregates.ComponentFeatures{
 		"1.34": {

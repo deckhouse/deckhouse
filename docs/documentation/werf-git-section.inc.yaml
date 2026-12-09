@@ -24,7 +24,7 @@
   to: /srv/jekyll-data/documentation/_data/site-helpers.yaml
   stageDependencies:
     setup: ['**/*']
-- add: /candi/feature_gates_map.yml
+- add: /modules/040-control-plane-manager/feature_gates_map.yml
   to: /srv/jekyll-data/documentation/_data/feature_gates_map.yml
   stageDependencies:
     setup: ['**/*']

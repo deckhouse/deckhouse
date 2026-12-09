@@ -6,3 +6,4 @@ hooks
 images
 template_tests
 README.md
+feature_gates_map.yml
