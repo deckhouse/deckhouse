@@ -61,7 +61,8 @@ func Register(runtimeManager manager.Manager, helmClient *helm.Client, logger lo
 		logger: logger.WithName(controllerName),
 		client: runtimeManager.GetClient(),
 		manager: projectmanager.New(runtimeManager.GetClient(), helmClient, logger,
-			projectmanager.WithManifestsClients(manifestsClients), projectmanager.WithAPIReader(runtimeManager.GetAPIReader())),
+			projectmanager.WithManifestsClients(manifestsClients), projectmanager.WithAPIReader(runtimeManager.GetAPIReader()),
+			projectmanager.WithEventRecorder(runtimeManager.GetEventRecorderFor(controllerName))),
 	}
 
 	r.init.Add(1)

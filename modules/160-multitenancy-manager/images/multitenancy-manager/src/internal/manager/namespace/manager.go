@@ -45,6 +45,10 @@ import (
 // leftover-marker sweeps. Helm upgrades stay serial on the project controller.
 const WorkLimit = 8
 
+// deletedProjectPoll is how often a namespace whose name a Project being deleted still holds is tried
+// again. The Project goes as soon as the namespace it made is gone, so the wait is short.
+const deletedProjectPoll = 5 * time.Second
+
 type Manager struct {
 	client client.Client
 	// reader reads a namespace past the informer cache where a stale copy would decide wrongly: whether
@@ -118,6 +122,16 @@ func (m *Manager) Adopt(ctx context.Context, namespace *corev1.Namespace) (ctrl.
 	if delay := helm.StampHoldoff(namespace); delay > 0 {
 		return ctrl.Result{RequeueAfter: delay}, nil
 	}
+	// The Project of that name is still being deleted: the namespace was created again before the old
+	// one and its Project were gone. Nothing wakes the namespace up once that Project goes -- this
+	// controller does not watch Projects -- so the adoption is retried until then, and the namespace
+	// is not stamped for a release that is going away.
+	if deleting, err := m.projectBeingDeleted(ctx, namespace.Name); err != nil {
+		return ctrl.Result{}, err
+	} else if deleting {
+		m.logger.Info("the project of the namespace name is being deleted, adopt the namespace once it is gone", "namespace", namespace.Name)
+		return ctrl.Result{RequeueAfter: deletedProjectPoll}, nil
+	}
 
 	// One write: Helm ownership (needed even when a same-name Project already exists)
 	// plus leftover retired markers. Callers already hold the namespace; do not Get it again.
@@ -182,6 +196,18 @@ func (m *Manager) Adopt(ctx context.Context, namespace *corev1.Namespace) (ctrl.
 	}
 
 	return ctrl.Result{}, nil
+}
+
+// projectBeingDeleted reports whether the Project of the name exists and is being deleted.
+func (m *Manager) projectBeingDeleted(ctx context.Context, name string) (bool, error) {
+	project := new(v1alpha3.Project)
+	switch err := m.client.Get(ctx, client.ObjectKey{Name: name}, project); {
+	case apierrors.IsNotFound(err):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("get the '%s' project: %w", name, err)
+	}
+	return !project.DeletionTimestamp.IsZero(), nil
 }
 
 // Migrate gives a template to every project that still lacks one: the projects the previous version

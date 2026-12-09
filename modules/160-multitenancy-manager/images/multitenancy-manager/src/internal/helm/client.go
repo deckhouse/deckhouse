@@ -562,6 +562,12 @@ func (c *Client) rollbackLatestRelease(releases []*release.Release) error {
 	latestRelease := releases[0]
 
 	if latestRelease.Version == 1 || c.opts.HistoryMax == 1 || len(releases) == 1 {
+		// The uninstall deletes the objects of the revision by kind and name, and the namespace a cut-off
+		// first install took over may hold a workload. Drop every Namespace from the revision before
+		// uninstalling it so Helm keeps the main and additional namespaces.
+		if err := c.forgetNamespaces(latestRelease.Name); err != nil {
+			return err
+		}
 		uninstall := action.NewUninstall(c.conf)
 		uninstall.KeepHistory = false
 		_, err := uninstall.Run(latestRelease.Name)
@@ -596,6 +602,10 @@ func (c *Client) Delete(ctx context.Context, projectName string) error {
 		return fmt.Errorf("uninstall the '%s' release: %w", rel, err)
 	}
 
+	if err := c.forgetNamespaces(rel); err != nil {
+		return err
+	}
+
 	uninstall := action.NewUninstall(c.conf)
 	uninstall.KeepHistory = false
 	uninstall.IgnoreNotFound = true
@@ -606,6 +616,62 @@ func (c *Client) Delete(ctx context.Context, projectName string) error {
 	}
 
 	c.logger.Info("the release deleted", "release", rel)
+	return nil
+}
+
+// forgetNamespaces drops the Namespace objects from the latest revision of the release, the one the
+// uninstall deletes the objects of, so that the uninstall leaves the namespace alone. Helm deletes the
+// objects of a release by kind and name: a namespace created under the name of the project while the
+// project was being deleted would be deleted in place of the one the release made. The project
+// manager deletes the namespace of the project itself, by its UID.
+func (c *Client) forgetNamespaces(rel string) error {
+	return c.forgetFromLatest(rel, func(kind, _ string) bool { return kind == "Namespace" })
+}
+
+// ForgetMainNamespaceObjects drops from the latest revision of the release of the project, the one an
+// uninstall deletes the objects of, the main namespace and every object in it, so that the uninstall
+// leaves them alone. The project manager calls it when the namespace named like the project is no
+// longer the project's -- created again by somebody else -- or is gone: Helm deletes the objects of a
+// release by kind, namespace and name, so it would delete the objects of the same names that the new
+// namespace holds. The objects of the old namespace went with it. Cluster-scoped objects and the
+// objects of the other namespaces of the project are still deleted by the uninstall.
+func (c *Client) ForgetMainNamespaceObjects(_ context.Context, projectName string) error {
+	if c.conf == nil {
+		return errRenderOnly
+	}
+	return c.forgetFromLatest(ReleaseName(projectName), func(kind, namespace string) bool {
+		return kind == "Namespace" || namespace == projectName
+	})
+}
+
+// forgetFromLatest drops the objects drop picks from the latest revision of the release and stores it;
+// a release that does not exist has nothing to drop.
+func (c *Client) forgetFromLatest(rel string, drop func(kind, namespace string) bool) error {
+	return c.editLatestManifest(rel, func(manifest string) (string, bool, error) { return withoutObjects(manifest, drop) })
+}
+
+func (c *Client) editLatestManifest(rel string, edit func(string) (string, bool, error)) error {
+	history, err := c.conf.Releases.History(rel)
+	if errors.Is(err, driver.ErrReleaseNotFound) || err == nil && len(history) == 0 {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("get the history of the '%s' release: %w", rel, err)
+	}
+	releaseutil.SortByRevision(history)
+	latest := history[len(history)-1]
+
+	manifest, dropped, err := edit(latest.Manifest)
+	if err != nil {
+		return fmt.Errorf("read the manifest of the '%s' release: %w", rel, err)
+	}
+	if !dropped {
+		return nil
+	}
+	latest.Manifest = manifest
+	if err := c.conf.Releases.Update(latest); err != nil {
+		return fmt.Errorf("drop objects from the '%s' release: %w", rel, err)
+	}
 	return nil
 }
 
@@ -672,6 +738,12 @@ func (c *Client) ValidateRender(project *v1alpha3.Project, template *v1alpha1.Pr
 	}
 
 	return renderer.warning
+}
+
+// RenderTemplate renders the Helm text of a legacy project template for the project as it is, before
+// the post-renderer: what the template itself says about the objects of the project.
+func (c *Client) RenderTemplate(project *v1alpha3.Project, template *v1alpha1.ProjectTemplate) (string, error) {
+	return c.renderTemplate(project, template, templateParameters(project, template))
 }
 
 // renderTemplate renders a legacy resourcesTemplate template from parameters (see buildValues) without

@@ -31,6 +31,8 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/record"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -66,6 +68,26 @@ type fakeHelmClient struct {
 	// renderer renders spec.manifests of a template, as the controller does; without it there is
 	// nothing to render.
 	renderer *helm.Client
+	// forgotMainNamespaceObjects counts the ForgetMainNamespaceObjects calls.
+	forgotMainNamespaceObjects int
+	keptNamespaceObjects       map[string]struct{}
+	// renderedTemplate and renderTemplateErr are what RenderTemplate returns.
+	renderedTemplate  string
+	renderTemplateErr error
+}
+
+func (f *fakeHelmClient) ForgetKeptNamespaceObjects(_ context.Context, _ string, kept map[string]struct{}) error {
+	f.keptNamespaceObjects = kept
+	return nil
+}
+
+func (f *fakeHelmClient) ForgetMainNamespaceObjects(context.Context, string) error {
+	f.forgotMainNamespaceObjects++
+	return nil
+}
+
+func (f *fakeHelmClient) RenderTemplate(*v1alpha3.Project, *v1alpha1.ProjectTemplate) (string, error) {
+	return f.renderedTemplate, f.renderTemplateErr
 }
 
 func (f *fakeHelmClient) RenderManifests(project *v1alpha3.Project, manifests string, parametersSchema map[string]any) (string, error) {
@@ -747,6 +769,310 @@ func TestDelete_KeepsFinalizerWhileNamespaceExists(t *testing.T) {
 	}
 }
 
+// deletingProjectWith builds a manager over a project that is being deleted and the given namespace.
+func deletingProjectWith(t *testing.T, namespace *corev1.Namespace) (*Manager, client.Client, *v1alpha3.Project) {
+	t.Helper()
+	scheme := runtime.NewScheme()
+	for _, add := range []func(*runtime.Scheme) error{corev1.AddToScheme, v1alpha1.AddToScheme, v1alpha2.AddToScheme, v1alpha3.AddToScheme} {
+		require.NoError(t, add(scheme))
+	}
+	deletedAt := metav1.NewTime(time.Now().Add(-time.Minute).Truncate(time.Second))
+	project := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{
+		Name:              "proj",
+		Finalizers:        []string{v1alpha3.ProjectFinalizer},
+		DeletionTimestamp: &deletedAt,
+	}}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(project, namespace).WithStatusSubresource(&v1alpha3.Project{}).Build()
+	return New(c, &fakeHelmClient{}, logr.Discard()), c, project
+}
+
+// The namespace of the project is gone, and a namespace of the same name was created before the
+// finalizer went: CI and GitOps tools delete and create a namespace in a loop. The new namespace is
+// not the project's, so the project must not wait for it: it would wait forever, as nothing deletes
+// that namespace, and nothing can remove the finalizer of the project either.
+func TestDelete_LetsGoOfANamespaceCreatedAfterTheProjectWasDeleted(t *testing.T) {
+	recreated := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+		Name: "proj",
+		UID:  "new-namespace",
+		// What the namespace controller has stamped on it while the project was still there.
+		Labels: map[string]string{helm.ResourceLabelManagedBy: helm.ManagedByHelm},
+		Annotations: map[string]string{
+			helm.ResourceAnnotationReleaseName:      "proj",
+			helm.ResourceAnnotationReleaseNamespace: "",
+		},
+	}}
+	m, c, project := deletingProjectWith(t, recreated)
+
+	res, err := m.Delete(context.Background(), project)
+	require.NoError(t, err)
+	assert.Zero(t, res.RequeueAfter, "the project must not wait for a namespace that is not its own")
+
+	err = c.Get(context.Background(), client.ObjectKey{Name: "proj"}, new(v1alpha3.Project))
+	assert.True(t, apierrors.IsNotFound(err), "the finalizer must go, got %v", err)
+
+	got := new(corev1.Namespace)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "proj"}, got), "the new namespace must be left alone")
+	assert.True(t, got.DeletionTimestamp.IsZero(), "the new namespace must not be deleted")
+	assert.Equal(t, 1, m.helmClient.(*fakeHelmClient).forgotMainNamespaceObjects,
+		"the uninstall must not delete objects of the same names in the new namespace")
+}
+
+// The project deletes its namespace on the UID it read: a namespace created under the name between the
+// read and the delete is a different object, and the API server refuses to delete it on that UID.
+func TestDelete_DeletesItsNamespaceOnTheUIDItRead(t *testing.T) {
+	own := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj", UID: "own-namespace",
+		Labels: map[string]string{v1alpha3.ResourceLabelProject: "proj"}, Finalizers: []string{"kubernetes"}}}
+	scheme := runtime.NewScheme()
+	for _, add := range []func(*runtime.Scheme) error{corev1.AddToScheme, v1alpha1.AddToScheme, v1alpha2.AddToScheme, v1alpha3.AddToScheme} {
+		require.NoError(t, add(scheme))
+	}
+	deletedAt := metav1.NewTime(time.Now().Add(-time.Minute).Truncate(time.Second))
+	project := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "proj", Finalizers: []string{v1alpha3.ProjectFinalizer}, DeletionTimestamp: &deletedAt}}
+	var preconditions []*metav1.Preconditions
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(project, own).WithStatusSubresource(&v1alpha3.Project{}).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Delete: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+				if _, ok := obj.(*corev1.Namespace); ok {
+					options := new(client.DeleteOptions)
+					options.ApplyOptions(opts)
+					preconditions = append(preconditions, options.Preconditions)
+				}
+				return cl.Delete(ctx, obj, opts...)
+			},
+		}).Build()
+	m := New(c, &fakeHelmClient{}, logr.Discard())
+
+	_, err := m.Delete(context.Background(), project)
+	require.NoError(t, err)
+	require.Len(t, preconditions, 1, "the namespace is deleted once")
+	require.NotNil(t, preconditions[0])
+	require.NotNil(t, preconditions[0].UID)
+	assert.Equal(t, types.UID("own-namespace"), *preconditions[0].UID)
+}
+
+// The uninstall deletes the objects of the release in the namespace of the project only while that
+// namespace is the project's; a namespace that is gone takes them with it.
+func TestDelete_ForgetsTheObjectsOfTheMainNamespaceOnlyWhenItIsLost(t *testing.T) {
+	own := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj", UID: "own",
+		Labels: map[string]string{v1alpha3.ResourceLabelProject: "proj"}, Finalizers: []string{"kubernetes"}}}
+	m, _, project := deletingProjectWith(t, own)
+	_, err := m.Delete(context.Background(), project)
+	require.NoError(t, err)
+	assert.Zero(t, m.helmClient.(*fakeHelmClient).forgotMainNamespaceObjects, "the uninstall deletes the objects of the namespace of the project")
+
+	other := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "other"}}
+	m, _, project = deletingProjectWith(t, other)
+	_, err = m.Delete(context.Background(), project)
+	require.NoError(t, err)
+	assert.Equal(t, 1, m.helmClient.(*fakeHelmClient).forgotMainNamespaceObjects, "a namespace that is gone holds none of them")
+}
+
+// The namespace of the project is still there and is not being deleted: the uninstall did not reach
+// it, or the release was gone already. The project deletes its namespace itself instead of waiting
+// for an uninstall that will never delete it.
+func TestDelete_DeletesItsOwnNamespaceTheUninstallMissed(t *testing.T) {
+	own := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+		Name:   "proj",
+		UID:    "own-namespace",
+		Labels: map[string]string{v1alpha3.ResourceLabelProject: "proj", v1alpha3.ResourceLabelHeritage: v1alpha3.ResourceHeritageMultitenancy},
+	}}
+	m, c, project := deletingProjectWith(t, own)
+
+	_, err := m.Delete(context.Background(), project)
+	require.NoError(t, err)
+
+	got := new(corev1.Namespace)
+	err = c.Get(context.Background(), client.ObjectKey{Name: "proj"}, got)
+	if err == nil {
+		assert.False(t, got.DeletionTimestamp.IsZero(), "the project must delete its own namespace")
+		return
+	}
+	assert.True(t, apierrors.IsNotFound(err), "the project must delete its own namespace, got %v", err)
+}
+
+// The informer cache can lag behind: right after the uninstall it may not have the namespace yet, or
+// have an older copy. The project decides whether its namespace is there, and whether it is its own,
+// on what the API server says: deciding on the cache would drop the finalizer and leave behind a
+// namespace that carries the project label and that nobody but the controller may delete.
+func TestDelete_DecidesOnTheNamespaceTheAPIServerHas(t *testing.T) {
+	own := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+		Name:   "proj",
+		UID:    "own-namespace",
+		Labels: map[string]string{v1alpha3.ResourceLabelProject: "proj", v1alpha3.ResourceLabelHeritage: v1alpha3.ResourceHeritageMultitenancy},
+	}}
+	_, server, project := deletingProjectWith(t, own)
+	lagging := interceptor.NewClient(server.(client.WithWatch), interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if _, ok := obj.(*corev1.Namespace); ok {
+				return apierrors.NewNotFound(corev1.Resource("namespaces"), key.Name)
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+	})
+	m := New(lagging, &fakeHelmClient{}, logr.Discard(), WithAPIReader(server))
+
+	_, err := m.Delete(context.Background(), project)
+	require.NoError(t, err)
+
+	got := new(corev1.Namespace)
+	err = server.Get(context.Background(), client.ObjectKey{Name: "proj"}, got)
+	if err == nil {
+		assert.False(t, got.DeletionTimestamp.IsZero(), "the project must delete its own namespace the cache does not show yet")
+		require.NoError(t, server.Get(context.Background(), client.ObjectKey{Name: "proj"}, new(v1alpha3.Project)),
+			"the project must wait for its namespace")
+		return
+	}
+	assert.True(t, apierrors.IsNotFound(err), "the project must delete its own namespace the cache does not show yet, got %v", err)
+}
+
+// requireNamespaceDeleted asserts that the deletion of the project deleted its namespace.
+func requireNamespaceDeleted(t *testing.T, c client.Client) {
+	t.Helper()
+	got := new(corev1.Namespace)
+	err := c.Get(context.Background(), client.ObjectKey{Name: "proj"}, got)
+	if err == nil {
+		assert.False(t, got.DeletionTimestamp.IsZero(), "the project must delete its own namespace")
+		return
+	}
+	assert.True(t, apierrors.IsNotFound(err), "the project must delete its own namespace, got %v", err)
+}
+
+// requireNamespaceLeft asserts that the deletion of the project left its namespace and let the project
+// go.
+func requireNamespaceLeft(t *testing.T, c client.Client) {
+	t.Helper()
+	got := new(corev1.Namespace)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "proj"}, got))
+	assert.True(t, got.DeletionTimestamp.IsZero(), "the kept namespace must not be deleted")
+	err := c.Get(context.Background(), client.ObjectKey{Name: "proj"}, new(v1alpha3.Project))
+	assert.True(t, apierrors.IsNotFound(err), "the finalizer must go, got %v", err)
+}
+
+func ownNamespace(labels, annotations map[string]string) *corev1.Namespace {
+	all := map[string]string{v1alpha3.ResourceLabelProject: "proj"}
+	for k, v := range labels {
+		all[k] = v
+	}
+	return &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj", UID: "own-namespace", Labels: all, Annotations: annotations}}
+}
+
+// A template may mark the main namespace unmanaged, or give it the helm.sh/resource-policy: keep
+// annotation: the release used to leave such a namespace in place, and so does the deletion of the
+// project, without waiting for it. The template decides, through what it renders.
+func TestDelete_LeavesTheNamespaceTheTemplateKeeps(t *testing.T) {
+	for name, rendered := range map[string]string{
+		"unmanaged": "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: proj\n  labels:\n    projects.deckhouse.io/unmanaged: \"true\"\n",
+		"keep":      "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: proj\n  annotations:\n    helm.sh/resource-policy: keep\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, c, project := deletingProjectWith(t, ownNamespace(nil, nil))
+			require.NoError(t, c.Create(context.Background(), &v1alpha2.ProjectTemplate{ObjectMeta: metav1.ObjectMeta{Name: "helm"},
+				Spec: v1alpha2.ProjectTemplateSpec{ResourcesTemplate: rendered}}))
+			project.Spec.ProjectTemplateName = "helm"
+			fh := &fakeHelmClient{renderedTemplate: rendered}
+			m.helmClient = fh
+
+			res, err := m.Delete(context.Background(), project)
+			require.NoError(t, err)
+			assert.Zero(t, res.RequeueAfter)
+			requireNamespaceLeft(t, c)
+			// a namespace the template keeps loses the objects of the release, as Helm does
+			assert.Zero(t, fh.forgotMainNamespaceObjects)
+			assert.Nil(t, fh.keptNamespaceObjects)
+		})
+	}
+}
+
+// The unmanaged label and the keep annotation on the live namespace do not keep it: anybody who may
+// update the namespace could put them there, and would stop the deletion of the namespace with its
+// project. Only the template keeps the namespace.
+func TestDelete_TheMarksOnTheLiveNamespaceDoNotKeepIt(t *testing.T) {
+	marked := ownNamespace(map[string]string{v1alpha3.ResourceLabelUnmanaged: "true"}, map[string]string{"helm.sh/resource-policy": "keep"})
+	m, c, project := deletingProjectWith(t, marked)
+	require.NoError(t, c.Create(context.Background(), &v1alpha2.ProjectTemplate{ObjectMeta: metav1.ObjectMeta{Name: "helm"},
+		Spec: v1alpha2.ProjectTemplateSpec{ResourcesTemplate: "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: settings\n"}}))
+	project.Spec.ProjectTemplateName = "helm"
+	m.helmClient = &fakeHelmClient{renderedTemplate: "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: proj\n"}
+
+	_, err := m.Delete(context.Background(), project)
+	require.NoError(t, err)
+	requireNamespaceDeleted(t, c)
+}
+
+// A template that is gone or does not render cannot say whether it keeps the namespace. The namespace
+// stays, as losing it cannot be undone, the project gets an event that says why, and the project goes.
+func TestDelete_LeavesTheNamespaceWhenTheTemplateCannotSay(t *testing.T) {
+	tests := []struct {
+		name     string
+		template *v1alpha2.ProjectTemplate
+		fh       *fakeHelmClient
+		reason   string
+	}{
+		{name: "the template is gone", fh: &fakeHelmClient{}, reason: "the 'helm' project template is gone"},
+		{name: "the template does not render",
+			template: &v1alpha2.ProjectTemplate{ObjectMeta: metav1.ObjectMeta{Name: "helm"},
+				Spec: v1alpha2.ProjectTemplateSpec{ResourcesTemplate: "{{ fail }}"}},
+			fh:     &fakeHelmClient{renderTemplateErr: errors.New("parse error")},
+			reason: "the 'helm' project template does not render: parse error"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, c, project := deletingProjectWith(t, ownNamespace(nil, nil))
+			for name, owner := range map[string]string{"proj-db": "proj", "proj-logs": "proj", "proj-old": "another", "project-team": "proj-next", "proj-unclaimed": ""} {
+				ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID("uid-" + name), Labels: map[string]string{v1alpha3.ResourceLabelProject: owner}}}
+				require.NoError(t, c.Create(context.Background(), ns))
+			}
+			// Membership changed since the last Project status update.
+			project.Status.Namespaces = []v1alpha3.NamespaceStatus{{Name: "proj-old", Kind: v1alpha3.NamespaceKindAdditional}}
+			if tt.template != nil {
+				require.NoError(t, c.Create(context.Background(), tt.template))
+			}
+			project.Spec.ProjectTemplateName = "helm"
+			m.helmClient = tt.fh
+			recorder := record.NewFakeRecorder(10)
+			m.recorder = recorder
+
+			res, err := m.Delete(context.Background(), project)
+			require.NoError(t, err)
+			assert.Zero(t, res.RequeueAfter)
+			requireNamespaceLeft(t, c)
+			require.Len(t, recorder.Events, 1)
+			event := <-recorder.Events
+			assert.Contains(t, event, "Warning NamespaceKept")
+			assert.Contains(t, event, tt.reason)
+			// the uninstall leaves the objects of the release in the namespace, so the namespace keeps
+			// the isolation and the quota of the project
+			assert.Equal(t, map[string]struct{}{"proj": {}, "proj-db": {}, "proj-logs": {}}, tt.fh.keptNamespaceObjects)
+			require.True(t, apierrors.IsNotFound(c.Get(context.Background(), client.ObjectKeyFromObject(project), new(v1alpha3.Project))), "deletion must complete")
+		})
+	}
+}
+
+// The keep annotation alone does not keep the namespace from the deletion of its project: the
+// controller puts it on the namespace of every project so that no upgrade of a release deletes the
+// namespace, and the project deletes its namespace itself. Only the unmanaged label of the template
+// keeps it.
+func TestDelete_DeletesItsOwnNamespaceDespiteTheKeepAnnotation(t *testing.T) {
+	own := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+		Name:        "proj",
+		UID:         "own-namespace",
+		Labels:      map[string]string{v1alpha3.ResourceLabelProject: "proj", v1alpha3.ResourceLabelHeritage: v1alpha3.ResourceHeritageMultitenancy},
+		Annotations: map[string]string{"helm.sh/resource-policy": "keep"},
+	}}
+	m, c, project := deletingProjectWith(t, own)
+
+	_, err := m.Delete(context.Background(), project)
+	require.NoError(t, err)
+
+	got := new(corev1.Namespace)
+	err = c.Get(context.Background(), client.ObjectKey{Name: "proj"}, got)
+	if err == nil {
+		assert.False(t, got.DeletionTimestamp.IsZero(), "the project must delete its own namespace")
+		return
+	}
+	assert.True(t, apierrors.IsNotFound(err), "the project must delete its own namespace, got %v", err)
+}
+
 // The poll starts fast and slows down with the time the namespace has spent terminating, so a
 // namespace that never finishes costs a reconcile a minute rather than twenty.
 func TestNamespaceDeletionPollGrows(t *testing.T) {
@@ -847,4 +1173,42 @@ func TestUpgradeResourcesSkipsADeletingProject(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, fh.upgradeCalls, "a Project that is being deleted is not upgraded")
 	assert.Zero(t, fh.analyzeCalls, "nor are its manifests analyzed")
+}
+
+type keptMembershipReader struct {
+	client.Reader
+	err error
+}
+
+func (r keptMembershipReader) List(context.Context, client.ObjectList, ...client.ListOption) error {
+	return r.err
+}
+
+type uninstallGuard struct {
+	*fakeHelmClient
+	calls int
+}
+
+func (h *uninstallGuard) Delete(context.Context, string) error { h.calls++; return nil }
+
+func TestDelete_WaitsForAuthoritativeMembershipBeforeUninstall(t *testing.T) {
+	ctx := context.Background()
+	m, c, p := deletingProjectWith(t, ownNamespace(nil, nil))
+	p.Spec.ProjectTemplateName = "missing"
+	h := &uninstallGuard{fakeHelmClient: &fakeHelmClient{}}
+	m.helmClient = h
+	unavailable := apierrors.NewServiceUnavailable("namespace list unavailable")
+	m.apiReader = keptMembershipReader{Reader: c, err: unavailable}
+	_, err := m.Delete(ctx, p)
+	require.ErrorIs(t, err, unavailable)
+	require.Zero(t, h.calls)
+	require.Nil(t, h.keptNamespaceObjects)
+	var live v1alpha3.Project
+	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(p), &live))
+	require.Contains(t, live.Finalizers, v1alpha3.ProjectFinalizer)
+	m.apiReader = c
+	_, err = m.Delete(ctx, &live)
+	require.NoError(t, err)
+	require.Equal(t, 1, h.calls)
+	require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(p), &live)))
 }

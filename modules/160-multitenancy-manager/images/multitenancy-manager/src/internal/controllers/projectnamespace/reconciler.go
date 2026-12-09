@@ -30,6 +30,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
@@ -95,6 +96,23 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 
 	// Cleanup path: the object is being deleted, or its project is gone/terminating.
 	if !pns.DeletionTimestamp.IsZero() || !projectFound || !project.DeletionTimestamp.IsZero() {
+		// The additional namespaces of a deleted project follow its main namespace. The deletion of the
+		// project leaves the main namespace in place when the template keeps it or cannot say whether it
+		// does; the additional namespaces then stay too, until the main namespace goes. While the project
+		// is still being deleted, its main namespace may not be deleted yet: look again shortly.
+		if pns.DeletionTimestamp.IsZero() {
+			mainAlive, err := r.mainNamespaceAlive(ctx, req.Namespace)
+			if err != nil {
+				return ctrl.Result{}, err
+			}
+			if mainAlive {
+				if projectFound {
+					return ctrl.Result{RequeueAfter: deletedProjectPoll}, nil
+				}
+				log.Info("the main namespace of the deleted project stays, so does the additional namespace", "namespace", resulting)
+				return ctrl.Result{}, nil
+			}
+		}
 		if err := r.deleteNamespace(ctx, resulting, req.Namespace); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -395,6 +413,22 @@ func (r *Reconciler) birthQuotaLabel(ctx context.Context, project string) (strin
 	return quota.LabelPending, nil
 }
 
+// deletedProjectPoll is how often an additional namespace of a project being deleted looks whether the
+// main namespace of the project is going.
+const deletedProjectPoll = 3 * time.Second
+
+// mainNamespaceAlive reports whether the main namespace of the project is there and not being deleted.
+func (r *Reconciler) mainNamespaceAlive(ctx context.Context, project string) (bool, error) {
+	main := new(corev1.Namespace)
+	switch err := r.Get(ctx, types.NamespacedName{Name: project}, main); {
+	case k8serrors.IsNotFound(err):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("get main namespace %q: %w", project, err)
+	}
+	return main.DeletionTimestamp.IsZero(), nil
+}
+
 // deleteNamespace removes the additional namespace, but only when it is still owned by this project.
 func (r *Reconciler) deleteNamespace(ctx context.Context, name, project string) error {
 	ns := &corev1.Namespace{}
@@ -404,10 +438,14 @@ func (r *Reconciler) deleteNamespace(ctx context.Context, name, project string) 
 		}
 		return fmt.Errorf("get namespace %q: %w", name, err)
 	}
-	if ns.Labels[v1alpha3.ResourceLabelProject] != project {
+	if ns.Labels[v1alpha3.ResourceLabelProject] != project || !ns.DeletionTimestamp.IsZero() {
 		return nil
 	}
-	if err := r.Delete(ctx, ns); err != nil && !k8serrors.IsNotFound(err) {
+	// The delete is made on the UID that was read: a namespace created again under the same name, for
+	// the same project, after the one read here went -- a cache that is behind still shows that one --
+	// is not deleted in its place. The API server answers such a delete with a conflict.
+	uid := ns.UID
+	if err := r.Delete(ctx, ns, client.Preconditions{UID: &uid}); err != nil && !k8serrors.IsNotFound(err) && !k8serrors.IsConflict(err) {
 		return fmt.Errorf("delete namespace %q: %w", name, err)
 	}
 	return nil

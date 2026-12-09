@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -35,6 +36,9 @@ import (
 	"go.uber.org/zap/zapcore"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/engine"
+	"helm.sh/helm/v3/pkg/kube"
+	kubefake "helm.sh/helm/v3/pkg/kube/fake"
+	"helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/releaseutil"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -1007,4 +1011,98 @@ metadata:
 		renderNames(t, false, true), "a restore renders only the unmanaged objects of the main namespace")
 	assert.ElementsMatch(t, []string{"test-extra/managed"},
 		renderNames(t, false, false), "any other upgrade renders no unmanaged object")
+}
+
+// buildRecorder is a Helm kube client that records the manifests Helm builds objects from. An
+// uninstall builds exactly the objects it is about to delete, so the record says what it deletes.
+type buildRecorder struct {
+	*kubefake.PrintingKubeClient
+	built []string
+}
+
+func (r *buildRecorder) Build(reader io.Reader, validate bool) (kube.ResourceList, error) {
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, err
+	}
+	r.built = append(r.built, string(data))
+	return r.PrintingKubeClient.Build(bytes.NewReader(data), validate)
+}
+
+// The uninstall of a project release must not delete the main namespace by its name: a namespace of
+// the same name created while the project is being deleted is a new one that Helm cannot tell from
+// the old one. The project manager deletes the namespace of the project itself, by its UID.
+func TestClient_DeleteLeavesTheNamespaceToTheController(t *testing.T) {
+	t.Parallel()
+
+	c := newReleaseClient(t)
+	recorder := &buildRecorder{PrintingKubeClient: &kubefake.PrintingKubeClient{Out: io.Discard}}
+	c.conf.KubeClient = recorder
+
+	manifest := "---\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: proj\n" +
+		"---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: settings\n  namespace: proj\n"
+	require.NoError(t, c.conf.Releases.Create(helmTextRelease(manifest)))
+
+	require.NoError(t, c.Delete(context.Background(), "proj"))
+
+	deleted := strings.Join(recorder.built, "\n")
+	assert.Contains(t, deleted, "kind: ConfigMap", "the other objects of the release are deleted by the uninstall")
+	assert.NotContains(t, deleted, "kind: Namespace", "the uninstall must not delete the namespace by its name")
+
+	_, err := c.conf.Releases.Last("proj")
+	require.Error(t, err, "the release is gone after the uninstall")
+}
+
+// A first install that was cut off leaves a pending revision 1, and the next reconcile rolls it back
+// with an uninstall. The uninstall deletes the objects of the revision by kind and name and keeps only
+// those whose manifest carries the keep annotation, so a namespace the revision holds -- one that the
+// project took over with whatever runs in it -- would be deleted. The project namespace is never
+// deleted through Helm: the rollback lets go of it first.
+func TestClient_RollbackOfAPendingFirstInstallLeavesTheNamespace(t *testing.T) {
+	t.Parallel()
+
+	c := newReleaseClient(t)
+	recorder := &buildRecorder{PrintingKubeClient: &kubefake.PrintingKubeClient{Out: io.Discard}}
+	c.conf.KubeClient = recorder
+
+	manifest := "---\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: proj\n" +
+		"---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: settings\n  namespace: proj\n"
+	pending := helmTextRelease(manifest)
+	pending.Version = 1
+	pending.Info = &release.Info{Status: release.StatusPendingInstall}
+	require.NoError(t, c.conf.Releases.Create(pending))
+
+	releases, err := c.conf.Releases.History("proj")
+	require.NoError(t, err)
+	require.NoError(t, c.rollbackLatestRelease(releases))
+
+	deleted := strings.Join(recorder.built, "\n")
+	assert.Contains(t, deleted, "kind: ConfigMap", "the uninstall deletes the other objects of the revision")
+	assert.NotContains(t, deleted, "kind: Namespace", "the uninstall must not delete the project namespace")
+}
+
+// The namespace named like the project was created again by somebody else: the uninstall of the release
+// must not delete the objects of the same names in it. The objects of the other namespaces of the
+// project and the cluster-scoped ones are still deleted.
+func TestClient_ForgetMainNamespaceObjectsKeepsThemOutOfTheUninstall(t *testing.T) {
+	t.Parallel()
+
+	c := newReleaseClient(t)
+	recorder := &buildRecorder{PrintingKubeClient: &kubefake.PrintingKubeClient{Out: io.Discard}}
+	c.conf.KubeClient = recorder
+
+	manifest := "---\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: proj\n" +
+		"---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: settings\n  namespace: proj\n" +
+		"---\napiVersion: v1\nkind: Secret\nmetadata:\n  name: extra\n  namespace: proj-db\n" +
+		"---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n  name: proj-viewer\n"
+	require.NoError(t, c.conf.Releases.Create(helmTextRelease(manifest)))
+
+	require.NoError(t, c.ForgetMainNamespaceObjects(context.Background(), "proj"))
+	require.NoError(t, c.Delete(context.Background(), "proj"))
+
+	deleted := strings.Join(recorder.built, "\n")
+	assert.NotContains(t, deleted, "kind: Namespace")
+	assert.NotContains(t, deleted, "name: settings", "an object of the main namespace is not deleted")
+	assert.Contains(t, deleted, "name: extra", "an object of another namespace of the project is deleted")
+	assert.Contains(t, deleted, "kind: ClusterRole", "a cluster-scoped object is deleted")
 }

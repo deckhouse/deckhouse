@@ -24,6 +24,7 @@ The functional suite (`tests/`) covers the following cases:
 | `api-conversion` | Project `v1alpha2` and `v1alpha3`, ClusterResourceGrantPolicy `v1alpha2` to `v1alpha1` and ProjectTemplate `v1alpha2` to `v1alpha1` convert as the conversion webhooks describe. |
 | `project-name-collision` | A Project named `<project>-<suffix>` is admitted with the webhook warning and gets the `NamedLikeAdditionalNamespace` event. |
 | `project-namespace-restored` | The main namespace of a Project deleted directly as `system:sudouser` is recreated with the project labels, and the Project stays `Deployed`. |
+| `project-delete-recreate` | A Project is deleted and its namespace is created again in a tight loop while the Project is still being deleted, ten times; every time the old Project is gone within 2 minutes and the new namespace becomes a project of its own, and at least one attempt is proven, by the resourceVersions of a watch, to have created the namespace before the old Project went. |
 | `clusterprojectrolebinding-status` | While one project namespace is held in `Terminating`, a ClusterProjectRoleBinding still reaches the other projects and writes `boundProjects` and `Ready=False` naming that namespace; once the namespace is gone, the controller recreates it, the RoleBinding comes back into it within 2 minutes, and `Ready` no longer names it. |
 
 The destructive suite (`tests-destructive/`) has one case.

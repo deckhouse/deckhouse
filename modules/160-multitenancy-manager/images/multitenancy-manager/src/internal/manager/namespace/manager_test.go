@@ -213,6 +213,38 @@ func TestAdopt_StampsHelmWhenProjectExists(t *testing.T) {
 	assert.Equal(t, "", updated.Annotations[helm.ResourceAnnotationReleaseNamespace])
 }
 
+// A namespace created while the Project of its name is still being deleted gets a project of its own
+// once that Project is gone. Nothing else wakes the namespace up afterwards -- the controller does not
+// watch Projects -- so the adoption is retried until then, and the namespace is not touched meanwhile.
+func TestAdopt_WaitsForTheDeletedProjectOfItsNameToGo(t *testing.T) {
+	ns := namespace("bar", nil, nil)
+	deletedAt := metav1.Now()
+	deleting := project("bar", nil, TemplateDefault)
+	deleting.Finalizers = []string{v1alpha3.ProjectFinalizer}
+	deleting.DeletionTimestamp = &deletedAt
+	m, c := newManager(t, ns, deleting)
+
+	res, err := m.Adopt(context.Background(), ns)
+	require.NoError(t, err)
+	assert.Greater(t, res.RequeueAfter, time.Duration(0), "the adoption must be retried once the deleted project is gone")
+
+	updated := new(corev1.Namespace)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "bar"}, updated))
+	assert.Empty(t, updated.Labels[helm.ResourceLabelManagedBy], "the namespace must not be stamped for a release that is going away")
+	assert.Empty(t, updated.Annotations[helm.ResourceAnnotationReleaseName])
+
+	// Once the deleted project is gone, the retry adopts the namespace.
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "bar"}, deleting))
+	deleting.Finalizers = nil
+	require.NoError(t, c.Update(context.Background(), deleting))
+	res, err = m.Adopt(context.Background(), updated)
+	require.NoError(t, err)
+	assert.Zero(t, res.RequeueAfter)
+	got := new(v1alpha3.Project)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "bar"}, got))
+	assert.True(t, got.DeletionTimestamp.IsZero(), "a new project must be made for the namespace")
+}
+
 func TestAdopt_StampsTruncatedHelmReleaseName(t *testing.T) {
 	name := "t-mtm61-" + strings.Repeat("x", 53)
 	require.Equal(t, 61, len(name))

@@ -40,6 +40,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/sets"
+	"k8s.io/client-go/tools/record"
 	"k8s.io/client-go/util/csaupgrade"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -150,6 +151,13 @@ type Option func(*Manager)
 func WithAPIReader(reader client.Reader) Option {
 	return func(m *Manager) {
 		m.apiReader = reader
+	}
+}
+
+// WithEventRecorder sets the recorder the manager reports events on projects with.
+func WithEventRecorder(recorder record.EventRecorder) Option {
+	return func(m *Manager) {
+		m.recorder = recorder
 	}
 }
 
