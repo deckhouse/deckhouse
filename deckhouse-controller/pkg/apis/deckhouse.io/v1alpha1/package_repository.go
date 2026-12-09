@@ -83,8 +83,10 @@ type PackageRepository struct {
 
 type PackageRepositorySpec struct {
 	// Interval between automatic scans of the package repository for discovering new packages and versions.
+	// Omit this field to use the default interval of 6 hours.
 	// +optional
 	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:MinLength=2
 	// +kubebuilder:validation:Pattern=`^(\d+h)?(\d+m)?(\d+s)?$`
 	// +crd-enricher:deckhouse:documentation:default=6h
 	// +crd-enricher:deckhouse:documentation:examples=5m
