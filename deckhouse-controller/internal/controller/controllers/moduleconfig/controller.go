@@ -30,6 +30,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	ctrlmanager "sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
@@ -84,7 +85,7 @@ type reconciler struct {
 	logger   *log.Logger
 }
 
-// Reconcile writes the module spec into its config; a module with no config gets none.
+// Reconcile writes the module spec into its config, creating the config when the module carries settings.
 func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	// pkgsync migrates the configs into the modules before the mirror starts
 	r.init.Wait()
@@ -92,7 +93,7 @@ func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	config := new(v1alpha1.ModuleConfig)
 	if err := r.client.Get(ctx, client.ObjectKey{Name: req.Name}, config); err != nil {
 		if apierrors.IsNotFound(err) {
-			return ctrl.Result{}, nil
+			return ctrl.Result{}, r.createConfig(ctx, req.Name)
 		}
 
 		return ctrl.Result{}, fmt.Errorf("get module config '%s': %w", req.Name, err)
@@ -123,6 +124,11 @@ func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	patch := client.MergeFrom(config.DeepCopy())
 	applyModule(config, module)
 
+	// the owner reference lets the garbage collector delete the config with its module
+	if err := controllerutil.SetOwnerReference(module, config, r.client.Scheme()); err != nil {
+		return ctrl.Result{}, fmt.Errorf("set the owner of the '%s' module config: %w", req.Name, err)
+	}
+
 	patchData, err := patch.Data(config)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("build the patch for the '%s' module config: %w", req.Name, err)
@@ -139,6 +145,41 @@ func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	r.logger.Debug("module config synced with its module", slog.String("name", req.Name))
 
 	return ctrl.Result{}, nil
+}
+
+// createConfig writes the mirror of a module with no config; a module with nothing to mirror gets none.
+func (r *reconciler) createConfig(ctx context.Context, name string) error {
+	module := new(v1beta1.Module)
+	if err := r.client.Get(ctx, client.ObjectKey{Name: name}, module); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+
+		return fmt.Errorf("get module '%s': %w", name, err)
+	}
+
+	if !module.DeletionTimestamp.IsZero() {
+		return nil
+	}
+
+	if module.Spec.Enabled == nil && module.Spec.Settings.IsEmpty() && module.Spec.Maintenance == "" {
+		return nil
+	}
+
+	config := &v1alpha1.ModuleConfig{ObjectMeta: metav1.ObjectMeta{Name: name}}
+	applyModule(config, module)
+
+	if err := controllerutil.SetOwnerReference(module, config, r.client.Scheme()); err != nil {
+		return fmt.Errorf("set the owner of the '%s' module config: %w", name, err)
+	}
+
+	if err := r.client.Create(ctx, config); err != nil && !apierrors.IsAlreadyExists(err) {
+		return fmt.Errorf("create the '%s' module config: %w", name, err)
+	}
+
+	r.logger.Debug("module config created from its module", slog.String("name", name))
+
+	return nil
 }
 
 // applyModule copies the module fields into the config spec and marks the config migrated, which locks it.
