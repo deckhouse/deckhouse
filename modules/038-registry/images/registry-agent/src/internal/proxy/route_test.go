@@ -157,19 +157,58 @@ func TestResolveRouteMirrorsAreOrderedFallbacks(t *testing.T) {
 // on the path of every pull on the node. An unconfigured registry has to keep working,
 // or workloads that never asked to be involved break.
 func TestResolvePassesThroughWhatNobodyConfigured(t *testing.T) {
-	decision, err := Resolve("docker.io", "/v2/library/nginx/manifests/latest", layout(), self)
+	decision, err := Resolve("ghcr.io", "/v2/library/nginx/manifests/latest", layout(), self)
 	require.NoError(t, err)
 
 	assert.Equal(t, KindPassThrough, decision.Kind)
 	require.Len(t, decision.Targets, 1)
 
 	target := decision.Targets[0]
-	assert.Equal(t, "docker.io", target.Host)
+	assert.Equal(t, "ghcr.io", target.Host)
 	// Untouched: no prefix, and no credentials, because the agent has none for it and
 	// inventing any would send this node's secrets to a registry nobody vetted.
 	assert.Equal(t, "/v2/library/nginx/manifests/latest", target.Path)
 	assert.Nil(t, target.Auth)
 	assert.Empty(t, target.CA)
+}
+
+func TestResolveMapsDockerHubPassThrough(t *testing.T) {
+	for _, namespace := range []string{"docker.io", "Docker.IO"} {
+		t.Run(namespace, func(t *testing.T) {
+			decision, err := Resolve(namespace, "/v2/library/nginx/manifests/latest", layout(), self)
+			require.NoError(t, err)
+
+			assert.Equal(t, KindPassThrough, decision.Kind)
+			require.Len(t, decision.Targets, 1)
+
+			target := decision.Targets[0]
+			assert.Equal(t, namespace, target.Name)
+			assert.Equal(t, "registry-1.docker.io", target.Host)
+			assert.Equal(t, "/v2/library/nginx/manifests/latest", target.Path)
+			assert.Nil(t, target.Auth)
+			assert.Empty(t, target.CA)
+		})
+	}
+
+	t.Run("configured route overrides default host", func(t *testing.T) {
+		spec := layout()
+		spec.AdditionalRoutes = append(spec.AdditionalRoutes, registryv1alpha1.Route{
+			Match: "docker.io",
+			Endpoint: registryv1alpha1.Endpoint{
+				Scheme: registryv1alpha1.SchemeHTTPS,
+				Host:   "mirror.example.com",
+				Path:   "/dockerhub",
+			},
+		})
+
+		decision, err := Resolve("docker.io", "/v2/library/nginx/manifests/latest", spec, self)
+		require.NoError(t, err)
+
+		assert.Equal(t, KindRoute, decision.Kind)
+		require.Len(t, decision.Targets, 1)
+		assert.Equal(t, "mirror.example.com", decision.Targets[0].Host)
+		assert.Equal(t, "/v2/dockerhub/library/nginx/manifests/latest", decision.Targets[0].Path)
+	})
 }
 
 // TestResolveRefusesToTalkToItself guards the loop the `_default` fallback makes
