@@ -259,6 +259,72 @@ func TestUnmanagedResourcesFirstInstall(t *testing.T) {
 	}
 }
 
+// The main namespace that a template renders with the unmanaged label and the keep annotation stays in
+// the release of a project made before as the template renders it, in an upgrade as well: an upgrade that
+// left it out put the bare namespace in its place, and Helm took both marks off the live namespace. Other
+// unmanaged objects are still rendered only where they are created, and the namespace of a project that
+// stays out of its release is not in it at all.
+func TestUnmanagedMainNamespaceStaysInTheReleaseOnUpgrade(t *testing.T) {
+	templates, err := parseHelmTemplates("../../helmlib")
+	require.NoError(t, err)
+	template := &v1alpha1.ProjectTemplate{Spec: v1alpha1.ProjectTemplateSpec{ResourcesTemplate: `---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .projectName }}
+  labels:
+    projects.deckhouse.io/unmanaged: "true"
+    team: a
+  annotations:
+    helm.sh/resource-policy: keep
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: once
+  labels:
+    projects.deckhouse.io/unmanaged: "true"
+`}}
+	project := func(marked bool) *v1alpha3.Project {
+		p := &v1alpha3.Project{}
+		p.Name = "pj-keep"
+		p.Spec.ProjectTemplateName = "lab-keep-tmpl"
+		if marked {
+			p.Annotations = map[string]string{v1alpha3.ProjectAnnotationNamespaceOutsideRelease: "true"}
+		}
+		return p
+	}
+	objects := func(buf *bytes.Buffer) map[string]*unstructured.Unstructured {
+		out := map[string]*unstructured.Unstructured{}
+		for _, raw := range releaseutil.SplitManifests(buf.String()) {
+			object, ok, err := parseManifest(raw)
+			require.NoError(t, err)
+			if ok {
+				out[object.GetKind()+"/"+object.GetName()] = object
+			}
+		}
+		return out
+	}
+
+	for _, firstInstall := range []bool{true, false} {
+		buf, err := render(templates, project(false), template, firstInstall)
+		require.NoError(t, err)
+		got := objects(buf)
+		namespace, ok := got["Namespace/pj-keep"]
+		require.True(t, ok, "first install %v", firstInstall)
+		assert.Equal(t, "true", namespace.GetLabels()[v1alpha3.ResourceLabelUnmanaged], "first install %v", firstInstall)
+		assert.Equal(t, "a", namespace.GetLabels()["team"], "first install %v", firstInstall)
+		assert.Equal(t, "keep", namespace.GetAnnotations()["helm.sh/resource-policy"], "first install %v", firstInstall)
+		assert.NotContains(t, namespace.GetLabels(), v1alpha3.ResourceLabelHeritage, "first install %v", firstInstall)
+		_, once := got["ConfigMap/once"]
+		assert.Equal(t, firstInstall, once, "another unmanaged object is rendered only where it is created")
+	}
+
+	buf, err := render(templates, project(true), template, false)
+	require.NoError(t, err)
+	assert.NotContains(t, objects(buf), "Namespace/pj-keep", "the namespace of a marked project is not in its release")
+}
+
 func TestUnmanagedResourcesUpgrade(t *testing.T) {
 	templates, err := parseHelmTemplates("../../helmlib")
 	assert.Nil(t, err)
@@ -1076,7 +1142,7 @@ func TestClient_RollbackOfALonePendingRevisionLeavesTheNamespace(t *testing.T) {
 
 	releases, err := c.conf.Releases.History("proj")
 	require.NoError(t, err)
-	require.NoError(t, c.rollbackLatestRelease(releases))
+	require.NoError(t, c.rollbackLatestRelease(context.Background(), releases))
 
 	deleted := strings.Join(recorder.built, "\n")
 	assert.Contains(t, deleted, "kind: ConfigMap", "the uninstall deletes the other objects of the revision")
@@ -1189,6 +1255,7 @@ func TestClient_ReleaseFinishesACutOffFirstInstallAsAFirstInstall(t *testing.T) 
 		changes = append(changes, change)
 		return nil
 	}, false, nil)
+
 	require.NoError(t, err)
 
 	require.NotNil(t, outcome.NamespaceOnce, "the namespace is applied as the template makes it")
@@ -1201,82 +1268,10 @@ func TestClient_ReleaseFinishesACutOffFirstInstallAsAFirstInstall(t *testing.T) 
 		"the upgrade is prepared for what it renders")
 }
 
-// The namespace named like the project was created again by somebody else: the uninstall of the release
-// must not delete the objects of the same names in it. The objects of the other namespaces of the
-// project and the cluster-scoped ones are still deleted.
-func TestClient_ForgetMainNamespaceObjectsKeepsThemOutOfTheUninstall(t *testing.T) {
-	t.Parallel()
-
-	c := newReleaseClient(t)
-	recorder := &buildRecorder{PrintingKubeClient: &kubefake.PrintingKubeClient{Out: io.Discard}}
-	c.conf.KubeClient = recorder
-
-	manifest := "---\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: proj\n" +
-		"---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: settings\n  namespace: proj\n" +
-		"---\napiVersion: v1\nkind: Secret\nmetadata:\n  name: extra\n  namespace: proj-db\n" +
-		"---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n  name: proj-viewer\n"
-	require.NoError(t, c.conf.Releases.Create(helmTextRelease(manifest)))
-
-	require.NoError(t, c.ForgetMainNamespaceObjects(context.Background(), "proj"))
-	require.NoError(t, c.Delete(context.Background(), "proj"))
-
-	deleted := strings.Join(recorder.built, "\n")
-	assert.NotContains(t, deleted, "kind: Namespace")
-	assert.NotContains(t, deleted, "name: settings", "an object of the main namespace is not deleted")
-	assert.Contains(t, deleted, "name: extra", "an object of another namespace of the project is deleted")
-	assert.Contains(t, deleted, "kind: ClusterRole", "a cluster-scoped object is deleted")
-}
-
-func TestClient_ReleaseRendersAsAFirstInstallUntilARevisionIsDeployed(t *testing.T) {
-	t.Parallel()
-
-	// every subtest renders its own project: the post-renderer fills its status
-	newProject := func() *v1alpha3.Project {
-		project := &v1alpha3.Project{}
-		project.Name = "proj"
-		project.Spec.ProjectTemplateName = "custom"
-		project.Annotations = map[string]string{v1alpha3.ProjectAnnotationNamespaceOutsideRelease: "true"}
-		return project
-	}
-	manifests := "---\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: proj\n  labels:\n    " + v1alpha3.ResourceLabelUnmanaged + ": \"true\"\n    team: a\n" +
-		"---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: seed\n  labels:\n    " + v1alpha3.ResourceLabelUnmanaged + ": \"true\"\n" +
-		"---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: settings\n"
-	revision := func(version int, status release.Status) *release.Release {
-		rel := helmTextRelease("---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: settings\n  namespace: proj\n")
-		rel.Version = version
-		rel.Info = &release.Info{Status: status}
-		return rel
-	}
-
-	for _, tc := range []struct {
-		name      string
-		revisions []*release.Release
-		first     bool
-	}{
-		{name: "a failed install", revisions: []*release.Release{revision(1, release.StatusFailed)}, first: true},
-		{name: "two failed installs", revisions: []*release.Release{revision(1, release.StatusFailed), revision(2, release.StatusFailed)}, first: true},
-		{name: "a failed upgrade over a deployed revision", revisions: []*release.Release{revision(1, release.StatusSuperseded), revision(2, release.StatusFailed)}},
-		{name: "a deployed revision", revisions: []*release.Release{revision(1, release.StatusDeployed)}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			c := newReleaseClient(t)
-			for _, rel := range tc.revisions {
-				require.NoError(t, c.conf.Releases.Create(rel))
-			}
-
-			outcome, err := c.UpgradeManifests(context.Background(), newProject(), manifests, nil, false, nil)
-			require.NoError(t, err)
-
-			latest, err := c.conf.Releases.Last("proj")
-			require.NoError(t, err)
-			require.Equal(t, release.StatusDeployed, latest.Info.Status)
-			assert.Equal(t, tc.first, strings.Contains(latest.Manifest, "name: seed"), "the unmanaged object is rendered only by a first install")
-			assert.Equal(t, tc.first, outcome.NamespaceOnce != nil, "the namespace is applied as the template makes it only by a first install")
-		})
-	}
-}
-
+// The namespace as the template makes it is applied from inside the release, before Helm writes a
+// revision, once per release: a process cut off after the record cannot leave it out, and an apply that
+// fails leaves the history as it was, so the next reconcile installs the release and applies the namespace
+// again. The outcome then carries none, and the render that prepares the upgrade applies nothing.
 func TestClient_ReleaseAppliesTheNamespaceOnceBeforeItIsRecorded(t *testing.T) {
 	t.Parallel()
 
@@ -1340,4 +1335,87 @@ func TestClient_ReleaseAppliesTheNamespaceOnceBeforeItIsRecorded(t *testing.T) {
 			assert.Equal(t, release.StatusDeployed, latest.Info.Status)
 		})
 	}
+}
+
+// A release none of whose revisions was ever deployed -- a first install that failed, refused by the API
+// server or cut off and recorded as failed by the dying process, maybe several times; Helm records both
+// as a failed revision (pkg/action/install.go, failRelease) -- is installed by the
+// next upgrade for the first time, and it renders as a first install: the unmanaged objects of the template
+// and the main namespace as the template makes it. Only a first install renders them, so the project would
+// never get them otherwise. Once a revision was deployed, an upgrade renders as any other, a failed
+// upgrade on top included.
+func TestClient_ReleaseRendersAsAFirstInstallUntilARevisionIsDeployed(t *testing.T) {
+	t.Parallel()
+
+	// every subtest renders its own project: the post-renderer fills its status
+	newProject := func() *v1alpha3.Project {
+		project := &v1alpha3.Project{}
+		project.Name = "proj"
+		project.Spec.ProjectTemplateName = "custom"
+		project.Annotations = map[string]string{v1alpha3.ProjectAnnotationNamespaceOutsideRelease: "true"}
+		return project
+	}
+	manifests := "---\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: proj\n  labels:\n    " + v1alpha3.ResourceLabelUnmanaged + ": \"true\"\n    team: a\n" +
+		"---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: seed\n  labels:\n    " + v1alpha3.ResourceLabelUnmanaged + ": \"true\"\n" +
+		"---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: settings\n"
+	revision := func(version int, status release.Status) *release.Release {
+		rel := helmTextRelease("---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: settings\n  namespace: proj\n")
+		rel.Version = version
+		rel.Info = &release.Info{Status: status}
+		return rel
+	}
+
+	for _, tc := range []struct {
+		name      string
+		revisions []*release.Release
+		first     bool
+	}{
+		{name: "a failed install", revisions: []*release.Release{revision(1, release.StatusFailed)}, first: true},
+		{name: "two failed installs", revisions: []*release.Release{revision(1, release.StatusFailed), revision(2, release.StatusFailed)}, first: true},
+		{name: "a failed upgrade over a deployed revision", revisions: []*release.Release{revision(1, release.StatusSuperseded), revision(2, release.StatusFailed)}},
+		{name: "a deployed revision", revisions: []*release.Release{revision(1, release.StatusDeployed)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c := newReleaseClient(t)
+			for _, rel := range tc.revisions {
+				require.NoError(t, c.conf.Releases.Create(rel))
+			}
+
+			outcome, err := c.UpgradeManifests(context.Background(), newProject(), manifests, nil, false, nil)
+			require.NoError(t, err)
+
+			latest, err := c.conf.Releases.Last("proj")
+			require.NoError(t, err)
+			require.Equal(t, release.StatusDeployed, latest.Info.Status)
+			assert.Equal(t, tc.first, strings.Contains(latest.Manifest, "name: seed"), "the unmanaged object is rendered only by a first install")
+			assert.Equal(t, tc.first, outcome.NamespaceOnce != nil, "the namespace is applied as the template makes it only by a first install")
+		})
+	}
+}
+
+// The namespace named like the project was created again by somebody else: the uninstall of the release
+// must not delete the objects of the same names in it. The objects of the other namespaces of the
+// project and the cluster-scoped ones are still deleted.
+func TestClient_ForgetMainNamespaceObjectsKeepsThemOutOfTheUninstall(t *testing.T) {
+	t.Parallel()
+
+	c := newReleaseClient(t)
+	recorder := &buildRecorder{PrintingKubeClient: &kubefake.PrintingKubeClient{Out: io.Discard}}
+	c.conf.KubeClient = recorder
+
+	manifest := "---\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: proj\n" +
+		"---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: settings\n  namespace: proj\n" +
+		"---\napiVersion: v1\nkind: Secret\nmetadata:\n  name: extra\n  namespace: proj-db\n" +
+		"---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n  name: proj-viewer\n"
+	require.NoError(t, c.conf.Releases.Create(helmTextRelease(manifest)))
+
+	require.NoError(t, c.ForgetMainNamespaceObjects(context.Background(), "proj"))
+	require.NoError(t, c.Delete(context.Background(), "proj"))
+
+	deleted := strings.Join(recorder.built, "\n")
+	assert.NotContains(t, deleted, "kind: Namespace")
+	assert.NotContains(t, deleted, "name: settings", "an object of the main namespace is not deleted")
+	assert.Contains(t, deleted, "name: extra", "an object of another namespace of the project is deleted")
+	assert.Contains(t, deleted, "kind: ClusterRole", "a cluster-scoped object is deleted")
 }

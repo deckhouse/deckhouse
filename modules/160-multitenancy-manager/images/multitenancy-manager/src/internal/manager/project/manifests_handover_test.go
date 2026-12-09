@@ -301,6 +301,7 @@ func TestFinishManifestHandoverRollsBackWhenTheUpgradeDidNotDeploy(t *testing.T)
 	// out. Claim the marks the handover wrote, the way that apply owns them.
 	live := manifestsNetworkPolicy(nil)
 	require.True(t, exists(t, c, live))
+	before := live.DeepCopy()
 	live.SetManagedFields([]metav1.ManagedFieldsEntry{{
 		Manager: manifestsFieldManager, Operation: metav1.ManagedFieldsOperationApply, APIVersion: "networking.k8s.io/v1", FieldsType: "FieldsV1",
 		FieldsV1: &metav1.FieldsV1{Raw: []byte(`{"f:metadata":{"f:labels":{"f:heritage":{},"f:projects.deckhouse.io/project":{},"f:app.kubernetes.io/managed-by":{},` +
@@ -310,7 +311,7 @@ func TestFinishManifestHandoverRollsBackWhenTheUpgradeDidNotDeploy(t *testing.T)
 	labels := live.GetLabels()
 	labels[v1alpha3.ResourceLabelTemplate] = "custom"
 	live.SetLabels(labels)
-	require.NoError(t, c.Update(ctx, live))
+	require.NoError(t, c.Patch(ctx, live, client.MergeFrom(before)))
 
 	m.helmClient = &fakeHelmClient{current: &helm.ProjectRelease{Revision: 3, Objects: []helm.ReleaseObject{mainNamespace}}}
 	require.NoError(t, m.finishManifestHandover(ctx, storedProject(t, c)))

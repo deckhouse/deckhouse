@@ -24,13 +24,11 @@ import (
 
 	"github.com/go-logr/logr"
 	"k8s.io/apimachinery/pkg/util/wait"
-	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 
 	"controller/apis/deckhouse.io/v1alpha2"
-	"controller/apis/deckhouse.io/v1alpha3"
 	"controller/internal/validate"
 )
 
@@ -80,37 +78,13 @@ func (m *Manager) Handle(ctx context.Context, template *v1alpha2.ProjectTemplate
 		return ctrl.Result{}, nil
 	}
 
-	// process template`s projects
-	projects, err := m.projectsByTemplate(ctx, template)
-	if err != nil {
-		m.logger.Error(err, "failed to get projects for the template", "template", template.Name)
-		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
-	}
-	if len(projects) != 0 {
-		m.logger.Info("process projects for the template", "template", template.Name, "projectsNum", len(projects))
-		for _, project := range projects {
-			err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
-				if err = m.client.Get(ctx, client.ObjectKey{Name: project.Name}, project); err != nil {
-					return fmt.Errorf("get the '%s' project: %w", project.Name, err)
-				}
-				m.logger.Info("trigger the project to update", "template", template.Name, "project", project.Name)
-				if project.Annotations == nil {
-					project.Annotations = map[string]string{}
-				}
-				project.Annotations[v1alpha3.ProjectAnnotationRequireSync] = "true"
-				return m.client.Update(ctx, project)
-			})
-			if err != nil {
-				m.logger.Error(err, "failed to trigger the project", "template", template.Name, "project", project.Name)
-				return ctrl.Result{}, err
-			}
-		}
-	} else {
-		m.logger.Info("no projects found for the template", "template", template.Name)
-	}
+	// The projects of the template are woken by the project controller, which watches the templates and
+	// enqueues the projects whose status.templateGeneration falls behind (see templateProjectsHandler in
+	// internal/controller/project). Nothing is written to them here: a write per project on every start
+	// and change of leader doubled the work of a large cluster.
 
 	// set ready
-	if err = m.setTemplateStatus(ctx, template, "The template ready", true); err != nil {
+	if err := m.setTemplateStatus(ctx, template, "The template ready", true); err != nil {
 		m.logger.Error(err, "failed to update project status", "template", template.Name)
 		return ctrl.Result{}, err
 	}

@@ -19,8 +19,10 @@ package main
 import (
 	"context"
 	"fmt"
+	"math"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,6 +48,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/config"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
@@ -72,6 +75,7 @@ import (
 	"controller/internal/grantcache"
 	"controller/internal/helm"
 	"controller/internal/jsonpath"
+	projectmanager "controller/internal/manager/project"
 	quotamigration "controller/internal/migration"
 	"controller/internal/namespaces"
 	"controller/internal/quota"
@@ -187,6 +191,9 @@ func main() {
 		fatal(logger, err, "set up runtime manager")
 	}
 
+	// Keep publishing the module's events via core/v1 when upgrading controller-runtime.
+	recorder := runtimeManager.GetEventRecorderFor(controllerName) //nolint:staticcheck
+
 	// Hold the controllers and the Init runnables registered below until no pod of another revision
 	// of the Deployment is left. The lease keeps apart only the pods that take it; a pod of a
 	// revision that does not would keep writing the Helm releases of the projects next to this one.
@@ -194,7 +201,7 @@ func main() {
 	// Deployment runs in the namespace of the Helm release storage and of the lease.
 	previousPods := &startup.PreviousPods{
 		Reader:    runtimeManager.GetAPIReader(),
-		Recorder:  runtimeManager.GetEventRecorderFor(controllerName),
+		Recorder:  recorder,
 		Logger:    logger.WithName("previous-pods"),
 		Namespace: helmNamespace,
 		Name:      os.Getenv(podNameEnv),
@@ -206,8 +213,10 @@ func main() {
 		fatal(logger, err, "hold the controllers")
 	}
 
-	// initialize helm client
-	helmClient, err := helm.New(helmNamespace, helmTemplatesPath, logger)
+	// initialize helm client: a configuration and a release at a time per worker of the project
+	// controller, under one ceiling of requests
+	limits := projectLimits(os.Getenv, logger)
+	helmClient, err := helm.New(helmNamespace, helmTemplatesPath, logger, limits)
 	if err != nil {
 		fatal(logger, err, "initialize helm client")
 	}
@@ -220,7 +229,7 @@ func main() {
 	migration := startup.NewMigration()
 
 	// register project controller
-	if err = projectcontroller.Register(runtimeManager, helmClient, logger, migration); err != nil {
+	if err = projectcontroller.Register(runtimeManager, helmClient, logger, migration, limits.Workers); err != nil {
 		fatal(logger, err, "register project controller")
 	}
 
@@ -243,7 +252,7 @@ func main() {
 	if err = (&projectgrantscontroller.Reconciler{
 		Client:   runtimeManager.GetClient(),
 		Scheme:   runtimeManager.GetScheme(),
-		Recorder: runtimeManager.GetEventRecorderFor(controllerName),
+		Recorder: recorder,
 	}).SetupWithManager(runtimeManager); err != nil {
 		fatal(logger, err, "register project grants reconciler")
 	}
@@ -327,7 +336,7 @@ func main() {
 		// two-minute recount from starting an informer per kind.
 		Usage:    runtimeManager.GetAPIReader(),
 		Factory:  jsonpathFactory,
-		Recorder: runtimeManager.GetEventRecorderFor(controllerName),
+		Recorder: recorder,
 	}).SetupWithManager(runtimeManager); err != nil {
 		fatal(logger, err, "set up grant project reconciler")
 	}
@@ -357,7 +366,7 @@ func main() {
 	// register the project role binding reconcilers
 	if err = (&projectrolebindingcontroller.Reconciler{
 		Client:   runtimeManager.GetClient(),
-		Recorder: runtimeManager.GetEventRecorderFor(controllerName),
+		Recorder: recorder,
 	}).SetupWithManager(runtimeManager); err != nil {
 		fatal(logger, err, "set up project role binding reconciler")
 	}
@@ -368,7 +377,7 @@ func main() {
 	// register the project namespace reconciler
 	if err = (&projectnamespacecontroller.Reconciler{
 		Client:          runtimeManager.GetClient(),
-		Recorder:        runtimeManager.GetEventRecorderFor(controllerName),
+		Recorder:        recorder,
 		SingleNamespace: singleNamespace,
 	}).SetupWithManager(runtimeManager); err != nil {
 		fatal(logger, err, "set up project namespace reconciler")
@@ -380,7 +389,7 @@ func main() {
 		Config:    quotaConfig,
 		Discovery: reconcileQuotaKeys,
 		APIReader: runtimeManager.GetAPIReader(),
-		Recorder:  runtimeManager.GetEventRecorderFor(controllerName),
+		Recorder:  recorder,
 	}).SetupWithManager(runtimeManager); err != nil {
 		fatal(logger, err, "set up project quota reconciler")
 	}
@@ -392,7 +401,7 @@ func main() {
 	// register the reconciler that reports projects named like additional namespaces of other projects
 	if err = (&projectnamescontroller.Reconciler{
 		Client:   runtimeManager.GetClient(),
-		Recorder: runtimeManager.GetEventRecorderFor(controllerName),
+		Recorder: recorder,
 	}).SetupWithManager(runtimeManager); err != nil {
 		fatal(logger, err, "set up project names reconciler")
 	}
@@ -538,6 +547,8 @@ func setupRuntimeManager(logger logr.Logger, watchError toolscache.WatchErrorHan
 // its own drops them there.
 func newManagerOptions(scheme *runtime.Scheme, watchError toolscache.WatchErrorHandlerWithContext) manager.Options {
 	return manager.Options{
+		// Only the Project controller opts into priorities. Keep the other controllers' FIFO queues.
+		Controller:                    config.Controller{UsePriorityQueue: ptr.To(false)},
 		LeaderElection:                true,
 		LeaderElectionID:              controllerName,
 		LeaderElectionNamespace:       helmNamespace,
@@ -561,6 +572,9 @@ func newManagerOptions(scheme *runtime.Scheme, watchError toolscache.WatchErrorH
 					Field: fields.OneTermEqualSelector("metadata.name", quota.LedgerCertsSecretName)},
 				// the ProjectQuotaStatus controller sums the load balancers; the Services keep only what it counts by
 				&corev1.Service{}: {Transform: evaluator.TrimService},
+				// The metadata of the namespaces keeps the apply entries of the controller, which the project
+				// controller reads to skip an apply of a main namespace that would change nothing.
+				&corev1.Namespace{}: {Transform: projectmanager.NamespaceCacheTransform()},
 			},
 		},
 		// The grant-violation series (d8_cluster_objects_grant_violated), the project-name pairs
@@ -636,4 +650,53 @@ func runQuotaLedger() {
 	if err := ledger.Run(ctrl.SetupSignalHandler(), opts); err != nil {
 		fatal(logger, err, "run the quota ledger")
 	}
+}
+
+const (
+	// projectWorkersEnv, helmQPSEnv and helmBurstEnv set how many projects the controller reconciles at
+	// once and the ceiling of the requests of its Helm client; the Deployment sets them.
+	projectWorkersEnv = "PROJECT_WORKERS"
+	helmQPSEnv        = "HELM_QPS"
+	helmBurstEnv      = "HELM_BURST"
+
+	// defaultProjectWorkers: an upgrade of a project without a limit takes 1 to 2 seconds, about 30
+	// requests of 30 to 60 ms with the admission webhooks, so 4 workers make 2 to 4 upgrades a second,
+	// more than the Helm ceiling lets through. More workers add only concurrent writes to the API server
+	// and its webhooks.
+	defaultProjectWorkers = 4
+	maxProjectWorkers     = 16
+	maxHelmQPS            = 200
+	maxHelmBurst          = 400
+)
+
+// projectLimits reads the number of workers of the project controller and the limits of the Helm client
+// from the environment. A value that is not a number or is out of range is logged and replaced with the
+// default, or with the bound it crossed: the controller starts with sane limits rather than not at all.
+func projectLimits(getenv func(string) string, logger logr.Logger) helm.Limits {
+	workers := envInt(getenv, projectWorkersEnv, defaultProjectWorkers, 1, maxProjectWorkers, logger)
+	qps := envInt(getenv, helmQPSEnv, helm.DefaultQPS, helm.MinQPS, maxHelmQPS, logger)
+	defaultBurst := helm.DefaultBurst
+	if qps != helm.DefaultQPS {
+		defaultBurst = 2 * qps
+	}
+	burst := envInt(getenv, helmBurstEnv, min(defaultBurst, maxHelmBurst), qps, maxHelmBurst, logger)
+	return helm.Limits{Workers: workers, QPS: float64(qps), Burst: burst}
+}
+
+func envInt(getenv func(string) string, name string, fallback, lowest, highest int, logger logr.Logger) int {
+	raw := getenv(name)
+	if raw == "" {
+		return fallback
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil || value > math.MaxInt32 {
+		logger.Info("the value is not a number, the default is used", "env", name, "value", raw, "default", fallback)
+		return fallback
+	}
+	if value < lowest || value > highest {
+		bounded := min(max(value, lowest), highest)
+		logger.Info("the value is out of range, the bound is used", "env", name, "value", value, "min", lowest, "max", highest, "used", bounded)
+		return bounded
+	}
+	return value
 }

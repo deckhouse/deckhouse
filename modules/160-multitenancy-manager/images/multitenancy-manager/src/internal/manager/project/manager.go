@@ -38,8 +38,10 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/tools/record"
 	"k8s.io/client-go/util/retry"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/structured-merge-diff/v6/fieldpath"
 
@@ -248,7 +250,7 @@ func (m *Manager) Handle(ctx context.Context, project *v1alpha3.Project) (ctrl.R
 	if err := m.stampReleaseOwnership(ctx, project); err != nil {
 		var holdoff helm.StampHoldoffError
 		if errors.As(err, &holdoff) {
-			return ctrl.Result{RequeueAfter: holdoff.Remaining}, nil
+			return backgroundRecheck(holdoff.Remaining), nil
 		}
 		if errors.Is(err, helm.ErrForeignRelease) {
 			project.ClearConditions()
@@ -346,7 +348,15 @@ func (m *Manager) Handle(ctx context.Context, project *v1alpha3.Project) (ctrl.R
 	}
 
 	m.logger.Info("the project reconciled", "project", project.Name, "template", project.Spec.ProjectTemplateName)
-	return ctrl.Result{RequeueAfter: recheck}, nil
+	return backgroundRecheck(recheck), nil
+}
+
+// Timed checks of a live project do not inherit the priority of its first reconcile.
+func backgroundRecheck(after time.Duration) ctrl.Result {
+	if after <= 0 {
+		return ctrl.Result{}
+	}
+	return ctrl.Result{RequeueAfter: after, Priority: ptr.To(handler.LowPriority)}
 }
 
 // sooner is the shorter of two recheck intervals, where zero means none.
@@ -504,6 +514,10 @@ func (m *Manager) upgradeResourcesOnce(ctx context.Context, project *v1alpha3.Pr
 		return nil, fmt.Errorf("get the '%s' namespace: %w", project.Name, err)
 	}
 
+	// The namespace as the template makes it, which only a first install or a restore of the namespace
+	// hands out, is applied from inside the release, before Helm records it (see helm.ApplyNamespace): an
+	// apply after the record would be lost for good to a leader cut off in between, as the next reconcile
+	// finds the release up to date.
 	applyOnce := func(ctx context.Context, once *unstructured.Unstructured) error {
 		return m.applyNamespaceAs(ctx, withoutKeep(once), uid, mainNamespaceCreateFieldOwner)
 	}
@@ -708,7 +722,7 @@ func (m *Manager) keepNamespace(ctx context.Context, namespace *corev1.Namespace
 	keep.SetUID(namespace.UID)
 	keep.SetResourceVersion(namespace.ResourceVersion)
 	keep.SetAnnotations(map[string]string{helm.ResourcePolicy: helm.ResourcePolicyKeep})
-	if err := m.client.Patch(ctx, keep, client.Apply, client.FieldOwner(keepFieldOwner), client.ForceOwnership); err != nil {
+	if err := m.client.Apply(ctx, client.ApplyConfigurationFromUnstructured(keep), client.FieldOwner(keepFieldOwner), client.ForceOwnership); err != nil {
 		return fmt.Errorf("put the keep annotation on the '%s' namespace: %w", namespace.Name, err)
 	}
 
@@ -746,7 +760,9 @@ func (m *Manager) removeOwnReleaseStamp(ctx context.Context, expected *corev1.Na
 // applyMainNamespace applies the main namespace of a project that stays out of its release as the render
 // made it: the labels and annotations of the project and its template. The apply runs on every
 // reconcile, also when the release was up to date, so a namespace whose earlier apply failed gets them;
-// an apply that changes nothing writes nothing. A main namespace that the template renders as unmanaged
+// an apply that the cache shows would change nothing is not sent (see namespaceApplied), so a pass that
+// finds the namespace as it was, such as the one of every project after a start of the controller, makes
+// no request for it. A main namespace that the template renders as unmanaged
 // gets the labels and annotations of the template once, where the render creates the unmanaged objects,
 // under the field manager that creates the namespace; the apply of every reconcile carries only the keys
 // of the module then, and does not take the ones of the template off.
@@ -787,7 +803,9 @@ func (m *Manager) applyKeep(ctx context.Context, name string, uid types.UID, for
 	keep.SetKind("Namespace")
 	keep.SetName(name)
 	keep.SetAnnotations(map[string]string{helm.ResourcePolicy: helm.ResourcePolicyKeep})
-
+	if !foreign && m.namespaceApplied(ctx, keep, uid, keepFieldOwner) {
+		return nil
+	}
 	var live corev1.Namespace
 	if err := m.apiReader.Get(ctx, client.ObjectKey{Name: name}, &live); err != nil {
 		if apierrors.IsNotFound(err) {
@@ -804,7 +822,7 @@ func (m *Manager) applyKeep(ctx context.Context, name string, uid types.UID, for
 	if !foreign {
 		keep.SetUID(uid)
 		keep.SetResourceVersion(live.ResourceVersion)
-		return m.client.Patch(ctx, keep, client.Apply, client.FieldOwner(keepFieldOwner), client.ForceOwnership)
+		return m.client.Apply(ctx, client.ApplyConfigurationFromUnstructured(keep), client.FieldOwner(keepFieldOwner), client.ForceOwnership)
 	}
 	if live.Annotations[helm.ResourcePolicy] != helm.ResourcePolicyKeep || !controllerOwnsKeep(live.ManagedFields) {
 		return nil
@@ -835,7 +853,7 @@ func controllerOwnsKeep(entries []metav1.ManagedFieldsEntry) bool {
 		if !set.Has(path) {
 			continue
 		}
-		if entry.Manager != mainNamespaceFieldOwner && entry.Manager != mainNamespaceCreateFieldOwner && entry.Manager != keepFieldOwner {
+		if !slices.Contains(namespaceFieldOwners, entry.Manager) {
 			return false
 		}
 		ours = true
@@ -855,14 +873,18 @@ func withoutKeep(namespace *unstructured.Unstructured) *unstructured.Unstructure
 	return stripped
 }
 
-// applyNamespaceAs applies the namespace of the UID under the field manager owner.
+// applyNamespaceAs applies the namespace of the UID under the field manager owner, unless the cache shows
+// that the apply would change nothing.
 func (m *Manager) applyNamespaceAs(ctx context.Context, namespace *unstructured.Unstructured, uid types.UID, owner string) error {
 	if uid == "" {
 		return fmt.Errorf("apply the '%s' namespace: %w", namespace.GetName(), errNamespaceReplaced)
 	}
+	if m.namespaceApplied(ctx, namespace, uid, owner) {
+		return nil
+	}
 	apply := namespace.DeepCopy()
 	apply.SetUID(uid)
-	switch err := m.client.Patch(ctx, apply, client.Apply, client.FieldOwner(owner), client.ForceOwnership); {
+	switch err := m.client.Apply(ctx, client.ApplyConfigurationFromUnstructured(apply), client.FieldOwner(owner), client.ForceOwnership); {
 	case apierrors.IsConflict(err), apierrors.IsNotFound(err):
 		return fmt.Errorf("apply the '%s' namespace: %w: %w", namespace.GetName(), errNamespaceReplaced, err)
 	case err != nil:

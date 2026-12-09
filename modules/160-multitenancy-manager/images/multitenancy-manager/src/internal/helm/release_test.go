@@ -30,6 +30,7 @@ import (
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
+	"helm.sh/helm/v3/pkg/kube"
 	kubefake "helm.sh/helm/v3/pkg/kube/fake"
 	"helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/releaseutil"
@@ -496,11 +497,11 @@ func TestClient_ReleaseRollsBackBeforeUpgrade(t *testing.T) {
 	require.NoError(t, c.conf.Releases.Create(revision(4, release.StatusPendingUpgrade, "pending")))
 
 	var changes []ReleaseChange
-	_, err = c.UpgradeManifests(ctx, project, "---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: native\n",
-		func(_ context.Context, change ReleaseChange) error {
-			changes = append(changes, change)
-			return nil
-		}, false, nil)
+	_, err = c.UpgradeManifests(ctx, project, "---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: native\n", func(_ context.Context, change ReleaseChange) error {
+		changes = append(changes, change)
+		return nil
+	}, false, nil)
+
 	require.NoError(t, err)
 	require.Len(t, changes, 1)
 	assert.Equal(t, 5, changes[0].Deployed.Revision, "the revision the rollback deployed")
@@ -818,4 +819,106 @@ func TestClient_ReleaseKeepsTheNamespaceOfAMarkedProjectOut(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, restored.NamespaceOnce, "a namespace that is gone is restored as the template makes it")
 	})
+}
+
+// lostUpdates is a release driver whose next lose updates fail, as a write to an API server that goes
+// away does: the request is not retried and leaves no trace on the server. It stores copies, as the
+// secrets in the API server are: the memory driver keeps the release it is given, and a change Helm
+// makes to it afterwards would reach the storage without a write.
+type lostUpdates struct {
+	driver.Driver
+	lose int
+}
+
+func (d *lostUpdates) Create(key string, rls *release.Release) error {
+	return d.Driver.Create(key, storedCopy(rls))
+}
+
+func (d *lostUpdates) Update(key string, rls *release.Release) error {
+	if d.lose > 0 {
+		d.lose--
+		return errors.New("the API server went away")
+	}
+	return d.Driver.Update(key, storedCopy(rls))
+}
+
+// storedCopy copies the release down to its info, the part a write changes.
+func storedCopy(rls *release.Release) *release.Release {
+	stored := *rls
+	if rls.Info != nil {
+		info := *rls.Info
+		stored.Info = &info
+	}
+	return &stored
+}
+
+// Helm swallows a failure of the last write of an install, the one that records the revision as
+// deployed, and reports success: the revision stays pending-install, and the project was Deployed over a
+// release the next reconcile took for a cut-off install. The install is read back past any cache and
+// recorded again; a write that fails again fails the install.
+func TestClient_ReleaseConfirmsTheInstalledRevision(t *testing.T) {
+	t.Parallel()
+
+	// every subtest renders its own project: the post-renderer fills its status
+	project := func() *v1alpha3.Project {
+		project := &v1alpha3.Project{}
+		project.Name = "proj"
+		project.Spec.ProjectTemplateName = "custom"
+		project.Annotations = map[string]string{v1alpha3.ProjectAnnotationNamespaceOutsideRelease: "true"}
+		return project
+	}
+	text := &v1alpha1.ProjectTemplate{Spec: v1alpha1.ProjectTemplateSpec{
+		ResourcesTemplate: "---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: settings\n",
+	}}
+
+	t.Run("the lost write is recorded again", func(t *testing.T) {
+		t.Parallel()
+		c := newReleaseClient(t)
+		c.conf.Releases = storage.Init(&lostUpdates{Driver: driver.NewMemory(), lose: 1})
+
+		_, err := c.Upgrade(context.Background(), project(), text, nil, false, nil)
+		require.NoError(t, err)
+
+		stored, err := c.conf.Releases.Get("proj", 1)
+		require.NoError(t, err)
+		assert.Equal(t, release.StatusDeployed, stored.Info.Status, "the installed revision is recorded as deployed")
+	})
+
+	t.Run("a write that fails again fails the install", func(t *testing.T) {
+		t.Parallel()
+		c := newReleaseClient(t)
+		c.conf.Releases = storage.Init(&lostUpdates{Driver: driver.NewMemory(), lose: 2})
+
+		_, err := c.Upgrade(context.Background(), project(), text, nil, false, nil)
+		require.Error(t, err, "the project is not Deployed over a revision that is not recorded")
+		assert.ErrorContains(t, err, "the API server went away")
+	})
+}
+
+// validationProbe records how Helm builds manifests without needing API discovery.
+type validationProbe struct {
+	*kubefake.PrintingKubeClient
+	validation []bool
+}
+
+func (p *validationProbe) Build(r io.Reader, validate bool) (kube.ResourceList, error) {
+	p.validation = append(p.validation, validate)
+	return p.PrintingKubeClient.Build(r, validate)
+}
+
+func TestReleaseBuildsManifestsWithoutOpenAPIValidation(t *testing.T) {
+	c := newReleaseClient(t)
+	probe := &validationProbe{PrintingKubeClient: &kubefake.PrintingKubeClient{Out: io.Discard}}
+	c.conf.KubeClient = probe
+	project := releaseProject("proj")
+	for _, operation := range []string{"install", "upgrade"} {
+		t.Run(operation, func(t *testing.T) {
+			probe.validation = nil
+			outcome, err := c.Upgrade(context.Background(), project, configMapTemplate(operation), nil, false, nil)
+			require.NoError(t, err)
+			require.True(t, outcome.Applied)
+			require.NotEmpty(t, probe.validation)
+			assert.NotContains(t, probe.validation, true)
+		})
+	}
 }

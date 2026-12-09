@@ -37,13 +37,22 @@ func hashString(s string) string {
 // over the chart and the values only: a release applied before the post-renderer began to add
 // something would go on lacking it for as long as the text and the values stay as they are. Change it
 // whenever the post-renderer changes what it writes into a Helm render.
-const postRendererRevision = "template-labels"
+//
+// Revisions: "template-labels" (1.78.0); "unmanaged-main-namespace" (1.78.5), where an unmanaged main
+// namespace stays in the release as the template renders it on an upgrade too: a release that an
+// upgrade of 1.78.4 or older left with the bare namespace gets it back.
+const postRendererRevision = "unmanaged-main-namespace"
 
 // helmTextHash is the release hash of a Helm text: its chart, its values and postRendererRevision.
 func helmTextHash(templates map[string][]byte, values map[string]any) string {
+	return helmTextHashAt(templates, values, postRendererRevision)
+}
+
+// helmTextHashAt is the release hash of a Helm text at a revision of the post-renderer.
+func helmTextHashAt(templates map[string][]byte, values map[string]any, revision string) string {
 	hashed := make(map[string]any, len(values)+1)
 	maps.Copy(hashed, values)
-	hashed["postRendererRevision"] = postRendererRevision
+	hashed["postRendererRevision"] = revision
 	return hashMD5(templates, hashed)
 }
 

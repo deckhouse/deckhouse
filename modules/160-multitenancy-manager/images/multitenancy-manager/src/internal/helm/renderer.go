@@ -50,8 +50,11 @@ type BindingRoleRef struct {
 }
 
 type postRenderer struct {
-	project        *v1alpha3.Project
-	versions       map[string]struct{}
+	project  *v1alpha3.Project
+	versions map[string]struct{}
+	// known, when set, is asked about an api version that versions does not have, before the object is
+	// skipped: it may read discovery again (see apiCatalog.has).
+	known          func(version string) bool
 	logger         logr.Logger
 	warning        error
 	isFirstInstall bool
@@ -196,7 +199,7 @@ func (r *postRenderer) processObject(object *unstructured.Unstructured, core **u
 	// skip resource that not present in the cluster
 	if r.versions != nil {
 		version := fmt.Sprintf("%s/%s", object.GetAPIVersion(), object.GetKind())
-		if _, ok := r.versions[version]; !ok {
+		if _, ok := r.versions[version]; !ok && (r.known == nil || !r.known(version)) {
 			r.project.AddResource(object, false)
 			r.logger.Info("the resource skipped during render project", "project", r.project.Name, "resource", object.GetName(), "version", version)
 			return nil
@@ -216,8 +219,14 @@ func (r *postRenderer) processObject(object *unstructured.Unstructured, core **u
 			r.mainUnmanaged = true
 		}
 		// Include unmanaged resources only where they are created (see createsUnmanaged), so that
-		// later upgrades do not update them
-		if !r.createsUnmanaged(object) {
+		// later upgrades do not update them. The main namespace of a project whose release holds it is the
+		// exception: it stays in every revision as the template renders it. An upgrade that left it out
+		// would put the bare namespace of newNamespace in its place, and Helm would take the unmanaged
+		// label and the keep annotation off the live namespace and put heritage on it; an uninstall of such
+		// a revision, by an older controller, deletes the namespace. The revisions before had it as the
+		// template renders it, so the upgrade of an unchanged template changes nothing on it.
+		mainInRelease := object.GetKind() == "Namespace" && object.GetName() == r.project.Name && !r.project.NamespaceOutsideRelease()
+		if !mainInRelease && !r.createsUnmanaged(object) {
 			r.logger.Info("the resource is unmanaged and will be skipped (not first install)", "project", r.project.Name, "resource", object.GetName(), "kind", object.GetKind())
 			return nil
 		}

@@ -353,6 +353,26 @@ func TestReconcileAdministrators(t *testing.T) {
 	assert.True(t, apierrors.IsNotFound(err))
 }
 
+// A project without administrators deletes the binding only when it is there: a delete of a binding that is
+// not there is a request on every pass of every such project.
+func TestReconcileAdministrators_DeletesOnlyABindingThatIsThere(t *testing.T) {
+	ctx := context.Background()
+	project := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "proj"}}
+	m, c, counted := countingManager(t)
+	counted.counting = true
+
+	require.NoError(t, m.reconcileAdministrators(ctx, project))
+	assert.Empty(t, counted.made, "no binding, no delete")
+
+	binding := &v1alpha3.ProjectRoleBinding{ObjectMeta: metav1.ObjectMeta{Namespace: "proj", Name: v1alpha3.ProjectAdministratorsBinding}}
+	require.NoError(t, c.Create(ctx, binding))
+	counted.made = nil
+	require.NoError(t, m.reconcileAdministrators(ctx, project))
+	assert.Equal(t, []string{"delete *v1alpha3.ProjectRoleBinding " + v1alpha3.ProjectAdministratorsBinding}, counted.made)
+	err := c.Get(ctx, client.ObjectKeyFromObject(binding), binding)
+	assert.True(t, apierrors.IsNotFound(err), "the binding is deleted: %v", err)
+}
+
 // The upgrade lifts administrators that name the ServiceAccounts of another namespace into
 // spec.administrators. The binding the controller writes for them is the one the ProjectRoleBinding
 // webhook and the fan-out recognise as the controller's, and it names each administrator the way the

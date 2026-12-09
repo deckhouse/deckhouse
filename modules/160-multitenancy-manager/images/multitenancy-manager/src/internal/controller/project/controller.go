@@ -32,10 +32,12 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/util/retry"
 	"k8s.io/client-go/util/workqueue"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
+	"sigs.k8s.io/controller-runtime/pkg/controller/priorityqueue"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
@@ -43,6 +45,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"controller/apis/deckhouse.io/v1alpha1"
+	"controller/apis/deckhouse.io/v1alpha2"
 	"controller/apis/deckhouse.io/v1alpha3"
 	"controller/internal/helm"
 	"controller/internal/impersonate"
@@ -53,7 +56,7 @@ import (
 
 const controllerName = "d8-project-controller"
 
-func Register(runtimeManager manager.Manager, helmClient *helm.Client, logger logr.Logger, migration *startup.Migration) error {
+func Register(runtimeManager manager.Manager, helmClient *helm.Client, logger logr.Logger, migration *startup.Migration, workers int) error {
 	// spec.manifests of a template is applied as the user of the project, not as the controller
 	manifestsClients := impersonate.NewClients(runtimeManager.GetConfig(), runtimeManager.GetScheme(), runtimeManager.GetRESTMapper())
 	r := &reconciler{
@@ -62,7 +65,7 @@ func Register(runtimeManager manager.Manager, helmClient *helm.Client, logger lo
 		client: runtimeManager.GetClient(),
 		manager: projectmanager.New(runtimeManager.GetClient(), helmClient, logger,
 			projectmanager.WithManifestsClients(manifestsClients), projectmanager.WithAPIReader(runtimeManager.GetAPIReader()),
-			projectmanager.WithEventRecorder(runtimeManager.GetEventRecorderFor(controllerName))),
+			projectmanager.WithEventRecorder(runtimeManager.GetEventRecorderFor(controllerName))), //nolint:staticcheck // Keep the existing core/v1 event stream.
 	}
 
 	r.init.Add(1)
@@ -95,21 +98,23 @@ func Register(runtimeManager manager.Manager, helmClient *helm.Client, logger lo
 
 	r.logger.Info("initialize project controller")
 	return ctrl.NewControllerManagedBy(runtimeManager).
-		For(&v1alpha3.Project{}, builder.WithPredicates(predicate.Or(
-			predicate.AnnotationChangedPredicate{},
-			predicate.GenerationChangedPredicate{},
-			customPredicate[client.Object]{logger: logger},
-			predicate.Funcs{UpdateFunc: ownLabelsDrifted},
-		))).
-		Watches(&corev1.Namespace{}, namespaceProjectHandler{},
+		// the name the builder gave the controller from For(&v1alpha3.Project{}), kept for its metrics
+		Named("project").
+		WithOptions(projectControllerOptions(workers)).
+		// a project that has never reconciled, and one whose release an operation left pending or failed,
+		// goes before the upgrades of the others
+		Watches(&v1alpha3.Project{}, newProjectEventHandler(runtimeManager.GetAPIReader(), r.logger),
+			builder.WithPredicates(projectPredicate(logger))).
+		Watches(&corev1.Namespace{}, namespaceEventHandler(),
 			builder.WithPredicates(namespaceWatchPredicate{})).
+		// a template that appears or whose spec changes wakes the projects that have not reconciled to it
+		Watches(&v1alpha2.ProjectTemplate{}, templateProjectsHandler(runtimeManager.GetClient()),
+			builder.WithPredicates(templateChangePredicate{})).
 		// the handover of a Helm text release waits for d8-project-quota of the main namespace; the
 		// ones of the other namespaces move with every object created there and wake only the
 		// ProjectQuotaStatus, whose status the project mirrors
 		Watches(&corev1.ResourceQuota{}, mainNamespaceQuotaHandler()).
-		Watches(&v1alpha1.ProjectQuotaStatus{}, handler.EnqueueRequestsFromMapFunc(func(_ context.Context, object client.Object) []reconcile.Request {
-			return []reconcile.Request{{NamespacedName: client.ObjectKey{Name: object.GetName()}}}
-		})).
+		Watches(&v1alpha1.ProjectQuotaStatus{}, projectQuotaStatusHandler()).
 		// a handover of a Helm text release waits for the administrators binding to be Ready, and the
 		// manifests of a template wait for the binding of the user they are applied as
 		Watches(&v1alpha3.ProjectRoleBinding{}, standardFieldHandler(v1alpha3.ProjectAdministratorsBinding, v1alpha3.ProjectManifestsBinding)).
@@ -119,6 +124,95 @@ func Register(runtimeManager manager.Manager, helmClient *helm.Client, logger lo
 		Watches(&rbacv1.RoleBinding{}, standardFieldHandler(manifestsFanOutName), builder.WithPredicates(manifestsFanOutCreated())).
 		Complete(projectController)
 }
+
+// projectPredicate passes the events of a project that the controller reconciles it on. A creation
+// passes, the listing of a start or of a change of leader among them: every project reconciles then, and
+// its release is upgraded where its hash is not the one the controller renders now, a release of an older
+// controller included. A start writes nothing into the projects to get there.
+func projectPredicate(logger logr.Logger) predicate.Predicate {
+	return predicate.Or(
+		predicate.AnnotationChangedPredicate{},
+		predicate.GenerationChangedPredicate{},
+		customPredicate[client.Object]{logger: logger},
+		predicate.Funcs{UpdateFunc: ownLabelsDrifted},
+	)
+}
+
+// templateProjectsHandler enqueues the projects of a template whose status.templateGeneration is not the
+// generation of the template: the ones that have not reconciled to its current spec. It reads the
+// projects from the cache and writes nothing, so a start or a change of leader, which sees every template
+// as created, costs no write; the projects reconcile there from their own listing in any case.
+//
+// The projects go at handler.LowPriority, as the listing of a start does: a template that many projects
+// use wakes a wave of upgrades, and a change a user makes to a project, at the priority of a change, goes
+// before it rather than wait for the whole wave.
+func templateProjectsHandler(reader client.Reader) handler.EventHandler {
+	return templateWaveHandler{reader: reader}
+}
+
+type templateWaveHandler struct {
+	reader client.Reader
+}
+
+func (h templateWaveHandler) Create(ctx context.Context, e event.CreateEvent, q workqueue.TypedRateLimitingInterface[reconcile.Request]) {
+	h.enqueue(ctx, e.Object, q)
+}
+
+func (h templateWaveHandler) Update(ctx context.Context, e event.UpdateEvent, q workqueue.TypedRateLimitingInterface[reconcile.Request]) {
+	h.enqueue(ctx, e.ObjectNew, q)
+}
+
+func (templateWaveHandler) Delete(context.Context, event.DeleteEvent, workqueue.TypedRateLimitingInterface[reconcile.Request]) {
+}
+
+func (templateWaveHandler) Generic(context.Context, event.GenericEvent, workqueue.TypedRateLimitingInterface[reconcile.Request]) {
+}
+
+// enqueue adds the projects of the template that have not reconciled to its generation, at
+// handler.LowPriority where the queue has priorities.
+func (h templateWaveHandler) enqueue(ctx context.Context, template client.Object, q workqueue.TypedRateLimitingInterface[reconcile.Request]) {
+	priorityQueue, prioritized := q.(priorityqueue.PriorityQueue[reconcile.Request])
+	for _, request := range staleTemplateProjects(ctx, h.reader, template) {
+		if prioritized {
+			priorityQueue.AddWithOpts(priorityqueue.AddOpts{Priority: ptr.To(handler.LowPriority)}, request)
+			continue
+		}
+		q.Add(request)
+	}
+}
+
+// staleTemplateProjects lists the projects of the template, by their template label, that have not
+// reconciled to its generation.
+func staleTemplateProjects(ctx context.Context, reader client.Reader, template client.Object) []reconcile.Request {
+	projects := new(v1alpha3.ProjectList)
+	if err := reader.List(ctx, projects, client.MatchingLabels{v1alpha3.ResourceLabelTemplate: template.GetName()}); err != nil {
+		return nil
+	}
+	var requests []reconcile.Request
+	for i := range projects.Items {
+		project := &projects.Items[i]
+		if project.Status.TemplateGeneration == template.GetGeneration() {
+			continue
+		}
+		requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKey{Name: project.Name}})
+	}
+	return requests
+}
+
+// templateChangePredicate passes a template that appears and one whose spec changed (its generation).
+type templateChangePredicate struct {
+	predicate.Funcs
+}
+
+func (templateChangePredicate) Create(event.CreateEvent) bool { return true }
+
+func (templateChangePredicate) Update(e event.UpdateEvent) bool {
+	return e.ObjectOld != nil && e.ObjectNew != nil && e.ObjectOld.GetGeneration() != e.ObjectNew.GetGeneration()
+}
+
+func (templateChangePredicate) Delete(event.DeleteEvent) bool { return false }
+
+func (templateChangePredicate) Generic(event.GenericEvent) bool { return false }
 
 // manifestsFanOutName is the name of the RoleBinding that the d8-manifests ProjectRoleBinding fans
 // out into every namespace of the project.
@@ -139,8 +233,14 @@ func manifestsFanOutCreated() predicate.Predicate {
 // mainNamespaceQuotaHandler wakes the project of the d8-project-quota ResourceQuota of its main
 // namespace.
 func mainNamespaceQuotaHandler() handler.EventHandler {
-	return handler.EnqueueRequestsFromMapFunc(func(_ context.Context, object client.Object) []reconcile.Request {
+	return quotaHandler(func(_ context.Context, object client.Object) []reconcile.Request {
 		return mainNamespaceQuotaRequests(object)
+	})
+}
+
+func projectQuotaStatusHandler() handler.EventHandler {
+	return quotaHandler(func(_ context.Context, object client.Object) []reconcile.Request {
+		return []reconcile.Request{{NamespacedName: client.ObjectKey{Name: object.GetName()}}}
 	})
 }
 
@@ -172,6 +272,15 @@ func standardFieldRequests(object client.Object, names ...string) []reconcile.Re
 		return nil
 	}
 	return []reconcile.Request{{NamespacedName: client.ObjectKey{Name: project}}}
+}
+
+// namespaceEventHandler is the handler of the namespace events of the project controller. The listing of a
+// start, and a resync, put the projects at handler.LowPriority as the listing of the projects does, and a
+// change of a namespace at 0. The handler adds by Add, which a priority queue takes at 0: every namespace of
+// the listing raised its project to 0, so the projects of the listing had no priority below a change, and a
+// project changed during the upgrades of a start waited for its turn in the order of the listing.
+func namespaceEventHandler() handler.EventHandler {
+	return handler.WithLowPriorityWhenUnchanged[client.Object, reconcile.Request](namespaceProjectHandler{})
 }
 
 // namespaceProjectHandler wakes the owning real project and the virtual project

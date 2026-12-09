@@ -166,3 +166,10 @@ func TestSetupLogging(t *testing.T) {
 		})
 	}
 }
+
+func TestManagerKeepsFIFOForControllersWithoutExplicitPriorities(t *testing.T) {
+	opts := newManagerOptions(nil, nil)
+	if opts.Controller.UsePriorityQueue == nil || *opts.Controller.UsePriorityQueue {
+		t.Fatal("controllers without explicit priorities must retain their FIFO queues")
+	}
+}

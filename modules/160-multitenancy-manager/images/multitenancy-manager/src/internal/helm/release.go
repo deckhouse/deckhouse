@@ -165,6 +165,7 @@ func deployedRevision(releases []*release.Release) *release.Release {
 // upgraded from the chart and the values, or from the native manifests: what the post-renderer
 // passes of their render, a kind the cluster does not serve left out as the upgrade leaves it out.
 // The post-renderer runs on a copy of the project, so the status the upgrade fills stays as it is.
+// firstInstall renders as a first install does, for the upgrade that finishes a cut-off one.
 func (c *Client) releaseChange(
 	project *v1alpha3.Project,
 	deployed *release.Release,

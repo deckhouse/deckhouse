@@ -119,7 +119,7 @@ func (m *Manager) handOverManifestObjects(ctx context.Context, project *v1alpha3
 
 	for _, key := range keys {
 		object := withReleaseOwnership(rendered[key], key.namespace, release)
-		err := m.client.Patch(ctx, object, client.Apply, client.FieldOwner(manifestsFieldManager), client.ForceOwnership)
+		err := m.client.Apply(ctx, client.ApplyConfigurationFromUnstructured(object), client.FieldOwner(manifestsFieldManager), client.ForceOwnership)
 		if err != nil {
 			return fmt.Errorf("hand the %s '%s/%s' of the manifests over to the release: %w", key.kind, key.namespace, key.name, err)
 		}
@@ -258,7 +258,7 @@ func (m *Manager) rollBackHandedObject(ctx context.Context, project *v1alpha3.Pr
 		delete(annotations, helm.ResourceAnnotationReleaseNamespace)
 		object.SetAnnotations(annotations)
 	}
-	if err := m.client.Patch(ctx, object, client.Apply, client.FieldOwner(manifestsFieldManager), client.ForceOwnership); err != nil {
+	if err := m.client.Apply(ctx, client.ApplyConfigurationFromUnstructured(object), client.FieldOwner(manifestsFieldManager), client.ForceOwnership); err != nil {
 		return false, fmt.Errorf("put the %s '%s/%s' back under manifests: %w", entry.Kind, entry.Namespace, entry.Name, err)
 	}
 	return true, nil

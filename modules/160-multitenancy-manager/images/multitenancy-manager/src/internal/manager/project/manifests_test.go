@@ -24,6 +24,8 @@ import (
 	"strings"
 	"testing"
 
+	"sigs.k8s.io/controller-runtime/pkg/handler"
+
 	"github.com/go-logr/logr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -83,7 +85,7 @@ func (f *fakeManifestsClients) For(user string) (client.Client, error) {
 		}
 		return f.refuse(verb, object)
 	}
-	return interceptor.NewClient(f.cluster, interceptor.Funcs{
+	return interceptor.NewClient(f.cluster, withApplyAsPatch(interceptor.Funcs{
 		Patch: func(ctx context.Context, c client.WithWatch, object client.Object, patch client.Patch, opts ...client.PatchOption) error {
 			options := new(client.PatchOptions)
 			options.ApplyOptions(opts)
@@ -106,7 +108,7 @@ func (f *fakeManifestsClients) For(user string) (client.Client, error) {
 			}
 			return c.Delete(ctx, object, opts...)
 		},
-	}), nil
+	})), nil
 }
 
 // verbs lists the calls of the verb, as "user kind namespace/name".
@@ -324,6 +326,8 @@ func TestHandle_AppliesManifestsAsTheUserOfTheProject(t *testing.T) {
 	assert.Equal(t, corev1.ConditionTrue, condition.Status)
 	assert.Equal(t, v1alpha3.ProjectStateDeployed, stored.Status.State)
 	assert.Equal(t, manifestsReapply, result.RequeueAfter, "the objects are put back after a while")
+	require.NotNil(t, result.Priority, "a periodic check must not inherit the first reconcile priority")
+	assert.Equal(t, handler.LowPriority, *result.Priority)
 
 	_, err = m.Handle(ctx, storedProject(t, c))
 	require.NoError(t, err)

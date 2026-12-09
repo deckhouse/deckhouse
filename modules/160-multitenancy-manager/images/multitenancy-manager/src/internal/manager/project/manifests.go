@@ -302,7 +302,7 @@ func (m *Manager) reconcileManifests(ctx context.Context, project *v1alpha3.Proj
 				continue
 			}
 		}
-		err := actor.Patch(ctx, object.DeepCopy(), client.Apply, client.FieldOwner(manifestsFieldManager), client.ForceOwnership)
+		err := actor.Apply(ctx, client.ApplyConfigurationFromUnstructured(object.DeepCopy()), client.FieldOwner(manifestsFieldManager), client.ForceOwnership)
 		if err != nil {
 			refusals = append(refusals, refusalOf(object, err))
 			continue

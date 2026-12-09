@@ -19,8 +19,10 @@ package project
 import (
 	"context"
 	"fmt"
+	"maps"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/util/retry"
@@ -129,6 +131,13 @@ func (m *Manager) ensureProject(ctx context.Context, project *v1alpha3.Project) 
 				if err = m.client.Get(ctx, client.ObjectKey{Name: project.Name}, existingProject); err != nil {
 					return fmt.Errorf("get the '%s' project: %w", project.Name, err)
 				}
+				// every start of the controller ensures the virtual projects: one that is as it should be
+				// is not written
+				if equality.Semantic.DeepEqual(existingProject.Spec, project.Spec) &&
+					maps.Equal(existingProject.Labels, project.Labels) &&
+					maps.Equal(existingProject.Annotations, project.Annotations) {
+					return nil
+				}
 
 				existingProject.Spec = project.Spec
 				existingProject.Labels = project.Labels
@@ -168,6 +177,11 @@ func (m *Manager) projectTemplateByName(ctx context.Context, name string) (*v1al
 	return template, nil
 }
 
+// updateProjectStatus writes the status of the project unless the stored one is the same. Every pass clears
+// the conditions and sets them again at the current time, so a condition that keeps its status keeps the
+// lastTransitionTime of the stored one, and its lastProbeTime too when its message is the same (see
+// keepConditionTimes): a pass that finds the project as it was, such as the one of every project after a
+// start of the controller, writes nothing.
 func (m *Manager) updateProjectStatus(ctx context.Context, project *v1alpha3.Project) error {
 	return retry.OnError(retry.DefaultRetry, apierrors.IsServiceUnavailable, func() error {
 		return retry.RetryOnConflict(retry.DefaultRetry, func() error {
@@ -176,6 +190,10 @@ func (m *Manager) updateProjectStatus(ctx context.Context, project *v1alpha3.Pro
 				return fmt.Errorf("get the '%s' project: %w", project.Name, err)
 			}
 
+			keepConditionTimes(project.Status.Conditions, existingProject.Status.Conditions)
+			if equality.Semantic.DeepEqual(existingProject.Status, project.Status) {
+				return nil
+			}
 			existingProject.Status = project.Status
 
 			return m.client.Status().Update(ctx, existingProject)
@@ -183,15 +201,39 @@ func (m *Manager) updateProjectStatus(ctx context.Context, project *v1alpha3.Pro
 	})
 }
 
+// keepConditionTimes gives every condition that has the status of the stored condition of its type the
+// lastTransitionTime of the stored one, as meta.SetStatusCondition does for metav1.Condition: the time
+// says when the status last changed. A condition whose message is the same as well keeps the lastProbeTime
+// of the stored one too, so that the probe time alone does not make a write; it moves when the condition
+// changes.
+func keepConditionTimes(conditions, stored []v1alpha3.Condition) {
+	for i := range conditions {
+		for _, old := range stored {
+			if old.Type != conditions[i].Type {
+				continue
+			}
+			if old.Status == conditions[i].Status {
+				conditions[i].LastTransitionTime = old.LastTransitionTime
+				if old.Message == conditions[i].Message {
+					conditions[i].LastProbeTime = old.LastProbeTime
+				}
+			}
+			break
+		}
+	}
+}
+
 // prepareProject sets the template and project labels and the finalizer. The project label carries the
 // project's own name, the same key every namespace of the project carries, so a
-// ClusterResourceGrantPolicy can select a project by name through its projectSelector.
+// ClusterResourceGrantPolicy can select a project by name through its projectSelector. A project that
+// already has them is not written.
 func (m *Manager) prepareProject(ctx context.Context, project *v1alpha3.Project) error {
 	return retry.OnError(retry.DefaultRetry, apierrors.IsServiceUnavailable, func() error {
 		return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 			if err := m.client.Get(ctx, client.ObjectKey{Name: project.Name}, project); err != nil {
 				return fmt.Errorf("get the '%s' project: %w", project.Name, err)
 			}
+			stored := project.ObjectMeta.DeepCopy()
 
 			if len(project.Labels) == 0 {
 				project.Labels = make(map[string]string, 1)
@@ -215,6 +257,9 @@ func (m *Manager) prepareProject(ctx context.Context, project *v1alpha3.Project)
 				controllerutil.AddFinalizer(project, v1alpha3.ProjectFinalizer)
 			}
 
+			if equality.Semantic.DeepEqual(*stored, project.ObjectMeta) {
+				return nil
+			}
 			return m.client.Update(ctx, project)
 		})
 	})

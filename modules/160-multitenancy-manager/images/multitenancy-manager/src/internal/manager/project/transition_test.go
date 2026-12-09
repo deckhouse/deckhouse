@@ -41,7 +41,6 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"controller/apis/deckhouse.io/v1alpha1"
@@ -70,7 +69,10 @@ func newTransitionManagerWith(t *testing.T, funcs interceptor.Funcs, objs ...cli
 	}
 	scheme.AddKnownTypeWithName(authorizationRuleGVK, &unstructured.Unstructured{})
 	scheme.AddKnownTypeWithName(authorizationRuleGVK.GroupVersion().WithKind("AuthorizationRuleList"), &unstructured.UnstructuredList{})
-	c := fake.NewClientBuilder().WithScheme(scheme).WithRESTMapper(testRESTMapper(scheme)).WithObjects(objs...).
+	if funcs.Patch != nil {
+		funcs = withApplyAsPatch(funcs)
+	}
+	c := ownershipFixture(scheme).WithRESTMapper(testRESTMapper(scheme)).WithObjects(objs...).
 		WithStatusSubresource(&v1alpha3.Project{}, &v1alpha3.ProjectRoleBinding{}, &corev1.ResourceQuota{}).
 		WithInterceptorFuncs(funcs).Build()
 	return New(c, nil, logr.Discard()), c
