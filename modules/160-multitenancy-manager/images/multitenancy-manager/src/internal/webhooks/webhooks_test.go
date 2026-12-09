@@ -875,3 +875,40 @@ func TestDefaults_CoerceKeepsAnExplicitlyEmptyClass(t *testing.T) {
 		t.Fatalf("a claim without the field must get the project default, got %v", patches)
 	}
 }
+
+func TestIsGranted_UpdateChecksNewlyApplicableField(t *testing.T) {
+	ref := lbRef(v1alpha1.DefaultingNone)
+	ref.Spec.FieldPaths = append(ref.Spec.FieldPaths, v1alpha1.FieldPath{
+		Path:  "$.metadata.annotations.pool",
+		Match: &v1alpha1.MatchPredicate{FieldPath: "$.spec.type", Equals: "LoadBalancer"},
+	})
+	ref.Spec.FieldPaths[0].Match = &v1alpha1.MatchPredicate{FieldPath: "$.spec.loadBalancerClass"}
+	v := isGranted(t, projectNS("proj", nil), lbDef(v1alpha1.AvailabilityNone), ref)
+	old := []byte(`{"spec":{"type":"LoadBalancer","loadBalancerClass":"internal"},"metadata":{"annotations":{"pool":"public"}}}`)
+	next := []byte(`{"spec":{"type":"LoadBalancer"},"metadata":{"annotations":{"pool":"public"}}}`)
+	if resp := serve(t, v, "/is-granted", review(admissionv1.Update, svcGVR, svcGVK, "proj", "s", next, old)); resp.Allowed {
+		t.Fatal("activating a previously ignored pool must check its grant")
+	}
+	if resp := serve(t, v, "/is-granted", review(admissionv1.Update, svcGVR, svcGVK, "proj", "s", next, next)); !resp.Allowed {
+		t.Fatalf("the existing effective pool must remain usable: %v", resp.Result)
+	}
+}
+
+func TestIsGranted_UpdateChecksNewlyApplicableMissingName(t *testing.T) {
+	ref := lbRef(v1alpha1.DefaultingNone)
+	fp := &ref.Spec.FieldPaths[0]
+	fp.MissingPath = "$[?@ == 'Service' && !$.spec.loadBalancerClass]"
+	fp.MissingName = "public"
+	v := isGranted(t, projectNS("proj", nil), lbDef(v1alpha1.AvailabilityNone), ref)
+
+	old := []byte(`{"kind":"Service","spec":{"type":"ClusterIP"}}`)
+	next := []byte(`{"kind":"Service","spec":{"type":"LoadBalancer"}}`)
+	resp := serve(t, v, "/is-granted", review(admissionv1.Update, svcGVR, svcGVK, "proj", "s", next, old))
+	if resp.Allowed || resp.Result == nil || !strings.Contains(resp.Result.Message, `"public"`) {
+		t.Fatalf("activating an unavailable implicit class must deny the update and name the class: %+v", resp)
+	}
+	resp = serve(t, v, "/is-granted", review(admissionv1.Update, svcGVR, svcGVK, "proj", "s", next, next))
+	if !resp.Allowed {
+		t.Fatalf("keeping the existing implicit class must remain allowed: %v", resp.Result)
+	}
+}

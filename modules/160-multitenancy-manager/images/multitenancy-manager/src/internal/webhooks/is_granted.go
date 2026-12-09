@@ -206,10 +206,24 @@ func (v *IsGrantedValidator) decide(ctx context.Context, req *admissionv1.Admiss
 			continue
 		}
 
-		// A missingPath that cannot be evaluated skips that check only, by the same rule as the path.
+		// On UPDATE, a value previously hidden by a match guard is a new reference.
+		// Resolve the old object's effective entry before comparing names or missing places.
+		oldIdx := -1
+		if oldObj != nil {
+			oldIdx, err = engine.ApplicableFieldPathIndex(v.factory, fieldPaths, group, version, resourcePlural, oldObj)
+			if err != nil {
+				oldIdx = -1
+			}
+		}
+
+		// Compare missing places only within the same applicable entry.
+		var oldMissingObj map[string]any
+		if oldIdx == idx {
+			oldMissingObj = oldObj
+		}
 		missing := 0
 		if fp.MissingPath != "" {
-			if missing, err = engine.AddedMissing(v.factory, obj, oldObj, fp.MissingPath); err != nil {
+			if missing, err = engine.AddedMissing(v.factory, obj, oldMissingObj, fp.MissingPath); err != nil {
 				log.Error(err, "skipping missingPath: it cannot be evaluated",
 					"reference", mr.Reference.Name, "fieldPathIndex", idx, "missingPath", fp.MissingPath)
 				missing = 0
@@ -218,8 +232,8 @@ func (v *IsGrantedValidator) decide(ctx context.Context, req *admissionv1.Admiss
 
 		// Grandfather values already present in the old object on UPDATE.
 		old := map[string]struct{}{}
-		if oldObj != nil && len(names) > 0 {
-			if oldVals, err := engine.StringValuesAt(v.factory, oldObj, fp.Path); err == nil {
+		if oldIdx >= 0 && len(names) > 0 {
+			if oldVals, err := engine.StringValuesAt(v.factory, oldObj, fieldPaths[oldIdx].Path); err == nil {
 				for _, n := range oldVals {
 					old[n] = struct{}{}
 				}
