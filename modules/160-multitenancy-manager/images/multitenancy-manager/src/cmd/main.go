@@ -83,6 +83,7 @@ import (
 	clusterprojectrolebindingwebhook "controller/internal/webhook/clusterprojectrolebinding"
 	grantableclusterresourcedefinitionwebhook "controller/internal/webhook/grantableclusterresourcedefinition"
 	grantableclusterresourcereferencewebhook "controller/internal/webhook/grantableclusterresourcereference"
+	namespacewebhook "controller/internal/webhook/namespace"
 	projectwebhook "controller/internal/webhook/project"
 	projectnamespacewebhook "controller/internal/webhook/projectnamespace"
 	projectrolebindingwebhook "controller/internal/webhook/projectrolebinding"
@@ -270,6 +271,11 @@ func main() {
 	projectwebhook.RegisterDelete(runtimeManager)
 	// register the webhook that records who created a project and who changed it last
 	projectwebhook.RegisterAuthors(runtimeManager)
+
+	// register the webhook that keeps the adopted-namespace-uid annotation through a replace of a project
+	projectwebhook.RegisterAdoptedNamespace(runtimeManager)
+	// register the webhook that keeps the module keys of a project namespace through a replace
+	namespacewebhook.Register(runtimeManager)
 
 	// register template webhook
 	templatewebhook.Register(runtimeManager, serviceAccount)

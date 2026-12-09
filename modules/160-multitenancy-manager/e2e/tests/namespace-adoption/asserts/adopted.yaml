@@ -15,6 +15,10 @@ metadata:
     heritage: multitenancy-manager
     projects.deckhouse.io/project: e2e-mtm-adopt-plain
     projects.deckhouse.io/project-template: simple
+    projects.deckhouse.io/adopted: "true"
+    projects.deckhouse.io/namespace-outside-release: "true"
+  annotations:
+    helm.sh/resource-policy: keep
     # a label of the namespace's own stays on it
     e2e-mtm/origin: kubectl
 ---
@@ -40,4 +44,27 @@ metadata:
     heritage: multitenancy-manager
     projects.deckhouse.io/project: e2e-mtm-adopt-mon
     projects.deckhouse.io/project-template: default
+    projects.deckhouse.io/adopted: "true"
+    projects.deckhouse.io/namespace-outside-release: "true"
     extended-monitoring.deckhouse.io/enabled: "true"
+---
+apiVersion: deckhouse.io/v1alpha3
+kind: Project
+metadata:
+  name: e2e-mtm-adopt-pulumi
+spec:
+  projectTemplateName: simple
+status:
+  state: Deployed
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: e2e-mtm-adopt-pulumi
+  labels:
+    heritage: multitenancy-manager
+    projects.deckhouse.io/project: e2e-mtm-adopt-pulumi
+    projects.deckhouse.io/adopted: "true"
+    projects.deckhouse.io/namespace-outside-release: "true"
+    # the namespace stays out of the release of the project: the label of its creator stays on it
+    app.kubernetes.io/managed-by: pulumi

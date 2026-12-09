@@ -76,6 +76,28 @@ const (
 	ProjectAnnotationCreatedBy      = "projects.deckhouse.io/created-by"
 	ProjectAnnotationLastModifiedBy = "projects.deckhouse.io/last-modified-by"
 
+	// ProjectAnnotationAdoptedNamespaceUID holds the UID of the main namespace of a project the
+	// controller made for a namespace that already existed. Only the controller sets and changes the
+	// annotation; it is never removed.
+	ProjectAnnotationAdoptedNamespaceUID = "projects.deckhouse.io/adopted-namespace-uid"
+
+	// NamespaceLabelAdopted marks the main namespace of a project that has the
+	// ProjectAnnotationAdoptedNamespaceUID annotation.
+	NamespaceLabelAdopted = "projects.deckhouse.io/adopted"
+
+	// ProjectAnnotationNamespaceOutsideRelease marks a project whose main namespace stays out of its
+	// Helm release: the controller applies the labels and annotations of the project to the namespace
+	// itself, and leaves the Helm ownership metadata on it to whoever created it. The controller sets it
+	// only while the project has no release -- on a project it makes for an existing namespace, and on a
+	// new project before its first install -- so the release of a project made before never loses the
+	// namespace. Nobody else sets, changes or removes it, and it is never removed.
+	ProjectAnnotationNamespaceOutsideRelease = "projects.deckhouse.io/namespace-outside-release"
+
+	// NamespaceLabelOutsideRelease marks the main namespace of a project with the
+	// ProjectAnnotationNamespaceOutsideRelease annotation. The admission policies of the module read it
+	// on the namespace, where they cannot read the Project.
+	NamespaceLabelOutsideRelease = "projects.deckhouse.io/namespace-outside-release"
+
 	ProjectFinalizer = "projects.deckhouse.io/project-exists"
 
 	ProjectLabelVirtualProject = "projects.deckhouse.io/virtual-project"
@@ -420,6 +442,18 @@ func (p *Project) IsVirtual() bool {
 		return true
 	}
 	return p.Labels[ProjectLabelVirtualProject] == "true" && IsVirtualProjectName(p.Name)
+}
+
+// NamespaceOutsideRelease reports whether the main namespace of the project stays out of its Helm
+// release (ProjectAnnotationNamespaceOutsideRelease).
+func (p *Project) NamespaceOutsideRelease() bool {
+	return p.Annotations[ProjectAnnotationNamespaceOutsideRelease] == "true"
+}
+
+// Adopted reports whether the controller made the project for a namespace that already existed.
+func (p *Project) Adopted() bool {
+	_, ok := p.Annotations[ProjectAnnotationAdoptedNamespaceUID]
+	return ok
 }
 
 // IsVirtualProjectName reports whether the name is one of the platform's virtual projects. A namespace

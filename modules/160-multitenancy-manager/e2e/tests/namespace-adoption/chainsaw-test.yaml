@@ -14,8 +14,8 @@ spec:
     - description: Show the adopted projects and namespaces on failure
       script:
         content: |
-          kubectl get projects e2e-mtm-adopt-plain e2e-mtm-adopt-mon -o yaml || true
-          kubectl get ns e2e-mtm-adopt-plain e2e-mtm-adopt-mon --show-labels || true
+          kubectl get projects e2e-mtm-adopt-plain e2e-mtm-adopt-mon e2e-mtm-adopt-pulumi -o yaml || true
+          kubectl get ns e2e-mtm-adopt-plain e2e-mtm-adopt-mon e2e-mtm-adopt-pulumi --show-labels || true
           kubectl get validatingadmissionpolicies d8-multitenancy-manager-namespace-creation || true
           kubectl get moduleconfig multitenancy-manager -o yaml || true
     - description: Show the multitenancy-manager controller logs on failure
@@ -52,6 +52,14 @@ spec:
                 labels:
                   extended-monitoring.deckhouse.io/enabled: "true"
               YAML
+              kubectl create -f - <<'YAML'
+              apiVersion: v1
+              kind: Namespace
+              metadata:
+                name: e2e-mtm-adopt-pulumi
+                labels:
+                  app.kubernetes.io/managed-by: pulumi
+              YAML
         - description: >-
             Assert both namespaces are adopted: simple for the plain one, default with the parameters
             of its current state for the labelled one
@@ -66,6 +74,52 @@ spec:
               metadata:
                 name: isolated
                 namespace: e2e-mtm-adopt-mon
+        - description: >-
+            Assert the creator of an adopted namespace may still change its Helm ownership metadata,
+            while a label of the module stays the controller's
+          script:
+            shell: bash
+            shellArgs: ["-c"]
+            content: |
+              set -euo pipefail
+              kubectl label namespace e2e-mtm-adopt-pulumi app.kubernetes.io/managed-by=pulumi-next --overwrite --dry-run=server \
+                --as e2e-mtm-cluster-admin --as-group system:masters
+              kubectl annotate namespace e2e-mtm-adopt-pulumi meta.helm.sh/release-name=chart meta.helm.sh/release-namespace=ops --dry-run=server \
+                --as e2e-mtm-cluster-admin --as-group system:masters
+              # The mutating webhook puts each label back and warns: the request goes through, the label stays.
+              for label in projects.deckhouse.io/adopted projects.deckhouse.io/namespace-outside-release; do
+                out="$(kubectl label namespace e2e-mtm-adopt-pulumi "$label-" --dry-run=server -o json \
+                  --as e2e-mtm-cluster-admin --as-group system:masters 2>"/tmp/e2e-mtm-adopted-warning")"
+                [ "$(jq -r --arg k "$label" '.metadata.labels[$k] // ""' <<<"$out")" = "true" ] \
+                  || { echo "the $label label was removed: $out"; exit 1; }
+                grep -q "$label is managed by multitenancy-manager; the change was dropped" /tmp/e2e-mtm-adopted-warning \
+                  || { echo "no warning about the $label label:"; cat /tmp/e2e-mtm-adopted-warning; exit 1; }
+              done
+        - description: >-
+            Assert a replace of the whole namespace or the whole Project, without the keys the module
+            set, goes through and keeps those keys: the mutating webhooks put them back
+          script:
+            shell: bash
+            shellArgs: ["-c"]
+            content: |
+              set -euo pipefail
+              ns="$(kubectl get namespace e2e-mtm-adopt-pulumi -o json \
+                | jq 'del(.metadata.labels, .metadata.annotations, .metadata.managedFields)' \
+                | kubectl replace --dry-run=server -o json -f - --as e2e-mtm-cluster-admin --as-group system:masters)"
+              for key in heritage projects.deckhouse.io/project projects.deckhouse.io/adopted projects.deckhouse.io/namespace-outside-release; do
+                [ "$(jq -r --arg k "$key" '.metadata.labels[$k] // ""' <<<"$ns")" != "" ] || { echo "the replace lost the $key label: $ns"; exit 1; }
+              done
+              uid="$(kubectl get project e2e-mtm-adopt-pulumi -o jsonpath='{.metadata.annotations.projects\.deckhouse\.io/adopted-namespace-uid}')"
+              [ -n "$uid" ] || { echo "the adopted project has no adopted-namespace-uid annotation"; exit 1; }
+              project="$(kubectl get project e2e-mtm-adopt-pulumi -o json \
+                | jq 'del(.metadata.annotations["projects.deckhouse.io/adopted-namespace-uid"], .metadata.annotations["projects.deckhouse.io/namespace-outside-release"], .metadata.managedFields)' \
+                | kubectl replace --dry-run=server -o json -f - --as e2e-mtm-cluster-admin --as-group system:masters)"
+              [ "$(jq -r '.metadata.annotations["projects.deckhouse.io/adopted-namespace-uid"] // ""' <<<"$project")" = "$uid" ] \
+                || { echo "the replace lost the adopted-namespace-uid annotation: $project"; exit 1; }
+              # A Project manifest written without the mark (Argo CD with Replace=true) keeps the namespace
+              # out of the release all the same.
+              [ "$(jq -r '.metadata.annotations["projects.deckhouse.io/namespace-outside-release"] // ""' <<<"$project")" = "true" ] \
+                || { echo "the replace lost the namespace-outside-release annotation: $project"; exit 1; }
         - description: Assert the namespace of the project cannot be deleted directly, even by system:masters
           script:
             bindings:
@@ -83,10 +137,10 @@ spec:
             timeout: 8m
             content: |
               set -e
-              kubectl delete project e2e-mtm-adopt-plain e2e-mtm-adopt-mon --ignore-not-found --wait=true --timeout=6m
+              kubectl delete project e2e-mtm-adopt-plain e2e-mtm-adopt-mon e2e-mtm-adopt-pulumi --ignore-not-found --wait=true --timeout=6m
               # A namespace that was never adopted has no Project and is deleted directly.
-              kubectl delete namespace e2e-mtm-adopt-plain e2e-mtm-adopt-mon --ignore-not-found --wait=false
-              for ns in e2e-mtm-adopt-plain e2e-mtm-adopt-mon; do
+              kubectl delete namespace e2e-mtm-adopt-plain e2e-mtm-adopt-mon e2e-mtm-adopt-pulumi --ignore-not-found --wait=false
+              for ns in e2e-mtm-adopt-plain e2e-mtm-adopt-mon e2e-mtm-adopt-pulumi; do
                 kubectl wait --for=delete "namespace/${ns}" --timeout=2m 2>/dev/null || true
               done
 

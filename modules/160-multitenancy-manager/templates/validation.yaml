@@ -19,6 +19,18 @@ spec:
         operations:  ["CREATE", "UPDATE", "DELETE"]
         resources:   ["*"]
         scope: "*"
+      # A rule on "*" does not match a subresource. The finalize and status subresources of a Namespace
+      # write its metadata as well -- the API server keeps only the status, or the spec, of the stored
+      # namespace -- so through them a user allowed to update a subresource but not the namespace would
+      # change the keys of the module, and through finalize take the kubernetes finalizer off, after which
+      # the deletion of the namespace no longer removes what runs in it. The rules below hold them as an
+      # update of the namespace. The namespace controller of kube-controller-manager, which finalizes a
+      # namespace that is being deleted, is excluded below.
+      - apiGroups:   [""]
+        apiVersions: ["v1"]
+        operations:  ["UPDATE"]
+        resources:   ["namespaces/finalize", "namespaces/status"]
+        scope: "*"
   matchConditions:
     # Only cluster components are excluded, and deliberately so: a template-owned object belongs to
     # the project controller alone, and cluster administrators are not exempt either -- to change
@@ -42,7 +54,7 @@ spec:
     # budget, and a fixed list is what a reader of the denial needs anyway. The Go side of the list is
     # naming.ManagedNamespaceLabels/ManagedNamespaceAnnotations; a test keeps the two identical.
     - name: managedLabels
-      expression: '["heritage", "app.kubernetes.io/managed-by", "kubernetes.io/metadata.name", "projects.deckhouse.io/project", "projects.deckhouse.io/project-template", "projects.deckhouse.io/project-namespace", "projects.deckhouse.io/namespace-role", "projects.deckhouse.io/quota", "quota.projects.deckhouse.io/vm", "quota.projects.deckhouse.io/lb", "multitenancy.deckhouse.io/project-managed-by-namespace", "security.deckhouse.io/pod-policy", "extended-monitoring.deckhouse.io/enabled", "security-scanning.deckhouse.io/enabled"]'
+      expression: '["heritage", "app.kubernetes.io/managed-by", "kubernetes.io/metadata.name", "projects.deckhouse.io/project", "projects.deckhouse.io/project-template", "projects.deckhouse.io/project-namespace", "projects.deckhouse.io/namespace-role", "projects.deckhouse.io/quota", "projects.deckhouse.io/adopted", "projects.deckhouse.io/namespace-outside-release", "quota.projects.deckhouse.io/vm", "quota.projects.deckhouse.io/lb", "multitenancy.deckhouse.io/project-managed-by-namespace", "security.deckhouse.io/pod-policy", "extended-monitoring.deckhouse.io/enabled", "security-scanning.deckhouse.io/enabled"]'
     - name: managedAnnotations
       expression: '["meta.helm.sh/release-name", "meta.helm.sh/release-namespace", "scheduler.alpha.kubernetes.io/node-selector", "scheduler.alpha.kubernetes.io/defaultTolerations", "projects.deckhouse.io/template-labels"]'
     - name: isNamespaceUpdate
@@ -55,11 +67,12 @@ spec:
       expression: 'oldObject != null && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}'
     - name: newAnnotations
       expression: 'object != null && has(object.metadata.annotations) ? object.metadata.annotations : {}'
+    {{- include "mtm.outside_release_namespace_variables" . | nindent 4 }}
     # A managed key is untouched when it is present on both sides with the same value or absent on both.
     - name: managedLabelsUntouched
-      expression: 'variables.managedLabels.all(k, (k in variables.oldLabels) == (k in variables.newLabels) && (!(k in variables.oldLabels) || variables.oldLabels[k] == variables.newLabels[k]))'
+      expression: 'variables.ownedLabels.all(k, (k in variables.oldLabels) == (k in variables.newLabels) && (!(k in variables.oldLabels) || variables.oldLabels[k] == variables.newLabels[k]))'
     - name: managedAnnotationsUntouched
-      expression: 'variables.managedAnnotations.all(k, (k in variables.oldAnnotations) == (k in variables.newAnnotations) && (!(k in variables.oldAnnotations) || variables.oldAnnotations[k] == variables.newAnnotations[k]))'
+      expression: 'variables.ownedAnnotations.all(k, (k in variables.oldAnnotations) == (k in variables.newAnnotations) && (!(k in variables.oldAnnotations) || variables.oldAnnotations[k] == variables.newAnnotations[k]))'
     # The namespace itself (spec.finalizers), its finalizers and its ownerReferences stay the
     # controller's: a user may relabel a project namespace, not reshape it. The Project of an adopted
     # namespace carries the ownerReferences of the namespace, so an owner added here would let the
@@ -267,6 +280,12 @@ spec:
         apiVersions: ["v1"]
         operations:  ["CREATE", "UPDATE"]
         resources:   ["namespaces"]
+      # The finalize and status subresources write the metadata of the namespace too (see the policy
+      # above).
+      - apiGroups:   [""]
+        apiVersions: ["v1"]
+        operations:  ["UPDATE"]
+        resources:   ["namespaces/finalize", "namespaces/status"]
   matchConditions:
     - name: 'exclude-owners'
       expression: '!(request.userInfo.username in ["system:serviceaccount:d8-multitenancy-manager:multitenancy-manager", "system:serviceaccount:d8-system:deckhouse"])'
@@ -287,7 +306,7 @@ spec:
     # a namespace the module owned before the request. Same lists as above; the Go side is
     # naming.ManagedNamespaceLabels/ManagedNamespaceAnnotations and a test keeps every copy identical.
     - name: managedLabels
-      expression: '["heritage", "app.kubernetes.io/managed-by", "kubernetes.io/metadata.name", "projects.deckhouse.io/project", "projects.deckhouse.io/project-template", "projects.deckhouse.io/project-namespace", "projects.deckhouse.io/namespace-role", "projects.deckhouse.io/quota", "quota.projects.deckhouse.io/vm", "quota.projects.deckhouse.io/lb", "multitenancy.deckhouse.io/project-managed-by-namespace", "security.deckhouse.io/pod-policy", "extended-monitoring.deckhouse.io/enabled", "security-scanning.deckhouse.io/enabled"]'
+      expression: '["heritage", "app.kubernetes.io/managed-by", "kubernetes.io/metadata.name", "projects.deckhouse.io/project", "projects.deckhouse.io/project-template", "projects.deckhouse.io/project-namespace", "projects.deckhouse.io/namespace-role", "projects.deckhouse.io/quota", "projects.deckhouse.io/adopted", "projects.deckhouse.io/namespace-outside-release", "quota.projects.deckhouse.io/vm", "quota.projects.deckhouse.io/lb", "multitenancy.deckhouse.io/project-managed-by-namespace", "security.deckhouse.io/pod-policy", "extended-monitoring.deckhouse.io/enabled", "security-scanning.deckhouse.io/enabled"]'
     - name: managedAnnotations
       expression: '["meta.helm.sh/release-name", "meta.helm.sh/release-namespace", "scheduler.alpha.kubernetes.io/node-selector", "scheduler.alpha.kubernetes.io/defaultTolerations", "projects.deckhouse.io/template-labels"]'
     - name: oldLabels
@@ -298,11 +317,29 @@ spec:
       expression: 'oldObject != null && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}'
     - name: newAnnotations
       expression: 'has(object.metadata.annotations) ? object.metadata.annotations : {}'
+    {{- include "mtm.outside_release_namespace_variables" . | nindent 4 }}
     - name: wasModuleOwned
       expression: 'oldObject != null && "heritage" in variables.oldLabels && variables.oldLabels["heritage"] == "multitenancy-manager"'
     - name: managedKeysUntouched
-      expression: 'variables.managedLabels.all(k, (k in variables.oldLabels) == (k in variables.newLabels) && (!(k in variables.oldLabels) || variables.oldLabels[k] == variables.newLabels[k])) && variables.managedAnnotations.all(k, (k in variables.oldAnnotations) == (k in variables.newAnnotations) && (!(k in variables.oldAnnotations) || variables.oldAnnotations[k] == variables.newAnnotations[k]))'
+      expression: 'variables.ownedLabels.all(k, (k in variables.oldLabels) == (k in variables.newLabels) && (!(k in variables.oldLabels) || variables.oldLabels[k] == variables.newLabels[k])) && variables.ownedAnnotations.all(k, (k in variables.oldAnnotations) == (k in variables.newAnnotations) && (!(k in variables.oldAnnotations) || variables.oldAnnotations[k] == variables.newAnnotations[k]))'
+    - name: markLabelsUntouched
+      expression: '["projects.deckhouse.io/adopted", "projects.deckhouse.io/namespace-outside-release"].all(k, (k in variables.oldLabels) == (k in variables.newLabels) && (!(k in variables.oldLabels) || variables.oldLabels[k] == variables.newLabels[k]))'
+    # The controller keeps helm.sh/resource-policy: keep on the main namespace of a project that stays
+    # out of its release: a Helm upgrade, rollback or uninstall of the release by an older controller,
+    # during a rollout, would delete the namespace without it. Adding the annotation is anyone's
+    # business; taking it off or changing it on such a namespace is not. Other namespaces, the
+    # additional ones of a project and those of a project whose release holds its main namespace, are
+    # left as they were: a chart may take its own keep off.
+    - name: keepUntouched
+      expression: '!("helm.sh/resource-policy" in variables.oldAnnotations) || variables.oldAnnotations["helm.sh/resource-policy"] != "keep" || ("helm.sh/resource-policy" in variables.newAnnotations && variables.newAnnotations["helm.sh/resource-policy"] == "keep")'
   validations:
+    # The outside-release label tells the admission policies that the Helm ownership metadata of the
+    # namespace is not the project's, and the adopted label marks the namespace a project was made for;
+    # only the controller sets them, a CREATE included, and nobody removes them, so they cannot be put
+    # on a namespace to free that metadata.
+    - expression: 'variables.markLabelsUntouched'
+      reason: Forbidden
+      message: 'The projects.deckhouse.io/adopted and projects.deckhouse.io/namespace-outside-release labels are set by the multitenancy-manager controller on the main namespace of a project; they cannot be set, changed or removed by hand.'
     # Setting the label where there was none, or changing its value, is the controller's alone, an
     # empty value included: it names no project, but a selector on the key (Exists) still matches it.
     # Removing it from a namespace the module does not own is not refused: an orphan namespace that
@@ -310,6 +347,11 @@ spec:
     - expression: '!variables.hasNewOwner || (variables.hasOldOwner && variables.newOwner == variables.oldOwner)'
       reason: Forbidden
       messageExpression: '''The projects.deckhouse.io/project label is set by the multitenancy-manager controller when it creates or adopts a namespace; it cannot be set to "'' + variables.newOwner + ''" by hand. Create a Project, or a ProjectNamespace inside one, instead.'''
+    # Keyed on the outside-release label and the project label rather than on heritage: a template may
+    # render the main namespace without heritage (projects.deckhouse.io/skip-heritage-label, unmanaged).
+    - expression: '!variables.outsideRelease || variables.oldOwner == "" || variables.keepUntouched'
+      reason: Forbidden
+      messageExpression: '''The namespace belongs to the '' + variables.oldOwner + '' Project. Its helm.sh/resource-policy=keep annotation keeps a Helm release of the project from deleting the namespace and cannot be removed or changed.'''
     # On a namespace the module owned before this request, the keys the module sets stay as they are.
     - expression: '!variables.wasModuleOwned || variables.managedKeysUntouched'
       reason: Forbidden

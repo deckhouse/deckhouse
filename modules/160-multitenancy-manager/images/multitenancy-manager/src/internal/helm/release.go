@@ -173,6 +173,7 @@ func (c *Client) releaseChange(
 	manifests string,
 	frozen string,
 	versions map[string]struct{},
+	firstInstall bool,
 ) (ReleaseChange, error) {
 	summary, err := newProjectRelease(deployed)
 	if err != nil {
@@ -185,7 +186,7 @@ func (c *Client) releaseChange(
 			return ReleaseChange{}, err
 		}
 	}
-	post := newPostRenderer(project.DeepCopy(), versions, c.logger, false)
+	post := newPostRenderer(project.DeepCopy(), versions, c.logger, firstInstall)
 	post.manifests = manifests
 	post.frozen = frozen
 	out, err := post.Run(bytes.NewBufferString(rendered))

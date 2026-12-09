@@ -53,11 +53,8 @@ var _ = Describe("Module :: multitenancy-manager :: helm template :: project aut
 
 	It("records the authors of a project through a mutating webhook that people go through and the platform does not", func() {
 		Expect(hec.RenderError).ShouldNot(HaveOccurred())
-		webhooks := hec.KubernetesGlobalResource("MutatingWebhookConfiguration", "d8-multitenancy-manager-webhook").Field("webhooks").Array()
-		Expect(webhooks).To(HaveLen(1))
-		webhook := webhooks[0]
+		webhook := mutatingWebhook(hec, "project-authors.multitenancy-webhook.deckhouse.io")
 
-		Expect(webhook.Get("name").String()).To(Equal("project-authors.multitenancy-webhook.deckhouse.io"))
 		Expect(webhook.Get("rules.0.apiGroups").String()).To(MatchJSON(`["deckhouse.io"]`))
 		Expect(webhook.Get("rules.0.apiVersions").String()).To(MatchJSON(`["v1alpha3"]`))
 		Expect(webhook.Get("rules.0.resources").String()).To(MatchJSON(`["projects"]`), "the status is written by the controller alone")

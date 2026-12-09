@@ -260,7 +260,16 @@ func (namespaceWatchPredicate) Update(e event.UpdateEvent) bool {
 	if oldProject != newProject || oldHeritage != newHeritage {
 		return true
 	}
-	return helmOwnershipChanged(e.ObjectOld, e.ObjectNew)
+	return helmOwnershipChanged(e.ObjectOld, e.ObjectNew) || outsideReleaseKeysChanged(e.ObjectOld, e.ObjectNew)
+}
+
+// outsideReleaseKeysChanged reports a change of the keys the project manager applies to the main namespace
+// of a project that stays out of its release and must have back at once: the keep annotation, which stops
+// an upgrade by an older controller from deleting the namespace, and the label the admission policies
+// read.
+func outsideReleaseKeysChanged(oldObj, newObj client.Object) bool {
+	return oldObj.GetAnnotations()[helm.ResourcePolicy] != newObj.GetAnnotations()[helm.ResourcePolicy] ||
+		oldObj.GetLabels()[v1alpha3.NamespaceLabelOutsideRelease] != newObj.GetLabels()[v1alpha3.NamespaceLabelOutsideRelease]
 }
 
 func helmOwnershipChanged(oldObj, newObj client.Object) bool {

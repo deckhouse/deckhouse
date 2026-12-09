@@ -34,7 +34,7 @@ func (c *Client) ForgetKeptNamespaceObjects(_ context.Context, project string, k
 	if c.conf == nil {
 		return errRenderOnly
 	}
-	return c.editLatestManifest(ReleaseName(project), func(manifest string) (string, bool, error) {
+	return c.editReleaseManifests(ReleaseName(project), false, func(manifest string) (string, bool, error) {
 		mapper, err := c.conf.RESTClientGetter.ToRESTMapper()
 		if err != nil {
 			return "", false, fmt.Errorf("get REST mapper: %w", err)

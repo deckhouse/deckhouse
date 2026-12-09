@@ -79,6 +79,10 @@ var ManagedNamespaceLabels = []string{
 	NamespaceRoleLabel,
 	// the labels the admission policies and the webhooks of the project quota select namespaces by
 	"projects.deckhouse.io/quota",
+	// the main namespace of a project made for a namespace that already existed
+	"projects.deckhouse.io/adopted",
+	// the main namespace of a project that stays out of its Helm release
+	"projects.deckhouse.io/namespace-outside-release",
 	"quota.projects.deckhouse.io/vm",
 	"quota.projects.deckhouse.io/lb",
 	"multitenancy.deckhouse.io/project-managed-by-namespace",

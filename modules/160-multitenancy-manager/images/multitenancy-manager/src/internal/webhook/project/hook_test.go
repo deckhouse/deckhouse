@@ -1128,6 +1128,101 @@ func TestHandle_VirtualProjectLabelIsReserved(t *testing.T) {
 	}
 }
 
+// The projects.deckhouse.io/adopted-namespace-uid annotation keeps the namespace of a project out of
+// its release: only the controller sets it, and nobody else may add, change or remove it.
+func TestHandle_AdoptedNamespaceUIDIsTheControllers(t *testing.T) {
+	ctx := context.Background()
+	project := func(uid string) *v1alpha3.Project {
+		p := projectWithParameters(nil)
+		if uid != "" {
+			p.Annotations = map[string]string{v1alpha3.ProjectAnnotationAdoptedNamespaceUID: uid}
+		}
+		return p
+	}
+
+	t.Run("a user may not create a project with it", func(t *testing.T) {
+		raw, err := json.Marshal(project("uid-a"))
+		require.NoError(t, err)
+		resp := newValidator(t).Handle(ctx, admission.Request{AdmissionRequest: admissionv1.AdmissionRequest{
+			Operation: admissionv1.Create,
+			UserInfo:  authnv1.UserInfo{Username: "alice"},
+			Object:    runtime.RawExtension{Raw: raw},
+		}})
+		assert.False(t, resp.Allowed)
+		assert.Contains(t, resp.Result.Message, v1alpha3.ProjectAnnotationAdoptedNamespaceUID)
+	})
+
+	tests := []struct {
+		name     string
+		user     string
+		old, new string
+		expected bool
+	}{
+		{name: "a user may not add it", user: "alice", old: "", new: "uid-a"},
+		{name: "a user may not change it", user: "alice", old: "uid-a", new: "uid-b"},
+		{name: "a user may not remove it", user: "alice", old: "uid-a", new: ""},
+		{name: "a user keeps it", user: "alice", old: "uid-a", new: "uid-a", expected: true},
+		{name: "the controller records a new UID", user: rolebindingwebhook.ControllerServiceAccount, old: "uid-a", new: "uid-b", expected: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resp := newValidator(t).Handle(ctx, updateRequest(t, tt.user, project(tt.old), project(tt.new)))
+			assert.Equal(t, tt.expected, resp.Allowed, "%v", resp.Result)
+			if !tt.expected {
+				assert.Contains(t, resp.Result.Message, v1alpha3.ProjectAnnotationAdoptedNamespaceUID)
+			}
+		})
+	}
+}
+
+// The projects.deckhouse.io/namespace-outside-release annotation keeps the main namespace of a project
+// out of its release: only the controller sets it, on a project without a release, and nobody else may
+// add, change or remove it, a manifest that replaces the whole Project included.
+func TestHandle_NamespaceOutsideReleaseIsTheControllers(t *testing.T) {
+	ctx := context.Background()
+	project := func(value string) *v1alpha3.Project {
+		p := projectWithParameters(nil)
+		if value != "" {
+			p.Annotations = map[string]string{v1alpha3.ProjectAnnotationNamespaceOutsideRelease: value}
+		}
+		return p
+	}
+
+	t.Run("a user may not create a project with it", func(t *testing.T) {
+		raw, err := json.Marshal(project("true"))
+		require.NoError(t, err)
+		resp := newValidator(t).Handle(ctx, admission.Request{AdmissionRequest: admissionv1.AdmissionRequest{
+			Operation: admissionv1.Create,
+			UserInfo:  authnv1.UserInfo{Username: "alice"},
+			Object:    runtime.RawExtension{Raw: raw},
+		}})
+		assert.False(t, resp.Allowed)
+		assert.Contains(t, resp.Result.Message, v1alpha3.ProjectAnnotationNamespaceOutsideRelease)
+	})
+
+	tests := []struct {
+		name     string
+		user     string
+		old, new string
+		expected bool
+	}{
+		{name: "a user may not add it", user: "alice", old: "", new: "true"},
+		{name: "a user may not change it", user: "alice", old: "true", new: "false"},
+		{name: "a user may not remove it", user: "alice", old: "true", new: ""},
+		{name: "a user keeps it", user: "alice", old: "true", new: "true", expected: true},
+		{name: "the controller marks a project", user: rolebindingwebhook.ControllerServiceAccount, old: "", new: "true", expected: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resp := newValidator(t).Handle(ctx, updateRequest(t, tt.user, project(tt.old), project(tt.new)))
+			assert.Equal(t, tt.expected, resp.Allowed, "%v", resp.Result)
+			if !tt.expected {
+				assert.Contains(t, resp.Result.Message, v1alpha3.ProjectAnnotationNamespaceOutsideRelease)
+			}
+		})
+	}
+}
+
 // TestHandle_ProjectLabelIsTheProjectName: projects.deckhouse.io/project on a Project names that
 // project and nothing else, since grant policies select projects by it. Removing it is let through with
 // a warning, since the controller puts it back.

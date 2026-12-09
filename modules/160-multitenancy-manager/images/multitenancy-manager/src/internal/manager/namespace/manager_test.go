@@ -30,6 +30,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -53,7 +54,7 @@ func newManager(t *testing.T, objs ...client.Object) (*Manager, client.Client) {
 }
 
 func namespace(name string, labels, annotations map[string]string) *corev1.Namespace {
-	return &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels, Annotations: annotations}}
+	return &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID("uid-" + name), Labels: labels, Annotations: annotations}}
 }
 
 func project(name string, labels map[string]string, template string) *v1alpha3.Project {
@@ -63,23 +64,55 @@ func project(name string, labels map[string]string, template string) *v1alpha3.P
 	}
 }
 
-func TestAdopt_HoldsOffYoungNamespace(t *testing.T) {
+// A namespace just created is adopted at once: the adoption stamps nothing, so there is no Helm
+// install to wait for.
+func TestAdopt_AdoptsAYoungNamespaceAtOnce(t *testing.T) {
 	ns := namespace("foo", nil, nil)
 	ns.CreationTimestamp = metav1.Now()
 	m, c := newManager(t, ns)
 
 	res, err := m.Adopt(context.Background(), ns)
 	require.NoError(t, err)
+	assert.Zero(t, res.RequeueAfter)
+
+	got := new(v1alpha3.Project)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "foo"}, got))
+	assert.True(t, got.NamespaceOutsideRelease())
+	assert.True(t, got.Adopted())
+}
+
+// The namespace of a Project made before -- whose release holds the namespace -- is stamped for the
+// release, and the stamp still waits for a Helm or Argo install that created the namespace a moment ago.
+func TestAdopt_HoldsOffTheStampOfAYoungNamespace(t *testing.T) {
+	ns := namespace("foo", nil, nil)
+	ns.CreationTimestamp = metav1.Now()
+	m, c := newManager(t, ns, project("foo", nil, TemplateSimple))
+
+	res, err := m.Adopt(context.Background(), ns)
+	require.NoError(t, err)
 	assert.Greater(t, res.RequeueAfter, time.Duration(0))
 	assert.LessOrEqual(t, res.RequeueAfter, helm.AdoptGracePeriod)
 
-	err = c.Get(context.Background(), client.ObjectKey{Name: "foo"}, new(v1alpha3.Project))
-	assert.True(t, apierrors.IsNotFound(err))
-
 	updated := new(corev1.Namespace)
 	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "foo"}, updated))
-	assert.NotEqual(t, helm.ManagedByHelm, updated.Labels[helm.ResourceLabelManagedBy])
-	assert.Empty(t, updated.Annotations[helm.ResourceAnnotationReleaseName])
+	assert.NotContains(t, updated.Annotations, helm.ResourceAnnotationReleaseName)
+}
+
+// The template and the parameters of an adopted project come from the namespace as read past the cache:
+// a copy from the cache that misses a label set a moment ago would make the first render take it off.
+func TestAdopt_BuildsTheProjectFromTheLiveNamespace(t *testing.T) {
+	live := namespace("foo", map[string]string{"security.deckhouse.io/pod-policy": "restricted"}, nil)
+	m, c := newManager(t, live)
+	stale := namespace("foo", nil, nil)
+
+	_, err := m.Adopt(context.Background(), stale)
+	require.NoError(t, err)
+
+	got := new(v1alpha3.Project)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "foo"}, got))
+	assert.Equal(t, TemplateFor(live), got.Spec.ProjectTemplateName)
+	assert.Equal(t, ParametersFor(live, TemplateFor(live)), got.Spec.Parameters)
+	assert.NotEqual(t, ParametersFor(stale, TemplateFor(stale)), got.Spec.Parameters, "the test must tell the two apart")
 }
 
 func TestAdopt_YoungForeignReleaseIsImmediate(t *testing.T) {
@@ -115,9 +148,6 @@ func TestAdopt_OldNamespaceAdoptsImmediately(t *testing.T) {
 	assert.Zero(t, res.RequeueAfter)
 
 	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "foo"}, new(v1alpha3.Project)))
-	updated := new(corev1.Namespace)
-	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "foo"}, updated))
-	assert.Equal(t, helm.ManagedByHelm, updated.Labels[helm.ResourceLabelManagedBy])
 }
 
 // A namespace named like a virtual project has no project to be adopted into: the Project of that name
@@ -167,13 +197,53 @@ func TestAdopt_CreatesFullProject(t *testing.T) {
 	// the labels and annotations of the namespace stay its own: the project does not declare them.
 	assert.NotContains(t, got.Spec.Parameters, "namespace")
 
-	// the namespace is handed over to helm so the project release can own an object it did not create.
+	// The namespace stays out of the release of the project: the Project records its UID, and the
+	// namespace is not handed over to Helm.
+	assert.Equal(t, "uid-foo", got.Annotations[v1alpha3.ProjectAnnotationAdoptedNamespaceUID])
+	assert.True(t, got.NamespaceOutsideRelease())
 	updated := new(corev1.Namespace)
 	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "foo"}, updated))
-	assert.Equal(t, helm.ManagedByHelm, updated.Labels[helm.ResourceLabelManagedBy])
-	assert.Equal(t, "foo", updated.Annotations[helm.ResourceAnnotationReleaseName])
-	assert.Equal(t, "", updated.Annotations[helm.ResourceAnnotationReleaseNamespace])
+	assert.NotContains(t, updated.Labels, helm.ResourceLabelManagedBy)
+	assert.NotContains(t, updated.Annotations, helm.ResourceAnnotationReleaseName)
+	assert.NotContains(t, updated.Annotations, helm.ResourceAnnotationReleaseNamespace)
 	assert.False(t, controllerutil.ContainsFinalizer(updated, v1alpha3.NamespaceFinalizerManagedProject))
+}
+
+// A namespace that a tool created with its own app.kubernetes.io/managed-by label, Pulumi for one,
+// keeps the label: the project does not take the namespace into its release.
+func TestAdopt_LeavesTheManagedByLabelOfTheCreator(t *testing.T) {
+	ns := namespace("foo", map[string]string{helm.ResourceLabelManagedBy: "pulumi"}, nil)
+	m, c := newManager(t, ns)
+
+	_, err := m.Adopt(context.Background(), ns)
+	require.NoError(t, err)
+
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "foo"}, new(v1alpha3.Project)))
+	updated := new(corev1.Namespace)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "foo"}, updated))
+	assert.Equal(t, "pulumi", updated.Labels[helm.ResourceLabelManagedBy])
+	assert.NotContains(t, updated.Annotations, helm.ResourceAnnotationReleaseName)
+}
+
+// The Project made for the namespace already exists, and its reconcile has not labelled the namespace
+// yet, so the namespace is still a candidate and comes back here. It must not be handed over to Helm
+// on the way: that would overwrite the managed-by label of whoever created it.
+func TestAdopt_DoesNotStampTheNamespaceOfAnAdoptedProject(t *testing.T) {
+	ns := namespace("foo", map[string]string{helm.ResourceLabelManagedBy: "pulumi"}, nil)
+	adopted := project("foo", nil, TemplateSimple)
+	adopted.Annotations = map[string]string{
+		v1alpha3.ProjectAnnotationAdoptedNamespaceUID:     "uid-foo",
+		v1alpha3.ProjectAnnotationNamespaceOutsideRelease: "true",
+	}
+	m, c := newManager(t, ns, adopted)
+
+	_, err := m.Adopt(context.Background(), ns)
+	require.NoError(t, err)
+
+	updated := new(corev1.Namespace)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "foo"}, updated))
+	assert.Equal(t, "pulumi", updated.Labels[helm.ResourceLabelManagedBy])
+	assert.NotContains(t, updated.Annotations, helm.ResourceAnnotationReleaseName)
 }
 
 func TestAdopt_PicksTemplateFromNamespaceState(t *testing.T) {
@@ -249,7 +319,8 @@ func TestAdopt_StampsTruncatedHelmReleaseName(t *testing.T) {
 	name := "t-mtm61-" + strings.Repeat("x", 53)
 	require.Equal(t, 61, len(name))
 	ns := namespace(name, nil, nil)
-	m, c := newManager(t, ns)
+	// A Project of the name that the adoption did not make takes the namespace into its release.
+	m, c := newManager(t, ns, project(name, nil, TemplateSimple))
 
 	_, err := m.Adopt(context.Background(), ns)
 	require.NoError(t, err)

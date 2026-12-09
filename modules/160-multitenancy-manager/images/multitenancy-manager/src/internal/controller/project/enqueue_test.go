@@ -125,6 +125,28 @@ func TestNamespaceWatchPredicate_HelmOwnershipChange(t *testing.T) {
 	assert.False(t, p.Update(event.UpdateEvent{ObjectOld: oldNS, ObjectNew: same}))
 }
 
+// The keep annotation and the outside-release label of a main namespace that stays out of the release
+// wake the project when anybody changes them, so that the apply puts them back at once.
+func TestNamespaceWatchPredicate_OutsideReleaseKeysChange(t *testing.T) {
+	oldNS := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+		Name:        "foo",
+		Labels:      map[string]string{v1alpha3.ResourceLabelProject: "foo", v1alpha3.NamespaceLabelOutsideRelease: "true"},
+		Annotations: map[string]string{helm.ResourcePolicy: helm.ResourcePolicyKeep},
+	}}
+	cases := map[string]func(*corev1.Namespace){
+		"keep removed":                  func(ns *corev1.Namespace) { delete(ns.Annotations, helm.ResourcePolicy) },
+		"keep changed":                  func(ns *corev1.Namespace) { ns.Annotations[helm.ResourcePolicy] = "delete" },
+		"outside-release label removed": func(ns *corev1.Namespace) { delete(ns.Labels, v1alpha3.NamespaceLabelOutsideRelease) },
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			newNS := oldNS.DeepCopy()
+			change(newNS)
+			assert.True(t, namespaceWatchPredicate{}.Update(event.UpdateEvent{ObjectOld: oldNS, ObjectNew: newNS}))
+		})
+	}
+}
+
 func requestNames(reqs []reconcile.Request) []string {
 	out := make([]string, 0, len(reqs))
 	for _, req := range reqs {

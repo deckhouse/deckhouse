@@ -18,6 +18,7 @@ package helm
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -72,6 +73,33 @@ type postRenderer struct {
 	// past the rules of the post-renderer: the objects of the namespaces the project dropped (see
 	// frozenManifests). Each document starts with its separator.
 	frozen string
+	// namespace is the main namespace of a project whose namespace stays out of the release, as the
+	// project manager applies it on every reconcile; nil for any other project.
+	namespace *unstructured.Unstructured
+	// namespaceOnce is the main namespace of such a project that the template renders with the
+	// projects.deckhouse.io/unmanaged label, as the template makes it, set where an unmanaged object is
+	// created (see createsUnmanaged): the project manager applies it once, and namespace then carries
+	// only the keys of the module.
+	namespaceOnce *unstructured.Unstructured
+	// mainUnmanaged records that the template renders the main namespace with the
+	// projects.deckhouse.io/unmanaged label, also where the render skips it.
+	mainUnmanaged bool
+	// applyOnce, when set, applies namespaceOnce from Run, which Helm calls before it records the
+	// revision (see ApplyNamespace); ctx is the context of the release. onceErr is the error of the
+	// apply, onceApplied that it went through.
+	applyOnce   ApplyNamespace
+	ctx         context.Context
+	onceErr     error
+	onceApplied bool
+}
+
+// outcomeNamespaceOnce is the namespace as the template makes it that is left for the caller to apply:
+// none when the post-renderer applied it.
+func (r *postRenderer) outcomeNamespaceOnce() *unstructured.Unstructured {
+	if r.onceApplied {
+		return nil
+	}
+	return r.namespaceOnce
 }
 
 func newPostRenderer(project *v1alpha3.Project, versions map[string]struct{}, logger logr.Logger, isFirstInstall bool) *postRenderer {
@@ -117,10 +145,24 @@ func (r *postRenderer) Run(renderedManifests *bytes.Buffer) (*bytes.Buffer, erro
 
 	buf := bytes.NewBuffer(nil)
 
-	// ensure core namespace
-	if core == nil {
+	switch {
+	case r.project.NamespaceOutsideRelease():
+		// The main namespace of a project made for a namespace that already existed stays out of the
+		// release: the project manager applies it itself (see ReleaseOutcome.Namespace).
+		if err := r.mainNamespace(core); err != nil {
+			return renderedManifests, err
+		}
+		if r.applyOnce != nil && r.namespaceOnce != nil {
+			if err := r.applyOnce(r.ctx, r.namespaceOnce.DeepCopy()); err != nil {
+				r.onceErr = err
+				return renderedManifests, err
+			}
+			r.onceApplied = true
+		}
+	case core == nil:
+		// ensure core namespace
 		buf.WriteString("\n---\n" + string(r.newNamespace(r.project.Name)))
-	} else {
+	default:
 		data, err := yaml.Marshal(core.Object)
 		if err != nil {
 			return renderedManifests, fmt.Errorf("marshal core namespace: %w", err)
@@ -170,6 +212,9 @@ func (r *postRenderer) processObject(object *unstructured.Unstructured, core **u
 	isUnmanaged := false
 	if _, ok := labels[v1alpha3.ResourceLabelUnmanaged]; ok {
 		isUnmanaged = true
+		if object.GetKind() == "Namespace" && object.GetName() == r.project.Name {
+			r.mainUnmanaged = true
+		}
 		// Include unmanaged resources only where they are created (see createsUnmanaged), so that
 		// later upgrades do not update them
 		if !r.createsUnmanaged(object) {
@@ -338,6 +383,62 @@ func (r *postRenderer) isProjectNamespace(ns string) bool {
 		}
 	}
 	return false
+}
+
+// mainNamespace sets the main namespace of the project for the project manager to apply, as the render
+// made it, or as newNamespace makes it when the template has none. It carries the
+// NamespaceLabelOutsideRelease label, which the admission policies read. A project made for an
+// existing namespace labels it as adopted. Before applying the namespace, the project manager
+// handles Helm's keep annotation separately under its own field manager.
+//
+// A main namespace that the template renders as unmanaged is applied in full only where an unmanaged
+// object is created (namespaceOnce); every apply carries only the keys of the module, so that the
+// labels and annotations of the template stay as they were created and are not taken off when a later
+// render skips the namespace.
+func (r *postRenderer) mainNamespace(core *unstructured.Unstructured) error {
+	if r.mainUnmanaged {
+		if core != nil {
+			r.namespaceOnce = r.withModuleKeys(core.DeepCopy())
+		}
+		namespace := new(unstructured.Unstructured)
+		namespace.SetAPIVersion("v1")
+		namespace.SetKind("Namespace")
+		namespace.SetName(r.project.Name)
+		namespace.SetLabels(map[string]string{
+			v1alpha3.ResourceLabelProject:  r.project.Name,
+			v1alpha3.ResourceLabelTemplate: r.project.Spec.ProjectTemplateName,
+		})
+		r.namespace = r.withModuleKeys(namespace)
+		return nil
+	}
+
+	namespace := core
+	if namespace == nil {
+		namespace = new(unstructured.Unstructured)
+		if err := yaml.Unmarshal(r.newNamespace(r.project.Name), &namespace.Object); err != nil {
+			return fmt.Errorf("build the main namespace: %w", err)
+		}
+	}
+	r.namespace = r.withModuleKeys(namespace.DeepCopy())
+	return nil
+}
+
+// withModuleKeys puts on the main namespace the keys of the module that every apply of it carries and
+// drops the fields the API server sets, which an apply must not carry.
+func (r *postRenderer) withModuleKeys(namespace *unstructured.Unstructured) *unstructured.Unstructured {
+	labels := namespace.GetLabels()
+	if labels == nil {
+		labels = make(map[string]string, 2)
+	}
+	labels[v1alpha3.NamespaceLabelOutsideRelease] = "true"
+	if r.project.Adopted() {
+		labels[v1alpha3.NamespaceLabelAdopted] = "true"
+	}
+	namespace.SetLabels(labels)
+	unstructured.RemoveNestedField(namespace.Object, "metadata", "creationTimestamp")
+	unstructured.RemoveNestedField(namespace.Object, "spec")
+	unstructured.RemoveNestedField(namespace.Object, "status")
+	return namespace
 }
 
 func (r *postRenderer) newNamespace(name string) []byte {

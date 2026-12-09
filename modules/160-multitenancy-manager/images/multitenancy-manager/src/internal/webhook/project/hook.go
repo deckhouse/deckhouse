@@ -82,6 +82,50 @@ func namespaceOwnersChange(old, project *v1alpha3.Project) string {
 	return ""
 }
 
+// adoptedNamespaceUIDChange checks a write of a Project by anyone but the platform against the
+// projects.deckhouse.io/adopted-namespace-uid annotation, which the controller sets on a project it
+// made for a namespace that already existed. Setting it would make a project made by hand pass for one
+// made for an existing namespace, whose Helm ownership metadata belongs to its creator; changing it
+// would point the project at another namespace; removing it would make the project refuse the namespace
+// when a Helm release of its creator names it (HelmOwnership). All three are refused. A manifest that
+// replaces the whole Project (kubectl replace, Argo CD with Replace=true) leaves the annotation out, and
+// the project mutating webhook puts it back first (adoptedNamespaceMutator); this check refuses the
+// removal when that webhook was not reached. old is nil on a create.
+func adoptedNamespaceUIDChange(old, project *v1alpha3.Project) string {
+	if !annotationChanged(old, project, v1alpha3.ProjectAnnotationAdoptedNamespaceUID) {
+		return ""
+	}
+	return fmt.Sprintf("the %s annotation of the %q project is set by the multitenancy-manager controller on a project it made for an existing namespace; it cannot be set, changed or removed by hand",
+		v1alpha3.ProjectAnnotationAdoptedNamespaceUID, project.Name)
+}
+
+// namespaceOutsideReleaseChange checks a write of a Project by anyone but the platform against the
+// projects.deckhouse.io/namespace-outside-release annotation, which the controller sets on a project
+// that has no release yet, so that the main namespace of the project stays out of its release. Setting
+// it on a project with a release would make the next upgrade delete the namespace the release holds;
+// removing it would make the project take its namespace into the release. Both, and a change of the
+// value, are refused, a manifest that replaces the whole Project (kubectl replace, Argo CD with
+// Replace=true) included: such a manifest has to carry the annotation. old is nil on a create.
+func namespaceOutsideReleaseChange(old, project *v1alpha3.Project) string {
+	if !annotationChanged(old, project, v1alpha3.ProjectAnnotationNamespaceOutsideRelease) {
+		return ""
+	}
+	return fmt.Sprintf("the %s annotation of the %q project is set by the multitenancy-manager controller; it cannot be set, changed or removed by hand",
+		v1alpha3.ProjectAnnotationNamespaceOutsideRelease, project.Name)
+}
+
+// annotationChanged reports whether the write sets, changes or removes the annotation. old is nil on a
+// create.
+func annotationChanged(old, project *v1alpha3.Project, key string) bool {
+	value, ok := project.Annotations[key]
+	var oldValue string
+	var oldOK bool
+	if old != nil {
+		oldValue, oldOK = old.Annotations[key]
+	}
+	return ok != oldOK || value != oldValue
+}
+
 // ownLabelChange checks an update against the labels the controller stamps on every Project. Grant
 // policies select projects by them, so pointing projects.deckhouse.io/project-template at a template the
 // project does not use is refused, as it would move the project into or out of policies. Removing either
@@ -226,6 +270,14 @@ func (v *validator) Handle(ctx context.Context, req admission.Request) admission
 			return admission.Denied(reason)
 		}
 		warnings = append(warnings, labelWarnings...)
+	}
+	if !privileged {
+		if reason := adoptedNamespaceUIDChange(old, project); reason != "" {
+			return admission.Denied(reason)
+		}
+		if reason := namespaceOutsideReleaseChange(old, project); reason != "" {
+			return admission.Denied(reason)
+		}
 	}
 
 	if req.Operation == admissionv1.Create {
