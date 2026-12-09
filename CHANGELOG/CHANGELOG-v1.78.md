@@ -262,6 +262,7 @@
     for users who need them.
  - Existing clusters with a DexClient that has the dexclient.deckhouse.io/allow-access-to-kubernetes annotation keep token exchange through their OIDC and Gitlab DexProviders through the flag, which the module sets on the upgrade. Move the exchange to a TokenExchangeProvider and turn the flag off. The flag and token exchange through a DexProvider will be removed after the next LTS release.
  - Existing huaweicloud clusters that upgraded to any 1.77.x and have `terraform-auto-converger` in Init:CrashLoopBackOff with "Node ... state does not have an OK status" will proceed with converge after this fix. No manual action required on the cluster side. Freshly bootstrapped 1.77.x clusters where `module.kubernetes_data.terraform_data.master` exists in state will have it destroyed on next converge — it is a virtual resource with no cloud-side object, so this is a state cleanup only. Because the plan contains a destructive operation, dhctl will not apply it automatically; operators of such clusters need to approve the converge explicitly.
+ - Fencing agent pods restart. Engine pods gain a root init container to prepare runtime paths, with MKNOD only in armed groups. Mutable nodes wait for Bashible to prepare softdog.
  - Fencing no longer deletes the pods of a node after 60 seconds without a confirmation that the node stopped. The fencing-controller sets the `node.kubernetes.io/out-of-service` taint only on a stopped node: after a witness confirms the stop, or after the node is silent for a delay of its profile. Then it deletes the pods of the node and the Node of a cloud Cluster API machine or the Machine of an MCM node.
     A node with fencing stops when it does not see the control plane longer than the threshold of its mode (4.15, 9.1 or 20.2 seconds). A loss of the control plane for the whole cluster that is longer than this stops all nodes with fencing.
     On update, Deckhouse replaces all fencing agents at the same time, the nodes do not reboot. The `Watchdog` mode works as `Slow`. The `spec.fencing.watchdog.timeout` parameter of NodeGroup is deprecated and ignored. A rollback to fencing 1.0 is not supported.
@@ -1523,6 +1524,8 @@
  - **[control-plane-manager]** The requests of `kubernetes-api-proxy` no longer go to the authorization webhook, so the proxy does not mark a working kube-apiserver as not ready and keeps its list of upstreams up to date when the webhook is unavailable.
     In clusters with the authorization webhook (`user-authz` multitenancy or `apiserver.authz.webhookURL`), kube-apiserver restarts on the master nodes to apply the new authorization configuration.
  - **[control-plane-manager]** Update Go dependencies of `control-plane-manager` and `etcd` images and record VEX statements for `GO-2026-5932`. [#22122](https://github.com/deckhouse/deckhouse/pull/22122)
+ - **[control-plane-manager]** Update google.golang.org/grpc to v1.85.0 in Kubernetes 1.33-1.37 to prevent a kubelet-to-containerd gRPC deadlock under heavy concurrent API load.
+    Control plane components (kube-apiserver, kube-controller-manager, kube-scheduler), kube-proxy, and kubelet will be restarted.
  - **[control-plane-manager]** Updated Go dependencies of Kubernetes control plane components to fix known vulnerabilities.
     Control plane components and kubelet will be restarted.
  - **[control-plane-manager]** etcd backups on master nodes now start with a 15-minute offset from each other instead of running simultaneously.
@@ -1948,6 +1951,8 @@
  - **[node-manager]** Stop firing false D8ProblematicNodeGroupConfiguration alerts on Deckhouse Engine nodes and keep NodeStuckInDraining working without node_group_node_status.
  - **[node-manager]** The `NodeGroup` CRD now rejects `spec.kubelet.containerLogMaxFiles` values below 2, which kubelet refuses to start with.
  - **[node-manager]** The discover_standby_ng hook patches NodeGroup status only when the standby value changes and ignores changes of NodeGroups without standby.
+ - **[node-manager]** Use softdog for fencing, recover unowned timers, and prepare the watchdog and socket on Deckhouse Engine.
+    Fencing agent pods restart. Engine pods gain a root init container to prepare runtime paths, with MKNOD only in armed groups. Mutable nodes wait for Bashible to prepare softdog.
  - **[node-manager]** Validate NodeGroup InstanceClass kinds dynamically using installed cloud-provider registrations. [#22018](https://github.com/deckhouse/deckhouse/pull/22018)
  - **[node-manager]** `kubernetes-api-proxy` closes a stuck probe connection after the probe timeout, sends the client-go logs to its JSON log, and serves its health endpoints on `127.0.0.1:6480` by default, as in its static pod manifest.
  - **[node-manager]** `kubernetes-api-proxy` keeps serving `127.0.0.1:6445` for 3s after `SIGTERM`, so that kubelet and node-critical pods can write their last state on a node shutdown.
@@ -1984,6 +1989,8 @@
  - **[registry]** A restart of Deckhouse no longer removes RegistryNode objects in the Managed mode, which stopped a bootstrap from a bundle at waiting for Deckhouse to become ready.
  - **[registry]** Add SecurityPolicyException for registry v2
     Registry storage will restart once ofter update
+ - **[registry]** Before taking over from the v1 implementation, the module checks that the registry in `primary.upstream` serves the Deckhouse image, and the switch to `mode Managed` waits for that registry to pass the controller's check, so a missing or wrong `path` no longer leaves the nodes unable to pull images.
+    A cluster migrating from the v1 implementation whose `primary.upstream` does not serve the running Deckhouse image stays on the v1 implementation until the configuration is fixed; the `D8RegistryMigrationPending` alert gives the reason. When `path` is left out and the v1 configuration names the same host, the module fills it in once. A `registry` ModuleConfig with `mode Managed`, an upstream and no `path` is refused when written.
  - **[registry]** Copy the next platform update and pending module updates to every cache replica before they are deployed, so an air-gapped cluster can apply them; an update pushed onto the leader reaches the other replicas.
  - **[registry]** Cut the in-cluster cache's CPU load - followers replicate only when the controller asks, a full replica stays idle while the image set is unchanged, and the copy of pending updates is rate-limited. After the update each cache replica verifies its store once.
  - **[registry]** Every registry cache replica holds the images of a ModuleSource on the upstream's `modules` path where the nodes pull them, so the cache keeps serving them after a leader change while the upstream is unreachable.
@@ -2024,6 +2031,7 @@
  - **[registry]** The registry agent no longer sends the node's cache credentials for repositories outside `system/deckhouse` requested by a cache replica address.
     Pulls of images pushed into the in-cluster cache outside `system/deckhouse` as `<master IP>:5001/<repository>` are no longer authorized with the node's credentials and are refused.
  - **[registry]** The registry agent no longer waits for an unreachable cache leader on every pull. Recently failed registries are tried last, connections time out faster, and dead HTTP/2 connections are detected by pings.
+ - **[registry]** The registry agent now answers the token challenge of an upstream configured without credentials itself, so a cluster in `Managed` mode works with the public CE registry or a mirror open to anonymous pulls, including one behind a private CA.
  - **[registry]** The registry cache counts an image as held only when it can serve it from the image's own repository, so the cache is no longer reported full, and air-gap is not allowed, while some layers are linked only elsewhere.
     After the update, a cache with such gaps reports itself incomplete until it links them. A connected cluster refills them from the upstream. In an air-gapped one, a new `d8 mirror push` repairs single-platform images the cache holds by digest, and skips images it holds under the bundle's tags and child manifests of a multi-arch index already in the cache.
  - **[registry]** The registry cache endpoint on nodes no longer moves to the first replica while the storage leader changes; it stays put until the new leader takes over.
@@ -2063,6 +2071,8 @@
     TLS connections from nodes to hosts whose certificates chain to `emSign ECC Root CA - G3` or Comodo `AAA Certificate Services` (eMudhra / emSign issued) will fail. Reissue such certificates from another CA before the update.
  - **[registrypackages]** Ship a real ebsnvme-id file in the amazon-ec2-utils package (it is a symlink upstream since 2.3.0).
  - **[registrypackages]** Support rebuilding legacy image layers and preserve verity data in CSE.
+ - **[registrypackages]** Update google.golang.org/grpc to v1.85.0 in containerd 1.7.36 and 2.2.10 to prevent a CRI gRPC deadlock under heavy concurrent load.
+    containerd will be restarted on all nodes.
  - **[registrypackages]** rpp-get tries every registry-packages-proxy endpoint before an attempt fails and retries connection timeouts, so a node that reaches only the master of its own zone during bootstrap joins the cluster.
  - **[terraform-manager]** Fix RBAC. [#21751](https://github.com/deckhouse/deckhouse/pull/21751)
  - **[terraform-manager]** Fixed the `to-tofu-migrator` init container of `terraform-auto-converger` failing to resolve the provider bundle digest, which kept auto-converge from starting.
@@ -2443,6 +2453,7 @@
  - **[deckhouse]** Removed the `app` short name from the `Application` resource. [#22107](https://github.com/deckhouse/deckhouse/pull/22107)
  - **[deckhouse]** Report deletion in the Application and Module status. [#22759](https://github.com/deckhouse/deckhouse/pull/22759)
  - **[deckhouse]** The StorageClass hook is moved to the shared storage class helpers without behaviour changes.
+ - **[deckhouse]** The annotation that skips the update windows for an Application is `packages.deckhouse.io/apply-now`; `application.deckhouse.io/apply-now` is no longer read.
  - **[deckhouse]** The embedded cloud-provider-dvp module is removed; the module is now delivered as an external module.
     The cloud-provider-dvp module is now delivered as an external module. A Deckhouse update is allowed only when the module is available from a module source. During the update, the DVP cloud provider components (CCM, CSI, CAPI provider) are redeployed from the external module.
  - **[deckhouse]** The module has been moved to a dedicated repository.
