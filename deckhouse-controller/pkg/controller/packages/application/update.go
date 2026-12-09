@@ -63,9 +63,9 @@ func (r *reconciler) updateSettings(app *v1alpha1.Application) releaseupdater.Se
 }
 
 // applyNow reports whether the application asks to skip the update windows for the version the engine runs
-// (v1alpha1.ApplicationAnnotationApplyNow).
+// (v1alpha1.PackageAnnotationApplyNow).
 func applyNow(app *v1alpha1.Application) bool {
-	version := app.Annotations[v1alpha1.ApplicationAnnotationApplyNow]
+	version := app.Annotations[v1alpha1.PackageAnnotationApplyNow]
 
 	return version != "" && version == app.TargetVersion()
 }

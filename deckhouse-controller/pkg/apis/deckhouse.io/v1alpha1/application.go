@@ -32,13 +32,6 @@ const (
 	ApplicationKind     = "Application"
 
 	ApplicationFinalizerStatisticRegistered = "application.deckhouse.io/statistic-registered"
-
-	// ApplicationAnnotationApplyNow skips the update windows for one version: its value is the
-	// version to apply now, and it takes effect only while TargetVersion equals it exactly,
-	// as a string ("v1.2.3" does not match "1.2.3"). Bound to a version rather than "true" because
-	// an Application, unlike a release, lives across versions: the next update obeys the windows
-	// again without anyone removing the annotation.
-	ApplicationAnnotationApplyNow = "application.deckhouse.io/apply-now"
 )
 
 var (
