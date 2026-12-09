@@ -5,7 +5,7 @@ lang: ru
 ---
 
 {% alert level="warning" %}
-Функция доступна в DP Standard Edition+, Enterprise Edition, DP Core, DP Ultimate, SE Lite (1.73), CSE Pro (1.73), DP Certified Core, DP Certified Pro.
+Функция доступна в Deckhouse Platform Standard Edition+, Enterprise Edition, Ultimate, SE Lite (1.73), CSE Pro (1.73), Certified Core, Certified Pro и в расширении "Продвинутые сетевые возможности" для Deckhouse Platform Core.
 {% endalert %}
 
 [Egress Gateway](../../../../glossary.html#egress-gateway) позволяет централизованно управлять исходящим трафиком и контролировать его, а также обеспечивает такие функции, как шифрование, маршрутизация и мониторинг.

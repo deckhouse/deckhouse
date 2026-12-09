@@ -5,6 +5,7 @@ permalink: en/admin/configuration/network/egress/gateway.html
 
 {% alert level="warning" %}
 Available in DP [Standard Edition](../../../../glossary.html#edition)+, Enterprise Edition, DP Core, DP Ultimate.
+Available in Deckhouse Platform Standard Edition+, Enterprise Edition, Ultimate and in the "Advanced Networking" extension for Deckhouse Platform Core.
 {% endalert %}
 
 [Egress Gateway](../../../../glossary.html#egress-gateway) enables centralized management and control of outgoing traffic
