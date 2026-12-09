@@ -51,7 +51,7 @@ rules:
   resourceNames:
   - node-manager
   resources:
-  - moduleconfigs
+  - {{ ternary "modules" "moduleconfigs" (.Values.global.moduleV2Enabled | default false) }}
   verbs:
   - get
   - list

@@ -23,7 +23,7 @@ rules:
 - apiGroups:
   - deckhouse.io
   resources:
-  - moduleconfigs
+  - {{ ternary "modules" "moduleconfigs" (.Values.global.moduleV2Enabled | default false) }}
   resourceNames:
   - cert-manager
   verbs:

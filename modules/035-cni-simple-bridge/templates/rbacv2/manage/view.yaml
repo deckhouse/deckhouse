@@ -22,7 +22,7 @@ rules:
   resourceNames:
   - cni-simple-bridge
   resources:
-  - moduleconfigs
+  - {{ ternary "modules" "moduleconfigs" (.Values.global.moduleV2Enabled | default false) }}
   verbs:
   - get
   - list

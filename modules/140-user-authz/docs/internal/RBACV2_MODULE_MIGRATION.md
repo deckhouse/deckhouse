@@ -26,6 +26,8 @@ names correctly, but it cannot tell whether a permission belongs where it curren
 result with dmt v0.2.7 or newer: `dmt lint --linter rbac .` without `contract` findings means the
 module is migrated ([Checking with dmt](#checking-with-dmt)).
 
+The script leaves the rules as they are, so switch the rule on the module's `ModuleConfig` for Module v2 by hand ([The configuration rule and Module v2](#the-configuration-rule-and-module-v2)).
+
 Describing the module's RBAC in `rbac.yaml` is not part of this migration; it is the
 [next step](#after-the-migration-the-modules-rbac-in-rbacyaml), when the team is ready for it.
 
@@ -45,7 +47,7 @@ the moment between the two writes.
 | Lineage | Levels | Granted with | What a module puts there |
 |---------|--------|--------------|--------------------------|
 | `namespace` | `viewer`, `user`, `manager`, `admin`, `superadmin` | `RoleBinding` in a namespace | The module's namespaced resources — what a tenant works with |
-| `<subsystem>`, one of the [eight the platform ships](#the-subsystems) or [one of the module's own](#a-subsystem-of-the-modules-own) | `viewer`, `manager`, `superadmin` | `ClusterRoleBinding` | The module's cluster-scoped resources and its `ModuleConfig` |
+| `<subsystem>`, one of the [eight the platform ships](#the-subsystems) or [one of the module's own](#a-subsystem-of-the-modules-own) | `viewer`, `manager`, `superadmin` | `ClusterRoleBinding` | The module's cluster-scoped resources and its `ModuleConfig`, or its `Module` with [Module v2](#the-configuration-rule-and-module-v2) |
 | `system` | `viewer`, `manager`, `superadmin` | `ClusterRoleBinding` | Nothing directly: the system roles aggregate the subsystem ones |
 | `project` | `viewer`, `user`, `manager`, `admin`, `superadmin` | `ProjectRoleBinding` | Project-structure resources (multitenancy-manager only) |
 
@@ -202,7 +204,7 @@ rules:
 ```
 
 And the module's configuration. Its lineage moves to the subsystem of the role model that took over the
-legacy one, from `networking` to `network`:
+legacy one, from `networking` to `network`, and its rule follows [Module v2](#the-configuration-rule-and-module-v2):
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -224,13 +226,21 @@ metadata:
     ru.meta.deckhouse.io/description: "Управление конфигурацией модуля mymodule."
 rules:
   - apiGroups: ["deckhouse.io"]
-    resources: ["moduleconfigs"]
+    resources: [{{ ternary "modules" "moduleconfigs" (.Values.global.moduleV2Enabled | default false) | quote }}]
     resourceNames: ["mymodule"]
     verbs: ["create", "update", "patch", "delete"]
 ```
 
 A module whose labels are templated through `helm_lib_module_labels` keeps them inside the `dict`
 call; the same pairs change, in the same way.
+
+### The configuration rule and Module v2
+
+The rule on the module's configuration names `moduleconfigs` or `modules`, depending on `global.moduleV2Enabled`. With Module v2 a module is configured through its `Module` of `deckhouse.io/v1beta1`, and its `ModuleConfig` only mirrors the `Module`: the webhook of the `deckhouse` module refuses a user's change to such a `ModuleConfig`. So with the flag the rule names `modules`, with the same `resourceNames` and verbs. The `viewer` reads the module's `Module`, and the `manager` changes its whole `spec`, the version (`packageVersion`), the repository (`packageRepositoryName`), the release channel and the update settings included, as they change the whole `ModuleConfig` without Module v2. Neither gets `modules/status`.
+
+Without Module v2, and on a Deckhouse that has no such flag yet, `global.moduleV2Enabled` is false or missing, and the rule names `moduleconfigs`, as before. Keep `| default false`: `ternary` takes a boolean, and without a default a missing key fails the render with `invalid value; expected bool`. The rule names one of the two resources, never both. RBAC rules carry no API version, so without Module v2 a rule on `modules` would grant the `v1alpha1` `Module`, which shows the state of a module and is not its configuration, and with Module v2 a rule on `moduleconfigs` would grant a mirror no user can change. In a template behind the version gate ([Serving both models from one branch](#serving-both-models-from-one-branch)) only the new object switches: the legacy branch serves clusters below 1.78, which have no Module v2.
+
+The script leaves the rules as they are, so switch this one by hand. In a block list the line is `- {{ ternary "modules" "moduleconfigs" (.Values.global.moduleV2Enabled | default false) }}`.
 
 ## The script
 
@@ -435,6 +445,10 @@ helm template . --set global.enabledModules='{}' >/dev/null
 
 # Nothing legacy is left.
 grep -rn 'rbac.deckhouse.io/kind: \(use\|manage\)\|d8:use:capability\|d8:manage:permission\|rbac.deckhouse.io/level' templates/
+
+# With Module v2 the configuration rule names modules instead of moduleconfigs; nothing else in templates/rbacv2/ changes.
+diff <(helm template . --set global.enabledModules='{}') \
+     <(helm template . --set global.enabledModules='{}' --set global.moduleV2Enabled=true)
 ```
 
 The contract the platform enforces on its own modules is in
@@ -636,6 +650,7 @@ rewrites the templates of every module that has one. A pre-commit hook or a CI s
    the finding goes once they agree. The whole procedure, with dmt writing `templates/rbacv2/` too,
    applies once the module no longer serves clusters below DKP 1.78 and the gate and the legacy branch
    are gone.
+7. **A module that switches the configuration rule** for Module v2 ([The configuration rule and Module v2](#the-configuration-rule-and-module-v2)) keeps the templates with the switch by hand. dmt writes that rule as `moduleconfigs` and cannot read a template that switches it (checked on v0.2.12 and v0.2.13). With the default values such a template renders what `rbac.yaml` declares, so `sync` finds nothing in it. When something else in it differs, `sync` reports the file with "The autofix leaves the file as it is", and the change is made by hand, with the switch kept.
 
 ### Step 1. The bare dmt run (commit 1)
 

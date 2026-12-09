@@ -32,7 +32,7 @@ rules:
   resourceNames:
   - descheduler
   resources:
-  - moduleconfigs
+  - {{ ternary "modules" "moduleconfigs" (.Values.global.moduleV2Enabled | default false) }}
   verbs:
   - create
   - update

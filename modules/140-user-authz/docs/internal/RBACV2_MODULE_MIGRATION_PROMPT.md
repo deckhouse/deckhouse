@@ -9,6 +9,8 @@ deliberately leaves to a human — which tier a rule belongs to, which level a c
 at, and what to do with a second aggregation lineage. If you only want the mechanical part, run the
 script and read [RBACV2_MODULE_MIGRATION.md](./RBACV2_MODULE_MIGRATION.md) instead.
 
+The agent also switches the rule on the module's `ModuleConfig` for Module v2 (Step 3), which the script leaves to a person.
+
 Like the script, it keeps the legacy object and puts the new one beside it behind a version gate, so
 one branch of the module serves clusters on either side of 1.78. A module that supports only 1.78
 and later does not need that; tell the agent so, and it drops the legacy branch.
@@ -60,7 +62,7 @@ Change only:
 
 - files under `**/templates/rbacv2/**`;
 - inside those files, only `metadata` (the object name, the `rbac.deckhouse.io/*` labels, the i18n
-  annotations) — and `rules`, only when you move a rule between tiers as decided below;
+  annotations) — and `rules`, only when you move a rule between tiers as decided below or switch the rule on the module's `ModuleConfig` for Module v2 (Step 3);
 - one new file, `templates/_rbacv2_compat.tpl`, holding the version gate;
 - files under `templates/rbacv2-compat/`, only for the aliases the person running you asks for (Step 3c).
 
@@ -129,7 +131,7 @@ object twice per reconcile, leaving the role empty in between.
 | Lineage | Levels | Granted with | What a module puts there |
 |---------|--------|--------------|--------------------------|
 | `namespace` | `viewer`, `user`, `manager`, `admin`, `superadmin` | `RoleBinding` | The module's namespaced resources — what a tenant works with |
-| a subsystem, one of the eight the platform ships (see below), or one of the module's own that its `module.yaml` declares and whose `d8:subsystem:<name>:*` roles the module ships (see RBACV2_MODULE_MIGRATION.md, "A subsystem of the module's own") | `viewer`, `manager`, `superadmin` | `ClusterRoleBinding` | The module's cluster-scoped resources and its `ModuleConfig` |
+| a subsystem, one of the eight the platform ships (see below), or one of the module's own that its `module.yaml` declares and whose `d8:subsystem:<name>:*` roles the module ships (see RBACV2_MODULE_MIGRATION.md, "A subsystem of the module's own") | `viewer`, `manager`, `superadmin` | `ClusterRoleBinding` | The module's cluster-scoped resources and its `ModuleConfig`, or its `Module` with Module v2 (Step 3) |
 
 The legacy scheme had the same two tiers under different names: `use` for what happens inside a
 namespace, `manage` for the module's own configuration. What changes is that the namespace tier
@@ -189,6 +191,10 @@ Then add the four localized annotations, using this wording verbatim (`<module>`
 | manage/edit | `Module <module>: edit configuration` | `Модуль <module>: управление конфигурацией` | `Manage the <module> module configuration.` | `Управление конфигурацией модуля <module>.` |
 
 If the file already has `meta.deckhouse.io/title` annotations, keep them and only report the wording.
+
+Then switch the rule on the module's own `ModuleConfig` (group `deckhouse.io`, resource `moduleconfigs`, `resourceNames` holding the module name) in every `system` capability that has one: replace `moduleconfigs` in its `resources` with `{{ ternary "modules" "moduleconfigs" (.Values.global.moduleV2Enabled | default false) }}`, with `| quote` added inside a flow list as in the example below, and change nothing else in the rule.
+
+With Module v2 a module is configured through its `Module` (`deckhouse.io/v1beta1`), and its `ModuleConfig` only mirrors the `Module` and refuses a user's change, so with the flag the same rule on `modules` lets the manager change the whole `spec` of the module's `Module`, the version and the repository included. Without Module v2, or on a Deckhouse without the flag, the rule keeps naming `moduleconfigs`. Keep `| default false`: without it a missing key fails the render. Never grant both resources. In a gated template (Step 3b), switch the rule in the new branch only. A rule on another module's `ModuleConfig`, or on every `ModuleConfig`, is not this rule: leave it as it is and report it.
 
 ### Example: plain YAML
 
@@ -254,7 +260,7 @@ metadata:
     ru.meta.deckhouse.io/description: "Управление конфигурацией модуля mymodule."
 rules:
   - apiGroups: ["deckhouse.io"]
-    resources: ["moduleconfigs"]
+    resources: [{{ ternary "modules" "moduleconfigs" (.Values.global.moduleV2Enabled | default false) | quote }}]
     resourceNames: ["mymodule"]
     verbs: ["create", "update", "patch", "delete"]
 ```
@@ -408,6 +414,10 @@ helm template . --set global.deckhouseVersion=dev     --set global.enabledModule
 
 # 3. The diff is confined to the templates you were asked to touch, plus the gate.
 git diff --name-only
+
+# 4. With Module v2 the rule on the module's configuration names modules instead of moduleconfigs.
+diff <(helm template . --set global.deckhouseVersion=v1.78.0 --set global.enabledModules='{}') \
+     <(helm template . --set global.deckhouseVersion=v1.78.0 --set global.enabledModules='{}' --set global.moduleV2Enabled=true)
 ```
 
 The first render must list only `d8:use:capability:*` and `d8:manage:permission:*`, the second and
@@ -419,6 +429,8 @@ label:
 helm template . --set global.deckhouseVersion=v1.78.0 --set global.enabledModules='{}' \
   | grep 'aggregate-to-\(deckhouse\|infrastructure\|kubernetes\|networking\)-as'
 ```
+
+In the fourth check, every difference in `templates/rbacv2/` is `moduleconfigs` turning into `modules` in the rule on the module's configuration, with the same `resourceNames` and verbs.
 
 The module's own template tests are the one thing outside `templates/` the gate does break, and they
 break silently in the sense that matters: a test that looks up a ClusterRole by name now finds it
@@ -493,6 +505,9 @@ Roles of the module: <n>
 
 Gate: <written|dropped, because the module requires 1.78+>
 
+Configuration rule switched for Module v2: <n>
+  <path> — <switched | left as is, because ...>
+
 Tests referencing role names: <n>
   <path:line> — <the name it expects>
 
@@ -547,6 +562,8 @@ Say so to the person running you before you start. For such a module, the levels
 are written into `rbac.yaml` by hand after the 1.78 branch (a decision of 7.3), the gated templates stay
 hand-written, and their `sync` finding "The autofix leaves the file as it is" goes away once the
 declaration and the 1.78 branch agree. Do not edit a gated template to make a finding go away.
+
+A template that switches the rule on the module's configuration for Module v2 (Step 3) stays hand-written too. dmt writes that rule as `moduleconfigs` and cannot read a template that switches it (checked on v0.2.12 and v0.2.13). With the default values such a template renders what `rbac.yaml` declares, so `sync` finds nothing in it. When something else in it differs, `sync` reports the file with "The autofix leaves the file as it is", and the fix is made by hand, with the switch kept. Never drop the switch to let `--fix` through.
 
 ### 7.2. Commit 1: the bare dmt run
 
