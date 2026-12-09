@@ -1063,9 +1063,10 @@ room for it: a push into a full store gets `507 Insufficient Storage` (see
 ### Step 2. Check the publication endpoint
 
 Images get into the cache only through the publication endpoint: the `registry-push` Ingress in the
-`d8-system` namespace, which passes the push on to the cache leader. A push sent straight to a
-master node, around the Ingress, is refused: the port that accepts writes there takes them only from
-the ingress controller and from the cache itself (see
+`d8-system` namespace or, with the `alb` module, the `registry-push` HTTPRoute of the same namespace.
+Either passes the push on to the cache leader. A push sent straight to a master node, around the
+endpoint, is refused: the port that accepts writes there takes them only from the publication
+endpoint and from the cache itself (see
 [What protects the ports on control-plane nodes](/modules/registry/#what-protects-the-ports-on-control-plane-nodes)).
 
 Check whether the cluster has the `registry-push` Ingress and whether an ingress controller serves it:
@@ -1082,9 +1083,21 @@ d8 k get ingressclass
 - There is no Ingress: it is created only when
   [`publicDomainTemplate`](/products/kubernetes-platform/documentation/v1/reference/api/global.html#parameters-modules-publicdomaintemplate)
   is set and the `cert-manager` module is enabled. Set the parameter and enable the module: the
-  Ingress appears on the next run of the `registry` module. If the cluster cannot have the Ingress,
+  Ingress appears on the next run of the `registry` module. It is also not created while
+  [`modules.ingress.enabled`](/products/kubernetes-platform/documentation/v1/reference/api/global.html#parameters-modules-ingress-enabled)
+  is `false`; then push through Gateway API (see below). If the cluster cannot have the Ingress,
   set [`primary.upstream`](configuration.html#parameters-primary-upstream) to a registry the cluster
   can reach that holds the images, let the cache fill from it, and remove the upstream again.
+
+If you push through Gateway API, check the route instead:
+
+```bash
+d8 k -n d8-system get httproute registry-push -o jsonpath='{.spec.hostnames[0]}{"\n"}{range .status.parents[*].conditions[*]}{.type}={.status}{"\n"}{end}'
+```
+
+The route must report `Accepted=True` and `ResolvedRefs=True`. If there is no route, the cluster
+has no `alb` module, no Gateway is known for it, or Gateway API is turned off (see
+[Publishing through Gateway API](/modules/registry/#publishing-through-gateway-api)).
 
 Run the `d8 k` commands in the next steps where you have access to the cluster's API. If the bundle
 is on another machine, carry the values over to it.
@@ -1093,6 +1106,8 @@ is on another machine, carry the values over to it.
 
 ```bash
 HOST=$(d8 k -n d8-system get ingress registry-push -o jsonpath='{.spec.rules[0].host}')
+# Through Gateway API:
+# HOST=$(d8 k -n d8-system get httproute registry-push -o jsonpath='{.spec.hostnames[0]}')
 PUSH_SECRET=$(d8 k -n d8-system get secret registry-storage-push -o json)
 d8 mirror push ./d8-bundle "$HOST/system/deckhouse" \
   --registry-login="$(echo "$PUSH_SECRET" | jq -r .data.username | base64 -d)" \
@@ -1101,10 +1116,11 @@ d8 mirror push ./d8-bundle "$HOST/system/deckhouse" \
 
 What the push needs:
 
-- The name in `$HOST` resolves to the ingress controller's address on the machine you push from.
+- The name in `$HOST` resolves, on the machine you push from, to the address of the ingress
+  controller or of the Gateway, whichever you push through.
 - If [`whitelistSourceRanges`](configuration.html#parameters-whitelistsourceranges) is set, that
   machine's address is in the list.
-- The machine trusts the Ingress certificate. Let's Encrypt can't issue one for an air-gapped cluster,
+- The machine trusts the endpoint's certificate. Let's Encrypt can't issue one for an air-gapped cluster,
   so such clusters usually use their own ClusterIssuer or the `CustomCertificate` mode (the
   [`https`](configuration.html#parameters-https) parameter). If the machine doesn't trust the
   certificate authority, pass its certificate in the `SSL_CERT_FILE` environment variable.

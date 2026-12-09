@@ -1,0 +1,178 @@
+{{- /*
+The publication endpoint through Gateway API: the same endpoint as the Ingress in ingress.yaml, for a
+cluster whose traffic enters through a Gateway (the alb module) rather than an ingress controller.
+
+Rendered under the conditions of the Ingress, and in addition only when Gateway API is enabled
+(`modules.gatewayAPI.enabled`, true by default), a Gateway is known (`modules.gatewayAPI.gateway`, or the
+one discovered in the cluster) and the cluster serves HTTPRoute and ListenerSet. The two entry points do
+not get in each other's way: both lead to the same Service, under the same name, and DNS decides which one
+`d8 mirror push` reaches. To publish through the Gateway alone, turn the Ingress off with
+`modules.ingress.enabled: false`.
+
+Everything the Ingress sets for a push to work is set here again, in the alb module's terms. What has no
+line here is what Envoy does by default: it passes a request body on as it arrives and sets no limit on
+its size. `buffer-max-request-bytes` must stay unset: it does not raise a limit, it turns buffering on,
+and a layer above it gets a 413.
+*/ -}}
+{{- if eq (include "registry_v2_caches" .) "true" }}
+{{- $pki := (.Values.registry.internal.v2).pki }}
+{{- $moduleGateway := dict }}
+{{- include "helm_lib_module_gateway" (list . $moduleGateway) }}
+{{- if and $pki .Values.global.modules.publicDomainTemplate (.Values.global.enabledModules | has "cert-manager") (eq (include "helm_lib_module_gateway_enabled" .) "true") (include "helm_lib_kind_exists" (list . "HTTPRoute")) (include "helm_lib_kind_exists" (list . "ListenerSet")) }}
+{{- $host := include "helm_lib_module_public_domain" (list . "registry") }}
+{{- $tls := include "helm_lib_module_https_route_tls_enabled" . }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: ListenerSet
+metadata:
+  name: registry-push
+  namespace: d8-system
+  {{- include "helm_lib_module_labels" (list . (dict "app" "registry-storage")) | nindent 2 }}
+spec:
+  listeners:
+{{- if $tls }}
+  - allowedRoutes:
+      namespaces:
+        from: Same
+    hostname: {{ $host }}
+    name: registry-push
+    port: 443
+    protocol: HTTPS
+    tls:
+      certificateRefs:
+      - group: ""
+        kind: Secret
+        # CustomCertificate is the copy the Ingress uses too (custom-certificate.yaml); CertManager is a
+        # certificate of its own, below, since a Gateway passes the ACME challenge through its own issuer.
+        name: {{ include "helm_lib_module_https_secret_name" (list . "registry-ingress-tls" "registry-httproute-tls") }}
+        namespace: d8-system
+      mode: Terminate
+  - allowedRoutes:
+      namespaces:
+        from: Same
+    hostname: {{ $host }}
+    name: registry-push-redirect
+    port: 80
+    protocol: HTTP
+{{- else }}
+  - allowedRoutes:
+      namespaces:
+        from: Same
+    hostname: {{ $host }}
+    name: registry-push
+    port: 80
+    protocol: HTTP
+{{- end }}
+  parentRef:
+    group: gateway.networking.k8s.io
+    kind: Gateway
+    name: {{ $moduleGateway.name }}
+    namespace: {{ $moduleGateway.namespace }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: registry-push
+  namespace: d8-system
+  {{- include "helm_lib_module_labels" (list . (dict "app" "registry-storage")) | nindent 2 }}
+  annotations:
+    # The client certificate the write listener requires, from the secret the Ingress presents, so the
+    # storage tells no difference between the two: the handshake is admitted on the same certificate,
+    # and the same certificate makes the `X-Forwarded-For` the proxy sends believed (realip in the
+    # docker-distribution wrapper).
+    #
+    # The alb module takes a `secret` only together with its `ca.crt`, and without one presents no
+    # client certificate at all: every push is then refused at the handshake. The secret has one for
+    # ingress-nginx anyway — see pki-secret.yaml.
+    #
+    # The secret is in the route's own namespace. The alb module serves a secret of another namespace
+    # only under a ReferenceGrant, so a route of any other namespace cannot borrow this certificate.
+    #
+    # The storage's certificate is not verified, as on the Ingress (see `proxy-ssl-verify` there).
+    alb.network.deckhouse.io/backend-tls-settings: '{"mode": "MUTUAL", "insecureSkipVerify": true, "secret": "d8-system/registry-storage-ingress-client"}'
+    # The Ingress's `proxy-read-timeout` and `proxy-send-timeout`: an idle timeout, so a slow but
+    # steady upload of a large layer never reaches it.
+    alb.network.deckhouse.io/idle-timeout: "600"
+    {{- if .Values.registry.whitelistSourceRanges }}
+    alb.network.deckhouse.io/whitelist-source-range: {{ .Values.registry.whitelistSourceRanges | join "," }}
+    {{- end }}
+spec:
+  hostnames:
+  - {{ $host }}
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: ListenerSet
+    name: registry-push
+    namespace: d8-system
+    sectionName: registry-push
+  rules:
+  - backendRefs:
+    # The Service of the Ingress, which the registry controller points at the storage leader alone.
+    - group: ""
+      kind: Service
+      name: registry-push
+      port: 5001
+      weight: 1
+    matches:
+    - path:
+        type: PathPrefix
+        value: /
+    {{- if or (eq (include "helm_lib_module_https_mode" .) "CertManager") (eq (include "helm_lib_module_https_mode" .) "CustomCertificate") }}
+    filters:
+    - type: ResponseHeaderModifier
+      responseHeaderModifier:
+        add:
+        - name: Strict-Transport-Security
+          value: max-age=31536000; includeSubDomains
+    {{- end }}
+{{- if $tls }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: registry-push-redirect
+  namespace: d8-system
+  {{- include "helm_lib_module_labels" (list . (dict "app" "registry-storage")) | nindent 2 }}
+spec:
+  hostnames:
+  - {{ $host }}
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: ListenerSet
+    name: registry-push
+    namespace: d8-system
+    sectionName: registry-push-redirect
+  rules:
+  - filters:
+    - type: RequestRedirect
+      requestRedirect:
+        scheme: https
+        statusCode: 301
+    matches:
+    - path:
+        type: PathPrefix
+        value: /
+{{- end }}
+{{- if eq (include "helm_lib_module_https_mode" .) "CertManager" }}
+---
+# The certificate of the Gateway's listener. Not the Ingress's: `letsencrypt` and `letsencrypt-staging`
+# answer the HTTP-01 challenge through the ingress controller, and the Gateway has issuers of its own for
+# that (`<issuer>-gateway-<gateway name>`, from the cert-manager module).
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: registry-push-httproute
+  namespace: d8-system
+  {{- include "helm_lib_module_labels" (list . (dict "app" "registry-storage")) | nindent 2 }}
+spec:
+  certificateOwnerRef: false
+  secretName: {{ include "helm_lib_module_https_secret_name" (list . "registry-ingress-tls" "registry-httproute-tls") }}
+  {{ include "helm_lib_module_generate_common_name" (list . "registry") | nindent 2 }}
+  dnsNames:
+  - {{ $host }}
+  issuerRef:
+    name: {{ include "helm_lib_module_https_cert_manager_cluster_issuer_name_for_gateway_api" . }}
+    kind: ClusterIssuer
+{{- end }}
+{{- end }}
+{{- end }}

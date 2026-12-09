@@ -997,9 +997,9 @@ d8 mirror pull --source='registry.deckhouse.ru/deckhouse/<EDITION>' --license='<
 ### Шаг 2. Проверьте эндпоинт публикации
 
 Образы попадают в кеш только через эндпоинт публикации — Ingress `registry-push` в неймспейсе
-`d8-system`, который передаёт push лидеру кеша. Push, отправленный напрямую на master-узел в обход
-Ingress, отклоняется: порт, который там принимает запись, принимает её только от ingress-контроллера
-и от самого кеша (подробнее — в разделе
+`d8-system` или, с модулем `alb`, HTTPRoute `registry-push` в том же неймспейсе. Оба передают push
+лидеру кеша. Push, отправленный напрямую на master-узел в обход эндпоинта, отклоняется: порт, который
+там принимает запись, принимает её только от эндпоинта публикации и от самого кеша (подробнее — в разделе
 [«Чем защищены порты на master-узлах»](/modules/registry/#чем-защищены-порты-на-master-узлах)).
 
 Проверьте, есть ли в кластере Ingress `registry-push` и обслуживает ли его ingress-контроллер:
@@ -1016,10 +1016,22 @@ d8 k get ingressclass
 - Ingress нет — он создаётся, только если задан
   [`publicDomainTemplate`](/products/kubernetes-platform/documentation/v1/reference/api/global.html#parameters-modules-publicdomaintemplate)
   и включён модуль `cert-manager`. Задайте параметр и включите модуль: Ingress появится при
-  следующем запуске модуля `registry`. Если Ingress в кластере невозможен, укажите в
+  следующем запуске модуля `registry`. Ingress не создаётся и тогда, когда
+  [`modules.ingress.enabled`](/products/kubernetes-platform/documentation/v1/reference/api/global.html#parameters-modules-ingress-enabled)
+  равен `false`; в этом случае загружайте образы через Gateway API (см. ниже). Если Ingress в кластере невозможен, укажите в
   [`primary.upstream`](configuration.html#parameters-primary-upstream) доступное из кластера
   хранилище образов контейнеров, в котором есть нужные образы, дождитесь, пока кеш наполнится из него, и снова уберите
   upstream.
+
+Если push идёт через Gateway API, проверьте маршрут:
+
+```bash
+d8 k -n d8-system get httproute registry-push -o jsonpath='{.spec.hostnames[0]}{"\n"}{range .status.parents[*].conditions[*]}{.type}={.status}{"\n"}{end}'
+```
+
+У маршрута должны быть `Accepted=True` и `ResolvedRefs=True`. Если маршрута нет, в кластере нет
+модуля `alb`, для него не определён Gateway или Gateway API выключен (подробнее — в разделе
+[«Публикация через Gateway API»](/modules/registry/#публикация-через-gateway-api)).
 
 Команды `d8 k` в следующих шагах выполняются там, где есть доступ к API кластера. Если пакет
 лежит на другой машине, перенесите туда полученные значения.
@@ -1028,6 +1040,8 @@ d8 k get ingressclass
 
 ```bash
 HOST=$(d8 k -n d8-system get ingress registry-push -o jsonpath='{.spec.rules[0].host}')
+# Через Gateway API:
+# HOST=$(d8 k -n d8-system get httproute registry-push -o jsonpath='{.spec.hostnames[0]}')
 PUSH_SECRET=$(d8 k -n d8-system get secret registry-storage-push -o json)
 d8 mirror push ./d8-bundle "$HOST/system/deckhouse" \
   --registry-login="$(echo "$PUSH_SECRET" | jq -r .data.username | base64 -d)" \
@@ -1036,10 +1050,11 @@ d8 mirror push ./d8-bundle "$HOST/system/deckhouse" \
 
 Что нужно для загрузки:
 
-- Имя из `$HOST` разрешается в адрес ingress-контроллера на машине, с которой выполняется push.
+- Имя из `$HOST` разрешается на машине, с которой выполняется push, в адрес ingress-контроллера
+  или Gateway — того, через который идёт загрузка.
 - Если задан [`whitelistSourceRanges`](configuration.html#parameters-whitelistsourceranges),
   адрес этой машины входит в список.
-- Машина доверяет сертификату Ingress. В изолированном кластере Let's Encrypt сертификат не выпустит,
+- Машина доверяет сертификату эндпоинта. В изолированном кластере Let's Encrypt сертификат не выпустит,
   поэтому обычно используется собственный ClusterIssuer или режим `CustomCertificate` (параметр
   [`https`](configuration.html#parameters-https)). Сертификат центра сертификации, которому машина
   не доверяет, передайте через переменную окружения `SSL_CERT_FILE`.
