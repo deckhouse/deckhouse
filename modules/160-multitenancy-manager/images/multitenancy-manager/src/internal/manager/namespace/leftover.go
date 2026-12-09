@@ -74,21 +74,14 @@ func (m *Manager) CompleteLeftover(ctx context.Context, project *v1alpha3.Projec
 
 	// Do not infer a template while a foreign Helm release still owns the
 	// namespace. Handle will surface HelmOwnership; once the annotations are
-	// gone this leftover can be migrated for real. The same holdoff as Adopt
-	// applies: a brand-new leftover wrap must not steal Helm annotations that
-	// arrive a moment after create.
+	// gone this leftover can be migrated for real. Nothing stamps the Helm
+	// ownership metadata of the project on the namespace: the release of a
+	// project never holds its main namespace.
 	if helm.ForeignRelease(namespace, helm.ReleaseName(project.Name)) != "" {
 		return false, nil
 	}
-	if helm.StampHoldoff(namespace) > 0 {
-		return false, nil
-	}
 
-	if err := m.persistNamespace(ctx, namespace, func(ns *corev1.Namespace) bool {
-		stamped := helm.ApplyReleaseOwnership(ns, helm.ReleaseName(project.Name))
-		cleared := applyClearRetiredMarkers(ns)
-		return stamped || cleared
-	}); errors.Is(err, errNamespaceGone) {
+	if err := m.persistNamespace(ctx, namespace, applyClearRetiredMarkers); errors.Is(err, errNamespaceGone) {
 		// Deleted since it was read: delete the Project as for a namespace that is already gone.
 		if err := m.deleteLeftoverProject(ctx, project); err != nil {
 			return false, err

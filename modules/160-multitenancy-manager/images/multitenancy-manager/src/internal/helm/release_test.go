@@ -694,7 +694,7 @@ func TestClient_ReleaseKeepsTheNamespaceOfAMarkedProjectOut(t *testing.T) {
 				want[v1alpha3.NamespaceLabelAdopted] = "true"
 			}
 			assert.Equal(t, want, outcome.Namespace.GetLabels())
-			assert.NotContains(t, outcome.Namespace.GetAnnotations(), ResourcePolicy, "keep belongs to its dedicated writer")
+			assert.NotContains(t, outcome.Namespace.GetAnnotations(), ResourcePolicy, "keep has a field manager of its own in the project manager")
 			assert.Nil(t, outcome.NamespaceOnce)
 
 			analyzed, err := c.AnalyzeManifests(project(true, adopted), manifests)
@@ -763,27 +763,32 @@ func TestClient_ReleaseKeepsTheNamespaceOfAMarkedProjectOut(t *testing.T) {
 		c := newReleaseClient(t)
 		_, err := c.UpgradeManifests(context.Background(), project(false, false), manifests, nil, false, nil)
 		require.ErrorIs(t, err, ErrNoRelease)
-		has, err := c.HasRelease(context.Background(), "proj")
-		require.NoError(t, err)
-		assert.False(t, has)
+		_, err = c.conf.Releases.History("proj")
+		assert.ErrorIs(t, err, driver.ErrReleaseNotFound, "nothing is stored")
 	})
 
-	// A project made before -- by an older controller, also during a rollout -- has a release that holds
-	// the namespace and no mark: its namespace stays in the release, as before.
-	t.Run("made before", func(t *testing.T) {
-		t.Parallel()
-		c := newReleaseClient(t)
-		_, err := c.UpgradeManifests(context.Background(), project(true, false), manifests, nil, false, nil)
-		require.NoError(t, err)
-		addNamespaceToRevisions(t, c, "proj")
+	// A project an earlier version installed -- before this version, or during a rollout -- has a release
+	// and no mark. Nothing is rendered: the project manager takes the namespace out of the release and
+	// marks the project first, whether a revision holds the namespace or not.
+	t.Run("installed by an earlier version", func(t *testing.T) {
+		for _, held := range []bool{true, false} {
+			t.Run(fmt.Sprintf("a revision holds the namespace %v", held), func(t *testing.T) {
+				t.Parallel()
+				c := newReleaseClient(t)
+				recorder := &buildRecorder{PrintingKubeClient: &kubefake.PrintingKubeClient{Out: io.Discard}}
+				c.conf.KubeClient = recorder
+				_, err := c.UpgradeManifests(context.Background(), project(true, false), manifests, nil, false, nil)
+				require.NoError(t, err)
+				if held {
+					addNamespaceToRevisions(t, c, "proj")
+				}
+				recorder.built = nil
 
-		outcome, err := c.UpgradeManifests(context.Background(), project(false, false), manifests+"---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: more\n", nil, false, nil)
-		require.NoError(t, err)
-		assert.Nil(t, outcome.Namespace)
-
-		current, err := c.CurrentRelease(context.Background(), "proj")
-		require.NoError(t, err)
-		assert.Contains(t, current.Objects, ReleaseObject{APIVersion: "v1", Kind: "Namespace", Name: "proj", Heritage: true})
+				_, err = c.UpgradeManifests(context.Background(), project(false, false), manifests+"---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: more\n", nil, false, nil)
+				require.ErrorIs(t, err, ErrNamespaceInRelease)
+				assert.Empty(t, recorder.built, "nothing is rendered before the project is marked")
+			})
+		}
 	})
 
 	// A main namespace that the template renders as unmanaged is applied in full only where the render
@@ -813,7 +818,7 @@ func TestClient_ReleaseKeepsTheNamespaceOfAMarkedProjectOut(t *testing.T) {
 		assert.Nil(t, later.NamespaceOnce)
 		require.NotNil(t, later.Namespace)
 		assert.Equal(t, module, later.Namespace.GetLabels(), "a later render keeps to the keys of the module")
-		assert.NotContains(t, later.Namespace.GetAnnotations(), ResourcePolicy)
+		assert.NotContains(t, later.Namespace.GetAnnotations(), ResourcePolicy, "keep has a field manager of its own in the project manager")
 
 		restored, err := c.UpgradeManifests(context.Background(), project(true, false), unmanaged+"---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: more\n", nil, true, nil)
 		require.NoError(t, err)
@@ -921,4 +926,39 @@ func TestReleaseBuildsManifestsWithoutOpenAPIValidation(t *testing.T) {
 			assert.NotContains(t, probe.validation, true)
 		})
 	}
+}
+
+func TestReleasedNamespace(t *testing.T) {
+	revision := func(version int, manifest string) *release.Release {
+		return &release.Release{Version: version, Manifest: manifest}
+	}
+	namespace := func(labels string) string {
+		return "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: proj\n  labels:\n" + labels + "  annotations:\n    note: x\n"
+	}
+	configMap := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cm\n  namespace: proj\n  labels:\n    cm: x\n"
+
+	t.Run("no revision holds a namespace", func(t *testing.T) {
+		released, err := releasedNamespace([]*release.Release{revision(1, configMap)})
+		require.NoError(t, err)
+		assert.Nil(t, released)
+	})
+	t.Run("the keys of every revision", func(t *testing.T) {
+		released, err := releasedNamespace([]*release.Release{
+			revision(2, namespace("    b: x\n")+"---\n"+configMap),
+			revision(1, namespace("    a: x\n    projects.deckhouse.io/unmanaged: \"\"\n")),
+		})
+		require.NoError(t, err)
+		require.NotNil(t, released)
+		assert.Equal(t, []string{"a", "b", "projects.deckhouse.io/unmanaged"}, released.Labels, "the labels of the ConfigMap are not the namespace's")
+		assert.Equal(t, []string{"note"}, released.Annotations)
+		assert.True(t, released.Unmanaged, "an earlier revision renders the namespace as unmanaged")
+	})
+	t.Run("no revision renders the namespace as unmanaged", func(t *testing.T) {
+		released, err := releasedNamespace([]*release.Release{
+			revision(1, namespace("    a: x\n")),
+			revision(2, namespace("    b: x\n")),
+		})
+		require.NoError(t, err)
+		assert.False(t, released.Unmanaged)
+	})
 }

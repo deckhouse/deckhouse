@@ -77,7 +77,9 @@ func TestCompleteLeftover_SkipsInferWhenForeignHelm(t *testing.T) {
 	assert.NotContains(t, updated.Labels, helm.ResourceLabelManagedBy)
 }
 
-func TestCompleteLeftover_HoldsOffYoungNamespace(t *testing.T) {
+// A young namespace of a leftover wrap gets its template at once: nothing stamps the Helm ownership
+// metadata of the project on it, so there is nothing to wait for.
+func TestCompleteLeftover_DoesNotStampAYoungNamespace(t *testing.T) {
 	ns := namespace("foo", map[string]string{
 		v1alpha3.ProjectLabelManagedByNamespace: v1alpha3.ManagedByNamespace,
 	}, nil)
@@ -93,8 +95,7 @@ func TestCompleteLeftover_HoldsOffYoungNamespace(t *testing.T) {
 
 	got := new(v1alpha3.Project)
 	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "foo"}, got))
-	assert.Empty(t, got.Spec.ProjectTemplateName)
-	assert.Equal(t, v1alpha3.ManagedByNamespace, got.Labels[v1alpha3.ProjectLabelManagedByNamespace])
+	assert.NotEmpty(t, got.Spec.ProjectTemplateName, "the template is inferred")
 
 	updated := new(corev1.Namespace)
 	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "foo"}, updated))

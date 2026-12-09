@@ -352,7 +352,12 @@ func (c *Client) release(ctx context.Context, project *v1alpha3.Project, source 
 		// A project without a release gets its main namespace out of the release before the first
 		// install: the project manager marks the project and renders it again.
 		return ReleaseOutcome{}, fmt.Errorf("%w: %s", ErrNoRelease, rel)
-	case err == nil && project.NamespaceOutsideRelease() && revisionsHoldNamespace(releases):
+	case err == nil && !project.NamespaceOutsideRelease():
+		// A project an earlier version installed holds its main namespace in its release. The project
+		// manager takes the namespace out of every revision once it carries the keep annotation, marks the
+		// project, and renders it again; nothing is rendered with the namespace in the release.
+		return ReleaseOutcome{}, fmt.Errorf("%w: %s", ErrNamespaceInRelease, rel)
+	case err == nil && revisionsHoldNamespace(releases):
 		// The main namespace of the project stays out of the release. A stored revision that holds it --
 		// written by an older controller during a rollout, or after a rollback to it -- would make the
 		// upgrade below delete the namespace as an object that left the release, and the rollback of a
@@ -853,22 +858,6 @@ var ErrNoRelease = errors.New("the project has no release yet")
 // namespace out of the revisions.
 var ErrNamespaceInRelease = errors.New("the namespace of the project is still in its release")
 
-// HasRelease reports whether the project has a release: a stored revision of any status.
-func (c *Client) HasRelease(_ context.Context, projectName string) (bool, error) {
-	if c.conf == nil {
-		return false, errRenderOnly
-	}
-	rel := ReleaseName(projectName)
-	history, err := c.conf.Releases.History(rel)
-	if errors.Is(err, driver.ErrReleaseNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("get the history of the '%s' release: %w", rel, err)
-	}
-	return len(history) > 0, nil
-}
-
 // ForgetNamespace takes the Namespace objects out of every stored revision of the release of the
 // project, so that no upgrade, rollback or uninstall of it deletes or applies the namespace. The project
 // manager calls it once the namespace carries the keep annotation, which stops an upgrade from deleting
@@ -878,6 +867,27 @@ func (c *Client) ForgetNamespace(_ context.Context, projectName string) error {
 		return errRenderOnly
 	}
 	return c.dropNamespacesFromRevisions(ReleaseName(projectName), true)
+}
+
+// ReleasedNamespace returns the main namespace as the stored revisions of the release of the project
+// hold it, or nil when none does (see releasedNamespace).
+func (c *Client) ReleasedNamespace(_ context.Context, projectName string) (*ReleasedNamespace, error) {
+	if c.conf == nil {
+		return nil, errRenderOnly
+	}
+	rel := ReleaseName(projectName)
+	history, err := c.conf.Releases.History(rel)
+	if errors.Is(err, driver.ErrReleaseNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get the history of the '%s' release: %w", rel, err)
+	}
+	released, err := releasedNamespace(history)
+	if err != nil {
+		return nil, fmt.Errorf("read the history of the '%s' release: %w", rel, err)
+	}
+	return released, nil
 }
 
 // revisionsHoldNamespace reports whether a manifest of the revisions has a Namespace object. A manifest

@@ -12,7 +12,7 @@ spec:
   concurrent: false
   bindings:
     - name: managedMessage
-      value: This resource is managed by e2e-mtm-drift Project. Manual modification is forbidden.
+      value: This resource is managed by the Project of the e2e-mtm-drift namespace.
   catch:
     - description: Show the project and its managed objects on failure
       script:

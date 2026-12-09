@@ -124,7 +124,7 @@ spec:
           script:
             bindings:
               - name: expected
-                value: This resource is managed by e2e-mtm-adopt-plain Project. Manual modification is forbidden.
+                value: This resource is managed by the e2e-mtm-adopt-plain Project. Manual modification is forbidden.
             content: >-
               kubectl delete namespace e2e-mtm-adopt-plain --dry-run=server
               --as e2e-mtm-cluster-admin --as-group system:masters

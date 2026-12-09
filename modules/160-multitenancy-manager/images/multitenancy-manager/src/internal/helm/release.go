@@ -21,6 +21,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -359,4 +360,61 @@ func NamespaceKeptIn(manifests, projectName string) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// ReleasedNamespace is the main namespace of a project as the stored revisions of its release hold it:
+// the keys of the labels and annotations Helm applied to it from the manifests of the revisions, and
+// whether any revision renders it as unmanaged (the projects.deckhouse.io/unmanaged label), in which case
+// its labels and annotations are the template's once, not the release's for good. Any revision counts:
+// an upgrade of an earlier version replaced an unmanaged main namespace with the bare one in the later
+// revisions, and the template renders it as unmanaged all the same.
+type ReleasedNamespace struct {
+	Labels      []string
+	Annotations []string
+	Unmanaged   bool
+}
+
+// releasedNamespace collects the keys of the labels and annotations of the Namespace objects in the
+// manifests of the revisions, each key once and sorted. It is nil when no revision holds a Namespace.
+func releasedNamespace(revisions []*release.Release) (*ReleasedNamespace, error) {
+	var released *ReleasedNamespace
+	labels, annotations := map[string]struct{}{}, map[string]struct{}{}
+	for _, revision := range revisions {
+		if revision == nil || !strings.Contains(revision.Manifest, "Namespace") {
+			continue
+		}
+		for _, doc := range releaseutil.SplitManifests(revision.Manifest) {
+			var head struct {
+				Kind     string `json:"kind"`
+				Metadata struct {
+					Labels      map[string]string `json:"labels"`
+					Annotations map[string]string `json:"annotations"`
+				} `json:"metadata"`
+			}
+			if err := yaml.Unmarshal([]byte(doc), &head); err != nil {
+				return nil, fmt.Errorf("parse a manifest document of revision %d: %w", revision.Version, err)
+			}
+			if head.Kind != "Namespace" {
+				continue
+			}
+			if released == nil {
+				released = new(ReleasedNamespace)
+			}
+			if _, unmanaged := head.Metadata.Labels[v1alpha3.ResourceLabelUnmanaged]; unmanaged {
+				released.Unmanaged = true
+			}
+			for key := range head.Metadata.Labels {
+				labels[key] = struct{}{}
+			}
+			for key := range head.Metadata.Annotations {
+				annotations[key] = struct{}{}
+			}
+		}
+	}
+	if released == nil {
+		return nil, nil
+	}
+	released.Labels = slices.Sorted(maps.Keys(labels))
+	released.Annotations = slices.Sorted(maps.Keys(annotations))
+	return released, nil
 }

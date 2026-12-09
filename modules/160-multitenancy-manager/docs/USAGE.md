@@ -279,7 +279,7 @@ The built-in templates of adopted projects are rewritten by the controller, so a
 | `quota.projects.deckhouse.io/vm: enforced`, `quota.projects.deckhouse.io/lb: enforced` | ✓ | ✓ | The quota of the project has keys of [virtual machines](#virtual-machines-in-a-project-quota) or of [load balancers](#load-balancers-in-a-project-quota) |
 | `security.deckhouse.io/pod-policy`, `extended-monitoring.deckhouse.io/enabled`, `security-scanning.deckhouse.io/enabled` | ✓ | ✓ (inherited) | Policies and features from the project template |
 | Labels from the template's `namespaceMetadata.labels` | ✓ | ✓ (inherited) | Labels of the project template. They are listed in the `projects.deckhouse.io/template-labels` annotation of the namespace and changed through the Project or its ProjectTemplate |
-| Any other label set on a namespace directly or by a GitOps tool, including the labels a namespace had before it became a project | — | — | Not set by the module. The project release neither reverts nor restores it, and the additional namespaces do not inherit it |
+| Any other label set on a namespace directly or by a GitOps tool, including the labels a namespace had before it became a project | — | — | Not set by the module. The controller neither reverts nor restores it, and the additional namespaces do not inherit it |
 
 The common `projects.deckhouse.io/project` label makes it possible to select the project namespaces with a plain `get ns`. To get all namespaces of the project (main and additional), use the command:
 
@@ -334,12 +334,29 @@ On adoption, a namespace that gets the `default` or `secure` template because of
 
 To change the profile later, set `podSecurityProfile` in the project. For a project on `simple`, first move it to `default` with `networkPolicy: NotRestricted`, `requiredRequests: false` and `extendedMonitoringEnabled: false`, so that nothing else changes.
 
-A namespace that already belongs to another Helm release (its `meta.helm.sh/release-name` annotation names a release other than the project's) is not taken over: the project gets the `HelmOwnership` condition with the name of the foreign release and retries, and the namespace is left as it is. Remove the foreign release or its ownership annotations to let the project proceed.
+The main namespace of a project is not part of the Helm release of the project.
+The controller applies the labels and annotations of the project to it directly.
+The namespace carries the `projects.deckhouse.io/namespace-outside-release: "true"` label and the `helm.sh/resource-policy: keep` annotation, and the Project carries the internal `projects.deckhouse.io/namespace-outside-release` annotation, which only the controller sets.
+
+A namespace that already belongs to another Helm release (its `meta.helm.sh/release-name` annotation names a release other than the project's) is adopted all the same, and its `app.kubernetes.io/managed-by` label and `meta.helm.sh/*` annotations stay as its creator set them.
+If the main namespace belongs to another Helm release, the project controller preserves a `helm.sh/resource-policy: keep` annotation owned by that release or another field manager. It also retains the annotation if its owner cannot be identified. The controller does not add the annotation for a foreign release and removes an existing `keep` only when the ownership records identify the project controller as its sole owner.
+A project created by hand for such a namespace does not take it over.
+The project gets the `HelmOwnership` condition with the name of the foreign release and retries, and the namespace is left as it is.
+Remove the foreign release or its ownership annotations to let the project proceed.
+Once the project has taken the namespace, a Helm release named on it no longer stops the project.
+
+After an update from a version that kept the namespace in the Helm release of the project, the controller takes the namespace of every existing project out of the release, without deleting or creating it again, and removes the `app.kubernetes.io/managed-by: Helm` label and the `meta.helm.sh/*` annotations it had set for the release of the project.
+A value of `app.kubernetes.io/managed-by` that the earlier version had overwritten is not restored.
 
 Existing RoleBinding and AuthorizationRule objects inside the namespace keep working after adoption. The namespace Admin is **not** copied into `.spec.administrators` and does **not** become `d8:project:admin`: that role additionally manages ProjectRoleBinding resources, which is a wider contract than in-namespace Admin. To make the team lead a project administrator, a platform operator adds them to `.spec.administrators` or creates a ProjectRoleBinding. The namespace Admin role allows only `get`, `list` and `watch` on the Namespace object.
 
-The labels and annotations the module sets — `heritage`, `projects.deckhouse.io/*`, `quota.projects.deckhouse.io/vm`, `quota.projects.deckhouse.io/lb`, `security.deckhouse.io/pod-policy`, `extended-monitoring.deckhouse.io/enabled`, `security-scanning.deckhouse.io/enabled`, `app.kubernetes.io/managed-by`, `meta.helm.sh/*`, the node-selector and tolerations annotations — are changed through the Project and its template;
-any other label or annotation (`istio-injection`, a Pod Security label, a GitOps tracking annotation) can still be set directly on the Namespace by anyone whose RBAC allows it, and the controller does not touch it. The `spec` and finalizers of the Namespace, and its deletion, stay with the controller.
+The labels and annotations the module sets — `heritage`, `projects.deckhouse.io/*`, `quota.projects.deckhouse.io/vm`, `quota.projects.deckhouse.io/lb`, `security.deckhouse.io/pod-policy`, `extended-monitoring.deckhouse.io/enabled`, `security-scanning.deckhouse.io/enabled`, the node-selector and tolerations annotations, and `helm.sh/resource-policy: keep` on the main namespace — are changed through the Project and its template.
+An update of the Namespace that leaves out or changes such a key (`d8 k replace`, Argo CD with server-side apply, `d8 k label`) is not refused.
+The key keeps its value, and the response warns about it.
+Any other label or annotation (`istio-injection`, a Pod Security label, a GitOps tracking annotation) can still be set directly on the Namespace by anyone whose RBAC allows it, and the controller does not touch it.
+The `app.kubernetes.io/managed-by` label and the `meta.helm.sh/*` annotations of the main namespace are not keys of the module.
+They belong to whoever created the namespace and can be changed directly.
+The `spec` and finalizers of the Namespace, and its deletion, stay with the controller.
 
 This includes the labels and annotations the namespace had before it became a project.
 Adoption does not copy them into the project, so the project release does not own them,
@@ -382,6 +399,19 @@ To change the template of such a project, set another template in `.spec.project
 {% alert level="warning" %}
 If the namespace already has an object of the same kind and name as one that the new template creates, for example the `isolated` NetworkPolicy, the project switches to `Error`, and the `ResourcesUpgraded` condition names the object. Delete or rename the object first.
 {% endalert %}
+
+### Project namespaces in GitOps tools
+
+The module keeps its keys on the namespace of a project, and this affects how GitOps tools sync the Namespace and the Project:
+
+- Leave the keys of the module out of the manifest of a project namespace.
+  The module keeps their values, so Argo CD may show such a Namespace as `OutOfSync` permanently, and a sync that sends them gets a warning.
+- Do not sync the Namespace or the Project of a project with the `Replace=true` sync option of Argo CD.
+  A replace writes the whole object without the finalizers the platform has put on it, and the `deny-deckhouse-finalizers.deckhouse.io` admission policy of the platform refuses it.
+  Use server-side apply, or keep the finalizers in the manifest.
+- When an update changes a key of the module, the response to it, `--dry-run=server` included, may still show the value of the request with the `resourceVersion` the object had before.
+  The key keeps its value all the same.
+  Check the result with `d8 k get`.
 
 ## Standard project fields
 

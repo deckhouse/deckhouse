@@ -37,7 +37,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 
 	"controller/apis/deckhouse.io/v1alpha3"
-	"controller/internal/helm"
 	"controller/internal/startup"
 )
 
@@ -126,30 +125,16 @@ func (m *Manager) Adopt(ctx context.Context, namespace *corev1.Namespace) (ctrl.
 		m.logger.Info("the project of the namespace name is being deleted, adopt the namespace once it is gone", "namespace", namespace.Name)
 		return ctrl.Result{}, nil
 	}
-	// A Project of the name that this adoption did not make (created by a privileged writer, or by an
-	// earlier version) takes the namespace into its Helm release, and Helm needs the ownership metadata
-	// on it for that. The namespace of a project this adoption made stays out of the release, and its
-	// ownership metadata stays with whoever created it.
-	stamp := existing != nil && !existing.NamespaceOutsideRelease()
-	// A Helm or Argo install that created the namespace may write its release annotations a moment
-	// later: the stamp waits for them. The adoption itself does not wait, as it stamps nothing.
-	if stamp {
-		if delay := helm.StampHoldoff(namespace); delay > 0 {
-			return ctrl.Result{RequeueAfter: delay}, nil
-		}
-	}
-
-	// One write: Helm ownership where it is needed, plus leftover retired markers. Callers already hold
-	// the namespace; do not Get it again.
+	// One write: the leftover retired markers. Callers already hold the namespace; do not Get it again.
+	// The release of a project never holds its main namespace, so nothing stamps the Helm ownership
+	// metadata of the project on it.
 	terminating := false
 	if err := m.persistNamespace(ctx, namespace, func(ns *corev1.Namespace) bool {
 		if !ns.DeletionTimestamp.IsZero() {
 			terminating = true
 			return false
 		}
-		stamped := stamp && helm.ApplyReleaseOwnership(ns, helm.ReleaseName(ns.Name))
-		cleared := applyClearRetiredMarkers(ns)
-		return stamped || cleared
+		return applyClearRetiredMarkers(ns)
 	}); errors.Is(err, errNamespaceGone) {
 		m.logger.Info("the namespace is gone, do not adopt it", "namespace", namespace.Name)
 		return ctrl.Result{}, nil
@@ -285,11 +270,7 @@ func (m *Manager) migrateProject(ctx context.Context, project *v1alpha3.Project)
 	case err != nil:
 		return fmt.Errorf("get the '%s' namespace: %w", project.Name, err)
 	default:
-		if err := m.persistNamespace(ctx, namespace, func(ns *corev1.Namespace) bool {
-			stamped := helm.ApplyReleaseOwnership(ns, helm.ReleaseName(project.Name))
-			cleared := applyClearRetiredMarkers(ns)
-			return stamped || cleared
-		}); errors.Is(err, errNamespaceGone) {
+		if err := m.persistNamespace(ctx, namespace, applyClearRetiredMarkers); errors.Is(err, errNamespaceGone) {
 			// Deleted since it was read: the same as a namespace not created yet.
 			namespace = &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: project.Name}}
 		} else if err != nil {

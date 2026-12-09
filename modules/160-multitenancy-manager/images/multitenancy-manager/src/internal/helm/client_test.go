@@ -1191,12 +1191,10 @@ func TestClient_ReleaseUpgradesACutOffFirstInstall(t *testing.T) {
 		name     string
 		marked   bool
 		manifest string
-		// inRelease is whether the namespace is in the revision the upgrade makes
-		inRelease bool
 	}{
 		{name: "marked project", marked: true, manifest: settings},
 		{name: "marked project whose revision holds the namespace", marked: true, manifest: namespace + settings},
-		{name: "project whose release holds the namespace", manifest: namespace + settings, inRelease: true},
+		{name: "project an earlier version installed with the namespace", manifest: namespace + settings},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1210,9 +1208,10 @@ func TestClient_ReleaseUpgradesACutOffFirstInstall(t *testing.T) {
 
 			_, err := c.Upgrade(context.Background(), project(tc.marked), text, nil, false, nil)
 			if errors.Is(err, ErrNamespaceInRelease) {
-				// the project manager puts the keep annotation on the namespace and takes it out
+				// the project manager puts the keep annotation on the namespace, takes it out and marks the
+				// project
 				require.NoError(t, c.ForgetNamespace(context.Background(), "proj"))
-				_, err = c.Upgrade(context.Background(), project(tc.marked), text, nil, false, nil)
+				_, err = c.Upgrade(context.Background(), project(true), text, nil, false, nil)
 			}
 			require.NoError(t, err, "the cut-off install is upgraded in the same pass")
 
@@ -1224,7 +1223,7 @@ func TestClient_ReleaseUpgradesACutOffFirstInstall(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, release.StatusDeployed, second.Info.Status)
 			assert.Contains(t, second.Manifest, "name: settings")
-			assert.Equal(t, tc.inRelease, strings.Contains(second.Manifest, "kind: Namespace"))
+			assert.NotContains(t, second.Manifest, "kind: Namespace", "no revision holds the namespace after the upgrade")
 		})
 	}
 }

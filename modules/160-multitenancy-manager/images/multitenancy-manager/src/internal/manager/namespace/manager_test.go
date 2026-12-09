@@ -18,7 +18,6 @@ package namespace
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
@@ -83,18 +82,20 @@ func TestAdopt_AdoptsAYoungNamespaceAtOnce(t *testing.T) {
 
 // The namespace of a Project made before -- whose release holds the namespace -- is stamped for the
 // release, and the stamp still waits for a Helm or Argo install that created the namespace a moment ago.
-func TestAdopt_HoldsOffTheStampOfAYoungNamespace(t *testing.T) {
-	ns := namespace("foo", nil, nil)
+// The release of a project never holds its main namespace: a namespace whose Project an earlier version
+// made is not stamped with the Helm ownership metadata of the project, young or old, and is not held off.
+func TestAdopt_DoesNotStampTheNamespaceOfAProjectOfAnEarlierVersion(t *testing.T) {
+	ns := namespace("foo", map[string]string{helm.ResourceLabelManagedBy: "pulumi"}, nil)
 	ns.CreationTimestamp = metav1.Now()
 	m, c := newManager(t, ns, project("foo", nil, TemplateSimple))
 
 	res, err := m.Adopt(context.Background(), ns)
 	require.NoError(t, err)
-	assert.Greater(t, res.RequeueAfter, time.Duration(0))
-	assert.LessOrEqual(t, res.RequeueAfter, helm.AdoptGracePeriod)
+	assert.Zero(t, res.RequeueAfter)
 
 	updated := new(corev1.Namespace)
 	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "foo"}, updated))
+	assert.Equal(t, "pulumi", updated.Labels[helm.ResourceLabelManagedBy])
 	assert.NotContains(t, updated.Annotations, helm.ResourceAnnotationReleaseName)
 }
 
@@ -140,7 +141,7 @@ func TestAdopt_YoungForeignReleaseIsImmediate(t *testing.T) {
 
 func TestAdopt_OldNamespaceAdoptsImmediately(t *testing.T) {
 	ns := namespace("foo", nil, nil)
-	ns.CreationTimestamp = metav1.NewTime(time.Now().Add(-helm.AdoptGracePeriod - time.Second))
+	ns.CreationTimestamp = metav1.NewTime(time.Now().Add(-time.Hour))
 	m, c := newManager(t, ns)
 
 	res, err := m.Adopt(context.Background(), ns)
@@ -264,7 +265,7 @@ func TestAdopt_PicksTemplateFromNamespaceState(t *testing.T) {
 	assert.Equal(t, true, got.Spec.Parameters["securityScanningEnabled"])
 }
 
-func TestAdopt_StampsHelmWhenProjectExists(t *testing.T) {
+func TestAdopt_LeavesTheNamespaceOfAnExistingProjectAlone(t *testing.T) {
 	ns := namespace("bar", nil, nil)
 	existing := project("bar", nil, TemplateDefault)
 	m, c := newManager(t, ns, existing)
@@ -278,9 +279,8 @@ func TestAdopt_StampsHelmWhenProjectExists(t *testing.T) {
 
 	updated := new(corev1.Namespace)
 	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "bar"}, updated))
-	assert.Equal(t, helm.ManagedByHelm, updated.Labels[helm.ResourceLabelManagedBy])
-	assert.Equal(t, "bar", updated.Annotations[helm.ResourceAnnotationReleaseName])
-	assert.Equal(t, "", updated.Annotations[helm.ResourceAnnotationReleaseNamespace])
+	assert.NotContains(t, updated.Labels, helm.ResourceLabelManagedBy, "the release of the project does not hold the namespace")
+	assert.NotContains(t, updated.Annotations, helm.ResourceAnnotationReleaseName)
 }
 
 // A namespace created while the Project of its name is still being deleted gets a project of its own
@@ -315,22 +315,6 @@ func TestAdopt_WaitsForTheDeletedProjectOfItsNameToGo(t *testing.T) {
 	assert.True(t, got.DeletionTimestamp.IsZero(), "a new project must be made for the namespace")
 }
 
-func TestAdopt_StampsTruncatedHelmReleaseName(t *testing.T) {
-	name := "t-mtm61-" + strings.Repeat("x", 53)
-	require.Equal(t, 61, len(name))
-	ns := namespace(name, nil, nil)
-	// A Project of the name that the adoption did not make takes the namespace into its release.
-	m, c := newManager(t, ns, project(name, nil, TemplateSimple))
-
-	_, err := m.Adopt(context.Background(), ns)
-	require.NoError(t, err)
-
-	updated := new(corev1.Namespace)
-	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: name}, updated))
-	rel := helm.ReleaseName(name)
-	assert.NotEqual(t, name, rel)
-	assert.Equal(t, rel, updated.Annotations[helm.ResourceAnnotationReleaseName])
-}
 
 func TestAdopt_Idempotent(t *testing.T) {
 	ns := namespace("foo", nil, nil)
@@ -434,7 +418,7 @@ func TestMigrate_ConvertsNamespaceManagedProject(t *testing.T) {
 	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "foo"}, updated))
 	assert.NotContains(t, updated.Labels, v1alpha3.ProjectLabelManagedByNamespace)
 	assert.False(t, controllerutil.ContainsFinalizer(updated, v1alpha3.NamespaceFinalizerManagedProject))
-	assert.Equal(t, helm.ManagedByHelm, updated.Labels[helm.ResourceLabelManagedBy])
+	assert.NotContains(t, updated.Labels, helm.ResourceLabelManagedBy, "the release of the project does not hold the namespace")
 }
 
 func TestMigrate_ConvertsTemplateLessProject(t *testing.T) {

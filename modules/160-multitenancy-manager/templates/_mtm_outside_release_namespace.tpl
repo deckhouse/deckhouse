@@ -26,4 +26,6 @@ managedAnnotations and oldLabels before them.
   expression: 'variables.outsideRelease ? variables.managedLabels.filter(k, k != "app.kubernetes.io/managed-by") : variables.managedLabels'
 - name: ownedAnnotations
   expression: 'variables.outsideRelease ? variables.managedAnnotations.filter(k, !k.startsWith("meta.helm.sh/")) : variables.managedAnnotations'
+- name: moduleKeysText
+  expression: '"heritage, projects.deckhouse.io/*, quota.projects.deckhouse.io/vm, quota.projects.deckhouse.io/lb, security.deckhouse.io/pod-policy, extended-monitoring.deckhouse.io/enabled, security-scanning.deckhouse.io/enabled, " + (variables.outsideRelease ? "" : "app.kubernetes.io/managed-by, meta.helm.sh/*, ") + "scheduler.alpha.kubernetes.io/node-selector, scheduler.alpha.kubernetes.io/defaultTolerations"'
 {{- end }}

@@ -198,3 +198,20 @@ const ReservedUserPrefix = "system:multitenancy-manager:"
 func ProjectUser(project string) string {
 	return ReservedUserPrefix + "project:" + project
 }
+
+// The field managers the controller writes the main namespace of a project with.
+const (
+	// NamespaceFieldOwner applies the labels and annotations of the project to its main namespace.
+	NamespaceFieldOwner = "multitenancy-manager/namespace"
+	// NamespaceCreateFieldOwner creates the main namespace when it is gone, and applies the labels and
+	// annotations a template that renders the namespace as unmanaged gives it once.
+	NamespaceCreateFieldOwner = "multitenancy-manager/namespace-create"
+	// KeepFieldOwner manages the keep annotation independently of the main namespace apply.
+	KeepFieldOwner = "multitenancy-manager/keep"
+)
+
+// ReleaseFieldManager is the field manager of the writes of a Helm release of a project, and of the other
+// writes of the controller: Helm names it after the binary, as the controller sets no
+// kube.ManagedFieldsManager, and the API server names the manager of a write of the controller-runtime
+// client after its user agent, which starts with the binary name too.
+const ReleaseFieldManager = "multitenancy-manager"

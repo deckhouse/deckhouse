@@ -25,23 +25,25 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/go-logr/logr"
 	"github.com/stretchr/testify/require"
 	helmkube "helm.sh/helm/v3/pkg/kube"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/cli-runtime/pkg/resource"
 	coreac "k8s.io/client-go/applyconfigurations/core/v1"
 	"k8s.io/client-go/kubernetes"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/structured-merge-diff/v6/fieldpath"
 
+	"controller/internal/adoption"
 	"controller/internal/helm"
 )
 
@@ -94,7 +96,7 @@ func TestForeignReleaseKeepOwnership(t *testing.T) {
 func TestForeignKeepPatchPreconditions(t *testing.T) {
 	ctx := context.Background()
 	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj", UID: "original", Annotations: map[string]string{helm.ResourceAnnotationReleaseName: "external", helm.ResourcePolicy: helm.ResourcePolicyKeep},
-		ManagedFields: []metav1.ManagedFieldsEntry{{Manager: keepFieldOwner, Operation: metav1.ManagedFieldsOperationApply, APIVersion: "v1", FieldsType: "FieldsV1", FieldsV1: &metav1.FieldsV1{Raw: []byte(`{"f:metadata":{"f:annotations":{"f:helm.sh/resource-policy":{}}}}`)}}}}}
+		ManagedFields: []metav1.ManagedFieldsEntry{applyEntry(keepFieldOwner, nil, map[string]string{helm.ResourcePolicy: helm.ResourcePolicyKeep})}}}
 	m, c, _ := adoptedProjectManager(t, "original", ns)
 	key := client.ObjectKeyFromObject(ns)
 	before := new(corev1.Namespace)
@@ -127,13 +129,15 @@ func TestForeignChartUpgradeReadsLiveKeepAfterNamespaceApply(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
+			scheme := runtime.NewScheme()
+			require.NoError(t, corev1.AddToScheme(scheme))
+			c := fake.NewClientBuilder().WithScheme(scheme).WithReturnManagedFields().Build()
 			ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj", UID: "original", Annotations: map[string]string{helm.ResourceAnnotationReleaseName: "external"}}}
 			if keep {
 				ns.Annotations[helm.ResourcePolicy] = helm.ResourcePolicyKeep
 			}
-			serverNS, err := k8sfake.NewClientset().CoreV1().Namespaces().Create(ctx, ns, metav1.CreateOptions{FieldManager: "helm"})
-			require.NoError(t, err)
-			m, c, _ := adoptedProjectManager(t, "original", serverNS)
+			require.NoError(t, c.Create(ctx, ns, client.FieldOwner("helm")))
+			m := New(c, nil, logr.Discard())
 			desired := renderedAdoptedNamespace()
 			desired.SetAnnotations(map[string]string{helm.ResourcePolicy: helm.ResourcePolicyKeep})
 			require.NoError(t, m.applyMainNamespace(ctx, helm.ReleaseOutcome{Namespace: desired}, ns.UID, true))
@@ -180,4 +184,43 @@ func TestForeignChartUpgradeReadsLiveKeepAfterNamespaceApply(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestReleaseMigrationLeavesForeignKeepToItsOwner(t *testing.T) {
+	ctx := context.Background()
+	for _, policy := range []string{"", "keep"} {
+		t.Run("policy="+policy, func(t *testing.T) {
+			ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj", UID: "original",
+				Annotations: map[string]string{helm.ResourceAnnotationReleaseName: "external"}}}
+			if policy != "" {
+				ns.Annotations[helm.ResourcePolicy] = policy
+			}
+			_, c, applies := adoptedProjectManager(t, "original", ns)
+			key := client.ObjectKeyFromObject(ns)
+			var before, after corev1.Namespace
+			require.NoError(t, c.Get(ctx, key, &before))
+			releases := &fakeHelmClient{namespaceInRelease: true}
+			require.NoError(t, adoption.TakeNamespaceOutOfRelease(ctx, c, c, releases, logr.Discard(), ns.Name))
+			require.NoError(t, c.Get(ctx, key, &after))
+			require.Equal(t, before, after)
+			require.Empty(t, *applies)
+			require.Equal(t, 1, releases.forgotNamespace)
+		})
+	}
+}
+
+func TestForeignKeepUsesTheUIDOfTheNamespaceReadForReconcile(t *testing.T) {
+	ctx := context.Background()
+	stale := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj", UID: "old", Annotations: map[string]string{helm.ResourceAnnotationReleaseName: "external", helm.ResourcePolicy: helm.ResourcePolicyKeep},
+		ManagedFields: []metav1.ManagedFieldsEntry{applyEntry(keepFieldOwner, nil, map[string]string{helm.ResourcePolicy: helm.ResourcePolicyKeep})}}}
+	successor := stale.DeepCopy()
+	successor.UID = "new"
+	m, _, _ := adoptedProjectManager(t, "old", stale)
+	_, server, _ := adoptedProjectManager(t, "new", successor)
+	m.apiReader = server
+	require.ErrorIs(t, m.applyKeep(ctx, stale.Name, stale.UID, true), errNamespaceReplaced)
+	var live corev1.Namespace
+	require.NoError(t, server.Get(ctx, client.ObjectKeyFromObject(stale), &live))
+	require.Equal(t, successor.UID, live.UID)
+	require.Equal(t, helm.ResourcePolicyKeep, live.Annotations[helm.ResourcePolicy])
 }

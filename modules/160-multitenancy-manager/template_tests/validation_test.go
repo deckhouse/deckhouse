@@ -1098,8 +1098,55 @@ var _ = Describe("Module :: multitenancy-manager :: helm template :: heritage po
 			Expect(err).ToNot(HaveOccurred(), tc.name)
 			Expect(allowed).To(Equal(tc.allowed), tc.name)
 			if !allowed {
-				Expect(message).To(ContainSubstring("This resource is managed by proj Project"), tc.name)
+				Expect(message).To(Equal("This resource is managed by the Project of the proj namespace."), tc.name)
 			}
+		}
+	})
+})
+
+var _ = Describe("Module :: multitenancy-manager :: helm template :: the refusals of a change of a project namespace", func() {
+	hec := SetupHelmConfig("")
+
+	BeforeEach(func() {
+		renderPolicies(hec)
+	})
+
+	const withHelm = "heritage, projects.deckhouse.io/*, quota.projects.deckhouse.io/vm, quota.projects.deckhouse.io/lb, security.deckhouse.io/pod-policy, extended-monitoring.deckhouse.io/enabled, security-scanning.deckhouse.io/enabled, app.kubernetes.io/managed-by, meta.helm.sh/*, scheduler.alpha.kubernetes.io/node-selector, scheduler.alpha.kubernetes.io/defaultTolerations"
+	const withoutHelm = "heritage, projects.deckhouse.io/*, quota.projects.deckhouse.io/vm, quota.projects.deckhouse.io/lb, security.deckhouse.io/pod-policy, extended-monitoring.deckhouse.io/enabled, security-scanning.deckhouse.io/enabled, scheduler.alpha.kubernetes.io/node-selector, scheduler.alpha.kubernetes.io/defaultTolerations"
+
+	// The refusal names the project of the namespace by its project label -- the namespace "team" here is an
+	// additional namespace of the "owner" project -- and lists the Helm ownership metadata among the keys
+	// of the module only where the policies hold it: not on the main namespace of a project, which stays
+	// out of its release.
+	It("names the project of the namespace and the keys of the module the policies hold there", func() {
+		heritage := compileRenderedPolicy(hec.KubernetesGlobalResource("ValidatingAdmissionPolicy", "d8-multitenancy-manager").ToYaml())
+		ownership := compileRenderedPolicy(hec.KubernetesGlobalResource("ValidatingAdmissionPolicy", namespaceOwnershipPolicyName).ToYaml())
+		labels := func(outside bool, podPolicy string) map[string]string {
+			l := map[string]string{"heritage": "multitenancy-manager", "projects.deckhouse.io/project": "owner", "security.deckhouse.io/pod-policy": podPolicy}
+			if outside {
+				l["projects.deckhouse.io/namespace-outside-release"] = "true"
+			}
+			return l
+		}
+		for _, tc := range []struct {
+			name    string
+			outside bool
+			keys    string
+		}{
+			{name: "the main namespace of a project", outside: true, keys: withoutHelm},
+			{name: "an additional namespace of a project", keys: withHelm},
+		} {
+			attrs := namespaceWriteWithAnnotations(projectAdministrator, labels(tc.outside, "baseline"), labels(tc.outside, "restricted"), nil, nil)
+
+			allowed, message, err := heritage.admit(attrs, nil)
+			Expect(err).ToNot(HaveOccurred(), tc.name)
+			Expect(allowed).To(BeFalse(), tc.name)
+			Expect(message).To(Equal("The namespace belongs to the owner Project: its spec, finalizers, ownerReferences and the labels and annotations the module sets ("+tc.keys+") are changed through the Project and its ProjectTemplate. Other labels and annotations may be changed directly."), tc.name)
+
+			allowed, message, err = ownership.admit(attrs, nil)
+			Expect(err).ToNot(HaveOccurred(), tc.name)
+			Expect(allowed).To(BeFalse(), tc.name)
+			Expect(message).To(Equal("The namespace belongs to the owner Project: the labels and annotations the module sets ("+tc.keys+") are changed through the Project and its ProjectTemplate. Other labels and annotations may be changed directly."), tc.name)
 		}
 	})
 })

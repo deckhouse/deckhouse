@@ -84,12 +84,12 @@ func (h helmByProject) Delete(ctx context.Context, name string) error {
 	return h[name].Delete(ctx, name)
 }
 
-func (h helmByProject) HasRelease(ctx context.Context, name string) (bool, error) {
-	return h[name].HasRelease(ctx, name)
-}
-
 func (h helmByProject) ForgetNamespace(ctx context.Context, name string) error {
 	return h[name].ForgetNamespace(ctx, name)
+}
+
+func (h helmByProject) ReleasedNamespace(ctx context.Context, name string) (*helm.ReleasedNamespace, error) {
+	return h[name].ReleasedNamespace(ctx, name)
 }
 
 // applyingClients hands out the clients of the users of the projects over the fake cluster; they apply

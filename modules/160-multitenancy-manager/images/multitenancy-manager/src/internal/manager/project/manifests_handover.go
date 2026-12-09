@@ -368,8 +368,7 @@ func releaseObjectsOf(manifest, project string, keys []releaseKey) (map[releaseK
 }
 
 // withReleaseOwnership is a copy of the rendered object in its namespace, with the ownership marks
-// that let Helm take it over into the release: the managed-by label and the release annotations, as
-// helm.ApplyReleaseOwnership writes them on the main namespace.
+// that let Helm take it over into the release: the managed-by label and the release annotations.
 func withReleaseOwnership(rendered *unstructured.Unstructured, namespace, release string) *unstructured.Unstructured {
 	object := rendered.DeepCopy()
 	object.SetNamespace(namespace)
