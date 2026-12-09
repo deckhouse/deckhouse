@@ -261,3 +261,35 @@ func TestKubernetesVersionCheck_AutomaticDetection(t *testing.T) {
 		})
 	}
 }
+
+func TestModuleV2Check(t *testing.T) {
+	tests := []struct {
+		name         string
+		requirements map[string]string
+		moduleV2     string
+		wantErr      bool
+	}{
+		{name: "no requirement, Module v2 off", moduleV2: "false"},
+		{name: "required, Module v2 on", requirements: map[string]string{moduleV2RequirementKey: "true"}, moduleV2: "true"},
+		{name: "required, Module v2 off", requirements: map[string]string{moduleV2RequirementKey: "true"}, moduleV2: "false", wantErr: true},
+		{name: "required, env unset", requirements: map[string]string{moduleV2RequirementKey: "true"}, wantErr: true},
+		{name: "not true is no requirement", requirements: map[string]string{moduleV2RequirementKey: "false"}, moduleV2: "false"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("DECKHOUSE_ENABLE_MODULE_V2", tt.moduleV2)
+
+			dr := &v1alpha1.DeckhouseRelease{
+				Spec: v1alpha1.DeckhouseReleaseSpec{Version: "v1.80.0", Requirements: tt.requirements},
+			}
+
+			err := newModuleV2Check().Verify(context.Background(), dr)
+			if tt.wantErr {
+				require.ErrorContains(t, err, "moduleV2Enabled")
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}

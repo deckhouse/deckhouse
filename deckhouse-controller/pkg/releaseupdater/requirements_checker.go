@@ -117,6 +117,7 @@ func (c *Checker[T]) MetRequirements(ctx context.Context, v *T) []NotMetReason {
 // 2) deckhouse requirements check
 // 3) deckhouse kubernetes version check
 // 4) migrated modules check
+// 5) module v2 check
 //
 // for more checks information - look at extenders
 func NewDeckhouseReleaseRequirementsChecker(k8sclient client.Client, enabledModules []string, exts extenders.IExtendersStack, metricStorage metricsstorage.Storage, options ...CheckerOption) (*Checker[v1alpha1.DeckhouseRelease], error) {
@@ -137,6 +138,7 @@ func NewDeckhouseReleaseRequirementsChecker(k8sclient client.Client, enabledModu
 			newDeckhouseRequirementsCheck(enabledModules, exts),
 			k8sCheck,
 			newMigratedModulesCheck(k8sclient, metricStorage, config.logger),
+			newModuleV2Check(),
 		},
 		logger: config.logger,
 	}, nil
@@ -380,6 +382,36 @@ func (c *moduleRequirementsCheck) Verify(_ context.Context, mr *v1alpha1.ModuleR
 	err := c.exts.CheckModuleReleaseRequirements(mr.GetModuleName(), mr.GetName(), mr.GetVersion(), mr.GetModuleReleaseRequirements())
 	if err != nil {
 		return fmt.Errorf("check module release requirements: %w", err)
+	}
+
+	return nil
+}
+
+// moduleV2RequirementKey is the release.yaml requirement of a release that runs only with Module v2.
+//
+// The check is evaluated by the version already INSTALLED, and a version without it lets the key
+// through. So it ships one release ahead of the release that sets the key.
+const moduleV2RequirementKey = "moduleV2"
+
+// moduleV2Check keeps a release that requires Module v2 off a cluster that runs without it.
+type moduleV2Check struct {
+	name string
+}
+
+func newModuleV2Check() *moduleV2Check {
+	return &moduleV2Check{name: "module v2 check"}
+}
+
+func (c *moduleV2Check) GetName() string {
+	return c.name
+}
+
+func (c *moduleV2Check) Verify(_ context.Context, dr *v1alpha1.DeckhouseRelease) error {
+	if dr.GetRequirements()[moduleV2RequirementKey] == "true" && !app.ModuleV2Enabled() {
+		return fmt.Errorf(
+			"DeckhouseRelease %q requires Module v2, and the cluster runs without it: "+
+				"set `moduleV2Enabled: true` in the settings of the `global` ModuleConfig",
+			dr.GetVersion())
 	}
 
 	return nil

@@ -35,6 +35,7 @@ requirements:
   "unmetCloudConditions": "true" # modules/040-node-manager/requirements/check.go
   "nodesMinimalLinuxKernelVersion": "5.8.0" # modules/021-cni-cilium/requirements/check.go
   # "ciliumReadyForUpgradeTo": "1.20" # modules/021-cni-cilium/requirements/check.go; uncomment in the release that upgrades Cilium to 1.19 or later (CNP/CCNP with fromRequires/toRequires break the new agent)
+  # "moduleV2": "true" # deckhouse-controller/pkg/releaseupdater/requirements_checker.go; uncomment in the release-1.80 branch, not earlier: 1.79 knows the key and would hold its own patches on clusters without Module v2. No LTS step and no `update.versions` constraint may take a cluster below 1.79.0 to 1.80 or later: an older version lets the key through.
   # This is the release that removes the previous registry implementation, so it must not install on
   # a cluster still running it: such a cluster would lose the code that configures the container
   # runtime on its nodes, in a release that itself has to be pulled through that configuration.
