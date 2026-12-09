@@ -227,7 +227,7 @@ func validateAppAgainstApv(ctx context.Context, cli client.Client, manager packa
 	}
 
 	// Unmet requirements of a version admitted earlier are the engine's (the Candidate is Blocked), and a
-	// settings-only edit must still reach the running version, as the Module webhook checks them only on enabling.
+	// settings-only edit must still reach the running version, as in the Module webhook.
 	if !adm.versionChanged {
 		return append(warnings, pendingAppUpdateWarnings(ctx, cli, adm)...), nil
 	}

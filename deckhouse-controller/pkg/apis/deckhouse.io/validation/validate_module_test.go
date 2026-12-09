@@ -237,6 +237,49 @@ func TestModuleValidationHandlerV2(t *testing.T) {
 			wantCheck:   true,
 		},
 		{
+			name:      "moving an enabled module from embedded to an external version runs its requirements",
+			operation: "UPDATE",
+			username:  user,
+			module:    newModuleV2(false),
+			oldModule: func() *v1beta1.Module {
+				module := newModuleV2(true)
+				module.Spec.PackageRepositoryName = "embedded"
+				module.Spec.PackageVersion = v1beta1.EmbeddedModuleVersion
+				return module
+			}(),
+			objs:             []client.Object{newMPV(confirm, nil)},
+			currentlyEnabled: true,
+			checkErr:         assert.AnError,
+			wantMessage:      "requirements are not met",
+			wantCheck:        true,
+		},
+		{
+			name:      "changing the version of an enabled module runs its requirements",
+			operation: "UPDATE",
+			username:  user,
+			module:    newModuleV2(false),
+			oldModule: func() *v1beta1.Module {
+				module := newModuleV2(false)
+				module.Spec.PackageVersion = "v1.1.0"
+				return module
+			}(),
+			objs:             []client.Object{newMPV(confirm, nil)},
+			currentlyEnabled: true,
+			wantAllowed:      true,
+			wantCheck:        true,
+		},
+		{
+			name:             "a settings edit of an enabled module does not run the requirements",
+			operation:        "UPDATE",
+			username:         user,
+			module:           withSettings(newModuleV2(true), map[string]any{"replicas": 2}),
+			oldModule:        newModuleV2(true),
+			objs:             []client.Object{newMPV(confirm, nil)},
+			currentlyEnabled: true,
+			checkErr:         assert.AnError,
+			wantAllowed:      true,
+		},
+		{
 			name:             "disabling a running module needs confirmation",
 			operation:        "UPDATE",
 			username:         user,
