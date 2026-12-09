@@ -84,7 +84,7 @@ extensions:
       ru: Биллинг
   cluster_union:
     title:
-      en: Cluster Union
+      en: Multicluster
       ru: Продвинутое межкластерное взаимодействие
   multitenancy:
     title:

@@ -182,15 +182,6 @@
       "cse-lite",
       "cse-pro"
     ],
-    "editionsWithRestrictions": [
-      "core"
-    ],
-    "editionsWithRestrictionsComments": {
-      "all": {
-        "en": "Restriction on write access to the system part",
-        "ru": "Ограничение на запись в системную часть"
-      }
-    },
     "tags": [
       "managing",
       "observability",
@@ -328,6 +319,7 @@
       "storage_integration"
     ],
     "editions": [
+      "core",
       "ee",
       "cse-lite",
       "cse-pro"
@@ -794,6 +786,10 @@
   },
   "operator-argo": {
     "editions": [
+      "core",
+      "be",
+      "se",
+      "se-plus",
       "ee"
     ],
     "editionsWithRestrictions": [
@@ -1182,11 +1178,6 @@
     ]
   },
   "snapshot-controller": {
-    "extensions": [
-      "advanced_storage",
-      "storage",
-      "storage_integration"
-    ],
     "editions": [
       "ce",
       "core",
@@ -1282,7 +1273,6 @@
     },
     "editionsWithRestrictions": [
       "ce",
-      "core",
       "be",
       "se",
       "se-plus",

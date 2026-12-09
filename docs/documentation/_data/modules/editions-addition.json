@@ -26,7 +26,6 @@
       "deckhouse-tools",
       "descheduler",
       "documentation",
-      "istio",
       "keepalived",
       "kube-dns",
       "kube-proxy",
