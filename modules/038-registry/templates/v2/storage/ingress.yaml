@@ -1,6 +1,7 @@
 {{- /*
 The publication endpoint: the only way into the storage from outside the cluster, used by
-`d8 mirror push`.
+`d8 mirror push`. Published through an Ingress here and through Gateway API in httproute.yaml,
+through either or both, as `modules.ingress.enabled` and `modules.gatewayAPI` say.
 
 In air-gap as well. With no upstream the serving listener (4281) is not a cache in front of
 an upstream but the store itself, and the registry serves it read-only to clients whenever
@@ -61,6 +62,12 @@ spec:
     # number: without a selector there are no pods to resolve a port name against; the EndpointSlice
     # carries the same port.
     targetPort: 4283
+{{- /*
+  The Service above serves the Gateway API route as well (httproute.yaml), so only the Ingress and its
+  certificate follow `modules.ingress.enabled`: a cluster that publishes through a Gateway alone turns
+  them off.
+*/}}
+{{- if eq (include "helm_lib_module_ingress_enabled" .) "true" }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
@@ -156,5 +163,6 @@ spec:
     kind: ClusterIssuer
 {{- end }}
   {{- end }}
+{{- end }}
 {{- end }}
 {{- end }}
