@@ -139,6 +139,36 @@ func TestReconcileQuotaHoldsTheMainNamespace(t *testing.T) {
 		"a project in Error whose resources were applied runs workloads and is not held")
 }
 
+// Only the values the quota plugin knows hold a main namespace: pending until the quota is calculated,
+// enforced once it applies. A namespace created with the label set to anything else -- before the
+// project took it, when the label was not refused yet -- would be held by nothing, and the objects made
+// in it before the quota is calculated would not count; such a value is put back to pending.
+func TestReconcileQuotaHoldsAMainNamespaceWithAnUnknownQuotaLabel(t *testing.T) {
+	ctx := context.Background()
+	quotaOf := corev1.ResourceList{"pods": resource.MustParse("10")}
+	tests := []struct {
+		name, value, expected string
+	}{
+		{name: "an unknown value", value: "off", expected: quota.LabelPending},
+		{name: "an empty value", value: "", expected: quota.LabelPending},
+		{name: "the value of the canary", value: quota.LabelCanary, expected: quota.LabelPending},
+		{name: "pending", value: quota.LabelPending, expected: quota.LabelPending},
+		{name: "enforced", value: quota.LabelEnforced, expected: quota.LabelEnforced},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, c := newManager(t, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj", CreationTimestamp: metav1.Now(),
+				Labels: map[string]string{quota.NamespaceLabel: tt.value}}})
+
+			requireQuotaReconciled(t, m, &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "proj"}, Spec: v1alpha3.ProjectSpec{Quota: quotaOf}})
+
+			ns := new(corev1.Namespace)
+			require.NoError(t, c.Get(ctx, client.ObjectKey{Name: "proj"}, ns))
+			assert.Equal(t, tt.expected, ns.Labels[quota.NamespaceLabel])
+		})
+	}
+}
+
 // The pass that applies a new project holds its main namespace, though it sets ResourcesUpgraded and
 // Deployed itself: whether the project was applied before is read from the stored status. The namespace
 // that the upgrade of the pass has just created is read past the cache. A project that was Deployed or

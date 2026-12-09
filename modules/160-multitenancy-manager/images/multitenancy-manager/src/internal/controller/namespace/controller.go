@@ -33,6 +33,7 @@ import (
 	"k8s.io/client-go/util/retry"
 	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/event"
@@ -59,7 +60,7 @@ const (
 	upmeterNamespacePrefix = "upmeter-"
 )
 
-func Register(runtimeManager manager.Manager, logger logr.Logger, migration *startup.Migration) error {
+func Register(runtimeManager manager.Manager, logger logr.Logger, migration *startup.Migration, startupWait time.Duration) error {
 	r := &reconciler{
 		init:    new(sync.WaitGroup),
 		logger:  logger.WithName(controllerName),
@@ -90,8 +91,11 @@ func Register(runtimeManager manager.Manager, logger logr.Logger, migration *sta
 		return fmt.Errorf("init namespace manager: %w", err)
 	}
 
-	if err := runtimeManager.Add(newNotAdoptedReporter(runtimeManager.GetClient(), r.logger)); err != nil {
+	if err := runtimeManager.Add(newNotAdoptedReporter(runtimeManager.GetClient(), r.logger, startupWait)); err != nil {
 		return fmt.Errorf("add the report of the namespaces not adopted: %w", err)
+	}
+	if err := runtimeManager.Add(newOrphanKeeper(runtimeManager.GetClient(), runtimeManager.GetAPIReader(), r.logger)); err != nil {
+		return fmt.Errorf("add the keeper of the namespaces of the projects that are gone: %w", err)
 	}
 
 	// One controller runs the queue, so its options are the ones that apply: the builder makes a
@@ -99,8 +103,9 @@ func Register(runtimeManager manager.Manager, logger logr.Logger, migration *sta
 	r.logger.Info("initialize namespace controller")
 	return ctrl.NewControllerManagedBy(runtimeManager).
 		Named(controllerName).
-		For(&corev1.Namespace{}).
-		WithEventFilter(customPredicate[client.Object]{logger: logger}).
+		For(&corev1.Namespace{}, builder.WithPredicates(customPredicate[client.Object]{logger: logger})).
+		// A Project that goes wakes the namespace of its name, which waited for it to be adopted.
+		Watches(&v1alpha3.Project{}, projectGoneHandler()).
 		WithOptions(controllerOptions()).
 		Complete(r)
 }

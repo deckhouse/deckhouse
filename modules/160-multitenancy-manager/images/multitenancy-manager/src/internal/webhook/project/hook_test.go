@@ -1223,6 +1223,69 @@ func TestHandle_NamespaceOutsideReleaseIsTheControllers(t *testing.T) {
 	}
 }
 
+// TestHandle_NamespaceModeMarksAreTheControllers: the marks an earlier version put on a project managed
+// through its namespace are only ever taken off. Set by hand they would put the project back into that
+// mode on a return to the earlier version.
+func TestHandle_NamespaceModeMarksAreTheControllers(t *testing.T) {
+	ctx := context.Background()
+	project := func(label, generation string) *v1alpha3.Project {
+		p := projectWithParameters(nil)
+		if label != "" {
+			p.Labels = map[string]string{v1alpha3.LabelManagedThroughNamespace: label}
+		}
+		if generation != "" {
+			p.Annotations = map[string]string{v1alpha3.ProjectAnnotationAdoptedGeneration: generation}
+		}
+		return p
+	}
+
+	t.Run("a user may not create a project with them", func(t *testing.T) {
+		raw, err := json.Marshal(project("true", ""))
+		require.NoError(t, err)
+		resp := newValidator(t).Handle(ctx, admission.Request{AdmissionRequest: admissionv1.AdmissionRequest{
+			Operation: admissionv1.Create,
+			UserInfo:  authnv1.UserInfo{Username: "alice"},
+			Object:    runtime.RawExtension{Raw: raw},
+		}})
+		assert.False(t, resp.Allowed)
+		assert.Contains(t, resp.Result.Message, v1alpha3.LabelManagedThroughNamespace)
+	})
+
+	tests := []struct {
+		name     string
+		user     string
+		old, new *v1alpha3.Project
+		expected bool
+	}{
+		{name: "a user may not add the label", user: "alice", old: project("", ""), new: project("true", "")},
+		{name: "a user may not change the label", user: "alice", old: project("false", ""), new: project("true", "")},
+		{name: "a user may not add the annotation", user: "alice", old: project("", ""), new: project("", "1")},
+		{name: "a user may not change the annotation", user: "alice", old: project("", "1"), new: project("", "2")},
+		{name: "a user may take the label off", user: "alice", old: project("true", "1"), new: project("", "1"), expected: true},
+		{name: "a user may take the annotation off", user: "alice", old: project("true", "1"), new: project("true", ""), expected: true},
+		{name: "a user keeps them", user: "alice", old: project("true", "1"), new: project("true", "1"), expected: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resp := newValidator(t).Handle(ctx, updateRequest(t, tt.user, tt.old, tt.new))
+			assert.Equal(t, tt.expected, resp.Allowed, "%v", resp.Result)
+		})
+	}
+
+	for kind, tc := range map[string]struct {
+		key      string
+		old, new *v1alpha3.Project
+	}{
+		"label":      {key: v1alpha3.LabelManagedThroughNamespace, old: project("", ""), new: project("true", "")},
+		"annotation": {key: v1alpha3.ProjectAnnotationAdoptedGeneration, old: project("", ""), new: project("", "1")},
+	} {
+		resp := newValidator(t).Handle(ctx, updateRequest(t, "alice", tc.old, tc.new))
+		require.False(t, resp.Allowed, kind)
+		assert.Equal(t, fmt.Sprintf("the %s %s of the %q project was set by an earlier version of multitenancy-manager and is removed by its controller; it cannot be set or changed by hand",
+			tc.key, kind, tc.new.Name), resp.Result.Message, kind)
+	}
+}
+
 // TestHandle_ProjectLabelIsTheProjectName: projects.deckhouse.io/project on a Project names that
 // project and nothing else, since grant policies select projects by it. Removing it is let through with
 // a warning, since the controller puts it back.

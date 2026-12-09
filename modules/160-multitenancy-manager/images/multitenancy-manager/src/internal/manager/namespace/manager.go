@@ -45,10 +45,6 @@ import (
 // leftover-marker sweeps. Helm upgrades stay serial on the project controller.
 const WorkLimit = 8
 
-// deletedProjectPoll is how often a namespace whose name a Project being deleted still holds is tried
-// again. The Project goes as soon as the namespace it made is gone, so the wait is short.
-const deletedProjectPoll = 5 * time.Second
-
 type Manager struct {
 	client client.Client
 	// reader reads a namespace past the informer cache where a stale copy would decide wrongly: whether
@@ -124,12 +120,11 @@ func (m *Manager) Adopt(ctx context.Context, namespace *corev1.Namespace) (ctrl.
 		return ctrl.Result{}, err
 	}
 	// The Project of that name is still being deleted: the namespace was created again before the old
-	// one and its Project were gone. Nothing wakes the namespace up once that Project goes -- this
-	// controller does not watch Projects -- so the adoption is retried until then, and the namespace
-	// is not stamped for a release that is going away.
+	// one and its Project were gone. The Project that goes wakes the namespace (the namespace controller
+	// watches Projects), and the adoption runs then.
 	if existing != nil && !existing.DeletionTimestamp.IsZero() {
 		m.logger.Info("the project of the namespace name is being deleted, adopt the namespace once it is gone", "namespace", namespace.Name)
-		return ctrl.Result{RequeueAfter: deletedProjectPoll}, nil
+		return ctrl.Result{}, nil
 	}
 	// A Project of the name that this adoption did not make (created by a privileged writer, or by an
 	// earlier version) takes the namespace into its Helm release, and Helm needs the ownership metadata

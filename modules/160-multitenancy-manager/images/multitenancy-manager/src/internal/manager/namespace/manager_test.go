@@ -296,7 +296,7 @@ func TestAdopt_WaitsForTheDeletedProjectOfItsNameToGo(t *testing.T) {
 
 	res, err := m.Adopt(context.Background(), ns)
 	require.NoError(t, err)
-	assert.Greater(t, res.RequeueAfter, time.Duration(0), "the adoption must be retried once the deleted project is gone")
+	assert.Zero(t, res.RequeueAfter, "the deletion of the project wakes the namespace")
 
 	updated := new(corev1.Namespace)
 	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "bar"}, updated))

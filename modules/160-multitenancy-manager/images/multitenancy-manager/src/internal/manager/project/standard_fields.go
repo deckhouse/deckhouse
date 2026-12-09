@@ -132,7 +132,9 @@ func (m *Manager) holdMainNamespace(ctx context.Context, project *v1alpha3.Proje
 	case err != nil:
 		return fmt.Errorf("get the main namespace: %w", err)
 	}
-	if _, labelled := ns.Labels[quota.NamespaceLabel]; labelled || !ns.DeletionTimestamp.IsZero() {
+	// Only the values the quota plugin knows hold the namespace; anything else, which nobody but the
+	// controller may set now, is put back to pending.
+	if value := ns.Labels[quota.NamespaceLabel]; value == quota.LabelPending || value == quota.LabelEnforced || !ns.DeletionTimestamp.IsZero() {
 		return nil
 	}
 	patch := client.MergeFromWithOptions(ns.DeepCopy(), client.MergeFromWithOptimisticLock{})

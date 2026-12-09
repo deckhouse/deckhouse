@@ -93,10 +93,28 @@ const (
 	// namespace. Nobody else sets, changes or removes it, and it is never removed.
 	ProjectAnnotationNamespaceOutsideRelease = "projects.deckhouse.io/namespace-outside-release"
 
+	// NamespaceLabelOrphaned is on a namespace that carries the label of a project that is gone, with
+	// OrphanedKept or OrphanedLost. Only the controller sets it; the admission policies let whoever may
+	// update or delete such a namespace delete it or take the project label off it.
+	NamespaceLabelOrphaned = "projects.deckhouse.io/orphaned"
+	// OrphanedKept is the state of a namespace that the deletion of its project left in place: the
+	// template keeps it, or cannot say whether it does.
+	OrphanedKept = "kept"
+	// OrphanedLost is the state of a namespace whose project went some other way.
+	OrphanedLost = "lost"
+
 	// NamespaceLabelOutsideRelease marks the main namespace of a project with the
 	// ProjectAnnotationNamespaceOutsideRelease annotation. The admission policies of the module read it
 	// on the namespace, where they cannot read the Project.
 	NamespaceLabelOutsideRelease = "projects.deckhouse.io/namespace-outside-release"
+
+	// LabelManagedThroughNamespace and ProjectAnnotationAdoptedGeneration are left by an earlier
+	// version on a project made for an existing namespace, and the label on that namespace, while the
+	// project was managed through the namespace. The mode is gone: the project reconcile takes the
+	// template parameters of the namespace into the project once and then takes both off
+	// (internal/migration). Nobody but the controller sets them.
+	LabelManagedThroughNamespace       = "projects.deckhouse.io/managed-through-namespace"
+	ProjectAnnotationAdoptedGeneration = "projects.deckhouse.io/adopted-generation"
 
 	ProjectFinalizer = "projects.deckhouse.io/project-exists"
 

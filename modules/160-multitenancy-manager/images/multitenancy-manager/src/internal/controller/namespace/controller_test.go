@@ -32,6 +32,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -292,11 +293,56 @@ func TestRegisterMakesOneController(t *testing.T) {
 	mgr, err := ctrl.NewManager(&rest.Config{Host: "https://127.0.0.1:1"}, ctrl.Options{Scheme: scheme,
 		Metrics: metricsserver.Options{BindAddress: "0"}, HealthProbeBindAddress: "0"})
 	require.NoError(t, err)
-	require.NoError(t, Register(mgr, logr.Discard(), nil))
+	require.NoError(t, Register(mgr, logr.Discard(), nil, 0))
 
 	nothing := reconcile.Func(func(context.Context, reconcile.Request) (reconcile.Result, error) { return reconcile.Result{}, nil })
 	_, err = controller.New(controllerName, mgr, controller.Options{Reconciler: nothing})
 	require.Error(t, err, "the namespace controller runs under its own name")
 	_, err = controller.New("namespace", mgr, controller.Options{Reconciler: nothing})
 	assert.NoError(t, err, "no second controller under the name of the kind")
+}
+
+// A Project that is gone wakes the namespace of its name: the adoption of a namespace created while the
+// Project of its name was still there waits for that Project to go. A create or a change of a Project
+// wakes nothing.
+func TestProjectGoneHandler(t *testing.T) {
+	queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[reconcile.Request]())
+	defer queue.ShutDown()
+	handler := projectGoneHandler()
+	project := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "team"}}
+	ctx := context.Background()
+
+	handler.Create(ctx, event.TypedCreateEvent[client.Object]{Object: project}, queue)
+	handler.Update(ctx, event.TypedUpdateEvent[client.Object]{ObjectOld: project, ObjectNew: project}, queue)
+	assert.Zero(t, queue.Len(), "a create or a change wakes nothing")
+
+	handler.Delete(ctx, event.TypedDeleteEvent[client.Object]{Object: project}, queue)
+	require.Equal(t, 1, queue.Len())
+	item, _ := queue.Get()
+	assert.Equal(t, reconcile.Request{NamespacedName: types.NamespacedName{Name: "team"}}, item)
+}
+
+func TestProjectGoneEventAdoptsTheReplacementNamespace(t *testing.T) {
+	ctx := context.Background()
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "team", UID: "replacement"}}
+	old := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: ns.Name, UID: "old", Labels: map[string]string{v1alpha3.LabelManagedThroughNamespace: "true"}, Annotations: map[string]string{v1alpha3.ProjectAnnotationAdoptedNamespaceUID: "previous", v1alpha3.ProjectAnnotationNamespaceOutsideRelease: "true"}}}
+	r := newReconciler(t, ns, old)
+	key := client.ObjectKeyFromObject(ns)
+	result, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+	require.NoError(t, err)
+	require.Zero(t, result.RequeueAfter)
+	var live v1alpha3.Project
+	require.NoError(t, r.client.Get(ctx, key, &live))
+	require.Equal(t, old.UID, live.UID)
+	require.NoError(t, r.client.Delete(ctx, &live))
+	q := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[reconcile.Request]())
+	defer q.ShutDown()
+	projectGoneHandler().Delete(ctx, event.DeleteEvent{Object: old}, q)
+	require.Equal(t, 1, q.Len())
+	req, _ := q.Get()
+	defer q.Done(req)
+	_, err = r.Reconcile(ctx, req)
+	require.NoError(t, err)
+	require.NoError(t, r.client.Get(ctx, key, &live))
+	require.Equal(t, string(ns.UID), live.Annotations[v1alpha3.ProjectAnnotationAdoptedNamespaceUID])
 }

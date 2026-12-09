@@ -18,6 +18,7 @@ package project
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 
@@ -177,6 +178,24 @@ func (m *Manager) projectTemplateByName(ctx context.Context, name string) (*v1al
 	return template, nil
 }
 
+var errProjectEnded = errors.New("the project being reconciled is gone, replaced or terminating")
+
+// readReconciledProject keeps retries tied to the UID that started this reconcile.
+// A deletion reconcile can still report progress on the same terminating Project.
+func readReconciledProject(ctx context.Context, reader client.Reader, project *v1alpha3.Project) (*v1alpha3.Project, error) {
+	var current v1alpha3.Project
+	if err := reader.Get(ctx, client.ObjectKeyFromObject(project), &current); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, errProjectEnded
+		}
+		return nil, fmt.Errorf("get the '%s' project: %w", project.Name, err)
+	}
+	if current.UID != project.UID || (project.DeletionTimestamp.IsZero() && !current.DeletionTimestamp.IsZero()) {
+		return nil, errProjectEnded
+	}
+	return &current, nil
+}
+
 // updateProjectStatus writes the status of the project unless the stored one is the same. Every pass clears
 // the conditions and sets them again at the current time, so a condition that keeps its status keeps the
 // lastTransitionTime of the stored one, and its lastProbeTime too when its message is the same (see
@@ -185,9 +204,9 @@ func (m *Manager) projectTemplateByName(ctx context.Context, name string) (*v1al
 func (m *Manager) updateProjectStatus(ctx context.Context, project *v1alpha3.Project) error {
 	return retry.OnError(retry.DefaultRetry, apierrors.IsServiceUnavailable, func() error {
 		return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-			existingProject := new(v1alpha3.Project)
-			if err := m.client.Get(ctx, client.ObjectKey{Name: project.Name}, existingProject); err != nil {
-				return fmt.Errorf("get the '%s' project: %w", project.Name, err)
+			existingProject, err := readReconciledProject(ctx, m.client, project)
+			if err != nil {
+				return err
 			}
 
 			keepConditionTimes(project.Status.Conditions, existingProject.Status.Conditions)
@@ -230,9 +249,11 @@ func keepConditionTimes(conditions, stored []v1alpha3.Condition) {
 func (m *Manager) prepareProject(ctx context.Context, project *v1alpha3.Project) error {
 	return retry.OnError(retry.DefaultRetry, apierrors.IsServiceUnavailable, func() error {
 		return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-			if err := m.client.Get(ctx, client.ObjectKey{Name: project.Name}, project); err != nil {
-				return fmt.Errorf("get the '%s' project: %w", project.Name, err)
+			current, err := readReconciledProject(ctx, m.client, project)
+			if err != nil {
+				return err
 			}
+			*project = *current
 			stored := project.ObjectMeta.DeepCopy()
 
 			if len(project.Labels) == 0 {

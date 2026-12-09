@@ -5,13 +5,21 @@ projects.deckhouse.io/namespace-outside-release label. On such a namespace the H
 -- the app.kubernetes.io/managed-by label and the meta.helm.sh/* annotations -- is not the project's: it
 belongs to whoever created the namespace (Pulumi, a Helm chart), and it is not a key of the module
 there. On the namespace of a project whose release holds it, it stays a key of the module, as Helm
-needs it. ownedLabels and ownedAnnotations are the managed keys of the namespace under review: all of
+needs it.
+
+A namespace of a project that is gone carries the projects.deckhouse.io/orphaned label on the old object
+(orphaned), which only the controller sets: the policies let whoever may update or delete it do so.
+
+ownedLabels and ownedAnnotations are the managed keys of the namespace under review: all of
 managedLabels and managedAnnotations, without the Helm ownership metadata on a namespace outside the
-release. The label is read on the old object: setting it is refused on its own, so a request cannot
-free the metadata by adding it. The policies that include these variables define managedLabels,
+release. Both labels are read on the old object: setting either is refused on its own, so a request
+cannot free the keys by adding it. The lists themselves keep them, as the templates may not set them on
+a namespace through namespaceMetadata either. The policies that include these variables define managedLabels,
 managedAnnotations and oldLabels before them.
 */}}
 {{- define "mtm.outside_release_namespace_variables" }}
+- name: orphaned
+  expression: '"projects.deckhouse.io/orphaned" in variables.oldLabels && variables.oldLabels["projects.deckhouse.io/orphaned"] != ""'
 - name: outsideRelease
   expression: '"projects.deckhouse.io/namespace-outside-release" in variables.oldLabels && variables.oldLabels["projects.deckhouse.io/namespace-outside-release"] == "true"'
 - name: ownedLabels

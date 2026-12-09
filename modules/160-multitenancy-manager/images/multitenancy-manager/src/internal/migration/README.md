@@ -66,3 +66,41 @@ The migration tests cover replacement checks, terminating projects and old objec
 owner-reference cleanup, partial failures, repeated runs, selection of automatic objects
 and an absent old API.
 Cluster upgrade and foreground-deletion checks complete the verification.
+
+# Projects managed through their namespaces
+
+An earlier version managed a project it made for an existing namespace through that namespace: the
+namespace could be deleted directly, which deleted the project, and the template parameters set on the
+namespace went into the project. This version manages every project through the Project only.
+
+- **Code:** `ExitNamespaceMode` in `namespacemode.go`, called by the project reconcile
+  (`internal/manager/project`) before it writes anything to the namespace.
+- **From:** the `projects.deckhouse.io/managed-through-namespace` label on a Project and on its main
+  namespace, and the `projects.deckhouse.io/adopted-generation` annotation on the Project.
+- **To:** a Project and a namespace without them; the spec of the Project holds what the namespace said.
+- **Why:** the render of the spec writes the template parameters to the namespace. A change made on the
+  namespace that the earlier version had not taken into the project yet would be overwritten by the
+  first reconcile after the update.
+- **How it applies:** on every reconcile of a project:
+  1. a project still in the mode -- its namespace labelled, `metadata.generation` equal to the recorded
+     one, no ProjectNamespace -- takes the template and the parameters its namespace gives into its
+     spec, the way the adoption derives them;
+  2. the label leaves the namespace first and the Project second, with the annotation.
+
+  A namespace labelled while its Project is not, left by a mode that ended halfway, loses the label. A
+  project without either mark costs one read of the cache.
+- **A namespace deleted through the mode before the update:** a project in the mode whose spec the
+  controller last wrote (`metadata.generation` not above the recorded one) and whose namespace is gone,
+  terminating or created again with another UID, as read past the cache, is deleted on its UID, as the
+  earlier version would have done on its next reconcile, whatever ProjectNamespaces it has. A namespace
+  created again under the name is adopted as a project of its own once the project is gone: the
+  namespace controller watches Projects, and the Project that goes wakes the namespace of its name. A project whose
+  spec was changed after the controller wrote it had left the mode: it only loses the marks, and the
+  reconcile creates its namespace or takes over the one created again, as for any project.
+- **Running again:** every step is checked against the objects as read: a spec that already says what
+  the namespace gives is not written, and a mark that is gone is not removed again. A write on a stale
+  resourceVersion fails, and the next reconcile starts over.
+- **Admission:** the namespace-ownership admission policy and the project webhook refuse setting or
+  changing either mark by hand, a CREATE included; taking them off is allowed. Set by hand, a mark would
+  put the project back into the mode on a return to the earlier version.
+- **Introduced in:** !2079.

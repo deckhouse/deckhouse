@@ -228,6 +228,14 @@ func TestMutator(t *testing.T) {
 			wantAnnotations: nil,
 		},
 		{
+			name:            "a namespace of a project that is gone is its own",
+			user:            "alice",
+			old:             namespaceObject(with(outsideLabels, map[string]string{"projects.deckhouse.io/orphaned": "lost"}), projectAnnotations),
+			new:             namespaceObject(map[string]string{"team": "a"}, nil),
+			wantLabels:      map[string]string{"team": "a"},
+			wantAnnotations: nil,
+		},
+		{
 			name:            "keep other than keep is not put back",
 			user:            "alice",
 			old:             namespaceObject(outsideLabels, map[string]string{"helm.sh/resource-policy": "delete"}),

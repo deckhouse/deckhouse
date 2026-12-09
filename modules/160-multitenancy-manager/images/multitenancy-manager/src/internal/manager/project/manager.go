@@ -50,6 +50,7 @@ import (
 	"controller/apis/deckhouse.io/v1alpha3"
 	"controller/internal/helm"
 	namespacemanager "controller/internal/manager/namespace"
+	"controller/internal/migration"
 	"controller/internal/render"
 	rolebinding "controller/internal/rolebinding"
 	"controller/internal/startup"
@@ -194,6 +195,14 @@ func (m *Manager) Init(ctx context.Context, checker healthz.Checker, init *sync.
 
 // Handle ensures project`s resources
 func (m *Manager) Handle(ctx context.Context, project *v1alpha3.Project) (ctrl.Result, error) {
+	result, err := m.handle(ctx, project)
+	if errors.Is(err, errProjectEnded) {
+		return ctrl.Result{}, nil
+	}
+	return result, err
+}
+
+func (m *Manager) handle(ctx context.Context, project *v1alpha3.Project) (ctrl.Result, error) {
 	// The series of a handover and of the objects left from a Helm text release follow the status as
 	// read, before any step that can stop the reconcile, so they outlive a restart.
 	m.publishSeries(ctx, project)
@@ -212,12 +221,22 @@ func (m *Manager) Handle(ctx context.Context, project *v1alpha3.Project) (ctrl.R
 		if deleted {
 			return ctrl.Result{}, nil
 		}
-		if err := m.client.Get(ctx, client.ObjectKey{Name: project.Name}, project); err != nil {
-			if apierrors.IsNotFound(err) {
-				return ctrl.Result{}, nil
-			}
-			return ctrl.Result{}, fmt.Errorf("get the '%s' project: %w", project.Name, err)
+		current, err := readReconciledProject(ctx, m.client, project)
+		if err != nil {
+			return ctrl.Result{}, err
 		}
+		*project = *current
+	}
+
+	// A project an earlier version left managed through its namespace takes the template parameters of
+	// the namespace into its spec once and leaves the mode, before anything below writes the namespace.
+	gone, err := migration.ExitNamespaceMode(ctx, m.client, m.apiReader, m.logger, project)
+	if err != nil {
+		m.logger.Error(err, "failed to take the project out of the management through its namespace", "project", project.Name)
+		return ctrl.Result{}, err
+	}
+	if gone {
+		return ctrl.Result{}, nil
 	}
 
 	// add finalizer and remove labels
@@ -419,6 +438,9 @@ func (m *Manager) handleTemplate(ctx context.Context, project *v1alpha3.Project)
 
 	m.logger.V(1).Info("upgrade resources for the project", "project", project.Name, "template", projectTemplate.Name)
 	refs, err := m.upgradeResources(ctx, project, projectTemplate)
+	if errors.Is(err, errProjectEnded) {
+		return true, nil
+	}
 	if err != nil {
 		return m.failAndRequeue(ctx, project, v1alpha3.ProjectConditionProjectResourcesUpgraded,
 			fmt.Errorf("upgrade project resources: %w", err))
@@ -471,6 +493,21 @@ func (m *Manager) upgradeResources(ctx context.Context, project *v1alpha3.Projec
 		return refs, err
 	}
 	return m.upgradeResourcesOnce(ctx, project, template)
+}
+
+// finishRelease checks the Project directly after Helm writes a revision. A DELETE that
+// raced the finalizer write may already have removed the Project or freed its name.
+// Keep the release and namespace intact in either case.
+func (m *Manager) finishRelease(ctx context.Context, project *v1alpha3.Project, outcome helm.ReleaseOutcome, releaseErr error) error {
+	if releaseErr == nil && outcome.Applied {
+		if _, err := readReconciledProject(ctx, m.apiReader, project); err != nil {
+			return err
+		}
+	}
+	if err := m.finishManifestHandover(ctx, project); err != nil {
+		return err
+	}
+	return releaseErr
 }
 
 // upgradeResourcesOnce is one attempt of upgradeResources.
@@ -528,10 +565,7 @@ func (m *Manager) upgradeResourcesOnce(ctx context.Context, project *v1alpha3.Pr
 			return nil, fmt.Errorf("render the project template: %w", err)
 		}
 		outcome, err := m.helmClient.UpgradeManifests(ctx, project, manifests, m.beforeUpgrade(project), reapply, applyOnce)
-		if ferr := m.finishManifestHandover(ctx, project); ferr != nil {
-			return nil, ferr
-		}
-		if err != nil {
+		if err := m.finishRelease(ctx, project, outcome, err); err != nil {
 			return nil, err
 		}
 		if !outcome.Applied {
@@ -553,10 +587,7 @@ func (m *Manager) upgradeResourcesOnce(ctx context.Context, project *v1alpha3.Pr
 
 	legacy := LegacyTemplate(template)
 	outcome, err := m.helmClient.Upgrade(ctx, project, legacy, m.beforeUpgrade(project), reapply, applyOnce)
-	if ferr := m.finishManifestHandover(ctx, project); ferr != nil {
-		return nil, ferr
-	}
-	if err != nil {
+	if err := m.finishRelease(ctx, project, outcome, err); err != nil {
 		return nil, err
 	}
 	if !outcome.Applied {
@@ -925,9 +956,9 @@ func (m *Manager) createMainNamespace(ctx context.Context, project *v1alpha3.Pro
 		return namespace.UID, nil
 	}
 	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		current := new(v1alpha3.Project)
-		if err := m.client.Get(ctx, client.ObjectKey{Name: project.Name}, current); err != nil {
-			return fmt.Errorf("get the '%s' project: %w", project.Name, err)
+		current, err := readReconciledProject(ctx, m.client, project)
+		if err != nil {
+			return err
 		}
 		if current.Annotations == nil {
 			current.Annotations = make(map[string]string, 1)
@@ -1143,7 +1174,12 @@ func (m *Manager) Delete(ctx context.Context, project *v1alpha3.Project) (ctrl.R
 			}
 			if kept {
 				// The template keeps the namespace, or cannot say whether it does: the project does not
-				// delete it.
+				// delete it. The namespace keeps the label of a project that is gone, and the orphaned label
+				// lets whoever may delete or update it do so (see namespacemanager.LabelOrphaned).
+				state := v1alpha3.OrphanedKept
+				if err := namespacemanager.LabelOrphaned(ctx, m.client, namespace, &state); err != nil {
+					return ctrl.Result{}, err
+				}
 				m.logger.Info("the project namespace is kept, leaving it", "project", project.Name)
 				break
 			}
@@ -1284,8 +1320,9 @@ func (m *Manager) namespaceKeptOnDelete(ctx context.Context, project *v1alpha3.P
 	m.logger.Info("the project namespace stays, as the template cannot say whether it keeps it", "project", project.Name, "reason", reason)
 	if m.recorder != nil {
 		m.recorder.Eventf(project, corev1.EventTypeWarning, "NamespaceKept",
-			"The '%s' namespace and the additional namespaces of the project are left in place because %s, and it is unknown whether the template keeps the namespace.",
-			project.Name, reason)
+			"The '%s' namespace and the additional namespaces of the project are left in place because %s, and it is unknown whether the template keeps the namespace. "+
+				"They get the %s=%s label. Delete them, or remove the %s label from each to make it a project of its own.",
+			project.Name, reason, v1alpha3.NamespaceLabelOrphaned, v1alpha3.OrphanedKept, v1alpha3.ResourceLabelProject)
 	}
 	return namespaceKeptUnknown, nil
 }
@@ -1349,9 +1386,9 @@ func (m *Manager) ensureTemplateName(ctx context.Context, project *v1alpha3.Proj
 		"project", project.Name, "template", MinimalTemplate)
 
 	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		current := new(v1alpha3.Project)
-		if err := m.client.Get(ctx, client.ObjectKey{Name: project.Name}, current); err != nil {
-			return fmt.Errorf("get the '%s' project: %w", project.Name, err)
+		current, err := readReconciledProject(ctx, m.client, project)
+		if err != nil {
+			return err
 		}
 		if current.Spec.ProjectTemplateName != "" {
 			return nil

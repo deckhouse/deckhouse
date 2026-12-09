@@ -15,13 +15,13 @@
       plk_grouped_by__d8_namespaces_not_adopted: "D8NamespacesNotAdopted,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
       summary: Namespace `{{ $labels.target_namespace }}` belongs to no project.
       description: |-
-        Namespace `{{ $labels.target_namespace }}` was created directly more than 10 minutes ago and is still not a project. The multitenancy-manager controller turns every namespace outside the system ones into a project of its own within seconds, whatever the `allowNamespacesWithoutProjects` parameter says. Until it does, the objects created in the namespace skip the checks of a project: the availability of cluster-wide resources, the project template with its network and pod security policies, and the quota.
+        Namespace `{{ $labels.target_namespace }}` was created directly and is still not a project. More than 10 minutes have passed since it was created, and more than 20 minutes since the latest start of a controller pod. The multitenancy-manager controller turns every namespace outside the system ones into a project of its own within seconds, whatever the `allowNamespacesWithoutProjects` parameter says. Until it does, the objects created in the namespace skip the checks of a project: the availability of cluster-wide resources, the project template with its network and pod security policies, and the quota.
 
-        The controller has no leader, fails to adopt the namespace, or has adopted it into a Project that does not reconcile. Check its pods and logs:
+        Check whether the controller has a leader and can create a Project for this namespace. If the Project already records the UID of this namespace, check its status and events. The alert also covers a Project in the Error state while its namespace still lacks the `projects.deckhouse.io/project` label. Check its pods and logs:
 
         ```bash
         d8 k -n d8-multitenancy-manager get pods
-        d8 k -n d8-multitenancy-manager logs deploy/multitenancy-manager -c multitenancy-manager --tail=200 | grep {{ $labels.target_namespace }}
+        d8 k -n d8-multitenancy-manager logs -l app=multitenancy-manager -c multitenancy-manager --tail=200 --prefix | grep {{ $labels.target_namespace }}
         ```
 
         If the controller fails to adopt the namespace, it tries again with a delay of up to 30 seconds, so the namespace becomes a project and the alert resolves soon after the cause is gone, for example an admission policy or webhook that refuses the Project. Once the controller adopts the namespace, check the objects created in it in the meantime.
@@ -33,3 +33,37 @@
         ```
 
         Remove the cause the condition names, for example the foreign release or its `meta.helm.sh/*` annotations on the namespace, and the project labels the namespace. This also happens to the namespaces that existed before the upgrade.
+  - alert: D8ProjectNamespaceLost
+    expr: |
+      max by (target_namespace, project) (d8_multitenancy_manager_orphaned_namespace{state="lost"}) > 0
+    for: 10m
+    labels:
+      severity_level: "6"
+      tier: cluster
+      d8_module: multitenancy-manager
+    annotations:
+      plk_protocol_version: "1"
+      plk_markup_format: "markdown"
+      plk_create_group_if_not_exists__d8_project_namespaces_lost: "D8ProjectNamespacesLost,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
+      plk_grouped_by__d8_project_namespaces_lost: "D8ProjectNamespacesLost,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
+      summary: Namespace `{{ $labels.target_namespace }}` belongs to the `{{ $labels.project }}` project, which no longer exists.
+      description: |-
+        Namespace `{{ $labels.target_namespace }}` carries the `projects.deckhouse.io/project: {{ $labels.project }}` label, but the `{{ $labels.project }}` Project no longer exists. This can happen if the Project finalizer was removed manually or if an earlier Deckhouse Platform version kept the namespace when deleting the Project. The controller has labeled the namespace `projects.deckhouse.io/orphaned: lost`. The namespace is not part of any project, so the network and pod security policies, the quota and the access of a project no longer follow its Project.
+
+        A user allowed to delete or update the namespace decides what to do with it:
+
+        - Delete the namespace with everything in it:
+
+          ```bash
+          d8 k delete namespace {{ $labels.target_namespace }}
+          ```
+
+        - Make it a project of its own. The controller adopts it within seconds:
+
+          ```bash
+          d8 k label namespace {{ $labels.target_namespace }} projects.deckhouse.io/project- projects.deckhouse.io/orphaned-
+          ```
+
+        - Give the name back to the `{{ $labels.project }}` project. Delete the namespace and then create the Project again, as a Project cannot be created over an existing namespace.
+
+        A namespace that the deletion of a project leaves on purpose, because the template keeps it or the template is gone, is labeled `projects.deckhouse.io/orphaned: kept` and raises no alert.

@@ -83,6 +83,8 @@ var ManagedNamespaceLabels = []string{
 	"projects.deckhouse.io/adopted",
 	// the main namespace of a project that stays out of its Helm release
 	"projects.deckhouse.io/namespace-outside-release",
+	// a namespace of a project that is gone
+	"projects.deckhouse.io/orphaned",
 	"quota.projects.deckhouse.io/vm",
 	"quota.projects.deckhouse.io/lb",
 	"multitenancy.deckhouse.io/project-managed-by-namespace",

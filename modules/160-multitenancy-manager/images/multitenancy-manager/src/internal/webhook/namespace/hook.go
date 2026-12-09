@@ -109,7 +109,10 @@ func revertModuleKeys(old, updated map[string]any) ([]string, error) {
 	}
 	_, ofProject := oldLabels[naming.ProjectLabel]
 	ofModule := oldLabels[naming.HeritageLabel] == v1alpha3.ResourceHeritageMultitenancy
-	if !ofProject && !ofModule {
+	// A namespace of a project that is gone is its own: whoever may update it takes the keys of the
+	// module off, which makes it a project of its own (see v1alpha3.NamespaceLabelOrphaned).
+	orphaned := oldLabels[v1alpha3.NamespaceLabelOrphaned] != ""
+	if !ofProject && !ofModule || orphaned {
 		return nil, nil
 	}
 	oldAnnotations, _, err := unstructured.NestedStringMap(old, "metadata", "annotations")

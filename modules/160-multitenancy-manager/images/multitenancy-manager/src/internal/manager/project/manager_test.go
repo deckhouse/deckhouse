@@ -64,6 +64,7 @@ type fakeHelmClient struct {
 	analyzeCalls   int
 	seenManifests  string
 	upgradeCalls   int
+	deleteCalls    int
 	// reapplies records the reapply argument of every Upgrade and UpgradeManifests call.
 	reapplies []bool
 	// change, when set, is what an upgrade does to the deployed release: Upgrade and UpgradeManifests
@@ -195,7 +196,10 @@ func (f *fakeHelmClient) AnalyzeManifests(*v1alpha3.Project, string) (helm.Relea
 	return f.analyzeResult, nil
 }
 
-func (f *fakeHelmClient) Delete(context.Context, string) error { return nil }
+func (f *fakeHelmClient) Delete(context.Context, string) error {
+	f.deleteCalls++
+	return nil
+}
 
 func structuredTemplate() *v1alpha2.ProjectTemplate {
 	return &v1alpha2.ProjectTemplate{
@@ -867,7 +871,8 @@ func TestUpgradeResourcesRecomputesOnUpToDate(t *testing.T) {
 // TestUpgradeResourcesReusesApplyOutcome pins the perf side: when the release IS (re)applied the apply
 // post-render already yields the roleRefs, so no second analysis pass runs.
 func TestUpgradeResourcesReusesApplyOutcome(t *testing.T) {
-	m, _ := newManager(t)
+	project := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "proj"}}
+	m, _ := newManager(t, project)
 	fh := &fakeHelmClient{
 		applyResult: helm.ReleaseOutcome{
 			Applied:  true,
@@ -876,7 +881,7 @@ func TestUpgradeResourcesReusesApplyOutcome(t *testing.T) {
 	}
 	m.helmClient = fh
 
-	refs, err := m.upgradeResources(context.Background(), &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "proj"}}, structuredTemplate())
+	refs, err := m.upgradeResources(context.Background(), project, structuredTemplate())
 	require.NoError(t, err)
 	assert.Len(t, refs, 1)
 	assert.Equal(t, 0, fh.analyzeCalls, "an applied release must not trigger a second post-render pass")
@@ -1675,8 +1680,17 @@ func TestDelete_LeavesTheNamespaceTheTemplateKeeps(t *testing.T) {
 			// a namespace the template keeps loses the objects of the release, as Helm does
 			assert.Zero(t, fh.forgotMainNamespaceObjects)
 			assert.Nil(t, fh.keptNamespaceObjects)
+			assertOrphaned(t, c, v1alpha3.OrphanedKept)
 		})
 	}
+}
+
+// assertOrphaned asserts the orphaned label of the namespace of the project, "" for none.
+func assertOrphaned(t *testing.T, c client.Client, want string) {
+	t.Helper()
+	ns := new(corev1.Namespace)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "proj"}, ns))
+	assert.Equal(t, want, ns.Labels[v1alpha3.NamespaceLabelOrphaned])
 }
 
 // The unmanaged label and the keep annotation on the live namespace do not keep it: anybody who may
@@ -1740,6 +1754,8 @@ func TestDelete_LeavesTheNamespaceWhenTheTemplateCannotSay(t *testing.T) {
 			// the isolation and the quota of the project
 			assert.Equal(t, map[string]struct{}{"proj": {}, "proj-db": {}, "proj-logs": {}}, tt.fh.keptNamespaceObjects)
 			require.True(t, apierrors.IsNotFound(c.Get(context.Background(), client.ObjectKeyFromObject(project), new(v1alpha3.Project))), "deletion must complete")
+			assert.Contains(t, event, "projects.deckhouse.io/orphaned=kept", "the event says how to remove the namespaces")
+			assertOrphaned(t, c, v1alpha3.OrphanedKept)
 		})
 	}
 }
@@ -2149,4 +2165,64 @@ func appliesOf(applies []appliedNamespace, owner string) []appliedNamespace {
 		}
 	}
 	return of
+}
+
+// A project an earlier version left managed through its namespace takes the change made on the namespace
+// into its spec and leaves the mode before the reconcile applies the namespace: the render of the old
+// spec does not overwrite the change.
+func TestHandle_TakesAProjectOutOfTheNamespaceModeFirst(t *testing.T) {
+	ctx := context.Background()
+	project := &v1alpha3.Project{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "proj", Generation: 2,
+			Labels: map[string]string{v1alpha3.LabelManagedThroughNamespace: "true"},
+			Annotations: map[string]string{
+				v1alpha3.ProjectAnnotationAdoptedNamespaceUID:     "uid-proj",
+				v1alpha3.ProjectAnnotationAdoptedGeneration:       "2",
+				v1alpha3.ProjectAnnotationNamespaceOutsideRelease: "true",
+			},
+		},
+		Spec: v1alpha3.ProjectSpec{ProjectTemplateName: "default", Parameters: map[string]any{
+			"networkPolicy": "NotRestricted", "podSecurityProfile": "Baseline",
+			"extendedMonitoringEnabled": false, "requiredRequests": false,
+		}},
+	}
+	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+		Name: "proj", UID: "uid-proj",
+		Labels: map[string]string{
+			v1alpha3.LabelManagedThroughNamespace: "true", v1alpha3.ResourceLabelProject: "proj",
+			v1alpha3.NamespaceLabelOutsideRelease: "true", "security.deckhouse.io/pod-policy": "restricted",
+		},
+	}}
+	template := structuredTemplate()
+	template.Name = "default"
+	template.Spec.ParametersSchema.OpenAPIV3Schema = map[string]any{"type": "object", "properties": map[string]any{
+		"networkPolicy":             map[string]any{"type": "string"},
+		"podSecurityProfile":        map[string]any{"type": "string"},
+		"extendedMonitoringEnabled": map[string]any{"type": "boolean"},
+		"requiredRequests":          map[string]any{"type": "boolean"},
+	}}
+	m, c, applies := adoptedProjectManager(t, "", project, namespace, template)
+	var specAtUpgrade map[string]any
+	m.helmClient = &fakeHelmClient{
+		applyResult: helm.ReleaseOutcome{Applied: true, Namespace: renderedAdoptedNamespace()},
+		duringUpgrade: func(context.Context) {
+			specAtUpgrade = storedProject(t, c).Spec.Parameters
+		},
+	}
+
+	_, err := m.Handle(ctx, storedProject(t, c))
+	require.NoError(t, err)
+
+	require.NotEmpty(t, *applies, "the reconcile applies the namespace")
+	require.NotNil(t, specAtUpgrade, "the reconcile renders the project")
+	assert.Equal(t, "Restricted", specAtUpgrade["podSecurityProfile"], "the render already has the change made on the namespace")
+	stored := storedProject(t, c)
+	assert.Equal(t, "Restricted", stored.Spec.Parameters["podSecurityProfile"], "the change made on the namespace goes into the project")
+	assert.NotContains(t, stored.Labels, v1alpha3.LabelManagedThroughNamespace)
+	assert.NotContains(t, stored.Annotations, v1alpha3.ProjectAnnotationAdoptedGeneration)
+	live := new(corev1.Namespace)
+	require.NoError(t, c.Get(ctx, client.ObjectKey{Name: "proj"}, live))
+	assert.NotContains(t, live.Labels, v1alpha3.LabelManagedThroughNamespace)
+	assert.Equal(t, "restricted", live.Labels["security.deckhouse.io/pod-policy"])
 }

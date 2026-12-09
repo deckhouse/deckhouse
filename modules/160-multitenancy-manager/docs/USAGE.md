@@ -233,7 +233,13 @@ The rules for working with ProjectNamespace:
 - A ProjectNamespace can only be created in the main namespace of a project. It cannot be "nested" into an additional namespace or a foreign project.
 - The resulting name must be free. The request is rejected when a namespace with that name exists and is not a namespace of this project, when a project has that name, or when another ProjectNamespace already claims it (the ProjectNamespace `a-backend` of project `team` and the ProjectNamespace `backend` of project `team-a` both claim `team-a-backend`).
 - The request is also rejected when the ServiceAccounts of a namespace with the resulting name are still named among the subjects of a ClusterProjectRoleBinding, or of a ProjectRoleBinding of another project that the resulting name extends with a dash and a suffix (`team` for `team-a-backend` of project `team-a`). Remove these subjects from the binding first. A ProjectRoleBinding of the same project is no obstacle, and the ServiceAccounts it names get the rights back once the namespace is created again.
-- Deleting a ProjectNamespace deletes its namespace. Deleting the project deletes all of its namespaces.
+- Deleting a ProjectNamespace deletes its namespace.
+  Deleting the project deletes all of its namespaces.
+  If the template keeps the main namespace (a Namespace with the `projects.deckhouse.io/unmanaged` label or the `helm.sh/resource-policy: keep` annotation), or the template is deleted or no longer renders, deleting the project leaves the main namespace and the additional namespaces in place; in the second case the project gets the `NamespaceKept` event.
+  Such namespaces get the `projects.deckhouse.io/orphaned: kept` label.
+  A user allowed to delete or update such a namespace can delete it, or remove the `projects.deckhouse.io/project` label to make it a project of its own.
+  If a namespace still carries the project label after the Project is gone, it can get the `projects.deckhouse.io/orphaned: lost` label and trigger the [`D8ProjectNamespaceLost`](/products/kubernetes-platform/documentation/v1/reference/alerts.html#multitenancy-manager-d8projectnamespacelost) alert.
+  This can happen if the Project finalizer was removed manually or if an earlier Deckhouse Platform version kept the namespace without marking it as `kept`.
 - A namespace with the resulting name that is not a namespace of this project is never taken into it, even when it appears after the ProjectNamespace was created. The ProjectNamespace then does not become ready, and deleting it leaves the namespace as it is.
 - A project can be deleted only by a user allowed to delete each of its namespaces (the `delete` verb on `namespaces`): the main namespace and every namespace labeled `projects.deckhouse.io/project: <project name>`. Otherwise the request is refused, and the refusal names the namespace the user may not delete. A namespace that does not exist is not checked. The identities the Project webhook skips (see [Who bypasses admission](#who-bypasses-admission)) delete projects without this check.
 
@@ -311,7 +317,8 @@ A namespace whose name is longer than 61 characters (the Project name limit) is 
 
 So that no namespace stays outside a project, the `d8-multitenancy-manager-namespace-adoption` ValidatingAdmissionPolicy refuses to create a namespace whose name is longer than 61 characters, starts with `upmeter-` or is `deckhouse`, and to put the `heritage: upmeter` label on a namespace.
 The policy works whatever `allowNamespacesWithoutProjects` says and lets through the users and groups listed for the `d8-multitenancy-manager-namespace-creation` policy in [Who bypasses admission](#who-bypasses-admission).
-A namespace that stays without a project for 10 minutes, for example while no replica of the module controller leads, raises the [`D8NamespaceNotAdopted`](/products/kubernetes-platform/documentation/v1/reference/alerts.html#multitenancy-manager-d8namespacenotadopted) alert.
+A namespace that stays without a project for 10 minutes after it is created and for 20 minutes after the latest start of a controller pod, for example while no replica of the module controller leads, raises the [`D8NamespaceNotAdopted`](/products/kubernetes-platform/documentation/v1/reference/alerts.html#multitenancy-manager-d8namespacenotadopted) alert.
+So the alert does not fire while the module is being updated.
 The controller pods export the metric of the alert, so the alert is not raised while none of the pods is `Ready`.
 
 The policy does not change the namespaces that exist already, so a namespace that was created before it, with one of these names or with the `heritage: upmeter` label, stays outside every project. To list the namespaces that belong to no project and are not system ones, run:

@@ -114,6 +114,39 @@ func namespaceOutsideReleaseChange(old, project *v1alpha3.Project) string {
 		v1alpha3.ProjectAnnotationNamespaceOutsideRelease, project.Name)
 }
 
+// namespaceModeMarkSet checks a write of a Project by anyone but the platform against the marks an earlier
+// version left on a project it managed through its namespace: the
+// projects.deckhouse.io/managed-through-namespace label and the projects.deckhouse.io/adopted-generation
+// annotation. The project reconcile takes them off; set or changed by hand they would put the project
+// back into that mode on a return to the earlier version, so only taking them off is let through. old is
+// nil on a create.
+func namespaceModeMarkSet(old, project *v1alpha3.Project) string {
+	for _, mark := range []struct {
+		kind, key    string
+		values, olds map[string]string
+	}{
+		{kind: "label", key: v1alpha3.LabelManagedThroughNamespace, values: project.Labels},
+		{kind: "annotation", key: v1alpha3.ProjectAnnotationAdoptedGeneration, values: project.Annotations},
+	} {
+		value, ok := mark.values[mark.key]
+		if !ok {
+			continue
+		}
+		if old != nil {
+			olds := old.Labels
+			if mark.kind == "annotation" {
+				olds = old.Annotations
+			}
+			if oldValue, oldOK := olds[mark.key]; oldOK && oldValue == value {
+				continue
+			}
+		}
+		return fmt.Sprintf("the %s %s of the %q project was set by an earlier version of multitenancy-manager and is removed by its controller; it cannot be set or changed by hand",
+			mark.key, mark.kind, project.Name)
+	}
+	return ""
+}
+
 // annotationChanged reports whether the write sets, changes or removes the annotation. old is nil on a
 // create.
 func annotationChanged(old, project *v1alpha3.Project, key string) bool {
@@ -276,6 +309,9 @@ func (v *validator) Handle(ctx context.Context, req admission.Request) admission
 			return admission.Denied(reason)
 		}
 		if reason := namespaceOutsideReleaseChange(old, project); reason != "" {
+			return admission.Denied(reason)
+		}
+		if reason := namespaceModeMarkSet(old, project); reason != "" {
 			return admission.Denied(reason)
 		}
 	}

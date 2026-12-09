@@ -258,7 +258,7 @@ func main() {
 	}
 
 	// register namespace controller
-	if err = namespacecontroller.Register(runtimeManager, logger, migration); err != nil {
+	if err = namespacecontroller.Register(runtimeManager, logger, migration, previousPodsTimeout); err != nil {
 		fatal(logger, err, "register namespace controller")
 	}
 

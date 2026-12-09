@@ -807,9 +807,9 @@ func (m *Manager) finishHandover(ctx context.Context, project *v1alpha3.Project)
 func (m *Manager) recordInStatus(ctx context.Context, project *v1alpha3.Project, change func(*v1alpha3.ProjectStatus) bool) error {
 	change(&project.Status)
 	return retry.RetryOnConflict(retry.DefaultBackoff, func() error {
-		stored := new(v1alpha3.Project)
-		if err := m.client.Get(ctx, client.ObjectKey{Name: project.Name}, stored); err != nil {
-			return fmt.Errorf("get the '%s' project: %w", project.Name, err)
+		stored, err := readReconciledProject(ctx, m.client, project)
+		if err != nil {
+			return err
 		}
 		if !change(&stored.Status) {
 			return nil
