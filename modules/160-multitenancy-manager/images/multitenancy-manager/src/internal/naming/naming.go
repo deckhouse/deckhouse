@@ -40,6 +40,13 @@ const (
 	// ModuleLabel/ModuleValue identify the owning module (used by the protective admission policy).
 	ModuleLabel = "module"
 	ModuleValue = "multitenancy-manager"
+
+	// GrantedGroupLabel/GrantedKindLabel carry the API group and kind of the granted resource on an
+	// AvailableClusterResource, so the catalogs of one kind can be selected without knowing the
+	// definition names. The core group is an empty value, not a missing label. A value-backed
+	// definition has neither.
+	GrantedGroupLabel = "multitenancy.deckhouse.io/granted-group"
+	GrantedKindLabel  = "multitenancy.deckhouse.io/granted-kind"
 )
 
 // ManagedLabels returns the ownership labels every controller-managed object carries.

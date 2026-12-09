@@ -43,7 +43,22 @@ spec:
                     Имя cluster-wide-ресурса, используемого в проекте по умолчанию.
 
                     Значение может автоматически подставляться в соответствующее поле создаваемого ресурса, если поле не заполнено или указанное значение недоступно проекту. Поле остаётся пустым, если значение по умолчанию не задано или недоступно проекту.
+                grantedResource:
+                  description: |-
+                    Группа API и тип (kind) cluster-wide-ресурса, указанные в [`spec.grantedResource`](cr.html#grantableclusterresourcedefinition-v1alpha1-spec-grantedresource) соответствующего GrantableClusterResourceDefinition.
+
+                    Отсутствует, если GrantableClusterResourceDefinition регистрирует значения, которые не представлены объектами Kubernetes.
+
+                    Те же группа API и тип указываются в лейблах `multitenancy.deckhouse.io/granted-group` и `multitenancy.deckhouse.io/granted-kind` AvailableClusterResource, чтобы ресурсы можно было выбирать по ним. Для основной группы API (core) лейбл `multitenancy.deckhouse.io/granted-group` имеет пустое значение. Если группа API не может быть значением лейбла (например, она длиннее 63 символов), лейбл `multitenancy.deckhouse.io/granted-group` не устанавливается.
+                  properties:
+                    apiGroup:
+                      description: Группа API cluster-wide-ресурса. Пустая для основной группы API (core).
+                    kind:
+                      description: Тип (kind) cluster-wide-ресурса.
                 grantedResourceKind:
-                  description: Тип (kind) cluster-wide-ресурса.
+                  description: |-
+                    Тип (kind) cluster-wide-ресурса.
+
+                    Сохраняется для совместимости и для столбца `Kind` в списке ресурсов. Тип вместе с группой API содержится в [`status.grantedResource`](#availableclusterresource-v1alpha1-status-grantedresource).
                 observedGeneration:
                   description: Поколение ресурса (generation), на основе которого контроллер сформировал текущий `status`.

@@ -35,6 +35,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -317,11 +318,34 @@ func (r *ProjectReconciler) reconcileRegistration(ctx context.Context, ns, proje
 		// which a missing object could not say.
 		available = []v1alpha1.AvailableObject{}
 	}
-	kind := ""
-	if reg.Spec.GrantedResource != nil {
-		kind = reg.Spec.GrantedResource.Kind
+	return r.upsertAvailable(ctx, ns, project, reg.Name, grantedResourceOf(reg), available, resolved.Default())
+}
+
+// grantedResourceOf is the group and kind the catalog of the definition reports, nil for a
+// value-backed definition. A copy, so the catalog never aliases the cached definition.
+func grantedResourceOf(reg *v1alpha1.GrantableClusterResourceDefinition) *v1alpha1.GrantedResource {
+	if reg.IsValueBacked() {
+		return nil
 	}
-	return r.upsertAvailable(ctx, ns, project, reg.Name, kind, available, resolved.Default())
+	return &v1alpha1.GrantedResource{APIGroup: reg.Spec.GrantedResource.APIGroup, Kind: reg.Spec.GrantedResource.Kind}
+}
+
+// setGrantedLabels puts the group and kind of the granted resource on the catalog labels, and removes
+// them when there is none (a definition turned value-backed). A value that is not a valid label value
+// is left out, the group label alone for a long group: the field status.grantedResource still has it.
+// The core group is an empty value, which is a valid one, so `-l <group label>=` selects the core kinds.
+func setGrantedLabels(labels map[string]string, gr *v1alpha1.GrantedResource) {
+	delete(labels, naming.GrantedGroupLabel)
+	delete(labels, naming.GrantedKindLabel)
+	if gr == nil {
+		return
+	}
+	if len(validation.IsValidLabelValue(gr.APIGroup)) == 0 {
+		labels[naming.GrantedGroupLabel] = gr.APIGroup
+	}
+	if len(validation.IsValidLabelValue(gr.Kind)) == 0 {
+		labels[naming.GrantedKindLabel] = gr.Kind
+	}
 }
 
 // reportSkips makes the fields left out of the namespace's catalog visible to the owner of the
@@ -425,7 +449,9 @@ func (r *ProjectReconciler) forgetSkips(ns string, keep map[string]struct{}) {
 	}
 }
 
-func (r *ProjectReconciler) upsertAvailable(ctx context.Context, ns, project, name, kind string, available []v1alpha1.AvailableObject, def string) error {
+// upsertAvailable writes the catalog of one definition in the namespace. gr is the granted resource
+// of the definition, nil for a value-backed one.
+func (r *ProjectReconciler) upsertAvailable(ctx context.Context, ns, project, name string, gr *v1alpha1.GrantedResource, available []v1alpha1.AvailableObject, def string) error {
 	ar := &v1alpha1.AvailableClusterResource{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}}
 	_, err := ctrl.CreateOrUpdate(ctx, r.Client, ar, func() error {
 		if ar.Labels == nil {
@@ -434,6 +460,7 @@ func (r *ProjectReconciler) upsertAvailable(ctx context.Context, ns, project, na
 		for k, v := range naming.ManagedLabels(project) {
 			ar.Labels[k] = v
 		}
+		setGrantedLabels(ar.Labels, gr)
 		return nil
 	})
 	if err != nil {
@@ -443,7 +470,11 @@ func (r *ProjectReconciler) upsertAvailable(ctx context.Context, ns, project, na
 	// detect a real change and skip the status write on the frequent no-op resync/grant-change passes.
 	// The comparison is deep, so a changed catalog field value (AvailableObject.Fields) counts too.
 	before := ar.Status
-	ar.Status.GrantedResourceKind = kind
+	ar.Status.GrantedResource = gr
+	ar.Status.GrantedResourceKind = ""
+	if gr != nil {
+		ar.Status.GrantedResourceKind = gr.Kind
+	}
 	ar.Status.Available = available
 	ar.Status.Default = def
 	ar.Status.AvailableCount = len(available)

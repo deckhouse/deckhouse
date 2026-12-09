@@ -47,6 +47,8 @@ spec:
 
           Places where the cluster-wide resource is used in other Kubernetes resources are registered separately using GrantableClusterResourceReference.
 
+          The name of the GrantableClusterResourceDefinition must equal the plural name of the resource in [`spec.grantedResource`](#grantableclusterresourcedefinition-v1alpha1-spec-grantedresource), the same as `spec.names.plural` in its CRD (for example, `storageclasses` for StorageClass). If this name is already taken by a definition of a resource from another API group or equals the name of a built-in Kubernetes resource, the definition is named `<plural>.<apiGroup>`, the same as `metadata.name` of a CRD; a definition that was shipped first with the short name keeps it. GrantableClusterResourceReference objects of other modules refer to the definition by this name, so renaming it is a breaking change: the references to the old name become unbound. A definition without `spec.grantedResource` gets a meaningful lowercase name in kebab-case that names the registered values in the plural (for example, `loadbalancerclasses`).
+
           GrantableClusterResourceDefinition is created by DP or a module developer. Custom definitions can be created to manage access to additional types of cluster-wide resources.
 
           For more information, refer to ["Usage examples"](usage.html#managing-access-to-cluster-wide-resources).

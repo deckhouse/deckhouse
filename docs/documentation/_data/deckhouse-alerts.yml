@@ -7944,6 +7944,43 @@ alerts:
         Deckhouse update has failed.
       severity: "4"
       markupFormat: markdown
+    - name: GrantableClusterResourceReferenceUnbound
+      sourceFile: modules/160-multitenancy-manager/monitoring/prometheus-rules/grantable-references.yaml
+      moduleUrl: 160-multitenancy-manager
+      module: multitenancy-manager
+      edition: ce
+      description: |-
+        GrantableClusterResourceReference `{{ $labels.reference }}` (module: `{{ $labels.module }}`) refers to GrantableClusterResourceDefinition `{{ $labels.grantable_name }}`, which has not existed for more than 15 minutes.
+
+        Until the reference is bound, the checks and defaults configured by this reference do not apply. Other matching references continue to apply. An empty `module` means that the reference has neither the `module` label nor the `meta.helm.sh/release-name` annotation.
+
+        The name of a GrantableClusterResourceDefinition must equal the plural name of its `spec.grantedResource`, the same as `spec.names.plural` of the CRD (for example, `storageclasses` for StorageClass). If that name is taken by a resource from another API group or by a built-in Kubernetes resource, the definition is named `<plural>.<apiGroup>`, the same as `metadata.name` of a CRD. A GrantableClusterResourceReference of another module refers to the definition by this name.
+
+        Steps to troubleshoot:
+
+        1. Check the status of the reference:
+
+           ```shell
+           d8 k get gcrr {{ $labels.reference }} -o yaml
+           ```
+
+        1. List the definitions and look for the expected name or for a definition of the same resource with another name:
+
+           ```shell
+           d8 k get gcrd
+           ```
+
+        1. If the definition is shipped by another module, check that this module is enabled and that its version supports this resource:
+
+           ```shell
+           d8 k get modules
+           ```
+
+        1. If a definition of the resource exists under another name, the modules disagree on the name. The name of the definition must equal the plural name of the granted resource, or `<plural>.<apiGroup>` on a name collision. Update the module whose name does not follow this rule.
+      summary: |
+        GrantableClusterResourceReference {{ $labels.reference }} refers to the missing GrantableClusterResourceDefinition {{ $labels.grantable_name }}.
+      severity: "6"
+      markupFormat: markdown
     - name: HelmReleasesHasResourcesWithDeprecatedVersions
       sourceFile: modules/040-control-plane-manager/monitoring/prometheus-rules/helm/deprecated-versions.yaml
       moduleUrl: 040-control-plane-manager

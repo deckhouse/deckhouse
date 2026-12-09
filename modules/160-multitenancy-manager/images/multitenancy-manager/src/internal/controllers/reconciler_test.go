@@ -34,6 +34,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -659,5 +660,148 @@ func TestMapperResetResetsUntilCancelled(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestUpsertAvailable_GrantedResource: the catalog reports the group and kind of the granted resource
+// in status.grantedResource and in the granted-group/granted-kind labels. The core group is a label
+// with an empty value; a group that is not a valid label value leaves out the group label alone; a
+// value-backed definition gets neither, and a catalog that had them loses them.
+func TestUpsertAvailable_GrantedResource(t *testing.T) {
+	longGroup := strings.Repeat("a", 60) + ".example.com"
+	cases := []struct {
+		name      string
+		existing  *v1alpha1.AvailableClusterResource
+		gr        *v1alpha1.GrantedResource
+		wantGroup *string
+		wantKind  *string
+		wantField *v1alpha1.GrantedResource
+		wantKindS string
+	}{
+		{
+			name:      "core group",
+			gr:        &v1alpha1.GrantedResource{Kind: "Node"},
+			wantGroup: ptr.To(""),
+			wantKind:  ptr.To("Node"),
+			wantField: &v1alpha1.GrantedResource{Kind: "Node"},
+			wantKindS: "Node",
+		},
+		{
+			name:      "named group",
+			gr:        &v1alpha1.GrantedResource{APIGroup: "network.deckhouse.io", Kind: "ClusterNetwork"},
+			wantGroup: ptr.To("network.deckhouse.io"),
+			wantKind:  ptr.To("ClusterNetwork"),
+			wantField: &v1alpha1.GrantedResource{APIGroup: "network.deckhouse.io", Kind: "ClusterNetwork"},
+			wantKindS: "ClusterNetwork",
+		},
+		{
+			name:      "group too long for a label value",
+			gr:        &v1alpha1.GrantedResource{APIGroup: longGroup, Kind: "Widget"},
+			wantKind:  ptr.To("Widget"),
+			wantField: &v1alpha1.GrantedResource{APIGroup: longGroup, Kind: "Widget"},
+			wantKindS: "Widget",
+		},
+		{
+			name: "value-backed",
+		},
+		{
+			name: "turned value-backed",
+			existing: &v1alpha1.AvailableClusterResource{
+				ObjectMeta: metav1.ObjectMeta{Name: "res", Namespace: "team-a", Labels: map[string]string{
+					naming.ModuleLabel:       naming.ModuleValue,
+					naming.GrantedGroupLabel: "storage.k8s.io",
+					naming.GrantedKindLabel:  "StorageClass",
+					"keep":                   "me",
+				}},
+				Status: v1alpha1.AvailableClusterResourceStatus{
+					GrantedResource:     &v1alpha1.GrantedResource{APIGroup: "storage.k8s.io", Kind: "StorageClass"},
+					GrantedResourceKind: "StorageClass",
+				},
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var objs []client.Object
+			if tc.existing != nil {
+				objs = append(objs, tc.existing)
+			}
+			r := &ProjectReconciler{Client: buildClient(t, objs...)}
+			ctx := context.Background()
+			if err := r.upsertAvailable(ctx, "team-a", "team-a", "res", tc.gr, []v1alpha1.AvailableObject{}, ""); err != nil {
+				t.Fatal(err)
+			}
+			ar := &v1alpha1.AvailableClusterResource{}
+			if err := r.Get(ctx, types.NamespacedName{Namespace: "team-a", Name: "res"}, ar); err != nil {
+				t.Fatal(err)
+			}
+			assertLabel(t, ar.Labels, naming.GrantedGroupLabel, tc.wantGroup)
+			assertLabel(t, ar.Labels, naming.GrantedKindLabel, tc.wantKind)
+			if !reflect.DeepEqual(ar.Status.GrantedResource, tc.wantField) {
+				t.Fatalf("status.grantedResource = %+v, want %+v", ar.Status.GrantedResource, tc.wantField)
+			}
+			if ar.Status.GrantedResourceKind != tc.wantKindS {
+				t.Fatalf("status.grantedResourceKind = %q, want %q", ar.Status.GrantedResourceKind, tc.wantKindS)
+			}
+			if ar.Labels[naming.ProjectLabel] != "team-a" {
+				t.Fatalf("managed labels lost: %v", ar.Labels)
+			}
+			if tc.existing != nil && ar.Labels["keep"] != "me" {
+				t.Fatalf("a foreign label was removed: %v", ar.Labels)
+			}
+		})
+	}
+}
+
+func assertLabel(t *testing.T, labels map[string]string, key string, want *string) {
+	t.Helper()
+	got, ok := labels[key]
+	switch {
+	case want == nil && ok:
+		t.Fatalf("label %s must be absent, got %q", key, got)
+	case want != nil && !ok:
+		t.Fatalf("label %s must be present with %q, labels %v", key, *want, labels)
+	case want != nil && got != *want:
+		t.Fatalf("label %s = %q, want %q", key, got, *want)
+	}
+}
+
+// TestReconcile_GrantedResourceOfTheCatalog: a pass over the project namespace puts the group and kind
+// of an object-backed definition on its catalog, and takes them off the catalog of a definition that
+// turned value-backed.
+func TestReconcile_GrantedResourceOfTheCatalog(t *testing.T) {
+	lb := &v1alpha1.GrantableClusterResourceDefinition{
+		ObjectMeta: metav1.ObjectMeta{Name: "loadbalancerclasses"},
+		Spec:       v1alpha1.GrantableClusterResourceDefinitionSpec{DefaultAvailability: v1alpha1.AvailabilityAll},
+	}
+	labels := naming.ManagedLabels("team-a")
+	labels[naming.GrantedGroupLabel] = "example.com"
+	labels[naming.GrantedKindLabel] = "LoadBalancerClass"
+	stale := catalogOf("loadbalancerclasses", labels)
+	stale.Status.GrantedResource = &v1alpha1.GrantedResource{APIGroup: "example.com", Kind: "LoadBalancerClass"}
+	stale.Status.GrantedResourceKind = "LoadBalancerClass"
+
+	r, err := reconcileTeamA(t, storageClassDefinition(v1alpha1.AvailabilityAll), lb, stale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	ar := &v1alpha1.AvailableClusterResource{}
+	if err := r.Get(ctx, types.NamespacedName{Namespace: "team-a", Name: "storageclasses"}, ar); err != nil {
+		t.Fatal(err)
+	}
+	assertLabel(t, ar.Labels, naming.GrantedGroupLabel, ptr.To("storage.k8s.io"))
+	assertLabel(t, ar.Labels, naming.GrantedKindLabel, ptr.To("StorageClass"))
+	if gr := ar.Status.GrantedResource; gr == nil || gr.APIGroup != "storage.k8s.io" || gr.Kind != "StorageClass" {
+		t.Fatalf("status.grantedResource = %+v", gr)
+	}
+
+	if err := r.Get(ctx, types.NamespacedName{Namespace: "team-a", Name: "loadbalancerclasses"}, ar); err != nil {
+		t.Fatal(err)
+	}
+	assertLabel(t, ar.Labels, naming.GrantedGroupLabel, nil)
+	assertLabel(t, ar.Labels, naming.GrantedKindLabel, nil)
+	if ar.Status.GrantedResource != nil || ar.Status.GrantedResourceKind != "" {
+		t.Fatalf("a value-backed catalog must have no granted resource: %+v", ar.Status)
 	}
 }

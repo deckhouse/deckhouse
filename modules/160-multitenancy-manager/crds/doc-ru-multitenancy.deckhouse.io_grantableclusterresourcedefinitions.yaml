@@ -12,6 +12,8 @@ spec:
 
             Места использования cluster-wide-ресурса в других ресурсах Kubernetes регистрируются отдельно с помощью GrantableClusterResourceReference.
 
+            Имя GrantableClusterResourceDefinition должно совпадать с именем ресурса из [`spec.grantedResource`](#grantableclusterresourcedefinition-v1alpha1-spec-grantedresource) во множественном числе, как в `spec.names.plural` его CRD (например, `storageclasses` для StorageClass). Если это имя уже занято определением ресурса из другой группы API или совпадает с именем встроенного ресурса Kubernetes, определение называется `<plural>.<apiGroup>`, как `metadata.name` CRD; определение, которое первым было выпущено с коротким именем, сохраняет его. GrantableClusterResourceReference других модулей ссылаются на определение по этому имени, поэтому его переименование — несовместимое изменение: ссылки на старое имя перестают быть связанными с определением. Определению без `spec.grantedResource` дают осмысленное имя в нижнем регистре в формате kebab-case, называющее регистрируемые значения во множественном числе (например, `loadbalancerclasses`).
+
             GrantableClusterResourceDefinition создаётся DP или разработчиком модуля. Для управления доступом к дополнительным типам cluster-wide-ресурсов можно создавать собственные определения.
 
             Подробнее — [в разделе «Примеры использования»](usage.html#управление-доступом-к-cluster-wide-ресурсам).

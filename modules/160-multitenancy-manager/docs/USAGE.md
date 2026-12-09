@@ -1747,6 +1747,9 @@ Example output (abridged):
 
 ```text
 status:
+  grantedResource:
+    apiGroup: storage.k8s.io
+    kind: StorageClass
   grantedResourceKind: StorageClass
   default: fast-ssd
   availableCount: 2
@@ -1766,6 +1769,14 @@ status:
 ```
 
 The `status.available[].fields` field contains the values of some fields of each available resource, so that you can choose a resource without access to the resource itself. The fields to show are selected by the module that registers the resource, in the [`spec.catalogFields`](cr.html#grantableclusterresourcedefinition-v1alpha1-spec-catalogfields) parameter of its GrantableClusterResourceDefinition. For StorageClass, these are `provisioner`, `reclaimPolicy`, `volumeBindingMode` and `allowVolumeExpansion`. A value keeps its JSON type (for example, `allowVolumeExpansion` is a boolean). A field whose value is missing in the resource is not shown: in the example above, `hdd` has no `allowVolumeExpansion`. A change in a cluster-wide resource usually appears in AvailableClusterResource within 30 seconds.
+
+The `status.grantedResource` field contains the API group and kind of the cluster-wide resource. The same values are set in the `multitenancy.deckhouse.io/granted-group` and `multitenancy.deckhouse.io/granted-kind` labels, so the AvailableClusterResource objects of one resource type can be selected without knowing the name of its GrantableClusterResourceDefinition. For example, to list the ClusterNetwork resources of the `network.deckhouse.io` API group available in all projects, run the following command:
+
+```shell
+d8 k get available -A -l multitenancy.deckhouse.io/granted-group=network.deckhouse.io,multitenancy.deckhouse.io/granted-kind=ClusterNetwork
+```
+
+For a resource of the core API group, the `multitenancy.deckhouse.io/granted-group` label has an empty value (`-l multitenancy.deckhouse.io/granted-group=`). If the API group is not a valid label value (for example, it is longer than 63 characters), the `multitenancy.deckhouse.io/granted-group` label is not set. For a GrantableClusterResourceDefinition without `grantedResource`, neither the field nor the labels are set. The `status.grantedResourceKind` field is kept for compatibility. The `-o wide` output adds the `GROUP` column.
 
 An AvailableClusterResource exists as long as the corresponding GrantableClusterResourceDefinition: when the GrantableClusterResourceDefinition is deleted, its AvailableClusterResource is deleted from the namespaces of all projects.
 
@@ -1833,6 +1844,8 @@ spec:
 
 In this example, `storageclasses` is the name of an existing GrantableClusterResourceDefinition, while `Coerce` allows the default StorageClass available to the project to be assigned when a PostgresDatabase is created if the value is missing or unavailable to the project.
 
+If the GrantableClusterResourceDefinition is shipped by another module, render the reference only when that module is enabled, for example {% raw %}`{{- if and (.Values.global.enabledModules | has "multitenancy-manager") (.Values.global.enabledModules | has "sdn") }}`{% endraw %} for a reference to `clusternetworks`. Checking only the CRD of the granted resource is not enough: the CRD may stay in the cluster after its module is disabled, while the definition is removed. A reference whose definition is absent is not bound and raises the `GrantableClusterResourceReferenceUnbound` alert (read more in section ["Checking resource registration status"](#checking-resource-registration-status)).
+
 If the resources listed in `rule` store the reference at different paths, limit `fieldPaths` items to specific resources using the `resources` parameter. For example, a module introduces the MyBatch and MyBatchSchedule resources that store the name of a PriorityClass (registered by Deckhouse Platform as `priorityclasses`) at different paths. In this case, use the following example:
 
 ```yaml
@@ -1873,7 +1886,6 @@ For descriptions of GrantableClusterResourceReference parameters, default assign
 To add access management for a new cluster-wide resource:
 
 1. Create a [GrantableClusterResourceDefinition](cr.html#grantableclusterresourcedefinition) to register the cluster-wide resource with the access management mechanism.
-1. Create one or more [GrantableClusterResourceReference](cr.html#grantableclusterresourcereference) objects to define the fields that reference it.
 
    For example, to register the MyClusterResource resource, add the following object to the module's Helm chart:
 
@@ -1901,11 +1913,77 @@ To add access management for a new cluster-wide resource:
 
    To keep some resources unavailable by default but let an administrator grant them to individual projects, list them in [`reserved`](cr.html#grantableclusterresourcedefinition-v1alpha1-spec-reserved) instead of `excluded`. An administrator grants such a resource as described in ["Granting a reserved resource"](#granting-a-reserved-resource).
 
-   Only a cluster-scoped resource can be specified in `grantedResource`. A definition of a namespaced resource (for example, Secret) is refused when it is created or updated. If such a definition is stored anyway, it is not processed: no project gets its AvailableClusterResource, and the `GrantedResourceValid` condition is `False` (read more in section ["Checking resource registration status"](#checking-resource-registration-status)). A resource whose CRD is not installed yet is accepted: its scope is checked once the resource is served.
+   Only a cluster-wide resource can be specified in `grantedResource`. A definition of a namespaced resource (for example, Secret) is refused when it is created or updated. If such a definition is stored anyway, it is not processed: no project gets its AvailableClusterResource, and the `GrantedResourceValid` condition is `False` (read more in section ["Checking resource registration status"](#checking-resource-registration-status)).
+
+   If a CRD of the registered resource is not installed yet, the definition is accepted. The scope of the resource is checked once it becomes available through the Kubernetes API.
 
    For descriptions of GrantableClusterResourceDefinition parameters and available access management modes, refer to the [resource description](cr.html#grantableclusterresourcedefinition).
 
-1. After registering the cluster-wide resource, configure references to it using GrantableClusterResourceReference as described in ["Configuring validation of a cluster-wide resource reference"](#configuring-validation-of-a-cluster-wide-resource-reference).
+1. Create one or more [GrantableClusterResourceReference](cr.html#grantableclusterresourcereference) objects to define the fields that reference the registered resource as described in ["Configuring validation of a cluster-wide resource reference"](#configuring-validation-of-a-cluster-wide-resource-reference).
+
+<!-- markdownlint-disable MD036 -->
+**GrantableClusterResourceDefinition naming rules**
+<!-- markdownlint-enable MD036 -->
+
+The name of the GrantableClusterResourceDefinition must equal the plural name of the registered resource (`grantedResource`). For resources defined throgh a CRD, it's a value of `spec.names.plural`.
+
+Example names:
+
+- `myclusterresources` for MyClusterResource
+- `storageclasses` for StorageClass
+- `clusterissuers` for ClusterIssuer
+
+A plural name is unique only within an API group. If the plural name is already taken by a definition of a resource from another API group or equals the name of a built-in Kubernetes resource, name the definition using the format `<plural>.<apiGroup>`, matching the CRD name format (`metadata.name`), for example, `widgets.my.example.com`.
+
+A definition that was shipped first with the short name keeps it. Other modules refer to the definition by this name in `grantableClusterResourceName` of their GrantableClusterResourceReference objects and do not depend on which module registers the resource.
+
+When registering values that aren't Kubernetes objects (without `grantedResource`), use a name that calls these values in the plural, for example `loadbalancerclasses`.
+
+The following requirements are applicable to such a name:
+
+- It must be in lowercase kebab-case.
+- No longer than 63 characters.
+- It must not match any names of a built-in Kubernetes resources or `spec.names.plural` values in a CRD of the module.
+
+<!-- markdownlint-disable MD036 -->
+**Renaming a GrantableClusterResourceDefinition**
+<!-- markdownlint-enable MD036 -->
+
+Renaming a GrantableClusterResourceDefinition is a non-backward-compatible change. The references to the old name of the definition stop working (for details, refer to ["Checking resource registration status"](#checking-resource-registration-status)).
+
+Several GrantableClusterResourceDefinition objects can be created for a single resource. Each definition can have its own references, AvailableClusterResource objects, and access rules.
+
+A new definition that no access rule mentions yet gets its `defaultAvailability` in every project, so prepare the access rules before you create it.
+
+To rename a definition, follow these steps:
+
+1. In the migration hook, duplicate the access rules that specify the old definition name in the `resourceName` parameter. Specify the new name in the new rules, leaving the existing rules unchanged.
+
+   Add the rules to the following objects:
+
+   - Project — in the `spec.grants.resources` parameter.
+   - ProjectTemplate — in the `spec.resources` parameter.
+   - ClusterResourceGrantPolicy objects created by users or modules.
+
+   Do not duplicate ClusterResourceGrantPolicy objects that the controller creates based on projects and project templates. The controller recreates them from the source objects.
+
+   Wait for the changes to take effect.
+
+1. Prepare components that look up AvailableClusterResource objects by the registered resource kind to handle two catalogs of available resources of the same type. For example, configure them to use the old definition name for lookups.
+
+   Otherwise, component behavior may change as soon as the second catalog is created. For example, the RoleBinding creation form in the web interface will no longer display ClusterRole suggestions for users who do not have permission to list these objects.
+
+1. Create a definition with the new name and the same `spec` contents as the old definition.
+
+   Verify that in each project, the AvailableClusterResource objects corresponding to both definitions contain identical sets of resources.
+
+1. Update references in GrantableClusterResourceReference objects and components that access AvailableClusterResource objects directly to use the new definition name.
+
+1. Delete the definition with the old name.
+
+1. Once the rollback period ends, remove the access rules with the old `resourceName` from the same objects to which you added the rules with the new name.
+
+   Access rules are matched to definitions solely by name. Therefore, if the old name is later reused for another definition, any remaining rules will apply to that definition.
 
 #### Showing resource fields to projects
 
@@ -1967,3 +2045,5 @@ For example:
 ```shell
 d8 k get grantableclusterresourcedefinition myclusterresources -o jsonpath='{range .status.conditions[*]}{.type}={.status} ({.reason}): {.message}{"\n"}{end}'
 ```
+
+A GrantableClusterResourceReference that stays unbound for more than 15 minutes raises the `GrantableClusterResourceReferenceUnbound` alert. Until the reference is bound, the fields it registers are neither checked nor filled in with the default value. The alert names the reference, the expected GrantableClusterResourceDefinition and the module that shipped the reference (from the `module` label or the `meta.helm.sh/release-name` annotation of the reference). Usual causes are a definition name that is not the plural name of the resource, a disabled module that registers the resource, or a version of that module that does not register it yet.

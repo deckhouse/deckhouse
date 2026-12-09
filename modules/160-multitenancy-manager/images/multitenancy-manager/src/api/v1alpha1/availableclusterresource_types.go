@@ -45,7 +45,15 @@ type AvailableObject struct {
 // AvailableClusterResourceStatus is the per-project catalog for one GrantableClusterResourceDefinition: the
 // allowed names and the default.
 type AvailableClusterResourceStatus struct {
-	// GrantedResourceKind is the kind of the granted resource (informational).
+	// GrantedResource is the API group and kind of the granted resource, copied from
+	// spec.grantedResource of the GrantableClusterResourceDefinition. Absent for a value-backed
+	// definition. The same group and kind are on the object as the labels GrantedGroupLabel and
+	// GrantedKindLabel (see the naming package), so the catalogs can be selected by them.
+	// +optional
+	GrantedResource *GrantedResource `json:"grantedResource,omitempty"`
+
+	// GrantedResourceKind is the kind of the granted resource. Kept for compatibility and for the
+	// Kind column of kubectl; GrantedResource carries the kind together with its API group.
 	// +optional
 	GrantedResourceKind string `json:"grantedResourceKind,omitempty"`
 
@@ -84,6 +92,7 @@ type AvailableClusterResourceStatus struct {
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Namespaced,shortName=available
 // +kubebuilder:printcolumn:name="Kind",type=string,JSONPath=`.status.grantedResourceKind`
+// +kubebuilder:printcolumn:name="Group",type=string,JSONPath=`.status.grantedResource.apiGroup`,priority=1
 // +kubebuilder:printcolumn:name="Default",type=string,JSONPath=`.status.default`
 // +kubebuilder:printcolumn:name="Available",type=integer,JSONPath=`.status.availableCount`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`

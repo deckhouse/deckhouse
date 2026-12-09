@@ -196,7 +196,10 @@ spec:
                 minItems: 1
                 type: array
               grantableClusterResourceName:
-                description: Name of the GrantableClusterResourceDefinition that registers the cluster-wide resource referenced by the fields.
+                description: |-
+                  Name of the GrantableClusterResourceDefinition that registers the cluster-wide resource referenced by the fields.
+
+                  For a Kubernetes resource, it is the plural name of the resource, the same as `spec.names.plural` in its CRD (for example, `storageclasses` for StorageClass), or `<plural>.<apiGroup>` if the plural name is taken by a resource from another API group or by a built-in Kubernetes resource.
                 type: string
               rule:
                 description: Rule for selecting Kubernetes resources to which GrantableClusterResourceReference applies.

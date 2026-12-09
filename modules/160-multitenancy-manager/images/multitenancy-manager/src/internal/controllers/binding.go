@@ -20,9 +20,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
+	"sync"
 
+	"github.com/prometheus/client_golang/prometheus"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -31,13 +34,85 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/metrics"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"controller/api/v1alpha1"
 	"controller/internal/engine"
 	"controller/internal/jsonpath"
+	"controller/internal/naming"
 	"controller/internal/resolve"
 )
+
+// referenceUnbound is the series the GrantableClusterResourceReferenceUnbound alert reads: one per
+// GrantableClusterResourceReference whose GrantableClusterResourceDefinition does not exist. A
+// reference is shipped by the module that uses the resource, the definition by the module that owns
+// it, so an unbound reference means the two disagree on the name (or the owner is not installed) and
+// the fields the reference registers are neither checked nor defaulted. module is the module that
+// shipped the reference, empty when it cannot be told.
+var referenceUnbound = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+	Name: "d8_multitenancy_grantable_reference_unbound",
+	Help: "A GrantableClusterResourceReference names a GrantableClusterResourceDefinition that does not exist.",
+}, []string{"reference", "grantable_name", "module"})
+
+func init() {
+	metrics.Registry.MustRegister(referenceUnbound)
+}
+
+// helmReleaseNameAnnotation names the Helm release of an object; a Deckhouse module installs its
+// templates as a release named after the module.
+const helmReleaseNameAnnotation = "meta.helm.sh/release-name"
+
+// referenceModule is the module that shipped the reference: the module label every module template
+// carries (helm_lib_module_labels), else the Helm release name, else empty.
+func referenceModule(ref *v1alpha1.GrantableClusterResourceReference) string {
+	if m := ref.Labels[naming.ModuleLabel]; m != "" {
+		return m
+	}
+	return ref.Annotations[helmReleaseNameAnnotation]
+}
+
+// publishedUnbound holds the labels of the series published for each unbound reference, so a
+// reconcile that changes nothing keeps the series in place: dropping and re-adding it could let a
+// scrape miss it and reset the pending time of the alert.
+var publishedUnbound = struct {
+	sync.Mutex
+	labels map[string]prometheus.Labels
+}{labels: map[string]prometheus.Labels{}}
+
+// publishReferenceBinding sets the series of the reference: 1 when unbound, none when bound. The old
+// series of the reference is dropped only when its labels change (a new definition name or module)
+// or when the reference is bound.
+func publishReferenceBinding(ref *v1alpha1.GrantableClusterResourceReference, bound bool) {
+	var want prometheus.Labels
+	if !bound {
+		want = prometheus.Labels{
+			"reference":      ref.Name,
+			"grantable_name": ref.Spec.GrantableClusterResourceName,
+			"module":         referenceModule(ref),
+		}
+	}
+
+	publishedUnbound.Lock()
+	defer publishedUnbound.Unlock()
+	if prev, ok := publishedUnbound.labels[ref.Name]; !ok || !maps.Equal(prev, want) {
+		referenceUnbound.DeletePartialMatch(prometheus.Labels{"reference": ref.Name})
+		delete(publishedUnbound.labels, ref.Name)
+	}
+	if want == nil {
+		return
+	}
+	referenceUnbound.With(want).Set(1)
+	publishedUnbound.labels[ref.Name] = want
+}
+
+// clearReferenceBinding drops the series of the reference, for a reference that is gone.
+func clearReferenceBinding(name string) {
+	publishedUnbound.Lock()
+	defer publishedUnbound.Unlock()
+	referenceUnbound.DeletePartialMatch(prometheus.Labels{"reference": name})
+	delete(publishedUnbound.labels, name)
+}
 
 // ReferenceReconciler keeps GrantableClusterResourceReference.status.bound in sync with whether the
 // named GrantableClusterResourceDefinition exists, and reports in FieldPathsValid whether the stored
@@ -54,7 +129,11 @@ type ReferenceReconciler struct {
 func (r *ReferenceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	ref := &v1alpha1.GrantableClusterResourceReference{}
 	if err := r.Get(ctx, req.NamespacedName, ref); err != nil {
-		return ctrl.Result{}, client.IgnoreNotFound(err)
+		if k8serrors.IsNotFound(err) {
+			clearReferenceBinding(req.Name)
+			return ctrl.Result{}, nil
+		}
+		return ctrl.Result{}, err
 	}
 
 	def := &v1alpha1.GrantableClusterResourceDefinition{}
@@ -86,6 +165,11 @@ func (r *ReferenceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 		valid.Reason = "Valid"
 		valid.Message = "All fieldPaths are valid and cover spec.rule."
 	}
+
+	// The metric goes before the status write: it reflects the cluster, not whether the status got
+	// through, and a failed write is retried anyway. A reference being deleted (held by a finalizer)
+	// is on its way out, nothing to alert on.
+	publishReferenceBinding(ref, bound || ref.DeletionTimestamp != nil)
 
 	ref.Status.Bound = bound
 	ref.Status.ObservedGeneration = ref.Generation

@@ -106,7 +106,10 @@ spec:
 
                           Если параметр не задан, настройки применяются ко всем ресурсам, соответствующим `spec.rule`. Значение `*` действует так же, как отсутствие параметра: не ограничивает элемент и не делает его более специфичным.
                 grantableClusterResourceName:
-                  description: Имя ресурса GrantableClusterResourceDefinition, регистрирующего cluster-wide-ресурс, на который ссылаются поля.
+                  description: |-
+                    Имя ресурса GrantableClusterResourceDefinition, регистрирующего cluster-wide-ресурс, на который ссылаются поля.
+
+                    Для ресурса Kubernetes это имя ресурса во множественном числе, как в `spec.names.plural` его CRD (например, `storageclasses` для StorageClass), или `<plural>.<apiGroup>`, если имя во множественном числе занято ресурсом из другой группы API или встроенным ресурсом Kubernetes.
                 rule:
                   description: Правило выбора ресурсов Kubernetes, к которым применяется GrantableClusterResourceReference.
                   properties:

@@ -23,6 +23,10 @@ spec:
     - jsonPath: .status.grantedResourceKind
       name: Kind
       type: string
+    - jsonPath: .status.grantedResource.apiGroup
+      name: Group
+      priority: 1
+      type: string
     - jsonPath: .status.default
       name: Default
       type: string
@@ -108,8 +112,26 @@ spec:
 
                   The value can be automatically assigned to the corresponding field of a resource being created if the field is empty or the specified value is unavailable to the project. The field remains empty if no default value is configured or the default value is unavailable to the project.
                 type: string
+              grantedResource:
+                description: |-
+                  API group and kind of the cluster-wide resource, as set in [`spec.grantedResource`](cr.html#grantableclusterresourcedefinition-v1alpha1-spec-grantedresource) of the corresponding GrantableClusterResourceDefinition.
+
+                  Absent if the GrantableClusterResourceDefinition registers values that are not represented by Kubernetes objects.
+
+                  The same API group and kind are set in the `multitenancy.deckhouse.io/granted-group` and `multitenancy.deckhouse.io/granted-kind` labels of the AvailableClusterResource, so the resources can be selected by them. For the core API group, the `multitenancy.deckhouse.io/granted-group` label has an empty value. If the API group is not a valid label value (for example, it is longer than 63 characters), the `multitenancy.deckhouse.io/granted-group` label is not set.
+                properties:
+                  apiGroup:
+                    description: API group of the cluster-wide resource. Empty for the core API group.
+                    type: string
+                  kind:
+                    description: Kind of the cluster-wide resource.
+                    type: string
+                type: object
               grantedResourceKind:
-                description: Kind of the cluster-wide resource.
+                description: |-
+                  Kind of the cluster-wide resource.
+
+                  Kept for compatibility and for the `Kind` column in the resource list. The kind together with the API group is in [`status.grantedResource`](#availableclusterresource-v1alpha1-status-grantedresource).
                 type: string
               observedGeneration:
                 description: Resource generation based on which the controller generated the current `status`.

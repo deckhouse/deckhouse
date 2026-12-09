@@ -1757,6 +1757,9 @@ d8 k get available storageclasses -n <PROJECT_NAME> -o yaml
 
 ```text
 status:
+  grantedResource:
+    apiGroup: storage.k8s.io
+    kind: StorageClass
   grantedResourceKind: StorageClass
   default: fast-ssd
   availableCount: 2
@@ -1776,6 +1779,14 @@ status:
 ```
 
 Поле `status.available[].fields` содержит значения некоторых полей каждого доступного ресурса, чтобы ресурс можно было выбрать без доступа к нему самому. Какие поля выводить, выбирает модуль, который регистрирует ресурс, — в параметре [`spec.catalogFields`](cr.html#grantableclusterresourcedefinition-v1alpha1-spec-catalogfields) своего GrantableClusterResourceDefinition. Для StorageClass это `provisioner`, `reclaimPolicy`, `volumeBindingMode` и `allowVolumeExpansion`. Значение сохраняет свой тип JSON (например, `allowVolumeExpansion` — логическое значение). Поле, значения которого в ресурсе нет, не выводится: в примере выше у `hdd` нет `allowVolumeExpansion`. Изменение cluster-wide-ресурса обычно появляется в AvailableClusterResource в течение 30 секунд.
+
+Поле `status.grantedResource` содержит группу API и тип (kind) cluster-wide-ресурса. Те же значения указываются в лейблах `multitenancy.deckhouse.io/granted-group` и `multitenancy.deckhouse.io/granted-kind`, поэтому объекты AvailableClusterResource одного типа ресурса можно выбрать, не зная имени его GrantableClusterResourceDefinition. Например, чтобы вывести ресурсы ClusterNetwork из группы API `network.deckhouse.io`, доступные во всех проектах, выполните следующую команду:
+
+```shell
+d8 k get available -A -l multitenancy.deckhouse.io/granted-group=network.deckhouse.io,multitenancy.deckhouse.io/granted-kind=ClusterNetwork
+```
+
+Для ресурса основной группы API (core) лейбл `multitenancy.deckhouse.io/granted-group` имеет пустое значение (`-l multitenancy.deckhouse.io/granted-group=`). Если группа API не может быть значением лейбла (например, она длиннее 63 символов), лейбл `multitenancy.deckhouse.io/granted-group` не устанавливается. Для GrantableClusterResourceDefinition без `grantedResource` не устанавливаются ни поле, ни лейблы. Поле `status.grantedResourceKind` сохраняется для совместимости. В выводе с `-o wide` добавляется столбец `GROUP`.
 
 AvailableClusterResource существует, пока существует соответствующий GrantableClusterResourceDefinition: при удалении GrantableClusterResourceDefinition его AvailableClusterResource удаляется из неймспейсов всех проектов.
 
@@ -1843,6 +1854,8 @@ spec:
 
 В этом примере `storageclasses` — имя существующего GrantableClusterResourceDefinition, а `Coerce` позволяет при создании PostgresDatabase подставить доступный проекту StorageClass по умолчанию, если значение отсутствует или недоступно проекту.
 
+Если GrantableClusterResourceDefinition поставляет другой модуль, выводите ссылку только при включённом модуле-владельце, например {% raw %}`{{- if and (.Values.global.enabledModules | has "multitenancy-manager") (.Values.global.enabledModules | has "sdn") }}`{% endraw %} для ссылки на `clusternetworks`. Проверки CRD зарегистрированного ресурса недостаточно: CRD может остаться в кластере после выключения модуля, а регистрация удаляется. Ссылка без регистрации не связывается и вызывает алерт `GrantableClusterResourceReferenceUnbound` (подробнее — в разделе [«Проверка состояния регистрации ресурса»](#проверка-состояния-регистрации-ресурса)).
+
 Если ресурсы из `rule` хранят ссылку по разным путям, ограничьте элементы `fieldPaths` конкретными ресурсами с помощью параметра `resources`. Например, модуль вводит ресурсы MyBatch и MyBatchSchedule, которые хранят имя PriorityClass (Deckhouse Platform регистрирует его как `priorityclasses`) по разным путям. В этом случае воспользуйтесь следующим примером:
 
 ```yaml
@@ -1883,7 +1896,6 @@ spec:
 Чтобы добавить управление доступом к новому cluster-wide-ресурсу, выполните следующее:
 
 1. Создайте ресурс [GrantableClusterResourceDefinition](cr.html#grantableclusterresourcedefinition), чтобы зарегистрировать cluster-wide-ресурс в механизме управления доступом.
-1. Создайте один или несколько объектов [GrantableClusterResourceReference](cr.html#grantableclusterresourcereference), чтобы определить поля, в которых используются ссылки на него.
 
    Например, чтобы зарегистрировать ресурс MyClusterResource, добавьте в Helm-чарт модуля следующий объект:
 
@@ -1911,11 +1923,77 @@ spec:
 
    Чтобы оставить некоторые ресурсы недоступными по умолчанию, но позволить администратору выдавать их отдельным проектам, укажите их в [`reserved`](cr.html#grantableclusterresourcedefinition-v1alpha1-spec-reserved) вместо `excluded`. Администратор выдаёт такой ресурс, как описано в разделе [«Выдача зарезервированного ресурса»](#выдача-зарезервированного-ресурса).
 
-   В `grantedResource` можно указать только cluster-scoped-ресурс. Определение namespaced-ресурса (например, Secret) отклоняется при создании и изменении. Если такое определение всё же сохранено, оно не обрабатывается: ни один проект не получает его AvailableClusterResource, а условие `GrantedResourceValid` равно `False` (подробнее — в разделе [«Проверка состояния регистрации ресурса»](#проверка-состояния-регистрации-ресурса)). Ресурс, CRD которого ещё не установлена, принимается: его область видимости проверяется, когда ресурс начинает обслуживаться.
+   В `grantedResource` можно указать только cluster-wide-ресурс. Определение namespaced-ресурса (например, Secret) отклоняется при создании и изменении. Если такое определение всё же сохранено, оно не обрабатывается: ни один проект не получает его AvailableClusterResource, а условие `GrantedResourceValid` равно `False` (подробнее — в разделе [«Проверка состояния регистрации ресурса»](#проверка-состояния-регистрации-ресурса)).
+
+   Если CRD регистрируемого ресурса ещё не установлена, определение принимается. Область действия ресурса проверяется, когда он становится доступен через API Kubernetes.
 
    Описание параметров GrantableClusterResourceDefinition и доступных режимов управления приведено [в описании ресурса](cr.html#grantableclusterresourcedefinition).
 
-1. После регистрации cluster-wide-ресурса настройте ссылки на него с помощью GrantableClusterResourceReference, как описано [в подразделе «Настройка проверки ссылки на cluster-wide-ресурс»](#настройка-проверки-ссылки-на-cluster-wide-ресурс).
+1. Создайте один или несколько объектов [GrantableClusterResourceReference](cr.html#grantableclusterresourcereference), чтобы определить поля, в которых используются ссылки на зарегистрированный ресурс, как описано [в подразделе «Настройка проверки ссылки на cluster-wide-ресурс»](#настройка-проверки-ссылки-на-cluster-wide-ресурс).
+
+<!-- markdownlint-disable MD036 -->
+**Правила именования GrantableClusterResourceDefinition**
+<!-- markdownlint-enable MD036 -->
+
+Имя GrantableClusterResourceDefinition должно совпадать с именем регистрируемого ресурса (`grantedResource`) во множественном числе. Для ресурсов, определённых с помощью CRD, это значение параметра `spec.names.plural`.
+
+Примеры имён:
+
+- `myclusterresources` для MyClusterResource;
+- `storageclasses` для StorageClass;
+- `clusterissuers` для ClusterIssuer.
+
+Имя ресурса во множественном числе уникально только в пределах группы API. Если оно уже занято определением ресурса из другой группы API или совпадает с именем встроенного ресурса Kubernetes, используйте формат `<plural>.<apiGroup>`, соответствующий формату имени CRD (`metadata.name`), например, `widgets.my.example.com`.
+
+Определение, ранее выпущенное с коротким именем, сохраняет это имя. Другие модули ссылаются на определение по этому имени в параметре `grantableClusterResourceName` своих объектов GrantableClusterResourceReference и не зависят от того, какой модуль регистрирует ресурс.
+
+При регистрации значений, не являющихся объектами Kubernetes (без указания параметра `grantedResource`), используйте имя, называющее эти значения во множественном числе, например `loadbalancerclasses`.
+
+К такому имени предъявляются следующие требования:
+
+- формат kebab-case в нижнем регистре;
+- длина не более 63 символов;
+- отсутствие совпадений с именами встроенных ресурсов Kubernetes и значениями `spec.names.plural` в CRD модуля.
+
+<!-- markdownlint-disable MD036 -->
+**Переименование GrantableClusterResourceDefinition**
+<!-- markdownlint-enable MD036 -->
+
+Переименование GrantableClusterResourceDefinition является обратно несовместимым изменением. Ссылки, в которых указано старое имя определения, перестают работать (подробнее — в разделе [«Проверка состояния регистрации ресурса»](#проверка-состояния-регистрации-ресурса)).
+
+Для одного ресурса допускается создание несколько объектов GrantableClusterResourceDefinition. У каждого определения могут быть собственные ссылки, объекты AvailableClusterResource и правила доступа.
+
+Новое определение, которое ещё не упоминается ни в одном правиле доступа, получает в каждом проекте свой `defaultAvailability`, поэтому подготовьте правила доступа до его создания.
+
+Чтобы переименовать определение, выполните следующие шаги:
+
+1. В миграционном хуке продублируйте правила доступа, в которых в параметре `resourceName` указано прежнее имя определения. В новых правилах укажите новое имя, сохранив прежние правила без изменений.
+
+   Добавьте правила в следующие объекты:
+
+   - Project — в параметр `spec.grants.resources`;
+   - ProjectTemplate — в параметр `spec.resources`;
+   - ClusterResourceGrantPolicy, созданные пользователями или модулями.
+
+   Не дублируйте объекты ClusterResourceGrantPolicy, создаваемые контроллером на основе проектов и шаблонов проектов. Контроллер пересоздаёт их на основе исходных объектов.
+
+   Дождитесь применения изменений.
+
+1. Подготовьте компоненты, которые выполняют поиск объектов AvailableClusterResource по типу (kind) зарегистрированного ресурса, к появлению двух каталогов доступных ресурсов одного типа. Например, настройте поиск по прежнему имени определения.
+
+   Если этого не сделать, поведение компонентов может измениться сразу после создания второго каталога. Например, в форме создания RoleBinding в веб-интерфейсе перестанут отображаться подсказки с объектами ClusterRole для пользователей, у которых нет права на получение списка этих объектов.
+
+1. Создайте определение с новым именем и содержимым `spec`, идентичным содержимому `spec` старого определения.
+
+   Убедитесь, что в каждом проекте объекты AvailableClusterResource, соответствующие обоим определениям, содержат одинаковые наборы ресурсов.
+
+1. Обновите ссылки в объектах GrantableClusterResourceReference и компоненты, которые обращаются непосредственно к объектам AvailableClusterResource, чтобы они использовали новое имя определения.
+
+1. Удалите определение со старым именем.
+
+1. По окончании периода, в течение которого допускается откат изменений, удалите правила доступа со старым `resourceName` из тех же объектов, куда добавлялись правила с новым именем.
+
+   Правило сопоставляется с определением только по имени, поэтому, если в дальнейшем старое имя будет использовано для другого определения, оставшиеся правила применятся к нему.
 
 #### Вывод полей ресурса для проектов
 
@@ -1977,3 +2055,5 @@ d8 k describe grantableclusterresourcedefinition myclusterresources
 ```shell
 d8 k get grantableclusterresourcedefinition myclusterresources -o jsonpath='{range .status.conditions[*]}{.type}={.status} ({.reason}): {.message}{"\n"}{end}'
 ```
+
+Если GrantableClusterResourceReference остаётся несвязанным дольше 15 минут, срабатывает алерт `GrantableClusterResourceReferenceUnbound`. Пока ссылка не связана с определением, зарегистрированные ею поля не проверяются и значение по умолчанию в них не подставляется. В алерте указаны имя ссылки, ожидаемое имя GrantableClusterResourceDefinition и модуль, который установил ссылку (из лейбла `module` или аннотации `meta.helm.sh/release-name` ссылки). Обычные причины — имя определения не совпадает с именем ресурса во множественном числе, модуль, регистрирующий ресурс, выключен, или его версия ещё не регистрирует этот ресурс.

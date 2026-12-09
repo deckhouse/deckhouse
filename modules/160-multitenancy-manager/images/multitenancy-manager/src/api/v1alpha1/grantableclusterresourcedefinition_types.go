@@ -198,6 +198,12 @@ type GrantableClusterResourceDefinitionStatus struct {
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
 // GrantableClusterResourceDefinition registers a cluster-scoped resource as grant-controllable.
+//
+// metadata.name must equal the plural of spec.grantedResource (as spec.names.plural of a CRD): the
+// GrantableClusterResourceReference objects of other modules name the definition by it, so renaming
+// it unbinds them. When the plural is taken by another group or a built-in resource, the name is
+// <plural>.<apiGroup> (as metadata.name of a CRD). A value-backed definition takes a meaningful
+// kebab-case plural name.
 type GrantableClusterResourceDefinition struct {
 	metav1.TypeMeta `json:",inline"`
 
