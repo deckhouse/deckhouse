@@ -1,6 +1,6 @@
 {%- assign revision = include.revision -%}
 {%- assign i18n = site.data.i18n.getting_started.stronghold_download -%}
-{%- assign enter_key_title = i18n.enter_license_key[page.lang] | replace: '<EDITION>', site.data.i18n[revision] -%}
+{%- assign enter_key_title = i18n.enter_license_key[page.lang] | replace: '<EDITION>', site.data.i18n.stronghold[revision] -%}
 <div data-stronghold-download data-edition="{{ revision }}">
 <div class="license-form__wrap">
 <div class="license-form-enter">

@@ -25,12 +25,12 @@
       {% if revision == 'ee' %}
       <li id="tab_layout_{{ revision }}" class="tabs__item tabs__item--title tabs__item--revision--{{ revision }} tabs__btn_revision active" data-index="{{ forloop.index }}"
         onclick="openTabAndSaveStatus(event, 'tabs__btn_revision', 'tabs__content_revision', 'block_layout_{{ revision }}', 'dhctl-revision', '{{ revision }}');
-        toggleDisabled('tab_layout_{{ revision }}', '[license-token-{{ revision }}]');">{{ site.data.i18n[revision] }}</li>
+        toggleDisabled('tab_layout_{{ revision }}', '[license-token-{{ revision }}]');">{{ site.data.i18n.stronghold[revision] }}</li>
       {% endif %}
     {% else %}
       <li id="tab_layout_{{ revision }}" class="tabs__item tabs__item--title tabs__item--revision--{{ revision }} tabs__btn_revision{% if forloop.first %} active{% endif %}" data-index="{{ forloop.index }}"
         onclick="openTabAndSaveStatus(event, 'tabs__btn_revision', 'tabs__content_revision', 'block_layout_{{ revision }}', 'dhctl-revision', '{{ revision }}');
-        toggleDisabled('tab_layout_{{ revision }}', '[license-token-{{ revision }}]');">{{ site.data.i18n[revision] }}</li>
+        toggleDisabled('tab_layout_{{ revision }}', '[license-token-{{ revision }}]');">{{ site.data.i18n.stronghold[revision] }}</li>
     {% endif %}
   {% endfor %}
   </ul>

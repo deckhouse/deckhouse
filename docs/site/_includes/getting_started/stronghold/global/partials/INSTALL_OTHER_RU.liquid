@@ -5,7 +5,7 @@
 {% endif %}
 
 
-Для установки **Deckhouse Platform** используется Docker-образ, в который необходимо передать конфигурационные файлы{%- if page.platform_type != 'existing' %} и SSH-ключи доступа на **master-узел** (далее подразумевается что используется SSH-ключ `~/.ssh/<SSH_PRIVATE_KEY_FILE>`){% endif %}.
+Для установки Deckhouse Platform используется Docker-образ, в который необходимо передать конфигурационные файлы{%- if page.platform_type != 'existing' %} и SSH-ключи доступа на **master-узел** (далее подразумевается что используется SSH-ключ `~/.ssh/<SSH_PRIVATE_KEY_FILE>`){% endif %}.
 {% if page.platform_code == 'bm-private' %}
 Авторизуйтесь на **персональном компьютере** в хранилище образов контейнеров, которое вы указали на предыдущем этапе.
 {%- endif %}
@@ -176,29 +176,7 @@ dhctl bootstrap --ssh-user={% if page.platform_code == "azure" %}azureuser{%- el
 ```
 {% endif %}
 
-{%- if page.platform_code == "kind" %}
-
-Осталось создать конфигурацию Ingress-контроллера. Для этого создайте файл `ingress-nginx-controller.yml` следующего содержания:
-{% include_file "_includes/getting_started/stronghold/{{ page.platform_code }}/partials/ingress-nginx-controller.yml.inc" syntax="yaml" %}
-<p>Примените его, выполнив следующую команду:</p>
-```shell
-kubectl create -f ingress-nginx-controller.yml
-```
-
-Запуск Ingress-контроллера может занять какое-то время.
-
-Чтобы проверить статус работы Pod'а Ingress-контроллера, выполните следующую команду:
-```shell
-kubectl -n d8-ingress-nginx get po
-```
-
-Дождитесь перехода Pod'а Ingress-контроллера в статус `Ready`.
-
-Вы установили Deckhouse Platform в `kind`!
-{%- else %}
-
-Почти всё готово для полноценной работы Deckhouse Platform.
-{%- endif %}
+Почти всё готово для полноценной работы.
 
 <!-- Troubleshooting in existing cluster //-->
 {%- if page.platform_type == "existing" %}

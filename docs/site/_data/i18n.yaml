@@ -72,6 +72,11 @@ dvp-ee: DVP EE
 dvp-cse: DVP CSE
 dkp-cse-pro: Deckhouse Platform CSE Pro
 
+stronghold:
+  ce: Community Edition
+  ee: Enterprise Edition
+  cse: Certified Security Edition
+
 common:
   pdf_download:
     en: Download page as PDF

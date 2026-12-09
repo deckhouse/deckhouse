@@ -55,8 +55,8 @@ installTypes:
     iconPath: images/icons/platforms/corp_cloud_vmware.png
     type: existing-dkp
     name:
-      en: Existing DP cluster
-      ru: Существующий кластер DP
+      en: Existing Deckhouse Platform cluster
+      ru: Существующий кластер Deckhouse Platform
     pages_title:
       en: "Deckhouse Stronghold in an existing Deckhouse Platform cluster"
       ru: "Deckhouse Stronghold в существующем кластере Deckhouse Platform"

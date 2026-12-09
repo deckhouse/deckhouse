@@ -9,7 +9,7 @@
 <div class="form form--inline">
   <div class="form__row">
     <label class="label">
-      DP license key
+      Deckhouse Platform license key
     </label>
     <input id="license-token-input" class="textfield"
       type="text" license-token-{{ revision }} name="license-token-{{ revision }}"
