@@ -337,6 +337,30 @@ func TestBudgetIgnoresOrphans(t *testing.T) {
 	}
 }
 
+func TestBudgetConcurrencyIgnoresOrphanNodeConfigs(t *testing.T) {
+	ng := mutableGroup("worker", v1.SystemTypeGenericOS)
+	ng.Spec.Update = &v1.UpdateSpec{MaxConcurrent: new(intstr.FromString("25%"))}
+
+	live := nodeInGroup("worker-0", "worker")
+	liveConfig := appliedConfig(live.Name, renderMutableSpec(&live, "worker", clusterInputs{}))
+	liveConfig.Labels = map[string]string{nodecommon.NodeGroupLabel: "worker"}
+
+	objs := []client.Object{ng, &live, &liveConfig}
+
+	for _, name := range []string{"gone-0", "gone-1", "gone-2", "gone-3", "gone-4", "gone-5", "gone-6"} {
+		orphan := notApplied(name, internalv1alpha1.NodeSpec{NodeName: name, SystemType: internalv1alpha1.SystemTypeGenericOS})
+		orphan.Labels = map[string]string{nodecommon.NodeGroupLabel: "worker"}
+		objs = append(objs, &orphan)
+	}
+
+	cl := fake.NewClientBuilder().WithScheme(nsprStatusScheme(t)).WithObjects(objs...).Build()
+	r, p := mutableReconciler(cl, clusterInputs{})
+
+	budget, err := r.rolloutBudget(t.Context(), ng, p)
+	require.NoError(t, err)
+	require.Equal(t, 1, budget.concurrency)
+}
+
 // The bootstrap-only fields the render cannot reproduce must not read as drift:
 // a node keeping the status token it minted is not stuck on an older spec.
 func TestBudgetIgnoresBootstrapOnlyFields(t *testing.T) {

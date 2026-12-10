@@ -67,6 +67,7 @@ type Reconciler struct {
 	// derived answers which Kubernetes version this group runs — the same
 	// answer bashible gets, so both kinds of node follow one cluster decision.
 	derived *derived_status.Service
+	now     func() time.Time
 }
 
 // MaxConcurrentReconciles is one, and this controller is only correct at one:
@@ -257,6 +258,13 @@ func (r *Reconciler) reconcileAllNodes(ctx context.Context, logger logr.Logger) 
 		errs = append(errs, fmt.Errorf("render the NodeConfig of %d of %d nodes: %w", failed, len(nodes.Items), firstErr))
 	}
 
+	orphanRequeue, err := r.sweepOrphanNodeConfigs(ctx, nodes.Items, logger)
+	if err != nil {
+		errs = append(errs, err)
+	}
+
+	requeue = soonestRequeue(requeue, orphanRequeue)
+
 	// Report each request's resolution back on its own status. This runs on the
 	// same all-nodes pass a NER change triggers, so editing a request refreshes
 	// both the nodes it targets and its status. Run whatever the renders did:
@@ -297,9 +305,12 @@ func (r *Reconciler) reconcileNode(ctx context.Context, nodeName string, logger 
 	node := &corev1.Node{}
 	if err := r.Client.Get(ctx, types.NamespacedName{Name: nodeName}, node); err != nil {
 		if apierrors.IsNotFound(err) {
-			// The NodeConfig is owned by the Node, so the API server collects
-			// it; nothing to do here.
-			return ctrl.Result{}, nil
+			wait, err := r.collectOrphanedNodeConfig(ctx, nodeName, logger)
+			if err != nil {
+				return ctrl.Result{}, err
+			}
+
+			return ctrl.Result{RequeueAfter: wait}, nil
 		}
 		return ctrl.Result{}, fmt.Errorf("get node %s: %w", nodeName, err)
 	}

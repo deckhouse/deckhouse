@@ -1803,6 +1803,85 @@ var _ = Describe("NodeConfig controller", func() {
 		}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Succeed())
 	})
 
+	It("keeps a fresh ownerless NodeConfig without a Node and removes it once silent past grace", func(ctx context.Context) {
+		nodeName := testenv.UniqueName("orphan-nc")
+		nc := &internalv1alpha1.NodeConfig{
+			ObjectMeta: metav1.ObjectMeta{Name: nodeName},
+			Spec: internalv1alpha1.NodeSpec{
+				SystemType: internalv1alpha1.SystemTypeDeckhouseEngine,
+				NodeName:   nodeName,
+				OSImage:    internalv1alpha1.OSImage{Digest: testOSImageDigest},
+			},
+		}
+		Expect(k8sClient.Create(ctx, nc)).To(Succeed())
+		DeferCleanup(func(ctx context.Context) {
+			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, nc))).To(Succeed())
+		})
+
+		By("keeping the freshly registered object while within the grace period")
+		Consistently(func(g Gomega) {
+			getNodeConfig(ctx, g, nodeName)
+		}, testenv.NegativeCheckDuration, testenv.EventuallyPoll).Should(Succeed())
+
+		By("keeping the object while the agent keeps reporting lastReconcileTime")
+
+		later := time.Now().Add(orphanNodeConfigGrace + time.Minute)
+
+		Eventually(func(g Gomega) {
+			fresh := getNodeConfig(ctx, g, nodeName)
+			fresh.Status.LastReconcileTime = metav1.NewTime(later.Add(-5 * time.Minute))
+			g.Expect(k8sClient.Status().Update(ctx, fresh)).To(Succeed())
+		}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Succeed())
+
+		sweeper := gateOver(k8sClient)
+		sweeper.now = func() time.Time { return later }
+		wait, err := sweeper.collectOrphanedNodeConfig(ctx, nodeName, GinkgoLogr)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(wait).To(BeNumerically(">", 0))
+		getNodeConfig(ctx, Default, nodeName)
+
+		By("deleting the object once the agent has been silent for the full grace period")
+
+		sweeper.now = func() time.Time { return later.Add(orphanNodeConfigGrace) }
+		wait, err = sweeper.collectOrphanedNodeConfig(ctx, nodeName, GinkgoLogr)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(wait).To(BeZero())
+
+		err = apiReader.Get(ctx, types.NamespacedName{Name: nodeName}, &internalv1alpha1.NodeConfig{})
+		Expect(apierrors.IsNotFound(err)).To(BeTrue(), "expected orphan NodeConfig to be deleted, got %v", err)
+	})
+
+	It("leaves an owned NodeConfig without a Node to Kubernetes garbage collection", func(ctx context.Context) {
+		nodeName := testenv.UniqueName("owned-nc")
+		nc := &internalv1alpha1.NodeConfig{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: nodeName,
+				OwnerReferences: []metav1.OwnerReference{{
+					APIVersion: corev1.SchemeGroupVersion.String(),
+					Kind:       "Node",
+					Name:       nodeName,
+					UID:        types.UID("deleted-node-uid"),
+				}},
+			},
+			Spec: internalv1alpha1.NodeSpec{
+				SystemType: internalv1alpha1.SystemTypeDeckhouseEngine,
+				NodeName:   nodeName,
+				OSImage:    internalv1alpha1.OSImage{Digest: testOSImageDigest},
+			},
+		}
+		Expect(k8sClient.Create(ctx, nc)).To(Succeed())
+		DeferCleanup(func(ctx context.Context) {
+			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, nc))).To(Succeed())
+		})
+
+		sweeper := gateOver(k8sClient)
+		sweeper.now = func() time.Time { return time.Now().Add(2 * orphanNodeConfigGrace) }
+		wait, err := sweeper.collectOrphanedNodeConfig(ctx, nodeName, GinkgoLogr)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(wait).To(BeZero())
+		getNodeConfig(ctx, Default, nodeName)
+	})
+
 	// User story: As a cluster operator, I want a master joining an existing
 	// cluster to keep the payload it booted with, so that scaling the control
 	// plane does not silently move its etcd off the disk the installer chose.

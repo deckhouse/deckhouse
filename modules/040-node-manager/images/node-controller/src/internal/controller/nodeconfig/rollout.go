@@ -191,7 +191,7 @@ func (r *Reconciler) rolloutBudget(ctx context.Context, ng *v1.NodeGroup, p *pas
 	}
 
 	budget := &rolloutBudget{
-		concurrency: groupConcurrency(ng, len(configs.Items)),
+		concurrency: groupConcurrency(ng, len(nodes.Items)),
 		updating:    updating,
 	}
 	p.rollouts[ng.Name] = budget
