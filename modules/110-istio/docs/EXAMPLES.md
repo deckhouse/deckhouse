@@ -1,6 +1,6 @@
 ---
 title: "The istio module: examples"
-description: "Practical examples of using the istio module: routing, balancing, authorization, ingress, telemetry, control plane upgrades, and automated data plane sidecar upgrades."
+description: "Practical examples of using the istio module: routing, balancing, authorization, ingress, telemetry, debugging with istioctl, control plane upgrades, and automated data plane sidecar upgrades."
 ---
 
 ## Circuit Breaker
@@ -1087,9 +1087,48 @@ The module-managed `Telemetry` objects for this mode disappear on the next sync;
 
 ## Debugging Istio with istioctl from the debug container
 
-The DP debug container includes versioned `istioctl` binaries. Use it when you need to inspect Istio configuration, run analyzers, or retrieve Envoy proxy configuration from application Pods.
+The Deckhouse Platform debug container includes versioned `istioctl` binaries for the supported Istio versions. Use them to check sidecar synchronization with the control plane, inspect the live Envoy configuration in an application Pod, temporarily raise proxy log verbosity, and analyze mesh configuration.
 
-Before starting the debug container, create a dedicated ServiceAccount and grant it the permissions required by the `istioctl` commands you want to run. For example, the following manifest grants permissions that allow running the `istioctl proxy-config` commands for Pods in a single application namespace:
+### Starting the debug container
+
+Start the debug container using one of the following methods:
+
+{% tabs debug_container_run %}
+{% tab "Using d8 network istio" %}
+
+**This is the recommended method.**
+
+The `d8 network istio` command automatically provisions the minimal RBAC resources (ServiceAccount `istioctl-debug`, plus Role and RoleBinding in the target namespace and the `d8-istio` control-plane namespace), starts an interactive debug Pod using the image from ConfigMap `d8-system/debug-container`, and deletes the Pod when the session ends. The RBAC objects are left in place so subsequent runs can reuse them.
+
+Usage examples:
+
+Inspect Pods in the current kubeconfig namespace:
+
+```shell
+d8 network istio
+```
+
+Run the debug Pod in one namespace with access to an application namespace:
+
+```shell
+d8 network istio -n <debug-namespace> --target-namespace <target-namespace>
+```
+
+Override the debug container image if needed:
+
+```shell
+d8 network istio --image registry.example/debug:latest
+```
+
+The command grants read-only access and `pods/portforward` permissions only, with no Istio configuration mutation rights:
+
+- In `--target-namespace`: `pods` (`get`, `list`) and `pods/portforward` (`create`) for `istioctl proxy-config` commands.
+- In `--istio-namespace` (defaults to `d8-istio`): additionally `serviceaccounts` (`get`) and `serviceaccounts/token` (`create`), which `istioctl` needs to authenticate RPC calls to `istiod` (for example, `istioctl proxy-status` and `istioctl remote-clusters`).
+
+{% endtab %}
+{% tab "Manually via d8 k" %}
+
+If `d8 network istio` is not available or you prefer managing RBAC manifests explicitly, create a dedicated ServiceAccount and grant it permissions for the target namespaces. For example, the following manifest grants the minimum permissions required to run `istioctl proxy-config` for Pods in a single application namespace:
 
 ```yaml
 apiVersion: v1
@@ -1131,9 +1170,9 @@ roleRef:
   name: istioctl-debug
 ```
 
-Replace `<debug-namespace>` with the namespace where the temporary debug Pod will be created, and `<target-namespace>` with the namespace of the application Pod you want to inspect. Create the Role and RoleBinding resources for every target namespace where `istioctl` must access Pods.
+Replace `<debug-namespace>` with the namespace where the temporary debug Pod will be created, and `<target-namespace>` with the namespace of the application Pod you want to inspect. Create the Role and RoleBinding resources for every target namespace where `istioctl` must access Pods. To also run commands that query `istiod` (`istioctl proxy-status`, `istioctl remote-clusters`), grant equivalent access in the `d8-istio` namespace and add `serviceaccounts` (`get`) and `serviceaccounts/token` (`create`) to its Role.
 
-This RBAC manifest is intended for commands that address a Pod directly, for example, to a resource like `<pod-name>.<target-namespace>`. If you use typed resource names such as `deployment/<name>`, grant additional read access to those resource types so `istioctl` can resolve them to Pods.
+This RBAC manifest (as well as the RBAC created by `d8 network istio`) is intended for commands that address a Pod directly, such as `<pod-name>.<target-namespace>`. If you use typed resource names such as `deployment/<name>`, grant additional read access to those resource types so `istioctl` can resolve them to Pods.
 
 {% alert level="warning" %}
 Creating Pods in system namespaces such as `d8-system` and using system ServiceAccounts such as `deckhouse` usually requires the `cluster-admin` level of privileges. Use a dedicated ServiceAccount with the minimum required permissions instead.
@@ -1152,24 +1191,232 @@ d8 k -n <debug-namespace> run istioctl-debug \
   -- bash
 ```
 
-Select the minor version of Istio used by the target control plane:
+{% endtab %}
+{% endtabs %}
+
+#### Selecting the istioctl version
+
+Inside the debug container, select the minor Istio version matching the target control-plane revision:
 
 ```shell
 export ISTIOCTL_VERSION=1.29
 ```
 
-Available values are `1.25`, `1.27`, and `1.29`. You can also run a specific binary directly: `istioctl-1.25`, `istioctl-1.27`, or `istioctl-1.29`.
+Available values are `1.25`, `1.27`, and `1.29` (revision-style names such as `v1x29` are also accepted). The `istioctl` wrapper automatically generates a temporary kubeconfig from the Pod's ServiceAccount token and invokes the matching binary. If kubeconfig is already configured, you can also run a versioned binary directly: `istioctl-1.25`, `istioctl-1.27`, or `istioctl-1.29`.
 
-Example:
+{% alert level="info" %}
+Each `istioctl` binary in Deckhouse Platform is built with `d8-istio` as the default system namespace and pinned to its control-plane revision (`v1x25`, `v1x27`, or `v1x29`). You do not need to pass `-i d8-istio` or `--revision`. To inspect another revision in the cluster, switch `ISTIOCTL_VERSION`.
+{% endalert %}
 
-```shell
-istioctl pc all <pod-name>.<target-namespace>
-```
+### What you can inspect with istioctl
+
+The table below lists the checks you can perform with `istioctl`:
+
+| Goal | Command | What it reveals | Covered by `d8 network istio` RBAC |
+|---|---|---|---|
+| Sidecar sync status | `istioctl ps` (`proxy-status`) | Which Pods are connected to `istiod`, whether xDS config is synchronized, and which proxy version is running | Yes |
+| Pod Envoy configuration | `istioctl pc <subcommand>` (`proxy-config`) | Live listeners, routes, clusters, endpoints, and mTLS certificates of a specific sidecar | Yes |
+| Envoy debug logging | `istioctl pc log` | Temporarily increase log verbosity for specific Envoy loggers (`rbac`, `router`, `http`) without restarting the Pod | Yes |
+| Multicluster health | `istioctl remote-clusters` | Whether remote clusters are synchronized with `istiod` | Yes |
+| Static manifest and mesh analysis | `istioctl analyze` | Errors and warnings in Istio and Kubernetes resources | No (requires extra read permissions) |
 
 The `istioctl pc` commands require a target Pod with an injected `istio-proxy` sidecar. If the target Pod has no sidecar, Envoy admin port `15000` will not be available.
 
+### Checking sidecar synchronization with the control plane (proxy-status)
+
+If you applied a VirtualService, DestinationRule, or AuthorizationPolicy and traffic behavior did not change, start by checking xDS synchronization between `istiod` and sidecars:
+
+```shell
+istioctl ps
+```
+
+Example output:
+
+<!-- markdownlint-disable MD031 -->
+```console
+NAME                                CLUSTER        CDS        LDS        EDS        RDS        ECDS         ISTIOD                           VERSION
+checkout-7d9c8b4f6-x9k2m.shop       Kubernetes     SYNCED     SYNCED     SYNCED     SYNCED     NOT SENT     istiod-v1x29-5c9d8b7f6-q2w3e     1.29.6
+payment-6b8f5c7d9-m4n7p.shop        Kubernetes     SYNCED     STALE      SYNCED     SYNCED     NOT SENT     istiod-v1x29-5c9d8b7f6-q2w3e     1.29.6
+legacy-api-5f7c9d8b6-t4r5y.shop     Kubernetes     SYNCED     SYNCED     SYNCED     SYNCED     NOT SENT     istiod-v1x29-5c9d8b7f6-q2w3e     1.27.9
+```
+{: .nowrap-default }
+<!-- markdownlint-enable MD031 -->
+
+How to read the results:
+
+- The `CDS` (Clusters), `LDS` (Listeners), `EDS` (Endpoints), `RDS` (Routes), and `ECDS` (Extension Configs) columns show delivery status for each xDS config type:
+  - `SYNCED` — the sidecar acknowledged the latest configuration pushed by `istiod`.
+  - `NOT SENT` — `istiod` has not sent this config type to the Pod (for example, `NOT SENT` in `ECDS` is normal when no `WasmPlugin` or custom extension configs apply).
+  - `STALE` — `istiod` pushed an update, but Envoy did not acknowledge (or rejected) it. In the example above, `payment-6b8f5c7d9-m4n7p.shop` has `STALE` in `LDS`, meaning listener-level changes have not taken effect on that Pod.
+- To see the exact diff between what `istiod` generated and what Envoy currently holds, pass the Pod name:
+
+  ```shell
+  istioctl ps payment-6b8f5c7d9-m4n7p.shop
+  ```
+
+  If the diff shows rejected configuration, inspect the `istio-proxy` container logs on that Pod and the `istiod` logs — they typically report the exact Envoy validation error (for example, a conflicting `EnvoyFilter` or invalid TLS setting).
+- The `ISTIOD` and `VERSION` columns are useful during Istio upgrades: in the example above, `legacy-api-5f7c9d8b6-t4r5y.shop` is connected to `istiod-v1x29` while its sidecar is still running `1.27.9`, indicating the Pod needs a rollout.
+
+### Inspecting Envoy routing, endpoints, and mTLS (proxy-config)
+
+Inside Envoy, an outbound request flows through `listener -> route -> cluster -> endpoint` (plus `secret` for mTLS). `istioctl pc` lets you inspect each stage on a specific Pod.
+
+Consider a typical troubleshooting case: the `checkout` service in the `shop` namespace calls `payment.shop.svc.cluster.local:8080`, and some requests fail with `503` or hit the wrong subset.
+
+#### 1. Checking routes and clusters (routes, clusters)
+
+Inspect which route and upstream cluster Envoy selected for port `8080`:
+
+```shell
+istioctl pc routes checkout-7d9c8b4f6-x9k2m.shop --name 8080
+```
+
+Example output:
+
+<!-- markdownlint-disable MD031 -->
+```console
+NAME     VHOST NAME                               DOMAINS                                 MATCH     VIRTUAL SERVICE
+8080     payment.shop.svc.cluster.local:8080      payment, payment.shop + 1 more...       /*        payment-routing.shop
+```
+{: .nowrap-default }
+<!-- markdownlint-enable MD031 -->
+
+Then check the corresponding Envoy clusters:
+
+```shell
+istioctl pc clusters checkout-7d9c8b4f6-x9k2m.shop --fqdn payment.shop.svc.cluster.local
+```
+
+Example output:
+
+<!-- markdownlint-disable MD031 -->
+```console
+SERVICE FQDN                       PORT     SUBSET     DIRECTION     TYPE     DESTINATION RULE
+payment.shop.svc.cluster.local     8080     -          outbound      EDS      payment-cb.shop
+payment.shop.svc.cluster.local     8080     v1         outbound      EDS      payment-cb.shop
+payment.shop.svc.cluster.local     8080     v2         outbound      EDS      payment-cb.shop
+```
+{: .nowrap-default }
+<!-- markdownlint-enable MD031 -->
+
+How to read the results:
+
+- In `routes`, the `VIRTUAL SERVICE` column confirms that `payment-routing.shop` is actually present in `checkout`'s route table. If the column is empty or the route is missing, check `hosts` in the VirtualService, `exportTo`, and any `Sidecar.egress` restrictions.
+- In `clusters`, `DESTINATION RULE` confirms that `payment-cb.shop` is applied and subsets `v1` and `v2` exist. If the target `SUBSET` is missing, requests routed to it fail with `503` (`NR` — `no_route` or `UH` — `no_healthy_upstream`).
+- If querying without `--fqdn` does not show the target service and traffic falls into `BlackHoleCluster` or `PassthroughCluster`, the destination is unknown to the mesh (missing Service or ServiceEntry, or hidden by a Sidecar resource).
+
+#### 2. Checking backend health (endpoints)
+
+List the concrete Pod IPs and their health state as seen by Envoy:
+
+```shell
+istioctl pc endpoints checkout-7d9c8b4f6-x9k2m.shop \
+  --cluster "outbound|8080|v1|payment.shop.svc.cluster.local"
+```
+
+Example output:
+
+<!-- markdownlint-disable MD031 -->
+```console
+ENDPOINT             STATUS      OUTLIER CHECK     CLUSTER
+10.111.12.41:8080    HEALTHY     OK                outbound|8080|v1|payment.shop.svc.cluster.local
+10.111.12.42:8080    HEALTHY     FAILED            outbound|8080|v1|payment.shop.svc.cluster.local
+```
+{: .nowrap-default }
+<!-- markdownlint-enable MD031 -->
+
+How to read the results:
+
+- `STATUS: HEALTHY` and `OUTLIER CHECK: OK` for `10.111.12.41:8080` — Envoy routes traffic to this endpoint normally.
+- `OUTLIER CHECK: FAILED` for `10.111.12.42:8080` — even though Kubernetes still reports the Pod as `Ready`, Envoy's circuit breaker (`outlierDetection` in DestinationRule) temporarily ejected this endpoint after consecutive 5xx errors or timeouts. If all endpoints become `FAILED`, callers receive `503 UH` (`no healthy upstream`).
+- If the output is empty for a subset cluster (`v1`), verify that labels in `DestinationRule.spec.subsets` match the Pod labels and that Kubernetes EndpointSlice contains ready addresses.
+
+#### 3. Checking mTLS certificates (secret)
+
+When diagnosing TLS handshake failures (`503 UF`, `reset reason: connection failure`), inspect the certificates loaded in the sidecar:
+
+```shell
+istioctl pc secret checkout-7d9c8b4f6-x9k2m.shop
+```
+
+Example output:
+
+<!-- markdownlint-disable MD031 -->
+```console
+RESOURCE NAME     TYPE           STATUS     VALID CERT     SERIAL NUMBER        NOT AFTER                NOT BEFORE
+default           Cert Chain     ACTIVE     true           1000000000000001     2026-12-09T10:15:00Z     2026-12-08T10:13:00Z
+ROOTCA            CA             ACTIVE     true           1000000000000000     2036-12-05T10:00:00Z     2026-12-08T10:00:00Z
+```
+{: .nowrap-default }
+<!-- markdownlint-enable MD031 -->
+
+How to read the results:
+
+- Verify that both `default` (the workload certificate) and `ROOTCA` (the mesh root certificate) show `STATUS: ACTIVE`, `VALID CERT: true`, and a valid expiration timestamp in `NOT AFTER`.
+- If `default` is missing or expired, the sidecar failed to obtain or rotate its certificate from `istiod` — check connectivity to `istiod` and `istio-proxy` logs.
+- In federation, multicluster, or custom CA setups, compare `ROOTCA` `SERIAL NUMBER` and `NOT AFTER` between client and server Pods to make sure both trust the same certificate chain.
+
+#### 4. JSON inspection and temporary debug logging (log)
+
+When table output is not detailed enough (for example, to inspect exact timeouts, retry policies, TLS settings, or RBAC filter rules), request JSON output or a full config dump:
+
+Detailed configuration of a specific cluster (timeouts, outlierDetection, TLS):
+
+```shell
+istioctl pc cluster checkout-7d9c8b4f6-x9k2m.shop \
+  --fqdn payment.shop.svc.cluster.local -o json
+```
+
+Full Envoy configuration dump (listeners, routes, clusters, endpoints, bootstrap):
+
+```shell
+istioctl pc all checkout-7d9c8b4f6-x9k2m.shop
+```
+
+To troubleshoot authorization denials (`403 RBAC: access denied`) or unexpected routing decisions without restarting the Pod, temporarily raise the log level of specific Envoy loggers:
+
+Enable debug logging for RBAC and routing on the target Pod:
+
+```shell
+istioctl pc log payment-6b8f5c7d9-m4n7p.shop --level rbac:debug,router:debug
+```
+
+Restore the default log level after debugging:
+
+```shell
+istioctl pc log payment-6b8f5c7d9-m4n7p.shop --level warning
+```
+
+With `rbac:debug` enabled, the `istio-proxy` container logs (use `d8 k -n shop logs payment-6b8f5c7d9-m4n7p -c istio-proxy`) show the exact denial reason, including which AuthorizationPolicy matched and which client attributes (principal, headers, path) were evaluated.
+
+### Multicluster checks (remote-clusters) and configuration analysis (analyze)
+
+In a multicluster setup, `istioctl remote-clusters` (covered by the RBAC that `d8 network istio` creates) shows whether remote clusters are connected to `istiod` and their access secrets are synchronized:
+
+```shell
+istioctl remote-clusters
+```
+
+If a remote cluster is not in the `synced` state, check its remote access Secret and network connectivity from `istiod` to the remote cluster's API server.
+
+To statically validate Istio manifests and detect configuration issues (such as a VirtualService referencing a nonexistent subset, conflicting Gateway resources, or misconfigured injection labels), use `istioctl analyze`:
+
+```shell
+istioctl analyze -n <target-namespace>
+```
+
+Example output:
+
+```text
+Warning [IST0101] (VirtualService shop/payment-routing) Referenced host+subset in destinationrule not found: "payment.shop.svc.cluster.local+v3"
+```
+
+This warning pinpoints a routing misconfiguration immediately: VirtualService `shop/payment-routing` routes to `subset: v3`, which is not defined in the DestinationRule for `payment.shop.svc.cluster.local`.
+
 {% alert level="warning" %}
-The RBAC manifest above is not enough to run `istioctl analyze` or `istioctl analyze -A`. These commands require additional read-only access to namespaces and to the Kubernetes and Istio resources covered by the analyzers. Grant such access separately according to your security policy.
+Neither `d8 network istio` nor the minimal RBAC manifest above is enough to run `istioctl analyze` or `istioctl analyze -A`. These commands require additional read-only access to namespaces and to the Kubernetes and Istio resources covered by the analyzers. Grant such access separately according to your security policy.
+
+In Ultimate/EE, periodic automated configuration analysis with Prometheus metrics and Grafana dashboards is also available via the [`configAnalysis.enabled`](configuration.html#parameters-configanalysis-enabled) parameter.
 {% endalert %}
 
 ## CNIPlugin application traffic redirection mode restrictions

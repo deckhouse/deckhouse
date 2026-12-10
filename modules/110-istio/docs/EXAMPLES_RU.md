@@ -1,6 +1,6 @@
 ---
 title: "Модуль istio: примеры"
-description: "Практические примеры использования модуля istio: маршрутизация, балансировка, авторизация, ingress, телеметрия, обновление control plane и автоматическое обновление сайдкаров data plane."
+description: "Практические примеры использования модуля istio: маршрутизация, балансировка, авторизация, ingress, телеметрия, диагностика с помощью istioctl, обновление control plane и автоматическое обновление сайдкаров data plane."
 ---
 
 ## Circuit Breaker
@@ -1089,9 +1089,48 @@ spec:
 
 ## Диагностика Istio с помощью istioctl из debug-контейнера
 
-В debug-контейнер DP входят бинарные файлы `istioctl` для поддерживаемых версий Istio. Используйте их, когда нужно проверить конфигурацию Istio, запустить анализаторы или получить конфигурацию Envoy из прикладных подов.
+В debug-контейнер Deckhouse Platform входят бинарные файлы `istioctl` для поддерживаемых версий Istio. Они позволяют проверить синхронизацию сайдкаров с control plane, изучить фактическую конфигурацию Envoy в прикладном поде, временно включить подробное логирование прокси и проанализировать конфигурацию меша.
 
-Перед запуском debug-контейнера создайте отдельный ServiceAccount и выдайте ему права, необходимые для команд `istioctl`, которые вы планируете запускать. Например, следующий манифест предоставляет права, необходимые для выполнения команды `istioctl proxy-config` для подов в одном прикладном неймспейсе:
+### Запуск debug-контейнера
+
+Запустить debug-контейнер можно одним из следующих способов:
+
+{% tabs debug_container_run %}
+{% tab "Через d8 network istio" %}
+
+**Это — рекомендованный способ.**
+
+Команда `d8 network istio` автоматически подготавливает минимальный набор RBAC-ресурсов (ServiceAccount `istioctl-debug`, а также Role и RoleBinding в целевом неймспейсе и в неймспейсе control plane `d8-istio`), запускает интерактивный debug-под из образа ConfigMap `d8-system/debug-container` и удаляет под после завершения сессии. Созданные RBAC-объекты сохраняются в кластере для повторного использования.
+
+Примеры запуска:
+
+Диагностика подов в текущем неймспейсе из kubeconfig:
+
+```shell
+d8 network istio
+```
+
+Запуск debug-пода в отдельном неймспейсе с доступом к прикладному неймспейсу:
+
+```shell
+d8 network istio -n <debug-namespace> --target-namespace <target-namespace>
+```
+
+Явное указание образа debug-контейнера (при необходимости):
+
+```shell
+d8 network istio --image registry.example/debug:latest
+```
+
+Команда выдаёт только права на чтение и `pods/portforward` без возможности изменять конфигурацию Istio:
+
+- в `--target-namespace` — `pods` (`get`, `list`) и `pods/portforward` (`create`) для команд `istioctl proxy-config`;
+- в `--istio-namespace` (по умолчанию `d8-istio`) — дополнительно `serviceaccounts` (`get`) и `serviceaccounts/token` (`create`), которые нужны `istioctl` для аутентификации RPC-запросов к `istiod` (например, `istioctl proxy-status` и `istioctl remote-clusters`).
+
+{% endtab %}
+{% tab "Вручную через d8 k" %}
+
+Если утилита `d8 network istio` недоступна или RBAC-ресурсы необходимо применять отдельно, создайте ServiceAccount и выдайте права на нужные неймспейсы вручную. Ниже приведён минимальный манифест для работы `istioctl proxy-config` с подами в одном прикладном неймспейсе:
 
 ```yaml
 apiVersion: v1
@@ -1133,9 +1172,9 @@ roleRef:
   name: istioctl-debug
 ```
 
-Замените `<debug-namespace>` на неймспейс, в котором будет создан временный debug-под, а `<target-namespace>` — на неймспейс прикладного пода, который нужно проверить. Создайте ресурсы Role и RoleBinding для каждого целевого неймспейса, где `istioctl` должен получать доступ к подам.
+Замените `<debug-namespace>` на неймспейс, в котором будет создан временный debug-под, а `<target-namespace>` — на неймспейс прикладного пода, который нужно проверить. Создайте ресурсы Role и RoleBinding для каждого целевого неймспейса, где `istioctl` должен получать доступ к подам. Чтобы дополнительно использовать команды, обращающиеся к `istiod` (`istioctl proxy-status`, `istioctl remote-clusters`), выдайте аналогичные права в неймспейсе `d8-istio` и добавьте в Role доступ к `serviceaccounts` (`get`) и `serviceaccounts/token` (`create`).
 
-Этот RBAC-манифест рассчитан на команды, которые обращаются к поду напрямую, например, к ресурсу вида `<pod-name>.<target-namespace>`. Если использовать имена типизированных ресурсов, например `deployment/<name>`, выдайте дополнительный доступ на чтение этих типов ресурсов, чтобы `istioctl` смог определить соответствующие поды.
+Этот RBAC-манифест (как и RBAC, создаваемый `d8 network istio`) рассчитан на команды, которые обращаются к поду напрямую, например, к ресурсу вида `<pod-name>.<target-namespace>`. Если использовать имена типизированных ресурсов, например `deployment/<name>`, выдайте дополнительный доступ на чтение этих типов ресурсов, чтобы `istioctl` смог определить соответствующие поды.
 
 {% alert level="warning" %}
 Создание подов в системных неймспейсах, таких как `d8-system`, и использование системных ServiceAccount, таких как `deckhouse`, обычно требует прав уровня `cluster-admin`. Используйте отдельный ServiceAccount с минимально необходимыми правами.
@@ -1154,24 +1193,232 @@ d8 k -n <debug-namespace> run istioctl-debug \
   -- bash
 ```
 
-Выберите минорную версию Istio, которая используется нужным control plane:
+{% endtab %}
+{% endtabs %}
+
+#### Выбор версии istioctl
+
+Внутри debug-контейнера выберите минорную версию Istio, которая соответствует нужной ревизии control plane:
 
 ```shell
 export ISTIOCTL_VERSION=1.29
 ```
 
-Доступные значения: `1.25`, `1.27` и `1.29`. Также можно запустить конкретный бинарный файл напрямую: `istioctl-1.25`, `istioctl-1.27` или `istioctl-1.29`.
+Доступные значения: `1.25`, `1.27` и `1.29` (также принимаются имена ревизий вида `v1x29`). Обёртка `istioctl` автоматически формирует временный kubeconfig из токена ServiceAccount пода и вызывает соответствующий бинарный файл. При наличии настроенного kubeconfig можно запускать бинарные файлы напрямую: `istioctl-1.25`, `istioctl-1.27` или `istioctl-1.29`.
 
-Пример:
+{% alert level="info" %}
+Каждый бинарный файл `istioctl` в Deckhouse Platform собран с системным неймспейсом `d8-istio` по умолчанию и жёстко привязан к своей ревизии control plane (`v1x25`, `v1x27` или `v1x29`). Указывать флаги `-i d8-istio` и `--revision` не требуется. Чтобы проверить другую ревизию в кластере, переключите `ISTIOCTL_VERSION`.
+{% endalert %}
 
-```shell
-istioctl pc all <pod-name>.<target-namespace>
-```
+### Что можно проанализировать с помощью istioctl
+
+Проверки, которые можно выполнить с помощью `istioctl`, описаны в таблице:
+
+| Задача | Команда | Что позволяет выяснить | Достаточно RBAC от `d8 network istio` |
+|---|---|---|---|
+| Статус синхронизации сайдкаров | `istioctl ps` (`proxy-status`) | Какие поды подключены к `istiod`, синхронизирована ли xDS-конфигурация и на какой версии работает прокси | Да |
+| Конфигурация Envoy в поде | `istioctl pc <subcommand>` (`proxy-config`) | Фактические слушатели, маршруты, кластеры, эндпоинты и mTLS-сертификаты конкретного сайдкара | Да |
+| Отладочные логи Envoy | `istioctl pc log` | Временно поднять уровень логирования нужных подсистем Envoy (`rbac`, `router`, `http`) без перезапуска пода | Да |
+| Состояние мультикластера | `istioctl remote-clusters` | Синхронизированы ли удалённые кластеры с `istiod` | Да |
+| Проверка манифестов и конфликтов | `istioctl analyze` | Поиск ошибок и предупреждений в ресурсах Istio и Kubernetes | Нет (нужны права на чтение ресурсов) |
 
 Для команд `istioctl pc` у целевого пода должен быть добавлен сайдкар `istio-proxy`. Если у целевого пода нет сайдкара, административный порт Envoy `15000` будет недоступен.
 
+### Проверка синхронизации сайдкаров с control plane (proxy-status)
+
+Если вы применили VirtualService, DestinationRule или AuthorizationPolicy, но поведение трафика не изменилось, начните с проверки синхронизации xDS между `istiod` и сайдкарами:
+
+```shell
+istioctl ps
+```
+
+Пример вывода:
+
+<!-- markdownlint-disable MD031 -->
+```console
+NAME                                CLUSTER        CDS        LDS        EDS        RDS        ECDS         ISTIOD                           VERSION
+checkout-7d9c8b4f6-x9k2m.shop       Kubernetes     SYNCED     SYNCED     SYNCED     SYNCED     NOT SENT     istiod-v1x29-5c9d8b7f6-q2w3e     1.29.6
+payment-6b8f5c7d9-m4n7p.shop        Kubernetes     SYNCED     STALE      SYNCED     SYNCED     NOT SENT     istiod-v1x29-5c9d8b7f6-q2w3e     1.29.6
+legacy-api-5f7c9d8b6-t4r5y.shop     Kubernetes     SYNCED     SYNCED     SYNCED     SYNCED     NOT SENT     istiod-v1x29-5c9d8b7f6-q2w3e     1.27.9
+```
+{: .nowrap-default }
+<!-- markdownlint-enable MD031 -->
+
+Как интерпретировать результаты:
+
+- Столбцы `CDS` (Clusters), `LDS` (Listeners), `EDS` (Endpoints), `RDS` (Routes) и `ECDS` (Extension Configs) отражают статус доставки соответствующих типов xDS-конфигурации:
+  - `SYNCED` — сайдкар подтвердил применение последней конфигурации от `istiod`.
+  - `NOT SENT` — для этого пода `istiod` не отправлял конфигурации данного типа (например, для `ECDS` это нормальное состояние, если не используются WasmPlugin или дополнительные extension-конфигурации).
+  - `STALE` — `istiod` отправил обновление, но Envoy его не подтвердил (или отклонил). В примере выше у пода `payment-6b8f5c7d9-m4n7p.shop` колонка `LDS` находится в состоянии `STALE`: значит, новые правила на уровне слушателей до этого пода не дошли.
+- Чтобы увидеть точное расхождение между тем, что сформировал `istiod`, и тем, что сейчас загружено в Envoy, передайте имя пода:
+
+  ```shell
+  istioctl ps payment-6b8f5c7d9-m4n7p.shop
+  ```
+
+  Если в diff видны отклонённые конфигурации, проверьте логи контейнера `istio-proxy` этого пода и логи `istiod` — обычно там указана конкретная ошибка валидации Envoy (например, конфликт в `EnvoyFilter` или некорректный TLS-параметр).
+- Столбцы `ISTIOD` и `VERSION` помогают во время обновлений Istio: в примере под `legacy-api-5f7c9d8b6-t4r5y.shop` подключён к `istiod-v1x29`, но его сайдкар ещё работает на версии `1.27.9`, поэтому его нужно пересоздать.
+
+### Диагностика маршрутизации, эндпоинтов и mTLS в Envoy (proxy-config)
+
+Внутри Envoy исходящий запрос проходит цепочку `listener -> route -> cluster -> endpoint` (плюс `secret` для mTLS). Команда `istioctl pc` позволяет последовательно проверить каждый этап на конкретном поде.
+
+Ниже разобран типовой сценарий: сервис `checkout` в неймспейсе `shop` отправляет запросы на `payment.shop.svc.cluster.local:8080`, и часть запросов завершается ошибкой `503` или уходит не в тот `subset`.
+
+#### 1. Проверка маршрутов и кластеров (routes, clusters)
+
+Проверьте, какой маршрут и в какой upstream-кластер выбрал Envoy для порта `8080`:
+
+```shell
+istioctl pc routes checkout-7d9c8b4f6-x9k2m.shop --name 8080
+```
+
+Пример вывода:
+
+<!-- markdownlint-disable MD031 -->
+```console
+NAME     VHOST NAME                               DOMAINS                                 MATCH     VIRTUAL SERVICE
+8080     payment.shop.svc.cluster.local:8080      payment, payment.shop + 1 more...       /*        payment-routing.shop
+```
+{: .nowrap-default }
+<!-- markdownlint-enable MD031 -->
+
+Затем проверьте соответствующие кластеры Envoy:
+
+```shell
+istioctl pc clusters checkout-7d9c8b4f6-x9k2m.shop --fqdn payment.shop.svc.cluster.local
+```
+
+Пример вывода:
+
+<!-- markdownlint-disable MD031 -->
+```console
+SERVICE FQDN                       PORT     SUBSET     DIRECTION     TYPE     DESTINATION RULE
+payment.shop.svc.cluster.local     8080     -          outbound      EDS      payment-cb.shop
+payment.shop.svc.cluster.local     8080     v1         outbound      EDS      payment-cb.shop
+payment.shop.svc.cluster.local     8080     v2         outbound      EDS      payment-cb.shop
+```
+{: .nowrap-default }
+<!-- markdownlint-enable MD031 -->
+
+Как интерпретировать результаты:
+
+- В `routes` столбец `VIRTUAL SERVICE` подтверждает, что VirtualService `payment-routing.shop` действительно попал в таблицу маршрутизации пода `checkout`. Если вместо ожидаемого имени указано пустое значение или маршрут отсутствует, проверьте `hosts` в VirtualService, поле `exportTo` и ограничения `Sidecar.egress`.
+- В `clusters` столбец `DESTINATION RULE` показывает, что DestinationRule `payment-cb.shop` применён, а сабсеты `v1` и `v2` созданы. Если нужного `SUBSET` нет, запросы с маршрутизацией в этот `subset` будут завершаться ошибкой `503` (`NR` — `no_route` или `UH` — `no_healthy_upstream`).
+- Если при проверке без фильтра `--fqdn` сервис не находится, а запросы уходят в `BlackHoleCluster` или `PassthroughCluster`, значит сервис неизвестен мешу (нет Service или ServiceEntry, либо его скрывает ресурс Sidecar).
+
+#### 2. Проверка доступности бэкендов (endpoints)
+
+Посмотрите список конкретных IP-адресов подов и их состояние с точки зрения Envoy:
+
+```shell
+istioctl pc endpoints checkout-7d9c8b4f6-x9k2m.shop \
+  --cluster "outbound|8080|v1|payment.shop.svc.cluster.local"
+```
+
+Пример вывода:
+
+<!-- markdownlint-disable MD031 -->
+```console
+ENDPOINT             STATUS      OUTLIER CHECK     CLUSTER
+10.111.12.41:8080    HEALTHY     OK                outbound|8080|v1|payment.shop.svc.cluster.local
+10.111.12.42:8080    HEALTHY     FAILED            outbound|8080|v1|payment.shop.svc.cluster.local
+```
+{: .nowrap-default }
+<!-- markdownlint-enable MD031 -->
+
+Как интерпретировать результаты:
+
+- `STATUS: HEALTHY` и `OUTLIER CHECK: OK` для `10.111.12.41:8080` — Envoy считает эндпоинт рабочим и отправляет на него трафик.
+- `OUTLIER CHECK: FAILED` для `10.111.12.42:8080` — несмотря на то что Kubernetes по-прежнему считает под `Ready`, механизм Circuit Breaker (`outlierDetection` в DestinationRule) временно исключил этот эндпоинт из балансировки из-за серии ошибок 5xx или таймаутов. Если все эндпоинты перейдут в `FAILED`, клиент начнёт получать `503 UH` (`no healthy upstream`).
+- Если команда вернула пустой список для кластера с сабсетом (`v1`), проверьте совпадение лейблов в `DestinationRule.spec.subsets` с лейблами подов и наличие готовых адресов в EndpointSlice.
+
+#### 3. Проверка mTLS-сертификатов (secret)
+
+При ошибках TLS-соединений (`503 UF`, `reset reason: connection failure`) проверьте сертификаты, загруженные в сайдкар:
+
+```shell
+istioctl pc secret checkout-7d9c8b4f6-x9k2m.shop
+```
+
+Пример вывода:
+
+<!-- markdownlint-disable MD031 -->
+```console
+RESOURCE NAME     TYPE           STATUS     VALID CERT     SERIAL NUMBER        NOT AFTER                NOT BEFORE
+default           Cert Chain     ACTIVE     true           1000000000000001     2026-12-09T10:15:00Z     2026-12-08T10:13:00Z
+ROOTCA            CA             ACTIVE     true           1000000000000000     2036-12-05T10:00:00Z     2026-12-08T10:00:00Z
+```
+{: .nowrap-default }
+<!-- markdownlint-enable MD031 -->
+
+Как интерпретировать результаты:
+
+- Убедитесь, что оба ресурса (`default` — рабочий сертификат пода, `ROOTCA` — корневой сертификат меша) имеют `STATUS: ACTIVE`, `VALID CERT: true` и актуальный срок действия в `NOT AFTER`.
+- Если `default` отсутствует или просрочен, сайдкар не смог получить или обновить сертификат у `istiod` — проверьте сетевую связность до `istiod` и логи `istio-proxy`.
+- При использовании федерации, мультикластера или собственного CA сравните `SERIAL NUMBER` и `NOT AFTER` у `ROOTCA` на клиенте и сервере, чтобы убедиться, что оба пода доверяют одной цепочке сертификатов.
+
+#### 4. Детальный вывод в JSON и временная отладка логов (log)
+
+Если табличного вывода недостаточно (например, нужно посмотреть точные таймауты, политики retry, TLS-контекст или правила RBAC в фильтрах), запросите вывод в формате JSON или полный дамп конфигурации:
+
+Детальная конфигурация конкретного кластера (таймауты, outlierDetection, TLS):
+
+```shell
+istioctl pc cluster checkout-7d9c8b4f6-x9k2m.shop \
+  --fqdn payment.shop.svc.cluster.local -o json
+```
+
+Полный дамп конфигурации Envoy (listeners, routes, clusters, endpoints, bootstrap):
+
+```shell
+istioctl pc all checkout-7d9c8b4f6-x9k2m.shop
+```
+
+Для разбора ошибок авторизации (`403 RBAC: access denied`) или неожиданного выбора маршрута можно временно включить подробное логирование отдельных логгеров Envoy без перезапуска пода:
+
+Включить debug-логирование для RBAC и маршрутизации на целевом поде:
+
+```shell
+istioctl pc log payment-6b8f5c7d9-m4n7p.shop --level rbac:debug,router:debug
+```
+
+После диагностики вернуть стандартный уровень логирования:
+
+```shell
+istioctl pc log payment-6b8f5c7d9-m4n7p.shop --level warning
+```
+
+После включения `rbac:debug` в логах контейнера `istio-proxy` (для получения логов используется команда `d8 k -n shop logs payment-6b8f5c7d9-m4n7p -c istio-proxy`) появятся точные причины отклонения запроса (какая политика `AuthorizationPolicy` сработала и какие атрибуты — `principal`, заголовки, путь — передал клиент).
+
+### Проверка мультикластера (remote-clusters) и анализ конфигурации (analyze)
+
+В мультикластерной конфигурации `istioctl remote-clusters` (работает с правами, которые выдаёт `d8 network istio`) показывает, подключены ли удалённые кластеры к `istiod` и синхронизированы ли их секреты доступа:
+
+```shell
+istioctl remote-clusters
+```
+
+Если для удалённого кластера статус отличается от `synced`, проверьте секрет подключения и доступность API-сервера удалённого кластера из `istiod`.
+
+Для статической проверки манифестов Istio и выявления ошибок конфигурации (например, ссылки из VirtualService на несуществующий `subset`, конфликтующих Gateway, некорректных лейблов инъекции) используется команда `istioctl analyze`:
+
+```shell
+istioctl analyze -n <target-namespace>
+```
+
+Пример вывода:
+
+```text
+Warning [IST0101] (VirtualService shop/payment-routing) Referenced host+subset in destinationrule not found: "payment.shop.svc.cluster.local+v3"
+```
+
+Такое предупреждение сразу указывает на причину ошибок маршрутизации: в VirtualService `shop/payment-routing` указан `subset: v3`, который отсутствует в DestinationRule для `payment.shop.svc.cluster.local`.
+
 {% alert level="warning" %}
-Приведённого выше RBAC-манифеста недостаточно для выполнения команд `istioctl analyze` или `istioctl analyze -A`. Для них нужны дополнительные права на чтение неймспейсов, а также Kubernetes- и Istio-ресурсов, которые проверяют анализаторы. Выдавайте такие права отдельно в соответствии с вашей политикой безопасности.
+Ни `d8 network istio`, ни приведённого выше минимального RBAC-манифеста недостаточно для выполнения `istioctl analyze` или `istioctl analyze -A`. Эти команды требуют дополнительных прав только на чтение неймспейсов, а также Kubernetes- и Istio-ресурсов, которые проверяют анализаторы. Выдавайте такие права отдельно в соответствии с вашей политикой безопасности.
+
+В редакции Ultimate/EE для регулярной автоматической проверки конфигурации с экспортом результатов в Prometheus и Grafana также доступен встроенный анализатор — параметр [`configAnalysis.enabled`](configuration.html#parameters-configanalysis-enabled).
 {% endalert %}
 
 ## Ограничения режима перенаправления прикладного трафика CNIPlugin
