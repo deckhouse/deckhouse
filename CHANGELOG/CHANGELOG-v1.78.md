@@ -1262,6 +1262,7 @@
     Before the update, review the workloads that set `seLinuxOptions` and cover the ones that need it with a `SecurityPolicyException`.
     A `SecurityPolicyException` for a hostPath with `readOnly: false` now also admits read-only mounts of the path.
  - **[admission-policy-engine]** Fixed CVE-2026-114437 in `github.com/go-chi/chi/v5`, CVE-2026-116585, CVE-2026-116586 and CVE-2026-116587 in `github.com/go-jose/go-jose/v4` and CVE-2026-78661 and CVE-2026-97045 in `golang.org/x/net`.
+ - **[admission-policy-engine]** Fixed CVE-2026-128085 in `go.opentelemetry.io/otel/sdk`, CVE-2026-128085 in `go.opentelemetry.io/otel/trace`, GO-2026-5932 in `golang.org/x/crypto` and CVE-2026-97044 and CVE-2026-97047 in `golang.org/x/net`.
  - **[admission-policy-engine]** Fixed CVE-2026-78659, CVE-2026-78660, CVE-2026-78663, CVE-2026-78669 and CVE-2026-97032 in `golang.org/x/net` and CVE-2026-56851 in `golang.org/x/text`.
  - **[admission-policy-engine]** Fixed CVE-2026-78661 and CVE-2026-97045 in `golang.org/x/net` of gatekeeper.
  - **[admission-policy-engine]** Fixed CVEs in the `gatekeeper` and `ratify` images. [#23291](https://github.com/deckhouse/deckhouse/pull/23291)
@@ -1482,6 +1483,7 @@
  - **[common]** Fix CVEs in the `kube-rbac-proxy` image. [#23286](https://github.com/deckhouse/deckhouse/pull/23286)
  - **[common]** Fix UTF-8 locale initialization and Cyrillic text handling in Deckhouse and installer container terminals.
  - **[common]** Fix kubelet podSandbox order [#23209](https://github.com/deckhouse/deckhouse/pull/23209)
+ - **[common]** Fixed CVE-2026-78659, CVE-2026-78660, CVE-2026-78661, CVE-2026-78663, CVE-2026-78669, CVE-2026-97032, CVE-2026-97044, CVE-2026-97045 and CVE-2026-97047 in `golang.org/x/net`.
  - **[common]** Fixed CVE-2026-78661 and CVE-2026-97045 in the CoreDNS image.
     The CoreDNS pods of kube-dns and the node-local-dns DaemonSet pods will restart after the update.
  - **[common]** Fixed a `kube-apiserver` panic on JSON Patch requests whose `add`/`replace` of the whole document or `test` operation lacks the `value` field; such requests are now rejected with a validation error.
@@ -1839,6 +1841,7 @@
  - **[multitenancy-manager]** During a rollout, the controller waits up to 10 minutes for the pods of the previous revision to stop before it reconciles, so that two controller versions do not write the Helm releases of projects at the same time. After 10 minutes the controllers start anyway, and the new `MultitenancyManagerPreviousRevisionStillRunning` alert fires while pods of two revisions keep running.
  - **[multitenancy-manager]** Fixed CVE-2026-116585, CVE-2026-116586 and CVE-2026-116587 in `github.com/go-jose/go-jose/v4`, CVE-2026-63209 in `github.com/klauspost/compress` and CVE-2026-78661 and CVE-2026-97045 in `golang.org/x/net`.
  - **[multitenancy-manager]** Fixed CVE-2026-78659, CVE-2026-78660, CVE-2026-78663, CVE-2026-78669 and CVE-2026-97032 in `golang.org/x/net`.
+ - **[multitenancy-manager]** Fixed CVE-2026-97044 and CVE-2026-97047 in `golang.org/x/net`.
  - **[multitenancy-manager]** Fixed a vulnerability in the `multitenancy-manager` image.
  - **[multitenancy-manager]** Fixed vulnerabilities in the `multitenancy-manager` image. [#23285](https://github.com/deckhouse/deckhouse/pull/23285)
  - **[multitenancy-manager]** Labels and annotations that the module does not own can be changed directly on a project namespace again; the project ownership label can be set only by the controller; the per-project catalog is protected fail-closed. [#23022](https://github.com/deckhouse/deckhouse/pull/23022)
@@ -2216,6 +2219,7 @@
  - **[user-authn]** Drop the dead per-DexAuthenticator redirect URI from the privileged kubernetes OAuth2 client. [#22216](https://github.com/deckhouse/deckhouse/pull/22216)
  - **[user-authn]** Fix Dex token refresh with upstream providers that rotate refresh tokens (GitLab), which logged users out every `idTokenTTL`. [#21615](https://github.com/deckhouse/deckhouse/pull/21615)
  - **[user-authn]** Fixed CVE-2026-116585, CVE-2026-116586 and CVE-2026-116587 in `github.com/go-jose/go-jose/v4` and CVE-2026-78661 and CVE-2026-97045 in `golang.org/x/net`.
+ - **[user-authn]** Fixed CVE-2026-128085 in `go.opentelemetry.io/otel/trace` and CVE-2026-97044 and CVE-2026-97047 in `golang.org/x/net`.
  - **[user-authn]** Fixed CVE-2026-78659, CVE-2026-78660, CVE-2026-78663, CVE-2026-78669 and CVE-2026-97032 in `golang.org/x/net`.
  - **[user-authn]** Fixed CVEs in `golang.org/x/net` and `go-jose` of dex-authenticator.
  - **[user-authn]** Fixed CVEs in the module images. [#23290](https://github.com/deckhouse/deckhouse/pull/23290)
@@ -2366,6 +2370,7 @@
  - **[user-authz]** Creating ModuleConfig user-authz without enableMultiTenancy no longer fails with an internal webhook error.
  - **[user-authz]** Fix multitenancy check hooks [#22158](https://github.com/deckhouse/deckhouse/pull/22158)
  - **[user-authz]** Fix multitenancy validatiing webhook to read effective enableMultiTenancy from the Module `v1alpha2` CR [#21936](https://github.com/deckhouse/deckhouse/pull/21936)
+ - **[user-authz]** Fixed CVE-2026-128085 in `go.opentelemetry.io/otel/sdk`, CVE-2026-128085 in `go.opentelemetry.io/otel/trace` and CVE-2026-97044 and CVE-2026-97047 in `golang.org/x/net`.
  - **[user-authz]** Fixed CVE-2026-63209 in `github.com/klauspost/compress` and CVE-2026-78661 and CVE-2026-97045 in `golang.org/x/net`.
  - **[user-authz]** Fixed CVE-2026-78659, CVE-2026-78660, CVE-2026-78663, CVE-2026-78669 and CVE-2026-97032 in `golang.org/x/net` and CVE-2026-56851 in `golang.org/x/text`.
  - **[user-authz]** Fixed CVEs in the `permission-browser-apiserver` image. [#23287](https://github.com/deckhouse/deckhouse/pull/23287)
@@ -2601,6 +2606,12 @@
 ## Fixed vulnerabilities
 
 ```yaml
+documentation:
+  docsBuilder:
+  - CVE-2026-97048
+  - CVE-2026-97049
+  - CVE-2026-97050
+  - CVE-2026-97053
 nodeManager:
   clusterAutoscaler133:
   - CVE-2026-128085
