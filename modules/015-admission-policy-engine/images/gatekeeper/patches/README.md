@@ -1,5 +1,9 @@
 ## Patches
 
+### 001-fail-incomplete-audit.patch
+
+Record whether Gatekeeper completed the workload audit used by the system namespace PSS upgrade check.
+
 ### 999-fix-cve.patch
 
 Fix CVEs:

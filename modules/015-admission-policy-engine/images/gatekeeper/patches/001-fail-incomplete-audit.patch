@@ -1,0 +1,1310 @@
+diff --git a/pkg/audit/manager.go b/pkg/audit/manager.go
+index ec11c0d..0b07395 100644
+--- a/pkg/audit/manager.go
++++ b/pkg/audit/manager.go
+@@ -17,6 +17,7 @@ import (
+ 	"github.com/go-logr/logr"
+ 	constraintclient "github.com/open-policy-agent/frameworks/constraint/pkg/client"
+ 	"github.com/open-policy-agent/frameworks/constraint/pkg/client/reviews"
++	constrainttypes "github.com/open-policy-agent/frameworks/constraint/pkg/types"
+ 	statusv1alpha1 "github.com/open-policy-agent/gatekeeper/v3/apis/status/v1alpha1"
+ 	"github.com/open-policy-agent/gatekeeper/v3/pkg/controller/config/process"
+ 	exportController "github.com/open-policy-agent/gatekeeper/v3/pkg/controller/export"
+@@ -30,7 +31,6 @@ import (
+ 	corev1 "k8s.io/api/core/v1"
+ 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+ 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+ 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+ 	"k8s.io/apimachinery/pkg/runtime"
+ 	"k8s.io/apimachinery/pkg/runtime/schema"
+@@ -257,6 +257,7 @@ func New(mgr manager.Manager, deps *Dependencies) (*Manager, error) {
+ // audit performs an audit then updates the status of all constraint resources with the results.
+ func (am *Manager) audit(ctx context.Context) error {
+ 	startTime := time.Now()
++	cycle := startTime.UTC().Format(time.RFC3339Nano)
+ 	timestamp := startTime.UTC().Format(time.RFC3339)
+ 	am.log = log.WithValues(logging.AuditID, timestamp)
+ 	logStart(am.log)
+@@ -327,6 +328,7 @@ func (am *Manager) audit(ctx context.Context) error {
+ 		totalViolationsPerEnforcementAction[action] = 0
+ 	}
+ 
++	coverage := newPSSAuditCoverage(am.expansionSystem)
+ 	if *auditFromCache {
+ 		var res []Result
+ 		am.log.WithValues(logging.Semantic, true).Info("Auditing from cache")
+@@ -339,7 +341,7 @@ func (am *Manager) audit(ctx context.Context) error {
+ 		am.addAuditResponsesToUpdateLists(updateLists, res, totalViolationsPerConstraint, totalViolationsPerEnforcementAction, timestamp, &auditExportPublishingState)
+ 	} else {
+ 		am.log.WithValues(logging.Semantic, true).Info("Auditing via discovery client")
+-		err := am.auditResources(ctx, constraintsGVKs, updateLists, totalViolationsPerConstraint, totalViolationsPerEnforcementAction, timestamp, &auditExportPublishingState)
++		err := am.auditResources(ctx, constraintsGVKs, updateLists, totalViolationsPerConstraint, totalViolationsPerEnforcementAction, timestamp, &auditExportPublishingState, coverage)
+ 		if err != nil {
+ 			return err
+ 		}
+@@ -360,7 +362,8 @@ func (am *Manager) audit(ctx context.Context) error {
+ 	}
+ 
+ 	// update constraints for each kind
+-	am.writeAuditResults(ctx, constraintsGVKs, updateLists, timestamp, totalViolationsPerConstraint)
++	evidence := coverage.completed(am.opa, am.expansionSystem, am.processExcluder, cycle, time.Now(), totalViolationsPerConstraint)
++	am.writeAuditResults(ctx, constraintsGVKs, updateLists, timestamp, totalViolationsPerConstraint, evidence)
+ 
+ 	return nil
+ }
+@@ -374,6 +377,7 @@ func (am *Manager) auditResources(
+ 	totalViolationsPerEnforcementAction map[util.EnforcementAction]int64,
+ 	timestamp string,
+ 	auditExportPublishingState *auditExportPublishingState,
++	coverage *pssAuditCoverage,
+ ) error {
+ 	// delete all from cache dir before starting audit
+ 	err := am.removeAllFromDir(*apiCacheDir, *auditChunkSize)
+@@ -396,182 +400,134 @@ func (am *Manager) auditResources(
+ 		}
+ 	}
+ 
+-	clusterAPIResources := make(map[metav1.GroupVersion]map[string]bool)
++	preferred := make(map[schema.GroupVersionKind]bool)
+ 	for _, rl := range serverResourceLists {
+-		gvParsed, err := schema.ParseGroupVersion(rl.GroupVersion)
++		gv, err := schema.ParseGroupVersion(rl.GroupVersion)
+ 		if err != nil {
+ 			am.log.Error(err, "Error parsing GroupVersion", "GroupVersion", rl.GroupVersion)
+ 			continue
+ 		}
+-
+-		gv := metav1.GroupVersion{
+-			Group:   gvParsed.Group,
+-			Version: gvParsed.Version,
+-		}
+-		if _, ok := clusterAPIResources[gv]; !ok {
+-			clusterAPIResources[gv] = make(map[string]bool)
+-		}
+-		for i := range rl.APIResources {
+-			for _, verb := range rl.APIResources[i].Verbs {
++		for _, resource := range rl.APIResources {
++			for _, verb := range resource.Verbs {
+ 				if verb == "list" {
+-					clusterAPIResources[gv][rl.APIResources[i].Kind] = true
++					preferred[gv.WithKind(resource.Kind)] = true
+ 					break
+ 				}
+ 			}
+ 		}
+ 	}
+ 
+-	var errs []error
+-	namespaceCache := newNSCache()
+-
+ 	matchedKinds := make(map[string]bool)
+-	if *auditMatchKindOnly {
++	matchedKinds["*"] = !*auditMatchKindOnly
++	for _, c := range constraintsGVK {
+ 		constraintList := &unstructured.UnstructuredList{}
+-	constraintsLoop:
+-		for _, c := range constraintsGVK {
+-			constraintList.SetGroupVersionKind(c)
+-			if err = am.client.List(ctx, constraintList); err != nil {
+-				am.log.Error(err, "Unable to list objects for gvk", "group", c.Group, "version", c.Version, "kind", c.Kind)
+-				continue
+-			}
+-			for _, constraint := range constraintList.Items {
+-				kinds, found, err := unstructured.NestedSlice(constraint.Object, "spec", "match", "kinds")
+-				if err != nil {
+-					am.log.Error(err, "Unable to return spec.match.kinds field", "group", c.Group, "version", c.Version, "kind", c.Kind)
+-					// looking at all kinds if there is an error
+-					matchedKinds["*"] = true
+-					break constraintsLoop
+-				}
+-				if found {
+-					for _, k := range kinds {
+-						kind, ok := k.(map[string]interface{})
+-						if !ok {
+-							am.log.Error(errors.New("could not cast kind as map[string]"), "kind", k)
+-							continue
+-						}
+-						kindsKind, _, err := unstructured.NestedSlice(kind, "kinds")
+-						if err != nil {
+-							am.log.Error(err, "Unable to return kinds.kinds field", "group", c.Group, "version", c.Version, "kind", c.Kind)
+-							continue
+-						}
+-						for _, kk := range kindsKind {
+-							kks, ok := kk.(string)
+-							if !ok {
+-								err := fmt.Errorf("invalid kinds.kinds value type %#v, want string", kk)
+-								am.log.Error(err, "group", c.Group, "version", c.Version, "kind", c.Kind)
+-								continue constraintsLoop
+-							}
+-
+-							if kks == "" || kks == "*" {
+-								// no need to continue, all kinds are included
+-								matchedKinds["*"] = true
+-								break constraintsLoop
+-							}
+-							// adding constraint match kind to matchedKinds list
+-							matchedKinds[kks] = true
+-						}
+-					}
+-				} else {
+-					// if constraint doesn't have match kinds defined, we will look at all kinds
+-					matchedKinds["*"] = true
+-					break constraintsLoop
+-				}
++		constraintList.SetGroupVersionKind(c)
++		if err := am.client.List(ctx, constraintList); err != nil {
++			am.log.Error(err, "Unable to list constraints for GVK", "gvk", c)
++			continue
++		}
++		for i := range constraintList.Items {
++			constraint := &constraintList.Items[i]
++			coverage.observeConstraint(am.opa, am.expansionSystem, constraint)
++			if *auditMatchKindOnly && !matchedKinds["*"] {
++				addAuditMatchKinds(matchedKinds, constraint)
+ 			}
+ 		}
+-	} else {
+-		matchedKinds["*"] = true
+ 	}
++	coverage.exclusions = am.processExcluder.GetExcludedNamespaces(process.Audit)
++
++	return am.auditResourceKinds(ctx, coverage.scanPlan(preferred, matchedKinds), updateLists,
++		totalViolationsPerConstraint, totalViolationsPerEnforcementAction, timestamp, auditExportPublishingState, coverage)
++}
+ 
+-	for gv, gvKinds := range clusterAPIResources {
+-	kindsLoop:
+-		for kind := range gvKinds {
+-			am.log.V(logging.DebugLevel).Info("Listing objects for GVK", "group", gv.Group, "version", gv.Version, "kind", kind)
+-			// delete all existing folders from cache dir before starting next kind
+-			err := am.removeAllFromDir(*apiCacheDir, *auditChunkSize)
++func (am *Manager) auditResourceKinds(ctx context.Context, scans []auditResourceScan,
++	updateLists map[util.KindVersionName]*LimitQueue,
++	totalViolationsPerConstraint map[util.KindVersionName]int64,
++	totalViolationsPerEnforcementAction map[util.EnforcementAction]int64,
++	timestamp string, auditExportPublishingState *auditExportPublishingState, coverage *pssAuditCoverage,
++) error {
++	namespaceCache := newNSCache()
++kindsLoop:
++	for _, scan := range scans {
++		gvk := scan.gvk
++		kind := gvk.Kind
++		am.log.V(logging.DebugLevel).Info("Listing objects for GVK", "group", gvk.Group, "version", gvk.Version, "kind", kind)
++		// delete all existing folders from cache dir before starting next kind
++		err := am.removeAllFromDir(*apiCacheDir, *auditChunkSize)
++		if err != nil {
++			am.log.Error(err, "unable to remove existing content from cache directory in kindsLoop", "apiCacheDir", *apiCacheDir)
++			return err
++		}
++		// tracking number of folders created for this kind
++		folderCount := 0
++
++		objList := &unstructured.UnstructuredList{}
++		opts := &client.ListOptions{
++			Limit: int64(*auditChunkSize),
++		}
++		resourceVersion := ""
++		subPath := ""
++		for {
++			objList.SetGroupVersionKind(gvk.GroupVersion().WithKind(kind + "List"))
++			objList.SetResourceVersion(resourceVersion)
++
++			err := am.client.List(ctx, objList, opts)
+ 			if err != nil {
+-				am.log.Error(err, "unable to remove existing content from cache directory in kindsLoop", "apiCacheDir", *apiCacheDir)
+-				return err
++				am.log.Error(err, "Unable to list objects for gvk", "group", gvk.Group, "version", gvk.Version, "kind", kind)
++				coverage.fail(gvk)
++				continue kindsLoop
+ 			}
+-			// tracking number of folders created for this kind
+-			folderCount := 0
+-			_, matchAll := matchedKinds["*"]
+-			if _, found := matchedKinds[kind]; !found && !matchAll {
+-				continue
+-			}
+-
+-			objList := &unstructured.UnstructuredList{}
+-			opts := &client.ListOptions{
+-				Limit: int64(*auditChunkSize),
++			// for each batch, create a parent folder
++			// prefix kind to avoid delays in removeall
++			subPath = fmt.Sprintf("%s_%d", kind, folderCount)
++			parentDir := path.Join(*apiCacheDir, subPath)
++			if err := os.Mkdir(parentDir, 0o750); err != nil {
++				am.log.Error(err, "Unable to create parentDir", "parentDir", parentDir)
++				coverage.fail(gvk)
++				continue kindsLoop
+ 			}
+-			resourceVersion := ""
+-			subPath := ""
+-			for {
+-				objList.SetGroupVersionKind(schema.GroupVersionKind{
+-					Group:   gv.Group,
+-					Version: gv.Version,
+-					Kind:    kind + "List",
+-				})
+-				objList.SetResourceVersion(resourceVersion)
+-
+-				err := am.client.List(ctx, objList, opts)
++			folderCount++
++			for index := range objList.Items {
++				isExcludedNamespace, err := am.skipExcludedNamespace(&objList.Items[index])
+ 				if err != nil {
+-					am.log.Error(err, "Unable to list objects for gvk", "group", gv.Group, "version", gv.Version, "kind", kind)
+-					continue kindsLoop
++					log.Error(err, "error while excluding namespaces")
++					coverage.failObject(gvk, &objList.Items[index])
+ 				}
+-				// for each batch, create a parent folder
+-				// prefix kind to avoid delays in removeall
+-				subPath = fmt.Sprintf("%s_%d", kind, folderCount)
+-				parentDir := path.Join(*apiCacheDir, subPath)
+-				if err := os.Mkdir(parentDir, 0o750); err != nil {
+-					am.log.Error(err, "Unable to create parentDir", "parentDir", parentDir)
+-					continue kindsLoop
+-				}
+-				folderCount++
+-				for index := range objList.Items {
+-					isExcludedNamespace, err := am.skipExcludedNamespace(&objList.Items[index])
+-					if err != nil {
+-						log.Error(err, "error while excluding namespaces")
+-					}
+-
+-					if isExcludedNamespace {
+-						continue
+-					}
+ 
+-					fileName := fmt.Sprintf("%d", index)
+-					destFile := path.Join(*apiCacheDir, subPath, fileName)
+-					item := objList.Items[index]
+-					jsonBytes, err := item.MarshalJSON()
+-					if err != nil {
+-						log.Error(err, "error while marshaling unstructured object to JSON")
+-						continue
+-					}
+-					if err := os.WriteFile(destFile, jsonBytes, 0o600); err != nil {
+-						log.Error(err, "error writing data to file")
+-						continue
+-					}
++				if isExcludedNamespace {
++					coverage.failObject(gvk, &objList.Items[index])
++					continue
+ 				}
+ 
+-				resourceVersion = objList.GetResourceVersion()
+-				opts.Continue = objList.GetContinue()
+-				if opts.Continue == "" {
+-					am.log.V(logging.DebugLevel).Info("Finished listing objects for GVK", "group", gv.Group, "version", gv.Version, "kind", kind)
+-					break
++				fileName := fmt.Sprintf("%d", index)
++				destFile := path.Join(*apiCacheDir, subPath, fileName)
++				item := objList.Items[index]
++				jsonBytes, err := item.MarshalJSON()
++				if err != nil {
++					log.Error(err, "error while marshaling unstructured object to JSON")
++					coverage.failObject(gvk, &item)
++					continue
++				}
++				if err := os.WriteFile(destFile, jsonBytes, 0o600); err != nil {
++					log.Error(err, "error writing data to file")
++					coverage.failObject(gvk, &item)
++					continue
+ 				}
+-				am.log.V(logging.DebugLevel).Info("Requesting next chunk of objects for GVK", "group", gv.Group, "version", gv.Version, "kind", kind)
+ 			}
+-			// Loop through all subDirs to review all files for this kind.
+-			am.log.V(logging.DebugLevel).Info("Reviewing objects for GVK", "group", gv.Group, "version", gv.Version, "kind", kind)
+-			err = am.reviewObjects(ctx, kind, folderCount, namespaceCache, updateLists, totalViolationsPerConstraint, totalViolationsPerEnforcementAction, timestamp, auditExportPublishingState)
+-			if err != nil {
+-				errs = append(errs, err)
+-				continue
++
++			resourceVersion = objList.GetResourceVersion()
++			opts.Continue = objList.GetContinue()
++			if opts.Continue == "" {
++				am.log.V(logging.DebugLevel).Info("Finished listing objects for GVK", "group", gvk.Group, "version", gvk.Version, "kind", kind)
++				break
+ 			}
+-			am.log.V(logging.DebugLevel).Info("Review complete for GVK", "group", gv.Group, "version", gv.Version, "kind", kind)
++			am.log.V(logging.DebugLevel).Info("Requesting next chunk of objects for GVK", "group", gvk.Group, "version", gvk.Version, "kind", kind)
+ 		}
+-	}
+-
+-	if len(errs) > 0 {
+-		return mergeErrors(errs)
++		// Loop through all subDirs to review all files for this kind.
++		am.log.V(logging.DebugLevel).Info("Reviewing objects for GVK", "group", gvk.Group, "version", gvk.Version, "kind", kind)
++		am.reviewObjects(ctx, scan, folderCount, namespaceCache, updateLists, totalViolationsPerConstraint, totalViolationsPerEnforcementAction, timestamp, auditExportPublishingState, coverage)
++		coverage.scanned[gvk] = scan
++		am.log.V(logging.DebugLevel).Info("Review complete for GVK", "group", gvk.Group, "version", gvk.Version, "kind", kind)
+ 	}
+ 	return nil
+ }
+@@ -665,41 +621,50 @@ func nsMapFromObjs(objs []unstructured.Unstructured) (map[string]*corev1.Namespa
+ 	return nsMap, nil
+ }
+ 
+-func (am *Manager) reviewObjects(ctx context.Context, kind string, folderCount int, nsCache *nsCache,
++func (am *Manager) reviewObjects(ctx context.Context, scan auditResourceScan, folderCount int, nsCache *nsCache,
+ 	updateLists map[util.KindVersionName]*LimitQueue,
+ 	totalViolationsPerConstraint map[util.KindVersionName]int64,
+ 	totalViolationsPerEnforcementAction map[util.EnforcementAction]int64,
+ 	timestamp string,
+ 	auditExportPublishingState *auditExportPublishingState,
+-) error {
++	coverage *pssAuditCoverage,
++) {
++	gvk := scan.gvk
+ 	for i := 0; i < folderCount; i++ {
+ 		// cache directory structure:
+ 		// apiCacheDir/kind_folderIndex/fileIndex
+-		subDir := fmt.Sprintf("%s_%d", kind, i)
++		subDir := fmt.Sprintf("%s_%d", gvk.Kind, i)
+ 		pDir := path.Join(*apiCacheDir, subDir)
+ 
+ 		files, err := am.getFilesFromDir(pDir, *auditChunkSize)
+ 		if err != nil {
+ 			am.log.Error(err, "Unable to get files from directory")
++			coverage.fail(gvk)
+ 			continue
+ 		}
+ 		for _, fileName := range files {
+ 			contents, err := os.ReadFile(path.Join(pDir, fileName)) // #nosec G304
+ 			if err != nil {
+ 				am.log.Error(err, "Unable to get content from file", "fileName", fileName)
++				coverage.fail(gvk)
+ 				continue
+ 			}
+ 			objFile, err := am.readUnstructured(contents)
+ 			if err != nil {
+ 				am.log.Error(err, "Unable to get unstructured data from content in file", "fileName", fileName)
++				coverage.fail(gvk)
+ 				continue
+ 			}
+ 			objNs := objFile.GetNamespace()
++			if scan.expansionOnly && objNs != "" && !isSystemNamespace(objNs) {
++				continue
++			}
+ 			var ns *corev1.Namespace
+ 			if objNs != "" {
+ 				nsRef, err := nsCache.Get(ctx, am.client, objNs)
+ 				if err != nil {
+ 					am.log.Error(err, "Unable to look up object namespace", "objNs", objNs)
++					coverage.failObject(gvk, objFile)
+ 					continue
+ 				}
+ 				ns = &nsRef
+@@ -717,10 +682,16 @@ func (am *Manager) reviewObjects(ctx context.Context, kind string, folderCount i
+ 			if opt := util.NamespaceReviewOpt(ns, am.log); opt != nil {
+ 				opts = append(opts, opt)
+ 			}
+-			resp, err := am.opa.Review(ctx, augmentedObj, opts...)
+-			if err != nil {
+-				am.log.Error(err, "Unable to review object from file", "fileName", fileName, "objNs", objNs)
+-				continue
++			var resp *constrainttypes.Responses
++			if scan.expansionOnly {
++				resp = constrainttypes.NewResponses()
++			} else {
++				resp, err = am.opa.Review(ctx, augmentedObj, opts...)
++				if err != nil {
++					am.log.Error(err, "Unable to review object from file", "fileName", fileName, "objNs", objNs)
++					coverage.failObject(gvk, objFile)
++					continue
++				}
+ 			}
+ 
+ 			// Expand object and review any resultant resources
+@@ -733,6 +704,7 @@ func (am *Manager) reviewObjects(ctx context.Context, kind string, folderCount i
+ 			resultants, err := am.expansionSystem.Expand(base)
+ 			if err != nil {
+ 				am.log.Error(err, "unable to expand object", "objName", objFile.GetName())
++				coverage.failObject(gvk, objFile)
+ 				continue
+ 			}
+ 			for _, resultant := range resultants {
+@@ -741,19 +713,14 @@ func (am *Manager) reviewObjects(ctx context.Context, kind string, folderCount i
+ 					Namespace: ns,
+ 					Source:    mutationtypes.SourceTypeGenerated,
+ 				}
+-				resultantOpts := []reviews.ReviewOpt{
+-					reviews.EnforcementPoint(util.AuditEnforcementPoint),
+-					reviews.Stats(*logStatsAudit),
+-				}
+-				if opt := util.NamespaceReviewOpt(ns, am.log); opt != nil {
+-					resultantOpts = append(resultantOpts, opt)
+-				}
+-				resultantResp, err := am.opa.Review(ctx, au, resultantOpts...)
++				resultantResp, err := am.opa.Review(ctx, au, opts...)
+ 				if err != nil {
+ 					am.log.Error(err, "Unable to review expanded object", "objName", (*resultant.Obj).GetName(), "objNs", ns)
++					coverage.failObject(gvk, resultant.Obj)
+ 					continue
+ 				}
+ 				expansion.OverrideEnforcementAction(resultant.EnforcementAction, resultantResp)
++				coverage.filterGenerated(scan, objFile, resultant.TemplateName, resultantResp)
+ 				expansion.AggregateResponses(resultant.TemplateName, resp, resultantResp)
+ 				expansion.AggregateStats(resultant.TemplateName, resp, resultantResp)
+ 			}
+@@ -773,7 +740,6 @@ func (am *Manager) reviewObjects(ctx context.Context, kind string, folderCount i
+ 			}
+ 		}
+ 	}
+-	return nil
+ }
+ 
+ func (am *Manager) getFilesFromDir(directory string, batchSize int) (files []string, err error) {
+@@ -785,12 +751,15 @@ func (am *Manager) getFilesFromDir(directory string, batchSize int) (files []str
+ 	defer dir.Close()
+ 	for {
+ 		names, err := dir.Readdirnames(batchSize)
+-		if errors.Is(err, io.EOF) || len(names) == 0 {
++		if errors.Is(err, io.EOF) {
+ 			break
+ 		}
+ 		if err != nil {
+ 			return files, err
+ 		}
++		if len(names) == 0 {
++			break
++		}
+ 		files = append(files, names...)
+ 	}
+ 	return files, nil
+@@ -804,7 +773,10 @@ func (am *Manager) removeAllFromDir(directory string, batchSize int) error {
+ 	defer dir.Close()
+ 	for {
+ 		names, err := dir.Readdirnames(batchSize)
+-		if errors.Is(err, io.EOF) || len(names) == 0 {
++		if err != nil && !errors.Is(err, io.EOF) {
++			return err
++		}
++		if len(names) == 0 {
+ 			break
+ 		}
+ 		for _, n := range names {
+@@ -944,7 +916,7 @@ func (am *Manager) addAuditResponsesToUpdateLists(
+ 	}
+ }
+ 
+-func (am *Manager) writeAuditResults(ctx context.Context, constraintsGVKs []schema.GroupVersionKind, updateLists map[util.KindVersionName]*LimitQueue, timestamp string, totalViolations map[util.KindVersionName]int64) {
++func (am *Manager) writeAuditResults(ctx context.Context, constraintsGVKs []schema.GroupVersionKind, updateLists map[util.KindVersionName]*LimitQueue, timestamp string, totalViolations map[util.KindVersionName]int64, evidence map[util.KindVersionName]pssAuditEvidence) {
+ 	// if there is a previous reporting thread, close it before starting a new one
+ 	if am.ucloop != nil {
+ 		// this is closing the previous audit reporting thread
+@@ -960,13 +932,14 @@ func (am *Manager) writeAuditResults(ctx context.Context, constraintsGVKs []sche
+ 	}
+ 
+ 	am.ucloop = &updateConstraintLoop{
+-		client:  am.client,
+-		stop:    make(chan struct{}),
+-		stopped: make(chan struct{}),
+-		ul:      updateLists,
+-		ts:      timestamp,
+-		tv:      totalViolations,
+-		log:     am.log,
++		client:      am.client,
++		stop:        make(chan struct{}),
++		stopped:     make(chan struct{}),
++		ul:          updateLists,
++		ts:          timestamp,
++		tv:          totalViolations,
++		pssEvidence: evidence,
++		log:         am.log,
+ 	}
+ 
+ 	go am.ucloop.update(ctx, constraintsGVKs)
+@@ -982,14 +955,21 @@ func (am *Manager) skipExcludedNamespace(obj *unstructured.Unstructured) (bool,
+ }
+ 
+ func (ucloop *updateConstraintLoop) updateConstraintStatus(ctx context.Context, instance *unstructured.Unstructured, auditResults *LimitQueue, timestamp string, totalViolations int64) error {
++	proof := ucloop.pssEvidence[util.GetUniqueKey(*instance)]
++	if err := proof.setStatus(instance); err != nil {
++		return err
++	}
+ 	constraintName := instance.GetName()
+ 	ucloop.log.Info("updating constraint status", "constraintName", constraintName)
+ 
+ 	var statusViolations []interface{}
+-	for auditResults.Len() > 0 {
++	// A status conflict can require a retry with a new resourceVersion.
++	queue := *auditResults
++	queue.svq = append(SVQueue(nil), auditResults.svq...)
++	for queue.Len() > 0 {
+ 		if len(statusViolations) < *constraintViolationsLimit {
+ 			// Append the maximum statusViolation for this constraint in sort order until constraintViolationsLimit is reached.
+-			statusViolations = append(statusViolations, auditResults.Pop())
++			statusViolations = append(statusViolations, queue.Pop())
+ 		} else {
+ 			break // end early if statusViolations is full.
+ 		}
+@@ -1052,14 +1032,15 @@ func truncateString(str string, size int) string {
+ }
+ 
+ type updateConstraintLoop struct {
+-	uc      map[util.KindVersionName]struct{}
+-	client  client.Client
+-	stop    chan struct{}
+-	stopped chan struct{}
+-	ul      map[util.KindVersionName]*LimitQueue
+-	ts      string
+-	tv      map[util.KindVersionName]int64
+-	log     logr.Logger
++	uc          map[util.KindVersionName]struct{}
++	client      client.Client
++	stop        chan struct{}
++	stopped     chan struct{}
++	ul          map[util.KindVersionName]*LimitQueue
++	ts          string
++	tv          map[util.KindVersionName]int64
++	pssEvidence map[util.KindVersionName]pssAuditEvidence
++	log         logr.Logger
+ }
+ 
+ func (ucloop *updateConstraintLoop) update(ctx context.Context, constraintsGVKs []schema.GroupVersionKind) {
+diff --git a/pkg/audit/pss_coverage.go b/pkg/audit/pss_coverage.go
+new file mode 100644
+index 0000000..6230abf
+--- /dev/null
++++ b/pkg/audit/pss_coverage.go
+@@ -0,0 +1,299 @@
++package audit
++
++import (
++	"slices"
++	"strings"
++	"time"
++
++	constraintclient "github.com/open-policy-agent/frameworks/constraint/pkg/client"
++	constrainttypes "github.com/open-policy-agent/frameworks/constraint/pkg/types"
++	"github.com/open-policy-agent/gatekeeper/v3/pkg/controller/config/process"
++	"github.com/open-policy-agent/gatekeeper/v3/pkg/expansion"
++	"github.com/open-policy-agent/gatekeeper/v3/pkg/util"
++	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
++	"k8s.io/apimachinery/pkg/runtime/schema"
++	"k8s.io/apimachinery/pkg/types"
++)
++
++const pssAuditStatusField = "d8Audit"
++
++type pssAuditCoverage struct {
++	constraints       map[util.KindVersionName]pssConstraintSnapshot
++	scanned           map[schema.GroupVersionKind]auditResourceScan
++	failed            map[schema.GroupVersionKind]bool
++	exclusions        []string
++	expansionRevision uint64
++	multiVersionKinds map[schema.GroupKind]bool
++	generatedCounts   map[generatedViolation]map[string]int
++}
++
++type pssConstraintSnapshot struct {
++	constraint *unstructured.Unstructured
++	kinds      map[schema.GroupKind]bool
++	sources    map[schema.GroupVersionKind]bool
++}
++
++type pssAuditEvidence struct {
++	uid         types.UID
++	generation  int64
++	cycle       string
++	completedAt string
++	total       int64
++}
++
++type auditResourceScan struct {
++	gvk           schema.GroupVersionKind
++	expansionOnly bool
++}
++
++type generatedViolation struct {
++	sourceUID  types.UID
++	constraint util.KindVersionName
++	template   string
++	action     string
++	message    string
++}
++
++func newPSSAuditCoverage(expander *expansion.System) *pssAuditCoverage {
++	return &pssAuditCoverage{
++		constraints:       make(map[util.KindVersionName]pssConstraintSnapshot),
++		scanned:           make(map[schema.GroupVersionKind]auditResourceScan),
++		failed:            make(map[schema.GroupVersionKind]bool),
++		expansionRevision: expander.AuditRevision(),
++		multiVersionKinds: make(map[schema.GroupKind]bool),
++		generatedCounts:   make(map[generatedViolation]map[string]int),
++	}
++}
++
++func isSystemNamespace(namespace string) bool {
++	return strings.HasPrefix(namespace, "d8-") || strings.HasPrefix(namespace, "kube-")
++}
++
++func auditMatchKinds(constraint *unstructured.Unstructured) (map[schema.GroupKind]bool, bool) {
++	entries, _, err := unstructured.NestedSlice(constraint.Object, "spec", "match", "kinds")
++	if err != nil || len(entries) == 0 {
++		return nil, false
++	}
++	kinds := make(map[schema.GroupKind]bool)
++	for _, entry := range entries {
++		match, ok := entry.(map[string]interface{})
++		if !ok {
++			return nil, false
++		}
++		groups, _, groupErr := unstructured.NestedStringSlice(match, "apiGroups")
++		names, _, kindErr := unstructured.NestedStringSlice(match, "kinds")
++		if groupErr != nil || kindErr != nil || len(groups) == 0 || len(names) == 0 {
++			return nil, false
++		}
++		for _, group := range groups {
++			for _, kind := range names {
++				if group == "*" || kind == "*" || kind == "" {
++					return nil, false
++				}
++				kinds[schema.GroupKind{Group: group, Kind: kind}] = true
++			}
++		}
++	}
++	return kinds, true
++}
++
++func addAuditMatchKinds(kinds map[string]bool, constraint *unstructured.Unstructured) {
++	entries, _, err := unstructured.NestedSlice(constraint.Object, "spec", "match", "kinds")
++	if err != nil || len(entries) == 0 {
++		kinds["*"] = true
++		return
++	}
++	for _, entry := range entries {
++		match, ok := entry.(map[string]interface{})
++		if !ok {
++			kinds["*"] = true
++			return
++		}
++		names, _, err := unstructured.NestedStringSlice(match, "kinds")
++		if err != nil || len(names) == 0 {
++			kinds["*"] = true
++			return
++		}
++		for _, kind := range names {
++			if kind == "" || kind == "*" {
++				kinds["*"] = true
++				return
++			}
++			kinds[kind] = true
++		}
++	}
++}
++
++func (c *pssAuditCoverage) observeConstraint(opa *constraintclient.Client, expander *expansion.System, constraint *unstructured.Unstructured) {
++	if !util.IsSystemPSSConstraint(constraint) || constraint.GetUID() == "" || constraint.GetGeneration() < 1 {
++		return
++	}
++	if !systemPSSMatch(constraint) {
++		return
++	}
++	loaded, err := opa.GetConstraint(constraint)
++	if err != nil || loaded.GetUID() != constraint.GetUID() || loaded.GetGeneration() != constraint.GetGeneration() {
++		return
++	}
++	action, _, _ := unstructured.NestedString(loaded.Object, "spec", "enforcementAction")
++	if action != "warn" && action != "deny" && action != "dryrun" {
++		return
++	}
++	kinds, exact := auditMatchKinds(loaded)
++	if !exact {
++		return
++	}
++	c.constraints[util.GetUniqueKey(*constraint)] = pssConstraintSnapshot{
++		constraint: loaded,
++		kinds:      kinds,
++		sources:    expander.AuditSources(kinds),
++	}
++}
++
++// Keep namespace-scoped error handling tied to the selectors used by Deckhouse.
++func systemPSSMatch(constraint *unstructured.Unstructured) bool {
++	matchScope, _, _ := unstructured.NestedString(constraint.Object, "spec", "match", "scope")
++	namespaces, _, _ := unstructured.NestedStringSlice(constraint.Object, "spec", "match", "namespaces")
++	return matchScope == "Namespaced" && len(namespaces) == 2 &&
++		slices.Contains(namespaces, "d8-*") && slices.Contains(namespaces, "kube-*")
++}
++
++func (c *pssAuditCoverage) requires(gvk schema.GroupVersionKind) bool {
++	for _, snapshot := range c.constraints {
++		if snapshot.kinds[gvk.GroupKind()] || snapshot.sources[gvk] {
++			return true
++		}
++	}
++	return false
++}
++
++// scanPlan keeps the normal review on preferred API versions. ExpansionTemplate
++// matches exact versions, so review only generated objects on the extra passes.
++func (c *pssAuditCoverage) scanPlan(preferred map[schema.GroupVersionKind]bool, matchedKinds map[string]bool) []auditResourceScan {
++	var scans []auditResourceScan
++	for gvk := range preferred {
++		if matchedKinds["*"] || matchedKinds[gvk.Kind] || c.requires(gvk) {
++			scans = append(scans, auditResourceScan{gvk: gvk})
++		}
++	}
++	additional := make(map[schema.GroupVersionKind]bool)
++	for _, snapshot := range c.constraints {
++		for source := range snapshot.sources {
++			if !preferred[source] && !additional[source] {
++				additional[source] = true
++				c.multiVersionKinds[source.GroupKind()] = true
++				scans = append(scans, auditResourceScan{gvk: source, expansionOnly: true})
++			}
++		}
++	}
++	return scans
++}
++
++// filterGenerated keeps equivalent findings from alternate representations of
++// the same object once, preserving their multiplicity within a single version.
++func (c *pssAuditCoverage) filterGenerated(scan auditResourceScan, source *unstructured.Unstructured, template string, resp *constrainttypes.Responses) {
++	if !c.multiVersionKinds[scan.gvk.GroupKind()] {
++		return
++	}
++	for _, response := range resp.ByTarget {
++		response.Results = slices.DeleteFunc(response.Results, func(result *constrainttypes.Result) bool {
++			constraint := util.GetUniqueKey(*result.Constraint)
++			snapshot, scoped := c.constraints[constraint]
++			if !scoped || !snapshot.sources[scan.gvk] {
++				return scan.expansionOnly
++			}
++			key := generatedViolation{
++				sourceUID: source.GetUID(), constraint: constraint, template: template,
++				action: result.EnforcementAction, message: result.Msg,
++			}
++			counts := c.generatedCounts[key]
++			if counts == nil {
++				counts = make(map[string]int)
++				c.generatedCounts[key] = counts
++			}
++			version := scan.gvk.Version
++			counts[version]++
++			for otherVersion, count := range counts {
++				if otherVersion != version && count >= counts[version] {
++					return true
++				}
++			}
++			return false
++		})
++	}
++}
++
++func (c *pssAuditCoverage) fail(gvk schema.GroupVersionKind) {
++	c.failed[gvk] = true
++}
++
++// A namespaced source can only generate objects in its own namespace.
++// A cluster-scoped source may specify a namespace in its generated object.
++func (c *pssAuditCoverage) failObject(gvk schema.GroupVersionKind, obj *unstructured.Unstructured) {
++	namespace := obj.GetNamespace()
++	if namespace == "" || isSystemNamespace(namespace) {
++		c.fail(gvk)
++	}
++}
++
++func (c *pssAuditCoverage) completed(opa *constraintclient.Client, expander *expansion.System, excluder *process.Excluder, cycle string, at time.Time, totals map[util.KindVersionName]int64) map[util.KindVersionName]pssAuditEvidence {
++	evidence := make(map[util.KindVersionName]pssAuditEvidence)
++	if len(c.constraints) == 0 || c.expansionRevision != expander.AuditRevision() ||
++		!slices.Equal(c.exclusions, excluder.GetExcludedNamespaces(process.Audit)) {
++		return evidence
++	}
++	for key, snapshot := range c.constraints {
++		loaded, err := opa.GetConstraint(snapshot.constraint)
++		if err != nil || loaded.GetUID() != snapshot.constraint.GetUID() || loaded.GetGeneration() != snapshot.constraint.GetGeneration() {
++			continue
++		}
++		if !c.completeFor(snapshot) {
++			continue
++		}
++		evidence[key] = pssAuditEvidence{
++			uid: loaded.GetUID(), generation: loaded.GetGeneration(),
++			cycle: cycle, completedAt: at.UTC().Format(time.RFC3339Nano), total: totals[key],
++		}
++	}
++	return evidence
++}
++
++func (c *pssAuditCoverage) completeFor(snapshot pssConstraintSnapshot) bool {
++	for kind := range snapshot.kinds {
++		if !c.scannedKind(kind) {
++			return false
++		}
++	}
++	for source := range snapshot.sources {
++		if _, ok := c.scanned[source]; !ok {
++			return false
++		}
++	}
++	for gvk := range c.failed {
++		if snapshot.kinds[gvk.GroupKind()] || snapshot.sources[gvk] {
++			return false
++		}
++	}
++	return true
++}
++
++func (c *pssAuditCoverage) scannedKind(kind schema.GroupKind) bool {
++	for gvk, scan := range c.scanned {
++		if !scan.expansionOnly && gvk.GroupKind() == kind {
++			return true
++		}
++	}
++	return false
++}
++
++func (proof pssAuditEvidence) setStatus(instance *unstructured.Unstructured) error {
++	if proof.uid == "" || proof.uid != instance.GetUID() || proof.generation != instance.GetGeneration() {
++		unstructured.RemoveNestedField(instance.Object, "status", pssAuditStatusField)
++		return nil
++	}
++	return unstructured.SetNestedMap(instance.Object, map[string]interface{}{
++		"cycle": proof.cycle, "completedAt": proof.completedAt,
++		"constraintUID": string(proof.uid), "observedGeneration": proof.generation,
++		"totalViolations": proof.total,
++	}, "status", pssAuditStatusField)
++}
+diff --git a/pkg/audit/pss_coverage_test.go b/pkg/audit/pss_coverage_test.go
+new file mode 100644
+index 0000000..33d519c
+--- /dev/null
++++ b/pkg/audit/pss_coverage_test.go
+@@ -0,0 +1,279 @@
++package audit
++
++import (
++	"context"
++	"io/fs"
++	"os"
++	"path/filepath"
++	"testing"
++	"time"
++
++	"github.com/go-logr/logr"
++	constraintclient "github.com/open-policy-agent/frameworks/constraint/pkg/client"
++	"github.com/open-policy-agent/frameworks/constraint/pkg/client/drivers/rego"
++	expansionapi "github.com/open-policy-agent/gatekeeper/v3/apis/expansion/unversioned"
++	"github.com/open-policy-agent/gatekeeper/v3/pkg/controller/config/process"
++	"github.com/open-policy-agent/gatekeeper/v3/pkg/expansion"
++	exportutil "github.com/open-policy-agent/gatekeeper/v3/pkg/export/util"
++	"github.com/open-policy-agent/gatekeeper/v3/pkg/fakes"
++	"github.com/open-policy-agent/gatekeeper/v3/pkg/mutation/match"
++	"github.com/open-policy-agent/gatekeeper/v3/pkg/target"
++	"github.com/open-policy-agent/gatekeeper/v3/pkg/util"
++	"github.com/stretchr/testify/require"
++	corev1 "k8s.io/api/core/v1"
++	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
++	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
++	"k8s.io/apimachinery/pkg/runtime/schema"
++	"k8s.io/client-go/kubernetes/scheme"
++	"sigs.k8s.io/controller-runtime/pkg/client"
++	"sigs.k8s.io/controller-runtime/pkg/client/fake"
++	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
++)
++
++func TestSystemPSSAuditCoverage(t *testing.T) {
++	ctx := context.Background()
++	driver, err := rego.New()
++	require.NoError(t, err)
++	opa, err := constraintclient.NewClient(constraintclient.Targets(&target.K8sValidationTarget{}),
++		constraintclient.Driver(driver), constraintclient.EnforcementPoints(util.AuditEnforcementPoint))
++	require.NoError(t, err)
++	_, err = opa.AddTemplate(ctx, fakes.DenyAllRegoTemplate())
++	require.NoError(t, err)
++
++	pod := schema.GroupVersionKind{Version: "v1", Kind: "Pod"}
++	pvc := schema.GroupVersionKind{Version: "v1", Kind: "PersistentVolumeClaim"}
++	excluder := process.New()
++	expander := expansion.NewSystem(nil)
++	constraint := fakes.DenyAllConstraint()
++	constraint.SetName("d8-pod-security-baseline-system")
++	constraint.SetLabels(map[string]string{"security.deckhouse.io/pod-standard": "baseline"})
++	constraint.SetUID("constraint-uid")
++	constraint.SetGeneration(2)
++	require.NoError(t, unstructured.SetNestedField(constraint.Object, "warn", "spec", "enforcementAction"))
++	require.NoError(t, unstructured.SetNestedSlice(constraint.Object, []interface{}{
++		map[string]interface{}{"apiGroups": []interface{}{""}, "kinds": []interface{}{"Pod"}},
++	}, "spec", "match", "kinds"))
++	require.NoError(t, unstructured.SetNestedField(constraint.Object, "Namespaced", "spec", "match", "scope"))
++	require.NoError(t, unstructured.SetNestedStringSlice(constraint.Object, []string{"d8-*", "kube-*"}, "spec", "match", "namespaces"))
++	key := util.GetUniqueKey(*constraint)
++	totals := map[util.KindVersionName]int64{key: 205}
++	at := time.Now().UTC()
++	cycle := at.Add(-12 * time.Minute).Format(time.RFC3339Nano)
++	complete := func(coverage *pssAuditCoverage) map[util.KindVersionName]pssAuditEvidence {
++		return coverage.completed(opa, expander, excluder, cycle, at, totals)
++	}
++
++	older := constraint.DeepCopy()
++	older.SetGeneration(1)
++	require.NoError(t, unstructured.SetNestedField(older.Object, "dryrun", "spec", "enforcementAction"))
++	_, err = opa.AddConstraint(ctx, older)
++	require.NoError(t, err)
++	coverage := newPSSAuditCoverage(expander)
++	coverage.observeConstraint(opa, expander, constraint)
++	coverage.scanned[pod] = auditResourceScan{gvk: pod}
++	require.Empty(t, complete(coverage), "API generation alone does not prove that OPA evaluated it")
++
++	_, err = opa.AddConstraint(ctx, constraint)
++	require.NoError(t, err)
++	coverage = newPSSAuditCoverage(expander)
++	coverage.observeConstraint(opa, expander, constraint)
++	require.Empty(t, complete(coverage), "an undiscovered or unscanned Pod kind is incomplete")
++	coverage.scanned[pod] = auditResourceScan{gvk: pod}
++	coverage.fail(pvc)
++	proof := complete(coverage)[key]
++	require.Equal(t, int64(2), proof.generation)
++	require.Equal(t, int64(205), proof.total)
++	require.Equal(t, at.Format(time.RFC3339Nano), proof.completedAt)
++	require.Equal(t, cycle, proof.cycle)
++
++	// A namespaced object outside the PSS scope cannot invalidate evidence.
++	outside := &unstructured.Unstructured{}
++	outside.SetNamespace("apps")
++	coverage.failObject(pod, outside)
++	require.Contains(t, complete(coverage), key)
++
++	folder := filepath.Join(t.TempDir(), "Pod_0")
++	require.NoError(t, os.Mkdir(folder, 0o750))
++	useAuditCacheDir(t, filepath.Dir(folder))
++	require.NoError(t, os.WriteFile(filepath.Join(folder, "0"),
++		[]byte(`{"apiVersion":"v1","kind":"Pod","metadata":{"name":"pod","namespace":"d8-missing"}}`), 0o600))
++	am := &Manager{client: fake.NewClientBuilder().WithScheme(scheme.Scheme).Build(), log: logr.Discard()}
++	am.reviewObjects(ctx, auditResourceScan{gvk: pod}, 1, newNSCache(), nil, nil, nil, cycle, nil, coverage)
++	require.Empty(t, complete(coverage), "a failed namespace lookup must invalidate Pod evidence")
++
++	current := constraint.DeepCopy()
++	require.NoError(t, proof.setStatus(current))
++	status, found, err := unstructured.NestedMap(current.Object, "status", pssAuditStatusField)
++	require.NoError(t, err)
++	require.True(t, found)
++	require.Equal(t, proof.completedAt, status["completedAt"])
++	current.SetGeneration(3)
++	require.NoError(t, proof.setStatus(current))
++	_, found, err = unstructured.NestedMap(current.Object, "status", pssAuditStatusField)
++	require.NoError(t, err)
++	require.False(t, found, "a status retry cannot transfer evidence to another generation")
++
++	coverage = newPSSAuditCoverage(expander)
++	coverage.observeConstraint(opa, expander, constraint)
++	coverage.scanned[pod] = auditResourceScan{gvk: pod}
++	_, err = opa.AddConstraint(ctx, older)
++	require.NoError(t, err)
++	require.Empty(t, complete(coverage), "a change in OPA during a scan invalidates evidence")
++
++	_, err = opa.AddConstraint(ctx, constraint)
++	require.NoError(t, err)
++	source := schema.GroupVersionKind{Group: "example.com", Version: "v1", Kind: "Workload"}
++	original := expansionForAudit("workload-pod", source, pod, source.Version)
++	require.NoError(t, expander.UpsertTemplate(original))
++	coverage = newPSSAuditCoverage(expander)
++	coverage.observeConstraint(opa, expander, constraint)
++	coverage.scanned[pod] = auditResourceScan{gvk: pod}
++	require.True(t, coverage.requires(source), "a generator must be scanned even if the PSS constraint only matches Pods")
++	require.Empty(t, complete(coverage), "the Pod scan alone cannot prove coverage of generated Pods")
++	coverage.scanned[source] = auditResourceScan{gvk: source}
++	require.Contains(t, complete(coverage), key)
++
++	require.NoError(t, expander.UpsertTemplate(original))
++	require.Contains(t, complete(coverage), key, "reconciling the same expansion rule leaves the audit valid")
++
++	updated := original.DeepCopy()
++	updated.Spec.TemplateSource = "spec.nextTemplate"
++	require.NoError(t, expander.UpsertTemplate(updated))
++	require.Empty(t, complete(coverage), "changing the template contents invalidates the scan even with the same GVKs")
++	require.NoError(t, expander.UpsertTemplate(original))
++	require.Empty(t, complete(coverage), "reverting the template change does not validate the scan")
++
++	coverage = newPSSAuditCoverage(expander)
++	coverage.observeConstraint(opa, expander, constraint)
++	coverage.scanned[pod] = auditResourceScan{gvk: pod}
++	coverage.scanned[source] = auditResourceScan{gvk: source}
++	require.Contains(t, complete(coverage), key, "a new audit can complete after the template change")
++	coverage.fail(source)
++	require.Empty(t, complete(coverage), "a failing generator invalidates coverage of generated Pods")
++}
++
++func expansionForAudit(name string, source, generated schema.GroupVersionKind, versions ...string) *expansionapi.ExpansionTemplate {
++	return &expansionapi.ExpansionTemplate{
++		ObjectMeta: metav1.ObjectMeta{Name: name},
++		Spec: expansionapi.ExpansionTemplateSpec{
++			ApplyTo:        []match.ApplyTo{{Groups: []string{source.Group}, Versions: versions, Kinds: []string{source.Kind}}},
++			TemplateSource: "spec.template",
++			GeneratedGVK:   expansionapi.GeneratedGVK{Group: generated.Group, Version: generated.Version, Kind: generated.Kind},
++		},
++	}
++}
++
++func TestSystemPSSAuditMultipleSourceVersions(t *testing.T) {
++	exportEnabled := *exportutil.ExportEnabled
++	*exportutil.ExportEnabled = false
++	t.Cleanup(func() { *exportutil.ExportEnabled = exportEnabled })
++
++	ctx := context.Background()
++	driver, err := rego.New()
++	require.NoError(t, err)
++	opa, err := constraintclient.NewClient(constraintclient.Targets(&target.K8sValidationTarget{}),
++		constraintclient.Driver(driver), constraintclient.EnforcementPoints(util.AuditEnforcementPoint))
++	require.NoError(t, err)
++	_, err = opa.AddTemplate(ctx, fakes.DenyAllRegoTemplate())
++	require.NoError(t, err)
++
++	pod := schema.GroupVersionKind{Version: "v1", Kind: "Pod"}
++	source := schema.GroupVersionKind{Group: "example.com", Version: "v1", Kind: "Workload"}
++	preferred := source.GroupKind().WithVersion("v2")
++	expander := expansion.NewSystem(nil)
++	require.NoError(t, expander.UpsertTemplate(expansionForAudit("both-versions", source, pod, source.Version, preferred.Version)))
++	require.NoError(t, expander.UpsertTemplate(expansionForAudit("v1-only", source, pod, source.Version)))
++
++	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "d8-apps"}}
++	c := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(namespace).
++		WithInterceptorFuncs(interceptor.Funcs{List: func(_ context.Context, _ client.WithWatch, list client.ObjectList, _ ...client.ListOption) error {
++			gvk := list.GetObjectKind().GroupVersionKind()
++			if gvk.Group != source.Group {
++				require.Equal(t, "PodList", gvk.Kind)
++				return nil
++			}
++			obj := unstructured.Unstructured{Object: map[string]interface{}{
++				"spec": map[string]interface{}{"template": map[string]interface{}{"spec": map[string]interface{}{}}},
++			}}
++			obj.SetGroupVersionKind(source.GroupKind().WithVersion(gvk.Version))
++			obj.SetUID("same-workload-uid")
++			obj.SetName("app")
++			obj.SetNamespace(namespace.Name)
++			list.(*unstructured.UnstructuredList).Items = []unstructured.Unstructured{obj}
++			return nil
++		}}).Build()
++	excluder := process.New()
++	am := &Manager{client: c, opa: opa, expansionSystem: expander, processExcluder: excluder, log: logr.Discard()}
++
++	pss := fakes.DenyAllConstraint()
++	pss.SetName("d8-pod-security-baseline-system")
++	pss.SetLabels(map[string]string{"security.deckhouse.io/pod-standard": "baseline"})
++	pss.SetUID("pss-constraint")
++	pss.SetGeneration(1)
++	require.NoError(t, unstructured.SetNestedField(pss.Object, "warn", "spec", "enforcementAction"))
++	require.NoError(t, unstructured.SetNestedField(pss.Object, "Namespaced", "spec", "match", "scope"))
++	require.NoError(t, unstructured.SetNestedStringSlice(pss.Object, []string{"d8-*", "kube-*"}, "spec", "match", "namespaces"))
++	require.NoError(t, unstructured.SetNestedSlice(pss.Object, []interface{}{
++		map[string]interface{}{"apiGroups": []interface{}{""}, "kinds": []interface{}{"Pod"}},
++	}, "spec", "match", "kinds"))
++	_, err = opa.AddConstraint(ctx, pss)
++	require.NoError(t, err)
++
++	ordinary := fakes.DenyAllConstraint()
++	ordinary.SetName("ordinary")
++	_, err = opa.AddConstraint(ctx, ordinary)
++	require.NoError(t, err)
++
++	coverage := newPSSAuditCoverage(expander)
++	coverage.observeConstraint(opa, expander, pss)
++	scans := coverage.scanPlan(map[schema.GroupVersionKind]bool{preferred: true, pod: true}, map[string]bool{"*": true})
++	require.ElementsMatch(t, []auditResourceScan{{gvk: pod}, {gvk: preferred}, {gvk: source, expansionOnly: true}}, scans)
++
++	useAuditCacheDir(t, t.TempDir())
++	totals := make(map[util.KindVersionName]int64)
++	queues := make(map[util.KindVersionName]*LimitQueue)
++	cycle := time.Now().UTC().Format(time.RFC3339Nano)
++	require.NoError(t, am.auditResourceKinds(ctx, scans, queues, totals, make(map[util.EnforcementAction]int64), cycle, nil, coverage))
++
++	pssKey := util.GetUniqueKey(*pss)
++	ordinaryKey := util.GetUniqueKey(*ordinary)
++	require.EqualValues(t, 2, totals[pssKey], "count the shared expansion once and include the v1-only expansion")
++	require.EqualValues(t, 2, totals[ordinaryKey], "count only the preferred original and its normal expansion")
++	queue := queues[pssKey]
++	require.Equal(t, 2, queue.Len())
++	require.ElementsMatch(t, []string{"[Implied by both-versions] denyall", "[Implied by v1-only] denyall"},
++		[]string{queue.Pop().Message, queue.Pop().Message})
++	evidence := coverage.completed(opa, expander, excluder, cycle, time.Now(), totals)
++	require.Contains(t, evidence, pssKey)
++	require.EqualValues(t, 2, evidence[pssKey].total)
++}
++
++func TestAuditResourceKindsAbortsOnCacheCleanupError(t *testing.T) {
++	useAuditCacheDir(t, filepath.Join(t.TempDir(), "missing"))
++	am := &Manager{log: logr.Discard()}
++	coverage := newPSSAuditCoverage(expansion.NewSystem(nil))
++	scans := []auditResourceScan{{gvk: schema.GroupVersionKind{Version: "v1", Kind: "Pod"}}}
++	require.ErrorIs(t, am.auditResourceKinds(context.Background(), scans, nil, nil, nil, "", nil, coverage), fs.ErrNotExist)
++	require.Empty(t, coverage.scanned)
++}
++
++func useAuditCacheDir(t *testing.T, dir string) {
++	t.Helper()
++	original := *apiCacheDir
++	*apiCacheDir = dir
++	t.Cleanup(func() { *apiCacheDir = original })
++}
++
++func TestSystemPSSAuditExpansionChainUsesExactVersions(t *testing.T) {
++	expander := expansion.NewSystem(nil)
++	pod := schema.GroupVersionKind{Version: "v1", Kind: "Pod"}
++	workload := schema.GroupVersionKind{Group: "example.com", Version: "v1", Kind: "Workload"}
++	legacy := workload.GroupKind().WithVersion("v2")
++	root := schema.GroupVersionKind{Group: "example.com", Version: "v1", Kind: "Root"}
++	other := root.GroupKind().WithVersion("v2")
++	require.NoError(t, expander.UpsertTemplate(expansionForAudit("workload-to-pod", workload, pod, workload.Version)))
++	require.NoError(t, expander.UpsertTemplate(expansionForAudit("root-to-workload", root, workload, root.Version)))
++	require.NoError(t, expander.UpsertTemplate(expansionForAudit("other-to-legacy", other, legacy, other.Version)))
++	require.Equal(t, map[schema.GroupVersionKind]bool{workload: true, root: true},
++		expander.AuditSources(map[schema.GroupKind]bool{pod.GroupKind(): true}))
++}
+diff --git a/pkg/controller/constraint/constraint_controller.go b/pkg/controller/constraint/constraint_controller.go
+index b918225..657597f 100644
+--- a/pkg/controller/constraint/constraint_controller.go
++++ b/pkg/controller/constraint/constraint_controller.go
+@@ -608,6 +608,18 @@ func (r *ReconcileConstraint) cacheConstraint(ctx context.Context, instance *uns
+ 	obj := instance.DeepCopy()
+ 	// Remove the status field since we do not need it
+ 	unstructured.RemoveNestedField(obj.Object, "status")
++	if util.IsSystemPSSConstraint(obj) {
++		// The framework's equality check ignores UID and generation but compares
++		// annotations. Keep the identity attached to the constraint used in Review,
++		// including when an equivalent spec is recreated or reapplied.
++		const identityAnnotation = "security.deckhouse.io/audit-constraint-identity"
++		annotations := obj.GetAnnotations()
++		if annotations == nil {
++			annotations = make(map[string]string)
++		}
++		annotations[identityAnnotation] = fmt.Sprintf("%s/%d", obj.GetUID(), obj.GetGeneration())
++		obj.SetAnnotations(annotations)
++	}
+ 	_, err := r.cfClient.AddConstraint(ctx, obj)
+ 	if err != nil {
+ 		t.TryCancelExpect(obj)
+diff --git a/pkg/expansion/audit.go b/pkg/expansion/audit.go
+new file mode 100644
+index 0000000..2894a33
+--- /dev/null
++++ b/pkg/expansion/audit.go
+@@ -0,0 +1,18 @@
++package expansion
++
++import "k8s.io/apimachinery/pkg/runtime/schema"
++
++// AuditSources returns the GVKs that can produce any of the requested resources,
++// including through a chain of expansions.
++func (s *System) AuditSources(kinds map[schema.GroupKind]bool) map[schema.GroupVersionKind]bool {
++	s.lock.RLock()
++	defer s.lock.RUnlock()
++	return s.db.auditSources(kinds)
++}
++
++// AuditRevision changes when the expansion rules or their identities change.
++func (s *System) AuditRevision() uint64 {
++	s.lock.RLock()
++	defer s.lock.RUnlock()
++	return s.db.auditRevision()
++}
+diff --git a/pkg/expansion/db.go b/pkg/expansion/db.go
+index b8eab62..1b4fcd5 100644
+--- a/pkg/expansion/db.go
++++ b/pkg/expansion/db.go
+@@ -3,6 +3,7 @@ package expansion
+ import (
+ 	"errors"
+ 	"fmt"
++	"reflect"
+ 
+ 	"github.com/dominikbraun/graph"
+ 	expansionunversioned "github.com/open-policy-agent/gatekeeper/v3/apis/expansion/unversioned"
+@@ -14,6 +15,8 @@ type templateDB interface {
+ 	remove(*expansionunversioned.ExpansionTemplate)
+ 	templatesForGVK(gvk schema.GroupVersionKind) []*expansionunversioned.ExpansionTemplate
+ 	getConflicts() IDSet
++	auditRevision() uint64
++	auditSources(map[schema.GroupKind]bool) map[schema.GroupVersionKind]bool
+ }
+ 
+ var _ templateDB = &db{}
+@@ -36,7 +39,8 @@ type edge struct {
+ }
+ 
+ type db struct {
+-	store map[TemplateID]*templateState
++	store    map[TemplateID]*templateState
++	revision uint64
+ 
+ 	// graph stores a graph of ExpansionTemplate. A directed edge from template A
+ 	// to B means that the template A's `generatedGVK` matches template B's `applyTo`.
+@@ -222,6 +226,11 @@ func (d *db) updateCycles() {
+ func (d *db) upsert(template *expansionunversioned.ExpansionTemplate) error {
+ 	id := keyForTemplate(template)
+ 	old, hasOld := d.store[id]
++	if !hasOld || old.template.GetUID() != template.GetUID() ||
++		old.template.GetGeneration() != template.GetGeneration() ||
++		!reflect.DeepEqual(old.template.Spec, template.Spec) {
++		d.revision++
++	}
+ 	if hasOld {
+ 		d.handleRemove(id)
+ 	}
+@@ -249,6 +258,7 @@ func (d *db) remove(template *expansionunversioned.ExpansionTemplate) {
+ 		return
+ 	}
+ 
++	d.revision++
+ 	d.handleRemove(id)
+ 	// If the removed template was part of a cycle, we need to recheck the graph
+ 	// in case that cycle was resolved
+@@ -288,3 +298,34 @@ func applyToGVKs(template *expansionunversioned.ExpansionTemplate) []schema.Grou
+ 	}
+ 	return gvks
+ }
++
++func (d *db) auditRevision() uint64 {
++	return d.revision
++}
++
++func (d *db) auditSources(kinds map[schema.GroupKind]bool) map[schema.GroupVersionKind]bool {
++	sources := make(map[schema.GroupVersionKind]bool)
++	for changed := true; changed; {
++		changed = false
++		for gvk, ids := range d.generators {
++			// Only the constraint matches a GroupKind. Intermediate expansion
++			// rules match the exact version generated by their predecessor.
++			if !kinds[gvk.GroupKind()] && !sources[gvk] {
++				continue
++			}
++			for id := range ids {
++				state := d.store[id]
++				if state.hasConflicts {
++					continue
++				}
++				for _, source := range applyToGVKs(state.template) {
++					if !sources[source] {
++						sources[source] = true
++						changed = true
++					}
++				}
++			}
++		}
++	}
++	return sources
++}
+diff --git a/pkg/util/system_pss.go b/pkg/util/system_pss.go
+new file mode 100644
+index 0000000..5c94297
+--- /dev/null
++++ b/pkg/util/system_pss.go
+@@ -0,0 +1,15 @@
++package util
++
++import "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
++
++// IsSystemPSSConstraint identifies Deckhouse's built-in system namespace PSS constraints.
++func IsSystemPSSConstraint(constraint *unstructured.Unstructured) bool {
++	switch constraint.GetName() {
++	case "d8-pod-security-baseline-system":
++		return constraint.GetLabels()["security.deckhouse.io/pod-standard"] == "baseline"
++	case "d8-pod-security-restricted-system":
++		return constraint.GetLabels()["security.deckhouse.io/pod-standard"] == "restricted"
++	default:
++		return false
++	}
++}

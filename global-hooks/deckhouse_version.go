@@ -22,6 +22,7 @@ import (
 	"github.com/flant/addon-operator/pkg/module_manager/go_hook"
 	"github.com/flant/addon-operator/sdk"
 
+	"github.com/deckhouse/deckhouse/go_lib/dependency/requirements"
 	"github.com/deckhouse/deckhouse/pkg/log"
 )
 
@@ -44,5 +45,6 @@ func discoverDeckhouseVersion(_ context.Context, input *go_hook.HookInput) error
 	}
 
 	input.Values.Set("global.deckhouseVersion", version)
+	requirements.SaveValue("global.deckhouseVersion", version)
 	return nil
 }
