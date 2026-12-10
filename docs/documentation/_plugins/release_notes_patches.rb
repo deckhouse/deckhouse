@@ -56,7 +56,8 @@ module ReleaseNotesPatches
     raise ArgumentError, "#{path}: #{e.message}"
   end
 
-  # Checks the structure <module>: {<section>: [{summary, impact?}]}.
+  # Checks the structure <module>: {<section>: [{summary, impact?}]} and
+  # converts the CI-generated image-to-CVE map into display entries.
   def validate(changes, path)
     raise ArgumentError, "#{path}: expected a map of modules" unless changes.is_a?(Hash)
 
@@ -64,6 +65,9 @@ module ReleaseNotesPatches
       raise ArgumentError, "#{path}: #{mod}: expected a map of sections" unless sections.is_a?(Hash)
 
       sections.each do |section, entries|
+        if section == "fixed_vulnerabilities" && entries.is_a?(Hash)
+          entries = sections[section] = vulnerability_entries(entries, "#{path}: #{mod}.#{section}")
+        end
         raise ArgumentError, "#{path}: #{mod}.#{section}: expected a list of entries" unless entries.is_a?(Array)
 
         entries.each do |entry|
@@ -74,6 +78,17 @@ module ReleaseNotesPatches
       end
     end
     changes
+  end
+
+  def vulnerability_entries(images, location)
+    images.sort_by { |image, _| image.to_s }.map do |image, ids|
+      unless image.is_a?(String) && !image.strip.empty? &&
+             ids.is_a?(Array) && !ids.empty? && ids.all? { |id| id.is_a?(String) && !id.strip.empty? }
+        raise ArgumentError, "#{location}: expected an image name and a list of vulnerability IDs"
+      end
+
+      { "summary" => "`#{image}`: #{ids.join(', ')}" }
+    end
   end
 
   # Returns section labels for lang from the release_notes section of i18n.yml.
