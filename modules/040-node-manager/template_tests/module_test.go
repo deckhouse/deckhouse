@@ -630,6 +630,47 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 		})
 	})
 
+	Context("MCM autoscaler without node group arguments", func() {
+		BeforeEach(func() {
+			f.ValuesSetFromYaml("nodeManager", nodeManagerConfigValues+nodeManagerAWS)
+			setBashibleAPIServerTLSValues(f)
+		})
+
+		expectNoMCM := func() {
+			f.HelmRender()
+			Expect(f.RenderError).ShouldNot(HaveOccurred())
+			Expect(f.KubernetesResource("Deployment", nodeManagerNamespace, "cluster-autoscaler-mcm").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("Deployment", nodeManagerNamespace, "cluster-autoscaler").Exists()).To(BeFalse())
+		}
+
+		It("skips legacy MCM when only CAPI groups have zones", func() {
+			f.ValuesSet("nodeManager.internal.nodeGroups.0.engine", "CAPI")
+			expectNoMCM()
+		})
+
+		It("skips legacy MCM when the scalable group has no zones", func() {
+			f.ValuesSet("nodeManager.internal.nodeGroups.0.cloudInstances.zones", []string{})
+			expectNoMCM()
+		})
+
+		It("skips split MCM when the hook enabled it with an empty list", func() {
+			f.ValuesSet("nodeManager.internal.deployAutoscalerMCM", true)
+			f.ValuesSet("nodeManager.internal.autoscalerMCMNodes", []string{})
+			expectNoMCM()
+		})
+
+		It("keeps CAPI running when the MCM node list is missing", func() {
+			f.ValuesSet("nodeManager.internal.deployAutoscalerMCM", true)
+			f.ValuesSet("nodeManager.internal.deployAutoscaler", true)
+			f.ValuesSet("nodeManager.internal.autoscalerNodes", []string{"--nodes=1:3:d8-cloud-instance-manager.capi-worker"})
+			f.HelmRender()
+			Expect(f.RenderError).ShouldNot(HaveOccurred())
+			Expect(f.KubernetesResource("Deployment", nodeManagerNamespace, "cluster-autoscaler-mcm").Exists()).To(BeFalse())
+			capi := f.KubernetesResource("Deployment", nodeManagerNamespace, "cluster-autoscaler")
+			Expect(capi.Field("spec.template.spec.containers.0.args").AsStringSlice()).To(ContainElement("--cloud-provider=clusterapi"))
+		})
+	})
+
 	Context("AWS", func() {
 		BeforeEach(func() {
 			f.ValuesSetFromYaml("nodeManager", nodeManagerConfigValues+nodeManagerAWS)
