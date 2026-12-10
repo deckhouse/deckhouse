@@ -17,7 +17,7 @@ set -euo pipefail
 
 : "${GO_TEST_RUNNER:?Go test report runner is required}"
 cd "$(git rev-parse --show-toplevel)"
-suite=${1:?Specify controller, module-hooks, modules, modules-1..modules-4, checkout or dhctl}
+suite=${1:?Specify controller, module-hooks, module-hooks-1, module-hooks-2, modules, modules-1..modules-4, checkout or dhctl}
 diff_base=${DIFF_BASE:-HEAD~1}
 full_run=${GO_TEST_ALL:-false}
 failed_suites=()
@@ -165,12 +165,74 @@ test_changed_nested_modules() {
     bash tools/test-changed.sh "${nested_exclusions[@]}"
 }
 
+test_module_hooks_shard() {
+  local shard_index=$1
+  local shard_total=$2
+  local -a candidate_dirs=(
+    modules
+    global-hooks
+    ee/modules
+    ee/fe/modules
+    ee/be/modules
+    ee/se/modules
+    ee/se-plus/modules
+  )
+  if [[ "$full_run" == true ]]; then
+    candidate_dirs+=(ee/cse/modules)
+  fi
+
+  local -a roots=()
+  local dir
+  for dir in "${candidate_dirs[@]}"; do
+    if [[ -d "$dir" ]]; then
+      roots+=("./${dir}/...")
+    fi
+  done
+  (( ${#roots[@]} > 0 )) || {
+    echo 'No module hook directories found.' >&2
+    return 1
+  }
+
+  make -k bin/gator bin/opa || return 1
+
+  local pkg_list
+  pkg_list=$(go list "${roots[@]}") || return 1
+  local -a all_pkgs=()
+  local -a shard_pkgs=()
+  if [[ -n "$pkg_list" ]]; then
+    mapfile -t all_pkgs < <(LC_ALL=C sort -u <<< "$pkg_list")
+  fi
+  (( ${#all_pkgs[@]} > 0 )) || {
+    echo 'No Go packages found for module-hooks.' >&2
+    return 1
+  }
+
+  local i
+  for ((i = shard_index - 1; i < ${#all_pkgs[@]}; i += shard_total)); do
+    shard_pkgs+=("${all_pkgs[i]}")
+  done
+  printf 'Module hooks shard %s/%s: %d/%d packages\n' \
+    "$shard_index" "$shard_total" "${#shard_pkgs[@]}" "${#all_pkgs[@]}"
+  if (( ${#shard_pkgs[@]} == 0 )); then
+    return 0
+  fi
+
+  GO_TEST_REPORT_SUITE="module-hooks-${shard_index}" \
+    "$GO_TEST_RUNNER" -cover -race -timeout="${TESTS_TIMEOUT:-15m}" -vet=off "${shard_pkgs[@]}"
+}
+
 case "$suite" in
   controller)
     test_root_suite 'Deckhouse controller' make -k tests-controller
     ;;
   module-hooks)
     test_root_suite 'Module hooks and templates' make -k tests-modules
+    ;;
+  module-hooks-1)
+    test_root_suite 'Module hooks and templates (1/2)' test_module_hooks_shard 1 2
+    ;;
+  module-hooks-2)
+    test_root_suite 'Module hooks and templates (2/2)' test_module_hooks_shard 2 2
     ;;
   modules-1)
     test_root_libraries
