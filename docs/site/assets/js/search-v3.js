@@ -91,7 +91,7 @@ class ModuleSearch {
     this.workerPendingRequests = new Map();
     this.indexedDBAvailable = false; // Flag to track IndexedDB availability
     this.dbName = 'ModuleSearchDB';
-    this.dbVersion = 2; // Bump to drop caches built before the searchBoost field existed
+    this.dbVersion = 3; // Bump to drop caches built before glossary terms were indexed
     this.storeName = 'searchIndexes';
     this.cacheExpirationMs = 3600000; // 1 hour in milliseconds
 
@@ -2301,7 +2301,10 @@ class ModuleSearch {
         title = this.highlightText(doc.title || '', highlightTerms);
         module = doc.module && !inModuleTab ? `<div class="result-module">${doc.module}</div>` : '';
         breadcrumbs = this.renderBreadcrumbsRow(doc.bc, highlightTerms);
-        description = this.highlightText(this.getRelevantContentSnippet(doc.content || '', highlightTerms), highlightTerms);
+        // Glossary terms carry their definition in `description`, which is not indexed,
+        // and have no `content`: the snippet is cut from the definition by the same rules.
+        const snippetSource = doc.description || doc.content || '';
+        description = this.highlightText(this.getRelevantContentSnippet(snippetSource, highlightTerms), highlightTerms);
       }
 
       html += `
