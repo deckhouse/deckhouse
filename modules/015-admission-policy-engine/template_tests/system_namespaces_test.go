@@ -19,9 +19,11 @@ package template_tests
 import (
 	"fmt"
 
+	"github.com/flant/kube-client/manifest/releaseutil"
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
 
+	apeRequirements "github.com/deckhouse/deckhouse/modules/015-admission-policy-engine/requirements"
 	. "github.com/deckhouse/deckhouse/testing/helm"
 )
 
@@ -33,26 +35,7 @@ var _ = Describe("Module :: admissionPolicyEngine :: helm template :: system nam
 
 	const systemNamespaces = `["d8-*","kube-*"]`
 
-	// Every constraint the two standards render for system namespaces. The test helpers cannot list
-	// the rendered objects, so the set is spelled out: a rule group added to a standard has to be
-	// added here as well.
-	systemConstraints := []struct{ kind, standard string }{
-		{"D8AllowedCapabilities", "baseline"},
-		{"D8AllowedHostPaths", "baseline"},
-		{"D8AllowedProcMount", "baseline"},
-		{"D8AllowedSeccompProfiles", "baseline"},
-		{"D8AllowedSysctls", "baseline"},
-		{"D8AppArmor", "baseline"},
-		{"D8HostNetwork", "baseline"},
-		{"D8HostProcesses", "baseline"},
-		{"D8PrivilegedContainer", "baseline"},
-		{"D8SeLinux", "baseline"},
-		{"D8AllowPrivilegeEscalation", "restricted"},
-		{"D8AllowedCapabilities", "restricted"},
-		{"D8AllowedSeccompProfiles", "restricted"},
-		{"D8AllowedUsers", "restricted"},
-		{"D8AllowedVolumeTypes", "restricted"},
-	}
+	var manifests map[string]string
 
 	renderWith := func(defaultPolicy, enforcementAction string, enforcementActions ...string) {
 		actions := ""
@@ -85,7 +68,8 @@ internal:
 `, defaultPolicyLine, enforcementAction, actions))
 		f.ValuesSetFromYaml("global", globalValues)
 		f.ValuesSet("global.modulesImages", GetModulesImages())
-		f.HelmRender()
+		manifests = map[string]string{}
+		f.HelmRender(WithFilteredRenderOutput(manifests, []string{"templates/policies/pod-security-standards.yaml"}))
 		Expect(f.RenderError).ShouldNot(HaveOccurred())
 	}
 
@@ -189,15 +173,29 @@ internal:
 		})
 
 		It("Warns in every system namespace", func() {
-			for _, c := range systemConstraints {
-				name := c.kind + "/" + c.standard
-				constraint := f.KubernetesGlobalResource(c.kind, fmt.Sprintf("d8-pod-security-%s-system", c.standard))
-				Expect(constraint.Exists()).To(BeTrue(), name)
-				Expect(constraint.Field("spec.enforcementAction").String()).To(Equal("warn"), name)
-				Expect(constraint.Field("spec.match.namespaces").String()).To(MatchJSON(systemNamespaces), name)
-				Expect(constraint.Field("spec.match.excludedNamespaces").Exists()).To(BeFalse(), name)
-				Expect(constraint.Field("spec.match.namespaceSelector").Exists()).To(BeFalse(), name)
+			expected := []string{}
+			for standard, kinds := range apeRequirements.SystemNamespacesPSSConstraints {
+				for _, kind := range kinds {
+					expected = append(expected, kind+"/d8-pod-security-"+standard+"-system")
+				}
 			}
+			actual := []string{}
+			for _, raw := range manifests {
+				for _, doc := range releaseutil.SplitManifests(raw) {
+					obj := ManifestStringToUnstructed(doc)
+					if obj == nil || (obj.GetName() != "d8-pod-security-baseline-system" && obj.GetName() != "d8-pod-security-restricted-system") {
+						continue
+					}
+					name := obj.GetKind() + "/" + obj.GetName()
+					actual = append(actual, name)
+					constraint := f.KubernetesGlobalResource(obj.GetKind(), obj.GetName())
+					Expect(constraint.Field("spec.enforcementAction").String()).To(Equal("warn"), name)
+					Expect(constraint.Field("spec.match.namespaces").String()).To(MatchJSON(systemNamespaces), name)
+					Expect(constraint.Field("spec.match.excludedNamespaces").Exists()).To(BeFalse(), name)
+					Expect(constraint.Field("spec.match.namespaceSelector").Exists()).To(BeFalse(), name)
+				}
+			}
+			Expect(actual).To(ConsistOf(expected))
 		})
 
 	})
