@@ -20,6 +20,7 @@ import (
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
 
+	"github.com/deckhouse/deckhouse/go_lib/encoding"
 	. "github.com/deckhouse/deckhouse/testing/hooks"
 )
 
@@ -51,9 +52,6 @@ var _ = Describe("User Authn hooks :: generate kubeconfig encoded names ::", fun
 		It("Should add encoded kubeconfig names", func() {
 			Expect(f).To(ExecuteSuccessfully())
 			Expect(f.BindingContexts.Array()).ShouldNot(BeEmpty())
-			Expect(f.ValuesGet("userAuthn.internal.kubeconfigEncodedNames").String()).To(MatchJSON(`[
-"nn2wezldn5xgm2lhfvtwk3tfojqxi33sfuymx4u44scceizf", "nn2wezldn5xgm2lhfvtwk3tfojqxi33sfuy4x4u44scceizf"
-]`))
 			Expect(f.ValuesGet("userAuthn.internal.kubeconfigClientEncodedNames").String()).To(MatchJSON(`[
 "nn2wezldn5xgm2lhfvvxkytfmnxw4ztjm4ww63tfzpzjzzeeeirsk", "nn2wezldn5xgm2lhfvvxkytfmnxw4ztjm4wxi53pzpzjzzeeeirsk"
 ]`))
@@ -103,9 +101,9 @@ var _ = Describe("User Authn hooks :: generate kubeconfig encoded names ::", fun
 			f.RunHook()
 		})
 
-		It("Should fail with a clear error", func() {
-			Expect(f).NotTo(ExecuteSuccessfully())
-			Expect(f.GoHookError).To(MatchError(ContainSubstring(`reserved client_id "kubeconfig-generator-1"`)))
+		It("Should use a distinct client ID", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet("userAuthn.internal.kubeconfigClientEncodedNames.0").String()).To(Equal(encoding.ToFnvLikeDex("console-kubeconfig-generator-1")))
 		})
 	})
 

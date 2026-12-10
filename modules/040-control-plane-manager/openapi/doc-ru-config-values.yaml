@@ -136,7 +136,7 @@ properties:
               whitelistSourceRanges:
                 description: 'Список адресов в формате CIDR, которым разрешено подключение к API-серверу.'
               addKubeconfigGeneratorEntry:
-                description: 'Если указать `false`, будет удалена запись в kubeconfig-generator.'
+                description: 'Добавляет опубликованный адрес API в список подключений для kubeconfig в консоли и включает соответствующий OAuth2-клиент `kubeconfig-publish-api`.'
               https:
                 description: 'Режим работы HTTPS для Ingress API-сервера.'
                 properties:

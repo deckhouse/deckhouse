@@ -79,10 +79,6 @@ var _ = Describe("Module :: user-authn :: helm template :: kubernetes oauth2clie
 			hec.ValuesSet("userAuthn.kubeconfigGenerator.1.masterURI", "https://prod-eu.master")
 			hec.ValuesSet("userAuthn.kubeconfigGenerator.1.description", "prod eu desc")
 
-			hec.ValuesSet("userAuthn.internal.kubeconfigEncodedNames", []string{
-				encoding.ToFnvLikeDex("kubeconfig-generator-0"),
-				encoding.ToFnvLikeDex("kubeconfig-generator-1"),
-			})
 			hec.ValuesSet("userAuthn.internal.kubeconfigClientEncodedNames", []string{
 				encoding.ToFnvLikeDex("kubeconfig-plain"),
 				encoding.ToFnvLikeDex("kubeconfig-prod-eu"),
@@ -100,11 +96,8 @@ var _ = Describe("Module :: user-authn :: helm template :: kubernetes oauth2clie
 			cm := hec.KubernetesResource("ConfigMap", "d8-user-authn", "kubernetes-oauth2client")
 			Expect(cm.Exists()).To(BeTrue())
 			Expect(cm.Field("data.trustedPeers").String()).To(MatchJSON(`[
-				"kubeconfig-generator",
 				"kubeconfig-publish-api",
-				"kubeconfig-generator-0",
 				"kubeconfig-plain",
-				"kubeconfig-generator-1",
 				"kubeconfig-prod-eu"
 			]`))
 			sum := sha256.Sum256([]byte("plainstring"))
@@ -136,37 +129,11 @@ var _ = Describe("Module :: user-authn :: helm template :: kubernetes oauth2clie
 			}
 		})
 
-		// The kubeconfig-generator web UI is gone, but its dex clients outlive it: every
-		// kubeconfig the UI ever issued carries one of these client ids and refreshes its
-		// token through them. They are scheduled for removal one release later, so until
-		// then dropping templates/kubeconfig-generator/ — now down to two files — would
-		// lock those users out at both login and refresh. Pin the clients and the CLI
-		// callbacks they must keep accepting.
-		It("Should keep the legacy kubeconfig-generator OAuth2Clients for already issued kubeconfigs", func() {
+		It("Should omit the retired generator configuration and clients", func() {
 			Expect(hec.RenderError).ShouldNot(HaveOccurred())
-
-			for _, clientID := range []string{
-				"kubeconfig-generator",
-				"kubeconfig-generator-0",
-				"kubeconfig-generator-1",
-			} {
-				crName := encoding.ToFnvLikeDex(clientID)
-				oc := hec.KubernetesResource("OAuth2Client", "d8-user-authn", crName)
-				Expect(oc.Exists()).To(BeTrue(),
-					"legacy OAuth2Client %s (CR %s) must survive the web UI removal", clientID, crName)
-				Expect(oc.Field("id").String()).To(Equal(clientID))
-
-				uris := []string{}
-				for _, u := range oc.Field("redirectURIs").Array() {
-					uris = append(uris, u.String())
-				}
-				// kubelogin and the device flow are the only ways these kubeconfigs can
-				// still authenticate: the web UI callback went away with the hostname.
-				Expect(uris).To(ConsistOf(
-					"http://localhost:8000",
-					"http://localhost:18000",
-					"/device/callback",
-				))
+			Expect(hec.KubernetesResource("Secret", "d8-user-authn", "kubeconfig-generator").Exists()).To(BeFalse())
+			for _, id := range []string{"kubeconfig-generator", "kubeconfig-generator-0", "kubeconfig-generator-1"} {
+				Expect(hec.KubernetesResource("OAuth2Client", "d8-user-authn", encoding.ToFnvLikeDex(id)).Exists()).To(BeFalse())
 			}
 		})
 	})

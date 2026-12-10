@@ -59,7 +59,7 @@ properties:
       addKubeconfigGeneratorEntry:
         type: boolean
         default: true
-        description: 'Obsolete. Use the [`apiserver.publishAPI.ingress.addKubeconfigGeneratorEntry`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-addkubeconfiggeneratorentry) parameter of the `control-plane-manager` module.'
+        description: 'Includes the published API endpoint in the kubeconfig options available in the console and enables its `kubeconfig-publish-api` OAuth2 client. Obsolete. Use the [`apiserver.publishAPI.ingress.addKubeconfigGeneratorEntry`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-addkubeconfiggeneratorentry) parameter of the `control-plane-manager` module.'
   kubeconfigGenerator:
     type: array
     description: |

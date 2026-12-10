@@ -2,16 +2,11 @@
 and DexClients come from those objects; the ones the module configuration adds come from here. The
 checksum makes the controller rewrite the client when its secret changes. */}}
 {{- $peers := list }}
-{{- if .Values.userAuthn.internal.publishAPI.enabled }}
-  {{- $peers = append $peers "kubeconfig-generator" }}
-  {{- if .Values.userAuthn.internal.publishAPI.addKubeconfigGeneratorEntry }}
-    {{- $peers = append $peers "kubeconfig-publish-api" }}
-  {{- end }}
+{{- if and .Values.userAuthn.internal.publishAPI.enabled .Values.userAuthn.internal.publishAPI.addKubeconfigGeneratorEntry }}
+  {{- $peers = append $peers "kubeconfig-publish-api" }}
 {{- end }}
-{{- range $index, $cluster := .Values.userAuthn.kubeconfigGenerator }}
-  {{- $slug := $cluster.id | replace "@" "-at-" | replace ":" "-" }}
-  {{- $peers = append $peers (printf "kubeconfig-generator-%d" $index) }}
-  {{- $peers = append $peers (printf "kubeconfig-%s" $slug) }}
+{{- range $_, $cluster := .Values.userAuthn.kubeconfigGenerator }}
+  {{- $peers = append $peers (include "user_authn_kubeconfig_client_id" $cluster.id) }}
 {{- end }}
 ---
 apiVersion: v1

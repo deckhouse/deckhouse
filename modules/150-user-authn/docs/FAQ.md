@@ -381,7 +381,7 @@ Using the [`control-plane-manager`](/modules/control-plane-manager/) module, DP 
 
 ## How to rotate the secret of the kubernetes OAuth2 client?
 
-The secret of the privileged `kubernetes` OAuth2 client is stored in the `kubernetes-dex-client-app-secret` Secret of the `d8-user-authn` namespace. The same value is used by the `kubeconfig-generator`, `kubeconfig-generator-<index>`, `kubeconfig-publish-api` and `kubeconfig-<slug>` OAuth2 clients, and by basic-auth-proxy when basic authentication is enabled for an LDAP provider.
+The secret of the privileged `kubernetes` OAuth2 client is stored in the `kubernetes-dex-client-app-secret` Secret of the `d8-user-authn` namespace. The same value is used by the `kubeconfig-publish-api`, `kubeconfig-<slug>`, `console-kubeconfig-generator`, and `console-kubeconfig-generator-<number>` OAuth2 clients, and by basic-auth-proxy when basic authentication is enabled for an LDAP provider.
 
 Deleting the Secret does not rotate the value: while it is still present in the module's values, the owning hook renders the very same one back.
 

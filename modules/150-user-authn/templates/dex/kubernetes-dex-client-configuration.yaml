@@ -28,12 +28,11 @@ clusters:
   issuer: "https://{{ include "helm_lib_module_public_domain" (list . "dex") }}/"
   {{- end }}
   {{- range $cluster := .Values.userAuthn.kubeconfigGenerator }}
-    {{- $slug := $cluster.id | replace "@" "-at-" | replace ":" "-" }}
 - id: {{ $cluster.id | quote }}
   name: {{ $cluster.id | quote }}
   masterURI: {{ $cluster.masterURI | quote }}
   masterCA: {{ ($cluster.masterCA | default $.Values.global.discovery.kubernetesCA) | quote }}
-  clientID: {{ printf "kubeconfig-%s" $slug | quote }}
+  clientID: {{ include "user_authn_kubeconfig_client_id" $cluster.id | quote }}
   clientSecret: {{ $.Values.userAuthn.internal.kubernetesDexClientAppSecret | quote }}
   issuer: "https://{{ include "helm_lib_module_public_domain" (list $ "dex") }}/"
   {{- end }}

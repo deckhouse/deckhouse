@@ -19,6 +19,7 @@ package hooks
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/flant/addon-operator/pkg/module_manager/go_hook"
@@ -39,20 +40,21 @@ var _ = sdk.RegisterFunc(&go_hook.HookConfig{
 // list in `templates/dex/kubernetes-oauth2client.yaml`. Keep them in sync.
 const kubeconfigPublishAPIClientID = "kubeconfig-publish-api"
 
-// slugifyKubeconfigID mirrors the slug transform applied to client_id in
-// `templates/dex/kubernetes-dex-client-configuration.yaml`,
-// `templates/dex/kubeconfig-oauth2clients.yaml` and the trustedPeers list in
-// `templates/dex/kubernetes-oauth2client.yaml`. Keep them in sync.
-func slugifyKubeconfigID(id string) string {
+var retiredKubeconfigSlug = regexp.MustCompile(`^generator(-[0-9]+)?$`)
+
+// Keep in sync with the user_authn_kubeconfig_client_id Helm helper.
+func kubeconfigClientID(id string) string {
 	s := strings.ReplaceAll(id, "@", "-at-")
 	s = strings.ReplaceAll(s, ":", "-")
-	return s
+	if retiredKubeconfigSlug.MatchString(s) {
+		return "console-kubeconfig-" + s
+	}
+	return "kubeconfig-" + s
 }
 
 func kubeconfigNamesHandler(_ context.Context, input *go_hook.HookInput) error {
 	const (
 		kubeconfigsPath             = "userAuthn.kubeconfigGenerator"
-		encodedNamesPath            = "userAuthn.internal.kubeconfigEncodedNames"
 		clientEncodedNamesPath      = "userAuthn.internal.kubeconfigClientEncodedNames"
 		publishAPIEncodedNamePath   = "userAuthn.internal.kubeconfigPublishAPIEncodedName"
 		publishAPIEnabledPath       = "userAuthn.internal.publishAPI.enabled"
@@ -60,17 +62,12 @@ func kubeconfigNamesHandler(_ context.Context, input *go_hook.HookInput) error {
 	)
 
 	kubeconfigs := input.ConfigValues.Get(kubeconfigsPath).Array()
-
-	legacyEncodedNames := make([]string, 0, len(kubeconfigs))
 	clientEncodedNames := make([]string, 0, len(kubeconfigs))
 	clientIDs := make([]string, 0, len(kubeconfigs))
 
-	for i, entry := range kubeconfigs {
-		legacy := fmt.Sprintf("kubeconfig-generator-%d", i)
-		legacyEncodedNames = append(legacyEncodedNames, encoding.ToFnvLikeDex(legacy))
-
+	for _, entry := range kubeconfigs {
 		id := entry.Get("id").String()
-		clientID := fmt.Sprintf("kubeconfig-%s", slugifyKubeconfigID(id))
+		clientID := kubeconfigClientID(id)
 		clientIDs = append(clientIDs, clientID)
 		clientEncodedNames = append(clientEncodedNames, encoding.ToFnvLikeDex(clientID))
 	}
@@ -80,10 +77,8 @@ func kubeconfigNamesHandler(_ context.Context, input *go_hook.HookInput) error {
 	}
 
 	if !input.ConfigValues.Exists(kubeconfigsPath) {
-		input.Values.Remove(encodedNamesPath)
 		input.Values.Remove(clientEncodedNamesPath)
 	} else {
-		input.Values.Set(encodedNamesPath, legacyEncodedNames)
 		input.Values.Set(clientEncodedNamesPath, clientEncodedNames)
 	}
 
@@ -96,27 +91,11 @@ func kubeconfigNamesHandler(_ context.Context, input *go_hook.HookInput) error {
 	return nil
 }
 
-// validateKubeconfigClientIDs catches client_id collisions caused by the
-// id→slug transform:
-//
-//   - C1: a slug-derived client_id collides with the legacy
-//     `kubeconfig-generator-N` for any N in the current entry range, or with
-//     the reserved publishAPI client_id.
-//   - C2: two entries slugify to the same client_id.
 func validateKubeconfigClientIDs(kubeconfigs []gjson.Result, clientIDs []string) error {
-	legacyReserved := make(map[string]struct{}, len(clientIDs)+1)
-	for i := range clientIDs {
-		legacyReserved[fmt.Sprintf("kubeconfig-generator-%d", i)] = struct{}{}
-	}
-	legacyReserved[kubeconfigPublishAPIClientID] = struct{}{}
-
 	seen := make(map[string]int, len(clientIDs))
 	for i, clientID := range clientIDs {
-		if _, ok := legacyReserved[clientID]; ok {
-			return fmt.Errorf(
-				"userAuthn.kubeconfigGenerator[%d].id=%q produces reserved client_id %q "+
-					"(reserved: kubeconfig-generator-N for the current entry range, and %q)",
-				i, kubeconfigs[i].Get("id").String(), clientID, kubeconfigPublishAPIClientID)
+		if clientID == kubeconfigPublishAPIClientID {
+			return fmt.Errorf("userAuthn.kubeconfigGenerator[%d].id=%q produces reserved client_id %q", i, kubeconfigs[i].Get("id").String(), clientID)
 		}
 		if prev, ok := seen[clientID]; ok {
 			return fmt.Errorf(

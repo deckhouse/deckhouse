@@ -373,7 +373,7 @@ window.location.assign("/dex-authenticator/sign_out");
 
 ## Как сменить секрет OAuth2-клиента kubernetes?
 
-Секрет привилегированного OAuth2-клиента `kubernetes` хранится в Secret `kubernetes-dex-client-app-secret` в неймспейсе `d8-user-authn`. То же значение используют OAuth2-клиенты `kubeconfig-generator`, `kubeconfig-generator-<index>`, `kubeconfig-publish-api` и `kubeconfig-<slug>`, а также basic-auth-proxy, если для LDAP-провайдера включена базовая аутентификация.
+Секрет привилегированного OAuth2-клиента `kubernetes` хранится в Secret `kubernetes-dex-client-app-secret` в неймспейсе `d8-user-authn`. То же значение используют OAuth2-клиенты `kubeconfig-publish-api`, `kubeconfig-<slug>`, `console-kubeconfig-generator` и `console-kubeconfig-generator-<число>`, а также basic-auth-proxy, если для LDAP-провайдера включена базовая аутентификация.
 
 Удаление Secret не приводит к смене секрета: пока значение сохраняется во внутренних параметрах модуля, хук восстановит Secret с прежним значением.
 

@@ -179,7 +179,6 @@ modules:
   {id: second, masterURI: "https://5.6.7.8:6443", description: Second}
 ]}`,
 			internal: previousRun + `
-kubeconfigEncodedNames: [nn2wezldn5xgm2lhfvtwk3tfojqxi33sfuymx4u44scceizf]
 kubeconfigClientEncodedNames: [nn2wezldn5xgm2lhfvsxqylnobwgls7sttsiiirdeu]
 `,
 		}),

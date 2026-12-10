@@ -54,7 +54,7 @@ var _ = Describe("Module :: user-authn :: helm template :: kubernetes-dex-client
 	hec := SetupHelmConfig("")
 
 	const (
-		k8sCa             = "---k8s CA---\nmultiline\n"
+		k8sCa              = "---k8s CA---\nmultiline\n"
 		dexClientAppSecret = "client-app-secret-value"
 	)
 
@@ -156,17 +156,14 @@ var _ = Describe("Module :: user-authn :: helm template :: kubernetes-dex-client
 
 		BeforeEach(func() {
 			hec.ValuesSet("userAuthn.internal.publishAPI.enabled", false)
-			encodedNames := make([]string, 0, len(apis))
 			clientEncodedNames := make([]string, 0, len(apis))
 			for i, a := range apis {
 				hec.ValuesSet(fmt.Sprintf("userAuthn.kubeconfigGenerator.%v.id", i), a.id)
 				hec.ValuesSet(fmt.Sprintf("userAuthn.kubeconfigGenerator.%v.masterCA", i), a.masterCA)
 				hec.ValuesSet(fmt.Sprintf("userAuthn.kubeconfigGenerator.%v.masterURI", i), a.masterURI)
 				hec.ValuesSet(fmt.Sprintf("userAuthn.kubeconfigGenerator.%v.description", i), "desc")
-				encodedNames = append(encodedNames, encoding.ToFnvLikeDex(fmt.Sprintf("kubeconfig-generator-%d", i)))
 				clientEncodedNames = append(clientEncodedNames, encoding.ToFnvLikeDex(fmt.Sprintf("kubeconfig-%s", a.id)))
 			}
-			hec.ValuesSet("userAuthn.internal.kubeconfigEncodedNames", encodedNames)
 			hec.ValuesSet("userAuthn.internal.kubeconfigClientEncodedNames", clientEncodedNames)
 			hec.HelmRender()
 		})
@@ -198,6 +195,8 @@ var _ = Describe("Module :: user-authn :: helm template :: kubernetes-dex-client
 			id       string
 			clientID string
 		}{
+			{id: "generator", clientID: "console-kubeconfig-generator"},
+			{id: "generator-42", clientID: "console-kubeconfig-generator-42"},
 			{id: "admin@bastion", clientID: "kubeconfig-admin-at-bastion"},
 			{id: "prod:eu-west", clientID: "kubeconfig-prod-eu-west"},
 			{id: "plain.with.dots-and_underscores", clientID: "kubeconfig-plain.with.dots-and_underscores"},
@@ -205,16 +204,13 @@ var _ = Describe("Module :: user-authn :: helm template :: kubernetes-dex-client
 
 		BeforeEach(func() {
 			hec.ValuesSet("userAuthn.internal.publishAPI.enabled", false)
-			encodedNames := make([]string, 0, len(slugCases))
 			clientEncodedNames := make([]string, 0, len(slugCases))
 			for i, c := range slugCases {
 				hec.ValuesSet(fmt.Sprintf("userAuthn.kubeconfigGenerator.%v.id", i), c.id)
 				hec.ValuesSet(fmt.Sprintf("userAuthn.kubeconfigGenerator.%v.masterURI", i), "https://m")
 				hec.ValuesSet(fmt.Sprintf("userAuthn.kubeconfigGenerator.%v.description", i), "d")
-				encodedNames = append(encodedNames, encoding.ToFnvLikeDex(fmt.Sprintf("kubeconfig-generator-%d", i)))
 				clientEncodedNames = append(clientEncodedNames, encoding.ToFnvLikeDex(c.clientID))
 			}
-			hec.ValuesSet("userAuthn.internal.kubeconfigEncodedNames", encodedNames)
 			hec.ValuesSet("userAuthn.internal.kubeconfigClientEncodedNames", clientEncodedNames)
 			hec.HelmRender()
 		})
@@ -232,7 +228,7 @@ var _ = Describe("Module :: user-authn :: helm template :: kubernetes-dex-client
 			}
 		})
 
-		It("Should pass both legacy and new trustedPeers to the controller", func() {
+		It("Should pass only active trustedPeers to the controller", func() {
 			Expect(hec.RenderError).ToNot(HaveOccurred())
 			cm := hec.KubernetesResource("ConfigMap", "d8-user-authn", "kubernetes-oauth2client")
 			Expect(cm.Exists()).To(BeTrue())
@@ -245,7 +241,7 @@ var _ = Describe("Module :: user-authn :: helm template :: kubernetes-dex-client
 
 			for i, c := range slugCases {
 				Expect(peerSet[fmt.Sprintf("kubeconfig-generator-%d", i)]).
-					To(BeTrue(), "legacy trustedPeer kubeconfig-generator-%d must remain in phase 1", i)
+					To(BeFalse())
 				Expect(peerSet[c.clientID]).
 					To(BeTrue(), "new trustedPeer %q must be added", c.clientID)
 			}
@@ -282,8 +278,7 @@ var _ = Describe("Module :: user-authn :: helm template :: kubernetes-dex-client
 			hec.ValuesSet("userAuthn.kubeconfigGenerator.0.masterURI", "https://extra.master")
 			hec.ValuesSet("userAuthn.kubeconfigGenerator.0.masterCA", "extra-ca")
 			hec.ValuesSet("userAuthn.kubeconfigGenerator.0.description", "extra")
-			hec.ValuesSet("userAuthn.internal.kubeconfigEncodedNames",
-				[]string{encoding.ToFnvLikeDex("kubeconfig-generator-0")})
+
 			hec.ValuesSet("userAuthn.internal.kubeconfigClientEncodedNames",
 				[]string{encoding.ToFnvLikeDex("kubeconfig-extra")})
 

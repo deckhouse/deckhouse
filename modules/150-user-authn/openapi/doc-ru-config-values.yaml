@@ -32,7 +32,7 @@ properties:
 
                   В качестве CA допускается указать непосредственно сертификат внешнего балансировщика. В таком случае нужно помнить, что обновление сертификата на балансировщике повредит ранее сгенерированные файлы конфигурации kubectl.
       addKubeconfigGeneratorEntry:
-        description: 'Устарел. Используйте параметр [`apiserver.publishAPI.ingress.addKubeconfigGeneratorEntry`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-addkubeconfiggeneratorentry) модуля `control-plane-manager`.'
+        description: 'Добавляет опубликованный адрес API в список подключений для kubeconfig в консоли и включает соответствующий OAuth2-клиент `kubeconfig-publish-api`. Устарел. Используйте параметр [`apiserver.publishAPI.ingress.addKubeconfigGeneratorEntry`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-addkubeconfiggeneratorentry) модуля `control-plane-manager`.'
   kubeconfigGenerator:
     description: |
       Массив, в котором указываются дополнительные способы доступа к API-серверу.

@@ -227,7 +227,7 @@ properties:
               addKubeconfigGeneratorEntry:
                 type: boolean
                 default: true
-                description: 'Setting it to `false` will remove an entry in kubeconfig-generator.'
+                description: 'Includes the published API endpoint in the kubeconfig options available in the console and enables its `kubeconfig-publish-api` OAuth2 client.'
               https:
                 type: object
                 default: {}

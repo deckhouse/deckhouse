@@ -154,7 +154,7 @@ fields when it decides who may write the provider. Rendered right after the conn
   - "peering:"
   {{- /* Patch 425: the kubeconfig clients share a secret their users know, so they may not exchange tokens.
          The list is the kubernetes client, whose secret is that shared one, and its kubeconfig peers
-         (templates/dex/kubernetes-oauth2client.yaml). */}}
+         (templates/dex/kubernetes-oauth2client.yaml). Keep retired IDs denied during upgrade until Helm prunes them. */}}
   tokenExchange:
     deniedClients:
     - kubernetes
@@ -162,7 +162,7 @@ fields when it decides who may write the provider. Rendered right after the conn
     - kubeconfig-publish-api
     {{- range $index, $cluster := $context.Values.userAuthn.kubeconfigGenerator }}
     - {{ printf "kubeconfig-generator-%d" $index | quote }}
-    - {{ printf "kubeconfig-%s" ($cluster.id | replace "@" "-at-" | replace ":" "-") | quote }}
+    - {{ include "user_authn_kubeconfig_client_id" $cluster.id | quote }}
     {{- end }}
   {{- with $context.Values.userAuthn.rateLimit }}
   {{- if .enabled }}

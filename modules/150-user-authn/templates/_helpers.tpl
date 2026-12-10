@@ -92,3 +92,13 @@
   {{- end -}}
   {{- $policy | toJson -}}
 {{- end -}}
+
+{{- /* Keep in sync with kubeconfigClientID in hooks/generate_kubeconfig_encoded_names.go. */ -}}
+{{- define "user_authn_kubeconfig_client_id" -}}
+  {{- $slug := . | replace "@" "-at-" | replace ":" "-" -}}
+  {{- if regexMatch "^generator(-[0-9]+)?$" $slug -}}
+    {{- printf "console-kubeconfig-%s" $slug -}}
+  {{- else -}}
+    {{- printf "kubeconfig-%s" $slug -}}
+  {{- end -}}
+{{- end -}}
