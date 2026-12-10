@@ -21,10 +21,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/yaml"
+
+	"github.com/deckhouse/deckhouse/go_lib/controlplane/etcd"
 
 	controlplanev1alpha1 "control-plane-manager/api/v1alpha1"
 	"control-plane-manager/internal/constants"
@@ -63,6 +66,9 @@ func prepareManifestBytes(component controlplanev1alpha1.OperationComponent, sec
 // applyComponentOverrides applies node-specific post-processing to a rendered manifest.
 // Returns the input unchanged when no override applies.
 func applyComponentOverrides(component controlplanev1alpha1.OperationComponent, manifest []byte, node NodeIdentity) ([]byte, error) {
+	if component == controlplanev1alpha1.OperationComponentKubeAPIServer {
+		return filterLocalEtcdEndpoint(manifest, node.AdvertiseIP)
+	}
 	if component == controlplanev1alpha1.OperationComponentEtcd {
 		if params := etcdPerformanceParamsForNode(node); params != nil {
 			patched, err := applyEtcdPerformanceTuning(manifest, *params)
@@ -73,6 +79,50 @@ func applyComponentOverrides(component controlplanev1alpha1.OperationComponent, 
 		}
 	}
 	return manifest, nil
+}
+
+func filterLocalEtcdEndpoint(manifest []byte, advertiseIP string) ([]byte, error) {
+	loopback := etcd.GetClientURL("127.0.0.1")
+	local := etcd.GetClientURL(advertiseIP)
+	if advertiseIP == "" || local == loopback {
+		return manifest, nil
+	}
+
+	var pod corev1.Pod
+	if err := yaml.Unmarshal(manifest, &pod); err != nil {
+		return nil, fmt.Errorf("unmarshal kube-apiserver pod manifest: %w", err)
+	}
+
+	container := findContainerByName(&pod, controlplanev1alpha1.OperationComponentKubeAPIServer.PodComponentName())
+	if container == nil {
+		return manifest, nil
+	}
+
+	const flag = "--etcd-servers="
+	changed := false
+	for i, arg := range container.Command {
+		value, ok := strings.CutPrefix(arg, flag)
+		if !ok {
+			continue
+		}
+
+		endpoints := strings.Split(value, ",")
+		if !slices.Contains(endpoints, loopback) {
+			continue
+		}
+
+		filtered := slices.DeleteFunc(endpoints, func(endpoint string) bool {
+			return endpoint == local
+		})
+		if len(filtered) != len(endpoints) {
+			container.Command[i] = flag + strings.Join(filtered, ",")
+			changed = true
+		}
+	}
+	if !changed {
+		return manifest, nil
+	}
+	return yaml.Marshal(&pod)
 }
 
 // prepareManifestWithOverrides renders the template and applies node-specific overrides,
