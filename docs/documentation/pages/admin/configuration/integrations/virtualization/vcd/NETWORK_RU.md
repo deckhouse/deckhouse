@@ -22,7 +22,7 @@ lang: ru
 
 ### Правила NAT
 
-Схема размещения предполагает автоматическое создание следующих правил NAT:
+[Схема размещения](../../../../glossary.html#layout) предполагает автоматическое создание следующих правил NAT:
 
 - SNAT — трансляция адресов внутренней сети узлов во внешний адрес, указанный в [параметре `edgeGateway.externalIP`](/modules/cloud-provider-vcd/cluster_configuration.html#vcdclusterconfiguration-edgegateway-externalip).
 - DNAT — трансляция внешнего адреса и порта, заданных в параметрах [`edgeGateway.externalIP`](/modules/cloud-provider-vcd/cluster_configuration.html#vcdclusterconfiguration-edgegateway-externalip) и [`edgeGateway.externalPort`](/modules/cloud-provider-vcd/cluster_configuration.html#vcdclusterconfiguration-edgegateway-externalport), на внутренний IP-адрес бастиона по порту 22 (протокол TCP) для обеспечения административного доступа по SSH.

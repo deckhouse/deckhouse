@@ -41,7 +41,7 @@ d8 k get descheduler virtualization -o yaml
 
 Чтобы добавить собственные правила перебалансировки, создайте отдельный объект Descheduler, как описано в разделе [«Создание Descheduler»](../app-scaling/pod-eviction/scheduler.html#создание-descheduler). Чтобы Descheduler обрабатывал виртуальные машины, задайте в нём следующие параметры:
 
-- [`evictLocalStoragePods: true`](/modules/descheduler/cr.html#descheduler-v1alpha2-spec-evictlocalstoragepods) — без этого параметра поды ВМ защищены от вытеснения как поды с локальным хранилищем;
+- [`evictLocalStoragePods: true`](/modules/descheduler/cr.html#descheduler-v1alpha2-spec-evictlocalstoragepods) — без этого параметра поды ВМ защищены от вытеснения как поды с [локальным хранилищем](../../../glossary.html#local-storage);
 - [`podLabelSelector`](/modules/descheduler/cr.html#descheduler-v1alpha2-spec-podlabelselector) с лейблом `vm.virtualization.deckhouse.io/live-migratable: "true"` — отбирает только те ВМ, которые можно перенести живой миграцией.
 
 Пример Descheduler, который переносит ВМ, нарушающие правила node affinity:
@@ -63,7 +63,7 @@ spec:
 
 Перебалансировка касается только тех ВМ, которые можно перенести с узла с помощью живой миграции. ВМ, которую нельзя перенести живой миграцией, например с проброшенным устройством, не участвует в перебалансировке, поскольку для её переноса требуется перезапуск. Такая ВМ перезапускается лишь [при обслуживании узла](../platform-scaling/node/vm-node-maintenance.html#перезапуск-виртуальных-машин-при-обслуживании-узла) и только с разрешения администратора.
 
-Каждый перенос ВМ при перебалансировке выполняется как объект [VirtualMachineOperation](/modules/virtualization/cr.html#virtualmachineoperation) с префиксом имени `evacuation-`. События модуля `descheduler` и дашборд «Descheduler / Workload Happiness» такие переносы не показывают.
+Каждый перенос ВМ при перебалансировке выполняется как объект [VirtualMachineOperation](/modules/virtualization/cr.html#virtualmachineoperation) с префиксом имени `evacuation-`. События модуля `descheduler` и [дашборд](../../../glossary.html#dashboard) «Descheduler / Workload Happiness» такие переносы не показывают.
 
 В собственном Descheduler со стратегией `lowNodeUtilization` параметр [`evictionLimits.node`](/modules/descheduler/cr.html#descheduler-v1alpha2-spec-strategies-lownodeutilization-evictionlimits-node) ограничивает число ВМ, которые стратегия одновременно переносит с одного узла.
 
@@ -82,7 +82,7 @@ spec:
 
 Освобождая узел, переносите машину с наибольшим потреблением, а не ту, работа которой замедлилась. Перенос основного потребителя высвобождает ресурсы узла, а перенос остальных машин даёт незначительный эффект.
 
-Перед переносом [проверьте возможность миграции](../platform-scaling/node/vm-node-maintenance.html#проверка-вм-перед-обслуживанием-узла), чтобы освобождение узла не обернулось перезапуском машины. Машину, которую удерживает хранилище, платформа во многих случаях переносит вместе с её дисками, а машину с проброшенным устройством живой миграцией перенести нельзя.
+Перед переносом [проверьте возможность миграции](../platform-scaling/node/vm-node-maintenance.html#проверка-вм-перед-обслуживанием-узла), чтобы освобождение узла не обернулось перезапуском машины. Машину, которую удерживает хранилище, платформа во многих случаях переносит вместе с её дисками, а машину с проброшенным устройством [живой миграцией](../../../glossary.html#live-migration) перенести нельзя.
 
 Убедитесь также, что в кластере есть подходящий узел. Класс [VirtualMachineClass](/modules/virtualization/cr.html#virtualmachineclass) ограничивает выбор узлами, процессоры которых соответствуют классу. Если в этом списке остаётся только текущий узел, миграция невозможна при любой нехватке ресурсов, и остаётся освободить сам узел, перенеся с него другие машины, либо назначить машине класс с более широким выбором узлов.
 
@@ -102,7 +102,7 @@ spec:
 Порядок восстановления на примере кластера из трёх узлов `master`, `workerA` и `workerB`, где Fencing включён [на обоих worker-узлах](../../../glossary.html#worker-node), а ВМ `linux-vm` запущена на `workerA`:
 
 1. Узел `workerA` отказывает, например из-за потери питания или сети.
-1. Механизм [fencing](./fencing.html) останавливает `workerA` и устанавливает на него taint `node.kubernetes.io/out-of-service`. Время зависит от режима fencing группы узлов.
+1. Механизм [fencing](./fencing.html) останавливает `workerA` и устанавливает на него taint `node.kubernetes.io/out-of-service`. Время зависит от режима fencing [группы узлов](../../../glossary.html#node-group).
 1. Fencing-controller удаляет поды `workerA`, включая под ВМ `linux-vm`, и ждёт отключения томов узла.
 1. ВМ `linux-vm` запускается на другом подходящем узле, в примере это `workerB`.
 

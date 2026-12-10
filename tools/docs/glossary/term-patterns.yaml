@@ -110,6 +110,10 @@ terms:
   fencing:
     en: ['fencing']
     ru: ['fencing']
+  watchdog:
+    paths: ['admin/configuration/high-reliability-and-availability', 'architecture/cluster-and-infrastructure']
+    en: ['watchdog( timers?)?']
+    ru: ['watchdog(-таймер\w{0,3})?']
   frontend-node:
     en: ['front-?end nodes?']
     ru: ['frontend-уз(ел|л\w{1,3})']
@@ -485,6 +489,25 @@ terms:
   alert-severity:
     en: ['alert severity', 'severity of (an |the )?alert']
     ru: ['критичност\w{1,2} алерт\w{1,3}']
+  alerting-rule:
+    paths: ['user/monitoring', 'architecture/observability', 'user/web/ALERTMANAGER']
+    en: ['alerting rules?']
+    ru: ['триггер(а|у|ом|е|ы|ов|ам|ами|ах)?']
+  recording-rule:
+    paths: ['user/monitoring', 'architecture/observability', 'user/web/ALERTMANAGER']
+    en: ['recording rules?']
+    ru: ['производн\w{2,3} метрик\w{0,3}']
+  monitoring-rule-group:
+    paths: ['user/monitoring', 'architecture/observability', 'user/web/ALERTMANAGER']
+    en: ['rule groups?', 'alerting and recording rule groups?']
+    ru: ['групп\w{1,3} правил', 'групп\w{1,3} триггеров и метрик']
+  alert-notification-policy:
+    en: ['notification polic(y|ies)']
+    ru: ['политик\w{1,3} уведомлений']
+  alert-silence:
+    paths: ['user/monitoring', 'architecture/observability', 'user/web/ALERTMANAGER']
+    en: ['notification silences?']
+    ru: ['отключени\w{1,2} уведомлений']
   availability-probe:
     en: ['availability probes?']
     ru: ['проб\w{1,3} доступности']

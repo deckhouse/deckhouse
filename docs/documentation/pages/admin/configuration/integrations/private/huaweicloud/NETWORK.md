@@ -6,7 +6,7 @@ lang: en
 
 ## Security groups
 
-The `internalNetworkSecurity` parameter for the [Standard](/modules/cloud-provider-huaweicloud/cluster_configuration.html#huaweicloudclusterconfiguration-standard-internalnetworksecurity) and [VpcPeering](/modules/cloud-provider-huaweicloud/cluster_configuration.html#huaweicloudclusterconfiguration-vpcpeering-internalnetworksecurity) layouts (default `true`) enables the creation of a security group (SecurityGroup) when a cluster is created. Deckhouse Platform creates the group named after the cluster prefix and assigns it to the nodes.
+The `internalNetworkSecurity` parameter for the [Standard](/modules/cloud-provider-huaweicloud/cluster_configuration.html#huaweicloudclusterconfiguration-standard-internalnetworksecurity) and [VpcPeering](/modules/cloud-provider-huaweicloud/cluster_configuration.html#huaweicloudclusterconfiguration-vpcpeering-internalnetworksecurity) [layouts](../../../../glossary.html#layout) (default `true`) enables the creation of a security group (SecurityGroup) when a cluster is created. Deckhouse Platform creates the group named after the cluster prefix and assigns it to the nodes.
 
 The following inbound rules will be created:
 

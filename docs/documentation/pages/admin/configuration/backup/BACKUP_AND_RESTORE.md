@@ -356,7 +356,7 @@ Deckhouse Platform licensing keeps the cluster key and the registration counter 
 - Secret `d8-system/cluster-key` holds the cluster key.
 - ConfigMap `d8-system/license-registration` holds the counter of cluster data files. The customer portal accepts a cluster data file only if its number is greater than the numbers of the files uploaded before.
 
-A license key is issued for the cluster UUID, the one in the ConfigMap `kube-system/d8-cluster-uuid`, and can also be bound to the cluster key.
+A [license key](../../../glossary.html#license-key) is issued for the cluster UUID, the one in the ConfigMap `kube-system/d8-cluster-uuid`, and can also be bound to the cluster key.
 
 If the cluster has these objects, include both of them in its backups. An [etcd backup](#backing-up-etcd) contains them. To save them separately, run:
 
@@ -378,7 +378,7 @@ Only Deckhouse Platform and `system:sudouser` may change the two objects, so a b
    d8 k --as=system:sudouser apply --server-side --force-conflicts -f license-registration.yaml -f cluster-key.yaml
    ```
 
-Deckhouse Platform picks up the restored key within an hour. After that, the license keys issued for the cluster apply again: both the ones restored from the backup and the ones uploaded again in the Deckhouse web UI section "Licensing". To list the records that are still rejected as issued for another cluster key, run:
+Deckhouse Platform picks up the restored key within an hour. After that, the license keys issued for the cluster apply again: both the ones restored from the backup and the ones uploaded again in the [Deckhouse web UI](../../../glossary.html#web-ui) section "Licensing". To list the records that are still rejected as issued for another cluster key, run:
 
 ```shell
 d8 k get clusterlicenses -o jsonpath='{range .items[*]}{range .status.records[?(@.reason=="ClusterKeyMismatch")]}{.id}: {.message}{"\n"}{end}{range .status.records[?(@.reason=="ClusterKeyMissing")]}{.id}: {.message}{"\n"}{end}{end}'

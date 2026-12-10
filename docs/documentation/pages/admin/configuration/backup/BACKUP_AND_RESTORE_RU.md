@@ -195,7 +195,7 @@ lang: ru
   
 - Получившийся исполняемый файл `build/auger`, а также файл резервной копии etcd загрузите на [master-узел](../../../glossary.html#master-node), с которого будут выполняться дальнейшие действия.
 
-- Если кластер работал в редакции Deckhouse Platform Core или Ultimate, часть значений объектов в etcd может быть сжата алгоритмом zstd (такое значение начинается с `k8s:cmp:zstd:v1:`). Для их восстановления на master-узле дополнительно потребуется утилита `zstd`.
+- Если кластер работал в [редакции](../../../glossary.html#edition) Deckhouse Platform Core или Ultimate, часть значений объектов в etcd может быть сжата алгоритмом zstd (такое значение начинается с `k8s:cmp:zstd:v1:`). Для их восстановления на master-узле дополнительно потребуется утилита `zstd`.
 
 - Этот способ не подходит для зашифрованных значений следующих объектов:
   - Secret — при включённом [параметре `apiserver.encryptionEnabled`](/modules/control-plane-manager/configuration.html#parameters-apiserver-encryptionenabled) модуля `control-plane-manager`;
@@ -360,7 +360,7 @@ lang: ru
 - Secret `d8-system/cluster-key` содержит ключ кластера.
 - ConfigMap `d8-system/license-registration` содержит счётчик файлов данных кластера. Личный кабинет принимает файл данных кластера, только если его номер больше номеров загруженных ранее файлов.
 
-Лицензионный ключ выпускается для UUID кластера из ConfigMap `kube-system/d8-cluster-uuid` и может быть дополнительно привязан к ключу кластера.
+[Лицензионный ключ](../../../glossary.html#license-key) выпускается для UUID кластера из ConfigMap `kube-system/d8-cluster-uuid` и может быть дополнительно привязан к ключу кластера.
 
 Если в кластере есть эти объекты, включайте оба в его резервные копии. [Резервная копия etcd](#резервное-копирование-etcd) их содержит. Чтобы сохранить их отдельно, выполните:
 
@@ -382,7 +382,7 @@ d8 k -n d8-system get secret cluster-key -o yaml > cluster-key.yaml
    d8 k --as=system:sudouser apply --server-side --force-conflicts -f license-registration.yaml -f cluster-key.yaml
    ```
 
-Deckhouse Platform подхватывает восстановленный ключ в течение часа. После этого лицензионные ключи, выпущенные для кластера, снова действуют: и восстановленные из резервной копии, и заново загруженные в разделе «Лицензирование» веб-интерфейса Deckhouse. Чтобы вывести записи, которые всё ещё отклонены как выпущенные под другой ключ кластера, выполните:
+Deckhouse Platform подхватывает восстановленный ключ в течение часа. После этого лицензионные ключи, выпущенные для кластера, снова действуют: и восстановленные из резервной копии, и заново загруженные в разделе «Лицензирование» [веб-интерфейса Deckhouse](../../../glossary.html#web-ui). Чтобы вывести записи, которые всё ещё отклонены как выпущенные под другой ключ кластера, выполните:
 
 ```shell
 d8 k get clusterlicenses -o jsonpath='{range .items[*]}{range .status.records[?(@.reason=="ClusterKeyMismatch")]}{.id}: {.message}{"\n"}{end}{range .status.records[?(@.reason=="ClusterKeyMissing")]}{.id}: {.message}{"\n"}{end}{end}'

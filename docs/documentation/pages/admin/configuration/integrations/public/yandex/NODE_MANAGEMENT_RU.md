@@ -66,7 +66,7 @@ Deckhouse Platform позволяет подключать существующ�
 
 ## Замена образа ОС
 
-Параметр [`imageID`](/modules/cloud-provider-yandex/cr.html#yandexinstanceclass-v1-spec-imageid) ресурса YandexInstanceClass задаёт образ узлов типа `CloudEphemeral`. При [настройке провайдера через ModuleConfig](../../../../faq.html#как-мигрировать-облачный-провайдер-на-конфигурацию-через-modulec) этот параметр также задаёт образ узлов типа `CloudPermanent` и master-узлов.
+Параметр [`imageID`](/modules/cloud-provider-yandex/cr.html#yandexinstanceclass-v1-spec-imageid) ресурса YandexInstanceClass задаёт образ узлов типа `CloudEphemeral`. При [настройке провайдера через ModuleConfig](../../../../faq.html#как-мигрировать-облачный-провайдер-на-конфигурацию-через-modulec) этот параметр также задаёт образ узлов типа `CloudPermanent` и [master-узлов](../../../../glossary.html#master-node).
 
 При настройке через YandexClusterConfiguration образ узлов типа `CloudPermanent` и master-узлов задаётся параметром `imageID` в секциях `nodeGroups[].instanceClass` и `masterNodeGroup.instanceClass` соответственно.
 

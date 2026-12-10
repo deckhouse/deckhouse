@@ -86,7 +86,7 @@ description: Архитектура модуля node-manager для CloudEpheme
 
 1. Файлы на узлах:
 
-   * `/dev/watchdog` — отправляет сигнал в Watchdog для сброса сторожевого таймера.
+   * `/dev/watchdog` — отправляет сигнал в [Watchdog](../../../glossary.html#watchdog) для сброса сторожевого таймера.
 
 {% alert level="info" %}
 Модуль взаимодействует с модулем `cloud-provider` через kube-apiserver, используя секрет `kube-system/d8-node-manager-cloud-provider`, для получения всех необходимых настроек подключения к облаку и создания CloudEphemeral-узлов. Также `cloud-provider` предоставляет модулю `node-manager` шаблоны для создания кастомных ресурсов Cluster API, специфичных для определенных провайдеров.

@@ -52,4 +52,4 @@ Taint `aws-node-termination-handler/spot-itn` обозначает уведом�
 
 ## Замена образа ОС
 
-Образ ОС узлов задаётся параметром [`ami`](/modules/cloud-provider-aws/cr.html#awsinstanceclass-v1-spec-ami) ресурса AWSInstanceClass для узлов типа `CloudEphemeral` и в секции `instanceClass` ресурса AWSClusterConfiguration для узлов типа `CloudPermanent` и master-узлов. Чтобы перевести узлы кластера на новый образ, выполните шаги из раздела [«Как заменить образ ОС в облачном кластере?»](../../../../faq.html#как-заменить-образ-ос-в-облачном-кластере).
+Образ ОС узлов задаётся параметром [`ami`](/modules/cloud-provider-aws/cr.html#awsinstanceclass-v1-spec-ami) ресурса AWSInstanceClass для узлов типа `CloudEphemeral` и в секции `instanceClass` ресурса AWSClusterConfiguration для узлов типа `CloudPermanent` и [master-узлов](../../../../glossary.html#master-node). Чтобы перевести узлы кластера на новый образ, выполните шаги из раздела [«Как заменить образ ОС в облачном кластере?»](../../../../faq.html#как-заменить-образ-ос-в-облачном-кластере).

@@ -137,7 +137,7 @@ Consider the following limitations when configuring nodes:
 - A Deckhouse Engine node cannot be configured with the NodeGroupConfiguration resource: everything the node needs
   is set via NodeConfig.
 - The `systemType: DeckhouseEngine` parameter cannot be removed from a group or replaced with `GenericOS`. A group
-  can become `DeckhouseEngine` only while it has no nodes configured by bashible.
+  can become `DeckhouseEngine` only while it has no nodes configured by [bashible](../../../../glossary.html#bashible).
 
 ## Example of a system NodeGroup
 

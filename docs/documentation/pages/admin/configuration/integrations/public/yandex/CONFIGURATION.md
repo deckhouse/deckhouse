@@ -35,7 +35,7 @@ If the module settings had the `storageClass.default` parameter, set the default
 
 ### Configuration example
 
-Below is a minimal configuration of a cluster with the Standard [layout](../../../../glossary.html#layout), one master node, and one group of worker nodes:
+Below is a minimal configuration of a cluster with the Standard [layout](../../../../glossary.html#layout), one master node, and one group of [worker nodes](../../../../glossary.html#worker-node):
 
 ```yaml
 apiVersion: deckhouse.io/v1alpha1

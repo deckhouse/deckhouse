@@ -36,7 +36,7 @@ When the [`disableDefaultSecurityGroup: false`](/modules/cloud-provider-aws/clus
 - `<CLUSTER_PREFIX>-loadbalancer`, used by load balancers:
   - Allows any incoming traffic from the CIDRs listed in [`publicNetworkAllowList`](/modules/cloud-provider-aws/cluster_configuration.html#awsclusterconfiguration-publicnetworkallowlist).
   - Allows any outgoing traffic to the `<CLUSTER_PREFIX>-node` group.
-- `<CLUSTER_PREFIX>-ssh-accessible`, created if [`sshAllowList`](/modules/cloud-provider-aws/cluster_configuration.html#awsclusterconfiguration-sshallowlist) is set. It allows incoming traffic over the TCP protocol on port `22` from the listed CIDRs (default `0.0.0.0/0`). It is assigned to [master nodes](../../../../glossary.html#master-node) or to the bastion host in the WithNAT layout.
+- `<CLUSTER_PREFIX>-ssh-accessible`, created if [`sshAllowList`](/modules/cloud-provider-aws/cluster_configuration.html#awsclusterconfiguration-sshallowlist) is set. It allows incoming traffic over the TCP protocol on port `22` from the listed CIDRs (default `0.0.0.0/0`). It is assigned to [master nodes](../../../../glossary.html#master-node) or to the [bastion host](../../../../glossary.html#bastion-host) in the WithNAT [layout](../../../../glossary.html#layout).
 
 In addition to the default groups, you can attach custom security groups created in the cloud beforehand.
 

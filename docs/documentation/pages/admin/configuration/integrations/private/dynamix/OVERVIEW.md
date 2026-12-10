@@ -11,9 +11,9 @@ Integration features:
 - Managing Dynamix resources:
   - updates virtual machine and Kubernetes node metadata and removes from Kubernetes nodes that no longer exist in Dynamix;
   - creates load balancers for Services of the LoadBalancer type.
-- Provisioning disks via the Dynamix CSI driver (`dynamix.deckhouse.io`) so that PersistentVolumes can be requested from the cluster.
-- Provisioning CloudPermanent nodes using the [Terraform/OpenTofu provider](../../../../architecture/cluster-and-infrastructure/cloud-providers/cloud-provider-dynamix.html#module-interactions) `terraform-provider-decort`.
-- Provisioning CloudEphemeral nodes via Cluster API (CAPI).
+- Provisioning disks via the Dynamix [CSI driver](../../../../glossary.html#csi-driver) (`dynamix.deckhouse.io`) so that PersistentVolumes can be requested from the cluster.
+- Provisioning [CloudPermanent nodes](../../../../glossary.html#cloud-permanent-node) using the [Terraform/OpenTofu provider](../../../../architecture/cluster-and-infrastructure/cloud-providers/cloud-provider-dynamix.html#module-interactions) `terraform-provider-decort`.
+- Provisioning [CloudEphemeral nodes](../../../../glossary.html#cloud-ephemeral-node) via Cluster API (CAPI).
 - Enabling CNI for new clusters automatically. By default, [`cni-cilium`](/modules/cni-cilium/) is used.
 
 {% alert level="info" %}

@@ -70,7 +70,7 @@ description: Архитектура модуля node-manager для CloudStatic
 
 1. Файлы на узлах:
 
-   * `/dev/watchdog` — отправляет сигнал в Watchdog для сброса сторожевого таймера.
+   * `/dev/watchdog` — отправляет сигнал в [Watchdog](../../../glossary.html#watchdog) для сброса сторожевого таймера.
 
 1. Инфраструктура:
 

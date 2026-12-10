@@ -4,13 +4,13 @@ permalink: en/installing/deckhouse-engine.html
 description: Install a Deckhouse Platform cluster with three Deckhouse Engine master nodes and add a worker node on bare metal.
 ---
 
-Using the information on this page, you can install Deckhouse Platform on machines running [Deckhouse Engine](../architecture/cluster-and-infrastructure/node-management/deckhouse-engine.html). In the following example, you will be installing a cluster of three master nodes and one worker node.
+Using the information on this page, you can install Deckhouse Platform on machines running [Deckhouse Engine](../architecture/cluster-and-infrastructure/node-management/deckhouse-engine.html). In the following example, you will be installing a cluster of three [master nodes](../glossary.html#master-node) and one [worker node](../glossary.html#worker-node).
 
 ## Before you begin
 
 Prepare four x86-64 machines that boot via Unified Extensible Firmware Interface (UEFI). The Legacy BIOS boot is not supported.
 
-Each machine needs a blank system disk of at least 20 GiB. The installer formats the selected disks.
+Each machine needs a blank system disk of at least 20 GiB. The [installer](../glossary.html#installer) formats the selected disks.
 
 To place etcd on a separate disk as in this example, provide an extra blank disk of at least 10 GiB on each master node. On a single-disk master node, etcd uses the `DATA` partition.
 
@@ -24,9 +24,9 @@ Install Docker and `jq` on the installer host.
 
 ## Preparing the machines
 
-Run the Deckhouse Platform installer for your chosen edition. See the [edition comparison](../reference/revision-comparison.html) for details.
+Run the Deckhouse Platform installer for your chosen [edition](../glossary.html#edition). See the [edition comparison](../reference/revision-comparison.html) for details.
 
-1. Get the digest of the image containing the installation ISO. Use the installer image for the edition and release channel you plan to install:
+1. Get the digest of the image containing the installation ISO. Use the installer image for the edition and [release channel](../glossary.html#release-channel) you plan to install:
 
    ```shell
    docker run --rm --pull=always 'registry.deckhouse.io/deckhouse/<EDITION>/install:<CHANNEL>' \
@@ -149,7 +149,7 @@ spec:
 
 {% endofftopic %}
 
-If you omit `diskSelector`, the installer selects the system disk by size (`size: ">=20Gi"`).
+If you omit `diskSelector`, the [installer](../glossary.html#installer) selects the system disk by size (`size: ">=20Gi"`).
 
 1. Create the directory for installation logs and kubeconfig, then start the installer container:
 
@@ -172,7 +172,7 @@ If you omit `diskSelector`, the installer selects the system disk by size (`size
 
    The installer connects to Deckhouse Engine on port `50000`. Leave the SSH connection parameters unset.
 
-After installation, the installer retrieves the kubeconfig file from the master node and prints its path in the installation log. Use this file to connect to the Kubernetes API.
+After installation, the installer retrieves the kubeconfig file from the [master node](../glossary.html#master-node) and prints its path in the installation log. Use this file to connect to the Kubernetes API.
 
 {% alert level="warning" %}
 Deckhouse Engine master nodes require an upstream image registry during installation. For an air-gapped installation, use the [`registry` module](/modules/registry/) in `Managed` mode with an image registry inside your network, populated with `d8 mirror push`. The `Local` mode uses an installation bundle and does not support this scenario.
@@ -213,4 +213,4 @@ In the `worker` NodeGroup, set [`nodeType: Static`](/modules/node-manager/cr.htm
    d8 k get nodeconfigs.internal.deckhouse.io
    ```
 
-The `d8 node add` command requires permission to read `nodeconfigtemplates` and network access to TCP port `50000` on the machine from the host or bastion used to add it. The [subsystem role `d8:subsystem:cluster:manager`](../admin/configuration/access/authorization/rbac-experimental.html#system-and-subsystem-roles) grants this read permission through the `d8:system-capability:node-manager:edit` capability. Add machines from a trusted network because the installer accepts configuration on this port without authenticating the sender.
+The `d8 node add` command requires permission to read `nodeconfigtemplates` and network access to TCP port `50000` on the machine from the host or bastion used to add it. The [subsystem role `d8:subsystem:cluster:manager`](../admin/configuration/access/authorization/rbac-experimental.html#system-and-subsystem-roles) grants this read permission through the `d8:system-capability:node-manager:edit` capability. Add machines from a trusted network because the [installer](../glossary.html#installer) accepts configuration on this port without authenticating the sender.

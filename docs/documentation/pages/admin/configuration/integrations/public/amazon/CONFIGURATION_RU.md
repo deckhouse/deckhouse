@@ -8,11 +8,11 @@ lang: ru
 
 [Ресурс AWSClusterConfiguration](/modules/cloud-provider-aws/cluster_configuration.html#awsclusterconfiguration) описывает параметры кластера и используется Deckhouse Platform для:
 
-- задания схемы размещения и сетевых CIDR;
+- задания [схемы размещения](../../../../glossary.html#layout) и сетевых CIDR;
 - конфигурации master- и рабочих узлов;
 - указания параметров подключения к AWS API (ключи доступа, регион);
 - назначения общих и специфичных тегов;
-- описания настроек bastion-хоста (в схеме WithNAT).
+- описания настроек [bastion-хоста](../../../../glossary.html#bastion-host) (в схеме WithNAT).
 
 Обязательные поля:
 

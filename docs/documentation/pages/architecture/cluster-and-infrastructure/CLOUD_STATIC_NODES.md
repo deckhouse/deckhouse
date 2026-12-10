@@ -69,7 +69,7 @@ The module interacts with the following components:
 
 1. Node filesystem:
 
-   * `/dev/watchdog`: Sends signals to reset the Watchdog timer.
+   * `/dev/watchdog`: Sends signals to reset the [Watchdog timer](../../../glossary.html#watchdog).
 
 1. Infrastructure:
 

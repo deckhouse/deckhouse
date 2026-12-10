@@ -138,7 +138,7 @@ DP может работать как с bare-metal, так и с [облачн�
 
 - узел Deckhouse Engine нельзя настроить ресурсом NodeGroupConfiguration — все настройки задаются через NodeConfig;
 - параметр `systemType: DeckhouseEngine` нельзя снять с группы или заменить на `GenericOS`. Группа
-  может стать `DeckhouseEngine`, только пока в ней нет узлов, настроенных bashible.
+  может стать `DeckhouseEngine`, только пока в ней нет узлов, настроенных [bashible](../../../../glossary.html#bashible).
 
 ## Пример системной NodeGroup
 

@@ -44,12 +44,12 @@ spec:
 
 ## Configuration
 
-The zVirt cloud provider parameters are set in four resources:
+The zVirt [cloud provider](../../../../glossary.html#cloud-provider) parameters are set in four resources:
 
 - The [ModuleConfig](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#moduleconfig) of the [`cloud-provider-zvirt`](/modules/cloud-provider-zvirt/) module sets the [layout](#layouts), the zVirt API connection parameters, and the zVirt cluster to create virtual machines in.
 - The `d8-credentials` Secret in the `d8-cloud-provider-zvirt` namespace stores the zVirt user login and password in the format covered in the ["Credentials Secret"](authorization.html#credentials-secret) section.
 - [ZvirtInstanceClass](/modules/cloud-provider-zvirt/cr.html#zvirtinstanceclass) describes the virtual machine parameters.
-- [NodeGroup](/modules/node-manager/cr.html#nodegroup) describes the node groups and references the instance class. Master nodes are described by the `master` node group with the [`CloudPermanent`](../../../../architecture/cluster-and-infrastructure/node-management/cloud-permanent-nodes.html) type.
+- [NodeGroup](/modules/node-manager/cr.html#nodegroup) describes the [node groups](../../../../glossary.html#node-group) and references the [instance class](../../../../glossary.html#instance-class). [Master nodes](../../../../glossary.html#master-node) are described by the `master` node group with the [`CloudPermanent`](../../../../architecture/cluster-and-infrastructure/node-management/cloud-permanent-nodes.html) type.
 
 To change the provider settings in a running cluster, edit the ModuleConfig:
 
@@ -57,7 +57,7 @@ To change the provider settings in a running cluster, edit the ModuleConfig:
 d8 k edit mc cloud-provider-zvirt
 ```
 
-To apply the changes to the master nodes and the nodes of CloudPermanent groups, run the following command:
+To apply the changes to the master nodes and the nodes of [CloudPermanent](../../../../glossary.html#cloud-permanent-node) groups, run the following command:
 
 ```shell
 dhctl converge
@@ -65,7 +65,7 @@ dhctl converge
 
 ### Configuration example
 
-Below is a minimal configuration of a cluster with the Standard layout, one master node, and one group of worker nodes:
+Below is a minimal configuration of a cluster with the Standard layout, one master node, and one group of [worker nodes](../../../../glossary.html#worker-node):
 
 ```yaml
 apiVersion: deckhouse.io/v1alpha1

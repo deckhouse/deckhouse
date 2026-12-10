@@ -19,7 +19,7 @@ There are two operating system types on the Deckhouse Platform nodes: a general-
 
 | Feature | General-purpose OS (`GenericOS`) | Deckhouse Engine (`DeckhouseEngine`) |
 |---|---|---|
-| Node configuration | Sequential execution of bashible steps on the node | The `nodelet` agent applying configuration from the NodeConfig |
+| Node configuration | Sequential execution of [bashible](../../../glossary.html#bashible) steps on the node | The `nodelet` agent applying configuration from the NodeConfig |
 | Root file system | Mutable, contains distribution packages | Read-only EROFS image with dm-verity verification |
 | Kubernetes components | Packages from registry-packages | Signed system extensions (systemd-sysext) |
 | Update | Package updates | Replacement of the root file system image with an optional rollback |
@@ -46,7 +46,7 @@ at the next check.
 
 ## Disk
 
-The installer partitions the system disk. The partition sizes depend on whether the node boots from the ISO or a prebuilt qcow2 disk:
+The [installer](../../../glossary.html#installer) partitions the system disk. The partition sizes depend on whether the node boots from the ISO or a prebuilt qcow2 disk:
 
 | Partition | ISO installation | qcow2 disk | Purpose |
 |---|---|---|---|
@@ -56,7 +56,7 @@ The installer partitions the system disk. The partition sizes depend on whether 
 
 On the first boot from a qcow2 disk, `DATA` expands to fill the remaining space.
 
-Additional disks, for example a separate etcd disk on a master node, are attached with the
+Additional disks, for example a separate etcd disk on a [master node](../../../glossary.html#master-node), are attached with the
 `spec.storage.mounts` parameter of the NodeConfig resource.
 
 ## Writable directories
@@ -85,8 +85,8 @@ The cluster defines which extensions the node needs in NodeConfig.
 Each node stores its configuration in a NodeConfig document. The source depends on how the node is added:
 
 - for the first master nodes, `dhctl bootstrap` writes it;
-- for static nodes after the cluster is installed, the `node` plugin for Deckhouse CLI writes it;
-- for cloud nodes, the cloud provider writes it via cloud-init.
+- for [static nodes](../../../glossary.html#static-node) after the cluster is installed, the `node` plugin for [Deckhouse CLI](../../../glossary.html#deckhouse-cli) writes it;
+- for cloud nodes, the [cloud provider](../../../glossary.html#cloud-provider) writes it via cloud-init.
 
 After that, the cluster maintains the node's NodeConfig: the `node-controller` component of the `node-manager` module
 recalculates it when NodeGroup and cluster parameters change. The machine part of the document

@@ -51,4 +51,4 @@ How to create such nodes and how they behave is described in ["How to create pre
 
 ## Replacing the OS image
 
-The OS image of the nodes is set by the [`image`](/modules/cloud-provider-gcp/cr.html#gcpinstanceclass-v1-spec-image) parameter of the GCPInstanceClass resource for `CloudEphemeral` nodes and in the `instanceClass` section of the GCPClusterConfiguration resource for `CloudPermanent` nodes and master nodes. To move the cluster nodes to a new image, follow the steps from ["How do I replace the OS image in a cloud cluster?"](../../../../faq.html#how-do-i-replace-the-os-image-in-a-cloud-cluster).
+The OS image of the nodes is set by the [`image`](/modules/cloud-provider-gcp/cr.html#gcpinstanceclass-v1-spec-image) parameter of the GCPInstanceClass resource for `CloudEphemeral` nodes and in the `instanceClass` section of the GCPClusterConfiguration resource for `CloudPermanent` nodes and [master nodes](../../../../glossary.html#master-node). To move the cluster nodes to a new image, follow the steps from ["How do I replace the OS image in a cloud cluster?"](../../../../faq.html#how-do-i-replace-the-os-image-in-a-cloud-cluster).

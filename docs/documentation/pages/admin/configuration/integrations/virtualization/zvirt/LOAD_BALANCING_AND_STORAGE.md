@@ -5,7 +5,7 @@ permalink: en/admin/integrations/virtualization/zvirt/load-balancing-and-storage
 
 ## Storage
 
-The [`cloud-provider-zvirt`](/modules/cloud-provider-zvirt/) module provisions zVirt disks for cluster volumes via the `csi.ovirt.org` CSI driver. Volumes are requested with standard PersistentVolumeClaim resources using the StorageClasses the module creates.
+The [`cloud-provider-zvirt`](/modules/cloud-provider-zvirt/) module provisions zVirt disks for cluster volumes via the `csi.ovirt.org` [CSI driver](../../../../glossary.html#csi-driver). Volumes are requested with standard PersistentVolumeClaim resources using the StorageClasses the module creates.
 
 ### StorageClasses for storage domains
 
@@ -47,7 +47,7 @@ To disable disk provisioning in the cluster, set the [`storage.disabled`](/modul
 
 The root disk of a virtual machine is created when the template is cloned, and then it is resized to the value of the [`rootDiskSizeGb`](/modules/cloud-provider-zvirt/cr.html#zvirtinstanceclass-v1-spec-rootdisksizegb) parameter of the ZvirtInstanceClass resource.
 
-On master nodes, a separate disk is created for etcd. Its size is set with the [`etcdDiskSizeGb`](/modules/cloud-provider-zvirt/cr.html#zvirtinstanceclass-v1-spec-etcddisksizegb) parameter, and the storage domain is set with the [`storageDomainID`](/modules/cloud-provider-zvirt/cr.html#zvirtinstanceclass-v1-spec-storagedomainid) parameter of the ZvirtInstanceClass resource of the `master` group. The storage domain must be available in the zVirt cluster set with the [`clusterID`](/modules/cloud-provider-zvirt/configuration.html#parameters-provider-parameters-clusterid) parameter.
+On [master nodes](../../../../glossary.html#master-node), a separate disk is created for etcd. Its size is set with the [`etcdDiskSizeGb`](/modules/cloud-provider-zvirt/cr.html#zvirtinstanceclass-v1-spec-etcddisksizegb) parameter, and the storage domain is set with the [`storageDomainID`](/modules/cloud-provider-zvirt/cr.html#zvirtinstanceclass-v1-spec-storagedomainid) parameter of the ZvirtInstanceClass resource of the `master` group. The storage domain must be available in the zVirt cluster set with the [`clusterID`](/modules/cloud-provider-zvirt/configuration.html#parameters-provider-parameters-clusterid) parameter.
 
 ## Load balancing
 

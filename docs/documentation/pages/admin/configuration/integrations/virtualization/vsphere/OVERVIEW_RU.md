@@ -4,7 +4,7 @@ permalink: ru/admin/integrations/virtualization/vsphere/overview.html
 lang: ru
 ---
 
-Deckhouse Platform интегрируется с [VMware vSphere](https://www.vmware.com/products/vsphere.html) и заказывает в нём узлы кластера. Параметры виртуальных машин задаются в ресурсе [VsphereInstanceClass](/modules/cloud-provider-vsphere/cr.html#vsphereinstanceclass), который указывается в группе узлов [NodeGroup](/modules/node-manager/cr.html#nodegroup).
+Deckhouse Platform интегрируется с [VMware vSphere](https://www.vmware.com/products/vsphere.html) и заказывает в нём узлы кластера. Параметры виртуальных машин задаются в ресурсе [VsphereInstanceClass](/modules/cloud-provider-vsphere/cr.html#vsphereinstanceclass), который указывается в [группе узлов](../../../../glossary.html#node-group) [NodeGroup](/modules/node-manager/cr.html#nodegroup).
 
 Возможности интеграции:
 

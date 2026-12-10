@@ -298,7 +298,7 @@ If an incorrect address is specified in a StaticInstance, you need to [delete th
 A [StaticInstance](/modules/node-manager/cr.html#staticinstance) in the `Pending` state can be safely deleted without any issues.
 
 {% alert level="danger" %}
-Once the `node.deckhouse.io/allow-bootstrap: "false"` label is set, CAPS drains the node, cleans up the server and removes the node from the cluster. If the node stores volume data of `sds-local-volume`, `sds-replicated-volume` or `local-path-provisioner`, move the data off the node before you set the label, as described in [How do I take a node with volume data out of the cluster?](/modules/node-manager/faq.html#how-do-i-take-a-node-with-volume-data-out-of-the-cluster).
+Once the `node.deckhouse.io/allow-bootstrap: "false"` label is set, [CAPS](../../../../glossary.html#caps) drains the node, cleans up the server and removes the node from the cluster. If the node stores volume data of `sds-local-volume`, `sds-replicated-volume` or `local-path-provisioner`, move the data off the node before you set the label, as described in [How do I take a node with volume data out of the cluster?](/modules/node-manager/faq.html#how-do-i-take-a-node-with-volume-data-out-of-the-cluster).
 {% endalert %}
 
 To delete a StaticInstance that is in any state other than `Pending` (`Running`, `Cleaning`, `Bootstrapping`), follow these steps:

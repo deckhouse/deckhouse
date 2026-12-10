@@ -44,12 +44,12 @@ spec:
 
 ## Конфигурация
 
-Параметры облачного провайдера zVirt задаются в четырёх ресурсах:
+Параметры [облачного провайдера](../../../../glossary.html#cloud-provider) zVirt задаются в четырёх ресурсах:
 
 - [ModuleConfig](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#moduleconfig) модуля [`cloud-provider-zvirt`](/modules/cloud-provider-zvirt/) задаёт [схему размещения](#схемы-размещения), параметры подключения к API zVirt и кластер zVirt, в котором создаются виртуальные машины;
 - секрет `d8-credentials` в неймспейсе `d8-cloud-provider-zvirt` хранит логин и пароль пользователя zVirt в формате, описанном [в разделе «Секрет с учётными данными»](authorization.html#секрет-с-учётными-данными);
 - [ZvirtInstanceClass](/modules/cloud-provider-zvirt/cr.html#zvirtinstanceclass) описывает параметры виртуальных машин;
-- [NodeGroup](/modules/node-manager/cr.html#nodegroup) описывает группы узлов и ссылается на инстанс-класс. Master-узлы описываются группой узлов `master` с типом [`CloudPermanent`](../../../../architecture/cluster-and-infrastructure/node-management/cloud-permanent-nodes.html).
+- [NodeGroup](/modules/node-manager/cr.html#nodegroup) описывает [группы узлов](../../../../glossary.html#node-group) и ссылается на [инстанс-класс](../../../../glossary.html#instance-class). [Master-узлы](../../../../glossary.html#master-node) описываются группой узлов `master` с типом [`CloudPermanent`](../../../../architecture/cluster-and-infrastructure/node-management/cloud-permanent-nodes.html).
 
 Чтобы изменить настройки провайдера в работающем кластере, отредактируйте ModuleConfig:
 

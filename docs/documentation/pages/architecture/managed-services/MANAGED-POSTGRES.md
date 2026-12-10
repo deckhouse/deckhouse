@@ -51,7 +51,7 @@ The module consists of the following components:
 
      * Cluster: Defines a PostgreSQL cluster.
      * Pooler: Defines connection pool settings.
-     * FailoverQuorum: It is used to display a quorum status of PostgreSQL cluster replicas in high-availability configuration.
+     * FailoverQuorum: It is used to display a [quorum](../../glossary.html#quorum) status of PostgreSQL cluster replicas in high-availability configuration.
      * Database: Defines a logical database.
      * Backup: Defines a PostgreSQL instance backup.
      * ScheduledBackup: Defines a PostgreSQL scheduled backup settings.

@@ -37,7 +37,7 @@ You can downgrade only one minor version from the highest version ever used in t
    ```
 
    {% alert level="info" %}
-   The kubernetesVersion field in [ClusterConfiguration](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#clusterconfiguration), previously used to select the Kubernetes version, has been deprecated. Until the `settings.kubernetesVersion` parameter of the `control-plane-manager` module is set, this field determines the cluster's Kubernetes version. Once the parameter is set, its value is used instead. Do not change the Kubernetes version via ClusterConfiguration.
+   The kubernetesVersion field in [ClusterConfiguration](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#clusterconfiguration), previously used to select the Kubernetes version, has been deprecated. Until the `settings.kubernetesVersion` parameter of the `control-plane-manager` module is set, this field determines the cluster's Kubernetes version. Once the parameter is set, its value is used instead. Do not change the Kubernetes version via [ClusterConfiguration](../../../../glossary.html#cluster-configuration).
    {% endalert %}
 
 1. Save the changes.
@@ -87,7 +87,7 @@ d8 k get configmap d8-cluster-kubernetes -n kube-system -o yaml
 
 ### ConfigMap content examples
 
-The `data.spec` and `data.status` fields store YAML with the `spec` field (target version and update mode) and the `status` field (current state). Below are examples of the content for various situations.
+The `data.spec` and `data.status` fields store YAML with the `spec` field (target version and [update mode](../../../../glossary.html#update-mode)) and the `status` field (current state). Below are examples of the content for various situations.
 
 #### Cluster up to date (3 master nodes, 3 worker nodes)
 

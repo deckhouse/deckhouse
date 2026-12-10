@@ -56,7 +56,7 @@ spec:
 ресурса ModuleConfig модуля [`cloud-provider-yandex`](/modules/cloud-provider-yandex/) отдельно для каждой [группы узлов](../../../../glossary.html#node-group):
 
 - ключ — имя группы узлов;
-- значение — список идентификаторов подсетей Yandex Cloud для внешних сетевых интерфейсов узлов CloudPermanent. Подсеть каждого узла должна соответствовать его зоне.
+- значение — список идентификаторов подсетей Yandex Cloud для внешних сетевых интерфейсов [узлов CloudPermanent](../../../../glossary.html#cloud-permanent-node). Подсеть каждого узла должна соответствовать его зоне.
 
 Задайте этот параметр, если узлам CloudPermanent нужны дополнительные внешние сетевые интерфейсы.
 Если параметр не задан, [`externalIPAddresses`](/modules/cloud-provider-yandex/configuration.html#parameters-nodes-parameters-externalipaddresses) позволяет назначать публичные IP-адреса Yandex Cloud.
@@ -82,7 +82,7 @@ spec:
 
 Параметр [`externalIPAddresses`](/modules/cloud-provider-yandex/configuration.html#parameters-nodes-parameters-externalipaddresses) в секции `nodes.parameters` ресурса ModuleConfig модуля [`cloud-provider-yandex`](/modules/cloud-provider-yandex/) задаёт список внешних IP-адресов для каждой группы узлов CloudPermanent. Адрес из каждого элемента списка используется узлом с соответствующим индексом.
 
-Если необходимо подключаться к master-узлу напрямую по публичному IP-адресу, укажите для него параметры [`externalIPAddresses`](/modules/cloud-provider-yandex/configuration.html#parameters-nodes-parameters-externalipaddresses)
+Если необходимо подключаться к [master-узлу](../../../../glossary.html#master-node) напрямую по публичному IP-адресу, укажите для него параметры [`externalIPAddresses`](/modules/cloud-provider-yandex/configuration.html#parameters-nodes-parameters-externalipaddresses)
 и [`externalSubnetIDs`](/modules/cloud-provider-yandex/configuration.html#parameters-nodes-parameters-externalsubnetids)
 в секции `nodes.parameters` ресурса ModuleConfig модуля [`cloud-provider-yandex`](/modules/cloud-provider-yandex/). Учитывайте, что интерфейс из сети, указанной в `externalSubnetIDs`, будет использоваться как шлюз по умолчанию для узла.
 
@@ -266,7 +266,7 @@ spec:
 Для подключения к узлам, находящимся в приватных подсетях (например, при использовании [схемы размещения](../../../../glossary.html#layout) Standard или WithNATInstance),
 используется [bastion-хост](../../../../glossary.html#bastion-host), промежуточная машина с публичным IP-адресом, через которую выполняется SSH-доступ к узлам.
 
-NAT-инстанс не используется инсталлятором `dhctl` автоматически в качестве bastion-хоста или jump-хоста. Для установки кластера на master-узел должен быть SSH-доступ с машины, на которой запускается `dhctl`: напрямую или через bastion-хост.
+NAT-инстанс не используется инсталлятором `dhctl` автоматически в качестве bastion-хоста или jump-хоста. Для установки кластера на [master-узел](../../../../glossary.html#master-node) должен быть SSH-доступ с машины, на которой запускается `dhctl`: напрямую или через bastion-хост.
 
 Если master-узел недоступен напрямую, запускайте установку с параметрами `--ssh-bastion-host`, `--ssh-bastion-user` и, при необходимости, `--ssh-bastion-port`.
 

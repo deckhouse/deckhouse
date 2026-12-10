@@ -29,4 +29,4 @@ DP не поддерживает понижение версии (downgrade). П
 
 Порядок обновления Deckhouse Platform [в закрытом окружении](../../../glossary.html#private-environment) описан [в руководстве по обновлению в закрытом окружении](../../../guides/airgapped-update.html).
 
-[В изолированном кластере](../../../glossary.html#air-gapped-cluster) с одним master-узлом запуск подов внутрикластерного кеша может задержаться при обновлении Deckhouse Platform до нового релиза, который меняет образы самого кеша. Подробнее — в разделе [«Как обновляется кеш»](/modules/registry/latest/faq.html#как-обновляется-кеш) FAQ модуля `registry`.
+[В изолированном кластере](../../../glossary.html#air-gapped-cluster) с одним [master-узлом](../../../glossary.html#master-node) запуск подов [внутрикластерного кеша](../../../glossary.html#in-cluster-cache) может задержаться при обновлении Deckhouse Platform до нового релиза, который меняет образы самого кеша. Подробнее — в разделе [«Как обновляется кеш»](/modules/registry/latest/faq.html#как-обновляется-кеш) FAQ модуля `registry`.

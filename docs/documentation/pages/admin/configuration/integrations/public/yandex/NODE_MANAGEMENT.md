@@ -5,7 +5,7 @@ lang: en
 ---
 
 {% alert level="warning" %}
-CloudEphemeral node management is moving from Machine Controller Manager (MCM) to Cluster API (CAPI). Existing [NodeGroups](/modules/node-manager/cr.html#nodegroup) continue to use MCM, while new ones are created with CAPI by default. For migrating existing groups, see [How to migrate node groups to Cluster API (CAPI)](../../../../faq.html#how-to-migrate-node-groups-to-cluster-api-capi).
+[CloudEphemeral node](../../../../glossary.html#cloud-ephemeral-node) management is moving from Machine Controller Manager (MCM) to Cluster API (CAPI). Existing [NodeGroups](/modules/node-manager/cr.html#nodegroup) continue to use MCM, while new ones are created with CAPI by default. For migrating existing groups, see [How to migrate node groups to Cluster API (CAPI)](../../../../faq.html#how-to-migrate-node-groups-to-cluster-api-capi).
 {% endalert %}
 
 ## Applying changes
@@ -66,7 +66,7 @@ To manually connect a VM as a CloudStatic node, follow these steps:
 
 ## Replacing the OS image
 
-The [`imageID`](/modules/cloud-provider-yandex/cr.html#yandexinstanceclass-v1-spec-imageid) parameter of YandexInstanceClass defines the image for `CloudEphemeral` nodes. With a [ModuleConfig-based provider configuration](../../../../faq.html#how-to-migrate-a-cloud-provider-to-moduleconfig-based-configurat), this parameter also defines the image for `CloudPermanent` nodes and master nodes.
+The [`imageID`](/modules/cloud-provider-yandex/cr.html#yandexinstanceclass-v1-spec-imageid) parameter of YandexInstanceClass defines the image for `CloudEphemeral` nodes. With a [ModuleConfig-based provider configuration](../../../../faq.html#how-to-migrate-a-cloud-provider-to-moduleconfig-based-configurat), this parameter also defines the image for `CloudPermanent` nodes and [master nodes](../../../../glossary.html#master-node).
 
 With a YandexClusterConfiguration-based configuration, the image for `CloudPermanent` nodes and master nodes is set by `imageID` in `nodeGroups[].instanceClass` and `masterNodeGroup.instanceClass`, respectively.
 

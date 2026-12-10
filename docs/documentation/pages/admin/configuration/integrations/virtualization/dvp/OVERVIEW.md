@@ -8,9 +8,9 @@ Deckhouse Platform integrates with [built-in virtualization](../../../configurat
 Integration features:
 
 - Managing built-in virtualization resources, including updating virtual machine and cluster node metadata and removing from cluster nodes that no longer exist in built-in virtualization.
-- Provisioning disks via the built-in virtualization CSI driver (`csi.dvp.deckhouse.io`) so that PersistentVolumes can be requested from the cluster.
-- Provisioning base infrastructure and CloudPermanent nodes using the [Terraform/OpenTofu provider](../../../../architecture/cluster-and-infrastructure/cloud-providers/cloud-provider-dvp.html#module-interactions) `terraform-provider-kubernetes`.
-- Provisioning CloudEphemeral nodes via Cluster API (CAPI).
+- Provisioning disks via the built-in virtualization [CSI driver](../../../../glossary.html#csi-driver) (`csi.dvp.deckhouse.io`) so that PersistentVolumes can be requested from the cluster.
+- Provisioning base infrastructure and [CloudPermanent nodes](../../../../glossary.html#cloud-permanent-node) using the [Terraform/OpenTofu provider](../../../../architecture/cluster-and-infrastructure/cloud-providers/cloud-provider-dvp.html#module-interactions) `terraform-provider-kubernetes`.
+- Provisioning [CloudEphemeral nodes](../../../../glossary.html#cloud-ephemeral-node) via Cluster API (CAPI).
 - Enabling CNI in new clusters automatically. By default, [`cni-cilium`](/modules/cni-cilium/) is used.
 
 {% alert level="info" %}

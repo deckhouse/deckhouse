@@ -8,16 +8,16 @@ relatedLinks:
     url: vm-reliability.html#coldstandby
 ---
 
-The fencing mechanism protects the cluster from the effects of a lost connection between a node and the control plane. Fencing stops the unavailable node, and then Deckhouse Platform moves workloads off it. This prevents a simultaneous operation of multiple instances of a workload on several nodes, particularly StatefulSet pods or pods with ReadWriteOnce volumes.
+The [fencing](../../../glossary.html#fencing) mechanism protects the cluster from the effects of a lost connection between a node and the control plane. Fencing stops the unavailable node, and then Deckhouse Platform moves workloads off it. This prevents a simultaneous operation of multiple instances of a workload on several nodes, particularly StatefulSet pods or pods with ReadWriteOnce volumes.
 
 ## How fencing works
 
 Fencing consists of two components:
 
 - **fencing-agent**: Works on the cluster nodes, checks the control plane availability and manages the [watchdog timer](../../../glossary.html#watchdog).
-- **fencing-controller**: Works on master nodes and manages the workload migration from failed nodes.
+- **fencing-controller**: Works on [master nodes](../../../glossary.html#master-node) and manages the workload migration from failed nodes.
 
-The [`node-manager`](/modules/node-manager/) module deploys both of them when fencing is enabled for at least one node group.
+The [`node-manager`](/modules/node-manager/) module deploys both of them when fencing is enabled for at least one [node group](../../../glossary.html#node-group).
 
 When a node fails, fencing works in the following order:
 
@@ -25,9 +25,9 @@ When a node fails, fencing works in the following order:
 1. If the control plane connection is interrupted for longer than the threshold set by the fencing mode, the agent stops resetting the timer. Once the timer expires, there is a kernel panic and the node stops. If the control plane connection is restored before the timer expires, the agent resumes resetting the timer, and the node continues to work.
 1. The agents of the other nodes detect the failure. One of nodes that keeps the connection to the control plane confirms that the failed node stopped.
 1. After the confirmation, or when the failed node is silent for the time set by the fencing mode, the fencing-controller sets the `node.kubernetes.io/out-of-service` taint on the node.
-1. The fencing-controller deletes the pods of the failed node, except the pods of DaemonSets and the static pods, and waits until the volumes of the node are detached. After that, the workload including the StatefulSet pods and pods with ReadWriteOnce volumes can be started on other nodes.
+1. The fencing-controller deletes the pods of the failed node, except the pods of DaemonSets and the [static pods](../../../glossary.html#static-pod), and waits until the volumes of the node are detached. After that, the workload including the StatefulSet pods and pods with ReadWriteOnce volumes can be started on other nodes.
 1. After the workload is migrated, the fencing-controller works depending on the node type:
-   - [`CloudEphemeral`](/modules/node-manager/cr.html#nodegroup-v1-spec-nodetype): It deletes the Node or Machine object, and the cloud provider creates a new machine.
+   - [`CloudEphemeral`](/modules/node-manager/cr.html#nodegroup-v1-spec-nodetype): It deletes the Node or Machine object, and the [cloud provider](../../../glossary.html#cloud-provider) creates a new machine.
    - Other node types, including the master nodes: It keeps the node stopped with the taint until it is restarted. When a node returns to the cluster, the fencing-controller removes the taint automatically.
 
 Additional details available in the FAQ of the `node-manager` module:
@@ -42,7 +42,7 @@ A fencing mode defines a timeout when the connection to the control plane is los
 
 | Mode | Control plane lost connection threshold | Failure response | Availability in Deckhouse Platform |
 | --- | --- | --- | --- |
-| `Critical` | 4.15 s | About 12 s | Commercial editions |
+| `Critical` | 4.15 s | About 12 s | Commercial [editions](../../../glossary.html#edition) |
 | `Normal` | 9.1 s | About 30 s | All editions |
 | `Slow` | 20.2 s | About 60 s | All editions |
 | `Disabled` | — | — | All editions |
@@ -79,7 +79,7 @@ The fencing-agent runs on all nodes of the cluster, but enables the watchdog tim
 
 ### Verifying fencing
 
-To check that fencing works, list the nodes with the state of the `Fencing` condition. The command and the description of its output are available in the [FAQ of the `node-manager` module](/modules/node-manager/faq.html#how-do-i-check-the-fencing-state-of-the-nodes).
+To check that [fencing](../../../glossary.html#fencing) works, list the nodes with the state of the `Fencing` condition. The command and the description of its output are available in the [FAQ of the `node-manager` module](/modules/node-manager/faq.html#how-do-i-check-the-fencing-state-of-the-nodes).
 
 To view the nodes that have the fencing incidents registered for, run the following command:
 
@@ -95,8 +95,8 @@ Take the following limitations into account before you enable fencing:
 
 | Limitation | Details |
 | --- | --- |
-| A temporary unavailability of the control plane | When the control plane connection is interrupted, the nodes may remain operational for up to 7.35 s in the `Critical` mode, 21.6 s in `Normal` and 45.7 s in `Slow`. If the connection is lost for longer than that, nodes with an activated watchdog timer can stop |
+| A temporary unavailability of the control plane | When the control plane connection is interrupted, the nodes may remain operational for up to 7.35 s in the `Critical` mode, 21.6 s in `Normal` and 45.7 s in `Slow`. If the connection is lost for longer than that, nodes with an activated [watchdog timer](../../../glossary.html#watchdog) can stop |
 | A stopped node does not restart | Deckhouse Platform sets `kernel.panic=0` on the nodes of the groups with enabled fencing. Start a stopped node manually. If etcd runs on the node, return the node to the etcd cluster manually as well |
-| Changing the mode | Deckhouse Platform does not let you change the mode of a node group while at least one node of the group has a FencingFailedNodeState object. Wait until the incident ends |
+| Changing the mode | Deckhouse Platform does not let you change the mode of a [node group](../../../glossary.html#node-group) while at least one node of the group has a FencingFailedNodeState object. Wait until the incident ends |
 | Hard lockup of the kernel | The `softdog` module is a timer of the kernel that it protects. If the kernel has a hard lockup, the node does not stop. For details, refer to the [FAQ of the `node-manager` module](/modules/node-manager/faq.html#what-are-the-limits-of-softdog) |
-| Delay on master node failure processing | When a master node fails, the taint is set later than on a worker node. Usually after an additional delay of 10–20 seconds |
+| Delay on [master node](../../../glossary.html#master-node) failure processing | When a master node fails, the taint is set later than on a [worker node](../../../glossary.html#worker-node). Usually after an additional delay of 10–20 seconds |

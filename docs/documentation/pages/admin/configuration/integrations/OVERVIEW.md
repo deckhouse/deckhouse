@@ -6,7 +6,7 @@ permalink: en/admin/integrations/integrations-overview.html
 Deckhouse Platform provides built-in tools for integrating with [cloud providers](../../glossary.html#cloud-provider) and virtualization systems. For every supported provider, the platform:
 
 - Orders virtual machines and connects them to the cluster as nodes, including when a [node group](/modules/node-manager/cr.html#nodegroup) scales automatically.
-- Orders disks through the CSI driver of the provider, so that PersistentVolumes can be ordered in the cluster.
+- Orders disks through the [CSI driver](../../glossary.html#csi-driver) of the provider, so that PersistentVolumes can be ordered in the cluster.
 - Keeps node metadata up to date and removes from the cluster the nodes that no longer exist on the provider side.
 - Enables CNI in new clusters, [`cni-cilium`](/modules/cni-cilium/) by default.
 

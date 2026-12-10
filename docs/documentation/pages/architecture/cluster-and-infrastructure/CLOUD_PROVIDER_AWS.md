@@ -68,7 +68,7 @@ The module consists of the following components:
 
    After receiving an event when it is necessary to drain and then to delete a node, for example, in case of a regular interruption of a spot instance, node-termination-handler sets the `aws-node-termination-handler/spot-itn` taint for the corresponding node.
 
-   When an EC2 Instance Rebalance Recommendation arrives, the `node-termination-handler` component applies the `aws-node-termination-handler/rebalance-recommendation` taint with `effect: NoSchedule` to the CloudEphemeral node. This taint prevents the scheduler from placing new workloads on the node unless they have a matching toleration.
+   When an EC2 Instance Rebalance Recommendation arrives, the `node-termination-handler` component applies the `aws-node-termination-handler/rebalance-recommendation` taint with `effect: NoSchedule` to the [CloudEphemeral node](../../../glossary.html#cloud-ephemeral-node). This taint prevents the scheduler from placing new workloads on the node unless they have a matching toleration.
 
    When either taint is detected, a node drain itself, and then node removal are performed by the [`node-manager`](/modules/node-manager/) module using the [module hooks](../../module-development/structure/#hooks) mechanics.
 

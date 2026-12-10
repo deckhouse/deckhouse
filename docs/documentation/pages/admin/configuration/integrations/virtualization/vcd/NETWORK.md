@@ -22,7 +22,7 @@ It is not recommended to use dynamic addressing for the first [master node](../.
 
 ### NAT rules
 
-This layout assumes the automatic creation of the following NAT rules:
+This [layout](../../../../glossary.html#layout) assumes the automatic creation of the following NAT rules:
 
 - **SNAT** — translation of internal node network addresses to the external address specified in [`edgeGateway.externalIP`](/modules/cloud-provider-vcd/cluster_configuration.html#vcdclusterconfiguration-edgegateway-externalip).
 - **DNAT** — translating the external address and port, specified in the [`edgeGateway.externalIP`](/modules/cloud-provider-vcd/cluster_configuration.html#vcdclusterconfiguration-edgegateway-externalip) and [`edgeGateway.externalPort`](/modules/cloud-provider-vcd/cluster_configuration.html#vcdclusterconfiguration-edgegateway-externalport) properties, respectively, to the internal address of the bastion instance on port 22 using the TCP protocol for administrative access to the nodes via SSH.

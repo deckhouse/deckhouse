@@ -273,7 +273,7 @@ To update DP, its modules, and vulnerability databases to the latest versions in
 download the latest patch releases of all required platform minor versions and modules, then upload them to your registry.
 
 {% alert level="warning" %}
-If a [single-master cluster](../glossary.html#single-master) is air-gapped, updating Deckhouse Platform to a new release that changes the in-cluster cache's own images restarts the only cache replica. While the replica is restarting, nodes cannot pull images from the cache, so pod startup may be delayed.
+If a [single-master cluster](../glossary.html#single-master) is air-gapped, updating Deckhouse Platform to a new release that changes the [in-cluster cache](../glossary.html#in-cluster-cache)'s own images restarts the only cache replica. While the replica is restarting, nodes cannot pull images from the cache, so pod startup may be delayed.
 {% endalert %}
 
 Do not delete the cache pod manually to speed up the update. If the new cache images are not on the node, the cache may fail to start.

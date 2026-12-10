@@ -4,7 +4,7 @@ permalink: en/admin/integrations/virtualization/vsphere/node-management.html
 ---
 
 {% alert level="warning" %}
-CloudEphemeral node management is moving from Machine Controller Manager (MCM) to Cluster API (CAPI). Existing [NodeGroups](/modules/node-manager/cr.html#nodegroup) keep running on MCM, new ones are created on CAPI by default. The procedure for moving existing groups is described in [How to migrate node groups to Cluster API (CAPI)](../../../../faq.html#how-to-migrate-node-groups-to-cluster-api-capi).
+[CloudEphemeral node](../../../../glossary.html#cloud-ephemeral-node) management is moving from Machine Controller Manager (MCM) to Cluster API (CAPI). Existing [NodeGroups](/modules/node-manager/cr.html#nodegroup) keep running on MCM, new ones are created on CAPI by default. The procedure for moving existing groups is described in [How to migrate node groups to Cluster API (CAPI)](../../../../faq.html#how-to-migrate-node-groups-to-cluster-api-capi).
 {% endalert %}
 
 ## vSphere resource management

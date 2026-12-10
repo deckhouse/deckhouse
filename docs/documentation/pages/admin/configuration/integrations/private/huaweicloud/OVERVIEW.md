@@ -10,7 +10,7 @@ Integration features:
 - Managing Huawei Cloud resources:
   - updates instance and cluster node metadata and removes from cluster nodes that no longer exist in the cloud;
   - creates load balancers (ELB) for Services of the LoadBalancer type.
-- Provisioning disks via the EVS CSI driver (`evs.csi.huaweicloud.com`) so that PersistentVolumes can be requested from the cluster.
-- Provisioning base infrastructure and CloudPermanent nodes using the [Terraform/OpenTofu provider](../../../../architecture/cluster-and-infrastructure/cloud-providers/cloud-provider-huaweicloud.html#module-interactions) `terraform-provider-huaweicloud`.
-- Provisioning CloudEphemeral nodes via Cluster API (CAPI).
+- Provisioning disks via the EVS [CSI driver](../../../../glossary.html#csi-driver) (`evs.csi.huaweicloud.com`) so that PersistentVolumes can be requested from the cluster.
+- Provisioning base infrastructure and [CloudPermanent nodes](../../../../glossary.html#cloud-permanent-node) using the [Terraform/OpenTofu provider](../../../../architecture/cluster-and-infrastructure/cloud-providers/cloud-provider-huaweicloud.html#module-interactions) `terraform-provider-huaweicloud`.
+- Provisioning [CloudEphemeral nodes](../../../../glossary.html#cloud-ephemeral-node) via Cluster API (CAPI).
 - Enabling CNI in new clusters automatically. By default, [`cni-cilium`](/modules/cni-cilium/) is used.

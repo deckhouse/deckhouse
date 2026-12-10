@@ -103,7 +103,7 @@ Cloud-образ операционной системы (ОС) загружае
 
 ## Замена образа ОС
 
-Параметр [`template`](/modules/cloud-provider-zvirt/cr.html#zvirtinstanceclass-v1-spec-template) ресурса ZvirtInstanceClass задаёт образ узлов типа `CloudEphemeral`. При настройке провайдера через ModuleConfig этот параметр также задаёт образ узлов типа `CloudPermanent` и master-узлов.
+Параметр [`template`](/modules/cloud-provider-zvirt/cr.html#zvirtinstanceclass-v1-spec-template) ресурса ZvirtInstanceClass задаёт образ узлов типа `CloudEphemeral`. При настройке провайдера через ModuleConfig этот параметр также задаёт образ узлов типа `CloudPermanent` и [master-узлов](../../../../glossary.html#master-node).
 
 При настройке через ZvirtClusterConfiguration образ узлов типа `CloudPermanent` и master-узлов задаётся параметром `template` в секциях `nodeGroups[].instanceClass` и `masterNodeGroup.instanceClass` соответственно.
 

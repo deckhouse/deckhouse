@@ -58,7 +58,7 @@ To deploy such clusters in shared subnets, use the [`cni-cilium`](/modules/cni-c
 The [`externalSubnetIDs`](/modules/cloud-provider-yandex/configuration.html#parameters-nodes-parameters-externalsubnetids) parameter belongs to the `nodes.parameters` section of the ModuleConfig resource of the [`cloud-provider-yandex`](/modules/cloud-provider-yandex/) module and is set per [node group](../../../../glossary.html#node-group):
 
 - the key is the node group name;
-- the value is a list of Yandex Cloud subnet IDs for external network interfaces of CloudPermanent nodes. Each node's subnet must match its zone.
+- the value is a list of Yandex Cloud subnet IDs for external network interfaces of [CloudPermanent nodes](../../../../glossary.html#cloud-permanent-node). Each node's subnet must match its zone.
 
 Set this parameter if CloudPermanent nodes need additional external network interfaces.
 If it is unset, [`externalIPAddresses`](/modules/cloud-provider-yandex/configuration.html#parameters-nodes-parameters-externalipaddresses) can assign public Yandex Cloud IP addresses.
@@ -84,7 +84,7 @@ spec:
 
 The [`externalIPAddresses`](/modules/cloud-provider-yandex/configuration.html#parameters-nodes-parameters-externalipaddresses) parameter in the `nodes.parameters` section of the ModuleConfig resource of the [`cloud-provider-yandex`](/modules/cloud-provider-yandex/) module specifies a list of external IP addresses for each CloudPermanent node group. The address from each list entry is used by the node with the corresponding index.
 
-If you need to connect directly to a master node using a public IP address, specify the [`externalIPAddresses`](/modules/cloud-provider-yandex/configuration.html#parameters-nodes-parameters-externalipaddresses) and [`externalSubnetIDs`](/modules/cloud-provider-yandex/configuration.html#parameters-nodes-parameters-externalsubnetids) parameters in the `nodes.parameters` section of the ModuleConfig resource of the [`cloud-provider-yandex`](/modules/cloud-provider-yandex/) module. Note that the interface connected to the network specified in `externalSubnetIDs` will be used as the node's default gateway.
+If you need to connect directly to a [master node](../../../../glossary.html#master-node) using a public IP address, specify the [`externalIPAddresses`](/modules/cloud-provider-yandex/configuration.html#parameters-nodes-parameters-externalipaddresses) and [`externalSubnetIDs`](/modules/cloud-provider-yandex/configuration.html#parameters-nodes-parameters-externalsubnetids) parameters in the `nodes.parameters` section of the ModuleConfig resource of the [`cloud-provider-yandex`](/modules/cloud-provider-yandex/) module. Note that the interface connected to the network specified in `externalSubnetIDs` will be used as the node's default gateway.
 
 ### DNS and DHCP settings for internal networks
 
@@ -268,7 +268,7 @@ To configure the rules of the security group:
 To connect to nodes located in private subnets (for example, when using the Standard or WithNATInstance [layout](../../../../glossary.html#layout)),
 you can use a [bastion host](../../../../glossary.html#bastion-host), an intermediary VM with a public IP address that provides SSH access to the nodes.
 
-The NAT instance is not automatically used by the `dhctl` [installer](../../../../glossary.html#installer) as a bastion host or jump host. To install the cluster, the master node must be accessible over SSH from the machine where `dhctl` is running: either directly or through a bastion host.
+The NAT instance is not automatically used by the `dhctl` [installer](../../../../glossary.html#installer) as a bastion host or jump host. To install the cluster, the [master node](../../../../glossary.html#master-node) must be accessible over SSH from the machine where `dhctl` is running: either directly or through a bastion host.
 
 If the master node is not directly accessible, run the installation with the `--ssh-bastion-host`, `--ssh-bastion-user`, and, if needed, `--ssh-bastion-port` parameters.
 

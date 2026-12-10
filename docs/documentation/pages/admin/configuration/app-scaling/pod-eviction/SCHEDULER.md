@@ -206,7 +206,7 @@ The Deckhouse Platform can redistribute pods across nodes after the state of the
 At a specified interval, it evicts pods that meet the criteria of active strategies, and the scheduler places new pods based on the cluster's current state.
 For example, Deckhouse Platform can move pods from overloaded nodes, consolidate pods onto fewer nodes before the cluster is scaled down, and return those pods that once again meet their affinity rules.
 
-To use pod redistribution, [enable the `descheduler` module](/modules/descheduler/configuration.html#enable) and create a Descheduler object with the required strategies.
+To use [pod redistribution](../../../../glossary.html#pod-redistribution), [enable the `descheduler` module](/modules/descheduler/configuration.html#enable) and create a Descheduler object with the required strategies.
 The module settings are optional: the module works with the default values.
 
 ### Creating a Descheduler
@@ -340,13 +340,13 @@ To turn off the protection, remove `protectedStorageClasses`: an empty list is n
 Without the `descheduler.alpha.kubernetes.io/evict` annotation, the module does not evict a pod in the following cases:
 
 - The pod is in a `d8-*` namespace or in the `kube-system` namespace.
-- The pod has the `system-cluster-critical` or `system-node-critical` priority class.
+- The pod has the `system-cluster-critical` or `system-node-critical` [priority class](../../../../glossary.html#priority-class).
 - The pod has a priority that is not lower than the [priority threshold](#pod-priority-threshold).
 - The pod does not match `spec.podLabelSelector`.
 - The pod uses [local storage](../../../../glossary.html#local-storage) (an `emptyDir` or `hostPath` volume) and [`spec.evictLocalStoragePods`](/modules/descheduler/cr.html#descheduler-v1alpha2-spec-evictlocalstoragepods) is not set to `true`.
 - The pod uses a PersistentVolumeClaim of a [protected StorageClass](#protecting-pods-by-storageclass).
 - The pod belongs to a DaemonSet.
-- The pod is a static pod, a mirror pod or a terminating pod.
+- The pod is a [static pod](../../../../glossary.html#static-pod), a mirror pod or a terminating pod.
 - The pod has no owner and is not in the `Failed` phase.
 
 The `descheduler.alpha.kubernetes.io/evict` annotation lifts these restrictions for a single pod. The following restrictions apply to every pod, including the annotated ones:
@@ -573,7 +573,7 @@ spec:
 
 ### Evictions in the background
 
-Some pods cannot be evicted at once. For example, a pod of a virtual machine is first moved to another node by live migration, which can take minutes.
+Some pods cannot be evicted at once. For example, a pod of a virtual machine is first moved to another node by [live migration](../../../../glossary.html#live-migration), which can take minutes.
 The module keeps track of such evictions in progress and sends no new request for the pod until the pod leaves the node.
 The behavior is always on and needs no configuration.
 
@@ -581,7 +581,7 @@ The evictions in progress take places in the [`evictionLimits.node`](/modules/de
 
 An eviction in the background creates no event on the pod and is not shown on the "Descheduler / Workload Happiness" dashboard. The accepted requests are counted by the `descheduler_pods_evicted_total` metric with the `result="background"` label.
 
-Rebalancing of virtual machines is described in the [VM rebalancing](../../high-reliability-and-availability/vm-reliability.html#vm-rebalancing) section.
+[Rebalancing of virtual machines](../../../../glossary.html#vm-rebalancing) is described in the [VM rebalancing](../../high-reliability-and-availability/vm-reliability.html#vm-rebalancing) section.
 
 ### Checking the result and troubleshooting
 

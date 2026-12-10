@@ -51,4 +51,4 @@ d8 k -n kube-system get secret d8-cluster-configuration -o json | jq -r '.data."
 
 ## Замена образа ОС
 
-Образ ОС узлов задаётся параметром [`image`](/modules/cloud-provider-gcp/cr.html#gcpinstanceclass-v1-spec-image) ресурса GCPInstanceClass для узлов типа `CloudEphemeral` и в секции `instanceClass` ресурса GCPClusterConfiguration для узлов типа `CloudPermanent` и master-узлов. Чтобы перевести узлы кластера на новый образ, выполните шаги из раздела [«Как заменить образ ОС в облачном кластере?»](../../../../faq.html#как-заменить-образ-ос-в-облачном-кластере).
+Образ ОС узлов задаётся параметром [`image`](/modules/cloud-provider-gcp/cr.html#gcpinstanceclass-v1-spec-image) ресурса GCPInstanceClass для узлов типа `CloudEphemeral` и в секции `instanceClass` ресурса GCPClusterConfiguration для узлов типа `CloudPermanent` и [master-узлов](../../../../glossary.html#master-node). Чтобы перевести узлы кластера на новый образ, выполните шаги из раздела [«Как заменить образ ОС в облачном кластере?»](../../../../faq.html#как-заменить-образ-ос-в-облачном-кластере).

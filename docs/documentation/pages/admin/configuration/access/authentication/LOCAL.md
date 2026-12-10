@@ -382,7 +382,7 @@ Field description:
 * `require`: How two `methods` combine. Required with two methods, not allowed with one.
 * `providerTypeOverrides`: Other `methods` for one type of provider, see [Multiple methods](#multiple-methods).
 * `webAuthn`: Parameters of the `WebAuthn` method, see [Security keys](#security-keys-webauthn).
-* `providerTypes`: Provider types (default: `[Local]`) whose users have to pass the second factor: `Local` (the built-in users), `LDAP` and `Crowd`. The users of every provider of a listed type are asked for it. The OIDC, SAML, GitHub, GitLab and Bitbucket Cloud providers are not on the list. The identity provider handles the second factor for them.
+* `providerTypes`: Provider types (default: `[Local]`) whose users have to pass the second factor: `Local` (the built-in users), `LDAP` and `Crowd`. The users of every provider of a listed type are asked for it. The OIDC, SAML, GitHub, GitLab and Bitbucket [Cloud providers](../../../../glossary.html#cloud-provider) are not on the list. The identity provider handles the second factor for them.
 
 {% alert level="info" %}
 After enabling 2FA, each user must register in the authenticator application during their first login. Until then, anyone who knows the password can register their own device, so ask the users to sign in right after you turn 2FA on.
