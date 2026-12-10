@@ -72,13 +72,26 @@ TODO: add description
 
 ### 004-set-priorities-for-to-de-deleted-machines-and-clean-annotation.patch
 
-Remove additional cordoning nodes from mcm cloud provider.
+Deckhouse MCM selects machines for deletion by the
+`machinepriority.machine.sapcloud.io` annotation, so the autoscaler does not
+cordon them again. The `node.machine.sapcloud.io/trigger-deletion-by-mcm`
+annotation remains for pending-deletion accounting in `computeScaleDownData()`.
 
-New autoscaler works with new version MCM witch select nodes for deleting from annotation `node.machine.sapcloud.io/trigger-deletion-by-mcm`
-This annotation does not support by our MCM, and we should set deleting priority with annotation `machinepriority.machine.sapcloud.io`.
-We set priority for machines and keep `node.machine.sapcloud.io/trigger-deletion-by-mcm` annotation for calculation replicas,
-but we need to clean deleted machines from annotation in refresh function for keeping up to date annotation value to avoid
-drizzling replicas count in machine deployment.
+`Refresh()` preserves the original entries and timestamps of machines still
+waiting for deletion. It discards empty names, malformed entries, missing
+machines, and failed or terminating machines. It writes only when the annotation
+changes and removes the annotation when no entries remain, including the legacy
+`~<timestamp>` value.
+
+Cleanup uses a JSON merge patch limited to metadata, so it does not re-serialize
+`spec` or change `drainTimeout`. The `resourceVersion` precondition prevents a
+concurrent scale-down from losing newly appended machines. A conflict defers
+cleanup to the next refresh without aborting autoscaling; other API errors are
+still returned.
+
+Regression tests cover unchanged and legacy annotations, partial and complete
+cleanup, preservation of metadata and spec, optimistic locking, conflict retry,
+and propagation of non-conflict errors.
 
 ### 005-report-all-machine-creation-errors-to-ca.patch
 
@@ -101,3 +114,21 @@ This patch adds two guards in GetUpcomingNodes() to skip counting upcoming nodes
 - The node group is in backoff state
 
 This breaks the deadlock: pods remain unschedulable, ScaleUp() is invoked, and the priority expander can fall back to a working lower-priority node group.
+
+### 009-skip-manual-static-nodes.patch
+
+The CAPI provider excludes empty normalized providerIDs from Node, Machine and
+MachinePool indexes and rejects empty lookup keys. Manually joined Static nodes
+with the shared `static://` sentinel and newly registered nodes without a
+providerID cannot abort autoscaling for other groups.
+
+Adopted CAPS nodes keep `static://` in `spec.providerID`; their unique
+`node.deckhouse.io/provider-id` annotation is used consistently for membership,
+instance IDs, NodeRef fallback and deletion. The annotation must have the form
+`static:///<non-empty-id>` with no additional slash. Generated SHA-256 IDs and
+legacy custom CAPS IDs remain compatible. Other providers retain their normal
+identity lookup, and CAPS groups still need the usual CAPI autoscaling bounds.
+
+Regression tests cover manual and adopted Static nodes, uninitialized and
+trailing-slash IDs, invalid annotations, cloud and unique CAPS identities,
+MachinePool index filtering, empty lookups and adopted-node identity consumers.

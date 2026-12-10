@@ -1,0 +1,520 @@
+diff --git a/cluster-autoscaler/cloudprovider/clusterapi/clusterapi_nodegroup.go b/cluster-autoscaler/cloudprovider/clusterapi/clusterapi_nodegroup.go
+--- a/cluster-autoscaler/cloudprovider/clusterapi/clusterapi_nodegroup.go
++++ b/cluster-autoscaler/cloudprovider/clusterapi/clusterapi_nodegroup.go
+@@ -142,7 +142,7 @@
+ 	// suitable candidate for deletion and drop the replica count
+ 	// by 1. Fail fast on any error.
+ 	for _, node := range nodes {
+-		machine, err := ng.machineController.findMachineByProviderID(normalizedProviderString(node.Spec.ProviderID))
++		machine, err := ng.machineController.findMachineByProviderID(normalizedNodeProviderID(node))
+ 		if err != nil {
+ 			return err
+ 		}
+diff --git a/cluster-autoscaler/cloudprovider/clusterapi/clusterapi_controller.go b/cluster-autoscaler/cloudprovider/clusterapi/clusterapi_controller.go
+--- a/cluster-autoscaler/cloudprovider/clusterapi/clusterapi_controller.go
++++ b/cluster-autoscaler/cloudprovider/clusterapi/clusterapi_controller.go
+@@ -111,10 +111,12 @@
+ 		return nil, nil
+ 	}
+ 
+-	normalizedProviderIDs := make([]string, len(providerIDList))
+-
+-	for i, s := range providerIDList {
+-		normalizedProviderIDs[i] = string(normalizedProviderString(s))
++	normalizedProviderIDs := make([]string, 0, len(providerIDList))
++
++	for _, s := range providerIDList {
++		if providerID := normalizedProviderString(s); providerID != "" {
++			normalizedProviderIDs = append(normalizedProviderIDs, string(providerID))
++		}
+ 	}
+ 
+ 	return normalizedProviderIDs, nil
+@@ -130,17 +132,18 @@
+ 	if err != nil || !found {
+ 		return nil, nil
+ 	}
+-	if providerID == "" {
+-		return nil, nil
+-	}
+-
+-	return []string{string(normalizedProviderString(providerID))}, nil
++	normalizedProviderID := normalizedProviderString(providerID)
++	if normalizedProviderID == "" {
++		return nil, nil
++	}
++
++	return []string{string(normalizedProviderID)}, nil
+ }
+ 
+ func indexNodeByProviderID(obj interface{}) ([]string, error) {
+ 	if node, ok := obj.(*corev1.Node); ok {
+-		if node.Spec.ProviderID != "" {
+-			return []string{string(normalizedProviderString(node.Spec.ProviderID))}, nil
++		if providerID := normalizedNodeProviderID(node); providerID != "" {
++			return []string{string(providerID)}, nil
+ 		}
+ 		return []string{}, nil
+ 	}
+@@ -234,6 +237,10 @@
+ }
+ 
+ func (c *machineController) findScalableResourceByProviderID(providerID normalizedProviderID) (*unstructured.Unstructured, error) {
++	if providerID == "" {
++		return nil, nil
++	}
++
+ 	// Check for a MachinePool first to simplify the logic afterward.
+ 	if c.machinePoolsAvailable {
+ 		machinePool, err := c.findMachinePoolByProviderID(providerID)
+@@ -278,6 +285,10 @@
+ // findMachinePoolByProviderID finds machine pools matching providerID. A
+ // DeepCopy() of the object is returned on success.
+ func (c *machineController) findMachinePoolByProviderID(providerID normalizedProviderID) (*unstructured.Unstructured, error) {
++	if providerID == "" {
++		return nil, nil
++	}
++
+ 	objs, err := c.machinePoolInformer.Informer().GetIndexer().ByIndex(machinePoolProviderIDIndex, string(providerID))
+ 	if err != nil {
+ 		return nil, err
+@@ -300,6 +311,10 @@
+ // findMachineByProviderID finds machine matching providerID. A
+ // DeepCopy() of the object is returned on success.
+ func (c *machineController) findMachineByProviderID(providerID normalizedProviderID) (*unstructured.Unstructured, error) {
++	if providerID == "" {
++		return nil, nil
++	}
++
+ 	objs, err := c.machineInformer.Informer().GetIndexer().ByIndex(machineProviderIDIndex, string(providerID))
+ 	if err != nil {
+ 		return nil, err
+@@ -626,7 +641,11 @@
+ 		return nil, err
+ 	}
+ 	if found {
+-		providerIDs = providerIDList
++		for _, providerID := range providerIDList {
++			if normalizedProviderString(providerID) != "" {
++				providerIDs = append(providerIDs, providerID)
++			}
++		}
+ 	} else {
+ 		klog.Warningf("Machine Pool %q has no providerIDList", scalableResource.GetName())
+ 	}
+@@ -708,7 +727,7 @@
+ 		}
+ 
+ 		if found {
+-			if providerID != "" {
++			if normalizedProviderString(providerID) != "" {
+ 				// Machine has a provider ID, add it to the list
+ 				providerIDs = append(providerIDs, providerID)
+ 				continue
+@@ -742,7 +761,9 @@
+ 			// A node has been found that corresponds to this machine, since we know that this machine has
+ 			// an empty provider ID, we add the provider ID from the node to the list.
+ 			if node != nil {
+-				providerIDs = append(providerIDs, node.Spec.ProviderID)
++				if providerID := nodeProviderID(node); providerID != "" {
++					providerIDs = append(providerIDs, providerID)
++				}
+ 			}
+ 		}
+ 	}
+@@ -774,7 +795,11 @@
+ }
+ 
+ func (c *machineController) nodeGroupForNode(node *corev1.Node) (*nodegroup, error) {
+-	scalableResource, err := c.findScalableResourceByProviderID(normalizedProviderString(node.Spec.ProviderID))
++	providerID := normalizedNodeProviderID(node)
++	if providerID == "" {
++		return nil, nil
++	}
++	scalableResource, err := c.findScalableResourceByProviderID(providerID)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -801,6 +826,10 @@
+ // Returns nil if it cannot be found. A DeepCopy() of the object is
+ // returned on success.
+ func (c *machineController) findNodeByProviderID(providerID normalizedProviderID) (*corev1.Node, error) {
++	if providerID == "" {
++		return nil, nil
++	}
++
+ 	objs, err := c.nodeInformer.GetIndexer().ByIndex(nodeProviderIDIndex, string(providerID))
+ 	if err != nil {
+ 		return nil, err
+diff --git a/cluster-autoscaler/cloudprovider/clusterapi/clusterapi_provider.go b/cluster-autoscaler/cloudprovider/clusterapi/clusterapi_provider.go
+--- a/cluster-autoscaler/cloudprovider/clusterapi/clusterapi_provider.go
++++ b/cluster-autoscaler/cloudprovider/clusterapi/clusterapi_provider.go
+@@ -120,7 +120,7 @@
+ 
+ // GetInstanceID gets the instance ID for the specified node.
+ func (p *provider) GetInstanceID(node *corev1.Node) string {
+-	return node.Spec.ProviderID
++	return nodeProviderID(node)
+ }
+ 
+ // GetAvailableGPUTypes return all available GPU types cloud provider supports.
+diff --git a/cluster-autoscaler/cloudprovider/clusterapi/clusterapi_utils.go b/cluster-autoscaler/cloudprovider/clusterapi/clusterapi_utils.go
+--- a/cluster-autoscaler/cloudprovider/clusterapi/clusterapi_utils.go
++++ b/cluster-autoscaler/cloudprovider/clusterapi/clusterapi_utils.go
+@@ -26,6 +26,7 @@
+ 	"k8s.io/klog/v2"
+ 
+ 	"github.com/pkg/errors"
++	corev1 "k8s.io/api/core/v1"
+ 	"k8s.io/apimachinery/pkg/api/resource"
+ 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+ 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+@@ -226,6 +227,32 @@
+ 	return machineSetOwnerRef(machineSet) != nil
+ }
+ 
++// nodeProviderID resolves a workload node identity without changing the informer
++// object. Adopted Deckhouse CAPS nodes keep static:// in spec and store their
++// unique ID in this annotation. Other nodes must keep their provider identity.
++func nodeProviderID(node *corev1.Node) string {
++	providerID := node.Spec.ProviderID
++	if providerID == "static://" {
++		providerID = node.Annotations["node.deckhouse.io/provider-id"]
++		const prefix = "static:///"
++		if !strings.HasPrefix(providerID, prefix) {
++			return ""
++		}
++		id := strings.TrimPrefix(providerID, prefix)
++		if id == "" || strings.Contains(id, "/") {
++			return ""
++		}
++	}
++	if normalizedProviderString(providerID) == "" {
++		return ""
++	}
++	return providerID
++}
++
++func normalizedNodeProviderID(node *corev1.Node) normalizedProviderID {
++	return normalizedProviderString(nodeProviderID(node))
++}
++
+ // normalizedProviderString splits s on '/' returning everything after
+ // the last '/'.
+ func normalizedProviderString(s string) normalizedProviderID {
+diff --git a/cluster-autoscaler/cloudprovider/clusterapi/deckhouse_manual_static_test.go b/cluster-autoscaler/cloudprovider/clusterapi/deckhouse_manual_static_test.go
+new file mode 100644
+--- /dev/null
++++ b/cluster-autoscaler/cloudprovider/clusterapi/deckhouse_manual_static_test.go
+@@ -0,0 +1,311 @@
++/*
++Copyright 2026 Flant JSC
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++*/
++
++package clusterapi
++
++import (
++	"context"
++	"crypto/sha256"
++	"fmt"
++	"testing"
++
++	corev1 "k8s.io/api/core/v1"
++	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
++	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
++	"k8s.io/apimachinery/pkg/runtime"
++	"k8s.io/apimachinery/pkg/runtime/schema"
++	"k8s.io/client-go/dynamic/dynamicinformer"
++	fakedynamic "k8s.io/client-go/dynamic/fake"
++	"k8s.io/client-go/tools/cache"
++)
++
++// A mixed cluster can contain many manually joined Deckhouse Static nodes with
++// the same sentinel providerID. They must not prevent other CAPI groups from
++// being resolved, including CAPS nodes with a unique static:///<sha256> providerID.
++func TestProviderNodeGroupForNodeWithManualStaticNodes(t *testing.T) {
++	factory := dynamicinformer.NewDynamicSharedInformerFactory(fakedynamic.NewSimpleDynamicClient(runtime.NewScheme()), 0)
++	machineResource := schema.GroupVersionResource{Group: "cluster.x-k8s.io", Version: "v1beta1", Resource: "machines"}
++	machineSetResource := schema.GroupVersionResource{Group: "cluster.x-k8s.io", Version: "v1beta1", Resource: "machinesets"}
++	machines := factory.ForResource(machineResource)
++	machineSets := factory.ForResource(machineSetResource)
++	if err := machines.Informer().AddIndexers(cache.Indexers{machineProviderIDIndex: indexMachineByProviderID}); err != nil {
++		t.Fatal(err)
++	}
++	nodes := cache.NewSharedIndexInformer(&cache.ListWatch{}, &corev1.Node{}, 0, cache.Indexers{nodeProviderIDIndex: indexNodeByProviderID})
++	controller := &machineController{
++		machineInformer:    machines,
++		machineSetInformer: machineSets,
++		nodeInformer:       nodes,
++	}
++	provider := &provider{controller: controller}
++	machineSet := &unstructured.Unstructured{Object: map[string]interface{}{
++		"apiVersion": "cluster.x-k8s.io/v1beta1",
++		"kind":       machineSetKind,
++		"metadata": map[string]interface{}{
++			"name": "mixed-group", "namespace": "namespace",
++			"annotations": map[string]interface{}{nodeGroupMinSizeAnnotationKey: "1", nodeGroupMaxSizeAnnotationKey: "5"},
++		},
++		"spec": map[string]interface{}{"replicas": int64(3)},
++	}}
++	if err := machineSets.Informer().GetStore().Add(machineSet); err != nil {
++		t.Fatal(err)
++	}
++
++	var manualNodes []*corev1.Node
++	for i := 0; i < 34; i++ {
++		node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("manual-%d", i)}, Spec: corev1.NodeSpec{ProviderID: "static://"}}
++		if err := nodes.GetStore().Add(node); err != nil {
++			t.Fatal(err)
++		}
++		manualNodes = append(manualNodes, node)
++	}
++	indexed, err := nodes.GetIndexer().ByIndex(nodeProviderIDIndex, string(normalizedProviderString("static://")))
++	if err != nil || len(indexed) != 0 {
++		t.Fatalf("manual Static nodes must not have a providerID index entry: count=%d, error=%v", len(indexed), err)
++	}
++
++	for _, tc := range []struct {
++		name       string
++		providerID string
++		fallback   bool
++		caps       bool
++		adopted    bool
++	}{
++		{name: "cloud", providerID: "cloud://instance"},
++		{name: "caps", caps: true},
++		{name: "caps-annotation-fallback", caps: true, fallback: true},
++		{name: "caps-adopted", caps: true, adopted: true},
++		{name: "caps-adopted-annotation-fallback", caps: true, adopted: true, fallback: true},
++	} {
++		if tc.caps {
++			tc.providerID = fmt.Sprintf("static:///%x", sha256.Sum256([]byte(tc.name)))
++		}
++		machine := &unstructured.Unstructured{Object: map[string]interface{}{
++			"apiVersion": "cluster.x-k8s.io/v1beta1", "kind": machineKind,
++			"metadata": map[string]interface{}{"name": tc.name, "namespace": "namespace"},
++			"spec":     map[string]interface{}{},
++		}}
++		machine.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: "cluster.x-k8s.io/v1beta1", Kind: machineSetKind, Name: "mixed-group"}})
++		if !tc.fallback {
++			if err := unstructured.SetNestedField(machine.Object, tc.providerID, "spec", "providerID"); err != nil {
++				t.Fatal(err)
++			}
++		}
++		if err := machines.Informer().GetStore().Add(machine); err != nil {
++			t.Fatal(err)
++		}
++		node := &corev1.Node{
++			ObjectMeta: metav1.ObjectMeta{Name: tc.name, Annotations: map[string]string{machineAnnotationKey: tc.name, clusterNamespaceAnnotationKey: "namespace"}},
++			Spec:       corev1.NodeSpec{ProviderID: tc.providerID},
++		}
++		if tc.adopted {
++			node.Spec.ProviderID = "static://"
++			node.Annotations["node.deckhouse.io/provider-id"] = tc.providerID
++		}
++		if err := nodes.GetStore().Add(node); err != nil {
++			t.Fatal(err)
++		}
++		t.Run(tc.name, func(t *testing.T) {
++			ng, err := provider.NodeGroupForNode(node)
++			if err != nil {
++				t.Fatal(err)
++			}
++			if ng == nil || ng.Id() != "MachineSet/namespace/mixed-group" {
++				t.Fatalf("expected the managed CAPI group, got %v", ng)
++			}
++		})
++	}
++
++	for _, node := range manualNodes {
++		ng, err := provider.NodeGroupForNode(node)
++		if err != nil {
++			t.Fatalf("manual Static node %s must not abort node group lookup: %v", node.Name, err)
++		}
++		if ng != nil {
++			t.Fatalf("manual Static node %s unexpectedly belongs to %s", node.Name, ng.Id())
++		}
++	}
++}
++
++func TestDeckhouseEmptyNormalizedProviderIDs(t *testing.T) {
++	factory := dynamicinformer.NewDynamicSharedInformerFactory(fakedynamic.NewSimpleDynamicClient(runtime.NewScheme()), 0)
++	machines := factory.ForResource(schema.GroupVersionResource{Group: "cluster.x-k8s.io", Version: "v1beta1", Resource: "machines"})
++	if err := machines.Informer().AddIndexers(cache.Indexers{machineProviderIDIndex: indexMachineByProviderID}); err != nil {
++		t.Fatal(err)
++	}
++	nodes := cache.NewSharedIndexInformer(&cache.ListWatch{}, &corev1.Node{}, 0, cache.Indexers{nodeProviderIDIndex: indexNodeByProviderID})
++	provider := &provider{controller: &machineController{machineInformer: machines, nodeInformer: nodes}}
++	for i := 0; i < 34; i++ {
++		if err := nodes.GetStore().Add(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("manual-%d", i)}, Spec: corev1.NodeSpec{ProviderID: "static://"}}); err != nil {
++			t.Fatal(err)
++		}
++	}
++	for i, id := range []string{"", "static://", "static:///", "cloud://", "cloud:///", "cloud://instance/"} {
++		t.Run(fmt.Sprintf("%d", i), func(t *testing.T) {
++			node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("empty-%d", i)}, Spec: corev1.NodeSpec{ProviderID: id}}
++			if err := nodes.GetStore().Add(node); err != nil {
++				t.Fatal(err)
++			}
++			if ng, err := provider.NodeGroupForNode(node); err != nil || ng != nil {
++				t.Fatalf("providerID %q must not abort other groups or match a group: group=%v error=%v", id, ng, err)
++			}
++		})
++	}
++	indexed, err := nodes.GetIndexer().ByIndex(nodeProviderIDIndex, "")
++	if err != nil || len(indexed) != 0 {
++		t.Fatalf("empty normalized IDs must not be indexed: count=%d error=%v", len(indexed), err)
++	}
++}
++
++func TestDeckhouseNodeProviderIDAnnotation(t *testing.T) {
++	hash := fmt.Sprintf("%x", sha256.Sum256([]byte("adopted")))
++	capsID := "static:///" + hash
++	for _, tc := range []struct{ name, spec, annotation, want string }{
++		{name: "manual", spec: "static://"},
++		{name: "adopted", spec: "static://", annotation: capsID, want: hash},
++		{name: "empty", annotation: capsID},
++		{name: "cloud", spec: "cloud://instance", annotation: capsID, want: "instance"},
++		{name: "unique-caps", spec: capsID, annotation: "cloud://ignored", want: hash},
++		{name: "shared-annotation", spec: "static://", annotation: "static://"},
++		{name: "empty-suffix", spec: "static://", annotation: "static:///"},
++		{name: "legacy-custom", spec: "static://", annotation: "static:///hash", want: "hash"},
++		{name: "custom-id", spec: "static://", annotation: "static:///g" + hash[1:], want: "g" + hash[1:]},
++		{name: "trailing-slash", spec: "static://", annotation: capsID + "/"},
++		{name: "foreign-annotation", spec: "static://", annotation: "cloud://" + hash},
++		{name: "azure-vmss", spec: "azure:///subscriptions/x/virtualMachineScaleSets/vmss/", annotation: capsID, want: "azure:///subscriptions/x/virtualMachineScaleSets/vmss/"},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{"node.deckhouse.io/provider-id": tc.annotation}}, Spec: corev1.NodeSpec{ProviderID: tc.spec}}
++			if got := normalizedNodeProviderID(node); string(got) != tc.want {
++				t.Fatalf("normalized node identity=%q, want %q", got, tc.want)
++			}
++			if node.Spec.ProviderID != tc.spec {
++				t.Fatal("identity resolution mutated the informer node")
++			}
++			keys, err := indexNodeByProviderID(node)
++			if err != nil {
++				t.Fatal(err)
++			}
++			if tc.want == "" {
++				if len(keys) != 0 {
++					t.Fatalf("unexpected index keys: %v", keys)
++				}
++			} else if len(keys) != 1 || keys[0] != tc.want {
++				t.Fatalf("index keys=%v, want [%q]", keys, tc.want)
++			}
++		})
++	}
++}
++
++func TestDeckhouseProviderIDIndexes(t *testing.T) {
++	for i, id := range []string{"", "static://", "static:///", "cloud://", "cloud://instance/"} {
++		t.Run(fmt.Sprintf("empty-%d", i), func(t *testing.T) {
++			machine := &unstructured.Unstructured{Object: map[string]interface{}{"spec": map[string]interface{}{"providerID": id}}}
++			if keys, err := indexMachineByProviderID(machine); err != nil || len(keys) != 0 {
++				t.Fatalf("empty normalized machine ID %q was indexed: keys=%v error=%v", id, keys, err)
++			}
++		})
++	}
++	machine := &unstructured.Unstructured{Object: map[string]interface{}{"spec": map[string]interface{}{"providerID": "cloud://instance"}}}
++	if keys, err := indexMachineByProviderID(machine); err != nil || len(keys) != 1 || keys[0] != "instance" {
++		t.Fatalf("valid machine ID lost: keys=%v error=%v", keys, err)
++	}
++	pool := &unstructured.Unstructured{Object: map[string]interface{}{"spec": map[string]interface{}{"providerIDList": []interface{}{"", "static://", "cloud:///", "cloud://instance/", "cloud://instance", "cloud://second"}}}}
++	if keys, err := indexMachinePoolByProviderID(pool); err != nil || len(keys) != 2 || keys[0] != "instance" || keys[1] != "second" {
++		t.Fatalf("invalid pool index keys: keys=%v error=%v", keys, err)
++	}
++}
++
++func TestDeckhouseEmptyProviderIDLookups(t *testing.T) {
++	// Nil informers ensure every lookup rejects an empty key before querying an index.
++	c := &machineController{machinePoolsAvailable: true}
++	if value, err := c.findNodeByProviderID(""); err != nil || value != nil {
++		t.Fatalf("empty Node lookup: value=%v error=%v", value, err)
++	}
++	if value, err := c.findMachineByProviderID(""); err != nil || value != nil {
++		t.Fatalf("empty Machine lookup: value=%v error=%v", value, err)
++	}
++	if value, err := c.findMachinePoolByProviderID(""); err != nil || value != nil {
++		t.Fatalf("empty MachinePool lookup: value=%v error=%v", value, err)
++	}
++	if value, err := c.findScalableResourceByProviderID(""); err != nil || value != nil {
++		t.Fatalf("empty scalable resource lookup: value=%v error=%v", value, err)
++	}
++	if value, err := c.nodeGroupForNode(&corev1.Node{}); err != nil || value != nil {
++		t.Fatalf("empty NodeGroup lookup: value=%v error=%v", value, err)
++	}
++}
++
++func TestDeckhouseAdoptedNodeIdentityConsumers(t *testing.T) {
++	for _, fallback := range []bool{false, true} {
++		t.Run(fmt.Sprintf("machine-providerID-missing=%v", fallback), func(t *testing.T) {
++			controller := NewTestMachineController(t)
++			defer controller.Stop()
++			cfg := NewTestConfigBuilder().ForMachineSet().WithNodeCount(2).WithAnnotations(map[string]string{nodeGroupMinSizeAnnotationKey: "1", nodeGroupMaxSizeAnnotationKey: "5"}).Build()
++			node := cfg.nodes[0]
++			machine := cfg.machines[0]
++			id := "static:///legacy-caps-id"
++			node.Spec.ProviderID = "static://"
++			node.Annotations["node.deckhouse.io/provider-id"] = id
++			if fallback {
++				unstructured.RemoveNestedField(machine.Object, "spec", "providerID")
++			} else if err := unstructured.SetNestedField(machine.Object, id, "spec", "providerID"); err != nil {
++				t.Fatal(err)
++			}
++			if err := controller.AddTestConfigs(cfg); err != nil {
++				t.Fatal(err)
++			}
++			provider := &provider{controller: controller.machineController}
++			if got := provider.GetInstanceID(node); got != id {
++				t.Fatalf("instance ID=%q, want %q", got, id)
++			}
++			group, err := controller.nodeGroupForNode(node)
++			if err != nil || group == nil {
++				t.Fatalf("adopted node membership: group=%v error=%v", group, err)
++			}
++			instances, err := group.Nodes()
++			if err != nil {
++				t.Fatal(err)
++			}
++			found := false
++			for _, instance := range instances {
++				if instance.Id == id {
++					found = true
++				}
++				if instance.Id == "static://" || instance.Id == "" {
++					t.Fatalf("invalid adopted instance ID %q", instance.Id)
++				}
++			}
++			if !found {
++				t.Fatalf("effective adopted ID missing from instances: %v", instances)
++			}
++			if err := group.DeleteNodes([]*corev1.Node{node}); err != nil {
++				t.Fatalf("delete must resolve the same adopted Machine: %v", err)
++			}
++			size, err := group.TargetSize()
++			if err != nil || size != 1 {
++				t.Fatalf("target size=%d, want1; error=%v", size, err)
++			}
++			updated, err := controller.managementClient.Resource(controller.machineResource).Namespace(machine.GetNamespace()).Get(context.Background(), machine.GetName(), metav1.GetOptions{})
++			if err != nil {
++				t.Fatal(err)
++			}
++			if updated.GetAnnotations()[machineDeleteAnnotationKey] == "" {
++				t.Fatal("adopted Machine was not marked for deletion")
++			}
++		})
++	}
++}

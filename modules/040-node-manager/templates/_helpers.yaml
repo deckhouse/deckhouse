@@ -15,13 +15,19 @@
 {{- end }}
 
 {{- define "cluster_autoscaler_enabled" }}
-  {{- if or .Values.nodeManager.internal.deployAutoscaler .Values.nodeManager.internal.deployAutoscalerMCM }}
-    not empty string
+  {{- if include "cluster_autoscaler_split_mode" . }}
+    {{- if or (include "cluster_autoscaler_mcm_enabled" .) (include "cluster_autoscaler_capi_enabled" .) }}
+      not empty string
+    {{- end }}
   {{- else }}
+    {{- $capi := include "legacy_cluster_autoscaler_uses_capi" . }}
     {{- range $ng := .Values.nodeManager.internal.nodeGroups }}
       {{- if eq $ng.nodeType "CloudEphemeral" }}
         {{- if lt (int $ng.cloudInstances.minPerZone) (int $ng.cloudInstances.maxPerZone) }}
-          not empty string
+          {{- /* Legacy MCM builds --nodes from zones of non-CAPI groups. */}}
+          {{- if or $capi (and (ne $ng.engine "CAPI") $ng.cloudInstances.zones) }}
+            not empty string
+          {{- end }}
         {{- end }}
       {{- end }}
     {{- end }}
@@ -43,7 +49,7 @@
 {{- end }}
 
 {{- define "cluster_autoscaler_mcm_enabled" }}
-  {{- if .Values.nodeManager.internal.deployAutoscalerMCM }}
+  {{- if and .Values.nodeManager.internal.deployAutoscalerMCM .Values.nodeManager.internal.autoscalerMCMNodes }}
     not empty string
   {{- end }}
 {{- end }}
