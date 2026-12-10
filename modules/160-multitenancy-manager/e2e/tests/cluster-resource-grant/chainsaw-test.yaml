@@ -135,6 +135,8 @@ spec:
               ($stdout): ''
         - description: Assert a PVC without a class gets the project default even when the project may use the cluster default
           script:
+            shell: bash
+            shellArgs: ["-c"]
             timeout: 5m
             content: |
               set -euo pipefail
@@ -172,6 +174,8 @@ spec:
               fi
         - description: Assert the StorageClass registration reports the cluster default it finds
           script:
+            shell: bash
+            shellArgs: ["-c"]
             timeout: 2m
             content: |
               set -euo pipefail
@@ -311,6 +315,8 @@ spec:
             while the cluster default StorageClass is available to the project (skipped on a cluster
             without one)
           script:
+            shell: bash
+            shellArgs: ["-c"]
             timeout: 5m
             content: |
               set -euo pipefail

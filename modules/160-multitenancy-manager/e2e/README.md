@@ -25,7 +25,7 @@ The functional suite (`tests/`) covers the following cases:
 | `project-name-collision` | A Project named `<project>-<suffix>` is admitted with the webhook warning and gets the `NamedLikeAdditionalNamespace` event. |
 | `project-namespace-restored` | The main namespace of a Project deleted directly as `system:sudouser` is recreated with the project labels, and the Project stays `Deployed`. |
 | `project-delete-recreate` | A Project is deleted and its namespace is created again in a tight loop while the Project is still being deleted, ten times; every time the old Project is gone within 2 minutes and the new namespace becomes a project of its own, and at least one attempt is proven, by the resourceVersions of a watch, to have created the namespace before the old Project went. |
-| `clusterprojectrolebinding-status` | While one project namespace is held in `Terminating`, a ClusterProjectRoleBinding still reaches the other projects and writes `boundProjects` and `Ready=False` naming that namespace; once the namespace is gone, the controller recreates it, the RoleBinding comes back into it within 2 minutes, and `Ready` no longer names it. |
+| `clusterprojectrolebinding-status` | While one project namespace is held in `Terminating`, a ClusterProjectRoleBinding still reaches the active projects and reports `Ready=True`. The held namespace gets the RoleBinding once the controller recreates it. |
 
 The destructive suite (`tests-destructive/`) has one case.
 In `rollout-restart-under-probe`, the controller Deployment is restarted
@@ -87,7 +87,5 @@ The following planned checks are not automated:
   The tests check the pod revisions instead.
 - A ClusterProjectRoleBinding with a selector.
   The resource has no selector and always covers every non-virtual project, which the test checks.
-- `Ready=True` of a ClusterProjectRoleBinding.
-  It also depends on the namespaces of other suites, which are projects too.
-  `clusterprojectrolebinding-status` checks only `Ready=False` for a namespace that refuses the binding
-  and that the message no longer names the namespace once it is recreated.
+- `Ready=False` after a write failure in an active project namespace.
+  The unit test `TestReconcile_WritesStatusWhenANamespaceFails` covers the failed namespace and bound project count.
