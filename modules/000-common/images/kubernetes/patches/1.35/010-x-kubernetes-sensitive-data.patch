@@ -1546,7 +1546,7 @@ index 00000000000..90094074c07
 +	}
 +}
 diff --git a/staging/src/k8s.io/apiextensions-apiserver/pkg/apiserver/customresource_handler.go b/staging/src/k8s.io/apiextensions-apiserver/pkg/apiserver/customresource_handler.go
-index efba538c9a1..2195c78b3f9 100644
+index efba538c9a1..5ababa8b8ca 100644
 --- a/staging/src/k8s.io/apiextensions-apiserver/pkg/apiserver/customresource_handler.go
 +++ b/staging/src/k8s.io/apiextensions-apiserver/pkg/apiserver/customresource_handler.go
 @@ -37,6 +37,7 @@ import (
@@ -1641,7 +1641,7 @@ index efba538c9a1..2195c78b3f9 100644
  	deprecated := crdInfo.deprecated[requestInfo.APIVersion]
  	for _, w := range crdInfo.warnings[requestInfo.APIVersion] {
  		warning.AddWarning(req.Context(), "", w)
-@@ -378,14 +405,35 @@ func (r *crdHandler) serveResource(w http.ResponseWriter, req *http.Request, req
+@@ -378,14 +405,39 @@ func (r *crdHandler) serveResource(w http.ResponseWriter, req *http.Request, req
  	requestScope := crdInfo.requestScopes[requestInfo.APIVersion]
  	storage := crdInfo.storages[requestInfo.APIVersion].CustomResource
  
@@ -1649,10 +1649,14 @@ index efba538c9a1..2195c78b3f9 100644
 +	// does not hold the resource/sensitive RBAC subresource permission.
 +	needsMasking := r.checkNeedsMasking(req.Context(), requestInfo, crdInfo)
 +
-+	var sensitiveSchemaSlice []*structuralschema.Structural
++	var m *responseMaskingState
 +	if utilfeature.DefaultFeatureGate.Enabled(apiextensionsfeatures.CRDSensitiveData) && crdInfo.hasSensitiveFields {
++		m = &responseMaskingState{}
 +		for _, s := range crdInfo.sensitiveSchemas {
-+			sensitiveSchemaSlice = append(sensitiveSchemaSlice, s)
++			m.schemas = append(m.schemas, s)
++		}
++		if needsMasking && requestInfo.Verb != "watch" {
++			requestScope = m.warningScope(requestScope)
 +		}
 +	}
 +	sensitiveGroupKind := schema.GroupKind{Group: requestInfo.APIGroup, Kind: crd.Spec.Names.Kind}
@@ -1660,34 +1664,34 @@ index efba538c9a1..2195c78b3f9 100644
  	switch requestInfo.Verb {
  	case "get":
 +		if needsMasking {
-+			return handlers.GetResource(&maskingGetter{Getter: storage, schemas: sensitiveSchemaSlice}, requestScope)
++			return handlers.GetResource(&maskingGetter{Getter: storage, responseMaskingState: m}, requestScope)
 +		}
  		return handlers.GetResource(storage, requestScope)
  	case "list":
  		forceWatch := false
 +		if needsMasking {
-+			return handlers.ListResource(&maskingLister{Lister: storage, schemas: sensitiveSchemaSlice}, storage, requestScope, forceWatch, r.minRequestTimeout)
++			return handlers.ListResource(&maskingLister{Lister: storage, responseMaskingState: m}, storage, requestScope, forceWatch, r.minRequestTimeout)
 +		}
  		return handlers.ListResource(storage, storage, requestScope, forceWatch, r.minRequestTimeout)
  	case "watch":
  		forceWatch := true
 +		if needsMasking {
-+			return handlers.ListResource(storage, &maskingWatcher{Watcher: storage, schemas: sensitiveSchemaSlice}, requestScope, forceWatch, r.minRequestTimeout)
++			return handlers.ListResource(storage, &maskingWatcher{Watcher: storage, schemas: m.schemas}, requestScope, forceWatch, r.minRequestTimeout)
 +		}
  		return handlers.ListResource(storage, storage, requestScope, forceWatch, r.minRequestTimeout)
  	case "create":
  		// we want to track recently created CRDs so that in HA environments we don't have server A allow a create and server B
-@@ -400,20 +448,39 @@ func (r *crdHandler) serveResource(w http.ResponseWriter, req *http.Request, req
+@@ -400,20 +452,39 @@ func (r *crdHandler) serveResource(w http.ResponseWriter, req *http.Request, req
  		if terminating {
  			a = &forbidCreateAdmission{delegate: a}
  		}
-+		if len(sensitiveSchemaSlice) > 0 {
-+			return handlers.CreateResource(&unmaskingCreater{Creater: storage, schemas: sensitiveSchemaSlice, groupKind: sensitiveGroupKind, needsMasking: needsMasking}, requestScope, a)
++		if m != nil {
++			return handlers.CreateResource(&unmaskingCreater{Creater: storage, responseMaskingState: m, groupKind: sensitiveGroupKind, needsMasking: needsMasking}, requestScope, a)
 +		}
  		return handlers.CreateResource(storage, requestScope, a)
  	case "update":
-+		if len(sensitiveSchemaSlice) > 0 {
-+			return handlers.UpdateResource(&unmaskingUpdater{Updater: storage, schemas: sensitiveSchemaSlice, groupKind: sensitiveGroupKind, needsMasking: needsMasking}, requestScope, r.admission)
++		if m != nil {
++			return handlers.UpdateResource(&unmaskingUpdater{Updater: storage, responseMaskingState: m, groupKind: sensitiveGroupKind, needsMasking: needsMasking}, requestScope, r.admission)
 +		}
  		return handlers.UpdateResource(storage, requestScope, r.admission)
  	case "patch":
@@ -1695,29 +1699,29 @@ index efba538c9a1..2195c78b3f9 100644
  		if terminating {
  			a = &forbidCreateAdmission{delegate: a}
  		}
-+		if len(sensitiveSchemaSlice) > 0 {
++		if m != nil {
 +			inner := handlers.PatchResource(
-+				&unmaskingPatcher{Patcher: storage, schemas: sensitiveSchemaSlice, groupKind: sensitiveGroupKind, needsMasking: needsMasking},
++				&unmaskingPatcher{Patcher: storage, responseMaskingState: m, groupKind: sensitiveGroupKind, needsMasking: needsMasking},
 +				requestScope, a, supportedTypes,
 +			)
-+			return sensitiveSSABodyUnmasker(inner, storage, sensitiveSchemaSlice, sensitiveGroupKind, requestScope.MaxRequestBodyBytes)
++			return sensitiveSSABodyUnmasker(inner, storage, m.schemas, sensitiveGroupKind, requestScope.MaxRequestBodyBytes)
 +		}
  		return handlers.PatchResource(storage, requestScope, a, supportedTypes)
  	case "delete":
  		allowsOptions := true
 +		if needsMasking {
-+			return handlers.DeleteResource(&maskingDeleter{GracefulDeleter: storage, schemas: sensitiveSchemaSlice}, allowsOptions, requestScope, r.admission)
++			return handlers.DeleteResource(&maskingDeleter{GracefulDeleter: storage, responseMaskingState: m}, allowsOptions, requestScope, r.admission)
 +		}
  		return handlers.DeleteResource(storage, allowsOptions, requestScope, r.admission)
  	case "deletecollection":
  		checkBody := true
 +		if needsMasking {
-+			return handlers.DeleteCollection(&maskingCollectionDeleter{CollectionDeleter: storage, schemas: sensitiveSchemaSlice}, checkBody, requestScope, r.admission)
++			return handlers.DeleteCollection(&maskingCollectionDeleter{CollectionDeleter: storage, responseMaskingState: m}, checkBody, requestScope, r.admission)
 +		}
  		return handlers.DeleteCollection(storage, checkBody, requestScope, r.admission)
  	default:
  		responsewriters.ErrorNegotiated(
-@@ -424,16 +491,64 @@ func (r *crdHandler) serveResource(w http.ResponseWriter, req *http.Request, req
+@@ -424,16 +495,65 @@ func (r *crdHandler) serveResource(w http.ResponseWriter, req *http.Request, req
  	}
  }
  
@@ -1757,32 +1761,33 @@ index efba538c9a1..2195c78b3f9 100644
  	storage := crdInfo.storages[requestInfo.APIVersion].Status
  
 +	needsMasking := r.checkNeedsMasking(req.Context(), requestInfo, crdInfo)
-+	var sensitiveSchemaSlice []*structuralschema.Structural
++	var m *responseMaskingState
 +	if needsMasking {
++		m = &responseMaskingState{}
 +		for _, s := range crdInfo.sensitiveSchemas {
-+			sensitiveSchemaSlice = append(sensitiveSchemaSlice, s)
++			m.schemas = append(m.schemas, s)
 +		}
++		requestScope = m.warningScope(requestScope)
 +	}
-+
  	switch requestInfo.Verb {
  	case "get":
 +		if needsMasking {
-+			return handlers.GetResource(&maskingGetter{Getter: storage, schemas: sensitiveSchemaSlice}, requestScope)
++			return handlers.GetResource(&maskingGetter{Getter: storage, responseMaskingState: m}, requestScope)
 +		}
  		return handlers.GetResource(storage, requestScope)
  	case "update":
 +		if needsMasking {
-+			return handlers.UpdateResource(&maskingUpdater{Updater: storage, schemas: sensitiveSchemaSlice}, requestScope, r.admission)
++			return handlers.UpdateResource(&maskingUpdater{Updater: storage, responseMaskingState: m}, requestScope, r.admission)
 +		}
  		return handlers.UpdateResource(storage, requestScope, r.admission)
  	case "patch":
 +		if needsMasking {
-+			return handlers.PatchResource(&maskingPatcher{Patcher: storage, schemas: sensitiveSchemaSlice}, requestScope, r.admission, supportedTypes)
++			return handlers.PatchResource(&maskingPatcher{Patcher: storage, responseMaskingState: m}, requestScope, r.admission, supportedTypes)
 +		}
  		return handlers.PatchResource(storage, requestScope, r.admission, supportedTypes)
  	default:
  		responsewriters.ErrorNegotiated(
-@@ -528,6 +643,15 @@ func (r *crdHandler) updateCustomResourceDefinition(oldObj, newObj interface{})
+@@ -528,6 +648,15 @@ func (r *crdHandler) updateCustomResourceDefinition(oldObj, newObj interface{})
  func (r *crdHandler) removeStorage_locked(uid types.UID) {
  	storageMap := r.customStorage.Load().(crdStorageMap)
  	if oldInfo, ok := storageMap[uid]; ok {
@@ -1798,7 +1803,7 @@ index efba538c9a1..2195c78b3f9 100644
  		// Copy because we cannot write to storageMap without a race
  		// as it is used without locking elsewhere.
  		storageMap2 := storageMap.clone()
-@@ -565,6 +689,14 @@ func (r *crdHandler) removeDeadStorage() {
+@@ -565,6 +694,14 @@ func (r *crdHandler) removeDeadStorage() {
  	for uid, crdInfo := range storageMap {
  		if _, ok := storageMap2[uid]; !ok {
  			klog.V(4).Infof("Removing dead CRD storage for %s/%s", crdInfo.spec.Group, crdInfo.spec.Names.Kind)
@@ -1813,7 +1818,7 @@ index efba538c9a1..2195c78b3f9 100644
  			go r.tearDown(crdInfo)
  		}
  	}
-@@ -606,6 +738,14 @@ func (r *crdHandler) destroy() {
+@@ -606,6 +743,14 @@ func (r *crdHandler) destroy() {
  
  	storageMap := r.customStorage.Load().(crdStorageMap)
  	for _, crdInfo := range storageMap {
@@ -1828,7 +1833,7 @@ index efba538c9a1..2195c78b3f9 100644
  		for _, storage := range crdInfo.storages {
  			// DestroyFunc have to be implemented in idempotent way,
  			// so the potential race with r.tearDown() (being called
-@@ -698,6 +838,17 @@ func (r *crdHandler) getOrCreateServingInfoFor(uid types.UID, name string) (*crd
+@@ -698,6 +843,17 @@ func (r *crdHandler) getOrCreateServingInfoFor(uid types.UID, name string) (*crd
  		structuralSchemas[v.Name] = s
  	}
  
@@ -1846,7 +1851,7 @@ index efba538c9a1..2195c78b3f9 100644
  	openAPIModels, err := buildOpenAPIModelsForApply(r.staticOpenAPISpec, crd)
  	if err != nil {
  		utilruntime.HandleError(fmt.Errorf("error building openapi models for %s: %v", crd.Name, err))
-@@ -1120,9 +1271,20 @@ func (r *crdHandler) getOrCreateServingInfoFor(uid types.UID, name string) (*crd
+@@ -1120,9 +1276,20 @@ func (r *crdHandler) getOrCreateServingInfoFor(uid types.UID, name string) (*crd
  		deprecated:          deprecated,
  		warnings:            warnings,
  		storageVersion:      storageVersion,
@@ -1884,10 +1889,10 @@ index 12b6f7c896a..8fbe1c80db9 100644
  	}
 diff --git a/staging/src/k8s.io/apiextensions-apiserver/pkg/apiserver/customresource_sensitive_access.go b/staging/src/k8s.io/apiextensions-apiserver/pkg/apiserver/customresource_sensitive_access.go
 new file mode 100644
-index 00000000000..5d057899668
+index 00000000000..82ff47a685f
 --- /dev/null
 +++ b/staging/src/k8s.io/apiextensions-apiserver/pkg/apiserver/customresource_sensitive_access.go
-@@ -0,0 +1,202 @@
+@@ -0,0 +1,236 @@
 +/*
 +Copyright 2026 The Kubernetes Authors.
 +
@@ -1908,6 +1913,7 @@ index 00000000000..5d057899668
 +
 +import (
 +	"context"
++	"fmt"
 +
 +	corev1 "k8s.io/api/core/v1"
 +	structuralschema "k8s.io/apiextensions-apiserver/pkg/apiserver/schema"
@@ -1917,6 +1923,7 @@ index 00000000000..5d057899668
 +	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 +	"k8s.io/apimachinery/pkg/runtime"
 +	"k8s.io/apimachinery/pkg/watch"
++	"k8s.io/apiserver/pkg/endpoints/handlers"
 +	"k8s.io/apiserver/pkg/registry/rest"
 +)
 +
@@ -1924,11 +1931,43 @@ index 00000000000..5d057899668
 +// and removes last-applied-configuration to avoid persisting masked values on apply.
 +// (e.g. a v2 object accessed through the v1 endpoint, with unknown fields preserved by
 +// x-kubernetes-preserve-unknown-fields).
-+func maskWithAllSchemas(obj map[string]interface{}, schemas []*structuralschema.Structural) {
++func maskWithAllSchemas(obj map[string]interface{}, schemas []*structuralschema.Structural) bool {
++	var masked bool
 +	for _, s := range schemas {
-+		sensitive.MaskSensitiveFields(obj, s, true)
++		if sensitive.MaskSensitiveFields(obj, s, true) {
++			masked = true
++		}
 +	}
 +	removeLastAppliedConfigAnnotation(obj)
++	return masked
++}
++
++// responseMaskingState is shared only by the storage and response handlers for one request.
++type responseMaskingState struct {
++	schemas        []*structuralschema.Structural
++	maskedAnyField bool
++}
++
++func (m *responseMaskingState) apply(obj map[string]interface{}) {
++	if maskWithAllSchemas(obj, m.schemas) {
++		m.maskedAnyField = true
++	}
++}
++
++func (m *responseMaskingState) warningScope(scope *handlers.RequestScope) *handlers.RequestScope {
++	scoped := *scope
++	scoped.ResponseWarning = func(result runtime.Object) string {
++		if !m.maskedAnyField {
++			return ""
++		}
++		switch result.(type) {
++		case *unstructured.Unstructured, *unstructured.UnstructuredList:
++			return fmt.Sprintf(`sensitive data omitted: requires permission on subresource "%s/sensitive"`, scope.Resource.Resource)
++		default:
++			return ""
++		}
++	}
++	return &scoped
 +}
 +
 +func removeLastAppliedConfigAnnotation(obj map[string]interface{}) {
@@ -1947,7 +1986,7 @@ index 00000000000..5d057899668
 +// results returned to callers that lack the resource/sensitive RBAC subresource permission.
 +type maskingGetter struct {
 +	rest.Getter
-+	schemas []*structuralschema.Structural
++	*responseMaskingState
 +}
 +
 +func (s *maskingGetter) Get(ctx context.Context, name string, options *metav1.GetOptions) (runtime.Object, error) {
@@ -1957,7 +1996,7 @@ index 00000000000..5d057899668
 +	}
 +	obj = obj.DeepCopyObject()
 +	if u, ok := obj.(*unstructured.Unstructured); ok {
-+		maskWithAllSchemas(u.Object, s.schemas)
++		s.apply(u.Object)
 +	}
 +	return obj, nil
 +}
@@ -1966,7 +2005,7 @@ index 00000000000..5d057899668
 +// every item in results returned to callers that lack the resource/sensitive RBAC subresource permission.
 +type maskingLister struct {
 +	rest.Lister
-+	schemas []*structuralschema.Structural
++	*responseMaskingState
 +}
 +
 +func (s *maskingLister) List(ctx context.Context, options *metainternalversion.ListOptions) (runtime.Object, error) {
@@ -1977,7 +2016,7 @@ index 00000000000..5d057899668
 +	obj = obj.DeepCopyObject()
 +	if list, ok := obj.(*unstructured.UnstructuredList); ok {
 +		for i := range list.Items {
-+			maskWithAllSchemas(list.Items[i].Object, s.schemas)
++			s.apply(list.Items[i].Object)
 +		}
 +	}
 +	return obj, nil
@@ -2020,7 +2059,7 @@ index 00000000000..5d057899668
 +
 +type maskingUpdater struct {
 +	rest.Updater
-+	schemas []*structuralschema.Structural
++	*responseMaskingState
 +}
 +
 +func (s *maskingUpdater) Update(ctx context.Context, name string, objInfo rest.UpdatedObjectInfo, createValidation rest.ValidateObjectFunc, updateValidation rest.ValidateObjectUpdateFunc, forceAllowCreate bool, options *metav1.UpdateOptions) (runtime.Object, bool, error) {
@@ -2030,14 +2069,14 @@ index 00000000000..5d057899668
 +	}
 +	obj = obj.DeepCopyObject()
 +	if u, ok := obj.(*unstructured.Unstructured); ok {
-+		maskWithAllSchemas(u.Object, s.schemas)
++		s.apply(u.Object)
 +	}
 +	return obj, created, nil
 +}
 +
 +type maskingPatcher struct {
 +	rest.Patcher
-+	schemas []*structuralschema.Structural
++	*responseMaskingState
 +}
 +
 +func (s *maskingPatcher) Update(ctx context.Context, name string, objInfo rest.UpdatedObjectInfo, createValidation rest.ValidateObjectFunc, updateValidation rest.ValidateObjectUpdateFunc, forceAllowCreate bool, options *metav1.UpdateOptions) (runtime.Object, bool, error) {
@@ -2047,14 +2086,14 @@ index 00000000000..5d057899668
 +	}
 +	obj = obj.DeepCopyObject()
 +	if u, ok := obj.(*unstructured.Unstructured); ok {
-+		maskWithAllSchemas(u.Object, s.schemas)
++		s.apply(u.Object)
 +	}
 +	return obj, created, nil
 +}
 +
 +type maskingDeleter struct {
 +	rest.GracefulDeleter
-+	schemas []*structuralschema.Structural
++	*responseMaskingState
 +}
 +
 +func (s *maskingDeleter) Delete(ctx context.Context, name string, deleteValidation rest.ValidateObjectFunc, options *metav1.DeleteOptions) (runtime.Object, bool, error) {
@@ -2064,14 +2103,14 @@ index 00000000000..5d057899668
 +	}
 +	obj = obj.DeepCopyObject()
 +	if u, ok := obj.(*unstructured.Unstructured); ok {
-+		maskWithAllSchemas(u.Object, s.schemas)
++		s.apply(u.Object)
 +	}
 +	return obj, deleted, nil
 +}
 +
 +type maskingCollectionDeleter struct {
 +	rest.CollectionDeleter
-+	schemas []*structuralschema.Structural
++	*responseMaskingState
 +}
 +
 +func (s *maskingCollectionDeleter) DeleteCollection(ctx context.Context, deleteValidation rest.ValidateObjectFunc, options *metav1.DeleteOptions, listOptions *metainternalversion.ListOptions) (runtime.Object, error) {
@@ -2083,16 +2122,16 @@ index 00000000000..5d057899668
 +	switch v := obj.(type) {
 +	case *unstructured.UnstructuredList:
 +		for i := range v.Items {
-+			maskWithAllSchemas(v.Items[i].Object, s.schemas)
++			s.apply(v.Items[i].Object)
 +		}
 +	case *unstructured.Unstructured:
-+		maskWithAllSchemas(v.Object, s.schemas)
++		s.apply(v.Object)
 +	}
 +	return obj, nil
 +}
 diff --git a/staging/src/k8s.io/apiextensions-apiserver/pkg/apiserver/customresource_sensitive_access_test.go b/staging/src/k8s.io/apiextensions-apiserver/pkg/apiserver/customresource_sensitive_access_test.go
 new file mode 100644
-index 00000000000..beadae0d539
+index 00000000000..68669c456cf
 --- /dev/null
 +++ b/staging/src/k8s.io/apiextensions-apiserver/pkg/apiserver/customresource_sensitive_access_test.go
 @@ -0,0 +1,105 @@
@@ -2160,8 +2199,8 @@ index 00000000000..beadae0d539
 +	}
 +
 +	gotObj, err := (&maskingGetter{
-+		Getter:  staticGetter{obj: stored},
-+		schemas: []*structuralschema.Structural{schema},
++		Getter:               staticGetter{obj: stored},
++		responseMaskingState: &responseMaskingState{schemas: []*structuralschema.Structural{schema}},
 +	}).Get(context.Background(), "primary", &metav1.GetOptions{})
 +	if err != nil {
 +		t.Fatalf("maskingGetter.Get() unexpected error: %v", err)
@@ -2951,7 +2990,7 @@ index 00000000000..71b57d26ea0
 +}
 diff --git a/staging/src/k8s.io/apiextensions-apiserver/pkg/apiserver/customresource_sensitive_unmask.go b/staging/src/k8s.io/apiextensions-apiserver/pkg/apiserver/customresource_sensitive_unmask.go
 new file mode 100644
-index 00000000000..e56b32bf0bd
+index 00000000000..35d72a48947
 --- /dev/null
 +++ b/staging/src/k8s.io/apiextensions-apiserver/pkg/apiserver/customresource_sensitive_unmask.go
 @@ -0,0 +1,157 @@
@@ -2992,7 +3031,7 @@ index 00000000000..e56b32bf0bd
 +// masks sensitive fields in the response when the caller lacks the resource/sensitive permission.
 +type unmaskingCreater struct {
 +	rest.Creater
-+	schemas      []*structuralschema.Structural
++	*responseMaskingState
 +	groupKind    runtimeschema.GroupKind
 +	needsMasking bool
 +}
@@ -3007,7 +3046,7 @@ index 00000000000..e56b32bf0bd
 +	if err != nil {
 +		return nil, err
 +	}
-+	return maskResponse(out, s.needsMasking, s.schemas), nil
++	return s.maskResponse(out, s.needsMasking), nil
 +}
 +
 +// unmaskingUpdater replaces MaskedValue in sensitive fields with old values
@@ -3015,7 +3054,7 @@ index 00000000000..e56b32bf0bd
 +// response when the caller lacks the resource/sensitive permission.
 +type unmaskingUpdater struct {
 +	rest.Updater
-+	schemas      []*structuralschema.Structural
++	*responseMaskingState
 +	groupKind    runtimeschema.GroupKind
 +	needsMasking bool
 +}
@@ -3025,13 +3064,13 @@ index 00000000000..e56b32bf0bd
 +	if err != nil {
 +		return obj, created, err
 +	}
-+	return maskResponse(obj, s.needsMasking, s.schemas), created, nil
++	return s.maskResponse(obj, s.needsMasking), created, nil
 +}
 +
 +// unmaskingPatcher preserves rest.Patcher's Get method while wrapping Update.
 +type unmaskingPatcher struct {
 +	rest.Patcher
-+	schemas      []*structuralschema.Structural
++	*responseMaskingState
 +	groupKind    runtimeschema.GroupKind
 +	needsMasking bool
 +}
@@ -3041,17 +3080,17 @@ index 00000000000..e56b32bf0bd
 +	if err != nil {
 +		return obj, created, err
 +	}
-+	return maskResponse(obj, s.needsMasking, s.schemas), created, nil
++	return s.maskResponse(obj, s.needsMasking), created, nil
 +}
 +
 +// maskResponse masks sensitive fields in an object returned by a write verb (create/update/patch) when the caller lacks the resource/sensitive permission, mirroring the read path.
-+func maskResponse(obj runtime.Object, needsMasking bool, schemas []*structuralschema.Structural) runtime.Object {
++func (m *responseMaskingState) maskResponse(obj runtime.Object, needsMasking bool) runtime.Object {
 +	if !needsMasking || obj == nil {
 +		return obj
 +	}
 +	obj = obj.DeepCopyObject()
 +	if u, ok := obj.(*unstructured.Unstructured); ok {
-+		maskWithAllSchemas(u.Object, schemas)
++		m.apply(u.Object)
 +	}
 +	return obj
 +}
@@ -3189,10 +3228,10 @@ index df78ba77e61..56e0c94ca95 100644
  func (x *ValidationExtensions) toKubeOpenAPI(ret *spec.Schema) {
 diff --git a/staging/src/k8s.io/apiextensions-apiserver/pkg/apiserver/schema/sensitive/sensitive.go b/staging/src/k8s.io/apiextensions-apiserver/pkg/apiserver/schema/sensitive/sensitive.go
 new file mode 100644
-index 00000000000..46bdc797108
+index 00000000000..ecad23a4020
 --- /dev/null
 +++ b/staging/src/k8s.io/apiextensions-apiserver/pkg/apiserver/schema/sensitive/sensitive.go
-@@ -0,0 +1,320 @@
+@@ -0,0 +1,331 @@
 +/*
 +Copyright 2026 The Kubernetes Authors.
 +
@@ -3270,11 +3309,12 @@ index 00000000000..46bdc797108
 +}
 +
 +// MaskSensitiveFields replaces all sensitive field values with MaskedValue ("<omitted>") in-place.
++// It reports whether at least one field was masked.
 +// It skips TypeMeta and ObjectMeta fields if XEmbeddedResource is set to true, or for the
 +// root if isResourceRoot=true, following the same convention as pruning.Prune.
-+func MaskSensitiveFields(obj interface{}, s *structuralschema.Structural, isResourceRoot bool) {
++func MaskSensitiveFields(obj interface{}, s *structuralschema.Structural, isResourceRoot bool) bool {
 +	s = withResourceRoot(s, isResourceRoot)
-+	processSensitive(obj, s, false)
++	return processSensitive(obj, s, false)
 +}
 +
 +// UnmaskSensitiveFromOld replaces MaskedValue in sensitive fields of newObj
@@ -3331,10 +3371,11 @@ index 00000000000..46bdc797108
 +	return paths
 +}
 +
-+func processSensitive(obj interface{}, s *structuralschema.Structural, strip bool) {
++func processSensitive(obj interface{}, s *structuralschema.Structural, strip bool) bool {
 +	if s == nil || obj == nil {
-+		return
++		return false
 +	}
++	found := false
 +	switch x := obj.(type) {
 +	case map[string]interface{}:
 +		for k, v := range x {
@@ -3343,6 +3384,7 @@ index 00000000000..46bdc797108
 +			}
 +			if prop, ok := s.Properties[k]; ok {
 +				if prop.XSensitiveData {
++					found = true
 +					if strip {
 +						delete(x, k)
 +					} else {
@@ -3350,10 +3392,13 @@ index 00000000000..46bdc797108
 +					}
 +					continue
 +				}
-+				processSensitive(v, &prop, strip)
++				if processSensitive(v, &prop, strip) {
++					found = true
++				}
 +			} else if s.AdditionalProperties != nil && s.AdditionalProperties.Structural != nil {
 +				ap := s.AdditionalProperties.Structural
 +				if ap.XSensitiveData {
++					found = true
 +					if strip {
 +						delete(x, k)
 +					} else {
@@ -3361,12 +3406,14 @@ index 00000000000..46bdc797108
 +					}
 +					continue
 +				}
-+				processSensitive(v, ap, strip)
++				if processSensitive(v, ap, strip) {
++					found = true
++				}
 +			}
 +		}
 +	case []interface{}:
 +		if s.Items == nil {
-+			return
++			return false
 +		}
 +		if s.Items.XSensitiveData {
 +			for i := range x {
@@ -3376,12 +3423,15 @@ index 00000000000..46bdc797108
 +					x[i] = MaskedValue
 +				}
 +			}
-+			return
++			return len(x) != 0
 +		}
 +		for _, v := range x {
-+			processSensitive(v, s.Items, strip)
++			if processSensitive(v, s.Items, strip) {
++				found = true
++			}
 +		}
 +	}
++	return found
 +}
 +
 +func unmaskSensitive(newObj, oldObj interface{}, s *structuralschema.Structural, path string, errs *[]error) {
@@ -3515,10 +3565,10 @@ index 00000000000..46bdc797108
 +}
 diff --git a/staging/src/k8s.io/apiextensions-apiserver/pkg/apiserver/schema/sensitive/sensitive_test.go b/staging/src/k8s.io/apiextensions-apiserver/pkg/apiserver/schema/sensitive/sensitive_test.go
 new file mode 100644
-index 00000000000..c4ca3af7bdd
+index 00000000000..b5aae3603d3
 --- /dev/null
 +++ b/staging/src/k8s.io/apiextensions-apiserver/pkg/apiserver/schema/sensitive/sensitive_test.go
-@@ -0,0 +1,1662 @@
+@@ -0,0 +1,1683 @@
 +/*
 +Copyright 2026 The Kubernetes Authors.
 +
@@ -3956,6 +4006,7 @@ index 00000000000..c4ca3af7bdd
 +		obj            interface{}
 +		schema         *structuralschema.Structural
 +		isResourceRoot bool
++		wantMasked     bool
 +		expected       interface{}
 +	}{
 +		{
@@ -3982,6 +4033,7 @@ index 00000000000..c4ca3af7bdd
 +					"name":     {Generic: structuralschema.Generic{Type: "string"}},
 +				},
 +			},
++			wantMasked: true,
 +			expected: map[string]interface{}{
 +				"password": MaskedValue,
 +				"name":     "public",
@@ -4005,6 +4057,7 @@ index 00000000000..c4ca3af7bdd
 +					},
 +				},
 +			},
++			wantMasked: true,
 +			expected: map[string]interface{}{
 +				"spec": map[string]interface{}{
 +					"token":  MaskedValue,
@@ -4026,6 +4079,7 @@ index 00000000000..c4ca3af7bdd
 +				},
 +			},
 +			isResourceRoot: true,
++			wantMasked:     true,
 +			expected: map[string]interface{}{
 +				"apiVersion": "v1",
 +				"kind":       "Foo",
@@ -4053,6 +4107,7 @@ index 00000000000..c4ca3af7bdd
 +					},
 +				},
 +			},
++			wantMasked: true,
 +			expected: map[string]interface{}{
 +				"embedded": map[string]interface{}{
 +					"apiVersion": "v1",
@@ -4081,12 +4136,22 @@ index 00000000000..c4ca3af7bdd
 +					},
 +				},
 +			},
++			wantMasked: true,
 +			expected: map[string]interface{}{
 +				"data": map[string]interface{}{
 +					"key1": MaskedValue,
 +					"key2": MaskedValue,
 +				},
 +			},
++		},
++		{
++			name: "empty array with sensitive items",
++			obj:  []interface{}{},
++			schema: &structuralschema.Structural{
++				Items: &structuralschema.Structural{Extensions: structuralschema.Extensions{XSensitiveData: true}},
++			},
++			wantMasked: false,
++			expected:   []interface{}{},
 +		},
 +		{
 +			name: "mask sensitive array items",
@@ -4102,6 +4167,7 @@ index 00000000000..c4ca3af7bdd
 +					},
 +				},
 +			},
++			wantMasked: true,
 +			expected: map[string]interface{}{
 +				"tokens": []interface{}{MaskedValue, MaskedValue},
 +			},
@@ -4126,6 +4192,7 @@ index 00000000000..c4ca3af7bdd
 +					},
 +				},
 +			},
++			wantMasked: true,
 +			expected: map[string]interface{}{
 +				"items": []interface{}{
 +					map[string]interface{}{"name": "a", "secret": MaskedValue},
@@ -4163,6 +4230,7 @@ index 00000000000..c4ca3af7bdd
 +					},
 +				},
 +			},
++			wantMasked: true,
 +			expected: map[string]interface{}{
 +				"level1": map[string]interface{}{
 +					"level2": map[string]interface{}{
@@ -4185,6 +4253,7 @@ index 00000000000..c4ca3af7bdd
 +					"password": {Extensions: structuralschema.Extensions{XSensitiveData: true}},
 +				},
 +			},
++			wantMasked: true,
 +			expected: map[string]interface{}{
 +				"password": MaskedValue,
 +				"unknown":  "value",
@@ -4200,11 +4269,13 @@ index 00000000000..c4ca3af7bdd
 +
 +	for _, tt := range tests {
 +		t.Run(tt.name, func(t *testing.T) {
-+			MaskSensitiveFields(tt.obj, tt.schema, tt.isResourceRoot)
++			if got := MaskSensitiveFields(tt.obj, tt.schema, tt.isResourceRoot); got != tt.wantMasked {
++				t.Errorf("MaskSensitiveFields() = %t, want %t", got, tt.wantMasked)
++			}
 +			if !reflect.DeepEqual(tt.obj, tt.expected) {
-+			t.Errorf("MaskSensitiveFields() result = %v, want %v", tt.obj, tt.expected)
-+		}
-+	})
++				t.Errorf("MaskSensitiveFields() result = %v, want %v", tt.obj, tt.expected)
++			}
++		})
 +	}
 +}
 +
@@ -5722,3 +5793,274 @@ index eab90b3fa3b..eff7f068cac 100644
  // DefaultContext is a simple implementation of Context for a slice of bytes.
  type DefaultContext []byte
  
+diff --git a/staging/src/k8s.io/apiserver/pkg/endpoints/handlers/response.go b/staging/src/k8s.io/apiserver/pkg/endpoints/handlers/response.go
+index f36bb403909..b256f283845 100644
+--- a/staging/src/k8s.io/apiserver/pkg/endpoints/handlers/response.go
++++ b/staging/src/k8s.io/apiserver/pkg/endpoints/handlers/response.go
+@@ -39,6 +39,7 @@ import (
+ 	endpointsrequest "k8s.io/apiserver/pkg/endpoints/request"
+ 	"k8s.io/apiserver/pkg/storage"
+ 	"k8s.io/apiserver/pkg/util/apihelpers"
++	"k8s.io/apiserver/pkg/warning"
+ 	"k8s.io/klog/v2"
+ )
+ 
+@@ -338,10 +339,29 @@ func transformResponseObject(ctx context.Context, scope *RequestScope, req *http
+ 		scope.err(err, w, req)
+ 		return
+ 	}
++	if scope.ResponseWarning != nil && req.Method != http.MethodHead {
++		if message := scope.ResponseWarning(obj); message != "" {
++			w = &responseWarningWriter{ResponseWriter: w, ctx: ctx, message: message}
++		}
++	}
+ 	kind, serializer, _ := targetEncodingForTransform(scope, mediaType, req)
+ 	responsewriters.WriteObjectNegotiated(serializer, scope, kind.GroupVersion(), w, req, statusCode, obj, false)
+ }
+ 
++// Negotiation or encoding can still replace the object with an error response.
++type responseWarningWriter struct {
++	http.ResponseWriter
++	ctx     context.Context
++	message string
++}
++
++func (w *responseWarningWriter) WriteHeader(code int) {
++	if code >= http.StatusOK && code < http.StatusMultipleChoices {
++		warning.AddWarning(w.ctx, "", w.message)
++	}
++	w.ResponseWriter.WriteHeader(code)
++}
++
+ // errNotAcceptable indicates Accept negotiation has failed
+ type errNotAcceptable struct {
+ 	message string
+diff --git a/staging/src/k8s.io/apiserver/pkg/endpoints/handlers/rest.go b/staging/src/k8s.io/apiserver/pkg/endpoints/handlers/rest.go
+index 6d5a7414680..37d0cb39995 100644
+--- a/staging/src/k8s.io/apiserver/pkg/endpoints/handlers/rest.go
++++ b/staging/src/k8s.io/apiserver/pkg/endpoints/handlers/rest.go
+@@ -87,6 +87,9 @@ type RequestScope struct {
+ 
+ 	EquivalentResourceMapper runtime.EquivalentResourceMapper
+ 
++	// ResponseWarning optionally reports a warning for the negotiated, non-streaming response.
++	ResponseWarning func(response runtime.Object) string
++
+ 	TableConvertor rest.TableConvertor
+ 	FieldManager   *managedfields.FieldManager
+ 
+diff --git a/test/integration/apiserver/sensitive_response_warning_test.go b/test/integration/apiserver/sensitive_response_warning_test.go
+new file mode 100644
+index 00000000000..afad150a21b
+--- /dev/null
++++ b/test/integration/apiserver/sensitive_response_warning_test.go
+@@ -0,0 +1,209 @@
++/*
++Copyright 2026 The Kubernetes Authors.
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++*/
++
++package apiserver
++
++import (
++	"encoding/json"
++	"fmt"
++	"io"
++	"net/http"
++	"strings"
++	"testing"
++	"time"
++
++	rbacv1 "k8s.io/api/rbac/v1"
++	ext "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
++	extclient "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
++	extfeatures "k8s.io/apiextensions-apiserver/pkg/features"
++	"k8s.io/apiextensions-apiserver/test/integration/fixtures"
++	"k8s.io/apimachinery/pkg/runtime"
++	"k8s.io/apimachinery/pkg/types"
++	utilnet "k8s.io/apimachinery/pkg/util/net"
++	"k8s.io/apimachinery/pkg/util/yaml"
++	utilfeature "k8s.io/apiserver/pkg/util/feature"
++	"k8s.io/client-go/dynamic"
++	"k8s.io/client-go/kubernetes"
++	"k8s.io/client-go/rest"
++	featuretesting "k8s.io/component-base/featuregate/testing"
++	apitesting "k8s.io/kubernetes/cmd/kube-apiserver/app/testing"
++	"k8s.io/kubernetes/test/integration/authutil"
++	"k8s.io/kubernetes/test/integration/framework"
++)
++
++func TestSensitiveResponseWarning(t *testing.T) {
++	featuretesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, extfeatures.CRDSensitiveData, true)
++	flags := append(framework.DefaultTestServerFlags(), "--authorization-mode=RBAC")
++	server := apitesting.StartTestServerOrDie(t, nil, flags, framework.SharedEtcd())
++	t.Cleanup(server.TearDownFn)
++	crd := fixtures.NewNoxuV1CustomResourceDefinition(ext.ClusterScoped)
++	v := &crd.Spec.Versions[0]
++	v.Subresources = &ext.CustomResourceSubresources{Status: &ext.CustomResourceSubresourceStatus{}}
++	v.Schema = &ext.CustomResourceValidation{OpenAPIV3Schema: &ext.JSONSchemaProps{Type: "object", Properties: map[string]ext.JSONSchemaProps{
++		"spec": {Type: "object", Properties: map[string]ext.JSONSchemaProps{"description": {Type: "string"}, "password": {Type: "string", XSensitiveData: true}}},
++	}}}
++	v.AdditionalPrinterColumns = []ext.CustomResourceColumnDefinition{{Name: "Password", Type: "string", JSONPath: ".spec.password"}}
++	if _, err := fixtures.CreateNewV1CustomResourceDefinition(crd, extclient.NewForConfigOrDie(server.ClientConfig), dynamic.NewForConfigOrDie(server.ClientConfig)); err != nil {
++		t.Fatal(err)
++	}
++	resource := crd.Spec.Names.Plural
++	authutil.GrantUserAuthorization(t, t.Context(), kubernetes.NewForConfigOrDie(server.ClientConfig), "editor", rbacv1.PolicyRule{Verbs: []string{"*"}, APIGroups: []string{crd.Spec.Group}, Resources: []string{resource, resource + "/status"}})
++	config := rest.CopyConfig(server.ClientConfig)
++	config.Impersonate.UserName = "editor"
++	editor, err := rest.HTTPClientFor(config)
++	if err != nil {
++		t.Fatal(err)
++	}
++	admin, err := rest.HTTPClientFor(server.ClientConfig)
++	if err != nil {
++		t.Fatal(err)
++	}
++	base := server.ClientConfig.Host + "/apis/" + crd.Spec.Group
++	path := "/" + v.Name + "/" + resource
++	const table = runtime.ContentTypeJSON + ";as=Table;g=meta.k8s.io;v=v1"
++	const metadata = runtime.ContentTypeJSON + ";as=PartialObjectMetadata;g=meta.k8s.io;v=v1"
++	const full = runtime.ContentTypeJSON
++	const patch = string(types.MergePatchType)
++	const secret = "dh-test-secret-0123456789abcdef"
++	const omitted = "<omitted>"
++	obj := func(name, spec string) string {
++		return fmt.Sprintf(`{"apiVersion":"%s/%s","kind":"%s","metadata":{"name":%q},"spec":%s}`, crd.Spec.Group, v.Name, crd.Spec.Names.Kind, name, spec)
++	}
++	withPassword := `{"description":"<omitted>","password":"` + secret + `"}`
++	withoutPassword := `{"description":"<omitted>"}`
++	// Parse the actual HTTP headers, including escaping in the quoted subresource.
++	request := func(t *testing.T, client *http.Client, method, url, media, accept, body string, code int, wantWarning bool) map[string]interface{} {
++		t.Helper()
++		req, err := http.NewRequestWithContext(t.Context(), method, base+url, strings.NewReader(body))
++		if err != nil {
++			t.Fatal(err)
++		}
++		req.Header.Set("Accept", accept)
++		if media != "" {
++			req.Header.Set("Content-Type", media)
++		}
++		resp, err := client.Do(req)
++		if err != nil {
++			t.Fatal(err)
++		}
++		defer resp.Body.Close()
++		var result map[string]interface{}
++		if method == http.MethodHead {
++			body, err := io.ReadAll(resp.Body)
++			if err != nil {
++				t.Fatal(err)
++			}
++			if len(body) != 0 {
++				t.Fatalf("HEAD %s: got %d body bytes, want 0", url, len(body))
++			}
++		} else if err := yaml.NewYAMLOrJSONDecoder(resp.Body, 64).Decode(&result); err != nil {
++			t.Fatal(err)
++		}
++		if resp.StatusCode != code {
++			t.Fatalf("%s %s: got %d: %v", method, url, resp.StatusCode, result)
++		}
++		warnings, errs := utilnet.ParseWarningHeaders(resp.Header.Values("Warning"))
++		if len(errs) != 0 {
++			t.Fatal(errs)
++		}
++		count := 0
++		for _, w := range warnings {
++			if strings.HasPrefix(w.Text, "sensitive data omitted") {
++				if w.Code != 299 || w.Text != fmt.Sprintf(`sensitive data omitted: requires permission on subresource "%s/sensitive"`, resource) {
++					t.Fatalf("unexpected warning: %+v", w)
++				}
++				count++
++			}
++		}
++		if count > 1 || (count == 1) != wantWarning {
++			t.Fatalf("%s %s: got warnings %v, want sensitive warning %t", method, url, warnings, wantWarning)
++		}
++		return result
++	}
++	checkPassword := func(t *testing.T, result map[string]interface{}, want string) {
++		t.Helper()
++		if got := result["spec"].(map[string]interface{})["password"]; got != want {
++			t.Fatalf("password = %v, want %q", got, want)
++		}
++	}
++	request(t, editor, http.MethodGet, path, "", full, "", http.StatusOK, false)
++	request(t, editor, http.MethodPost, path, full, full, obj("plain", withoutPassword), http.StatusCreated, false)
++	checkPassword(t, request(t, editor, http.MethodPost, path, full, full, obj("masked", withPassword), http.StatusCreated, true), omitted)
++	request(t, editor, http.MethodPost, path, full, full, obj("second", withPassword), http.StatusCreated, true)
++	checkPassword(t, request(t, admin, http.MethodGet, path+"/masked", "", full, "", http.StatusOK, false), secret)
++	for _, tc := range []struct {
++		name, url, accept string
++		want              bool
++	}{
++		{"full", path + "/masked", full, true},
++		{"full-yaml", path + "/masked", runtime.ContentTypeYAML, true},
++		{"literal", path + "/plain", full, false},
++		{"list", path, full, true}, {"empty-list", path + "?fieldSelector=metadata.name%3Dabsent", full, false},
++		{"status-subresource", path + "/masked/status", full, true},
++		{"metadata", path + "/masked", metadata, false},
++		{"metadata-list", path, runtime.ContentTypeJSON + ";as=PartialObjectMetadataList;g=meta.k8s.io;v=v1", false},
++		{"table-list", path, table, false},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			request(t, editor, http.MethodGet, tc.url, "", tc.accept, "", http.StatusOK, tc.want)
++		})
++	}
++	t.Run("head", func(t *testing.T) {
++		for _, suffix := range []string{"/masked", "", "/masked/status"} {
++			request(t, editor, http.MethodHead, path+suffix, "", full, "", http.StatusOK, false)
++		}
++	})
++	t.Run("table-with-masked-column-and-object", func(t *testing.T) {
++		result := request(t, editor, http.MethodGet, path+"/masked?includeObject=Object", "", table, "", http.StatusOK, false)
++		row := result["rows"].([]interface{})[0].(map[string]interface{})
++		if got := row["cells"].([]interface{})[1]; got != omitted {
++			t.Fatalf("password cell = %v, want %q", got, omitted)
++		}
++		checkPassword(t, row["object"].(map[string]interface{}), omitted)
++	})
++	request(t, editor, http.MethodGet, path+"/absent", "", full, "", http.StatusNotFound, false)
++	request(t, editor, http.MethodGet, path+"/masked?includeObject=invalid", "", table, "", http.StatusBadRequest, false)
++	request(t, editor, http.MethodPatch, path+"/masked", patch, full, `{"spec":{"description":"updated"}}`, http.StatusOK, true)
++	request(t, editor, http.MethodPatch, path+"/masked?dryRun=All", patch, full, `{"spec":{"password":null}}`, http.StatusOK, false)
++	checkPassword(t, request(t, editor, http.MethodPatch, path+"/masked?dryRun=All", patch, full, `{"spec":{"password":"dh-test-secret-0123456789abcdef0"}}`, http.StatusOK, true), omitted)
++	current := request(t, admin, http.MethodGet, path+"/masked", "", full, "", http.StatusOK, false)
++	checkPassword(t, current, secret)
++	replacement, err := json.Marshal(current)
++	if err != nil {
++		t.Fatal(err)
++	}
++	checkPassword(t, request(t, editor, http.MethodPut, path+"/masked?dryRun=All", full, full, string(replacement), http.StatusOK, true), omitted)
++	checkPassword(t, request(t, editor, http.MethodPatch, path+"/applied?fieldManager=editor&dryRun=All", string(types.ApplyYAMLPatchType), full, obj("applied", withPassword), http.StatusCreated, true), omitted)
++	request(t, editor, http.MethodGet, path+"/applied", "", full, "", http.StatusNotFound, false)
++	// The initial event is delivered by the streaming handler after it has sent headers.
++	t.Run("watch", func(t *testing.T) {
++		client := *editor
++		client.Timeout = 15 * time.Second
++		event := request(t, &client, http.MethodGet, path+"?watch=true&resourceVersion=0&fieldSelector=metadata.name%3Dmasked", "", full, "", http.StatusOK, false)
++		checkPassword(t, event["object"].(map[string]interface{}), omitted)
++	})
++	t.Run("verb-specific permission", func(t *testing.T) {
++		authutil.GrantUserAuthorization(t, t.Context(), kubernetes.NewForConfigOrDie(server.ClientConfig), "editor", rbacv1.PolicyRule{Verbs: []string{"get"}, APIGroups: []string{crd.Spec.Group}, Resources: []string{resource + "/sensitive"}})
++		checkPassword(t, request(t, editor, http.MethodGet, path+"/masked", "", full, "", http.StatusOK, false), secret)
++		checkPassword(t, request(t, editor, http.MethodPatch, path+"/masked", patch, full, `{"spec":{"description":"updated"}}`, http.StatusOK, true), omitted)
++	})
++	t.Run("disabled gate", func(t *testing.T) {
++		featuretesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, extfeatures.CRDSensitiveData, false)
++		checkPassword(t, request(t, editor, http.MethodPatch, path+"/masked?dryRun=All", patch, full, `{"spec":{"description":"updated"}}`, http.StatusOK, false), secret)
++	})
++	request(t, editor, http.MethodPatch, path+"/masked", patch, full, `{"spec":{"password":null}}`, http.StatusOK, false)
++	request(t, editor, http.MethodDelete, path+"/second", "", runtime.ContentTypeJSON, "", http.StatusOK, false)
++}
