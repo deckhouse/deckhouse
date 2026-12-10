@@ -28,6 +28,6 @@ In this mode, [federation](../../../glossary.html#federation) is configured betw
 In case of failures in one cluster, the load is automatically redistributed to others.
 For configuration details, refer to [Federation](../network/alliance/federation.html).
 
-Fencing stops a node that lost the connection to the control plane and moves workloads off it only after the node is guaranteed to be stopped. For details, refer to ["Automatic evacuation of failed nodes (fencing)"](fencing.html).
+[Fencing](../../../glossary.html#fencing) stops a node that lost the connection to the control plane and moves workloads off it only after the node is guaranteed to be stopped. For details, refer to ["Automatic evacuation of failed nodes (fencing)"](fencing.html).
 
 Virtual machines also survive node failures and overload. Rebalancing moves them off loaded nodes by [live migration](../../../glossary.html#live-migration), and the [ColdStandby](../../../glossary.html#coldstandby) mechanism brings machines back into operation after a node fails. For details, refer to [Virtual machine fault tolerance and balancing](./vm-reliability.html).

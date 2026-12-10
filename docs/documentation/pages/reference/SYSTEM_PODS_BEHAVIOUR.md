@@ -38,7 +38,7 @@ An existing pod can remain in the API even if the node is powered off.
 
 ### DaemonSet node components
 
-CNI agents, such as the agent of the `cni-cilium` module and `flannel` of the `cni-flannel` module, as well as CSI driver node components, are deployed as DaemonSets.
+CNI agents, such as the agent of the `cni-cilium` module and `flannel` of the `cni-flannel` module, as well as [CSI driver](../glossary.html#csi-driver) node components, are deployed as DaemonSets.
 Their pods are needed on every eligible node. In particular, a network agent must be able to start before the node network is ready; otherwise, the node cannot become `Ready`.
 
 Kubernetes automatically adds tolerations for the following taints to DaemonSet pods:
@@ -62,10 +62,10 @@ This allows them to provide networking and storage access on nodes dedicated to 
 
 ### Controllers and image storage on master nodes
 
-Some controllers, such as the cloud providers' `cloud-controller-manager` and the `cloud-provider-vcd` module's `capcd-controller-manager`, use the broad `operator: Exists` toleration without a key or effect.
+Some controllers, such as the [cloud providers](../glossary.html#cloud-provider)' `cloud-controller-manager` and the `cloud-provider-vcd` module's `capcd-controller-manager`, use the broad `operator: Exists` toleration without a key or effect.
 It matches all taints. These pods can be assigned to nodes that are not ready or are cordoned, and are not evicted because of `NoExecute` taints.
 
-For `bashible-apiserver`, `node-controller`, `machine-controller-manager`, `capi-controller-manager`, `registry-controller`, `registry-storage`, and `registry-packages-proxy`, behavior depends on the number of master nodes:
+For `bashible-apiserver`, `node-controller`, `machine-controller-manager`, `capi-controller-manager`, `registry-controller`, `registry-storage`, and `registry-packages-proxy`, behavior depends on the number of [master nodes](../glossary.html#master-node):
 
 - With one master node, the toleration for `node.kubernetes.io/unschedulable:NoSchedule` allows placement after cordon.
   The `node.kubernetes.io/unreachable` taint is tolerated without a time limit because no other master node is available for relocation.
@@ -81,6 +81,6 @@ A new pod can nevertheless be assigned to a cordoned node again if its toleratio
 
 ### Static pods
 
-Kubernetes control plane components, such as `kube-apiserver`, `kube-controller-manager`, `kube-scheduler`, and `etcd`, are started by kubelet as static pods.
+Kubernetes control plane components, such as `kube-apiserver`, `kube-controller-manager`, `kube-scheduler`, and `etcd`, are started by kubelet as [static pods](../glossary.html#static-pod).
 They do not go through the scheduler, so cordon does not prevent them from starting, and no tolerations are needed for this purpose.
 The `drain` command does not remove them either. These components require a working kubelet on the node itself.

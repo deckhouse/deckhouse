@@ -10,8 +10,8 @@ The `observability` module extends the functionality of the [`prometheus`](/modu
 Module capabilities:
 
 * **Dashboard management**: Allows users to add their own dashboards in Grafana format.
-* **Alerting and recording rule group management**: Allows creating and configuring custom alerting and recording rule groups.
-* **Notification configuration**: Allows configuring [notification channels](../../glossary.html#alert-notification-channel) (Telegram, Slack, email, and webhooks), notification policies, and disabling notifications when needed.
+* **[Alerting and recording rule group](../../glossary.html#monitoring-rule-group) management**: Allows creating and configuring custom alerting and [recording rule](../../glossary.html#recording-rule) groups.
+* **Notification configuration**: Allows configuring [notification channels](../../glossary.html#alert-notification-channel) (Telegram, Slack, email, and webhooks), [notification policies](../../glossary.html#alert-notification-policy), and disabling notifications when needed.
 * **Alert management**: Provides information about active alerts and stores the history of resolved alerts.
 * **Standard data sources provisioning**.
 * **Custom data sources support**: The module allows you to add custom data sources in addition to the provided set of standard data sources.

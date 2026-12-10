@@ -286,7 +286,7 @@ Deckhouse Platform (DP) поддерживает автоматическое и
    d8 k drain <MASTER_NODE_NAME> --ignore-daemonsets --delete-emptydir-data
    ```
 
-   Параметр `--ignore-daemonsets` позволяет продолжить drain, оставив на узле поды DaemonSet. Например, на узле остаются агент CNI и узловые компоненты CSI-драйверов. Статические поды control plane, включая kube-apiserver и etcd, также не удаляются командой drain.
+   Параметр `--ignore-daemonsets` позволяет продолжить drain, оставив на узле поды DaemonSet. Например, на узле остаются агент CNI и узловые компоненты [CSI-драйверов](../../../../glossary.html#csi-driver). [Статические поды](../../../../glossary.html#static-pod) control plane, включая kube-apiserver и etcd, также не удаляются командой drain.
 
    Успешное выполнение команды означает завершение выселения подов, подлежащих обработке drain. Оно не означает остановку всех компонентов узла. Для завершения вывода master-узла выполните последующие шаги этой инструкции.
 

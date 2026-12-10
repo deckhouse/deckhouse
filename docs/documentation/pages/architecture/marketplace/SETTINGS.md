@@ -263,7 +263,7 @@ The `x-deckhouse-ui-text-area` and `x-deckhouse-ui-secure-field` extensions chan
 - `x-deckhouse-ui-text-area: true`: A field of type `string` is shown as a multi-line text field, for example, for a configuration fragment or a certificate.
 - `x-deckhouse-ui-secure-field: true`: The input of a field of type `string`, `integer`, or `number` is masked like a password.
 
-A field of type `string` with both extensions is a multi-line text field with masked input. Fields with `enum` ignore both extensions. The extensions take effect only with the boolean `true` value. If the value is a string, for example, `"true"`, Deckhouse Platform can't load the package version.
+A field of type `string` with both extensions is a multi-line text field with masked input. Fields with `enum` ignore both extensions. The extensions take effect only with the boolean `true` value. If the value is a string, for example, `"true"`, Deckhouse Platform can't load the [package](../../glossary.html#marketplace-package) version.
 
 Example `openapi/settings.yaml` with `x-deckhouse-ui-text-area` and `x-deckhouse-ui-secure-field`:
 

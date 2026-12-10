@@ -6,7 +6,7 @@ lang: ru
 search: ClusterResourceGrantPolicy, applicationpackages, ApplicationPackage, доступ к пакетам, пакеты в проекте, multitenancy-manager
 ---
 
-По умолчанию пользователь, которому разрешено создавать объекты Application в неймспейсе, может устанавливать приложения из любых пакетов. Если включён модуль [`multitenancy-manager`](/modules/multitenancy-manager/), администратор кластера может ограничить набор пакетов, доступных для установки в каждом [проекте](../../../glossary.html#project) и каждом неймспейсе проекта. Запрос на создание Application с недоступным пакетом будет отклонён.
+По умолчанию пользователь, которому разрешено создавать объекты Application в неймспейсе, может устанавливать приложения из любых [пакетов](../../../glossary.html#marketplace-package). Если включён модуль [`multitenancy-manager`](/modules/multitenancy-manager/), администратор кластера может ограничить набор пакетов, доступных для установки в каждом [проекте](../../../glossary.html#project) и каждом неймспейсе проекта. Запрос на создание Application с недоступным пакетом будет отклонён.
 
 Для управления доступом к пакетам Deckhouse Platform регистрирует ApplicationPackage как cluster-wide-ресурс с именем `applicationpackages`. Модуль `multitenancy-manager` проверяет значение [поля `spec.packageName`](../../../reference/api/cr.html#application-v1alpha1-spec-packagename) объектов Application в неймспейсах проектов. Доступ к пакетам настраивается с помощью [ресурса ClusterResourceGrantPolicy](/modules/multitenancy-manager/cr.html#clusterresourcegrantpolicy). При этом политика не предоставляет права RBAC: для установки приложения пользователю по-прежнему нужны права на создание объектов Application в соответствующем неймспейсе.
 
@@ -79,9 +79,9 @@ spec:
         - postgres
 ```
 
-Первая политика (`my-project-no-packages`) делает все пакеты недоступными для установки во всех неймспейсах проекта. Вторая (`my-project-db-packages`) разрешает пакет `postgres` в неймспейсе `my-project-db`. Если пакет разрешён хотя бы одной политикой, он доступен для установки, даже если другая политика задаёт [`availabilityDefault: None`](/modules/multitenancy-manager/cr.html#clusterresourcegrantpolicy-v1alpha2-spec-resources-availabilitydefault).
+Первая политика (`my-project-no-packages`) делает все [пакеты](../../../glossary.html#marketplace-package) недоступными для установки во всех неймспейсах [проекта](../../../glossary.html#project). Вторая (`my-project-db-packages`) разрешает пакет `postgres` в неймспейсе `my-project-db`. Если пакет разрешён хотя бы одной политикой, он доступен для установки, даже если другая политика задаёт [`availabilityDefault: None`](/modules/multitenancy-manager/cr.html#clusterresourcegrantpolicy-v1alpha2-spec-resources-availabilitydefault).
 
-Условие `NewNamespacesCovered` в статусе второй политики имеет значение `False`, потому что новый дополнительный неймспейс проекта не соответствует её `namespaceSelector`. Однако такие неймспейсы охватывает первая политика, поэтому установка пакетов в них запрещена.
+Условие `NewNamespacesCovered` в статусе второй политики имеет значение `False`, потому что новый [дополнительный неймспейс проекта](../../../glossary.html#additional-project-namespace) не соответствует её `namespaceSelector`. Однако такие неймспейсы охватывает первая политика, поэтому установка пакетов в них запрещена.
 
 ## Запрет отдельных пакетов
 
@@ -141,7 +141,7 @@ d8 k apply -f application.yaml --dry-run=server --as <USER_NAME>
 
 ## Приложения, установленные до введения ограничений
 
-Введение ограничений из политики не приводит к удалению ранее установленных приложений. При изменении существующего объекта Application доступность его пакета проверяется только в том случае, если меняется сам пакет. Поэтому приложение, установленное до того, как его пакет стал недоступен в проекте, продолжает работать.
+Введение ограничений из политики не приводит к удалению ранее установленных приложений. При изменении существующего объекта Application доступность его [пакета](../../../glossary.html#marketplace-package) проверяется только в том случае, если меняется сам пакет. Поэтому приложение, установленное до того, как его пакет стал недоступен в [проекте](../../../glossary.html#project), продолжает работать.
 
 Такие приложения учитывает метрика `d8_cluster_objects_grant_violated`, и срабатывает [алерт `ClusterResourceGrantPolicyViolation`](../../../reference/alerts.html#multitenancy-manager-clusterresourcegrantpolicyviolation). Алерт перестаёт срабатывать, когда пакет снова становится доступен в проекте или при удалении соответствующего объекта Application.
 

@@ -39,4 +39,4 @@ The following features are supported:
 
 For more details on updating Deckhouse Platform in an air-gapped environment, see the [air-gapped update guide](../../../guides/airgapped-update.html).
 
-In an [air-gapped cluster](../../../glossary.html#air-gapped-cluster) with a single master node, in-cluster cache pod startup may be delayed when a Deckhouse Platform update changes the cache's own images. For details, see [How is the cache updated?](/modules/registry/latest/faq.html#how-is-the-cache-updated) in the `registry` module FAQ.
+In an [air-gapped cluster](../../../glossary.html#air-gapped-cluster) with a single [master node](../../../glossary.html#master-node), [in-cluster cache](../../../glossary.html#in-cluster-cache) pod startup may be delayed when a Deckhouse Platform update changes the cache's own images. For details, see [How is the cache updated?](/modules/registry/latest/faq.html#how-is-the-cache-updated) in the `registry` module FAQ.

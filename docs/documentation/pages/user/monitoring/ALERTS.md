@@ -10,9 +10,9 @@ and allows you to create custom rules and configure notification delivery.
 
 With the Deckhouse Platform alerting system, you can:
 
-- Create alerting rules based on metrics.
+- Create [alerting rules](../../glossary.html#alerting-rule) based on metrics.
 - Organize rules into groups and manage their evaluation settings.
-- Configure notification channels and policies.
+- Configure [notification channels](../../glossary.html#alert-notification-channel) and policies.
 - Temporarily silence notifications, for example, during scheduled maintenance or testing.
 - View active and resolved alerts.
 
@@ -30,15 +30,15 @@ The following concepts are used when working with alerts in Deckhouse Platform:
   It contains a PromQL expression (`expr`) that the monitoring system evaluates periodically.
   If the condition holds for the specified duration (`for`), the alert enters the `firing` state.
 
-- **Recording rule**: A rule that computes a value from existing metrics and saves the result as a new metric.
+- **[Recording rule](../../glossary.html#recording-rule)**: A rule that computes a value from existing metrics and saves the result as a new metric.
   It helps simplify complex queries and reuse computed values.
 
-- **Rule group**: A set of alerting and recording rules.
+- **[Rule group](../../glossary.html#monitoring-rule-group)**: A set of alerting and recording rules.
   It allows you to group rules for the same component or application and set a shared evaluation interval.
 
 - **Notification channel**: A way to deliver alert information to recipients, for example, by email or via Telegram.
 
-- **Notification policy**: A rule that determines which alerts should be sent to recipients and through which channels.
+- **[Notification policy](../../glossary.html#alert-notification-policy)**: A rule that determines which alerts should be sent to recipients and through which channels.
 
 ## Scopes
 
@@ -47,7 +47,7 @@ In Deckhouse Platform, monitoring rules, alerts, and notification settings are o
 - **System scope** is intended for monitoring the cluster and platform components.
   Deckhouse Platform administrators can manage system rules and notification delivery settings.
 
-- **Project scope** is intended for monitoring applications and resources within a specific project.
+- **[Project](../../glossary.html#project) scope** is intended for monitoring applications and resources within a specific project.
   Project users can manage rules and notifications within the permissions granted to them.
 
 - Administrators can also create **shared (propagated) rules and notification channels**
@@ -64,7 +64,7 @@ falls below the expected number and stays that way for five minutes.
 
 {% tab "Web UI" %}
 
-To create an alerting rule through the Deckhouse web UI:
+To create an alerting rule through the [Deckhouse web UI](../../glossary.html#web-ui):
 
 1. Depending on the required scope (system or project), navigate to:
    - "System" → "System Management" → "Observability" → "Monitoring" → "Alert settings" → "Metrics Rules".
@@ -79,7 +79,7 @@ To create an alerting rule through the Deckhouse web UI:
 
 {% tab "YAML" %}
 
-To create an alerting rule using a custom resource of the `observability` module,
+To create an [alerting rule](../../glossary.html#alerting-rule) using a custom resource of the `observability` module,
 edit the configuration of the appropriate object for the required scope:
 
 - [ClusterObservabilityMetricsRulesGroup](/modules/observability/cr.html#clusterobservabilitymetricsrulesgroup): System alerting and recording rules.
@@ -115,8 +115,8 @@ spec:
 
 ## Creating a recording rule
 
-Recording rules allow you to create new metrics from the results of PromQL queries.
-With recording rules, you can reuse the same complex computation in multiple alerting rules or dashboards
+[Recording rules](../../glossary.html#recording-rule) allow you to create new metrics from the results of PromQL queries.
+With recording rules, you can reuse the same complex computation in multiple alerting rules or [dashboards](../../glossary.html#dashboard)
 and reduce the load when displaying charts.
 
 {% tabs add_record_rule %}
@@ -125,7 +125,7 @@ and reduce the load when displaying charts.
 
 To create a recording rule through the Deckhouse web UI:
 
-1. Depending on the required scope (system or project), navigate to:
+1. Depending on the required scope (system or [project](../../glossary.html#project)), navigate to:
    - "System" → "System Management" → "Observability" → "Monitoring" → "Alert settings" → "Metrics Rules".
    - "Projects" → "Project name" → "Observability" → "Alert settings" → "Metrics Rules".
 1. Click "Create" and enter a name for the group of alerting and recording rules.
@@ -180,7 +180,7 @@ For more information about log-based recording rules, refer to the [`observabili
 
 {% tab "Web UI" %}
 
-To create a log-based recording rule through the Deckhouse web UI:
+To create a log-based recording rule through the [Deckhouse web UI](../../glossary.html#web-ui):
 
 1. Depending on the required scope (system or project), navigate to:
    - "System" → "System management" → "Observability" → "Monitoring" → "Alert settings" → "Log-based Metrics".
@@ -217,7 +217,7 @@ spec:
 ```
 
 You can use the `app_log_errors_per_second` metric in PromQL expressions,
-for example, in ObservabilityMetricsRulesGroup alerting rules.
+for example, in ObservabilityMetricsRulesGroup [alerting rules](../../glossary.html#alerting-rule).
 
 {% endtab %}
 
@@ -236,13 +236,13 @@ Deckhouse Platform supports the following channels:
 - `ExpressMessenger`: Send notifications to eXpress.
 - `Zabbix`: Forward alerts to Zabbix.
 
-Notification channels can be scoped to the system or a project, or shared across all projects.
+[Notification channels](../../glossary.html#alert-notification-channel) can be scoped to the system or a [project](../../glossary.html#project), or shared across all projects.
 
 {% tabs add_notification_channel %}
 
 {% tab "Web UI" %}
 
-To configure a notification channel through the Deckhouse web UI:
+To configure a notification channel through the [Deckhouse web UI](../../glossary.html#web-ui):
 
 1. Depending on the required scope (system or project), navigate to:
    - "System" → "System management" → "Observability" → "Monitoring" → "Alert settings" → "Notification Channels".
@@ -282,7 +282,7 @@ spec:
 {% endtabs %}
 
 Creating a channel alone does not determine which alerts are sent through it.
-You also need to configure a notification policy.
+You also need to configure a [notification policy](../../glossary.html#alert-notification-policy).
 
 ## Configuring notification policies
 
@@ -312,7 +312,7 @@ To configure a notification policy through the Deckhouse web UI:
 {% tab "YAML" %}
 
 To configure a notification policy using a custom resource of the `observability` module,
-edit the configuration of [ClusterObservabilityNotificationPolicy](/modules/observability/cr.html#clusterobservabilitynotificationpolicy) for a system notification delivery policy or [ObservabilityNotificationPolicy](/modules/observability/cr.html#observabilitynotificationpolicy) for a project notification delivery policy.
+edit the configuration of [ClusterObservabilityNotificationPolicy](/modules/observability/cr.html#clusterobservabilitynotificationpolicy) for a system notification delivery policy or [ObservabilityNotificationPolicy](/modules/observability/cr.html#observabilitynotificationpolicy) for a [project](../../glossary.html#project) notification delivery policy.
 
 In the following example, the policy selects an alert by its `alertname` label
 and routes notifications to the channel created earlier.
@@ -344,7 +344,7 @@ spec:
 ## Temporarily silencing notifications
 
 During maintenance or testing, you may need to temporarily silence notifications about expected events.
-To do this, use a notification silence.
+To do this, use a [notification silence](../../glossary.html#alert-silence).
 It allows you to specify conditions for selecting alerts and a period during which their notifications will not be delivered.
 
 Silencing notifications does not resolve the cause of an alert or stop evaluation of its conditions.
@@ -354,7 +354,7 @@ The alert remains in the monitoring system, but its notifications are temporaril
 
 {% tab "Web UI" %}
 
-To configure a notification silence through the Deckhouse web UI:
+To configure a notification silence through the [Deckhouse web UI](../../glossary.html#web-ui):
 
 1. Depending on the required scope (system or project), navigate to:
    - "System" → "System management" → "Observability" → "Monitoring" → "Alert settings" → "Notification Silences".
@@ -398,7 +398,7 @@ view the list of active and resolved alerts:
 
 - In the Deckhouse web UI, navigate to the section for the alert scope:
   - "System" → "System management" → "Observability" → "Monitoring" → "Active alerts".
-  - "Projects" → "Project name" → "Observability" → "Active alerts".
+  - "[Projects](../../glossary.html#project)" → "Project name" → "Observability" → "Active alerts".
 
 - In the command line, run a respective command:
 

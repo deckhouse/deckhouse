@@ -48,7 +48,7 @@ description: Архитектура модуля managed-postgres в Deckhouse P
 
      * Cluster — определяет кластер PostgreSQL;
      * Pooler — определяет настройки пула соединений;
-     * FailoverQuorum — служит для отображения состояния кворума реплик кластера PostgreSQL в отказоустойчивой конфигурации;
+     * FailoverQuorum — служит для отображения состояния [кворума](../../glossary.html#quorum) реплик кластера PostgreSQL в отказоустойчивой конфигурации;
      * Database — определяет логическую базу данных;
      * Backup — определяет резервную копию инстанса PostgreSQL;
      * ScheduledBackup — определяет настройки резервного копирования PostgreSQL по расписанию;

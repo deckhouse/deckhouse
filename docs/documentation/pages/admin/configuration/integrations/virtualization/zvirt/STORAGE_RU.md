@@ -6,7 +6,7 @@ lang: ru
 
 ## Хранилище
 
-Модуль [`cloud-provider-zvirt`](/modules/cloud-provider-zvirt/) заказывает диски zVirt для томов кластера через CSI-драйвер `csi.ovirt.org`. Тома заказываются стандартными ресурсами PersistentVolumeClaim со StorageClass, которые создаёт модуль.
+Модуль [`cloud-provider-zvirt`](/modules/cloud-provider-zvirt/) заказывает диски zVirt для томов кластера через [CSI-драйвер](../../../../glossary.html#csi-driver) `csi.ovirt.org`. Тома заказываются стандартными ресурсами PersistentVolumeClaim со StorageClass, которые создаёт модуль.
 
 ### StorageClass для доменов хранения
 
@@ -46,9 +46,9 @@ spec:
 
 ### Диски виртуальных машин
 
-Корневой диск виртуальной машины создаётся при клонировании шаблона, после чего его размер изменяется до значения параметра [`rootDiskSizeGb`](/modules/cloud-provider-zvirt/cr.html#zvirtinstanceclass-v1-spec-rootdisksizegb) ресурса ZvirtInstanceClass.
+Корневой [диск виртуальной машины](../../../../glossary.html#vm-disk) создаётся при клонировании шаблона, после чего его размер изменяется до значения параметра [`rootDiskSizeGb`](/modules/cloud-provider-zvirt/cr.html#zvirtinstanceclass-v1-spec-rootdisksizegb) ресурса ZvirtInstanceClass.
 
-На master-узлах для etcd создаётся отдельный диск. Его размер задаётся параметром [`etcdDiskSizeGb`](/modules/cloud-provider-zvirt/cr.html#zvirtinstanceclass-v1-spec-etcddisksizegb), а домен хранения задаётся параметром [`storageDomainID`](/modules/cloud-provider-zvirt/cr.html#zvirtinstanceclass-v1-spec-storagedomainid) ресурса ZvirtInstanceClass группы `master`. Домен хранения должен быть доступен в кластере zVirt, заданном параметром [`clusterID`](/modules/cloud-provider-zvirt/configuration.html#parameters-provider-parameters-clusterid).
+На [master-узлах](../../../../glossary.html#master-node) для etcd создаётся отдельный диск. Его размер задаётся параметром [`etcdDiskSizeGb`](/modules/cloud-provider-zvirt/cr.html#zvirtinstanceclass-v1-spec-etcddisksizegb), а домен хранения задаётся параметром [`storageDomainID`](/modules/cloud-provider-zvirt/cr.html#zvirtinstanceclass-v1-spec-storagedomainid) ресурса ZvirtInstanceClass группы `master`. Домен хранения должен быть доступен в кластере zVirt, заданном параметром [`clusterID`](/modules/cloud-provider-zvirt/configuration.html#parameters-provider-parameters-clusterid).
 
 ## Балансировка нагрузки
 

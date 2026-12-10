@@ -40,7 +40,7 @@ d8 k get descheduler virtualization -o yaml
 
 To add your own rebalancing rules, create a separate Descheduler object as described in [Creating a Descheduler](../app-scaling/pod-eviction/scheduler.html#creating-a-descheduler). For the Descheduler to process virtual machines, set the following parameters in it:
 
-- [`evictLocalStoragePods: true`](/modules/descheduler/cr.html#descheduler-v1alpha2-spec-evictlocalstoragepods): Without this parameter, VM pods are protected from eviction as pods with local storage.
+- [`evictLocalStoragePods: true`](/modules/descheduler/cr.html#descheduler-v1alpha2-spec-evictlocalstoragepods): Without this parameter, VM pods are protected from eviction as pods with [local storage](../../../glossary.html#local-storage).
 - [`podLabelSelector`](/modules/descheduler/cr.html#descheduler-v1alpha2-spec-podlabelselector) with the `vm.virtualization.deckhouse.io/live-migratable: "true"` label: Selects only the VMs that can be moved by live migration.
 
 An example of a Descheduler that moves the VMs violating node affinity rules:
@@ -62,7 +62,7 @@ spec:
 
 Rebalancing covers only the VMs that can leave their node by live migration. A VM that can't be live migrated, for example one with a passed-through device, is never moved by rebalancing, because the only other way off the node is a restart. Such a VM is restarted only during [node maintenance](../platform-scaling/node/vm-node-maintenance.html#restarting-virtual-machines-during-node-maintenance) and only with the permission of an administrator.
 
-Each move of a VM during rebalancing runs as a [VirtualMachineOperation](/modules/virtualization/cr.html#virtualmachineoperation) object with the `evacuation-` name prefix. The events of the `descheduler` module and the "Descheduler / Workload Happiness" dashboard do not show such moves.
+Each move of a VM during rebalancing runs as a [VirtualMachineOperation](/modules/virtualization/cr.html#virtualmachineoperation) object with the `evacuation-` name prefix. The events of the `descheduler` module and the "Descheduler / Workload Happiness" [dashboard](../../../glossary.html#dashboard) do not show such moves.
 
 In your own Descheduler with the `lowNodeUtilization` strategy, the [`evictionLimits.node`](/modules/descheduler/cr.html#descheduler-v1alpha2-spec-strategies-lownodeutilization-evictionlimits-node) parameter limits the number of VMs that the strategy moves from one node at the same time.
 
@@ -81,7 +81,7 @@ The guarantee isn't absolute under [CPU oversubscription](../virtualization/cpu-
 
 When freeing up a node, move the machine with the highest consumption rather than the one that has slowed down. Moving the main consumer frees the node resources, while moving the other machines has little effect.
 
-Before a move, [check whether migration is possible](../platform-scaling/node/vm-node-maintenance.html#checking-vms-before-node-maintenance), so that freeing up a node doesn't turn into a restart of a machine. A machine held by its storage is in many cases moved along with its disks, while a machine with a passed-through device can't be moved by live migration at all.
+Before a move, [check whether migration is possible](../platform-scaling/node/vm-node-maintenance.html#checking-vms-before-node-maintenance), so that freeing up a node doesn't turn into a restart of a machine. A machine held by its storage is in many cases moved along with its disks, while a machine with a passed-through device can't be moved by [live migration](../../../glossary.html#live-migration) at all.
 
 Make sure as well that the cluster has a suitable node. The [VirtualMachineClass](/modules/virtualization/cr.html#virtualmachineclass) limits the choice to the nodes whose processors match the class. If only the current node is left on that list, migration is impossible under any resource shortage, and what's left is freeing up the node itself by moving the other machines off it, or assigning the machine a class with a wider choice of nodes.
 
@@ -101,7 +101,7 @@ Without [Fencing](../../../glossary.html#fencing), the mechanism doesn't work. A
 Here's the recovery sequence, using a cluster of three nodes, `master`, `workerA`, and `workerB`, where Fencing is enabled on both [worker nodes](../../../glossary.html#worker-node) and the `linux-vm` VM runs on `workerA`:
 
 1. The `workerA` node fails, for example because of a power or network loss.
-1. [Fencing](fencing.html) stops `workerA` and sets the `node.kubernetes.io/out-of-service` taint on it. The time depends on the fencing mode of the node group.
+1. [Fencing](fencing.html) stops `workerA` and sets the `node.kubernetes.io/out-of-service` taint on it. The time depends on the fencing mode of the [node group](../../../glossary.html#node-group).
 1. The fencing controller deletes the pods of `workerA`, including the pod of the `linux-vm` VM, and waits until the volumes of the node are detached.
 1. The `linux-vm` VM starts on another suitable node, `workerB` in this example.
 

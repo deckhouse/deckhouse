@@ -287,7 +287,7 @@ To change the OS of a manually added master node, follow these steps:
    ```
 
    The `--ignore-daemonsets` flag allows drain to continue while leaving DaemonSet pods on the node.
-   For example, the CNI agent and CSI driver node components remain on the node.
+   For example, the CNI agent and [CSI driver](../../../../glossary.html#csi-driver) node components remain on the node.
    Static control plane pods, including `kube-apiserver` and `etcd`, are also not removed by `drain`.
 
    Successful completion means that the pods eligible for drain have been evicted. It does not mean that all node components have stopped.

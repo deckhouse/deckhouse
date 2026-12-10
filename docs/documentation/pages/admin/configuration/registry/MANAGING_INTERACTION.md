@@ -61,7 +61,7 @@ For more details on the architecture of the current implementation (the node age
 
 ### Installer behavior when no container image registry is configured
 
-The installer creates the `registry` ModuleConfig with `mode: Managed` and `primary.upstream` pointing to the public Deckhouse Open/CE registry `registry.deckhouse.io/deckhouse/ce`, and warns about it in its output when the installation configuration specifies no container image registry in any of the following places:
+The [installer](../../../glossary.html#installer) creates the `registry` ModuleConfig with `mode: Managed` and `primary.upstream` pointing to the public Deckhouse Open/CE registry `registry.deckhouse.io/deckhouse/ce`, and warns about it in its output when the installation configuration specifies no container image registry in any of the following places:
 
 - [InitConfiguration](../../../reference/api/cr.html#initconfiguration-deckhouse)
 - The `registry` section of the `deckhouse` ModuleConfig
@@ -72,7 +72,7 @@ This applies only when the installation configuration contains a ClusterConfigur
 Under the same conditions, the installer rejects a configuration in which the `registry` ModuleConfig sets `mode: Unmanaged` (or omits `mode`, which means the same) or `enabled: false` and no registry is specified elsewhere. In this case, the nodes would have nowhere to pull images from. Specify the registry from which nodes pull images directly in one of the following ways:
 
 - Via the [`deckhouse`](../../../reference/api/cr.html#initconfiguration-deckhouse) parameter in InitConfiguration (`imagesRepo` and `registryDockerCfg`).
-- By setting `mode: Managed` with `primary.upstream` in the `registry` ModuleConfig. A private or mirror registry populated with `d8 mirror push` can serve as `primary.upstream`. To install an air-gapped cluster from an image bundle instead, set `enabled: true` and `mode: Managed` with `storage.cache: true` and `storage.source`, without `primary.upstream`, and pass the bundle to the installer with the `--img-bundle-path` flag.
+- By setting `mode: Managed` with `primary.upstream` in the `registry` ModuleConfig. A private or mirror registry populated with `d8 mirror push` can serve as `primary.upstream`. To install an [air-gapped cluster](../../../glossary.html#air-gapped-cluster) from an [image bundle](../../../glossary.html#mirror-image-bundle) instead, set `enabled: true` and `mode: Managed` with `storage.cache: true` and `storage.source`, without `primary.upstream`, and pass the bundle to the installer with the `--img-bundle-path` flag.
 
 The installer also rejects a `registry` ModuleConfig that specifies `primary` or `storage` without `mode: Managed`, as the module schema does: in the default `Unmanaged` mode, these settings have no effect.
 
@@ -258,7 +258,7 @@ To see how the change takes effect, use the commands below.
 #### Enabling the in-cluster cache
 
 {% alert level="info" %}
-The in-cluster cache uses the disks of the master nodes and works in both [static](../../../glossary.html#static-cluster) and [cloud](../../../glossary.html#cloud-cluster) clusters managed by Deckhouse Platform. In a cloud cluster, that is the master node's root disk unless a separate disk is mounted at the cache directory (`/opt/deckhouse/registry`, or `/var/lib/deckhouse/registry` when the master NodeGroup has `systemType: DeckhouseEngine`). Size that disk for [`storage.size`](/modules/registry/configuration.html#parameters-storage-size) and the reserve the store keeps free for the node, on top of what the node itself uses. For details, see ["Requirements for using the module"](/modules/registry/#requirements-for-using-the-module) in the `registry` module documentation.
+The in-cluster cache uses the disks of the master nodes and works in both [static](../../../glossary.html#static-cluster) and [cloud](../../../glossary.html#cloud-cluster) [clusters managed by Deckhouse Platform](../../../glossary.html#dp-managed-cluster). In a cloud cluster, that is the master node's root disk unless a separate disk is mounted at the cache directory (`/opt/deckhouse/registry`, or `/var/lib/deckhouse/registry` when the master NodeGroup has `systemType: DeckhouseEngine`). Size that disk for [`storage.size`](/modules/registry/configuration.html#parameters-storage-size) and the reserve the store keeps free for the node, on top of what the node itself uses. For details, see ["Requirements for using the module"](/modules/registry/#requirements-for-using-the-module) in the `registry` module documentation.
 {% endalert %}
 
 To enable the in-cluster cache, add the [`storage.cache`](/modules/registry/latest/configuration.html#parameters-storage-cache) setting to the `registry` ModuleConfig and specify the storage size:
@@ -470,7 +470,7 @@ There are a number of restrictions and considerations regarding cluster installa
 
 The following restrictions apply when installing a cluster:
 
-- A new cluster cannot be installed with the v1 implementation: the installer refuses `Proxy` and `Local` in the [`deckhouse` ModuleConfig](/modules/deckhouse/configuration.html#parameters-registry). A `Direct` section there is read only as the registry address, and the cluster is installed in `Unmanaged` mode. To install a cluster whose pull path the `registry` module manages, use the [current implementation](#current-implementation).
+- A new cluster cannot be installed with the v1 implementation: the [installer](../../../glossary.html#installer) refuses `Proxy` and `Local` in the [`deckhouse` ModuleConfig](/modules/deckhouse/configuration.html#parameters-registry). A `Direct` section there is read only as the registry address, and the cluster is installed in `Unmanaged` mode. To install a cluster whose pull path the `registry` module manages, use the [current implementation](#current-implementation).
 - To launch a cluster in the non-configurable `Unmanaged` mode (Legacy, without using the `registry` module), registry parameters must be specified in [InitConfiguration](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#initconfiguration-deckhouse-imagesrepo).
 
 #### Operating conditions restrictions
@@ -554,7 +554,7 @@ Changing the registry in `Unmanaged` mode will restart all Deckhouse Platform co
            license: <LICENSE_KEY> # Replace with your license key.
    ```
 
-1. Check the registry mode switch status in the `registry-state` secret using [the instruction](#checking-the-registry-mode-switch-status-in-the-v1-implementation).
+1. Check the [registry mode](../../../glossary.html#registry-mode) switch status in the `registry-state` secret using [the instruction](#checking-the-registry-mode-switch-status-in-the-v1-implementation).
 
    Example output:
 

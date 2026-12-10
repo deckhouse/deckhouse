@@ -47,7 +47,7 @@ Perform the following steps in the parent cluster context.
    {: .nowrap-default }
    <!-- markdownlint-enable MD031 -->
 
-   The network policy and permission requirements for ServiceWithHealthchecks are described in the [resource reference](/modules/service-with-healthchecks/cr.html#servicewithhealthchecks-v1alpha1-spec).
+   The [network policy](../../../../glossary.html#network-policy) and permission requirements for ServiceWithHealthchecks are described in the [resource reference](/modules/service-with-healthchecks/cr.html#servicewithhealthchecks-v1alpha1-spec).
 
 ### Creating a load balancer
 

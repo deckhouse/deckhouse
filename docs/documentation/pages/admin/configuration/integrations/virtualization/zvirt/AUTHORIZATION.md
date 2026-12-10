@@ -29,7 +29,7 @@ Deckhouse Platform does not require the `SuperUser` role for the zVirt user. It 
 | `UserTemplateBasedVm` | Virtual machine template | Creating virtual machines from the template |
 | `DiskOperator` | Storage domains that contain the template disk and where disks for etcd and cluster volumes are created | Creating, resizing, attaching, detaching, and deleting disks |
 | `VnicProfileUser` | vNIC profile | Creating a virtual machine network interface from the vNIC profile |
-| `TagManager` | Entire system (system permission) | Creating the cluster tag and assigning it to virtual machines of CloudEphemeral nodes |
+| `TagManager` | Entire system (system permission) | Creating the cluster tag and assigning it to virtual machines of [CloudEphemeral nodes](../../../../glossary.html#cloud-ephemeral-node) |
 
 The `TagManager` role is assigned only on the entire system, because zVirt checks the tag management permission at this level.
 
@@ -102,7 +102,7 @@ The template is created from a virtual machine (VM) with the OS cloud image atta
 
 ## Replacing the OS image
 
-The [`template`](/modules/cloud-provider-zvirt/cr.html#zvirtinstanceclass-v1-spec-template) parameter of ZvirtInstanceClass defines the image for `CloudEphemeral` nodes. With a ModuleConfig-based provider configuration, this parameter also defines the image for `CloudPermanent` nodes and master nodes.
+The [`template`](/modules/cloud-provider-zvirt/cr.html#zvirtinstanceclass-v1-spec-template) parameter of ZvirtInstanceClass defines the image for `CloudEphemeral` nodes. With a ModuleConfig-based provider configuration, this parameter also defines the image for `CloudPermanent` nodes and [master nodes](../../../../glossary.html#master-node).
 
 With a ZvirtClusterConfiguration-based configuration, the image for `CloudPermanent` nodes and master nodes is set by `template` in `nodeGroups[].instanceClass` and `masterNodeGroup.instanceClass`, respectively.
 

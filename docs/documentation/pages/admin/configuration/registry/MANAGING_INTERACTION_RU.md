@@ -62,7 +62,7 @@ lang: ru
 
 ### Поведение установщика, если не указано хранилище образов контейнеров
 
-Установщик создаёт ModuleConfig `registry` с `mode: Managed` и `primary.upstream`, указывающим на публичное хранилище Deckhouse Open/CE `registry.deckhouse.io/deckhouse/ce`, и предупреждает об этом в своём выводе, если в конфигурации установки хранилище образов контейнеров не задано ни в одном из следующих мест:
+[Установщик](../../../glossary.html#installer) создаёт ModuleConfig `registry` с `mode: Managed` и `primary.upstream`, указывающим на публичное хранилище Deckhouse Open/CE `registry.deckhouse.io/deckhouse/ce`, и предупреждает об этом в своём выводе, если в конфигурации установки хранилище образов контейнеров не задано ни в одном из следующих мест:
 
 - в [InitConfiguration](../../../reference/api/cr.html#initconfiguration-deckhouse);
 - в секции `registry` в ModuleConfig `deckhouse`;
@@ -266,7 +266,7 @@ d8 k -n d8-system get secret registry-suggested-config -o jsonpath='{.data.regis
 #### Включение внутрикластерного кеша
 
 {% alert level="info" %}
-Внутрикластерный кеш использует диски master-узлов и работает как в [статических](../../../glossary.html#static-cluster), так и в [облачных](../../../glossary.html#cloud-cluster) кластерах под управлением Deckhouse Platform. В облачном кластере кеш размещается на корневом диске master-узла, если в каталог кеша не смонтирован отдельный диск (`/opt/deckhouse/registry`, а если у NodeGroup master-узлов `systemType: DeckhouseEngine` — `/var/lib/deckhouse/registry`). Размер этого диска рассчитывайте с учётом [`storage.size`](/modules/registry/configuration.html#parameters-storage-size) и резерва, который хранилище оставляет свободным для узла, сверх того, что занимает сам узел. Подробнее — в разделе [«Требования к использованию модуля»](/modules/registry/#требования-к-использованию-модуля) документации модуля `registry`.
+Внутрикластерный кеш использует диски master-узлов и работает как в [статических](../../../glossary.html#static-cluster), так и в [облачных](../../../glossary.html#cloud-cluster) [кластерах под управлением Deckhouse Platform](../../../glossary.html#dp-managed-cluster). В облачном кластере кеш размещается на корневом диске master-узла, если в каталог кеша не смонтирован отдельный диск (`/opt/deckhouse/registry`, а если у NodeGroup master-узлов `systemType: DeckhouseEngine` — `/var/lib/deckhouse/registry`). Размер этого диска рассчитывайте с учётом [`storage.size`](/modules/registry/configuration.html#parameters-storage-size) и резерва, который хранилище оставляет свободным для узла, сверх того, что занимает сам узел. Подробнее — в разделе [«Требования к использованию модуля»](/modules/registry/#требования-к-использованию-модуля) документации модуля `registry`.
 {% endalert %}
 
 Чтобы включить внутрикластерный кеш, добавьте в ModuleConfig `registry` настройку [`storage.cache`](/modules/registry/latest/configuration.html#parameters-storage-cache) и укажите размер хранилища:
@@ -478,7 +478,7 @@ spec:
 
 Ограничения по настройке хранилища образов компонентов Deckhouse Platform при установке кластера следующие:
 
-- Новый кластер нельзя установить с реализацией v1: установщик отклоняет режимы `Proxy` и `Local` в [ModuleConfig `deckhouse`](/modules/deckhouse/configuration.html#parameters-registry). Секция `Direct` в нём читается только как адрес хранилища образов, и кластер устанавливается в режиме `Unmanaged`. Чтобы установить кластер, в котором путь загрузки образов настраивает модуль `registry`, используйте [текущую реализацию](#текущая-реализация).
+- Новый кластер нельзя установить с реализацией v1: [установщик](../../../glossary.html#installer) отклоняет режимы `Proxy` и `Local` в [ModuleConfig `deckhouse`](/modules/deckhouse/configuration.html#parameters-registry). Секция `Direct` в нём читается только как адрес хранилища образов, и кластер устанавливается в режиме `Unmanaged`. Чтобы установить кластер, в котором путь загрузки образов настраивает модуль `registry`, используйте [текущую реализацию](#текущая-реализация).
 - Для запуска кластера в неконфигурируемом `Unmanaged` режиме (Legacy, без использования модуля `registry`) необходимо указать параметры хранилища образов в [InitConfiguration](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#initconfiguration-deckhouse-imagesrepo).
 
 #### Ограничения по условиям работы

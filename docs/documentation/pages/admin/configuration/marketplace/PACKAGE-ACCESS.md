@@ -4,7 +4,7 @@ permalink: en/admin/configuration/marketplace/package-access.html
 description: "Choose the application packages that project users can install from Deckhouse Platform Marketplace, using ClusterResourceGrantPolicy."
 ---
 
-By default, a user who may create Application objects in a namespace can install applications from any package. If the [`multitenancy-manager`](/modules/multitenancy-manager/) module is enabled, the cluster administrator can restrict the packages available for installation in each [project](../../../glossary.html#project) and each namespace of a project. A request to create an Application with unavailable package will be rejected.
+By default, a user who may create Application objects in a namespace can install applications from any [package](../../../glossary.html#marketplace-package). If the [`multitenancy-manager`](/modules/multitenancy-manager/) module is enabled, the cluster administrator can restrict the packages available for installation in each [project](../../../glossary.html#project) and each namespace of a project. A request to create an Application with unavailable package will be rejected.
 
 To configure access to packages, Deckhouse Platform registers an ApplicationPackage as a cluster-wide resource named `applicationpackages`. The `multitenancy-manager` module checks the [`spec.packageName`](../../../reference/api/cr.html#application-v1alpha1-spec-packagename) field value of Application objects in project namespaces. Package access in configured using the [ClusterResourceGrantPolicy](/modules/multitenancy-manager/cr.html#clusterresourcegrantpolicy) resource. A policy does not grant RBAC permissions: to install an application, a user still needs a role that allows creating Application objects in the corresponding namespace.
 
@@ -77,7 +77,7 @@ spec:
         - postgres
 ```
 
-The first policy (`my-project-no-packages`) makes every package unavailable for installation in all namespaces of the project. The second one (`my-project-db-packages`) allows the `postgres` packages in the `my-project-db` namespace. If a package is allowed at least by a single policy, it's available for installation, even if another policy sets [`availabilityDefault: None`](/modules/multitenancy-manager/cr.html#clusterresourcegrantpolicy-v1alpha2-spec-resources-availabilitydefault).
+The first policy (`my-project-no-packages`) makes every [package](../../../glossary.html#marketplace-package) unavailable for installation in all namespaces of the [project](../../../glossary.html#project). The second one (`my-project-db-packages`) allows the `postgres` packages in the `my-project-db` namespace. If a package is allowed at least by a single policy, it's available for installation, even if another policy sets [`availabilityDefault: None`](/modules/multitenancy-manager/cr.html#clusterresourcegrantpolicy-v1alpha2-spec-resources-availabilitydefault).
 
 The `NewNamespacesCovered` condition in the status of the second policy is `False`, because a new additional namespace of the project does not match its `namespaceSelector`. However the first policy covers such namespaces, so no packages are available for installation in them.
 
@@ -139,7 +139,7 @@ d8 k apply -f application.yaml --dry-run=server --as <USER_NAME>
 
 ## Applications installed before a restriction
 
-Introducing policy restrictions does not remove installed applications. When an existing Application object is changed, the availability of its package is checked only if the package is modified. Therefore an application installed before its package became unavailable to the project keeps working.
+Introducing policy restrictions does not remove installed applications. When an existing Application object is changed, the availability of its [package](../../../glossary.html#marketplace-package) is checked only if the package is modified. Therefore an application installed before its package became unavailable to the [project](../../../glossary.html#project) keeps working.
 
 Such applications are counted by the `d8_cluster_objects_grant_violated` metric, and the [`ClusterResourceGrantPolicyViolation`](../../../reference/alerts.html#multitenancy-manager-clusterresourcegrantpolicyviolation) alert fires. The alert stops when the package becomes available to the project again or the corresponding Application object is deleted.
 

@@ -49,7 +49,7 @@ d8 k get ap redis \
 
 ### Пакеты, доступные в проекте
 
-Если включён модуль `multitenancy-manager`, в каждом неймспейсе проекта есть объект [AvailableClusterResource](/modules/multitenancy-manager/cr.html#availableclusterresource) с именем `applicationpackages`, в котором перечислены пакеты, доступные для установки в проекте. В отличие от объектов ApplicationPackage, его можно прочитать с ролями неймспейса.
+Если включён модуль `multitenancy-manager`, в каждом неймспейсе [проекта](../../glossary.html#project) есть объект [AvailableClusterResource](/modules/multitenancy-manager/cr.html#availableclusterresource) с именем `applicationpackages`, в котором перечислены пакеты, доступные для установки в проекте. В отличие от объектов ApplicationPackage, его можно прочитать с ролями неймспейса.
 
 Чтобы просмотреть содержимое объекта `applicationpackages`, выполните следующую команду:
 
@@ -81,7 +81,7 @@ status:
             stable: v7.2.0
 ```
 
-В поле `fields.availableRepositories` перечислены репозитории, в которых доступен пакет, а в поле `fields.releaseChannels` — версии пакета на каналах обновлений каждого репозитория.
+В поле `fields.availableRepositories` перечислены репозитории, в которых доступен [пакет](../../glossary.html#marketplace-package), а в поле `fields.releaseChannels` — версии пакета на [каналах обновлений](../../glossary.html#release-channel) каждого репозитория.
 
 В списке версий пакетов (`d8 k get apv`) есть и пакеты, недоступные проекту.
 
@@ -299,7 +299,7 @@ Application 'my-app/shop' has invalid spec.resourceRequests: Deployment 'd8a-sho
 Особенности диапазонов:
 
 - Deckhouse Platform не меняет количество реплик в самой нагрузке: в пределах диапазона его выбирает HorizontalPodAutoscaler.
-- Пока у VerticalPodAutoscaler нет первой рекомендации, поды работают с запросами из пакета.
+- Пока у VerticalPodAutoscaler нет первой рекомендации, поды работают с запросами из [пакета](../../glossary.html#marketplace-package).
 
 Если диапазон не применяет ни один HorizontalPodAutoscaler или VerticalPodAutoscaler приложения (например, пакет не развёртывает HorizontalPodAutoscaler для нагрузки или модуль `vertical-pod-autoscaler` выключен), Deckhouse Platform применяет диапазон как фиксированные значения: у нагрузки устанавливается `minReplicas` реплик, а контейнер получает `min` как запрос и `max` как ограничение ресурса. При этом срабатывает алерт `ApplicationHorizontalPodAutoscalerMissing` или `ApplicationVerticalPodAutoscalerMissing`. Чтобы исправить это, сделайте HorizontalPodAutoscaler или VerticalPodAutoscaler доступным или замените диапазон фиксированными значениями.
 
@@ -330,7 +330,7 @@ d8 k patch applications -n <NAMESPACE> <APPLICATION_NAME> --type=merge -p '{"spe
 [Режим обновления](../../reference/api/cr.html#application-v1alpha1-spec-update-mode) задаётся в параметре `spec.update.mode`:
 
 - `Manual` — автоматическое обновление выключено, версия меняется только вручную. Режим используется, если `spec.update` не задан.
-- `AutoPatch` — Deckhouse Platform автоматически устанавливает новые патч-версии в рамках текущей минорной версии. На новую минорную или мажорную версию приложение переводится вручную.
+- `AutoPatch` — Deckhouse Platform автоматически устанавливает новые [патч-версии](../../glossary.html#patch-version) в рамках текущей [минорной версии](../../glossary.html#minor-version). На новую минорную или мажорную версию приложение переводится вручную.
 - `Auto` — Deckhouse Platform автоматически обновляет приложение на все новые версии, на которые разрешают перейти правила совместимости версий.
 
 Пример манифеста, в котором Redis автоматически обновляется на новые патч-версии по вторникам и субботам с 8:00 до 15:00 UTC:
@@ -357,11 +357,11 @@ spec:
 
 Автоматическое обновление выполняется так:
 
-- В любом режиме обновления Deckhouse Platform строит путь обновления до самой новой версии пакета в кластере, до которой позволяют дойти правила совместимости версий, и публикует его [в поле `status.update.plan`](../../reference/api/cr.html#application-v1alpha1-status-update-plan). В режимах `Auto` и `AutoPatch` версия, которую автоматическое обновление установит следующей, публикуется [в поле `status.update.automaticVersion`](../../reference/api/cr.html#application-v1alpha1-status-update-automaticversion).
+- В любом [режиме обновления](../../glossary.html#update-mode) Deckhouse Platform строит путь обновления до самой новой версии пакета в кластере, до которой позволяют дойти правила совместимости версий, и публикует его [в поле `status.update.plan`](../../reference/api/cr.html#application-v1alpha1-status-update-plan). В режимах `Auto` и `AutoPatch` версия, которую автоматическое обновление установит следующей, публикуется [в поле `status.update.automaticVersion`](../../reference/api/cr.html#application-v1alpha1-status-update-automaticversion).
 - Обновление идёт по шагам: следующая версия выбирается только после того, как предыдущая установлена и приложение готово к работе (условие `Ready`).
 - Автоматическое обновление не меняет поле `spec.packageVersion`. В режимах `Auto` и `AutoPatch` приложение работает на более новой из версий `spec.packageVersion` и `status.update.automaticVersion`.
 
-[Окна обновлений](../../reference/api/cr.html#application-v1alpha1-spec-update-windows) `spec.update.windows` действуют в режимах `Auto` и `AutoPatch`: новая версия, в том числе указанная в `spec.packageVersion` вручную, устанавливается только в окно обновлений. Пока приложение ждёт окна, условие `UpdateInstalled` имеет статус `False` с причиной `WaitingWindow`. Если окна не заданы, обновление устанавливается в любое время. В режиме `Manual` окна не действуют. Первая установка приложения окна не ждёт.
+[Окна обновлений](../../reference/api/cr.html#application-v1alpha1-spec-update-windows) `spec.update.windows` действуют в режимах `Auto` и `AutoPatch`: новая версия, в том числе указанная в `spec.packageVersion` вручную, устанавливается только в [окно обновлений](../../glossary.html#update-window). Пока приложение ждёт окна, условие `UpdateInstalled` имеет статус `False` с причиной `WaitingWindow`. Если окна не заданы, обновление устанавливается в любое время. В режиме `Manual` окна не действуют. Первая установка приложения окна не ждёт.
 
 Оповещения об обновлениях для приложения не настраиваются: используются [параметры `update.notification`](/modules/deckhouse/configuration.html#parameters-update-notification) модуля `deckhouse`. Если в них задан вебхук, в режимах `Auto` и `AutoPatch` Deckhouse Platform отправляет на него оповещение о предстоящем обновлении приложения (`subject: Application`) и устанавливает обновление не раньше чем через `minimalNotificationTime` после оповещения. Об обновлении патч-версии оповещение отправляется только при `releaseType: All`. Если отправить оповещение не удаётся, Deckhouse Platform повторяет попытки, а обновление ждёт. Пока оповещение не отправлено или не прошло время `minimalNotificationTime`, условие `UpdateInstalled` имеет статус `False` с причиной `WaitingNotification`. Отправленное оповещение показано [в поле `status.update.notified`](../../reference/api/cr.html#application-v1alpha1-status-update-notified).
 
@@ -375,7 +375,7 @@ spec:
 
 ### Правила совместимости версий
 
-Каждая версия пакета может задать в файле `package.yaml` правила совместимости версий `versionCompatibilityRules`. Они определяют, на какие версии приложение можно обновить или откатить за один шаг. Правила действуют и при ручном изменении `spec.packageVersion`, и при автоматическом обновлении.
+Каждая версия [пакета](../../glossary.html#marketplace-package) может задать в файле `package.yaml` правила совместимости версий `versionCompatibilityRules`. Они определяют, на какие версии приложение можно обновить или откатить за один шаг. Правила действуют и при ручном изменении `spec.packageVersion`, и при автоматическом обновлении.
 
 Лимиты задаются отдельно для обновления (`upgrade.step`) и отката (`downgrade.step`):
 
@@ -442,7 +442,7 @@ versionCompatibilityRules:
 d8 k delete applications -n <NAMESPACE> <APPLICATION_NAME>
 ```
 
-При удалении Application DP удаляет объекты Kubernetes приложения, кроме объектов, которые шаблоны пакета защищают аннотацией `helm.sh/resource-policy: keep`. Объекты, которые приложение создаёт во время работы, и объекты, которые остаются после удаления Helm-релиза (например, Helm-хуки), удаляются, если пакет объявляет их [orphan-ресурсами](../../architecture/marketplace/lifecycle.html#orphan-ресурсы). Объект Application остаётся в кластере, пока DP не завершит удаление.
+При удалении Application DP удаляет объекты Kubernetes приложения, кроме объектов, которые шаблоны [пакета](../../glossary.html#marketplace-package) защищают аннотацией `helm.sh/resource-policy: keep`. Объекты, которые приложение создаёт во время работы, и объекты, которые остаются после удаления Helm-релиза (например, Helm-хуки), удаляются, если пакет объявляет их [orphan-ресурсами](../../architecture/marketplace/lifecycle.html#orphan-ресурсы). Объект Application остаётся в кластере, пока DP не завершит удаление.
 
 ## FAQ
 

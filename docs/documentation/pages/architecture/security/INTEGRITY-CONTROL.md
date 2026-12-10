@@ -15,7 +15,7 @@ Deckhouse Platform (DP) provides the following mechanisms:
 
 ## Container image integrity control at the CRI level
 
-In DP editions CE, BE, SE, SE+, EE, Ultimate, and Core, image signature verification at the CRI level is not available:
+In DP [editions](../../glossary.html#edition) CE, BE, SE, SE+, EE, Ultimate, and Core, image signature verification at the CRI level is not available:
 
 - When using containerd v2, the EROFS snapshotter is used. Each OCI image layer is converted into a separate EROFS file and mounted read-only. This reduces the risk of tampering with data in images already unpacked on a node, but does not eliminate it completely and does not replace image authenticity verification. For details on switching to containerd v2, refer to ["Migrating container runtime to containerd v2"](../../admin/configuration/platform-scaling/node/migrating.html).
 - The SHA-256 hash verification performed by containerd when pulling an image protects against data corruption in transit, but does not confirm the image authenticity, because it does not make it possible to determine who built the image.

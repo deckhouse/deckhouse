@@ -33,7 +33,7 @@ d8 k -n d8-system get pods -l app=deckhouse,leader=true -o wide
 
 ### Узловые компоненты DaemonSet
 
-Агенты CNI, например агент модулей `cni-cilium`, `flannel`, `cni-flannel`, а также узловые компоненты CSI-драйверов развёртываются как DaemonSet. Их поды нужны на каждом подходящем узле. В частности, сетевой агент должен иметь возможность запуститься до того, как сеть узла будет готова, иначе узел не сможет перейти в состояние `Ready`.
+Агенты CNI, например агент модулей `cni-cilium`, `flannel`, `cni-flannel`, а также узловые компоненты [CSI-драйверов](../glossary.html#csi-driver) развёртываются как DaemonSet. Их поды нужны на каждом подходящем узле. В частности, сетевой агент должен иметь возможность запуститься до того, как сеть узла будет готова, иначе узел не сможет перейти в состояние `Ready`.
 
 Kubernetes автоматически добавляет DaemonSet-подам tolerations для следующих taint:
 
@@ -52,9 +52,9 @@ Kubernetes автоматически добавляет DaemonSet-подам to
 
 ### Контроллеры и хранилище образов на master-узлах
 
-Некоторые контроллеры, например `cloud-controller-manager` облачных провайдеров и `capcd-controller-manager` модуля `cloud-provider-vcd`, используют широкий toleration `operator: Exists` без ключа и эффекта. Он соответствует всем taint. Такие поды могут назначаться неготовые и на узлы в режиме обслуживания (cordon) и не выселяются из-за taint `NoExecute`.
+Некоторые контроллеры, например `cloud-controller-manager` [облачных провайдеров](../glossary.html#cloud-provider) и `capcd-controller-manager` модуля `cloud-provider-vcd`, используют широкий toleration `operator: Exists` без ключа и эффекта. Он соответствует всем taint. Такие поды могут назначаться неготовые и на узлы в режиме обслуживания (cordon) и не выселяются из-за taint `NoExecute`.
 
-Для `bashible-apiserver`, `node-controller`, `machine-controller-manager`, `capi-controller-manager`, `registry-controller`, `registry-storage` и `registry-packages-proxy` поведение зависит от количества master-узлов:
+Для `bashible-apiserver`, `node-controller`, `machine-controller-manager`, `capi-controller-manager`, `registry-controller`, `registry-storage` и `registry-packages-proxy` поведение зависит от количества [master-узлов](../glossary.html#master-node):
 
 - При одном master-узле toleration для `node.kubernetes.io/unschedulable:NoSchedule` позволяет назначать поды после cordon. Taint `node.kubernetes.io/unreachable` допускается без ограничения по времени, поскольку другого master-узла для переноса нет.
 - При нескольких master-узлах toleration для cordon этим подам не добавляется. Контроллеры `node-manager`, `registry-controller` и `registry-packages-proxy` допускают `node.kubernetes.io/unreachable:NoExecute` в течение `60` секунд, после чего Kubernetes может начать их выселение. Под `registry-storage` сохраняется на потерявшем связь узле без такого ограничения, поскольку хранилище привязано к узлу.
@@ -65,4 +65,4 @@ Tolerations не защищают поды Deployment и StatefulSet от выс
 
 ### Статические поды
 
-Компоненты control plane Kubernetes, например `kube-apiserver`, `kube-controller-manager`, `kube-scheduler` и `etcd`, запускаются kubelet как статические поды. Они не проходят через планировщик, поэтому cordon не препятствует их запуску и tolerations для этого не нужны. Команда `drain` также не удаляет их. Для работы этих компонентов необходим работающий kubelet на самом узле.
+Компоненты control plane Kubernetes, например `kube-apiserver`, `kube-controller-manager`, `kube-scheduler` и `etcd`, запускаются kubelet как [статические поды](../glossary.html#static-pod). Они не проходят через планировщик, поэтому cordon не препятствует их запуску и tolerations для этого не нужны. Команда `drain` также не удаляет их. Для работы этих компонентов необходим работающий kubelet на самом узле.

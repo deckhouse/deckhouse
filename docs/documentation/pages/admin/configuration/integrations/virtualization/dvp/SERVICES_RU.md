@@ -48,7 +48,7 @@ Deckhouse Platform интегрируется с инфраструктурой 
    {: .nowrap-default }
    <!-- markdownlint-enable MD031 -->
 
-   Требования к сетевой политике и правам для ServiceWithHealthchecks описаны в [справочнике ресурса](/modules/service-with-healthchecks/cr.html#servicewithhealthchecks-v1alpha1-spec).
+   Требования к [сетевой политике](../../../../glossary.html#network-policy) и правам для ServiceWithHealthchecks описаны в [справочнике ресурса](/modules/service-with-healthchecks/cr.html#servicewithhealthchecks-v1alpha1-spec).
 
 ### Создание балансировщика нагрузки
 

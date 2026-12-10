@@ -38,7 +38,7 @@ lang: ru
    ```
 
    {% alert level="info" %}
-   Поле `kubernetesVersion` [ресурса ClusterConfiguration](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#clusterconfiguration), которое использовалось ранее для выбора версии Kubernetes, устарело. Пока параметр `settings.kubernetesVersion` модуля `control-plane-manager` не задан, версию Kubernetes определяет это поле. Если параметр задан, используется его значение. Не изменяйте версию Kubernetes через ClusterConfiguration.
+   Поле `kubernetesVersion` [ресурса ClusterConfiguration](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#clusterconfiguration), которое использовалось ранее для выбора версии Kubernetes, устарело. Пока параметр `settings.kubernetesVersion` модуля `control-plane-manager` не задан, версию Kubernetes определяет это поле. Если параметр задан, используется его значение. Не изменяйте версию Kubernetes через [ClusterConfiguration](../../../../glossary.html#cluster-configuration).
    {% endalert %}
 
 1. Сохраните изменения.
@@ -81,7 +81,7 @@ d8 k get configmap d8-cluster-kubernetes -n kube-system -o yaml
 
 ### Примеры содержимого ConfigMap
 
-В `data.spec` и `data.status` хранится YAML с полем `spec` (целевая версия и режим обновления) и полем `status` (текущее состояние). Ниже приведены примеры для разных сценариев.
+В `data.spec` и `data.status` хранится YAML с полем `spec` (целевая версия и [режим обновления](../../../../glossary.html#update-mode)) и полем `status` (текущее состояние). Ниже приведены примеры для разных сценариев.
 
 #### Кластер в актуальном состоянии (3 master-узла, 3 worker-узла)
 

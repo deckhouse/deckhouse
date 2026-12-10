@@ -49,7 +49,7 @@ If you see `MetadataLoaded=True` in the output, it means that the package's Open
 
 ### Packages available in a project
 
-If the `multitenancy-manager` module is enabled, each project namespace has an [AvailableClusterResource](/modules/multitenancy-manager/cr.html#availableclusterresource) named `applicationpackages` that lists the packages available for installation in the project. Unlike ApplicationPackage objects, it can be read with the roles of the namespace.
+If the `multitenancy-manager` module is enabled, each [project](../../glossary.html#project) namespace has an [AvailableClusterResource](/modules/multitenancy-manager/cr.html#availableclusterresource) named `applicationpackages` that lists the packages available for installation in the project. Unlike ApplicationPackage objects, it can be read with the roles of the namespace.
 
 To view the `applicationpackages` contents, use the following command:
 
@@ -81,7 +81,7 @@ status:
             stable: v7.2.0
 ```
 
-The `fields.availableRepositories` field lists the package repositories that provide the package, and `fields.releaseChannels` lists the package versions on the release channels of each repository.
+The `fields.availableRepositories` field lists the [package](../../glossary.html#marketplace-package) repositories that provide the package, and `fields.releaseChannels` lists the package versions on the [release channels](../../glossary.html#release-channel) of each repository.
 
 The list of package versions (`d8 k get apv`) also includes the packages that are not available to the project.
 
@@ -299,7 +299,7 @@ To fix a resource of a container with a range at one value, specify the same val
 Specifics of ranges:
 
 - Deckhouse Platform doesn't change the number of replicas in the workload itself: within the range, HorizontalPodAutoscaler chooses it.
-- Until VerticalPodAutoscaler makes its first recommendation, the pods run with the requests from the package.
+- Until VerticalPodAutoscaler makes its first recommendation, the pods run with the requests from the [package](../../glossary.html#marketplace-package).
 
 If no autoscaler of the application applies a range, for example, because the package doesn't deploy a HorizontalPodAutoscaler for the workload or the `vertical-pod-autoscaler` module is disabled, Deckhouse Platform applies the range as fixed values: the workload runs `minReplicas` replicas, and the container gets `min` as the request and `max` as the limit of the resource. In this case, the `ApplicationHorizontalPodAutoscalerMissing` or `ApplicationVerticalPodAutoscalerMissing` alert is triggered. To fix it, make the autoscaler available or replace the range with fixed values.
 
@@ -330,7 +330,7 @@ Update settings are set only in the application itself, in the [`spec.update`](.
 The [update mode](../../reference/api/cr.html#application-v1alpha1-spec-update-mode) is set in the `spec.update.mode` parameter:
 
 - `Manual`: Automatic updates are disabled, and the version changes only manually. This mode is used if `spec.update` isn't set.
-- `AutoPatch`: Deckhouse Platform automatically installs new patch versions within the current minor version. The application is moved to a new minor or major version manually.
+- `AutoPatch`: Deckhouse Platform automatically installs new [patch versions](../../glossary.html#patch-version) within the current [minor version](../../glossary.html#minor-version). The application is moved to a new minor or major version manually.
 - `Auto`: Deckhouse Platform automatically updates the application to every new version that the version compatibility rules allow.
 
 Example of a manifest in which Redis is automatically updated to new patch versions on Tuesdays and Saturdays from 8:00 to 15:00 UTC:
@@ -357,11 +357,11 @@ spec:
 
 Automatic updates work as follows:
 
-- In every update mode, Deckhouse Platform builds the update path to the newest package version in the cluster that the version compatibility rules allow reaching, and publishes it in [`status.update.plan`](../../reference/api/cr.html#application-v1alpha1-status-update-plan). In the `Auto` and `AutoPatch` modes, the version that the automatic update installs next is published in [`status.update.automaticVersion`](../../reference/api/cr.html#application-v1alpha1-status-update-automaticversion).
+- In every [update mode](../../glossary.html#update-mode), Deckhouse Platform builds the update path to the newest package version in the cluster that the version compatibility rules allow reaching, and publishes it in [`status.update.plan`](../../reference/api/cr.html#application-v1alpha1-status-update-plan). In the `Auto` and `AutoPatch` modes, the version that the automatic update installs next is published in [`status.update.automaticVersion`](../../reference/api/cr.html#application-v1alpha1-status-update-automaticversion).
 - The update goes step by step: the next version is chosen only after the previous one is installed and the application is ready (the `Ready` condition).
 - Automatic updates don't change `spec.packageVersion`. In the `Auto` and `AutoPatch` modes, the application runs the newer of `spec.packageVersion` and `status.update.automaticVersion`.
 
-The [update windows](../../reference/api/cr.html#application-v1alpha1-spec-update-windows) set in `spec.update.windows` apply in the `Auto` and `AutoPatch` modes: a new version, including one set in `spec.packageVersion` manually, is installed only during an update window. While the application waits for a window, the `UpdateInstalled` condition is `False` with the `WaitingWindow` reason. If no windows are set, updates are installed at any time. In the `Manual` mode, update windows don't apply. The first installation of an application doesn't wait for a window.
+The [update windows](../../reference/api/cr.html#application-v1alpha1-spec-update-windows) set in `spec.update.windows` apply in the `Auto` and `AutoPatch` modes: a new version, including one set in `spec.packageVersion` manually, is installed only during an [update window](../../glossary.html#update-window). While the application waits for a window, the `UpdateInstalled` condition is `False` with the `WaitingWindow` reason. If no windows are set, updates are installed at any time. In the `Manual` mode, update windows don't apply. The first installation of an application doesn't wait for a window.
 
 Update notifications can't be configured for an application: the [`update.notification`](/modules/deckhouse/configuration.html#parameters-update-notification) settings of the `deckhouse` module are used. If they set a webhook, in the `Auto` and `AutoPatch` modes Deckhouse Platform sends it a notification about the pending application update (`subject: Application`) and installs the update no earlier than `minimalNotificationTime` after the notification. A patch version update is announced only with `releaseType: All`. If the notification can't be sent, Deckhouse Platform retries, and the update waits. Until the notification is sent and `minimalNotificationTime` has passed, the `UpdateInstalled` condition is `False` with the `WaitingNotification` reason. The sent notification is shown in [`status.update.notified`](../../reference/api/cr.html#application-v1alpha1-status-update-notified).
 
@@ -375,7 +375,7 @@ Deckhouse Platform doesn't apply any migration logic on rollback. If necessary, 
 
 ### Version compatibility rules
 
-Each package version can set version compatibility rules, `versionCompatibilityRules`, in its `package.yaml` file. They define which versions an application can be updated or rolled back to in a single step. The rules apply both to manual changes of `spec.packageVersion` and to automatic updates.
+Each [package](../../glossary.html#marketplace-package) version can set version compatibility rules, `versionCompatibilityRules`, in its `package.yaml` file. They define which versions an application can be updated or rolled back to in a single step. The rules apply both to manual changes of `spec.packageVersion` and to automatic updates.
 
 The limits are set separately for updates (`upgrade.step`) and rollbacks (`downgrade.step`):
 
@@ -442,7 +442,7 @@ To delete an application, delete the Application object. For example:
 d8 k delete applications -n <NAMESPACE> <APPLICATION_NAME>
 ```
 
-When an Application is deleted, DP deletes the Kubernetes objects of the application, except for the objects that the package templates protect with the `helm.sh/resource-policy: keep` annotation. The objects that the application creates at runtime and the objects that stay after the Helm release is uninstalled (for example, Helm hooks), are deleted if the package declares them as [orphan resources](../../architecture/marketplace/lifecycle.html#orphan-resources). The Application stays in the cluster until DP completes the deletion.
+When an Application is deleted, DP deletes the Kubernetes objects of the application, except for the objects that the [package](../../glossary.html#marketplace-package) templates protect with the `helm.sh/resource-policy: keep` annotation. The objects that the application creates at runtime and the objects that stay after the Helm release is uninstalled (for example, Helm hooks), are deleted if the package declares them as [orphan resources](../../architecture/marketplace/lifecycle.html#orphan-resources). The Application stays in the cluster until DP completes the deletion.
 
 ## FAQ
 
