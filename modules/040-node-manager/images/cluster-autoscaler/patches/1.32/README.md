@@ -12,9 +12,11 @@ Applied to both `cluster-autoscaler/go.mod` and `cluster-autoscaler/apis/go.mod`
 
 - `go` directive: `1.23.0` (+ `toolchain go1.23.2`) -> `1.26.0`
 - `google.golang.org/grpc`: `v1.65.0` -> `v1.83.2` (CVE-2026-84303, CVE-2026-84304, CVE-2026-84445)
-- `go.opentelemetry.io/otel/exporters/otlp/otlptrace`, `.../otlptrace/otlptracegrpc`
-  and `go.opentelemetry.io/otel/sdk`: -> `v1.45.0` (CVE-2026-81870 / GO-2026-6505);
-  `otel`, `otel/metric` and `otel/trace` follow to `v1.45.0`
+- `go.opentelemetry.io/otel/exporters/otlp/otlptrace` and
+  `.../otlptrace/otlptracegrpc`: `v1.45.0` (CVE-2026-81870 / GO-2026-6505).
+- `go.opentelemetry.io/otel/sdk` and `go.opentelemetry.io/otel/trace`: `v1.47.0`
+  ([CVE-2026-128085](https://github.com/open-telemetry/opentelemetry-go/security/advisories/GHSA-q7gw-24fr-5p69));
+  core `otel`, `otel/metric`, `otel/log` and `otel/sdk/metric` follow to `v1.47.0`
 - `go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc`:
   `replace` to `v0.53.0`. `google.golang.org/api` (pulled to `v0.264.0` by the
   bumps above) requires `v0.61.0`, which removed `UnaryClientInterceptor`, still
@@ -34,6 +36,9 @@ Applied to both `cluster-autoscaler/go.mod` and `cluster-autoscaler/apis/go.mod`
   modules (require + replace) synced to `v0.32.10` (kube-controller-manager
   SSRF, CVE-2025-13281)
 
+The existing OpenVEX statements cover the seven HTML/HTTP2 findings in
+`x/net v0.58.0`; this update preserves that version and those mitigations.
+
 To recreate this patch, check out the clean tag and re-apply the bumps:
 
 ```shell
@@ -41,7 +46,8 @@ git clone <SOURCE_REPO>/gardener/autoscaler.git
 cd autoscaler && git checkout v1.32.3
 cd cluster-autoscaler
 go get google.golang.org/grpc@v1.83.2 \
-  go.opentelemetry.io/otel/sdk@v1.45.0 \
+  go.opentelemetry.io/otel/sdk@v1.47.0 \
+  go.opentelemetry.io/otel/trace@v1.47.0 \
   go.opentelemetry.io/otel/exporters/otlp/otlptrace@v1.45.0 \
   go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc@v1.45.0 \
   golang.org/x/crypto@v0.57.0 \

@@ -11,12 +11,18 @@ gardener source tag is not changed. The patch covers `go.mod` and `go.sum` in
 both the main `cluster-autoscaler` module and its nested `apis` module.
 
 All active patches pin `google.golang.org/grpc v1.83.2`, `golang.org/x/crypto v0.57.0`
-and the OpenTelemetry trace SDK and OTLP trace exporters at `v1.45.0`
-(CVE-2026-81870). `cel-go` is bumped to
+the OpenTelemetry SDK and trace modules at `v1.47.0` (CVE-2026-128085),
+and the OTLP trace exporters at `v1.45.0` (CVE-2026-81870). `cel-go` is bumped to
 `v0.30.0` on 1.33+ (GO-2026-6094); on 1.31/1.32 it stays at the gardener
 upstream version because apiserver 0.31/0.32 is incompatible with cel-go >=
 v0.29 (`TwoVarComprehensions` API). For 1.32 that finding is covered by
 `known_vulnerabilities.vex`.
+
+
+The OpenTelemetry update fixes Unicode replacement characters bypassing
+attribute length limits; see [GHSA-q7gw-24fr-5p69](https://github.com/open-telemetry/opentelemetry-go/security/advisories/GHSA-q7gw-24fr-5p69).
+The existing `x/net v0.58.0` OpenVEX decisions remain in effect. CSE still
+builds the 1.31 image and must be included in build and scan verification.
 
 - 1.31 (CSE still builds this image from gardener `v1.31.1`): `x/net v0.58.0`,
   `x/text v0.42.0`, `x/crypto v0.57.0`, `x/sys v0.48.0`, `azidentity v1.6.0`, `jwt/v4 v4.5.2`,
