@@ -749,6 +749,26 @@ alerts:
         Some EC2 instances of the cluster still allow IMDSv1.
       severity: "6"
       markupFormat: markdown
+    - name: D8CloudProviderVcdInstanceClassMainNetworkDeprecated
+      sourceFile: ee/modules/030-cloud-provider-vcd/monitoring/prometheus-rules/instance-class-main-network.yaml
+      moduleUrl: 030-cloud-provider-vcd
+      module: cloud-provider-vcd
+      edition: ee
+      description: |
+        The `spec.mainNetwork` field in VCDInstanceClass `{{ $labels.name }}` is unused and will be removed from the CRD.
+        Deckhouse will block updates to a release that removes this field until it is removed from all VCDInstanceClasses, including classes without NodeGroup consumers.
+
+        Remove it from the source manifests and the cluster object:
+
+        ```shell
+        d8 k patch vcdinstanceclass {{ $labels.name }} --type=json -p='[{"op":"remove","path":"/spec/mainNetwork"}]'
+        ```
+
+        Removing this field does not change VM networks. Node networks are configured by `VCDClusterConfiguration.mainNetwork` or `ModuleConfig/cloud-provider-vcd` → `spec.settings.mainNetwork`.
+      summary: |
+        VCDInstanceClass {{ $labels.name }} contains the unused spec.mainNetwork field.
+      severity: "6"
+      markupFormat: markdown
     - name: D8CloudProviderYandexCloudMigrationPending
       sourceFile: modules/030-cloud-provider-yandex/monitoring/prometheus-rules/migration.yaml
       moduleUrl: 030-cloud-provider-yandex
@@ -9530,6 +9550,7 @@ modules-having-alerts:
     - cloud-provider-aws
     - cloud-provider-huaweicloud
     - cloud-provider-openstack
+    - cloud-provider-vcd
     - cloud-provider-yandex
     - cloud-provider-zvirt
     - cni-cilium

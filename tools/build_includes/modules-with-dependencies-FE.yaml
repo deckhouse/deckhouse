@@ -449,6 +449,15 @@
   stageDependencies:
     install:
         - '**/*'
+- add: /ee/modules/030-cloud-provider-vcd/requirements
+  to: /deckhouse/modules/030-cloud-provider-vcd/requirements
+  excludePaths:
+    - '**/*_test.go'
+    - '**/*.sh'
+    - '**/AGENTS.md'
+  stageDependencies:
+    install:
+        - '**/*'
 - add: /ee/modules/030-infra-provider-baremetal/hooks
   to: /deckhouse/modules/030-infra-provider-baremetal/hooks
   excludePaths:
