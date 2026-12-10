@@ -173,7 +173,7 @@ description: Подготовка к гибридной интеграции с 
   disk.EnableUUID = TRUE
   ```
 
-- Виртуальная машина подключена к сети VCD, используемой как основная сеть для облачных узлов кластера. Обычно это сеть, указанная в параметре [`mainNetwork`](/modules/cloud-provider-vcd/cr.html#vcdinstanceclass-v1-spec-mainnetwork) конфигурации `cloud-provider-vcd` или в используемом VCDInstanceClass.
+- Виртуальная машина подключена к сети VCD, указанной в параметре [`mainNetwork`](/modules/cloud-provider-vcd/configuration.html#parameters-mainnetwork) ModuleConfig `cloud-provider-vcd`.
 - На виртуальной машине установлен один из пакетных менеджеров (`apt`/`apt-get`, `yum` или `rpm`) для поддерживаемой ОС.  В РЕД ОС по умолчанию могут отсутствовать `yum` и `which`, поэтому их необходимо заранее установить.
 
 1. Создайте файл с ресурсом NodeGroup и типом [узлов CloudStatic](../../../glossary.html#cloud-static-node). Например, `cloud-static-nodegroup.yaml`:

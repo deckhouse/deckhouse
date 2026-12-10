@@ -18,7 +18,7 @@ Example layout configuration:
 
 ```yaml
 ---
-apiVersion: deckhouse.io/v1alpha1
+apiVersion: deckhouse.io/v1
 kind: VCDClusterConfiguration
 layout: Standard
 provider:
@@ -31,13 +31,13 @@ organization: deckhouse
 virtualDataCenter: MSK-1
 virtualApplicationName: deckhouse
 internalNetworkCIDR: 192.168.199.0/24
+mainNetwork: internal
 masterNodeGroup:
   replicas: 1
   instanceClass:
     storageProfile: "Fast vHDD"
     sizingPolicy: 4cpu8mem
     template: "catalog/Ubuntu 22.04 Server"
-    mainNetwork: internal
     mainNetworkIPAddresses:
     - 192.168.199.2
 ```

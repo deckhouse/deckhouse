@@ -173,7 +173,7 @@ Before you begin, make sure that the following conditions are met:
   disk.EnableUUID = TRUE
   ```
 
-- The virtual machine is connected to the VCD network used as the main network for the cluster's cloud nodes. Usually, this is the network specified in the [`mainNetwork`](/modules/cloud-provider-vcd/cr.html#vcdinstanceclass-v1-spec-mainnetwork) parameter of the `cloud-provider-vcd` configuration or in the VCDInstanceClass being used.
+- The virtual machine is connected to the VCD network specified in the [`mainNetwork`](/modules/cloud-provider-vcd/configuration.html#parameters-mainnetwork) parameter of ModuleConfig `cloud-provider-vcd`.
 - One of the package managers (`apt`/`apt-get`, `yum`, or `rpm`) for a supported OS is installed on the virtual machine.
 
 1. Create a file with a NodeGroup resource and the [CloudStatic node](../../../glossary.html#cloud-static-node) type. For example, `cloud-static-nodegroup.yaml`:
