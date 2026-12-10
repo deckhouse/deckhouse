@@ -18,6 +18,14 @@ positive:
           controlPlane:
             cpu: "1"
             memory: "1Gi"
+    - modules:
+        ingress:
+          ingressClass: "edge-1.internal"
+        ingressClass: "edge-2.internal"
+    - modules:
+        gatewayAPI:
+          gateway: {name: edge-1.internal, namespace: infra-1}
+        gatewayAPIGateway: {name: edge-2.internal, namespace: infra-2}
     # decimal CPU
     - modules:
         resourcesRequests:
@@ -107,6 +115,42 @@ positive:
         serviceSubnetCIDR: 10.222.0.0/16
 negative:
   configValues:
+  # IngressClass may be omitted, but an explicitly set name must match the same pattern in either field.
+  - modules:
+      ingress:
+        ingressClass: ""
+  - modules:
+      ingressClass: ""
+  - modules:
+      ingress:
+        ingressClass: "Edge"
+  - modules:
+      ingressClass: "Edge"
+  - modules:
+      ingress:
+        ingressClass: "edge..internal"
+  - modules:
+      ingressClass: "edge..internal"
+  - modules:
+      gatewayAPI:
+        gateway: {name: "", namespace: infra}
+  - modules:
+      gatewayAPIGateway: {name: "", namespace: infra}
+  - modules:
+      gatewayAPI:
+        gateway: {name: edge..internal, namespace: infra}
+  - modules:
+      gatewayAPIGateway: {name: edge..internal, namespace: infra}
+  - modules:
+      gatewayAPI:
+        gateway: {name: edge, namespace: ""}
+  - modules:
+      gatewayAPIGateway: {name: edge, namespace: ""}
+  - modules:
+      gatewayAPI:
+        gateway: {name: edge, namespace: Infra}
+  - modules:
+      gatewayAPIGateway: {name: edge, namespace: Infra}
   # incorrect type. begin with small letter
   - modules:
       https:

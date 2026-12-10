@@ -67,6 +67,7 @@ properties:
       gatewayAPI:
         description: |
           Common parameters for Gateway API usage by DP modules.
+        default: {}
         type: object
         additionalProperties: false
         properties:
@@ -80,9 +81,11 @@ properties:
               Modules that support Gateway API can override this setting with their own `gatewayAPI.enabled` parameter.
           gateway:
             description: |
-              Reference to the Gateway object (from the Gateway API) used by DP modules when creating Gateway API resources.
+              Name and namespace of the default Gateway for routes created by Deckhouse Platform modules.
 
-              If not specified, modules use the Gateway automatically discovered in the cluster (if any).
+              A module-specific Gateway overrides the global Gateway. If both `gatewayAPI.gateway` and `gatewayAPIGateway` are set at the same level, modules that support both use `gatewayAPI.gateway`.
+
+              If omitted, this parameter inherits `modules.gatewayAPIGateway`. If no Gateway is configured, the module uses the Gateway discovered in the cluster, if available.
             type: object
             required:
               - name
@@ -90,10 +93,12 @@ properties:
             properties:
               name:
                 type: string
+                pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
                 description: |
                   Name of the Gateway object.
               namespace:
                 type: string
+                pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
                 description: |
                   Namespace of the Gateway object.
       gatewayAPIGateway:
@@ -103,21 +108,23 @@ properties:
         properties:
           name:
             type: string
+            pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
             description: |
               Name of the Gateway object.
           namespace:
             type: string
+            pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
             description: |
               Namespace of the Gateway object.
         required:
           - name
           - namespace
         description: |
-          > **Deprecated**. Use [settings.modules.gatewayAPI.gateway](#parameters-modules-gatewayAPI-gateway) instead.
-          
-          Reference to the Gateway object (from the Gateway API) used by DP modules when creating Gateway API resources.
+          > **Deprecated**.
 
-          If not specified, modules use the Gateway automatically discovered in the cluster (if any).
+          Name and namespace of the default Gateway for routes created by Deckhouse Platform modules.
+
+          Defaults to the value of [`modules.gatewayAPI.gateway`](#parameters-modules-gatewayapi-gateway) if that parameter is set.
       ingress:
         description: |
           Common parameters for Ingress usage by DP modules.
@@ -127,12 +134,13 @@ properties:
         properties:
           ingressClass:
             type: string
+            pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
             description: |
-              Default [IngressClass](https://kubernetes.io/docs/concepts/services-networking/ingress/#ingress-class) name used by DP modules when creating Ingress resources.
+              Name of the default [IngressClass](https://kubernetes.io/docs/concepts/services-networking/ingress/#ingress-class) for Ingress objects created by Deckhouse Platform modules.
 
-              If the parameter is not set, the value of the deprecated `modules.ingressClass` parameter is used, which is `nginx` by default.
+              A module-specific class overrides the global class. If both `ingress.ingressClass` and `ingressClass` are set at the same level, modules that support both use `ingress.ingressClass`.
 
-              Some modules support their own `ingressClass` parameter, which lets you use a different IngressClass instead of the default one.
+              If omitted, this parameter inherits `modules.ingressClass`. If neither global parameter is set, the default is `nginx`.
           enabled:
             type: boolean
             default: true
@@ -143,14 +151,13 @@ properties:
       ingressClass:
         type: string
         deprecated: true
-        default: nginx
         x-doc-deprecated: true
         description: |
-          > **Deprecated**. Use [settings.modules.ingress.ingressClass](#parameters-modules-ingress-ingressClass) instead.
-          
-          Default [IngressClass](https://kubernetes.io/docs/concepts/services-networking/ingress/#ingress-class) name used by DP modules when creating Ingress resources.
+          > **Deprecated**.
 
-          Some modules support their own `ingressClass` parameter, which lets you use a different IngressClass instead of the default one.
+          Name of the default IngressClass for Ingress objects created by Deckhouse Platform modules.
+
+          If omitted, this parameter inherits [`modules.ingress.ingressClass`](#parameters-modules-ingress-ingressclass). If neither parameter is set, the default is `nginx`.
         x-examples: [ "nginx" ]
         pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
       publicDomainTemplate:
