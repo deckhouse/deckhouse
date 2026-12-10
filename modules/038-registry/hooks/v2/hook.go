@@ -34,6 +34,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/yaml"
 
+	"github.com/deckhouse/deckhouse/go_lib/dependency"
 	registryv1alpha1 "github.com/deckhouse/deckhouse/go_lib/registry/apis/deckhouse.io/v1alpha1"
 	registry_const "github.com/deckhouse/deckhouse/go_lib/registry/const"
 	"github.com/deckhouse/deckhouse/modules/038-registry/hooks/helpers"
@@ -119,9 +120,7 @@ var _ = sdk.RegisterFunc(
 				FilterFunc: filterNodeGroupSystemType,
 			},
 			{
-				// Watched only so that withdrawing it can be conditional. Issuing the
-				// delete unconditionally would mean a request on every reconciliation of
-				// every cluster, for an object that is absent on almost all of them.
+				// The same secret governs proxy installation and configuration withdrawal.
 				Name:       bashibleConfigSnapName,
 				ApiVersion: "v1",
 				Kind:       "Secret",
@@ -131,10 +130,31 @@ var _ = sdk.RegisterFunc(
 				NamespaceSelector: &types.NamespaceSelector{
 					NameSelector: &types.NameSelector{MatchNames: []string{"d8-system"}},
 				},
-				FilterFunc: func(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
-					// Only its existence matters.
-					return obj.GetName(), nil
+				FilterFunc: filterProxyConfig,
+			},
+			{
+				Name:       proxyNodesSnapName,
+				ApiVersion: "v1",
+				Kind:       "Node",
+				FilterFunc: filterProxyNode,
+			},
+			{
+				Name:       proxyEngineGroupsSnapName,
+				ApiVersion: "deckhouse.io/v1",
+				Kind:       "NodeGroup",
+				FilterFunc: filterProxyEngineGroup,
+			},
+			{
+				Name:       proxyMirrorPodsSnapName,
+				ApiVersion: "v1",
+				Kind:       "Pod",
+				NamespaceSelector: &types.NamespaceSelector{
+					NameSelector: &types.NameSelector{MatchNames: []string{"kube-system"}},
 				},
+				LabelSelector: &v1meta.LabelSelector{
+					MatchLabels: map[string]string{"component": "registry-proxy", "tier": "control-plane"},
+				},
+				FilterFunc: filterProxyMirrorPod,
 			},
 			{
 				// Watched for its existence alone, which decides when the node configuration
@@ -151,7 +171,7 @@ var _ = sdk.RegisterFunc(
 			},
 		},
 	},
-	handle,
+	dependency.WithExternalDependencies(handle),
 )
 
 // pkiStateSnapshot is one secret that may still carry the persisted state, named so the reader can
@@ -213,7 +233,7 @@ func filterNodeAddress(obj *unstructured.Unstructured) (go_hook.FilterResult, er
 	return nil, nil
 }
 
-func handle(_ context.Context, input *go_hook.HookInput) error {
+func handle(ctx context.Context, input *go_hook.HookInput, dc dependency.Container) error {
 	values := accessor(input)
 	current := values.Get()
 
@@ -343,6 +363,11 @@ func handle(_ context.Context, input *go_hook.HookInput) error {
 		current.BashibleConfig = nodeConfig
 	}
 
+	proxyException, err := registryProxyExceptionNeeded(ctx, input, dc, current.BashibleConfig)
+	if err != nil {
+		return err
+	}
+	input.Values.Set(proxyExceptionValue, proxyException)
 	values.Set(current)
 	return nil
 }
@@ -396,7 +421,7 @@ func storePathFor(systemType string) string {
 // for. A cluster that never had one — one migrating from the previous implementation — is
 // unaffected.
 func withdrawNodeConfiguration(input *go_hook.HookInput) {
-	if _, err := helpers.SnapshotToSingle[string](input, bashibleConfigSnapName); err != nil {
+	if len(input.Snapshots.Get(bashibleConfigSnapName)) == 0 {
 		return
 	}
 

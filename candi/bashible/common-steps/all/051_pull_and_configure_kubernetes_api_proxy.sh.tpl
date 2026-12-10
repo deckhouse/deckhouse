@@ -27,8 +27,8 @@ bb-set-proxy
 # image leaves the manifest unchanged and kubelet keeps running the old container.
 # Removing the container makes kubelet start a new one in the same pod from the
 # current tag within ~2.5s. A manifest change replaces the whole pod instead and
-# keeps 127.0.0.1:6445 closed for ~12s, longer than the 10s leader election renew
-# deadline of kube-controller-manager and kube-scheduler.
+# keeps 127.0.0.1:6445 closed for ~12s. A prolonged interruption or a delayed
+# lease renewal can cause kube-controller-manager or kube-scheduler to lose leadership.
 restart_kubernetes_api_proxy_on_stale_image() {
   if ! command -v crictl >/dev/null 2>&1; then
     bb-log-warning "crictl is not available, cannot check the kubernetes-api-proxy image"
@@ -65,6 +65,7 @@ metadata:
   labels:
     component: kubernetes-api-proxy
     tier: control-plane
+    security.deckhouse.io/security-policy-exception: kubernetes-api-proxy
   name: kubernetes-api-proxy
   namespace: kube-system
 spec:

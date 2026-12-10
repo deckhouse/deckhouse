@@ -1,0 +1,56 @@
+{{- if and .Values.registry.internal.registryProxyException (or (.Values.global.discovery.apiVersions | has "deckhouse.io/v1alpha1/SecurityPolicyException") (.Capabilities.APIVersions.Has "deckhouse.io/v1alpha1/SecurityPolicyException")) }}
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: SecurityPolicyException
+metadata:
+  name: registry-proxy
+  namespace: kube-system
+  {{- include "helm_lib_module_labels" (list . (dict "app" "registry-proxy")) | nindent 2 }}
+spec:
+  securityContext:
+    capabilities:
+      allowedValues:
+        add: [DAC_OVERRIDE, SETGID, SETUID]
+        drop: [ALL]
+      metadata:
+        description: |
+          nginx uses SETUID and SETGID to start workers as the deckhouse user.
+          DAC_OVERRIDE is present in the existing manifest and permits access to
+          node-owned files; the minimum capability set for the reloader is unverified.
+    runAsNonRoot:
+      allowedValue: false
+      metadata:
+        description: |
+          The nginx master starts as root and switches its workers to the deckhouse user.
+          The existing reloader also runs as root to validate and replace nginx.conf.
+    runAsUser:
+      allowedValues:
+        - 0
+      metadata:
+        description: |
+          UID 0 is used by the nginx master to initialize workers and by the reloader
+          to validate and update the node-owned nginx configuration.
+  network:
+    hostNetwork:
+      allowedValue: true
+      metadata:
+        description: |
+          The container runtime connects to the registry proxy at 127.0.0.1:5001.
+          The proxy shares the host network namespace to expose that address on the node.
+  volumes:
+    types:
+      allowedValues:
+        - hostPath
+      metadata:
+        description: |
+          Bashible writes nginx configuration and upstream registry addresses on the node.
+          nginx reads the configuration and the reloader applies updates.
+    hostPath:
+      allowedValues:
+        - path: /etc/kubernetes/registry-proxy
+          readOnly: false
+          metadata:
+            description: |
+              The reloader validates nginx_new.conf, writes it to nginx.conf and signals
+              the nginx master to apply updated upstream registry addresses.
+{{- end }}

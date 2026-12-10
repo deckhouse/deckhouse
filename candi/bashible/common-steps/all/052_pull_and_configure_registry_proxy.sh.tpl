@@ -31,6 +31,7 @@ metadata:
   labels:
     component: registry-proxy
     tier: control-plane
+    security.deckhouse.io/security-policy-exception: registry-proxy
   name: registry-proxy
   namespace: kube-system
 spec:

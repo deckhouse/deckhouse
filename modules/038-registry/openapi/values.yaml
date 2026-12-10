@@ -6,6 +6,10 @@ properties:
     type: object
     default: {}
     properties:
+      registryProxyException:
+        type: boolean
+        default: false
+        description: Whether the legacy node-local registry proxy needs a security policy exception.
       # Internal values of the controller-based implementation.
       v2:
         type: object
