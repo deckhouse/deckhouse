@@ -11,9 +11,11 @@ staging modules), not in cluster-autoscaler logic, so the fix is a pure
 Applied to both `cluster-autoscaler/go.mod` and `cluster-autoscaler/apis/go.mod`:
 
 - `google.golang.org/grpc`: `v1.75.0` -> `v1.83.2` (CVE-2026-84303, CVE-2026-84304, CVE-2026-84445)
-- `go.opentelemetry.io/otel/exporters/otlp/otlptrace`, `.../otlptrace/otlptracegrpc`
-  and `go.opentelemetry.io/otel/sdk`: -> `v1.45.0` (CVE-2026-81870 / GO-2026-6505);
-  `otel`, `otel/metric` and `otel/trace` follow to `v1.45.0`
+- `go.opentelemetry.io/otel/exporters/otlp/otlptrace` and
+  `.../otlptrace/otlptracegrpc`: `v1.45.0` (CVE-2026-81870 / GO-2026-6505).
+- `go.opentelemetry.io/otel/sdk` and `go.opentelemetry.io/otel/trace`: `v1.47.0`
+  ([CVE-2026-128085](https://github.com/open-telemetry/opentelemetry-go/security/advisories/GHSA-q7gw-24fr-5p69));
+  core `otel`, `otel/metric`, `otel/log` and `otel/sdk/metric` follow to `v1.47.0`
 - `github.com/google/cel-go`: `v0.26.1` -> `v0.30.0` (GO-2026-6094 / GHSA-gcjh-h69q-9w9g)
 - `golang.org/x/mod`: `v0.30.0` -> `v0.41.0` (CVE-2026-56864, CVE-2026-56865).
   Together with the grpc and OpenTelemetry bumps this raises `x/net` `v0.48.0` ->
@@ -22,6 +24,10 @@ Applied to both `cluster-autoscaler/go.mod` and `cluster-autoscaler/apis/go.mod`
 - `k8s.io/kubernetes`: `v1.35.0` -> `v1.35.8`, and all `k8s.io/*` staging
   modules (require + replace) synced to `v0.35.8`
 
+`x/net v0.62.0` fixes CVE-2026-78661, CVE-2026-97045 and the HTTP/2 findings
+CVE-2026-78659, CVE-2026-78660, CVE-2026-78663, CVE-2026-78669 and
+CVE-2026-97032. The nested `apis` module uses the same fixed `x/net` version.
+
 To recreate this patch, check out the clean tag and re-apply the bumps:
 
 ```shell
@@ -29,20 +35,21 @@ git clone <SOURCE_REPO>/gardener/autoscaler.git
 cd autoscaler && git checkout v1.35.2
 cd cluster-autoscaler
 go get google.golang.org/grpc@v1.83.2 \
-  go.opentelemetry.io/otel/sdk@v1.45.0 \
+  go.opentelemetry.io/otel/sdk@v1.47.0 \
+  go.opentelemetry.io/otel/trace@v1.47.0 \
   go.opentelemetry.io/otel/exporters/otlp/otlptrace@v1.45.0 \
   go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc@v1.45.0 \
   github.com/google/cel-go@v0.30.0 \
-  golang.org/x/sys@v0.48.0 \
-  golang.org/x/net@v0.58.0 \
-  golang.org/x/text@v0.42.0 \
-  golang.org/x/crypto@v0.57.0 \
+  golang.org/x/sys@v0.49.0 \
+  golang.org/x/net@v0.62.0 \
+  golang.org/x/text@v0.43.0 \
+  golang.org/x/crypto@v0.58.0 \
   golang.org/x/mod@v0.41.0
 go get k8s.io/kubernetes@v1.35.8
 # sync every k8s.io/* require and replace directive to v0.35.8
 cd apis
 go get google.golang.org/grpc@v1.82.1 \
-  golang.org/x/net@v0.58.0 \
+  golang.org/x/net@v0.62.0 \
   golang.org/x/text@v0.41.0
 cd ..
 go mod tidy && (cd apis && go mod tidy)

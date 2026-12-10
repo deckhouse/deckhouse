@@ -10,18 +10,24 @@ cluster-autoscaler logic, so the fix is a pure `go.mod`/`go.sum` bump — the
 gardener source tag is not changed. The patch covers `go.mod` and `go.sum` in
 both the main `cluster-autoscaler` module and its nested `apis` module.
 
-All active patches pin `google.golang.org/grpc v1.83.2`, `golang.org/x/crypto v0.57.0`
-and the OpenTelemetry trace SDK and OTLP trace exporters at `v1.45.0`
-(CVE-2026-81870), and bump `cel-go` to `v0.30.0` (GO-2026-6094).
+All active patches pin `google.golang.org/grpc v1.83.2`, `golang.org/x/crypto v0.58.0`
+the OpenTelemetry SDK and trace modules at `v1.47.0` (CVE-2026-128085),
+and the OTLP trace exporters at `v1.45.0` (CVE-2026-81870), and bump `cel-go` to `v0.30.0` (GO-2026-6094).
 
-- 1.33–1.34: `x/net v0.58.0`, `x/text v0.42.0`, `x/crypto v0.57.0`,
-  `x/sys v0.48.0`, plus Kubernetes staging bumps with require+replace sync
+
+The OpenTelemetry update fixes Unicode replacement characters bypassing
+attribute length limits; see [GHSA-q7gw-24fr-5p69](https://github.com/open-telemetry/opentelemetry-go/security/advisories/GHSA-q7gw-24fr-5p69).
+`x/net v0.62.0` fixes the two HTML and five HTTP/2 findings detected in
+`v0.58.0`; its dependency updates require `x/term v0.47.0` as well.
+
+- 1.33–1.34: `x/net v0.62.0`, `x/text v0.43.0`, `x/crypto v0.58.0`,
+  `x/sys v0.49.0`, plus Kubernetes staging bumps with require+replace sync
   (`v1.33.6` / `v1.34.2`).
 - 1.35: `k8s.io/kubernetes v1.35.8` (staging
-  synced to `v0.35.8`), `x/mod v0.41.0` (CVE-2026-56864/56865), `x/net v0.58.0`,
-  `x/text v0.42.0`, `x/crypto v0.57.0`, `x/sys v0.48.0`.
-- 1.36 (also used for the 1.37 image): `x/mod v0.41.0`, `x/net v0.58.0`,
-  `x/text v0.42.0`, `x/crypto v0.57.0`, `x/sys v0.48.0`; `k8s.io/kubernetes`
+  synced to `v0.35.8`), `x/mod v0.41.0` (CVE-2026-56864/56865), `x/net v0.62.0`,
+  `x/text v0.43.0`, `x/crypto v0.58.0`, `x/sys v0.49.0`.
+- 1.36 (also used for the 1.37 image): `x/mod v0.41.0`, `x/net v0.62.0`,
+  `x/text v0.43.0`, `x/crypto v0.58.0`, `x/sys v0.49.0`; `k8s.io/kubernetes`
   stays at the tag's `v1.36.2`.
 
 On 1.33 `go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc`
