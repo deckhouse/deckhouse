@@ -324,6 +324,8 @@ To avoid this, download only the images relevant to your version following these
    d8 k get mr -o json | jq -r '.items[] | select(.status.phase == "Deployed") | "--include-module='\''\(.spec.moduleName)@\(.spec.version)'\''"' | paste -sd " " -
    ```
 
+   When mirroring platform images, `d8` also selects compatible published versions of the `package` and `system` plugins. To include a specific version, add `--include-plugin='system@=<TAG>'` with the published tag. With `--proxy-registry`, specify exact tags for each plugin you need and its mandatory plugin dependencies.
+
 1. Create the final command for pulling images with the obtained parameters:
 
    ```bash
@@ -340,6 +342,12 @@ To avoid this, download only the images relevant to your version following these
 
    ```bash
    d8 mirror push $(pwd)/d8-bundle <PRIVATE_REGISTRY_HOSTNAME>:5050/dkp/ee --registry-login='<REGISTRY_LOGIN>' --registry-password='<REGISTRY_PASSWORD>' --tls-skip-verify
+   ```
+
+   If you mirrored plugins for a Deckhouse Platform cluster, check that the required version is available from the destination registry through the cluster proxy. The following example uses a kubeconfig with [permission to download plugins](/modules/registry-packages-proxy/#rbac-roles-provided-by-the-module).
+
+   ```bash
+   d8 dist plugins versions system
    ```
 
 1. Check the update status in the cluster by running the following commands:

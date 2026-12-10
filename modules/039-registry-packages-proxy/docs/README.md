@@ -151,20 +151,16 @@ Neither role is bound to anyone out of the box.
 
 ## Granting access to Deckhouse CLI downloads
 
-For [Deckhouse CLI](/products/kubernetes-platform/documentation/v1/cli/d8/) to work, a user requires permissions to download binaries and obtain the proxy public address.
+Grant permission to download [Deckhouse CLI](/products/kubernetes-platform/documentation/v1/cli/d8/) and its plugins, then grant access to the Ingress so users can discover the proxy address automatically.
 
 {% alert level="warning" %}
 To be able to create ClusterRoleBinding or RoleBinding, the account must have permissions to assign a respective role. Use the account with the corresponding permissions if necessary, such as `/etc/kubernetes/super-admin.conf`.
 {% endalert %}
 
-1. Grant access to download binaries.
-   To do that, use the ClusterRole `d8:registry-packages-proxy:cli-download`.
-   This role grants permissions required to self-update Deckhouse CLI (`d8 cli`) and download plugins (`d8 plugins`):
-
-   Create a ClusterRoleBinding:
+1. Grant access to update Deckhouse CLI (`d8 dist update`) and download plugins (`d8 dist plugins install`). Create a RoleBinding for the `d8:registry-packages-proxy:cli-download` ClusterRole in the `d8-cloud-instance-manager` namespace.
 
    ```shell
-   d8 k create clusterrolebinding d8-cli-download \
+   d8 k -n d8-cloud-instance-manager create rolebinding d8-cli-download \
      --clusterrole=d8:registry-packages-proxy:cli-download \
      --group=<GROUP>
    ```
@@ -194,11 +190,11 @@ To be able to create ClusterRoleBinding or RoleBinding, the account must have pe
    Without granted access, the proxy address needs to be specified manually:
 
    ```shell
-   d8 cli check --rpp-endpoint https://registry-packages-proxy.<PUBLIC_DOMAIN>
+   d8 dist check --rpp-endpoint https://registry-packages-proxy.<PUBLIC_DOMAIN>
    ```
 
 1. Check the granted permissions without logging in as the user.
-   The permissions are limited by `resourceNames`, therefore make sure to specify the resource name.
+   The permissions are limited by `resourceNames`, so specify the resource name. If you granted permissions to a group, add `--as-group=<GROUP>` to each authorization check.
 
    - Ensure the access to download binaries has been granted:
 
@@ -218,6 +214,14 @@ To be able to create ClusterRoleBinding or RoleBinding, the account must have pe
      ```
 
    `Kube-rbac-proxy` caches authorization decisions: a denial for 30 seconds, an approval for 5 minutes. Consider that while checking the granted permissions: once the permission has been granted, a `403` response clears in half a minute, and after a permission has been revoked, the access is still granted for up to 5 minutes.
+
+1. On a workstation with the user's kubeconfig, check which versions of the `system` plugin are available through the proxy.
+
+   ```shell
+   d8 dist plugins versions system
+   ```
+
+   If you specified the proxy address manually, pass the same `--rpp-endpoint` flag.
 
 ## Limitations
 

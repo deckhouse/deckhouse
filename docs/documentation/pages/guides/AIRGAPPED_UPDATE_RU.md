@@ -296,6 +296,8 @@ d8 mirror pull --source='registry.deckhouse.ru/deckhouse/ee' --license='<LICENSE
    d8 k get mr -o json | jq -r '.items[] | select(.status.phase == "Deployed") | "--include-module='\''\(.spec.moduleName)@\(.spec.version)'\''"' | paste -sd " " -
    ```
 
+   При зеркалировании образов платформы `d8` также подбирает совместимые опубликованные версии плагинов `package` и `system`. Чтобы включить конкретную версию, добавьте `--include-plugin='system@=<TAG>'`, подставив опубликованный тег. С флагом `--proxy-registry` укажите точные теги всех нужных плагинов и их обязательных зависимостей.
+
 1. Сформируйте финальную команду для скачивания образов, используя полученные ранее параметры:
 
    ```bash
@@ -310,6 +312,12 @@ d8 mirror pull --source='registry.deckhouse.ru/deckhouse/ee' --license='<LICENSE
 
    ```bash
    d8 mirror push $(pwd)/d8-bundle <PRIVATE_REGISTRY_HOSTNAME>:5050/dkp/ee --registry-login='<REGISTRY_LOGIN>' --registry-password='<REGISTRY_PASSWORD>' --tls-skip-verify
+   ```
+
+   Если вы переносили плагины для кластера Deckhouse Platform, проверьте доступность нужной версии в целевом хранилище через прокси кластера. В следующем примере используется kubeconfig пользователя с [правами на загрузку плагинов](/modules/registry-packages-proxy/#роли-rbac-создаваемые-модулем).
+
+   ```bash
+   d8 dist plugins versions system
    ```
 
 1. Проверьте состояние обновления в кластере с помощью команд:

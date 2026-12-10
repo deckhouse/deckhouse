@@ -778,7 +778,7 @@ Downloading images takes a significant amount of time. To avoid losing progress 
 
 Download Deckhouse Platform images into a dedicated directory using `d8 mirror pull`.
 
-By default, `d8 mirror pull` downloads current [Deckhouse Platform releases](../glossary.html#dp-release), vulnerability scanner databases (if included in your [edition](../glossary.html#edition)), and officially shipped modules.
+By default, `d8 mirror pull` downloads current [Deckhouse Platform releases](../glossary.html#dp-release), vulnerability scanner databases (if included in your [edition](../glossary.html#edition)), and officially shipped modules. When mirroring platform images, `d8` also selects compatible versions of the `package` and `system` plugins if they are available in the source registry.
 
 Run the following command to download current image versions. Replace the placeholders with your values: `<EDITION>`, `<LICENSE_KEY>`, and optionally the target directory path:
 
@@ -793,6 +793,8 @@ where:
 - `--license` — Deckhouse Platform [license key](../glossary.html#license-key) for authentication to the official registry
 - `<LICENSE_KEY>` — your license key
 - `/home/ubuntu/d8-bundle` — directory for downloaded [image bundles](../glossary.html#mirror-image-bundle) (created automatically if missing).
+
+To include a specific plugin version in the bundle, add `--include-plugin='system@=<TAG>'` to the command and replace `<TAG>` with the published version tag. With `--proxy-registry`, specify exact tags for each plugin you need and its mandatory plugin dependencies.
 
 If the download is interrupted, run the command again to resume, as long as no more than 24 hours have passed since it stopped.
 
@@ -1425,6 +1427,12 @@ If the installation completes successfully, you will see the following message:
 └ ⛵ ~ Bootstrap: Clear cache (0.00 seconds)
 
 🎉 Deckhouse cluster was created successfully!
+```
+
+Once Deckhouse Platform is installed, check which versions of the `system` plugin the cluster proxy can serve. Use a kubeconfig with [permission to download plugins](/modules/registry-packages-proxy/#rbac-roles-provided-by-the-module).
+
+```shell
+d8 dist plugins versions system
 ```
 
 ## Adding nodes to the cluster

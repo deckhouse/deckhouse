@@ -151,20 +151,16 @@ curl -fsS \
 
 ## Выдача доступа к загрузке Deckhouse CLI
 
-Для работы [Deckhouse CLI](/products/kubernetes-platform/documentation/v1/cli/d8/) необходимо предоставить пользователю права на загрузку исполняемых файлов и получение публичного адреса прокси.
+Предоставьте пользователю права на загрузку [Deckhouse CLI](/products/kubernetes-platform/documentation/v1/cli/d8/) и его плагинов. Для автоматического определения адреса прокси также потребуется доступ к Ingress.
 
 {% alert level="warning" %}
 Для создания ClusterRoleBinding или RoleBinding учётная запись должна иметь право назначать соответствующую роль. При необходимости используйте учётную запись с соответствующими правами, например, `/etc/kubernetes/super-admin.conf`.
 {% endalert %}
 
-1. Предоставьте доступ к загрузке исполняемых файлов.
-   Для этого используйте ClusterRole `d8:registry-packages-proxy:cli-download`.
-   Эта роль предоставляет права, необходимые для самообновления Deckhouse CLI (`d8 cli`) и загрузки плагинов (`d8 plugins`).
-
-   Создайте ClusterRoleBinding:
+1. Предоставьте доступ к обновлению Deckhouse CLI (`d8 dist update`) и загрузке плагинов (`d8 dist plugins install`). Создайте RoleBinding для ClusterRole `d8:registry-packages-proxy:cli-download` в пространстве имён `d8-cloud-instance-manager`.
 
    ```shell
-   d8 k create clusterrolebinding d8-cli-download \
+   d8 k -n d8-cloud-instance-manager create rolebinding d8-cli-download \
      --clusterrole=d8:registry-packages-proxy:cli-download \
      --group=<GROUP>
    ```
@@ -194,11 +190,11 @@ curl -fsS \
    Без предоставленного доступа адрес прокси необходимо указывать вручную:
 
    ```shell
-   d8 cli check --rpp-endpoint https://registry-packages-proxy.<PUBLIC_DOMAIN>
+   d8 dist check --rpp-endpoint https://registry-packages-proxy.<PUBLIC_DOMAIN>
    ```
 
 1. Проверьте предоставленные права без входа под соответствующим пользователем.
-   Права ограничены через `resourceNames`, поэтому указывайте имя соответствующего ресурса при проверке.
+   Права ограничены через `resourceNames`, поэтому указывайте имя ресурса. Если права выданы группе, добавьте `--as-group=<GROUP>` к каждой команде проверки.
 
    - Проверьте наличие прав на загрузку исполняемых файлов:
 
@@ -218,6 +214,14 @@ curl -fsS \
      ```
 
    `Kube-rbac-proxy` кеширует результаты авторизации: отказ — на 30 секунд, разрешение — на 5 минут. Учитывайте это при проверке: после предоставления права ответ `403` может возвращаться ещё до 30 секунд, а после отзыва права доступ может сохраняться до 5 минут.
+
+1. На рабочей станции с kubeconfig пользователя проверьте, какие версии плагина `system` доступны через прокси.
+
+   ```shell
+   d8 dist plugins versions system
+   ```
+
+   Если вы указывали адрес прокси вручную, передайте тот же флаг `--rpp-endpoint`.
 
 ## Ограничения
 

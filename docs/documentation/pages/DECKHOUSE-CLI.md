@@ -21,6 +21,7 @@ The `d8 delivery-kit` command group is not available in [Community Edition](../.
 |---|------------------------------------------------------------------------------------------------------------------------------------------------------|
 | [`d8 k`](../d8/reference/#d8-k) | Commands for managing a cluster (functionally equivalent to `kubectl`).                                                                              |
 | [`d8 system`](../d8/reference/#d8-system) | Commands for working with platform system settings, configuration, modules, queues, packages, and system logs.                                       |
+| [`d8 dist`](../d8/reference/#d8-dist) | Update the CLI and install or update plugins. |
 | [`d8 status`](../d8/reference/#d8-status) | Command for obtaining the current platform status.                                                                                                   |
 | [`d8 backup`](../d8/reference/#d8-backup) | Commands for creating backups of key cluster data and generating diagnostic dumps.                                                                   |
 | [`d8 cr`](../d8/reference/#d8-cr) | Commands for working with the container registry.                                                                         |
