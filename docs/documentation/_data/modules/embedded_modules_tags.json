@@ -226,9 +226,5 @@
   "user-authz": [
     "security",
     "ssdlc"
-  ],
-  "vertical-pod-autoscaler": [
-    "scaling",
-    "ssdlc"
   ]
 }

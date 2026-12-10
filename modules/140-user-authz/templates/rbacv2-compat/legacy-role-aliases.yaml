@@ -167,8 +167,7 @@
     "istio" "network"
     "keepalived" "network"
     "node-manager" "cluster"
-    "terraform-manager" "cluster"
-    "vertical-pod-autoscaler" "cluster")
+    "terraform-manager" "cluster")
   "kubernetes" (dict
     "control-plane-manager" "cluster"
     "kube-dns" "network"

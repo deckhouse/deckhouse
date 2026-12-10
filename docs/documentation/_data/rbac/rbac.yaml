@@ -2135,38 +2135,6 @@ modules:
     namespace: ""
     subsystems:
     - iam
-  vertical-pod-autoscaler:
-    capabilities:
-      manage:
-      - name: d8:manage:permission:module:vertical-pod-autoscaler:view
-        rules:
-        - apiGroups:
-          - deckhouse.io
-          resourceNames:
-          - vertical-pod-autoscaler
-          resources:
-          - moduleconfigs
-          verbs:
-          - get
-          - list
-          - watch
-      - name: d8:manage:permission:module:vertical-pod-autoscaler:edit
-        rules:
-        - apiGroups:
-          - deckhouse.io
-          resourceNames:
-          - vertical-pod-autoscaler
-          resources:
-          - moduleconfigs
-          verbs:
-          - create
-          - update
-          - patch
-          - delete
-      use: null
-    namespace: kube-system
-    subsystems:
-    - cluster
 subsystems:
   iam:
     modules:

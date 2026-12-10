@@ -44,8 +44,7 @@
       "secret-copier",
       "terraform-manager",
       "user-authn",
-      "user-authz",
-      "vertical-pod-autoscaler"
+      "user-authz"
     ]
   },
   "be": {

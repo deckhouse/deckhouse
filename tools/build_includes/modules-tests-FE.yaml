@@ -275,18 +275,6 @@
   stageDependencies:
     setup:
         - '**/*'
-- add: /modules/302-vertical-pod-autoscaler
-  to: /deckhouse/modules/302-vertical-pod-autoscaler
-  excludePaths:
-    - docs
-    - README.md
-    - images
-    - webhooks
-    - crds
-    - '**/AGENTS.md'
-  stageDependencies:
-    setup:
-        - '**/*'
 - add: /modules/470-chrony
   to: /deckhouse/modules/470-chrony
   excludePaths:

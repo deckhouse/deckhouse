@@ -129,7 +129,6 @@ linters:
         text: 'is deprecated: use Info instead'
     paths:
       - go_lib/dependency/k8s/drain
-      - modules/302-vertical-pod-autoscaler/hooks/internal/vertical-pod-autoscaler/v1
       - ee/modules/110-istio/images/config-analyzer-.+/src
       - third_party$
       - builtin$
@@ -155,7 +154,6 @@ formatters:
     generated: lax
     paths:
       - go_lib/dependency/k8s/drain
-      - modules/302-vertical-pod-autoscaler/hooks/internal/vertical-pod-autoscaler/v1
       - ee/modules/110-istio/images/config-analyzer-.+/src
       - third_party$
       - builtin$

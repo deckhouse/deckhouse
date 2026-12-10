@@ -3109,65 +3109,6 @@
         },
         "oss": []
       }
-    },
-    {
-      "title": "The vertical-pod-autoscaler module",
-      "search": "autoscaler",
-      "description": "Automatic calculation and setting of resource request parameters for pods in the Deckhouse Platform cluster.",
-      "module": "vertical-pod-autoscaler",
-      "embedded": "true",
-      "tags": [
-        "embedded",
-        "scaling",
-        "ssdlc"
-      ],
-      "editionMinimumAvailable": "ce",
-      "url": "vertical-pod-autoscaler/",
-      "ru": {
-        "title": "Модуль vertical-pod-autoscaler",
-        "search": "autoscaler",
-        "description": "Автоматическое вычисление и установка параметров запроса ресурсов подов в кластере Deckhouse Platform."
-      },
-      "metadata": {
-        "name": "vertical-pod-autoscaler",
-        "subsystems": [
-          "infrastructure"
-        ],
-        "namespace": "kube-system",
-        "requirements": {
-          "modules": {
-            "prometheus": ">= 0.0.0",
-            "prometheus-metrics-adapter": ">= 0.0.0"
-          }
-        },
-        "stage": "General Availability",
-        "descriptions": {
-          "en": "Automatically calculates and sets resource request parameters for pods based on actual consumption. Can recommend resource values or automatically adjust CPU and memory reservations.",
-          "ru": "Автоматически рассчитывает и устанавливает параметры resource requests для подов на основе фактического потребления. Может рекомендовать значения ресурсов или автоматически корректировать резервирование CPU и памяти."
-        },
-        "accessibility": {
-          "editions": {
-            "_default": {
-              "available": true,
-              "enabledInBundles": [
-                "Default",
-                "Managed"
-              ]
-            }
-          }
-        },
-        "oss": [
-          {
-            "name": "Kubernetes Autoscaler",
-            "link": "https://github.com/kubernetes/autoscaler",
-            "description": "A autoscaling-related components for Kubernetes.",
-            "logo": "/images/logos/kubernetes.svg",
-            "license": "Apache License 2.0",
-            "id": "autoscaler",
-            "version": "1.7.0"
-          }
-        ]
-      }
     }
   ]
 }

@@ -500,7 +500,6 @@ read:
     - apps/deployments
     - apps/replicasets
     - apps/statefulsets
-    - autoscaling.k8s.io/verticalpodautoscalercheckpoints
     - autoscaling.k8s.io/verticalpodautoscalers
     - autoscaling/horizontalpodautoscalers
     - batch/cronjobs
@@ -739,7 +738,6 @@ delete,deletecollection:
 read-write:
     - deckhouse.io/authorizationrules
 write:
-    - autoscaling.k8s.io/verticalpodautoscalercheckpoints
     - cert-manager.io/issuers
     - deckhouse.io/applications
     - extensions.istio.io/wasmplugins
@@ -782,7 +780,6 @@ read-write:
 write:
     - apiextensions.k8s.io/customresourcedefinitions
     - apps/daemonsets
-    - autoscaling.k8s.io/verticalpodautoscalercheckpoints
     - cert-manager.io/clusterissuers
     - cert-manager.io/issuers
     - deckhouse.io/applications

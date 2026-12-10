@@ -314,7 +314,7 @@ var _ = Describe("Module :: user-authz :: helm template ::", func() {
 				retiredSelector("deckhouse", "manager"),
 			))
 			infrastructure := selectors("d8:manage:infrastructure:manager")
-			Expect(infrastructure).To(HaveLen(38))
+			Expect(infrastructure).To(HaveLen(36))
 			Expect(infrastructure).To(ContainElements(
 				retiredSelector("infrastructure", "viewer"),
 				retiredSelector("infrastructure", "manager"),

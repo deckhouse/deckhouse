@@ -17,4 +17,3 @@ prometheusEnabled: true
 prometheusMetricsAdapterEnabled: true
 secretCopierEnabled: true
 userAuthzEnabled: true
-verticalPodAutoscalerEnabled: true

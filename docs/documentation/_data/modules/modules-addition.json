@@ -1039,6 +1039,24 @@
       "ssdlc"
     ]
   },
+  "vertical-pod-autoscaler": {
+    "editions": [
+      "ce",
+      "core",
+      "be",
+      "se",
+      "se-plus",
+      "ee",
+      "cse-lite",
+      "cse-pro"
+    ],
+    "external": "true",
+    "path": "/modules/vertical-pod-autoscaler/",
+    "tags": [
+      "scaling",
+      "ssdlc"
+    ]
+  },
   "virtualization": {
     "editions": [
       "ce",

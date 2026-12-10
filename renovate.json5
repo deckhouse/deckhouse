@@ -161,12 +161,6 @@
       "groupSlug": "160-multitenancy-manager"
     },
     {
-      "description": "Group 302-vertical-pod-autoscaler dependency updates",
-      "matchFileNames": ["**/modules/302-vertical-pod-autoscaler/**"],
-      "groupName": "302-vertical-pod-autoscaler dependencies",
-      "groupSlug": "302-vertical-pod-autoscaler"
-    },
-    {
       "description": "Group 340-extended-monitoring dependency updates",
       "matchFileNames": ["**/modules/340-extended-monitoring/**"],
       "groupName": "340-extended-monitoring dependencies",
