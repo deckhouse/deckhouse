@@ -7,7 +7,7 @@ directory.
 
 Bumps Go dependencies in the root `go.mod`/`go.sum` (and the `go` directive in `go.work` where needed) to fix known CVEs in the Kubernetes binaries, including `kube-proxy`. The build runs `GOWORK=off go mod vendor` after the patches are applied, so only the root module files are changed; staging modules pick up the new versions through MVS.
 
-Current bumps on all versions: `golang.org/x/net` v0.62.0 (with `golang.org/x/crypto` v0.58.0 and `golang.org/x/text` v0.43.0), `google.golang.org/grpc` v1.85.0 (includes the fix for the HTTP/2 control buffer deadlock over Unix sockets, grpc/grpc-go#9330), `go.opentelemetry.io/otel`, `otel/sdk`, `otel/exporters/otlp/otlptrace` and `otlptracegrpc` v1.45.0 (with `go.opentelemetry.io/proto/otlp` v1.11.0). This moves `otlptracegrpc` from the upstream v1.27.0-v1.40.0 to v1.45.0.
+On all versions the binaries are built with `golang.org/x/net` v0.62.0 (with `golang.org/x/crypto` v0.58.0 and `golang.org/x/text` v0.43.0), `google.golang.org/grpc` v1.85.0 (includes the fix for the HTTP/2 control buffer deadlock over Unix sockets, grpc/grpc-go#9330), `go.opentelemetry.io/otel`, `otel/sdk`, `otel/exporters/otlp/otlptrace` and `otlptracegrpc` v1.45.0 (with `go.opentelemetry.io/proto/otlp` v1.11.0). This moves `otlptracegrpc` from the upstream v1.27.0-v1.40.0 to v1.45.0.
 
 The patch is carried on 1.31 (CSE only) through 1.36 and must apply first (`000`), before patches that touch `go.work.sum` or source code. Regenerate it with `go get` on the upstream tag with the whole patch set applied. Remove the bumps once the upstream patch release ships the same or newer versions.
 
@@ -231,3 +231,19 @@ Bounds the errors `ValidateFieldManager` (`k8s.io/apimachinery/pkg/apis/meta/v1/
 Before the patch, every non-printable character produced its own `FieldValueInvalid` error, and each of these errors carried the whole value. A long `fieldManager` query parameter of a create, update or patch request, or a long `managedFields[].manager` in an object, made kube-apiserver build an error list that grows quadratically with the value length and join it into the `422` message. Such a request took seconds of CPU and a lot of memory, and the response was huge. Now the `422` response contains a single cause. Valid values are not affected.
 
 The patch is carried on 1.31 (`014`), 1.32 (`017`), 1.33 (`017`), 1.34 (`018`), 1.35 (`017`) and 1.36 (`016`).
+
+### cve-2026-124275-jsonpath-concurrent-findresults.patch (1.32-1.34)
+
+Fixes CVE-2026-124275. `JSONPath.FindResults` in `staging/src/k8s.io/client-go/util/jsonpath/jsonpath.go` rewrote the shared parsed template while it evaluated a `range`, so concurrent Table reads of custom resources whose CRD has an `additionalPrinterColumns[].jsonPath` with `range` raced in kube-apiserver. The race can crash kube-apiserver and, on some builds, lead to code execution in it. The patch evaluates on a per-call copy of the template and passes the nodes explicitly.
+
+The patch is a verbatim copy of the upstream release-1.35 cherry-pick, including its test: run `go test -mod=readonly -race k8s.io/client-go/util/jsonpath` on the patched tree. It is carried on 1.32 (`018`), 1.33 (`018`) and 1.34 (`019`), which upstream no longer patches; 1.35.12 and 1.36.8 already have the fix.
+
+> Upstream PR https://github.com/kubernetes/kubernetes/pull/144798, advisory https://github.com/kubernetes/kubernetes/issues/144789
+
+### cve-2026-126533-metadata-client-validate-names.patch (1.32-1.34)
+
+Fixes CVE-2026-126533. The client-go metadata client (`staging/src/k8s.io/client-go/metadata/metadata.go`) put names and namespaces into the request path without checks, so the garbage collector of kube-controller-manager resolved a crafted owner reference name such as `../../pods/<name>/proxy` to the proxy subresource and followed a redirect from the target with its service account token. The patch rejects names and namespaces that are not valid path segments, as the dynamic client does, and makes the HTTP client of the garbage collector refuse redirects (`cmd/kube-controller-manager/app/core.go`).
+
+The patch is a copy of the upstream release-1.35 cherry-pick, including its tests: run `go test -mod=readonly k8s.io/client-go/metadata` on the patched tree. It is carried on 1.32 (`019`), 1.33 (`019`) and 1.34 (`020`). In all of them the garbage collector start function returns three values, as it does before 1.35. On 1.32 and 1.33 the `List` check is also placed before the watch-list branch that they still have, so both paths are covered. 1.35.12 and 1.36.8 already have the fix.
+
+> Upstream PR https://github.com/kubernetes/kubernetes/pull/144795, advisory https://github.com/kubernetes/kubernetes/issues/144790
