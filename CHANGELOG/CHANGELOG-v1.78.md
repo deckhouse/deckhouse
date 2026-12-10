@@ -1,5 +1,12 @@
 # Changelog v1.78
 
+## [MALFORMED]
+
+
+ - #105 unknown section "<kebab-case of a module name> | <1st level dir in the repo>"
+ - #138 unknown section "service-with-healthchecks"
+ - #70 invalid impact level "default | high | low"
+
 ## Know before update
 
 
@@ -217,6 +224,7 @@
     will not work in user namespaces. System namespaces are excluded from the webhook and are
     not affected.
  - Control plane components and kubelet will be restarted.
+ - Control plane components restart on all master nodes, and kubelet restarts on all nodes.
  - CoreDNS pods will be restarted.
  - Creating a `Group` or a `User`, or renaming an existing one, so that `Group.spec.name` matches a group subject or `User.spec.email` matches a user subject of an existing AuthorizationRule or ClusterAuthorizationRule is now rejected, preventing an unintended privilege grant. The email is compared after lowercasing, since that is the form that reaches the token. Set the `user-authz.deckhouse.io/allow-authorization-rule-collision` annotation to `"true"` on the object if the collision is intentional. Already existing objects keep working and only produce a warning. Any declarative flow that manages both the rule and the identity is affected, not only one that deletes and recreates the identity: a first-time apply denies the `Group` or `User` whenever the rule happens to be applied first, and nothing guarantees the order. Add the annotation to such objects before upgrading. Deleting a `Group` or a `User` whose name is still a subject of a rule now produces a warning, since the rule keeps granting that name.
  - Creating a namespace whose name is longer than 61 characters, starts with upmeter- or is deckhouse, or putting the heritage: upmeter label on a namespace, is refused to everyone but system components, cluster administrators (system:masters) and system:sudouser, whatever allowNamespacesWithoutProjects says. A namespace that existed before and belongs to no project, for example one whose Project stays in Error because the namespace belongs to another Helm release, raises the D8NamespaceNotAdopted alert after the upgrade.
@@ -505,6 +513,7 @@
     Nothing has to be done on clusters where the module is enabled.
  - The holders of `d8\:system\:manager`, `d8\:subsystem\:<subsystem>\:manager` and of the deprecated `d8\:manage\:*\:manager` roles lose, in the namespaces of their modules, the operations of the `user` level they had in the previous release - reading secrets, `kubectl exec`, `attach` and `port-forward`, deleting and scaling pods. They keep the full management of ModuleConfig objects and of the cluster-wide resources of the modules, and the read access to the module namespaces. Grant a `superadmin` role of the subsystem to the people who must work inside the module namespaces.
  - The in-cluster registry storage (`registry` module, `Managed` mode with `storage.cache`) listens on the node address of master nodes on 4281/TCP instead of 5001/TCP and on 4283/TCP instead of 5003/TCP. Both are in the 4200–4299 range that the documented host firewall rules already open. If inter-node traffic is filtered by explicit rules, allow 4281/TCP from all nodes to master nodes and between master nodes, and 4283/TCP from the nodes running the Ingress controller to master nodes. The registry agent stays on 127.0.0.1:5001 on every node, and image references (`registry.d8-system.svc:5001`) do not change. An installation from a bundle uses 4281/TCP on the first master for its bootstrap registry, and the bootstrap preflight now checks that ports 4281 and 4283 are free.
+ - The kube-apiserver restarts on control plane nodes during the update.
  - The kube-proxy DaemonSet pods will restart after the update.
  - The kube-router component will restart after the update.
  - The kubeconfig generation web UI is removed and the `kubeconfig.<publicDomainTemplate>`
@@ -684,6 +693,7 @@
  - **[admission-policy-engine]** Pod Security Standards policy violations now include structured details, and D8HostNetwork reports hostNetwork and all disallowed host ports in one message.
     The D8HostNetwork violation message now lists every disallowed host port, also when hostNetwork is violated, and the D8AllowedUsers message shows `runAsNonRoot - false` instead of `not set` when it is set explicitly; anything matching on the message text may need an update.
  - **[admission-policy-engine]** Publish the rules of the Pod Security Standards as the SecurityPolicy objects `d8-pod-security-baseline` and `d8-pod-security-restricted`.
+ - **[admission-policy-engine]** Report PSS Restricted violations in system namespaces and verify Gatekeeper audit coverage before upgrading to 1.79.
  - **[admission-policy-engine]** Report the availability of the module components with alerts.
  - **[admission-policy-engine]** The alerts on policy violations fire for each policy and namespace, and an alert on a namespaced object is shown in its namespace.
     `PodSecurityStandardsViolation`, `OperationPolicyViolation` and `SecurityPolicyViolation` fire once for each policy and namespace with the `policy` and `namespace` labels instead of once for the cluster. With the observability module, an alert on a namespaced object is an ObservabilityAlert in that namespace instead of a ClusterObservabilityAlert; update the notification routing that relies on the cluster-wide alerts.
@@ -884,6 +894,7 @@
  - **[deckhouse]** The `d8a5e-` object name prefix is reserved for the ansible module. [#22411](https://github.com/deckhouse/deckhouse/pull/22411)
  - **[deckhouse]** The `d8vt-` object name prefix is reserved for the virtualization-transfer module.
  - **[deckhouse]** The `spec.resourceRequests` values of an Application are also applied to the HorizontalPodAutoscaler and VerticalPodAutoscaler deployed for the workload, so the autoscalers no longer override them.
+ - **[deckhouse]** Until an Application or a Module is installed, `Installed` is the only condition it reports; the other conditions appear once `Installed` becomes `True`.
  - **[deckhouse]** With the new package engine, a module runs from a registry tag set by the `packages.deckhouse.io/dev-tag` annotation; existing ModulePullOverrides are migrated to it.
  - **[descheduler]** Added the `protectedStorageClasses` parameter to the Descheduler custom resource, which forbids evicting Pods that use a PersistentVolumeClaim from the listed StorageClasses.
  - **[descheduler]** LowNodeUtilization evicts a pod only if kube-scheduler would place it on an underutilized node.
@@ -1085,6 +1096,8 @@
  - **[registry]** The images of the in-cluster cache are listed by the RegistryImage resource; the cache checks its blobs in the background and repairs broken ones on its own.
     The registry cache replicas are recreated one at a time, and registry-controller restarts.
  - **[registry]** The managed registry (cache, proxy, air-gap) now works on Deckhouse Engine (Immutable) nodes.
+ - **[registry]** The registry push endpoint supports Gateway API with the alb module.
+    The registry-push Ingress follows the global modules.ingress.enabled setting.
  - **[registry]** The registry-agent's `d8_registry_agent_*` metrics are collected by Prometheus through the node exporter textfile collector (`job="node-exporter"`, label `node`).
  - **[registry]** `RegistryUpstream` fields are validated the way the nodes read them and are size-limited; an invalid object gets `InvalidSpec`, one over the cluster budget gets `LimitExceeded`.
  - **[registry]** `RegistryUpstream` objects are applied on the nodes when the module is disabled or in `Unmanaged` mode.
@@ -1322,6 +1335,8 @@
  - **[candi]** Fixed moduleSource vars injection in bashible steps. [#22512](https://github.com/deckhouse/deckhouse/pull/22512)
  - **[candi]** GPU compute capability check no longer requires `bc`. [#22142](https://github.com/deckhouse/deckhouse/pull/22142)
  - **[candi]** Install kubernetes-cni 1.9.1 on nodes. [#21924](https://github.com/deckhouse/deckhouse/pull/21924)
+ - **[candi]** Kubernetes is updated to 1.35.12, 1.36.8 and 1.37.4, and 1.33 and 1.34 are patched, to fix CVE-2026-124275 in kube-apiserver and CVE-2026-126533 in kube-controller-manager.
+    Control plane components restart on all master nodes, and kubelet restarts on all nodes.
  - **[candi]** New nodes reboot on the first bashible run again when a step requests it. Only the first master skips this reboot.
  - **[candi]** Persist `net.core.bpf_jit_harden` for GPU nodes in an own sysctl drop-in instead of editing distribution files that may be absent. [#22142](https://github.com/deckhouse/deckhouse/pull/22142)
  - **[candi]** Prevent shell command injection through proxy settings in ClusterConfiguration. [#22760](https://github.com/deckhouse/deckhouse/pull/22760)
@@ -1350,12 +1365,15 @@
  - **[cert-manager]** The webhook keeps serving requests during a rollout and during a rotation of its CA, and the controller waits for the API server at startup instead of restarting.
  - **[cert-manager]** fix cve [#21817](https://github.com/deckhouse/deckhouse/pull/21817)
  - **[chrony]** Fixed the unit-detection condition in the `disable-ntp-on-node.sh` node step. [#22777](https://github.com/deckhouse/deckhouse/pull/22777)
+ - **[chrony]** Updated chrony_exporter to v0.14.0 to address a high-severity vulnerability while preserving health probes.
+    The chrony and chrony-master Pods will be restarted during the rolling update.
  - **[chrony]** revert chrony_exporter to 0.11.0 to stop the exporter crash-looping on failed probes, keeping the CVE fix as a dependency bump [#22170](https://github.com/deckhouse/deckhouse/pull/22170)
     On builds carrying
  - **[cilium-hubble]** Bump the cel-go dependency in the hubble-ui backend to fix known CVEs. [#21861](https://github.com/deckhouse/deckhouse/pull/21861)
     The cilium-hubble components (hubble-ui, hubble-relay) will restart after the update.
  - **[cilium-hubble]** Fixed CVE-2026-78661 and CVE-2026-97045 in the hubble-relay and hubble-ui images.
  - **[cilium-hubble]** Fixed a known vulnerability in the Hubble relay image.
+ - **[cilium-hubble]** Fixed known vulnerabilities in the Hubble Relay and Hubble UI images.
  - **[cilium-hubble]** Fixed known vulnerabilities in the Hubble relay and UI images.
  - **[cloud-provider-aws]** AWS spot nodes stuck in `Ready,SchedulingDisabled` after a `REBALANCE_RECOMMENDATION` from AWS are now drained and replaced, matching the `spot-itn` path
  - **[cloud-provider-aws]** Do not fail the node bootstrap or update when `linux-modules-extra` is unavailable for the running kernel. [#21917](https://github.com/deckhouse/deckhouse/pull/21917)
@@ -1396,6 +1414,7 @@
  - **[cloud-provider-openstack]** fix CloudEphemeral node creation in non-default availability zones via automatic Cinder-AZ discovery and new OpenStackInstanceClass.volumeTypeMap field
  - **[cloud-provider-openstack]** fix cinder-csi self-deadlock on re-auth after token expiry
  - **[cloud-provider-vcd]** Batch VM cache refresh on cache miss [#23172](https://github.com/deckhouse/deckhouse/pull/23172)
+ - **[cloud-provider-vcd]** Detect VCDInstanceClasses using the obsolete mainNetwork field.
  - **[cloud-provider-vcd]** Fixes an intermittent "network still in use" error during cluster deletion with the WithNAT placement strategy. [#22306](https://github.com/deckhouse/deckhouse/pull/22306)
  - **[cloud-provider-vcd]** Fixes cluster bootstrap getting stuck when `capcd-controller-manager` cannot reach the API server and DNS before the CNI is ready. [#23340](https://github.com/deckhouse/deckhouse/pull/23340)
  - **[cloud-provider-vcd]** Fixes the module getting stuck in Error on upgrade from 1.76 because of the immutable selector of the `capcd-controller-manager` Deployment.
@@ -1432,6 +1451,8 @@
  - **[cni-cilium]** Fixed a known vulnerability in the Cilium images.
     Cilium agent and operator pods will be restarted.
  - **[cni-cilium]** Fixed file descriptor, connection and lock leaks in Cilium found by static analysis.
+ - **[cni-cilium]** Fixed known vulnerabilities in the Cilium agent and operator images.
+    Cilium agent pods will be restarted on all nodes.
  - **[cni-cilium]** Fixed known vulnerabilities in the Cilium images.
     Cilium agent and operator pods will be restarted.
  - **[cni-cilium]** Fixed packet loss caused by Cilium overwriting the MTU of interfaces managed by other network plugins.
@@ -1466,6 +1487,7 @@
  - **[common]** Fixed a `kube-apiserver` panic on JSON Patch requests whose `add`/`replace` of the whole document or `test` operation lacks the `value` field; such requests are now rejected with a validation error.
  - **[common]** Fixed a kubelet panic when decreasing a container memory limit in place while pod-level memory usage stats are unavailable. [#22608](https://github.com/deckhouse/deckhouse/pull/22608)
  - **[common]** Fixed known vulnerabilities in the CNI migration images.
+ - **[common]** Fixed known vulnerabilities in the CoreDNS image used by the node-local-dns module.
  - **[common]** Fixed known vulnerabilities in the cni-migration-controller and cni-migration-init-checker images.
     Pods of the kube-proxy, cni-cilium, cni-flannel, and cni-simple-bridge agent DaemonSets will be restarted because their cni-migration-init-checker init container image is updated.
  - **[common]** In `hostNetwork` Pods `hostAliases` now take priority over the node `/etc/hosts`, so manual entries on the node no longer shadow them.
@@ -1487,6 +1509,7 @@
  - **[common]** fix cve [#21817](https://github.com/deckhouse/deckhouse/pull/21817)
  - **[common]** kube-apiserver returns a single short validation error for an invalid `fieldManager` instead of an error for every invalid character.
  - **[common]** kubelet no longer fails to start on an unusable CPU or memory manager checkpoint, and the new `D8KubeletCheckpointStateUnpinnedContainers` alert reports containers whose NUMA zone may no longer match. [#22869](https://github.com/deckhouse/deckhouse/pull/22869)
+ - **[control-plane-manager]** A new etcd `maxDbSize` is applied without a `deckhouse` restart.
  - **[control-plane-manager]** Added the `d8_module` label to etcd, kube-apiserver, kube-controller-manager, kube-scheduler and certificate alerts, so the console shows them among control plane alerts.
  - **[control-plane-manager]** Check free disk space against the actual etcd database size before taking a snapshot and preserve the previous backup if archiving fails.
  - **[control-plane-manager]** Control plane components are no longer restarted in parallel when a node is NotReady or after a certificate renewal.
@@ -1510,6 +1533,8 @@
  - **[control-plane-manager]** In multi-master clusters kube-apiserver keeps serving for 15s after it is asked to stop, so clients move to other masters without errors during control-plane rollouts.
     kube-apiserver restarts once on every master of a multi-master cluster.
  - **[control-plane-manager]** Keep `resource.k8s.io/v1beta1` enabled in `kube-apiserver` 1.34.
+ - **[control-plane-manager]** Kubernetes API clients now receive a warning when a custom resource response contains masked sensitive fields, including during dry-run.
+    The kube-apiserver restarts on control plane nodes during the update.
  - **[control-plane-manager]** Only Deckhouse components may set `resource-quota-overrides.deckhouse.io/*` labels in Pod and PVC templates of workload controllers, so these labels no longer let users bypass ResourceQuota.
  - **[control-plane-manager]** Preserve etcd learners while new control-plane nodes are joining.
  - **[control-plane-manager]** Prevent unsupported feature gates from blocking staged Kubernetes upgrades.
@@ -1520,6 +1545,7 @@
  - **[control-plane-manager]** The basic audit policy no longer writes kube-apiserver health probes (`/readyz`, `/livez`, `/healthz`) to the audit log. Requests to these paths that fail authentication are still logged.
     With `basicAuditPolicyEnabled` (the default), authenticated and anonymous requests to `/readyz`, `/livez`, `/healthz` and their subpaths are not audited, even when a custom policy in the `audit-policy` Secret logs all requests. To audit these requests, disable `basicAuditPolicyEnabled` and define the full policy in the Secret. The kube-apiserver pods restart to apply the new policy.
  - **[control-plane-manager]** The basic audit policy records an exec into a pod (`pods/exec`) in all namespaces again, as it did before Deckhouse 1.77.
+ - **[control-plane-manager]** The helm releases scan hook now really paginates the list of helm release secrets instead of fetching all of them at once, removing ~1 GB memory spikes of the deckhouse pod on clusters with many helm releases.
  - **[control-plane-manager]** The publish API certificate hook no longer deletes the active TLS secret (kube-system/kubernetes-tls) on deckhouse restart. [#21889](https://github.com/deckhouse/deckhouse/pull/21889)
  - **[control-plane-manager]** The requests of `kubernetes-api-proxy` no longer go to the authorization webhook, so the proxy does not mark a working kube-apiserver as not ready and keeps its list of upstreams up to date when the webhook is unavailable.
     In clusters with the authorization webhook (`user-authz` multitenancy or `apiserver.authz.webhookURL`), kube-apiserver restarts on the master nodes to apply the new authorization configuration.
@@ -1560,6 +1586,7 @@
  - **[deckhouse]** Add verbosity to veritysetup format and delete damaged hash. [#22127](https://github.com/deckhouse/deckhouse/pull/22127)
  - **[deckhouse]** Added a mechanism to attach additional labels to DVP VM pods and configure ingress access to selected VM ports. [#20660](https://github.com/deckhouse/deckhouse/pull/20660)
     Changes affect the generated NetworkPolicy resources for DVP clusters with `networkPolicy: Isolated`. The first `dhctl converge` after the update may update the generated NetworkPolicy rules.
+ - **[deckhouse]** Added global hook to sync ingress and gateway api settings.
  - **[deckhouse]** Allow editing and deleting the resources of an application under maintenance. [#23107](https://github.com/deckhouse/deckhouse/pull/23107)
  - **[deckhouse]** An unset `settings.update.mode` now defaults to `AutoPatch` instead of silently running as `Auto`. [#21903](https://github.com/deckhouse/deckhouse/pull/21903)
  - **[deckhouse]** Annotations and labels of a ServiceWithHealthchecks are now copied to the Service created for it. [#22740](https://github.com/deckhouse/deckhouse/pull/22740)
@@ -1695,6 +1722,7 @@
  - **[istio]** Fix istio-cni SecurityPolicyException. [#23045](https://github.com/deckhouse/deckhouse/pull/23045)
  - **[istio]** Fix leaking istiod control plane after removing an Istio version or disabling the module.
  - **[istio]** Fix operator 1.25 startup with containerd v2 and RO rootfs [#21772](https://github.com/deckhouse/deckhouse/pull/21772)
+ - **[istio]** Fix the istio module release failing for Istio 1.25 after `sidecar.resourcesManagement.static` is removed.
  - **[istio]** Fixed CVEs in go-jose and golang.org/x/net in Istio, Kiali and alliance images; migrated from go-jose v3 to v4.
     Istio module components and ingress gateways will restart. Restart application pods to update Istio sidecars.
  - **[istio]** Fixed Zipkin tracing in Telemetry API mode, which made istiod reject the whole mesh config.
@@ -1903,6 +1931,7 @@
     Deckhouse Engine nodes reboot into the new OS image according to their NodeGroup update rules.
  - **[node-manager]** Discover live registry-packages-proxy pods via kube-apiserver in nodelet when derived apiServerEndpoints fail (nodelet v0.1.25).
  - **[node-manager]** Fix CVEs in fencing-agent and cluster-autoscaler images (CVE-2026-56852, GHSA-hrxh-6v49-42gf, CVE-2026-46600). [#22377](https://github.com/deckhouse/deckhouse/pull/22377)
+ - **[node-manager]** Fix MCM autoscaler failures during deletion annotation cleanup and startup without node groups, and keep CAPI autoscaling working in clusters with manually joined Static nodes.
  - **[node-manager]** Fix NodeCapacity calculation. [#22675](https://github.com/deckhouse/deckhouse/pull/22675)
  - **[node-manager]** Fix `StaticInstance` getting stuck in a bootstrap loop after cleanup, and status patches failing on legacy conditions.
  - **[node-manager]** Fix coexistence between NodeOperation and annotation-based node draining, clean up deleted Reboot/Disruption operations, and respect Automatic and RollingUpdate disruption windows on Engine nodes.
@@ -1994,6 +2023,9 @@
  - **[registry]** Copy the next platform update and pending module updates to every cache replica before they are deployed, so an air-gapped cluster can apply them; an update pushed onto the leader reaches the other replicas.
  - **[registry]** Cut the in-cluster cache's CPU load - followers replicate only when the controller asks, a full replica stays idle while the image set is unchanged, and the copy of pending updates is rate-limited. After the update each cache replica verifies its store once.
  - **[registry]** Every registry cache replica holds the images of a ModuleSource on the upstream's `modules` path where the nodes pull them, so the cache keeps serving them after a leader change while the upstream is unreachable.
+ - **[registry]** Fix docker-distribution behavior in registry v2.
+ - **[registry]** Fix pulling images from Docker Hub (`docker.io`) when the `registry` module is enabled without an explicit `RegistryUpstream` for `docker.io`.
+    the `registry-agent` pods will be restarted on all nodes.
  - **[registry]** Fix the order in which the Unmanaged params are stored for the fallback to the Legacy mode. [#22924](https://github.com/deckhouse/deckhouse/pull/22924)
  - **[registry]** Fixed the air-gapped bootstrap in the `Local` mode from a bundle with more than 1000 tags in one repository. The bundle registry now paginates `tags/list` and `_catalog` with the `Link` header, so all images are copied to the node.
  - **[registry]** Fixed the loss of the control plane on an update from 1.77 with the registry module in the Direct mode, where etcd was re-rendered onto the upstream registry that nodes have no credentials for.
@@ -2140,6 +2172,10 @@
  - **[user-authn]** Dex gets an API priority level of its own, so a burst of sign-ins or refreshes is no longer throttled together with every other service account.
  - **[user-authn]** Dex is no longer restarted when it answers its probes slowly because its node is short of CPU, so logins recover as soon as the node does.
     The `dex` pods restart.
+ - **[user-authn]** Dex logs every sign-in the same way for all providers and flows, and a refused sign-in names the user, the provider, the client and the reason.
+    Dex sign-in log lines now use `username` instead of `user` and `err` instead of `error`,
+    carry `connector_id`, `client_id` and a `reason` on refusals, and log wrong passwords,
+    wrong TOTP codes and group refusals at WARN instead of ERROR.
  - **[user-authn]** Dex no longer restarts in a loop or hangs at startup when the issuer of an OIDC provider is unreachable or does not answer; it skips that provider after 10 seconds and starts with the other providers and the local users, if there are any.
     Dex logs "opening connector" with the connector ID before it opens each identity provider at startup. If no provider can be opened and there are no local users, Dex exits with "failed to open all connectors" instead of hanging.
  - **[user-authn]** Dex reads a user from an external provider again only when the stored data is older than `sessions.identityRefresh.maxAge` (`idTokenTTL` by default), with sessions on or off, so a user disabled at the provider is noticed within that time.
@@ -2315,6 +2351,7 @@
     The Deckhouse web interface must use the new user-api endpoints for the password change and the sign-out on all devices.
  - **[user-authz]** A ClusterRole that carries a platform aggregation label without declaring itself a custom capability is now refused; such an object used to be merged into the platform role of that lineage for every holder in the cluster. [#23124](https://github.com/deckhouse/deckhouse/pull/23124)
  - **[user-authz]** A `kube-apiserver` health probes no longer fail when `authz-webhook` is unavailable.
+ - **[user-authz]** A binding to the old name of a role that a module renamed and keeps as an alias raises `D8UserAuthzDeprecatedRBACv2ModuleRoleInUse` with the new name instead of the false "grants nothing" `D8UserAuthzDeprecatedRBACv2CapabilityInUse`, and does not hold a Deckhouse release.
  - **[user-authz]** A custom system or subsystem role is projected into the namespaces of its modules as `viewer` at most; a higher `rbac.deckhouse.io/use-role` label is refused by the webhook and ignored by the controller with a `ProjectionCapped` event.
     Custom system or subsystem roles labelled `rbac.deckhouse.io/use-role` above `viewer` are projected as `viewer` after the update; the `d8_user_authz_projection_capped` metric names them, and any later change of such a role is refused until the label is set to `viewer` (without the label the role is not projected). A capability not built into the platform no longer adds its `rbac.deckhouse.io/namespace` to a projection.
  - **[user-authz]** A namespace denial no longer reveals whether the namespace exists. [#21672](https://github.com/deckhouse/deckhouse/pull/21672)
@@ -2396,7 +2433,7 @@
  - **[candi]** Base images updated to v3.1.4
  - **[candi]** Bump Kubernetes patch versions to 1.34.13, 1.35.10, 1.36.6 and 1.37.2.
     Kubernetes control plane components and kubelet will be restarted.
- - **[candi]** Bump patch versions of Kubernetes images. [#22663](https://github.com/deckhouse/deckhouse/pull/22663)
+ - **[candi]** Bump patch versions of Kubernetes images.
     Kubernetes control-plane components will restart, kubelet will restart
  - **[candi]** Enable the `DRADeviceTaints` feature gate by default for Kubernetes 1.34+. [#21675](https://github.com/deckhouse/deckhouse/pull/21675)
     kube-apiserver, kube-scheduler, and kube-controller-manager will restart on clusters running Kubernetes 1.34 or newer.
@@ -2405,6 +2442,7 @@
  - **[candi]** Migrate the build to container-base v4.0.5-alpha.
  - **[candi]** Switch `distroless` and `scratch` base images to the container-base ones.
  - **[candi]** The Basis Dynamix infrastructure toolchain is updated — the decort provider from 4.7.3 to 4.12.2, and OpenTofu from 1.12.0 to 1.12.5.
+ - **[candi]** Update d8 to v0.33.22 and remove obsolete ELF build dependencies.
  - **[candi]** Updated base images to v1.3.22 to address yq CVEs. [#21849](https://github.com/deckhouse/deckhouse/pull/21849)
  - **[candi]** base images updated to v3.1.11
  - **[candi]** base images updated to v3.1.15
@@ -2438,6 +2476,7 @@
  - **[control-plane-manager]** Images are now based on base/distroless.
  - **[control-plane-manager]** Module's openAPI was updated to support disabling creating Ingress/Gateway API resources. [#22280](https://github.com/deckhouse/deckhouse/pull/22280)
  - **[control-plane-manager]** Update Kubernetes patch versions to 1.34.10, 1.35.7 and 1.36.3 [#21910](https://github.com/deckhouse/deckhouse/pull/21910)
+ - **[control-plane-manager]** clusterDomain migrate in the control-plane-manager ModuleConfig instead of ClusterConfiguration.
  - **[control-plane-manager]** etcd is updated to 3.6.17.
     etcd on all master nodes will be restarted.
  - **[control-plane-manager]** module Ingress resources migrated from unsafe NGINX snippet annotations
@@ -2470,6 +2509,7 @@
  - **[docs]** Added ability to to specify localized title and description in OpenAPI example to render them in the documentation. [#21636](https://github.com/deckhouse/deckhouse/pull/21636)
  - **[docs]** Docs about publishAPI parameter (in according to PR 18628 and 23108 ) was edited, info about kubeconfig generator domain was removed. [#23041](https://github.com/deckhouse/deckhouse/pull/23041)
  - **[docs]** List Astra Linux SE 1.8.7 as supported for Deckhouse EE with mandatory integrity control disabled.
+ - **[docs]** Listed the d8 dist command group in the Deckhouse CLI overview.
  - **[docs]** Make PublicDomainTemplate for Applications with two placeholders instead of three. [#21747](https://github.com/deckhouse/deckhouse/pull/21747)
  - **[documentation]** Module's openAPI was updated to support disabling creating Ingress/Gateway API resources. [#22280](https://github.com/deckhouse/deckhouse/pull/22280)
  - **[documentation]** module Ingress resources migrated from unsafe NGINX snippet annotations
@@ -2557,3 +2597,54 @@
     `ClusterAuthorizationRule` objects.
  - **[vertical-pod-autoscaler]** Images are now based on base/distroless.
  - **[vertical-pod-autoscaler]** Update VPA to upstream 1.8.1.
+
+## Fixed vulnerabilities
+
+```yaml
+nodeManager:
+  clusterAutoscaler133:
+  - CVE-2026-128085
+  - CVE-2026-78659
+  - CVE-2026-78660
+  - CVE-2026-78661
+  - CVE-2026-78663
+  - CVE-2026-78669
+  - CVE-2026-97032
+  - CVE-2026-97045
+  clusterAutoscaler134:
+  - CVE-2026-128085
+  - CVE-2026-78659
+  - CVE-2026-78660
+  - CVE-2026-78661
+  - CVE-2026-78663
+  - CVE-2026-78669
+  - CVE-2026-97032
+  - CVE-2026-97045
+  clusterAutoscaler135:
+  - CVE-2026-128085
+  - CVE-2026-78659
+  - CVE-2026-78660
+  - CVE-2026-78661
+  - CVE-2026-78663
+  - CVE-2026-78669
+  - CVE-2026-97032
+  - CVE-2026-97045
+  clusterAutoscaler136:
+  - CVE-2026-128085
+  - CVE-2026-78659
+  - CVE-2026-78660
+  - CVE-2026-78661
+  - CVE-2026-78663
+  - CVE-2026-78669
+  - CVE-2026-97032
+  - CVE-2026-97045
+  clusterAutoscaler137:
+  - CVE-2026-128085
+  - CVE-2026-78659
+  - CVE-2026-78660
+  - CVE-2026-78661
+  - CVE-2026-78663
+  - CVE-2026-78669
+  - CVE-2026-97032
+  - CVE-2026-97045
+```
