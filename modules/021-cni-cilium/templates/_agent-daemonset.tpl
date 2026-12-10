@@ -50,7 +50,7 @@ spec:
           httpGet:
             host: "127.0.0.1"
             path: /healthz
-            port: 9879
+            port: 10216
             scheme: HTTP
             httpHeaders:
             - name: "brief"
@@ -63,7 +63,7 @@ spec:
           httpGet:
             host: "127.0.0.1"
             path: /healthz
-            port: 9879
+            port: 10216
             scheme: HTTP
             httpHeaders:
             - name: "brief"
@@ -78,7 +78,7 @@ spec:
           httpGet:
             host: "127.0.0.1"
             path: /healthz
-            port: 9879
+            port: 10216
             scheme: HTTP
             httpHeaders:
             - name: "brief"
