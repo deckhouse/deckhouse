@@ -59,8 +59,11 @@ var _ = Describe("Module :: deckhouse-tools :: helm template :: ingress class", 
 		return ingress.Field("spec.ingressClassName").String()
 	}
 
-	It("uses nginx when no class is set", func() {
-		Expect(ingressClass(func() {})).To(Equal("nginx"))
+	It("uses the nginx fallback supplied by the global hook", func() {
+		Expect(ingressClass(func() {
+			f.ValuesSet("global.modules.ingressClass", "nginx")
+			f.ValuesSet("global.modules.ingress.ingressClass", "nginx")
+		})).To(Equal("nginx"))
 	})
 
 	It("uses modules.ingress.ingressClass", func() {

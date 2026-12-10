@@ -172,6 +172,32 @@ func TestModulesNetworkingConversions(t *testing.T) {
         namespace: legacy-namespace
 `,
 		},
+		{
+			name:     "should keep an empty configuration unchanged",
+			settings: `{}`,
+			expected: `{}`,
+		},
+		{
+			name: "should keep new ingress and Gateway API settings untouched",
+			settings: `
+  modules:
+    ingress:
+      ingressClass: new-ingress
+    gatewayAPI:
+      gateway:
+        name: new-gateway
+        namespace: new-namespace
+`,
+			expected: `
+  modules:
+    ingress:
+      ingressClass: new-ingress
+    gatewayAPI:
+      gateway:
+        name: new-gateway
+        namespace: new-namespace
+`,
+		},
 	}
 
 	for _, c := range cases {

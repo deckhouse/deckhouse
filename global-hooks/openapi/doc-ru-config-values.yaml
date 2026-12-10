@@ -72,9 +72,11 @@ properties:
               Модули, поддерживающие Gateway API, могут переопределить этот параметр собственным параметром `gatewayAPI.enabled`.
           gateway:
             description: |
-              Ссылка на объект Gateway (из Gateway API), используемый модулями DP при создании ресурсов Gateway API.
+              Имя и неймспейс Gateway по умолчанию для маршрутов, которые создают модули Deckhouse Platform.
 
-              Если параметр не указан, модули используют Gateway, автоматически обнаруженный в кластере (если он есть).
+              Gateway, заданный в настройках модуля, имеет приоритет над глобальным. Если `gatewayAPI.gateway` и `gatewayAPIGateway` заданы на одном уровне, модули с поддержкой обоих параметров используют `gatewayAPI.gateway`.
+
+              Если параметр не задан, он наследует значение `modules.gatewayAPIGateway`. Если Gateway не задан ни в модуле, ни глобально, модуль использует автоматически обнаруженный Gateway, если такой есть в кластере.
             properties:
               name:
                 description: |
@@ -84,11 +86,11 @@ properties:
                   Неймспейс объекта Gateway.
       gatewayAPIGateway:
         description: |
-          > **Устарел**. Используйте параметр [settings.modules.gatewayAPI.gateway](#parameters-modules-gatewayAPI-gateway).
-          
-          Ссылка на объект Gateway (из Gateway API), используемый модулями DP при создании ресурсов Gateway API.
+          > **Устарел**.
 
-          Если параметр не указан, модули используют Gateway, автоматически обнаруженный в кластере (если он есть).
+          Имя и неймспейс Gateway по умолчанию для маршрутов, которые создают модули Deckhouse Platform.
+
+          По умолчанию используется значение [`modules.gatewayAPI.gateway`](#parameters-modules-gatewayapi-gateway), если оно задано.
         properties:
           name:
             description: |
@@ -102,11 +104,11 @@ properties:
         properties:
           ingressClass:
             description: |
-              Имя класса Ingress-контроллера ([IngressClass](https://kubernetes.io/docs/concepts/services-networking/ingress/#ingress-class)), используемого модулями DP по умолчанию при создании Ingress-ресурсов.
+              Имя [IngressClass](https://kubernetes.io/docs/concepts/services-networking/ingress/#ingress-class) по умолчанию для объектов Ingress, которые создают модули Deckhouse Platform.
 
-              Если параметр не задан, используется значение устаревшего параметра `modules.ingressClass`, по умолчанию — `nginx`.
+              Класс, заданный в настройках модуля, имеет приоритет над глобальным. Если `ingress.ingressClass` и `ingressClass` заданы на одном уровне, модули с поддержкой обоих параметров используют `ingress.ingressClass`.
 
-              Некоторые модули поддерживают собственный параметр `ingressClass`, позволяющий использовать другой класс Ingress-контроллера вместо используемого по умолчанию.
+              Если параметр не задан, он наследует значение `modules.ingressClass`. Если оба глобальных параметра не заданы, используется `nginx`.
           enabled:
             description: |
               Включает создание Ingress-ресурсов модулями DP, которые это поддерживают.
@@ -114,11 +116,11 @@ properties:
               Модули, поддерживающие Ingress, могут переопределить этот параметр собственным параметром `ingress.enabled`.
       ingressClass:
         description: |
-          > **Устарел**. Используйте параметр [settings.modules.ingress.ingressClass](#parameters-modules-ingress-ingressClass).
-          
-          Имя класса Ingress-контроллера ([IngressClass](https://kubernetes.io/docs/concepts/services-networking/ingress/#ingress-class)), используемого модулями DP по умолчанию при создании Ingress-ресурсов.
+          > **Устарел**.
 
-          Некоторые модули поддерживают собственный параметр `ingressClass`, позволяющий использовать другой класс Ingress-контроллера вместо используемого по умолчанию.
+          Имя IngressClass по умолчанию для объектов Ingress, которые создают модули Deckhouse Platform.
+
+          Если параметр не задан, он наследует значение [`modules.ingress.ingressClass`](#parameters-modules-ingress-ingressclass). Если оба параметра не заданы, используется `nginx`.
       publicDomainTemplate:
         description: |
           Шаблон DNS-имен c ключом `%s` в качестве динамической части строки.
