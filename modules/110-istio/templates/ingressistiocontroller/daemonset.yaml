@@ -103,7 +103,6 @@ spec:
               "discoveryAddress": "istiod-{{ include "istioGlobalRevision" $ }}.d8-istio.svc:15012",
               "proxyMetadata": {
                 "CLOUD_PLATFORM": "{{ include "istioCloudPlatform" $ }}",
-                "ISTIO_META_DNS_AUTO_ALLOCATE": "true",
                 "ISTIO_META_DNS_CAPTURE": "true",
                 {{- if and $supportsAmbient $.Values.istio.ambient.enabled }}
                 "ISTIO_META_ENABLE_HBONE": "true",
@@ -145,8 +144,6 @@ spec:
           value: {{ $.Values.global.discovery.clusterDomain | quote }}
         - name: CLOUD_PLATFORM
           value: {{ include "istioCloudPlatform" $ }}
-        - name: ISTIO_META_DNS_AUTO_ALLOCATE
-          value: "true"
         - name: ISTIO_META_DNS_CAPTURE
           value: "true"
         - name: ISTIO_META_IDLE_TIMEOUT

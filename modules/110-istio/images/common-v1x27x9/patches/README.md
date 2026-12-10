@@ -32,3 +32,7 @@ Enable Logout in Kiali for header auth (DexAuthenticator). The tab that clicks L
 ## 003-istio-consider-native-sidecar-ports.patch
 
 Backport of upstream pr https://github.com/istio/istio/pull/59146 (fixes https://github.com/istio/istio/issues/59045).
+
+## 004-istio-serviceentry-allocated-addresses.patch
+
+Backport of upstream pr https://github.com/istio/istio/pull/56931 (suppresses `IST0134` when a `ServiceEntry` already has an allocated address in its status).

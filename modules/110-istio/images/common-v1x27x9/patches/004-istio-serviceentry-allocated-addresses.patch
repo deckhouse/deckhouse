@@ -1,0 +1,76 @@
+diff --git a/pkg/config/analysis/analyzers/analyzers_test.go b/pkg/config/analysis/analyzers/analyzers_test.go
+--- a/pkg/config/analysis/analyzers/analyzers_test.go
++++ b/pkg/config/analysis/analyzers/analyzers_test.go
+@@ -749,6 +749,13 @@
+ 		expected:       []message{},
+ 	},
+ 	{
++		name:           "ServiceEntry Addresses Allocated",
++		inputFiles:     []string{"testdata/serviceentry-address-allocated.yaml"},
++		meshConfigFile: "testdata/serviceentry-address-allocated-mesh-cfg.yaml",
++		analyzer:       &serviceentry.ProtocolAddressesAnalyzer{},
++		expected:       []message{},
++	},
++	{
+ 		name: "certificate duplication in Gateway",
+ 		inputFiles: []string{
+ 			"testdata/gateway-duplicate-certificate.yaml",
+diff --git a/pkg/config/analysis/analyzers/serviceentry/protocoladdresses.go b/pkg/config/analysis/analyzers/serviceentry/protocoladdresses.go
+index 6f0f2000d5..b88c72cb4a 100644
+--- a/pkg/config/analysis/analyzers/serviceentry/protocoladdresses.go
++++ b/pkg/config/analysis/analyzers/serviceentry/protocoladdresses.go
+@@ -67,7 +67,7 @@ func (serviceEntry *ProtocolAddressesAnalyzer) Analyze(context analysis.Context)
+ 
+ func (serviceEntry *ProtocolAddressesAnalyzer) analyzeProtocolAddresses(r *resource.Instance, ctx analysis.Context, metaDNSAutoAllocated bool) {
+ 	se := r.Message.(*v1alpha3.ServiceEntry)
+-	if se.Addresses == nil && !metaDNSAutoAllocated {
++	if se.Addresses == nil && !addressAllocated(r) && !metaDNSAutoAllocated {
+ 		for index, port := range se.Ports {
+ 			if port.Protocol == "" || strings.EqualFold(port.Protocol, "TCP") {
+ 				message := msg.NewServiceEntryAddressesRequired(r)
+@@ -81,3 +81,12 @@ func (serviceEntry *ProtocolAddressesAnalyzer) analyzeProtocolAddresses(r *resou
+ 		}
+ 	}
+ }
++
++func addressAllocated(r *resource.Instance) bool {
++	if r.Status == nil {
++		return false
++	}
++
++	status := r.Status.(*v1alpha3.ServiceEntryStatus)
++	return len(status.Addresses) > 0
++}
+diff --git a/pkg/config/analysis/analyzers/testdata/serviceentry-address-allocated-mesh-cfg.yaml b/pkg/config/analysis/analyzers/testdata/serviceentry-address-allocated-mesh-cfg.yaml
+new file mode 100644
+index 0000000000..689d828820
+--- /dev/null
++++ b/pkg/config/analysis/analyzers/testdata/serviceentry-address-allocated-mesh-cfg.yaml
+@@ -0,0 +1,3 @@
++defaultConfig:
++  proxyMetadata:
++    ISTIO_META_DNS_CAPTURE: "true"
+diff --git a/pkg/config/analysis/analyzers/testdata/serviceentry-address-allocated.yaml b/pkg/config/analysis/analyzers/testdata/serviceentry-address-allocated.yaml
+new file mode 100644
+index 0000000000..4f11eed973
+--- /dev/null
++++ b/pkg/config/analysis/analyzers/testdata/serviceentry-address-allocated.yaml
+@@ -0,0 +1,17 @@
++apiVersion: networking.istio.io/v1
++kind: ServiceEntry
++metadata:
++  name: address-allocated
++spec:
++  hosts:
++  - dummy.testing.io # not used
++  ports:
++  - name: tcp
++    number: 22
++    protocol: TCP
++status:
++  addresses:
++  - host: dummy.testing.io
++    value: 240.240.0.1
++  - host: dummy.testing.io
++    value: 2001:2::1
+\ No newline at end of file

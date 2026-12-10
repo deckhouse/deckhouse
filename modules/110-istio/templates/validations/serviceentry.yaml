@@ -7,7 +7,7 @@ metadata:
 spec:
   validations:
     - expression: "has(object.spec.ports)"
-      message: "A ServiceEntry should define at least one port to ensure proper traffic routing. Without ports, Istio cannot determine which service the traffic belongs to, so it just proxy-passes it. The cluster uses the ISTIO_META_DNS_AUTO_ALLOCATE feature, which generates fake IPs for ServiceEntries, so proxy-passed traffic ends up being sent to a fake IP. This may cause failures in service discovery and communication."
+      message: "Define at least one port for this ServiceEntry. Istio DNS capture can return a virtual IP for the host, but Istio needs a port to route traffic for that IP to the service."
   matchConstraints:
     resourceRules:
       - apiGroups: [ "networking.istio.io" ]

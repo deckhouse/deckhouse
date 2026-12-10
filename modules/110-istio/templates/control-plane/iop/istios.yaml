@@ -153,7 +153,6 @@ spec:
       defaultConfig:
         proxyMetadata:
           CLOUD_PLATFORM: {{ $cloudPlatform }}
-          ISTIO_META_DNS_AUTO_ALLOCATE: "true"
           ISTIO_META_DNS_CAPTURE: "true"
           {{- if and $supportsAmbient $.Values.istio.ambient.enabled }}
           ISTIO_META_ENABLE_HBONE: "true"
