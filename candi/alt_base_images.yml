@@ -1,11 +1,11 @@
-# version=v4.0.19
+# version=v4.0.21
 REGISTRY_PATH: registry.deckhouse.ru/container-factory
-base/distroless: "sha256:d61877bc25c083c8b837492f863da263bf43dd266c9765991243048ef91460d4" # from: scratch
-builder/distroless: "sha256:1da571961df9e62d35680e26bd528ba450ee4076b00c1944b8e7b0fedcdd5d2c" # from: scratch
-builder/golang-1.25: "sha256:433e24f1f88573ef2e55490537fe61fbdaf63da433e645351071845f9e3fcf7e" # from: scratch
-builder/golang-1.26: "sha256:649f6129a0d64f2a7823f99489b193b32c8c4c5453cfefe327d7d2f851ebb42c" # from: scratch
-builder/golang-1.27: "sha256:829054e5a7342d724763277d9d7882ad50cfb61d59c63f728891fb8989d11489" # from: scratch
-builder/golang: "sha256:829054e5a7342d724763277d9d7882ad50cfb61d59c63f728891fb8989d11489" # from: scratch
-builder/c: "sha256:d1cce7a5ceef5dd4f6c322c2e806423ac40aaf0347c4bd371c3388f1055fcadf" # from: scratch
-builder/c-svace: "sha256:339b3bbaa6bc29867bcd06963e02515d14031428243ba52bb2bb20f502981153" # from: scratch
+base/distroless: "sha256:6b760a2114efd9a08431bf34a17916257bf9c9914660e289cc4d874f52c28748" # from: scratch
+builder/distroless: "sha256:4ff320a45a49ae0eb1b2bb8f74239105e848bf7ec6b2076573311b2a35b93d77" # from: builder/distroless-1.0
+builder/golang-1.25: "sha256:93edcb0da9a1d862fb6848bd2f7084a4ace6c79fa70ddb5040780d37cec3f5e2" # from: builder/golang-1.25-1.0
+builder/golang-1.26: "sha256:a61d58c49ef6341812fe4159c48bd0967a04afec5602b6523aedb35f35a40185" # from: builder/golang-1.26-1.0
+builder/golang-1.27: "sha256:dbf45f15391a89d3863b29da0e21c4429d50debfe5a6f57c5e04d8c1faf595e9" # from: builder/golang-1.27-1.0
+builder/golang: "sha256:dbf45f15391a89d3863b29da0e21c4429d50debfe5a6f57c5e04d8c1faf595e9" # from: builder/golang-1.27-1.0
+builder/c: "sha256:64d1dd96217b1a2d345c58e017f41236d7b53db230d360b50223d90672c75592" # from: builder/c-1.0
+builder/c-svace: "sha256:b7ea4c591abf798505e1fce1c4fbd6430cf396b871bce550b00e38ef3e25dca8" # from: builder/c-svace-1.0
 builder/src: "sha256:4cdfb8a40a92567879794cc4f39ed753cd801a83f41543589ec6d350ea8f2106" # from: builder/src-1.0
