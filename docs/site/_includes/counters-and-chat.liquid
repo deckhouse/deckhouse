@@ -65,26 +65,3 @@ if ([{{ siteUrls }}].includes(window.location.hostname)) {
 }
 </script>
 <!-- /Global site tag (gtag.js) -->
-
-<!-- Bitrix24 messenger -->
-<script type="text/javascript">
-if ([{{ siteUrls }}].includes(window.location.hostname) || window.location.hostname.includes('.test.') || window.location.hostname.includes('.stage.')) {
-  (function (w, d, u) {
-    var s = d.createElement('script');
-    s.async = true;
-    s.src = u + '?' + (Date.now() / 60000 | 0);
-    var h = d.getElementsByTagName('script')[0];
-    h.parentNode.insertBefore(s, h);
-  })(window, document, '{{ site.chat_script_url[page.lang] }}');
-  window.addEventListener('onBitrixLiveChat', function (event) {
-    var widget = event.detail.widget;
-    widget.subscribe({
-      type: BX.LiveChatWidget.SubscriptionType.widgetOpen,
-      callback: function (event) {
-        ym(78422802, 'reachGoal', 'open_online_chat');
-      }
-    });
-  });
-}
-</script>
-<!-- /Bitrix24 messenger -->
