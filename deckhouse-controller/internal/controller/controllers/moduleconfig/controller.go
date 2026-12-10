@@ -35,11 +35,11 @@ import (
 	ctrlmanager "sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
-	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/app"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/registry"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha2"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1beta1"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/helpers"
 	"github.com/deckhouse/deckhouse/go_lib/dependency"
 	"github.com/deckhouse/deckhouse/pkg/log"
 )
@@ -50,9 +50,6 @@ const (
 
 	// cacheSyncTimeout bounds the initial informer cache sync.
 	cacheSyncTimeout = 3 * time.Minute
-
-	// moduleNameDeckhouse is the module whose config carries the Deckhouse release channel.
-	moduleNameDeckhouse = "deckhouse"
 )
 
 // RegisterController registers the controller that mirrors each Module's spec into its ModuleConfig.
@@ -229,7 +226,7 @@ func (r *reconciler) createModule(ctx context.Context, config *v1alpha1.ModuleCo
 	// A module without a channel of its own starts at the version of the Deckhouse one.
 	versionChannel := channel
 	if versionChannel == "" {
-		if versionChannel, err = r.getDeckhouseReleaseChannel(ctx); err != nil {
+		if versionChannel, err = helpers.GetDeckhouseReleaseChannel(ctx, r.client, r.logger); err != nil {
 			return ctrl.Result{}, fmt.Errorf("get deckhouse release channel: %w", err)
 		}
 	}
@@ -353,38 +350,6 @@ func (r *reconciler) getModuleUpdate(ctx context.Context, config *v1alpha1.Modul
 	}
 
 	return policy.Spec.ReleaseChannel, moduleUpdateFromPolicy(policy), nil
-}
-
-// getDeckhouseReleaseChannel reads the channel from the deckhouse module config; with none set the build default applies.
-func (r *reconciler) getDeckhouseReleaseChannel(ctx context.Context) (string, error) {
-	config := new(v1alpha1.ModuleConfig)
-	if err := r.client.Get(ctx, client.ObjectKey{Name: moduleNameDeckhouse}, config); err != nil {
-		if apierrors.IsNotFound(err) {
-			return app.DefaultReleaseChannel, nil
-		}
-
-		return "", fmt.Errorf("get module config '%s': %w", moduleNameDeckhouse, err)
-	}
-
-	if config.Spec.Settings == nil {
-		return app.DefaultReleaseChannel, nil
-	}
-
-	settings := struct {
-		ReleaseChannel string `json:"releaseChannel"`
-	}{}
-
-	if err := json.Unmarshal(config.Spec.Settings.Raw, &settings); err != nil {
-		r.logger.Warn("the deckhouse module config settings do not parse, fall back to the build release channel", log.Err(err))
-
-		return app.DefaultReleaseChannel, nil
-	}
-
-	if settings.ReleaseChannel == "" {
-		return app.DefaultReleaseChannel, nil
-	}
-
-	return settings.ReleaseChannel, nil
 }
 
 // moduleUpdateFromPolicy converts the update settings of the policy into the module ones.

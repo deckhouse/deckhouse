@@ -22,10 +22,12 @@ import (
 	"testing"
 	"time"
 
+	crv1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -33,6 +35,7 @@ import (
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/registry"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1beta1"
 	moduletypes "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/moduleloader/types"
 	"github.com/deckhouse/deckhouse/go_lib/dependency"
 	"github.com/deckhouse/deckhouse/go_lib/project"
@@ -400,4 +403,45 @@ func TestLegacyRequirementsToCR(t *testing.T) {
 	t.Run("no requirements collapse to nil", func(t *testing.T) {
 		assert.Nil(t, legacyRequirementsToCR(&v1alpha1.ModuleRequirements{}))
 	})
+}
+
+// The release channel comes from the deckhouse Module first: on Module v2 its ModuleConfig is only a mirror.
+func TestIsReleaseVersionReadsChannelFromDeckhouseModule(t *testing.T) {
+	ctx := context.Background()
+
+	sc, err := project.Scheme()
+	require.NoError(t, err)
+
+	cl := fake.NewClientBuilder().WithScheme(sc).WithObjects(
+		&v1alpha1.PackageRepository{
+			ObjectMeta: metav1.ObjectMeta{Name: "deckhouse"},
+			Spec:       v1alpha1.PackageRepositorySpec{Registry: v1alpha1.PackageRepositorySpecRegistry{Repo: "registry.example.com/test"}},
+		},
+		&v1beta1.Module{
+			ObjectMeta: metav1.ObjectMeta{Name: "deckhouse"},
+			Spec:       v1beta1.ModuleSpec{Settings: &v1alpha1.MappedFields{Raw: []byte(`{"releaseChannel":"EarlyAccess"}`)}},
+		},
+		&v1alpha1.ModuleConfig{
+			ObjectMeta: metav1.ObjectMeta{Name: "deckhouse"},
+			Spec:       v1alpha1.ModuleConfigSpec{Settings: &v1alpha1.MappedFields{Raw: []byte(`{"releaseChannel":"Alpha"}`)}},
+		},
+	).Build()
+
+	var tags []string
+
+	dc := dependency.NewMockedContainer()
+	dc.CRClient.ImageMock.Set(func(_ context.Context, tag string) (crv1.Image, error) {
+		tags = append(tags, tag)
+
+		return reconcilertest.Image(map[string]string{"version.json": `{"version": "v1.0.0"}`}), nil
+	})
+
+	mpv := &v1alpha1.ModulePackageVersion{
+		Spec: v1alpha1.ModulePackageVersionSpec{PackageName: "test-module", PackageRepositoryName: "deckhouse", PackageVersion: "v1.0.0"},
+	}
+
+	release, err := newReconciler(cl, dc).isReleaseVersion(ctx, mpv)
+	require.NoError(t, err)
+	assert.True(t, release)
+	assert.Equal(t, []string{"early-access"}, tags)
 }

@@ -17,21 +17,79 @@ limitations under the License.
 package helpers
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
 	"reflect"
 	"slices"
 	"sync"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/app"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/metrics"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha2"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1beta1"
 	releaseUpdater "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/releaseupdater"
 	"github.com/deckhouse/deckhouse/go_lib/hooks/update"
 	"github.com/deckhouse/deckhouse/go_lib/telemetry"
+	"github.com/deckhouse/deckhouse/pkg/log"
 	metricsstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
 )
 
 // DefaultBlockOnAlertsSeverity is the default of update.blockOnAlerts.severity in the deckhouse
 // settings.
 const DefaultBlockOnAlertsSeverity = 4
+
+// deckhouseModuleName is the module whose settings carry the Deckhouse release channel.
+const deckhouseModuleName = "deckhouse"
+
+// GetDeckhouseReleaseChannel reads settings.releaseChannel from the deckhouse Module, then its ModuleConfig,
+// then falls back to the build default; on Module v2 the ModuleConfig may not exist at all.
+func GetDeckhouseReleaseChannel(ctx context.Context, reader client.Reader, logger *log.Logger) (string, error) {
+	module := new(v1beta1.Module)
+	if err := reader.Get(ctx, client.ObjectKey{Name: deckhouseModuleName}, module); err != nil {
+		if !apierrors.IsNotFound(err) && !apimeta.IsNoMatchError(err) {
+			return "", fmt.Errorf("get module '%s': %w", deckhouseModuleName, err)
+		}
+	} else if channel := parseReleaseChannel(module.Spec.Settings, "module", logger); channel != "" {
+		return channel, nil
+	}
+
+	config := new(v1alpha1.ModuleConfig)
+	if err := reader.Get(ctx, client.ObjectKey{Name: deckhouseModuleName}, config); err != nil {
+		if !apierrors.IsNotFound(err) {
+			return "", fmt.Errorf("get module config '%s': %w", deckhouseModuleName, err)
+		}
+	} else if channel := parseReleaseChannel(config.Spec.Settings, "module config", logger); channel != "" {
+		return channel, nil
+	}
+
+	return app.DefaultReleaseChannel, nil
+}
+
+// parseReleaseChannel returns settings.releaseChannel, empty when unset or unparsable.
+func parseReleaseChannel(settings *v1alpha1.MappedFields, source string, logger *log.Logger) string {
+	if settings == nil || len(settings.Raw) == 0 {
+		return ""
+	}
+
+	parsed := struct {
+		ReleaseChannel string `json:"releaseChannel"`
+	}{}
+
+	if err := json.Unmarshal(settings.Raw, &parsed); err != nil {
+		logger.Warn("the deckhouse settings do not parse, skip them", slog.String("settings_source", source), log.Err(err))
+
+		return ""
+	}
+
+	return parsed.ReleaseChannel
+}
 
 // DeckhouseSettings is an openapi spec for deckhouse settings, it's not a part of DeckhouseReleaseSpec but rather
 // it's a part of DeckhouseReleaseController

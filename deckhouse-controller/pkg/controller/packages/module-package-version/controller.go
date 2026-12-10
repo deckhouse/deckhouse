@@ -35,12 +35,12 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 
-	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/app"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/registry"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1beta1"
 	moduletypes "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/moduleloader/types"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/edition"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/helpers"
 	"github.com/deckhouse/deckhouse/go_lib/dependency"
 	"github.com/deckhouse/deckhouse/pkg/log"
 )
@@ -333,7 +333,7 @@ func (r *reconciler) isReleaseVersion(ctx context.Context, mpv *v1alpha1.ModuleP
 		return false, fmt.Errorf("get package repository: %w", err)
 	}
 
-	releaseChannel, err := r.getDeckhouseReleaseChannel(ctx)
+	releaseChannel, err := helpers.GetDeckhouseReleaseChannel(ctx, r.client, r.logger)
 	if err != nil {
 		return false, fmt.Errorf("get deckhouse release channel: %w", err)
 	}
@@ -360,38 +360,6 @@ func (r *reconciler) isReleaseVersion(ctx context.Context, mpv *v1alpha1.ModuleP
 	}
 
 	return version.Version == mpv.Spec.PackageVersion, nil
-}
-
-// getDeckhouseReleaseChannel reads the channel from the deckhouse module config; with none set the build default applies.
-func (r *reconciler) getDeckhouseReleaseChannel(ctx context.Context) (string, error) {
-	config := new(v1alpha1.ModuleConfig)
-	if err := r.client.Get(ctx, client.ObjectKey{Name: "deckhouse"}, config); err != nil {
-		if apierrors.IsNotFound(err) {
-			return app.DefaultReleaseChannel, nil
-		}
-
-		return "", fmt.Errorf("get module config '%s': %w", "deckhouse", err)
-	}
-
-	if config.Spec.Settings == nil {
-		return app.DefaultReleaseChannel, nil
-	}
-
-	settings := struct {
-		ReleaseChannel string `json:"releaseChannel"`
-	}{}
-
-	if err := json.Unmarshal(config.Spec.Settings.Raw, &settings); err != nil {
-		r.logger.Warn("the deckhouse module config settings do not parse, fall back to the build release channel", log.Err(err))
-
-		return app.DefaultReleaseChannel, nil
-	}
-
-	if settings.ReleaseChannel == "" {
-		return app.DefaultReleaseChannel, nil
-	}
-
-	return settings.ReleaseChannel, nil
 }
 
 // toEditionLicensing maps the published licensing onto the shape the edition resolves against.
