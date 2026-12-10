@@ -14,7 +14,7 @@ module: module
 module_enabling_details_title: How to explicitly enable or disable the module…
 module_enabling_details_content: |
   <span id="enable"></span>You may explicitly enable or disable the module in one of the following ways:
-  - **Via [Deckhouse web UI](/products/kubernetes-platform/documentation/v1/user/web/ui.html).** In the "System" → "System Management" → "Deckhouse" → "Modules" section, open the `<ModuleName>` module and enable (or disable) the "Module enabled" toggle. Save changes.
+  - **Via [Deckhouse web UI](/products/kubernetes-platform/documentation/v1/user/web/ui.html).** In the "System" → "System Management" → "Cluster" → "Platform" → "Modules" section, open the `<ModuleName>` module and enable (or disable) the "Module enabled" toggle. Save changes.
 
     Example:
 
@@ -51,13 +51,13 @@ module_settings_details_content: |
 
   - **Via [Deckhouse web UI](/products/kubernetes-platform/documentation/v1/user/web/ui.html).**
 
-    In the "System" → "System Management" → "Deckhouse" → "Modules" section, open the `<ModuleName>` module and enable the "Advanced Settings" toggle. Fill in the required fields in the "Configuration" tab or specify the module settings in YAML format on the "YAML" tab, **without the top-level `settings` key**. Save the changes.
+    In the "System" → "System Management" → "Cluster" → "Platform" → "Modules" section, open the `<ModuleName>` module and enable the "Advanced Settings" toggle. Fill in the required fields in the "Configuration" tab or specify the module settings in YAML format on the "YAML" tab, **without the top-level `settings` key**. Save the changes.
 
     Example:
 
     <img src="/images/module/settings/ui-conf-advanced-conf-en.png" alt="Module settings interface">
 
-    You can also edit the ModuleConfig object `<ModuleName>` on the "YAML" tab in the module settings window ("System" → "System Management" → "Deckhouse" → "Modules", open the module `<ModuleName>`) by specifying the schema version in the `spec.version` parameter and the necessary module parameters in the `spec.settings` section.
+    You can also edit the ModuleConfig object `<ModuleName>` on the "YAML" tab in the module settings window ("System" → "System Management" → "Cluster" → "Platform" → "Modules", open the module `<ModuleName>`) by specifying the schema version in the `spec.version` parameter and the necessary module parameters in the `spec.settings` section.
 
   - **Via [Deckhouse CLI (d8)](/products/kubernetes-platform/documentation/v1/cli/d8/)** (requires [Deckhouse CLI (d8)](/products/kubernetes-platform/documentation/v1/cli/d8/) configured to work with the cluster).
 
