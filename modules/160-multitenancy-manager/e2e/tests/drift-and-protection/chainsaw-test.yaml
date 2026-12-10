@@ -105,17 +105,23 @@ spec:
             check:
               ($error != null): true
               (contains($stderr, $managedMessage)): true
-        - description: Assert a change of the pod security label of the namespace is refused for a system:masters member
+        - description: Assert the webhook preserves the stored pod security label and warns the administrator
           script:
-            bindings:
-              - name: expected
-                value: 'The namespace belongs to the e2e-mtm-drift Project:'
-            content: >-
-              kubectl label namespace e2e-mtm-drift security.deckhouse.io/pod-policy=privileged --overwrite
-              --dry-run=server --as e2e-mtm-cluster-admin --as-group system:masters
+            shell: bash
+            shellArgs: ["-c"]
+            content: |
+              set -euo pipefail
+              key=security.deckhouse.io/pod-policy
+              namespace=e2e-mtm-drift
+              original=$(kubectl get namespace "$namespace" -o json | jq -c --arg key "$key" '.metadata.labels[$key]')
+              [[ "$original" != '"privileged"' ]]
+              kubectl get namespace "$namespace" -o json |
+                jq --arg key "$key" '.metadata.labels[$key] = "privileged" | del(.metadata.managedFields)' |
+                kubectl replace --dry-run=server --as e2e-mtm-cluster-admin --as-group system:masters -o json -f - |
+                jq -e --arg key "$key" --argjson original "$original" '.metadata.labels[$key] == $original'
             check:
-              ($error != null): true
-              (contains($stderr, $expected)): true
+              ($error == null): true
+              (contains($stderr, 'security.deckhouse.io/pod-policy is managed by multitenancy-manager; the change was dropped')): true
         - description: Assert a label the module does not own is accepted on the project namespace
           script:
             content: >-

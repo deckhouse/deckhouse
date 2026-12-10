@@ -17,10 +17,10 @@ metadata:
     projects.deckhouse.io/project-template: simple
     projects.deckhouse.io/adopted: "true"
     projects.deckhouse.io/namespace-outside-release: "true"
-  annotations:
-    helm.sh/resource-policy: keep
     # a label of the namespace's own stays on it
     e2e-mtm/origin: kubectl
+  annotations:
+    helm.sh/resource-policy: keep
 ---
 apiVersion: deckhouse.io/v1alpha3
 kind: Project

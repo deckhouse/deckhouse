@@ -4,14 +4,10 @@ metadata:
   name: clusterprojectrolebinding-status
 spec:
   description: >-
-    A ClusterProjectRoleBinding reports its status even when one project namespace refuses the
-    RoleBinding. The namespace of a project is held in Terminating by a ConfigMap finalizer, so no
-    new object can be created in it. The binding still reaches the other projects, boundProjects is
-    at least one, and Ready is False and names the terminating namespace. On a shared cluster other
-    projects add to boundProjects, so the unit test TestReconcile_WritesStatusWhenANamespaceFails,
-    not this test, checks that the field counts only the projects the binding reached.
-    Once the namespace is gone, the controller creates it again, the RoleBinding comes back into it
-    without waiting for the backed-off retries, and Ready no longer names the namespace.
+    A ClusterProjectRoleBinding reaches the active projects while one project namespace is held
+    in Terminating by a ConfigMap finalizer. The API server refuses new objects in the terminating
+    namespace, and the binding stays Ready with at least one bound project. Once the namespace is
+    gone, the controller recreates it and the RoleBinding reaches it too.
   concurrent: false
   catch:
     - description: Show the binding and the held project on failure
@@ -146,7 +142,15 @@ spec:
                 namespace: e2e-mtm-status-ok
               roleRef:
                 name: d8:project:viewer
-        - description: Assert the binding reports at least one bound project and Ready=False naming the terminating namespace
+        - description: Assert the RoleBinding is absent in the terminating namespace
+          error:
+            resource:
+              apiVersion: rbac.authorization.k8s.io/v1
+              kind: RoleBinding
+              metadata:
+                name: d8:cprb:e2e-mtm-status-auditors
+                namespace: e2e-mtm-status-held
+        - description: Assert that the binding remains Ready with at least one bound project
           assert:
             timeout: 2m
             resource:
@@ -156,8 +160,7 @@ spec:
                 name: e2e-mtm-status-auditors
               status:
                 (boundProjects >= `1`): true
-                (conditions[?type == 'Ready'] | [0].status): 'False'
-                (contains(conditions[?type == 'Ready'] | [0].message, 'e2e-mtm-status-held')): true
+                (conditions[?type == 'Ready'] | [0].status): 'True'
       finally:
         - description: Release the namespace by removing the finalizer of the ConfigMap
           script:
@@ -191,9 +194,7 @@ spec:
                 namespace: e2e-mtm-status-held
               roleRef:
                 name: d8:project:viewer
-        # Ready=True is not asserted: it also depends on the namespaces of other suites, which are
-        # projects too (see README.md).
-        - description: Assert the Ready condition no longer names the recreated namespace
+        - description: Assert the binding is Ready after the namespace is recreated
           assert:
             timeout: 2m
             resource:
@@ -202,4 +203,4 @@ spec:
               metadata:
                 name: e2e-mtm-status-auditors
               status:
-                (contains(conditions[?type == 'Ready'] | [0].message || '', 'e2e-mtm-status-held')): false
+                (conditions[?type == 'Ready'] | [0].status): 'True'

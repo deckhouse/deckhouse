@@ -88,8 +88,10 @@ spec:
                 --as e2e-mtm-cluster-admin --as-group system:masters
               # The mutating webhook puts each label back and warns: the request goes through, the label stays.
               for label in projects.deckhouse.io/adopted projects.deckhouse.io/namespace-outside-release; do
-                out="$(kubectl label namespace e2e-mtm-adopt-pulumi "$label-" --dry-run=server -o json \
-                  --as e2e-mtm-cluster-admin --as-group system:masters 2>"/tmp/e2e-mtm-adopted-warning")"
+                out="$(kubectl get namespace e2e-mtm-adopt-pulumi -o json \
+                  | jq --arg k "$label" 'del(.metadata.labels[$k], .metadata.managedFields)' \
+                  | kubectl replace --dry-run=server -o json -f - \
+                    --as e2e-mtm-cluster-admin --as-group system:masters 2>"/tmp/e2e-mtm-adopted-warning")"
                 [ "$(jq -r --arg k "$label" '.metadata.labels[$k] // ""' <<<"$out")" = "true" ] \
                   || { echo "the $label label was removed: $out"; exit 1; }
                 grep -q "$label is managed by multitenancy-manager; the change was dropped" /tmp/e2e-mtm-adopted-warning \
