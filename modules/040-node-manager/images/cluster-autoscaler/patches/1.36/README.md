@@ -21,23 +21,25 @@ Changes in `cluster-autoscaler/go.mod`:
 
 - `google.golang.org/grpc`: `v1.79.3` -> `v1.83.2` (CVE-2026-84303, CVE-2026-84304,
   CVE-2026-84445, GHSA-hrxh-6v49-42gf)
-- `go.opentelemetry.io/otel/sdk`, `go.opentelemetry.io/otel/exporters/otlp/otlptrace`
-  and `.../otlptrace/otlptracegrpc`: `v1.40.0` -> `v1.45.0` (CVE-2026-81870 / GO-2026-6505,
-  CVE-2026-39883); `otel`, `otel/metric` and `otel/trace` follow to `v1.45.0`
+- `go.opentelemetry.io/otel/exporters/otlp/otlptrace` and
+  `.../otlptrace/otlptracegrpc`: `v1.45.0` (CVE-2026-81870 / GO-2026-6505).
+- `go.opentelemetry.io/otel/sdk` and `go.opentelemetry.io/otel/trace`: `v1.47.0`
+  ([CVE-2026-128085](https://github.com/open-telemetry/opentelemetry-go/security/advisories/GHSA-q7gw-24fr-5p69));
+  core `otel`, `otel/metric`, `otel/log` and `otel/sdk/metric` follow to `v1.47.0`
 - `github.com/google/cel-go`: `v0.26.1` -> `v0.30.0` (GO-2026-6094 / GHSA-gcjh-h69q-9w9g)
 - `golang.org/x/mod`: `v0.35.0` -> `v0.41.0` (CVE-2026-56864, CVE-2026-56865)
-- `golang.org/x/crypto`: `v0.52.0` -> `v0.57.0` (CVE-2026-56854, CVE-2026-56855, CVE-2026-78662)
-- `golang.org/x/net`: `v0.55.0` -> `v0.58.0` (CVE-2026-46600)
-- `golang.org/x/text`: `v0.37.0` -> `v0.42.0` (CVE-2026-56852)
-- `golang.org/x/sys`: `v0.45.0` -> `v0.48.0`
+- `golang.org/x/crypto`: `v0.52.0` -> `v0.58.0` (CVE-2026-56854, CVE-2026-56855, CVE-2026-78662)
+- `golang.org/x/net`: `v0.55.0` -> `v0.62.0` (CVE-2026-46600)
+- `golang.org/x/text`: `v0.37.0` -> `v0.43.0` (CVE-2026-56852)
+- `golang.org/x/sys`: `v0.45.0` -> `v0.49.0`
 
 `k8s.io/kubernetes` stays at `v1.36.2`: Trivy reports nothing against it.
 In `cluster-autoscaler/apis/go.mod` `x/mod`, `x/net`, `x/text` and `x/sys`
 are synced to the same versions.
 
-After the bump Trivy reports only GO-2026-5932, a deprecation notice for
-`golang.org/x/crypto/openpgp` with no fixed version. That package is not
-linked into the binary (`go list -deps -tags mcm .` does not list it).
+`x/net v0.62.0` fixes CVE-2026-78661, CVE-2026-97045 and the HTTP/2 findings
+CVE-2026-78659, CVE-2026-78660, CVE-2026-78663, CVE-2026-78669 and
+CVE-2026-97032. The nested `apis` module uses the same fixed `x/net` version.
 
 To recreate this patch, check out the clean tag and re-apply the bumps:
 
@@ -46,20 +48,21 @@ git clone <SOURCE_REPO>/gardener/autoscaler.git
 cd autoscaler && git checkout v1.36.1
 cd cluster-autoscaler
 go get google.golang.org/grpc@v1.83.2 \
-  go.opentelemetry.io/otel/sdk@v1.45.0 \
+  go.opentelemetry.io/otel/sdk@v1.47.0 \
+  go.opentelemetry.io/otel/trace@v1.47.0 \
   go.opentelemetry.io/otel/exporters/otlp/otlptrace@v1.45.0 \
   go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc@v1.45.0 \
   github.com/google/cel-go@v0.30.0 \
-  golang.org/x/sys@v0.48.0 \
-  golang.org/x/net@v0.58.0 \
-  golang.org/x/text@v0.42.0 \
-  golang.org/x/crypto@v0.57.0 \
+  golang.org/x/sys@v0.49.0 \
+  golang.org/x/net@v0.62.0 \
+  golang.org/x/text@v0.43.0 \
+  golang.org/x/crypto@v0.58.0 \
   golang.org/x/mod@v0.41.0
 cd apis
-go get golang.org/x/net@v0.58.0 \
-  golang.org/x/text@v0.42.0 \
+go get golang.org/x/net@v0.62.0 \
+  golang.org/x/text@v0.43.0 \
   golang.org/x/mod@v0.41.0 \
-  golang.org/x/sys@v0.48.0
+  golang.org/x/sys@v0.49.0
 go mod tidy
 cd ..
 go mod tidy
