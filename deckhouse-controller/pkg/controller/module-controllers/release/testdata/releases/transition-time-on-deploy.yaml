@@ -1,0 +1,73 @@
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: ModuleSource
+metadata:
+  finalizers:
+    - modules.deckhouse.io/release-exists
+  name: foxtrot
+spec:
+  registry:
+    ca: ""
+    dockerCfg: YXNiCg==
+    repo: dev-registry.deckhouse.io/team/foxtrot/modules
+    scheme: HTTPS
+---
+apiVersion: deckhouse.io/v1alpha2
+kind: ModuleUpdatePolicy
+metadata:
+  name: foxtrot-alpha
+spec:
+  releaseChannel: Stable
+  update:
+    mode: Auto
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: ModuleRelease
+metadata:
+  labels:
+    module: upmeter
+    modules.deckhouse.io/update-policy: foxtrot-alpha
+    source: foxtrot
+  name: upmeter-v1.70.0
+  ownerReferences:
+    - apiVersion: deckhouse.io/v1alpha1
+      controller: true
+      kind: ModuleSource
+      name: foxtrot
+      uid: 71d2300f-700b-452a-896a-6a3805f9cef7
+spec:
+  moduleName: upmeter
+  version: 1.70.0
+  weight: 950
+status:
+  phase: Deployed
+  transitionTime: "2019-10-17T15:00:00Z"
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: ModuleRelease
+metadata:
+  labels:
+    module: upmeter
+    modules.deckhouse.io/update-policy: foxtrot-alpha
+    source: foxtrot
+  name: upmeter-v1.70.1
+  ownerReferences:
+    - apiVersion: deckhouse.io/v1alpha1
+      controller: true
+      kind: ModuleSource
+      name: foxtrot
+      uid: 71d2300f-700b-452a-896a-6a3805f9cef7
+spec:
+  moduleName: upmeter
+  version: 1.70.1
+  weight: 950
+status:
+  phase: Pending
+  transitionTime: "2019-10-17T14:00:00Z"
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: Module
+metadata:
+  name: upmeter
+status:
+  phase: Ready
