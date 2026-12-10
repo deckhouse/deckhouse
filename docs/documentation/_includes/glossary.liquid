@@ -3,6 +3,7 @@ Renders the glossary page from the `glossary` collection (_glossary/<id>.md, <id
 The term id is the file name without the language suffix; it is used as the heading anchor
 and as the key in glossary.json (see _includes/glossary-json.liquid).
 `description` is inline Markdown: it is rendered here and, as HTML, in glossary.json.
+search.liquid indexes the glossary page only up to `<div class="glossary"`: keep that opening tag.
 {%- endcomment -%}
 {%- assign terms = site.glossary | where: "lang", page.lang | sort_natural: "title" %}
 <div class="glossary" markdown="0">
