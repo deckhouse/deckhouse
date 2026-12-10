@@ -1321,6 +1321,10 @@ entries:
                 ru: Дашборды
               url: /user/monitoring/dashboards.html
             - title:
+                en: Alerts
+                ru: Алерты
+              url: /user/monitoring/alerts.html
+            - title:
                 en: Configuring application monitoring
                 ru: Настройка мониторинга приложений
               url: /user/monitoring/app.html
