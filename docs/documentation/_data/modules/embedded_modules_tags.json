@@ -100,10 +100,6 @@
     "tools",
     "ssdlc"
   ],
-  "descheduler": [
-    "scheduling",
-    "ssdlc"
-  ],
   "documentation": [
     "web ui",
     "ssdlc"

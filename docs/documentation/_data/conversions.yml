@@ -111,13 +111,6 @@ control-plane-manager:
         - if .apiserver.loadBalancer.sourceRanges != null then .apiserver.publishAPI.loadBalancer.sourceRanges = .apiserver.loadBalancer.sourceRanges | del(.apiserver.loadBalancer.sourceRanges) end
         - if .apiserver.loadBalancer.annotations != null then .apiserver.publishAPI.loadBalancer.annotations = .apiserver.loadBalancer.annotations | del(.apiserver.loadBalancer.annotations) end
         - del(.apiserver.loadBalancer)
-descheduler:
-    - version: 2
-      description:
-        en: Delete `settings`.
-        ru: Удалите `settings`.
-      conversions:
-        - del(.)
 global:
     - version: 2
       description:

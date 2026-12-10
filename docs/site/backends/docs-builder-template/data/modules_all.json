@@ -361,6 +361,24 @@
       "ssdlc"
     ]
   },
+  "descheduler": {
+    "editions": [
+      "ce",
+      "core",
+      "be",
+      "se",
+      "se-plus",
+      "ee",
+      "cse-lite",
+      "cse-pro"
+    ],
+    "external": "true",
+    "path": "/modules/descheduler/",
+    "tags": [
+      "scheduling",
+      "ssdlc"
+    ]
+  },
   "development-platform": {
     "editions": [
       "ee"

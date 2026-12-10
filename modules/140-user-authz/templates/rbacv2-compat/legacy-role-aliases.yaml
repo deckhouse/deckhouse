@@ -164,7 +164,6 @@
     "cloud-provider-yandex" "cluster"
     "cloud-provider-zvirt" "cluster"
     "csi-vsphere" "cluster"
-    "descheduler" "cluster"
     "istio" "network"
     "keepalived" "network"
     "node-manager" "cluster"

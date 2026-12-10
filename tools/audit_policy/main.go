@@ -31,8 +31,8 @@ import (
 	"strings"
 	"text/template"
 
-	audit "k8s.io/apiserver/pkg/apis/audit/v1"
 	yamlv3 "gopkg.in/yaml.v3"
+	audit "k8s.io/apiserver/pkg/apis/audit/v1"
 
 	cpmhooks "github.com/deckhouse/deckhouse/modules/040-control-plane-manager/hooks"
 )
@@ -61,13 +61,13 @@ func main() {
 	workDir := cwd()
 
 	var (
-		outputGo        string
-		outputDocEN     string
-		outputDocRU     string
-		outputDocEN2    string
-		outputDocRU2    string
-		outputRulesEN   string
-		outputRulesRU   string
+		outputGo      string
+		outputDocEN   string
+		outputDocRU   string
+		outputDocEN2  string
+		outputDocRU2  string
+		outputRulesEN string
+		outputRulesRU string
 	)
 	flag.StringVar(&outputGo, "output", "", "(deprecated) output file for generated code")
 	flag.StringVar(&outputGo, "output-go", "", "output file for generated Go code")
@@ -149,16 +149,18 @@ func generateBasicTargetsCode(workDir string, output string) error {
 	// These namespaces belong to modules that have been fully moved to external modules:
 	// d8-monitoring hosts the monitoring stack (prometheus, monitoring-kubernetes,
 	// monitoring-custom, monitoring-applications, etc.), d8-cloud-provider-dvp holds
-	// cloud-provider-dvp with the credentials Secret for the parent DVP cluster, and
+	// cloud-provider-dvp with the credentials Secret for the parent DVP cluster,
 	// d8-local-path-provisioner holds local-path-provisioner, which creates and deletes
-	// PersistentVolumes. No embedded module declares them anymore, but they still exist at
-	// runtime and their API operations must stay audited, so keep them in the basic audit
-	// targets explicitly. The service accounts of cloud-provider-dvp and local-path-provisioner
-	// come from the modules themselves through a ConfigMap labeled
+	// PersistentVolumes, and d8-descheduler holds descheduler, which evicts Pods. No embedded
+	// module declares them anymore, but they still exist at runtime and their API operations
+	// must stay audited, so keep them in the basic audit targets explicitly. The service
+	// accounts of cloud-provider-dvp, local-path-provisioner and descheduler come from the
+	// modules themselves through a ConfigMap labeled
 	// control-plane-manager.deckhouse.io/extra-audit-policy-config.
 	namespacesMap["d8-monitoring"] = struct{}{}
 	namespacesMap["d8-cloud-provider-dvp"] = struct{}{}
 	namespacesMap["d8-local-path-provisioner"] = struct{}{}
+	namespacesMap["d8-descheduler"] = struct{}{}
 
 	namespaces := make([]string, 0, len(namespacesMap))
 	sas := make([]string, 0, len(sasMap))
@@ -392,15 +394,15 @@ type compactGroupResources struct {
 }
 
 type compactPolicyRule struct {
-	Level           audit.Level            `yaml:"level"`
-	Users           []string               `yaml:"users,omitempty"`
-	UserGroups      []string               `yaml:"userGroups,omitempty"`
-	Verbs           []string               `yaml:"verbs,omitempty"`
+	Level           audit.Level             `yaml:"level"`
+	Users           []string                `yaml:"users,omitempty"`
+	UserGroups      []string                `yaml:"userGroups,omitempty"`
+	Verbs           []string                `yaml:"verbs,omitempty"`
 	Resources       []compactGroupResources `yaml:"resources,omitempty"`
-	Namespaces      []string               `yaml:"namespaces,omitempty"`
-	NonResourceURLs []string               `yaml:"nonResourceURLs,omitempty"`
-	OmitStages      []audit.Stage          `yaml:"omitStages,omitempty"`
-	OmitManaged     *bool                  `yaml:"omitManagedFields,omitempty"`
+	Namespaces      []string                `yaml:"namespaces,omitempty"`
+	NonResourceURLs []string                `yaml:"nonResourceURLs,omitempty"`
+	OmitStages      []audit.Stage           `yaml:"omitStages,omitempty"`
+	OmitManaged     *bool                   `yaml:"omitManagedFields,omitempty"`
 }
 
 func toCompactPolicyRule(in audit.PolicyRule) compactPolicyRule {

@@ -142,7 +142,6 @@
       "control-plane-manager",
       "deckhouse",
       "deckhouse-tools",
-      "descheduler",
       "documentation",
       "istio",
       "keepalived",

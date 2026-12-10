@@ -197,15 +197,6 @@
   stageDependencies:
     install:
         - '**/*'
-- add: /modules/400-descheduler/hooks
-  to: /deckhouse/modules/400-descheduler/hooks
-  excludePaths:
-    - '**/*_test.go'
-    - '**/*.sh'
-    - '**/AGENTS.md'
-  stageDependencies:
-    install:
-        - '**/*'
 - add: /modules/500-cilium-hubble/hooks
   to: /deckhouse/modules/500-cilium-hubble/hooks
   excludePaths:

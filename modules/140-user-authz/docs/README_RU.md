@@ -526,7 +526,6 @@ read:
     - deckhouse.io/baremetalipxefirmwares
     - deckhouse.io/baremetalramdiskimages
     - deckhouse.io/clusterprojectrolebindings
-    - deckhouse.io/deschedulers
     - deckhouse.io/dexauthenticators
     - deckhouse.io/dexclients
     - deckhouse.io/dynamixinstanceclasses
@@ -900,7 +899,6 @@ write:
     - deckhouse.io/baremetalramdiskimages
     - deckhouse.io/clusterprojectrolebindings
     - deckhouse.io/containerdintegritypolicies
-    - deckhouse.io/deschedulers
     - deckhouse.io/dynamixinstanceclasses
     - deckhouse.io/gcpinstanceclasses
     - deckhouse.io/huaweicloudinstanceclasses

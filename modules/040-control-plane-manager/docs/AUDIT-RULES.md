@@ -333,7 +333,6 @@ users:
   - system:serviceaccount:d8-cni-flannel:cni-flannel
   - system:serviceaccount:d8-cni-simple-bridge:cni-simple-bridge
   - system:serviceaccount:d8-csi-vsphere:cloud-data-discoverer
-  - system:serviceaccount:d8-descheduler:descheduler
   - system:serviceaccount:d8-infra-provider-baremetal:baremetal-instance-manager
   - system:serviceaccount:d8-infra-provider-baremetal:baremetal-operator
   - system:serviceaccount:d8-infra-provider-baremetal:capm3
@@ -960,7 +959,6 @@ rules:
       - system:serviceaccount:d8-cni-flannel:cni-flannel
       - system:serviceaccount:d8-cni-simple-bridge:cni-simple-bridge
       - system:serviceaccount:d8-csi-vsphere:cloud-data-discoverer
-      - system:serviceaccount:d8-descheduler:descheduler
       - system:serviceaccount:d8-infra-provider-baremetal:baremetal-instance-manager
       - system:serviceaccount:d8-infra-provider-baremetal:baremetal-operator
       - system:serviceaccount:d8-infra-provider-baremetal:capm3

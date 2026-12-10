@@ -399,31 +399,6 @@
   stageDependencies:
     setup:
         - '**/*'
-- add: /modules/400-descheduler
-  to: /deckhouse/modules/400-descheduler
-  excludePaths:
-    - docs
-    - README.md
-    - '*-threat-model.md'
-    - images
-    - hooks/**/*.go
-    - hooks/*.go
-    - hooks/**/testdata
-    - webhooks/**/*_test*.py
-    - webhooks/**/*_test.go
-    - webhooks/**/testdata
-    - apis
-    - requirements
-    - hack
-    - template_tests
-    - .namespace
-    - values_matrix_test.yaml
-    - .build.yaml
-    - e2e
-    - '**/AGENTS.md'
-  stageDependencies:
-    setup:
-        - '**/*'
 - add: /modules/470-chrony
   to: /deckhouse/modules/470-chrony
   excludePaths:

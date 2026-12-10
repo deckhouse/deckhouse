@@ -185,12 +185,6 @@
       "groupSlug": "380-metallb"
     },
     {
-      "description": "Group 400-descheduler dependency updates",
-      "matchFileNames": ["**/modules/400-descheduler/**"],
-      "groupName": "400-descheduler dependencies",
-      "groupSlug": "400-descheduler"
-    },
-    {
       "description": "Group 402-ingress-nginx dependency updates",
       "matchFileNames": ["**/modules/402-ingress-nginx/**"],
       "groupName": "402-ingress-nginx dependencies",

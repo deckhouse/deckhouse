@@ -9770,7 +9770,6 @@ modules-having-alerts:
     - cni-simple-bridge
     - control-plane-manager
     - deckhouse
-    - descheduler
     - documentation
     - istio
     - kube-dns

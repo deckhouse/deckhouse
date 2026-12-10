@@ -1740,60 +1740,6 @@
       }
     },
     {
-      "title": "The descheduler module",
-      "description": "Deckhouse Platform, the descheduler module. Every 15 minutes, analyzes the cluster state and performs pod eviction according to the conditions described in the active strategies.",
-      "module": "descheduler",
-      "embedded": "true",
-      "tags": [
-        "embedded",
-        "scheduling",
-        "ssdlc"
-      ],
-      "editionMinimumAvailable": "ce",
-      "url": "descheduler/",
-      "ru": {
-        "title": "Модуль descheduler",
-        "description": "Модуль descheduler Deckhouse Platform. Каждые 15 минут анализирует состояние кластера и выполняет вытеснение подов, соответствующих условиям, описанным в активных стратегиях."
-      },
-      "metadata": {
-        "name": "descheduler",
-        "subsystems": [
-          "infrastructure"
-        ],
-        "namespace": "d8-descheduler",
-        "descriptions": {
-          "en": "Analyzes the cluster state every 15 minutes and performs pod eviction according to conditions described in active strategies. Evicted pods are rescheduled considering the current cluster state.",
-          "ru": "Анализирует состояние кластера каждые 15 минут и выполняет вытеснение подов согласно условиям, описанным в активных стратегиях. Позволяет перераспределить рабочие нагрузки в соответствии с выбранной стратегией."
-        },
-        "stage": "General Availability",
-        "accessibility": {
-          "editions": {
-            "_default": {
-              "available": true,
-              "enabledInBundles": [
-                "Default",
-                "Managed"
-              ]
-            },
-            "cse": {
-              "available": true
-            }
-          }
-        },
-        "oss": [
-          {
-            "name": "Descheduler",
-            "link": "https://github.com/kubernetes-sigs/descheduler",
-            "description": "A tool to auto-fix scheduling issues Kubernetes does not cover itself.",
-            "logo": "/images/logos/descheduler-stacked-color.png",
-            "license": "Apache License 2.0",
-            "id": "descheduler",
-            "version": "0.36.0"
-          }
-        ]
-      }
-    },
-    {
       "title": "The documentation module",
       "description": "A web interface with documentation for the Deckhouse Platform.",
       "webIfaces": [

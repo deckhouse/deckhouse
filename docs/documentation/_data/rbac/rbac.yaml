@@ -716,56 +716,6 @@ modules:
     namespace: d8-system
     subsystems:
     - cluster
-  descheduler:
-    capabilities:
-      manage:
-      - name: d8:manage:permission:module:descheduler:view
-        rules:
-        - apiGroups:
-          - deckhouse.io
-          resources:
-          - deschedulers
-          verbs:
-          - get
-          - list
-          - watch
-        - apiGroups:
-          - deckhouse.io
-          resourceNames:
-          - descheduler
-          resources:
-          - moduleconfigs
-          verbs:
-          - get
-          - list
-          - watch
-      - name: d8:manage:permission:module:descheduler:edit
-        rules:
-        - apiGroups:
-          - deckhouse.io
-          resources:
-          - deschedulers
-          verbs:
-          - create
-          - update
-          - patch
-          - delete
-          - deletecollection
-        - apiGroups:
-          - deckhouse.io
-          resourceNames:
-          - descheduler
-          resources:
-          - moduleconfigs
-          verbs:
-          - create
-          - update
-          - patch
-          - delete
-      use: null
-    namespace: d8-descheduler
-    subsystems:
-    - cluster
   extended-monitoring:
     capabilities:
       manage:
@@ -2285,7 +2235,6 @@ subsystems:
     - d8-cloud-provider-yandex
     - d8-cloud-provider-zvirt
     - d8-csi-vsphere
-    - d8-descheduler
     - d8-system
     - kube-system
   delivery:
