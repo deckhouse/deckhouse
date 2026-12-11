@@ -1977,6 +1977,16 @@ As a result, the `node-manager` module automatically:
 
 A separate `custom-<ng>-<hash>` configuration is created for each group of nodes, and configuration names do not overlap.
 
+## Astra Linux
+
+### Known issues
+
+#### `Permission denied` when replacing a kubelet or containerd systemd drop-in
+
+On Astra Linux 1.8.7 and later, when mandatory integrity control is enabled and the maximum integrity level is `63`, Bashible may raise the integrity level of a service's drop-in directory from `0` to `63` when installing or replacing `20-deckhouse-astra-mic.conf`. This applies to `/etc/systemd/system/kubelet.service.d` and `/etc/systemd/system/containerd-deckhouse.service.d`. Custom files in these directories keep their integrity labels.
+
+This restriction affects scripts that administrators use to update kubelet or containerd settings on a node. Once the directory's integrity level is raised to `63`, a script running at integrity level `0` gets `Permission denied` if it tries to create a temporary file in that directory or rename a file over an existing one. Both operations require write access to the directory. The script can still write directly to an existing level-`0` file if it has write access to the file itself.
+
 ## MIG profile does not activate — what to check?
 
 1. Check the GPU model. MIG is supported in the H100/A100/A30 models and **not** supported in V100/T4. To verify the support in a model, refer to [profile tables](https://docs.nvidia.com/datacenter/tesla/mig-user-guide/latest/supported-mig-profiles.html) in the NVIDIA MIG guide.
