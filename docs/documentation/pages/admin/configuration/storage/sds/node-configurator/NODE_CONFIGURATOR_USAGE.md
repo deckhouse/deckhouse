@@ -87,7 +87,7 @@ There are two scenarios for creating an [LVMVolumeGroup](/modules/sds-node-confi
           operator: In
           values:
             - dev-07ad52cef2348996b72db262011f1b5f896bb68f
-            - dev-e90e8915902bd6c371e59f89254c0fd644126다7
+            - dev-e90e8915902bd6c371e59f89254c0fd644126da7
     actualVGNameOnTheNode: "vg-0"
   ```
 
@@ -123,7 +123,7 @@ There are two scenarios for creating an [LVMVolumeGroup](/modules/sds-node-confi
           operator: In
           values:
             - dev-07ad52cef2348996b72db262011f1b5f896bb68f
-            - dev-e90e8915902bd6c371e59f89254c0fd644126다7
+            - dev-e90e8915902bd6c371e59f89254c0fd644126da7
     actualVGNameOnTheNode: "vg-0"
     thinPools:
       - name: thin-1

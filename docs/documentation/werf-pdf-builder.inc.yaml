@@ -7,34 +7,36 @@ shell:
   - |
     apt-get update -y && apt-get install -y --no-install-recommends \
       ca-certificates \
-      curl \
-      xz-utils \
       fontconfig \
       fonts-dejavu-core \
-      libxrender1 \
-      libx11-6 \
-      libxext6 \
-      libssl3 \
+      fonts-noto-color-emoji \
+      fonts-open-sans \
+      libpango-1.0-0 \
+      libpangoft2-1.0-0 \
+      libharfbuzz-subset0 \
       python3 \
-      python3-bs4 \
-      python3-yaml \
+      python3-venv \
     && rm -rf /var/lib/apt/lists/*
-
-  - |
-    curl -fsSL -o /tmp/wkhtmltox.tar.xz \
-      "https://github.com/wkhtmltopdf/wkhtmltopdf/releases/download/0.12.4/wkhtmltox-0.12.4_linux-generic-amd64.tar.xz" \
-    && tar -xJf /tmp/wkhtmltox.tar.xz -C /opt \
-    && rm /tmp/wkhtmltox.tar.xz
+  install:
+  - python3 -m venv /opt/venv
+  - /opt/venv/bin/pip install --no-cache-dir --require-hashes --no-deps -r /app/requirements.txt
 git:
 - add: /tools/docs/pdf
   to: /app
   includePaths:
   - get_pdf_page.py
-  - toc_style.css
-  - toc_template.xsl
+  - pdf_builder/*.py
+  - pdf_builder/print.css
+  - requirements.txt
+  stageDependencies:
+    install:
+    - requirements.txt
 imageSpec:
   config:
     env:
-      PATH: "/opt/wkhtmltox/bin:/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-      LD_LIBRARY_PATH: "/opt/wkhtmltox/lib"
+      PATH: "/opt/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+      # The container runs as the host UID without a home directory;
+      # fontconfig and WeasyPrint need a writable cache directory.
+      HOME: "/tmp"
+      XDG_CACHE_HOME: "/tmp/.cache"
     workingDir: /app

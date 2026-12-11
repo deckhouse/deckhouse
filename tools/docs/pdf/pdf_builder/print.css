@@ -1,0 +1,358 @@
+/* Print stylesheet of the Deckhouse Platform PDF guides (WeasyPrint).
+   Running header text is added by render.py: it depends on the version,
+   the guide and the language. */
+
+/* --- Pages --- */
+
+@page {
+  size: A4;
+  margin: 1cm 2cm;
+  font-family: "DejaVu Sans", sans-serif;
+
+  @top-left {
+    width: 100%;
+    vertical-align: bottom;
+    margin-bottom: 3mm;
+    border-bottom: 0.5pt solid black;
+    font-size: 8pt;
+  }
+
+  @bottom-right {
+    width: 100%;
+    vertical-align: top;
+    margin-top: 3mm;
+    border-top: 0.5pt solid black;
+    text-align: right;
+    font-size: 8pt;
+  }
+}
+
+@page cover {
+  margin: 0;
+
+  @top-left {
+    content: none;
+    border: none;
+  }
+
+  @bottom-right {
+    content: none;
+    border: none;
+  }
+}
+
+/* --- Outline (PDF bookmarks) and running section title --- */
+
+h1 {
+  string-set: section content(text);
+}
+
+h4,
+h5,
+h6 {
+  bookmark-level: none;
+}
+
+/* --- Cover --- */
+
+.cover {
+  page: cover;
+  break-after: page;
+}
+
+/* Title block centered in the upper 85% of the page, date at the bottom. */
+.cover-title {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 210mm;
+  height: 252mm;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 2cm 3cm;
+  text-align: center;
+}
+
+.cover-date {
+  position: absolute;
+  bottom: 2cm;
+  left: 0;
+  width: 210mm;
+  text-align: center;
+  font-size: 11pt;
+  color: #444;
+}
+
+.cover h1 {
+  font-size: 24pt;
+  margin: 0 0 0.4em 0;
+  line-height: 1.3;
+  string-set: none;
+  bookmark-level: none;
+}
+
+.cover p.version {
+  font-size: 16pt;
+  margin: 0;
+}
+
+/* --- Table of contents --- */
+
+nav.toc {
+  break-after: page;
+}
+
+nav.toc h1 {
+  text-align: center;
+  font-size: 16pt;
+  bookmark-level: none;
+}
+
+nav.toc ul {
+  list-style: none;
+  font-size: 11pt;
+  padding-left: 0;
+  margin: 0;
+}
+
+nav.toc ul ul {
+  padding-left: 1em;
+}
+
+nav.toc li {
+  display: block;
+}
+
+nav.toc a {
+  display: block;
+  border-bottom: 1px dashed rgb(200, 200, 200);
+  margin-bottom: 0.2em;
+  color: black;
+  text-decoration: none;
+  overflow-wrap: break-word;
+}
+
+nav.toc a::before {
+  content: target-counter(attr(href), page);
+  float: right;
+  width: 3.5em;
+  padding-left: 0.5em;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* --- Text --- */
+
+body {
+  font-family: "DejaVu Sans", sans-serif;
+  font-size: 10.5pt;
+  overflow-wrap: anywhere;
+}
+
+p, li, td, th, dt, dd, blockquote, figcaption, label, span, div {
+  font-size: inherit;
+}
+
+h1 { font-size: 18pt; }
+h2 { font-size: 16pt; }
+h3 { font-size: 14pt; }
+h4 { font-size: 12pt; }
+h5, h6 { font-size: 11pt; }
+
+/* Schema paths span several inline elements; allow breaks across their runs. */
+.resources__prop_name {
+  word-break: break-all;
+}
+
+pre, code, kbd, samp, tt {
+  font-family: "DejaVu Sans Mono", "Courier New", Courier, monospace;
+}
+
+pre {
+  font-size: 9pt;
+}
+
+a, a:link, a:visited, a:hover, a:active {
+  color: black;
+  text-decoration: none;
+}
+
+/* --- Tables --- */
+
+/* Not wider than the printable area, long text in cells wraps. */
+table {
+  border-collapse: collapse;
+  border: none;
+  max-width: 100% !important;
+  width: 100% !important;
+  table-layout: auto;
+  font-size: 9pt;
+  box-sizing: border-box;
+}
+
+/* Postprocessing assigns column widths to compatibility and text-heavy tables. */
+
+table.pdf-table-columns {
+  table-layout: fixed;
+}
+
+table th,
+table td {
+  border: 1px solid black;
+  padding: 4px;
+  vertical-align: top;
+  box-sizing: border-box;
+}
+
+/* Do not split a table row between pages. */
+table tr {
+  break-inside: avoid;
+}
+
+/* Data cells wrap by words, and by characters when needed. */
+table td {
+  overflow-wrap: anywhere;
+}
+
+/* Identifiers may span several syntax-highlighting elements inside a cell. */
+table code {
+  word-break: break-all;
+  white-space: normal;
+}
+
+/* Long headings must stay inside their columns, including fixed layouts. */
+table th {
+  background-color: #f0f0f0;
+  word-break: normal;
+  overflow-wrap: anywhere;
+  hyphens: none;
+  white-space: normal;
+}
+
+table.supported_versions td {
+  text-align: center;
+}
+
+table.supported_versions td.name,
+table.supported_versions td.versions {
+  text-align: left;
+}
+
+.pdf-table-note {
+  text-align: left;
+}
+
+.pdf-table-note p,
+.pdf-table-note ul,
+.pdf-table-note ol {
+  margin: 0.3em 0;
+}
+
+.pdf-table-note ul,
+.pdf-table-note ol {
+  padding-left: 1.2em;
+}
+
+/* --- Images --- */
+
+img,
+svg,
+video,
+object,
+embed {
+  max-width: 100% !important;
+  height: auto !important;
+  box-sizing: border-box;
+}
+
+figure {
+  max-width: 100%;
+  margin-left: 0;
+  margin-right: 0;
+}
+
+/* --- Code blocks (Rouge/Jekyll) --- */
+
+pre,
+pre.highlight,
+.highlight pre,
+div.highlighter-rouge pre,
+div.highlight pre {
+  background-color: #f6f8fa;
+  border: 1px solid #d0d7de;
+  border-radius: 4px;
+  padding: 10px 12px;
+  margin: 8px 0;
+  white-space: pre-wrap !important;
+  overflow-wrap: anywhere;
+  max-width: 100% !important;
+  box-sizing: border-box;
+  break-inside: auto;
+  orphans: 3;
+  widows: 3;
+  line-height: 1.4;
+}
+
+pre code,
+.highlight code {
+  background-color: transparent;
+  border: none;
+  padding: 0;
+  white-space: pre-wrap !important;
+}
+
+div.highlighter-rouge,
+div.highlight,
+div[class*="language-"] {
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+/* Inline code; pre code is reset above. */
+code {
+  font-size: inherit;
+  background-color: #efefef;
+  padding: 1px 3px;
+  overflow-wrap: anywhere;
+}
+
+/* --- Alerts and blockquotes --- */
+
+div.alert__wrap,
+blockquote.pdf-blockquote {
+  border-left: 4px solid #004df2;
+  background-color: #f0f4ff;
+  padding: 8px 12px 8px 32px;
+  margin: 10px 0;
+  border-radius: 0 4px 4px 0;
+  break-inside: avoid;
+  position: relative;
+}
+
+div.alert__wrap.warning {
+  border-left-color: #e6a700;
+  background-color: #fef9e7;
+}
+
+div.alert__wrap.danger {
+  border-left-color: #ff4141;
+  background-color: #fff0f0;
+}
+
+span.alert-icon {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  font-size: 14pt;
+  line-height: 1.2;
+}
+
+div.alert__wrap.danger span.alert-icon {
+  color: #ff4141;
+}
+
+div.alert__wrap.warning span.alert-icon {
+  color: #e6a700;
+}

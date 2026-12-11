@@ -14,11 +14,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Verify dhctl/cmd/dhctl/commands/{edit,config}.go bodies match
-# deckhouse-controller/internal/dhctlcli copies (whitespace-insensitive).
-# On drift, update both files in the same PR.
+# Generate the PDF guides (administrator's and user's, ru and en) into pdf/.
+# Builds the documentation images with werf, exports the rendered HTML and runs
+# get_pdf_page.py (WeasyPrint) in the pdf-builder image.
 #
-# Exit: 0 in sync, 1 drift, 2 missing source files.
+# Environment: DOC_VERSION (default: from the git branch), BUILD_LANG=ru|en.
 
 set -e
 
@@ -65,7 +65,7 @@ echo "Container was created."
 
 mkdir -p "${WORK_DIR}/content/en" "${WORK_DIR}/content/ru" \
          "${WORK_DIR}/embedded-modules/en" "${WORK_DIR}/embedded-modules/ru" \
-         "${WORK_DIR}/chunks_ru" "${WORK_DIR}/chunks_en" "${WORK_DIR}/content/assets/"
+         "${WORK_DIR}/content/assets/"
 docker cp "${CONTAINER_NAME}":/app/_site/en/. "${WORK_DIR}/content/en/"
 docker cp "${CONTAINER_NAME}":/app/_site/ru/. "${WORK_DIR}/content/ru/"
 docker cp "${CONTAINER_NAME}":/app/_site/images/. "${WORK_DIR}/content/images/"
@@ -113,8 +113,6 @@ docker run --rm \
   -e EXCLUDE_SECTIONS="Using" \
   -v "${WORK_DIR}/content:/app/content:ro" \
   -v "${WORK_DIR}/embedded-modules:/app/embedded-modules:ro" \
-  -v "${WORK_DIR}/chunks_ru:/app/chunks_ru" \
-  -v "${WORK_DIR}/chunks_en:/app/chunks_en" \
   -v "${SIDEBAR_YAML}:/app/main.yml:ro" \
   -v "${PDF_OUT}:/out" \
   "${PDF_BUILDER_IMAGE}" \
@@ -131,8 +129,6 @@ docker run --rm \
   -e GUIDE_TITLE_RU="Руководство пользователя" \
   -v "${WORK_DIR}/content:/app/content:ro" \
   -v "${WORK_DIR}/embedded-modules:/app/embedded-modules:ro" \
-  -v "${WORK_DIR}/chunks_ru:/app/chunks_ru" \
-  -v "${WORK_DIR}/chunks_en:/app/chunks_en" \
   -v "${SIDEBAR_YAML}:/app/main.yml:ro" \
   -v "${PDF_OUT}:/out" \
   "${PDF_BUILDER_IMAGE}" \
