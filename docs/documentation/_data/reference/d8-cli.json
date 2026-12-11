@@ -1,7 +1,7 @@
 {
   "name": "d8",
   "description": "d8 controls the Deckhouse Kubernetes Platform",
-  "version": "v0.34.10",
+  "version": "v0.34.13",
   "aliases": null,
   "flags": {
     "help": {
@@ -1072,6 +1072,11 @@
                   "shorthand": "",
                   "global": false
                 },
+                "publish-port": {
+                  "description": "port of the published data endpoint (status.publicURL); when unset, the kubeconfig server port is used if status.publicURL names the same host without a port; 443 keeps such a status.publicURL on the default HTTPS port",
+                  "shorthand": "",
+                  "global": false
+                },
                 "ttl": {
                   "description": "Time to live for auto-created DataExport",
                   "shorthand": "",
@@ -1114,6 +1119,11 @@
                 },
                 "publish": {
                   "description": "Provide access outside of cluster",
+                  "shorthand": "",
+                  "global": false
+                },
+                "publish-port": {
+                  "description": "port of the published data endpoint (status.publicURL); when unset, the kubeconfig server port is used if status.publicURL names the same host without a port; 443 keeps such a status.publicURL on the default HTTPS port",
                   "shorthand": "",
                   "global": false
                 },
@@ -1253,6 +1263,11 @@
                 "publish": {
                   "description": "publish the uploaded file",
                   "shorthand": "P",
+                  "global": false
+                },
+                "publish-port": {
+                  "description": "port of the published data endpoint (status.publicURL); when unset, the kubeconfig server port is used if status.publicURL names the same host without a port; 443 keeps such a status.publicURL on the default HTTPS port",
+                  "shorthand": "",
                   "global": false
                 },
                 "resume": {
@@ -49936,7 +49951,7 @@
         {
           "name": "download [flags] \u003csnapshot\u003e",
           "description": "Download a snapshot to a local directory tree",
-          "longDescription": "Download a Snapshot CR's manifest tree and volume data into a local directory tree\n(consumed by 'd8 snapshot upload' or 'd8 snapshot restore').\n\n--publish selects how each data leaf's volume bytes are streamed from its DataExport\nexporter pod. With --publish=false (or when autodetection picks it), bytes come straight\nfrom the exporter's in-cluster service, trusting only its internal CA (status.ca). With\n--publish=true, bytes come through the storage-foundation-published Ingress endpoint\n(status.publicURL) instead, so a kubeconfig without direct network access to the cluster's\ninternal service network can still download. If --publish is not given, the command probes\nwhether the in-cluster exporter endpoint is reachable and picks accordingly. Reusing an\nexisting DataExport upgrades its spec.publish from false to true when --publish=true is\nrequested, but never downgrades it back to false, so a concurrent run streaming through the\npublic endpoint is never torn down. IMPORTANT: the publish path works only with a kubeconfig\nauthenticated by a bearer token. Ingress terminates TLS with its own certificate and does not\nforward the client's TLS certificate to the exporter pod, so a certificate-based kubeconfig\nreceives a 401 when --publish=true.",
+          "longDescription": "Download a Snapshot CR's manifest tree and volume data into a local directory tree\n(consumed by 'd8 snapshot upload' or 'd8 snapshot restore').\n\n--publish selects how each data leaf's volume bytes are streamed from its DataExport\nexporter pod. With --publish=false (or when autodetection picks it), bytes come straight\nfrom the exporter's in-cluster service, trusting only its internal CA (status.ca). With\n--publish=true, bytes come through the storage-foundation-published Ingress endpoint\n(status.publicURL) instead, so a kubeconfig without direct network access to the cluster's\ninternal service network can still download. If --publish is not given, the command probes\nwhether the in-cluster exporter endpoint is reachable and picks accordingly. Reusing an\nexisting DataExport upgrades its spec.publish from false to true when --publish=true is\nrequested, but never downgrades it back to false, so a concurrent run streaming through the\npublic endpoint is never torn down. IMPORTANT: the publish path works only with a kubeconfig\nauthenticated by a bearer token. Ingress terminates TLS with its own certificate and does not\nforward the client's TLS certificate to the exporter pod, so a certificate-based kubeconfig\nreceives a 401 when --publish=true.\n\nstatus.publicURL carries no port. When the kubeconfig server names the same host on a\nnon-default port (an external balancer in front of the cluster ingress, for example\napi.example.com:6443), the published endpoint is reached on that port as well.\n--publish-port sets the port explicitly; --publish-port 443 keeps the default HTTPS port.\n\nThe output directory must be new, empty, or one an earlier download wrote: resuming walks\nit and removes stale *.tmp files, so a directory holding anything else is refused.",
           "aliases": null,
           "flags": {
             "cleanup": {
@@ -49981,6 +49996,11 @@
             },
             "publish": {
               "description": "download volume data through the published (ingress) exporter endpoint instead of the in-cluster service; if unset, the in-cluster endpoint's reachability is auto-detected",
+              "shorthand": "",
+              "global": false
+            },
+            "publish-port": {
+              "description": "port of the published data endpoint (status.publicURL); when unset, the kubeconfig server port is used if status.publicURL names the same host without a port; 443 keeps such a status.publicURL on the default HTTPS port",
               "shorthand": "",
               "global": false
             },
@@ -50151,7 +50171,7 @@
         {
           "name": "upload [flags]",
           "description": "Upload a downloaded snapshot archive into a namespace",
-          "longDescription": "Upload a local snapshot archive (produced by 'd8 snapshot download') into a namespace.\n\nThe archive tree is reconstructed in stages: first every import-mode CR is created\ntop-down (parents before children) so each child carries a child-\u003eparent ownerRef the\nstate-snapshotter binders use to attach it to its parent; then every node's manifests plus\ndirect child refs are uploaded to the state-snapshotter aggregated API; only after all\nmanifests are uploaded are the data-leaf volume bytes uploaded via a DataImport. Manifests\nare uploaded before any volume data because a leaf's DataImport stays pending until the leaf\nVolumeSnapshot is bound, which requires its ancestors' manifests to already be present.\nAfter the whole tree is uploaded it waits for the root Snapshot and its bound SnapshotContent\nto become Ready, leaving the namespace ready for 'd8 snapshot restore'.\n\n--node restricts the upload to a single node and its descendants. The selected node becomes\nthe upload root; it must be a core Snapshot, a CSI VolumeSnapshot data leaf, or a domain\ndata leaf (e.g. DemoVirtualDiskSnapshot). Domain aggregator nodes (a DemoVirtualMachineSnapshot\nthat references child snapshots) and manifest-only domain nodes cannot be selected as the\nupload root (they have no parent SnapshotContent to attach to when uploaded standalone); they\nare uploaded only as part of a full-archive upload (omit --node) or by selecting an ancestor\nSnapshot.\n\nScope and limitations:\n  - Full Snapshot trees are uploaded as-is, including domain aggregator nodes (a\n    DemoVirtualMachineSnapshot that aggregates child DemoVirtualDiskSnapshot nodes): the CLI\n    creates each node's unified import marker and uploads its manifests + child refs, and the\n    server-side genericbinder reconstructs the aggregator's content from its children's\n    SnapshotContents. The aggregator is a non-root node in this case, so no DataImport is\n    created for it (only its data-leaf descendants stream volume bytes).\n  - Manifest-only domain nodes (e.g. a disk-less DemoVirtualMachineSnapshot, which carries\n    only manifests) are uploaded as part of their parent tree (the server materialises their\n    content from the uploaded manifests alone, with no data leg).\n  - A domain aggregator can be reconstructed only within a tree, never as a standalone --node\n    root. To upload an individual disk snapshot from such a tree on its own, use\n    --node \u003cDomainDataLeafKind\u003e/\u003cname\u003e (e.g. --node DemoVirtualDiskSnapshot/dvd-1).\n  - Both block-volume and filesystem-volume data leaves are supported.\n  - Filesystem archives can upload regular files only. Symlink, hardlink, device, FIFO, and\n    socket entries, plus empty directories other than well-known filesystem-reserved names\n    (for example lost+found), cannot be uploaded: the protocol supports only regular-file\n    PUTs, and creates directories only as a side effect of a file PUT inside them.\n  - --skip-unsupported-fs-entries uploads the supported regular files instead of failing,\n    but causes data loss for each skipped path; review the bounded post-upload summary.\n  - Legacy archives without formatVersion and metadataChecksum are rejected by default because\n    their snapshot.yaml identity and volume metadata are unauthenticated. Use\n    --allow-unauthenticated-legacy only for deliberate migration or inspection of trusted\n    pre-version archives; this mode cannot distinguish a genuine legacy archive from a\n    downgraded and tampered current archive.\n  - Uploading requires RBAC to create DataImport (storage-volume-data-manager) and to call\n    the manifests-and-children-refs-upload subresource (e.g. an admin kubeconfig); the\n    read-only snapshot admin role is not sufficient.\n\n--publish selects how each data leaf's bytes are streamed to its DataImport importer pod.\nWith --publish=false (or when autodetection picks it), bytes go straight to the importer's\nin-cluster service, trusting only its internal CA (status.ca). With --publish=true, bytes go\nthrough the storage-foundation-published Ingress endpoint (status.publicURL) instead, so a\nkubeconfig without direct network access to the cluster's internal service network can still\nupload. If --publish is not given, the command probes whether the in-cluster importer endpoint\nis reachable and picks accordingly. IMPORTANT: the publish path works only with a kubeconfig\nauthenticated by a bearer token. Ingress terminates TLS with its own certificate and does not\nforward the client's TLS certificate to the importer pod, so a certificate-based kubeconfig\nreceives a 401 when --publish=true.",
+          "longDescription": "Upload a local snapshot archive (produced by 'd8 snapshot download') into a namespace.\n\nThe archive tree is reconstructed in stages: first every import-mode CR is created\ntop-down (parents before children) so each child carries a child-\u003eparent ownerRef the\nstate-snapshotter binders use to attach it to its parent; then every node's manifests plus\ndirect child refs are uploaded to the state-snapshotter aggregated API; only after all\nmanifests are uploaded are the data-leaf volume bytes uploaded via a DataImport. Manifests\nare uploaded before any volume data because a leaf's DataImport stays pending until the leaf\nVolumeSnapshot is bound, which requires its ancestors' manifests to already be present.\nAfter the whole tree is uploaded it waits for the root Snapshot and its bound SnapshotContent\nto become Ready, leaving the namespace ready for 'd8 snapshot restore'.\n\n--node restricts the upload to a single node and its descendants. The selected node becomes\nthe upload root; it must be a core Snapshot, a CSI VolumeSnapshot data leaf, or a domain\ndata leaf (e.g. DemoVirtualDiskSnapshot). Domain aggregator nodes (a DemoVirtualMachineSnapshot\nthat references child snapshots) and manifest-only domain nodes cannot be selected as the\nupload root (they have no parent SnapshotContent to attach to when uploaded standalone); they\nare uploaded only as part of a full-archive upload (omit --node) or by selecting an ancestor\nSnapshot.\n\nScope and limitations:\n  - Full Snapshot trees are uploaded as-is, including domain aggregator nodes (a\n    DemoVirtualMachineSnapshot that aggregates child DemoVirtualDiskSnapshot nodes): the CLI\n    creates each node's unified import marker and uploads its manifests + child refs, and the\n    server-side genericbinder reconstructs the aggregator's content from its children's\n    SnapshotContents. The aggregator is a non-root node in this case, so no DataImport is\n    created for it (only its data-leaf descendants stream volume bytes).\n  - Manifest-only domain nodes (e.g. a disk-less DemoVirtualMachineSnapshot, which carries\n    only manifests) are uploaded as part of their parent tree (the server materialises their\n    content from the uploaded manifests alone, with no data leg).\n  - A domain aggregator can be reconstructed only within a tree, never as a standalone --node\n    root. To upload an individual disk snapshot from such a tree on its own, use\n    --node \u003cDomainDataLeafKind\u003e/\u003cname\u003e (e.g. --node DemoVirtualDiskSnapshot/dvd-1).\n  - Both block-volume and filesystem-volume data leaves are supported.\n  - Filesystem archives can upload regular files only. Symlink, hardlink, device, FIFO, and\n    socket entries, plus empty directories other than well-known filesystem-reserved names\n    (for example lost+found), cannot be uploaded: the protocol supports only regular-file\n    PUTs, and creates directories only as a side effect of a file PUT inside them.\n  - --skip-unsupported-fs-entries uploads the supported regular files instead of failing,\n    but causes data loss for each skipped path; review the bounded post-upload summary.\n  - Legacy archives without formatVersion and metadataChecksum are rejected by default because\n    their snapshot.yaml identity and volume metadata are unauthenticated. Use\n    --allow-unauthenticated-legacy only for deliberate migration or inspection of trusted\n    pre-version archives; this mode cannot distinguish a genuine legacy archive from a\n    downgraded and tampered current archive.\n  - Uploading requires RBAC to create DataImport (storage-volume-data-manager) and to call\n    the manifests-and-children-refs-upload subresource (e.g. an admin kubeconfig); the\n    read-only snapshot admin role is not sufficient.\n\n--publish selects how each data leaf's bytes are streamed to its DataImport importer pod.\nWith --publish=false (or when autodetection picks it), bytes go straight to the importer's\nin-cluster service, trusting only its internal CA (status.ca). With --publish=true, bytes go\nthrough the storage-foundation-published Ingress endpoint (status.publicURL) instead, so a\nkubeconfig without direct network access to the cluster's internal service network can still\nupload. If --publish is not given, the command probes whether the in-cluster importer endpoint\nis reachable and picks accordingly. IMPORTANT: the publish path works only with a kubeconfig\nauthenticated by a bearer token. Ingress terminates TLS with its own certificate and does not\nforward the client's TLS certificate to the importer pod, so a certificate-based kubeconfig\nreceives a 401 when --publish=true.\n\nstatus.publicURL carries no port. When the kubeconfig server names the same host on a\nnon-default port (an external balancer in front of the cluster ingress, for example\napi.example.com:6443), the published endpoint is reached on that port as well.\n--publish-port sets the port explicitly; --publish-port 443 keeps the default HTTPS port.",
           "aliases": [
             "import"
           ],
@@ -50193,6 +50213,11 @@
             },
             "publish": {
               "description": "upload volume data through the published (ingress) importer endpoint instead of the in-cluster service; if unset, the in-cluster endpoint's reachability is auto-detected",
+              "shorthand": "",
+              "global": false
+            },
+            "publish-port": {
+              "description": "port of the published data endpoint (status.publicURL); when unset, the kubeconfig server port is used if status.publicURL names the same host without a port; 443 keeps such a status.publicURL on the default HTTPS port",
               "shorthand": "",
               "global": false
             },

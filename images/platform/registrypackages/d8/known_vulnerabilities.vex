@@ -2,7 +2,7 @@
   "@context": "https://openvex.dev/ns/v0.2.0",
   "@id": "https://openvex.dev/docs/public/vex-5a4509a04e8128126aee080324a6b663a7748bf44b58a9a4b9c74d4801844f53",
   "author": "Deckhouse <contact@deckhouse.io>",
-  "version": 21,
+  "version": 22,
   "statements": [
     {
       "vulnerability": {
@@ -361,12 +361,20 @@
       "products": [
         {
           "@id": "pkg:golang/github.com/docker/docker@v25.0.6+incompatible"
+        },
+        {
+          "@id": "pkg:golang/github.com/deckhouse/deckhouse-cli",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/github.com/docker/docker@v25.0.19-0.20260930191804-250d0dd1b699+incompatible"
+            }
+          ]
         }
       ],
       "status": "not_affected",
       "justification": "vulnerable_code_not_in_execute_path",
-      "impact_statement": "Эта неэксплуатируемая уязвимость относится к подкоманде d8 delivery-kit. Зависимость github.com/docker/docker зафиксирована на версии v25.0.6 через replace-директиву в deckhouse-cli для обеспечения совместимости с цепочкой werf. d8 delivery-kit использует docker исключительно как клиентскую библиотеку Docker API, уязвимый функционал Docker Engine не входит в исполняемый путь.",
-      "timestamp": "2026-04-22T12:00:00Z"
+      "impact_statement": "d8 обращается к Docker Engine через клиентский API. Проверку привилегий при установке плагина выполняет отдельный демон Docker Engine. Бинарник d8 не содержит код установки плагинов демона.",
+      "timestamp": "2026-12-07T10:53:36Z"
     },
     {
       "vulnerability": {
@@ -543,12 +551,20 @@
       "products": [
         {
           "@id": "pkg:golang/github.com/docker/docker@v25.0.6+incompatible"
+        },
+        {
+          "@id": "pkg:golang/github.com/deckhouse/deckhouse-cli",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/github.com/docker/docker@v25.0.19-0.20260930191804-250d0dd1b699+incompatible"
+            }
+          ]
         }
       ],
       "status": "not_affected",
       "justification": "vulnerable_code_not_in_execute_path",
-      "impact_statement": "Эта неэксплуатируемая уязвимость относится к подкоманде d8 delivery-kit. Зависимость github.com/docker/docker зафиксирована на версии v25.0.6; демон Docker Engine не запускается, уязвимый код не в пути выполнения.",
-      "timestamp": "2026-06-24T12:00:00Z"
+      "impact_statement": "d8 использует клиентскую библиотеку Docker API. Обработчик распаковки архива в файловую систему контейнера работает в отдельном демоне Docker Engine. Этот обработчик не входит в бинарник d8.",
+      "timestamp": "2026-12-07T10:53:36Z"
     },
     {
       "vulnerability": {
@@ -557,12 +573,20 @@
       "products": [
         {
           "@id": "pkg:golang/github.com/docker/docker@v25.0.6+incompatible"
+        },
+        {
+          "@id": "pkg:golang/github.com/deckhouse/deckhouse-cli",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/github.com/docker/docker@v25.0.19-0.20260930191804-250d0dd1b699+incompatible"
+            }
+          ]
         }
       ],
       "status": "not_affected",
       "justification": "vulnerable_code_not_in_execute_path",
-      "impact_statement": "Эта неэксплуатируемая уязвимость относится к подкоманде d8 delivery-kit. Зависимость github.com/docker/docker зафиксирована на версии v25.0.6; демон Docker Engine не запускается, уязвимый код не в пути выполнения.",
-      "timestamp": "2026-06-24T12:00:00Z"
+      "impact_statement": "d8 использует клиентскую библиотеку Docker API. Обработку точек монтирования при копировании выполняет отдельный демон Docker Engine. Этот код не входит в бинарник d8.",
+      "timestamp": "2026-12-07T10:53:36Z"
     },
     {
       "vulnerability": {
@@ -571,12 +595,20 @@
       "products": [
         {
           "@id": "pkg:golang/github.com/docker/docker@v25.0.6+incompatible"
+        },
+        {
+          "@id": "pkg:golang/github.com/deckhouse/deckhouse-cli",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/github.com/docker/docker@v25.0.19-0.20260930191804-250d0dd1b699+incompatible"
+            }
+          ]
         }
       ],
       "status": "not_affected",
       "justification": "vulnerable_code_not_in_execute_path",
-      "impact_statement": "Эта неэксплуатируемая уязвимость относится к подкоманде d8 delivery-kit. Зависимость github.com/docker/docker зафиксирована на версии v25.0.6; демон Docker Engine не запускается, уязвимый код не в пути выполнения.",
-      "timestamp": "2026-06-24T12:00:00Z"
+      "impact_statement": "d8 использует клиентскую библиотеку Docker API. Разрешение ссылок при копировании файлов в контейнер выполняет отдельный демон Docker Engine. Этот код не входит в бинарник d8.",
+      "timestamp": "2026-12-07T10:53:36Z"
     },
     {
       "vulnerability": {
@@ -932,5 +964,5 @@
     }
   ],
   "timestamp": "2026-01-16T12:00:00Z",
-  "last_updated": "2026-10-29T09:42:26Z"
+  "last_updated": "2026-12-07T10:53:36Z"
 }
