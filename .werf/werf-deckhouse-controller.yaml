@@ -104,3 +104,41 @@ shell:
   - cp /out/deckhouse-controller /out/caps-deckhouse-controller
   - setcap "cap_sys_chroot=ep cap_sys_admin=ep cap_mknod=ep" /out/caps-deckhouse-controller
 ---
+image: deckhouse-controller-fuzz
+from: registry.flant.com/deckhouse/ssdlc/ci-images/fuzz-go:34fdc16d905326c2fd7097363059baa398c9a1c0
+fromLatest: true
+final: false
+import:
+- from: deckhouse-controller-src-artifact
+  add: /deckhouse
+  to: /deckhouse
+  before: install
+git:
+- add: /deckhouse-controller/Taskfile.fuzz.yml
+  to: /deckhouse/Taskfile.yml
+  stageDependencies:
+    install:
+    - Taskfile.fuzz.yml
+mount:
+- from: tmp_dir
+  to: /run/go-private-auth
+secrets:
+- id: GOPROXY
+  env: GOPROXY
+{{ include "secret for private go modules" . }}
+shell:
+  install:
+  {{- include "auth for private go modules" . | nindent 2 }}
+  - cd /deckhouse
+  - GOPROXY=$(cat /run/secrets/GOPROXY) go mod download
+  - chmod -R a+rwX /deckhouse /fuzz/gomod
+imageSpec:
+  config:
+    workingDir: /deckhouse
+    labels:
+      io.deckhouse.fuzz.engine: go
+    env:
+      FUZZ_WORKDIR: /deckhouse
+      FUZZ_PACKAGES: "./deckhouse-controller/pkg/licensing"
+      CGO_ENABLED: "0"
+---
