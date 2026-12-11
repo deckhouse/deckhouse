@@ -584,6 +584,7 @@
     The RoleBindings that the previous release created for a binding to a custom manage role of the old scheme are removed. Once the role is recreated as a `d8:custom:*` role of the system or subsystem scope, they come back in the namespaces of the modules that already carry the new labels. For a module that still carries the old labels, create RoleBindings in its namespace to `d8:namespace:<level>` and to the module ClusterRoles that the `D8UserAuthzLegacyUseCapability` alert names, and delete them once the module carries the new labels. A RoleBinding to `d8:use:role:<level>` there gives the same rights, but it holds the next release.
     A ClusterRole outside Deckhouse can no longer be created with `rbac.deckhouse.io/aggregate-to-all-as`, and an existing one can be updated only to remove that label.
  - Token exchange through a DexProvider is deprecated. If the alert fires, move the exchange to a TokenExchangeProvider as described in the CI/CD access documentation.
+ - Updating the static API proxy Pod can interrupt its local endpoint for approximately 12 seconds. If the interruption exceeds the remaining leader lease renewal window, kube-scheduler or kube-controller-manager may trigger a leader election.
  - Users can no longer read or modify MachineDeployments, MachineSets, Machines, machine classes and CAPI infrastructure objects directly; these APIs are controller-owned. Manage nodes through NodeGroup and StaticInstance.
  - Users of applications behind a DexAuthenticator have to sign in again once after the update; the refresh tokens issued under the old client ids are deleted, and UserAccount no longer lists them. The dex-authenticator Deployments restart. The aud claim of the ID tokens of a DexAuthenticator becomes dex-authenticator-NAME@NAMESPACE; an application that checks aud has to accept the new value.
  - Users who run `kubectl exec`, `attach`, `cp`, `port-forward` or `debug` against Pods labeled `heritage: deckhouse`, or `kubectl scale` against Deployments, StatefulSets, ReplicaSets or ReplicationControllers labeled `heritage: deckhouse`, are now denied in every namespace, cluster administrators and superadmins included; only system users and the `system:masters` group (`super-admin.conf`) are exempt. Objects under maintenance can still be scaled. While webhook-handler is unavailable, these operations are denied for every target to everyone but the exempt users. Use `system:sudouser` where such access is needed.
@@ -1281,6 +1282,7 @@
  - **[admission-policy-engine]** Policies stay enforced during an update that adds a constraint template or while Gatekeeper reprocesses its templates.
  - **[admission-policy-engine]** Reject Assign/AssignMetadata/ModifySet/AssignImage resources that violate Gatekeeper's own content restrictions (invalid `location`, missing `match.kinds`, etc.) at `kubectl apply` time instead of silently ignoring or failing them later. [#22758](https://github.com/deckhouse/deckhouse/pull/22758)
     A pre-existing Assign/AssignMetadata/ModifySet/AssignImage resource that violates one of these restrictions (see the module FAQ) starts failing `kubectl apply`/`helm upgrade` after the upgrade. Fix the resource before upgrading, or drop it if it was already a silent no-op, most commonly a mutator missing `spec.match.kinds`, which never took effect anyway.
+ - **[admission-policy-engine]** Remove the premature system namespace PSS migration alert in Deckhouse Platform 1.78.
  - **[admission-policy-engine]** Restored the `Privileged` default PSS policy for clusters bootstrapped before v1.55 (without the `install-data` ConfigMap). [#23253](https://github.com/deckhouse/deckhouse/pull/23253)
     Clusters bootstrapped before v1.55 were switched to the `Baseline` default PSS policy in 1.77, which denies privileged workloads in user namespaces.
     After the update, the default policy on these clusters becomes less strict: it is switched back to `Privileged`, and privileged pods in user namespaces pass admission again.
@@ -1331,6 +1333,8 @@
  - **[candi]** Fix containerd and kubelet startup during node bootstrap on Astra Linux with mandatory integrity control enabled.
     On Astra Linux nodes, bashible restarts Deckhouse-managed containerd and kubelet when it first applies the integrity labels.
  - **[candi]** Fix hanging sysctl tuner on nodes with many loop and dm devices [#22750](https://github.com/deckhouse/deckhouse/pull/22750)
+ - **[candi]** Fix kubelet and containerd startup failures caused by low-integrity systemd drop-in files on Astra Linux SE 1.8.7 and later with mandatory integrity control enabled.
+    Bashible schedules kubelet or containerd for restart when it installs, replaces, or removes the corresponding integrity drop-in.
  - **[candi]** Fix node bootstrap hanging forever when a systemd swap unit is regenerated while being stopped (zram-generator). [#22843](https://github.com/deckhouse/deckhouse/pull/22843)
  - **[candi]** Fixed an intermittent bootstrap hang where kube-apiserver never started because kubelet read its manifest while it was being written.
  - **[candi]** Fixed moduleSource vars injection in bashible steps. [#22512](https://github.com/deckhouse/deckhouse/pull/22512)
@@ -1459,6 +1463,7 @@
  - **[cni-cilium]** Fixed packet loss caused by Cilium overwriting the MTU of interfaces managed by other network plugins.
     Cilium agents restart during the update. Cilium skips MTU updates for
     existing unmarked pod interfaces until their pod sandboxes are recreated.
+ - **[cni-cilium]** Restore Cilium agent startup on nodes running Kaspersky Endpoint Security for Linux.
  - **[cni-cilium]** Restore cilium-agent startup on nodes with BPF JIT hardening enabled by tolerating ErrRestrictedKernel in the eBPF probe. [#22627](https://github.com/deckhouse/deckhouse/pull/22627)
     cilium-agent pods are restarted on all nodes.
  - **[cni-cilium]** The ipv4-options-guard sidecar no longer writes to the host `/etc`, so Cilium agents start on Deckhouse Engine nodes.
@@ -1608,6 +1613,8 @@
     Users who run `kubectl exec`, `attach`, `cp`, `port-forward` or `debug` against Pods labeled `heritage: deckhouse`, or `kubectl scale` against Deployments, StatefulSets, ReplicaSets or ReplicationControllers labeled `heritage: deckhouse`, are now denied in every namespace, cluster administrators and superadmins included; only system users and the `system:masters` group (`super-admin.conf`) are exempt. Objects under maintenance can still be scaled. While webhook-handler is unavailable, these operations are denied for every target to everyone but the exempt users. Use `system:sudouser` where such access is needed.
  - **[deckhouse]** Fix CVEs [#22274](https://github.com/deckhouse/deckhouse/pull/22274)
  - **[deckhouse]** Fix ModuleConfig admission rejecting a module with a disabled conditional dependency [#22640](https://github.com/deckhouse/deckhouse/pull/22640)
+ - **[deckhouse]** Fix OpenTelemetry attribute length limits in the Deckhouse controller and webhook handler and update d8 to v0.34.13 with patched Docker and OpenTelemetry dependencies.
+    The Deckhouse controller and webhook-handler pods restart during the update.
  - **[deckhouse]** Fix RBAC permissions for deckhouse user. [#22238](https://github.com/deckhouse/deckhouse/pull/22238)
  - **[deckhouse]** Fix a minor Deckhouse release being auto-applied as a patch when no Deployed release object is present. [#21909](https://github.com/deckhouse/deckhouse/pull/21909)
  - **[deckhouse]** Fix an empty package status after a successful install [#22504](https://github.com/deckhouse/deckhouse/pull/22504)
@@ -1933,6 +1940,8 @@
  - **[node-manager]** Defer OS image updates on Deckhouse Engine nodes until bootstrap finishes and the node becomes Ready, and wait for managed pods before broadcasting shutdown to kubelet (nodelet v0.1.24, Engine image v0.1.21).
     Deckhouse Engine nodes reboot into the new OS image according to their NodeGroup update rules.
  - **[node-manager]** Discover live registry-packages-proxy pods via kube-apiserver in nodelet when derived apiServerEndpoints fail (nodelet v0.1.25).
+ - **[node-manager]** Exempt the node-local Kubernetes API proxy's required host access from Pod Security Standards checks.
+    Updating the static API proxy Pod can interrupt its local endpoint for approximately 12 seconds. If the interruption exceeds the remaining leader lease renewal window, kube-scheduler or kube-controller-manager may trigger a leader election.
  - **[node-manager]** Fix CVEs in fencing-agent and cluster-autoscaler images (CVE-2026-56852, GHSA-hrxh-6v49-42gf, CVE-2026-46600). [#22377](https://github.com/deckhouse/deckhouse/pull/22377)
  - **[node-manager]** Fix MCM autoscaler failures during deletion annotation cleanup and startup without node groups, and keep CAPI autoscaling working in clusters with manually joined Static nodes.
  - **[node-manager]** Fix NodeCapacity calculation. [#22675](https://github.com/deckhouse/deckhouse/pull/22675)
@@ -2019,6 +2028,7 @@
  - **[registry]** A RegistryOperation no longer stays active for 24 hours when a storage replica is gone mid-operation. A replica that stops holding the collection lease while it collects, or whose node is not Ready for ten minutes while it waits, fails with the reason `ReplicaLost`.
  - **[registry]** A registry cache replica on a newly joined control-plane node restarts to serve the reissued certificate with its own address.
  - **[registry]** A restart of Deckhouse no longer removes RegistryNode objects in the Managed mode, which stopped a bootstrap from a bundle at waiting for Deckhouse to become ready.
+ - **[registry]** Account for the node-local registry proxy's required host access in Pod Security Standards checks.
  - **[registry]** Add SecurityPolicyException for registry v2
     Registry storage will restart once ofter update
  - **[registry]** Before taking over from the v1 implementation, the module checks that the registry in `primary.upstream` serves the Deckhouse image, and the switch to `mode Managed` waits for that registry to pass the controller's check, so a missing or wrong `path` no longer leaves the nodes unable to pull images.
@@ -2606,6 +2616,15 @@
 ## Fixed vulnerabilities
 
 ```yaml
+deckhouse:
+  webhookHandler:
+  - CVE-2026-128085
+  - CVE-2026-92542
+  - CVE-2026-97054
+deckhouseTools:
+  web:
+  - CVE-2026-128085
+  - CVE-2026-92542
 documentation:
   docsBuilder:
   - CVE-2026-97048
@@ -2658,4 +2677,8 @@ nodeManager:
   - CVE-2026-78669
   - CVE-2026-97032
   - CVE-2026-97045
+registrypackages:
+  d8:
+  - CVE-2026-128085
+  - CVE-2026-92542
 ```

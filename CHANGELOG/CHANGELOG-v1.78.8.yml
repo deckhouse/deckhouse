@@ -1,0 +1,51 @@
+admission-policy-engine:
+  fixes:
+    - summary: Remove the premature system namespace PSS migration alert in Deckhouse Platform 1.78.
+candi:
+  fixes:
+    - summary: >-
+        Fix kubelet and containerd startup failures caused by low-integrity systemd drop-in files on Astra
+        Linux SE 1.8.7 and later with mandatory integrity control enabled.
+      impact: >-
+        Bashible schedules kubelet or containerd for restart when it installs, replaces, or removes the
+        corresponding integrity drop-in.
+cni-cilium:
+  fixes:
+    - summary: Restore Cilium agent startup on nodes running Kaspersky Endpoint Security for Linux.
+deckhouse:
+  fixes:
+    - summary: >-
+        Fix OpenTelemetry attribute length limits in the Deckhouse controller and webhook handler and
+        update d8 to v0.34.13 with patched Docker and OpenTelemetry dependencies.
+      impact: The Deckhouse controller and webhook-handler pods restart during the update.
+  fixed_vulnerabilities:
+    webhookHandler:
+      - CVE-2026-128085
+      - CVE-2026-92542
+      - CVE-2026-97054
+docs:
+  features:
+    - summary: Migrate PDF generation from wkhtmltopdf to WeasyPrint.
+node-manager:
+  fixes:
+    - summary: >-
+        Exempt the node-local Kubernetes API proxy's required host access from Pod Security Standards
+        checks.
+      impact: >-
+        Updating the static API proxy Pod can interrupt its local endpoint for approximately 12 seconds.
+        If the interruption exceeds the remaining leader lease renewal window, kube-scheduler or kube-controller-manager
+        may trigger a leader election.
+registry:
+  fixes:
+    - summary: Account for the node-local registry proxy's required host access in Pod Security Standards
+        checks.
+deckhouse-tools:
+  fixed_vulnerabilities:
+    web:
+      - CVE-2026-128085
+      - CVE-2026-92542
+registrypackages:
+  fixed_vulnerabilities:
+    d8:
+      - CVE-2026-128085
+      - CVE-2026-92542
