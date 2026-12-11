@@ -32,6 +32,8 @@ import (
 )
 
 var (
+	ErrVMHostnameAmbiguous = errors.New("hostname matches multiple virtual machines")
+	ErrAttachmentChanged   = errors.New("attachment deleted, replaced or detaching")
 	ErrNotFound            = errors.New("not found")
 	ErrDuplicateAttachment = errors.New("duplicate attachment")
 	ErrQuotaExceeded       = errors.New("quota exceeded")
@@ -76,11 +78,7 @@ func NewDVPCloudAPI(config *config.CloudConfig) (*DVPCloudAPI, error) {
 		return nil, err
 	}
 
-	service := &Service{
-		clientset: clientset,
-		client:    client,
-		namespace: config.Namespace,
-	}
+	service := NewService(client, clientset, config.Namespace)
 
 	return &DVPCloudAPI{
 		Service:             service,

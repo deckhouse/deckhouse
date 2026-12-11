@@ -29,6 +29,7 @@ import (
 	"github.com/container-storage-interface/spec/lib/go/csi"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	cloudprovider "k8s.io/cloud-provider"
 	"k8s.io/klog/v2"
 	mount "k8s.io/mount-utils"
 	utilexec "k8s.io/utils/exec"
@@ -302,15 +303,21 @@ func (n *NodeService) getDevicePath(ctx context.Context, diskName string) (strin
 		return "", msg
 	}
 
-	if len(disk.Status.AttachedToVirtualMachines) > 1 {
-		msg := fmt.Errorf("disk %v has more than one compute node, can't find device path", diskName)
-		klog.Error(msg.Error())
-		return "", msg
+	vm, err := n.dvpCloudAPI.ComputeService.GetVMByHostname(ctx, n.nodeName)
+	if err != nil {
+		switch {
+		case errors.Is(err, cloudprovider.InstanceNotFound), errors.Is(err, dvpapi.ErrNotFound):
+			return "", status.Errorf(codes.FailedPrecondition, "no VM in parent DVP matches the hostname label for node %s", n.nodeName)
+		case errors.Is(err, dvpapi.ErrVMHostnameAmbiguous):
+			return "", status.Errorf(codes.FailedPrecondition, "multiple VMs in parent DVP match the hostname label for node %s", n.nodeName)
+		default:
+			return "", status.Errorf(codes.Unavailable, "cannot resolve VM for node %s: %v", n.nodeName, err)
+		}
 	}
-	if len(disk.Status.AttachedToVirtualMachines) == 0 {
-		msg := fmt.Errorf("disk %v has no compute node, can't find device path", diskName)
-		klog.Error(msg.Error())
-		return "", msg
+	if len(disk.Status.AttachedToVirtualMachines) != 1 ||
+		disk.Status.AttachedToVirtualMachines[0].Name != vm.Name ||
+		!disk.Status.AttachedToVirtualMachines[0].Mounted {
+		return "", status.Errorf(codes.Unavailable, "disk %s is not mounted on VM %s yet", diskName, vm.Name)
 	}
 
 	hash := md5.Sum([]byte(disk.UID))
@@ -319,7 +326,7 @@ func (n *NodeService) getDevicePath(ctx context.Context, diskName string) (strin
 	device := fmt.Sprintf("/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_%s", target)
 	_, err = os.Stat(device)
 	if err != nil {
-		msg := fmt.Errorf("device path %s for disk ID %v does not exists", device, diskName)
+		msg := status.Errorf(codes.Unavailable, "device path %s for disk %s is not available yet: %v", device, diskName, err)
 		klog.Errorf("%s", msg.Error())
 		return "", msg
 	}

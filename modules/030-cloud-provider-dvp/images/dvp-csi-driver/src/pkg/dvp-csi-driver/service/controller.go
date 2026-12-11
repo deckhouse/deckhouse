@@ -20,7 +20,6 @@ package service
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	dvpapi "dvp-common/api"
@@ -28,6 +27,7 @@ import (
 	"github.com/container-storage-interface/spec/lib/go/csi"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	cloudprovider "k8s.io/cloud-provider"
 	"k8s.io/klog/v2"
 
@@ -39,7 +39,10 @@ import (
 const (
 	ParameterDVPStorageClass = "dvpStorageClass"
 
-	// unpublishDetachWaitTimeout covers a regular detach within one call; a longer one is retried by the external-attacher.
+	// publishAttachWaitTimeout keeps a single Publish below the external-attacher's RPC timeout.
+	publishAttachWaitTimeout = 60 * time.Second
+
+	// unpublishDetachWaitTimeout bounds the wait per call. The external-attacher retries longer detaches.
 	unpublishDetachWaitTimeout = 15 * time.Second
 )
 
@@ -252,7 +255,7 @@ func (c *ControllerService) ControllerPublishVolume(
 	diskName := req.VolumeId
 	vmHostname := req.NodeId
 
-	_, err := c.dvpCloudAPI.ComputeService.GetVMByHostname(ctx, vmHostname)
+	vm, err := c.dvpCloudAPI.ComputeService.GetVMByHostname(ctx, vmHostname)
 	if err != nil {
 		if errors.Is(err, dvpapi.ErrNotFound) || errors.Is(err, cloudprovider.InstanceNotFound) {
 			klog.Infof("VM %v not found in parent DVP cluster, cannot publish disk %v", vmHostname, diskName)
@@ -261,152 +264,98 @@ func (c *ControllerService) ControllerPublishVolume(
 		return nil, status.Errorf(codes.Internal, "error from parent DVP cluster while finding VM %v: %v", vmHostname, err)
 	}
 
-	exists, attached, err := c.getDiskAttachState(ctx, diskName, vmHostname)
-	if err != nil {
-		return nil, err
+	vmbda, err := c.dvpCloudAPI.ComputeService.GetVMBDA(ctx, diskName, vmHostname)
+	if err != nil && !errors.Is(err, dvpapi.ErrNotFound) {
+		return nil, status.Errorf(codes.Internal, "Publish: failed to get attachment for disk=%s vm=%s: %v", diskName, vmHostname, err)
 	}
-
-	if attached {
-		klog.Infof("Disk %v is already attached to VM %v, returning OK", diskName, vmHostname)
-		return &csi.ControllerPublishVolumeResponse{}, nil
-	}
-
-	if exists {
-		vmBDAName := fmt.Sprintf("vmbda-%s-%s", diskName, vmHostname)
-		klog.Infof("Publish: vmBDA %s exists but not Attached yet, waiting", vmBDAName)
-		waitCtx, cancel := context.WithTimeout(ctx, dvpapi.DefaultDiskAttachTimeout)
-		defer cancel()
-		waitErr := c.dvpCloudAPI.ComputeService.WaitDiskAttaching(waitCtx, vmBDAName)
-		if waitErr != nil {
-			if errors.Is(waitErr, context.DeadlineExceeded) {
-				return nil, status.Errorf(codes.DeadlineExceeded,
-					"Publish: timeout waiting for vmBDA attachment: disk=%s vm=%s",
-					diskName, vmHostname,
-				)
+	if vmbda != nil {
+		if vmbda.DeletionTimestamp != nil || vmbda.Status.Phase == v1alpha2.BlockDeviceAttachmentPhaseTerminating {
+			return nil, status.Errorf(codes.Unavailable, "Publish: disk=%s vm=%s attachment is detaching", diskName, vmHostname)
+		}
+		if vmbda.Status.Phase == v1alpha2.BlockDeviceAttachmentPhaseFailed {
+			err := c.dvpCloudAPI.ComputeService.DeleteVMBDAIfUnchanged(ctx, vmbda)
+			if k8serrors.IsConflict(err) {
+				return nil, status.Errorf(codes.Unavailable, "Publish: failed attachment changed for disk=%s vm=%s", diskName, vmHostname)
 			}
-			klog.Errorf("Publish: vmBDA %s failed (%v), cleaning up for retry", vmBDAName, waitErr)
-			if detachErr := c.dvpCloudAPI.ComputeService.DetachDiskFromVM(ctx, diskName, vmHostname); detachErr != nil {
-				klog.Errorf("Publish: failed to cleanup vmBDA %s: %v", vmBDAName, detachErr)
+			if err != nil {
+				return nil, status.Errorf(codes.Internal, "Publish: cannot remove failed attachment for disk=%s vm=%s: %v", diskName, vmHostname, err)
 			}
-			return nil, status.Errorf(codes.Internal,
-				"Publish: vmBDA failed, cleaned up, retry: disk=%s vm=%s: %v",
-				diskName, vmHostname, waitErr,
-			)
+			return nil, status.Errorf(codes.Unavailable, "Publish: failed attachment for disk=%s vm=%s is being removed", diskName, vmHostname)
 		}
-		return &csi.ControllerPublishVolumeResponse{}, nil
 	}
 
-	err = c.dvpCloudAPI.ComputeService.AttachDiskToVM(ctx, diskName, vmHostname)
+	// Disk status can still reference this VM after the previous vmBDA disappears.
+	if vmbda == nil {
+		disk, err := c.dvpCloudAPI.DiskService.GetDiskByName(ctx, diskName)
+		if errors.Is(err, dvpapi.ErrNotFound) || errors.Is(err, cloudprovider.DiskNotFound) {
+			return nil, status.Errorf(codes.NotFound, "Publish: disk %s not found in parent DVP cluster", diskName)
+		}
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "Publish: failed to get disk %s: %v", diskName, err)
+		}
+		for _, attachment := range disk.Status.AttachedToVirtualMachines {
+			if attachment.Name == vm.Name {
+				return nil, status.Errorf(codes.Unavailable, "Publish: disk %s is still detaching from VM %s", diskName, vm.Name)
+			}
+		}
+	}
+
+	waitCtx, cancel := context.WithTimeout(ctx, publishAttachWaitTimeout)
+	defer cancel()
+	if vmbda != nil {
+		err = c.dvpCloudAPI.ComputeService.WaitDiskAttaching(waitCtx, vmbda.Name, vmbda.UID)
+	} else {
+		err = c.dvpCloudAPI.ComputeService.AttachDiskToVM(waitCtx, diskName, vmHostname)
+	}
 	if err != nil {
-		sExists, sAttached, sErr := c.getDiskAttachState(ctx, diskName, vmHostname)
-		if sErr != nil {
-			return nil, status.Errorf(
-				codes.Internal,
-				"Publish: failed to attach disk (and failed to get vmBDA state after attach error): disk=%s vm=%s stateErr=%v attachErr=%v",
-				diskName, vmHostname, sErr, err,
-			)
+		code := codes.Internal
+		switch {
+		case errors.Is(err, dvpapi.ErrAttachmentChanged):
+			code = codes.Unavailable
+		case errors.Is(err, context.DeadlineExceeded):
+			code = codes.DeadlineExceeded
+		case errors.Is(err, context.Canceled):
+			code = codes.Canceled
 		}
-
-		if errors.Is(err, context.DeadlineExceeded) {
-			return nil, status.Errorf(
-				codes.DeadlineExceeded,
-				"Publish: timeout while attaching disk (Kubernetes will retry): disk=%s vm=%s exists=%t attached=%t: %v",
-				diskName, vmHostname, sExists, sAttached, err,
-			)
-		}
-
-		return nil, status.Errorf(
-			codes.Internal,
-			"Publish: failed to attach disk to VM: disk=%s vm=%s exists=%t attached=%t: %v",
-			diskName, vmHostname, sExists, sAttached, err,
-		)
+		return nil, status.Errorf(code, "Publish: failed to attach disk=%s vm=%s: %v", diskName, vmHostname, err)
 	}
-
-	klog.Infof("Attached Disk %v to VM %v", diskName, req.NodeId)
 	return &csi.ControllerPublishVolumeResponse{}, nil
 }
 
-func (c *ControllerService) getDiskAttachState(
-	ctx context.Context,
-	diskName string,
-	vmHostname string,
-) (bool, bool, error) {
-	vmbda, err := c.dvpCloudAPI.ComputeService.GetVMBDA(ctx, diskName, vmHostname)
-	if err != nil {
-		if errors.Is(err, dvpapi.ErrNotFound) {
-			return false, false, nil
-		}
-		return false, false, status.Errorf(codes.Internal, "failed to get vmBDA for disk=%s vm=%s: %v", diskName, vmHostname, err)
+func (c *ControllerService) ControllerUnpublishVolume(ctx context.Context, req *csi.ControllerUnpublishVolumeRequest) (*csi.ControllerUnpublishVolumeResponse, error) {
+	if req.VolumeId == "" || req.NodeId == "" {
+		return nil, status.Error(codes.InvalidArgument, "VolumeId and NodeId are required")
 	}
-
-	attached := vmbda.Status.Phase == v1alpha2.BlockDeviceAttachmentPhaseAttached
-
-	return true, attached, nil
-}
-
-func (c *ControllerService) ControllerUnpublishVolume(
-	ctx context.Context,
-	req *csi.ControllerUnpublishVolumeRequest,
-) (*csi.ControllerUnpublishVolumeResponse, error) {
-	if len(req.VolumeId) == 0 {
-		return nil, status.Error(codes.InvalidArgument, "required request parameter VolumeId wasn't set")
-	}
-	if len(req.NodeId) == 0 {
-		return nil, status.Error(codes.InvalidArgument, "required request parameter NodeId wasn't set")
-	}
-
-	diskName := req.VolumeId
-	vmHostname := req.NodeId
-
+	diskName, vmHostname := req.VolumeId, req.NodeId
 	vm, err := c.dvpCloudAPI.ComputeService.GetVMByHostname(ctx, vmHostname)
-	if err != nil {
-		if errors.Is(err, dvpapi.ErrNotFound) || errors.Is(err, cloudprovider.InstanceNotFound) {
-			klog.Infof(
-				"VM %v not found in parent DVP cluster, will try to cleanup disk %v attachment anyway",
-				vmHostname, diskName,
-			)
-		} else {
-			return nil, status.Errorf(
-				codes.Internal,
-				"error from parent DVP cluster while finding VM %v: %v",
-				vmHostname, err,
-			)
+	if err != nil && !errors.Is(err, dvpapi.ErrNotFound) && !errors.Is(err, cloudprovider.InstanceNotFound) {
+		return nil, status.Errorf(codes.Internal, "Unpublish: failed to find VM %s: %v", vmHostname, err)
+	}
+	vmName := ""
+	if vm != nil {
+		vmName = vm.Name
+	} else {
+		attachment, err := c.dvpCloudAPI.ComputeService.GetVMBDA(ctx, diskName, vmHostname)
+		if err != nil && !errors.Is(err, dvpapi.ErrNotFound) {
+			return nil, status.Errorf(codes.Internal, "Unpublish: failed to get attachment for disk %s: %v", diskName, err)
+		}
+		if attachment != nil {
+			vmName = attachment.Spec.VirtualMachineName
 		}
 	}
-
+	// Do not gate deletion on the attachment phase: Failed must be removable too (#20145).
 	if err := c.dvpCloudAPI.ComputeService.DetachDiskFromVM(ctx, diskName, vmHostname); err != nil {
-		return nil, status.Errorf(
-			codes.Internal,
-			"error from parent DVP cluster while removing disk %v from VM %v: %v",
-			diskName, vmHostname, err,
-		)
+		return nil, status.Errorf(codes.Internal, "Unpublish: failed to detach disk=%s vm=%s: %v", diskName, vmHostname, err)
 	}
-
-	if vm == nil {
-		klog.Infof("VM %v is gone, disk %v is detached, OK", vmHostname, diskName)
-		return &csi.ControllerUnpublishVolumeResponse{}, nil
-	}
-
-	// The attachment disappears before the VM releases the volume, and the volume must not be
-	// published to another node while this VM still holds it.
 	waitCtx, cancel := context.WithTimeout(ctx, unpublishDetachWaitTimeout)
 	defer cancel()
-	if err := c.dvpCloudAPI.ComputeService.WaitDiskDetaching(waitCtx, diskName, vmHostname, vm.Name); err != nil {
+	if err := c.dvpCloudAPI.ComputeService.WaitDiskDetaching(waitCtx, diskName, vmHostname, vmName); err != nil {
+		code := codes.Internal
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-			return nil, status.Errorf(
-				codes.Unavailable,
-				"disk %v is still being detached from VM %v in parent DVP cluster, will retry",
-				diskName, vmHostname,
-			)
+			code = codes.Unavailable
 		}
-		return nil, status.Errorf(
-			codes.Internal,
-			"error from parent DVP cluster while waiting for disk %v to be detached from VM %v: %v",
-			diskName, vmHostname, err,
-		)
+		return nil, status.Errorf(code, "Unpublish: disk=%s is still detaching from vm=%s: %v", diskName, vmHostname, err)
 	}
-
-	klog.Infof("detached disk=%s from vm=%s", diskName, vmHostname)
 	return &csi.ControllerUnpublishVolumeResponse{}, nil
 }
 

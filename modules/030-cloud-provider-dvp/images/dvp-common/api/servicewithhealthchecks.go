@@ -25,6 +25,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -49,13 +50,13 @@ func (lb *LoadBalancerService) CreateOrUpdateServiceWithHealthchecks(
 func (lb *LoadBalancerService) DeleteServiceWithHealthchecksByName(ctx context.Context, name string) error {
 	u := newServiceWithHealthchecksUnstructured(lb.namespace, name)
 	if err := lb.client.Get(ctx, types.NamespacedName{Name: name, Namespace: lb.namespace}, u); err != nil {
-		if k8serrors.IsNotFound(err) {
+		if k8serrors.IsNotFound(err) || meta.IsNoMatchError(err) {
 			return nil
 		}
 		return err
 	}
 	if err := lb.client.Delete(ctx, u); err != nil {
-		if k8serrors.IsNotFound(err) {
+		if k8serrors.IsNotFound(err) || meta.IsNoMatchError(err) {
 			return nil
 		}
 		return err

@@ -33,6 +33,11 @@ type Service struct {
 	namespace string
 }
 
+// NewService returns a Service working with the given namespace of the parent DVP cluster.
+func NewService(c client.Client, clientset *kubernetes.Clientset, namespace string) *Service {
+	return &Service{client: c, clientset: clientset, namespace: namespace}
+}
+
 // GetClient returns the controller-runtime client for making requests to parent DVP cluster
 func (s *Service) GetClient() client.Client {
 	return s.client

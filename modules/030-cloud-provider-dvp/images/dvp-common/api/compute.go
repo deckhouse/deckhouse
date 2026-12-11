@@ -118,7 +118,7 @@ func (c *ComputeService) GetVMByHostname(ctx context.Context, hostname string) (
 	}
 
 	if len(instanceList.Items) > 1 {
-		return nil, fmt.Errorf("found more than one VM with name %s", hostname)
+		return nil, fmt.Errorf("%w: %q", ErrVMHostnameAmbiguous, hostname)
 	}
 
 	return &instanceList.Items[0], nil
@@ -292,10 +292,7 @@ func (c *ComputeService) AttachDiskToVM(ctx context.Context, diskName string, vm
 
 	vmbda, err := c.getVMBDA(ctx, diskName, vmHostname)
 	if vmbda != nil && err == nil {
-		// vmBDA already exists but may be InProgress — wait for it instead of returning OK prematurely.
-		waitCtx, cancel := context.WithTimeout(ctx, DefaultDiskAttachTimeout)
-		defer cancel()
-		return c.WaitDiskAttaching(waitCtx, vmBDAName)
+		return c.WaitDiskAttaching(ctx, vmbda.Name, vmbda.UID)
 	}
 
 	if err != nil && !errors.Is(err, ErrNotFound) {
@@ -336,26 +333,35 @@ func (c *ComputeService) AttachDiskToVM(ctx context.Context, diskName string, vm
 	}
 
 	err = c.client.Create(ctx, vmbda)
-	if err != nil && !k8serrors.IsAlreadyExists(err) {
-		return err
+	if err != nil {
+		if !k8serrors.IsAlreadyExists(err) {
+			return err
+		}
+		// Re-read the incarnation that actually exists, including its deletion state.
+		vmbda, err = c.getVMBDA(ctx, diskName, vmHostname)
+		if err != nil {
+			return err
+		}
 	}
-
-	attachCtx, cancel := context.WithTimeout(ctx, DefaultDiskAttachTimeout)
-	defer cancel()
-	return c.WaitDiskAttaching(attachCtx, vmBDAName)
+	return c.WaitDiskAttaching(ctx, vmbda.Name, vmbda.UID)
 }
 
-func (c *ComputeService) DetachDiskFromVM(ctx context.Context, diskName string, vmName string) error {
-	vmbda, err := c.getVMBDA(ctx, diskName, vmName)
+// DeleteVMBDAIfUnchanged deletes the observed version of the attachment.
+func (c *ComputeService) DeleteVMBDAIfUnchanged(ctx context.Context, vmbda *v1alpha2.VirtualMachineBlockDeviceAttachment) error {
+	return client.IgnoreNotFound(c.client.Delete(ctx, vmbda, client.Preconditions{
+		UID: &vmbda.UID, ResourceVersion: &vmbda.ResourceVersion,
+	}))
+}
+
+func (c *ComputeService) DetachDiskFromVM(ctx context.Context, diskName string, vmHostname string) error {
+	vmbda, err := c.getVMBDA(ctx, diskName, vmHostname)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
 	if err != nil {
-		if errors.Is(err, ErrNotFound) {
-			return nil // already detached
-		}
 		return err
 	}
-
-	err = c.client.Delete(ctx, vmbda)
-	if err != nil {
+	if err := c.client.Delete(ctx, vmbda, client.Preconditions{UID: &vmbda.UID}); err != nil && !k8serrors.IsNotFound(err) {
 		return err
 	}
 	return nil
@@ -363,6 +369,8 @@ func (c *ComputeService) DetachDiskFromVM(ctx context.Context, diskName string, 
 
 // WaitDiskDetaching waits until the VM releases the disk: the attachment is gone and the disk
 // no longer lists the VM. A missing disk counts as released.
+// When both the VM and its attachment are gone, vmName is empty. The wait can finish
+// while DVP is still clearing the old VM entry from the VirtualDisk status.
 func (c *ComputeService) WaitDiskDetaching(ctx context.Context, diskName, vmHostname, vmName string) error {
 	return wait.PollUntilContextCancel(ctx, defaultWaitCheckInterval, true, func(ctx context.Context) (bool, error) {
 		_, err := c.getVMBDA(ctx, diskName, vmHostname)
@@ -568,36 +576,48 @@ func (c *ComputeService) RemoveVMLabelByHostname(ctx context.Context, hostname, 
 	return c.client.Patch(ctx, vm, client.MergeFrom(before))
 }
 
-func (c *ComputeService) WaitDiskAttaching(ctx context.Context, vmBDAName string) error {
-	klog.Infof("WaitDiskAttaching vmBDA %s", vmBDAName)
+// IsVMBDAttached excludes objects that still report Attached while hot-unplug is starting.
+func IsVMBDAttached(vmbda *v1alpha2.VirtualMachineBlockDeviceAttachment) bool {
+	return vmbda != nil && vmbda.DeletionTimestamp == nil &&
+		vmbda.Status.Phase == v1alpha2.BlockDeviceAttachmentPhaseAttached
+}
 
+// IsDiskAttached confirms that DVP has mounted the disk on the VM named in this attachment.
+func (c *ComputeService) IsDiskAttached(ctx context.Context, vmbda *v1alpha2.VirtualMachineBlockDeviceAttachment) (bool, error) {
+	if !IsVMBDAttached(vmbda) {
+		return false, nil
+	}
+	disk, err := NewDiskService(c.Service).GetDiskByName(ctx, vmbda.Spec.BlockDeviceRef.Name)
+	if err != nil {
+		return false, err
+	}
+	for _, vm := range disk.Status.AttachedToVirtualMachines {
+		if vm.Name == vmbda.Spec.VirtualMachineName && vm.Mounted {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// WaitDiskAttaching follows one attachment incarnation, never a replacement with the same name.
+func (c *ComputeService) WaitDiskAttaching(ctx context.Context, vmBDAName string, uid types.UID) error {
+	var lastPhase v1alpha2.BlockDeviceAttachmentPhase
 	return c.Wait(ctx, vmBDAName, &v1alpha2.VirtualMachineBlockDeviceAttachment{}, func(obj client.Object) (bool, error) {
 		if obj == nil {
-			klog.Infof("vmBDA %s not found yet; still waiting for creation", vmBDAName)
-			return false, nil
+			return false, fmt.Errorf("vmBDA %s disappeared: %w", vmBDAName, ErrAttachmentChanged)
 		}
-
-		vmBDA, ok := obj.(*v1alpha2.VirtualMachineBlockDeviceAttachment)
-		if !ok || vmBDA == nil {
-			return false, fmt.Errorf("expected a VirtualMachineBlockDeviceAttachment but got a %T", obj)
+		vmbda := obj.(*v1alpha2.VirtualMachineBlockDeviceAttachment)
+		if vmbda.UID != uid || vmbda.DeletionTimestamp != nil || vmbda.Status.Phase == v1alpha2.BlockDeviceAttachmentPhaseTerminating {
+			return false, fmt.Errorf("vmBDA %s uid=%s phase=%s deletionTimestamp=%v: %w", vmBDAName, vmbda.UID, vmbda.Status.Phase, vmbda.DeletionTimestamp, ErrAttachmentChanged)
 		}
-
-		phase := vmBDA.Status.Phase
-
-		if phase == v1alpha2.BlockDeviceAttachmentPhaseAttached {
-			klog.Infof("vmBDA %s is Attached", vmBDAName)
-		} else {
-			klog.Infof("vmBDA %s exists but still not attached: phase=%s", vmBDAName, phase)
+		if vmbda.Status.Phase != lastPhase {
+			klog.Infof("Waiting for vmBDA %s uid=%s phase=%s", vmBDAName, vmbda.UID, vmbda.Status.Phase)
+			lastPhase = vmbda.Status.Phase
 		}
-
-		if phase == v1alpha2.BlockDeviceAttachmentPhaseFailed {
-			return false, fmt.Errorf(
-				"disk attaching error to the vm, please check status VirtualMachineBlockDeviceAttachment %s in the parent cluster",
-				vmBDAName,
-			)
+		if vmbda.Status.Phase == v1alpha2.BlockDeviceAttachmentPhaseFailed {
+			return false, fmt.Errorf("disk attaching failed; check VirtualMachineBlockDeviceAttachment %s in the parent cluster", vmBDAName)
 		}
-
-		return phase == v1alpha2.BlockDeviceAttachmentPhaseAttached, nil
+		return c.IsDiskAttached(ctx, vmbda)
 	})
 }
 

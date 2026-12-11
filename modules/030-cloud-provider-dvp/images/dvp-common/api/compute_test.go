@@ -22,9 +22,13 @@ import (
 	"testing"
 	"time"
 
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/deckhouse/virtualization/api/core/v1alpha2"
 )
@@ -38,6 +42,13 @@ func makeVMBDA(diskName, vmHostname string, terminating bool) *v1alpha2.VirtualM
 				attachmentDiskNameLabel:    diskName,
 				attachmentMachineNameLabel: vmHostname,
 			},
+		},
+	}
+	vmbda.Spec = v1alpha2.VirtualMachineBlockDeviceAttachmentSpec{
+		VirtualMachineName: vmHostname,
+		BlockDeviceRef: v1alpha2.VMBDAObjectRef{
+			Kind: v1alpha2.VMBDAObjectRefKindVirtualDisk,
+			Name: diskName,
 		},
 	}
 	if terminating {
@@ -111,5 +122,113 @@ func TestWaitDiskDetaching(t *testing.T) {
 				t.Fatalf("expected to keep waiting until the deadline, got %v", err)
 			}
 		})
+	}
+}
+
+func TestWaitDiskAttachingTracksUIDAndReadiness(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		phase       v1alpha2.BlockDeviceAttachmentPhase
+		deleting    bool
+		uid         types.UID
+		vm          string
+		mounted     bool
+		missing     bool
+		wantChanged bool
+		wantTimeout bool
+	}{
+		{name: "ready", phase: v1alpha2.BlockDeviceAttachmentPhaseAttached, uid: "old", vm: "worker-0", mounted: true},
+		{name: "deleting Attached", phase: v1alpha2.BlockDeviceAttachmentPhaseAttached, deleting: true, uid: "old", vm: "worker-0", mounted: true, wantChanged: true},
+		{name: "Terminating without timestamp", phase: v1alpha2.BlockDeviceAttachmentPhaseTerminating, uid: "old", wantChanged: true},
+		{name: "replacement already Attached", phase: v1alpha2.BlockDeviceAttachmentPhaseAttached, uid: "new", vm: "worker-0", mounted: true, wantChanged: true},
+		{name: "disappeared", missing: true, wantChanged: true},
+		{name: "mounted on different VM", phase: v1alpha2.BlockDeviceAttachmentPhaseAttached, uid: "old", vm: "worker-1", mounted: true, wantTimeout: true},
+		{name: "not mounted yet", phase: v1alpha2.BlockDeviceAttachmentPhaseAttached, uid: "old", vm: "worker-0", wantTimeout: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			attachment := makeVMBDA("pvc-1", "worker-0", tc.deleting)
+			attachment.UID = tc.uid
+			attachment.Status.Phase = tc.phase
+			disk := makeAttachedVMD("pvc-1", tc.vm)
+			disk.Status.AttachedToVirtualMachines[0].Mounted = tc.mounted
+			objs := []ctrlclient.Object{disk}
+			if !tc.missing {
+				objs = append(objs, attachment)
+			}
+			c := fake.NewClientBuilder().WithScheme(newTestScheme(t)).WithObjects(objs...).Build()
+			compute := NewComputeService(&Service{client: c, namespace: testNamespace})
+			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+			defer cancel()
+			err := compute.WaitDiskAttaching(ctx, attachment.Name, "old")
+			if tc.wantChanged {
+				if !errors.Is(err, ErrAttachmentChanged) {
+					t.Fatalf("expected attachment change, got %v", err)
+				}
+			} else if tc.wantTimeout {
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("expected readiness timeout, got %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestAttachDiskToVMAlreadyExistsRechecksDeletion(t *testing.T) {
+	attachment := makeVMBDA("pvc-1", "worker-0", true)
+	attachment.Status.Phase = v1alpha2.BlockDeviceAttachmentPhaseAttached
+	vm := &v1alpha2.VirtualMachine{ObjectMeta: metav1.ObjectMeta{Name: "worker-0", Namespace: testNamespace, Labels: map[string]string{DVPVMHostnameLabel: "worker-0"}}}
+	creates := 0
+	c := fake.NewClientBuilder().WithScheme(newTestScheme(t)).WithObjects(vm).
+		WithInterceptorFuncs(interceptor.Funcs{Create: func(ctx context.Context, c ctrlclient.WithWatch, obj ctrlclient.Object, opts ...ctrlclient.CreateOption) error {
+			creates++
+			// Simulate the old object appearing between the initial GET and CREATE.
+			if err := c.Create(ctx, attachment); err != nil {
+				return err
+			}
+			if err := c.Delete(ctx, attachment); err != nil {
+				return err
+			}
+			return k8serrors.NewAlreadyExists(schema.GroupResource{Group: "virtualization.deckhouse.io", Resource: "virtualmachineblockdeviceattachments"}, obj.GetName())
+		}}).Build()
+	compute := NewComputeService(&Service{client: c, namespace: testNamespace})
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := compute.AttachDiskToVM(ctx, "pvc-1", "worker-0"); !errors.Is(err, ErrAttachmentChanged) {
+		t.Fatalf("expected terminating object to be rejected, got %v", err)
+	}
+	if creates != 1 {
+		t.Fatalf("creates=%d, want 1", creates)
+	}
+}
+
+func TestWaitDiskAttachingStopsWhenUIDChanges(t *testing.T) {
+	attachment := makeVMBDA("pvc-1", "worker-0", false)
+	attachment.UID = "old"
+	attachment.Status.Phase = v1alpha2.BlockDeviceAttachmentPhasePending
+	reads := 0
+	c := fake.NewClientBuilder().WithScheme(newTestScheme(t)).WithObjects(attachment, makeAttachedVMD("pvc-1", "worker-0")).
+		WithInterceptorFuncs(interceptor.Funcs{Get: func(ctx context.Context, c ctrlclient.WithWatch, key ctrlclient.ObjectKey, obj ctrlclient.Object, opts ...ctrlclient.GetOption) error {
+			if err := c.Get(ctx, key, obj, opts...); err != nil {
+				return err
+			}
+			if a, ok := obj.(*v1alpha2.VirtualMachineBlockDeviceAttachment); ok {
+				reads++
+				if reads > 1 {
+					a.UID = "new"
+					a.Status.Phase = v1alpha2.BlockDeviceAttachmentPhaseAttached
+				}
+			}
+			return nil
+		}}).Build()
+	compute := NewComputeService(&Service{client: c, namespace: testNamespace})
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := compute.WaitDiskAttaching(ctx, attachment.Name, "old"); !errors.Is(err, ErrAttachmentChanged) {
+		t.Fatalf("must reject replacement during polling: %v", err)
+	}
+	if reads != 2 {
+		t.Fatalf("reads=%d, want 2", reads)
 	}
 }
