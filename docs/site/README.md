@@ -1231,11 +1231,11 @@ The batch generator creates an administrator's guide and a user's guide, each in
 1. **Build werf images** — `generate-pdf.sh` builds three werf images from `docs/documentation`:
    - `website-docs/web/static` — rendered Jekyll documentation site (HTML/CSS/assets);
    - `website-docs/modules-embedded/static-artifact` — built-in module documentation;
-   - `website-docs/pdf-builder` — wkhtmltopdf + Python scripts for PDF rendering.
+   - `website-docs/pdf-builder` — WeasyPrint and Python scripts for PDF rendering.
 
 1. **Export content** — static HTML is exported from the built images into a temporary directory via `docker create` + `docker cp`.
 
-1. **Generate PDF** — `docker run` executes `get_pdf_page.py` inside the `pdf-builder` image. The script reads `main.yml` from the current repository (not baked into the image) to build the document structure, then renders HTML chunks with wkhtmltopdf.
+1. **Generate PDF** — `docker run` executes `get_pdf_page.py` inside the `pdf-builder` image. The script reads `main.yml` from the current repository (not baked into the image) to build the document structure, merges the pages into a single HTML document with a cover and a table of contents, and renders it with WeasyPrint. The rendering only reads local files from the exported content; network access is refused.
 
 1. **Upload to S3** (CI only) — the generated PDFs are uploaded to `s3://<bucket>/deckhouse-web-<env>/<version>/docs-dkp/<lang>/pdf/`.
 
@@ -1271,11 +1271,25 @@ Local builds use a local Docker registry at `localhost:4999/docs`. `generate-pdf
 
 The `pdf-builder` image is defined in `docs/documentation/werf-pdf-builder.inc.yaml`. It is based on `debian-trixie-slim` and includes:
 
-- wkhtmltopdf 0.12.4 (generic Linux build with patched Qt WebKit);
-- Python 3 with `beautifulsoup4` and `yaml`;
-- DejaVu fonts.
+- Pango, HarfBuzz and fontconfig from Debian packages;
+- DejaVu fonts;
+- a Python virtual environment in `/opt/venv` with WeasyPrint, `beautifulsoup4` and `PyYAML`, installed from `tools/docs/pdf/requirements.txt` with pinned versions and hashes.
 
-The image contains `get_pdf_page.py`, `toc_style.css`, and `toc_template.xsl` from `tools/docs/pdf/`. The `main.yml` sidebar file is **not** included in the image — it is mounted at runtime.
+The image contains `get_pdf_page.py`, the `pdf_builder` package and `requirements.txt` from `tools/docs/pdf/`. The `main.yml` sidebar file is **not** included in the image — it is mounted at runtime.
+
+| File | Purpose |
+|------|---------|
+| `get_pdf_page.py` | Entry point: reads the settings from environment variables and builds the PDF for each language. |
+| `pdf_builder/menu.py` | Reads `main.yml` and orders the pages of embedded modules. |
+| `pdf_builder/extract.py` | Extracts page content, makes element ids unique and collects the table of contents. |
+| `pdf_builder/postprocess.py` | Prepares page content for print: alerts, tabs, `details`, `supported_versions` tables. |
+| `pdf_builder/paths.py` | Rewrites image and asset paths to the exported content. |
+| `pdf_builder/render.py` | Builds the cover, the table of contents and the running header, and renders the PDF. |
+| `pdf_builder/print.css` | Print styles: page size and margins, header and footer, table of contents, content. |
+
+To update the Python dependencies, change `requirements.in` and regenerate `requirements.txt` with the command from its header.
+
+Rendering of one PDF is stopped after 30 minutes. To change the limit, set `PDF_RENDER_TIMEOUT` (seconds) in the `docker run` calls of `generate-pdf.sh`.
 
 #### CI workflows
 

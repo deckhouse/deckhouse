@@ -1,0 +1,4 @@
+# Direct dependencies of the PDF builder. Pinned with hashes in requirements.txt.
+weasyprint==70.0
+beautifulsoup4==4.15.0
+PyYAML==6.0.4
