@@ -1,0 +1,36 @@
+apiVersion: deckhouse.io/v1alpha1
+kind: PackageRepository
+metadata:
+  name: deckhouse
+  finalizers:
+    - packages.deckhouse.io/package-version-exists
+spec:
+  registry:
+    scheme: https
+    repo: registry.example.com/test
+---
+apiVersion: deckhouse.io/v1beta1
+kind: Module
+metadata:
+  name: test-module
+spec:
+  packageRepositoryName: deckhouse
+  packageVersion: v1.0.1
+---
+apiVersion: deckhouse.io/v1beta1
+kind: Module
+metadata:
+  name: other-module
+spec:
+  packageRepositoryName: other
+  packageVersion: v1.0.1
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: Application
+metadata:
+  name: test-app
+  namespace: foobar
+spec:
+  packageName: test
+  packageRepositoryName: deckhouse
+  version: v1.0.1

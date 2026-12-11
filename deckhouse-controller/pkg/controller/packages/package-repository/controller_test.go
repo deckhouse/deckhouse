@@ -103,8 +103,19 @@ func (suite *ControllerTestSuite) TestReconcile() {
 		repo := suite.getPackageRepository("deckhouse")
 
 		// Test the delete method directly
-		err := suite.ctr.delete(context.TODO(), repo)
+		_, err := suite.ctr.delete(context.TODO(), repo)
 		require.NoError(suite.T(), err)
+	})
+
+	suite.Run("delete repository in use", func() {
+		suite.setupController("delete-repository-in-use.yaml")
+		repo := suite.getPackageRepository("deckhouse")
+
+		result, err := suite.ctr.delete(context.TODO(), repo)
+		require.NoError(suite.T(), err)
+		// the finalizer stays while a module and an application name the repository
+		require.True(suite.T(), result.RequeueAfter > 0)
+		require.Contains(suite.T(), suite.getPackageRepository("deckhouse").Finalizers, v1alpha1.PackageRepositoryFinalizerPackageVersionExists)
 	})
 }
 

@@ -1,0 +1,17 @@
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: PackageRepository
+metadata:
+  finalizers:
+  - packages.deckhouse.io/package-version-exists
+  name: deckhouse
+  resourceVersion: "2"
+spec:
+  registry:
+    repo: registry.example.com/test
+    scheme: https
+status:
+  message: The repository is used by module test-module, application foobar/test-app.
+    Delete them or move them to another repository to continue, or remove the "packages.deckhouse.io/package-version-exists"
+    finalizer to delete it anyway
+  phase: Terminating

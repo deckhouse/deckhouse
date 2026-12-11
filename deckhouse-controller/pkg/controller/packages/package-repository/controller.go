@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -34,6 +35,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1beta1"
 	"github.com/deckhouse/deckhouse/go_lib/dependency"
 	"github.com/deckhouse/deckhouse/pkg/log"
 )
@@ -45,6 +47,9 @@ const (
 
 	defaultScanInterval = 6 * time.Hour
 	minScanInterval     = 3 * time.Minute
+
+	// inUseRequeueAfter is how often a repository held by its users checks whether they are gone
+	inUseRequeueAfter = 30 * time.Second
 )
 
 type reconciler struct {
@@ -94,13 +99,14 @@ func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if !repo.DeletionTimestamp.IsZero() {
 		logger.Debug("delete resource")
 
-		if err := r.delete(ctx, repo); err != nil {
+		res, err := r.delete(ctx, repo)
+		if err != nil {
 			logger.Warn("failed to delete resource", log.Err(err))
 
 			return ctrl.Result{}, err
 		}
 
-		return ctrl.Result{}, nil
+		return res, nil
 	}
 
 	// handle create/update events
@@ -220,36 +226,58 @@ func (r *reconciler) handleCreateOrUpdate(ctx context.Context, repo *v1alpha1.Pa
 	return ctrl.Result{RequeueAfter: scanInterval}, nil
 }
 
-func (r *reconciler) delete(ctx context.Context, packageRepository *v1alpha1.PackageRepository) error {
+// delete holds the finalizer while a Module or an Application still names the repository: Boot
+// restores an installed package from its repository, so a repository gone from under one fails
+// every restart of deckhouse, and the default repository, rendered by the deckhouse module, cannot
+// come back before Boot passes. The package statuses are cleaned only once nothing uses it.
+func (r *reconciler) delete(ctx context.Context, packageRepository *v1alpha1.PackageRepository) (ctrl.Result, error) {
 	logger := r.logger.With(slog.String("name", packageRepository.Name))
 
 	logger.Info("deleting PackageRepository")
 
-	if packageRepository.Status.Phase != v1alpha1.PackageRepositoryPhaseTerminating {
+	users, err := r.usersOf(ctx, packageRepository.Name)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+
+	message := ""
+	if len(users) > 0 {
+		message = fmt.Sprintf("The repository is used by %s. Delete them or move them to another repository to continue, "+
+			"or remove the %q finalizer to delete it anyway", strings.Join(users, ", "), v1alpha1.PackageRepositoryFinalizerPackageVersionExists)
+	}
+
+	if packageRepository.Status.Phase != v1alpha1.PackageRepositoryPhaseTerminating || packageRepository.Status.Message != message {
 		original := packageRepository.DeepCopy()
 		packageRepository.Status.Phase = v1alpha1.PackageRepositoryPhaseTerminating
+		packageRepository.Status.Message = message
 		if err := r.client.Status().Patch(ctx, packageRepository, client.MergeFrom(original)); err != nil {
-			return fmt.Errorf("set terminating phase: %w", err)
+			return ctrl.Result{}, fmt.Errorf("set terminating phase: %w", err)
 		}
+	}
+
+	if len(users) > 0 {
+		logger.Warn("package repository is in use, deletion is held", slog.Any("used_by", users))
+
+		return ctrl.Result{RequeueAfter: inUseRequeueAfter}, nil
 	}
 
 	appPackages := &v1alpha1.ApplicationPackageList{}
 	if err := r.client.List(ctx, appPackages); err != nil && !meta.IsNoMatchError(err) {
-		return fmt.Errorf("list application packages: %w", err)
+		return ctrl.Result{}, fmt.Errorf("list application packages: %w", err)
 	}
 	for _, pkg := range appPackages.Items {
 		if err := r.cleanupApplicationPackage(ctx, &pkg, packageRepository.Name); err != nil {
-			return err
+			return ctrl.Result{}, err
 		}
 	}
 
 	modulePackages := &v1alpha1.ModulePackageList{}
 	if err := r.client.List(ctx, modulePackages); err != nil && !meta.IsNoMatchError(err) {
-		return fmt.Errorf("list module packages: %w", err)
+		return ctrl.Result{}, fmt.Errorf("list module packages: %w", err)
 	}
 	for _, pkg := range modulePackages.Items {
 		if err := r.cleanupModulePackage(ctx, &pkg, packageRepository.Name); err != nil {
-			return err
+			return ctrl.Result{}, err
 		}
 	}
 
@@ -257,13 +285,41 @@ func (r *reconciler) delete(ctx context.Context, packageRepository *v1alpha1.Pac
 		original := packageRepository.DeepCopy()
 		controllerutil.RemoveFinalizer(packageRepository, v1alpha1.PackageRepositoryFinalizerPackageVersionExists)
 		if err := r.client.Patch(ctx, packageRepository, client.MergeFrom(original)); err != nil {
-			return fmt.Errorf("remove finalizer: %w", err)
+			return ctrl.Result{}, fmt.Errorf("remove finalizer: %w", err)
 		}
 	}
 
 	logger.Info("cleanup completed")
 
-	return nil
+	return ctrl.Result{}, nil
+}
+
+// usersOf names the Modules and Applications whose spec points at the repository: disabled and
+// terminating ones too, since Boot restores a terminating package to uninstall it.
+func (r *reconciler) usersOf(ctx context.Context, repoName string) ([]string, error) {
+	var users []string
+
+	modules := new(v1beta1.ModuleList)
+	if err := r.client.List(ctx, modules); err != nil && !meta.IsNoMatchError(err) {
+		return nil, fmt.Errorf("list modules: %w", err)
+	}
+	for _, module := range modules.Items {
+		if module.Spec.PackageRepositoryName == repoName {
+			users = append(users, "module "+module.Name)
+		}
+	}
+
+	apps := new(v1alpha1.ApplicationList)
+	if err := r.client.List(ctx, apps); err != nil && !meta.IsNoMatchError(err) {
+		return nil, fmt.Errorf("list applications: %w", err)
+	}
+	for _, app := range apps.Items {
+		if app.Spec.PackageRepositoryName == repoName {
+			users = append(users, "application "+app.Namespace+"/"+app.Name)
+		}
+	}
+
+	return users, nil
 }
 
 // cleanupApplicationPackage drops repoName from the list of repositories offering the package and
