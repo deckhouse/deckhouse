@@ -1,8 +1,8 @@
-# version=v3.1.28
+# version=v3.1.32
 REGISTRY_PATH: registry.deckhouse.ru/container-factory
-base/distroless-fin: "sha256:f98b23507b385147c782b20e7c74ac8aef031560741c17f40599779e4b6a1c0b" # from: scratch
-builder/distroless: "sha256:dda5f147a34aba84d416e41a09132578d255d6a7c5b8ccd5d43af1b649f6f1c9" # from: scratch
-builder/golang-1.25: "sha256:e03ace75d6d3742e7cd97d3c39e10f149cffe00430b0c348b257720fce135f0a" # from: builder/distroless
-builder/golang-1.26: "sha256:b1d24bd8688554572b3ec69340ad7a33b3c471a4bc06f1f1d1c86b7fb580de28" # from: builder/distroless
-builder/golang-1.27: "sha256:de678f3364cfae81dbe901b3d914d8e4c2038431b81153adf29e280271ea44c1" # from: builder/distroless
-builder/golang: "sha256:de678f3364cfae81dbe901b3d914d8e4c2038431b81153adf29e280271ea44c1" # from: builder/distroless
+base/distroless-fin: "sha256:a33f08ad14fe6a547236144ef1a4010302c426b31f89305b5ea196ae258d8581" # from: scratch
+builder/distroless: "sha256:a6a8037c6ac7848176c7789cc1b76ef90e4c554a9732d7f39e83846535d1551b" # from: scratch
+builder/golang-1.25: "sha256:f6274329e846378fbaf1e7f0aa29757c136a8db9891cdec2cf215160ccf1bcb7" # from: builder/distroless
+builder/golang-1.26: "sha256:5271c1c99d9bc64c8cbaa42151421b66effc46763a76d7c14d228e23fb49443b" # from: builder/distroless
+builder/golang-1.27: "sha256:4d69c908e01580f5f63607ff252ca613f068d0517f0b46611558c1a8ca4ed4da" # from: builder/distroless
+builder/golang: "sha256:4d69c908e01580f5f63607ff252ca613f068d0517f0b46611558c1a8ca4ed4da" # from: builder/distroless
