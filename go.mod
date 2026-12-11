@@ -12,7 +12,7 @@ require (
 	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc // indirect
 	github.com/fatih/color v1.19.0 // indirect
 	github.com/flant/addon-operator v1.26.7
-	github.com/flant/kube-client v1.10.0
+	github.com/flant/kube-client v1.11.0
 	github.com/flant/shell-operator v1.21.5
 	github.com/go-openapi/spec v0.22.9
 	github.com/gojuno/minimock/v3 v3.4.7

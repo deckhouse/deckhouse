@@ -197,8 +197,8 @@ github.com/felixge/httpsnoop v1.1.0 h1:3YtUj32ZZkqZtt3sZZsClsymw/QDuVfpNhoA31zeO
 github.com/felixge/httpsnoop v1.1.0/go.mod h1:Zqxgdd+1Rkcz8euOqdr7lqgCRJztwr5hp9vDSi5UZCE=
 github.com/flant/addon-operator v1.26.7 h1:t5YZXp11XIUhgYBZOsRMB7AJEgbFZWlFDonls2c9Bd0=
 github.com/flant/addon-operator v1.26.7/go.mod h1:Gu15E8F46F1bRZLdIulB2HmYS+FRdjn/9RW3Aykcaa4=
-github.com/flant/kube-client v1.10.0 h1:PcS+44RhssIL2t2XrZ+Qxq8u3lMgVxfMbHl+O5a9sPM=
-github.com/flant/kube-client v1.10.0/go.mod h1:KOaTG+1iLMIGToSczxtzbACBDVdWPK5UqMqyWjd0nsQ=
+github.com/flant/kube-client v1.11.0 h1:dufvTi5nh9vdnoIBpcxCKbvi2x096Ut6uNpHT8wdav0=
+github.com/flant/kube-client v1.11.0/go.mod h1:ihMelXzdh4ogAFJQ0I/O2aCm5MAZPnYnrkUxbyZko2k=
 github.com/flant/shell-operator v1.21.5 h1:xE8j7KDekZsczj/jTO7mgvmVvbKkAz/LYa0gXz1CCJ0=
 github.com/flant/shell-operator v1.21.5/go.mod h1:DmmPDEhA4JfG9QqS1eZJ5H9Hc9F9vD1Ahst6nD8xYfs=
 github.com/flopp/go-findfont v0.1.0 h1:lPn0BymDUtJo+ZkV01VS3661HL6F4qFlkhcJN55u6mU=

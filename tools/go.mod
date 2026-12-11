@@ -62,7 +62,7 @@ require (
 	github.com/fatih/structtag v1.2.0 // indirect
 	github.com/felixge/httpsnoop v1.1.0 // indirect
 	github.com/flant/addon-operator v1.26.7 // indirect
-	github.com/flant/kube-client v1.10.0 // indirect
+	github.com/flant/kube-client v1.11.0 // indirect
 	github.com/flant/shell-operator v1.21.5 // indirect
 	github.com/fsnotify/fsnotify v1.9.0 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.2 // indirect
