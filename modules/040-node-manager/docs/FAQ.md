@@ -2193,6 +2193,16 @@ The [`spec.gpu`](cr.html#nodegroup-v1-spec-gpu) section of a NodeGroup is used b
 
 How to add GPU nodes, install the driver and NVIDIA Container Toolkit, configure sharing and MIG, and monitor GPUs is described in the [`gpu` module documentation](/modules/gpu/).
 
+## Astra Linux
+
+### Known issues
+
+#### `Permission denied` when replacing a kubelet or containerd systemd drop-in
+
+On Astra Linux 1.8.7 and later, when mandatory integrity control is enabled and the maximum integrity level is `63`, Bashible may raise the integrity level of a service's drop-in directory from `0` to `63` when installing or replacing `20-deckhouse-astra-mic.conf`. This applies to `/etc/systemd/system/kubelet.service.d` and `/etc/systemd/system/containerd-deckhouse.service.d`. Custom files in these directories keep their integrity labels.
+
+This restriction affects scripts that administrators use to update kubelet or containerd settings on a node. Once the directory's integrity level is raised to `63`, a script running at integrity level `0` gets `Permission denied` if it tries to create a temporary file in that directory or rename a file over an existing one. Both operations require write access to the directory. The script can still write directly to an existing level-`0` file if it has write access to the file itself.
+
 ## How do I work with Deckhouse Engine nodes?
 
 The procedure depends on whether you need to inspect, update, or reinstall the node.
