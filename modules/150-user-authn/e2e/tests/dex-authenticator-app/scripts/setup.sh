@@ -27,7 +27,7 @@ printf '%s' "${app_host}" > "${dir}/app-host"
 auth_url="https://e2e-authn-app-dex-authenticator.${NS}.svc.$(cluster_domain)/dex-authenticator/auth"
 log "Application host ${app_host}, auth-url ${auth_url}"
 
-kubectl -n "${NS}" apply -f - <<MANIFESTS
+cat > "${dir}/app.yaml" <<MANIFESTS
 apiVersion: deckhouse.io/v1
 kind: DexAuthenticator
 metadata:
@@ -60,3 +60,13 @@ spec:
                 port:
                   name: http
 MANIFESTS
+
+# The admission service can still be rotating its CA on a newly provisioned cluster.
+deadline=$((SECONDS + 120))
+while ! output="$(kubectl -n "${NS}" apply -f "${dir}/app.yaml" 2>&1)"; do
+  printf '%s\n' "${output}" >&2
+  if [[ "${output}" != *"failed calling webhook"* || "${output}" != *"x509: certificate signed by unknown authority"* ]] || (( SECONDS >= deadline )); then
+    exit 1
+  fi
+  sleep 5
+done

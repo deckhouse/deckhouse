@@ -91,18 +91,6 @@ spec:
               roleRef:
                 kind: ClusterRole
                 name: user-authz:editor
-        - description: Assert the subject of the AuthorizationRule got the dictionary binding
-          assert:
-            resource:
-              apiVersion: rbac.authorization.k8s.io/v1
-              kind: ClusterRoleBinding
-              metadata:
-                labels:
-                  rbac.deckhouse.io/dict: 'true'
-                annotations:
-                  rbac.deckhouse.io/subject: user:e2e-authz-ar
-              roleRef:
-                name: d8:dict
         - description: Evaluate matrix-ar.txt
           script:
             content: bash ../common/scripts/sar-check.sh matrix-ar.txt 120

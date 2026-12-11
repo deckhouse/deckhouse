@@ -4,8 +4,8 @@ metadata:
   name: rbacv2-namespace-roles
 spec:
   description: >-
-    Bind the five namespace roles of the granular role model (d8:namespace:viewer, user,
-    manager, admin, superadmin) with RoleBindings and verify the access matrix inside the
+    Bind the four namespace roles of the granular role model (d8:use:role:viewer, user,
+    manager, admin) with RoleBindings and verify the access matrix inside the
     namespace and outside it. Verify that user-authz-controller grants every holder the
     cluster dictionary through a d8:dict:* ClusterRoleBinding and removes it with the last
     RoleBinding of the subject.
@@ -43,11 +43,11 @@ spec:
         - description: Assert the namespace roles exist
           script:
             content: >-
-              kubectl get clusterrole d8:namespace:viewer d8:namespace:user d8:namespace:manager
-              d8:namespace:admin d8:namespace:superadmin d8:dict
+              kubectl get clusterrole d8:use:role:viewer d8:use:role:user d8:use:role:manager
+              d8:use:role:admin d8:use:dict
 
     - name: bind-roles
-      description: Create one RoleBinding per namespace role and a second namespace without bindings
+      description: Create RoleBindings for all roles and a second namespace without bindings
       try:
         - description: Create namespace e2e-authz-rbacv2-other
           script:
@@ -63,7 +63,7 @@ spec:
             content: bash "${E2E_LIB_DIR}/delete-namespace.sh" e2e-authz-rbacv2-other
 
     - name: dict-bindings
-      description: Verify that every holder of a namespace role gets a d8:dict ClusterRoleBinding
+      description: Verify that every holder of a namespace role gets a d8:use:dict ClusterRoleBinding
       try:
         - description: Assert the dictionary binding of e2e-authz-ns-viewer
           assert:
@@ -78,11 +78,11 @@ spec:
                   rbac.deckhouse.io/subject: user:e2e-authz-ns-viewer
               roleRef:
                 kind: ClusterRole
-                name: d8:dict
+                name: d8:use:dict
               subjects:
                 - kind: User
                   name: e2e-authz-ns-viewer
-        - description: Assert the dictionary binding of e2e-authz-ns-superadmin
+        - description: Assert the dictionary binding of e2e-authz-ns-admin2
           assert:
             resource:
               apiVersion: rbac.authorization.k8s.io/v1
@@ -91,12 +91,12 @@ spec:
                 labels:
                   rbac.deckhouse.io/dict: 'true'
                 annotations:
-                  rbac.deckhouse.io/subject: user:e2e-authz-ns-superadmin
+                  rbac.deckhouse.io/subject: user:e2e-authz-ns-admin2
               roleRef:
-                name: d8:dict
+                name: d8:use:dict
 
     - name: access-matrix
-      description: Compare the decisions for the five namespace roles with the reference matrix
+      description: Compare the decisions for the four namespace roles with the reference matrix
       try:
         - description: Evaluate matrix.txt
           script:
@@ -121,7 +121,7 @@ spec:
                   rbac.deckhouse.io/dict: 'true'
                 annotations:
                   rbac.deckhouse.io/subject: user:e2e-authz-ns-viewer
-        - description: Assert the dictionary binding of e2e-authz-ns-superadmin is kept
+        - description: Assert the dictionary binding of e2e-authz-ns-admin2 is kept
           assert:
             resource:
               apiVersion: rbac.authorization.k8s.io/v1
@@ -130,7 +130,7 @@ spec:
                 labels:
                   rbac.deckhouse.io/dict: 'true'
                 annotations:
-                  rbac.deckhouse.io/subject: user:e2e-authz-ns-superadmin
+                  rbac.deckhouse.io/subject: user:e2e-authz-ns-admin2
         - description: Evaluate matrix-viewer-removed.txt
           script:
             content: bash ../common/scripts/sar-check.sh matrix-viewer-removed.txt 60

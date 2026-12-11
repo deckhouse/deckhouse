@@ -22,8 +22,8 @@
 #           code is refused before the right one is accepted;
 #   known   the TOTP page must ask for a code without a QR code.
 #
-# The TOTP key is read from the UserIdentity object of the user in d8-user-authn
-# (mfaSecrets.totp.secret, an otpauth:// URL), the way an authenticator app reads it from the
+# The TOTP key is read from the OfflineSessions object of the user in d8-user-authn
+# (totp, an otpauth:// URL), the way an authenticator app reads it from the
 # QR code, and the code is computed with openssl.
 set -Eeuo pipefail
 source ../../tests/common/scripts/lib.sh
@@ -62,21 +62,16 @@ case "${mode}" in
     ;;
 esac
 
-totp_key="$(kubectl -n d8-user-authn get useridentities.dex.coreos.com -o json \
-  | jq -c '[.items[] | select(.userID == "e2e-authn-2fa-user" and .connectorID == "local") | .mfaSecrets.totp // empty] | first // empty')"
-otpauth="$(jq -r '.secret // empty' <<<"${totp_key:-null}")"
-[[ "${otpauth}" == otpauth://* ]] || die "the UserIdentity object of the user has no TOTP key"
+otpauth="$(kubectl -n d8-user-authn get offlinesessions.dex.coreos.com -o json \
+  | jq -r '[.items[] | select(.userID == "e2e-authn-2fa-user" and .connID == "local") | .totp // empty] | first // empty')"
+[[ "${otpauth}" == otpauth://* ]] || die "the OfflineSessions object of the user has no TOTP key"
 secret="$(query_param "${otpauth}" secret)"
-# Dex accepts each time step once (lastUsedCounter): the code of the step accepted by the
-# previous sign-in is refused, so wait for the next step.
-last_counter="$(jq -r '.lastUsedCounter // 0' <<<"${totp_key:-null}")"
-while (( $(date +%s) / 30 <= last_counter )); do sleep 2; done
 code="$(totp_code "${secret}")"
 
 if [[ "${mode}" == "enroll" ]]; then
   wrong="$(printf '%06d' $(( (10#${code} + 500000) % 1000000 )))"
   out="$(page --data-urlencode "totp=${wrong}" "${totp_url}")"
-  # Dex renders the TOTP page again with HTTP 401 and an error (server/templates/templates.go, TOTPVerify);
+  # Dex renders the TOTP page again with HTTP 401 and an error;
   # the theme of the module words the error in the language of the page, so the check finds its block.
   [[ "${out%% *}" == "401" ]] && grep -q 'id="login-error"' "${AUTH_BODY}" \
     || die "a wrong TOTP code must be refused: '${out%%\?*}' $(html_text "${AUTH_BODY}" | head -c 300)"

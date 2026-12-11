@@ -7,7 +7,7 @@ metadata:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: d8:namespace:viewer
+  name: d8:use:role:viewer
 subjects:
 - apiGroup: rbac.authorization.k8s.io
   kind: User
@@ -20,7 +20,7 @@ metadata:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: d8:namespace:user
+  name: d8:use:role:user
 subjects:
 - apiGroup: rbac.authorization.k8s.io
   kind: User
@@ -33,7 +33,7 @@ metadata:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: d8:namespace:manager
+  name: d8:use:role:manager
 subjects:
 - apiGroup: rbac.authorization.k8s.io
   kind: User
@@ -46,7 +46,7 @@ metadata:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: d8:namespace:admin
+  name: d8:use:role:admin
 subjects:
 - apiGroup: rbac.authorization.k8s.io
   kind: User
@@ -55,12 +55,12 @@ subjects:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: e2e-authz-ns-superadmin
+  name: e2e-authz-ns-admin2
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: d8:namespace:superadmin
+  name: d8:use:role:admin
 subjects:
 - apiGroup: rbac.authorization.k8s.io
   kind: User
-  name: e2e-authz-ns-superadmin
+  name: e2e-authz-ns-admin2

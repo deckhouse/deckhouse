@@ -11,14 +11,14 @@ spec:
   concurrent: false
 
   catch:
-    - description: Show the UserIdentity of the user without the TOTP key on failure
+    - description: Show the OfflineSessions of the user without the TOTP key on failure
       script:
         # Chainsaw runs scripts with /bin/sh (dash on the master); the scripts are bash.
         shell: bash
         shellArgs: ["-c"]
         content: |
           kubectl -n d8-user-authn get useridentities.dex.coreos.com -o json \
-            | jq '.items[] | select(.userID == "e2e-authn-2fa-user") | {name: .metadata.name, connectorID, totpConfirmed: .mfaSecrets.totp.confirmed, hasTOTP: (.mfaSecrets.totp.secret != null)}'
+            | jq '.items[] | select(.userID == "e2e-authn-2fa-user") | {name: .metadata.name, connID, totpConfirmed, hasTOTP: ((.totp // "") != "")}'
     - description: Show Dex logs on failure
       podLogs:
         namespace: d8-user-authn
@@ -87,7 +87,7 @@ spec:
             content: |
               set -euo pipefail
               source ../../tests/common/scripts/lib.sh
-              wait_dex_config 600 '^ *defaultMFAChain:'
+              wait_dex_config 600 '^ *twoFactorAuthn:'
       cleanup:
         - description: Restore the original ModuleConfig user-authn spec
           script:
@@ -114,9 +114,9 @@ spec:
           assert:
             timeout: 1m
             resource:
-              (x_k8s_list($client, 'dex.coreos.com/v1', 'UserIdentity', 'd8-user-authn').items[?userID == 'e2e-authn-2fa-user' && connectorID == 'local']):
+              (x_k8s_list($client, 'dex.coreos.com/v1', 'OfflineSessions', 'd8-user-authn').items[?userID == 'e2e-authn-2fa-user' && connID == 'local']):
                 (length(@)): 1
-                ([0].mfaSecrets.totp.confirmed): true
+                ([0].totpConfirmed): true
         - description: Sign in again with the password and a TOTP code
           script:
             # Chainsaw runs scripts with /bin/sh (dash on the master); the scripts are bash.
@@ -152,11 +152,11 @@ spec:
                 name: e2e-authn-2fa-reset
               status:
                 phase: Succeeded
-        - description: Assert the UserIdentity of the user has no TOTP key
+        - description: Assert the OfflineSessions of the user has no TOTP key
           assert:
             timeout: 1m
             resource:
-              (length(x_k8s_list($client, 'dex.coreos.com/v1', 'UserIdentity', 'd8-user-authn').items[?userID == 'e2e-authn-2fa-user' && connectorID == 'local' && mfaSecrets.totp])): 0
+              (length(x_k8s_list($client, 'dex.coreos.com/v1', 'OfflineSessions', 'd8-user-authn').items[?userID == 'e2e-authn-2fa-user' && connID == 'local' && totp])): 0
         - description: Assert the next sign-in shows the enrollment QR code again
           script:
             # Chainsaw runs scripts with /bin/sh (dash on the master); the scripts are bash.

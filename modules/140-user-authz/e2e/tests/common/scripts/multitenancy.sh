@@ -83,12 +83,16 @@ ensure_user_authz() {
 }
 
 mt_state() {
-  kubectl -n d8-user-authz get configmap d8-user-authz-multitenancy-state \
-    -o jsonpath='{.data.enableMultiTenancy}' 2>/dev/null || true
+  local value
+  value="$(kubectl -n d8-user-authz get configmap d8-user-authz-multitenancy-state \
+    --ignore-not-found -o jsonpath='{.data.enableMultiTenancy}')" || return 1
+  printf '%s' "${value:-false}"
 }
 
 mt_state_is() {
-  [[ "$(mt_state)" == "$1" ]]
+  local state
+  state="$(mt_state)" || return 1
+  [[ "${state}" == "$1" ]]
 }
 
 # apiserver_webhook_is true|false: every control-plane node runs a Ready kube-apiserver

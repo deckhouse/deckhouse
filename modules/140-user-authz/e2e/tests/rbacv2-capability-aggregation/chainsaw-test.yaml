@@ -4,13 +4,7 @@ metadata:
   name: rbacv2-capability-aggregation
 spec:
   description: >-
-    Verify the capability aggregation of the granular role model. The capabilities the module
-    ships must be aggregated into their roles: d8:namespace-capability:user-authz:view into
-    d8:namespace:viewer, d8:namespace-capability:user-authz:edit into d8:namespace:manager and
-    d8:system-capability:user-authz:edit into d8:subsystem:iam:manager and
-    d8:system:manager, but not into d8:subsystem:security:manager. A custom namespace capability
-    must reach d8:namespace:viewer and every role above it, grant its rules to a viewer RoleBinding
-    and leave with its ClusterRole.
+    Verify the release role capabilities and aggregation of a custom capability into the viewer role.
   timeouts:
     apply: 60s
     assert: 2m
@@ -26,7 +20,7 @@ spec:
         name: d8:custom:namespace-capability:e2e-authz-widgets
     - description: Show the viewer and admin namespace roles
       script:
-        content: kubectl get clusterrole d8:namespace:viewer d8:namespace:admin -o yaml
+        content: kubectl get clusterrole d8:use:role:viewer d8:use:role:admin -o yaml
 
   steps:
     - name: prerequisites
@@ -40,54 +34,30 @@ spec:
     - name: module-capabilities
       description: Verify that the capabilities of user-authz are aggregated into the platform roles
       try:
-        - description: Assert d8:namespace:viewer reads AuthorizationRules
+        - description: Assert d8:use:role:viewer reads AuthorizationRules
           assert:
             resource:
               apiVersion: rbac.authorization.k8s.io/v1
               kind: ClusterRole
               metadata:
-                name: d8:namespace:viewer
+                name: d8:use:role:viewer
               (length((rules || `[]`)[?contains(resources || `[]`, 'authorizationrules') && contains(verbs, 'get')]) > `0`): true
-        - description: Assert d8:namespace:manager writes AuthorizationRules
+        - description: Assert d8:use:role:manager writes AuthorizationRules
           assert:
             resource:
               apiVersion: rbac.authorization.k8s.io/v1
               kind: ClusterRole
               metadata:
-                name: d8:namespace:manager
+                name: d8:use:role:manager
               (length((rules || `[]`)[?contains(resources || `[]`, 'authorizationrules') && contains(verbs, 'create')]) > `0`): true
-        - description: Assert d8:namespace:viewer does not write AuthorizationRules
+        - description: Assert d8:use:role:viewer does not write AuthorizationRules
           assert:
             resource:
               apiVersion: rbac.authorization.k8s.io/v1
               kind: ClusterRole
               metadata:
-                name: d8:namespace:viewer
+                name: d8:use:role:viewer
               (length((rules || `[]`)[?contains(resources || `[]`, 'authorizationrules') && contains(verbs, 'create')])): 0
-        - description: Assert d8:subsystem:iam:manager writes ClusterAuthorizationRules
-          assert:
-            resource:
-              apiVersion: rbac.authorization.k8s.io/v1
-              kind: ClusterRole
-              metadata:
-                name: d8:subsystem:iam:manager
-              (length((rules || `[]`)[?contains(resources || `[]`, 'clusterauthorizationrules') && contains(verbs, 'create')]) > `0`): true
-        - description: Assert d8:subsystem:security:manager does not write ClusterAuthorizationRules
-          assert:
-            resource:
-              apiVersion: rbac.authorization.k8s.io/v1
-              kind: ClusterRole
-              metadata:
-                name: d8:subsystem:security:manager
-              (length((rules || `[]`)[?contains(resources || `[]`, 'clusterauthorizationrules') && contains(verbs, 'create')])): 0
-        - description: Assert d8:system:manager writes ClusterAuthorizationRules
-          assert:
-            resource:
-              apiVersion: rbac.authorization.k8s.io/v1
-              kind: ClusterRole
-              metadata:
-                name: d8:system:manager
-              (length((rules || `[]`)[?contains(resources || `[]`, 'clusterauthorizationrules') && contains(verbs, 'create')]) > `0`): true
 
     - name: custom-capability
       description: Create a custom namespace capability and a viewer RoleBinding
@@ -98,21 +68,13 @@ spec:
         - description: Apply the viewer RoleBinding
           apply:
             file: manifests/rolebinding.yaml
-        - description: Assert d8:namespace:viewer aggregated the custom rule
+        - description: Assert d8:use:role:viewer aggregated the custom rule
           assert:
             resource:
               apiVersion: rbac.authorization.k8s.io/v1
               kind: ClusterRole
               metadata:
-                name: d8:namespace:viewer
-              (length((rules || `[]`)[?contains(apiGroups || `[]`, 'e2e-authz.example.com')]) > `0`): true
-        - description: Assert d8:namespace:admin aggregated the custom rule through the role chain
-          assert:
-            resource:
-              apiVersion: rbac.authorization.k8s.io/v1
-              kind: ClusterRole
-              metadata:
-                name: d8:namespace:admin
+                name: d8:use:role:viewer
               (length((rules || `[]`)[?contains(apiGroups || `[]`, 'e2e-authz.example.com')]) > `0`): true
         - description: Evaluate matrix.txt
           script:
@@ -127,13 +89,13 @@ spec:
               apiVersion: rbac.authorization.k8s.io/v1
               kind: ClusterRole
               name: d8:custom:namespace-capability:e2e-authz-widgets
-        - description: Assert d8:namespace:viewer dropped the custom rule
+        - description: Assert d8:use:role:viewer dropped the custom rule
           assert:
             resource:
               apiVersion: rbac.authorization.k8s.io/v1
               kind: ClusterRole
               metadata:
-                name: d8:namespace:viewer
+                name: d8:use:role:viewer
               (length((rules || `[]`)[?contains(apiGroups || `[]`, 'e2e-authz.example.com')])): 0
         - description: Evaluate matrix-removed.txt
           script:

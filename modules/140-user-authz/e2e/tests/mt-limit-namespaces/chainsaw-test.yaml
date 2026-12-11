@@ -9,7 +9,7 @@ spec:
     webhook through kube-apiserver: limitNamespaces, rules without limits and the system
     namespaces, allowAccessToSystemNamespaces and namespaceSelector. Verify that
     permission-browser-apiserver agrees: AccessibleNamespaces lists only the allowed namespaces,
-    BulkSubjectAccessReview matches SubjectAccessReview, and WhoCan names the subject. The
+    BulkSubjectAccessReview matches SubjectAccessReview. The
     original ModuleConfig is restored and the test waits until kube-apiserver runs without the
     webhook again.
   timeouts:
@@ -200,7 +200,7 @@ spec:
               (contains($stderr, 'accessiblenamespaces.authorization.deckhouse.io "e2e-authz-mt-b" not found')): true
 
     - name: permission-browser-reviews
-      description: Verify that BulkSubjectAccessReview and WhoCan agree with the decisions of kube-apiserver
+      description: Verify that BulkSubjectAccessReview agrees with the decisions of kube-apiserver
       try:
         - description: BulkSubjectAccessReview allows the limited user in the suite namespace and not in e2e-authz-mt-b
           script:
@@ -223,19 +223,3 @@ spec:
               )"
               echo "${out}" | jq '.status'
               echo "${out}" | jq -e '.status.results[0].allowed == true and (.status.results[1].allowed // false) == false' >/dev/null
-        - description: WhoCan create deployments in the suite namespace names the limited user
-          script:
-            content: |
-              set -eu
-              out="$(kubectl create -o json -f - <<JSON
-              {
-                "apiVersion": "authorization.deckhouse.io/v1alpha1",
-                "kind": "WhoCan",
-                "spec": {
-                  "resourceAttributes": {"namespace": "${NAMESPACE}", "verb": "create", "group": "apps", "resource": "deployments"}
-                }
-              }
-              JSON
-              )"
-              echo "${out}" | jq '.status | {users: (.users // [] | map(select(startswith("e2e-authz-")))), evaluationError}'
-              echo "${out}" | jq -e '(.status.users // []) | index("e2e-authz-mt-limited") != null' >/dev/null

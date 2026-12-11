@@ -35,6 +35,7 @@ tasks:
       - bash tests/common/scripts/restore-modules.sh
       - bash "${E2E_LIB_DIR}/delete-namespace.sh" {{.NAMESPACE}}
       - bash "${E2E_LIB_DIR}/create-namespace.sh" {{.NAMESPACE}}
+      - bash tests/common/scripts/ensure-local-connector.sh
       - >-
         chainsaw test --test-dir tests --config chainsaw-config.yaml --namespace {{.NAMESPACE}}
         --report-format JUNIT-TEST --report-path {{.REPORTS}} --report-name user-authn

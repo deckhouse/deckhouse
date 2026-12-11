@@ -182,7 +182,7 @@ spec:
             shellArgs: ["-c"]
             content: |
               bash ../../tests/common/scripts/expect-denied.sh manifests/denied/useroperation-target-reset.yaml \
-                'spec.target is only supported for Lock, Unlock, Logout, and Reset2FA operations; ResetPassword and RequirePasswordChange apply to local users (spec.user) only.'
+                'spec.target is only supported for Lock and Unlock operations; ResetPassword and Reset2FA apply to local users (spec.user) only.'
 
     - name: dex-authenticator-rules
       description: The DexAuthenticator webhook and CEL rules refuse invalid authenticators
@@ -198,7 +198,7 @@ spec:
             content: |
               bash ../../tests/common/scripts/expect-denied.sh manifests/denied/dex-authenticator-ip-domain.yaml \
                 "DexAuthenticator '${NS}/e2e-authn-hook-ip' is invalid: '.spec.applicationDomain' must be a DNS name, not an IP address ('10.0.0.1')" "${NS}"
-        - description: Refuse an authenticator without applicationIngressClassName and gatewayAPI
+        - description: Require an application ingress class
           script:
             # Chainsaw runs scripts with /bin/sh (dash on the master); the scripts are bash.
             shell: bash
@@ -208,8 +208,8 @@ spec:
                 value: ($namespace)
             content: |
               bash ../../tests/common/scripts/expect-denied.sh manifests/denied/dex-authenticator-no-publishing.yaml \
-                'Specify applicationIngressClassName or gatewayAPI to publish the application.' "${NS}"
-        - description: Refuse a name with a dot, which cannot be a part of a Service name
+                'spec.applicationIngressClassName: Required value' "${NS}"
+        - description: Refuse an IP address for an additional application domain
           script:
             # Chainsaw runs scripts with /bin/sh (dash on the master); the scripts are bash.
             shell: bash
@@ -218,8 +218,8 @@ spec:
               - name: NS
                 value: ($namespace)
             content: |
-              bash ../../tests/common/scripts/expect-denied.sh manifests/denied/dex-authenticator-bad-name.yaml \
-                'The DexAuthenticator name must start with a letter and contain only lowercase letters, digits and hyphens' "${NS}"
+              bash ../../tests/common/scripts/expect-denied.sh manifests/denied/dex-authenticator-additional-ip.yaml \
+                "DexAuthenticator '${NS}/e2e-authn-hook-additional-ip' is invalid: '.spec.additionalApplications[0].domain' must be a DNS name, not an IP address ('10.0.0.2')" "${NS}"
         - description: Refuse a second authenticator for the same domain and Ingress class
           script:
             # Chainsaw runs scripts with /bin/sh (dash on the master); the scripts are bash.

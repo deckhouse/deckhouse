@@ -1,0 +1,10 @@
+apiVersion: deckhouse.io/v1
+kind: DexAuthenticator
+metadata:
+  name: e2e-authn-hook-additional-ip
+spec:
+  applicationDomain: e2e-authn-additional.example.com
+  applicationIngressClassName: e2e-authn-unused
+  additionalApplications:
+    - domain: 10.0.0.2
+      ingressClassName: e2e-authn-unused

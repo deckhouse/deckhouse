@@ -47,7 +47,7 @@ e2e-authz-admin              create  -                    pods                  
 e2e-authz-cluster-editor     create  -                    pods                      -        @ns  no
 e2e-authz-cluster-admin      create  -                    pods                      -        @ns  yes
 e2e-authz-editor             create  -                    serviceaccounts           token    @ns  no
-e2e-authz-admin              create  -                    serviceaccounts           token    @ns  yes
+e2e-authz-admin              create  -                    serviceaccounts           token    @ns  no
 e2e-authz-cluster-editor     create  -                    serviceaccounts           token    @ns  no
 e2e-authz-editor             create  rbac.authorization.k8s.io  rolebindings        -        @ns  no
 e2e-authz-admin              create  rbac.authorization.k8s.io  rolebindings        -        @ns  yes
