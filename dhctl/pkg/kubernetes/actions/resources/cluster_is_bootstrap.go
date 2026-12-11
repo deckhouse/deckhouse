@@ -187,7 +187,7 @@ func (n *clusterIsBootstrapCheck) outputNodeGroups(ctx context.Context) string {
 
 	fs := "%-30s %-8s %-8s %-9s %-8s %-17s\n"
 	var out strings.Builder
-	fmt.Fprintf(&out, fs, "NAME", "READY", "NODES", "INSTANCES", "DESIRED", "STATUS")
+	fmt.Fprintf(&out, fs, "NAME", "READY", "NODES", "INSTANCES", "DESIRED", "ERROR")
 	for _, ng := range ngs {
 		stat := ng.Status
 		o := fmt.Sprintf(fs,
