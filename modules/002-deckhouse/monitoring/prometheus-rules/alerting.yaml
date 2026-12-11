@@ -139,23 +139,52 @@
         ```
 
   - alert: ModuleReleaseIsWaitingManualApproval
-    expr: sum by (name, module) (max_over_time(d8_module_release_info{manualApproval="true"}[__SCRAPE_INTERVAL_X_4__]) * on(module) group_left sum by (module) (max_over_time(deckhouse_mm_module_info{enabled="true"}[__SCRAPE_INTERVAL_X_4__])))
+    # Keep the release selection in sync with the query in the description.
+    expr: |
+      count(
+        group by (name) (
+          max_over_time(d8_module_release_info{manualApproval="true"}[__SCRAPE_INTERVAL_X_4__])
+          and on(module) max_over_time(deckhouse_mm_module_info{enabled="true"}[__SCRAPE_INTERVAL_X_4__])
+        )
+      )
     labels:
       severity_level: "6"
     annotations:
       plk_markup_format: "markdown"
       plk_protocol_version: "1"
-      plk_ignore_labels: "name"
       summary: |
-        A new release for module `{{ $labels.module }}` is awaiting manual approval.
+        Module releases are awaiting manual approval.
       description: |
-        A new release for module `{{ $labels.module }}` is available but requires manual approval before it can be applied.
-
-        To approve the module release, run the following command:
+        {{- $releases := query `group by (name) (
+          max_over_time(d8_module_release_info{manualApproval="true"}[__SCRAPE_INTERVAL_X_4__])
+          and on(module) max_over_time(deckhouse_mm_module_info{enabled="true"}[__SCRAPE_INTERVAL_X_4__])
+        )` | sortByLabel "name" -}}
+        {{- $patch := `--type=merge -p='{"metadata":{"annotations":{"modules.deckhouse.io/approved":"true"}}}'` -}}
+        {{- if ge (len $releases) 15 -}}
+        Run the command below to approve all {{ len $releases }} listed releases. To approve a subset, remove the unwanted release names from the command before running it.
 
         ```bash
-        d8 k annotate mr {{ $labels.name }} modules.deckhouse.io/approved="true"
+        for release in{{ range $releases }} {{ printf "%q" (label "name" .) }}{{ end }}; do d8 k patch mr "$release" {{ $patch }}; done
         ```
+
+        To approve a single release, replace RELEASE_NAME with its name:
+
+        ```bash
+        d8 k patch mr RELEASE_NAME {{ $patch }}
+        ```
+        {{- else -}}
+        The module releases listed below require manual approval. To approve only some of them, remove the lines for releases you want to postpone, then run the command.
+
+        ```bash
+        for release in \
+        {{- range $releases }}
+          {{ printf "%q" (label "name" .) }} \
+        {{- end }}
+        ; do
+          d8 k patch mr "$release" {{ $patch }}
+        done
+        ```
+        {{- end }}
 
   - alert: ModuleReleaseIsOutdated
     expr: sum by (name, module) (max_over_time(d8_module_release_info{manualApproval="true", releaseQueueDepth="1"}[__SCRAPE_INTERVAL_X_4__]) * on(module) group_left sum by (module) (max_over_time(deckhouse_mm_module_info{enabled="true"}[__SCRAPE_INTERVAL_X_4__])))
