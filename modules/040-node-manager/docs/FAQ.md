@@ -1,6 +1,6 @@
 ---
 title: "Node-manager module: FAQ"
-search: add a node to the cluster, set up a GPU-enabled node, ephemeral nodes
+search: add a node to the cluster, set up a GPU-enabled node, ephemeral nodes, rename a node, change node hostname
 description: Answers to questions about adding, configuring, and troubleshooting cluster nodes with the node-manager module in Deckhouse Platform.
 ---
 
@@ -349,6 +349,73 @@ d8 k label node <node_name> node-role.kubernetes.io/<old_node_group_name>-
 ```
 
 Applying the changes will take some time.
+
+## Can a node be renamed?
+
+No. Deckhouse Platform does not support renaming a node that is already in the cluster, neither by changing the hostname of its machine nor by registering the node again under another name.
+
+At its first bootstrap, a node gets the machine's current hostname as its name (`CloudEphemeral` and `CloudPermanent` nodes get the short hostname, without the domain). The name is saved on the node in `/var/lib/bashible/discovered-node-name`, and kubelet always registers under it. The virtual machine of the node in the cloud, the etcd member of a master node and the volumes on the node's disks are all tied to this name.
+
+To have a node work under another name, take it out of the cluster and add it as a new node. First move the volume data off it as described in ["How do I take a node with volume data out of the cluster?"](#how-do-i-take-a-node-with-volume-data-out-of-the-cluster). The next steps and limitations depend on the node type:
+
+{% tabs nodes %}
+{% tab "Static, added manually" %}
+Set the new hostname on the machine, then [clean the node up and add it to the cluster again](#how-to-clean-up-a-node-for-adding-to-the-cluster). Take master nodes out one at a time, following the [procedure for control-plane nodes](#for-control-plane-nodes).
+{% endtab %}
+{% tab "Static managed by CAPS" %}
+[Delete its StaticInstance](#can-i-delete-a-staticinstance), set the new hostname on the machine and create the StaticInstance again.
+{% endtab %}
+{% tab "CloudEphemeral or CloudPermanent" %}
+Deckhouse Platform names them when it creates their virtual machines, and you cannot choose another name.
+{% endtab %}
+{% tab "CloudStatic" %}
+Its name must match the name of its virtual machine in the cloud (see below).
+{% endtab %}
+{% endtabs %}
+
+### What breaks when the hostname of the machine is changed
+
+If you change the hostname of a machine that is already in the cluster, the node stays in the cluster under its old name. Some components, however, take the node name from the hostname of the machine, and after the change they look for a node that does not exist. The failure does not show at once but the next time the component starts: after a reboot of the node, a Deckhouse Platform update or a pod restart.
+
+The following components and mechanisms are affected:
+
+- `cni-flannel`: The flannel pod on the node fails and keeps restarting (`CrashLoopBackOff`), and the pod network on the node is no longer configured.
+- `kube-proxy` (used with `cni-flannel` and `cni-simple-bridge`): The init container of the kube-proxy pod fails, and kube-proxy does not start on the node. The rules for Services on the node are no longer updated, and after a reboot of the node they are gone altogether.
+- [Node shutdown delay](#how-to-enable-a-delay-before-a-node-shutdown-or-restart-while-critical-pods-are-running-on-it) (EE, Ultimate): The mechanism looks for pods labeled `pod.deckhouse.io/inhibit-node-shutdown` on the node named after the new hostname. It does not see the pods of its own node and does not cordon the node.
+
+To bring the node back to normal, restore the old hostname of the machine and reboot the node. Run on the node:
+
+```shell
+hostnamectl set-hostname "$(cat /var/lib/bashible/discovered-node-name)"
+reboot
+```
+
+### What breaks when a node is registered again under a new name
+
+A Node object cannot be renamed. Without cleaning the node up, the only way to change its name is to delete the Node object of the old name and force the machine by hand to register under the new one. Deckhouse Platform does not support this procedure. If you perform it anyway, the following happens to a node of any type:
+
+- The pods scheduled to the node are deleted together with the old Node object.
+- PersistentVolumes of the `local-path-provisioner` and `sds-local-volume` modules are pinned to the node by its old name, and pods with such volumes stay `Pending`. LVMVolumeGroup objects (used by `sds-local-volume` and `sds-replicated-volume`) also point to the old name in `spec.local.nodeName`.
+- While both Node objects exist, they have the same IP address. The Container Network Interface (CNI) implementation tells neighboring nodes apart by address, so when it removes the routes of the old object, it removes them for the new one as well. The node becomes unreachable from the other nodes of the cluster.
+- The new Node object gets another pod subnet (`spec.podCIDR`), while the `cni0` bridge of the `cni-flannel` module on the machine keeps an address from the previous subnet. New pods on the node do not start until the machine is rebooted.
+
+Particular node and cluster types add the following:
+
+- A master node. Its etcd member is named after the node. As soon as the Node object of the old name is deleted, `control-plane-manager` removes the etcd member of that name, and the node has to join etcd again as a new member. Until it does, a cluster of three master nodes runs only two etcd members, and the failure of either of them leaves etcd without quorum.
+- A `CloudEphemeral` node. `machine-controller-manager` matches a Machine to its node by name, so the Machine is left without a node, and the node with the new name belongs to no Machine.
+- A `CloudPermanent` node. `dhctl converge` keeps the infrastructure state of the node in the `d8-node-terraform-state-<NODE_NAME>` Secret and does not match the node with the new name to its virtual machine.
+- A `CloudStatic` node. Such a node has no `providerID`, and the cloud controller manager finds its virtual machine by the node name. A node whose name differs from the name of its virtual machine permanently retains the `node.cloudprovider.kubernetes.io/uninitialized` taint, gets no addresses and no zone labels, and never becomes `Ready`. This also applies to a node added again with a hostname that differs from the name of its virtual machine.
+- A cluster where the cloud creates the routes to the pod network (the `cni-simple-bridge` module). The route controller of the cloud provider finds the virtual machine by the node name. A node with another name never gets a route to its pod subnet, its `NetworkUnavailable` condition is never cleared, and the pods on it are unreachable from the rest of the cluster. This applies to every node of such a cluster, static ones included.
+
+You can tell a cluster where the cloud creates the routes by the reason of the `NetworkUnavailable` condition on any node. In such a cluster, it is `RouteCreated`. If the CNI builds a network of its own on top of the node network, the reason is different, for example `FlannelIsUp` or `CiliumIsUp`.
+
+To check the `reason` field, run the following command:
+
+```shell
+d8 k get node <NODE_NAME> -o jsonpath='{.status.conditions[?(@.type=="NetworkUnavailable")].reason}'
+```
+
+Replace `<NODE_NAME>` with the name of any node in the cluster.
 
 ## How to clean up a node for adding to the cluster?
 
