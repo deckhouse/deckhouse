@@ -467,11 +467,14 @@ With `CBORServingAndStorage` enabled, a CBOR create or update request for a cust
 
 Run `GOWORK=off go test -mod=mod ./test/integration/apiserver -run '^TestFieldValidationCustomResourceEncodings$' -count=1` on the patched tree with etcd on PATH. [Upstream PR #144491](https://github.com/kubernetes/kubernetes/pull/144491)
 
-### apiserver-storage-compression-feature-gate.patch
+### apiserver-d8-feature-gates.patch
 
-Registers the `D8DisableStorageCompression` feature gate (Beta, default `false`) in `kube-apiserver` across all editions so clusters in every edition accept `--feature-gates=D8DisableStorageCompression=true` without failing to start. The gate disables zstd write compression in editions that include `ee/images/kubernetes/kubernetes/patches/*/102-apiserver-storage-compression-write.patch` and is a no-op in other editions.
+Registers the Deckhouse feature gates of kube-apiserver (Beta, default `false`) in all editions, so that `--feature-gates` with them does not stop kube-apiserver from starting. The gates act in editions with the patches from `ee/images/kubernetes/kubernetes/patches` and are a no-op in other editions:
 
-The patch is carried on 1.33 (`034`), 1.34 (`035`), 1.35 (`034`), 1.36 (`032`) and 1.37 (`030`).
+- `D8DisableStorageCompression` turns off zstd write compression of `*/102-apiserver-storage-compression-write.patch`.
+- `D8DisableBlobWatchCache` turns off the blob watch cache of `*/103-apiserver-blob-watch-cache.patch`.
+
+The patch is carried on 1.35+. On 1.33 and 1.34 it is named `apiserver-storage-compression-feature-gate.patch` and registers only `D8DisableStorageCompression`.
 
 ### cbor-decode-limits.patch (1.33-1.35)
 

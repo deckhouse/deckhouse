@@ -1,35 +1,47 @@
 diff --git a/pkg/features/kube_features.go b/pkg/features/kube_features.go
-index 11d33108527..cdd11f420b4 100644
+index 51b9d62521f..aecaabebd83 100644
 --- a/pkg/features/kube_features.go
 +++ b/pkg/features/kube_features.go
-@@ -2027,6 +2027,10 @@ var defaultVersionedKubernetesFeatureGates = map[featuregate.Feature]featuregate
+@@ -2238,6 +2238,14 @@ var defaultVersionedKubernetesFeatureGates = map[featuregate.Feature]featuregate
  		{Version: version.MustParse("1.33"), Default: false, PreRelease: featuregate.Beta},
  	},
  
++	genericfeatures.D8DisableBlobWatchCache: {
++		{Version: version.MustParse("1.35"), Default: false, PreRelease: featuregate.Beta},
++	},
++
 +	genericfeatures.D8DisableStorageCompression: {
 +		{Version: version.MustParse("1.33"), Default: false, PreRelease: featuregate.Beta},
 +	},
 +
  	genericfeatures.DeclarativeValidation: {
  		{Version: version.MustParse("1.33"), Default: true, PreRelease: featuregate.Beta},
- 	},
-@@ -2530,6 +2534,8 @@ var defaultKubernetesFeatureGateDependencies = map[featuregate.Feature][]feature
+ 		{Version: version.MustParse("1.36"), Default: true, PreRelease: featuregate.GA, LockToDefault: true}, // GA and LockToDefault in 1.36, remove in 1.39
+@@ -2784,6 +2792,10 @@ var defaultKubernetesFeatureGateDependencies = map[featuregate.Feature][]feature
  
  	genericfeatures.ConstrainedImpersonation: {},
  
++	genericfeatures.D8DisableBlobWatchCache: {},
++
 +	genericfeatures.D8DisableStorageCompression: {},
 +
  	genericfeatures.DeclarativeValidation: {},
  
- 	genericfeatures.DeclarativeValidationTakeover: {genericfeatures.DeclarativeValidation},
+ 	genericfeatures.DeclarativeValidationBeta:     {genericfeatures.DeclarativeValidation},
 diff --git a/staging/src/k8s.io/apiserver/pkg/features/kube_features.go b/staging/src/k8s.io/apiserver/pkg/features/kube_features.go
-index 3c9a799a587..b65498ba739 100644
+index dbe776e8af4..918bed619b9 100644
 --- a/staging/src/k8s.io/apiserver/pkg/features/kube_features.go
 +++ b/staging/src/k8s.io/apiserver/pkg/features/kube_features.go
-@@ -121,6 +121,11 @@ const (
+@@ -121,6 +121,17 @@ const (
  	// Enables coordinated leader election in the API server
  	CoordinatedLeaderElection featuregate.Feature = "CoordinatedLeaderElection"
  
++	// owner: Deckhouse
++	//
++	// Turns off the Deckhouse patches that keep the objects of the watch cache as encoded bytes:
++	// kube-apiserver goes back to the upstream watch cache.
++	D8DisableBlobWatchCache featuregate.Feature = "D8DisableBlobWatchCache"
++
 +	// owner: @team-deckhouse-kubernetes
 +	//
 +	// Disables zstd compression of object values written to etcd by kube-apiserver.
@@ -38,14 +50,18 @@ index 3c9a799a587..b65498ba739 100644
  	// owner: @jpbetz @aaron-prindle @yongruilin
  	// kep: http://kep.k8s.io/5073
  	// beta: v1.33
-@@ -381,6 +386,10 @@ var defaultVersionedKubernetesFeatureGates = map[featuregate.Feature]featuregate
+@@ -407,6 +418,14 @@ var defaultVersionedKubernetesFeatureGates = map[featuregate.Feature]featuregate
  		{Version: version.MustParse("1.33"), Default: false, PreRelease: featuregate.Beta},
  	},
  
++	D8DisableBlobWatchCache: {
++		{Version: version.MustParse("1.35"), Default: false, PreRelease: featuregate.Beta},
++	},
++
 +	D8DisableStorageCompression: {
 +		{Version: version.MustParse("1.33"), Default: false, PreRelease: featuregate.Beta},
 +	},
 +
  	DeclarativeValidation: {
  		{Version: version.MustParse("1.33"), Default: true, PreRelease: featuregate.Beta},
- 	},
+ 		{Version: version.MustParse("1.36"), Default: true, PreRelease: featuregate.GA, LockToDefault: true}, // GA and LockToDefault in 1.36, remove in 1.39

@@ -141,6 +141,7 @@
     - ContainerStopSignals
     - CRDObservedGenerationTracking
     - CrossNamespaceVolumeDataSource
+    - D8DisableBlobWatchCache
     - D8DisableStorageCompression
     - HPAScaleToZero
     - MutablePodResourcesForSuspendedJobs
@@ -185,6 +186,7 @@
     - ContainerStopSignals
     - CRDObservedGenerationTracking
     - CrossNamespaceVolumeDataSource
+    - D8DisableBlobWatchCache
     - D8DisableStorageCompression
     - HPAScaleToZero
     - MutablePVNodeAffinity
@@ -224,6 +226,7 @@
     - ContainerStopSignals
     - CRDObservedGenerationTracking
     - CrossNamespaceVolumeDataSource
+    - D8DisableBlobWatchCache
     - D8DisableStorageCompression
     - EmptyDirVolumeMode
     - GRPCContainerProbeTLS
