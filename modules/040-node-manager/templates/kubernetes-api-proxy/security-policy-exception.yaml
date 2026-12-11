@@ -1,0 +1,72 @@
+{{- if or (.Values.global.discovery.apiVersions | has "deckhouse.io/v1alpha1/SecurityPolicyException") (.Capabilities.APIVersions.Has "deckhouse.io/v1alpha1/SecurityPolicyException") }}
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: SecurityPolicyException
+metadata:
+  name: kubernetes-api-proxy
+  namespace: kube-system
+  {{- include "helm_lib_module_labels" (list . (dict "app" "kubernetes-api-proxy")) | nindent 2 }}
+spec:
+  securityContext:
+    capabilities:
+      allowedValues:
+        add: [DAC_OVERRIDE, SETGID, SETUID]
+        drop: [ALL]
+      metadata:
+        description: |
+          These capabilities were retained from the earlier nginx-based proxy manifest.
+          Their necessity for the current Go proxy has not been verified.
+    runAsNonRoot:
+      allowedValue: false
+      metadata:
+        description: |
+          The existing static Pod runs as UID 0 while accessing node-owned TLS files
+          and the bootstrap upstream list. A non-root configuration has not been verified.
+    runAsUser:
+      allowedValues:
+        - 0
+      metadata:
+        description: |
+          The current static Pod runs as UID 0 and reads the node-owned client key,
+          certificate, CA and fallback upstream list.
+  network:
+    hostNetwork:
+      allowedValue: true
+      metadata:
+        description: |
+          Node processes connect to the proxy on 127.0.0.1:6445. The proxy must share
+          the host network namespace for that address to refer to the node.
+    hostPorts:
+      - port: 6445
+        protocol: TCP
+        metadata:
+          description: |
+            The node-local API endpoint forwards client connections to a healthy API server.
+      - port: 6480
+        protocol: TCP
+        metadata:
+          description: |
+            Kubelet uses this loopback endpoint for the proxy readiness and liveness probes.
+  volumes:
+    types:
+      allowedValues:
+        - hostPath
+      metadata:
+        description: |
+          Bashible writes the proxy TLS credentials and fallback upstreams on each node.
+          The static Pod reads them before API discovery is available.
+    hostPath:
+      allowedValues:
+        - path: /etc/kubernetes/kubernetes-api-proxy
+          readOnly: true
+          metadata:
+            description: |
+              The proxy reads the CA, client certificate and client key for authenticated
+              API discovery and upstream health checks.
+        - path: /etc/kubernetes/kubernetes-api-proxy/upstreams.json
+          readOnly: false
+          metadata:
+            description: |
+              Bashible seeds this file with API server addresses. The proxy reads it before
+              API discovery and writes discovered addresses for future restarts.
+{{- end }}

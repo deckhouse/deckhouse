@@ -17,6 +17,7 @@ limitations under the License.
 package v2
 
 import (
+	"context"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
@@ -27,9 +28,18 @@ import (
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	k8stesting "k8s.io/client-go/testing"
 	"sigs.k8s.io/yaml"
 
+	"github.com/deckhouse/deckhouse/go_lib/dependency"
 	registry_const "github.com/deckhouse/deckhouse/go_lib/registry/const"
+	bashible_model "github.com/deckhouse/deckhouse/go_lib/registry/models/bashible"
 	registrypki "github.com/deckhouse/deckhouse/go_lib/registry/pki"
 	"github.com/deckhouse/deckhouse/modules/038-registry/hooks/v2/pki"
 	. "github.com/deckhouse/deckhouse/testing/hooks"
@@ -327,4 +337,209 @@ func strictPKCS8(key string) error {
 	}
 	_, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	return err
+}
+
+var _ = Describe("Modules :: registry :: hooks :: registry proxy exception ::", func() {
+	f := HookExecutionConfigInit(`{"registry":{"internal":{"v2":{"enabled":false}}}}`, `{}`)
+	f.RegisterCRD("deckhouse.io", "v1", "NodeGroup", false)
+	f.RegisterCRD("deckhouse.io", "v1alpha1", "RegistryConfig", false)
+	f.RegisterCRD("deckhouse.io", "v1alpha1", "SecurityPolicyException", true)
+
+	const existingException = `
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: SecurityPolicyException
+metadata:
+  name: registry-proxy
+  namespace: kube-system
+`
+	const engineNode = `
+---
+apiVersion: deckhouse.io/v1
+kind: NodeGroup
+metadata:
+  name: engine
+spec:
+  systemType: DeckhouseEngine
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: engine-0
+  labels:
+    node.deckhouse.io/group: engine
+`
+	const mirrorPod = `
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: registry-proxy-node-1
+  namespace: kube-system
+  labels:
+    component: registry-proxy
+    tier: control-plane
+  ownerReferences:
+    - apiVersion: v1
+      kind: Node
+      name: node-1
+      uid: node-1-uid
+      controller: true
+  annotations:
+    kubernetes.io/config.mirror: config-hash
+spec:
+  nodeName: node-1
+`
+	node := func(name, version string) string {
+		return fmt.Sprintf(`
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: %s
+  labels:
+    node.deckhouse.io/group: workers
+  annotations:
+    registry.deckhouse.io/version: %q
+`, name, version)
+	}
+	secret := func(config, annotations string) string {
+		return fmt.Sprintf(`
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: registry-bashible-config
+  namespace: d8-system
+  %s
+data:
+  config: %s
+`, annotations, base64.StdEncoding.EncodeToString([]byte(config)))
+	}
+	reconcile := func(state string, want bool) {
+		f.BindingContexts.Set(f.KubeStateSet(state))
+		f.RunHook()
+		Expect(f).To(ExecuteSuccessfully())
+		Expect(f.ValuesGet("registry.internal.registryProxyException").Bool()).To(Equal(want))
+	}
+
+	It("retains the exception until both node versions and mirror pods have converged", func() {
+		withEndpoints := secret("mode: Unmanaged\nversion: legacy\nproxyEndpoints: ['192.0.2.1:5001']\n", "")
+		withoutEndpoints := secret("mode: Managed\nversion: agent\nproxyEndpoints: []\n", "")
+		reconcile(withEndpoints+node("node-1", "legacy"), true)
+
+		// The Helm resource exists by the time the Secret is replaced. A stale
+		// node must hold it even when there is no mirror Pod to list.
+		reconcile(withoutEndpoints+existingException+node("node-0", "agent")+node("node-1", "legacy"), true)
+		reconcile(withoutEndpoints+existingException+node("node-0", "agent")+node("node-1", "agent")+mirrorPod, true)
+		reconcile(withoutEndpoints+existingException+node("node-0", "agent")+node("node-1", "agent")+engineNode, false)
+	})
+
+	It("creates the first exception for a mirror pod when the Secret has already been cleared", func() {
+		reconcile(secret("version: agent\nproxyEndpoints: []\n", "")+node("node-1", "agent")+mirrorPod, true)
+	})
+
+	It("creates the first exception for a mirror pod when the Secret is already gone", func() {
+		reconcile(node("node-1", "unknown")+mirrorPod, true)
+		reconcile(node("node-1", "unknown"), false)
+	})
+
+	It("keeps the exception for a mirror pod on an unmanaged node only while the pod exists", func() {
+		const unmanagedNode = `
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: node-1
+  annotations:
+    registry.deckhouse.io/version: legacy
+`
+		reconcile(unmanagedNode+mirrorPod, true)
+		reconcile(unmanagedNode+existingException, false)
+	})
+
+	It("keeps bootstrap demand across a Secret replacement before Helm creates the exception", func() {
+		reconcile(secret("version: bundle\nproxyEndpoints: ['192.0.2.1:5001']\n", "")+node("node-1", "bundle"), true)
+		reconcile(secret("version: agent\n", "")+node("node-1", "bundle"), true)
+		reconcile(secret("version: agent\n", "")+node("node-1", "agent"), false)
+	})
+
+	It("ignores ordinary pods and mirror pods belonging to a different node", func() {
+		reconcile(strings.Replace(mirrorPod, "kubernetes.io/config.mirror:", "example.com/annotation:", 1), false)
+		reconcile(strings.Replace(mirrorPod, "nodeName: node-1", "nodeName: other", 1), false)
+		reconcile(strings.Replace(mirrorPod, "kind: Node", "kind: ReplicaSet", 1), false)
+	})
+
+	It("keeps an existing exception across fallback or an unreadable Secret", func() {
+		reconcile(existingException+secret("proxyEndpoints: [", "")+node("node-1", "legacy"), true)
+		reconcile(existingException+node("node-1", "legacy"), true)
+		reconcile(existingException+node("node-1", "unknown"), false)
+	})
+
+	It("uses the installer's Local configuration even with the installer mark", func() {
+		config := []byte("mode: Local\nversion: bundle\nproxyEndpoints: ['192.0.2.1:5001']\n")
+		mark := fmt.Sprintf("annotations: {%s: %q}",
+			bashible_model.InstallerMarkAnnotation, bashible_model.InstallerMark(config))
+		reconcile(secret(string(config), mark), true)
+	})
+
+	It("leaves a cluster without proxy endpoints or an existing exception alone", func() {
+		reconcile(secret("mode: Managed\nversion: agent\n", "")+node("node-1", ""), false)
+	})
+})
+
+func TestRegistryProxyDemandBeforeDiscovery(t *testing.T) {
+	// No SPE client is needed to record bootstrap demand. Helm can render it
+	// when discovery reports the kind, even if the proxy inputs do not change.
+	for _, tc := range []struct {
+		name      string
+		snapshots map[string]any
+		desired   *bashible_model.Config
+	}{
+		{name: "planned endpoints before the Secret is written", desired: &bashible_model.Config{ProxyEndpoints: []string{"192.0.2.1:5001"}}},
+		{name: "installer Secret before a mirror pod exists", snapshots: map[string]any{bashibleConfigSnapName: proxyConfig{Endpoints: true}}},
+		{name: "remaining mirror pod after Secret removal", snapshots: map[string]any{proxyMirrorPodsSnapName: "registry-proxy-node-1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input, _ := newHookInput(t, tc.snapshots, nil)
+			needed, err := registryProxyExceptionNeeded(context.Background(), input, nil, tc.desired)
+			require.NoError(t, err)
+			require.True(t, needed)
+		})
+	}
+}
+
+func TestRegistryProxyExceptionLookupDuringRecovery(t *testing.T) {
+	resource := schema.GroupResource{Group: "deckhouse.io", Resource: "securitypolicyexceptions"}
+	for _, tc := range []struct {
+		name      string
+		apiError  error
+		wantError bool
+	}{
+		{"kind not served", apierrors.NewNotFound(resource, proxyName), false},
+		{"kind not discovered", &apimeta.NoResourceMatchError{PartialResource: resource.WithVersion("v1alpha1")}, false},
+		{"temporary API outage", apierrors.NewServiceUnavailable("temporarily unavailable"), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dc := dependency.NewMockedContainer()
+			client, err := dc.GetK8sClient()
+			require.NoError(t, err)
+			dc.K8sClient = client
+			fake := client.Dynamic().(*dynamicfake.FakeDynamicClient)
+			fake.PrependReactor("get", resource.Resource, func(action k8stesting.Action) (bool, runtime.Object, error) {
+				require.Equal(t, "kube-system", action.GetNamespace())
+				require.Equal(t, proxyName, action.(k8stesting.GetAction).GetName())
+				return true, nil, tc.apiError
+			})
+			input, _ := newHookInput(t, map[string]any{proxyNodesSnapName: proxyNode{Group: "workers", Version: "legacy"}}, nil)
+			needed, err := registryProxyExceptionNeeded(context.Background(), input, dc, nil)
+			require.Len(t, fake.Actions(), 1)
+			if tc.wantError {
+				require.ErrorIs(t, err, tc.apiError)
+			} else {
+				require.NoError(t, err)
+			}
+			require.False(t, needed)
+		})
+	}
 }

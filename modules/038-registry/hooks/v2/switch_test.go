@@ -661,9 +661,9 @@ func TestARefusalOutlivesTheStateItWasGivenFor(t *testing.T) {
 		assert.Equal(t, current.SwitchBlockedReason, ops[1].Labels["reason"])
 
 		// The refused values, handed to the hook that would otherwise withdraw the node configuration.
-		nodeInput, _ := newHookInput(t, map[string]any{bashibleConfigSnapName: BashibleConfigSecretName},
+		nodeInput, _ := newHookInput(t, map[string]any{bashibleConfigSnapName: proxyConfig{Endpoints: true, Version: "legacy"}},
 			map[string]any{"internal": map[string]any{"v2": current}})
-		require.NoError(t, handle(context.Background(), nodeInput))
+		require.NoError(t, handle(context.Background(), nodeInput, nil))
 		assert.Emptyf(t, nodeInput.PatchCollector.(*object_patch.PatchCollector).Operations(),
 			"pass %d touched the cluster while the handover was refused", pass+1)
 	}
@@ -671,9 +671,9 @@ func TestARefusalOutlivesTheStateItWasGivenFor(t *testing.T) {
 
 	// The same hook does withdraw it once this implementation is active and manages nothing, which
 	// is what the assertion above guards against reaching.
-	nodeInput, _ := newHookInput(t, map[string]any{bashibleConfigSnapName: BashibleConfigSecretName},
+	nodeInput, _ := newHookInput(t, map[string]any{bashibleConfigSnapName: proxyConfig{Endpoints: true, Version: "legacy"}},
 		map[string]any{"mode": "Unmanaged", "internal": map[string]any{"v2": Values{Enabled: true}}})
-	require.NoError(t, handle(context.Background(), nodeInput))
+	require.NoError(t, handle(context.Background(), nodeInput, nil))
 	ops := nodeInput.PatchCollector.(*object_patch.PatchCollector).Operations()
 	require.Len(t, ops, 1)
 	assert.Contains(t, ops[0].Description(), BashibleConfigSecretName)

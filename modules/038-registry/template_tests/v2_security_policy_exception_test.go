@@ -324,3 +324,37 @@ func expectExceptionMatches(spec corev1.PodSpec, spe securityPolicyException) {
 		Expect(spe.Volumes.Types).To(BeNil(), "an exception for a volume type the pod does not use")
 	}
 }
+
+var _ = Describe("Module :: registry :: helm template :: registry proxy exception", func() {
+	f := SetupHelmConfig(``)
+
+	BeforeEach(func() {
+		f.ValuesSetFromYaml("global", globalValues)
+		f.ValuesSet("global.modulesImages", GetModulesImages())
+		f.ValuesSetFromYaml("registry", v2Enabled)
+		f.ValuesSetFromYaml("global.discovery.apiVersions", `["deckhouse.io/v1alpha1/SecurityPolicyException"]`)
+	})
+
+	render := func(needed, exists bool) {
+		f.ValuesSet("registry.internal.registryProxyException", needed)
+		f.HelmRender()
+		Expect(f.RenderError).ShouldNot(HaveOccurred())
+		Expect(f.KubernetesResource("SecurityPolicyException", "kube-system", "registry-proxy").Exists()).To(Equal(exists))
+	}
+
+	It("omits the exception on a cluster without a proxy", func() { render(false, false) })
+	It("renders a single writable host path when the proxy needs it", func() {
+		render(true, true)
+		spe := f.KubernetesResource("SecurityPolicyException", "kube-system", "registry-proxy")
+		paths := spe.Field("spec.volumes.hostPath.allowedValues").Array()
+		Expect(paths).To(HaveLen(1))
+		Expect(paths[0].Get("path").String()).To(Equal("/etc/kubernetes/registry-proxy"))
+		Expect(paths[0].Get("readOnly").Bool()).To(BeFalse())
+	})
+	It("renders outstanding proxy demand once the optional kind is discovered", func() {
+		f.ValuesSetFromYaml("global.discovery.apiVersions", `[]`)
+		render(true, false)
+		f.ValuesSetFromYaml("global.discovery.apiVersions", `["deckhouse.io/v1alpha1/SecurityPolicyException"]`)
+		render(true, true)
+	})
+})
