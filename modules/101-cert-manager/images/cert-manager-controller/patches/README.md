@@ -78,9 +78,9 @@ The changes of `cmd/acmesolver/go.mod`:
 | `github.com/go-logr/logr` | v1.4.3 | v1.4.4 |
 | `go.opentelemetry.io/otel/trace` | v1.43.0 | v1.47.0 |
 | `go.opentelemetry.io/otel` | v1.43.0 | v1.47.0 |
-| `golang.org/x/net` | v0.55.0 | v0.62.0 |
-| `golang.org/x/sys` | v0.45.0 | v0.49.0 |
-| `golang.org/x/text` | v0.37.0 | v0.43.0 |
+| `golang.org/x/net` | v0.55.0 | v0.64.0 |
+| `golang.org/x/sys` | v0.45.0 | v0.50.0 |
+| `golang.org/x/text` | v0.37.0 | v0.44.0 |
 
 The `go` directive of `cmd/acmesolver/go.mod` is raised from 1.25.0 to 1.26.0: the patched dependencies require it.
 
@@ -94,13 +94,13 @@ The changes of `cmd/cainjector/go.mod`:
 | `go.opentelemetry.io/otel/trace` | v1.43.0 | v1.47.0 |
 | `go.opentelemetry.io/otel` | v1.43.0 | v1.47.0 |
 | `go.yaml.in/yaml/v3` | v3.0.4 | v3.0.5 |
-| `golang.org/x/crypto` | v0.52.0 | v0.58.0 |
-| `golang.org/x/net` | v0.55.0 | v0.62.0 |
+| `golang.org/x/crypto` | v0.52.0 | v0.60.0 |
+| `golang.org/x/net` | v0.55.0 | v0.64.0 |
 | `golang.org/x/oauth2` | v0.35.0 | v0.36.0 |
-| `golang.org/x/sync` | v0.20.0 | v0.24.0 |
-| `golang.org/x/sys` | v0.45.0 | v0.49.0 |
-| `golang.org/x/term` | v0.43.0 | v0.47.0 |
-| `golang.org/x/text` | v0.37.0 | v0.43.0 |
+| `golang.org/x/sync` | v0.20.0 | v0.25.0 |
+| `golang.org/x/sys` | v0.45.0 | v0.50.0 |
+| `golang.org/x/term` | v0.43.0 | v0.48.0 |
+| `golang.org/x/text` | v0.37.0 | v0.44.0 |
 
 The `go` directive of `cmd/cainjector/go.mod` is raised from 1.25.0 to 1.26.0: the patched dependencies require it.
 
@@ -124,15 +124,15 @@ The changes of `cmd/controller/go.mod`:
 | `go.opentelemetry.io/otel` | v1.43.0 | v1.47.0 |
 | `go.opentelemetry.io/proto/otlp` | v1.7.0 | v1.11.0 |
 | `go.yaml.in/yaml/v3` | v3.0.4 | v3.0.5 |
-| `golang.org/x/crypto` | v0.52.0 | v0.58.0 |
-| `golang.org/x/mod` | v0.35.0 | v0.41.0 |
-| `golang.org/x/net` | v0.55.0 | v0.62.0 |
+| `golang.org/x/crypto` | v0.52.0 | v0.60.0 |
+| `golang.org/x/mod` | v0.35.0 | v0.42.0 |
+| `golang.org/x/net` | v0.55.0 | v0.64.0 |
 | `golang.org/x/oauth2` | v0.35.0 | v0.36.0 |
-| `golang.org/x/sync` | v0.20.0 | v0.24.0 |
-| `golang.org/x/sys` | v0.45.0 | v0.49.0 |
-| `golang.org/x/term` | v0.43.0 | v0.47.0 |
-| `golang.org/x/text` | v0.37.0 | v0.43.0 |
-| `golang.org/x/tools` | v0.44.0 | v0.51.0 |
+| `golang.org/x/sync` | v0.20.0 | v0.25.0 |
+| `golang.org/x/sys` | v0.45.0 | v0.50.0 |
+| `golang.org/x/term` | v0.43.0 | v0.48.0 |
+| `golang.org/x/text` | v0.37.0 | v0.44.0 |
+| `golang.org/x/tools` | v0.44.0 | v0.52.0 |
 | `google.golang.org/genproto/googleapis/api` | v0.0.0-20260128011058-8636f8732409 | v0.0.0-20260803160001-6ac0973c030d |
 | `google.golang.org/genproto/googleapis/rpc` | v0.0.0-20260319201613-d00831a3d3e7 | v0.0.0-20260803160001-6ac0973c030d |
 | `google.golang.org/grpc` | v1.79.3 | v1.83.2 |
@@ -159,13 +159,13 @@ The changes of `cmd/webhook/go.mod`:
 | `go.opentelemetry.io/otel` | v1.43.0 | v1.47.0 |
 | `go.opentelemetry.io/proto/otlp` | v1.7.0 | v1.11.0 |
 | `go.yaml.in/yaml/v3` | v3.0.4 | v3.0.5 |
-| `golang.org/x/crypto` | v0.52.0 | v0.58.0 |
-| `golang.org/x/net` | v0.55.0 | v0.62.0 |
+| `golang.org/x/crypto` | v0.52.0 | v0.60.0 |
+| `golang.org/x/net` | v0.55.0 | v0.64.0 |
 | `golang.org/x/oauth2` | v0.35.0 | v0.36.0 |
-| `golang.org/x/sync` | v0.20.0 | v0.24.0 |
-| `golang.org/x/sys` | v0.45.0 | v0.49.0 |
-| `golang.org/x/term` | v0.43.0 | v0.47.0 |
-| `golang.org/x/text` | v0.37.0 | v0.43.0 |
+| `golang.org/x/sync` | v0.20.0 | v0.25.0 |
+| `golang.org/x/sys` | v0.45.0 | v0.50.0 |
+| `golang.org/x/term` | v0.43.0 | v0.48.0 |
+| `golang.org/x/text` | v0.37.0 | v0.44.0 |
 | `google.golang.org/genproto/googleapis/api` | v0.0.0-20260128011058-8636f8732409 | v0.0.0-20260803160001-6ac0973c030d |
 | `google.golang.org/genproto/googleapis/rpc` | v0.0.0-20260319201613-d00831a3d3e7 | v0.0.0-20260803160001-6ac0973c030d |
 | `google.golang.org/grpc` | v1.79.3 | v1.83.2 |
