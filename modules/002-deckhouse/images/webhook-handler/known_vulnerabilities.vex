@@ -2,7 +2,7 @@
   "@context": "https://openvex.dev/ns/v0.2.0",
   "@id": "https://openvex.dev/docs/public/vex-5a4509a04e8128126aee080324a6b663a7748bf44b58a9a4b9c74d4801844f53",
   "author": "Deckhouse <contact@deckhouse.io>",
-  "version": 24,
+  "version": 25,
   "statements": [
     {
       "vulnerability": {
@@ -2284,8 +2284,65 @@
       "justification": "vulnerable_code_not_present",
       "impact_statement": "В поставляемом Linux-бинарнике promtool отсутствуют HTML-renderer и функции Render/childTextNodesAreLiteral из golang.org/x/net/html. В таблице функций бинарника нет функций пакета golang.org/x/net/html. Webhook вызывает promtool с фиксированными аргументами check rules для проверки YAML и PromQL; уязвимый HTML-код не включён.",
       "timestamp": "2026-10-29T09:36:06Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-92542"
+      },
+      "products": [
+        {
+          "@id": "pkg:golang/github.com/prometheus/prometheus",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/github.com/docker/docker@v28.0.0+incompatible"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "Валидатор CustomPrometheusRules вызывает promtool check rules для локального файла правил. При проверке YAML и PromQL promtool не запускает Docker Engine и не настраивает шифрование overlay-сетей Swarm.",
+      "timestamp": "2026-12-07T10:22:05Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-128085"
+      },
+      "products": [
+        {
+          "@id": "pkg:golang/github.com/prometheus/prometheus",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/go.opentelemetry.io/otel/trace@v1.43.0"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "Валидатор CustomPrometheusRules вызывает promtool check rules для локального файла правил. Проверка YAML, PromQL и шаблонов не передаёт поля правил в атрибуты трассировки OpenTelemetry, к которым применяется уязвимое ограничение длины.",
+      "timestamp": "2026-12-07T10:22:05Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-97054"
+      },
+      "products": [
+        {
+          "@id": "pkg:golang/github.com/prometheus/prometheus",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/stdlib@v1.25.14"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "Валидатор CustomPrometheusRules передаёт promtool check rules локальный файл правил. При таком вызове promtool не принимает HTTP-запросы и не запускает серверный обработчик net/http с ограничением размера тела запроса.",
+      "timestamp": "2026-12-07T10:22:05Z"
     }
   ],
   "timestamp": "2026-02-16T12:00:00Z",
-  "last_updated": "2026-10-29T09:36:06Z"
+  "last_updated": "2026-12-07T10:22:05Z"
 }
