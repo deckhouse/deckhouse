@@ -119,7 +119,7 @@ status:
   approved: false
   phase: Deployed
   pullDuration: 0s
-  transitionTime: "2024-05-03T20:55:49Z"
+  transitionTime: "2019-10-17T15:33:00Z"
 ---
 apiVersion: deckhouse.io/v1alpha1
 kind: Module

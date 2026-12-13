@@ -1270,17 +1270,12 @@ func (r *reconciler) runReleaseDeploy(ctx context.Context, release *v1alpha1.Mod
 		return fmt.Errorf("update with retry: %w", err)
 	}
 
-	err = ctrlutils.UpdateStatusWithRetry(ctx, r.client, release, func() error {
-		release.Status.Phase = v1alpha1.ModuleReleasePhaseDeployed
-		release.Status.Message = ""
-
-		// release.Status.Size = downloadStatistic.Size
-		// release.Status.PullDuration = metav1.Duration{Duration: downloadStatistic.PullDuration}
-
-		return nil
-	}, ctrlutils.WithRetryOnConflictBackoff(backoff))
+	err = r.updateReleaseStatus(ctx, release, &v1alpha1.ModuleReleaseStatus{
+		Phase:   v1alpha1.ModuleReleasePhaseDeployed,
+		Message: "",
+	})
 	if err != nil {
-		return fmt.Errorf("update status with retry: %w", err)
+		return fmt.Errorf("update release status: %w", err)
 	}
 
 	return nil
