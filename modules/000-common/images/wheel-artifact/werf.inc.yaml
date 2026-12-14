@@ -1,17 +1,7 @@
-{{- $commit := "4bdb42e07f8f590b43ea58183ef75da779b5b813" }}
 ---
 image: {{ $.ModuleName }}/{{ $.ImageName }}
 final: false
-fromImage: common/src-artifact
-secrets:
-  - id: CI_JOB_TOKEN
-    env: CI_JOB_TOKEN
+from: {{ index $.Images "builder/distroless" }}
 shell:
   install:
-  - mkdir /wheels
-  - cd /wheels
-  - git init .
-  - git remote add origin https://gitlab-ci-token:$(cat /run/secrets/CI_JOB_TOKEN)@{{ env "CI_SERVER_HOST" }}/deckhouse/container-base/dist/python-modules/wheels
-  - git fetch origin {{ $commit }}
-  - git checkout {{ $commit }}
-  - rm -rf /wheels/.git
+  - pm install python-wheel
