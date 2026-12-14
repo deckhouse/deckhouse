@@ -385,7 +385,8 @@ func (s *Service) Upgrade(ctx context.Context, namespace string, pkg Package, ap
 	}
 
 	trackingOptions := common.TrackingOptions{
-		NoPodLogs: true,
+		NoPodLogs:            true,
+		NoProgressTablePrint: true,
 	}
 
 	if app, ok := pkg.(application); ok {
