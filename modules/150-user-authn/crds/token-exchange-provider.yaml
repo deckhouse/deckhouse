@@ -23,6 +23,9 @@ spec:
         - name: Issuer
           type: string
           jsonPath: .spec.issuer
+        - name: IssuerNames
+          type: string
+          jsonPath: .spec.identity.issuerNames
         - name: Ready
           type: string
           jsonPath: .status.conditions[?(@.type=="Ready")].status
@@ -52,6 +55,15 @@ spec:
             spec:
               type: object
               required: ['issuer', 'keys', 'audiences', 'identity', 'clients']
+              x-kubernetes-validations:
+                # A group without a prefix is allowed only from the closed list of allowedIdentities.groups: Dex keeps
+                # only the listed groups. The rule sits on spec because it reads both identity and allowedIdentities.
+                - rule: >-
+                    !has(self.identity.groups) || self.identity.groups.all(g, has(g.prefix))
+                    || (has(self.identity.issuerNames) && has(self.allowedIdentities)
+                    && has(self.allowedIdentities.groups) && size(self.allowedIdentities.groups) > 0)
+                  fieldPath: .identity.groups
+                  message: "A prefix is required in every group unless issuerNames is Trusted and allowedIdentities.groups is not empty. A group without a prefix can only be one of the listed groups."
               properties:
                 issuer:
                   type: string
@@ -161,16 +173,56 @@ spec:
                   required: ['username']
                   description: |
                     How the subject of a token is named in the cluster. The Kubernetes API server takes the user name from the email, so the email is the user name unless `email` is set.
+
+                    Every prefix ends with a colon, such as `ci:`. By default, every mapped name requires a prefix. With `issuerNames: Trusted`, the user name and email use their claim values directly. A group requires a prefix when `allowedIdentities.groups` is empty.
+                  x-kubernetes-validations:
+                    # The prefix rules of username and email depend on issuerNames, so they sit here and not on the
+                    # fields. The format of a prefix that is set, the empty string included, is checked here too for
+                    # them, and on the items of groups for the groups.
+                    - rule: "has(self.issuerNames) || (has(self.username.prefix) && size(self.username.prefix) > 1 && self.username.prefix.endsWith(':'))"
+                      fieldPath: .username
+                      message: "A prefix is required and ends with a colon, such as ci:. It sets the subjects of the provider apart from people and from the subjects of other providers; the colon keeps tep-a: and tep-ab: from running into each other."
+                    - rule: "has(self.issuerNames) || !has(self.email) || (has(self.email.prefix) && size(self.email.prefix) > 1 && self.email.prefix.endsWith(':'))"
+                      fieldPath: .email
+                      message: "A prefix is required and ends with a colon, such as ci:. It sets the subjects of the provider apart from people and from the subjects of other providers; the colon keeps tep-a: and tep-ab: from running into each other."
+                    - rule: "!has(self.issuerNames) || !has(self.username.prefix)"
+                      fieldPath: .username
+                      message: "The user name takes no prefix when issuerNames is Trusted. The provider gives the names of the issuer as they are."
+                    - rule: "!has(self.issuerNames) || !has(self.email) || !has(self.email.prefix)"
+                      fieldPath: .email
+                      message: "The email takes no prefix when issuerNames is Trusted. The provider gives the names of the issuer as they are."
+                    # Dex checks email_verified, which vouches only for the email claim, so in trusted mode the name in
+                    # the cluster must come from that claim: the email when set, otherwise the user name.
+                    - rule: "!has(self.issuerNames) || (has(self.email) ? self.email.claim == 'email' : self.username.claim == 'email')"
+                      fieldPath: .username
+                      message: "When issuerNames is Trusted, the user name in the cluster comes from the email claim. Set identity.email.claim, or identity.username.claim if identity.email is not set, to email. Dex checks email_verified, which vouches for the email claim only."
+                    # A transition rule on identity, which is required, and not on the optional field: a rule on the
+                    # field runs only when the old and the new object both have it, so adding or removing it would pass.
+                    # Rules with oldSelf are never ratcheted.
+                    - rule: "has(self.issuerNames) == has(oldSelf.issuerNames) && (!has(self.issuerNames) || self.issuerNames == oldSelf.issuerNames)"
+                      fieldPath: .issuerNames
+                      message: "issuerNames cannot be added, changed or removed after the TokenExchangeProvider is created. Create a new TokenExchangeProvider instead."
                   properties:
+                    issuerNames:
+                      type: string
+                      enum: ['Trusted']
+                      description: |
+                        How the provider takes the names of the subjects from the issuer.
+
+                        With `Trusted`, the user name and the email are the values of their claims without a prefix, such as `jane@example.com`. The user name in the cluster must come from the `email` claim. Set `email.claim` to `email`, or `username.claim` if `email` is not set. A group may go without a prefix only if `allowedIdentities.groups` is not empty.
+
+                        By default, the provider adds a prefix to every mapped name.
+
+                        The parameter cannot be added or removed after the object is created.
+
+                        > **Warning.** Such a provider can give the names of the local users and of the users who sign in through DexProvider objects. If the `user-authz` module is enabled, creating such a provider or changing its `spec` requires the SuperAdmin assignment range. The checks that Dex makes for it are described in [Keeping the names of a trusted issuer](usage.html#keeping-the-names-of-a-trusted-issuer).
                     username:
                       type: object
                       required: ['claim']
-                      description: User name of the subject, made of `prefix` and the value of the string claim `claim`. The prefix is required and ends with a colon.
+                      description: User name of the subject, made of `prefix` and the value of the string claim `claim`.
                       x-kubernetes-validations:
                         - rule: "!has(self.prefix) || !self.prefix.startsWith('system:')"
                           message: "A prefix must not start with system:."
-                        - rule: "has(self.prefix) && size(self.prefix) > 1 && self.prefix.endsWith(':')"
-                          message: "A prefix is required and ends with a colon, such as ci:. It sets the subjects of the provider apart from people and from the subjects of other providers; the colon keeps tep-a: and tep-ab: from running into each other."
                       properties:
                         claim:
                           type: string
@@ -178,16 +230,14 @@ spec:
                           description: Name of the string claim whose value follows the prefix.
                         prefix:
                           type: string
-                          description: Prefix added to the value of the claim. It is required and ends with a colon, such as `ci:`.
+                          description: Prefix added to the value of the claim.
                     email:
                       type: object
                       required: ['claim']
-                      description: Email of the subject, made of `prefix` and the value of the string claim `claim`. The prefix is required and ends with a colon.
+                      description: Email of the subject, made of `prefix` and the value of the string claim `claim`.
                       x-kubernetes-validations:
                         - rule: "!has(self.prefix) || !self.prefix.startsWith('system:')"
                           message: "A prefix must not start with system:."
-                        - rule: "has(self.prefix) && size(self.prefix) > 1 && self.prefix.endsWith(':')"
-                          message: "A prefix is required and ends with a colon, such as ci:. It sets the subjects of the provider apart from people and from the subjects of other providers; the colon keeps tep-a: and tep-ab: from running into each other."
                       properties:
                         claim:
                           type: string
@@ -195,21 +245,22 @@ spec:
                           description: Name of the string claim whose value follows the prefix.
                         prefix:
                           type: string
-                          description: Prefix added to the value of the claim. It is required and ends with a colon, such as `ci:`.
+                          description: Prefix added to the value of the claim.
                     groups:
                       type: array
                       description: |
                         Groups of the subject, taken from string or list claims.
 
-                        With `trimPrefix`, values that do not start with it are dropped, and it is removed from the others. Then `prefix` is added to every remaining value. It is required and ends with a colon.
+                        With `trimPrefix`, values that do not start with it are dropped, and it is removed from the others. Then `prefix` is added to every remaining value.
                       items:
                         type: object
                         required: ['claim']
                         x-kubernetes-validations:
                           - rule: "!has(self.prefix) || !self.prefix.startsWith('system:')"
                             message: "A prefix must not start with system:."
-                          - rule: "has(self.prefix) && size(self.prefix) > 1 && self.prefix.endsWith(':')"
-                            message: "A prefix is required and ends with a colon, such as ci:. It sets the subjects of the provider apart from people and from the subjects of other providers; the colon keeps tep-a: and tep-ab: from running into each other."
+                          # Whether the prefix is required depends on spec, see the rule there.
+                          - rule: "!has(self.prefix) || (size(self.prefix) > 1 && self.prefix.endsWith(':'))"
+                            message: "A group prefix contains a name and ends with a colon."
                         properties:
                           claim:
                             type: string
@@ -220,7 +271,7 @@ spec:
                             description: Prefix that group values must start with. It is removed from them, and values without it are dropped.
                           prefix:
                             type: string
-                            description: Prefix added to every group. It is required and ends with a colon, such as `ci:`.
+                            description: Prefix added to every group.
                 allowedIdentities:
                   type: object
                   description: |
