@@ -2232,6 +2232,107 @@ the same user, so each successful request produces a separate event.
 **Depends on:** 260 (sign-in attributes), 365 (password grant refusals), 420
 (token exchange), 430 (token-exchange metrics).
 
+### 470-token-exchange-trusted-identity.patch
+
+**Zone:** a token-exchange connector that names its users without a prefix,
+as their issuer names them (a TokenExchangeProvider with
+`identity.issuerNames: Trusted`, for Deckhouse Commander), and the connector of
+every token-exchange token. The names of such a connector are the names of the
+users of the cluster's own providers, so the connector takes only what can be
+one of them, and a lock of the user in Dex holds for it too.
+
+- config of the `tokenexchange` connector (420): `trustedIdentity`
+  (`username.claim`, optional `email.claim`, `groups[]` with `claim`,
+  `trimPrefix` and `prefix`, as in `identity`) maps the claims without a
+  prefix; `foreignPrefixes` lists the name prefixes of the other
+  token-exchange providers. Exactly one of `identity.username.claim` and
+  `trustedIdentity` is set, else the connector does not open; with
+  `trustedIdentity` the rest of `identity` is not used. An empty element of
+  `foreignPrefixes` does not open either. A Dex without this patch reads such
+  a config as one without `identity.username.claim` and refuses to open it
+  (`TestOpenRefusesConfigWithoutUsernameClaim` pins that rule), so a new
+  user-authn controller next to an old Dex pod gets 503 for the exchange (440),
+  not names without a prefix and without the checks below;
+- names without a prefix come only through `trustedIdentity`: a connector
+  without it does not open when `identity.username.prefix`,
+  `identity.email.prefix` (with `email` set) or the `prefix` of any group is
+  empty. The schema of a TokenExchangeProvider requires them all, so no valid
+  provider changes; a user-authn controller that does not know trusted
+  providers writes the mapping of one into `identity` with empty prefixes, and
+  its connector stays closed (503) instead of naming users without the checks
+  below;
+- the name of a trusted mapping comes from the `email` claim
+  (`trustedIdentity.email.claim`, or `trustedIdentity.username.claim` without
+  it), else the connector does not open: `email_verified` speaks of that claim
+  only (OpenID Connect Core 1.0, section 5.1), and a name from another claim
+  (`preferred_username`) is whatever the user put there;
+- the trusted mapping refuses a subject token whose `email_verified` is not the
+  boolean `true` or the string `"true"`, and a name (the email: `email`, or
+  `username` without it) without `@` or with `:` (`ErrSubjectRefused`). The
+  grant answers `access_denied` (HTTP 401) and logs at WARN, as the allow-lists
+  log theirs, `token exchange denied by access filter`, reason `not_allowed`,
+  rule `trusted_identity`, with the cause in `err`;
+- `allowlist.Apply` refuses a user of a token-exchange connector whose email
+  starts with one of its `foreignPrefixes` (rule `foreign_prefix`, after
+  `reserved_prefix` of 420), and one with such a group among those the
+  connector's `allowedGroups` keep (after the lists of the connector): a group
+  the closed list of a trusted provider drops never reaches a token, so a
+  provider created with its prefix refuses nobody for it. The reserved
+  prefixes keep refusing before any list. The prefixes compare
+  case-sensitively, as the API server compares names. A config that does not
+  parse fails the request (HTTP 500) instead of passing it;
+- the token-exchange grant through a connector with `trustedIdentity` refuses
+  a user whose email, compared case-insensitively, is locked on any
+  `UserIdentity` (the local user and the users of every provider), as the lock
+  of the pair is refused: `access_denied`, HTTP 429, or 403 for the lock of an
+  administrator; logged at WARN `token request for locked account`, reason
+  `account_locked`, with `lock: email`. The log messages are those the
+  security events of `templates/security-events.yaml` already map. Storage has
+  no lookup by email, so the grant keeps an index of the locks in force by
+  email (`useridentity.EmailLocks`) from one list of all identities, for 10
+  seconds per pod: no request at rest, one LIST of `useridentities` per Dex
+  pod per 10 seconds while such exchanges come, and a lock set or lifted
+  reaches them within that time. A failed list fails the exchanges of the
+  next second (HTTP 500) before the storage is asked again; so does one
+  `UserIdentity` that the storage cannot read, which fails the whole list, and
+  the error, logged at ERROR `failed to read the user identity`, names the
+  object. The kubernetes storage lists the identities in pages of 500
+  (upstream: one request). The locks the v2.44-based dex kept on `Password` and
+  `OfflineSessions` and the controller has not copied yet
+  (`storage/kubernetes/transitional.go`) are not in the list;
+- every token the token-exchange grant issues through a `tokenexchange`
+  connector carries `federated_claims` (`connector_id`, `user_id`), as with
+  the `federated:id` scope, whether the client asked for it or not: the API
+  server maps `connector_id` to the extra `user-authn.deckhouse.io/dex-provider`
+  (`modules/040-control-plane-manager/templates/_authentication_configuration.tpl`),
+  which user-authz revokes the tokens of a deleted provider by, and which tells
+  the tokens of a provider without a prefix from the users of the same name.
+  This applies to every TokenExchangeProvider, not only to trusted ones.
+- Tests: `connector/tokenexchange` (`TestOpenTrustedIdentity`,
+  `TestOpenRefusesConfigWithoutUsernameClaim`, `TestTokenIdentityTrusted`),
+  `TestOpenValidation` (names without a prefix),
+  `server/allowlist/foreign_test.go`, `server/useridentity/emaillocks_test.go`,
+  `storage/kubernetes/useridentity_list_test.go`,
+  `server/server_grant_tokenexchange_connector_test.go`
+  (`TestTokenExchangeTrustedConnector`, among others a locally locked
+  `petya@corp` refused through a trusted connector,
+  `TestTokenExchangeTrustedConnectorClosedGroups`,
+  `TestTokenExchangeConnectorIDClaim`).
+
+**Consumer in Deckhouse:** `TokenExchangeProvider` with
+`identity.issuerNames: Trusted` (the user-authn controller writes
+`trustedIdentity` and `foreignPrefixes`); the extra
+`user-authn.deckhouse.io/dex-provider` of the API server for every
+TokenExchangeProvider.
+
+**Upstream status:** Deckhouse only.
+
+**Depends on:** 420 (the connector, the grant through it, `reservedNameUsed`;
+its tests and those of 430 get prefixes on their mappings), 200
+(`allowlist.Apply`), 100, 210 and 230 (`UserIdentity`, its kubernetes storage
+and its lock), 260 (sign-in log), 435 (the groups `Apply` compares). Numbered after 460, outside the 2xx
+login zone, because it builds on 420; applied before 998.
+
 ### 998-fix-cve.patch
 
 **Zone:** dependency bumps only: the modules that the Dex tag pins at a version

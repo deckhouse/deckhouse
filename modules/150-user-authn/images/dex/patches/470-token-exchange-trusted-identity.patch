@@ -1,0 +1,1880 @@
+diff --git a/connector/tokenexchange/tokenexchange.go b/connector/tokenexchange/tokenexchange.go
+index b4dcfaa3..ffb1e698 100644
+--- a/connector/tokenexchange/tokenexchange.go
++++ b/connector/tokenexchange/tokenexchange.go
+@@ -7,6 +7,12 @@
+ // verify against keys pinned in the config instead of the issuer's discovery
+ // (Kubernetes service account issuers of different clusters share one URL),
+ // requires claim values, and names the subject with prefixes. It has no login.
++//
++// A trusted mapping (Config.TrustedIdentity) names the subject without a
++// prefix, as the issuer names it: the users of the cluster's own identity
++// providers, whom Deckhouse Commander signs in for the cluster. Such names are
++// taken only as verified emails, and the server refuses those that belong to
++// another provider or are locked in Dex.
+ package tokenexchange
+ 
+ import (
+@@ -56,6 +62,10 @@ const discoveryRetry = 10 * time.Second
+ // maxDiscoveryBytes bounds the discovery document read into memory.
+ const maxDiscoveryBytes = 1 << 20
+ 
++// ErrSubjectRefused wraps the refusal of a subject token whose claims a
++// trusted mapping does not take: the issuer answered, the user is not admitted.
++var ErrSubjectRefused = errors.New("tokenexchange: subject refused")
++
+ // defaultSubjectTokenMaxLifetime is the limit of Config.SubjectTokenMaxLifetime
+ // when the config sets none.
+ const defaultSubjectTokenMaxLifetime = 24 * time.Hour
+@@ -92,8 +102,21 @@ type Config struct {
+ 	// minus iat, or exp minus now for a token without iat. A Go duration; the
+ 	// default is 24h.
+ 	SubjectTokenMaxLifetime string `json:"subjectTokenMaxLifetime"`
+-	// Identity maps the claims of a subject token to the identity.
++	// Identity maps the claims of a subject token to the identity. With
++	// TrustedIdentity it has no username and is not used.
+ 	Identity IdentityMapping `json:"identity"`
++	// TrustedIdentity maps the claims of a subject token to names without a
++	// prefix (Deckhouse: a TokenExchangeProvider with identity.issuerNames:
++	// Trusted). Exactly one of it and Identity.Username.Claim is set. A Dex
++	// that does not know the field reads such a config as one without
++	// identity.username.claim and does not open the connector, so a connector
++	// of a trusted provider never runs without the checks of this mapping.
++	TrustedIdentity *TrustedIdentityMapping `json:"trustedIdentity,omitempty"`
++	// ForeignPrefixes are the name prefixes of the other token-exchange
++	// providers of the cluster: an email or a group of this connector must not
++	// start with one of them (server/allowlist). Only the user-authn controller
++	// writes them, for a connector with TrustedIdentity.
++	ForeignPrefixes []string `json:"foreignPrefixes,omitempty"`
+ 	// ReservedPrefixes are the prefixes of the names this connector gives
+ 	// under a reserved name prefix: such a name must start with one of them
+ 	// (server/allowlist). Only the user-authn controller writes them.
+@@ -145,6 +168,26 @@ type IdentityMapping struct {
+ 	Groups []GroupMapping `json:"groups"`
+ }
+ 
++// TrustedIdentityMapping names the subject of a token as the issuer names it.
++// The email (Email, or Username without it) comes from the email claim, which
++// the issuer must have verified (the email_verified claim), and contains '@'
++// and no ':'.
++type TrustedIdentityMapping struct {
++	// Username is required. Its value also becomes the email when Email is
++	// not set.
++	Username TrustedClaim `json:"username"`
++	// Email is optional.
++	Email *TrustedClaim `json:"email"`
++	// Groups are collected from every mapping in turn, as in IdentityMapping;
++	// a prefix is optional.
++	Groups []GroupMapping `json:"groups"`
++}
++
++// TrustedClaim takes a string claim as it is.
++type TrustedClaim struct {
++	Claim string `json:"claim"`
++}
++
+ // ClaimMapping takes a string claim and prepends Prefix.
+ type ClaimMapping struct {
+ 	Claim  string `json:"claim"`
+@@ -260,8 +303,8 @@ func (c *Config) validate() error {
+ 	if len(c.Clients) == 0 {
+ 		return errors.New("at least one client is required")
+ 	}
+-	if c.Identity.Username.Claim == "" {
+-		return errors.New("identity.username.claim is required")
++	if (c.Identity.Username.Claim != "") == (c.TrustedIdentity != nil) {
++		return errors.New("exactly one of identity.username.claim and trustedIdentity is required")
+ 	}
+ 	if c.Identity.Email != nil && c.Identity.Email.Claim == "" {
+ 		return errors.New("identity.email.claim is required when identity.email is set")
+@@ -271,6 +314,66 @@ func (c *Config) validate() error {
+ 			return fmt.Errorf("identity.groups[%d]: claim is required", i)
+ 		}
+ 	}
++	if c.TrustedIdentity != nil {
++		if err := c.TrustedIdentity.validate(); err != nil {
++			return err
++		}
++	} else if err := c.Identity.requirePrefixes(); err != nil {
++		return err
++	}
++	for i, p := range c.ForeignPrefixes {
++		// An empty prefix would refuse every name.
++		if p == "" {
++			return fmt.Errorf("foreignPrefixes[%d] is empty", i)
++		}
++	}
++	return nil
++}
++
++// requirePrefixes refuses a mapping that gives a name without a prefix: such
++// names come only through TrustedIdentity, with its checks. A user-authn
++// controller that does not know trusted providers writes the mapping of one
++// into Identity with empty prefixes, and its connector must not open.
++func (m *IdentityMapping) requirePrefixes() error {
++	if m.Username.Prefix == "" {
++		return errors.New("identity.username.prefix is required: names without a prefix come only through trustedIdentity")
++	}
++	if m.Email != nil && m.Email.Prefix == "" {
++		return errors.New("identity.email.prefix is required: names without a prefix come only through trustedIdentity")
++	}
++	for i, g := range m.Groups {
++		if g.Prefix == "" {
++			return fmt.Errorf("identity.groups[%d].prefix is required: names without a prefix come only through trustedIdentity", i)
++		}
++	}
++	return nil
++}
++
++// emailClaim is the claim that names the user of a trusted mapping in the
++// cluster: the email, or the user name without it.
++const emailClaim = "email"
++
++func (m *TrustedIdentityMapping) validate() error {
++	if m.Username.Claim == "" {
++		return errors.New("trustedIdentity.username.claim is required")
++	}
++	if m.Email != nil && m.Email.Claim == "" {
++		return errors.New("trustedIdentity.email.claim is required when trustedIdentity.email is set")
++	}
++	// email_verified speaks of the email claim only (OIDC Core, section 5.1);
++	// a name from another claim is whatever the user put there.
++	nameClaim := m.Username.Claim
++	if m.Email != nil {
++		nameClaim = m.Email.Claim
++	}
++	if nameClaim != emailClaim {
++		return fmt.Errorf("trustedIdentity: the name must come from the email claim, not %q: email_verified vouches for it only", nameClaim)
++	}
++	for i, g := range m.Groups {
++		if g.Claim == "" {
++			return fmt.Errorf("trustedIdentity.groups[%d]: claim is required", i)
++		}
++	}
+ 	return nil
+ }
+ 
+@@ -360,6 +463,13 @@ type tokenExchangeConnector struct {
+ // Close implements connector.Connector; the connector holds nothing to free.
+ func (c *tokenExchangeConnector) Close() error { return nil }
+ 
++// IsTrusted reports whether the connector names its users without a prefix
++// (Config.TrustedIdentity): the server then refuses a user whose email is
++// locked on any identity in Dex.
++func (c *tokenExchangeConnector) IsTrusted() bool {
++	return c.config.TrustedIdentity != nil
++}
++
+ // AllowsClient reports whether the client may exchange through the connector.
+ func (c *tokenExchangeConnector) AllowsClient(clientID string) bool {
+ 	return slices.Contains(c.config.Clients, clientID)
+@@ -397,6 +507,9 @@ func (c *tokenExchangeConnector) TokenIdentity(ctx context.Context, subjectToken
+ 		}
+ 	}
+ 
++	if c.config.TrustedIdentity != nil {
++		return mapTrustedIdentity(claims, *c.config.TrustedIdentity)
++	}
+ 	return mapIdentity(claims, c.config.Identity)
+ }
+ 
+@@ -616,6 +729,61 @@ func mapIdentity(claims map[string]any, m IdentityMapping) (connector.Identity,
+ 	}, nil
+ }
+ 
++// mapTrustedIdentity maps claims with a trusted mapping. The issuer must have
++// verified the email, which becomes the user name in the cluster, and the name
++// must look like an email: it contains '@' and no ':', the separator of the
++// prefixes of the other providers and of the system: names.
++func mapTrustedIdentity(claims map[string]any, m TrustedIdentityMapping) (connector.Identity, error) {
++	if !emailVerified(claims["email_verified"]) {
++		return connector.Identity{}, fmt.Errorf("%w: the email_verified claim is %s, not true",
++			ErrSubjectRefused, describeClaim(claims["email_verified"]))
++	}
++
++	mapping := IdentityMapping{
++		Username: ClaimMapping{Claim: m.Username.Claim},
++		Groups:   m.Groups,
++	}
++	if m.Email != nil {
++		mapping.Email = &ClaimMapping{Claim: m.Email.Claim}
++	}
++	identity, err := mapIdentity(claims, mapping)
++	if err != nil {
++		return connector.Identity{}, err
++	}
++
++	switch {
++	case !strings.Contains(identity.Email, "@"):
++		return connector.Identity{}, fmt.Errorf("%w: the name %q has no '@'", ErrSubjectRefused, identity.Email)
++	case strings.Contains(identity.Email, ":"):
++		return connector.Identity{}, fmt.Errorf("%w: the name %q contains ':'", ErrSubjectRefused, identity.Email)
++	}
++	return identity, nil
++}
++
++// emailVerified reports whether an email_verified claim says true: the boolean
++// true or the string "true", which some issuers send.
++func emailVerified(value any) bool {
++	switch v := value.(type) {
++	case bool:
++		return v
++	case string:
++		return v == "true"
++	}
++	return false
++}
++
++// describeClaim prints a claim value for a refusal: its JSON, or "missing".
++func describeClaim(value any) string {
++	if value == nil {
++		return "missing"
++	}
++	data, err := json.Marshal(value)
++	if err != nil {
++		return fmt.Sprintf("%T", value)
++	}
++	return string(data)
++}
++
+ func mapClaim(claims map[string]any, m ClaimMapping) (string, error) {
+ 	value, ok := claims[m.Claim].(string)
+ 	if !ok || value == "" {
+diff --git a/connector/tokenexchange/tokenexchange_test.go b/connector/tokenexchange/tokenexchange_test.go
+index 2a964e30..f316bf2e 100644
+--- a/connector/tokenexchange/tokenexchange_test.go
++++ b/connector/tokenexchange/tokenexchange_test.go
+@@ -239,7 +239,7 @@ func TestTokenIdentityDiscovery(t *testing.T) {
+ 		Audiences: []Audience{{Exact: "https://dex.example.com"}},
+ 		Identity: IdentityMapping{
+ 			Username: ClaimMapping{Claim: "sub", Prefix: "ci:"},
+-			Email:    &ClaimMapping{Claim: "user_email"},
++			Email:    &ClaimMapping{Claim: "user_email", Prefix: "ci:"},
+ 			Groups:   []GroupMapping{{Claim: "groups", Prefix: "ci:"}},
+ 		},
+ 		Clients: []string{"ci"},
+@@ -258,7 +258,7 @@ func TestTokenIdentityDiscovery(t *testing.T) {
+ 		identity, err := conn.TokenIdentity(t.Context(), subjectTokenTypeIDToken, key.sign(t, claims))
+ 		require.NoError(t, err)
+ 		require.Equal(t, "ci:project_path:platform/app:ref_type:branch:ref:main", identity.Username)
+-		require.Equal(t, "jane@example.com", identity.Email)
++		require.Equal(t, "ci:jane@example.com", identity.Email)
+ 		require.Equal(t, []string{"ci:deploy", "ci:dev"}, identity.Groups)
+ 	}
+ 	require.EqualValues(t, 1, discoveryCalls.Load(), "a successful discovery is kept")
+@@ -397,7 +397,7 @@ func TestTokenIdentityDiscoveryRetries(t *testing.T) {
+ 		Issuer:    srv.URL,
+ 		Keys:      Keys{Discovery: &Discovery{CAData: ca}},
+ 		Audiences: []Audience{{Exact: "dex"}},
+-		Identity:  IdentityMapping{Username: ClaimMapping{Claim: "sub"}},
++		Identity:  IdentityMapping{Username: ClaimMapping{Claim: "sub", Prefix: "ci:"}},
+ 		Clients:   []string{"ci"},
+ 	})
+ 	token := key.sign(t, map[string]any{"iss": srv.URL, "sub": "x", "aud": "dex", "exp": time.Now().Add(time.Minute).Unix()})
+@@ -438,7 +438,7 @@ func TestTokenIdentityDiscoveryOnce(t *testing.T) {
+ 		Issuer:    srv.URL,
+ 		Keys:      Keys{Discovery: &Discovery{CAData: ca}},
+ 		Audiences: []Audience{{Exact: "dex"}},
+-		Identity:  IdentityMapping{Username: ClaimMapping{Claim: "sub"}},
++		Identity:  IdentityMapping{Username: ClaimMapping{Claim: "sub", Prefix: "ci:"}},
+ 		Clients:   []string{"ci"},
+ 	})
+ 
+@@ -472,7 +472,7 @@ func TestOpenValidation(t *testing.T) {
+ 			Issuer:    saIssuer,
+ 			Keys:      Keys{JWKS: key.publicJWKS()},
+ 			Audiences: []Audience{{Exact: "a"}},
+-			Identity:  IdentityMapping{Username: ClaimMapping{Claim: "sub"}},
++			Identity:  IdentityMapping{Username: ClaimMapping{Claim: "sub", Prefix: "ci:"}},
+ 			Clients:   []string{"ci"},
+ 		}
+ 	}
+@@ -493,6 +493,15 @@ func TestOpenValidation(t *testing.T) {
+ 		{name: "no clients", mutate: func(c *Config) { c.Clients = nil }, errText: "client is required"},
+ 		{name: "no username claim", mutate: func(c *Config) { c.Identity.Username.Claim = "" }, errText: "identity.username.claim"},
+ 		{name: "group without claim", mutate: func(c *Config) { c.Identity.Groups = []GroupMapping{{Prefix: "x"}} }, errText: "identity.groups[0]"},
++		{name: "user name without a prefix", mutate: func(c *Config) { c.Identity.Username.Prefix = "" }, errText: "identity.username.prefix"},
++		{name: "email without a prefix", mutate: func(c *Config) { c.Identity.Email = &ClaimMapping{Claim: "email"} }, errText: "identity.email.prefix"},
++		{
++			name: "second group without a prefix",
++			mutate: func(c *Config) {
++				c.Identity.Groups = []GroupMapping{{Claim: "groups", Prefix: "ci:"}, {Claim: "roles"}}
++			},
++			errText: "identity.groups[1].prefix",
++		},
+ 		{name: "discovery over plain http", mutate: func(c *Config) {
+ 			c.Keys = Keys{Discovery: &Discovery{URL: "http://issuer.example.com/.well-known/openid-configuration"}}
+ 		}, errText: "is not an https URL"},
+@@ -540,8 +549,8 @@ func FuzzTokenIdentity(f *testing.F) {
+ 		Keys:      Keys{JWKS: s.publicJWKS()},
+ 		Audiences: []Audience{{Prefix: "a"}},
+ 		Identity: IdentityMapping{
+-			Username: ClaimMapping{Claim: "sub"},
+-			Groups:   []GroupMapping{{Claim: "aud", TrimPrefix: "a"}},
++			Username: ClaimMapping{Claim: "sub", Prefix: "fuzz:"},
++			Groups:   []GroupMapping{{Claim: "aud", TrimPrefix: "a", Prefix: "fuzz:"}},
+ 		},
+ 		Clients: []string{"fuzz"},
+ 	}).Open("fuzz", slog.New(slog.DiscardHandler))
+@@ -563,7 +572,7 @@ func TestAllowsClient(t *testing.T) {
+ 		Issuer:    saIssuer,
+ 		Keys:      Keys{JWKS: newSigner(t, "k").publicJWKS()},
+ 		Audiences: []Audience{{Exact: "a"}},
+-		Identity:  IdentityMapping{Username: ClaimMapping{Claim: "sub"}},
++		Identity:  IdentityMapping{Username: ClaimMapping{Claim: "sub", Prefix: "ci:"}},
+ 		Clients:   []string{"dex-client-receiver@d8-peering"},
+ 	}).Open("tep-test", slog.New(slog.DiscardHandler))
+ 	require.NoError(t, err)
+@@ -580,7 +589,7 @@ func TestTokenIdentityDiscoveryPanic(t *testing.T) {
+ 		Issuer:    "https://issuer.example.com",
+ 		Keys:      Keys{Discovery: &Discovery{}},
+ 		Audiences: []Audience{{Exact: "dex"}},
+-		Identity:  IdentityMapping{Username: ClaimMapping{Claim: "sub"}},
++		Identity:  IdentityMapping{Username: ClaimMapping{Claim: "sub", Prefix: "ci:"}},
+ 		Clients:   []string{"ci"},
+ 	})
+ 	c := conn.(*tokenExchangeConnector)
+@@ -630,7 +639,7 @@ func TestTokenIdentityKeysOverHTTPSOnly(t *testing.T) {
+ 				Issuer:    srv.URL,
+ 				Keys:      Keys{Discovery: &Discovery{CAData: ca}},
+ 				Audiences: []Audience{{Exact: "dex"}},
+-				Identity:  IdentityMapping{Username: ClaimMapping{Claim: "sub"}},
++				Identity:  IdentityMapping{Username: ClaimMapping{Claim: "sub", Prefix: "ci:"}},
+ 				Clients:   []string{"ci"},
+ 			})
+ 			token := key.sign(t, map[string]any{"iss": srv.URL, "sub": "x", "aud": "dex", "exp": time.Now().Add(time.Minute).Unix()})
+@@ -639,3 +648,291 @@ func TestTokenIdentityKeysOverHTTPSOnly(t *testing.T) {
+ 		})
+ 	}
+ }
++
++// commanderIssuer is the issuer of the subject tokens in the tests of a
++// trusted mapping.
++const commanderIssuer = "https://commander.example.com"
++
++// trustedConfig is the config the user-authn controller writes for a
++// TokenExchangeProvider with identity.issuerNames: Trusted: identity without
++// username, the mapping in trustedIdentity, the prefixes of the other
++// providers in foreignPrefixes. It is decoded from JSON, as Dex reads a
++// connector from storage; mutate changes the JSON object first.
++func trustedConfig(t *testing.T, jwks *jose.JSONWebKeySet, mutate func(raw map[string]any)) Config {
++	t.Helper()
++	raw := map[string]any{
++		"issuer":    commanderIssuer,
++		"keys":      map[string]any{"jwks": jwks},
++		"audiences": []any{map[string]any{"exact": "commander"}},
++		"identity":  map[string]any{},
++		"trustedIdentity": map[string]any{
++			"username": map[string]any{"claim": "email"},
++			"groups":   []any{map[string]any{"claim": "groups"}},
++		},
++		"foreignPrefixes": []any{"ci:", "peering:peer:moscow:"},
++		"clients":         []any{"commander"},
++	}
++	if mutate != nil {
++		mutate(raw)
++	}
++	data, err := json.Marshal(raw)
++	require.NoError(t, err)
++	var c Config
++	require.NoError(t, json.Unmarshal(data, &c))
++	return c
++}
++
++func trustedIdentityOf(raw map[string]any) map[string]any {
++	ti, _ := raw["trustedIdentity"].(map[string]any)
++	return ti
++}
++
++func TestOpenTrustedIdentity(t *testing.T) {
++	key := newSigner(t, "k")
++
++	tests := []struct {
++		name    string
++		mutate  func(raw map[string]any)
++		errText string
++	}{
++		{name: "trusted mapping alone"},
++		{
++			name: "identity copied from the spec without username",
++			mutate: func(raw map[string]any) {
++				raw["identity"] = map[string]any{
++					"email":  map[string]any{"claim": "email"},
++					"groups": []any{map[string]any{"claim": "groups"}},
++				}
++			},
++		},
++		{name: "no foreign prefixes", mutate: func(raw map[string]any) { delete(raw, "foreignPrefixes") }},
++		{name: "empty foreign prefixes", mutate: func(raw map[string]any) { raw["foreignPrefixes"] = []any{} }},
++		{
++			name: "trusted email and a prefixed trusted group",
++			mutate: func(raw map[string]any) {
++				ti := trustedIdentityOf(raw)
++				ti["username"] = map[string]any{"claim": "preferred_username"}
++				ti["email"] = map[string]any{"claim": "email"}
++				ti["groups"] = []any{map[string]any{"claim": "groups", "trimPrefix": "corp/", "prefix": "commander:"}}
++			},
++		},
++		{
++			// email_verified speaks of the email claim only (OIDC Core 5.1): a
++			// name from another claim is whatever the user typed there.
++			name: "name from a claim other than email",
++			mutate: func(raw map[string]any) {
++				trustedIdentityOf(raw)["username"] = map[string]any{"claim": "preferred_username"}
++			},
++			errText: "the name must come from the email claim",
++		},
++		{
++			name:    "trusted email from a claim other than email",
++			mutate:  func(raw map[string]any) { trustedIdentityOf(raw)["email"] = map[string]any{"claim": "mail"} },
++			errText: "the name must come from the email claim",
++		},
++		{
++			// What a user-authn controller without issuerNames writes for a
++			// trusted provider: the mapping in identity, with no prefix.
++			name: "identity without prefixes from an old controller",
++			mutate: func(raw map[string]any) {
++				delete(raw, "trustedIdentity")
++				delete(raw, "foreignPrefixes")
++				raw["identity"] = map[string]any{
++					"username": map[string]any{"claim": "email"},
++					"groups":   []any{map[string]any{"claim": "groups"}},
++				}
++			},
++			errText: "identity.username.prefix",
++		},
++		{
++			name: "username claim and trusted mapping both set",
++			mutate: func(raw map[string]any) {
++				raw["identity"] = map[string]any{"username": map[string]any{"claim": "sub", "prefix": "ci:"}}
++			},
++			errText: "exactly one of identity.username.claim and trustedIdentity",
++		},
++		{
++			name:    "neither username claim nor trusted mapping",
++			mutate:  func(raw map[string]any) { delete(raw, "trustedIdentity") },
++			errText: "exactly one of identity.username.claim and trustedIdentity",
++		},
++		{
++			name:    "trusted mapping without username claim",
++			mutate:  func(raw map[string]any) { trustedIdentityOf(raw)["username"] = map[string]any{} },
++			errText: "trustedIdentity.username.claim",
++		},
++		{
++			name:    "trusted email without claim",
++			mutate:  func(raw map[string]any) { trustedIdentityOf(raw)["email"] = map[string]any{} },
++			errText: "trustedIdentity.email.claim",
++		},
++		{
++			name:    "trusted group without claim",
++			mutate:  func(raw map[string]any) { trustedIdentityOf(raw)["groups"] = []any{map[string]any{"prefix": "x:"}} },
++			errText: "trustedIdentity.groups[0]",
++		},
++		{
++			name:    "empty foreign prefix",
++			mutate:  func(raw map[string]any) { raw["foreignPrefixes"] = []any{"ci:", ""} },
++			errText: "foreignPrefixes[1]",
++		},
++	}
++	for _, tc := range tests {
++		t.Run(tc.name, func(t *testing.T) {
++			c := trustedConfig(t, key.publicJWKS(), tc.mutate)
++			_, err := c.Open("tep-test", slog.New(slog.DiscardHandler))
++			if tc.errText == "" {
++				require.NoError(t, err)
++				return
++			}
++			require.ErrorContains(t, err, tc.errText)
++		})
++	}
++}
++
++// A Dex that does not know trustedIdentity reads the config of a trusted
++// provider as one without identity.username.claim and refuses to open it: a
++// new user-authn controller next to an old Dex pod gets 503 for the exchange,
++// not names without a prefix and without the checks of the trusted mapping.
++// The test pins that rule of validate, which the marker relies on.
++func TestOpenRefusesConfigWithoutUsernameClaim(t *testing.T) {
++	key := newSigner(t, "k")
++	c := trustedConfig(t, key.publicJWKS(), func(raw map[string]any) {
++		// What a Dex without the fields decodes.
++		delete(raw, "trustedIdentity")
++		delete(raw, "foreignPrefixes")
++	})
++	_, err := c.Open("tep-test", slog.New(slog.DiscardHandler))
++	require.ErrorContains(t, err, "identity.username.claim")
++}
++
++func TestTokenIdentityTrusted(t *testing.T) {
++	key := newSigner(t, "k")
++
++	claims := func(mutate func(c map[string]any)) map[string]any {
++		now := time.Now()
++		c := map[string]any{
++			"iss":            commanderIssuer,
++			"sub":            "commander-user-1",
++			"aud":            "commander",
++			"iat":            now.Unix(),
++			"exp":            now.Add(10 * time.Minute).Unix(),
++			"email":          "petya@corp",
++			"email_verified": true,
++			"groups":         []any{"admins", "ci-viewers"},
++		}
++		if mutate != nil {
++			mutate(c)
++		}
++		return c
++	}
++	set := func(name string, value any) func(c map[string]any) {
++		return func(c map[string]any) { c[name] = value }
++	}
++	petya := connector.Identity{
++		UserID:            "commander-user-1",
++		Username:          "petya@corp",
++		PreferredUsername: "petya@corp",
++		Email:             "petya@corp",
++		EmailVerified:     true,
++		Groups:            []string{"admins", "ci-viewers"},
++	}
++	separateEmail := func(raw map[string]any) {
++		ti := trustedIdentityOf(raw)
++		ti["username"] = map[string]any{"claim": "preferred_username"}
++		ti["email"] = map[string]any{"claim": "email"}
++	}
++
++	tests := []struct {
++		name    string
++		config  func(raw map[string]any)
++		claims  map[string]any
++		want    connector.Identity
++		errText string
++	}{
++		{name: "email_verified true", claims: claims(nil), want: petya},
++		{name: `email_verified "true"`, claims: claims(set("email_verified", "true")), want: petya},
++		{
++			name:    "email_verified missing",
++			claims:  claims(func(c map[string]any) { delete(c, "email_verified") }),
++			errText: "email_verified",
++		},
++		{name: "email_verified false", claims: claims(set("email_verified", false)), errText: "email_verified"},
++		{name: `email_verified "false"`, claims: claims(set("email_verified", "false")), errText: "email_verified"},
++		{name: `email_verified "TRUE"`, claims: claims(set("email_verified", "TRUE")), errText: "email_verified"},
++		{name: "email_verified 1", claims: claims(set("email_verified", 1)), errText: "email_verified"},
++		{name: "name without @", claims: claims(set("email", "petya")), errText: "'@'"},
++		{name: "name with a colon", claims: claims(set("email", "ci:petya@corp")), errText: "':'"},
++		{name: "name with a colon after @", claims: claims(set("email", "petya@corp:8443")), errText: "':'"},
++		{name: "full-width at sign", claims: claims(set("email", "petya＠corp")), errText: "'@'"},
++		{
++			name:   "uppercase name is kept as it is",
++			claims: claims(set("email", "Petya@Corp.Example")),
++			want: connector.Identity{
++				UserID: "commander-user-1", Username: "Petya@Corp.Example", PreferredUsername: "Petya@Corp.Example",
++				Email: "Petya@Corp.Example", EmailVerified: true, Groups: []string{"admins", "ci-viewers"},
++			},
++		},
++		{
++			name:   "no groups",
++			claims: claims(func(c map[string]any) { delete(c, "groups") }),
++			want: connector.Identity{
++				UserID: "commander-user-1", Username: "petya@corp", PreferredUsername: "petya@corp",
++				Email: "petya@corp", EmailVerified: true,
++			},
++		},
++		{
++			name:   "separate email claim names the user",
++			config: separateEmail,
++			claims: claims(set("preferred_username", "petya")),
++			want: connector.Identity{
++				UserID: "commander-user-1", Username: "petya", PreferredUsername: "petya",
++				Email: "petya@corp", EmailVerified: true, Groups: []string{"admins", "ci-viewers"},
++			},
++		},
++		{
++			name:   "separate email claim with a colon",
++			config: separateEmail,
++			claims: claims(func(c map[string]any) {
++				c["preferred_username"] = "petya@corp"
++				c["email"] = "ci:petya@corp"
++			}),
++			errText: "':'",
++		},
++		{
++			name: "prefixed trusted group",
++			config: func(raw map[string]any) {
++				trustedIdentityOf(raw)["groups"] = []any{map[string]any{"claim": "groups", "prefix": "commander:"}}
++			},
++			claims: claims(nil),
++			want: connector.Identity{
++				UserID: "commander-user-1", Username: "petya@corp", PreferredUsername: "petya@corp",
++				Email: "petya@corp", EmailVerified: true, Groups: []string{"commander:admins", "commander:ci-viewers"},
++			},
++		},
++		{
++			name: "the identity mapping copied from the spec is not used",
++			config: func(raw map[string]any) {
++				raw["identity"] = map[string]any{
++					"email":  map[string]any{"claim": "sub", "prefix": "ci:"},
++					"groups": []any{map[string]any{"claim": "groups", "prefix": "ci:"}},
++				}
++			},
++			claims: claims(nil),
++			want:   petya,
++		},
++	}
++	for _, tc := range tests {
++		t.Run(tc.name, func(t *testing.T) {
++			conn := open(t, trustedConfig(t, key.publicJWKS(), tc.config))
++			identity, err := conn.TokenIdentity(t.Context(), subjectTokenTypeIDToken, key.sign(t, tc.claims))
++			if tc.errText != "" {
++				require.ErrorContains(t, err, tc.errText)
++				require.ErrorContains(t, err, "subject refused")
++				return
++			}
++			require.NoError(t, err)
++			require.Equal(t, tc.want, identity)
++		})
++	}
++}
+diff --git a/server/allowlist/allowlist.go b/server/allowlist/allowlist.go
+index 8dc44478..f31fa3f5 100644
+--- a/server/allowlist/allowlist.go
++++ b/server/allowlist/allowlist.go
+@@ -36,6 +36,10 @@ const (
+ 	// ReservedPrefix refuses a user whose email or group starts with a reserved
+ 	// prefix that the connector does not own (reserved.go).
+ 	ReservedPrefix Rule = "reserved_prefix"
++	// ForeignPrefix refuses a user of a token-exchange connector whose email, or
++	// a group the connector's allowedGroups keep, starts with a prefix of another
++	// token-exchange provider (foreign.go).
++	ForeignPrefix Rule = "foreign_prefix"
+ )
+ 
+ // NotAllowedError refuses a user that an allow-list does not admit.
+@@ -89,7 +93,7 @@ func Apply(ctx context.Context, s storage.Storage, client storage.Client, connec
+ 			e.AllowedGroups = client.AllowedGroups
+ 		case ConnectorGroups:
+ 			e.AllowedGroups = conn.AllowedGroups
+-		case ClientEmails, ConnectorEmails, ConnectorNotFound, ReservedPrefix:
++		case ClientEmails, ConnectorEmails, ConnectorNotFound, ReservedPrefix, ForeignPrefix:
+ 			return e
+ 		}
+ 		e.UserGroups = slices.Clone(userGroups)
+@@ -111,11 +115,23 @@ func Apply(ctx context.Context, s storage.Storage, client storage.Client, connec
+ 	if reservedNameUsed(conn, claims.Email, userGroups) != "" {
+ 		return refuse(ReservedPrefix, conn)
+ 	}
++	foreign, err := foreignPrefixes(conn)
++	if err != nil {
++		return err
++	}
++	if foreignNameUsed(foreign, claims.Email) != "" {
++		return refuse(ForeignPrefix, conn)
++	}
+ 
+ 	admitted, rule = admitByConnector(conn, claims.Email, admitted)
+ 	if rule != "" {
+ 		return refuse(rule, conn)
+ 	}
++	// The groups after the connector's list: a closed list of a trusted
++	// provider drops the groups of other providers before they reach a token.
++	if foreignNameUsed(foreign, connectorGroups(conn, userGroups)...) != "" {
++		return refuse(ForeignPrefix, conn)
++	}
+ 
+ 	claims.Groups = admitted
+ 	return nil
+diff --git a/server/allowlist/foreign.go b/server/allowlist/foreign.go
+new file mode 100644
+index 00000000..0047eac9
+--- /dev/null
++++ b/server/allowlist/foreign.go
+@@ -0,0 +1,56 @@
++package allowlist
++
++import (
++	"encoding/json"
++	"fmt"
++	"strings"
++
++	"github.com/dexidp/dex/connector/tokenexchange"
++	"github.com/dexidp/dex/pkg/groups"
++	"github.com/dexidp/dex/storage"
++)
++
++// foreignPrefixes returns the foreign prefixes of a connector: the name
++// prefixes of the other token-exchange providers, which a token-exchange
++// connector with a trusted mapping names its users without, so nothing in the
++// names keeps it from asserting theirs (ci:deploy, gitlab-ci:...). The
++// user-authn controller writes them into its config.
++//
++// Only a token-exchange connector has them. A config that does not parse is an
++// error, not a connector without them: the check must not pass by default.
++func foreignPrefixes(conn storage.Connector) ([]string, error) {
++	if conn.Type != tokenexchange.Type {
++		return nil, nil
++	}
++	var config struct {
++		ForeignPrefixes []string `json:"foreignPrefixes"`
++	}
++	if err := json.Unmarshal(conn.Config, &config); err != nil {
++		return nil, fmt.Errorf("read the foreign prefixes of connector %q: %w", conn.ID, err)
++	}
++	return config.ForeignPrefixes, nil
++}
++
++// foreignNameUsed returns the first of prefixes that one of names starts
++// with, or "". The prefixes compare case-sensitively, as the API server
++// compares names.
++func foreignNameUsed(prefixes []string, names ...string) string {
++	for _, name := range names {
++		for _, prefix := range prefixes {
++			if prefix != "" && strings.HasPrefix(name, prefix) {
++				return prefix
++			}
++		}
++	}
++	return ""
++}
++
++// connectorGroups returns the groups of a user that the connector's
++// allowedGroups keep, the groups the connector can give a token: a group the
++// list drops is not asserted, so a foreign prefix on it refuses nobody.
++func connectorGroups(conn storage.Connector, userGroups []string) []string {
++	if len(conn.AllowedGroups) == 0 {
++		return userGroups
++	}
++	return groups.Filter(userGroups, conn.AllowedGroups)
++}
+diff --git a/server/allowlist/foreign_test.go b/server/allowlist/foreign_test.go
+new file mode 100644
+index 00000000..a16f44a2
+--- /dev/null
++++ b/server/allowlist/foreign_test.go
+@@ -0,0 +1,161 @@
++package allowlist
++
++import (
++	"errors"
++	"log/slog"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/dexidp/dex/connector/tokenexchange"
++	"github.com/dexidp/dex/storage"
++	"github.com/dexidp/dex/storage/memory"
++)
++
++// foreignPrefixRule is ForeignPrefix, spelled out so that the test also runs
++// on the code before the rule existed.
++const foreignPrefixRule = Rule("foreign_prefix")
++
++func TestApplyForeignPrefixes(t *testing.T) {
++	SetReservedPrefixes([]string{"system:", "peering:"})
++	t.Cleanup(func() { SetReservedPrefixes(nil) })
++
++	ctx := t.Context()
++	s := memory.New(slog.New(slog.DiscardHandler))
++	trusted := func(id, config string) {
++		require.NoError(t, s.CreateConnector(ctx, storage.Connector{
++			ID: id, Type: tokenexchange.Type, Name: id, Config: []byte(config),
++		}))
++	}
++	trusted("tep-commander", `{"trustedIdentity":{"username":{"claim":"email"}},"foreignPrefixes":["ci:","gitlab-ci:","peering:peer:moscow:"]}`)
++	trusted("tep-alone", `{"trustedIdentity":{"username":{"claim":"email"}},"foreignPrefixes":[]}`)
++	trusted("tep-broken", `{"foreignPrefixes":"ci:"}`)
++	// A trusted provider with a closed list of groups; a SuperAdmin put a group
++	// of another provider on it by mistake.
++	require.NoError(t, s.CreateConnector(ctx, storage.Connector{
++		ID: "tep-closed", Type: tokenexchange.Type, Name: "tep-closed",
++		Config:        []byte(`{"trustedIdentity":{"username":{"claim":"email"}},"foreignPrefixes":["ci:","team:"]}`),
++		AllowedGroups: []string{"admins", "ci:deploy"},
++	}))
++	require.NoError(t, s.CreateConnector(ctx, storage.Connector{
++		// Foreign prefixes are read from token-exchange connectors only.
++		ID: "oidc-foreign", Type: "oidc", Name: "oidc",
++		Config: []byte(`{"foreignPrefixes":["ci:"]}`),
++	}))
++
++	tests := []struct {
++		name        string
++		connectorID string
++		claims      storage.Claims
++		rule        Rule
++		// groups are the groups admitted, when not those of claims.
++		groups []string
++	}{
++		{
++			name:        "names without a prefix pass",
++			connectorID: "tep-commander",
++			claims:      storage.Claims{Email: "petya@corp", Groups: []string{"admins", "ci-viewers"}},
++		},
++		{
++			name:        "group under a foreign prefix",
++			connectorID: "tep-commander",
++			claims:      storage.Claims{Email: "petya@corp", Groups: []string{"admins", "ci:deploy"}},
++			rule:        foreignPrefixRule,
++		},
++		{
++			name:        "group equal to a foreign prefix",
++			connectorID: "tep-commander",
++			claims:      storage.Claims{Email: "petya@corp", Groups: []string{"gitlab-ci:"}},
++			rule:        foreignPrefixRule,
++		},
++		{
++			name:        "email under a foreign prefix",
++			connectorID: "tep-commander",
++			claims:      storage.Claims{Email: "ci:petya@corp"},
++			rule:        foreignPrefixRule,
++		},
++		{
++			name:        "group of a peer is refused by the reserved prefixes first",
++			connectorID: "tep-commander",
++			claims:      storage.Claims{Email: "petya@corp", Groups: []string{"peering:peer:moscow:cap:vm"}},
++			rule:        ReservedPrefix,
++		},
++		{
++			// The API server compares names case-sensitively: CI:deploy is not a
++			// group of the provider with the prefix ci:.
++			name:        "prefixes compare case-sensitively",
++			connectorID: "tep-commander",
++			claims:      storage.Claims{Email: "petya@corp", Groups: []string{"CI:deploy"}},
++		},
++		{
++			name:        "reserved prefix is refused first",
++			connectorID: "tep-commander",
++			claims:      storage.Claims{Email: "petya@corp", Groups: []string{"system:masters", "ci:deploy"}},
++			rule:        ReservedPrefix,
++		},
++		{
++			name:        "no other providers",
++			connectorID: "tep-alone",
++			claims:      storage.Claims{Email: "petya@corp", Groups: []string{"ci:deploy"}},
++		},
++		{
++			// The closed list drops team:dev before it reaches a token: a provider
++			// with the prefix team: must not refuse the user for it.
++			name:        "group under a foreign prefix that the connector's list drops",
++			connectorID: "tep-closed",
++			claims:      storage.Claims{Email: "petya@corp", Groups: []string{"admins", "team:dev"}},
++			groups:      []string{"admins"},
++		},
++		{
++			name:        "group under a foreign prefix that the connector's list keeps",
++			connectorID: "tep-closed",
++			claims:      storage.Claims{Email: "petya@corp", Groups: []string{"admins", "ci:deploy"}},
++			rule:        foreignPrefixRule,
++		},
++		{
++			name:        "email under a foreign prefix with a closed list of groups",
++			connectorID: "tep-closed",
++			claims:      storage.Claims{Email: "team:petya@corp", Groups: []string{"admins"}},
++			rule:        foreignPrefixRule,
++		},
++		{
++			// Reserved prefixes refuse before any list, as for every connector.
++			name:        "reserved group that the connector's list drops",
++			connectorID: "tep-closed",
++			claims:      storage.Claims{Email: "petya@corp", Groups: []string{"admins", "system:masters"}},
++			rule:        ReservedPrefix,
++		},
++		{
++			name:        "foreign prefixes in the config of another connector type are ignored",
++			connectorID: "oidc-foreign",
++			claims:      storage.Claims{Email: "petya@corp", Groups: []string{"ci:deploy"}},
++		},
++	}
++	for _, tc := range tests {
++		t.Run(tc.name, func(t *testing.T) {
++			claims := tc.claims
++			err := Apply(ctx, s, storage.Client{ID: "commander"}, tc.connectorID, &claims)
++			if tc.rule == "" {
++				require.NoError(t, err)
++				want := tc.groups
++				if want == nil {
++					want = tc.claims.Groups
++				}
++				require.Equal(t, want, claims.Groups)
++				return
++			}
++			var notAllowed *NotAllowedError
++			require.True(t, errors.As(err, &notAllowed), "%v", err)
++			require.Equal(t, tc.rule, notAllowed.Rule)
++			require.Equal(t, tc.connectorID, notAllowed.ConnectorID)
++		})
++	}
++
++	t.Run("a config that does not parse fails the request", func(t *testing.T) {
++		claims := storage.Claims{Email: "petya@corp", Groups: []string{"ci:deploy"}}
++		err := Apply(ctx, s, storage.Client{ID: "commander"}, "tep-broken", &claims)
++		require.Error(t, err)
++		var notAllowed *NotAllowedError
++		require.False(t, errors.As(err, &notAllowed), "%v", err)
++	})
++}
+diff --git a/server/grants/lock.go b/server/grants/lock.go
+index 6670e6f5..093a95cb 100644
+--- a/server/grants/lock.go
++++ b/server/grants/lock.go
+@@ -16,21 +16,21 @@ import (
+ // gets access_denied: with HTTP 403 for the lock of an administrator, with HTTP
+ // 429 for an automatic lock after failed password attempts, as from the
+ // v2.44-based Deckhouse dex. lockedMsg is the log message of a locked account, u
+-// the user of the request.
+-func identityError(ctx context.Context, logger *slog.Logger, err error, lockedMsg, connectorID, clientID string, u signinlog.User) *oauth2.Error {
++// the user of the request; extra goes at the end of the line.
++func identityError(ctx context.Context, logger *slog.Logger, err error, lockedMsg, connectorID, clientID string, u signinlog.User, extra ...any) *oauth2.Error {
+ 	var blocked *useridentity.BlockedError
+ 	switch {
+ 	case err == nil:
+ 		return nil
+ 	case errors.As(err, &blocked):
+-		logger.WarnContext(ctx, lockedMsg, append(signinlog.Refused(signinlog.ReasonAccountLocked, connectorID, clientID, u),
+-			"blocked_until", blocked.Until)...)
++		logger.WarnContext(ctx, lockedMsg, append(append(signinlog.Refused(signinlog.ReasonAccountLocked, connectorID, clientID, u),
++			"blocked_until", blocked.Until), extra...)...)
+ 		if blocked.ByAdministrator {
+ 			return &oauth2.Error{Type: oauth2.AccessDenied, Description: "Account locked by an administrator", Status: http.StatusForbidden}
+ 		}
+ 		return &oauth2.Error{Type: oauth2.AccessDenied, Description: "Account locked", Status: http.StatusTooManyRequests}
+ 	default:
+-		logger.ErrorContext(ctx, "failed to read the user identity", signinlog.Failed(err, connectorID, clientID, u)...)
++		logger.ErrorContext(ctx, "failed to read the user identity", append(signinlog.Failed(err, connectorID, clientID, u), extra...)...)
+ 		return &oauth2.Error{Type: oauth2.ServerError, Status: http.StatusInternalServerError}
+ 	}
+ }
+diff --git a/server/grants/tokenexchange.go b/server/grants/tokenexchange.go
+index 640d7a63..8e264ad9 100644
+--- a/server/grants/tokenexchange.go
++++ b/server/grants/tokenexchange.go
+@@ -11,6 +11,7 @@ import (
+ 	"github.com/prometheus/client_golang/prometheus"
+ 
+ 	"github.com/dexidp/dex/connector"
++	"github.com/dexidp/dex/connector/tokenexchange"
+ 	"github.com/dexidp/dex/server/allowlist"
+ 	"github.com/dexidp/dex/server/connectors"
+ 	"github.com/dexidp/dex/server/oauth2"
+@@ -35,6 +36,15 @@ type tokenExchange struct {
+ 	// exchanges counts the exchanges by connector and outcome; nil counts
+ 	// nothing.
+ 	exchanges *prometheus.CounterVec
++	// emailLocks refuses the users of a trusted connector whose email is
++	// locked on any identity (Deckhouse). The zero value is ready.
++	emailLocks useridentity.EmailLocks
++}
++
++// trustedConnector is a token-exchange connector that names its users without
++// a prefix (tokenexchange.Config.TrustedIdentity).
++type trustedConnector interface {
++	IsTrusted() bool
+ }
+ 
+ func (g *tokenExchange) GrantType() string {
+@@ -120,6 +130,15 @@ func (g *tokenExchange) authorize(ctx context.Context, req *Request, client stor
+ 		return nil, &oauth2.Error{Type: oauth2.InvalidGrant, Description: "Connector not allowed for this client.", Status: http.StatusBadRequest}
+ 	}
+ 	identity, err := teConn.TokenIdentity(ctx, req.SubjectTokenType, req.SubjectToken)
++	if errors.Is(err, tokenexchange.ErrSubjectRefused) {
++		// A valid token of a user the trusted mapping does not take: a refusal of
++		// the user, not a failure of the issuer, logged as the allow-lists log
++		// theirs.
++		g.logger.WarnContext(ctx, "token exchange denied by access filter", append(
++			signinlog.Refused(signinlog.ReasonNotAllowed, req.ConnectorID, client.ID, signinlog.User{}),
++			"rule", "trusted_identity", "err", err)...)
++		return nil, &oauth2.Error{Type: oauth2.AccessDenied, Status: http.StatusUnauthorized}
++	}
+ 	if err != nil {
+ 		signinlog.ConnectorError(ctx, g.logger, "failed to verify subject token", err, req.ConnectorID, client.ID, signinlog.User{}, "grant_type", oauth2.GrantTypeTokenExchange)
+ 		return nil, &oauth2.Error{Type: oauth2.AccessDenied, Status: http.StatusUnauthorized}
+@@ -138,6 +157,15 @@ func (g *tokenExchange) authorize(ctx context.Context, req *Request, client stor
+ 	if oerr := identityError(ctx, g.logger, err, tokenRequestLocked, req.ConnectorID, client.ID, user); oerr != nil {
+ 		return nil, oerr
+ 	}
++	// The email is the user name in the cluster, and a trusted connector names
++	// the users of the cluster's own providers by it: a lock of any of their
++	// identities holds here too.
++	if trusted, ok := conn.Connector.(trustedConnector); ok && trusted.IsTrusted() {
++		err = g.emailLocks.Check(ctx, g.storage, claims.Email, g.now)
++		if oerr := identityError(ctx, g.logger, err, tokenRequestLocked, req.ConnectorID, client.ID, user, "lock", "email"); oerr != nil {
++			return nil, oerr
++		}
++	}
+ 
+ 	if !identity.EmailVerified {
+ 		user.Email += " (unverified)"
+@@ -146,7 +174,7 @@ func (g *tokenExchange) authorize(ctx context.Context, req *Request, client stor
+ 	auth := tokens.Authorization{
+ 		Client:      client,
+ 		Claims:      claims,
+-		Scopes:      req.Scopes,
++		Scopes:      connectorScopes(conn.Type, req.Scopes),
+ 		ConnectorID: req.ConnectorID,
+ 		Generation:  generation,
+ 	}
+@@ -181,6 +209,19 @@ func (g *tokenExchange) authorize(ctx context.Context, req *Request, client stor
+ 	}, nil
+ }
+ 
++// connectorScopes returns the scopes of the issued token: those requested, and
++// for a token-exchange connector federated:id (Deckhouse). Its federated_claims
++// name the connector, which the API server maps to the extra
++// user-authn.deckhouse.io/dex-provider: user-authz revokes the tokens of a
++// deleted TokenExchangeProvider by it, and the tokens of a provider without a
++// prefix are told from the users of the same name by it.
++func connectorScopes(connectorType string, scopes []string) []string {
++	if connectorType != tokenexchange.Type || slices.Contains(scopes, tokens.ScopeFederatedID) {
++		return scopes
++	}
++	return append(slices.Clone(scopes), tokens.ScopeFederatedID)
++}
++
+ // requestedTokenType is the requested_token_type param, defaulting to an access
+ // token (RFC 8693 §2.1).
+ func requestedTokenType(req *Request) string {
+diff --git a/server/server_grant_tokenexchange_connector_test.go b/server/server_grant_tokenexchange_connector_test.go
+index 7f342d0a..d67f6f69 100644
+--- a/server/server_grant_tokenexchange_connector_test.go
++++ b/server/server_grant_tokenexchange_connector_test.go
+@@ -1,13 +1,16 @@
+ package server
+ 
+ import (
++	"bytes"
+ 	"crypto/rand"
+ 	"crypto/rsa"
+ 	"encoding/json"
++	"log/slog"
+ 	"net/http"
+ 	"net/http/httptest"
+ 	"net/url"
+ 	"strings"
++	"sync"
+ 	"testing"
+ 	"time"
+ 
+@@ -138,3 +141,322 @@ func jwtPayload(t *testing.T, token string) map[string]any {
+ 	require.NoError(t, json.Unmarshal(jws.UnsafePayloadWithoutVerification(), &claims))
+ 	return claims
+ }
++
++// syncBuffer is a log destination safe for the goroutines of the server.
++type syncBuffer struct {
++	mu  sync.Mutex
++	buf bytes.Buffer
++}
++
++func (b *syncBuffer) Write(p []byte) (int, error) {
++	b.mu.Lock()
++	defer b.mu.Unlock()
++	return b.buf.Write(p)
++}
++
++// lines returns the JSON log lines with message msg.
++func (b *syncBuffer) lines(t *testing.T, msg string) []map[string]any {
++	t.Helper()
++	b.mu.Lock()
++	defer b.mu.Unlock()
++	var found []map[string]any
++	for _, raw := range bytes.Split(bytes.TrimSpace(b.buf.Bytes()), []byte("\n")) {
++		var line map[string]any
++		if json.Unmarshal(raw, &line) == nil && line["msg"] == msg {
++			found = append(found, line)
++		}
++	}
++	return found
++}
++
++// tokenExchangeRequest exchanges subjectToken through connectorID for an ID
++// token with scope, as client clientID with secret.
++func tokenExchangeRequest(t *testing.T, s *Server, connectorID, clientID, secret, scope, subjectToken string) *httptest.ResponseRecorder {
++	t.Helper()
++	vals := url.Values{}
++	vals.Set("grant_type", oauth2.GrantTypeTokenExchange)
++	vals.Set("connector_id", connectorID)
++	vals.Set("scope", scope)
++	vals.Set("requested_token_type", oauth2.TokenTypeID)
++	vals.Set("subject_token_type", oauth2.TokenTypeID)
++	vals.Set("subject_token", subjectToken)
++	vals.Set("client_id", clientID)
++	vals.Set("client_secret", secret)
++	rr := httptest.NewRecorder()
++	req := httptest.NewRequest(http.MethodPost, "/token", strings.NewReader(vals.Encode()))
++	req.Header.Set("content-type", "application/x-www-form-urlencoded")
++	s.ServeHTTP(rr, req)
++	return rr
++}
++
++// TestTokenExchangeTrustedConnector exchanges the tokens of a trusted issuer
++// (Deckhouse Commander) through a connector with a trusted mapping, as the
++// user-authn controller writes it for a TokenExchangeProvider with
++// identity.issuerNames: Trusted: the names come without a prefix, so the
++// connector takes only verified emails, refuses the names of the other
++// providers and the users locked anywhere in Dex.
++func TestTokenExchangeTrustedConnector(t *testing.T) {
++	allowlist.SetReservedPrefixes([]string{"system:", "peering:"})
++	t.Cleanup(func() { allowlist.SetReservedPrefixes(nil) })
++
++	key, err := rsa.GenerateKey(rand.Reader, 2048)
++	require.NoError(t, err)
++	jwks := jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: "commander", Algorithm: "RS256", Use: "sig"}}}
++
++	ctx := t.Context()
++	var logs syncBuffer
++	_, s := newTestServer(t, func(c *Config) {
++		c.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
++		require.NoError(t, c.Storage.CreateClient(ctx, storage.Client{ID: "commander", Secret: "secret"}))
++		require.NoError(t, c.Storage.CreateClient(ctx, storage.Client{
++			ID: "kubernetes", Secret: "k8s", TrustedPeers: []string{"commander"},
++		}))
++	})
++
++	config, err := json.Marshal(map[string]any{
++		"issuer":    "https://commander.example.com",
++		"keys":      map[string]any{"jwks": jwks},
++		"audiences": []any{map[string]any{"exact": "commander"}},
++		"identity":  map[string]any{},
++		"trustedIdentity": map[string]any{
++			"username": map[string]any{"claim": "email"},
++			"groups":   []any{map[string]any{"claim": "groups"}},
++		},
++		"foreignPrefixes": []any{"ci:"},
++		"clients":         []any{"commander"},
++	})
++	require.NoError(t, err)
++	require.NoError(t, s.storage.CreateConnector(ctx, storage.Connector{
++		ID: "tep-commander", Type: tokenexchange.Type, Name: "commander", Config: config,
++		GrantTypes: []string{oauth2.GrantTypeTokenExchange},
++	}))
++
++	// The identities of other connectors. Petya is locked out locally after
++	// failed passwords; his email differs in case only. Masha is locked by an
++	// administrator through her LDAP identity. Vasya's lock has run out.
++	now := time.Now()
++	for _, ui := range []storage.UserIdentity{
++		{
++			UserID: "petya-local", ConnectorID: "local",
++			Claims:       storage.Claims{UserID: "petya-local", Email: "Petya@Corp"},
++			BlockedUntil: now.Add(time.Hour),
++		},
++		{
++			UserID: "masha-ldap", ConnectorID: "corp-ldap",
++			Claims:       storage.Claims{UserID: "masha-ldap", Email: "masha@corp"},
++			BlockedUntil: now.Add(time.Hour), AdminLockedUntil: now.Add(time.Hour),
++		},
++		{
++			UserID: "vasya-local", ConnectorID: "local",
++			Claims:       storage.Claims{UserID: "vasya-local", Email: "vasya@corp"},
++			BlockedUntil: now.Add(-time.Hour),
++		},
++	} {
++		ui.Consents = map[string][]string{}
++		require.NoError(t, s.storage.CreateUserIdentity(ctx, ui))
++	}
++
++	subjectToken := func(email string, verified any, groups ...string) string {
++		claims := map[string]any{
++			"iss":    "https://commander.example.com",
++			"sub":    "commander-" + email,
++			"aud":    "commander",
++			"exp":    time.Now().Add(10 * time.Minute).Unix(),
++			"email":  email,
++			"groups": groups,
++		}
++		if verified != nil {
++			claims["email_verified"] = verified
++		}
++		return signJWT(t, key, "commander", claims)
++	}
++	// The scope has no federated:id: the connector ID reaches the token anyway.
++	exchange := func(token string) *httptest.ResponseRecorder {
++		return tokenExchangeRequest(t, s, "tep-commander", "commander", "secret",
++			"openid email groups audience:server:client_id:kubernetes", token)
++	}
++
++	t.Run("verified user", func(t *testing.T) {
++		rr := exchange(subjectToken("vasya@corp", true, "admins"))
++		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
++		var res tokens.Response
++		require.NoError(t, json.NewDecoder(rr.Body).Decode(&res))
++		claims := jwtPayload(t, res.AccessToken)
++		require.Equal(t, "vasya@corp", claims["email"])
++		require.Equal(t, []any{"admins"}, claims["groups"])
++		require.Contains(t, claims["aud"], "kubernetes")
++		require.Equal(t, map[string]any{"connector_id": "tep-commander", "user_id": "commander-vasya@corp"},
++			claims["federated_claims"])
++	})
++
++	refusals := []struct {
++		name       string
++		token      string
++		status     int
++		body       string
++		msg        string
++		reason     string
++		rule       string
++		lock       string
++		identityOf string
++	}{
++		{
++			name:   "email not verified",
++			token:  subjectToken("vasya@corp", false, "admins"),
++			status: http.StatusUnauthorized, body: oauth2.AccessDenied,
++			msg: "token exchange denied by access filter", reason: "not_allowed", rule: "trusted_identity",
++		},
++		{
++			name:   "email_verified missing",
++			token:  subjectToken("vasya@corp", nil, "admins"),
++			status: http.StatusUnauthorized, body: oauth2.AccessDenied,
++			msg: "token exchange denied by access filter", reason: "not_allowed", rule: "trusted_identity",
++		},
++		{
++			name:   "name that is not an email",
++			token:  subjectToken("vasya", true, "admins"),
++			status: http.StatusUnauthorized, body: oauth2.AccessDenied,
++			msg: "token exchange denied by access filter", reason: "not_allowed", rule: "trusted_identity",
++		},
++		{
++			name:   "group of another provider",
++			token:  subjectToken("vasya@corp", true, "admins", "ci:deploy"),
++			status: http.StatusUnauthorized, body: "User is not allowed.",
++			msg: "token exchange denied by access filter", reason: "not_allowed", rule: "foreign_prefix",
++		},
++		{
++			name:   "user locked through another connector",
++			token:  subjectToken("petya@corp", true, "admins"),
++			status: http.StatusTooManyRequests, body: "Account locked",
++			msg: "token request for locked account", reason: "account_locked", lock: "email",
++			identityOf: "petya@corp",
++		},
++		{
++			name:   "user locked by an administrator through another connector",
++			token:  subjectToken("masha@corp", "true", "admins"),
++			status: http.StatusForbidden, body: "Account locked by an administrator",
++			msg: "token request for locked account", reason: "account_locked", lock: "email",
++			identityOf: "masha@corp",
++		},
++	}
++	for _, tc := range refusals {
++		t.Run(tc.name, func(t *testing.T) {
++			before := len(logs.lines(t, tc.msg))
++			rr := exchange(tc.token)
++			require.Equal(t, tc.status, rr.Code, rr.Body.String())
++			require.Contains(t, rr.Body.String(), tc.body)
++
++			lines := logs.lines(t, tc.msg)
++			require.Len(t, lines, before+1, "log line %q", tc.msg)
++			line := lines[len(lines)-1]
++			require.Equal(t, "WARN", line["level"])
++			require.Equal(t, tc.reason, line["reason"])
++			require.Equal(t, "tep-commander", line["connector_id"])
++			require.Equal(t, "commander", line["client_id"])
++			if tc.rule != "" {
++				require.Equal(t, tc.rule, line["rule"])
++			}
++			if tc.lock != "" {
++				require.Equal(t, tc.lock, line["lock"])
++			}
++			if tc.identityOf != "" {
++				require.Equal(t, tc.identityOf, line["email"])
++			}
++		})
++	}
++}
++
++// TestTokenExchangeTrustedConnectorClosedGroups: a trusted provider takes only
++// the groups of its closed list, so a group under the prefix of another
++// provider that the list drops does not refuse the user.
++func TestTokenExchangeTrustedConnectorClosedGroups(t *testing.T) {
++	key, err := rsa.GenerateKey(rand.Reader, 2048)
++	require.NoError(t, err)
++	jwks := jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: "commander", Algorithm: "RS256", Use: "sig"}}}
++
++	ctx := t.Context()
++	_, s := newTestServer(t, func(c *Config) {
++		require.NoError(t, c.Storage.CreateClient(ctx, storage.Client{ID: "commander", Secret: "secret"}))
++	})
++	config, err := json.Marshal(map[string]any{
++		"issuer":    "https://commander.example.com",
++		"keys":      map[string]any{"jwks": jwks},
++		"audiences": []any{map[string]any{"exact": "commander"}},
++		"identity":  map[string]any{},
++		"trustedIdentity": map[string]any{
++			"username": map[string]any{"claim": "email"},
++			"groups":   []any{map[string]any{"claim": "groups"}},
++		},
++		"foreignPrefixes": []any{"team:"},
++		"clients":         []any{"commander"},
++	})
++	require.NoError(t, err)
++	require.NoError(t, s.storage.CreateConnector(ctx, storage.Connector{
++		ID: "tep-commander", Type: tokenexchange.Type, Name: "commander", Config: config,
++		GrantTypes:    []string{oauth2.GrantTypeTokenExchange},
++		AllowedGroups: []string{"admins"},
++	}))
++	token := signJWT(t, key, "commander", map[string]any{
++		"iss":            "https://commander.example.com",
++		"sub":            "commander-petya",
++		"aud":            "commander",
++		"exp":            time.Now().Add(10 * time.Minute).Unix(),
++		"email":          "petya@corp",
++		"email_verified": true,
++		"groups":         []string{"admins", "team:dev"},
++	})
++
++	rr := tokenExchangeRequest(t, s, "tep-commander", "commander", "secret", "openid email groups", token)
++	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
++	var res tokens.Response
++	require.NoError(t, json.NewDecoder(rr.Body).Decode(&res))
++	claims := jwtPayload(t, res.AccessToken)
++	require.Equal(t, "petya@corp", claims["email"])
++	require.Equal(t, []any{"admins"}, claims["groups"])
++}
++
++// TestTokenExchangeConnectorIDClaim checks that every token a token-exchange
++// connector issues names the connector in federated_claims, which the API
++// server maps to the extra user-authn.deckhouse.io/dex-provider, also when the
++// client did not ask for the federated:id scope.
++func TestTokenExchangeConnectorIDClaim(t *testing.T) {
++	key, err := rsa.GenerateKey(rand.Reader, 2048)
++	require.NoError(t, err)
++	jwks := jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &key.PublicKey, KeyID: "gitlab", Algorithm: "RS256", Use: "sig"}}}
++
++	ctx := t.Context()
++	_, s := newTestServer(t, func(c *Config) {
++		require.NoError(t, c.Storage.CreateClient(ctx, storage.Client{ID: "ci", Secret: "secret"}))
++	})
++	config, err := json.Marshal(map[string]any{
++		"issuer":    "https://gitlab.example.com",
++		"keys":      map[string]any{"jwks": jwks},
++		"audiences": []any{map[string]any{"exact": "https://dex.example.com"}},
++		"identity":  map[string]any{"username": map[string]any{"claim": "sub", "prefix": "gitlab-ci:"}},
++		"clients":   []any{"ci"},
++	})
++	require.NoError(t, err)
++	require.NoError(t, s.storage.CreateConnector(ctx, storage.Connector{
++		ID: "tep-gitlab", Type: tokenexchange.Type, Name: "gitlab", Config: config,
++		GrantTypes: []string{oauth2.GrantTypeTokenExchange},
++	}))
++	token := signJWT(t, key, "gitlab", map[string]any{
++		"iss": "https://gitlab.example.com",
++		"sub": "project_path:platform/app",
++		"aud": "https://dex.example.com",
++		"exp": time.Now().Add(10 * time.Minute).Unix(),
++	})
++
++	for _, scope := range []string{"openid email", "openid email federated:id"} {
++		t.Run(scope, func(t *testing.T) {
++			rr := tokenExchangeRequest(t, s, "tep-gitlab", "ci", "secret", scope, token)
++			require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
++			var res tokens.Response
++			require.NoError(t, json.NewDecoder(rr.Body).Decode(&res))
++			claims := jwtPayload(t, res.AccessToken)
++			require.Equal(t, "gitlab-ci:project_path:platform/app", claims["email"])
++			require.Equal(t, map[string]any{"connector_id": "tep-gitlab", "user_id": "project_path:platform/app"},
++				claims["federated_claims"])
++		})
++	}
++}
+diff --git a/server/server_grant_tokenexchange_metrics_test.go b/server/server_grant_tokenexchange_metrics_test.go
+index 93e0890c..e8350786 100644
+--- a/server/server_grant_tokenexchange_metrics_test.go
++++ b/server/server_grant_tokenexchange_metrics_test.go
+@@ -27,7 +27,7 @@ func TestTokenExchangeMetrics(t *testing.T) {
+ 		// look at it.
+ 		require.NoError(t, c.Storage.CreateConnector(ctx, storage.Connector{
+ 			ID: "tep-ci", Type: tokenexchange.Type, Name: "tep-ci",
+-			Config: []byte(`{"issuer":"https://ci.example","keys":{"discovery":{}},"audiences":[{"exact":"dex"}],"identity":{"username":{"claim":"sub"}},"clients":["ci"]}`),
++			Config: []byte(`{"issuer":"https://ci.example","keys":{"discovery":{}},"audiences":[{"exact":"dex"}],"identity":{"username":{"claim":"sub","prefix":"ci:"}},"clients":["ci"]}`),
+ 		}))
+ 	})
+ 	defer httpServer.Close()
+diff --git a/server/useridentity/emaillocks.go b/server/useridentity/emaillocks.go
+new file mode 100644
+index 00000000..11d1dd88
+--- /dev/null
++++ b/server/useridentity/emaillocks.go
+@@ -0,0 +1,118 @@
++package useridentity
++
++import (
++	"context"
++	"fmt"
++	"strings"
++	"sync"
++	"time"
++
++	"github.com/dexidp/dex/storage"
++)
++
++// DefaultEmailLocksTTL is how long an index of the locks by email serves
++// (Deckhouse). A lock set or lifted since the list reaches the exchanges of a
++// trusted connector within this time; the lock of the exchanged pair itself is
++// read on every exchange.
++const DefaultEmailLocksTTL = 10 * time.Second
++
++// emailLocksRetry is how long a failed list answers the checks before the
++// storage is asked again: an API server that fails gets one list a second,
++// not one for every exchange. The checks fail meanwhile.
++const emailLocksRetry = time.Second
++
++// EmailLocks indexes the locks in force of every identity in storage by email
++// (Deckhouse). A token-exchange connector with a trusted mapping names its users
++// by the email, which is the user name the cluster grants rights to, so a user
++// locked through the local connector or any identity provider is refused there
++// too, whatever pair the exchange makes.
++//
++// Storage has no lookup by email, so the index is built from one list of all
++// identities and kept for TTL: an exchange costs no request while the index is
++// fresh, and Dex lists nothing while no trusted connector exchanges. The
++// callers that find it stale at once wait for one list.
++//
++// The zero value is an empty index that lists on first use.
++type EmailLocks struct {
++	// TTL is how long a list serves; DefaultEmailLocksTTL when zero.
++	TTL time.Duration
++
++	// mu is held across the list, so that one list serves every caller that
++	// found the index stale.
++	mu       sync.Mutex
++	locks    map[string]storage.UserIdentity
++	listedAt time.Time
++	// listErr is the error of the last list, returned until retryAt.
++	listErr error
++	retryAt time.Time
++}
++
++// Check returns *BlockedError when an identity whose email equals email,
++// compared case-insensitively, is blocked at now, and the error of the list
++// when the index could not be built: a lock that could not be read must not
++// let the user in. An empty email matches no identity.
++func (x *EmailLocks) Check(ctx context.Context, s storage.Storage, email string, clock func() time.Time) error {
++	key := emailKey(email)
++	if key == "" {
++		return nil
++	}
++	x.mu.Lock()
++	defer x.mu.Unlock()
++
++	// A waiting request must check the age of the index at the time it acquires the lock.
++	now := clock()
++	if err := x.ensureIndex(ctx, s, now, clock); err != nil {
++		return err
++	}
++	ui, ok := x.locks[key]
++	if !ok {
++		return nil
++	}
++	return CheckBlockedIdentity(ui, now)
++}
++
++// ensureIndex lists identities when the index is empty or stale. The caller holds mu.
++// After a failed list, checks return the error for emailLocksRetry from its completion.
++func (x *EmailLocks) ensureIndex(ctx context.Context, s storage.Storage, now time.Time, clock func() time.Time) error {
++	ttl := x.TTL
++	if ttl <= 0 {
++		ttl = DefaultEmailLocksTTL
++	}
++	// A clock that went back makes the index stale too.
++	if x.listErr != nil && now.Before(x.retryAt) && !now.Before(x.retryAt.Add(-emailLocksRetry)) {
++		return x.listErr
++	}
++	if x.listErr == nil && x.locks != nil && now.Sub(x.listedAt) < ttl && !now.Before(x.listedAt) {
++		return nil
++	}
++
++	identities, err := s.ListUserIdentities(ctx)
++	if err != nil {
++		x.retryAt = clock().Add(emailLocksRetry)
++		x.listErr = fmt.Errorf("list user identities for the locks by email: %w", err)
++		return x.listErr
++	}
++	x.locks, x.listedAt, x.listErr = locksByEmail(identities, now), now, nil
++	return nil
++}
++
++// locksByEmail keeps, for every email, the identity whose lock ends last among
++// those still in force at now.
++func locksByEmail(identities []storage.UserIdentity, now time.Time) map[string]storage.UserIdentity {
++	locks := make(map[string]storage.UserIdentity)
++	for _, ui := range identities {
++		key := emailKey(ui.Claims.Email)
++		if key == "" || !blocked(ui, now) {
++			continue
++		}
++		if kept, ok := locks[key]; ok && !ui.BlockedUntil.After(kept.BlockedUntil) {
++			continue
++		}
++		locks[key] = ui
++	}
++	return locks
++}
++
++func emailKey(email string) string {
++	return strings.ToLower(strings.TrimSpace(email))
++}
+diff --git a/server/useridentity/emaillocks_test.go b/server/useridentity/emaillocks_test.go
+new file mode 100644
+index 00000000..f224fecf
+--- /dev/null
++++ b/server/useridentity/emaillocks_test.go
+@@ -0,0 +1,224 @@
++package useridentity
++
++import (
++	"context"
++	"errors"
++	"sync"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/dexidp/dex/storage"
++)
++
++// countingList counts the lists of identities and fails them while failing is
++// set.
++type countingList struct {
++	storage.Storage
++	lists   atomic.Int32
++	failing atomic.Bool
++	onList  func()
++}
++
++func (s *countingList) ListUserIdentities(ctx context.Context) ([]storage.UserIdentity, error) {
++	s.lists.Add(1)
++	if s.onList != nil {
++		s.onList()
++	}
++	if s.failing.Load() {
++		return nil, errors.New("storage is down")
++	}
++	return s.Storage.ListUserIdentities(ctx)
++}
++
++func clockAt(at time.Time) func() time.Time {
++	return func() time.Time { return at }
++}
++
++func createIdentity(t *testing.T, s storage.Storage, userID, connectorID, email string, blockedUntil, adminLockedUntil time.Time) {
++	t.Helper()
++	require.NoError(t, s.CreateUserIdentity(t.Context(), storage.UserIdentity{
++		UserID:           userID,
++		ConnectorID:      connectorID,
++		Claims:           storage.Claims{UserID: userID, Email: email},
++		Consents:         map[string][]string{},
++		BlockedUntil:     blockedUntil,
++		AdminLockedUntil: adminLockedUntil,
++	}))
++}
++
++func TestEmailLocksCheck(t *testing.T) {
++	s := newStorage(t)
++	createIdentity(t, s, "petya", "local", "Petya@Corp", t0.Add(time.Hour), time.Time{})
++	createIdentity(t, s, "masha", "corp-ldap", "masha@corp", t0.Add(time.Hour), t0.Add(time.Hour))
++	createIdentity(t, s, "vasya", "local", "vasya@corp", t0.Add(-time.Minute), time.Time{})
++	createIdentity(t, s, "lena", "local", "lena@corp", time.Time{}, time.Time{})
++	// Two identities of one email: the lock that ends last decides.
++	createIdentity(t, s, "olga-local", "local", "olga@corp", t0.Add(time.Hour), t0.Add(time.Hour))
++	createIdentity(t, s, "olga-ldap", "corp-ldap", "OLGA@corp", t0.Add(2*time.Hour), time.Time{})
++	// An identity without an email matches no email.
++	createIdentity(t, s, "robot", "corp-ldap", "", t0.Add(time.Hour), time.Time{})
++
++	tests := []struct {
++		name    string
++		email   string
++		until   time.Time
++		byAdmin bool
++	}{
++		{name: "locked in another case", email: "petya@corp", until: t0.Add(time.Hour)},
++		{name: "locked in the same case", email: "Petya@Corp", until: t0.Add(time.Hour)},
++		{name: "locked with surrounding spaces", email: " petya@corp ", until: t0.Add(time.Hour)},
++		{name: "locked by an administrator", email: "masha@corp", until: t0.Add(time.Hour), byAdmin: true},
++		{name: "the lock that ends last", email: "olga@corp", until: t0.Add(2 * time.Hour)},
++		{name: "lock that has run out", email: "vasya@corp"},
++		{name: "never locked", email: "lena@corp"},
++		{name: "no identity", email: "kolya@corp"},
++		{name: "lookalike at sign", email: "petya＠corp"},
++		{name: "empty email", email: ""},
++	}
++	var locks EmailLocks
++	for _, tc := range tests {
++		t.Run(tc.name, func(t *testing.T) {
++			err := locks.Check(t.Context(), s, tc.email, clockAt(t0))
++			if tc.until.IsZero() {
++				require.NoError(t, err)
++				return
++			}
++			var blocked *BlockedError
++			require.ErrorAs(t, err, &blocked)
++			require.Equal(t, tc.until, blocked.Until)
++			require.Equal(t, tc.byAdmin, blocked.ByAdministrator)
++		})
++	}
++
++	// A lock that ends while the index serves ends for the check too.
++	require.NoError(t, locks.Check(t.Context(), s, "petya@corp", clockAt(t0.Add(time.Hour))))
++}
++
++func TestEmailLocksListsOncePerTTL(t *testing.T) {
++	s := &countingList{Storage: newStorage(t)}
++	createIdentity(t, s, "petya", "local", "petya@corp", t0.Add(time.Hour), time.Time{})
++	locks := EmailLocks{TTL: 10 * time.Second}
++	ctx := t.Context()
++
++	require.Error(t, locks.Check(ctx, s, "petya@corp", clockAt(t0)))
++	require.NoError(t, locks.Check(ctx, s, "vasya@corp", clockAt(t0.Add(5*time.Second))))
++	require.Equal(t, int32(1), s.lists.Load(), "a fresh index serves without a list")
++
++	// A lock set after the list reaches the check after the TTL.
++	createIdentity(t, s, "vasya", "local", "vasya@corp", t0.Add(time.Hour), time.Time{})
++	require.NoError(t, locks.Check(ctx, s, "vasya@corp", clockAt(t0.Add(9*time.Second))))
++	require.Error(t, locks.Check(ctx, s, "vasya@corp", clockAt(t0.Add(10*time.Second))))
++	require.Equal(t, int32(2), s.lists.Load())
++
++	// A clock that went back lists again.
++	require.Error(t, locks.Check(ctx, s, "vasya@corp", clockAt(t0)))
++	require.Equal(t, int32(3), s.lists.Load())
++
++	// An empty email does not list.
++	require.NoError(t, locks.Check(ctx, s, "", clockAt(t0.Add(time.Hour))))
++	require.Equal(t, int32(3), s.lists.Load())
++}
++
++func TestEmailLocksFailedList(t *testing.T) {
++	s := &countingList{Storage: newStorage(t)}
++	var locks EmailLocks
++	ctx := t.Context()
++
++	s.failing.Store(true)
++	err := locks.Check(ctx, s, "petya@corp", clockAt(t0))
++	require.ErrorContains(t, err, "storage is down")
++	var blocked *BlockedError
++	require.False(t, errors.As(err, &blocked))
++
++	// The failure answers the checks of the next second without a list: an
++	// API server that fails is not asked once for every exchange.
++	s.failing.Store(false)
++	require.ErrorContains(t, locks.Check(ctx, s, "petya@corp", clockAt(t0.Add(500*time.Millisecond))), "storage is down")
++	require.Equal(t, int32(1), s.lists.Load())
++
++	// Then the index lists again.
++	require.NoError(t, locks.Check(ctx, s, "petya@corp", clockAt(t0.Add(time.Second))))
++	require.Equal(t, int32(2), s.lists.Load())
++}
++
++func TestEmailLocksReadsClockAfterAcquiringMutex(t *testing.T) {
++	for _, tc := range []struct {
++		name       string
++		listFailed bool
++	}{
++		{name: "fresh index"},
++		{name: "cached failure", listFailed: true},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			var locks EmailLocks
++			s := &countingList{Storage: newStorage(t)}
++			later := t0.Add(2 * time.Second)
++			// Model an earlier request that reaches the critical section after a later request.
++			// An eager clock read sees its arrival time, while a read under the mutex sees the
++			// time after it waited. The test needs neither sleeps nor goroutine ordering.
++			waitingClock := func() time.Time {
++				if locks.mu.TryLock() {
++					locks.mu.Unlock()
++					return t0
++				}
++				return later.Add(emailLocksRetry / 2)
++			}
++
++			s.failing.Store(tc.listFailed)
++			first := locks.Check(t.Context(), s, "alice@example.com", clockAt(later))
++			s.failing.Store(false)
++			waiting := locks.Check(t.Context(), s, "alice@example.com", waitingClock)
++			require.Equal(t, int32(1), s.lists.Load(), "the waiting request must reuse the more recent result")
++			if tc.listFailed {
++				require.ErrorContains(t, first, "storage is down")
++				require.ErrorIs(t, waiting, first)
++			} else {
++				require.NoError(t, first)
++				require.NoError(t, waiting)
++			}
++		})
++	}
++}
++
++func TestEmailLocksRetryStartsWhenFailedListReturns(t *testing.T) {
++	var locks EmailLocks
++	completed := t0.Add(2 * emailLocksRetry)
++	now := t0
++	clock := func() time.Time { return now }
++	s := &countingList{Storage: newStorage(t), onList: func() { now = completed }}
++	s.failing.Store(true)
++	first := locks.Check(t.Context(), s, "alice@example.com", clock)
++	require.ErrorContains(t, first, "storage is down")
++
++	s.onList = nil
++	s.failing.Store(false)
++	require.ErrorIs(t, locks.Check(t.Context(), s, "alice@example.com", clock), first)
++	now = completed.Add(emailLocksRetry - time.Nanosecond)
++	require.ErrorIs(t, locks.Check(t.Context(), s, "alice@example.com", clock), first)
++	require.Equal(t, int32(1), s.lists.Load())
++
++	now = completed.Add(emailLocksRetry)
++	require.NoError(t, locks.Check(t.Context(), s, "alice@example.com", clock))
++	require.Equal(t, int32(2), s.lists.Load())
++}
++
++func TestEmailLocksConcurrentChecksShareOneList(t *testing.T) {
++	s := &countingList{Storage: newStorage(t)}
++	createIdentity(t, s, "petya", "local", "petya@corp", t0.Add(time.Hour), time.Time{})
++	var locks EmailLocks
++
++	var wg sync.WaitGroup
++	for range 16 {
++		wg.Go(func() {
++			err := locks.Check(context.Background(), s, "petya@corp", clockAt(t0))
++			if err == nil {
++				t.Error("petya@corp is locked")
++			}
++		})
++	}
++	wg.Wait()
++	require.Equal(t, int32(1), s.lists.Load())
++}
+diff --git a/server/useridentity/useridentity.go b/server/useridentity/useridentity.go
+index ad8171d3..4c0c4434 100644
+--- a/server/useridentity/useridentity.go
++++ b/server/useridentity/useridentity.go
+@@ -8,7 +8,9 @@
+ // connector callbacks, SPNEGO, the password change page, a login from a browser
+ // session) and by the password, refresh-token and token-exchange grants. The
+ // code and device-code exchanges do not check it again: they finish a login that
+-// was checked, and the generation of the pair revokes them (290).
++// was checked, and the generation of the pair revokes them (290). A token-exchange
++// connector with a trusted mapping also refuses a user whose email is locked on
++// any identity (EmailLocks).
+ package useridentity
+ 
+ import (
+diff --git a/storage/kubernetes/storage.go b/storage/kubernetes/storage.go
+index 623bb7f7..a47ff33b 100644
+--- a/storage/kubernetes/storage.go
++++ b/storage/kubernetes/storage.go
+@@ -804,21 +804,40 @@ func (cli *client) DeleteUserIdentity(ctx context.Context, userID, connectorID s
+ 	return cli.delete(ctx, resourceUserIdentity, u.ObjectMeta.Name)
+ }
+ 
++// userIdentitiesPageSize is how many identities a page of their list holds
++// (Deckhouse). The locks by email of a trusted token-exchange connector list
++// them all (server/useridentity, EmailLocks), and one answer with every
++// identity of a large cluster is a heavy request for the API server.
++var userIdentitiesPageSize = 500
++
++// ListUserIdentities lists the identities page by page (Deckhouse; upstream
++// in one request). An identity that does not read fails the list, and the
++// error names it.
+ func (cli *client) ListUserIdentities(ctx context.Context) ([]storage.UserIdentity, error) {
+-	var userIdentityList UserIdentityList
+-	if err := cli.list(ctx, resourceUserIdentity, &userIdentityList); err != nil {
+-		return nil, fmt.Errorf("failed to list user identities: %v", err)
+-	}
+-
+-	userIdentities := make([]storage.UserIdentity, len(userIdentityList.UserIdentities))
+-	for i, u := range userIdentityList.UserIdentities {
+-		var err error
+-		if userIdentities[i], err = toStorageUserIdentity(u); err != nil {
++	var userIdentities []storage.UserIdentity
++	params := url.Values{"limit": {strconv.Itoa(userIdentitiesPageSize)}}
++	for {
++		u, err := cli.urlForWithParams(cli.apiVersion, cli.namespace, resourceUserIdentity, "", params)
++		if err != nil {
++			return nil, err
++		}
++		var page UserIdentityList
++		if err := cli.getURL(ctx, u, &page); err != nil {
+ 			return nil, fmt.Errorf("failed to list user identities: %w", err)
+ 		}
++		for _, ui := range page.UserIdentities {
++			// The error of the conversion names the object.
++			s, err := toStorageUserIdentity(ui)
++			if err != nil {
++				return nil, fmt.Errorf("failed to list user identities: %w", err)
++			}
++			userIdentities = append(userIdentities, s)
++		}
++		if page.Continue == "" {
++			return userIdentities, nil
++		}
++		params.Set("continue", page.Continue)
+ 	}
+-
+-	return userIdentities, nil
+ }
+ 
+ func (cli *client) CreateAuthSession(ctx context.Context, s storage.AuthSession) error {
+diff --git a/storage/kubernetes/useridentity_list_test.go b/storage/kubernetes/useridentity_list_test.go
+new file mode 100644
+index 00000000..5ae90386
+--- /dev/null
++++ b/storage/kubernetes/useridentity_list_test.go
+@@ -0,0 +1,58 @@
++package kubernetes
++
++import (
++	"encoding/json"
++	"strconv"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/dexidp/dex/storage"
++)
++
++// TestListUserIdentitiesPages: the identities are listed page by page, every one of them
++// (Deckhouse patch 470: the locks by email of a trusted token-exchange connector list them).
++func TestListUserIdentitiesPages(t *testing.T) {
++	ctx := t.Context()
++	api := newObjectsAPI()
++	cli := newObjectsClient(t, api)
++
++	const n = 501 // one more than a page
++	for i := range n {
++		id := "user-" + strconv.Itoa(i)
++		require.NoError(t, cli.CreateUserIdentity(ctx, storage.UserIdentity{
++			UserID: id, ConnectorID: "local",
++			Claims:   storage.Claims{UserID: id, Email: id + "@corp"},
++			Consents: map[string][]string{},
++		}))
++	}
++
++	identities, err := cli.ListUserIdentities(ctx)
++	require.NoError(t, err)
++	require.Len(t, identities, n)
++	require.Equal(t, 2, api.lists[resourceUserIdentity], "501 identities in pages of 500")
++}
++
++// TestListUserIdentitiesNamesTheUnreadable: one identity that does not read fails the list, and
++// the error names it, so the log of the refused exchange says which object to fix.
++func TestListUserIdentitiesNamesTheUnreadable(t *testing.T) {
++	ctx := t.Context()
++	api := newObjectsAPI()
++	cli := newObjectsClient(t, api)
++	require.NoError(t, cli.CreateUserIdentity(ctx, storage.UserIdentity{
++		UserID: "jane", ConnectorID: "local", Claims: storage.Claims{UserID: "jane"}, Consents: map[string][]string{},
++	}))
++	broken, err := json.Marshal(map[string]any{
++		"apiVersion": "dex.coreos.com/v1",
++		"kind":       "UserIdentity",
++		"metadata": map[string]any{
++			"name":        "broken-identity",
++			"annotations": map[string]string{"user-authn.deckhouse.io/generation": "not-a-number"},
++		},
++	})
++	require.NoError(t, err)
++	api.objects[resourceUserIdentity]["broken-identity"] = broken
++
++	_, err = cli.ListUserIdentities(ctx)
++	require.ErrorContains(t, err, "broken-identity")
++}

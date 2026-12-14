@@ -48,6 +48,10 @@ const (
 	ProviderLabel = "user-authn.deckhouse.io/token-exchange-provider"
 	// Finalizer holds a TokenExchangeProvider until the tokens of its connector are revoked.
 	Finalizer = "user-authn.deckhouse.io/token-exchange-provider"
+
+	// IssuerNamesTrusted in spec.identity.issuerNames makes the provider issue user names, emails
+	// and the groups without a prefix as the issuer gives them.
+	IssuerNamesTrusted = "Trusted"
 )
 
 // ReservedPrefixes are the name prefixes the Dex config reserves (reservedNamePrefixes in
@@ -100,9 +104,11 @@ type ClaimRule struct {
 
 // Identity names the subject.
 type Identity struct {
-	Username ClaimMapping   `json:"username"`
-	Email    *ClaimMapping  `json:"email,omitempty"`
-	Groups   []GroupMapping `json:"groups,omitempty"`
+	// IssuerNames is IssuerNamesTrusted for a provider whose names have no prefix, or empty.
+	IssuerNames string         `json:"issuerNames,omitempty"`
+	Username    ClaimMapping   `json:"username"`
+	Email       *ClaimMapping  `json:"email,omitempty"`
+	Groups      []GroupMapping `json:"groups,omitempty"`
 }
 
 // ClaimMapping is a string claim with a prefix.
@@ -136,17 +142,75 @@ type DexClientRef struct {
 	Namespace string `json:"namespace"`
 }
 
+// isTrusted reports whether the provider issues names without a prefix.
+func (s Spec) isTrusted() bool {
+	return s.Identity.IssuerNames == IssuerNamesTrusted
+}
+
 // connectorConfig is the config of the Dex connector: the spec with the client IDs resolved and
-// the reserved prefixes the provider owns.
+// the reserved prefixes the provider owns. The connector of a provider that issues names without a
+// prefix carries its mapping in TrustedIdentity, with Identity empty, and the prefixes of all
+// other providers in ForeignPrefixes; the config of any other provider has neither.
 type connectorConfig struct {
-	Issuer                  string      `json:"issuer"`
-	Keys                    Keys        `json:"keys"`
-	Audiences               []Audience  `json:"audiences"`
-	ClaimValidation         []ClaimRule `json:"claimValidation,omitempty"`
-	SubjectTokenMaxLifetime string      `json:"subjectTokenMaxLifetime,omitempty"`
-	Identity                Identity    `json:"identity"`
-	ReservedPrefixes        []string    `json:"reservedPrefixes,omitempty"`
-	Clients                 []string    `json:"clients"`
+	Issuer                  string           `json:"issuer"`
+	Keys                    Keys             `json:"keys"`
+	Audiences               []Audience       `json:"audiences"`
+	ClaimValidation         []ClaimRule      `json:"claimValidation,omitempty"`
+	SubjectTokenMaxLifetime string           `json:"subjectTokenMaxLifetime,omitempty"`
+	Identity                configIdentity   `json:"identity"`
+	TrustedIdentity         *TrustedIdentity `json:"trustedIdentity,omitempty"`
+	ForeignPrefixes         []string         `json:"foreignPrefixes,omitempty"`
+	ReservedPrefixes        []string         `json:"reservedPrefixes,omitempty"`
+	Clients                 []string         `json:"clients"`
+}
+
+// configIdentity is the prefixed mapping of the connector config. It has no user name for a
+// provider without a prefix: a Dex of an earlier release requires identity.username.claim and so
+// refuses to open such a connector rather than issue the names with no prefix check.
+type configIdentity struct {
+	Username *ClaimMapping  `json:"username,omitempty"`
+	Email    *ClaimMapping  `json:"email,omitempty"`
+	Groups   []GroupMapping `json:"groups,omitempty"`
+}
+
+// TrustedIdentity is the mapping of a provider without a prefix: the user name and the email as
+// the issuer gives them, and the groups with an optional prefix each.
+type TrustedIdentity struct {
+	Username TrustedClaim   `json:"username"`
+	Email    *TrustedClaim  `json:"email,omitempty"`
+	Groups   []GroupMapping `json:"groups,omitempty"`
+}
+
+// TrustedClaim is a string claim taken as it is.
+type TrustedClaim struct {
+	Claim string `json:"claim"`
+}
+
+// configIdentities splits the identity of the spec into the two mappings of the connector config.
+func configIdentities(identity Identity) (configIdentity, *TrustedIdentity) {
+	if identity.IssuerNames != IssuerNamesTrusted {
+		username := identity.Username
+		return configIdentity{Username: &username, Email: identity.Email, Groups: identity.Groups}, nil
+	}
+	trusted := &TrustedIdentity{Username: TrustedClaim{Claim: identity.Username.Claim}, Groups: identity.Groups}
+	if identity.Email != nil {
+		trusted.Email = &TrustedClaim{Claim: identity.Email.Claim}
+	}
+	return configIdentity{}, trusted
+}
+
+// decodeConnectorConfig reads the config of a connector object.
+func decodeConnectorConfig(obj *unstructured.Unstructured) (connectorConfig, error) {
+	encoded, _ := obj.Object["config"].(string)
+	raw, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return connectorConfig{}, fmt.Errorf("decode config of connector %s: %w", obj.GetName(), err)
+	}
+	var config connectorConfig
+	if err := json.Unmarshal(raw, &config); err != nil {
+		return connectorConfig{}, fmt.Errorf("decode config of connector %s: %w", obj.GetName(), err)
+	}
+	return config, nil
 }
 
 // Decode reads the spec of a TokenExchangeProvider.
@@ -200,6 +264,26 @@ func validate(spec Spec) error {
 		if err != nil || d <= 0 {
 			return fmt.Errorf("spec.subjectTokenMaxLifetime %q is not a positive duration", spec.SubjectTokenMaxLifetime)
 		}
+	}
+	return validateIssuerNames(spec.Identity)
+}
+
+// validateIssuerNames refuses a value of issuerNames other than Trusted, and a prefix of the user
+// name or the email of a provider without a prefix: the controller would otherwise drop it
+// silently and issue the names without it.
+func validateIssuerNames(identity Identity) error {
+	switch identity.IssuerNames {
+	case "":
+		return nil
+	case IssuerNamesTrusted:
+	default:
+		return fmt.Errorf("spec.identity.issuerNames %q is not %s", identity.IssuerNames, IssuerNamesTrusted)
+	}
+	if identity.Username.Prefix != "" {
+		return errors.New("spec.identity.username.prefix must be empty when issuerNames is Trusted")
+	}
+	if identity.Email != nil && identity.Email.Prefix != "" {
+		return errors.New("spec.identity.email.prefix must be empty when issuerNames is Trusted")
 	}
 	return nil
 }
@@ -318,6 +402,47 @@ func ownedPrefixes(identity Identity) []string {
 	return owned
 }
 
+// identityPrefixes returns the prefixes of the user name, the email and the groups of the
+// identity mapping that are set, in that order.
+func identityPrefixes(identity Identity) []string {
+	return append(userPrefixes(identity), groupPrefixes(identity.Groups)...)
+}
+
+// userPrefixes returns the prefixes of the user name and the email that are set.
+func userPrefixes(identity Identity) []string {
+	prefixes := make([]string, 0, 2)
+	if identity.Username.Prefix != "" {
+		prefixes = append(prefixes, identity.Username.Prefix)
+	}
+	if identity.Email != nil && identity.Email.Prefix != "" {
+		prefixes = append(prefixes, identity.Email.Prefix)
+	}
+	return prefixes
+}
+
+// groupPrefixes returns the group prefixes of the identity mapping that are set.
+func groupPrefixes(groups []GroupMapping) []string {
+	prefixes := make([]string, 0, len(groups))
+	for _, g := range groups {
+		if g.Prefix != "" {
+			prefixes = append(prefixes, g.Prefix)
+		}
+	}
+	return prefixes
+}
+
+// configPrefixes returns the prefixes a connector config gives its names, as identityPrefixes.
+func configPrefixes(config connectorConfig) []string {
+	identity := Identity{Email: config.Identity.Email, Groups: config.Identity.Groups}
+	if config.Identity.Username != nil {
+		identity.Username = *config.Identity.Username
+	}
+	if config.TrustedIdentity != nil {
+		identity.Groups = append(slices.Clone(identity.Groups), config.TrustedIdentity.Groups...)
+	}
+	return identityPrefixes(identity)
+}
+
 // clientIDs resolves the clients of the provider to Dex client IDs.
 func clientIDs(spec Spec) []string {
 	ids := make([]string, 0, len(spec.Clients))
@@ -329,15 +454,22 @@ func clientIDs(spec Spec) []string {
 }
 
 // desiredConnector is the Dex Connector object of the provider. Its name is the connector ID: the
-// Dex kubernetes storage finds a connector by its object name.
-func desiredConnector(name, id string, spec Spec) (*unstructured.Unstructured, error) {
+// Dex kubernetes storage finds a connector by its object name. foreign are the prefixes of the
+// other providers, written only into the config of a provider without a prefix.
+func desiredConnector(name, id string, spec Spec, foreign []string) (*unstructured.Unstructured, error) {
+	identity, trusted := configIdentities(spec.Identity)
+	if trusted == nil {
+		foreign = nil
+	}
 	config, err := json.Marshal(connectorConfig{
 		Issuer:                  spec.Issuer,
 		Keys:                    spec.Keys,
 		Audiences:               spec.Audiences,
 		ClaimValidation:         spec.ClaimValidation,
 		SubjectTokenMaxLifetime: spec.SubjectTokenMaxLifetime,
-		Identity:                spec.Identity,
+		Identity:                identity,
+		TrustedIdentity:         trusted,
+		ForeignPrefixes:         foreign,
 		ReservedPrefixes:        ownedPrefixes(spec.Identity),
 		Clients:                 clientIDs(spec),
 	})

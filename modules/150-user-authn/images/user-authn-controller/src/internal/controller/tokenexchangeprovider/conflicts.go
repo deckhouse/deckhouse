@@ -18,9 +18,8 @@ package tokenexchangeprovider
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -34,21 +33,42 @@ import (
 
 // names are the name spaces a provider gives its subjects: the prefix of the user name the API
 // server takes (the email, which is the user name unless identity.email is set) and the prefixes
-// of the groups.
+// of the groups. A provider that issues names without a prefix has no user name prefix; its groups
+// may have one or not.
 type names struct {
-	user   string
-	groups []string
+	user      string
+	isTrusted bool
+	groups    []string
 }
 
 func namesOf(spec Spec) names {
-	n := names{user: spec.Identity.Username.Prefix}
+	n := names{user: spec.Identity.Username.Prefix, isTrusted: spec.isTrusted()}
 	if spec.Identity.Email != nil {
 		n.user = spec.Identity.Email.Prefix
+	}
+	if n.isTrusted {
+		n.user = ""
 	}
 	for _, g := range spec.Identity.Groups {
 		n.groups = append(n.groups, g.Prefix)
 	}
 	return n
+}
+
+// namesOfConfig returns the names a connector config gives.
+func namesOfConfig(config connectorConfig) names {
+	if config.TrustedIdentity != nil {
+		n := names{isTrusted: true}
+		for _, g := range config.TrustedIdentity.Groups {
+			n.groups = append(n.groups, g.Prefix)
+		}
+		return n
+	}
+	identity := Identity{Email: config.Identity.Email, Groups: config.Identity.Groups}
+	if config.Identity.Username != nil {
+		identity.Username = *config.Identity.Username
+	}
+	return namesOf(Spec{Identity: identity})
 }
 
 // overlap reports whether two prefixes can produce the same name: equal ones, or one that the
@@ -58,18 +78,118 @@ func overlap(a, b string) bool {
 }
 
 // conflict describes where two providers can name a subject alike, or returns "".
+//
+// The user names of a provider without a prefix are not compared, and neither are groups without
+// a prefix: such a name is whatever its issuer vouches for, and Dex refuses one that starts with a
+// prefix of another provider (foreignPrefixes in the config of the connector). Two providers
+// without a prefix may give the same name: that is the same person, as for two DexProviders.
 func conflict(a, b names) string {
-	if overlap(a.user, b.user) {
+	if !a.isTrusted && !b.isTrusted && overlap(a.user, b.user) {
 		return fmt.Sprintf("user name prefix %q", a.user)
 	}
 	for _, ga := range a.groups {
 		for _, gb := range b.groups {
-			if overlap(ga, gb) {
+			if ga != "" && gb != "" && overlap(ga, gb) {
 				return fmt.Sprintf("group prefix %q", ga)
 			}
 		}
 	}
 	return ""
+}
+
+// foreignPrefixes returns the prefixes, sorted and unique, of every provider but self: of its spec
+// in any state and of the connectors Dex serves for it, which keep the names of a spec that turned
+// invalid. Dex refuses a name of the connector of self that starts with one of them. A prefix that
+// overlaps one of own, the group prefixes of self, is left out: the two providers conflict, and
+// whichever of them is later has no connector, so the names belong to self or to nobody.
+func foreignPrefixes(self string, own []string, providers, connectors []unstructured.Unstructured) []string {
+	var prefixes []string
+	for i := range providers {
+		if providers[i].GetName() == self {
+			continue
+		}
+		if spec, err := Decode(&providers[i]); err == nil {
+			prefixes = append(prefixes, identityPrefixes(spec.Identity)...)
+		}
+	}
+	for i := range connectors {
+		if connectors[i].GetLabels()[ProviderLabel] == self {
+			continue
+		}
+		if config, err := decodeConnectorConfig(&connectors[i]); err == nil {
+			prefixes = append(prefixes, configPrefixes(config)...)
+		}
+	}
+	prefixes = slices.DeleteFunc(prefixes, func(p string) bool {
+		return slices.ContainsFunc(own, func(o string) bool { return o != "" && overlap(o, p) })
+	})
+	if len(prefixes) == 0 {
+		return nil
+	}
+	slices.Sort(prefixes)
+	return slices.Compact(prefixes)
+}
+
+// foreignPrefixes lists the providers and their connectors from the cache for foreignPrefixes.
+func (r *Reconciler) foreignPrefixes(ctx context.Context, self string, own []string) ([]string, error) {
+	providers := controller.List(controller.TokenExchangeProviderGVK)
+	if err := r.client.List(ctx, providers); err != nil {
+		return nil, fmt.Errorf("list TokenExchangeProviders: %w", err)
+	}
+	connectors := controller.List(controller.ConnectorGVK)
+	if err := r.client.List(ctx, connectors, client.InNamespace(naming.DexNamespace), client.HasLabels{ProviderLabel}); err != nil {
+		return nil, fmt.Errorf("list connectors: %w", err)
+	}
+	return foreignPrefixes(self, own, providers.Items, connectors.Items), nil
+}
+
+// trustedConfig returns the config of a connector of a provider without a prefix; ok is false for
+// any other connector and for a config that does not decode.
+func trustedConfig(obj *unstructured.Unstructured) (connectorConfig, bool) {
+	config, err := decodeConnectorConfig(obj)
+	if err != nil || config.TrustedIdentity == nil {
+		return connectorConfig{}, false
+	}
+	return config, true
+}
+
+// trustedConnectorMissing returns the provider of a connector without a prefix that does not
+// refuse yet one of the user name and email prefixes (users) or group prefixes (groups) of self, or
+// "". The connectors are read past the cache: a connector of self must not issue a name before
+// every connector without a prefix refuses it.
+//
+// A prefix is refused when it is in the foreignPrefixes of the connector. A user name or email
+// prefix that overlaps a group prefix of that connector needs no refusal and is not there (see
+// foreignPrefixes): its user names hold no colon, and the groups under it are its own. A group
+// prefix that overlaps is a conflict, which leaves the connector to only one of the two.
+func (r *Reconciler) trustedConnectorMissing(ctx context.Context, self string, users, groups []string) (string, error) {
+	list := controller.List(controller.ConnectorGVK)
+	if err := r.reader.List(ctx, list, client.InNamespace(naming.DexNamespace), client.HasLabels{ProviderLabel}); err != nil {
+		return "", fmt.Errorf("list connectors: %w", err)
+	}
+	for i := range list.Items {
+		owner := list.Items[i].GetLabels()[ProviderLabel]
+		if owner == self {
+			continue
+		}
+		config, ok := trustedConfig(&list.Items[i])
+		if !ok {
+			continue
+		}
+		own := groupPrefixes(config.TrustedIdentity.Groups)
+		for _, p := range users {
+			ownGroup := slices.ContainsFunc(own, func(o string) bool { return overlap(o, p) })
+			if !ownGroup && !slices.Contains(config.ForeignPrefixes, p) {
+				return owner, nil
+			}
+		}
+		for _, p := range groups {
+			if !slices.Contains(config.ForeignPrefixes, p) {
+				return owner, nil
+			}
+		}
+	}
+	return "", nil
 }
 
 // earlier reports whether the provider a was there before b: the older one keeps its names.
@@ -123,22 +243,18 @@ func (r *Reconciler) connectorNames(ctx context.Context, name string) ([]names, 
 	}
 	var result []names
 	for i := range list.Items {
-		encoded, _ := list.Items[i].Object["config"].(string)
-		raw, err := base64.StdEncoding.DecodeString(encoded)
+		config, err := decodeConnectorConfig(&list.Items[i])
 		if err != nil {
 			continue
 		}
-		var config connectorConfig
-		if err := json.Unmarshal(raw, &config); err != nil {
-			continue
-		}
-		result = append(result, namesOf(Spec{Identity: config.Identity}))
+		result = append(result, namesOfConfig(config))
 	}
 	return result, nil
 }
 
 // mapAllProviders enqueues every provider: one that appears, changes its names or goes away may
-// start or end a conflict with any other.
+// start or end a conflict with any other, and changes the foreignPrefixes of every provider without
+// a prefix.
 func (r *Reconciler) mapAllProviders(ctx context.Context, _ client.Object) []reconcile.Request {
 	list := controller.List(controller.TokenExchangeProviderGVK)
 	if err := r.client.List(ctx, list); err != nil {

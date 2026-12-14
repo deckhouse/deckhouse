@@ -25,9 +25,12 @@ package tokenexchangeprovider
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -68,11 +71,22 @@ const (
 	// ReasonDiscoveryFailed: the discovery document or the key set of the issuer cannot be read;
 	// the previous connector, if any, is kept.
 	ReasonDiscoveryFailed = "DiscoveryFailed"
+	// ReasonWaitingForTrustedProviders: the connector would issue names under a prefix that a
+	// connector without a prefix does not refuse yet; the previous connector, if any, is kept.
+	ReasonWaitingForTrustedProviders = "WaitingForTrustedProviders"
 
 	// discoveryRetry is how soon a failed discovery probe is tried again.
 	discoveryRetry = time.Minute
+	// trustedWaitRetry is how soon a provider waiting for the connectors without a prefix looks
+	// again at first; the delay grows with the wait up to trustedWaitMax. It is requeued only while
+	// it waits, and a write of a connector without a prefix wakes it anyway (mapConnector).
+	trustedWaitRetry = 5 * time.Second
+	trustedWaitMax   = 5 * time.Minute
 
 	conditionReady = "Ready"
+	reasonReady    = "ConnectorReady"
+	// messageTrustedReady is the message of the Ready condition of a provider without a prefix.
+	messageTrustedReady = "the provider issues names without a prefix"
 )
 
 // Reconciler keeps the connector of a TokenExchangeProvider.
@@ -126,7 +140,7 @@ func (r *Reconciler) SetupWithManager(mgr manager.Manager) error {
 		For(controller.Object(controller.TokenExchangeProviderGVK)).
 		Watches(controller.Object(controller.TokenExchangeProviderGVK), handler.EnqueueRequestsFromMapFunc(r.mapAllProviders),
 			builder.WithPredicates(predicate.GenerationChangedPredicate{})).
-		Watches(controller.Object(controller.ConnectorGVK), handler.EnqueueRequestsFromMapFunc(mapConnector),
+		Watches(controller.Object(controller.ConnectorGVK), handler.EnqueueRequestsFromMapFunc(r.mapConnector),
 			builder.WithPredicates(predicate.NewPredicateFuncs(isProviderConnector))).
 		Complete(r)
 }
@@ -135,12 +149,37 @@ func isProviderConnector(obj client.Object) bool {
 	return obj.GetNamespace() == naming.DexNamespace && obj.GetLabels()[ProviderLabel] != ""
 }
 
-func mapConnector(_ context.Context, obj client.Object) []reconcile.Request {
+// mapConnector enqueues the provider of the connector and every provider without a prefix: the
+// foreignPrefixes of their connectors keep the prefixes of a connector until it stops issuing them.
+// A connector without a prefix enqueues every provider: one may wait for its foreignPrefixes.
+func (r *Reconciler) mapConnector(ctx context.Context, obj client.Object) []reconcile.Request {
 	name := obj.GetLabels()[ProviderLabel]
 	if name == "" {
 		return nil
 	}
-	return []reconcile.Request{{NamespacedName: types.NamespacedName{Name: name}}}
+	requests := []reconcile.Request{{NamespacedName: types.NamespacedName{Name: name}}}
+	list := controller.List(controller.TokenExchangeProviderGVK)
+	if err := r.client.List(ctx, list); err != nil {
+		return requests
+	}
+	wakeAll := false
+	if u, ok := obj.(*unstructured.Unstructured); ok {
+		_, wakeAll = trustedConfig(u)
+	}
+	for i := range list.Items {
+		other := list.Items[i].GetName()
+		if other == name {
+			continue
+		}
+		if wakeAll {
+			requests = append(requests, reconcile.Request{NamespacedName: types.NamespacedName{Name: other}})
+			continue
+		}
+		if spec, err := Decode(&list.Items[i]); err == nil && spec.isTrusted() {
+			requests = append(requests, reconcile.Request{NamespacedName: types.NamespacedName{Name: other}})
+		}
+	}
+	return requests
 }
 
 // Reconcile brings the connector of the provider named in req to its spec, revokes and removes it
@@ -207,6 +246,11 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 	}
 
 	if invalid != nil {
+		// The connector kept for an invalid spec still has to refuse the names of new providers,
+		// which would otherwise wait for it.
+		if err := r.refreshForeignPrefixes(ctx, obj.GetName(), id); err != nil {
+			return reconcile.Result{}, err
+		}
 		r.event(obj, ReasonInvalidSpec, invalid)
 		// A failed status write is retried; the spec itself waits for a change.
 		if statusErr := r.setStatus(ctx, obj, id, metav1.ConditionFalse, ReasonInvalidSpec, invalid.Error()); statusErr != nil {
@@ -215,12 +259,34 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 		return reconcile.Result{}, reconcile.TerminalError(invalid)
 	}
 
+	var foreign []string
+	if spec.isTrusted() {
+		if foreign, err = r.foreignPrefixes(ctx, obj.GetName(), groupPrefixes(spec.Identity.Groups)); err != nil {
+			return reconcile.Result{}, err
+		}
+	}
+
 	// The connector is written before the probe: a change that narrows the provider (a client
 	// removed, a stricter claimValidation) must reach Dex while the issuer is down too, and Dex
 	// reads the discovery document only at an exchange anyway.
-	if err := r.applyConnector(ctx, obj.GetName(), id, spec); err != nil {
+	waitingFor, err := r.applyConnector(ctx, obj.GetName(), id, spec, foreign)
+	if err != nil {
 		r.event(obj, ReasonApplyError, err)
 		return reconcile.Result{}, errors.Join(err, r.setStatus(ctx, obj, id, metav1.ConditionFalse, ReasonApplyError, err.Error()))
+	}
+	if waitingFor != "" {
+		// A connector without a prefix that waits to switch its own prefixes still publishes the
+		// new foreignPrefixes with its old mapping: two of them that change their prefixes at once
+		// would otherwise wait for each other, and every new provider for them.
+		if spec.isTrusted() {
+			if err := r.refreshForeignPrefixes(ctx, obj.GetName(), id); err != nil {
+				return reconcile.Result{}, err
+			}
+		}
+		delay := trustedWaitDelay(meta.FindStatusCondition(controller.ReadConditions(obj), conditionReady), r.now())
+		message := fmt.Sprintf("waiting for TokenExchangeProvider %s, which issues names without a prefix, to refuse the prefixes of this provider", waitingFor)
+		return reconcile.Result{RequeueAfter: delay},
+			r.setStatus(ctx, obj, id, metav1.ConditionFalse, ReasonWaitingForTrustedProviders, message)
 	}
 	// A provider recreated under the same name has a new UID and so a new connector; the old one
 	// is revoked like the connector of any deleted provider.
@@ -237,7 +303,21 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 				r.setStatus(ctx, obj, id, metav1.ConditionFalse, ReasonDiscoveryFailed, err.Error())
 		}
 	}
-	return reconcile.Result{}, r.setStatus(ctx, obj, id, metav1.ConditionTrue, "ConnectorReady", "")
+	message := ""
+	if spec.isTrusted() {
+		message = messageTrustedReady
+	}
+	return reconcile.Result{}, r.setStatus(ctx, obj, id, metav1.ConditionTrue, reasonReady, message)
+}
+
+// trustedWaitDelay is how soon a provider waiting for the connectors without a prefix looks
+// again: about as long as it has waited, from trustedWaitRetry up to trustedWaitMax. ready is its
+// Ready condition before this reconcile.
+func trustedWaitDelay(ready *metav1.Condition, now time.Time) time.Duration {
+	if ready == nil || ready.Reason != ReasonWaitingForTrustedProviders {
+		return trustedWaitRetry
+	}
+	return min(max(now.Sub(ready.LastTransitionTime.Time), trustedWaitRetry), trustedWaitMax)
 }
 
 // readyAt reports whether the provider is ready at its current generation.
@@ -304,10 +384,14 @@ func (r *Reconciler) event(obj *unstructured.Unstructured, reason string, err er
 
 // applyConnector writes the connector when it differs from the spec. Every write makes Dex open
 // the connector again on every replica, so an unchanged connector is left alone.
-func (r *Reconciler) applyConnector(ctx context.Context, name, id string, spec Spec) error {
-	want, err := desiredConnector(name, id, spec)
+//
+// A connector that would give names under a prefix it does not give now is written only once
+// every connector without a prefix refuses that prefix; until then applyConnector returns the
+// provider it waits for and leaves the connector as it is.
+func (r *Reconciler) applyConnector(ctx context.Context, name, id string, spec Spec, foreign []string) (string, error) {
+	want, err := desiredConnector(name, id, spec, foreign)
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	// Read past the cache: it holds only the connectors with the provider label, and one whose
@@ -316,13 +400,16 @@ func (r *Reconciler) applyConnector(ctx context.Context, name, id string, spec S
 	current := controller.Object(controller.ConnectorGVK)
 	err = r.reader.Get(ctx, client.ObjectKey{Namespace: naming.DexNamespace, Name: id}, current)
 	if apierrors.IsNotFound(err) {
-		if err := r.client.Create(ctx, want); err != nil {
-			return fmt.Errorf("create connector %s: %w", id, err)
+		if waitingFor, err := r.newPrefixesWait(ctx, name, nil, spec); waitingFor != "" || err != nil {
+			return waitingFor, err
 		}
-		return nil
+		if err := r.client.Create(ctx, want); err != nil {
+			return "", fmt.Errorf("create connector %s: %w", id, err)
+		}
+		return "", nil
 	}
 	if err != nil {
-		return fmt.Errorf("get connector %s: %w", id, err)
+		return "", fmt.Errorf("get connector %s: %w", id, err)
 	}
 
 	changed := !reflect.DeepEqual(current.GetLabels(), want.GetLabels())
@@ -333,7 +420,14 @@ func (r *Reconciler) applyConnector(ctx context.Context, name, id string, spec S
 		}
 	}
 	if !changed {
-		return nil
+		return "", nil
+	}
+	var have []string
+	if config, err := decodeConnectorConfig(current); err == nil {
+		have = configPrefixes(config)
+	}
+	if waitingFor, err := r.newPrefixesWait(ctx, name, have, spec); waitingFor != "" || err != nil {
+		return waitingFor, err
 	}
 	current.SetLabels(want.GetLabels())
 	for _, field := range connectorFields {
@@ -343,6 +437,53 @@ func (r *Reconciler) applyConnector(ctx context.Context, name, id string, spec S
 			delete(current.Object, field)
 		}
 	}
+	if err := r.client.Update(ctx, current); err != nil {
+		return "", fmt.Errorf("update connector %s: %w", id, err)
+	}
+	return "", nil
+}
+
+// newPrefixesWait returns the provider without a prefix whose connector does not refuse yet a
+// prefix of spec that the connector of the provider does not give now (have), or "".
+func (r *Reconciler) newPrefixesWait(ctx context.Context, name string, have []string, spec Spec) (string, error) {
+	isNew := func(p string) bool { return !slices.Contains(have, p) }
+	users := slices.DeleteFunc(userPrefixes(spec.Identity), func(p string) bool { return !isNew(p) })
+	groups := slices.DeleteFunc(groupPrefixes(spec.Identity.Groups), func(p string) bool { return !isNew(p) })
+	if len(users) == 0 && len(groups) == 0 {
+		return "", nil
+	}
+	return r.trustedConnectorMissing(ctx, name, users, groups)
+}
+
+// refreshForeignPrefixes brings the foreignPrefixes of the connector id of a provider without a
+// prefix up to date and leaves the rest of its config as it is. A connector of another kind, or
+// none, is left alone.
+func (r *Reconciler) refreshForeignPrefixes(ctx context.Context, name, id string) error {
+	current := controller.Object(controller.ConnectorGVK)
+	err := r.reader.Get(ctx, client.ObjectKey{Namespace: naming.DexNamespace, Name: id}, current)
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("get connector %s: %w", id, err)
+	}
+	config, ok := trustedConfig(current)
+	if !ok {
+		return nil
+	}
+	foreign, err := r.foreignPrefixes(ctx, name, groupPrefixes(config.TrustedIdentity.Groups))
+	if err != nil {
+		return err
+	}
+	if slices.Equal(config.ForeignPrefixes, foreign) {
+		return nil
+	}
+	config.ForeignPrefixes = foreign
+	raw, err := json.Marshal(config)
+	if err != nil {
+		return fmt.Errorf("encode connector config: %w", err)
+	}
+	current.Object["config"] = base64.StdEncoding.EncodeToString(raw)
 	if err := r.client.Update(ctx, current); err != nil {
 		return fmt.Errorf("update connector %s: %w", id, err)
 	}
@@ -429,6 +570,7 @@ func (r *Reconciler) setStatus(ctx context.Context, obj *unstructured.Unstructur
 		Reason:             reason,
 		Message:            message,
 		ObservedGeneration: obj.GetGeneration(),
+		LastTransitionTime: metav1.NewTime(r.now()),
 	})
 	current, _, _ := unstructured.NestedString(obj.Object, "status", "connectorID")
 	observed, _, _ := unstructured.NestedInt64(obj.Object, "status", "observedGeneration")

@@ -17,6 +17,7 @@ limitations under the License.
 package tokenexchangeprovider
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"user-authn-controller/internal/controller"
@@ -321,5 +323,309 @@ func TestGroupPrefixConflict(t *testing.T) {
 	b.Identity.Groups[0].Prefix = "b:"
 	if where := conflict(namesOf(a), namesOf(b)); where != "" {
 		t.Errorf("conflict = %q, want none", where)
+	}
+}
+
+// trustedIdentity is the identity of a provider that issues names without a prefix.
+func trustedIdentity() map[string]any {
+	return map[string]any{
+		"issuerNames": "Trusted",
+		"username":    map[string]any{"claim": "email"},
+	}
+}
+
+func specWithIdentity(identity map[string]any) map[string]any {
+	spec := peeringSpec()
+	spec["identity"] = identity
+	return spec
+}
+
+func reconcileNamed(t *testing.T, r *Reconciler, name string) reconcile.Result {
+	t.Helper()
+	result, err := r.Reconcile(t.Context(), reconcile.Request{NamespacedName: types.NamespacedName{Name: name}})
+	if err != nil {
+		t.Fatalf("Reconcile %s: %v", name, err)
+	}
+	return result
+}
+
+func readyOf(t *testing.T, c client.Client, name string) *metav1.Condition {
+	t.Helper()
+	obj := controller.Object(controller.TokenExchangeProviderGVK)
+	if err := c.Get(t.Context(), types.NamespacedName{Name: name}, obj); err != nil {
+		t.Fatal(err)
+	}
+	return meta.FindStatusCondition(controller.ReadConditions(obj), conditionReady)
+}
+
+// A provider that issues names without a prefix has no user name prefix to overlap: it keeps its
+// connector next to a prefixed provider created before or after it, and Dex keeps it off the
+// prefixed names by foreignPrefixes.
+func TestTrustedProviderDoesNotConflictOnUserNames(t *testing.T) {
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	ci := specWithIdentity(map[string]any{"username": map[string]any{"claim": "sub", "prefix": "ci:"}})
+	tests := []struct {
+		name           string
+		trustedCreated time.Time
+		ciCreated      time.Time
+	}{
+		{name: "trusted provider created first", trustedCreated: now.Add(-time.Hour), ciCreated: now},
+		{name: "trusted provider created last", trustedCreated: now, ciCreated: now.Add(-time.Hour)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			trusted := namedProvider("commander", "aaaaaaaa-0000-0000-0000-000000000000", tt.trustedCreated, specWithIdentity(trustedIdentity()))
+			prefixed := namedProvider("gitlab", "bbbbbbbb-0000-0000-0000-000000000000", tt.ciCreated, ci)
+			r, c := newTestReconciler(t, trusted, prefixed)
+
+			// Twice: the prefixed provider may wait for the trusted one to refuse its prefix.
+			for range 2 {
+				reconcileNamed(t, r, "commander")
+				reconcileNamed(t, r, "gitlab")
+			}
+			for name, id := range map[string]string{"commander": "tep-commander-aaaaaaaa", "gitlab": "tep-gitlab-bbbbbbbb"} {
+				if _, ok := getConnector(t, c, id); !ok {
+					t.Errorf("%s has no connector", name)
+				}
+				if cond := readyOf(t, c, name); cond == nil || cond.Status != metav1.ConditionTrue {
+					t.Errorf("Ready of %s = %+v", name, cond)
+				}
+			}
+		})
+	}
+}
+
+// Two providers that issue names without a prefix do not conflict on user names either: each
+// issuer vouches for its own names.
+func TestTrustedProvidersDoNotConflict(t *testing.T) {
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	first := namedProvider("commander-a", "aaaaaaaa-0000-0000-0000-000000000000", now.Add(-time.Hour), specWithIdentity(trustedIdentity()))
+	second := namedProvider("commander-b", "bbbbbbbb-0000-0000-0000-000000000000", now, specWithIdentity(trustedIdentity()))
+	r, c := newTestReconciler(t, first, second)
+
+	reconcileNamed(t, r, "commander-a")
+	reconcileNamed(t, r, "commander-b")
+	for _, id := range []string{"tep-commander-a-aaaaaaaa", "tep-commander-b-bbbbbbbb"} {
+		if _, ok := getConnector(t, c, id); !ok {
+			t.Errorf("no connector %s", id)
+		}
+	}
+}
+
+func TestConflictTrustedRules(t *testing.T) {
+	prefixed := func(user string, groups ...string) names { return names{user: user, groups: groups} }
+	trusted := func(groups ...string) names { return names{isTrusted: true, groups: groups} }
+	tests := []struct {
+		name     string
+		a, b     names
+		expected string
+	}{
+		{name: "trusted against a prefixed user name", a: trusted(), b: prefixed("ci:"), expected: ""},
+		{name: "prefixed user name against trusted", a: prefixed("ci:"), b: trusted(), expected: ""},
+		{name: "two trusted providers", a: trusted(), b: trusted(), expected: ""},
+		{name: "two trusted providers with unprefixed groups", a: trusted(""), b: trusted(""), expected: ""},
+		{name: "unprefixed group against a prefixed one", a: trusted(""), b: prefixed("ci:", "ci-groups:"), expected: ""},
+		{name: "prefixed group of a trusted provider overlaps", a: trusted("", "corp:"), b: prefixed("ci:", "corp:admins:"), expected: `group prefix "corp:"`},
+		{name: "prefixed groups of two trusted providers overlap", a: trusted("corp:"), b: trusted("corp:"), expected: `group prefix "corp:"`},
+		{name: "prefixed groups of two trusted providers apart", a: trusted("corp-a:"), b: trusted("corp-b:"), expected: ""},
+		// Without issuerNames an empty prefix still overlaps everything, as before.
+		{name: "untrusted empty user prefix", a: prefixed(""), b: prefixed("ci:"), expected: `user name prefix ""`},
+		{name: "prefixed user names overlap", a: prefixed("ci:"), b: prefixed("ci:a:"), expected: `user name prefix "ci:"`},
+		{name: "prefixed user names apart", a: prefixed("ci-a:"), b: prefixed("ci-b:"), expected: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := conflict(tt.a, tt.b); got != tt.expected {
+				t.Errorf("conflict(%+v, %+v) = %q, want %q", tt.a, tt.b, got, tt.expected)
+			}
+		})
+	}
+}
+
+func TestNamesOf(t *testing.T) {
+	tests := []struct {
+		name     string
+		spec     Spec
+		config   connectorConfig
+		expected names
+	}{
+		{
+			name:     "prefixed user name",
+			spec:     Spec{Identity: Identity{Username: ClaimMapping{Claim: "sub", Prefix: "ci:"}, Groups: []GroupMapping{{Prefix: "ci-g:"}}}},
+			config:   connectorConfig{Identity: configIdentity{Username: &ClaimMapping{Claim: "sub", Prefix: "ci:"}, Groups: []GroupMapping{{Prefix: "ci-g:"}}}},
+			expected: names{user: "ci:", groups: []string{"ci-g:"}},
+		},
+		{
+			name: "prefixed email is the user name",
+			spec: Spec{Identity: Identity{Username: ClaimMapping{Prefix: "ci:"}, Email: &ClaimMapping{Prefix: "ci-mail:"}}},
+			config: connectorConfig{Identity: configIdentity{
+				Username: &ClaimMapping{Prefix: "ci:"}, Email: &ClaimMapping{Prefix: "ci-mail:"},
+			}},
+			expected: names{user: "ci-mail:"},
+		},
+		{
+			name: "trusted",
+			spec: Spec{Identity: Identity{
+				IssuerNames: IssuerNamesTrusted, Username: ClaimMapping{Claim: "email"}, Email: &ClaimMapping{Claim: "email"},
+				Groups: []GroupMapping{{Claim: "groups"}, {Claim: "roles", Prefix: "corp:"}},
+			}},
+			config: connectorConfig{TrustedIdentity: &TrustedIdentity{
+				Username: TrustedClaim{Claim: "email"}, Email: &TrustedClaim{Claim: "email"},
+				Groups: []GroupMapping{{Claim: "groups"}, {Claim: "roles", Prefix: "corp:"}},
+			}},
+			expected: names{isTrusted: true, groups: []string{"", "corp:"}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := namesOf(tt.spec); !reflect.DeepEqual(got, tt.expected) {
+				t.Errorf("namesOf = %+v, want %+v", got, tt.expected)
+			}
+			if got := namesOfConfig(tt.config); !reflect.DeepEqual(got, tt.expected) {
+				t.Errorf("namesOfConfig = %+v, want %+v", got, tt.expected)
+			}
+		})
+	}
+}
+
+func TestForeignPrefixes(t *testing.T) {
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	tep := func(name string, identity map[string]any) unstructured.Unstructured {
+		return *namedProvider(name, "aaaaaaaa-0000-0000-0000-000000000000", now, specWithIdentity(identity))
+	}
+	user := func(prefix string) map[string]any { return map[string]any{"claim": "sub", "prefix": prefix} }
+	group := func(prefix string) map[string]any { return map[string]any{"claim": "groups", "prefix": prefix} }
+	connectorOf := func(t *testing.T, owner string, identity Identity) unstructured.Unstructured {
+		t.Helper()
+		obj, err := desiredConnector(owner, "tep-"+owner+"-aaaaaaaa", Spec{Identity: identity}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return *obj
+	}
+	self := tep("commander", map[string]any{
+		"issuerNames": "Trusted", "username": map[string]any{"claim": "email"}, "groups": []any{group("corp:")},
+	})
+
+	tests := []struct {
+		name       string
+		providers  []unstructured.Unstructured
+		connectors func(t *testing.T) []unstructured.Unstructured
+		expected   []string
+	}{
+		{
+			name:      "no other provider",
+			providers: []unstructured.Unstructured{self},
+			expected:  nil,
+		},
+		{
+			name: "user name, email and group prefixes, sorted",
+			providers: []unstructured.Unstructured{self, tep("gitlab", map[string]any{
+				"username": user("ci:"), "email": map[string]any{"claim": "user_email", "prefix": "ci-email:"},
+				"groups": []any{group("ci-groups:"), group("ci-groups-2:")},
+			})},
+			expected: []string{"ci-email:", "ci-groups-2:", "ci-groups:", "ci:"},
+		},
+		{
+			name: "duplicates across providers",
+			providers: []unstructured.Unstructured{
+				self,
+				tep("a", map[string]any{"username": user("ci:"), "groups": []any{group("ci:")}}),
+				tep("b", map[string]any{"username": user("ci:")}),
+			},
+			expected: []string{"ci:"},
+		},
+		{
+			name: "provider being deleted",
+			providers: func() []unstructured.Unstructured {
+				deleting := tep("gone", map[string]any{"username": user("gone:")})
+				deleting.SetDeletionTimestamp(&metav1.Time{Time: now})
+				return []unstructured.Unstructured{self, deleting}
+			}(),
+			expected: []string{"gone:"},
+		},
+		{
+			name: "provider in PrefixConflict",
+			providers: func() []unstructured.Unstructured {
+				conflicting := tep("late", map[string]any{"username": user("late:")})
+				conflicting.Object["status"] = map[string]any{"conditions": []any{map[string]any{
+					"type": "Ready", "status": "False", "reason": ReasonPrefixConflict,
+				}}}
+				return []unstructured.Unstructured{self, conflicting}
+			}(),
+			expected: []string{"late:"},
+		},
+		{
+			name: "connector of a provider whose spec moved on keeps its prefix",
+			providers: []unstructured.Unstructured{
+				self, tep("gitlab", map[string]any{"username": user("ci-new:")}),
+			},
+			connectors: func(t *testing.T) []unstructured.Unstructured {
+				return []unstructured.Unstructured{connectorOf(t, "gitlab", Identity{Username: ClaimMapping{Claim: "sub", Prefix: "ci-old:"}})}
+			},
+			expected: []string{"ci-new:", "ci-old:"},
+		},
+		{
+			name:      "orphan connector",
+			providers: []unstructured.Unstructured{self},
+			connectors: func(t *testing.T) []unstructured.Unstructured {
+				return []unstructured.Unstructured{connectorOf(t, "removed", Identity{Username: ClaimMapping{Claim: "sub", Prefix: "removed:"}})}
+			},
+			expected: []string{"removed:"},
+		},
+		{
+			name:      "own connector",
+			providers: []unstructured.Unstructured{self},
+			connectors: func(t *testing.T) []unstructured.Unstructured {
+				return []unstructured.Unstructured{connectorOf(t, "commander", Identity{
+					IssuerNames: IssuerNamesTrusted, Username: ClaimMapping{Claim: "email"}, Groups: []GroupMapping{{Prefix: "corp-old:"}},
+				})}
+			},
+			expected: nil,
+		},
+		{
+			name: "another trusted provider gives only its prefixed groups",
+			providers: []unstructured.Unstructured{self, tep("commander-2", map[string]any{
+				"issuerNames": "Trusted", "username": map[string]any{"claim": "email"},
+				"groups": []any{map[string]any{"claim": "groups"}, group("corp-2:")},
+			})},
+			connectors: func(t *testing.T) []unstructured.Unstructured {
+				return []unstructured.Unstructured{connectorOf(t, "commander-2", Identity{
+					IssuerNames: IssuerNamesTrusted, Username: ClaimMapping{Claim: "email"},
+					Groups: []GroupMapping{{Claim: "groups"}, {Claim: "groups", Prefix: "corp-2:"}},
+				})}
+			},
+			expected: []string{"corp-2:"},
+		},
+		{
+			name: "a prefix overlapping a group prefix of self is left out",
+			providers: []unstructured.Unstructured{
+				self,
+				tep("same", map[string]any{"username": user("x:"), "groups": []any{group("corp:")}}),
+				tep("narrower", map[string]any{"username": user("corp:ci:")}),
+				tep("wider", map[string]any{"username": user("cor")}),
+			},
+			expected: []string{"x:"},
+		},
+		{
+			name: "a spec that does not decode gives nothing",
+			providers: func() []unstructured.Unstructured {
+				broken := tep("broken", map[string]any{"username": user("broken:")})
+				broken.Object["spec"] = "not an object"
+				return []unstructured.Unstructured{self, broken}
+			}(),
+			expected: nil,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var connectors []unstructured.Unstructured
+			if tt.connectors != nil {
+				connectors = tt.connectors(t)
+			}
+			if got := foreignPrefixes("commander", []string{"corp:"}, tt.providers, connectors); !reflect.DeepEqual(got, tt.expected) {
+				t.Errorf("foreignPrefixes = %q, want %q", got, tt.expected)
+			}
+		})
 	}
 }
