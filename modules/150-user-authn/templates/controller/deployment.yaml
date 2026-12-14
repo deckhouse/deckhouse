@@ -76,6 +76,8 @@ spec:
           name: feed
           protocol: TCP
         env:
+        - name: CLUSTER_DOMAIN
+          value: {{ .Values.global.discovery.clusterDomain | quote }}
         # Revocations are kept for the ID token lifetime and an hour.
         - name: ID_TOKEN_TTL
           value: {{ .Values.userAuthn.idTokenTTL | default "10m" | quote }}
