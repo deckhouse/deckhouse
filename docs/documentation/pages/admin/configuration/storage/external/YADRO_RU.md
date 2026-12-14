@@ -5,100 +5,76 @@ lang: ru
 d8Revision: ee
 ---
 
-Deckhouse поддерживает интеграцию с системой хранения данных [TATLIN.UNIFIED (Yadro)](https://yadro.com/ru/tatlin/unified), предоставляя возможность управления томами в Kubernetes. Это позволяет использовать централизованное хранилище для контейнеризированных рабочих нагрузок, обеспечивая высокую производительность и отказоустойчивость.
+Deckhouse Platform поддерживает систему хранения данных (СХД) [TATLIN.UNIFIED (Yadro)](https://yadro.com/ru/tatlin/unified) с помощью модуля [`csi-yadro-tatlin-unified`](/modules/csi-yadro-tatlin-unified/).
+Модуль устанавливает [CSI-драйвер](../../../../glossary.html#csi-driver) для TATLIN.UNIFIED и создаёт StorageClass по объектам [YadroTatlinUnifiedStorageClass](/modules/csi-yadro-tatlin-unified/cr.html#yadrotatlinunifiedstorageclass).
 
-На этой странице представлены инструкции по подключению [TATLIN.UNIFIED (Yadro)](https://yadro.com/ru/tatlin/unified) к Deckhouse, настройке соединения, созданию StorageClass, а также проверке работоспособности системы.
+Требования, пошаговая настройка, описание параметров ресурсов и решение проблем приведены [в документации модуля `csi-yadro-tatlin-unified`](/modules/csi-yadro-tatlin-unified/),
+которая является основным источником информации.
 
-## Включение модуля
+## Возможности
 
-Для управления томами на основе системы хранения данных [TATLIN.UNIFIED (Yadro)](https://yadro.com/ru/tatlin/unified) в Deckhouse используется [модуль `csi-yadro-tatlin-unified`](/modules/csi-yadro-tatlin-unified/), позволяющий создавать ресурсы StorageClass через создание пользовательских ресурсов [YadroTatlinUnifiedStorageClass](/modules/csi-yadro-tatlin-unified/cr.html#yadrotatlinunifiedstorageclass). Чтобы включить модуль, выполните команду:
+При работе с томами TATLIN.UNIFIED доступны следующие возможности:
 
-```shell
-d8 k apply -f - <<EOF
-apiVersion: deckhouse.io/v1alpha1
-kind: ModuleConfig
-metadata:
-  name: csi-yadro-tatlin-unified
-spec:
-  enabled: true
-  version: 1
-EOF
-```
+- Протоколы передачи данных iSCSI и NVMe over TCP.
+- Режим доступа ReadWriteOnce (RWO); ReadWriteMany (RWX) доступен только в виртуализации Deckhouse Platform.
+- Ограничение числа операций ввода-вывода в секунду (IOPS) и пропускной способности томов класса.
+- Снимки томов при включённом модуле [`storage-foundation`](/modules/storage-foundation/).
 
-Дождитесь, когда модуль `csi-yadro-tatlin-unified` перейдет в состояние `Ready`. Проверить состояние модуля можно, выполнив следующую команду:
+## Требования
 
-```shell
-d8 k get module csi-yadro-tatlin-unified -w
-```
+Перед подключением СХД TATLIN.UNIFIED убедитесь, что выполнены следующие требования:
 
-В результате будет выведена информация о модуле:
+- Развёрнутая и настроенная СХД TATLIN.UNIFIED.
+- Уникальный IQN в `/etc/iscsi/initiatorname.iscsi` на каждом узле кластера.
+- Для NVMe over TCP: прошивка TATLIN.UNIFIED Gen2 версии 3.2.0 или новее, группа доступа типа `nvme` на СХД и модуль ядра `nvme-tcp` в ядрах узлов.
+- Если с той же СХД уже работает другой кластер — собственный префикс имён хостов для этого кластера в настройках модуля, заданный до создания первого тома.
 
-<!-- markdownlint-disable MD031 -->
-```console
-NAME                       STAGE   SOURCE    PHASE       ENABLED    READY
-si-yadro-tatlin-unified            Embedded  Available   True       True
-```
-{: .nowrap-default }
-<!-- markdownlint-enable MD031 -->
+## Ресурсы модуля
 
-## Подключение к системе хранения данных TATLIN.UNIFIED
+Для описания подключения и классов хранения модуль использует следующие кастомные ресурсы:
 
-Чтобы создать подключение к системе хранения данных `TATLIN.UNIFIED` и иметь возможность настраивать объекты StorageClass, примените следующий ресурс [YadroTatlinUnifiedStorageConnection](/modules/csi-yadro-tatlin-unified/cr.html#yadrotatlinunifiedstorageconnection):
+- [YadroTatlinUnifiedStorageConnection](/modules/csi-yadro-tatlin-unified/cr.html#yadrotatlinunifiedstorageconnection) описывает подключение к СХД: адрес API, учётные данные и протокол передачи данных с портами.
+  Пароль хранится в кодировке Base64;
+  как его закодировать, описано [в FAQ модуля](/modules/csi-yadro-tatlin-unified/faq.html#как-записать-пароль-пользователя-схд).
+- [YadroTatlinUnifiedStorageClass](/modules/csi-yadro-tatlin-unified/cr.html#yadrotatlinunifiedstorageclass) описывает класс хранения: подключение, пул, файловую систему и ограничения томов.
+  Модуль создаёт StorageClass с тем же именем.
 
-```shell
-d8 k apply -f - <<EOF
-apiVersion: storage.deckhouse.io/v1alpha1
-kind: YadroTatlinUnifiedStorageConnection
-metadata:
-  name: yad1
-spec:
-  controlPlane:
-    address: "172.19.28.184"
-    username: "admin"
-    password: "cGFzc3dvcmQ=" # Закодированный в Base64 пароль. Кодирование выполняется командой echo -n '<PASSWORD>' | base64 -w0.
-    ca: "base64encoded"
-    skipCertificateValidation: true
-  dataPlane:
-    protocol: "iscsi"
-    iscsi:
-      volumeExportPort: "p50,p51,p60,p61"
-EOF
-```
+{% alert level="warning" %}
+Создание StorageClass для CSI-драйвера `csi-tatlinunified.yadro.com` пользователем запрещено.
+Используйте YadroTatlinUnifiedStorageClass.
+{% endalert %}
 
-Поле `spec.controlPlane.password` содержит закодированный в Base64 пароль в стандартном алфавите Base64 с дополнением `=`и без перевода строки в конце. Для кодирования используйте команду:
+## Порядок настройки
 
-```shell
-echo -n '<пароль>' | base64 -w0
-```
+Выполняйте команды на машине с доступом к API Kubernetes и правами администратора.
 
-`echo` без `-n` добавляет в конец пароля перевод строки, а `-w0` не даёт GNU `base64` разбить длинное значение на несколько строк. API-сервер отклоняет значение, которое не является Base64. Значение в Base64, которое раскодируется в пароль с пробелом или переводом строки в начале или в конце либо в байты, не являющиеся текстом UTF-8, принимается, а подключение переходит в состояние `Ready` `False` с причиной `InvalidPassword`. Чтобы увидеть причину, воспользуйтесь командой `d8 k get yadrotatlinunifiedstorageconnection -o wide`.
+Чтобы настроить подключение к TATLIN.UNIFIED и использовать тома, выполните следующие действия:
 
-## Создание StorageClass
+1. Включите модуль `csi-yadro-tatlin-unified`:
 
-Для создания StorageClass необходимо использовать ресурс [YadroTatlinUnifiedStorageClass](/modules/csi-yadro-tatlin-unified/cr.html#yadrotatlinunifiedstorageclass). Ручное создание ресурса StorageClass без [YadroTatlinUnifiedStorageClass](/modules/csi-yadro-tatlin-unified/cr.html#yadrotatlinunifiedstorageclass) может привести к ошибкам.
+   ```shell
+   d8 k apply -f - <<EOF
+   apiVersion: deckhouse.io/v1alpha1
+   kind: ModuleConfig
+   metadata:
+     name: csi-yadro-tatlin-unified
+   spec:
+     enabled: true
+     version: 1
+   EOF
+   ```
 
-Пример команды для создания класса хранения на основе системы хранения данных `TATLIN.UNIFIED`:
+   Дождитесь, пока модуль перейдёт в состояние `Ready`:
 
-```shell
-d8 k apply -f - <<EOF
-apiVersion: storage.deckhouse.io/v1alpha1
-kind: YadroTatlinUnifiedStorageClass
-metadata:
-  name: yad1
-spec:
-  fsType: "xfs"
-  pool: "pool-hdd"
-  storageConnectionName: "yad1"
-  reclaimPolicy: Delete
-EOF
-```
+   ```shell
+   d8 k get module csi-yadro-tatlin-unified -w
+   ```
 
-## Проверка работоспособности модуля
+1. Создайте YadroTatlinUnifiedStorageConnection и дождитесь значения `True` в столбце `READY`.
+1. Создайте YadroTatlinUnifiedStorageClass и дождитесь значения `True` в столбце `READY`.
+1. Используйте созданный StorageClass в PersistentVolumeClaim.
 
-Для того чтобы проверить работоспособность [модуля `csi-yadro-tatlin-unified`](/modules/csi-yadro-tatlin-unified/), необходимо проверить состояние подов в неймспейсе `d8-csi-yadro-tatlin-unified`. Все поды должны быть в состоянии `Running` или `Completed`, поды `csi-yadro-tatlin-unified` должны быть запущены на всех узлах.
+Если объект не готов, причину показывают столбец `REASON` и сообщение условия `Ready`.
+Причины и действия по их устранению перечислены [в FAQ модуля](/modules/csi-yadro-tatlin-unified/faq.html#что-означают-условия-и-причины-в-статусе).
 
-Проверить работоспособность модуля можно с помощью команды:
-
-```shell
-d8 k -n d8-csi-yadro-tatlin-unified get pod -owide -w
-```
+Полные примеры ресурсов для iSCSI и NVMe over TCP приведены [в документации модуля](/modules/csi-yadro-tatlin-unified/#создание-storageclass).

@@ -29,12 +29,15 @@ Deckhouse Platform offers a wide range of solutions, which can be divided into t
 ### External storage
 
 - [Distributed Ceph storage](../storage/external/ceph.html)
+- [Hitachi data storage](../storage/external/hitachi.html)
 - [HPE data storage](../storage/external/hpe.html)
 - [Huawei data storage](../storage/external/huawei.html)
+- [NetApp data storage](../storage/external/netapp.html)
 - [NFS data storage](../storage/external/nfs.html)
 - [S3-based object storage](../storage/external/s3.html)
 - [SCSI-based data storage](../storage/external/scsi.html)
 - [TATLIN.UNIFIED (Yadro) unified storage](../storage/external/yadro.html)
+- [uStor data storage](../storage/external/mind-ustor.html)
 
 ## Key features
 

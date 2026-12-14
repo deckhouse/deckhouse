@@ -3,111 +3,85 @@ title: "Huawei data storage"
 permalink: en/admin/configuration/storage/external/huawei.html
 ---
 
-Deckhouse provides support for Huawei Dorado storage systems, enabling volume management in Kubernetes using a [CSI driver](../../../../glossary.html#csi-driver) through the creation of custom resources like [HuaweiStorageClass](/modules/csi-huawei/cr.html#huaweistorageclass). This solution ensures high-performance and fault-tolerant storage, making it an optimal choice for mission-critical workloads.
+Deckhouse Platform supports Huawei storage systems using the [`csi-huawei`](/modules/csi-huawei/) module.
+The module installs a [CSI driver](../../../../glossary.html#csi-driver) for Huawei storage systems and creates StorageClass objects from the [HuaweiStorageClass](/modules/csi-huawei/cr.html#huaweistorageclass) objects.
+
+The [`csi-huawei` module documentation](/modules/csi-huawei/) is the reference for the requirements, the step-by-step setup, the resource fields and troubleshooting.
+
+## Capabilities
+
+The module supports the following storage types, access modes and operations:
+
+- Storage types and protocols:
+
+  - `OceanStorSAN`: iSCSI and Fibre Channel
+  - `FusionStorageSAN`: iSCSI
+  - `OceanStorNAS` and `OceanStorDtree`: Network File System (NFS)
+  - `FusionStorageNAS`: NFS and DPC
+
+  The supported storage system families and versions are listed in the [module FAQ](/modules/csi-huawei/faq.html#which-storage-systems-are-supported).
+  NVMe over RoCE, NVMe over Fibre Channel and SCSI are not supported.
+- The ReadWriteOnce (RWO) access mode.
+  ReadWriteMany (RWX) is available for NFS volumes,
+  and for SAN volumes only in Deckhouse Platform virtualization.
+- Volume snapshots, if the [`storage-foundation`](/modules/storage-foundation/) module is enabled.
 
 {% alert level="warning" %}
-User-created StorageClass for the `csi.huawei.com` CSI driver is not allowed.  
-Only Huawei Dorado storage systems are supported. For other Huawei storage systems, contact the [Deckhouse technical support](/tech-support/).
+NFS support has not been verified on hardware by the module team.
+Check it on your storage system before using it in production.
 {% endalert %}
 
-This page provides instructions on connecting Huawei Dorado to Deckhouse, configuring the connection, creating StorageClass, and verifying storage functionality.
+## Requirements
 
-## System requirements
+Before connecting Huawei storage, check the following prerequisites:
 
-- Presence of a deployed and configured Huawei storage system.
-- Unique IQNs in `/etc/iscsi/initiatorname.iscsi` on each Kubernetes node.
+- A deployed and configured Huawei storage system
+- For iSCSI: a unique IQN in `/etc/iscsi/initiatorname.iscsi` on each cluster node
+- For Fibre Channel: zoning on the fabric and, on the storage system, a host (or a host group) with the WWPNs of the node HBAs, configured in advance
 
-## Configuration
+## Module resources
 
-Note that all commands must be run on a machine that has administrator access to the Kubernetes API.
+The module uses the following custom resources to define connections and storage classes:
 
-### Enabling the module
+- [HuaweiStorageConnection](/modules/csi-huawei/cr.html#huaweistorageconnection) describes the connection to a storage system: the storage type, the management addresses, the credentials, the protocol and the pools.
+- [HuaweiStorageClass](/modules/csi-huawei/cr.html#huaweistorageclass) describes a storage class: the connection, the pool and the file system.
+  The module creates a StorageClass with the same name.
 
-To support Huawei Dorado storage systems, enable the [`csi-huawei`](/modules/csi-huawei/) module. This will ensure that all cluster nodes have:
+{% alert level="warning" %}
+User-created StorageClass objects for the `csi.huawei.com` CSI driver are not allowed. Use a HuaweiStorageClass.
+{% endalert %}
 
-- Registration of the CSI driver.
-- Launch of service pods for the `csi-huawei` components.
+## Setting up
 
-```shell
-d8 k apply -f - <<EOF
-apiVersion: deckhouse.io/v1alpha1
-kind: ModuleConfig
-metadata:
-  name: csi-huawei
-spec:
-  enabled: true
-  version: 1
-EOF
-```
+Run all commands on a machine with administrative access to the Kubernetes API.
 
-Wait until the module transitions to the `Ready` state. Check the module’s status with the following command:
+To configure the Huawei integration and use its volumes, follow these steps:
 
-```shell
-d8 k get module csi-huawei -w
-```
+1. Enable the `csi-huawei` module:
 
-### Creating a StorageClass
+   ```shell
+   d8 k apply -f - <<EOF
+   apiVersion: deckhouse.io/v1alpha1
+   kind: ModuleConfig
+   metadata:
+     name: csi-huawei
+   spec:
+     enabled: true
+     version: 1
+   EOF
+   ```
 
-To create a StorageClass, you need to use the [HuaweiStorageClass](/modules/csi-huawei/cr.html#huaweistorageclass) and [HuaweiStorageConnection](/modules/csi-huawei/cr.html#huaweistorageconnection) resource. Here is an example command to create such a resource:
+   Wait until the module is `Ready`:
 
-- Creating a HuaweiStorageConnection resource:
+   ```shell
+   d8 k get module csi-huawei -w
+   ```
 
-  ```shell
-  d8 k apply -f -<<EOF
-  apiVersion: storage.deckhouse.io/v1alpha1
-  kind: HuaweiStorageConnection
-  metadata:
-    name: huaweistorageconn
-  spec:
-    storageType: OceanStorSAN
-    pools:
-      - test
-    urls: 
-      - https://192.168.128.101:8088 
-    login: "admin"
-    password: "dh-test-secret-0123456789abcdef"
-    protocol: ISCSI
-    portals:
-      - 10.240.0.101
-      - 10.250.0.101 
-    maxClientThreads: 30
-  
-  EOF
-  ```
+1. Create a HuaweiStorageConnection and wait until its `READY` column is `True`.
+1. Create a HuaweiStorageClass and wait until its `READY` column is `True`.
+1. Use the created StorageClass in PersistentVolumeClaims.
 
-  Verify the creation of the object using the following command (`Phase` should be `Created`):
+If an object is not ready, the `REASON` column and the message of the `Ready` condition describe the cause.
+The reasons and the actions to take are listed in the [module FAQ](/modules/csi-huawei/faq.html#what-do-the-status-conditions-and-reasons-mean).
 
-  ```shell
-  d8 k get huaweistorageconnections.storage.deckhouse.io <huaweistorageconnection name>
-  ```
-
-- Creating a HuaweiStorageClass resource:
-
-  ```shell
-  d8 k apply -f -<<EOF
-  apiVersion: storage.deckhouse.io/v1alpha1
-  kind: HuaweiStorageClass
-  metadata:
-    name: huaweisc
-  spec:
-    fsType: ext4
-    pool: test
-    reclaimPolicy: Delete
-    storageConnectionName: huaweistorageconn
-    volumeBindingMode: WaitForFirstConsumer
-  EOF
-  ```
-
-  Verify the creation of the object using the following command (`Phase` should be `Created`):
-
-  ```shell
-  d8 k get huaweistorageclasses.storage.deckhouse.io <huaweistorageclass name>
-  ```
-
-### Module health verification
-
-To verify module health, ensure that all pods in the `d8-csi-huawei` namespace are in the `Running` or `Completed` state and are running on every node in the cluster:
-
-```shell
-d8 k -n d8-csi-huawei get pod -owide -w
-```
+Complete resource examples for iSCSI, Fibre Channel and NFS are given in the [module documentation](/modules/csi-huawei/#creating-a-storageclass).

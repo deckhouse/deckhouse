@@ -3,105 +3,72 @@ title: "HPE data storage"
 permalink: en/admin/configuration/storage/external/hpe.html
 ---
 
-Deckhouse includes support for HPE 3PAR storage systems, enabling volume management in Kubernetes using a [CSI driver](../../../../glossary.html#csi-driver). This integration provides reliable, scalable, and high-performance storage suitable for mission-critical workloads. The [`csi-hpe`](/modules/csi-hpe/) module is used to work with HPE 3PAR systems, allowing StorageClass creation in Kubernetes through the [HPEStorageClass](/modules/csi-hpe/cr.html#hpestorageclass) resource.
+Deckhouse Platform supports HPE storage systems using the [`csi-hpe`](/modules/csi-hpe/) module.
+The module installs a [CSI driver](../../../../glossary.html#csi-driver) for HPE SAN and creates StorageClass objects from the [HPEStorageClass](/modules/csi-hpe/cr.html#hpestorageclass) objects.
+
+The [`csi-hpe` module documentation](/modules/csi-hpe/) is the reference for the requirements, the step-by-step setup, the resource fields and troubleshooting.
+
+## Capabilities
+
+The module supports the following storage families, access protocols and volume operations:
+
+- Supported storage families (selected in the connection):
+
+  - HPE 3PAR, Primera, Alletra 9000 and Alletra MP B10000
+  - HPE Nimble and HPE Alletra 5000/6000
+
+  For other HPE storage systems, contact the [Deckhouse technical support](/tech-support/).
+- The iSCSI and Fibre Channel access protocols.
+- The ReadWriteOnce (RWO) access mode; ReadWriteMany (RWX) is available only in Deckhouse Platform virtualization.
+- Volume snapshots, if the [`storage-foundation`](/modules/storage-foundation/) module is enabled.
+
+## Requirements
+
+A deployed and configured HPE storage system and a unique IQN in `/etc/iscsi/initiatorname.iscsi` on each cluster node are required.
+
+## Module resources
+
+The module uses the following custom resources to define connections and storage classes:
+
+- [HPEStorageConnection](/modules/csi-hpe/cr.html#hpestorageconnection) describes the connection to a storage system: the storage family, the API address and the credentials.
+- [HPEStorageClass](/modules/csi-hpe/cr.html#hpestorageclass) describes a storage class: the connection, the pool, the access protocol and the file system.
+  The module creates a StorageClass with the same name.
 
 {% alert level="warning" %}
-User-created StorageClass for the `csi.hpe.com` CSI driver is not allowed.  
-Only HPE 3PAR storage systems are supported. For other HPE storage systems, contact the [Deckhouse technical support](/tech-support/).
+User-created StorageClass objects for the `csi.hpe.com` CSI driver are not allowed. Use an HPEStorageClass.
 {% endalert %}
 
-This page provides instructions on connecting HPE 3PAR to Deckhouse, configuring the connection, creating StorageClass, and verifying storage functionality.
+## Setting up
 
-## System requirements
+Run all commands on a machine with administrative access to the Kubernetes API.
 
-- A deployed and configured HPE storage system.
-- Unique IQNs in `/etc/iscsi/initiatorname.iscsi` on each Kubernetes node.
+To configure the HPE integration and use its volumes, follow these steps:
 
-## Configuration
+1. Enable the `csi-hpe` module:
 
-Note that all commands must be run on a machine that has administrator access to the Kubernetes API.
+   ```shell
+   d8 k apply -f - <<EOF
+   apiVersion: deckhouse.io/v1alpha1
+   kind: ModuleConfig
+   metadata:
+     name: csi-hpe
+   spec:
+     enabled: true
+     version: 1
+   EOF
+   ```
 
-### Enabling the module
+   Wait until the module is `Ready`:
 
-Enable the [`csi-hpe`](/modules/csi-hpe/) module. This will result in the following actions across all cluster nodes:
+   ```shell
+   d8 k get module csi-hpe -w
+   ```
 
-- Registration of the CSI driver.
-- Launch of service Pods for the `csi-hpe` components.
+1. Create an HPEStorageConnection and wait until its `READY` column is `True`.
+1. Create an HPEStorageClass and wait until its `READY` column is `True`.
+1. Use the created StorageClass in PersistentVolumeClaims.
 
-```shell
-d8 k apply -f - <<EOF
-apiVersion: deckhouse.io/v1alpha1
-kind: ModuleConfig
-metadata:
-  name: csi-hpe
-spec:
-  enabled: true
-  version: 1
-EOF
-```
+If an object is not ready, the `REASON` column and the message of the `Ready` condition describe the cause.
+The reasons and the actions to take are listed in the [module FAQ](/modules/csi-hpe/faq.html#what-do-the-status-conditions-and-reasons-mean).
 
-Wait until the module transitions to the `Ready` state. Check the module’s status with the following command:
-
-```shell
-d8 k get module csi-hpe -w
-```
-
-### Creating a StorageClass
-
-To create a StorageClass, you need to use the [HPEStorageClass](/modules/csi-hpe/cr.html#hpestorageclass) and [HPEStorageConnection](/modules/csi-hpe/cr.html#hpestorageconnection) resource. Here is an example command to create such a resource:
-
-- Creating a HPEStorageConnection resource:
-
-  ```shell
-  d8 k apply -f -<<EOF
-  apiVersion: storage.deckhouse.io/v1alpha1
-  kind: HPEStorageConnection
-  metadata:
-    name: hpe
-  spec:
-    controlPlane:
-      backendAddress: "172.17.1.55" # Storage system address (mutable).
-      username: "3paradm" # API username (mutable).
-      password: "3pardata" # API password (mutable).
-      serviceName: "primera3par-csp-svc"
-      servicePort: "8080"
-  EOF
-  ```
-
-  Verify the creation of the object using the following command (`Phase` should be `Created`):
-
-  ```shell
-  d8 k get hpestorageconnections.storage.deckhouse.io <hpestorageconnection-name>
-  ```
-
-- Creating a HPEStorageClass resource:
-
-  ```shell
-  d8 k apply -f -<<EOF
-  apiVersion: storage.deckhouse.io/v1alpha1
-  kind: HPEStorageClass
-  metadata:
-    name: hpe
-  spec:
-    pool: "test-cpg"
-    accessProtocol: "iscsi" # fc or iscsi (iscsi by default), immutable.
-    fsType: "xfs" # xfs, ext3, ext4, btrfs (ext4 by default), mutable.
-    storageConnectionName: "hpe" # Immutable.
-    reclaimPolicy: Delete # Delete or Retain.
-    cpg: "test-cpg"
-  EOF
-  ```
-
-  Verify the creation of the object using the following command (`Phase` should be `Created`):
-
-  ```shell
-  d8 k get hpestorageclasses.storage.deckhouse.io <hpestorageclass-name>
-  ```
-
-### Module health verification
-
-To verify module health, ensure that all Pods in the `d8-csi-hpe` namespace are in the `Running` or `Completed` state and are running on every node in the cluster:
-
-```shell
-d8 k -n d8-csi-hpe get pod -owide -w
-```
+Complete resource examples are given in the [module documentation](/modules/csi-hpe/#creating-a-storageclass).

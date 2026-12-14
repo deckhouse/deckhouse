@@ -4,233 +4,77 @@ permalink: en/admin/configuration/storage/external/ceph.html
 description: "Configure Ceph distributed storage integration in Deckhouse Platform. RBD and CephFS setup, authentication configuration, and high availability storage management."
 ---
 
-Ceph is a scalable distributed storage system that ensures high availability and fault tolerance of data. Deckhouse Platform (DP) provides Ceph cluster integration using the `csi-ceph` module. This enables dynamic storage management and the use of StorageClass based on RADOS Block Device (RBD) or CephFS.
+Ceph is a scalable distributed storage system that ensures high availability and fault tolerance of data.
+Deckhouse Platform connects to an existing Ceph cluster using the [`csi-ceph`](/modules/csi-ceph/) module.
+The module installs a [CSI driver](../../../../glossary.html#csi-driver) and creates StorageClass objects based on RADOS Block Device (RBD) or CephFS.
 
-{% alert level="info" %}
-The [snapshot-controller](/modules/snapshot-controller/) module is required for working with snapshots.
-{% endalert %}
+The [`csi-ceph` module documentation](/modules/csi-ceph/) is the reference for the requirements, the step-by-step setup, the resource fields and troubleshooting.
 
-This page provides instructions on connecting Ceph to Deckhouse, configuring authentication, creating StorageClass objects, and verifying storage functionality.
+## Capabilities
 
-## Migration from `ceph-csi` module
+The module supports the following volume types and operations:
 
-When switching from the `ceph-csi` module to `csi-ceph`, an automatic migration is performed, but its execution requires preliminary preparation:
+- RBD volumes with the ReadWriteOnce (RWO) access mode.
+- CephFS volumes with the ReadWriteOnce (RWO) and ReadWriteMany (RWX) access modes.
+- Volume snapshots, if the [`storage-foundation`](/modules/storage-foundation/) module is enabled.
+- Automatic migration from the `ceph-csi` module.
+  The migration requires preparation: follow the procedure in the [module documentation](/modules/csi-ceph/#migration-from-ceph-csi-module).
 
-1. Set the replica count to zero for all operators (redis, clickhouse, kafka, etc.). Exception: the `prometheus` operator will be disabled automatically.
+## Requirements
 
-1. Disable the `ceph-csi` module and [enable](#connecting-to-ceph-cluster) `csi-ceph`.
+Before connecting a Ceph cluster, check the following prerequisites:
 
-1. Wait for the operation to complete. The Deckhouse logs should show the message "Finished migration from Ceph CSI module".
+- A Ceph cluster of a supported version.
+  The supported versions are listed in the [module FAQ](/modules/csi-ceph/faq.html#which-versions-of-ceph-clusters-are-supported).
+- Network access from the cluster nodes to **all** components of the Ceph cluster (monitors, OSD, managers and, for CephFS, metadata servers), not only to the monitors.
+  The required ports are listed in the [module documentation](/modules/csi-ceph/).
+- A Ceph user with the permissions (`caps`) required for RBD, CephFS or both.
+  Examples are given in the [module FAQ](/modules/csi-ceph/faq.html#examples-of-permissions-caps-for-ceph-users).
 
-1. Verify functionality. Create test pods and PVCs to test CSI.
+## Module resources
 
-1. Restore the operators to their normal replica count.
+The module uses the following custom resources to define connections and storage classes:
+
+- [CephClusterConnection](/modules/csi-ceph/cr.html#cephclusterconnection) describes the connection to a Ceph cluster: the cluster ID, the monitors and the user.
+- [CephStorageClass](/modules/csi-ceph/cr.html#cephstorageclass) describes a storage class: the connection, the type (`RBD` or `CephFS`) and the pool or the file system.
+  The module creates a StorageClass with the same name.
 
 {% alert level="warning" %}
-If Ceph StorageClass was created without using the `CephCSIDriver` resource, manual migration will be required. Contact technical support.
+Create StorageClass objects for the module only through the CephStorageClass resource.
+A StorageClass created manually may lead to errors.
 {% endalert %}
 
-## Connecting to a Ceph cluster
+## Setting up
 
-To connect to a Ceph cluster, follow the step-by-step instructions below. Execute all commands on a machine with administrative access to the Kubernetes API.
+Run all commands on a machine with administrative access to the Kubernetes API.
 
-1. Execute the command to activate the `csi-ceph` module:
+To configure the Ceph integration and use its volumes, follow these steps:
+
+1. Enable the `csi-ceph` module:
 
    ```shell
-   d8 s module enable csi-ceph
+   d8 k apply -f - <<EOF
+   apiVersion: deckhouse.io/v1alpha1
+   kind: ModuleConfig
+   metadata:
+     name: csi-ceph
+   spec:
+     enabled: true
+     version: 1
+   EOF
    ```
 
-1. Wait for the module to transition to `Ready` state:
+   Wait until the module is `Ready`:
 
    ```shell
    d8 k get module csi-ceph -w
    ```
 
-1. Ensure that all pods in the `d8-csi-ceph` namespace are in `Running` or `Completed` state and deployed on all cluster nodes:
+1. Create a CephClusterConnection and wait until its `READY` column is `True`.
+1. Create a CephStorageClass and wait until its `READY` column is `True`.
+1. Use the created StorageClass in PersistentVolumeClaims.
 
-   ```shell
-   d8 k -n d8-csi-ceph get pod -owide -w
-   ```
+If an object is not ready, the `REASON` column and the message of the `Ready` condition describe the cause.
+The reasons and the actions to take are listed in the [module FAQ](/modules/csi-ceph/faq.html#what-do-the-status-conditions-and-reasons-mean).
 
-1. To configure the connection to the Ceph cluster, apply the [CephClusterConnection](/modules/csi-ceph/cr.html#cephclusterconnection) resource.
-
-   Example command:
-
-   ```shell
-   d8 k apply -f - <<EOF
-   apiVersion: storage.deckhouse.io/v1alpha1
-   kind: CephClusterConnection
-   metadata:
-     name: ceph-cluster-1
-   spec:
-     # FSID/UUID of the Ceph cluster.
-     # Get the FSID/UUID of the Ceph cluster using the command `ceph fsid`.
-     clusterID: 2bf085fc-5119-404f-bb19-820ca6a1b07e
-     # List of IP addresses of ceph-mon in the format 10.0.0.10:6789.
-     monitors:
-       - 10.0.0.10:6789
-     # Username without `client.`.
-     # Get the username using the command `ceph auth list`.
-     userID: admin
-     # Authorization key corresponding to userID.
-     # Get the authorization key using the command `ceph auth get-key client.admin`.
-     userKey: AQDiVXVmBJVRLxAAg65PhODrtwbwSWrjJwssUg==
-   EOF
-   ```
-
-1. Verify the connection creation with the command (`Phase` should be in `Created` status):
-
-   ```shell
-   d8 k get cephclusterconnection ceph-cluster-1
-   ```
-
-1. Create a StorageClass object using the [CephStorageClass](/modules/csi-ceph/cr.html#cephstorageclass) resource. Manual creation of StorageClass without using [CephStorageClass](/modules/csi-ceph/cr.html#cephstorageclass) may lead to errors.
-
-   Example of creating StorageClass based on RBD:
-
-   ```shell
-   d8 k apply -f - <<EOF
-   apiVersion: storage.deckhouse.io/v1alpha1
-   kind: CephStorageClass
-   metadata:
-     name: ceph-rbd-sc
-   spec:
-     clusterConnectionName: ceph-cluster-1
-     reclaimPolicy: Delete
-     type: RBD
-     rbd:
-       defaultFSType: ext4
-       pool: ceph-rbd-pool
-   EOF
-   ```
-
-   Example of creating StorageClass based on Ceph filesystem:
-
-   ```shell
-   d8 k apply -f - <<EOF
-   apiVersion: storage.deckhouse.io/v1alpha1
-   kind: CephStorageClass
-   metadata:
-     name: ceph-fs-sc
-   spec:
-     clusterConnectionName: ceph-cluster-1
-     reclaimPolicy: Delete
-     type: CephFS
-     cephFS:
-       fsName: cephfs
-   EOF
-   ```
-
-1. Verify that the created [CephStorageClass](/modules/csi-ceph/cr.html#cephstorageclass) resources have transitioned to `Created` state:
-
-   ```shell
-   d8 k get cephstorageclass
-   ```
-
-   This will output information about the created [CephStorageClass](/modules/csi-ceph/cr.html#cephstorageclass) resources:
-
-   <!-- markdownlint-disable MD031 -->
-   ```console
-   NAME          PHASE     AGE
-   ceph-rbd-sc   Created   1h
-   ceph-fs-sc    Created   1h
-   ```
-   {: .nowrap-default }
-   <!-- markdownlint-enable MD031 -->
-
-1. Verify the created StorageClass:
-
-   ```shell
-   d8 k get sc
-   ```
-
-   This will output information about the created StorageClass:
-
-   <!-- markdownlint-disable MD031 -->
-   ```console
-   NAME          PROVISIONER        RECLAIMPOLICY   VOLUMEBINDINGMODE      ALLOWVOLUMEEXPANSION   AGE
-   ceph-rbd-sc   rbd.csi.ceph.com   Delete          WaitForFirstConsumer   true                   15s
-   ceph-fs-sc    rbd.csi.ceph.com   Delete          WaitForFirstConsumer   true                   15s
-   ```
-   {: .nowrap-default }
-   <!-- markdownlint-enable MD031 -->
-
-Ceph cluster connection setup is complete. You can use the created StorageClass to create PersistentVolumeClaim in your applications.
-
-## Additional information
-
-### How to get a list of RBD volumes separated by nodes
-
-For monitoring and diagnostics, it's useful to know which RBD volumes are connected to each cluster node. The following command provides detailed information about volume mapping:
-
-```shell
-d8 k -n d8-csi-ceph get po -l app=csi-node-rbd -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName --no-headers \
-  | awk '{print "echo "$2"; kubectl -n d8-csi-ceph exec  "$1" -c node -- rbd showmapped"}' | bash
-```
-
-### Which versions of Ceph clusters are supported
-
-The `csi-ceph` module has specific requirements for the Ceph cluster version to ensure compatibility and stable operation. Officially supported versions are >= 16.2.0. In practice, the current version works with clusters running versions >= 14.2.0, but it's recommended to update Ceph to the latest version.
-
-### Which volume access modes are supported
-
-Different types of Ceph storage support different volume access modes, which is important to consider when planning application architecture.
-
-- **RBD**: Supports only ReadWriteOnce (RWO) — access to volume from only one cluster node.
-- **CephFS**: Supports ReadWriteOnce (RWO) and ReadWriteMany (RWX) — simultaneous access to volume from multiple cluster nodes.
-
-### Examples of permissions (caps) for Ceph users
-
-To ensure proper operation of the `csi-ceph` module, Ceph users must have appropriate permissions (caps) configured. The required permissions depend on the storage type being used (RBD, CephFS, or both). Below are examples of correct permission configurations for different scenarios.
-
-#### RBD
-
-For a single pool named `rbd`, the following permissions are required:
-
-```ini
-[client.name]
-        key = key
-        caps mgr = "profile rbd pool=rbd"
-        caps mon = "profile rbd"
-        caps osd = "profile rbd pool=rbd"
-```
-
-#### CephFS
-
-Before configuring CephFS permissions, ensure that a subvolumegroup `csi` (or another one specified in `Custom resources`) is created in CephFS.
-
-You can create a new subvolumegroup using the following command on the Ceph management node:
-
-```shell
-ceph fs subvolumegroup create <fs_name> <group_name>
-```
-
-For example, to create a subvolumegroup `csi` for filesystem `myfs`:
-
-```shell
-ceph fs subvolumegroup create myfs csi
-```
-
-Required permissions for CephFS named `myfs`:
-
-```ini
-[client.name]
-        key = key
-        caps mds = "allow rwps fsname=myfs"
-        caps mgr = "allow rw"
-        caps mon = "allow r fsname=myfs"
-        caps osd = "allow rw tag cephfs data=myfs, allow rw tag cephfs metadata=myfs"
-```
-
-#### CephFS + RBD
-
-For a user that needs access to both CephFS `myfs` and RBD pool `rbd`, combine the permissions as follows:
-
-```ini
-[client.name]
-        key = key
-        caps mds = "allow rwps fsname=myfs"
-        caps mgr = "allow rw,profile rbd pool=rbd"
-        caps mon = "allow r fsname=myfs,profile rbd"
-        caps osd = "allow rw tag cephfs metadata=myfs, allow rw tag cephfs data=myfs,profile rbd pool=rbd"
-```
+Complete resource examples are given in the [module documentation](/modules/csi-ceph/#connecting-to-a-ceph-cluster) and on the ["Examples"](/modules/csi-ceph/examples.html) page.

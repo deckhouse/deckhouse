@@ -4,98 +4,71 @@ permalink: ru/admin/configuration/storage/external/netapp.html
 lang: ru
 ---
 
-В Deckhouse Platform (DP) реализована поддержка систем хранения данных (СХД) NetApp для управления томами в Kubernetes с использованием [CSI-драйвера](../../../../glossary.html#csi-driver). Такая интеграция обеспечивает надежное, масштабируемое и высокопроизводительное хранилище, подходящее для критически важных рабочих нагрузок. Для работы с системами хранения NetApp применяется [модуль `csi-netapp`](/modules/csi-netapp/), с помощью которого можно создавать StorageClass в Kubernetes через создание ресурса [NetappStorageClass](/modules/csi-netapp/cr.html#netappstorageclass).
+Deckhouse Platform поддерживает системы хранения данных (СХД) NetApp с помощью модуля [`csi-netapp`](/modules/csi-netapp/).
+Модуль устанавливает [CSI-драйвер](../../../../glossary.html#csi-driver) на основе NetApp Trident и создаёт StorageClass по объектам [NetappStorageClass](/modules/csi-netapp/cr.html#netappstorageclass).
+
+Требования, пошаговая настройка, описание параметров ресурсов и решение проблем приведены [в документации модуля `csi-netapp`](/modules/csi-netapp/),
+которая является основным источником информации.
+
+## Возможности
+
+При подключении СХД NetApp доступны следующие возможности:
+
+- СХД, совместимые с [NetApp Trident CSI](https://github.com/NetApp/trident).
+  Для использования других СХД NetApp свяжитесь [с технической поддержкой Deckhouse](/tech-support/).
+- Протокол передачи данных выбирается в подключении: iSCSI (по умолчанию), Fibre Channel или Network File System (NFS).
+  Подробнее — [в описании кастомных ресурсов](/modules/csi-netapp/cr.html#netappstorageconnection).
+- Режим доступа ReadWriteOnce (RWO); ReadWriteMany (RWX) доступен только в виртуализации Deckhouse Platform.
+- Снимки томов при включённом модуле [`storage-foundation`](/modules/storage-foundation/).
+
+## Требования
+
+Для подключения требуется развёрнутая и настроенная СХД NetApp, а также уникальный IQN в `/etc/iscsi/initiatorname.iscsi` на каждом узле кластера.
+
+## Ресурсы модуля
+
+Для описания подключения и классов хранения модуль использует следующие кастомные ресурсы:
+
+- [NetappStorageConnection](/modules/csi-netapp/cr.html#netappstorageconnection) описывает подключение к СХД: адрес управления, учётные данные, SVM и протокол передачи данных.
+- [NetappStorageClass](/modules/csi-netapp/cr.html#netappstorageclass) описывает класс хранения: подключение, файловую систему и тип выделения места.
+  Модуль создаёт StorageClass с тем же именем.
 
 {% alert level="warning" %}
-Создание StorageClass для CSI-драйвера `csi.netapp.com` пользователем запрещено.
-На данный момент модулем поддерживаются СХД, совместимые с [Trident CSI от NetApp](https://github.com/NetApp/trident). Для поддержки других СХД NetApp свяжитесь [с технической поддержкой Deckhouse](/tech-support/).
+Создание StorageClass для CSI-драйвера `csi.netapp.com` пользователем запрещено. Используйте NetappStorageClass.
 {% endalert %}
 
-На этой странице представлены инструкции по подключению NetApp к DP, настройке соединения и созданию StorageClass.
+## Порядок настройки
 
-## Системные требования
+Выполняйте команды на машине с доступом к API Kubernetes и правами администратора.
 
-Перед настройкой работы с СХД NetApp убедитесь, что выполнены следующие требования:
+Чтобы настроить подключение к NetApp и использовать тома, выполните следующие действия:
 
-- Наличие развернутой и настроенной СХД NetApp.
-- Уникальные IQN в `/etc/iscsi/initiatorname.iscsi` на каждом узле Kubernetes.
-
-## Настройка интеграции кластера с системой хранения NetApp
-
-Чтобы начать работу с СХД NetApp, следуйте пошаговым инструкциям ниже. Все команды выполняйте на машине с административным доступом к API Kubernetes.
-
-{% alert level="info" %}
-Для работы со снимками требуется подключенный модуль [snapshot-controller](/modules/snapshot-controller/).
-{% endalert %}
-
-1. Выполните команду для активации модуля `csi-netapp`:
+1. Включите модуль `csi-netapp`:
 
    ```shell
-   d8 system module enable csi-netapp
+   d8 k apply -f - <<EOF
+   apiVersion: deckhouse.io/v1alpha1
+   kind: ModuleConfig
+   metadata:
+     name: csi-netapp
+   spec:
+     enabled: true
+     version: 1
+   EOF
    ```
 
-   После активации модуля на всех узлах кластера будут:
-
-   - Зарегистрирован CSI-драйвер;
-   - Развернуты служебные поды компонентов `csi-netapp`.
-
-1. Дождитесь перехода модуля в состояние `Ready`:
+   Дождитесь, пока модуль перейдёт в состояние `Ready`:
 
    ```shell
    d8 k get module csi-netapp -w
    ```
 
-1. Убедитесь, что все поды в пространстве имен `d8-csi-netapp` находятся в состоянии `Running` или `Completed` и развернуты на всех узлах кластера:
+1. Создайте NetappStorageConnection и дождитесь значения `True` в столбцах `READY` и `BACKEND`.
+   Столбец `BACKEND` показывает состояние бэкенда подключения, о котором сообщает Trident.
+1. Создайте NetappStorageClass и дождитесь значения `True` в столбце `READY`.
+1. Используйте созданный StorageClass в PersistentVolumeClaim.
 
-   ```shell
-   d8 k -n d8-csi-netapp get pod -owide -w
-   ```
+Если объект не готов, причину показывают столбец `REASON` и сообщение условия `Ready`.
+Причины и действия по их устранению перечислены [в FAQ модуля](/modules/csi-netapp/faq.html#что-означают-условия-и-причины-в-статусе).
 
-1. Создайте ресурс [NetappStorageConnection](/modules/csi-netapp/cr.html#netappstorageconnection):
-
-   ```shell
-   d8 k apply -f -<<EOF
-   apiVersion: storage.deckhouse.io/v1alpha1
-   kind: NetappStorageConnection
-   metadata:
-     name: netapp
-   spec:
-     controlPlane:
-       address: "172.17.1.55"
-       username: "admin"
-       password: "password"
-       svm: "svm1"
-   EOF
-   ```
-
-1. Проверьте создание объекта следующей командой (`Phase` должен быть `Created`):
-
-   ```shell
-   d8 k get netappstorageconnections.storage.deckhouse.io <имя netappstorageconnection>
-   ```
-
-1. Создайте ресурс [NetappStorageClass](/modules/csi-netapp/cr.html#netappstorageclass):
-
-   ```shell
-   d8 k apply -f -<<EOF
-   apiVersion: storage.deckhouse.io/v1alpha1
-   kind: NetappStorageClass
-   metadata:
-     name: netapp
-   spec:
-     pool: "test-cpg"
-     accessProtocol: "iscsi" # fc или iscsi (по умолчанию iscsi), неизменяемый параметр.
-     fsType: "xfs" # xfs, ext3, ext4 (по умолчанию ext4), изменяемый параметр.
-     storageConnectionName: "netapp" # Неизменяемый параметр.
-     reclaimPolicy: Delete # Delete или Retain.
-     cpg: "test-cpg"
-   EOF
-   ```
-
-1. Проверьте создание объекта следующей командой (`Phase` должен быть `Created`):
-
-   ```shell
-   d8 k get netappstorageclasses.storage.deckhouse.io <имя netappstorageclass>
-   ```
-
-Теперь система хранения NetApp готова к работе. Вы можете использовать созданный StorageClass для создания PersistentVolumeClaim в ваших приложениях.
+Полные примеры ресурсов приведены [в документации модуля](/modules/csi-netapp/#настройка-интеграции-кластера-с-системой-хранения-netapp).

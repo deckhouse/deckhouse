@@ -1023,6 +1023,10 @@ entries:
                         ru: Распределённое хранилище Ceph
                       url: /admin/configuration/storage/external/ceph.html
                     - title:
+                        en: Hitachi data storage
+                        ru: Хранилище данных Hitachi
+                      url: /admin/configuration/storage/external/hitachi.html
+                    - title:
                         en: HPE data storage
                         ru: Хранилище данных HPE
                       url: /admin/configuration/storage/external/hpe.html
@@ -1050,6 +1054,10 @@ entries:
                         en: TATLIN.UNIFIED (Yadro) unified storage
                         ru: Унифицированное хранилище TATLIN.UNIFIED (Yadro)
                       url: /admin/configuration/storage/external/yadro.html
+                    - title:
+                        en: uStor data storage
+                        ru: Хранилище данных uStor
+                      url: /admin/configuration/storage/external/mind-ustor.html
             - title:
                 en: Virtualization
                 ru: Виртуализация

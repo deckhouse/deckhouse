@@ -31,12 +31,15 @@ Deckhouse Platform предлагает широкий спектр решени
 ### Внешние хранилища
 
 - [Распределённое хранилище Ceph](../storage/external/ceph.html)
+- [Хранилище данных Hitachi](../storage/external/hitachi.html)
 - [Хранилище данных HPE](../storage/external/hpe.html)
 - [Хранилище данных Huawei](../storage/external/huawei.html)
+- [Хранилище данных NetApp](../storage/external/netapp.html)
 - [Хранилище данных NFS](../storage/external/nfs.html)
 - [Объектное хранилище на основе S3](../storage/external/s3.html)
 - [Хранилище данных на основе протокола SCSI](../storage/external/scsi.html)
 - [Унифицированное хранилище TATLIN.UNIFIED (Yadro)](../storage/external/yadro.html)
+- [Хранилище данных uStor](../storage/external/mind-ustor.html)
 
 ## Ключевые возможности
 
