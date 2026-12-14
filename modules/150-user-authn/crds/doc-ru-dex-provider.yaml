@@ -290,6 +290,8 @@ spec:
                         Список [полей](https://github.com/dexidp/website/blob/main/content/docs/configuration/custom-scopes-claims-clients.md) для включения в ответ при запросе токена.
 
                         Scope — это одиночный токен, он не может содержать пробельные символы: протокол OAuth2 передаёт scope'ы списком, разделённым пробелами.
+
+                        Dex всегда запрашивает `openid`. Если список пуст, модуль использует стандартный набор scope. Добавьте `offline_access`, если провайдер требует его для выдачи refresh-токенов. Без refresh-токена провайдера пользователю придётся войти заново, когда Dex потребуются свежие данные. Параметр [`sessions.identityRefresh.maxAge`](configuration.html#parameters-sessions-identityrefresh-maxage) ограничивает время использования сохранённых данных.
                     promptType:
                       description: |
                         Определяет — должен ли Issuer запрашивать подтверждение и давать подсказки при аутентификации.

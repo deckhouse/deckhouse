@@ -259,4 +259,36 @@ metadata:
 spec:
   policyName: {{ $tokenExchangePolicyName }}
   validationActions: [Deny]
+{{- /* Some providers issue refresh tokens without offline_access. Warn about the scope list only. */}}
+{{- $dexProviderOfflineAccessPolicyName := "dexprovider-offline-access.deckhouse.io" }}
+---
+apiVersion: {{ include "helm_lib_get_api_version_by_kind" (list . "ValidatingAdmissionPolicy") }}
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $dexProviderOfflineAccessPolicyName }}
+  {{- include "helm_lib_module_labels" (list . (dict "app" "deckhouse")) | nindent 2 }}
+spec:
+  failurePolicy: Ignore
+  matchConstraints:
+    resourceRules:
+      - apiGroups:   ["deckhouse.io"]
+        apiVersions: ["*"]
+        operations:  ["CREATE", "UPDATE"]
+        resources:   ["dexproviders"]
+  validations:
+    - expression: >-
+        object.spec.type != 'OIDC' || !has(object.spec.oidc) || !has(object.spec.oidc.scopes) ||
+        size(object.spec.oidc.scopes) == 0 || 'offline_access' in object.spec.oidc.scopes
+      messageExpression: >-
+        'spec.oidc.scopes has no offline_access. Add offline_access if your provider requires it to issue refresh tokens.'
+      reason: Invalid
+---
+apiVersion: {{ include "helm_lib_get_api_version_by_kind" (list . "ValidatingAdmissionPolicyBinding") }}
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $dexProviderOfflineAccessPolicyName }}
+  {{- include "helm_lib_module_labels" (list . (dict "app" "deckhouse")) | nindent 2 }}
+spec:
+  policyName: {{ $dexProviderOfflineAccessPolicyName }}
+  validationActions: [Warn]
 {{- end }}

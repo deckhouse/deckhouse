@@ -419,6 +419,8 @@ spec:
                         List of [additional scopes](https://github.com/dexidp/website/blob/main/content/docs/configuration/custom-scopes-claims-clients.md) to request in token response.
 
                         A scope is a single token and must not contain whitespace: the OAuth2 protocol passes scopes as a space-delimited list.
+
+                        Dex always requests `openid`. If the list is empty, the module uses the default scopes. Include `offline_access` if the provider requires it to issue refresh tokens. Without a provider refresh token, the user must sign in again when Dex needs fresh user data. [`sessions.identityRefresh.maxAge`](configuration.html#parameters-sessions-identityrefresh-maxage) limits how long Dex can reuse stored data.
                       items:
                         type: string
                         pattern: '^\S+$'

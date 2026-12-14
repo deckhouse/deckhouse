@@ -51,7 +51,8 @@ const (
 	validatingAdmissionPolicyAPIVersion        = "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy"
 	validatingAdmissionPolicyBindingAPIVersion = "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicyBinding"
 
-	allowAccessPolicyName = "dex-allow-access-to-kubernetes.deckhouse.io"
+	allowAccessPolicyName              = "dex-allow-access-to-kubernetes.deckhouse.io"
+	dexProviderOfflineAccessPolicyName = "dexprovider-offline-access.deckhouse.io"
 
 	dexClientAnnotation        = "dexclient.deckhouse.io/allow-access-to-kubernetes"
 	dexAuthenticatorAnnotation = "dexauthenticator.deckhouse.io/allow-access-to-kubernetes"
@@ -99,6 +100,14 @@ var _ = Describe("Module :: user-authn :: helm template :: validation", func() {
 			Expect(hec.KubernetesGlobalResource("ValidatingAdmissionPolicyBinding", allowAccessPolicyName).Exists()).To(BeFalse())
 			Expect(hec.KubernetesGlobalResource("ValidatingAdmissionPolicy", "system-users.deckhouse.io").Exists()).To(BeFalse())
 		})
+
+		It("Should omit the offline access warning when the admission policy APIs are absent", func() {
+			Expect(hec.RenderError).ShouldNot(HaveOccurred())
+			policy := hec.KubernetesGlobalResource("ValidatingAdmissionPolicy", dexProviderOfflineAccessPolicyName)
+			binding := hec.KubernetesGlobalResource("ValidatingAdmissionPolicyBinding", dexProviderOfflineAccessPolicyName)
+			Expect(policy.Exists()).To(BeFalse(), dexProviderOfflineAccessPolicyName)
+			Expect(binding.Exists()).To(BeFalse(), dexProviderOfflineAccessPolicyName)
+		})
 	})
 
 	Context("With ValidatingAdmissionPolicy support in the cluster", func() {
@@ -107,6 +116,15 @@ var _ = Describe("Module :: user-authn :: helm template :: validation", func() {
 				validatingAdmissionPolicyAPIVersion,
 				validatingAdmissionPolicyBindingAPIVersion,
 			))
+		})
+
+		It("Should render the offline access warning when the admission policy APIs are available", func() {
+			Expect(hec.RenderError).ShouldNot(HaveOccurred())
+			policy := hec.KubernetesGlobalResource("ValidatingAdmissionPolicy", dexProviderOfflineAccessPolicyName)
+			binding := hec.KubernetesGlobalResource("ValidatingAdmissionPolicyBinding", dexProviderOfflineAccessPolicyName)
+			Expect(policy.Exists()).To(BeTrue())
+			Expect(binding.Field("spec.policyName").String()).To(Equal(dexProviderOfflineAccessPolicyName))
+			Expect(binding.Field("spec.validationActions.0").String()).To(Equal("Warn"))
 		})
 
 		It("Should render the policy gating the allow-access-to-kubernetes annotation", func() {
@@ -256,6 +274,39 @@ var _ = Describe("Module :: user-authn :: helm template :: validation", func() {
 				allowed, err := dexProviderAdmitted(policy, tc.username, tc.create, tc.old, tc.new)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(allowed).To(Equal(tc.allowed))
+			}
+		})
+
+		It("Should warn about an OIDC DexProvider whose scopes have no offline_access", func() {
+			const name = "dexprovider-offline-access.deckhouse.io"
+			binding := hec.KubernetesGlobalResource("ValidatingAdmissionPolicyBinding", name)
+			Expect(binding.Exists()).To(BeTrue())
+			Expect(binding.Field("spec.validationActions").String()).To(MatchJSON(`["Warn"]`))
+			policy := compileRenderedPolicy(hec.KubernetesGlobalResource("ValidatingAdmissionPolicy", name).ToYaml())
+
+			oidc := func(scopes ...string) map[string]interface{} {
+				config := map[string]interface{}{"issuer": "https://idp.example.com"}
+				if scopes != nil {
+					config["scopes"] = toInterfaces(scopes)
+				}
+				return map[string]interface{}{"type": "OIDC", "displayName": "Corp", "oidc": config}
+			}
+			for _, tc := range []struct {
+				name   string
+				spec   map[string]interface{}
+				warned bool
+			}{
+				{name: "scopes with offline_access", spec: oidc("openid", "profile", "email", "groups", "offline_access")},
+				{name: "scopes without offline_access", spec: oidc("openid", "profile", "email", "groups"), warned: true},
+				{name: "empty scopes, which Dex replaces with the default ones", spec: oidc([]string{}...)},
+				{name: "no scopes", spec: oidc()},
+				{name: "an LDAP provider", spec: map[string]interface{}{"type": "LDAP", "displayName": "Corp", "ldap": map[string]interface{}{"host": "ldap.example.com:636"}}},
+				{name: "a GitHub provider", spec: map[string]interface{}{"type": "Github", "displayName": "Corp", "github": map[string]interface{}{"clientID": "id"}}},
+			} {
+				By(tc.name)
+				admitted, err := dexProviderSpecAdmitted(policy, tc.spec)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(admitted).To(Equal(!tc.warned))
 			}
 		})
 
@@ -848,6 +899,31 @@ func dexProviderAdmitted(p compiledPolicy, username string, create bool, oldToke
 	return p.evaluate(p.validations, versionedAttributes, request, admissioncel.OptionalVariableBindings{})
 }
 
+// dexProviderSpecAdmitted reports whether the policy admits the creation of a DexProvider with spec
+// by an administrator.
+func dexProviderSpecAdmitted(p compiledPolicy, spec map[string]interface{}) (bool, error) {
+	gvk := schema.GroupVersionKind{Group: "deckhouse.io", Version: "v1", Kind: "DexProvider"}
+	gvr := schema.GroupVersionResource{Group: "deckhouse.io", Version: "v1", Resource: "dexproviders"}
+	object := &unstructured.Unstructured{}
+	object.SetGroupVersionKind(gvk)
+	object.SetName("corp")
+	object.Object["spec"] = spec
+
+	attributes := admission.NewAttributesRecord(object, nil, gvk, "", "corp", gvr, "", admission.Create, nil, false,
+		&user.DefaultInfo{Name: "admin@example.com", Groups: defaultGroups("admin@example.com")})
+	versionedAttributes, err := admission.NewVersionedAttributes(attributes, gvk, nil)
+	if err != nil {
+		return false, err
+	}
+	request := admissioncel.CreateAdmissionRequest(attributes, metav1.GroupVersionResource(gvr), metav1.GroupVersionKind(gvk))
+
+	selected, err := p.evaluate(p.matchConditions, versionedAttributes, request, admissioncel.OptionalVariableBindings{})
+	if err != nil || !selected {
+		return true, err
+	}
+	return p.evaluate(p.validations, versionedAttributes, request, admissioncel.OptionalVariableBindings{})
+}
+
 // tokenExchangeProviderAdmitted reports whether the policy admits the creation of a
 // TokenExchangeProvider with the identity mapping by the user.
 func tokenExchangeProviderAdmitted(p compiledPolicy, username string, identity map[string]interface{}) (bool, error) {
@@ -1031,3 +1107,12 @@ type stringExpression struct {
 
 func (e stringExpression) GetExpression() string      { return e.expression }
 func (e stringExpression) ReturnTypes() []*celgo.Type { return []*celgo.Type{celgo.StringType} }
+
+// toInterfaces converts values to the []interface{} of an unstructured object.
+func toInterfaces(values []string) []interface{} {
+	result := make([]interface{}, len(values))
+	for i, value := range values {
+		result[i] = value
+	}
+	return result
+}

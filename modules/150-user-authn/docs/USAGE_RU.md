@@ -257,6 +257,8 @@ spec:
 
 Полученные `clientID` и `clientSecret` укажите в [DexProvider](cr.html#dexprovider).
 
+API-сервер Kubernetes выдаёт предупреждение при создании или изменении DexProvider типа OIDC с непустым списком [`oidc.scopes`](cr.html#dexprovider-v1-spec-oidc-scopes) без `offline_access`. Некоторые провайдеры выдают refresh-токены и без этого scope.
+
 #### Keycloak
 
 После выбора `realm` для настройки, добавления пользователя в [Users](https://www.keycloak.org/docs/latest/server_admin/index.html#assembly-managing-users_server_administration_guide) и создания клиента в разделе [Clients](https://www.keycloak.org/docs/latest/server_admin/index.html#proc-creating-oidc-client_server_administration_guide) с включенной [аутентификацией](https://www.keycloak.org/docs/latest/server_admin/index.html#capability-config), которая необходима для генерации `clientSecret`, выполните следующие шаги:
@@ -286,6 +288,7 @@ spec:
       - profile
       - email
       - groups
+      - offline_access
 ```
 
 Если в Keycloak не используется подтверждение учетных записей по email, для корректной работы с ним в качестве провайдера аутентификации внесите изменения в настройку [`Client scopes`](https://www.keycloak.org/docs/latest/server_admin/#_client_scopes_linking) одним из следующих способов:
@@ -311,6 +314,7 @@ spec:
         - profile
         - email_dkp
         - groups
+        - offline_access
   ```
 
 {% alert level="warning" %}
@@ -363,6 +367,7 @@ spec:
     scopes:
     - profile
     - openid
+    - offline_access
     userIDKey: sub
     userNameKey: email
   type: OIDC
