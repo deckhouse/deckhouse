@@ -955,6 +955,31 @@ The security events of `templates/security-events.yaml` are built from these lin
 - **Upstream:** not proposed.
 - **Order:** after 021, whose checker it extends.
 
+### 023-refused-refresh-token.patch
+
+- **Zone:** the memory of the refresh tokens dex refused (`pkg/middleware/deckhouse_refused_refresh.go`, two fields of
+  `unavailableSince`) and its two uses in the stored session loader (`pkg/middleware/stored_session.go`).
+- **Consumer in Deckhouse:** every DexAuthenticator.
+- **What it does:** a refresh dex refuses (`invalid_grant`, `invalid_client`, `access_denied`) clears the session and
+  its cookie (patch 002), but the browser keeps the cookie: ingress-nginx does not pass on the `Set-Cookie` of an auth
+  answer that is not 2xx. Every next request of the browser restored the session from the cookie and refreshed its
+  refresh token through dex, which refused it again: a page that polls its backend, such as Grafana, made a refresh
+  dex refused every few seconds until the user signed in again, two at a time for two requests of one moment. The
+  replica remembers the SHA-256 of a refused refresh token for one refresh period (`--cookie-refresh`, at most 24
+  hours), at most 100000 of them, in the memory of `unavailableSince`, which the clients of a table of
+  clients share (patch 018). A request whose session has such a refresh token ends the
+  session without asking dex, with no error in the log: the user is sent to sign in, as after the refusal itself.
+  The refusal does not have to last: dex refreshes the token again once a sign-in of the user through another
+  application has restored the upstream credential the applications of the user share, and the lock of an account
+  (`access_denied`) expires. Past the period the next request asks dex once more, and a token that works again keeps
+  the session. A refresh dex refuses after the request was answered (patch 002) is still left to the next request,
+  which asks dex once.
+- **Tests:** `pkg/middleware/deckhouse_refused_refresh_test.go`: a stored session and a session restored from the
+  cookie, requests one after another and at once, each asks dex once; dex asked again past the refresh
+  period; the window, the retention, an empty token, the bound.
+- **Upstream:** not proposed.
+- **Order:** after 002, whose loader and memory it extends, and 018, whose shared memory it uses.
+
 ### 998-fix-cve.patch
 
 Upgrade `golang.org/x/crypto` to v0.59.0, which no longer ships the deprecated

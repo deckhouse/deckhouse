@@ -1,0 +1,339 @@
+diff --git a/pkg/middleware/deckhouse_refresh_unavailable.go b/pkg/middleware/deckhouse_refresh_unavailable.go
+index 08db6a35..9a8cbbac 100644
+--- a/pkg/middleware/deckhouse_refresh_unavailable.go
++++ b/pkg/middleware/deckhouse_refresh_unavailable.go
+@@ -65,10 +65,15 @@ type unavailableSince struct {
+ 	mu        sync.Mutex
+ 	since     map[[sha256.Size]byte]time.Time
+ 	lastSweep time.Time
++
++	// refused and lastRefusedSweep remember the refresh tokens the provider refused (Deckhouse
++	// patch 023, deckhouse_refused_refresh.go).
++	refused          map[[sha256.Size]byte]time.Time
++	lastRefusedSweep time.Time
+ }
+ 
+ func newUnavailableSince() *unavailableSince {
+-	return &unavailableSince{now: time.Now, since: map[[sha256.Size]byte]time.Time{}}
++	return &unavailableSince{now: time.Now, since: map[[sha256.Size]byte]time.Time{}, refused: map[[sha256.Size]byte]time.Time{}}
+ }
+ 
+ // failed records a refresh of the session with refreshToken that the provider did not answer, and
+diff --git a/pkg/middleware/deckhouse_refused_refresh.go b/pkg/middleware/deckhouse_refused_refresh.go
+new file mode 100644
+index 00000000..9d78b7fc
+--- /dev/null
++++ b/pkg/middleware/deckhouse_refused_refresh.go
+@@ -0,0 +1,73 @@
++package middleware
++
++import (
++	"crypto/sha256"
++	"errors"
++	"time"
++)
++
++// errRefreshRefusedBefore means that the provider refused the refresh token of the session within the
++// last refresh period (Deckhouse patch 023): the session ends without asking the provider again.
++var errRefreshRefusedBefore = errors.New("the provider has refused the refresh token of the session")
++
++const (
++	// refusedRetention bounds how long a replica keeps a refused refresh token in its memory, whatever
++	// the refresh period of the loaders that ask about it.
++	refusedRetention = 24 * time.Hour
++	// maxRefusedTokens bounds the memory: a token beyond them is refused by the provider again, as
++	// before the memory.
++	maxRefusedTokens = 100000
++)
++
++// The memory of the refused refresh tokens (Deckhouse patch 023). A refresh the provider refuses
++// (invalid_grant, invalid_client, access_denied: isFatalRefreshError) clears the session and its
++// cookie, but the browser keeps the cookie: ingress-nginx does not pass on the Set-Cookie of an auth
++// answer that is not 2xx. Every next request of the browser then restored the session from the
++// cookie and refreshed its refresh token through the provider, which refused it again, and a page
++// that polls its backend made a refusal every few seconds until the user signed in again. The replica
++// remembers a refused token by its hash for one refresh period and ends the session of a request that
++// brings it without asking the provider. The refusal does not have to last: dex refreshes the token
++// again once a sign-in of the user through another application has restored the upstream credential
++// the applications of the user share, and the lock of an account (access_denied) expires. Past the
++// period the next request asks the provider once more, and a token that works again keeps the
++// session. The memory is
++// that of unavailableSince, which the clients of a table of clients share; a refresh token belongs to
++// one client, so a hash never stands for two sessions.
++
++// refuse remembers that the provider refused refreshToken now.
++func (u *unavailableSince) refuse(refreshToken string) {
++	if refreshToken == "" {
++		return
++	}
++	key := sha256.Sum256([]byte(refreshToken))
++	now := u.now()
++
++	u.mu.Lock()
++	defer u.mu.Unlock()
++	if now.Sub(u.lastRefusedSweep) > time.Hour {
++		u.lastRefusedSweep = now
++		for k, at := range u.refused {
++			if now.Sub(at) > refusedRetention {
++				delete(u.refused, k)
++			}
++		}
++	}
++	if _, ok := u.refused[key]; ok || len(u.refused) < maxRefusedTokens {
++		u.refused[key] = now
++	}
++}
++
++// refusedBefore reports whether the provider refused refreshToken within the last window.
++func (u *unavailableSince) refusedBefore(refreshToken string, window time.Duration) bool {
++	if refreshToken == "" {
++		return false
++	}
++	key := sha256.Sum256([]byte(refreshToken))
++	now := u.now()
++
++	u.mu.Lock()
++	defer u.mu.Unlock()
++	at, ok := u.refused[key]
++
++	return ok && now.Sub(at) <= min(window, refusedRetention)
++}
+diff --git a/pkg/middleware/deckhouse_refused_refresh_test.go b/pkg/middleware/deckhouse_refused_refresh_test.go
+new file mode 100644
+index 00000000..0894d824
+--- /dev/null
++++ b/pkg/middleware/deckhouse_refused_refresh_test.go
+@@ -0,0 +1,194 @@
++package middleware
++
++import (
++	"context"
++	"net/http"
++	"net/http/httptest"
++	"sync"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	middlewareapi "github.com/oauth2-proxy/oauth2-proxy/v7/pkg/apis/middleware"
++	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/apis/options"
++	sessionsapi "github.com/oauth2-proxy/oauth2-proxy/v7/pkg/apis/sessions"
++	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/sessions/memory"
++	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/sessions/persistence"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++)
++
++// refusedSession is a session of a browser whose refresh dex refuses with invalid_grant, as for a
++// user whose identity provider issued no refresh token (Deckhouse). The browser keeps sending the
++// cookie it signed in with: ingress-nginx does not pass on the Set-Cookie of an auth answer that is
++// not 2xx, so the cookie the proxy clears on the refusal stays in the browser.
++type refusedSession struct {
++	loader  *storedSessionLoader
++	cookies []*http.Cookie
++
++	refreshes atomic.Int32
++}
++
++// newRefusedSession signs a user in an hour ago, so the session is due for a refresh. With dropped
++// the store no longer has the session, and the cookie alone restores it.
++func newRefusedSession(t *testing.T, dropped bool) *refusedSession {
++	t.Helper()
++
++	cookieOpts := &options.Cookie{Name: "_oauth2_proxy", Secret: memoryStoreTestSecret, Expire: 24 * time.Hour}
++	newStore := func() persistence.Store {
++		store, err := memory.NewStore(options.MemoryStoreOptions{MaxBytes: 1 << 20})
++		require.NoError(t, err)
++
++		return store
++	}
++	store := newStore()
++
++	createdAt := time.Now().Add(-time.Hour)
++	signIn := httptest.NewRecorder()
++	require.NoError(t, persistence.NewManager(store, cookieOpts).Save(
++		signIn,
++		httptest.NewRequest(http.MethodGet, "https://app.example.com/", nil),
++		&sessionsapi.SessionState{CreatedAt: &createdAt, User: memoryStoreTestUser, RefreshToken: "refresh-token", IDToken: "id-token"},
++	))
++	s := &refusedSession{cookies: signIn.Result().Cookies()}
++	require.NotEmpty(t, s.cookies)
++
++	if dropped {
++		store = newStore()
++	}
++	s.loader = newStoredSessionLoader(&StoredSessionLoaderOptions{
++		SessionStore:  persistence.NewManager(store, cookieOpts),
++		RefreshPeriod: time.Minute,
++		RefreshSession: func(context.Context, *sessionsapi.SessionState) (bool, error) {
++			s.refreshes.Add(1)
++			// Two requests of one session refresh one after another under its lock.
++			time.Sleep(10 * time.Millisecond)
++
++			return false, providerError(retrieveError(http.StatusBadRequest, "invalid_grant"))
++		},
++		ValidateSession: func(context.Context, *sessionsapi.SessionState) bool { return true },
++	})
++
++	return s
++}
++
++// serve sends one request of the browser through the loader.
++func (s *refusedSession) serve() *middlewareapi.RequestScope {
++	scope := &middlewareapi.RequestScope{}
++	req := httptest.NewRequest(http.MethodGet, "https://app.example.com/", nil)
++	for _, cookie := range s.cookies {
++		req.AddCookie(cookie)
++	}
++	req = middlewareapi.AddRequestScope(req, scope)
++	s.loader.loadSession(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).ServeHTTP(httptest.NewRecorder(), req)
++
++	return scope
++}
++
++// A refresh token dex refused is not sent to dex again within the refresh period (Deckhouse): the
++// requests that bring it in the cookie the browser kept, one after another or at once, are sent to
++// sign in without a refresh.
++// Before, every such request restored the session from the cookie and refreshed it through dex,
++// which refused it again: a page that polls its backend refreshed every few seconds.
++func TestLoadSessionDoesNotRefreshARefusedToken(t *testing.T) {
++	t.Parallel()
++
++	tests := []struct {
++		name       string
++		dropped    bool
++		sequential int
++		parallel   int
++	}{
++		{name: "a stored session, requests one after another", sequential: 5},
++		{name: "a session restored from the cookie, requests one after another", dropped: true, sequential: 5},
++		{name: "a stored session, requests at once", parallel: 2},
++		{name: "a session restored from the cookie, requests at once", dropped: true, parallel: 2},
++	}
++	for _, tc := range tests {
++		t.Run(tc.name, func(t *testing.T) {
++			t.Parallel()
++
++			s := newRefusedSession(t, tc.dropped)
++			var scopes []*middlewareapi.RequestScope
++			for range tc.sequential {
++				scopes = append(scopes, s.serve())
++			}
++			var wg sync.WaitGroup
++			parallel := make([]*middlewareapi.RequestScope, tc.parallel)
++			for i := range parallel {
++				wg.Go(func() { parallel[i] = s.serve() })
++			}
++			wg.Wait()
++			scopes = append(scopes, parallel...)
++
++			assert.Equal(t, int32(1), s.refreshes.Load(), "refreshes through dex")
++			for i, scope := range scopes {
++				assert.Nil(t, scope.Session, "request %d has a session", i)
++				assert.False(t, scope.SessionUnavailable, "request %d is answered 503", i)
++			}
++		})
++	}
++}
++
++// A refused refresh token is remembered for the window of the loader that asks, at most
++// refusedRetention, an empty one never (Deckhouse): past the window the provider is asked again, as
++// the token may work again.
++func TestRefusedRefreshTokens(t *testing.T) {
++	t.Parallel()
++
++	const window = 10 * time.Minute
++	now := time.Now()
++	u := newUnavailableSince()
++	u.now = func() time.Time { return now }
++
++	u.refuse("refused")
++	u.refuse("")
++	assert.True(t, u.refusedBefore("refused", window))
++	assert.False(t, u.refusedBefore("other", window))
++	assert.False(t, u.refusedBefore("", window))
++
++	now = now.Add(window + time.Second)
++	assert.False(t, u.refusedBefore("refused", window), "past the window")
++	assert.True(t, u.refusedBefore("refused", 48*time.Hour), "a longer window")
++
++	now = now.Add(refusedRetention)
++	assert.False(t, u.refusedBefore("refused", 48*time.Hour), "past the retention")
++
++	// A later refusal sweeps the expired tokens away.
++	u.refuse("later")
++	assert.True(t, u.refusedBefore("later", window))
++	assert.Len(t, u.refused, 1)
++}
++
++func TestRefusedRefreshTokensBound(t *testing.T) {
++	t.Parallel()
++
++	u := newUnavailableSince()
++	for i := range maxRefusedTokens {
++		u.refused[[32]byte{byte(i), byte(i >> 8), byte(i >> 16)}] = u.now()
++	}
++	u.lastRefusedSweep = u.now()
++
++	u.refuse("beyond the bound")
++	assert.False(t, u.refusedBefore("beyond the bound", time.Hour))
++	assert.Len(t, u.refused, maxRefusedTokens)
++}
++
++// Past the refresh period the next request with the refused refresh token asks dex again
++// (Deckhouse): dex refreshes the token again once a sign-in of the user through another application
++// restored the upstream credential, and the session then goes on.
++func TestLoadSessionAsksAgainAfterTheRefreshPeriod(t *testing.T) {
++	t.Parallel()
++
++	s := newRefusedSession(t, true)
++	now := time.Now()
++	s.loader.unavailable.now = func() time.Time { return now }
++
++	assert.Nil(t, s.serve().Session)
++	assert.Nil(t, s.serve().Session)
++	assert.Equal(t, int32(1), s.refreshes.Load(), "within the refresh period")
++
++	now = now.Add(s.loader.refreshPeriod + time.Second)
++	assert.Nil(t, s.serve().Session)
++	assert.Equal(t, int32(2), s.refreshes.Load(), "past the refresh period")
++}
+diff --git a/pkg/middleware/stored_session.go b/pkg/middleware/stored_session.go
+index d4b89582..6e09b17b 100644
+--- a/pkg/middleware/stored_session.go
++++ b/pkg/middleware/stored_session.go
+@@ -173,7 +173,10 @@ func (s *storedSessionLoader) loadSession(next http.Handler) http.Handler {
+ 		case err != nil && !errors.Is(err, http.ErrNoCookie):
+ 			// In the case when there was an error loading the session,
+ 			// we should clear the session
+-			if !errors.Is(err, errSessionRevoked) {
++			// A session the revocation feed revoked, or whose refresh token the provider has
++			// refused before (Deckhouse patch 023), comes back with every request of a browser
++			// that keeps its cookie: it was logged once.
++			if !errors.Is(err, errSessionRevoked) && !errors.Is(err, errRefreshRefusedBefore) {
+ 				logger.Errorf("Error loading cookied session: %v, removing session", err)
+ 			}
+ 			err = s.store.Clear(rw, req)
+@@ -305,6 +308,12 @@ func (s *storedSessionLoader) refreshSessionIfNeeded(rw http.ResponseWriter, req
+ 		return nil
+ 	}
+ 
++	// The provider refused the refresh token of the session within the last refresh period: the
++	// session ends without asking it again, and loadSession clears it (Deckhouse patch 023).
++	if s.unavailable.refusedBefore(session.RefreshToken, s.refreshPeriod) {
++		return errRefreshRefusedBefore
++	}
++
+ 	// We are holding the lock and the session needs a refresh
+ 	logger.Printf("Refreshing session - User: %s; SessionAge: %s", session.User, session.Age())
+ 	// A refresh replaces the refresh token: the session is known by the one it had.
+@@ -333,6 +342,9 @@ func (s *storedSessionLoader) refreshSessionIfNeeded(rw http.ResponseWriter, req
+ 		// or no longer valid at the provider level
+ 		if isFatalRefreshError(refreshErr) {
+ 			logger.Printf("Fatal refresh error detected (session revoked or invalid), clearing session for user: %s", session.User)
++			// The browser may keep sending the cookie with the refused refresh token (Deckhouse
++			// patch 023).
++			s.unavailable.refuse(refreshToken)
+ 
+ 			// Clear the session from storage (Redis) and remove the cookie
+ 			if err := s.store.Clear(rw, req); err != nil {

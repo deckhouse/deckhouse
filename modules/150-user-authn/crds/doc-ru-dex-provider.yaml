@@ -300,6 +300,8 @@ spec:
                         Список [полей](https://github.com/dexidp/website/blob/main/content/docs/configuration/custom-scopes-claims-clients.md) для включения в ответ при запросе токена.
 
                         Scope — это одиночный токен, он не может содержать пробельные символы: протокол OAuth2 передаёт scope'ы списком, разделённым пробелами.
+
+                        Dex передаёт провайдеру только scope из этого списка. Многие провайдеры выдают refresh-токен только для scope `offline_access`: без него Dex не может заново прочитать данные пользователя у провайдера, и пользователь входит заново, когда данные становятся старше [`identityRefresh.maxAge`](configuration.html#parameters-identityrefresh-maxage). Оставьте `offline_access` в списке, если провайдер не выдаёт refresh-токены без него.
                     promptType:
                       description: |
                         Определяет — должен ли Issuer запрашивать подтверждение и давать подсказки при аутентификации.

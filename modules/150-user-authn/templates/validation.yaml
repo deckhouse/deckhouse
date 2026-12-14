@@ -360,4 +360,42 @@ metadata:
 spec:
   policyName: {{ $tokenExchangePolicyName }}
   validationActions: [Deny]
+{{- $dexProviderOfflineAccessPolicyName := "dexprovider-offline-access.deckhouse.io" }}
+{{- /* Dex sends an OIDC provider only the scopes of spec.oidc.scopes (templates/dex/config.yaml puts the default ones,
+       offline_access among them, only for an empty list). Many providers issue a refresh token only for
+       offline_access: without one, Dex cannot read the user from the provider again, and the sign-in of the user
+       lasts identityRefresh.maxAge. Some providers issue refresh tokens without the scope, so this is a warning, not
+       a refusal; Dex warns at every such sign-in too ("login without an upstream refresh token"). */}}
+---
+apiVersion: {{ include "helm_lib_get_api_version_by_kind" (list . "ValidatingAdmissionPolicy") }}
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $dexProviderOfflineAccessPolicyName }}
+  {{- include "helm_lib_module_labels" (list . (dict "app" "deckhouse")) | nindent 2 }}
+spec:
+  failurePolicy: Ignore
+  matchConstraints:
+    resourceRules:
+      - apiGroups:   ["deckhouse.io"]
+        apiVersions: ["*"]
+        operations:  ["CREATE", "UPDATE"]
+        resources:   ["dexproviders"]
+  validations:
+    - expression: >-
+        object.spec.type != 'OIDC' || !has(object.spec.oidc) || !has(object.spec.oidc.scopes) ||
+        size(object.spec.oidc.scopes) == 0 || 'offline_access' in object.spec.oidc.scopes
+      messageExpression: >-
+        'spec.oidc.scopes has no offline_access. A provider that issues refresh tokens only for this scope ends the
+        sign-in of its users after identityRefresh.maxAge of the user-authn module. Add offline_access to
+        spec.oidc.scopes unless the provider issues refresh tokens without it.'
+      reason: Invalid
+---
+apiVersion: {{ include "helm_lib_get_api_version_by_kind" (list . "ValidatingAdmissionPolicyBinding") }}
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $dexProviderOfflineAccessPolicyName }}
+  {{- include "helm_lib_module_labels" (list . (dict "app" "deckhouse")) | nindent 2 }}
+spec:
+  policyName: {{ $dexProviderOfflineAccessPolicyName }}
+  validationActions: [Warn]
 {{- end }}

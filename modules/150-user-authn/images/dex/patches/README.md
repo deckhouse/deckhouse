@@ -2333,6 +2333,28 @@ its tests and those of 430 get prefixes on their mappings), 200
 and its lock), 260 (sign-in log), 435 (the groups `Apply` compares). Numbered after 460, outside the 2xx
 login zone, because it builds on 420; applied before 998.
 
+### 480-connector-refresh-credential-warning.patch
+
+**Zone:** the warning about a login without a refresh credential of the
+provider (`server/authflow/finalize.go`). A login that asked for offline
+access, after which the offline session of the user holds no refresh credential
+(`connector.RefreshCredentialReporter`: the OIDC and GitLab connectors), is
+logged as a warning `login without an upstream refresh token` with the
+attributes of 260 and `hint`, a key the scheme of 260 does not have (the
+security events of the module do not select the line: it has no `reason`).
+Every refresh of the user is refused once the identity is older than
+`identityRefresh.maxAge` (250), and the clients send the user to sign in again. A provider issues no refresh token, for one, when it
+issues it only for the `offline_access` scope and the DexProvider sets
+`oidc.scopes` without it. A login without a refresh token that keeps a shared
+credential which still refreshes (250) is not warned about. The device flow
+signs in through the same browser login with the scopes of the device request;
+the password grant has no connector that needs a credential.
+
+**Upstream:** Deckhouse-specific, on top of 250.
+
+**Depends on:** 250 (credential of the offline session), 260 (sign-in
+attributes).
+
 ### 998-fix-cve.patch
 
 **Zone:** dependency bumps only: the modules that the Dex tag pins at a version

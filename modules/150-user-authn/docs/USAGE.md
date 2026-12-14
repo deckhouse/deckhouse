@@ -285,6 +285,8 @@ Authentication through an OIDC provider requires registering a client (or "creat
 
 Paste the generated `clientID` and `clientSecret` into the [DexProvider](cr.html#dexprovider).
 
+Many providers issue a refresh token only for the `offline_access` scope. If you set [`oidc.scopes`](cr.html#dexprovider-v1-spec-oidc-scopes) without it, the sign-in of a user lasts [`identityRefresh.maxAge`](configuration.html#parameters-identityrefresh-maxage), and Dex logs the warning `login without an upstream refresh token` at every sign-in.
+
 #### Keycloak
 
 After selecting a `realm` to configure, adding a user in the [Users](https://www.keycloak.org/docs/latest/server_admin/index.html#assembly-managing-users_server_administration_guide) section, and creating a client in the [Clients](https://www.keycloak.org/docs/latest/server_admin/index.html#proc-creating-oidc-client_server_administration_guide) section with [authentication](https://www.keycloak.org/docs/latest/server_admin/index.html#capability-config) enabled, which is required to generate the `clientSecret`, you need to perform the following steps:
@@ -314,6 +316,7 @@ spec:
       - profile
       - email
       - groups
+      - offline_access
 ```
 
 If email verification is not enabled in Keycloak, to properly use it as an identity provider, adjust the [`Client Scopes`](https://www.keycloak.org/docs/latest/server_admin/#_client_scopes_linking) settings in one of the following ways:
@@ -339,6 +342,7 @@ If email verification is not enabled in Keycloak, to properly use it as an ident
         - profile
         - email_dkp
         - groups
+        - offline_access
   ```
 
 {% alert level="warning" %}
@@ -391,6 +395,7 @@ spec:
     scopes:
     - profile
     - openid
+    - offline_access
     userIDKey: sub
     userNameKey: email
   type: OIDC
