@@ -5,13 +5,12 @@ permalink: en/admin/integrations/virtualization/vsphere/layout.html
 
 ## Standard
 
-The Standard [layout](../../../../glossary.html#layout) is intended for deploying a cluster within the vSphere infrastructure
-with full control over resources, networking, and storage.
+The Standard [layout](../../../../glossary.html#layout) is intended for deploying a cluster within the vSphere infrastructure with full control over resources, networking, and storage.
 
 Key features:
 
 - Uses a vSphere Datacenter as a [`region`](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration-region).
-- Uses a vSphere Cluster as a [`zone`](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration-zones).
+- Uses a vSphere Cluster as a [`zones`](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration-zones).
 - Supports multiple zones and node placements across zones.
 - Supports using different datastores for disks and volumes.
 - Supports network connectivity including additional network isolation (for example, MetalLB + BGP).
@@ -27,13 +26,13 @@ kind: VsphereClusterConfiguration
 layout: Standard
 provider:
   server: '<SERVER>'
-  username: '<USERNAME>'
+  username: '<USERNAME>@<DOMAIN>'
   password: '<PASSWORD>'
 vmFolderPath: dev
+internalNetworkCIDR: 192.168.199.0/24
 regionTagCategory: k8s-region
 zoneTagCategory: k8s-zone
 region: X1
-internalNetworkCIDR: 192.168.199.0/24
 masterNodeGroup:
   replicas: 1
   zones:
@@ -64,15 +63,20 @@ zones:
 
 Required parameters for the [VsphereClusterConfiguration](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration) resource:
 
-- `region`: Tag assigned to the Datacenter object.
-- `zoneTagCategory` and `regionTagCategory`: Tag categories used to identify regions and zones.
-- `internalNetworkCIDR`: Subnet for assigning internal IP addresses.
-- `vmFolderPath`: Path to the folder where cluster virtual machines will be placed.
-- `sshPublicKey`: Public SSH key used to access the nodes.
-- `zones`: List of zones available for node placement.
+- `layout` specifies the placement layout name. Only `Standard` is supported.
+- `provider` specifies vCenter connection parameters.
+- `region` specifies the tag assigned to the Datacenter object.
+- `zoneTagCategory` and `regionTagCategory` specify the tag categories used to identify regions and zones.
+- `zones` specifies the list of zones available for node placement.
+- `masterNodeGroup` specifies the parameters of the master node group.
+- `vmFolderPath` specifies the path to the folder where cluster virtual machines will be placed.
+- `sshPublicKey` specifies the public SSH key used to access the nodes.
+
+The [`internalNetworkCIDR`](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration-internalnetworkcidr) parameter is required for `CloudPermanent` node groups defined in [`nodeGroups`](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration-nodegroups) and when configuring additional networks for master nodes through [`masterNodeGroup.instanceClass.additionalNetworks`](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration-masternodegroup-instanceclass-additionalnetworks).
+Specify a subnet address, for example `192.168.199.0/24`.
 
 {% alert level="info" %}
-All nodes placed in different zones must have access to shared datastores with matching zone tags.
+A Datastore with a zone tag must be connected to every ESXi host of that zone. If a Datastore is available from several zones, assign it the tags of all these zones.
 {% endalert %}
 
 ## List of required privileges

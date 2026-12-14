@@ -12,20 +12,23 @@ description: Подготовка к гибридной интеграции с 
 
 В разделе описаны два способа добавления узлов:
 
-- **Автоматическое создание узлов в vSphere**. DP создаёт виртуальные машины через API vSphere. Параметры ВМ задаются ресурсом [VsphereInstanceClass](/modules/cloud-provider-vsphere/cr.html#vsphereinstanceclass), а требуемое количество узлов и зоны размещения — ресурсом [NodeGroup](/modules/node-manager/cr.html#nodegroup) с типом [`CloudEphemeral`](../../../../architecture/cluster-and-infrastructure/node-management/cloud-ephemeral-nodes.html).
-- **Подключение вручную созданных узлов через [bootstrap-скрипт](../../../glossary.html#bootstrap-script)**. Виртуальная машина создаётся пользователем заранее и подключается к кластеру с помощью bootstrap-скрипта DP. Для такого сценария используется [NodeGroup](/modules/node-manager/cr.html#nodegroup) с типом [`CloudStatic`](../../../../architecture/cluster-and-infrastructure/node-management/cloud-static-nodes.html).
+- **Автоматическое создание узлов в vSphere**. Deckhouse Platform создаёт виртуальные машины через API vSphere. Параметры виртуальных машин задаются ресурсом [VsphereInstanceClass](/modules/cloud-provider-vsphere/cr.html#vsphereinstanceclass), а требуемое количество узлов и зоны размещения задаются ресурсом [NodeGroup](/modules/node-manager/cr.html#nodegroup) с типом [`CloudEphemeral`](../../../architecture/cluster-and-infrastructure/node-management/cloud-ephemeral-nodes.html).
+- **Подключение вручную созданных узлов через [bootstrap-скрипт](../../../glossary.html#bootstrap-script)**. Виртуальная машина создаётся пользователем заранее и подключается к кластеру с помощью bootstrap-скрипта Deckhouse Platform. Для такого сценария используется [NodeGroup](/modules/node-manager/cr.html#nodegroup) с типом [`CloudStatic`](../../../architecture/cluster-and-infrastructure/node-management/cloud-static-nodes.html).
 
 ## Предварительные требования для vSphere
 
 Перед началом убедитесь, что выполнены следующие условия:
 
 - Кластер создан с параметром [`clusterType: Static`](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#clusterconfiguration-clustertype).
-- Между сетью [статических узлов](../../../glossary.html#static-node) и сетью виртуальных машин во vSphere настроена [сетевая связность](./overview.html#общие-сетевые-требования). Узлы vSphere, добавляемые в кластер, имеют доступ к Kubernetes API, DNS и необходимым адресам согласно разделам [«Сетевое взаимодействие»](../../../../reference/network_interaction.html) и [«Настройка сетевых политик»](../../configuration/network/policy/configuration.html). При использовании Cilium с туннелированием трафика подов выбран режим [`tunnelMode`](/modules/cni-cilium/configuration.html#parameters-tunnelmode), соответствующий сетевой связности между площадками.
+- Между сетью [статических узлов](../../../glossary.html#static-node) и сетью виртуальных машин во vSphere настроена [сетевая связность](./overview.html#общие-сетевые-требования).
+- Узлы vSphere, добавляемые в кластер, имеют доступ к API Kubernetes, DNS и необходимым адресам согласно разделам [«Сетевое взаимодействие»](../../../reference/network_interaction.html) и [«Настройка сетевых политик»](../../configuration/network/policy/configuration.html).
 - Выполнены требования из раздела [«Подключение и авторизация в VMware vSphere»](../virtualization/vsphere/authorization.html):
   - настроен доступ к vCenter;
   - подготовлена учётная запись vSphere с необходимыми привилегиями;
   - подготовлен шаблон виртуальной машины;
+  - в Cluster, в котором создаются узлы, включён DRS;
   - настроены сети, Datastore, теги регионов и зон.
+- При использовании Cilium с туннелированием трафика рабочих нагрузок выбран режим [`tunnelMode`](/modules/cni-cilium/configuration.html#parameters-tunnelmode), соответствующий сетевой связности между площадками.
 
 ## Добавление автоматически создаваемых узлов
 
@@ -33,7 +36,7 @@ description: Подготовка к гибридной интеграции с 
 
 В параметре `spec.settings` укажите параметры доступа к vCenter, сетевые настройки, теги региона и зоны, а также SSH-ключи, которые будут добавлены на создаваемые виртуальные машины.
 
-Пример конфигурации и описание доступных параметров приведены в [примерах модуля](/modules/cloud-provider-vsphere/examples.html) и в разделе [с описанием настроек модуля](/modules/cloud-provider-vsphere/configuration.html).
+Пример конфигурации и описание доступных параметров приведены в разделе [«Использование»](/modules/cloud-provider-vsphere/usage.html) и в разделе [с описанием настроек модуля](/modules/cloud-provider-vsphere/configuration.html).
 
 1. Создайте файл, например `vsphere-mc.yaml`, с ModuleConfig для модуля [`cloud-provider-vsphere`](/modules/cloud-provider-vsphere/):
 
@@ -47,7 +50,7 @@ description: Подготовка к гибридной интеграции с 
      enabled: true
      settings:
        host: "<VCENTER_FQDN>"
-       username: "<USERNAME@DOMAIN.LOCAL>"
+       username: "<USERNAME>@<DOMAIN>"
        password: "<PASSWORD>"
        insecure: true
        vmFolderPath: "<FOLDER_PATH_UNDER_DATACENTER>"
@@ -64,15 +67,17 @@ description: Подготовка к гибридной интеграции с 
 
    Значения параметров:
 
-   - `host` — адрес vCenter;
-   - `username`, `password` — учётные данные пользователя vSphere;
-   - `insecure` — отключение проверки TLS-сертификата vCenter;
-   - `vmFolderPath` — папка, в которой будут создаваться виртуальные машины;
-   - `regionTagCategory`, `zoneTagCategory` — категории тегов региона и зоны;
-   - `region` — тег региона;
-   - `zones` — список зон, в которых можно создавать узлы;
-   - `internalNetworkNames` — список сетей vSphere для подключения создаваемых узлов;
-   - `sshKeys` — публичные SSH-ключи, которые будут добавлены на создаваемые виртуальные машины.
+   - `host` задаёт адрес vCenter;
+   - `username`, `password` задают учётные данные пользователя vSphere;
+   - `insecure` отключает проверку TLS-сертификата vCenter;
+   - `vmFolderPath` задаёт директорию, в которой будут создаваться виртуальные машины;
+   - `regionTagCategory`, `zoneTagCategory` задают категории тегов региона и зоны;
+   - `region` задаёт тег региона;
+   - `zones` задаёт список зон, в которых можно создавать узлы;
+   - `internalNetworkNames` задаёт имена сетей vSphere, адреса из которых платформа записывает в объект Node как `InternalIP`. Сеть, к которой подключаются создаваемые виртуальные машины, задаётся параметром `mainNetwork` ресурса VsphereInstanceClass;
+   - `sshKeys` задаёт публичный SSH-ключ, который будет добавлен на создаваемые виртуальные машины. Если в списке несколько ключей, используется только первый.
+
+   Чтобы сохранить проверку TLS-сертификата vCenter, вместо параметра [`insecure`](/modules/cloud-provider-vsphere/configuration.html#parameters-insecure) задайте параметр [`caBundle`](/modules/cloud-provider-vsphere/configuration.html#parameters-cabundle) с цепочкой сертификатов удостоверяющего центра. Подробности приведены в разделе [«Проверка TLS-сертификата vCenter»](../virtualization/vsphere/authorization.html#проверка-tls-сертификата-vcenter).
 
 1. Примените конфигурацию модуля:
 
@@ -99,7 +104,7 @@ description: Подготовка к гибридной интеграции с 
      rootDiskSize: 40
      template: "<PATH_TO_TEMPLATE_FROM_DATACENTER>"
      mainNetwork: "<PORT_GROUP_NAME>"
-     datastore: "<DATASTORE_OR_FOLDER/DATASTORE>"
+     datastore: "<DATASTORE_PATH>"
    ---
    apiVersion: deckhouse.io/v1
    kind: NodeGroup
@@ -133,12 +138,12 @@ description: Подготовка к гибридной интеграции с 
    d8 k apply -f vsphere-instance.yaml
    ```
 
-   После применения манифеста DP начнёт создавать виртуальную машину во vSphere. После загрузки ВМ kubelet подключится к Kubernetes API, и новый узел появится в кластере.
+   После применения манифеста Deckhouse Platform начнёт создавать виртуальную машину во vSphere. После загрузки виртуальной машины `kubelet` подключится к API Kubernetes, и новый узел появится в кластере.
 
 1. Проверьте состояние узлов:
 
    ```shell
-   d8 k get nodes -o wide
+   d8 k get nodes
    ```
 
    Пример ожидаемого результата:
@@ -152,12 +157,14 @@ description: Подготовка к гибридной интеграции с 
    {: .nowrap-default }
    <!-- markdownlint-enable MD031 -->
 
-1. При сбоях создания ВМ проверьте объекты Machine, MachineSet и логи machine-controller-manager:
+1. Если виртуальная машина не создаётся, проверьте объекты MachineDeployment, Machine и логи контроллера `capv-controller-manager`, который создаёт виртуальные машины во vSphere:
 
    ```shell
-   d8 k -n d8-cloud-instance-manager get machinesets,machines -o wide
-   d8 k -n d8-cloud-instance-manager logs deploy/machine-controller-manager --tail=200
+   d8 k -n d8-cloud-instance-manager get machinedeployments.cluster.x-k8s.io,machines.cluster.x-k8s.io -o wide
+   d8 k -n d8-cloud-provider-vsphere logs deploy/capv-controller-manager --tail=200
    ```
+
+   Новая группа узлов создаётся под управлением Cluster API (CAPI). Если в поле `status.engine` группы указано `MCM`, проверьте вместо них объекты `machinesets.machine.sapcloud.io` и `machines.machine.sapcloud.io` и логи `deploy/machine-controller-manager` в неймспейсе `d8-cloud-instance-manager`.
 
    Также проверьте события в кластере:
 
@@ -170,7 +177,7 @@ description: Подготовка к гибридной интеграции с 
 Перед началом убедитесь, что выполнены следующие условия:
 
 - Модуль [`cloud-provider-vsphere`](/modules/cloud-provider-vsphere/) включён:
-  
+
   ```shell
   d8 k get module cloud-provider-vsphere -o wide
   ```
@@ -182,14 +189,14 @@ description: Подготовка к гибридной интеграции с 
   ```
 
 - В кластере созданы StorageClass для vSphere:
-  
+
   ```shell
   d8 k get sc
   ```
 
 - В vSphere создана виртуальная машина, которая будет подключена к кластеру.
 - Имя виртуальной машины в vSphere совпадает с именем хоста (hostname) внутри операционной системы.
-- В дополнительных параметрах ВМ в vSphere заданы параметры:
+- В дополнительных параметрах виртуальной машины в vSphere заданы параметры:
 
   ```text
   disk.EnableUUID = TRUE
@@ -221,10 +228,10 @@ description: Подготовка к гибридной интеграции с 
 
   Где:
 
-  - `instance-id` — идентификатор виртуальной машины;
-  - `local-hostname` — имя хоста (hostname) узла внутри операционной системы;
-  - `public-keys-data` — публичный SSH-ключ для доступа к виртуальной машине;
-  - `network` — сетевые настройки, которые будут применены внутри виртуальной машины.
+  - `instance-id` задаёт идентификатор виртуальной машины;
+  - `local-hostname` задаёт имя хоста (hostname) узла внутри операционной системы;
+  - `public-keys-data` задаёт публичный SSH-ключ для доступа к виртуальной машине;
+  - `network` задаёт сетевые настройки, которые будут применены внутри виртуальной машины.
 
   Чтобы получить значение для параметра `guestinfo.metadata`, выполните:
 
@@ -233,10 +240,10 @@ description: Подготовка к гибридной интеграции с 
   echo "$METADATA_B64"
   ```
 
-- Виртуальная машина подключена к сети, указанной в параметре [`internalNetworkNames`](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration-internalnetworknames) конфигурации модуля `cloud-provider-vsphere`.
+- Виртуальная машина подключена к сети, указанной в параметре [`internalNetworkNames`](/modules/cloud-provider-vsphere/configuration.html#parameters-internalnetworknames) конфигурации модуля `cloud-provider-vsphere`.
 - На виртуальной машине установлен один из пакетных менеджеров (`apt`/`apt-get`, `yum` или `rpm`) для поддерживаемой ОС.  В РЕД ОС по умолчанию могут отсутствовать `yum` и `which`, поэтому их необходимо заранее установить.
 
-1. Создайте файл с ресурсом NodeGroup и типом узлов `CloudStatic`. Например, `cloud-static-nodegroup.yaml`:
+1. Создайте ресурс NodeGroup с типом узлов CloudStatic:
 
    ```shell
    d8 k apply -f - <<EOF
@@ -246,6 +253,7 @@ description: Подготовка к гибридной интеграции с 
      name: cloud-static
    spec:
      nodeType: CloudStatic
+   EOF
    ```
 
 1. Убедитесь, что NodeGroup создана и синхронизирована:
@@ -258,8 +266,8 @@ description: Подготовка к гибридной интеграции с 
 
    <!-- markdownlint-disable MD031 -->
    ```console
-   NAME           TYPE          READY   NODES   UPTODATE   INSTANCES   DESIRED   MIN   MAX   STANDBY   STATUS   AGE   SYNCED
-   cloud-static   CloudStatic   0       0       0                                                               1m    True
+   NAME           TYPE          READY   NODES   UPTODATE   INSTANCES   DESIRED   MIN   MAX   STANDBY   STATUS   FENCING   AGE   SYNCED
+   cloud-static   CloudStatic   0       0       0                                                                         1m    True
    ```
    {: .nowrap-default }
    <!-- markdownlint-enable MD031 -->
@@ -294,21 +302,21 @@ description: Подготовка к гибридной интеграции с 
    sudo bash /tmp/bootstrap.sh
    ```
 
-   После запуска bootstrap-скрипт установит необходимые компоненты, настроит container runtime, kubelet и подключит узел к кластеру.
+   После запуска bootstrap-скрипт установит необходимые компоненты, настроит контейнерный рантайм, `kubelet` и подключит узел к кластеру.
 
 1. На [master-узле](../../../glossary.html#master-node) проверьте появление нового узла:
 
    ```shell
-   d8 k get nodes -o wide
+   d8 k get nodes
    ```
 
    Пример ожидаемого результата:
 
    <!-- markdownlint-disable MD031 -->
    ```console
-   NAME                       STATUS   ROLES          AGE   VERSION    INTERNAL-IP
-   static-master-0            Ready    master         1h    v1.33.10   192.168.240.135
-   cloud-static-worker-0      Ready    cloud-static   5m    v1.33.10   192.168.240.152
+   NAME                    STATUS   ROLES                  AGE   VERSION
+   static-master-0         Ready    control-plane,master   1h    v1.33.10
+   cloud-static-worker-0   Ready    cloud-static           5m    v1.33.10
    ```
    {: .nowrap-default }
    <!-- markdownlint-enable MD031 -->

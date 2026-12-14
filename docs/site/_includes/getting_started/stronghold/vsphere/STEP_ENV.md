@@ -141,4 +141,4 @@ To create a `Template`, use a pre-built cloud image/OVA file provided by the OS 
 * [**CentOS**](https://cloud.centos.org/)
 * [**Rocky Linux**](https://rockylinux.org/alternative-images/) (*Generic Cloud / OpenStack* section)
 
-If you need to use your own image, see the [VM image requirements](/modules/cloud-provider-vsphere/environment.html#vm-image-requirements).
+If you need to use your own image, see the [Virtual machine image requirements](/modules/cloud-provider-vsphere/environment.html#virtual-machine-image-requirements).
