@@ -2,7 +2,7 @@
   "@context": "https://openvex.dev/ns/v0.2.0",
   "@id": "merged-vex-04bcde7459dda0580b69464ca806a1cca31bbe6fb61b8af004597eff02435498",
   "author": "Deckhouse <contact@deckhouse.io>",
-  "version": 1,
+  "version": 2,
   "statements": [
     {
       "vulnerability": {
@@ -11,13 +11,16 @@
       "products": [
         {
           "@id": "pkg:golang/golang.org/x/crypto"
+        },
+        {
+          "@id": "pkg:golang/golang.org/x/crypto/openpgp"
         }
       ],
       "status": "not_affected",
       "justification": "vulnerable_code_not_in_execute_path",
       "impact_statement": "GO-2026-5932 concerns golang.org/x/crypto/openpgp, which is unmaintained and unsafe by design. This component does not import or execute the openpgp package; golang.org/x/crypto is pulled in transitively for other subpackages. Exploitation of openpgp via this binary is not available.",
-      "timestamp": "2026-10-14T10:22:11.000000000Z"
+      "timestamp": "2026-12-14T15:10:00.000000000Z"
     }
   ],
-  "timestamp": "2026-10-14T10:22:11Z"
+  "timestamp": "2026-12-14T15:10:00Z"
 }
