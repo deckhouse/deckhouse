@@ -8527,93 +8527,22 @@ alerts:
       module: deckhouse
       edition: ce
       description: |
-        Module `{{ $labels.module }}` is running {{ $labels.versionLag }} or more minor versions behind the latest available release.
-        This module is significantly outdated and may have compatibility issues.
+        One or more enabled modules have releases awaiting manual approval. The alert is S5 when any of these releases has an update queue depth of at least 3. Otherwise it is S6.
 
-        To approve the module release update, run the following command:
-
-        ```bash
-        d8 k annotate mr {{ $labels.name }} modules.deckhouse.io/approved="true"
-        ```
-      summary: |
-        Module {{ $labels.module }} is {{ $labels.versionLag }} or more minor versions behind the latest available release.
-      severity: "5"
-      markupFormat: markdown
-    - name: ModuleReleaseIsOutdated
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/alerting.yaml
-      moduleUrl: 002-deckhouse
-      module: deckhouse
-      edition: ce
-      description: |
-        Module `{{ $labels.module }}` is running 2 minor versions behind the latest available release.
-        Updating is recommended to maintain compatibility and access to latest features.
-
-        To approve the module release update, run the following command:
+        The notification lists up to ten releases, with S5 releases first. Review the release status and message before approving it:
 
         ```bash
-        d8 k annotate mr {{ $labels.name }} modules.deckhouse.io/approved="true"
+        d8 k get mr -o custom-columns='NAME:.metadata.name,PHASE:.status.phase,MESSAGE:.status.message'
         ```
-      summary: |
-        Module {{ $labels.module }} is 2 minor versions behind the latest available release.
-      severity: "7"
-      markupFormat: markdown
-    - name: ModuleReleaseIsOutdated
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/alerting.yaml
-      moduleUrl: 002-deckhouse
-      module: deckhouse
-      edition: ce
-      description: |
-        Module `{{ $labels.module }}` is running 1 minor version behind the latest available release.
-        Consider updating to maintain compatibility and security.
 
-        To approve the module release update, run the following command:
+        To approve a selected release, replace RELEASE_NAME with its name:
 
         ```bash
-        d8 k annotate mr {{ $labels.name }} modules.deckhouse.io/approved="true"
+        d8 k patch mr RELEASE_NAME --type=merge -p='{"metadata":{"annotations":{"modules.deckhouse.io/approved":"true"}}}'
         ```
-      summary: |
-        Module {{ $labels.module }} is 1 minor version behind the latest available release.
-      severity: "9"
-      markupFormat: markdown
-    - name: ModuleReleaseIsWaitingManualApproval
-      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/alerting.yaml
-      moduleUrl: 002-deckhouse
-      module: deckhouse
-      edition: ce
-      description: |
-        {{- $releases := query `group by (name) (
-          max_over_time(d8_module_release_info{manualApproval="true"}[__SCRAPE_INTERVAL_X_4__])
-          and on(module) max_over_time(deckhouse_mm_module_info{enabled="true"}[__SCRAPE_INTERVAL_X_4__])
-        )` | sortByLabel "name" -}}
-        {{- $patch := `--type=merge -p='{"metadata":{"annotations":{"modules.deckhouse.io/approved":"true"}}}'` -}}
-        {{- if ge (len $releases) 15 -}}
-        Run the command below to approve all {{ len $releases }} listed releases. To approve a subset, remove the unwanted release names from the command before running it.
-
-        ```bash
-        for release in{{ range $releases }} {{ printf "%q" (label "name" .) }}{{ end }}; do d8 k patch mr "$release" {{ $patch }}; done
-        ```
-
-        To approve a single release, replace RELEASE_NAME with its name:
-
-        ```bash
-        d8 k patch mr RELEASE_NAME {{ $patch }}
-        ```
-        {{- else -}}
-        The module releases listed below require manual approval. To approve only some of them, remove the lines for releases you want to postpone, then run the command.
-
-        ```bash
-        for release in \
-        {{- range $releases }}
-          {{ printf "%q" (label "name" .) }} \
-        {{- end }}
-        ; do
-          d8 k patch mr "$release" {{ $patch }}
-        done
-        ```
-        {{- end }}
       summary: |
         Module releases are awaiting manual approval.
-      severity: "6"
+      severity: undefined
       markupFormat: markdown
     - name: MultitenancyManagerControllerUnavailable
       sourceFile: modules/160-multitenancy-manager/monitoring/prometheus-rules/controller-availability.yaml

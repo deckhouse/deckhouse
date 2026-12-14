@@ -207,9 +207,11 @@ func getAlertsFromTemplate(templateContent []byte, moduleName, moduleUrlName, ed
 
 			alertAnnotations, ok := alertMap["annotations"].(map[string]interface{})
 			if ok {
-				description, ok = alertAnnotations["description"].(string)
-				if !ok {
-					description = "" // or any other default value
+				// A runtime description can include Prometheus queries that
+				// the static documentation cannot evaluate.
+				description, _ = alertAnnotations["d8_doc_description"].(string)
+				if description == "" {
+					description, _ = alertAnnotations["description"].(string)
 				}
 				markupFormat, ok = alertAnnotations["plk_markup_format"].(string)
 				if !ok {

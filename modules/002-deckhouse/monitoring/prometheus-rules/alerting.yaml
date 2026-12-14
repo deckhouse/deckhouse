@@ -138,123 +138,85 @@
         d8 k annotate DeckhouseRelease {{ $labels.name }} release.deckhouse.io/disruption-approved=true
         ```
 
-  - alert: ModuleReleaseIsWaitingManualApproval
-    # Keep the release selection in sync with the query in the description.
+  # Prefer the current state when available. The lookback covers a missed scrape
+  # or a controller rollout without keeping an explicitly approved release or
+  # disabled module in the list while its old series is still in the window.
+  - record: d8:module_release:awaiting_manual_approval
     expr: |
-      count(
-        group by (name) (
-          max_over_time(d8_module_release_info{manualApproval="true"}[__SCRAPE_INTERVAL_X_4__])
-          and on(module) max_over_time(deckhouse_mm_module_info{enabled="true"}[__SCRAPE_INTERVAL_X_4__])
+      group by (name, module, releaseQueueDepth) (
+        (
+          d8_module_release_info{manualApproval="true"}
+          or on(name, module) (
+            last_over_time(d8_module_release_info{manualApproval="true"}[__SCRAPE_INTERVAL_X_4__])
+            unless on(name, module) d8_module_release_info
+          )
+        )
+        and on(module) (
+          deckhouse_mm_module_info{enabled="true"}
+          or on(module) (
+            last_over_time(deckhouse_mm_module_info{enabled="true"}[__SCRAPE_INTERVAL_X_4__])
+            unless on(module) deckhouse_mm_module_info
+          )
         )
       )
+
+  # Keep the highest priority per release if two depths are visible during a rollout.
+  - record: d8:module_release:manual_approval_severity
+    expr: |
+      bottomk by (name, module) (1,
+        5 * d8:module_release:awaiting_manual_approval{releaseQueueDepth=~"[3-9]|[1-9][0-9]+"}
+        or 6 * d8:module_release:awaiting_manual_approval
+      )
+
+  - alert: ModuleReleaseIsOutdated
+    expr: min(d8:module_release:manual_approval_severity)
     labels:
-      severity_level: "6"
+      severity_level: '{{ printf "%.0f" $value }}'
+      d8_module: deckhouse
+      d8_component: module-releases
+      tier: cluster
     annotations:
       plk_markup_format: "markdown"
       plk_protocol_version: "1"
       summary: |
         Module releases are awaiting manual approval.
+      d8_doc_description: |
+        One or more enabled modules have releases awaiting manual approval. The alert is S5 when any of these releases has an update queue depth of at least 3. Otherwise it is S6.
+
+        The notification lists up to ten releases, with S5 releases first. Review the release status and message before approving it:
+
+        ```bash
+        d8 k get mr -o custom-columns='NAME:.metadata.name,PHASE:.status.phase,MESSAGE:.status.message'
+        ```
+
+        To approve a selected release, replace RELEASE_NAME with its name:
+
+        ```bash
+        d8 k patch mr RELEASE_NAME --type=merge -p='{"metadata":{"annotations":{"modules.deckhouse.io/approved":"true"}}}'
+        ```
       description: |
-        {{- $releases := query `group by (name) (
-          max_over_time(d8_module_release_info{manualApproval="true"}[__SCRAPE_INTERVAL_X_4__])
-          and on(module) max_over_time(deckhouse_mm_module_info{enabled="true"}[__SCRAPE_INTERVAL_X_4__])
-        )` | sortByLabel "name" -}}
-        {{- $patch := `--type=merge -p='{"metadata":{"annotations":{"modules.deckhouse.io/approved":"true"}}}'` -}}
-        {{- if ge (len $releases) 15 -}}
-        Run the command below to approve all {{ len $releases }} listed releases. To approve a subset, remove the unwanted release names from the command before running it.
+        One or more enabled modules have releases awaiting manual approval. The alert is S5 when any of these releases has an update queue depth of at least 3. Otherwise it is S6.
+        {{- $releases := query `count_values by (name, module, releaseQueueDepth) ("severity", d8:module_release:manual_approval_severity)` | sortByLabel "name" | sortByLabel "severity" }}
+        {{- if $releases }}
 
-        ```bash
-        for release in{{ range $releases }} {{ printf "%q" (label "name" .) }}{{ end }}; do d8 k patch mr "$release" {{ $patch }}; done
-        ```
-
-        To approve a single release, replace RELEASE_NAME with its name:
-
-        ```bash
-        d8 k patch mr RELEASE_NAME {{ $patch }}
-        ```
-        {{- else -}}
-        The module releases listed below require manual approval. To approve only some of them, remove the lines for releases you want to postpone, then run the command.
-
-        ```bash
-        for release in \
-        {{- range $releases }}
-          {{ printf "%q" (label "name" .) }} \
+        Showing up to 10 of {{ len $releases }} pending releases, with S5 releases first:
+        {{- range $index, $release := $releases }}
+          {{- if lt $index 10 }}
+        - `{{ label "name" $release }}` (module `{{ label "module" $release }}`{{ with label "releaseQueueDepth" $release }}{{ if ne . "nil" }}, queue depth {{ . }}{{ end }}{{ end }})
+          {{- end }}
         {{- end }}
-        ; do
-          d8 k patch mr "$release" {{ $patch }}
-        done
-        ```
         {{- end }}
 
-  - alert: ModuleReleaseIsOutdated
-    expr: sum by (name, module) (max_over_time(d8_module_release_info{manualApproval="true", releaseQueueDepth="1"}[__SCRAPE_INTERVAL_X_4__]) * on(module) group_left sum by (module) (max_over_time(deckhouse_mm_module_info{enabled="true"}[__SCRAPE_INTERVAL_X_4__])))
-    labels:
-      severity_level: "9"
-      d8_module: deckhouse
-      d8_component: module-releases
-      tier: cluster
-    annotations:
-      plk_markup_format: "markdown"
-      plk_protocol_version: "1"
-      plk_ignore_labels: "name"
-      summary: |
-        Module `{{ $labels.module }}` is 1 minor version behind the latest available release.
-      description: |
-        Module `{{ $labels.module }}` is running 1 minor version behind the latest available release.
-        Consider updating to maintain compatibility and security.
-
-        To approve the module release update, run the following command:
+        Review the release status and message before approving it:
 
         ```bash
-        d8 k annotate mr {{ $labels.name }} modules.deckhouse.io/approved="true"
+        d8 k get mr -o custom-columns='NAME:.metadata.name,PHASE:.status.phase,MESSAGE:.status.message'
         ```
 
-  - alert: ModuleReleaseIsOutdated
-    expr: sum by (name, module) (max_over_time(d8_module_release_info{manualApproval="true", releaseQueueDepth="2"}[__SCRAPE_INTERVAL_X_4__]) * on(module) group_left sum by (module) (max_over_time(deckhouse_mm_module_info{enabled="true"}[__SCRAPE_INTERVAL_X_4__])))
-    labels:
-      severity_level: "7"
-      d8_module: deckhouse
-      d8_component: module-releases
-      tier: cluster
-    annotations:
-      plk_markup_format: "markdown"
-      plk_protocol_version: "1"
-      plk_ignore_labels: "name"
-      summary: |
-        Module `{{ $labels.module }}` is 2 minor versions behind the latest available release.
-      description: |
-        Module `{{ $labels.module }}` is running 2 minor versions behind the latest available release.
-        Updating is recommended to maintain compatibility and access to latest features.
-
-        To approve the module release update, run the following command:
+        To approve a selected release, replace RELEASE_NAME with its name:
 
         ```bash
-        d8 k annotate mr {{ $labels.name }} modules.deckhouse.io/approved="true"
-        ```
-
-  - alert: ModuleReleaseIsOutdated
-    expr: sum by (name, module) (max_over_time(d8_module_release_info{manualApproval="true"}[__SCRAPE_INTERVAL_X_4__]) * on(module) group_left sum by (module) (max_over_time(deckhouse_mm_module_info{enabled="true"}[__SCRAPE_INTERVAL_X_4__])))
-      and on(name, module) sum by (name, module) (max_over_time(d8_module_release_info{releaseQueueDepth!="nil"}[__SCRAPE_INTERVAL_X_4__]))
-      and on(name, module) sum by (name, module) (max_over_time(d8_module_release_info{releaseQueueDepth!="1", releaseQueueDepth!="2"}[__SCRAPE_INTERVAL_X_4__]))
-    labels:
-      severity_level: "5"
-      d8_module: deckhouse
-      d8_component: module-releases
-      tier: cluster
-    annotations:
-      plk_markup_format: "markdown"
-      plk_protocol_version: "1"
-      plk_ignore_labels: "name"
-      summary: |
-        Module `{{ $labels.module }}` is {{ $labels.versionLag }} or more minor versions behind the latest available release.
-      description: |
-        Module `{{ $labels.module }}` is running {{ $labels.versionLag }} or more minor versions behind the latest available release.
-        This module is significantly outdated and may have compatibility issues.
-
-        To approve the module release update, run the following command:
-
-        ```bash
-        d8 k annotate mr {{ $labels.name }} modules.deckhouse.io/approved="true"
+        d8 k patch mr RELEASE_NAME --type=merge -p='{"metadata":{"annotations":{"modules.deckhouse.io/approved":"true"}}}'
         ```
 
   - alert: ModuleIsInMaintenanceMode
