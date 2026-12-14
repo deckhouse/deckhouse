@@ -205,6 +205,16 @@ rules: []
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
+  name: "d8:use:role:manager:heritage-only"
+  labels:
+    heritage: deckhouse
+    rbac.deckhouse.io/kind: use
+    rbac.deckhouse.io/aggregate-to-all-as: manager
+rules: []
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
   name: "module-role-without-prefix"
   labels:
     module: no-prefix
@@ -257,12 +267,17 @@ rules: []
 			Expect(f).To(ExecuteSuccessfully())
 			// A use capability under a lineage no role collects, a subsystem or a retired lineage other
 			// than kubernetes, is flagged once per such lineage. The namespace lineage is collected and
-			// left alone. The ClusterRoles with heritage: deckhouse belong to modules and are left out.
+			// left alone. The ClusterRoles of modules are left out, except a use object on the
+			// kubernetes or the all lineage without the module label: d8:namespace:<level> collects
+			// these by the module label only, so one that a d8: name or heritage: deckhouse alone marks
+			// as a module's reaches no new role either and is flagged.
 			Expect(useSeries()).To(Equal(map[string]string{
-				"custom:use:logs/kubernetes":    "/user",
-				"custom:use:audit/iam":          "/viewer",
-				"custom:use:audit/security":     "/user",
-				"custom:use:releases/deckhouse": "/manager",
+				"d8:use:capability:module:no-helm-lib:view/kubernetes": "/viewer",
+				"d8:use:role:manager:heritage-only/all":                "/manager",
+				"custom:use:logs/kubernetes":                           "/user",
+				"custom:use:audit/iam":                                 "/viewer",
+				"custom:use:audit/security":                            "/user",
+				"custom:use:releases/deckhouse":                        "/manager",
 			}))
 		})
 	})
@@ -312,10 +327,14 @@ var _ = Describe("User Authz hooks :: lineages under which no role collects a us
 			if !strings.Contains(line, "-l rbac.deckhouse.io/kind=use") {
 				continue
 			}
-			in := inRe.FindStringSubmatch(line)
-			Expect(in).NotTo(BeNil(), line)
-			for _, quoted := range quotedRe.FindAllStringSubmatch(in[1], -1) {
-				listed = append(listed, quoted[1])
+			// The listing checks the kubernetes and the all lineages, which the namespace roles
+			// collect with the module label, apart from the lineages no role collects.
+			ins := inRe.FindAllStringSubmatch(line, -1)
+			Expect(ins).NotTo(BeEmpty(), line)
+			for _, in := range ins {
+				for _, quoted := range quotedRe.FindAllStringSubmatch(in[1], -1) {
+					listed = append(listed, quoted[1])
+				}
 			}
 		}
 		// The listing also names the use capabilities and use roles that only the aliases still collect.

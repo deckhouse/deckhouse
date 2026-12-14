@@ -45,13 +45,15 @@ import (
 // The previous scheme also labelled its namespace-level use capabilities with
 // rbac.deckhouse.io/kind: use and the kubernetes lineage, and a module with a subsystem of its own
 // labelled its use roles, such as d8:use:role:<level>:virtualization, with rbac.deckhouse.io/kind:
-// use and the all lineage. The d8:namespace:* and d8:project:* roles collect neither, only the
-// compatibility aliases d8:use:role:* do, so a RoleBinding moved to a new role loses their rules. A
+// use and the all lineage. The d8:namespace:* and d8:project:* roles collect both, but only with the
+// module label. Without it only the compatibility aliases d8:use:role:* collect such a ClusterRole, so
+// a RoleBinding moved to a new role loses its rules: the hook exports it even when heritage: deckhouse
+// or a d8: name marks it as a module's, since the module label is all the new roles go by. A
 // use capability with the lineage of the system scope, of a subsystem or of deckhouse, infrastructure
 // or networking reaches no role at all: the d8:system:* and d8:subsystem:* roles and the d8:manage:*
-// aliases leave rbac.deckhouse.io/kind: use out. The hook exports every such ClusterRole as a series
-// of its own, with the lineage it carries, and the alert on it says that the module or the capability
-// is still on the previous scheme.
+// aliases leave rbac.deckhouse.io/kind: use out. The hook exports every such ClusterRole of a user as
+// a series of its own, with the lineage it carries, and the alert on it says that the module or the
+// capability is still on the previous scheme.
 const (
 	retiredAggregationLabelMetric   = "d8_user_authz_retired_aggregation_label"
 	legacyUseCapabilityMetric       = "d8_user_authz_legacy_use_capability"
@@ -135,24 +137,27 @@ func isModuleClusterRole(name string, labels map[string]string) bool {
 
 func filterRetiredAggregationLabelClusterRole(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
 	labels := obj.GetLabels()
+	// The new namespace and project roles take a use object of the old scheme on the kubernetes or
+	// the all lineage by the module label only. Without the label it reaches no new role, whether a
+	// user or a module made it, and that is what the use capability alert is about.
+	if labels[rbacKindLabel] == "use" && labels["module"] == "" {
+		for _, lineage := range []string{legacyUseLineage, legacyUseRoleLineage} {
+			if level, ok := labels[aggregationLabelPrefix+lineage+aggregationLabelSuffix]; ok {
+				return retiredLineageRole{
+					Name:        obj.GetName(),
+					UseLineages: []useLineage{{Lineage: lineage, Level: level}},
+				}, nil
+			}
+		}
+	}
 	// A ClusterRole of a module, including a module released on its own, is the module's to relabel:
 	// the user who gets the alert cannot change it.
 	if isModuleClusterRole(obj.GetName(), labels) {
 		return nil, nil
 	}
 	// The old manage roles never took the use capabilities of the old scheme, so their retired labels
-	// are not what the retired label alert is about. The new namespace and project roles do not take
-	// them either, and that is what the use capability alert is about.
+	// are not what the retired label alert is about.
 	if labels[rbacKindLabel] == "use" {
-		for _, lineage := range []string{legacyUseLineage, legacyUseRoleLineage} {
-			if level, ok := labels[aggregationLabelPrefix+lineage+aggregationLabelSuffix]; ok {
-				return retiredLineageRole{
-					Name:        obj.GetName(),
-					Module:      labels["module"],
-					UseLineages: []useLineage{{Lineage: lineage, Level: level}},
-				}, nil
-			}
-		}
 		// Under the lineages of uncollectedUseLineages no role collects the ClusterRole, so only a
 		// binding to the ClusterRole itself gives its rules. Each of them it carries is reported.
 		uses := make([]useLineage, 0)
