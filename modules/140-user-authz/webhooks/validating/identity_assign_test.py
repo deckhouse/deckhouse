@@ -1695,6 +1695,51 @@ class TestTurnsMultitenancyOff(unittest.TestCase):
                 self.assertEqual(assign.turns_multitenancy_off(operation, old, new, self.snaps(state)), want)
 
 
+def tep_spec(**identity):
+    ident = {"username": {"claim": "sub", "prefix": "ci:"}}
+    ident.update(identity)
+    return {"issuer": "https://ci.example", "keys": {"jwks": "{}"}, "identity": ident}
+
+
+class TestTokenExchangeProviderTrusted(unittest.TestCase):
+    TRUSTED = tep_spec(issuerNames="Trusted", username={"claim": "email"})
+    PREFIXED = tep_spec()
+
+    def test_trusted_issuer_names(self):
+        self.assertTrue(assign.tep_trusted_issuer_names(self.TRUSTED))
+        for spec in (self.PREFIXED, {}, None, {"identity": None}, {"identity": "Trusted"},
+                     tep_spec(issuerNames=""), tep_spec(issuerNames="trusted"),
+                     tep_spec(issuerNames=["Trusted"])):
+            with self.subTest(spec=spec):
+                self.assertFalse(assign.tep_trusted_issuer_names(spec))
+
+    def test_write_needs_superadmin(self):
+        changed = tep_spec(issuerNames="Trusted", username={"claim": "upn"})
+        cases = [
+            ("CREATE", None, self.TRUSTED, True),
+            ("CREATE", None, self.PREFIXED, False),
+            ("UPDATE", self.TRUSTED, self.TRUSTED, False),       # finalizer, label, status
+            ("UPDATE", self.TRUSTED, changed, True),
+            ("UPDATE", self.PREFIXED, self.TRUSTED, True),       # the field is added
+            ("UPDATE", self.TRUSTED, self.PREFIXED, True),       # the field is removed
+            ("UPDATE", self.PREFIXED, tep_spec(username={"claim": "sub", "prefix": "ops:"}), False),
+            ("DELETE", self.TRUSTED, None, False),
+        ]
+        for operation, old, new, want in cases:
+            with self.subTest(operation=operation, old=old, new=new):
+                self.assertEqual(assign.tep_trusted_write_needs_superadmin(operation, old, new), want)
+
+    def test_deny_message(self):
+        rng = assign.AssignRange(basic_max="ClusterEditor", scope="subsystem", subsystems=("iam",),
+                                 max_level="manager")
+        msg = assign.deny_tep_trusted_message("corp", rng)
+        self.assertTrue(msg.startswith('tokenexchangeproviders.deckhouse.io "corp": '))
+        self.assertIn("spec.identity.issuerNames: Trusted", msg)
+        self.assertIn("without a prefix", msg)
+        self.assertIn("SuperAdmin", msg)
+        self.assertIn("basic<=ClusterEditor, subsystem/iam<=manager", msg)
+
+
 
 if __name__ == "__main__":
     unittest.main()

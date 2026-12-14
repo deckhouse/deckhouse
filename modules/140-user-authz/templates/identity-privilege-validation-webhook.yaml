@@ -55,6 +55,13 @@ validationObject:
     operations:  ["CREATE", "UPDATE"]
     resources:   ["dexproviders"]
     scope:       "Cluster"
+  # A TokenExchangeProvider with spec.identity.issuerNames: Trusted issues names without a prefix and
+  # needs the SuperAdmin range; one with a prefix is admitted as it is. DELETE is not checked.
+  - apiGroups:   ["deckhouse.io"]
+    apiVersions: ["*"]
+    operations:  ["CREATE", "UPDATE"]
+    resources:   ["tokenexchangeproviders"]
+    scope:       "Cluster"
   - apiGroups:   ["rbac.authorization.k8s.io"]
     apiVersions: ["*"]
     operations:  ["CREATE", "UPDATE"]

@@ -1495,5 +1495,257 @@ class TestDexProviderGate(unittest.TestCase):
         self.allowed(dex_ctx("UPDATE", P1, old_spec=P4_CLEAN, username=SUPERADMIN))
 
 
+# --- TokenExchangeProvider with spec.identity.issuerNames: Trusted --------------
+
+TEP_WRITE = [{"apiGroups": ["deckhouse.io"], "resources": ["tokenexchangeproviders"],
+              "verbs": ["get", "list", "create", "update", "patch", "delete"]}]
+
+SYSTEM_SUPERADMIN = "system-superadmin@corp"
+IAM_SUPERADMIN = "iam-superadmin@corp"
+SYSTEM_MANAGER = "system-manager@corp"
+IAM_MANAGER = "iam-manager@corp"
+COMMANDER_AGENT = "system:serviceaccount:d8-commander-agent:commander-agent"
+COMMANDER_AGENT_GROUPS = ["system:serviceaccounts", "system:serviceaccounts:d8-commander-agent",
+                          "system:authenticated"]
+AUTHN_CONTROLLER = "system:serviceaccount:d8-user-authn:controller"
+AUTHN_CONTROLLER_GROUPS = ["system:serviceaccounts", "system:serviceaccounts:d8-user-authn",
+                           "system:authenticated"]
+
+
+def tep_croles():
+    """Platform roles as the cluster renders them: the can-assign labels are the ones of
+    templates/rbacv2/global/{system,subsystem/iam}/roles/*.yaml, and the rules are narrow, so an
+    actor's range comes from the labels and never from full access."""
+    return [
+        clusterrole("d8:system:superadmin", TEP_WRITE, {
+            "can-assign-basic-max": "SuperAdmin",
+            "can-assign-scope": "system",
+            "can-assign-max-level": "superadmin",
+            "scope": "system",
+        }),
+        clusterrole("d8:subsystem:iam:superadmin", TEP_WRITE, {
+            "can-assign-basic-max": "SuperAdmin",
+            "can-assign-scope": "subsystem",
+            "can-assign-subsystem": "iam",
+            "can-assign-max-level": "superadmin",
+            "scope": "subsystem",
+            "subsystem": "iam",
+        }),
+        clusterrole("d8:system:manager", TEP_WRITE, {
+            "can-assign-basic-max": "ClusterEditor",
+            "can-assign-scope": "system",
+            "can-assign-max-level": "manager",
+            "scope": "system",
+        }),
+        clusterrole("d8:subsystem:iam:manager", TEP_WRITE, {
+            "can-assign-basic-max": "ClusterEditor",
+            "can-assign-scope": "subsystem",
+            "can-assign-subsystem": "iam",
+            "can-assign-max-level": "manager",
+            "scope": "subsystem",
+            "subsystem": "iam",
+        }),
+        # Shaped like d8:commander-agent: every resource, no nonResourceURLs (so no full access),
+        # the SuperAdmin can-assign labels and heritage: deckhouse.
+        clusterrole("d8:commander-agent", STAR, {
+            "can-assign-basic-max": "SuperAdmin",
+            "can-assign-scope": "system",
+            "can-assign-max-level": "superadmin",
+        }),
+    ]
+
+
+def tep_extra():
+    def crb_user(name, role, user):
+        return {"filterResult": {"name": name, "role": role, "userSubjects": [user],
+                                 "groupSubjects": [], "saSubjects": []}}
+    return {
+        assign.CRB_SNAP: [
+            crb_user("system-superadmin", "d8:system:superadmin", SYSTEM_SUPERADMIN),
+            crb_user("iam-superadmin", "d8:subsystem:iam:superadmin", IAM_SUPERADMIN),
+            crb_user("system-manager", "d8:system:manager", SYSTEM_MANAGER),
+            crb_user("iam-manager", "d8:subsystem:iam:manager", IAM_MANAGER),
+            {"filterResult": {"name": "d8:commander-agent", "role": "d8:commander-agent",
+                              "userSubjects": [], "groupSubjects": [],
+                              "saSubjects": ["d8-commander-agent:commander-agent"]}},
+        ] + gitops_crb()[assign.CRB_SNAP],
+        assign.CROLE_SNAP: tep_croles(),
+    }
+
+
+def tep(**identity):
+    """A TokenExchangeProvider spec; identity fields replace the default prefixed mapping."""
+    ident = {"username": {"claim": "sub", "prefix": "ci:"}}
+    ident.update(identity)
+    return {
+        "issuer": "https://ci.example",
+        "keys": {"jwks": '{"keys": []}'},
+        "audiences": [{"exact": "kubernetes"}],
+        "identity": ident,
+        "clients": ["kubernetes"],
+    }
+
+
+TEP_PREFIXED = tep()
+TEP_TRUSTED = tep(issuerNames="Trusted", username={"claim": "email"})
+TEP_TRUSTED_GROUPS = tep(issuerNames="Trusted", username={"claim": "email"},
+                         groups=[{"claim": "groups"}])
+
+
+def tep_ctx(operation, spec, old_spec=None, fresh=False, kind="TokenExchangeProvider", **kw):
+    """fresh: a cluster where no one but the requester carries a role: no ClusterAuthorizationRule
+    or AuthorizationRule, and only the requester's own ClusterRoleBinding is left."""
+    kw.setdefault("extra_snaps", tep_extra())
+    context = ctx(kind, operation, spec, old_spec=old_spec, **kw)
+    if fresh:
+        username = context.review.request.userInfo.username
+        sa = assign.sa_key(username)
+        context.snapshots[assign.CAR_SNAP] = []
+        context.snapshots[assign.AR_SNAP] = []
+        context.snapshots[assign.CRB_SNAP] = [
+            item for item in context.snapshots[assign.CRB_SNAP]
+            if username in (item.filterResult.userSubjects or [])
+            or (sa and sa in (item.filterResult.saSubjects or []))]
+    return context
+
+
+class TestTokenExchangeProviderTrustedGate(unittest.TestCase):
+    def run_hook(self, context):
+        return hook.testrun(identity_privilege.main, [context])
+
+    def allowed(self, context):
+        out = self.run_hook(context)
+        tests.assert_validation_allowed(self, out, None)
+
+    def denied(self, context, *needles):
+        out = self.run_hook(context)
+        self.assertFalse(out.validations.data[0]["allowed"])
+        msg = out.validations.data[0]["message"]
+        self.assertIn('tokenexchangeproviders.deckhouse.io "obj"', msg)
+        self.assertIn("without a prefix", msg)
+        self.assertIn("SuperAdmin", msg)
+        for needle in needles:
+            self.assertIn(needle, msg)
+        return msg
+
+    # The SuperAdmin range, on every ladder --------------------------------------
+    def test_rbacv1_superadmin_car_creates_trusted(self):
+        self.allowed(tep_ctx("CREATE", TEP_TRUSTED, username=SUPERADMIN))
+        self.allowed(tep_ctx("CREATE", TEP_TRUSTED_GROUPS, username=SUPERADMIN))
+
+    def test_rbacv1_superadmin_group_creates_trusted(self):
+        self.allowed(tep_ctx("CREATE", TEP_TRUSTED, username="someone@corp", groups=[PRIVILEGED_GROUP]))
+
+    def test_system_superadmin_creates_trusted(self):
+        self.allowed(tep_ctx("CREATE", TEP_TRUSTED, username=SYSTEM_SUPERADMIN))
+
+    def test_iam_superadmin_creates_trusted(self):
+        # Its range reaches user-authz:super-admin (basic-max SuperAdmin, max-level superadmin).
+        self.allowed(tep_ctx("CREATE", TEP_TRUSTED, username=IAM_SUPERADMIN))
+
+    def test_cluster_admin_crb_creates_trusted(self):
+        self.allowed(tep_ctx("CREATE", TEP_TRUSTED, username=GITOPS, groups=GITOPS_GROUPS))
+
+    def test_commander_agent_shaped_role_creates_trusted(self):
+        context = tep_ctx("CREATE", TEP_TRUSTED, username=COMMANDER_AGENT, groups=COMMANDER_AGENT_GROUPS)
+        catalog = assign.load_catalog(context.snapshots)
+        # The range comes from the labels: the role has no nonResourceURLs, so no full access.
+        self.assertFalse(assign.actor_has_full_access(context.review.request.userInfo, context.snapshots, catalog))
+        self.allowed(context)
+        self.allowed(tep_ctx("UPDATE", tep(issuerNames="Trusted", username={"claim": "email"},
+                                           email={"claim": "email"}),
+                             old_spec=TEP_TRUSTED, username=COMMANDER_AGENT, groups=COMMANDER_AGENT_GROUPS))
+
+    def test_superadmin_creates_trusted_on_fresh_cluster(self):
+        self.allowed(tep_ctx("CREATE", TEP_TRUSTED, username=SYSTEM_SUPERADMIN, fresh=True))
+
+    # Below the SuperAdmin range ---------------------------------------------------
+    def test_system_manager_cannot_create_trusted(self):
+        self.denied(tep_ctx("CREATE", TEP_TRUSTED, username=SYSTEM_MANAGER), "system/*<=manager")
+
+    def test_iam_manager_cannot_create_trusted(self):
+        self.denied(tep_ctx("CREATE", TEP_TRUSTED, username=IAM_MANAGER), "subsystem/iam<=manager")
+        self.denied(tep_ctx("CREATE", TEP_TRUSTED_GROUPS, username=IAM_MANAGER))
+
+    def test_legacy_cluster_admin_cannot_create_trusted(self):
+        self.denied(tep_ctx("CREATE", TEP_TRUSTED, username=CLUSTER_ADMIN), "basic<=ClusterAdmin")
+
+    def test_requester_without_roles_cannot_create_trusted(self):
+        self.denied(tep_ctx("CREATE", TEP_TRUSTED, username="nobody@corp"), "range is none")
+
+    def test_manager_cannot_create_trusted_on_fresh_cluster(self):
+        # No person carries a role yet, so a check by the grants in reach (as for DexProvider) would
+        # find no target and admit it; the trusted gate does not depend on existing grants.
+        for manager in (IAM_MANAGER, SYSTEM_MANAGER):
+            context = tep_ctx("CREATE", TEP_TRUSTED, username=manager, fresh=True)
+            self.assertEqual(assign.dex_target_roles(P1, context.snapshots),
+                             [f"d8:{'subsystem:iam' if manager == IAM_MANAGER else 'system'}:manager"])
+            self.denied(context)
+            # Control: on the same cluster the same manager connects an open DexProvider, which is
+            # measured by the grants in reach; only the manager's own role is there.
+            self.allowed(tep_ctx("CREATE", P1, username=manager, fresh=True, kind="DexProvider"))
+
+    def test_manager_denied_when_super_admin_role_is_missing_from_catalog(self):
+        context = tep_ctx("CREATE", TEP_TRUSTED, username=IAM_MANAGER)
+        context.snapshots[assign.CROLE_SNAP] = [
+            item for item in context.snapshots[assign.CROLE_SNAP]
+            if item.filterResult.name != "user-authz:super-admin"]
+        self.denied(context)
+
+    # UPDATE ---------------------------------------------------------------------
+    def test_manager_updates_trusted_with_identical_spec(self):
+        # A finalizer, a label or a re-apply leaves the spec as it was.
+        self.allowed(tep_ctx("UPDATE", TEP_TRUSTED, old_spec=TEP_TRUSTED, username=IAM_MANAGER))
+        self.allowed(tep_ctx("UPDATE", TEP_TRUSTED, old_spec=TEP_TRUSTED, username=SYSTEM_MANAGER, fresh=True))
+
+    def test_authn_controller_sets_finalizer_on_trusted(self):
+        self.allowed(tep_ctx("UPDATE", TEP_TRUSTED, old_spec=TEP_TRUSTED,
+                             username=AUTHN_CONTROLLER, groups=AUTHN_CONTROLLER_GROUPS))
+        self.denied(tep_ctx("UPDATE", tep(issuerNames="Trusted", username={"claim": "upn"}),
+                            old_spec=TEP_TRUSTED, username=AUTHN_CONTROLLER, groups=AUTHN_CONTROLLER_GROUPS))
+
+    def test_manager_cannot_add_issuer_names(self):
+        self.denied(tep_ctx("UPDATE", TEP_TRUSTED, old_spec=TEP_PREFIXED, username=IAM_MANAGER))
+
+    def test_manager_cannot_remove_issuer_names(self):
+        self.denied(tep_ctx("UPDATE", TEP_PREFIXED, old_spec=TEP_TRUSTED, username=IAM_MANAGER))
+
+    def test_manager_cannot_change_keys_or_issuer_of_trusted(self):
+        keys = tep(issuerNames="Trusted", username={"claim": "email"})
+        keys["keys"] = {"jwks": '{"keys": [{"kty": "RSA"}]}'}
+        self.denied(tep_ctx("UPDATE", keys, old_spec=TEP_TRUSTED, username=IAM_MANAGER))
+        issuer = tep(issuerNames="Trusted", username={"claim": "email"})
+        issuer["issuer"] = "https://evil.example"
+        self.denied(tep_ctx("UPDATE", issuer, old_spec=TEP_TRUSTED, username=SYSTEM_MANAGER))
+
+    def test_superadmin_changes_trusted(self):
+        issuer = tep(issuerNames="Trusted", username={"claim": "email"})
+        issuer["issuer"] = "https://other.example"
+        self.allowed(tep_ctx("UPDATE", issuer, old_spec=TEP_TRUSTED, username=IAM_SUPERADMIN))
+        self.allowed(tep_ctx("UPDATE", TEP_PREFIXED, old_spec=TEP_TRUSTED, username=SUPERADMIN))
+
+    # Exemptions -----------------------------------------------------------------
+    def test_exempt_requesters_create_trusted(self):
+        self.allowed(tep_ctx("CREATE", TEP_TRUSTED, username="dhctl", fresh=True))
+        self.allowed(tep_ctx("CREATE", TEP_TRUSTED, username="system:serviceaccount:d8-system:deckhouse",
+                             fresh=True))
+        self.allowed(tep_ctx("CREATE", TEP_TRUSTED, username="kubernetes-admin",
+                             groups=["system:masters"], fresh=True))
+
+    # A prefixed TokenExchangeProvider stays as it is today ------------------------
+    def test_manager_creates_and_changes_prefixed(self):
+        self.allowed(tep_ctx("CREATE", TEP_PREFIXED, username=IAM_MANAGER))
+        self.allowed(tep_ctx("CREATE", TEP_PREFIXED, username=SYSTEM_MANAGER, fresh=True))
+        changed = tep(username={"claim": "sub", "prefix": "ops:"}, groups=[{"claim": "groups", "prefix": "ops:"}])
+        self.allowed(tep_ctx("UPDATE", changed, old_spec=TEP_PREFIXED, username=IAM_MANAGER))
+
+    def test_manager_creates_prefixed_even_with_a_superadmin_grant_under_the_prefix(self):
+        extra = tep_extra()
+        extra[assign.CAR_SNAP] = [{"filterResult": {
+            "name": "ci-root", "accessLevel": "SuperAdmin", "additionalRoles": [],
+            "userSubjects": ["ci:root"], "groupSubjects": [], "saSubjects": []}}]
+        self.allowed(tep_ctx("CREATE", TEP_PREFIXED, username=IAM_MANAGER, extra_snaps=extra))
+
+
 if __name__ == "__main__":
     unittest.main()

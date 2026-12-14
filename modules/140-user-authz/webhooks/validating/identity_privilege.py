@@ -14,8 +14,8 @@
 
 
 # Identity can-assign admission: User, Group, ClusterAuthorizationRule
-# (including DELETE), UserOperation, DexProvider, and can-assign-* labels
-# on ClusterRole.
+# (including DELETE), UserOperation, DexProvider, TokenExchangeProvider with
+# names without a prefix, and can-assign-* labels on ClusterRole.
 # Kernel is identity_assign.py.
 
 import sys
@@ -72,6 +72,8 @@ def validation_error(ctx: DotMap) -> Optional[str]:
         return validate_useroperation(req, ctx.snapshots, actor, catalog, full_access)
     if kind == "dexprovider":
         return validate_dexprovider(req, ctx.snapshots, actor, catalog, full_access)
+    if kind == "tokenexchangeprovider":
+        return validate_tokenexchangeprovider(req, actor, catalog, full_access)
     # A Module carries the settings with Module v2.
     if kind in ("moduleconfig", "module"):
         return validate_moduleconfig(req, ctx.snapshots, actor, catalog, full_access)
@@ -280,6 +282,23 @@ def validate_dexprovider(req, snapshots, actor: List[str], catalog: dict,
         return None
     rng = assign.actor_range(actor, catalog, full_access=full_access)
     return assign.deny_dex_message(_meta_name(req.object) or "obj", leftover, rng)
+
+
+def validate_tokenexchangeprovider(req, actor: List[str], catalog: dict,
+                                   full_access: bool) -> Optional[str]:
+    """Gate a provider that issues names without a prefix by the SuperAdmin range.
+
+    Only a provider whose old or new spec has spec.identity.issuerNames:
+    Trusted is checked: its CREATE, and an UPDATE that changes the spec. The
+    check does not look at the grants in reach, so it holds on a cluster with
+    no grants yet. A provider whose names carry a prefix is admitted as before.
+    """
+    if not assign.tep_trusted_write_needs_superadmin(req.operation, _spec(req.oldObject), _spec(req.object)):
+        return None
+    if assign.can_assign(actor, [assign.TEP_SUPERADMIN_ROLE], catalog, full_access=full_access) is None:
+        return None
+    rng = assign.actor_range(actor, catalog, full_access=full_access)
+    return assign.deny_tep_trusted_message(_meta_name(req.object) or "obj", rng)
 
 
 # The template calls validate(ctx) and expects a (message, allowed) pair. The checks above answer

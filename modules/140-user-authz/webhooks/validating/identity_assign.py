@@ -1724,6 +1724,50 @@ def deny_dex_message(name: str, leftover: Sequence[str], rng: AssignRange) -> st
     )
 
 
+# --- TokenExchangeProvider: names without a prefix -------------------------------
+#
+# A TokenExchangeProvider with spec.identity.issuerNames: Trusted issues user names, emails and
+# groups without the provider's prefix, so the names it issues are the names of the people of the
+# cluster. Its author picks the issuer and its keys, so the provider can act as any person, now or
+# later: a grant made after the provider exists reaches it too. The write is therefore measured
+# against the SuperAdmin range itself, not against the grants that exist when it is written (as
+# for DexProvider), and a fresh cluster with no grants yet is no exception. A provider whose names
+# carry a prefix is not checked here.
+
+TEP_TRUSTED_ISSUER_NAMES = "Trusted"
+TEP_SUPERADMIN_ROLE = "user-authz:super-admin"
+
+
+def tep_trusted_issuer_names(spec: Any) -> bool:
+    identity = _dict(_dict(spec).get("identity"))
+    return identity.get("issuerNames") == TEP_TRUSTED_ISSUER_NAMES
+
+
+def tep_trusted_write_needs_superadmin(operation: str, old_spec: Any, new_spec: Any) -> bool:
+    """Whether a write of a TokenExchangeProvider needs the SuperAdmin range: CREATE of a provider
+    with names without a prefix, and an UPDATE that changes the spec while the old or the new spec
+    has them, which covers adding and removing issuerNames. An UPDATE that leaves the spec as it was
+    (a finalizer, a label, a re-apply) and a DELETE need nothing."""
+    if operation == "CREATE":
+        return tep_trusted_issuer_names(new_spec)
+    if operation != "UPDATE":
+        return False
+    old, new = _dict(old_spec), _dict(new_spec)
+    if not (tep_trusted_issuer_names(old) or tep_trusted_issuer_names(new)):
+        return False
+    return old != new
+
+
+def deny_tep_trusted_message(name: str, rng: AssignRange) -> str:
+    return (
+        f'tokenexchangeproviders.deckhouse.io "{name}": with spec.identity.issuerNames: '
+        f"{TEP_TRUSTED_ISSUER_NAMES} the provider issues user names, emails and groups without a prefix, "
+        f"so it can act as any person of the cluster; creating it or changing its spec requires the "
+        f"SuperAdmin can-assign range ({TEP_SUPERADMIN_ROLE}), and the requester's can-assign range is "
+        f"{range_summary(rng)}. Ask a SuperAdmin"
+    )
+
+
 def _labels_of(obj: Any) -> dict:
     return _dict(_dict(_dict(obj).get("metadata")).get("labels"))
 
