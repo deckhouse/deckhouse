@@ -113,6 +113,8 @@ context:
           "userSubjects": [.subjects[]? | select(.kind == "User") | .name],
           "saSubjects": [.subjects[]? | select(.kind == "ServiceAccount") | ((.namespace | tostring) + ":" + (.name | tostring))]
         }
+  # External CRDs can outlive their modules. A subscription to an unserved API blocks the whole reload.
+  {{- if .Capabilities.APIVersions.Has "deckhouse.io/v1alpha3/ClusterProjectRoleBinding" }}
   - name: d8-user-authz-assign-cluster-project-role-bindings
     kubernetes:
       apiVersion: deckhouse.io/v1alpha3
@@ -126,6 +128,8 @@ context:
           "userSubjects": [.spec.subjects[]? | select(.kind == "User") | .name],
           "saSubjects": [.spec.subjects[]? | select(.kind == "ServiceAccount") | ((.namespace | tostring) + ":" + (.name | tostring))]
         }
+  {{- end }}
+  {{- if .Capabilities.APIVersions.Has "deckhouse.io/v1alpha3/ProjectRoleBinding" }}
   - name: d8-user-authz-assign-project-role-bindings
     kubernetes:
       apiVersion: deckhouse.io/v1alpha3
@@ -139,6 +143,7 @@ context:
           "userSubjects": [.spec.subjects[]? | select(.kind == "User") | .name],
           "saSubjects": [.spec.subjects[]? | select(.kind == "ServiceAccount") | ((.namespace | tostring) + ":" + (.name | tostring))]
         }
+  {{- end }}
   - name: d8-user-authz-assign-cluster-roles
     kubernetes:
       apiVersion: rbac.authorization.k8s.io/v1
@@ -158,6 +163,7 @@ context:
             "subsystem": (.metadata.labels["rbac.deckhouse.io/subsystem"] // "")
           }
         }
+  {{- if .Capabilities.APIVersions.Has "deckhouse.io/v1/User" }}
   - name: d8-user-authz-assign-users
     kubernetes:
       apiVersion: deckhouse.io/v1
@@ -168,6 +174,8 @@ context:
           "email": (.spec.email // ""),
           "groups": [.spec.groups[]? | select(type == "string")]
         }
+  {{- end }}
+  {{- if .Capabilities.APIVersions.Has "deckhouse.io/v1alpha1/Group" }}
   - name: d8-user-authz-assign-groups
     kubernetes:
       apiVersion: deckhouse.io/v1alpha1
@@ -177,6 +185,7 @@ context:
           "name": (.spec.name // .metadata.name),
           "members": [.spec.members[]? | select(.kind == "User" or .kind == "Group") | {kind, name}]
         }
+  {{- end }}
   - name: d8-user-authz-assign-multitenancy-state
     kubernetes:
       apiVersion: v1

@@ -100,6 +100,13 @@ var _ = Describe("Module :: user-authz :: helm template :: validation webhooks",
 		return values
 	}
 
+	identityAPIs := []string{
+		"deckhouse.io/v1alpha3/ClusterProjectRoleBinding",
+		"deckhouse.io/v1alpha3/ProjectRoleBinding",
+		"deckhouse.io/v1/User",
+		"deckhouse.io/v1alpha1/Group",
+	}
+
 	BeforeEach(func() {
 		f.ValuesSet("global.modulesImages", GetModulesImages())
 		f.ValuesSetFromYaml("global.discovery.d8SpecificNodeCountByRole", `{}`)
@@ -112,7 +119,7 @@ var _ = Describe("Module :: user-authz :: helm template :: validation webhooks",
 		f.ValuesSet("userAuthz.internal.apiserverCertificate.crt", "test")
 		f.ValuesSet("userAuthz.internal.apiserverCertificate.key", "test")
 		f.ValuesSet("userAuthz.controlPlaneConfigurator.enabled", true)
-		f.HelmRender()
+		f.HelmRender(WithAPIVersions(identityAPIs...))
 	})
 
 	It("Should check every ValidationWebhook the module declares", func() {
@@ -265,6 +272,35 @@ var _ = Describe("Module :: user-authz :: helm template :: validation webhooks",
 			// Turning multi-tenancy off in the user-authz ModuleConfig opens the system namespaces.
 			Expect(rulesFor("moduleconfigs")).To(Equal([]string{"DELETE", "UPDATE"}))
 		})
+
+		// The CRDs can outlive their modules. Check the exact served version of each kind.
+		for mask := range 1 << len(identityAPIs) {
+			It(fmt.Sprintf("Should watch only available identity APIs (mask %04b)", mask), func() {
+				f.ValuesSetFromYaml("global.enabledModules", `["user-authz"]`)
+				apis := []string{
+					"deckhouse.io/v1alpha2/ClusterProjectRoleBinding", "deckhouse.io/v1alpha2/ProjectRoleBinding",
+					"deckhouse.io/v1alpha1/User", "deckhouse.io/v1/Group",
+				}
+				expected := []string{
+					"deckhouse.io/v1/ClusterAuthorizationRule", "deckhouse.io/v1alpha1/AuthorizationRule",
+					"rbac.authorization.k8s.io/v1/ClusterRoleBinding", "rbac.authorization.k8s.io/v1/ClusterRole", "v1/ConfigMap",
+				}
+				for i, api := range identityAPIs {
+					if mask&(1<<i) != 0 {
+						apis = append(apis, api)
+						expected = append(expected, api)
+					}
+				}
+				f.HelmRender(WithAPIVersions(apis...))
+				Expect(f.RenderError).ShouldNot(HaveOccurred())
+
+				var watched []string
+				for _, item := range resource(webhook).Field("context").Array() {
+					watched = append(watched, item.Get("kubernetes.apiVersion").String()+"/"+item.Get("kubernetes.kind").String())
+				}
+				Expect(watched).To(ConsistOf(expected))
+			})
+		}
 
 		It("Should read the snapshots the kernel uses", func() {
 			Expect(f.RenderError).ShouldNot(HaveOccurred())
