@@ -25,6 +25,46 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
+func TestBrowserURLUsesClusterDomain(t *testing.T) {
+	t.Parallel()
+
+	r := &Reconciler{clusterDomain: "K8S.Local.", http: newFakeHTTP()}
+
+	tests := []struct {
+		name string
+		host string
+		want string
+	}{
+		{name: "cluster service", host: "idp.ns.svc.k8s.local", want: stepFailed},
+		{name: "absolute cluster service name", host: "IDP.NS.SVC.K8S.LOCAL.", want: stepFailed},
+		{name: "non-service name under cluster domain", host: "idp.k8s.local", want: stepSucceeded},
+		{name: "corporate local domain", host: "idp.corp.local", want: stepSucceeded},
+		{name: "service label in corporate domain", host: "idp.ns.svc.corp.local", want: stepSucceeded},
+		{name: "similar suffix outside cluster domain", host: "idp.ns.svc.notk8s.local", want: stepSucceeded},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rawURL := "http://" + tt.host
+			provider := DexProviderForCheck{Spec: DexProviderForCheckSpec{
+				OIDC: &DexProviderOIDCForCheck{Issuer: rawURL},
+				SAML: &DexProviderSAMLForCheck{SSOURL: rawURL},
+			}}
+
+			t.Run("OIDC", func(t *testing.T) {
+				result := &dexProviderCheckResult{}
+				r.checkOIDC(t.Context(), result, provider)
+				assertNamedStatus(t, result.status(0), "oidcIssuerPublic", tt.want)
+			})
+			t.Run("SAML", func(t *testing.T) {
+				result := &dexProviderCheckResult{}
+				r.checkSAML(t.Context(), result, provider)
+				assertNamedStatus(t, result.status(0), "samlSSOURLPublic", tt.want)
+			})
+		})
+	}
+}
+
 func TestCheckProviderMissingConfig(t *testing.T) {
 	t.Parallel()
 

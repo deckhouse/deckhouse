@@ -48,6 +48,8 @@ type Reconciler struct {
 	http      HTTPFactory
 	ldap      LDAPDialer
 	now       func() time.Time
+
+	clusterDomain string
 }
 
 // New constructs a Reconciler. http/ldap/now default when nil.
@@ -77,11 +79,12 @@ func New(c client.Client, apiReader client.Reader, log logr.Logger, http HTTPFac
 //	dexproviderchecks/status: get, update, patch
 //	dexproviders: get, list, watch
 //	secrets: get (Kerberos keytab in d8-user-authn)
-func Register(mgr manager.Manager) error {
+func Register(mgr manager.Manager, clusterDomain string) error {
 	if err := AddToScheme(mgr.GetScheme()); err != nil {
 		return fmt.Errorf("add dexprovidercheck types: %w", err)
 	}
 	r := New(mgr.GetClient(), mgr.GetAPIReader(), mgr.GetLogger().WithName("dexprovidercheck"), nil, nil, nil)
+	r.clusterDomain = clusterDomain
 	if err := r.SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("setup dexprovidercheck controller: %w", err)
 	}

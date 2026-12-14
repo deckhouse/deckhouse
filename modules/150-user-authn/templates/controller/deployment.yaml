@@ -61,6 +61,8 @@ spec:
         image: {{ include "helm_lib_module_image" (list . "userAuthnController") }}
         imagePullPolicy: 'IfNotPresent'
         env:
+        - name: CLUSTER_DOMAIN
+          value: {{ .Values.global.discovery.clusterDomain | quote }}
         - name: HA_MODE
 {{- if (include "helm_lib_ha_enabled" .) }}
           value: "true"

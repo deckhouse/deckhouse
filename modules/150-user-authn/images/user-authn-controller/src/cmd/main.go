@@ -49,6 +49,7 @@ const (
 	haModeEnv               = "HA_MODE"
 	controllerName          = "user-authn-controller"
 	leaderElectionNamespace = "d8-user-authn"
+	clusterDomainEnv        = "CLUSTER_DOMAIN"
 )
 
 func main() {
@@ -107,7 +108,7 @@ func setupRuntimeManager() (ctrl.Manager, error) {
 	if err = userexpire.Register(runtimeManager); err != nil {
 		return nil, fmt.Errorf("register userexpire controller: %w", err)
 	}
-	if err = providercheck.Register(runtimeManager); err != nil {
+	if err = providercheck.Register(runtimeManager, os.Getenv(clusterDomainEnv)); err != nil {
 		return nil, fmt.Errorf("register dexprovidercheck controller: %w", err)
 	}
 	if err = tlsconflict.Register(runtimeManager); err != nil {
