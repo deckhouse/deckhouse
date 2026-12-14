@@ -836,7 +836,9 @@ Dex accepts a token if all of the following hold:
 * The claims listed in `claimValidation` carry the required values.
 * The DexClient that sends the request is listed in `clients`.
 
-The subject is named by `identity`. The user name is a prefix followed by the value of a claim, and groups are taken from claims in the same way. The API server takes the user name from the `email` claim. Without `identity.email`, the user name in the cluster is the result of `identity.username`; with `identity.email`, it is the result of `identity.email`. RBAC subjects use this name.
+The subject is named by `identity`. The user name is a prefix followed by the value of a claim, and groups are taken from claims in the same way.
+A provider of a trusted issuer takes the names without a prefix, as described in [Keeping the names of a trusted issuer](#keeping-the-names-of-a-trusted-issuer).
+The API server takes the user name from the `email` claim. Without `identity.email`, the user name in the cluster is the result of `identity.username`; with `identity.email`, it is the result of `identity.email`. RBAC subjects use this name.
 
 Example for users of a neighbouring cluster A. The Dex of cluster A issues the tokens for its DexClient `cluster-b` in the `d8-user-authn` namespace, so `aud` is `dex-client-cluster-b@d8-user-authn`. In cluster B, the DexClient `cluster-a-exchange` that exchanges them needs the `dexclient.deckhouse.io/allow-access-to-kubernetes` annotation. Apply the following manifest in cluster B:
 
@@ -880,7 +882,7 @@ A TokenExchangeProvider has the following features:
 * A token of the issuer is accepted only as a JWT ID token. Access tokens are not accepted.
 * A change of the object takes effect without a restart of Dex and applies to new exchanges. Dex tokens issued earlier stay valid until they expire. They are refused earlier if the provider loses its connector, that is, if the object is deleted or created again under the same name, or if the provider gives way to an earlier one (`PrefixConflict`). The refusal works under the same condition as for a deleted object, described below. After `PrefixConflict` is gone, the provider gets a connector with a new `status.connectorID`.
 * A change refused as invalid (`InvalidSpec`, for example a malformed key or `caData` without a certificate) is not applied. The provider keeps working with its previous spec until the spec is fixed.
-* Every prefix is required and ends with a colon. The prefix sets the subjects of the provider apart from people and from the subjects of other providers. Two providers cannot give the same names. A provider whose user name or group prefix overlaps one of a provider created earlier is not ready (`PrefixConflict`) and exchanges nothing until the conflict is removed.
+* Every prefix ends with a colon. A provider requires a prefix for every mapped name by default. The prefix sets the subjects of the provider apart from people and from the subjects of other providers. Two providers with prefixes cannot give the same names. A provider whose user name or group prefix overlaps one of a provider created earlier is not ready (`PrefixConflict`) and exchanges nothing until the conflict is removed.
 * With `keys.discovery`, the provider becomes ready only after the discovery document and the keys of the issuer are read. Otherwise it is not ready (`DiscoveryFailed`) and is checked again every minute; its connector is written all the same, so a change that narrows the provider applies at once. The discovery document is read over https only.
 * The controller checks that the issuer is reachable and serves its keys, see [Checking provider connectivity](#checking-provider-connectivity).
 * Deleting the object makes the Kubernetes API refuse every token issued through it within seconds if the [`enableMultiTenancy`](/modules/user-authz/configuration.html#parameters-enablemultitenancy) parameter of the `user-authz` module is enabled and the cluster runs Kubernetes 1.34 or later. Otherwise these tokens stay valid until they expire (the [`idTokenTTL`](configuration.html#parameters-idtokenttl) parameter).
@@ -895,6 +897,65 @@ The parameter can only be turned off; nobody but the module can set `true`. Duri
 It sets `true` if some DexClient has the `dexclient.deckhouse.io/allow-access-to-kubernetes` annotation, so that a cluster that may exchange tokens keeps doing it, and `false` otherwise. A DexAuthenticator with access to Kubernetes does not count. Its oauth2-proxy never exchanges tokens, and exchange with its client secret is not kept. The parameter and token exchange through a DexProvider will be removed in a future release.
 
 While a DexProvider other than `commander` exchanges tokens, the [`D8UserAuthnDexProviderTokenExchangeDeprecated`](/products/kubernetes-platform/documentation/v1/reference/alerts.html#user-authn-d8userauthndexprovidertokenexchangedeprecated) alert fires. Move the exchange to a TokenExchangeProvider as described in [Migration from DexProvider](/products/kubernetes-platform/documentation/v1/admin/configuration/access/authorization/ci_cd.html#migration-from-dexprovider), then set `spec.tokenExchange.enabled: false`.
+
+### Keeping the names of a trusted issuer
+
+A management system can exchange its users’ tokens in the clusters it manages. The access rules in these clusters can refer to the same user names as the management system, for example `jane@example.com`. For such an issuer, set [`identity.issuerNames: Trusted`](cr.html#tokenexchangeprovider-v1alpha1-spec-identity-issuernames).
+The user name and the email then come from their claims without a prefix, and the users keep their names in the cluster.
+The user name in the cluster must come from the `email` claim.
+Set `identity.email.claim` to `email`, or `identity.username.claim` if `identity.email` is not set.
+The `email_verified` claim that Dex checks vouches for this claim only.
+
+If the `user-authz` module is enabled, creating such a provider or changing its `spec` requires the SuperAdmin assignment range, regardless of previously granted roles.
+With the `user-authz` module disabled, this check is not made.
+`issuerNames` cannot be added to an existing provider or removed from it. Create a new TokenExchangeProvider instead.
+
+Dex refuses the exchange through such a provider in the following cases:
+
+* The `email_verified` claim of the token is not `true`.
+* The user name in the cluster has no `@` or has a colon.
+* The user name or a mapped group uses a reserved prefix outside the provider’s own prefixes. Dex checks all mapped groups for reserved prefixes, including `system:` and `peering:`, before applying `allowedIdentities.groups`.
+* The user name or a mapped group retained by `allowedIdentities.groups` starts with a prefix of another TokenExchangeProvider. This check excludes prefixes that overlap the provider’s own group prefixes.
+* `allowedIdentities.groups` contains entries and none of the subject’s mapped groups match. A subject without groups also receives a refusal.
+* A local user or a user of any provider with the same email, compared regardless of case, is locked in Dex.
+
+A group without a prefix requires a non-empty `allowedIdentities.groups` list. Dex retains the groups that match the provider’s list and any group list configured for the client. Dex checks prefixes of other providers against the groups retained by the provider’s list, regardless of which groups the client retains. The standard conflict rules apply to explicit group prefixes. Two providers of trusted issuers can issue the same user names, email addresses, and groups without a prefix.
+
+A new provider or a provider whose prefixes change can report `WaitingForTrustedProviders` while the controller updates the list of foreign prefixes in trusted connectors. The controller retries after five seconds at first and increases the retry interval to at most five minutes.
+
+Before manually rolling back Deckhouse Platform to a version that predates `issuerNames: Trusted`, delete all TokenExchangeProvider objects that use this setting. Wait for the corresponding Dex Connector objects to be deleted from the `d8-user-authn` namespace.
+
+Example for a management system at `https://manager.example.com` whose users belong to the `admins` and `developers` groups at the issuer.
+The DexClient `manager-exchange` that exchanges the tokens needs the `dexclient.deckhouse.io/allow-access-to-kubernetes` annotation:
+
+```yaml
+apiVersion: deckhouse.io/v1alpha1
+kind: TokenExchangeProvider
+metadata:
+  name: manager
+spec:
+  issuer: https://manager.example.com
+  keys:
+    discovery: {}
+  audiences:
+  - exact: kubernetes
+  identity:
+    issuerNames: Trusted
+    username:
+      claim: email
+    groups:
+    - claim: groups
+  allowedIdentities:
+    groups:
+    - admins
+    - developers
+  clients:
+  - dexClient:
+      name: manager-exchange
+      namespace: d8-user-authn
+```
+
+A token with the claims `email: jane@example.com`, `email_verified: true` and `groups: [admins, ops]` is exchanged for a token of the user `jane@example.com` with the group `admins`.
 
 ## Browser sessions of Dex
 
