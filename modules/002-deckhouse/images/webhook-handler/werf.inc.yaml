@@ -156,14 +156,9 @@ git:
   stageDependencies:
     install:
     - '**/*'
-import:
-- from: common/wheel-artifact
-  add: /wheels
-  to: /wheels
-  before: install
 shell:
   beforeInstall:
-  - pm install python@3.12
+  - pm install python@3.12 python-wheel
   install:
   - pip3 install -f file:///wheels --no-index --upgrade pip
   - pip3 install -f file:///wheels --no-index -r /requirements.txt
