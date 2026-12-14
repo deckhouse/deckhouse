@@ -7,6 +7,8 @@ webIfaces:
 
 Модуль `cilium-hubble` обеспечивает визуализацию сетевого стека кластера, если включен Cilium CNI.
 
+При включении `cilium-hubble` Deckhouse Platform развёртывает Hubble UI. Отдельно отключить веб-интерфейс в настройках модуля нельзя. Для просмотра событий из консоли запустите [`hubble observe`](/products/kubernetes-platform/documentation/v1/admin/configuration/network/policy/troubleshooting.html#наблюдаемость-через-hubble) в поде агента Cilium. По умолчанию команда показывает только события узла, на котором работает выбранный под.
+
 ## Требования
 
 Для работы модуля `cilium-hubble` необходимы:

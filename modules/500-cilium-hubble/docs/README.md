@@ -7,6 +7,8 @@ webIfaces:
 
 The `cilium-hubble` module provides visualization of the cluster network stack if the cilium CNI is enabled.
 
+Enabling `cilium-hubble` deploys Hubble UI. The module has no setting to disable the web interface separately. To view events from the command line, run [`hubble observe`](/products/kubernetes-platform/documentation/v1/admin/configuration/network/policy/troubleshooting.html#observability-via-hubble) in a Cilium agent pod. By default, the command shows only events from the node where that pod runs.
+
 ## Requirements
 
 The following is required for the `cilium-hubble` module:

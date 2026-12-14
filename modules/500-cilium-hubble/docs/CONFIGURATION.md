@@ -6,7 +6,7 @@ title: "The cilium-hubble module: configuration"
 
 {% include module-bundle.liquid %}
 
-If the `cni-cilium` module is disabled, the `ciliumHubbleEnabled:` parameter will not affect the enabling of the `cilium-hubble` module.
+The [`cni-cilium`](/modules/cni-cilium/) module must be enabled for `cilium-hubble` to work.
 
 {% include module-enable.liquid %}
 
