@@ -18,6 +18,8 @@ import unittest
 
 import identity_assign as assign
 from pathlib import Path
+from subprocess import CalledProcessError, TimeoutExpired
+from unittest import mock
 from deckhouse.tests import load_validation_webhook
 from deckhouse import hook, tests
 from dotmap import DotMap
@@ -896,6 +898,115 @@ class TestIdentityAssignHook(unittest.TestCase):
              "subjects": [{"kind": "User", "name": "peer@corp"}]},
             username=SECURITY, extra_snaps=extra))
         self.assertFalse(out.validations.data[0]["allowed"])
+
+    def test_empty_project_binding_snapshots_need_no_api_reads(self):
+        context = isolated_helpdesk_ctx("User", "CREATE", {"email": "dev@corp"})
+        with mock.patch("subprocess.run") as read:
+            tests.assert_validation_allowed(self, self.run_hook(context), None)
+            read.assert_not_called()
+
+    def test_missing_identity_context_is_checked_against_the_exact_crd(self):
+        for snapshot, plural in ((assign.CPRB_SNAP, "clusterprojectrolebindings"),
+                                 (assign.PRB_SNAP, "projectrolebindings"),
+                                 (assign.USER_SNAP, "users"),
+                                 (assign.GROUP_SNAP, "groups")):
+            for present in (False, True):
+                with self.subTest(snapshot=snapshot, present=present), mock.patch("subprocess.run") as read:
+                    context = isolated_helpdesk_ctx("User", "CREATE", {"email": "dev@corp"})
+                    del context.snapshots[snapshot]
+                    read.return_value.stdout = '{"items": [{}]}' if present else '{"items": []}'
+                    result = self.run_hook(context).validations.data[0]
+                    self.assertEqual(result["allowed"], not present)
+                    read.assert_called_once()
+                    self.assertTrue(read.call_args.args[0][-1].endswith("metadata.name=" + plural + ".deckhouse.io"))
+
+    def test_missing_membership_data_blocks_rule_changes_while_crd_exists(self):
+        for snapshot in (assign.USER_SNAP, assign.GROUP_SNAP):
+            with self.subTest(snapshot=snapshot), mock.patch("subprocess.run") as read:
+                context = isolated_helpdesk_ctx("ClusterAuthorizationRule", "CREATE", {"accessLevel": "User"})
+                del context.snapshots[snapshot]
+                read.return_value.stdout = '{"items": [{}]}'
+                result = self.run_hook(context).validations.data[0]
+                self.assertFalse(result["allowed"])
+                self.assertIn("synchronized", result["message"])
+
+    def test_malformed_snapshot_is_not_an_empty_collection(self):
+        context = isolated_helpdesk_ctx("User", "CREATE", {"email": "dev@corp"})
+        context.snapshots[assign.GROUP_SNAP] = {}
+        with mock.patch("subprocess.run") as read:
+            self.assertFalse(self.run_hook(context).validations.data[0]["allowed"])
+            read.assert_not_called()
+
+    def test_cannot_verify_missing_project_binding_apis(self):
+        for failure in (OSError(), TimeoutExpired("kubectl", 3), CalledProcessError(1, "kubectl")):
+            with self.subTest(failure=failure), mock.patch("subprocess.run", side_effect=failure):
+                context = isolated_helpdesk_ctx("User", "CREATE", {"email": "dev@corp"})
+                del context.snapshots[assign.PRB_SNAP]
+                self.assertFalse(self.run_hook(context).validations.data[0]["allowed"])
+
+    def test_requests_without_grant_checks_do_not_read_missing_binding_crds(self):
+        logout = {"type": "Logout", "user": "member"}
+        cases = [
+            ctx("UserOperation", "CREATE", logout, username=assign.USER_API_SA),
+            dex_ctx("UPDATE", dex_oidc(displayName="renamed"), old_spec=P1),
+        ]
+        for context in cases:
+            with self.subTest(kind=context.review.request.kind.kind), mock.patch(
+                    "subprocess.run", side_effect=TimeoutExpired("kubectl", 3)) as read:
+                del context.snapshots[assign.PRB_SNAP]
+                tests.assert_validation_allowed(self, self.run_hook(context), None)
+                read.assert_not_called()
+
+    def test_requests_that_need_grants_still_require_binding_context(self):
+        cases = [
+            ctx("UserOperation", "CREATE", {"type": "Logout", "user": "member"}),
+            dex_ctx("UPDATE", dex_oidc(enabled=True), old_spec=P1),
+        ]
+        for context in cases:
+            with self.subTest(kind=context.review.request.kind.kind), mock.patch(
+                    "subprocess.run", side_effect=TimeoutExpired("kubectl", 3)) as read:
+                del context.snapshots[assign.PRB_SNAP]
+                result = self.run_hook(context).validations.data[0]
+                self.assertFalse(result["allowed"])
+                self.assertIn("synchronized", result["message"])
+                read.assert_called_once()
+
+    def test_only_a_confirmed_absence_allows_identity_changes(self):
+        for response in ("", "{}", '{"items": null}', '{"items": [{}]}'):
+            with self.subTest(response=response), mock.patch("subprocess.run") as read:
+                read.return_value.stdout = response
+                context = isolated_helpdesk_ctx("Group", "CREATE", {"name": "dev"})
+                del context.snapshots[assign.CPRB_SNAP]
+                self.assertFalse(self.run_hook(context).validations.data[0]["allowed"])
+
+    def test_check_grants_from_each_available_snapshot(self):
+        for snapshot, role in ((assign.CPRB_SNAP, "d8:project:admin"),
+                               (assign.PRB_SNAP, "d8:namespace:admin"),
+                               (assign.CRB_SNAP, "cluster-admin")):
+            with self.subTest(snapshot=snapshot), mock.patch("subprocess.run") as read:
+                read.return_value.stdout = '{"items": []}'
+                extra = {snapshot: [{"filterResult": {"role": role, "userSubjects": ["admin@corp"]}}]}
+                context = isolated_helpdesk_ctx("User", "CREATE", {"email": "admin@corp"}, extra_snaps=extra)
+                for other in (assign.CPRB_SNAP, assign.PRB_SNAP):
+                    if other != snapshot:
+                        del context.snapshots[other]
+                result = self.run_hook(context).validations.data[0]
+                self.assertFalse(result["allowed"])
+                self.assertIn(role, result["message"])
+
+    def test_no_project_binding_apis(self):
+        with mock.patch("subprocess.run") as read:
+            read.return_value.stdout = '{"items": []}'
+            context = isolated_helpdesk_ctx("User", "CREATE", {"email": "dev@corp"})
+            del context.snapshots[assign.PRB_SNAP], context.snapshots[assign.CPRB_SNAP]
+            tests.assert_validation_allowed(self, self.run_hook(context), None)
+            path = "/apis/apiextensions.k8s.io/v1/customresourcedefinitions?fieldSelector=metadata.name="
+            self.assertCountEqual([call.args[0] for call in read.call_args_list], [
+                ["kubectl", "get", "--raw", path + "clusterprojectrolebindings.deckhouse.io"],
+                ["kubectl", "get", "--raw", path + "projectrolebindings.deckhouse.io"],
+            ])
+            first, second = [call.kwargs["timeout"] for call in read.call_args_list]
+            self.assertTrue(0 < second <= first <= 3)
 
     def test_helpdesk_cannot_recreate_user_holding_project_admin_via_cprb(self):
         # a ClusterProjectRoleBinding occupies the email like a ClusterRoleBinding does

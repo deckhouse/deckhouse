@@ -18,7 +18,10 @@
 # names without a prefix, and can-assign-* labels on ClusterRole.
 # Kernel is identity_assign.py.
 
+import json
+import subprocess
 import sys
+import time
 from typing import Any, List, Optional
 
 from dotmap import DotMap
@@ -49,12 +52,58 @@ def _spec_groups(spec: dict) -> List[str]:
     return [g for g in assign._list(spec.get("groups")) if isinstance(g, str) and g]
 
 
+def _identity_snapshots_ready(kind: str, snapshots: DotMap) -> bool:
+    # A missing context is safe only while its CRD is absent. A new CRD may appear
+    # after the last Helm render, before the handler subscribes to it.
+    required = []
+    if kind in ("user", "group", "useroperation", "dexprovider"):
+        required.extend(((assign.CPRB_SNAP, "clusterprojectrolebindings.deckhouse.io"),
+                         (assign.PRB_SNAP, "projectrolebindings.deckhouse.io")))
+    if kind in ("user", "group", "useroperation", "clusterauthorizationrule"):
+        required.extend(((assign.USER_SNAP, "users.deckhouse.io"),
+                         (assign.GROUP_SNAP, "groups.deckhouse.io")))
+
+    deadline = time.monotonic() + 3
+    for snapshot, crd in required:
+        if snapshot in snapshots:
+            if not isinstance(snapshots[snapshot], list):
+                return False
+            continue
+        # An exact name selector fetches one key and returns an empty list on absence.
+        # No discovery or parsing of kubectl error messages is needed.
+        path = "/apis/apiextensions.k8s.io/v1/customresourcedefinitions?fieldSelector=metadata.name=" + crd
+        timeout = deadline - time.monotonic()
+        if timeout <= 0:
+            return False
+        try:
+            result = subprocess.run(
+                ["kubectl", "get", "--raw", path], capture_output=True, text=True,
+                timeout=timeout, check=True,
+            )
+            response = json.loads(result.stdout)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return False
+        if not isinstance(response, dict) or response.get("items") != []:
+            return False
+    return True
+
+
 def validation_error(ctx: DotMap) -> Optional[str]:
     req = ctx.review.request
     if assign.is_exempt(req.userInfo):
         return None
 
     kind = (req.kind.kind or "").lower()
+    # These requests do not inspect grants, even when all snapshots are available.
+    if kind == "useroperation" and assign._dict(req.userInfo).get("username") == assign.USER_API_SA:
+        return None
+    if kind == "dexprovider" and req.operation == "UPDATE" and assign.dex_benign_update(
+            _spec(req.oldObject), _spec(req.object)):
+        return None
+
+    if not _identity_snapshots_ready(kind, ctx.snapshots):
+        return "Cannot verify identity permissions. Retry after the identity webhook has synchronized."
+
     if kind == "clusterrole":
         return validate_clusterrole(req)
 
@@ -230,10 +279,6 @@ def validate_clusterrole(req) -> Optional[str]:
 
 def validate_useroperation(req, snapshots, actor: List[str], catalog: dict,
                            full_access: bool) -> Optional[str]:
-    username = (assign._dict(req.userInfo).get("username")) or ""
-    if username == assign.USER_API_SA:
-        return None
-
     spec = _spec(req.object)
     user_name = spec.get("user") if isinstance(spec.get("user"), str) else ""
     target = assign._dict(spec.get("target"))
@@ -267,13 +312,10 @@ def validate_dexprovider(req, snapshots, actor: List[str], catalog: dict,
 
     Targets are the roles already granted to identities inside that space
     (spec.allowedIdentities plus the connector's own group filters); an open
-    axis reaches every grant on subjects of that kind. Credential rotation,
-    display fields, enabling and narrowing the space are admitted without a
-    check; any other change is measured as a fresh connection.
+    axis reaches every grant on subjects of that kind. The dispatcher has
+    already handled updates that do not require a grant check.
     """
     new_spec = _spec(req.object)
-    if req.operation == "UPDATE" and assign.dex_benign_update(_spec(req.oldObject), new_spec):
-        return None
     targets = assign.dex_target_roles(new_spec, snapshots)
     if not targets:
         return None
