@@ -6,7 +6,7 @@ title: "Модуль cilium-hubble: настройки"
 
 {% include module-bundle.liquid %}
 
-Если модуль `cni-cilium` выключен, параметр `ciliumHubbleEnabled:` не повлияет на включение модуля `cilium-hubble`.
+Для работы модуля `cilium-hubble` требуется включённый модуль [`cni-cilium`](/modules/cni-cilium/).
 
 {% include module-enable.liquid %}
 
