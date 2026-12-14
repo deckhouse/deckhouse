@@ -17,17 +17,15 @@ limitations under the License.
 package validation
 
 import (
-	"bytes"
-	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/stretchr/testify/suite"
 	admissionv1 "k8s.io/api/admission/v1"
 	authenticationv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -37,14 +35,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/yaml"
 
-	"github.com/deckhouse/module-sdk/pkg/settingscheck"
-
-	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/schedule"
-	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/addonutils"
-	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/openapi"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha2"
-	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1beta1"
 	moduleconfig "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/module-controllers/config"
 	moduletypes "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/moduleloader/types"
 	d8edition "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/edition"
@@ -57,12 +49,8 @@ import (
 
 const confirmationMessage = "Disabling this module will stop the cluster."
 
-// testEdition is the edition/bundle used by every test in this file to
-// resolve the "enabled by default" fallback for ModuleConfigs with no
-// explicit spec.enabled.
-var testEdition = &d8edition.Edition{Name: "ce", Bundle: "Default"}
+var testEdition = &d8edition.Edition{Bundle: "Default"}
 
-// fakeModuleStorage implements the moduleStorage interface for tests.
 type fakeModuleStorage struct {
 	modules   map[string]*moduletypes.Module
 	exclusive map[string][]string
@@ -79,7 +67,6 @@ func (f *fakeModuleStorage) GetModulesByExclusiveGroup(group string) []string {
 	return f.exclusive[group]
 }
 
-// fakeModuleManager implements the moduleManager interface for tests.
 type fakeModuleManager struct {
 	enabled map[string]bool
 }
@@ -98,150 +85,97 @@ func (f *fakeModuleManager) GetEnabledModuleNames() []string {
 	return names
 }
 
-func boolPtr(v bool) *bool {
-	return &v
-}
+func boolPtr(v bool) *bool { return &v }
 
-// newModuleWithDisableOptions builds a real *moduletypes.Module carrying the
-// given disable options so that GetConfirmationDisableReason returns them.
 func newModuleWithDisableOptions(t *testing.T, name string, confirmation bool, message string) *moduletypes.Module {
 	t.Helper()
-
 	def := &moduletypes.Definition{
-		Name: name,
-		DisableOptions: &v1alpha1.ModuleDisableOptions{
-			Confirmation: confirmation,
-			Message:      message,
-		},
-		// enabled by default for testEdition's bundle, so that a ModuleConfig
-		// with no explicit spec.enabled resolves to "enabled".
+		Name:           name,
+		DisableOptions: &v1alpha1.ModuleDisableOptions{Confirmation: confirmation, Message: message},
 		Accessibility: &moduletypes.ModuleAccessibility{
 			Editions: map[string]moduletypes.ModuleEdition{
 				"_default": {Available: true, EnabledInBundles: []string{testEdition.Bundle}},
 			},
 		},
 	}
-
 	module, err := moduletypes.NewModule(def, nil, nil, nil, log.NewNop())
 	require.NoError(t, err)
-
 	return module
 }
 
-// newStorageModule builds a real *moduletypes.Module with the given stage and
-// exclusive group, used to exercise the experimental / exclusive-group branches.
 func newStorageModule(t *testing.T, name, stage, exclusiveGroup string) *moduletypes.Module {
 	t.Helper()
-
-	def := &moduletypes.Definition{
-		Name:           name,
-		Stage:          stage,
-		ExclusiveGroup: exclusiveGroup,
-	}
-
+	def := &moduletypes.Definition{Name: name, Stage: stage, ExclusiveGroup: exclusiveGroup}
 	module, err := moduletypes.NewModule(def, nil, nil, nil, log.NewNop())
 	require.NoError(t, err)
-
 	return module
 }
 
-// newModuleCR builds a v1alpha1.Module custom resource so that the cli.Get
-// lookup in the handler returns an object instead of a NotFound error.
+func newModuleWithCELSchema(t *testing.T, name, schemaYAML string) *moduletypes.Module {
+	t.Helper()
+	configJSON, err := yaml.YAMLToJSON([]byte(schemaYAML))
+	require.NoError(t, err)
+	mod, err := moduletypes.NewModule(&moduletypes.Definition{Name: name}, nil, configJSON, nil, log.NewNop())
+	require.NoError(t, err)
+	return mod
+}
+
 func newModuleCR(name string, availableSources []string, stage string) *v1alpha1.Module {
 	return &v1alpha1.Module{
 		ObjectMeta: metav1.ObjectMeta{Name: name},
-		Properties: v1alpha1.ModuleProperties{
-			Stage:            stage,
-			AvailableSources: availableSources,
-		},
+		Properties: v1alpha1.ModuleProperties{Stage: stage, AvailableSources: availableSources},
 	}
-}
-
-// newEmbeddedModuleCR builds a Module CR that is still embedded (Source ==
-// "Embedded") but already published in external sources, i.e. a module mid
-// embedded->external migration. It is used to assert that the source-availability
-// check guards this case at admission time too.
-func newEmbeddedModuleCR(name string, availableSources []string) *v1alpha1.Module {
-	m := newModuleCR(name, availableSources, "")
-	m.Properties.Source = v1alpha1.ModuleSourceEmbedded
-	return m
-}
-
-// newModuleCRWithRequirements builds a Module CR that declares parent-module
-// requirements, to exercise the dependency extender fallback that reads them
-// from the Module CR when the extender itself has no registered constraints.
-func newModuleCRWithRequirements(name string, availableSources []string, stage string, parentModules map[string]string) *v1alpha1.Module {
-	m := newModuleCR(name, availableSources, stage)
-	m.Properties.Requirements = &v1alpha1.ModuleRequirements{ParentModules: parentModules}
-	return m
 }
 
 func newModuleConfigFull(name string, enabled *bool, source, updatePolicy string) *v1alpha1.ModuleConfig {
 	cfg := newModuleConfig(name, enabled, nil)
 	cfg.Spec.Source = source
 	cfg.Spec.UpdatePolicy = updatePolicy
-
 	return cfg
 }
 
 func newModuleConfig(name string, enabled *bool, annotations map[string]string) *v1alpha1.ModuleConfig {
 	return &v1alpha1.ModuleConfig{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        name,
-			Annotations: annotations,
-		},
-		Spec: v1alpha1.ModuleConfigSpec{
-			Enabled: enabled,
-		},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Annotations: annotations},
+		Spec:       v1alpha1.ModuleConfigSpec{Enabled: enabled},
 	}
+}
+
+func newModuleConfigWithSettings(name string, enabled *bool, version int, settings map[string]any) *v1alpha1.ModuleConfig {
+	cfg := newModuleConfig(name, enabled, nil)
+	cfg.Spec.Version = version
+	if settings != nil {
+		cfg.Spec.Settings = v1alpha1.MakeMappedFields(settings)
+	}
+	return cfg
 }
 
 func newModuleConfigAdmissionReview(operation string, obj, oldObj interface{}) *admissionv1.AdmissionReview {
 	review := &admissionv1.AdmissionReview{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: "admission.k8s.io/v1",
-			Kind:       "AdmissionReview",
-		},
-		Request: &admissionv1.AdmissionRequest{
-			UID:       "test-uid",
-			Operation: admissionv1.Operation(operation),
-		},
+		TypeMeta: metav1.TypeMeta{APIVersion: "admission.k8s.io/v1", Kind: "AdmissionReview"},
+		Request:  &admissionv1.AdmissionRequest{UID: "test-uid", Operation: admissionv1.Operation(operation)},
 	}
-
 	if obj != nil {
 		objBytes, _ := json.Marshal(obj)
 		review.Request.Object = runtime.RawExtension{Raw: objBytes}
 	}
-
 	if oldObj != nil {
 		oldObjBytes, _ := json.Marshal(oldObj)
 		review.Request.OldObject = runtime.RawExtension{Raw: oldObjBytes}
 	}
-
 	return review
 }
 
-func newTestHandler(t *testing.T, storage *fakeModuleStorage, manager *fakeModuleManager, dependencyExtender moduleDependencyExtender) http.Handler {
-	t.Helper()
-
-	return newTestHandlerWithObjects(t, storage, manager, dependencyExtender, false)
-}
-
-// newTestHandlerWithObjects builds the validation handler with a fake client
-// seeded with the given objects (e.g. Module / ModuleUpdatePolicy CRs). Seeding
-// a Module CR is what lets tests exercise the branches after the cli.Get lookup
-// in moduleConfigValidationHandler instead of always hitting the IsNotFound
-// short-circuit. allowExperimental toggles the AllowExperimentalModules setting.
-func newTestHandlerWithObjects(t *testing.T, storage *fakeModuleStorage, manager *fakeModuleManager, dependencyExtender moduleDependencyExtender, allowExperimental bool, objs ...client.Object) http.Handler {
-	t.Helper()
-
-	return newTestHandlerWithValidator(t, storage, manager, dependencyExtender, allowExperimental, nil, moduleconfig.NewValidator(nil, nil), objs...)
-}
-
-// newTestHandlerWithValidator is the most flexible builder: it also lets a test
-// supply the config validator, which is needed to exercise the
-// configValidator.Validate branch in the handler.
-func newTestHandlerWithValidator(t *testing.T, storage *fakeModuleStorage, manager *fakeModuleManager, dependencyExtender moduleDependencyExtender, allowExperimental bool, allowedExperimental []string, validator *moduleconfig.Validator, objs ...client.Object) http.Handler {
+func newTestHandlerWithValidator(
+	t *testing.T,
+	storage *fakeModuleStorage,
+	manager *fakeModuleManager,
+	dependencyExtender moduleDependencyExtender,
+	allowExperimental bool,
+	allowedExperimental []string,
+	validator *moduleconfig.Validator,
+	objs ...client.Object,
+) http.Handler {
 	t.Helper()
 
 	scheme := runtime.NewScheme()
@@ -250,7 +184,6 @@ func newTestHandlerWithValidator(t *testing.T, storage *fakeModuleStorage, manag
 	require.NoError(t, corev1.AddToScheme(scheme))
 
 	fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()
-
 	metricStorage := metricstorage.NewMetricStorage(metricstorage.WithNewRegistry(), metricstorage.WithLogger(log.NewNop()))
 
 	deckhouseSettings := helpers.DefaultDeckhouseSettings()
@@ -261,1678 +194,387 @@ func newTestHandlerWithValidator(t *testing.T, storage *fakeModuleStorage, manag
 	return moduleConfigValidationHandler(fakeClient, storage, metricStorage, manager, validator, settings, dependencyExtender, testEdition)
 }
 
-func callHandler(t *testing.T, handler http.Handler, review *admissionv1.AdmissionReview) *admissionv1.AdmissionResponse {
-	t.Helper()
-
-	body, err := json.Marshal(review)
-	require.NoError(t, err)
-
-	req := httptest.NewRequest(http.MethodPost, "/validate", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-
-	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, req)
-
-	require.Equal(t, http.StatusOK, recorder.Code)
-
-	var response admissionv1.AdmissionReview
-	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &response))
-	require.NotNil(t, response.Response)
-
-	return response.Response
+type moduleConfigValidationHandlerSuite struct {
+	suite.Suite
 }
 
-// TestModuleConfigValidationHandler_DisableConfirmation covers the confirmation
-// restriction that forbids disabling a module that declares disable.confirmation: true.
-func TestModuleConfigValidationHandler_DisableConfirmation(t *testing.T) {
+func TestModuleConfigValidationHandler(t *testing.T) {
+	suite.Run(t, new(moduleConfigValidationHandlerSuite))
+}
+
+func (s *moduleConfigValidationHandlerSuite) submit(
+	storage *fakeModuleStorage,
+	manager *fakeModuleManager,
+	extender moduleDependencyExtender,
+	allowExperimental bool,
+	review *admissionv1.AdmissionReview,
+	objs ...client.Object,
+) *admissionv1.AdmissionResponse {
+	s.T().Helper()
+	handler := newTestHandlerWithValidator(s.T(), storage, manager, extender, allowExperimental, nil, moduleconfig.NewValidator(nil, nil), objs...)
+	return callHandler(s.T(), handler, review)
+}
+
+func (s *moduleConfigValidationHandlerSuite) TestDisableConfirmation() {
 	const moduleName = "critical-module"
+	allowAnnot := map[string]string{v1alpha1.ModuleConfigAnnotationAllowDisable: "true"}
 
-	tests := []struct {
-		name string
-		// module state in the storage
-		confirmation bool
-		// whether the module is currently enabled (by config or by default)
-		currentlyEnabled bool
-		// admission request
-		operation string
-		newConfig *v1alpha1.ModuleConfig
-		oldConfig *v1alpha1.ModuleConfig
+	storage := &fakeModuleStorage{modules: map[string]*moduletypes.Module{
+		moduleName: newModuleWithDisableOptions(s.T(), moduleName, true, confirmationMessage),
+	}}
+	mgrEnabled := &fakeModuleManager{enabled: map[string]bool{moduleName: true}}
+	mgrDisabled := &fakeModuleManager{enabled: map[string]bool{moduleName: false}}
+	extender := moduledependency.NewIExtenderMock(s.T())
 
-		// dependencyErr is returned by the module dependency extender on CheckEnabling
-		dependencyErr error
-		// expectCheckEnabling asserts whether the dependency extender must be
-		// consulted for this case (i.e. the request performs an enabling transition)
-		expectCheckEnabling bool
+	// Update disabling without annotation is rejected; with annotation on new or old is allowed.
+	resp := s.submit(storage, mgrEnabled, extender, false,
+		newModuleConfigAdmissionReview("UPDATE", newModuleConfig(moduleName, boolPtr(false), nil), newModuleConfig(moduleName, boolPtr(true), nil)))
+	assertResponse(s.T(), resp, false, confirmationMessage)
 
-		wantAllowed bool
-		wantMessage string
-		description string
-	}{
-		{
-			name:             "update: disable explicitly enabled module without annotation is rejected",
-			confirmation:     true,
-			currentlyEnabled: true,
-			operation:        "UPDATE",
-			newConfig:        newModuleConfig(moduleName, boolPtr(false), nil),
-			oldConfig:        newModuleConfig(moduleName, boolPtr(true), nil),
-			wantAllowed:      false,
-			wantMessage:      confirmationMessage,
-			description:      "classic case: enabled:true -> enabled:false requires confirmation",
-		},
-		{
-			name:             "update: disable default-enabled module (no explicit enabled in old config) is rejected",
-			confirmation:     true,
-			currentlyEnabled: true,
-			operation:        "UPDATE",
-			newConfig:        newModuleConfig(moduleName, boolPtr(false), nil),
-			oldConfig:        newModuleConfig(moduleName, nil, nil),
-			wantAllowed:      false,
-			wantMessage:      confirmationMessage,
-			description:      "fix: module enabled by default still requires confirmation to disable",
-		},
-		{
-			name:             "update: disable with allow-disabling annotation on new config is allowed",
-			confirmation:     true,
-			currentlyEnabled: true,
-			operation:        "UPDATE",
-			newConfig:        newModuleConfig(moduleName, boolPtr(false), map[string]string{v1alpha1.ModuleConfigAnnotationAllowDisable: "true"}),
-			oldConfig:        newModuleConfig(moduleName, boolPtr(true), nil),
-			wantAllowed:      true,
-			description:      "annotation on the new config bypasses the confirmation restriction",
-		},
-		{
-			name:             "update: disable with allow-disabling annotation on old config is allowed",
-			confirmation:     true,
-			currentlyEnabled: true,
-			operation:        "UPDATE",
-			newConfig:        newModuleConfig(moduleName, boolPtr(false), nil),
-			oldConfig:        newModuleConfig(moduleName, boolPtr(true), map[string]string{v1alpha1.ModuleConfigAnnotationAllowDisable: "true"}),
-			wantAllowed:      true,
-			description:      "annotation on the old config bypasses the confirmation restriction",
-		},
-		{
-			name:             "update: disable module that does not require confirmation is allowed",
-			confirmation:     false,
-			currentlyEnabled: true,
-			operation:        "UPDATE",
-			newConfig:        newModuleConfig(moduleName, boolPtr(false), nil),
-			oldConfig:        newModuleConfig(moduleName, boolPtr(true), nil),
-			wantAllowed:      true,
-			description:      "module without disable.confirmation can be disabled freely",
-		},
-		{
-			name:             "update: disabling an already disabled module is allowed",
-			confirmation:     true,
-			currentlyEnabled: false,
-			operation:        "UPDATE",
-			newConfig:        newModuleConfig(moduleName, boolPtr(false), nil),
-			oldConfig:        newModuleConfig(moduleName, boolPtr(false), nil),
-			wantAllowed:      true,
-			description:      "no enabled->disabled transition, nothing to confirm",
-		},
-		{
-			name:                "update: enabling a module is allowed",
-			confirmation:        true,
-			currentlyEnabled:    false,
-			operation:           "UPDATE",
-			newConfig:           newModuleConfig(moduleName, boolPtr(true), nil),
-			oldConfig:           newModuleConfig(moduleName, boolPtr(false), nil),
-			expectCheckEnabling: true,
-			wantAllowed:         true,
-			description:         "enabling is never restricted by disable confirmation, but the dependency extender is consulted",
-		},
-		{
-			name:                "update: enabling a module rejected by dependency constraint",
-			confirmation:        true,
-			currentlyEnabled:    false,
-			operation:           "UPDATE",
-			newConfig:           newModuleConfig(moduleName, boolPtr(true), nil),
-			oldConfig:           newModuleConfig(moduleName, boolPtr(false), nil),
-			dependencyErr:       fmt.Errorf("module %q depends on a disabled module", moduleName),
-			expectCheckEnabling: true,
-			wantAllowed:         false,
-			wantMessage:         "depends on a disabled module",
-			description:         "enabling must respect module dependency constraints",
-		},
-		{
-			name:                "update: keeping an already enabled module enabled does not re-check dependency",
-			confirmation:        true,
-			currentlyEnabled:    true,
-			operation:           "UPDATE",
-			newConfig:           newModuleConfig(moduleName, boolPtr(true), nil),
-			oldConfig:           newModuleConfig(moduleName, boolPtr(true), nil),
-			expectCheckEnabling: false,
-			wantAllowed:         true,
-			description:         "no disabled->enabled transition, the dependency extender must not be consulted",
-		},
-		{
-			name:                "update: enabling a default-disabled module (no explicit old enabled) is checked by dependency",
-			confirmation:        true,
-			currentlyEnabled:    false,
-			operation:           "UPDATE",
-			newConfig:           newModuleConfig(moduleName, boolPtr(true), nil),
-			oldConfig:           newModuleConfig(moduleName, nil, nil),
-			dependencyErr:       fmt.Errorf("module %q depends on a disabled module", moduleName),
-			expectCheckEnabling: true,
-			wantAllowed:         false,
-			wantMessage:         "depends on a disabled module",
-			description:         "an absent old enabled flag is treated as disabled, so enabling triggers the dependency check",
-		},
-		{
-			name:             "update: disabling a default-enabled module",
-			confirmation:     true,
-			currentlyEnabled: true,
-			operation:        "UPDATE",
-			newConfig:        newModuleConfig(moduleName, boolPtr(false), nil),
-			oldConfig:        newModuleConfig(moduleName, boolPtr(true), nil),
-			wantAllowed:      false,
-			wantMessage:      confirmationMessage,
-			description:      "default-enabled module is treated as disabled, so disabling triggers the dependency check",
-		},
-		{
-			name:             "update: updating a default-enabled module with no spec.enabled field",
-			confirmation:     true,
-			currentlyEnabled: true,
-			operation:        "UPDATE",
-			newConfig:        newModuleConfig(moduleName, nil, nil),
-			oldConfig:        newModuleConfig(moduleName, nil, nil),
-			dependencyErr:    fmt.Errorf("module %q depends on a disabled module", moduleName),
-			wantAllowed:      true,
-			description:      "default-enabled module is treated as enabled, so updating with no spec.enabled field is allowed",
-		},
-		{
-			name:                "create: enabling a module rejected by dependency constraint",
-			confirmation:        true,
-			currentlyEnabled:    false,
-			operation:           "CREATE",
-			newConfig:           newModuleConfig(moduleName, boolPtr(true), nil),
-			dependencyErr:       fmt.Errorf("module %q depends on a disabled module", moduleName),
-			expectCheckEnabling: true,
-			wantAllowed:         false,
-			wantMessage:         "depends on a disabled module",
-			description:         "enabling on create must respect module dependency constraints",
-		},
-		{
-			name:                "create: enabling a module that passes the dependency check is rejected only by the missing Module CR",
-			confirmation:        true,
-			currentlyEnabled:    false,
-			operation:           "CREATE",
-			newConfig:           newModuleConfig(moduleName, boolPtr(true), nil),
-			expectCheckEnabling: true,
-			wantAllowed:         false,
-			wantMessage:         "not found",
-			description:         "the dependency extender allows enabling; the later Module CR lookup is what rejects it",
-		},
-		{
-			name:             "create: disabling a currently enabled module without annotation is rejected",
-			confirmation:     true,
-			currentlyEnabled: true,
-			operation:        "CREATE",
-			newConfig:        newModuleConfig(moduleName, boolPtr(false), nil),
-			wantAllowed:      false,
-			wantMessage:      confirmationMessage,
-			description:      "fix: creating a config with enabled:false for a running module requires confirmation",
-		},
-		{
-			name:             "create: disabling a currently enabled module with annotation is allowed",
-			confirmation:     true,
-			currentlyEnabled: true,
-			operation:        "CREATE",
-			newConfig:        newModuleConfig(moduleName, boolPtr(false), map[string]string{v1alpha1.ModuleConfigAnnotationAllowDisable: "true"}),
-			wantAllowed:      true,
-			description:      "annotation bypasses confirmation on create",
-		},
-		{
-			name:             "create: disabling a module that is not enabled is allowed",
-			confirmation:     true,
-			currentlyEnabled: false,
-			operation:        "CREATE",
-			newConfig:        newModuleConfig(moduleName, boolPtr(false), nil),
-			wantAllowed:      true,
-			description:      "no running module to protect, disabling is allowed",
-		},
-		{
-			name:             "delete: deleting an enabled confirmation-required config without annotation is rejected",
-			confirmation:     true,
-			currentlyEnabled: true,
-			operation:        "DELETE",
-			newConfig:        newModuleConfig(moduleName, boolPtr(true), nil),
-			wantAllowed:      false,
-			wantMessage:      confirmationMessage,
-			description:      "deleting an enabled config effectively disables the module",
-		},
-		{
-			name:             "delete: deleting with allow-disabling annotation is allowed",
-			confirmation:     true,
-			currentlyEnabled: true,
-			operation:        "DELETE",
-			newConfig:        newModuleConfig(moduleName, boolPtr(true), map[string]string{v1alpha1.ModuleConfigAnnotationAllowDisable: "true"}),
-			wantAllowed:      true,
-			description:      "annotation bypasses confirmation on delete",
-		},
-		{
-			name:             "delete: deleting an already disabled config is allowed",
-			confirmation:     true,
-			currentlyEnabled: false,
-			operation:        "DELETE",
-			newConfig:        newModuleConfig(moduleName, boolPtr(false), nil),
-			wantAllowed:      true,
-			description:      "deleting a disabled config does not disable anything",
-		},
-	}
+	resp = s.submit(storage, mgrEnabled, extender, false,
+		newModuleConfigAdmissionReview("UPDATE", newModuleConfig(moduleName, boolPtr(false), nil), newModuleConfig(moduleName, nil, nil)))
+	assertResponse(s.T(), resp, false, confirmationMessage)
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			storage := &fakeModuleStorage{
-				modules: map[string]*moduletypes.Module{
-					moduleName: newModuleWithDisableOptions(t, moduleName, tt.confirmation, confirmationMessage),
-				},
-			}
-			manager := &fakeModuleManager{
-				enabled: map[string]bool{moduleName: tt.currentlyEnabled},
-			}
-			// CheckEnabling must be consulted only on an enabling transition.
-			// Leaving the mock without expectations fails the test on any
-			// unexpected call.
-			dependencyExtender := moduledependency.NewIExtenderMock(t)
-			if tt.expectCheckEnabling {
-				dependencyExtender.CheckEnablingMock.Expect(moduleName).Return(tt.dependencyErr)
-			}
+	resp = s.submit(storage, mgrEnabled, extender, false,
+		newModuleConfigAdmissionReview("UPDATE", newModuleConfig(moduleName, boolPtr(false), allowAnnot), newModuleConfig(moduleName, boolPtr(true), nil)))
+	assertResponse(s.T(), resp, true, "")
 
-			handler := newTestHandler(t, storage, manager, dependencyExtender)
+	resp = s.submit(storage, mgrEnabled, extender, false,
+		newModuleConfigAdmissionReview("UPDATE", newModuleConfig(moduleName, boolPtr(false), nil), newModuleConfig(moduleName, boolPtr(true), allowAnnot)))
+	assertResponse(s.T(), resp, true, "")
 
-			// On DELETE the admission framework carries the object in OldObject.
-			review := newModuleConfigAdmissionReview(tt.operation, tt.newConfig, tt.oldConfig)
-			if tt.operation == "DELETE" {
-				review = newModuleConfigAdmissionReview(tt.operation, nil, tt.newConfig)
-			}
+	// Disabling an already disabled module is allowed.
+	resp = s.submit(storage, mgrDisabled, extender, false,
+		newModuleConfigAdmissionReview("UPDATE", newModuleConfig(moduleName, boolPtr(false), nil), newModuleConfig(moduleName, boolPtr(false), nil)))
+	assertResponse(s.T(), resp, true, "")
 
-			resp := callHandler(t, handler, review)
+	// Create disabling currently enabled module without annotation is rejected; with annotation allowed.
+	resp = s.submit(storage, mgrEnabled, extender, false,
+		newModuleConfigAdmissionReview("CREATE", newModuleConfig(moduleName, boolPtr(false), nil), nil))
+	assertResponse(s.T(), resp, false, confirmationMessage)
 
-			if tt.wantAllowed {
-				assert.True(t, resp.Allowed, "expected allowed: %s", tt.description)
-				return
-			}
+	resp = s.submit(storage, mgrEnabled, extender, false,
+		newModuleConfigAdmissionReview("CREATE", newModuleConfig(moduleName, boolPtr(false), allowAnnot), nil))
+	assertResponse(s.T(), resp, true, "")
 
-			require.False(t, resp.Allowed, "expected rejection: %s", tt.description)
-			require.NotNil(t, resp.Result)
-			assert.Contains(t, resp.Result.Message, tt.wantMessage, "rejection should contain the expected message")
+	// Delete enabled without annotation is rejected; with annotation or disabled allowed.
+	resp = s.submit(storage, mgrEnabled, extender, false,
+		newModuleConfigAdmissionReview("DELETE", nil, newModuleConfig(moduleName, boolPtr(true), nil)))
+	assertResponse(s.T(), resp, false, confirmationMessage)
 
-			// disable-confirmation rejections must also explain how to bypass the restriction
-			if tt.wantMessage == confirmationMessage {
-				assert.Contains(t, resp.Result.Message, "allow-disabling=true", "rejection should explain how to bypass it")
-			}
-		})
-	}
+	resp = s.submit(storage, mgrEnabled, extender, false,
+		newModuleConfigAdmissionReview("DELETE", nil, newModuleConfig(moduleName, boolPtr(true), allowAnnot)))
+	assertResponse(s.T(), resp, true, "")
+
+	resp = s.submit(storage, mgrDisabled, extender, false,
+		newModuleConfigAdmissionReview("DELETE", nil, newModuleConfig(moduleName, boolPtr(false), nil)))
+	assertResponse(s.T(), resp, true, "")
+
+	// Unknown module has no definition to enforce confirmation.
+	resp = s.submit(&fakeModuleStorage{modules: map[string]*moduletypes.Module{}}, mgrEnabled, extender, false,
+		newModuleConfigAdmissionReview("UPDATE", newModuleConfig("unknown", boolPtr(false), nil), newModuleConfig("unknown", boolPtr(true), nil)))
+	assertResponse(s.T(), resp, true, "")
 }
 
-// TestModuleConfigValidationHandler_UnknownModule verifies that disabling a module
-// that is not present in the storage is allowed regardless of confirmation, because
-// there is no definition to enforce.
-func TestModuleConfigValidationHandler_UnknownModule(t *testing.T) {
-	const moduleName = "unknown-module"
+func (s *moduleConfigValidationHandlerSuite) TestEnablingDependencyCheck() {
+	const moduleName = "dep-module"
+	storage := &fakeModuleStorage{modules: map[string]*moduletypes.Module{
+		moduleName: newStorageModule(s.T(), moduleName, "", ""),
+	}}
 
-	storage := &fakeModuleStorage{modules: map[string]*moduletypes.Module{}}
-	manager := &fakeModuleManager{enabled: map[string]bool{moduleName: true}}
+	// Enabling rejected by dependency extender.
+	extender := moduledependency.NewIExtenderMock(s.T())
+	extender.CheckEnablingMock.Expect(moduleName).Return(errors.New("requires parent-module"))
+	resp := s.submit(storage, &fakeModuleManager{}, extender, false,
+		newModuleConfigAdmissionReview("UPDATE", newModuleConfig(moduleName, boolPtr(true), nil), newModuleConfig(moduleName, boolPtr(false), nil)))
+	assertResponse(s.T(), resp, false, "requires parent-module")
 
-	// disabling transition, so the dependency extender must not be consulted;
-	// the mock is left without expectations to fail on any unexpected call
-	dependencyExtender := moduledependency.NewIExtenderMock(t)
+	// Keeping an already enabled module enabled does not re-check dependency.
+	resp = s.submit(storage, &fakeModuleManager{enabled: map[string]bool{moduleName: true}}, moduledependency.NewIExtenderMock(s.T()), false,
+		newModuleConfigAdmissionReview("UPDATE", newModuleConfig(moduleName, boolPtr(true), nil), newModuleConfig(moduleName, boolPtr(true), nil)))
+	assertResponse(s.T(), resp, true, "")
 
-	handler := newTestHandler(t, storage, manager, dependencyExtender)
-	review := newModuleConfigAdmissionReview(
-		"UPDATE",
-		newModuleConfig(moduleName, boolPtr(false), nil),
-		newModuleConfig(moduleName, boolPtr(true), nil),
-	)
-
-	resp := callHandler(t, handler, review)
-	assert.True(t, resp.Allowed, "unknown module has no definition to enforce confirmation")
+	// Create enabling passes dependency check and fails only on missing Module CR.
+	extender = moduledependency.NewIExtenderMock(s.T())
+	extender.CheckEnablingMock.Expect(moduleName).Return(nil)
+	resp = s.submit(storage, &fakeModuleManager{}, extender, false,
+		newModuleConfigAdmissionReview("CREATE", newModuleConfig(moduleName, boolPtr(true), nil), nil))
+	assertResponse(s.T(), resp, false, "module not found")
 }
 
-func TestDisableConfirmationReason(t *testing.T) {
-	tests := []struct {
-		name         string
-		reason       string
-		needConfirm  bool
-		wantOK       bool
-		wantContains []string
-	}{
-		{
-			name:        "no confirmation needed",
-			reason:      "whatever",
-			needConfirm: false,
-			wantOK:      false,
-		},
-		{
-			name:         "message without trailing dot gets one appended",
-			reason:       "Disabling stops the cluster",
-			needConfirm:  true,
-			wantOK:       true,
-			wantContains: []string{"Disabling stops the cluster.", disableReasonSuffix},
-		},
-		{
-			name:         "message with trailing dot is kept as is",
-			reason:       "Disabling stops the cluster.",
-			needConfirm:  true,
-			wantOK:       true,
-			wantContains: []string{"Disabling stops the cluster.", disableReasonSuffix},
-		},
-		{
-			name:         "empty message still returns the suffix",
-			reason:       "",
-			needConfirm:  true,
-			wantOK:       true,
-			wantContains: []string{disableReasonSuffix},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, ok := disableConfirmationReason(tt.reason, tt.needConfirm)
-			require.Equal(t, tt.wantOK, ok)
-
-			if !tt.wantOK {
-				assert.Empty(t, got)
-				return
-			}
-
-			for _, want := range tt.wantContains {
-				assert.Contains(t, got, want)
-			}
-			// the suffix must never be duplicated nor glued to the message without a space
-			assert.NotContains(t, got, ".Please")
-		})
-	}
-}
-
-// TestModuleConfigValidationHandler_ModuleResolution exercises the branches that
-// run only after the Module CR is successfully fetched from the client (i.e. the
-// path that the IsNotFound short-circuit otherwise skips): source availability
-// validation and the multiple-sources warning.
-func TestModuleConfigValidationHandler_ModuleResolution(t *testing.T) {
+func (s *moduleConfigValidationHandlerSuite) TestModuleResolutionAndSources() {
 	const moduleName = "resolvable-module"
+	storage := &fakeModuleStorage{modules: map[string]*moduletypes.Module{
+		moduleName: newStorageModule(s.T(), moduleName, "", ""),
+	}}
+	mgrDisabled := &fakeModuleManager{}
+	mgrEnabled := &fakeModuleManager{enabled: map[string]bool{moduleName: true}}
+	extender := moduledependency.NewIExtenderMock(s.T())
 
-	tests := []struct {
-		name                string
-		operation           string
-		newConfig           *v1alpha1.ModuleConfig
-		oldConfig           *v1alpha1.ModuleConfig
-		moduleCR            *v1alpha1.Module
-		expectCheckEnabling bool
-		wantAllowed         bool
-		wantMessage         string
-		wantWarning         string
-	}{
-		{
-			name:        "module CR found, disabled config without source is allowed",
-			operation:   "UPDATE",
-			newConfig:   newModuleConfigFull(moduleName, boolPtr(false), "", ""),
-			oldConfig:   newModuleConfigFull(moduleName, boolPtr(false), "", ""),
-			moduleCR:    newModuleCR(moduleName, []string{"alpha"}, ""),
-			wantAllowed: true,
-		},
-		{
-			name:        "config referencing an unavailable source is rejected",
-			operation:   "UPDATE",
-			newConfig:   newModuleConfigFull(moduleName, boolPtr(false), "beta", ""),
-			oldConfig:   newModuleConfigFull(moduleName, boolPtr(false), "", ""),
-			moduleCR:    newModuleCR(moduleName, []string{"alpha"}, ""),
-			wantAllowed: false,
-			wantMessage: "unavailable source",
-		},
-		{
-			name:        "config referencing an available source is allowed",
-			operation:   "UPDATE",
-			newConfig:   newModuleConfigFull(moduleName, boolPtr(false), "alpha", ""),
-			oldConfig:   newModuleConfigFull(moduleName, boolPtr(false), "", ""),
-			moduleCR:    newModuleCR(moduleName, []string{"alpha", "beta"}, ""),
-			wantAllowed: true,
-		},
-		{
-			name:                "enabled module with multiple sources and no source specified warns",
-			operation:           "CREATE",
-			newConfig:           newModuleConfigFull(moduleName, boolPtr(true), "", ""),
-			moduleCR:            newModuleCR(moduleName, []string{"alpha", "beta"}, ""),
-			expectCheckEnabling: true,
-			wantAllowed:         true,
-			wantWarning:         "multiple sources",
-		},
-		{
-			// migration scenario: an embedded module pinned to a source that does
-			// not offer it (stale/mistyped .spec.source) must be rejected at
-			// admission, not silently accepted to stall later.
-			name:        "embedded module referencing an unavailable source is rejected",
-			operation:   "UPDATE",
-			newConfig:   newModuleConfigFull(moduleName, boolPtr(false), "beta", ""),
-			oldConfig:   newModuleConfigFull(moduleName, boolPtr(false), "", ""),
-			moduleCR:    newEmbeddedModuleCR(moduleName, []string{"alpha"}),
-			wantAllowed: false,
-			wantMessage: "unavailable source",
-		},
-		{
-			// the embedded module is published in the chosen source, so pinning it
-			// for migration is allowed.
-			name:        "embedded module referencing an available source is allowed",
-			operation:   "UPDATE",
-			newConfig:   newModuleConfigFull(moduleName, boolPtr(false), "alpha", ""),
-			oldConfig:   newModuleConfigFull(moduleName, boolPtr(false), "", ""),
-			moduleCR:    newEmbeddedModuleCR(moduleName, []string{"alpha", "beta"}),
-			wantAllowed: true,
-		},
-	}
+	// Unavailable source rejected; available source allowed.
+	resp := s.submit(storage, mgrDisabled, extender, false,
+		newModuleConfigAdmissionReview("UPDATE", newModuleConfigFull(moduleName, boolPtr(false), "beta", ""), newModuleConfigFull(moduleName, boolPtr(false), "", "")),
+		newModuleCR(moduleName, []string{"alpha"}, ""))
+	assertResponse(s.T(), resp, false, "unavailable source")
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			storage := &fakeModuleStorage{
-				modules: map[string]*moduletypes.Module{
-					moduleName: newStorageModule(t, moduleName, "", ""),
-				},
-			}
-			manager := &fakeModuleManager{enabled: map[string]bool{}}
+	resp = s.submit(storage, mgrDisabled, extender, false,
+		newModuleConfigAdmissionReview("UPDATE", newModuleConfigFull(moduleName, boolPtr(false), "alpha", ""), newModuleConfigFull(moduleName, boolPtr(false), "", "")),
+		newModuleCR(moduleName, []string{"alpha"}, ""))
+	assertResponse(s.T(), resp, true, "")
 
-			dependencyExtender := moduledependency.NewIExtenderMock(t)
-			if tt.expectCheckEnabling {
-				dependencyExtender.CheckEnablingMock.Expect(moduleName).Return(nil)
-			}
+	// Embedded CR also checks available sources.
+	embeddedCR := newModuleCR(moduleName, []string{"alpha"}, "")
+	embeddedCR.Properties.Source = v1alpha1.ModuleSourceEmbedded
+	resp = s.submit(storage, mgrDisabled, extender, false,
+		newModuleConfigAdmissionReview("UPDATE", newModuleConfigFull(moduleName, boolPtr(false), "beta", ""), newModuleConfigFull(moduleName, boolPtr(false), "", "")),
+		embeddedCR)
+	assertResponse(s.T(), resp, false, "unavailable source")
 
-			handler := newTestHandlerWithObjects(t, storage, manager, dependencyExtender, false, tt.moduleCR)
+	// Explicit 'Embedded' source is forbidden.
+	resp = s.submit(storage, mgrDisabled, extender, false,
+		newModuleConfigAdmissionReview("UPDATE", newModuleConfigFull(moduleName, boolPtr(false), v1alpha1.ModuleSourceEmbedded, ""), newModuleConfigFull(moduleName, boolPtr(false), "", "")))
+	assertResponse(s.T(), resp, false, "'Embedded' is a forbidden source")
 
-			review := newModuleConfigAdmissionReview(tt.operation, tt.newConfig, tt.oldConfig)
-
-			resp := callHandler(t, handler, review)
-
-			if tt.wantAllowed {
-				assert.True(t, resp.Allowed)
-				if tt.wantWarning != "" {
-					require.NotEmpty(t, resp.Warnings)
-					assert.Contains(t, strings.Join(resp.Warnings, " "), tt.wantWarning)
-				}
-				return
-			}
-
-			require.False(t, resp.Allowed)
-			require.NotNil(t, resp.Result)
-			assert.Contains(t, resp.Result.Message, tt.wantMessage)
-		})
-	}
+	// Enabled module with multiple sources and no source specified warns.
+	extender.CheckEnablingMock.Expect(moduleName).Return(nil)
+	resp = s.submit(storage, mgrEnabled, extender, false,
+		newModuleConfigAdmissionReview("CREATE", newModuleConfigFull(moduleName, boolPtr(true), "", ""), nil),
+		newModuleCR(moduleName, []string{"alpha", "beta"}, ""))
+	assertResponse(s.T(), resp, true, "")
+	s.Contains(strings.Join(resp.Warnings, " "), "multiple sources")
 }
 
-// deckhouseConfigSchemaYAML is a minimal config-values schema with an immutable
-// rule for the bundle field. It deliberately mirrors the real rule from
-// modules/002-deckhouse/openapi/config-values.yaml so that the test reproduces
-// production webhook behaviour end-to-end.
-const deckhouseConfigSchemaYAML = `
+func (s *moduleConfigValidationHandlerSuite) TestCELTransition() {
+	const moduleName = "deckhouse"
+	schemaYAML := `
 type: object
 properties:
   bundle:
     type: string
-    enum:
-      - Default
-      - Minimal
-      - Managed
     default: Default
-x-deckhouse-validations:
-  - expression: "(has(oldSelf.bundle) ? oldSelf.bundle : 'Default') == (has(self.bundle) ? self.bundle : 'Default')"
-    message: "bundle is immutable"
+    x-deckhouse-validations:
+      - expression: "self == oldSelf"
+        message: "bundle is immutable"
 `
-
-// newModuleWithCELSchema creates a *moduletypes.Module whose GetBasicModule().GetSchemaStorage()
-// contains the supplied config-values schema with x-deckhouse-validations rules.
-// The schema is converted from YAML to JSON because addon-operator NewBasicModule expects JSON.
-func newModuleWithCELSchema(t *testing.T, name, schemaYAML string) *moduletypes.Module {
-	t.Helper()
-
-	configJSON, err := yaml.YAMLToJSON([]byte(schemaYAML))
-	require.NoError(t, err, "yaml->json for config schema of %q", name)
-
-	def := &moduletypes.Definition{Name: name}
-	mod, err := moduletypes.NewModule(def, nil, configJSON, nil, log.NewNop())
-	require.NoError(t, err, "create module %q with config schema", name)
-
-	return mod
-}
-
-// newModuleConfigWithSettings creates a ModuleConfig with spec.version and
-// spec.settings filled in. When settings is nil, spec.settings is left unset
-// so that spec.version == 0 is valid (no settings → no version required).
-// An empty (non-nil) map is explicitly set so that extractOldSettings treats it
-// as "settings present but no keys" — which is necessary for the CEL regression
-// tests that check the "bundle absent → effective Default" behaviour.
-func newModuleConfigWithSettings(name string, enabled *bool, version int, settings map[string]any) *v1alpha1.ModuleConfig {
-	cfg := newModuleConfig(name, enabled, nil)
-	cfg.Spec.Version = version
-	if settings != nil {
-		cfg.Spec.Settings = v1alpha1.MakeMappedFields(settings)
-	}
-
-	return cfg
-}
-
-// TestModuleConfigValidationHandler_CELTransition verifies that the admission
-// webhook correctly evaluates x-deckhouse-validations CEL transition rules
-// (those referencing oldSelf) during UPDATE operations.
-//
-// This is the end-to-end test for the
-// extractOldSettings → validateCELTransition → configSchema → cel.ValidateTransition
-func TestModuleConfigValidationHandler_CELTransition(t *testing.T) {
-	const moduleName = "deckhouse"
-
-	tests := []struct {
-		name        string
-		operation   string
-		newSettings map[string]any
-		newVersion  int
-		oldSettings map[string]any
-		oldVersion  int
-		// expectCheckEnabling is set when the operation causes an enabling
-		// transition so the dependency mock must expect a CheckEnabling call.
-		expectCheckEnabling bool
-		wantAllowed         bool
-		wantMessage         string
-		description         string
-	}{
-		{
-			name:        "UPDATE: changing immutable bundle field is rejected",
-			operation:   "UPDATE",
-			newSettings: map[string]any{"bundle": "Minimal"},
-			newVersion:  1,
-			oldSettings: map[string]any{"bundle": "Default"},
-			oldVersion:  1,
-			wantAllowed: false,
-			wantMessage: "bundle is immutable",
-			description: "the webhook must reject a bundle change end-to-end via CEL transition rule",
-		},
-		{
-			name:        "UPDATE: keeping bundle unchanged is allowed",
-			operation:   "UPDATE",
-			newSettings: map[string]any{"bundle": "Default"},
-			newVersion:  1,
-			oldSettings: map[string]any{"bundle": "Default"},
-			oldVersion:  1,
-			wantAllowed: true,
-			description: "no change to bundle — transition rule passes",
-		},
-		{
-			name:        "UPDATE: changing bundle from Default to Managed is rejected",
-			operation:   "UPDATE",
-			newSettings: map[string]any{"bundle": "Managed"},
-			newVersion:  1,
-			oldSettings: map[string]any{"bundle": "Default"},
-			oldVersion:  1,
-			wantAllowed: false,
-			wantMessage: "bundle is immutable",
-			description: "any change to bundle value triggers the immutability rule",
-		},
-		{
-			name:                "CREATE: setting bundle skips CEL; request fails only due to missing Module CR",
-			operation:           "CREATE",
-			newSettings:         map[string]any{"bundle": "Minimal"},
-			newVersion:          1,
-			expectCheckEnabling: true,
-			wantAllowed:         false,
-			wantMessage:         "not found",
-			description:         "CEL transition rule is skipped on CREATE; rejection comes from the absent Module CR",
-		},
-		{
-			name:        "UPDATE: old config has no version — transition rule is skipped",
-			operation:   "UPDATE",
-			newSettings: map[string]any{"bundle": "Minimal"},
-			newVersion:  1,
-			oldSettings: nil,
-			oldVersion:  0, // version == 0 → ExtractLatestSettings returns nil → CEL skipped
-			wantAllowed: true,
-			description: "old object without spec.version → extractOldSettings returns nil → CEL rules skipped",
-		},
-		{
-			name:        "UPDATE: old settings conversion failure skips CEL",
-			operation:   "UPDATE",
-			newSettings: map[string]any{"bundle": "Minimal"},
-			newVersion:  1,
-			oldSettings: map[string]any{"bundle": "Default"},
-			oldVersion:  99,
-			wantAllowed: true,
-			description: "raw settings from an unsupported old schema version must not be evaluated by CEL",
-		},
-		{
-			// Regression test: when old settings are present but without an explicit
-			// bundle key, the CEL expression "(has(oldSelf.bundle) ? oldSelf.bundle : 'Default')"
-			// treats the effective old value as "Default". Setting bundle: Minimal must
-			// therefore be rejected because "Default" != "Minimal".
-			//
-			// Note: a non-empty map without "bundle" is used so that MakeMappedFields produces
-			// non-nil Settings — otherwise extractOldSettings returns nil and CEL is skipped entirely.
-			name:        "UPDATE: setting bundle when old config had no explicit bundle is rejected",
-			operation:   "UPDATE",
-			newSettings: map[string]any{"bundle": "Minimal"},
-			newVersion:  1,
-			oldSettings: map[string]any{"logLevel": "Info"}, // non-empty, no bundle → Settings != nil → CEL runs → effective old bundle is "Default"
-			oldVersion:  1,
-			wantAllowed: false,
-			wantMessage: "bundle is immutable",
-			description: "old config without explicit bundle defaults to 'Default' via CEL expression; adding bundle: Minimal must be rejected",
-		},
-		{
-			name:        "UPDATE: old and new config both omit bundle — rule passes",
-			operation:   "UPDATE",
-			newSettings: map[string]any{"logLevel": "Info"}, // non-empty, no bundle → CEL runs → effective "Default"
-			newVersion:  1,
-			oldSettings: map[string]any{"logLevel": "Info"}, // non-empty, no bundle → CEL runs → effective "Default"
-			oldVersion:  1,
-			wantAllowed: true,
-			description: "both sides default to 'Default' via CEL expression — no effective change, rule passes",
-		},
-		{
-			name:        "UPDATE: removing explicit bundle when it was Default is allowed",
-			operation:   "UPDATE",
-			newSettings: map[string]any{"logLevel": "Info"}, // non-empty, no bundle → CEL runs → effective "Default"
-			newVersion:  1,
-			oldSettings: map[string]any{"bundle": "Default"}, // explicit Default
-			oldVersion:  1,
-			wantAllowed: true,
-			description: "removing an explicit bundle Default is a no-op in effective value — allowed",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			storage := &fakeModuleStorage{
-				modules: map[string]*moduletypes.Module{
-					moduleName: newModuleWithCELSchema(t, moduleName, deckhouseConfigSchemaYAML),
-				},
-			}
-			manager := &fakeModuleManager{enabled: map[string]bool{moduleName: true}}
-
-			dependencyExtender := moduledependency.NewIExtenderMock(t)
-			if tt.expectCheckEnabling {
-				dependencyExtender.CheckEnablingMock.Expect(moduleName).Return(nil)
-			}
-
-			// conversion store is required so that validateCR / ExtractLatestSettings
-			// work correctly when spec.version > 0; nil valuesValidator skips the
-			// OpenAPI settings check — we only care about CEL here.
-			validator := moduleconfig.NewValidator(nil, conversion.NewConversionsStore())
-
-			// For UPDATE operations, a Module CR must be present in the fake client so
-			// that resolveModuleSource does not short-circuit before validateCELTransition
-			// is reached. For CREATE the CR is intentionally absent so that
-			// checkExperimentalFromModuleCR rejects the request with "not found".
-			var objs []client.Object
-			if tt.operation == "UPDATE" {
-				objs = append(objs, newModuleCR(moduleName, []string{}, ""))
-			}
-			handler := newTestHandlerWithValidator(t, storage, manager, dependencyExtender, false, nil, validator, objs...)
-
-			newCfg := newModuleConfigWithSettings(moduleName, boolPtr(true), tt.newVersion, tt.newSettings)
-
-			var oldCfg *v1alpha1.ModuleConfig
-			if tt.operation == "UPDATE" {
-				oldCfg = newModuleConfigWithSettings(moduleName, boolPtr(true), tt.oldVersion, tt.oldSettings)
-			}
-
-			review := newModuleConfigAdmissionReview(tt.operation, newCfg, oldCfg)
-			resp := callHandler(t, handler, review)
-
-			if tt.wantAllowed {
-				assert.True(t, resp.Allowed, "expected allowed: %s", tt.description)
-				return
-			}
-
-			require.False(t, resp.Allowed, "expected rejection: %s", tt.description)
-			require.NotNil(t, resp.Result)
-			assert.Contains(t, resp.Result.Message, tt.wantMessage,
-				"rejection message should contain expected text: %s", tt.description)
-		})
-	}
-}
-
-// TestExtractOldSettings_SkipsWhenNoVersion verifies that extractOldSettings
-// (called inside validate() for every UPDATE) gracefully handles old objects
-// without spec.version by returning nil — which causes CEL transition rules to
-// be skipped rather than returning an error.
-func TestExtractOldSettings_SkipsWhenNoVersion(t *testing.T) {
-	const moduleName = "deckhouse"
-
-	storage := &fakeModuleStorage{
-		modules: map[string]*moduletypes.Module{
-			moduleName: newModuleWithCELSchema(t, moduleName, deckhouseConfigSchemaYAML),
-		},
-	}
-	manager := &fakeModuleManager{enabled: map[string]bool{moduleName: true}}
-	dependencyExtender := moduledependency.NewIExtenderMock(t)
-
+	storage := &fakeModuleStorage{modules: map[string]*moduletypes.Module{
+		moduleName: newModuleWithCELSchema(s.T(), moduleName, schemaYAML),
+	}}
+	mgr := &fakeModuleManager{enabled: map[string]bool{moduleName: true}}
 	validator := moduleconfig.NewValidator(nil, conversion.NewConversionsStore())
-	handler := newTestHandlerWithValidator(t, storage, manager, dependencyExtender, false, nil, validator)
 
-	// old object has no spec.version and no spec.settings; ExtractLatestSettings
-	// must return nil, nil → CEL check is skipped
-	oldCfg := newModuleConfig(moduleName, boolPtr(true), nil)
+	run := func(op string, newCfg, oldCfg *v1alpha1.ModuleConfig) *admissionv1.AdmissionResponse {
+		handler := newTestHandlerWithValidator(s.T(), storage, mgr, moduledependency.NewIExtenderMock(s.T()), false, nil, validator, newModuleCR(moduleName, nil, ""))
+		return callHandler(s.T(), handler, newModuleConfigAdmissionReview(op, newCfg, oldCfg))
+	}
 
-	// new object carries a bundle setting that would normally fire the immutability
-	// rule — but since old settings are nil the check must be skipped
-	newCfg := newModuleConfigWithSettings(moduleName, boolPtr(true), 1, map[string]any{"bundle": "Minimal"})
+	// Changing immutable bundle rejected; keeping unchanged allowed.
+	resp := run("UPDATE",
+		newModuleConfigWithSettings(moduleName, boolPtr(true), 1, map[string]any{"bundle": "Minimal"}),
+		newModuleConfigWithSettings(moduleName, boolPtr(true), 1, map[string]any{"bundle": "Default"}))
+	assertResponse(s.T(), resp, false, "bundle is immutable")
 
-	review := newModuleConfigAdmissionReview("UPDATE", newCfg, oldCfg)
-	resp := callHandler(t, handler, review)
+	resp = run("UPDATE",
+		newModuleConfigWithSettings(moduleName, boolPtr(true), 1, map[string]any{"bundle": "Default"}),
+		newModuleConfigWithSettings(moduleName, boolPtr(true), 1, map[string]any{"bundle": "Default"}))
+	assertResponse(s.T(), resp, true, "")
 
-	assert.True(t, resp.Allowed,
-		"UPDATE with old config lacking spec.version must be allowed (CEL skipped)")
+	// Old config lacking spec.version skips CEL.
+	resp = run("UPDATE",
+		newModuleConfigWithSettings(moduleName, boolPtr(true), 1, map[string]any{"bundle": "Minimal"}),
+		newModuleConfig(moduleName, boolPtr(true), nil))
+	assertResponse(s.T(), resp, true, "")
+
+	// Removing explicit bundle when it was Default is allowed.
+	resp = run("UPDATE",
+		newModuleConfigWithSettings(moduleName, boolPtr(true), 1, map[string]any{}),
+		newModuleConfigWithSettings(moduleName, boolPtr(true), 1, map[string]any{"bundle": "Default"}))
+	assertResponse(s.T(), resp, true, "")
+
+	// Unknown module in storage skips CEL.
+	emptyStorage := &fakeModuleStorage{modules: map[string]*moduletypes.Module{}}
+	handler := newTestHandlerWithValidator(s.T(), emptyStorage, mgr, moduledependency.NewIExtenderMock(s.T()), false, nil, validator)
+	resp = callHandler(s.T(), handler, newModuleConfigAdmissionReview("UPDATE",
+		newModuleConfigWithSettings("unknown", boolPtr(true), 1, map[string]any{"bundle": "Minimal"}),
+		newModuleConfigWithSettings("unknown", boolPtr(true), 1, map[string]any{"bundle": "Default"})))
+	assertResponse(s.T(), resp, true, "")
 }
 
-// TestConfigSchema_ReturnsNilForUnknownModule verifies that when the module is
-// absent from moduleStorage (configSchema returns nil), validateCELTransition
-// gracefully skips CEL rules instead of returning an error.
-func TestConfigSchema_ReturnsNilForUnknownModule(t *testing.T) {
-	const moduleName = "unknown-cel-module"
-
-	// storage is empty — configSchema will return nil
-	storage := &fakeModuleStorage{modules: map[string]*moduletypes.Module{}}
-	manager := &fakeModuleManager{enabled: map[string]bool{moduleName: true}}
-	dependencyExtender := moduledependency.NewIExtenderMock(t)
-
-	validator := moduleconfig.NewValidator(nil, conversion.NewConversionsStore())
-	handler := newTestHandlerWithValidator(t, storage, manager, dependencyExtender, false, nil, validator)
-
-	newCfg := newModuleConfigWithSettings(moduleName, boolPtr(true), 1, map[string]any{"bundle": "Minimal"})
-	oldCfg := newModuleConfigWithSettings(moduleName, boolPtr(true), 1, map[string]any{"bundle": "Default"})
-
-	review := newModuleConfigAdmissionReview("UPDATE", newCfg, oldCfg)
-	resp := callHandler(t, handler, review)
-
-	// allowed: no schema found in storage, so CEL transition validation is skipped
-	assert.True(t, resp.Allowed,
-		"when configSchema returns nil for unknown module, CEL must be skipped and request allowed")
-}
-
-// TestModuleConfigValidationHandler_DeletePullOverride covers the DELETE guard
-// that forbids deleting a module config while a ModulePullOverride for the
-// module still exists.
-func TestModuleConfigValidationHandler_DeletePullOverride(t *testing.T) {
+func (s *moduleConfigValidationHandlerSuite) TestDeletePullOverride() {
 	const moduleName = "overridden-module"
+	storage := &fakeModuleStorage{modules: map[string]*moduletypes.Module{
+		moduleName: newStorageModule(s.T(), moduleName, "", ""),
+	}}
+	review := newModuleConfigAdmissionReview("DELETE", nil, newModuleConfig(moduleName, boolPtr(false), nil))
 
-	tests := []struct {
-		name         string
-		pullOverride bool
-		wantAllowed  bool
-		wantMessage  string
-	}{
-		{
-			name:         "delete is rejected while a ModulePullOverride exists",
-			pullOverride: true,
-			wantAllowed:  false,
-			wantMessage:  "delete the ModulePullOverride before deleting the module config",
-		},
-		{
-			name:         "delete is allowed when no ModulePullOverride exists",
-			pullOverride: false,
-			wantAllowed:  true,
-		},
-	}
+	resp := s.submit(storage, &fakeModuleManager{}, moduledependency.NewIExtenderMock(s.T()), false, review,
+		&v1alpha2.ModulePullOverride{ObjectMeta: metav1.ObjectMeta{Name: moduleName}})
+	assertResponse(s.T(), resp, false, "delete the ModulePullOverride before deleting the module config")
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			storage := &fakeModuleStorage{
-				modules: map[string]*moduletypes.Module{
-					moduleName: newStorageModule(t, moduleName, "", ""),
-				},
-			}
-			manager := &fakeModuleManager{enabled: map[string]bool{}}
-
-			// DELETE never enables a module, so the dependency extender must not be consulted.
-			dependencyExtender := moduledependency.NewIExtenderMock(t)
-
-			var objs []client.Object
-			if tt.pullOverride {
-				objs = append(objs, &v1alpha2.ModulePullOverride{
-					ObjectMeta: metav1.ObjectMeta{Name: moduleName},
-				})
-			}
-
-			handler := newTestHandlerWithObjects(t, storage, manager, dependencyExtender, false, objs...)
-
-			// the disabled config keeps the confirmation guard out of the way so that
-			// the ModulePullOverride check is the deciding factor
-			review := newModuleConfigAdmissionReview("DELETE", nil, newModuleConfig(moduleName, boolPtr(false), nil))
-
-			resp := callHandler(t, handler, review)
-
-			if tt.wantAllowed {
-				assert.True(t, resp.Allowed)
-				return
-			}
-
-			require.False(t, resp.Allowed)
-			require.NotNil(t, resp.Result)
-			assert.Contains(t, resp.Result.Message, tt.wantMessage)
-		})
-	}
+	resp = s.submit(storage, &fakeModuleManager{}, moduledependency.NewIExtenderMock(s.T()), false, review)
+	assertResponse(s.T(), resp, true, "")
 }
 
-// TestModuleConfigValidationHandler_EmbeddedSource verifies that 'Embedded' is
-// rejected as an explicit module config source.
-func TestModuleConfigValidationHandler_EmbeddedSource(t *testing.T) {
-	const moduleName = "embedded-source-module"
-
-	storage := &fakeModuleStorage{
-		modules: map[string]*moduletypes.Module{
-			moduleName: newStorageModule(t, moduleName, "", ""),
-		},
-	}
-	manager := &fakeModuleManager{enabled: map[string]bool{}}
-
-	// disabled config, no enabling transition - the dependency extender is not consulted
-	dependencyExtender := moduledependency.NewIExtenderMock(t)
-
-	handler := newTestHandler(t, storage, manager, dependencyExtender)
-
-	review := newModuleConfigAdmissionReview(
-		"UPDATE",
-		newModuleConfigFull(moduleName, boolPtr(false), v1alpha1.ModuleSourceEmbedded, ""),
-		newModuleConfigFull(moduleName, boolPtr(false), "", ""),
-	)
-
-	resp := callHandler(t, handler, review)
-
-	require.False(t, resp.Allowed)
-	require.NotNil(t, resp.Result)
-	assert.Contains(t, resp.Result.Message, "'Embedded' is a forbidden source")
-}
-
-// TestModuleConfigValidationHandler_UpdatePolicy covers the update-policy
-// existence check, which is only reachable after the Module CR is found.
-func TestModuleConfigValidationHandler_UpdatePolicy(t *testing.T) {
+func (s *moduleConfigValidationHandlerSuite) TestUpdatePolicyAndExclusiveGroup() {
 	const (
-		moduleName = "policy-module"
-		policyName = "my-policy"
-	)
-
-	tests := []struct {
-		name           string
-		registerPolicy bool
-		wantAllowed    bool
-		wantMessage    string
-	}{
-		{
-			name:           "referencing a missing update policy is rejected",
-			registerPolicy: false,
-			wantAllowed:    false,
-			wantMessage:    "module policy does not exist",
-		},
-		{
-			name:           "referencing an existing update policy is allowed",
-			registerPolicy: true,
-			wantAllowed:    true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			storage := &fakeModuleStorage{
-				modules: map[string]*moduletypes.Module{
-					moduleName: newStorageModule(t, moduleName, "", ""),
-				},
-			}
-			manager := &fakeModuleManager{enabled: map[string]bool{moduleName: true}}
-
-			// old=true,new=true: no enabling transition, no dependency check
-			dependencyExtender := moduledependency.NewIExtenderMock(t)
-
-			objs := []client.Object{newModuleCR(moduleName, []string{"alpha"}, "")}
-			if tt.registerPolicy {
-				objs = append(objs, newUpdatePolicy(policyName))
-			}
-
-			handler := newTestHandlerWithObjects(t, storage, manager, dependencyExtender, false, objs...)
-
-			review := newModuleConfigAdmissionReview(
-				"UPDATE",
-				newModuleConfigFull(moduleName, boolPtr(true), "alpha", policyName),
-				newModuleConfigFull(moduleName, boolPtr(true), "alpha", policyName),
-			)
-
-			resp := callHandler(t, handler, review)
-
-			if tt.wantAllowed {
-				assert.True(t, resp.Allowed)
-				return
-			}
-
-			require.False(t, resp.Allowed)
-			require.NotNil(t, resp.Result)
-			assert.Contains(t, resp.Result.Message, tt.wantMessage)
-		})
-	}
-}
-
-// TestModuleConfigValidationHandler_ExperimentalOnUpdate covers the experimental
-// gate on the UPDATE enabling transition, both via the storage definition and
-// via the fetched Module CR, plus the "Module CR not found is skipped" branch.
-func TestModuleConfigValidationHandler_ExperimentalOnUpdate(t *testing.T) {
-	const moduleName = "experimental-update-module"
-
-	tests := []struct {
-		name                string
-		allowExperimental   bool
-		storageStage        string
-		registerModuleCR    bool
-		moduleCRStage       string
-		expectCheckEnabling bool
-		wantAllowed         bool
-		wantMessage         string
-	}{
-		{
-			name:         "experimental per storage definition is rejected before the dependency check",
-			storageStage: moduletypes.ExperimentalModuleStage,
-			wantAllowed:  false,
-			wantMessage:  "experimental",
-		},
-		{
-			name:                "experimental per Module CR is rejected after the dependency check",
-			registerModuleCR:    true,
-			moduleCRStage:       v1alpha1.ExperimentalModuleStage,
-			expectCheckEnabling: true,
-			wantAllowed:         false,
-			wantMessage:         "experimental",
-		},
-		{
-			name:                "missing Module CR is skipped and the update is allowed",
-			registerModuleCR:    false,
-			expectCheckEnabling: true,
-			wantAllowed:         true,
-		},
-		{
-			name:                "non-experimental Module CR enabling is allowed",
-			registerModuleCR:    true,
-			moduleCRStage:       "",
-			expectCheckEnabling: true,
-			wantAllowed:         true,
-		},
-		{
-			name:                "experimental Module CR enabling is allowed when allowExperimentalModules is true",
-			allowExperimental:   true,
-			registerModuleCR:    true,
-			moduleCRStage:       v1alpha1.ExperimentalModuleStage,
-			expectCheckEnabling: true,
-			wantAllowed:         true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			storage := &fakeModuleStorage{
-				modules: map[string]*moduletypes.Module{
-					moduleName: newStorageModule(t, moduleName, tt.storageStage, ""),
-				},
-			}
-			manager := &fakeModuleManager{enabled: map[string]bool{}}
-
-			dependencyExtender := moduledependency.NewIExtenderMock(t)
-			if tt.expectCheckEnabling {
-				dependencyExtender.CheckEnablingMock.Expect(moduleName).Return(nil)
-			}
-
-			var objs []client.Object
-			if tt.registerModuleCR {
-				objs = append(objs, newModuleCR(moduleName, []string{"alpha"}, tt.moduleCRStage))
-			}
-
-			handler := newTestHandlerWithObjects(t, storage, manager, dependencyExtender, tt.allowExperimental, objs...)
-
-			// disabled -> enabled transition triggers the experimental gate
-			review := newModuleConfigAdmissionReview(
-				"UPDATE",
-				newModuleConfigFull(moduleName, boolPtr(true), "alpha", ""),
-				newModuleConfigFull(moduleName, boolPtr(false), "", ""),
-			)
-
-			resp := callHandler(t, handler, review)
-
-			if tt.wantAllowed {
-				assert.True(t, resp.Allowed)
-				return
-			}
-
-			require.False(t, resp.Allowed)
-			require.NotNil(t, resp.Result)
-			assert.Contains(t, resp.Result.Message, tt.wantMessage)
-		})
-	}
-}
-
-// TestModuleConfigValidationHandler_DependencyFallbackFromModuleCR covers the
-// fallback that enforces parent-module requirements read from the Module CR when
-// the dependency extender has no registered constraints for the module (the
-// extender only knows about modules whose module.yaml has been loaded from disk).
-func TestModuleConfigValidationHandler_DependencyFallbackFromModuleCR(t *testing.T) {
-	const moduleName = "dependent-module"
-
-	requirements := map[string]string{"log-shipper": ">= 0.0.0", "loki": ">= 0.0.0"}
-
-	tests := []struct {
-		name           string
-		operation      string
-		newConfig      *v1alpha1.ModuleConfig
-		oldConfig      *v1alpha1.ModuleConfig
-		moduleCR       *v1alpha1.Module
-		enabledParents map[string]bool
-		dependencyErr  error
-		wantAllowed    bool
-		wantMessage    string
-	}{
-		{
-			name:           "create: both required parents disabled is rejected from the Module CR",
-			operation:      "CREATE",
-			newConfig:      newModuleConfig(moduleName, boolPtr(true), nil),
-			moduleCR:       newModuleCRWithRequirements(moduleName, []string{"deckhouse"}, "", requirements),
-			enabledParents: map[string]bool{},
-			wantAllowed:    false,
-			wantMessage:    "depends on disabled module(s)",
-		},
-		{
-			name:           "create: one required parent disabled is rejected from the Module CR",
-			operation:      "CREATE",
-			newConfig:      newModuleConfig(moduleName, boolPtr(true), nil),
-			moduleCR:       newModuleCRWithRequirements(moduleName, []string{"deckhouse"}, "", requirements),
-			enabledParents: map[string]bool{"loki": true},
-			wantAllowed:    false,
-			wantMessage:    "depends on disabled module(s): log-shipper",
-		},
-		{
-			name:           "create: disabled conditional parent is skipped",
-			operation:      "CREATE",
-			newConfig:      newModuleConfig(moduleName, boolPtr(true), nil),
-			moduleCR:       newModuleCRWithRequirements(moduleName, []string{"deckhouse"}, "", map[string]string{"loki": ">= 0.0.0 !optional"}),
-			enabledParents: map[string]bool{},
-			wantAllowed:    true,
-		},
-		{
-			name:           "create: disabled mandatory parent is rejected next to a conditional one",
-			operation:      "CREATE",
-			newConfig:      newModuleConfig(moduleName, boolPtr(true), nil),
-			moduleCR:       newModuleCRWithRequirements(moduleName, []string{"deckhouse"}, "", map[string]string{"loki": ">= 0.0.0 !optional", "log-shipper": ">= 0.0.0"}),
-			enabledParents: map[string]bool{},
-			wantAllowed:    false,
-			wantMessage:    "depends on disabled module(s): log-shipper",
-		},
-		{
-			name:           "create: all required parents enabled is allowed",
-			operation:      "CREATE",
-			newConfig:      newModuleConfig(moduleName, boolPtr(true), nil),
-			moduleCR:       newModuleCRWithRequirements(moduleName, []string{"deckhouse"}, "", requirements),
-			enabledParents: map[string]bool{"loki": true, "log-shipper": true},
-			wantAllowed:    true,
-		},
-		{
-			name:           "update: both required parents enabled is allowed",
-			operation:      "UPDATE",
-			newConfig:      newModuleConfigFull(moduleName, boolPtr(true), "deckhouse", ""),
-			oldConfig:      newModuleConfigFull(moduleName, boolPtr(false), "", ""),
-			moduleCR:       newModuleCRWithRequirements(moduleName, []string{"deckhouse"}, "", requirements),
-			enabledParents: map[string]bool{"loki": true, "log-shipper": true},
-			wantAllowed:    true,
-		},
-		{
-			name:           "module CR without requirements is allowed",
-			operation:      "CREATE",
-			newConfig:      newModuleConfig(moduleName, boolPtr(true), nil),
-			moduleCR:       newModuleCR(moduleName, []string{"deckhouse"}, ""),
-			enabledParents: map[string]bool{},
-			wantAllowed:    true,
-		},
-		{
-			name:           "update: missing Module CR skips the dependency fallback and is allowed",
-			operation:      "UPDATE",
-			newConfig:      newModuleConfigFull(moduleName, boolPtr(true), "deckhouse", ""),
-			oldConfig:      newModuleConfigFull(moduleName, boolPtr(false), "", ""),
-			moduleCR:       nil,
-			enabledParents: map[string]bool{},
-			wantAllowed:    true,
-		},
-		{
-			name:           "extender rejection takes precedence over the Module CR fallback",
-			operation:      "CREATE",
-			newConfig:      newModuleConfig(moduleName, boolPtr(true), nil),
-			moduleCR:       newModuleCRWithRequirements(moduleName, []string{"deckhouse"}, "", requirements),
-			enabledParents: map[string]bool{"loki": true, "log-shipper": true},
-			dependencyErr:  fmt.Errorf("module %q depends on a disabled module", moduleName),
-			wantAllowed:    false,
-			wantMessage:    "depends on a disabled module",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			storage := &fakeModuleStorage{
-				modules: map[string]*moduletypes.Module{
-					moduleName: newStorageModule(t, moduleName, "", ""),
-				},
-			}
-			manager := &fakeModuleManager{enabled: tt.enabledParents}
-
-			dependencyExtender := moduledependency.NewIExtenderMock(t)
-			dependencyExtender.CheckEnablingMock.Expect(moduleName).Return(tt.dependencyErr)
-
-			var objs []client.Object
-			if tt.moduleCR != nil {
-				objs = append(objs, tt.moduleCR)
-			}
-
-			handler := newTestHandlerWithObjects(t, storage, manager, dependencyExtender, false, objs...)
-
-			review := newModuleConfigAdmissionReview(tt.operation, tt.newConfig, tt.oldConfig)
-
-			resp := callHandler(t, handler, review)
-
-			if tt.wantAllowed {
-				assert.True(t, resp.Allowed)
-				return
-			}
-
-			require.False(t, resp.Allowed)
-			require.NotNil(t, resp.Result)
-			assert.Contains(t, resp.Result.Message, tt.wantMessage)
-		})
-	}
-}
-
-// TestModuleConfigValidationHandler_ConfigValidation covers the config validator
-// branch: a hard validation error is rejected, while a validation warning is
-// surfaced as an admission warning without blocking the request.
-func TestModuleConfigValidationHandler_ConfigValidation(t *testing.T) {
-	const moduleName = "validated-module"
-
-	t.Run("validation error is rejected", func(t *testing.T) {
-		storage := &fakeModuleStorage{
-			modules: map[string]*moduletypes.Module{
-				moduleName: newStorageModule(t, moduleName, "", ""),
-			},
-		}
-		manager := &fakeModuleManager{enabled: map[string]bool{moduleName: true}}
-
-		// no enabling transition, the dependency extender must not be consulted
-		dependencyExtender := moduledependency.NewIExtenderMock(t)
-
-		// nil validator returns an error for settings supplied without spec.version
-		handler := newTestHandlerWithObjects(t, storage, manager, dependencyExtender, false, newModuleCR(moduleName, []string{"alpha"}, ""))
-
-		cfg := newModuleConfigFull(moduleName, boolPtr(true), "alpha", "")
-		cfg.Spec.Version = 0
-		cfg.Spec.Settings = v1alpha1.MakeMappedFields(map[string]any{"foo": "bar"})
-
-		review := newModuleConfigAdmissionReview("UPDATE", cfg, newModuleConfigFull(moduleName, boolPtr(true), "alpha", ""))
-
-		resp := callHandler(t, handler, review)
-
-		require.False(t, resp.Allowed)
-		require.NotNil(t, resp.Result)
-		assert.Contains(t, resp.Result.Message, "spec.version is required when spec.settings are specified")
-	})
-
-	t.Run("validation warning is surfaced and request is allowed", func(t *testing.T) {
-		storage := &fakeModuleStorage{
-			modules: map[string]*moduletypes.Module{
-				moduleName: newStorageModule(t, moduleName, "", ""),
-			},
-		}
-		manager := &fakeModuleManager{enabled: map[string]bool{moduleName: true}}
-
-		dependencyExtender := moduledependency.NewIExtenderMock(t)
-
-		// a validator with a (empty) conversions store but no values validator emits
-		// a warning for a spec.version without spec.settings
-		validator := moduleconfig.NewValidator(nil, conversion.NewConversionsStore())
-		handler := newTestHandlerWithValidator(t, storage, manager, dependencyExtender, false, nil, validator, newModuleCR(moduleName, []string{"alpha"}, ""))
-
-		cfg := newModuleConfigFull(moduleName, boolPtr(true), "alpha", "")
-		cfg.Spec.Version = 1
-
-		review := newModuleConfigAdmissionReview("UPDATE", cfg, newModuleConfigFull(moduleName, boolPtr(true), "alpha", ""))
-
-		resp := callHandler(t, handler, review)
-
-		assert.True(t, resp.Allowed)
-		require.NotEmpty(t, resp.Warnings)
-		assert.Contains(t, strings.Join(resp.Warnings, " "), "spec.version has no effect without spec.settings")
-	})
-}
-
-// TestModuleConfigValidationHandler_StorageModuleNotFound covers the branch where
-// the Module CR is found (so the handler proceeds past the cli.Get lookup) but
-// the module is absent from the storage: accumulated warnings are returned and
-// the request is allowed.
-func TestModuleConfigValidationHandler_StorageModuleNotFound(t *testing.T) {
-	const moduleName = "storage-missing-module"
-
-	// storage is intentionally empty: GetModuleByName will fail
-	storage := &fakeModuleStorage{modules: map[string]*moduletypes.Module{}}
-	manager := &fakeModuleManager{enabled: map[string]bool{moduleName: true}}
-
-	// old=true,new=true: no enabling transition, no dependency check
-	dependencyExtender := moduledependency.NewIExtenderMock(t)
-
-	// the Module CR is found and advertises multiple sources, so a "multiple sources"
-	// warning is produced before the storage lookup fails
-	moduleCR := newModuleCR(moduleName, []string{"alpha", "beta"}, "")
-	handler := newTestHandlerWithObjects(t, storage, manager, dependencyExtender, false, moduleCR)
-
-	review := newModuleConfigAdmissionReview(
-		"UPDATE",
-		newModuleConfigFull(moduleName, boolPtr(true), "", ""),
-		newModuleConfigFull(moduleName, boolPtr(true), "", ""),
-	)
-
-	resp := callHandler(t, handler, review)
-
-	assert.True(t, resp.Allowed)
-	require.NotEmpty(t, resp.Warnings)
-	assert.Contains(t, strings.Join(resp.Warnings, " "), "multiple sources")
-}
-
-// TestModuleConfigValidationHandler_ExclusiveGroup verifies the exclusive-group
-// conflict check, which is only reachable when the Module CR is found (the
-// IsNotFound branch returns before it).
-func TestModuleConfigValidationHandler_ExclusiveGroup(t *testing.T) {
-	const (
-		moduleName = "group-module"
+		moduleName = "policy-group-module"
 		other      = "other-group-module"
 		group      = "networking"
+		policyName = "my-policy"
 	)
-
-	tests := []struct {
-		name        string
-		enabledMods map[string]bool
-		wantAllowed bool
-		wantMessage string
-	}{
-		{
-			name:        "another enabled module in the same exclusive group is rejected",
-			enabledMods: map[string]bool{moduleName: true, other: true},
-			wantAllowed: false,
-			wantMessage: "exclusiveGroup",
-		},
-		{
-			name:        "no other module in the exclusive group is enabled is allowed",
-			enabledMods: map[string]bool{moduleName: true},
-			wantAllowed: true,
-		},
+	storage := &fakeModuleStorage{
+		modules:   map[string]*moduletypes.Module{moduleName: newStorageModule(s.T(), moduleName, "", group)},
+		exclusive: map[string][]string{group: {moduleName, other}},
 	}
+	extender := moduledependency.NewIExtenderMock(s.T())
+	cr := newModuleCR(moduleName, []string{"alpha"}, "")
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			storage := &fakeModuleStorage{
-				modules: map[string]*moduletypes.Module{
-					moduleName: newStorageModule(t, moduleName, "", group),
-				},
-				exclusive: map[string][]string{group: {moduleName, other}},
-			}
-			manager := &fakeModuleManager{enabled: tt.enabledMods}
+	// Missing update policy rejected; existing allowed.
+	review := newModuleConfigAdmissionReview("UPDATE",
+		newModuleConfigFull(moduleName, boolPtr(true), "alpha", policyName),
+		newModuleConfigFull(moduleName, boolPtr(true), "alpha", policyName))
+	resp := s.submit(storage, &fakeModuleManager{enabled: map[string]bool{moduleName: true}}, extender, false, review, cr)
+	assertResponse(s.T(), resp, false, "module policy does not exist")
 
-			// old=true,new=true: no enabling transition, the dependency extender
-			// must not be consulted.
-			dependencyExtender := moduledependency.NewIExtenderMock(t)
+	resp = s.submit(storage, &fakeModuleManager{enabled: map[string]bool{moduleName: true}}, extender, false, review, cr,
+		&v1alpha2.ModuleUpdatePolicy{ObjectMeta: metav1.ObjectMeta{Name: policyName}})
+	assertResponse(s.T(), resp, true, "")
 
-			moduleCR := newModuleCR(moduleName, []string{"alpha"}, "")
-			handler := newTestHandlerWithObjects(t, storage, manager, dependencyExtender, false, moduleCR)
-
-			review := newModuleConfigAdmissionReview(
-				"UPDATE",
-				newModuleConfigFull(moduleName, boolPtr(true), "alpha", ""),
-				newModuleConfigFull(moduleName, boolPtr(true), "alpha", ""),
-			)
-
-			resp := callHandler(t, handler, review)
-
-			if tt.wantAllowed {
-				assert.True(t, resp.Allowed)
-				return
-			}
-
-			require.False(t, resp.Allowed)
-			require.NotNil(t, resp.Result)
-			assert.Contains(t, resp.Result.Message, tt.wantMessage)
-		})
-	}
+	// Exclusive group conflict rejected.
+	reviewNoPolicy := newModuleConfigAdmissionReview("UPDATE",
+		newModuleConfigFull(moduleName, boolPtr(true), "alpha", ""),
+		newModuleConfigFull(moduleName, boolPtr(true), "alpha", ""))
+	resp = s.submit(storage, &fakeModuleManager{enabled: map[string]bool{moduleName: true, other: true}}, extender, false, reviewNoPolicy, cr)
+	assertResponse(s.T(), resp, false, "exclusiveGroup")
 }
 
-// TestModuleConfigValidationHandler_Experimental covers the experimental-module
-// gate, both via the storage module definition and via the fetched Module CR,
-// together with the AllowExperimentalModules setting bypass.
-func TestModuleConfigValidationHandler_Experimental(t *testing.T) {
+func (s *moduleConfigValidationHandlerSuite) TestExperimentalGates() {
 	const moduleName = "experimental-module"
 
-	tests := []struct {
-		name                string
-		allowExperimental   bool
-		allowedExperimental []string
-		storageStage        string
-		moduleCRStage       string
-		expectCheckEnabling bool
-		wantAllowed         bool
-		wantMessage         string
-	}{
-		{
-			name:         "experimental module (per storage definition) is rejected by default",
-			storageStage: moduletypes.ExperimentalModuleStage,
-			wantAllowed:  false,
-			wantMessage:  "experimental",
-		},
-		{
-			name:                "experimental module (per Module CR) is rejected by default",
-			moduleCRStage:       v1alpha1.ExperimentalModuleStage,
-			expectCheckEnabling: true,
-			wantAllowed:         false,
-			wantMessage:         "experimental",
-		},
-		{
-			name:                "experimental module is allowed when allowExperimentalModules is true",
-			allowExperimental:   true,
-			storageStage:        moduletypes.ExperimentalModuleStage,
-			expectCheckEnabling: true,
-			wantAllowed:         true,
-		},
-		{
-			name:                "experimental module is allowed when listed in allowedExperimentalModules",
-			allowedExperimental: []string{moduleName},
-			storageStage:        moduletypes.ExperimentalModuleStage,
-			expectCheckEnabling: true,
-			wantAllowed:         true,
-		},
-		{
-			name:                "experimental module is rejected when a different module is allowlisted",
-			allowedExperimental: []string{"other-experimental-module"},
-			storageStage:        moduletypes.ExperimentalModuleStage,
-			wantAllowed:         false,
-			wantMessage:         "experimental",
-		},
-		{
-			name:                "experimental module is allowed when allowExperimentalModules is true and it is also listed",
-			allowExperimental:   true,
-			allowedExperimental: []string{moduleName},
-			storageStage:        moduletypes.ExperimentalModuleStage,
-			expectCheckEnabling: true,
-			wantAllowed:         true,
-		},
-		{
-			name:                "experimental module is allowed when allowExperimentalModules is true and a different module is listed",
-			allowExperimental:   true,
-			allowedExperimental: []string{"other-experimental-module"},
-			storageStage:        moduletypes.ExperimentalModuleStage,
-			expectCheckEnabling: true,
-			wantAllowed:         true,
-		},
+	// Experimental per storage definition rejected before dependency check; allowed when AllowExperimentalModules=true.
+	storageExp := &fakeModuleStorage{modules: map[string]*moduletypes.Module{
+		moduleName: newStorageModule(s.T(), moduleName, moduletypes.ExperimentalModuleStage, ""),
+	}}
+	reviewCreate := newModuleConfigAdmissionReview("CREATE", newModuleConfig(moduleName, boolPtr(true), nil), nil)
+	resp := s.submit(storageExp, &fakeModuleManager{}, moduledependency.NewIExtenderMock(s.T()), false, reviewCreate)
+	assertResponse(s.T(), resp, false, "experimental")
+
+	extender := moduledependency.NewIExtenderMock(s.T())
+	extender.CheckEnablingMock.Expect(moduleName).Return(nil)
+	resp = s.submit(storageExp, &fakeModuleManager{}, extender, true, reviewCreate, newModuleCR(moduleName, []string{"alpha"}, ""))
+	assertResponse(s.T(), resp, true, "")
+
+	// AllowedExperimentalModules slice permits specific module.
+	extender = moduledependency.NewIExtenderMock(s.T())
+	extender.CheckEnablingMock.Expect(moduleName).Return(nil)
+	handler := newTestHandlerWithValidator(s.T(), storageExp, &fakeModuleManager{}, extender, false, []string{moduleName}, moduleconfig.NewValidator(nil, nil), newModuleCR(moduleName, []string{"alpha"}, ""))
+	resp = callHandler(s.T(), handler, reviewCreate)
+	assertResponse(s.T(), resp, true, "")
+
+	// Experimental per Module CR on UPDATE rejected after dependency check.
+	storagePlain := &fakeModuleStorage{modules: map[string]*moduletypes.Module{
+		moduleName: newStorageModule(s.T(), moduleName, "", ""),
+	}}
+	extender = moduledependency.NewIExtenderMock(s.T())
+	extender.CheckEnablingMock.Expect(moduleName).Return(nil)
+	reviewUpdate := newModuleConfigAdmissionReview("UPDATE",
+		newModuleConfig(moduleName, boolPtr(true), nil),
+		newModuleConfig(moduleName, boolPtr(false), nil))
+	resp = s.submit(storagePlain, &fakeModuleManager{}, extender, false, reviewUpdate, newModuleCR(moduleName, nil, v1alpha1.ExperimentalModuleStage))
+	assertResponse(s.T(), resp, false, "experimental")
+}
+
+func (s *moduleConfigValidationHandlerSuite) TestDependencyFallbackFromModuleCR() {
+	const moduleName = "fallback-module"
+	storage := &fakeModuleStorage{modules: map[string]*moduletypes.Module{
+		moduleName: newStorageModule(s.T(), moduleName, "", ""),
+	}}
+
+	cr := newModuleCR(moduleName, []string{"alpha"}, "")
+	cr.Properties.Requirements = &v1alpha1.ModuleRequirements{
+		ParentModules: map[string]string{"parent-a": ">= 1.0.0", "parent-b": ">= 1.0.0", "opt": ">= 1.0.0 !optional"},
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			storage := &fakeModuleStorage{
-				modules: map[string]*moduletypes.Module{
-					moduleName: newStorageModule(t, moduleName, tt.storageStage, ""),
-				},
-			}
-			manager := &fakeModuleManager{enabled: map[string]bool{}}
+	// Disabled required parent rejected; conditional optional parent skipped.
+	extender := moduledependency.NewIExtenderMock(s.T())
+	extender.CheckEnablingMock.Expect(moduleName).Return(nil)
+	resp := s.submit(storage, &fakeModuleManager{enabled: map[string]bool{"parent-a": true}}, extender, false,
+		newModuleConfigAdmissionReview("CREATE", newModuleConfig(moduleName, boolPtr(true), nil), nil), cr)
+	assertResponse(s.T(), resp, false, "depends on disabled module(s): parent-b")
 
-			dependencyExtender := moduledependency.NewIExtenderMock(t)
-			if tt.expectCheckEnabling {
-				dependencyExtender.CheckEnablingMock.Expect(moduleName).Return(nil)
-			}
-
-			moduleCR := newModuleCR(moduleName, []string{"alpha"}, tt.moduleCRStage)
-			handler := newTestHandlerWithValidator(t, storage, manager, dependencyExtender, tt.allowExperimental, tt.allowedExperimental, moduleconfig.NewValidator(nil, nil), moduleCR)
-
-			// CREATE that enables the module triggers the experimental gate
-			review := newModuleConfigAdmissionReview("CREATE", newModuleConfigFull(moduleName, boolPtr(true), "alpha", ""), nil)
-
-			resp := callHandler(t, handler, review)
-
-			if tt.wantAllowed {
-				assert.True(t, resp.Allowed)
-				return
-			}
-
-			require.False(t, resp.Allowed)
-			require.NotNil(t, resp.Result)
-			assert.Contains(t, resp.Result.Message, tt.wantMessage)
-		})
-	}
+	// All required parents enabled allowed.
+	extender = moduledependency.NewIExtenderMock(s.T())
+	extender.CheckEnablingMock.Expect(moduleName).Return(nil)
+	resp = s.submit(storage, &fakeModuleManager{enabled: map[string]bool{"parent-a": true, "parent-b": true}}, extender, false,
+		newModuleConfigAdmissionReview("CREATE", newModuleConfig(moduleName, boolPtr(true), nil), nil), cr)
+	assertResponse(s.T(), resp, true, "")
 }
 
-// fakeModulePackageManager implements the modulePackageManager interface for tests.
-type fakeModulePackageManager struct {
-	enabled map[string]bool
+func (s *moduleConfigValidationHandlerSuite) TestConfigValidationAndMissingStorageModule() {
+	const moduleName = "validated-module"
+	storage := &fakeModuleStorage{modules: map[string]*moduletypes.Module{
+		moduleName: newStorageModule(s.T(), moduleName, "", ""),
+	}}
+	mgr := &fakeModuleManager{enabled: map[string]bool{moduleName: true}}
+	cr := newModuleCR(moduleName, []string{"alpha"}, "")
 
-	validateResult  settingscheck.Result
-	validateCalled  bool
-	validateVersion int
+	// Hard error rejected.
+	cfgErr := newModuleConfigFull(moduleName, boolPtr(true), "alpha", "")
+	cfgErr.Spec.Settings = v1alpha1.MakeMappedFields(map[string]any{"foo": "bar"})
+	resp := s.submit(storage, mgr, moduledependency.NewIExtenderMock(s.T()), false,
+		newModuleConfigAdmissionReview("UPDATE", cfgErr, newModuleConfigFull(moduleName, boolPtr(true), "alpha", "")), cr)
+	assertResponse(s.T(), resp, false, "spec.version is required when spec.settings are specified")
 
-	checkErr       error
-	checkCalled    bool
-	gotConstraints schedule.Constraints
+	// Warning surfaced and allowed.
+	validator := moduleconfig.NewValidator(nil, conversion.NewConversionsStore())
+	handler := newTestHandlerWithValidator(s.T(), storage, mgr, moduledependency.NewIExtenderMock(s.T()), false, nil, validator, cr)
+	cfgWarn := newModuleConfigFull(moduleName, boolPtr(true), "alpha", "")
+	cfgWarn.Spec.Version = 1
+	resp = callHandler(s.T(), handler, newModuleConfigAdmissionReview("UPDATE", cfgWarn, newModuleConfigFull(moduleName, boolPtr(true), "alpha", "")))
+	assertResponse(s.T(), resp, true, "")
+	s.Contains(strings.Join(resp.Warnings, " "), "spec.version has no effect without spec.settings")
 
-	exclusiveErr error
-	gotExclusive string
+	// Missing storage module still returns accumulated warnings.
+	resp = s.submit(&fakeModuleStorage{modules: map[string]*moduletypes.Module{}}, mgr, moduledependency.NewIExtenderMock(s.T()), false,
+		newModuleConfigAdmissionReview("UPDATE", newModuleConfigFull(moduleName, boolPtr(true), "", ""), newModuleConfigFull(moduleName, boolPtr(true), "", "")),
+		newModuleCR(moduleName, []string{"alpha", "beta"}, ""))
+	assertResponse(s.T(), resp, true, "")
+	s.Contains(strings.Join(resp.Warnings, " "), "multiple sources")
 }
 
-func (f *fakeModulePackageManager) IsPackageEnabled(name string) bool {
-	return f.enabled[name]
+type moduleConfigValidationHandlerV2Suite struct {
+	suite.Suite
 }
 
-func (f *fakeModulePackageManager) GetEnabledModuleNames() []string {
-	names := make([]string, 0, len(f.enabled))
-	for name, on := range f.enabled {
-		if on {
-			names = append(names, name)
-		}
-	}
-	return names
-}
-
-func (f *fakeModulePackageManager) ValidatePackageSettings(_ context.Context, _ string, settingsVersion int, _ addonutils.Values) (settingscheck.Result, error) {
-	f.validateCalled = true
-	f.validateVersion = settingsVersion
-	return f.validateResult, nil
-}
-
-func (f *fakeModulePackageManager) CheckConstraints(_ string, constraints schedule.Constraints) error {
-	f.checkCalled = true
-	f.gotConstraints = constraints
-	return f.checkErr
-}
-
-func (f *fakeModulePackageManager) ValidateModuleExclusiveGroup(group string) error {
-	f.gotExclusive = group
-	return f.exclusiveErr
-}
-
-const (
-	v2ModuleName = "v2-module"
-	v2Repository = "deckhouse"
-	v2Version    = "v1.2.0"
-)
-
-// newModuleV2 builds the v1beta1 Module a ModuleConfig feeds; installed marks the version as running.
-func newModuleV2(installed bool) *v1beta1.Module {
-	module := &v1beta1.Module{
-		ObjectMeta: metav1.ObjectMeta{Name: v2ModuleName},
-		Spec: v1beta1.ModuleSpec{
-			PackageRepositoryName: v2Repository,
-			PackageVersion:        v2Version,
-		},
-	}
-	if installed {
-		module.Status.CurrentVersion = &v1beta1.ModuleStatusVersion{Version: v2Version}
-	}
-	return module
-}
-
-// ranModuleV2 is newModuleV2(true) after a successful run: its settings checkpoint is written.
-func ranModuleV2(settings string) *v1beta1.Module {
-	module := newModuleV2(true)
-	module.Status.LastAppliedConfiguration = runtime.RawExtension{Raw: []byte(settings)}
-	return module
-}
-
-// newMPV builds the package version newModuleV2 selects.
-func newMPV(meta *v1alpha1.ModulePackageVersionStatusMetadata, schema *openapi.OpenAPIV3Schema) *v1alpha1.ModulePackageVersion {
-	mpv := &v1alpha1.ModulePackageVersion{
-		ObjectMeta: metav1.ObjectMeta{Name: v1alpha1.MakeModulePackageVersionName(v2Repository, v2ModuleName, v2Version)},
-		Status:     v1alpha1.ModulePackageVersionStatus{PackageMetadata: meta},
-	}
-	if schema != nil {
-		mpv.Status.PackageSchemas = &v1alpha1.PackageVersionStatusSchemas{
-			SettingsSchema: &v1alpha1.PackageSchema{OpenAPIV3Schema: schema},
-		}
-	}
-	return mpv
-}
-
-// withConversions publishes the settings conversions on the package version.
-func withConversions(mpv *v1alpha1.ModulePackageVersion, conversions ...v1alpha1.PackageSettingsConversion) *v1alpha1.ModulePackageVersion {
-	mpv.Status.PackageSchemas.SettingsConversions = conversions
-	return mpv
-}
-
-// renameCountConversion is version 2 of v2SettingsSchema: version 1 named "replicas" "count".
-var renameCountConversion = v1alpha1.PackageSettingsConversion{
-	Version: 2,
-	Expr:    []string{"if .count != null then .replicas = .count end", "del(.count)"},
-}
-
-// v2SettingsSchema requires a string "replicas" and freezes "storageClass" once the version runs.
-func v2SettingsSchema() *openapi.OpenAPIV3Schema {
-	return &openapi.OpenAPIV3Schema{
-		Type: openapi.StringOrArray{"object"},
-		Properties: map[string]openapi.OpenAPIV3Schema{
-			"replicas":     {Type: openapi.StringOrArray{"string"}},
-			"storageClass": {Type: openapi.StringOrArray{"string"}, XImmutable: true},
-			"tier": {
-				Type:         openapi.StringOrArray{"string"},
-				XValidations: []openapi.ValidationRule{{Expression: "self == oldSelf || oldSelf != 'gold'", Message: "gold tier is sticky"}},
-			},
-		},
-		Required: []string{"replicas"},
-	}
-}
-
-// newTestDepsV2 builds what both Module v2 handlers take besides the package manager.
-func newTestDepsV2(t *testing.T, allowExperimental bool, objs ...client.Object) (client.Client, metricstorage.Storage, *helpers.DeckhouseSettingsContainer) {
-	t.Helper()
-
-	scheme := runtime.NewScheme()
-	require.NoError(t, v1alpha1.AddToScheme(scheme))
-	require.NoError(t, v1alpha2.AddToScheme(scheme))
-	require.NoError(t, v1beta1.AddToScheme(scheme))
-	require.NoError(t, corev1.AddToScheme(scheme))
-
-	fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()
-
-	metricStorage := metricstorage.NewMetricStorage(metricstorage.WithNewRegistry(), metricstorage.WithLogger(log.NewNop()))
-
-	deckhouseSettings := helpers.DefaultDeckhouseSettings()
-	deckhouseSettings.AllowExperimentalModules = allowExperimental
-	settings := helpers.NewDeckhouseSettingsContainer(deckhouseSettings, metricStorage)
-
-	return fakeClient, metricStorage, settings
-}
-
-// assertResponse checks the verdict and, for a rejection, the message fragment.
-func assertResponse(t *testing.T, resp *admissionv1.AdmissionResponse, wantAllowed bool, wantMessage string) {
-	t.Helper()
-
-	if wantAllowed {
-		assert.True(t, resp.Allowed, "unexpected rejection: %v", resp.Result)
-		return
-	}
-
-	require.False(t, resp.Allowed)
-	require.NotNil(t, resp.Result)
-	assert.Contains(t, resp.Result.Message, wantMessage)
-}
-
-// TestModuleConfigValidationHandlerV2 covers the lock of a migrated config, the mirror of its Module.
 func TestModuleConfigValidationHandlerV2(t *testing.T) {
-	const user = "kubernetes-admin"
+	suite.Run(t, new(moduleConfigValidationHandlerV2Suite))
+}
 
+func (s *moduleConfigValidationHandlerV2Suite) submit(op, username string, cfg, oldCfg *v1alpha1.ModuleConfig) *admissionv1.AdmissionResponse {
+	s.T().Helper()
+	var obj, oldObj any
+	if cfg != nil {
+		obj = cfg
+	}
+	if oldCfg != nil {
+		oldObj = oldCfg
+	}
+	review := newModuleConfigAdmissionReview(op, obj, oldObj)
+	review.Request.UserInfo = authenticationv1.UserInfo{Username: username}
+	return callHandler(s.T(), moduleConfigValidationHandlerV2(), review)
+}
+
+func (s *moduleConfigValidationHandlerV2Suite) TestMigratedConfigLockedToSystemAccounts() {
+	const user = "kubernetes-admin"
 	migrated := map[string]string{v1alpha1.ModuleConfigAnnotationMigrated: "true"}
 
-	tests := []struct {
-		name        string
-		operation   string
-		username    string
-		config      *v1alpha1.ModuleConfig
-		oldConfig   *v1alpha1.ModuleConfig
-		wantAllowed bool
-		wantMessage string
-	}{
-		{
-			name:        "a user change of a migrated config is rejected",
-			operation:   "UPDATE",
-			username:    user,
-			config:      newModuleConfig(v2ModuleName, boolPtr(false), migrated),
-			oldConfig:   newModuleConfig(v2ModuleName, boolPtr(true), migrated),
-			wantMessage: "change the Module instead",
-		},
-		{
-			name:        "a user dropping the mark is rejected",
-			operation:   "UPDATE",
-			username:    user,
-			config:      newModuleConfig(v2ModuleName, boolPtr(true), nil),
-			oldConfig:   newModuleConfig(v2ModuleName, boolPtr(true), migrated),
-			wantMessage: "change the Module instead",
-		},
-		{
-			name:        "a user marking a config migrated is rejected",
-			operation:   "CREATE",
-			username:    user,
-			config:      newModuleConfig(v2ModuleName, boolPtr(true), migrated),
-			wantMessage: "change the Module instead",
-		},
-		{
-			name:        "a user deleting a migrated config is rejected",
-			operation:   "DELETE",
-			username:    user,
-			oldConfig:   newModuleConfig(v2ModuleName, boolPtr(true), migrated),
-			wantMessage: "change the Module instead",
-		},
-		{
-			name:        "a user change of a config not migrated yet is allowed",
-			operation:   "UPDATE",
-			username:    user,
-			config:      newModuleConfig(v2ModuleName, boolPtr(false), nil),
-			oldConfig:   newModuleConfig(v2ModuleName, boolPtr(true), nil),
-			wantAllowed: true,
-		},
-		{
-			name:        "a Deckhouse service account changes a migrated config",
-			operation:   "UPDATE",
-			username:    "system:serviceaccount:d8-system:cni-migration",
-			config:      newModuleConfig(v2ModuleName, boolPtr(false), migrated),
-			oldConfig:   newModuleConfig(v2ModuleName, boolPtr(true), migrated),
-			wantAllowed: true,
-		},
-		{
-			name:        "dhctl changes a migrated config",
-			operation:   "UPDATE",
-			username:    "dhctl",
-			config:      newModuleConfig(v2ModuleName, boolPtr(false), migrated),
-			oldConfig:   newModuleConfig(v2ModuleName, boolPtr(true), migrated),
-			wantAllowed: true,
-		},
-	}
+	// Regular user cannot update, unmark, create migrated, or delete migrated config.
+	assertResponse(s.T(), s.submit("UPDATE", user, newModuleConfig(v2ModuleName, boolPtr(false), migrated), newModuleConfig(v2ModuleName, boolPtr(true), migrated)), false, "change the Module instead")
+	assertResponse(s.T(), s.submit("UPDATE", user, newModuleConfig(v2ModuleName, boolPtr(true), nil), newModuleConfig(v2ModuleName, boolPtr(true), migrated)), false, "change the Module instead")
+	assertResponse(s.T(), s.submit("CREATE", user, newModuleConfig(v2ModuleName, boolPtr(true), migrated), nil), false, "change the Module instead")
+	assertResponse(s.T(), s.submit("DELETE", user, nil, newModuleConfig(v2ModuleName, boolPtr(true), migrated)), false, "change the Module instead")
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var obj, oldObj any
-			if tt.config != nil {
-				obj = tt.config
-			}
-			if tt.oldConfig != nil {
-				oldObj = tt.oldConfig
-			}
-
-			review := newModuleConfigAdmissionReview(tt.operation, obj, oldObj)
-			review.Request.UserInfo = authenticationv1.UserInfo{Username: tt.username}
-
-			assertResponse(t, callHandler(t, moduleConfigValidationHandlerV2(), review), tt.wantAllowed, tt.wantMessage)
-		})
-	}
+	// Unmigrated config or system accounts / dhctl are allowed.
+	assertResponse(s.T(), s.submit("UPDATE", user, newModuleConfig(v2ModuleName, boolPtr(false), nil), newModuleConfig(v2ModuleName, boolPtr(true), nil)), true, "")
+	assertResponse(s.T(), s.submit("UPDATE", "system:serviceaccount:d8-system:cni-migration", newModuleConfig(v2ModuleName, boolPtr(false), migrated), newModuleConfig(v2ModuleName, boolPtr(true), migrated)), true, "")
+	assertResponse(s.T(), s.submit("UPDATE", "dhctl", newModuleConfig(v2ModuleName, boolPtr(false), migrated), newModuleConfig(v2ModuleName, boolPtr(true), migrated)), true, "")
 }

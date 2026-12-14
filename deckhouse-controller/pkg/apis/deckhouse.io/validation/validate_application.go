@@ -27,9 +27,7 @@ import (
 
 	"github.com/flant/addon-operator/pkg/values/validation"
 	"github.com/go-openapi/spec"
-	kwhhttp "github.com/slok/kubewebhook/v2/pkg/http"
 	kwhmodel "github.com/slok/kubewebhook/v2/pkg/model"
-	kwhvalidating "github.com/slok/kubewebhook/v2/pkg/webhook/validating"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -37,8 +35,6 @@ import (
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/apps"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/gate"
 	packageschema "github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/values/schema"
-	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/values/schema/cel"
-	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/addonutils"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/validation/resourcerequests"
 	"github.com/deckhouse/deckhouse/go_lib/configtools/conversion"
@@ -53,124 +49,100 @@ const (
 	namespaceControllerServiceAccount = "system:serviceaccount:kube-system:namespace-controller"
 )
 
+type applicationValidator struct {
+	client   client.Client
+	packages packageManager
+}
+
 // applicationValidationHandler validates Application create, update and delete requests.
 func applicationValidationHandler(cli client.Client, manager packageManager) http.Handler {
-	vf := kwhvalidating.ValidatorFunc(func(ctx context.Context, review *kwhmodel.AdmissionReview, obj metav1.Object) (*kwhvalidating.ValidatorResult, error) {
-		app, ok := obj.(*v1alpha1.Application)
-		if !ok {
-			return nil, fmt.Errorf("expect Application as unstructured, got %T", obj)
-		}
+	validator := &applicationValidator{
+		client:   cli,
+		packages: manager,
+	}
 
-		if review.Operation == kwhmodel.OperationDelete {
-			return validateApplicationDelete(ctx, cli, review, app)
-		}
+	return newValidatingHandler("application-operations", &v1alpha1.Application{}, validator.validate)
+}
 
-		// no sense to check already deleted app
-		if !app.DeletionTimestamp.IsZero() {
-			return allowResult(nil)
-		}
+func (v *applicationValidator) validate(ctx context.Context, review *kwhmodel.AdmissionReview, obj metav1.Object) ([]string, error) {
+	app, ok := obj.(*v1alpha1.Application)
+	if !ok {
+		return nil, fmt.Errorf("expect Application as unstructured, got %T", obj)
+	}
 
-		// The previously stored object is what immutable settings fields are frozen
-		// against. It is only present on UPDATE; on CREATE every field is still free.
-		oldApp, err := extractOldApplication(review)
-		if err != nil {
-			return nil, err
-		}
+	if review.Operation == kwhmodel.OperationDelete {
+		return nil, v.validateDelete(ctx, review, app)
+	}
 
-		if len(app.Name) > maxApplicationNameLength {
-			return rejectResult(fmt.Sprintf("Application name '%s' must be no longer than %d characters", app.Name, maxApplicationNameLength))
-		}
+	// no sense to check already deleted app
+	if !app.DeletionTimestamp.IsZero() {
+		return nil, nil
+	}
 
-		// The autoscaling ranges relate several fields, so they are checked here rather than in
-		// the CRD schema: the error names the workload and says how to fix it.
-		if problems := resourcerequests.Validate(app.Spec.ResourceRequests); len(problems) > 0 {
-			return rejectResult(fmt.Sprintf("Application '%s/%s' has invalid spec.resourceRequests: %s",
-				app.Namespace, app.Name, strings.Join(problems, "; ")))
-		}
+	// The previously stored object is what immutable settings fields are frozen
+	// against. It is only present on UPDATE; on CREATE every field is still free.
+	oldApp, err := decodeOldOnUpdate[v1alpha1.Application](review)
+	if err != nil {
+		return nil, err
+	}
 
-		ap := new(v1alpha1.ApplicationPackage)
-		if err := cli.Get(ctx, client.ObjectKey{Name: app.Spec.PackageName}, ap); err != nil {
-			return rejectResult(fmt.Sprintf("get application package: %v", err))
-		}
+	if len(app.Name) > maxApplicationNameLength {
+		return nil, rejectf("Application name '%s' must be no longer than %d characters", app.Name, maxApplicationNameLength)
+	}
 
-		adm := newAdmission(app, oldApp)
+	// The autoscaling ranges relate several fields, so they are checked here rather than in
+	// the CRD schema: the error names the workload and says how to fix it.
+	if problems := resourcerequests.Validate(app.Spec.ResourceRequests); len(problems) > 0 {
+		return nil, rejectf("Application '%s/%s' has invalid spec.resourceRequests: %s",
+			app.Namespace, app.Name, strings.Join(problems, "; "))
+	}
 
-		warnings, err := validateAppAgainstApv(ctx, cli, manager, adm)
-		if err != nil {
+	ap := new(v1alpha1.ApplicationPackage)
+	if err := v.client.Get(ctx, client.ObjectKey{Name: app.Spec.PackageName}, ap); err != nil {
+		return nil, rejectf("get application package: %v", err)
+	}
+
+	adm := newAdmission(app, oldApp)
+
+	warnings, err := v.validateAgainstVersion(ctx, adm)
+	if err != nil {
+		var rej rejectionError
+		if errors.As(err, &rej) {
 			// The denial message is the only feedback `kubectl apply` prints, and
 			// it arrives without the object it belongs to: name the Application
 			// and the package version whose requirements were evaluated, so the
 			// rejection is traceable when several manifests are applied at once.
-			return rejectResult(fmt.Sprintf("Application '%s/%s' (package '%s' version '%s'): %s",
-				app.Namespace, app.Name, app.Spec.PackageName, adm.version, err))
+			return nil, rejectf("Application '%s/%s' (package '%s' version '%s'): %s",
+				app.Namespace, app.Name, app.Spec.PackageName, adm.version, rej.Error())
 		}
+		return nil, err
+	}
 
-		// The running version is checked by its object, which converts older settings with the
-		// same chain; the settings version is known to the chain by now.
-		if adm.installed {
-			res, err := manager.ValidatePackageSettings(ctx, apps.BuildName(app.Namespace, app.Name), app.Spec.SettingsVersion, app.Spec.Settings.GetMap())
-			if err != nil {
-				return nil, err
-			}
-
-			if !res.Valid {
-				return rejectResult(res.Message)
-			}
-
-			warnings = append(warnings, res.Warnings...)
-		}
-
-		return allowResult(warnings)
-	})
-
-	// Create webhook.
-	wh, _ := kwhvalidating.NewWebhook(kwhvalidating.WebhookConfig{
-		ID:        "application-operations",
-		Validator: vf,
-		// logger is nil, because webhook has Info level for reporting about http handler
-		// and we get a log of useless spam here. So we decided to use Noop logger here
-		Logger: nil,
-		Obj:    &v1alpha1.Application{},
-	})
-
-	return kwhhttp.MustHandlerFor(kwhhttp.HandlerConfig{Webhook: wh, Logger: nil})
+	return warnings, nil
 }
 
-// validateApplicationDelete rejects deleting a running application whose version asks for disable confirmation,
+// validateDelete rejects deleting a running application whose version asks for disable confirmation,
 // unless the application carries the allow-disabling annotation.
-func validateApplicationDelete(ctx context.Context, cli client.Client, review *kwhmodel.AdmissionReview, app *v1alpha1.Application) (*kwhvalidating.ValidatorResult, error) {
+func (v *applicationValidator) validateDelete(ctx context.Context, review *kwhmodel.AdmissionReview, app *v1alpha1.Application) error {
 	// the controller and the namespace teardown delete applications on their own, a confirmed or a terminating one is let go
 	user := review.UserInfo.Username
-	if user == deckhouseServiceAccount || user == namespaceControllerServiceAccount || hasAllowDisablingAnnotation(app.Annotations) || !app.DeletionTimestamp.IsZero() {
-		return allowResult(nil)
+	if user == deckhouseServiceAccount || user == namespaceControllerServiceAccount ||
+		hasAllowDisablingAnnotation(app.Annotations) || !app.DeletionTimestamp.IsZero() {
+		return nil
 	}
 
-	// an application that never ran has nothing to disable
 	running := app.InstalledVersion()
 	if running == "" {
-		return allowResult(nil)
+		return nil
 	}
 
-	apv := new(v1alpha1.ApplicationPackageVersion)
-	apvName := v1alpha1.MakeApplicationPackageVersionName(app.Spec.PackageRepositoryName, app.Spec.PackageName, running)
-	if err := cli.Get(ctx, client.ObjectKey{Name: apvName}, apv); err != nil {
-		if apierrors.IsNotFound(err) {
-			return allowResult(nil)
-		}
-
-		return nil, fmt.Errorf("get application package version '%s': %w", apvName, err)
-	}
-
-	if apv.Status.PackageMetadata == nil {
-		return allowResult(nil)
+	apv, err := v.findAPV(ctx, app.Spec.PackageRepositoryName, app.Spec.PackageName, running)
+	if err != nil || apv == nil || apv.Status.PackageMetadata == nil {
+		return err
 	}
 
 	subject := fmt.Sprintf("the '%s/%s' application", app.Namespace, app.Name)
-	if res, err := packageDisableRejection(apv.Status.PackageMetadata.DisableOptions, v1alpha1.ApplicationKind, subject); res != nil || err != nil {
-		return res, err
-	}
-
-	return allowResult(nil)
+	return packageDisableRejection(apv.Status.PackageMetadata.DisableOptions, v1alpha1.ApplicationKind, subject)
 }
 
 // admission is what a request is validated against, decided once per request.
@@ -188,48 +160,63 @@ type admission struct {
 	installed bool
 	// versionChanged reports a create or a spec version change, which gates the step and the requirements.
 	versionChanged bool
+	// settingsChanged reports whether settings must be validated: on CREATE, on a version change, or when
+	// spec.settings or spec.settingsVersion changed relative to the stored object.
+	settingsChanged bool
 }
 
 // newAdmission decides what the request is validated against.
 func newAdmission(app, oldApp *v1alpha1.Application) admission {
 	running := app.InstalledVersion()
-	versionChanged := oldApp == nil || specVersionChanged(app, oldApp)
+	versionChanged := oldApp == nil ||
+		v1alpha1.MakeApplicationPackageVersionName(oldApp.Spec.PackageRepositoryName, oldApp.Spec.PackageName, oldApp.Spec.PackageVersion) !=
+			v1alpha1.MakeApplicationPackageVersionName(app.Spec.PackageRepositoryName, app.Spec.PackageName, app.Spec.PackageVersion)
 	version, pending := checkedVersions(versionChanged, running, app.TargetVersion())
+	settingsChanged := versionChanged ||
+		!settingsUnchanged(app.Spec.SettingsVersion, oldApp.Spec.SettingsVersion, app.Spec.Settings, oldApp.Spec.Settings)
 
 	return admission{
-		app:            app,
-		oldApp:         oldApp,
-		version:        version,
-		pending:        pending,
-		installed:      running != "" && running == version,
-		versionChanged: versionChanged,
+		app:             app,
+		oldApp:          oldApp,
+		version:         version,
+		pending:         pending,
+		installed:       running != "" && running == version,
+		versionChanged:  versionChanged,
+		settingsChanged: settingsChanged,
 	}
 }
 
-// validateAppAgainstApv validates the request against the package version it admits: the settings, and on a create
+// validateAgainstVersion validates the request against the package version it admits: the settings, and on a create
 // or a version change the step and the requirements. The warnings tell about settings of an older settings version.
-func validateAppAgainstApv(ctx context.Context, cli client.Client, manager packageManager, adm admission) ([]string, error) {
+func (v *applicationValidator) validateAgainstVersion(ctx context.Context, adm admission) ([]string, error) {
 	app := adm.app
 	apvName := v1alpha1.MakeApplicationPackageVersionName(app.Spec.PackageRepositoryName, app.Spec.PackageName, adm.version)
 
 	apv := new(v1alpha1.ApplicationPackageVersion)
-	if err := cli.Get(ctx, client.ObjectKey{Name: apvName}, apv); err != nil {
+	if err := v.client.Get(ctx, client.ObjectKey{Name: apvName}, apv); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, rejectf("get application package version: %v", err)
+		}
 		return nil, fmt.Errorf("get application package version: %w", err)
 	}
 
 	if apv.IsDraft() {
-		return nil, fmt.Errorf("application package version '%s' is draft", apvName)
+		return nil, rejectf("application package version '%s' is draft", apvName)
 	}
 
-	warnings, err := validateAppSettings(ctx, cli, apv, adm)
-	if err != nil {
-		return nil, fmt.Errorf("validate settings: %w", err)
+	var warnings []string
+	if adm.settingsChanged {
+		var err error
+		warnings, err = v.validateSettings(ctx, apv, adm)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	// Unmet requirements of a version admitted earlier are the engine's (the Candidate is Blocked), and a
 	// settings-only edit must still reach the running version, as in the Module webhook.
 	if !adm.versionChanged {
-		return append(warnings, pendingAppUpdateWarnings(ctx, cli, adm)...), nil
+		return warnings, nil
 	}
 
 	metadata := apv.Status.PackageMetadata
@@ -240,56 +227,70 @@ func validateAppAgainstApv(ctx context.Context, cli client.Client, manager packa
 	// Only a spec version change is gated, so the controller's own patches never trip it; nothing is installed on create.
 	if adm.oldApp != nil && adm.oldApp.Spec.PackageVersion != app.Spec.PackageVersion {
 		left := leftVersions(app.InstalledVersion(), adm.oldApp.TargetVersion())
-		if err := checkVersionCompatibility(ctx, left, adm.version, metadata.Compatibility, previousRules(cli, adm.oldApp)); err != nil {
+		if err := checkVersionCompatibility(ctx, left, adm.version, metadata.Compatibility, v.previousRules(adm.oldApp)); err != nil {
 			return nil, err
 		}
 	}
 
 	constraints, err := metadata.Requirements.ToScheduleConstraints()
 	if err != nil {
-		return nil, err
+		return nil, reject(err.Error())
 	}
 
 	// The name is the scheduler-side identifier (namespace.name) used by the cycle simulation;
 	// admission shows the scheduler's message, without the reason prefix.
-	if err := manager.CheckConstraints(apps.BuildName(app.Namespace, app.Name), constraints); err != nil {
-		return nil, errors.New(gate.ConstraintMessage(err))
+	if err := v.packages.CheckConstraints(apps.BuildName(app.Namespace, app.Name), constraints); err != nil {
+		return nil, reject(gate.ConstraintMessage(err))
 	}
 
 	return warnings, nil
 }
 
-// specVersionChanged reports whether the update names another package version in spec (repository, package or version).
-func specVersionChanged(app, oldApp *v1alpha1.Application) bool {
-	return v1alpha1.MakeApplicationPackageVersionName(oldApp.Spec.PackageRepositoryName, oldApp.Spec.PackageName, oldApp.Spec.PackageVersion) !=
-		v1alpha1.MakeApplicationPackageVersionName(app.Spec.PackageRepositoryName, app.Spec.PackageName, app.Spec.PackageVersion)
-}
-
-// pendingAppUpdateWarnings warns when the settings will block the update the automatic update heads to
-// (pendingUpdateWarnings); none when that version is gone or cannot be read.
-func pendingAppUpdateWarnings(ctx context.Context, cli client.Client, adm admission) []string {
-	if adm.pending == "" {
-		return nil
-	}
-
+func (v *applicationValidator) validateSettings(ctx context.Context, apv *v1alpha1.ApplicationPackageVersion, adm admission) ([]string, error) {
 	app := adm.app
 
-	apv, err := findAPV(ctx, cli, app.Spec.PackageRepositoryName, app.Spec.PackageName, adm.pending)
-	if err != nil || apv == nil {
-		return nil
+	in := packageSettingsInput{
+		name:            app.Spec.PackageName,
+		runtimeName:     apps.BuildName(app.Namespace, app.Name),
+		schemas:         apv.Status.PackageSchemas,
+		settingsVersion: app.Spec.SettingsVersion,
+		settings:        app.Spec.Settings.GetMap(),
+		installed:       adm.installed,
+		runtime:         v.packages,
+	}
+	if adm.oldApp != nil {
+		in.hasOld = true
+		in.oldVersion = adm.oldApp.Spec.SettingsVersion
+		in.oldSettings = adm.oldApp.Spec.Settings.GetMap()
 	}
 
-	return pendingUpdateWarnings(app.Spec.PackageName, adm.pending, apv.Status.PackageSchemas, app.Spec.SettingsVersion, app.Spec.Settings.GetMap())
+	validated, err := validatePackageSettings(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := v.checkImmutableSettings(ctx, validated.schema, validated.converter, validated.values, app, adm.oldApp); err != nil {
+		return nil, err
+	}
+
+	if adm.pending != "" {
+		if pendingAPV, err := v.findAPV(ctx, app.Spec.PackageRepositoryName, app.Spec.PackageName, adm.pending); err == nil && pendingAPV != nil {
+			validated.warnings = append(validated.warnings, pendingUpdateWarnings(
+				app.Spec.PackageName, adm.pending, pendingAPV.Status.PackageSchemas, app.Spec.SettingsVersion, app.Spec.Settings.GetMap(),
+			)...)
+		}
+	}
+
+	return validated.warnings, nil
 }
 
 // previousRules reads the rules of a version the request leaves, from the repository the previous spec named.
-func previousRules(cli client.Client, oldApp *v1alpha1.Application) compatibilityRules {
+func (v *applicationValidator) previousRules(oldApp *v1alpha1.Application) compatibilityRules {
 	return func(ctx context.Context, version string) (*v1alpha1.PackageVersionCompatibilityRules, error) {
-		apv, err := findAPV(ctx, cli, oldApp.Spec.PackageRepositoryName, oldApp.Spec.PackageName, version)
+		apv, err := v.findAPV(ctx, oldApp.Spec.PackageRepositoryName, oldApp.Spec.PackageName, version)
 		if err != nil {
 			return nil, fmt.Errorf("get previous application package version: %w", err)
 		}
-
 		if apv == nil || apv.Status.PackageMetadata == nil {
 			return nil, nil
 		}
@@ -298,45 +299,10 @@ func previousRules(cli client.Client, oldApp *v1alpha1.Application) compatibilit
 	}
 }
 
-// checkTransitionRules evaluates the CEL transition rules of the settings schema (x-deckhouse-validations with oldSelf)
-// from the settings the previous spec wrote to the new ones, both at the latest settings version; old settings the chain
-// cannot convert, written for a later version, have nothing to compare with.
-func checkTransitionRules(schema *spec.Schema, converter *conversion.Converter, settings map[string]any, oldApp *v1alpha1.Application) error {
-	if oldApp == nil || schema == nil {
-		return nil
-	}
-
-	oldSettings, err := convertSettingsToLatest(converter, oldApp.Spec.SettingsVersion, oldApp.Spec.Settings.GetMap())
-	if err != nil {
-		return nil
-	}
-
-	errs, err := cel.ValidateTransition(schema, settings, oldSettings)
-	if err != nil {
-		return fmt.Errorf("cel transition validation: %w", err)
-	}
-
-	return errors.Join(errs...)
-}
-
-// extractOldApplication decodes the stored object an UPDATE replaces; nil on CREATE, where no immutable field is frozen.
-func extractOldApplication(review *kwhmodel.AdmissionReview) (*v1alpha1.Application, error) {
-	if review == nil || review.Operation != kwhmodel.OperationUpdate {
-		return nil, nil
-	}
-
-	oldApp := new(v1alpha1.Application)
-	if err := decodeOldObject(review.OldObjectRaw, oldApp); err != nil {
-		return nil, err
-	}
-
-	return oldApp, nil
-}
-
 // findAPV returns the package version of the repository, package and version; nil when it is gone.
-func findAPV(ctx context.Context, cli client.Client, repo, pkg, version string) (*v1alpha1.ApplicationPackageVersion, error) {
+func (v *applicationValidator) findAPV(ctx context.Context, repo, pkg, version string) (*v1alpha1.ApplicationPackageVersion, error) {
 	apv := new(v1alpha1.ApplicationPackageVersion)
-	if err := cli.Get(ctx, client.ObjectKey{Name: v1alpha1.MakeApplicationPackageVersionName(repo, pkg, version)}, apv); err != nil {
+	if err := v.client.Get(ctx, client.ObjectKey{Name: v1alpha1.MakeApplicationPackageVersionName(repo, pkg, version)}, apv); err != nil {
 		if apierrors.IsNotFound(err) {
 			return nil, nil
 		}
@@ -347,55 +313,17 @@ func findAPV(ctx context.Context, cli client.Client, repo, pkg, version string) 
 	return apv, nil
 }
 
-// validateAppSettings converts spec.settings from spec.settingsVersion to the latest settings version of the package
-// version, rejecting a version its chain does not know; validates them against its settings schema unless the version
-// is installed (its object checks them); and on UPDATE enforces x-deckhouse-immutable. Without a settings schema
-// there is nothing to validate, so packages that ship none stay installable.
-func validateAppSettings(ctx context.Context, cli client.Client, apv *v1alpha1.ApplicationPackageVersion, adm admission) ([]string, error) {
-	app := adm.app
-
-	converter, err := settingsConverter(apv.Status.PackageSchemas)
-	if err != nil {
-		return nil, err
-	}
-
-	settings, err := convertSettingsToLatest(converter, app.Spec.SettingsVersion, app.Spec.Settings.GetMap())
-	if err != nil {
-		return nil, err
-	}
-
-	warnings := obsoleteSettingsWarnings("spec.settingsVersion", app.Spec.SettingsVersion, app.Spec.Settings.GetMap(), converter)
-
-	storage, err := settingsSchemaStorage(apv.Status.PackageSchemas)
-	if err != nil || storage == nil {
-		return warnings, err
-	}
-
-	if !adm.installed {
-		values := addonutils.Values{app.Spec.PackageName: settings}
-		if err = storage.ValidateConfigValues(app.Spec.PackageName, values); err != nil {
-			return nil, err
-		}
-	}
-
-	// checked here even for an installed version: its object validates nothing while the engine holds none, as after
-	// a restart, so the transition rules would be skipped
-	if err = checkTransitionRules(storage.Schemas[validation.ConfigValuesSchema], converter, settings, adm.oldApp); err != nil {
-		return nil, err
-	}
-
-	if err = checkImmutableSettings(ctx, cli, storage.Schemas[validation.ConfigValuesSchema], converter, settings, app, adm.oldApp); err != nil {
-		return nil, err
-	}
-
-	return warnings, nil
-}
-
 // checkImmutableSettings rejects an update that changes a settings field marked
 // x-deckhouse-immutable. Skipped when there is no previous object to compare against.
 // newSettings are the update's settings converted to the latest version of converter,
 // the target package version's chain.
-func checkImmutableSettings(ctx context.Context, cli client.Client, settingsSchema *spec.Schema, converter *conversion.Converter, newSettings map[string]any, app, oldApp *v1alpha1.Application) error {
+func (v *applicationValidator) checkImmutableSettings(
+	ctx context.Context,
+	settingsSchema *spec.Schema,
+	converter *conversion.Converter,
+	newSettings map[string]any,
+	app, oldApp *v1alpha1.Application,
+) error {
 	if oldApp == nil || settingsSchema == nil {
 		return nil
 	}
@@ -407,9 +335,11 @@ func checkImmutableSettings(ctx context.Context, cli client.Client, settingsSche
 		return nil
 	}
 
-	oldSettings, err := effectiveSettings(oldApp)
-	if err != nil {
-		return err
+	oldSettings := make(map[string]any)
+	if err := json.Unmarshal(oldApp.Status.LastAppliedConfiguration.Raw, &oldSettings); err != nil {
+		// Same direction as a failed decode of the old object: this is the value
+		// immutability is measured against, so guessing at it is not an option.
+		return fmt.Errorf("unmarshal last applied configuration: %w", err)
 	}
 
 	// The effective settings are in the latest version of the package that applied them,
@@ -417,7 +347,7 @@ func checkImmutableSettings(ctx context.Context, cli client.Client, settingsSche
 	// latest. A later version cannot be converted back, so after a downgrade of the
 	// settings schema there is nothing to compare like with like.
 	latest := latestSettingsVersion(converter)
-	applied, err := appliedSettingsVersion(ctx, cli, app, oldApp, latest)
+	applied, err := v.appliedSettingsVersion(ctx, app, oldApp, latest)
 	if err != nil {
 		return err
 	}
@@ -427,7 +357,7 @@ func checkImmutableSettings(ctx context.Context, cli client.Client, settingsSche
 	}
 
 	if oldSettings, err = convertSettings(converter, applied, latest, oldSettings); err != nil {
-		return fmt.Errorf("convert the last applied settings: %w", err)
+		return rejectf("convert the last applied settings: %v", err)
 	}
 
 	// The manifest the user last wrote is compared at the latest version too; one the chain
@@ -455,20 +385,20 @@ func checkImmutableSettings(ctx context.Context, cli client.Client, settingsSche
 		msgs = append(msgs, err.Error())
 	}
 
-	return errors.New(strings.Join(msgs, "; "))
+	return reject(strings.Join(msgs, "; "))
 }
 
 // appliedSettingsVersion is the settings version status.lastAppliedConfiguration is in: the latest
 // version of the package version that applied it, status.currentVersion. targetLatest stands for
 // the target package version itself and for a current version whose package version is gone.
-func appliedSettingsVersion(ctx context.Context, cli client.Client, app, oldApp *v1alpha1.Application, targetLatest int) (int, error) {
+func (v *applicationValidator) appliedSettingsVersion(ctx context.Context, app, oldApp *v1alpha1.Application, targetLatest int) (int, error) {
 	current := oldApp.Status.CurrentVersion
 	if current == nil || current.Version == "" || current.Version == app.Spec.PackageVersion {
 		return targetLatest, nil
 	}
 
 	// the current version came from the repository the previous spec named
-	apv, err := findAPV(ctx, cli, oldApp.Spec.PackageRepositoryName, oldApp.Spec.PackageName, current.Version)
+	apv, err := v.findAPV(ctx, oldApp.Spec.PackageRepositoryName, oldApp.Spec.PackageName, current.Version)
 	if err != nil {
 		return 0, fmt.Errorf("get current application package version: %w", err)
 	}
@@ -483,21 +413,6 @@ func appliedSettingsVersion(ctx context.Context, cli client.Client, app, oldApp 
 	}
 
 	return latestSettingsVersion(converter), nil
-}
-
-// effectiveSettings returns the settings the application actually runs with, which is
-// what an immutable field is frozen at: status.lastAppliedConfiguration, written by the
-// controller after every successful apply with the schema defaults and the project's
-// grant defaults already merged in. Only an application that has run (hasRun) reaches here.
-func effectiveSettings(app *v1alpha1.Application) (map[string]any, error) {
-	settings := make(map[string]any)
-	if err := json.Unmarshal(app.Status.LastAppliedConfiguration.Raw, &settings); err != nil {
-		// Same direction as a failed decode of the old object: this is the value
-		// immutability is measured against, so guessing at it is not an option.
-		return nil, fmt.Errorf("unmarshal last applied configuration: %w", err)
-	}
-
-	return settings, nil
 }
 
 // dropUnsetGrants removes from oldSettings every grantable field that neither manifest

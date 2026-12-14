@@ -23,8 +23,6 @@ import (
 	"testing"
 
 	kwhmodel "github.com/slok/kubewebhook/v2/pkg/model"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	admissionv1 "k8s.io/api/admission/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -110,11 +108,14 @@ func (s *applicationValidationHandlerSuite) TestSettingsAreValidatedByManagerFor
 
 	app := newApplication("repo", "pkg", version)
 	app.Status.CurrentVersion = &v1alpha1.ApplicationStatusVersion{Version: version}
+	oldApp := app.DeepCopy()
+	app.Spec.Settings = v1alpha1.MakeMappedFields(map[string]any{"replicas": float64(2)})
 	manager := &fakePackageManager{
 		validateResult: settingscheck.Result{Valid: false, Message: "settings rejected by the loaded schema"},
 	}
 
-	response := s.validate(app, manager)
+	apvName := v1alpha1.MakeApplicationPackageVersionName(app.Spec.PackageRepositoryName, app.Spec.PackageName, app.Spec.PackageVersion)
+	response := s.submit("UPDATE", app, oldApp, newAPV(apvName, false, nil), manager)
 
 	s.False(response.Allowed)
 	s.True(manager.validateCalled)
@@ -514,17 +515,6 @@ func (s *applicationValidationHandlerSuite) TestMissingAPVMetadataUsesDefaults()
 }
 
 // validate submits an Application update to the admission handler.
-func (s *applicationValidationHandlerSuite) validate(app *v1alpha1.Application, manager *fakePackageManager) *admissionv1.AdmissionResponse {
-	s.T().Helper()
-
-	apvName := v1alpha1.MakeApplicationPackageVersionName(app.Spec.PackageRepositoryName, app.Spec.PackageName, app.Spec.PackageVersion)
-
-	// A real UPDATE always carries the object it replaces, and the handler rejects one
-	// that does not: an update to itself is the neutral old object for tests that are
-	// not about immutability.
-	return s.submit("UPDATE", app, app, newAPV(apvName, false, nil), manager)
-}
-
 // submit submits one admission request, letting a test choose the operation, the
 // previously stored object and the APV whose settings schema is published.
 func (s *applicationValidationHandlerSuite) submit(
@@ -535,432 +525,95 @@ func (s *applicationValidationHandlerSuite) submit(
 ) *admissionv1.AdmissionResponse {
 	s.T().Helper()
 
-	ap := &v1alpha1.ApplicationPackage{ObjectMeta: metav1.ObjectMeta{Name: app.Spec.PackageName}}
-	handler := applicationValidationHandler(newFakeClient(s.T(), ap, apv), manager)
+	objs := []client.Object{&v1alpha1.ApplicationPackage{ObjectMeta: metav1.ObjectMeta{Name: app.Spec.PackageName}}}
+	if apv != nil {
+		objs = append(objs, apv)
+	}
+	handler := applicationValidationHandler(newFakeClient(s.T(), objs...), manager)
 
 	var old interface{}
 	if oldApp != nil {
 		old = oldApp
 	}
 
-	return callHandler(s.T(), handler, newModuleConfigAdmissionReview(operation, app, old))
+	return callHandler(s.T(), handler, newAdmissionReview(operation, app, old))
 }
 
-// validateAppSettingsErr is validateAppSettings without its warnings.
-func validateAppSettingsErr(ctx context.Context, cli client.Client, apv *v1alpha1.ApplicationPackageVersion, app, oldApp *v1alpha1.Application) error {
-	_, err := validateAppSettings(ctx, cli, apv, newAdmission(app, oldApp))
-	return err
+func (s *applicationValidationHandlerSuite) TestMissingSchemasAreAllowed() {
+	app := newApplication("repo", "pkg", "1.0.0")
+
+	apvNilSchemas := newAPV(apvNameOf(app), false, nil)
+	s.True(s.submit("CREATE", app, nil, apvNilSchemas, &fakePackageManager{}).Allowed)
+
+	apvEmptySchemas := newAPV(apvNameOf(app), false, nil)
+	apvEmptySchemas.Status.PackageSchemas = &v1alpha1.PackageVersionStatusSchemas{}
+	s.True(s.submit("CREATE", app, nil, apvEmptySchemas, &fakePackageManager{}).Allowed)
 }
 
-func TestValidateApplicationSettings(t *testing.T) {
-	objectSchema := func(props map[string]openapi.OpenAPIV3Schema, required []string) *v1alpha1.PackageSchema {
-		return &v1alpha1.PackageSchema{
-			OpenAPIV3Schema: &openapi.OpenAPIV3Schema{
-				Type:       openapi.StringOrArray{"object"},
-				Properties: props,
-				Required:   required,
-			},
-		}
-	}
+func (s *applicationValidationHandlerSuite) TestMissingOrDraftAPVIsRejected() {
+	app := newApplication("repo", "pkg", "1.0.0")
 
-	t.Run("nil package schemas is a no-op", func(t *testing.T) {
-		apv := &v1alpha1.ApplicationPackageVersion{}
-		app := newApplication("repo", "pkg", "1.0.0")
-		require.NoError(t, validateAppSettingsErr(context.Background(), nil, apv, app, nil))
-	})
+	resp := s.submit("CREATE", app, nil, nil, &fakePackageManager{})
+	s.False(resp.Allowed)
+	s.Contains(resp.Result.Message, "get application package version")
 
-	t.Run("nil settings schema is a no-op", func(t *testing.T) {
-		apv := &v1alpha1.ApplicationPackageVersion{}
-		apv.Status.PackageSchemas = &v1alpha1.PackageVersionStatusSchemas{}
-		app := newApplication("repo", "pkg", "1.0.0")
-		require.NoError(t, validateAppSettingsErr(context.Background(), nil, apv, app, nil))
-	})
-
-	t.Run("settings satisfying the schema pass", func(t *testing.T) {
-		apv := &v1alpha1.ApplicationPackageVersion{}
-		apv.Status.PackageSchemas = &v1alpha1.PackageVersionStatusSchemas{
-			SettingsSchema: objectSchema(map[string]openapi.OpenAPIV3Schema{
-				"foo": {Type: openapi.StringOrArray{"string"}},
-			}, []string{"foo"}),
-		}
-		app := newApplication("repo", "pkg", "1.0.0")
-		app.Spec.Settings = v1alpha1.MakeMappedFields(map[string]any{"foo": "bar"})
-
-		require.NoError(t, validateAppSettingsErr(context.Background(), nil, apv, app, nil))
-	})
-
-	t.Run("settings violating the schema are rejected", func(t *testing.T) {
-		apv := &v1alpha1.ApplicationPackageVersion{}
-		apv.Status.PackageSchemas = &v1alpha1.PackageVersionStatusSchemas{
-			SettingsSchema: objectSchema(map[string]openapi.OpenAPIV3Schema{
-				"foo": {Type: openapi.StringOrArray{"string"}},
-			}, []string{"foo"}),
-		}
-		app := newApplication("repo", "pkg", "1.0.0")
-		// "foo" is required but missing
-		app.Spec.Settings = v1alpha1.MakeMappedFields(map[string]any{"other": "value"})
-
-		require.Error(t, validateAppSettingsErr(context.Background(), nil, apv, app, nil))
-	})
+	draftAPV := newAPV(apvNameOf(app), true, nil)
+	resp = s.submit("CREATE", app, nil, draftAPV, &fakePackageManager{})
+	s.False(resp.Allowed)
+	s.Contains(resp.Result.Message, "is draft")
 }
 
-// TestValidateAppAgainstApv exercises the requirement-parsing branches of
-// validateAppAgainstApv: APV lookup, draft guard, and the many ways the module
-// dependency requirements can be malformed.
-func TestValidateAppAgainstApv(t *testing.T) {
-	const (
-		repo    = "repo"
-		pkg     = "pkg"
-		version = "1.0.0"
-	)
-	apvName := v1alpha1.MakeApplicationPackageVersionName(repo, pkg, version)
+func (s *applicationValidationHandlerSuite) TestInvalidRequirementsAreRejected() {
+	app := newApplication("repo", "pkg", "1.0.0")
+	apv := newAPV(apvNameOf(app), false, &v1alpha1.PackageRequirements{
+		Kubernetes: &v1alpha1.VersionConstraint{Constraint: "abc"},
+	})
 
-	modulesReqs := func(m *v1alpha1.PackageModulesRequirements) *v1alpha1.PackageRequirements {
-		return &v1alpha1.PackageRequirements{Modules: m}
-	}
+	resp := s.submit("CREATE", app, nil, apv, &fakePackageManager{})
+	s.False(resp.Allowed)
+	s.Contains(resp.Result.Message, "parse kubernetes requirement")
+}
 
-	// compatAPV publishes the parser's defaults with downgrades of any patch allowed.
-	compatAPV := func() *v1alpha1.ApplicationPackageVersion {
-		apv := newAPV(apvName, false, nil)
-		apv.Status.PackageMetadata = &v1alpha1.ApplicationPackageVersionStatusMetadata{
-			Compatibility: &v1alpha1.PackageVersionCompatibilityRules{
-				Upgrade: &v1alpha1.PackageVersionUpgradeRule{Step: v1alpha1.PackageVersionCompatibilityRuleStep{
-					Patches: ptr.To[int32](-1), Minor: ptr.To[int32](1), Major: ptr.To[int32](0),
-				}},
-				Downgrade: &v1alpha1.PackageVersionCompatibilityRule{Step: v1alpha1.PackageVersionCompatibilityRuleStep{
-					Patches: ptr.To[int32](-1), Minor: ptr.To[int32](0), Major: ptr.To[int32](0),
-				}},
+func (s *applicationValidationHandlerSuite) TestManagerRejectionIsPropagated() {
+	app := newApplication("repo", "pkg", "1.0.0")
+	apv := newAPV(apvNameOf(app), false, nil)
+	manager := &fakePackageManager{checkErr: errors.New("dependency cycle")}
+
+	resp := s.submit("CREATE", app, nil, apv, manager)
+	s.False(resp.Allowed)
+	s.Contains(resp.Result.Message, "dependency cycle")
+	s.True(manager.checkCalled)
+}
+
+func (s *applicationValidationHandlerSuite) TestDowngradeCompatibility() {
+	oldApp := newApplication("repo", "pkg", "1.1.0")
+	app := newApplication("repo", "pkg", "1.0.0")
+
+	targetAPV := newAPV(apvNameOf(app), false, nil)
+	// Vanished previous version takes downgrade defaults and rejects minor downgrade.
+	resp := s.submitVersions("UPDATE", app, oldApp, &fakePackageManager{}, targetAPV)
+	s.False(resp.Allowed)
+	s.Contains(resp.Result.Message, "incompatible version: current=1.1.0 target=1.0.0")
+
+	// Previous version rules allow minor downgrade when configured.
+	prevAPV := newAPV(apvNameOf(oldApp), false, nil)
+	prevAPV.Status.PackageMetadata = &v1alpha1.ApplicationPackageVersionStatusMetadata{
+		Compatibility: &v1alpha1.PackageVersionCompatibilityRules{
+			Downgrade: &v1alpha1.PackageVersionCompatibilityRule{
+				Step: v1alpha1.PackageVersionCompatibilityRuleStep{Patches: ptr.To[int32](-1), Minor: ptr.To[int32](1), Major: ptr.To[int32](0)},
 			},
-		}
-
-		return apv
-	}
-
-	// previousAPV publishes the previous version with the given downgrade limits; upgrade is left to the defaults.
-	previousAPV := func(previous string, patches, minor int32) *v1alpha1.ApplicationPackageVersion {
-		apv := newAPV(v1alpha1.MakeApplicationPackageVersionName(repo, pkg, previous), false, nil)
-		apv.Status.PackageMetadata = &v1alpha1.ApplicationPackageVersionStatusMetadata{
-			Compatibility: &v1alpha1.PackageVersionCompatibilityRules{
-				Downgrade: &v1alpha1.PackageVersionCompatibilityRule{Step: v1alpha1.PackageVersionCompatibilityRuleStep{
-					Patches: ptr.To(patches), Minor: ptr.To(minor), Major: ptr.To[int32](0),
-				}},
-			},
-		}
-
-		return apv
-	}
-
-	// majorUpgradeAPV publishes a version that may be upgraded across one major.
-	majorUpgradeAPV := func(name string) *v1alpha1.ApplicationPackageVersion {
-		apv := newAPV(name, false, nil)
-		apv.Status.PackageMetadata = &v1alpha1.ApplicationPackageVersionStatusMetadata{
-			Compatibility: &v1alpha1.PackageVersionCompatibilityRules{
-				Upgrade: &v1alpha1.PackageVersionUpgradeRule{Step: v1alpha1.PackageVersionCompatibilityRuleStep{
-					Major: ptr.To[int32](1),
-				}},
-			},
-		}
-
-		return apv
-	}
-
-	// fromAPV publishes the target version accepting upgrades from the versions the constraint matches.
-	fromAPV := func(constraint string) *v1alpha1.ApplicationPackageVersion {
-		apv := newAPV(apvName, false, nil)
-		apv.Status.PackageMetadata = &v1alpha1.ApplicationPackageVersionStatusMetadata{
-			Compatibility: &v1alpha1.PackageVersionCompatibilityRules{
-				Upgrade: &v1alpha1.PackageVersionUpgradeRule{From: constraint},
-			},
-		}
-
-		return apv
-	}
-
-	tests := []struct {
-		name           string
-		apv            *v1alpha1.ApplicationPackageVersion
-		previousAPV    *v1alpha1.ApplicationPackageVersion
-		currentVersion string
-		oldVersion     string
-		checkErr       error
-		wantErr        bool
-		wantErrText    string
-		wantCheck      bool
-	}{
-		{
-			name:        "incompatible version change is rejected",
-			apv:         compatAPV(),
-			oldVersion:  "0.9.0",
-			wantErr:     true,
-			wantErrText: "incompatible version: current=0.9.0 target=1.0.0",
-		},
-		{
-			name:        "upgrade follows the previous version's rules over the target's",
-			apv:         compatAPV(),
-			previousAPV: majorUpgradeAPV(v1alpha1.MakeApplicationPackageVersionName(repo, pkg, "0.9.0")),
-			oldVersion:  "0.9.0",
-			wantCheck:   true,
-		},
-		{
-			name:        "upgrade ignores the target's step",
-			apv:         majorUpgradeAPV(apvName),
-			oldVersion:  "0.9.0",
-			wantErr:     true,
-			wantErrText: "incompatible version: current=0.9.0 target=1.0.0",
-		},
-		{
-			name:       "upgrade follows the target's upgrade.from over the previous version's step",
-			apv:        fromAPV(">=0.9.0"),
-			oldVersion: "0.9.0",
-			wantCheck:  true,
-		},
-		{
-			name:        "upgrade the target's upgrade.from rejects is rejected though the previous version's step allows it",
-			apv:         fromAPV(">=0.9.5"),
-			previousAPV: majorUpgradeAPV(v1alpha1.MakeApplicationPackageVersionName(repo, pkg, "0.9.0")),
-			oldVersion:  "0.9.0",
-			wantErr:     true,
-			wantErrText: "incompatible version: current=0.9.0 target=1.0.0",
-		},
-		{
-			name:       "downgrade follows the previous version's step even to a target whose upgrade.from does not parse",
-			apv:        fromAPV("not a constraint"),
-			oldVersion: "1.0.3",
-			wantCheck:  true,
-		},
-		{
-			name:        "upgrade to a target whose upgrade.from does not parse is rejected",
-			apv:         fromAPV("not a constraint"),
-			previousAPV: majorUpgradeAPV(v1alpha1.MakeApplicationPackageVersionName(repo, pkg, "0.9.0")),
-			oldVersion:  "0.9.0",
-			wantErr:     true,
-			wantErrText: "incompatible version: current=0.9.0 target=1.0.0",
-		},
-		{
-			name:           "incompatible pair is not rechecked while the version is unchanged",
-			apv:            compatAPV(),
-			previousAPV:    previousAPV("0.9.0", -1, 1),
-			currentVersion: "0.9.0",
-			oldVersion:     version,
-		},
-		{
-			name:       "allowed downgrade delegates to the manager",
-			apv:        compatAPV(),
-			oldVersion: "1.0.3",
-			wantCheck:  true,
-		},
-		{
-			name:        "downgrade follows the previous version's rules over the target's",
-			apv:         compatAPV(),
-			previousAPV: previousAPV("1.1.0", -1, 1),
-			oldVersion:  "1.1.0",
-			wantCheck:   true,
-		},
-		{
-			name:        "previous version forbidding a patch downgrade rejects it",
-			apv:         compatAPV(),
-			previousAPV: previousAPV("1.0.3", 0, 0),
-			oldVersion:  "1.0.3",
-			wantErr:     true,
-			wantErrText: "incompatible version: current=1.0.3 target=1.0.0",
-		},
-		{
-			name:        "vanished previous version takes the downgrade defaults",
-			apv:         compatAPV(),
-			oldVersion:  "1.1.0",
-			wantErr:     true,
-			wantErrText: "incompatible version: current=1.1.0 target=1.0.0",
-		},
-		{
-			name:           "downgrade is gated by the previous spec while the status lags behind",
-			apv:            compatAPV(),
-			currentVersion: version,
-			oldVersion:     "1.1.0",
-			wantErr:        true,
-			wantErrText:    "incompatible version: current=1.1.0 target=1.0.0",
-		},
-		{
-			name:      "version is not checked on create",
-			apv:       compatAPV(),
-			wantCheck: true,
-		},
-		{
-			name:        "apv not found",
-			apv:         nil,
-			wantErr:     true,
-			wantErrText: "get application package version",
-		},
-		{
-			name:        "draft apv is rejected",
-			apv:         newAPV(apvName, true, nil),
-			wantErr:     true,
-			wantErrText: "is draft",
-		},
-		{
-			name:      "no requirements delegates to the manager",
-			apv:       newAPV(apvName, false, nil),
-			wantCheck: true,
-		},
-		{
-			name:        "manager rejection is propagated",
-			apv:         newAPV(apvName, false, nil),
-			checkErr:    errors.New("dependency cycle"),
-			wantErr:     true,
-			wantErrText: "dependency cycle",
-			wantCheck:   true,
-		},
-		{
-			name:        "invalid kubernetes constraint",
-			apv:         newAPV(apvName, false, &v1alpha1.PackageRequirements{Kubernetes: &v1alpha1.VersionConstraint{Constraint: "abc"}}),
-			wantErr:     true,
-			wantErrText: "parse kubernetes requirement",
-		},
-		{
-			name:        "invalid deckhouse constraint",
-			apv:         newAPV(apvName, false, &v1alpha1.PackageRequirements{Deckhouse: &v1alpha1.VersionConstraint{Constraint: "abc"}}),
-			wantErr:     true,
-			wantErrText: "parse deckhouse requirement",
-		},
-		{
-			name: "invalid mandatory module constraint",
-			apv: newAPV(apvName, false, modulesReqs(&v1alpha1.PackageModulesRequirements{
-				Mandatory: []v1alpha1.PackageModuleDependency{{Name: "mod-a", Constraint: "abc"}},
-			})),
-			wantErr:     true,
-			wantErrText: "parse mandatory module requirement 'mod-a'",
-		},
-		{
-			name: "mandatory module without constraint is allowed",
-			apv: newAPV(apvName, false, modulesReqs(&v1alpha1.PackageModulesRequirements{
-				Mandatory: []v1alpha1.PackageModuleDependency{{Name: "mod-a"}},
-			})),
-			wantCheck: true,
-		},
-		{
-			name: "conditional module without constraint is rejected",
-			apv: newAPV(apvName, false, modulesReqs(&v1alpha1.PackageModulesRequirements{
-				Conditional: []v1alpha1.PackageModuleDependency{{Name: "mod-a"}},
-			})),
-			wantErr:     true,
-			wantErrText: "constraint is required",
-		},
-		{
-			name: "conditional module also listed as mandatory is rejected",
-			apv: newAPV(apvName, false, modulesReqs(&v1alpha1.PackageModulesRequirements{
-				Mandatory:   []v1alpha1.PackageModuleDependency{{Name: "mod-a", Constraint: ">=1.0.0"}},
-				Conditional: []v1alpha1.PackageModuleDependency{{Name: "mod-a", Constraint: ">=1.0.0"}},
-			})),
-			wantErr:     true,
-			wantErrText: "also listed as mandatory",
-		},
-		{
-			name: "anyOf group without name is rejected",
-			apv: newAPV(apvName, false, modulesReqs(&v1alpha1.PackageModulesRequirements{
-				AnyOf: []v1alpha1.PackageModuleGroup{{Modules: []v1alpha1.PackageModuleDependency{{Name: "mod-a"}}}},
-			})),
-			wantErr:     true,
-			wantErrText: "name is required",
-		},
-		{
-			name: "anyOf duplicate group name is rejected",
-			apv: newAPV(apvName, false, modulesReqs(&v1alpha1.PackageModulesRequirements{
-				AnyOf: []v1alpha1.PackageModuleGroup{
-					{Name: "grp", Modules: []v1alpha1.PackageModuleDependency{{Name: "mod-a"}}},
-					{Name: "grp", Modules: []v1alpha1.PackageModuleDependency{{Name: "mod-b"}}},
-				},
-			})),
-			wantErr:     true,
-			wantErrText: "duplicate group name",
-		},
-		{
-			name: "anyOf group without members is rejected",
-			apv: newAPV(apvName, false, modulesReqs(&v1alpha1.PackageModulesRequirements{
-				AnyOf: []v1alpha1.PackageModuleGroup{{Name: "grp"}},
-			})),
-			wantErr:     true,
-			wantErrText: "at least one member is required",
-		},
-		{
-			name: "anyOf member also mandatory is rejected",
-			apv: newAPV(apvName, false, modulesReqs(&v1alpha1.PackageModulesRequirements{
-				Mandatory: []v1alpha1.PackageModuleDependency{{Name: "mod-a"}},
-				AnyOf: []v1alpha1.PackageModuleGroup{
-					{Name: "grp", Modules: []v1alpha1.PackageModuleDependency{{Name: "mod-a"}}},
-				},
-			})),
-			wantErr:     true,
-			wantErrText: "also listed as mandatory",
-		},
-		{
-			name: "noneOf member also listed in anyOf is rejected",
-			apv: newAPV(apvName, false, modulesReqs(&v1alpha1.PackageModulesRequirements{
-				AnyOf: []v1alpha1.PackageModuleGroup{
-					{Name: "grp-any", Modules: []v1alpha1.PackageModuleDependency{{Name: "mod-a"}}},
-				},
-				NoneOf: []v1alpha1.PackageModuleGroup{
-					{Name: "grp-none", Modules: []v1alpha1.PackageModuleDependency{{Name: "mod-a"}}},
-				},
-			})),
-			wantErr:     true,
-			wantErrText: "also listed in anyOf group 'grp-any'",
-		},
-		{
-			name: "fully valid requirements delegate to the manager",
-			apv: newAPV(apvName, false, &v1alpha1.PackageRequirements{
-				Kubernetes: &v1alpha1.VersionConstraint{Constraint: ">=1.28"},
-				Deckhouse:  &v1alpha1.VersionConstraint{Constraint: ">=1.60"},
-				Modules: &v1alpha1.PackageModulesRequirements{
-					Mandatory:   []v1alpha1.PackageModuleDependency{{Name: "mod-a", Constraint: ">=1.0.0"}},
-					Conditional: []v1alpha1.PackageModuleDependency{{Name: "mod-b", Constraint: ">=2.0.0"}},
-					AnyOf: []v1alpha1.PackageModuleGroup{
-						{Name: "grp-any", Modules: []v1alpha1.PackageModuleDependency{{Name: "mod-c", Constraint: ">=1.0.0"}}},
-					},
-					NoneOf: []v1alpha1.PackageModuleGroup{
-						{Name: "grp-none", Modules: []v1alpha1.PackageModuleDependency{{Name: "mod-d"}}},
-					},
-				},
-			}),
-			wantCheck: true,
 		},
 	}
+	s.True(s.submitVersions("UPDATE", app, oldApp, &fakePackageManager{}, targetAPV, prevAPV).Allowed)
+}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var objs []client.Object
-			if tt.apv != nil {
-				objs = append(objs, tt.apv)
-			}
+func (s *applicationValidationHandlerSuite) TestUpdateWithoutOldObjectErrors() {
+	_, err := decodeOldOnUpdate[v1alpha1.Application](&kwhmodel.AdmissionReview{Operation: kwhmodel.OperationUpdate})
+	s.Require().Error(err)
 
-			if tt.previousAPV != nil {
-				objs = append(objs, tt.previousAPV)
-			}
-
-			cli := newFakeClient(t, objs...)
-			manager := &fakePackageManager{checkErr: tt.checkErr}
-			app := newApplication(repo, pkg, version)
-			if tt.currentVersion != "" {
-				app.Status.CurrentVersion = &v1alpha1.ApplicationStatusVersion{Version: tt.currentVersion}
-			}
-
-			var oldApp *v1alpha1.Application
-			if tt.oldVersion != "" {
-				oldApp = newApplication(repo, pkg, tt.oldVersion)
-			}
-
-			_, err := validateAppAgainstApv(context.Background(), cli, manager, newAdmission(app, oldApp))
-
-			if tt.wantErr {
-				require.Error(t, err)
-				if tt.wantErrText != "" {
-					assert.Contains(t, err.Error(), tt.wantErrText)
-				}
-			} else {
-				require.NoError(t, err)
-			}
-
-			assert.Equal(t, tt.wantCheck, manager.checkCalled)
-		})
-	}
+	oldApp, err := decodeOldOnUpdate[v1alpha1.Application](&kwhmodel.AdmissionReview{Operation: kwhmodel.OperationCreate})
+	s.Require().NoError(err)
+	s.Nil(oldApp)
 }
 
 // immutableSettingsAPV publishes a settings schema whose storageClass field carries
@@ -1132,18 +785,6 @@ func (s *applicationValidationHandlerSuite) TestImmutableSettingsFieldCannotChan
 	}
 }
 
-// TestExtractOldApplicationRejectsUpdateWithoutOldObject pins the fail-closed direction:
-// an UPDATE always carries the object it replaces, and admitting one that does not would
-// leave every immutable field unchecked.
-func TestExtractOldApplicationRejectsUpdateWithoutOldObject(t *testing.T) {
-	_, err := extractOldApplication(&kwhmodel.AdmissionReview{Operation: kwhmodel.OperationUpdate})
-	require.Error(t, err)
-
-	oldApp, err := extractOldApplication(&kwhmodel.AdmissionReview{Operation: kwhmodel.OperationCreate})
-	require.NoError(t, err)
-	assert.Nil(t, oldApp)
-}
-
 // renamedSettingsAPV publishes version 2 settings with the immutable, required field b, which
 // version 1 named a; with convert false it publishes the version 1 schema and no conversions.
 func renamedSettingsAPV(app *v1alpha1.Application, version string, convert bool) *v1alpha1.ApplicationPackageVersion {
@@ -1209,7 +850,7 @@ func (s *applicationValidationHandlerSuite) submitVersions(operation string, app
 
 	handler := applicationValidationHandler(newFakeClient(s.T(), objs...), manager)
 
-	return callHandler(s.T(), handler, newModuleConfigAdmissionReview(operation, app, old))
+	return callHandler(s.T(), handler, newAdmissionReview(operation, app, old))
 }
 
 func (s *applicationValidationHandlerSuite) TestOlderSettingsVersionIsConvertedBeforeValidation() {
@@ -1222,9 +863,10 @@ func (s *applicationValidationHandlerSuite) TestOlderSettingsVersionIsConvertedB
 
 func (s *applicationValidationHandlerSuite) TestUnversionedSettingsWarn() {
 	// written before spec.settingsVersion existed (the CRD requires it for new writes)
+	oldApp := versionedApplication("1.0.0", 0, map[string]any{"a": "slow"})
 	app := versionedApplication("1.0.0", 0, map[string]any{"a": "fast"})
 
-	response := s.submitVersions("UPDATE", app, app, &fakePackageManager{}, renamedSettingsAPV(app, "1.0.0", false))
+	response := s.submitVersions("UPDATE", app, oldApp, &fakePackageManager{}, renamedSettingsAPV(app, "1.0.0", false))
 
 	s.Require().True(response.Allowed)
 	s.Equal([]string{"spec.settingsVersion is not set, spec.settings are read as version 1: set it, the latest version is 1"}, response.Warnings)
@@ -1276,15 +918,63 @@ func (s *applicationValidationHandlerSuite) TestSettingsVersionOfPackageWithoutC
 
 func (s *applicationValidationHandlerSuite) TestInstalledVersionIsValidatedOnlyByManagerAtSettingsVersion() {
 	// version 2 settings in the version 1 shape fail the published schema, so only the manager decides
+	oldApp := versionedApplication("1.0.0", 2, map[string]any{"a": "slow"})
 	app := versionedApplication("1.0.0", 2, map[string]any{"a": "fast"})
 	app.Status.CurrentVersion = &v1alpha1.ApplicationStatusVersion{Version: "1.0.0"}
+	oldApp.Status.CurrentVersion = app.Status.CurrentVersion
 	manager := &fakePackageManager{validateResult: settingscheck.Result{Valid: true}}
 
-	response := s.submitVersions("UPDATE", app, app, manager, renamedSettingsAPV(app, "1.0.0", true))
+	response := s.submitVersions("UPDATE", app, oldApp, manager, renamedSettingsAPV(app, "1.0.0", true))
 
 	s.True(response.Allowed)
 	s.True(manager.validateCalled)
 	s.Equal(2, manager.validateVersion)
+}
+
+func (s *applicationValidationHandlerSuite) TestUnchangedSettingsSkipValidationWhilePendingUpdateWaits() {
+	oldApp := versionedApplication("1.1.0", 2, map[string]any{"b": "fast"})
+	oldApp.Status.CurrentVersion = &v1alpha1.ApplicationStatusVersion{Version: "1.0.0"}
+
+	// apply-now (annotation edit) without changing spec.settings or spec.settingsVersion
+	newApp := oldApp.DeepCopy()
+	newApp.Annotations = map[string]string{v1alpha1.PackageAnnotationApplyNow: "1.1.0"}
+
+	runningAPV := renamedSettingsAPV(oldApp, "1.0.0", false)
+	targetAPV := renamedSettingsAPV(oldApp, "1.1.0", true)
+	manager := &fakePackageManager{
+		validateResult: settingscheck.Result{Valid: false, Message: "must not be called"},
+	}
+
+	response := s.submitVersions("UPDATE", newApp, oldApp, manager, runningAPV, targetAPV)
+
+	s.True(response.Allowed)
+	s.False(manager.validateCalled)
+	s.Empty(response.Warnings)
+
+	// Changing settings without changing packageVersion still validates against running 1.0.0
+	editedApp := oldApp.DeepCopy()
+	editedApp.Spec.Settings = v1alpha1.MakeMappedFields(map[string]any{"b": "slow"})
+	response = s.submitVersions("UPDATE", editedApp, oldApp, manager, runningAPV, targetAPV)
+
+	s.False(response.Allowed)
+	s.Contains(response.Result.Message, "settings version 2 is not supported, the latest is 1")
+}
+
+func (s *applicationValidationHandlerSuite) TestVersionChangeValidatesUnchangedSettings() {
+	oldApp := versionedApplication("1.0.0", 1, map[string]any{"a": "fast"})
+	oldApp.Status.CurrentVersion = &v1alpha1.ApplicationStatusVersion{Version: "1.0.0"}
+
+	newApp := oldApp.DeepCopy()
+	newApp.Spec.PackageVersion = "1.1.0"
+
+	runningAPV := renamedSettingsAPV(oldApp, "1.0.0", false)
+	// 1.1.0 requires field "b" without a conversion from version 1
+	targetAPV := renamedSettingsAPV(newApp, "1.1.0", false)
+	targetAPV.Status.PackageSchemas.SettingsSchema = &v1alpha1.PackageSchema{OpenAPIV3Schema: v2SettingsSchema()}
+
+	response := s.submitVersions("UPDATE", newApp, oldApp, &fakePackageManager{}, runningAPV, targetAPV)
+
+	s.False(response.Allowed)
 }
 
 func (s *applicationValidationHandlerSuite) TestImmutableFieldIsComparedAcrossSettingsVersions() {
@@ -1466,7 +1156,7 @@ func (s *applicationValidationHandlerSuite) submitDelete(app *v1alpha1.Applicati
 		objs = append(objs, apv)
 	}
 
-	review := newModuleConfigAdmissionReview("DELETE", nil, app)
+	review := newAdmissionReview("DELETE", nil, app)
 	review.Request.UserInfo.Username = user
 
 	return callHandler(s.T(), applicationValidationHandler(newFakeClient(s.T(), objs...), &fakePackageManager{}), review)

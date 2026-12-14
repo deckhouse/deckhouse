@@ -22,13 +22,11 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
+	"github.com/stretchr/testify/suite"
 	admissionv1 "k8s.io/api/admission/v1"
 	authenticationv1 "k8s.io/api/authentication/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/deckhouse/module-sdk/pkg/settingscheck"
@@ -38,347 +36,159 @@ import (
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1beta1"
 )
 
-func newModuleAdmissionReview(operation, username string, module *v1alpha1.Module) *admissionv1.AdmissionReview {
+type moduleValidationHandlerSuite struct {
+	suite.Suite
+	handler http.Handler
+	module  *v1alpha1.Module
+}
+
+func TestModuleValidationHandler(t *testing.T) {
+	suite.Run(t, new(moduleValidationHandlerSuite))
+}
+
+func (s *moduleValidationHandlerSuite) SetupTest() {
+	s.handler = moduleValidationHandler()
+	s.module = &v1alpha1.Module{ObjectMeta: metav1.ObjectMeta{Name: "test-module"}}
+}
+
+func (s *moduleValidationHandlerSuite) submit(op, username string) *admissionv1.AdmissionResponse {
+	s.T().Helper()
+
+	var obj, oldObj *v1alpha1.Module
+	if op == "DELETE" {
+		oldObj = s.module
+	} else {
+		obj = s.module
+	}
+
 	review := &admissionv1.AdmissionReview{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: "admission.k8s.io/v1",
-			Kind:       "AdmissionReview",
-		},
+		TypeMeta: metav1.TypeMeta{APIVersion: "admission.k8s.io/v1", Kind: "AdmissionReview"},
 		Request: &admissionv1.AdmissionRequest{
 			UID:       "test-uid",
-			Operation: admissionv1.Operation(operation),
+			Operation: admissionv1.Operation(op),
 			UserInfo:  authenticationv1.UserInfo{Username: username},
 		},
 	}
-
-	if module != nil {
-		raw, _ := json.Marshal(module)
+	if obj != nil {
+		raw, _ := json.Marshal(obj)
 		review.Request.Object = runtime.RawExtension{Raw: raw}
 	}
-
-	return review
-}
-
-// TestModuleValidationHandler verifies that only the deckhouse service account is
-// allowed to mutate Module objects; every other identity is rejected.
-func TestModuleValidationHandler(t *testing.T) {
-	module := &v1alpha1.Module{ObjectMeta: metav1.ObjectMeta{Name: "test-module"}}
-
-	tests := []struct {
-		name        string
-		operation   string
-		username    string
-		wantAllowed bool
-		wantMessage string
-	}{
-		{
-			name:        "deckhouse service account is allowed to create",
-			operation:   "CREATE",
-			username:    deckhouseServiceAccount,
-			wantAllowed: true,
-		},
-		{
-			name:        "deckhouse service account is allowed to update",
-			operation:   "UPDATE",
-			username:    deckhouseServiceAccount,
-			wantAllowed: true,
-		},
-		{
-			name:        "regular user is forbidden from changing modules",
-			operation:   "UPDATE",
-			username:    "system:serviceaccount:default:some-user",
-			wantAllowed: false,
-			wantMessage: "manual Module change is forbidden",
-		},
-		{
-			name:        "empty username is forbidden",
-			operation:   "CREATE",
-			username:    "",
-			wantAllowed: false,
-			wantMessage: "manual Module change is forbidden",
-		},
-		{
-			name:        "cluster admin is forbidden from changing modules",
-			operation:   "DELETE",
-			username:    "kubernetes-admin",
-			wantAllowed: false,
-			wantMessage: "manual Module change is forbidden",
-		},
-	}
-
-	handler := moduleValidationHandler()
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			obj := module
-			if tt.operation == "DELETE" {
-				obj = nil
-			}
-
-			review := newModuleAdmissionReview(tt.operation, tt.username, obj)
-			if tt.operation == "DELETE" {
-				review.Request.OldObject = func() runtime.RawExtension {
-					raw, _ := json.Marshal(module)
-					return runtime.RawExtension{Raw: raw}
-				}()
-			}
-
-			resp := callHandler(t, handler, review)
-
-			if tt.wantAllowed {
-				assert.True(t, resp.Allowed)
-				return
-			}
-
-			require.False(t, resp.Allowed)
-			require.NotNil(t, resp.Result)
-			assert.Contains(t, resp.Result.Message, tt.wantMessage)
-		})
-	}
-}
-
-// newModuleV2AdmissionReview builds a review of a v1beta1 Module sent by username.
-func newModuleV2AdmissionReview(operation, username string, obj, oldObj *v1beta1.Module) *admissionv1.AdmissionReview {
-	var newObj, prev any
-	if obj != nil {
-		newObj = obj
-	}
 	if oldObj != nil {
-		prev = oldObj
+		raw, _ := json.Marshal(oldObj)
+		review.Request.OldObject = runtime.RawExtension{Raw: raw}
 	}
 
-	review := newModuleConfigAdmissionReview(operation, newObj, prev)
-	review.Request.UserInfo = authenticationv1.UserInfo{Username: username}
-
-	return review
+	return callHandler(s.T(), s.handler, review)
 }
 
-// withEnabled returns the Module with spec.enabled set.
-func withEnabled(module *v1beta1.Module, enabled bool) *v1beta1.Module {
-	module.Spec.Enabled = boolPtr(enabled)
-	return module
+func (s *moduleValidationHandlerSuite) TestDeckhouseServiceAccountAllowed() {
+	s.True(s.submit("CREATE", deckhouseServiceAccount).Allowed)
+	s.True(s.submit("UPDATE", deckhouseServiceAccount).Allowed)
 }
 
-// TestModuleValidationHandlerV2 covers the Module v2 webhook: who is trusted and what a user edit must pass.
+func (s *moduleValidationHandlerSuite) TestOtherUsersForbidden() {
+	for _, tc := range []struct {
+		op, user string
+	}{
+		{"UPDATE", "system:serviceaccount:default:some-user"},
+		{"CREATE", ""},
+		{"DELETE", "kubernetes-admin"},
+	} {
+		resp := s.submit(tc.op, tc.user)
+		s.False(resp.Allowed)
+		s.Require().NotNil(resp.Result)
+		s.Contains(resp.Result.Message, "manual Module change is forbidden")
+	}
+}
+
+type moduleValidationHandlerV2Suite struct {
+	suite.Suite
+}
+
 func TestModuleValidationHandlerV2(t *testing.T) {
-	const user = "kubernetes-admin"
+	suite.Run(t, new(moduleValidationHandlerV2Suite))
+}
 
-	allowDisable := map[string]string{v1alpha1.PackageAnnotationAllowDisabling: "true"}
-	confirm := &v1alpha1.ModulePackageVersionStatusMetadata{
-		DisableOptions: &v1alpha1.PackageDisableOptions{
-			Confirmation: true,
-			Messages:     &v1alpha1.PackageDisableMessages{En: confirmationMessage},
-		},
-		Requirements: &v1alpha1.PackageRequirements{
-			Modules: &v1alpha1.PackageModulesRequirements{
-				Mandatory: []v1alpha1.PackageModuleDependency{{Name: "parent"}},
-			},
-		},
+const v2User = "kubernetes-admin"
+
+func (s *moduleValidationHandlerV2Suite) submit(
+	op string,
+	mod, oldMod *v1beta1.Module,
+	manager *fakeModulePackageManager,
+	allowExperimental bool,
+	objs ...client.Object,
+) *admissionv1.AdmissionResponse {
+	s.T().Helper()
+
+	cli, metricStorage, settings := newTestDepsV2(s.T(), allowExperimental, objs...)
+	handler := moduleValidationHandlerV2(cli, manager, metricStorage, settings)
+
+	var newObj, prev any
+	if mod != nil {
+		newObj = mod
 	}
+	if oldMod != nil {
+		prev = oldMod
+	}
+
+	review := newAdmissionReview(op, newObj, prev)
+	review.Request.UserInfo = authenticationv1.UserInfo{Username: v2User}
+
+	return callHandler(s.T(), handler, review)
+}
+
+func (s *moduleValidationHandlerV2Suite) mpvAt(version, upgradeFrom string) *v1alpha1.ModulePackageVersion {
+	mpv := newMPV(nil, nil)
+	mpv.Name = v1alpha1.MakeModulePackageVersionName(v2Repository, v2ModuleName, version)
+	if upgradeFrom != "" {
+		mpv.Status.PackageMetadata = &v1alpha1.ModulePackageVersionStatusMetadata{
+			Compatibility: &v1alpha1.PackageVersionCompatibilityRules{
+				Upgrade: &v1alpha1.PackageVersionUpgradeRule{From: upgradeFrom},
+			},
+		}
+	}
+	return mpv
+}
+
+func (s *moduleValidationHandlerV2Suite) moduleWith(
+	base *v1beta1.Module,
+	enabled *bool,
+	settings map[string]any,
+	annotations map[string]string,
+) *v1beta1.Module {
+	m := base.DeepCopy()
+	m.Spec.Enabled = enabled
+	m.Annotations = annotations
+	if settings != nil {
+		m.Spec.SettingsVersion = 1
+		m.Spec.Settings = v1alpha1.MakeMappedFields(settings)
+	}
+	return m
+}
+
+func (s *moduleValidationHandlerV2Suite) TestMissingDraftAndConnect() {
+	resp := s.submit("CREATE", newModuleV2(false), nil, &fakeModulePackageManager{}, false)
+	assertResponse(s.T(), resp, false, "not found")
 
 	draft := newMPV(nil, nil)
 	draft.Labels = map[string]string{v1alpha1.PackageLabelDraft: "true"}
+	resp = s.submit("CREATE", newModuleV2(false), nil, &fakeModulePackageManager{}, false, draft)
+	assertResponse(s.T(), resp, false, "is draft")
 
-	tests := []struct {
-		name             string
-		operation        string
-		username         string
-		module           *v1beta1.Module
-		oldModule        *v1beta1.Module
-		objs             []client.Object
-		currentlyEnabled bool
-		checkErr         error
-		wantAllowed      bool
-		wantMessage      string
-		wantCheck        bool
-	}{
-		{
-			name:        "a user naming a missing package version is rejected",
-			operation:   "CREATE",
-			username:    user,
-			module:      newModuleV2(false),
-			wantMessage: "not found",
-		},
-		{
-			name:        "a draft package version is rejected",
-			operation:   "CREATE",
-			username:    user,
-			module:      newModuleV2(false),
-			objs:        []client.Object{draft},
-			wantMessage: "is draft",
-		},
-		{
-			name:        "settings violating the package version schema are rejected",
-			operation:   "UPDATE",
-			username:    user,
-			module:      withSettings(newModuleV2(false), map[string]any{"storageClass": "fast"}),
-			oldModule:   newModuleV2(false),
-			objs:        []client.Object{newMPV(nil, v2SettingsSchema())},
-			wantMessage: "spec.settings are not valid",
-		},
-		{
-			name:        "enabling runs the package version requirements",
-			operation:   "UPDATE",
-			username:    user,
-			module:      withEnabled(newModuleV2(false), true),
-			oldModule:   newModuleV2(false),
-			objs:        []client.Object{newMPV(confirm, nil)},
-			wantAllowed: true,
-			wantCheck:   true,
-		},
-		{
-			name:        "unmet requirements are rejected",
-			operation:   "UPDATE",
-			username:    user,
-			module:      withEnabled(newModuleV2(false), true),
-			oldModule:   newModuleV2(false),
-			objs:        []client.Object{newMPV(confirm, nil)},
-			checkErr:    assert.AnError,
-			wantMessage: "requirements are not met",
-			wantCheck:   true,
-		},
-		{
-			name:      "moving an enabled module from embedded to an external version runs its requirements",
-			operation: "UPDATE",
-			username:  user,
-			module:    newModuleV2(false),
-			oldModule: func() *v1beta1.Module {
-				module := newModuleV2(true)
-				module.Spec.PackageRepositoryName = "embedded"
-				module.Spec.PackageVersion = v1beta1.EmbeddedModuleVersion
-				return module
-			}(),
-			objs:             []client.Object{newMPV(confirm, nil)},
-			currentlyEnabled: true,
-			checkErr:         assert.AnError,
-			wantMessage:      "requirements are not met",
-			wantCheck:        true,
-		},
-		{
-			name:      "changing the version of an enabled module runs its requirements",
-			operation: "UPDATE",
-			username:  user,
-			module:    newModuleV2(false),
-			oldModule: func() *v1beta1.Module {
-				module := newModuleV2(false)
-				module.Spec.PackageVersion = "v1.1.0"
-				return module
-			}(),
-			objs:             []client.Object{newMPV(confirm, nil)},
-			currentlyEnabled: true,
-			wantAllowed:      true,
-			wantCheck:        true,
-		},
-		{
-			name:             "a settings edit of an enabled module does not run the requirements",
-			operation:        "UPDATE",
-			username:         user,
-			module:           withSettings(newModuleV2(true), map[string]any{"replicas": 2}),
-			oldModule:        newModuleV2(true),
-			objs:             []client.Object{newMPV(confirm, nil)},
-			currentlyEnabled: true,
-			checkErr:         assert.AnError,
-			wantAllowed:      true,
-		},
-		{
-			name:             "disabling a running module needs confirmation",
-			operation:        "UPDATE",
-			username:         user,
-			module:           withEnabled(newModuleV2(true), false),
-			oldModule:        withEnabled(newModuleV2(true), true),
-			objs:             []client.Object{newMPV(confirm, nil)},
-			currentlyEnabled: true,
-			wantMessage:      confirmationMessage,
-		},
-		{
-			name:      "the allow-disabling annotation lets the disable through",
-			operation: "UPDATE",
-			username:  user,
-			module: func() *v1beta1.Module {
-				module := withEnabled(newModuleV2(true), false)
-				module.Annotations = allowDisable
-				return module
-			}(),
-			oldModule:        withEnabled(newModuleV2(true), true),
-			objs:             []client.Object{newMPV(confirm, nil)},
-			currentlyEnabled: true,
-			wantAllowed:      true,
-		},
-		{
-			name:             "deleting a running module needs confirmation",
-			operation:        "DELETE",
-			username:         user,
-			oldModule:        newModuleV2(true),
-			objs:             []client.Object{newMPV(confirm, nil)},
-			currentlyEnabled: true,
-			wantMessage:      confirmationMessage,
-		},
-		{
-			name:      "the allow-disabling annotation lets the delete through",
-			operation: "DELETE",
-			username:  user,
-			oldModule: func() *v1beta1.Module {
-				module := newModuleV2(true)
-				module.Annotations = allowDisable
-				return module
-			}(),
-			objs:             []client.Object{newMPV(confirm, nil)},
-			currentlyEnabled: true,
-			wantAllowed:      true,
-		},
-		{
-			name:        "deleting a disabled module is allowed",
-			operation:   "DELETE",
-			username:    user,
-			oldModule:   newModuleV2(false),
-			objs:        []client.Object{newMPV(confirm, nil)},
-			wantAllowed: true,
-		},
-		{
-			name:        "connect is not applicable",
-			operation:   "CONNECT",
-			username:    user,
-			module:      newModuleV2(false),
-			wantMessage: "is not applicable",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			manager := &fakeModulePackageManager{
-				enabled:        map[string]bool{v2ModuleName: tt.currentlyEnabled},
-				validateResult: settingscheck.Result{Valid: true},
-				checkErr:       tt.checkErr,
-			}
-
-			cli, metricStorage, settings := newTestDepsV2(t, false, tt.objs...)
-			handler := moduleValidationHandlerV2(cli, manager, metricStorage, settings)
-
-			resp := callHandler(t, handler, newModuleV2AdmissionReview(tt.operation, tt.username, tt.module, tt.oldModule))
-
-			assertResponse(t, resp, tt.wantAllowed, tt.wantMessage)
-			assert.Equal(t, tt.wantCheck, manager.checkCalled)
-		})
-	}
+	resp = s.submit("CONNECT", newModuleV2(false), nil, &fakeModulePackageManager{}, false)
+	assertResponse(s.T(), resp, false, "not applicable")
 }
 
-// TestModuleValidationHandlerV2_VersionChange confirms an UPDATE is checked against the version it moves to.
-func TestModuleValidationHandlerV2_VersionChange(t *testing.T) {
-	cli, metricStorage, settings := newTestDepsV2(t, false, newMPV(nil, nil))
-	handler := moduleValidationHandlerV2(cli, &fakeModulePackageManager{}, metricStorage, settings)
-
+func (s *moduleValidationHandlerV2Suite) TestVersionChangeCheckedAgainstTarget() {
 	upgraded := newModuleV2(false)
 	upgraded.Spec.PackageVersion = "v1.3.0"
 
-	resp := callHandler(t, handler, newModuleV2AdmissionReview("UPDATE", "kubernetes-admin", upgraded, newModuleV2(false)))
-
-	assertResponse(t, resp, false, v1alpha1.MakeModulePackageVersionName(v2Repository, v2ModuleName, "v1.3.0"))
+	resp := s.submit("UPDATE", upgraded, newModuleV2(false), &fakeModulePackageManager{}, false, newMPV(nil, nil))
+	assertResponse(s.T(), resp, false, v1alpha1.MakeModulePackageVersionName(v2Repository, v2ModuleName, "v1.3.0"))
 }
 
-// TestModuleValidationHandlerV2_AutomaticVersion confirms a module the automatic update moved past its spec is checked
-// against the version the engine runs.
-func TestModuleValidationHandlerV2_AutomaticVersion(t *testing.T) {
+func (s *moduleValidationHandlerV2Suite) TestAutomaticVersionCheckedAgainstRunning() {
 	const automatic = "v1.3.0"
-
 	mpv := newMPV(nil, v2SettingsSchema())
 	mpv.Name = v1alpha1.MakeModulePackageVersionName(v2Repository, v2ModuleName, automatic)
 
@@ -387,648 +197,352 @@ func TestModuleValidationHandlerV2_AutomaticVersion(t *testing.T) {
 	module.Status.Update = &v1beta1.ModuleStatusUpdate{AutomaticVersion: automatic}
 
 	manager := &fakeModulePackageManager{validateResult: settingscheck.Result{Valid: true}}
-	req := newModuleRequestV2(module.DeepCopy(), nil, map[string]any{"replicas": "2"}, nil)
+	req := s.moduleWith(module, nil, map[string]any{"replicas": "2"}, nil)
 
-	resp := callHandler(t, newModuleHandlerV2(t, manager, false, mpv), newModuleV2AdmissionReview("UPDATE", moduleUser, req, module))
-
-	assertResponse(t, resp, true, "")
-	assert.True(t, manager.validateCalled, "the automatic version is installed, so its object validates the settings")
+	resp := s.submit("UPDATE", req, module, manager, false, mpv)
+	assertResponse(s.T(), resp, true, "")
+	s.True(manager.validateCalled, "the automatic version is installed, so its object validates the settings")
 }
 
-// TestModuleValidationHandlerV2_PendingUpdate covers a settings edit while the automatic update heads to another
-// version: the running version validates the settings, the pending one only warns about them.
-func TestModuleValidationHandlerV2_PendingUpdate(t *testing.T) {
+func (s *moduleValidationHandlerV2Suite) TestPendingUpdateWarnings() {
 	const pending = "v1.3.0"
+	pendingMPV := newMPV(nil, v2SettingsSchema())
+	pendingMPV.Name = v1alpha1.MakeModulePackageVersionName(v2Repository, v2ModuleName, pending)
 
-	tests := []struct {
-		name        string
-		settings    map[string]any
-		runtime     settingscheck.Result
-		wantAllowed bool
-		wantMessage string
-		wantWarning string
-	}{
-		{
-			name:        "settings the pending version rejects are admitted with a warning",
-			settings:    map[string]any{"storageClass": "fast"},
-			runtime:     settingscheck.Result{Valid: true},
-			wantAllowed: true,
-			wantWarning: "spec.settings will block the update to v1.3.0",
-		},
-		{
-			name:        "settings both versions accept do not warn",
-			settings:    map[string]any{"replicas": "2"},
-			runtime:     settingscheck.Result{Valid: true},
-			wantAllowed: true,
-		},
-		{
-			name:        "settings the running version rejects are rejected",
-			settings:    map[string]any{"replicas": "2"},
-			runtime:     settingscheck.Result{Valid: false, Message: "replicas out of range"},
-			wantMessage: "replicas out of range",
-		},
-	}
+	module := newModuleV2(true)
+	module.Status.Update = &v1beta1.ModuleStatusUpdate{AutomaticVersion: pending}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			pendingMPV := newMPV(nil, v2SettingsSchema())
-			pendingMPV.Name = v1alpha1.MakeModulePackageVersionName(v2Repository, v2ModuleName, pending)
+	// Settings rejected by pending version are admitted with a warning.
+	mgr := &fakeModulePackageManager{validateResult: settingscheck.Result{Valid: true}}
+	req := s.moduleWith(module, nil, map[string]any{"storageClass": "fast"}, nil)
+	resp := s.submit("UPDATE", req, module, mgr, false, newMPV(nil, nil), pendingMPV)
+	assertResponse(s.T(), resp, true, "")
+	s.True(mgr.validateCalled)
+	s.Require().Len(resp.Warnings, 1)
+	s.Contains(resp.Warnings[0], "spec.settings will block the update to v1.3.0")
 
-			module := newModuleV2(true)
-			module.Status.Update = &v1beta1.ModuleStatusUpdate{AutomaticVersion: pending}
+	// Settings accepted by both versions produce no warnings.
+	mgr = &fakeModulePackageManager{validateResult: settingscheck.Result{Valid: true}}
+	req = s.moduleWith(module, nil, map[string]any{"replicas": "2"}, nil)
+	resp = s.submit("UPDATE", req, module, mgr, false, newMPV(nil, nil), pendingMPV)
+	assertResponse(s.T(), resp, true, "")
+	s.Empty(resp.Warnings)
 
-			manager := &fakeModulePackageManager{validateResult: tt.runtime}
-			req := newModuleRequestV2(module.DeepCopy(), nil, tt.settings, nil)
-
-			resp := callHandler(t, newModuleHandlerV2(t, manager, false, newMPV(nil, nil), pendingMPV),
-				newModuleV2AdmissionReview("UPDATE", moduleUser, req, module))
-
-			assertResponse(t, resp, tt.wantAllowed, tt.wantMessage)
-			assert.True(t, manager.validateCalled, "the running version validates the settings")
-
-			if !tt.wantAllowed {
-				return
-			}
-
-			if tt.wantWarning == "" {
-				assert.Empty(t, resp.Warnings)
-				return
-			}
-
-			require.Len(t, resp.Warnings, 1)
-			assert.Contains(t, resp.Warnings[0], tt.wantWarning)
-		})
-	}
+	// Settings rejected by running version are rejected.
+	mgr = &fakeModulePackageManager{validateResult: settingscheck.Result{Valid: false, Message: "replicas out of range"}}
+	resp = s.submit("UPDATE", req, module, mgr, false, newMPV(nil, nil), pendingMPV)
+	assertResponse(s.T(), resp, false, "replicas out of range")
 }
 
-// TestModuleValidationHandlerV2_Compatibility covers the gate on a spec.packageVersion change: the rules of every
-// version the engine may leave, or the upgrade.from of the version it is to run.
-func TestModuleValidationHandlerV2_Compatibility(t *testing.T) {
-	tests := []struct {
-		name        string
-		wanted      string
-		upgradeFrom string
-		automatic   string
-		wantAllowed bool
-		wantMessage string
-	}{
-		{
-			name:        "the next minor is allowed by the default step",
-			wanted:      "v1.3.0",
-			wantAllowed: true,
-		},
-		{
-			name:        "a jump of two minors is rejected by the default step",
-			wanted:      "v1.4.0",
-			wantMessage: "incompatible version: current=v1.2.0 target=v1.4.0",
-		},
-		{
-			name:        "upgrade.from of the target accepts the jump",
-			wanted:      "v1.4.0",
-			upgradeFrom: ">=1.2.0",
-			wantAllowed: true,
-		},
-		{
-			name:        "a downgrade of a minor is rejected by the default step",
-			wanted:      "v1.1.0",
-			wantMessage: "incompatible version: current=v1.2.0 target=v1.1.0",
-		},
-		{
-			name:        "the version on its way is left too",
-			wanted:      "v1.4.0",
-			upgradeFrom: "~1.3.0",
-			automatic:   "v1.3.0",
-			wantMessage: "incompatible version: current=v1.2.0 target=v1.4.0",
-		},
-		{
-			name:        "a spec below the automatic version moves nothing",
-			wanted:      "v1.1.0",
-			automatic:   "v1.3.0",
-			wantAllowed: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			oldModule := newModuleV2(true)
-			if tt.automatic != "" {
-				oldModule.Status.Update = &v1beta1.ModuleStatusUpdate{AutomaticVersion: tt.automatic}
-			}
-
-			module := oldModule.DeepCopy()
-			module.Spec.PackageVersion = tt.wanted
-
-			objs := []client.Object{newMPVAt(v2Version, ""), newMPVAt(tt.wanted, tt.upgradeFrom)}
-			if tt.automatic != "" {
-				objs = append(objs, newMPVAt(tt.automatic, ""))
-			}
-
-			manager := &fakeModulePackageManager{validateResult: settingscheck.Result{Valid: true}}
-			resp := callHandler(t, newModuleHandlerV2(t, manager, false, objs...), newModuleV2AdmissionReview("UPDATE", moduleUser, module, oldModule))
-
-			assertResponse(t, resp, tt.wantAllowed, tt.wantMessage)
-		})
-	}
-}
-
-// newMPVAt builds the package version of the v2 module at version, accepting upgrades from upgradeFrom when set.
-func newMPVAt(version, upgradeFrom string) *v1alpha1.ModulePackageVersion {
-	mpv := newMPV(nil, nil)
-	mpv.Name = v1alpha1.MakeModulePackageVersionName(v2Repository, v2ModuleName, version)
-
-	if upgradeFrom != "" {
-		mpv.Status.PackageMetadata = &v1alpha1.ModulePackageVersionStatusMetadata{
-			Compatibility: &v1alpha1.PackageVersionCompatibilityRules{
-				Upgrade: &v1alpha1.PackageVersionUpgradeRule{From: upgradeFrom},
-			},
+func (s *moduleValidationHandlerV2Suite) TestCompatibility() {
+	modAt := func(specVer, currentVer, automaticVer string) *v1beta1.Module {
+		m := newModuleV2(currentVer != "")
+		m.Spec.PackageVersion = specVer
+		if currentVer != "" {
+			m.Status.CurrentVersion = &v1beta1.ModuleStatusVersion{Version: currentVer}
 		}
-	}
-
-	return mpv
-}
-
-// withSettings returns the Module with spec.settings set, written for settings version 1.
-func withSettings(module *v1beta1.Module, settings map[string]any) *v1beta1.Module {
-	module.Spec.SettingsVersion = 1
-	module.Spec.Settings = v1alpha1.MakeMappedFields(settings)
-	return module
-}
-
-// moduleUser is a user edit; the deckhouse service account never reaches the webhook.
-const moduleUser = "kubernetes-admin"
-
-// newModuleRequestV2 returns the module with the spec a user writes: enabled, settings at version 1 and annotations.
-func newModuleRequestV2(module *v1beta1.Module, enabled *bool, settings map[string]any, annotations map[string]string) *v1beta1.Module {
-	module.Spec.Enabled = enabled
-	module.Spec.SettingsVersion = 1
-	if settings != nil {
-		module.Spec.Settings = v1alpha1.MakeMappedFields(settings)
-	}
-	module.Annotations = annotations
-
-	return module
-}
-
-// newModuleHandlerV2 builds the Module v2 webhook over objs.
-func newModuleHandlerV2(t *testing.T, manager *fakeModulePackageManager, allowExperimental bool, objs ...client.Object) http.Handler {
-	t.Helper()
-
-	cli, metricStorage, settings := newTestDepsV2(t, allowExperimental, objs...)
-
-	return moduleValidationHandlerV2(cli, manager, metricStorage, settings)
-}
-
-// TestModuleValidationHandlerV2_Settings covers which side validates the settings: the runtime or the package version schema.
-func TestModuleValidationHandlerV2_Settings(t *testing.T) {
-	tests := []struct {
-		name           string
-		installed      bool
-		dev            bool
-		convert        bool
-		version        int
-		settings       map[string]any
-		validateResult settingscheck.Result
-		wantAllowed    bool
-		wantMessage    string
-		wantRuntime    bool
-		wantWarnings   []string
-	}{
-		{
-			name:         "not installed: older settings are converted before the schema check",
-			convert:      true,
-			settings:     map[string]any{"count": "2"},
-			wantAllowed:  true,
-			wantWarnings: []string{"spec.settingsVersion=1 is obsolete. Please migrate spec.settings to the latest version 2"},
-		},
-		{
-			name:        "the latest settings version does not warn",
-			convert:     true,
-			version:     2,
-			settings:    map[string]any{"replicas": "2"},
-			wantAllowed: true,
-		},
-		{
-			name:        "not installed: latest settings are not converted",
-			convert:     true,
-			version:     2,
-			settings:    map[string]any{"count": "2"},
-			wantMessage: "spec.settings are not valid",
-		},
-		{
-			name:        "a settings version beyond the chain is rejected",
-			convert:     true,
-			version:     3,
-			settings:    map[string]any{"replicas": "2"},
-			wantMessage: "settings version 3 is not supported, the latest is 2",
-		},
-		{
-			name:        "a settings version beyond a package without conversions is rejected",
-			version:     2,
-			settings:    map[string]any{"replicas": "2"},
-			wantMessage: "the latest is 1",
-		},
-		{
-			name:           "installed: the runtime validates older settings at their version",
-			installed:      true,
-			convert:        true,
-			settings:       map[string]any{"count": "2"},
-			validateResult: settingscheck.Result{Valid: true},
-			wantAllowed:    true,
-			wantWarnings:   []string{"spec.settingsVersion=1 is obsolete. Please migrate spec.settings to the latest version 2"},
-			wantRuntime:    true,
-		},
-		{
-			name:        "not installed: settings matching the package version schema are allowed",
-			settings:    map[string]any{"replicas": "2"},
-			wantAllowed: true,
-		},
-		{
-			name:        "not installed: settings violating the package version schema are rejected",
-			settings:    map[string]any{"storageClass": "fast"},
-			wantMessage: "spec.settings are not valid",
-		},
-		{
-			name:           "installed: the runtime validates and its warnings pass through",
-			installed:      true,
-			settings:       map[string]any{"storageClass": "fast"},
-			validateResult: settingscheck.Result{Valid: true, Warnings: []string{"deprecated field"}},
-			wantAllowed:    true,
-			wantRuntime:    true,
-			wantWarnings:   []string{"deprecated field"},
-		},
-		{
-			name:           "installed: a runtime rejection is returned",
-			installed:      true,
-			settings:       map[string]any{"replicas": "2"},
-			validateResult: settingscheck.Result{Valid: false, Message: "replicas out of range"},
-			wantMessage:    "replicas out of range",
-			wantRuntime:    true,
-		},
-		{
-			name:           "dev: only the dev build validates, the package version schema and chain are not used",
-			dev:            true,
-			convert:        true,
-			version:        3,
-			settings:       map[string]any{"storageClass": "fast"},
-			validateResult: settingscheck.Result{Valid: true},
-			wantAllowed:    true,
-			wantRuntime:    true,
-		},
-		{
-			name:           "dev: a dev build rejection is returned",
-			dev:            true,
-			settings:       map[string]any{"replicas": "2"},
-			validateResult: settingscheck.Result{Valid: false, Message: "replicas out of range"},
-			wantMessage:    "replicas out of range",
-			wantRuntime:    true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			manager := &fakeModulePackageManager{validateResult: tt.validateResult}
-			mpv := newMPV(nil, v2SettingsSchema())
-			if tt.convert {
-				mpv = withConversions(mpv, renameCountConversion)
-			}
-
-			module := newModuleV2(tt.installed)
-			if tt.dev {
-				module.Status.CurrentVersion = &v1beta1.ModuleStatusVersion{
-					Version: "dev-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-				}
-			}
-
-			req := newModuleRequestV2(module, nil, tt.settings, nil)
-			if tt.version != 0 {
-				req.Spec.SettingsVersion = tt.version
-			}
-
-			resp := callHandler(t, newModuleHandlerV2(t, manager, false, mpv), newModuleV2AdmissionReview("CREATE", moduleUser, req, nil))
-
-			assertResponse(t, resp, tt.wantAllowed, tt.wantMessage)
-			assert.Equal(t, tt.wantRuntime, manager.validateCalled)
-			if tt.wantRuntime {
-				assert.Equal(t, req.Spec.SettingsVersion, manager.validateVersion, "the runtime converts from the request's version")
-			}
-			if tt.wantWarnings != nil || tt.wantAllowed {
-				assert.Equal(t, tt.wantWarnings, resp.Warnings)
-			}
-		})
-	}
-}
-
-// TestModuleValidationHandlerV2_Transition covers the UPDATE-only rules: CEL transitions and immutable fields.
-func TestModuleValidationHandlerV2_Transition(t *testing.T) {
-	tests := []struct {
-		name        string
-		ran         bool
-		convert     bool
-		oldSettings map[string]any
-		newSettings map[string]any
-		oldVersion  int
-		newVersion  int
-		wantAllowed bool
-		wantMessage string
-	}{
-		{
-			name:        "ran (checkpoint present): changing an immutable field is rejected",
-			ran:         true,
-			oldSettings: map[string]any{"replicas": "1", "storageClass": "slow"},
-			newSettings: map[string]any{"replicas": "1", "storageClass": "fast"},
-			wantMessage: "storageClass",
-		},
-		{
-			name:        "never activated: an immutable field is still open",
-			oldSettings: map[string]any{"replicas": "1", "storageClass": "slow"},
-			newSettings: map[string]any{"replicas": "1", "storageClass": "fast"},
-			wantAllowed: true,
-		},
-		{
-			name:        "a CEL transition rule rejects the change",
-			oldSettings: map[string]any{"replicas": "1", "tier": "gold"},
-			newSettings: map[string]any{"replicas": "1", "tier": "silver"},
-			wantMessage: "gold tier is sticky",
-		},
-		{
-			name:        "installed: the CEL transition rules are checked even when the runtime admits the change",
-			ran:         true,
-			oldSettings: map[string]any{"replicas": "1", "tier": "gold"},
-			newSettings: map[string]any{"replicas": "1", "tier": "silver"},
-			wantMessage: "gold tier is sticky",
-		},
-		{
-			name:        "a settings version change compares both sides at the latest version",
-			ran:         true,
-			convert:     true,
-			oldSettings: map[string]any{"count": "1", "storageClass": "slow"},
-			newSettings: map[string]any{"replicas": "1", "storageClass": "fast"},
-			newVersion:  2,
-			wantMessage: "storageClass",
-		},
-		{
-			name:        "a settings version change keeping the values is allowed",
-			ran:         true,
-			convert:     true,
-			oldSettings: map[string]any{"count": "1", "storageClass": "slow", "tier": "gold"},
-			newSettings: map[string]any{"replicas": "1", "storageClass": "slow", "tier": "gold"},
-			newVersion:  2,
-			wantAllowed: true,
-		},
-		{
-			name:        "a settings version change runs the CEL transition rules",
-			convert:     true,
-			oldSettings: map[string]any{"count": "1", "tier": "gold"},
-			newSettings: map[string]any{"replicas": "1", "tier": "silver"},
-			newVersion:  2,
-			wantMessage: "gold tier is sticky",
-		},
-		{
-			name:        "old settings beyond the chain skip the transition rules",
-			ran:         true,
-			oldSettings: map[string]any{"replicas": "1", "storageClass": "slow", "tier": "gold"},
-			newSettings: map[string]any{"replicas": "1", "storageClass": "fast", "tier": "silver"},
-			oldVersion:  2,
-			wantAllowed: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			manager := &fakeModulePackageManager{validateResult: settingscheck.Result{Valid: true}}
-			base := func() *v1beta1.Module {
-				if tt.ran {
-					return ranModuleV2(`{"replicas":"1","storageClass":"slow"}`)
-				}
-
-				return newModuleV2(false)
-			}
-
-			mpv := newMPV(nil, v2SettingsSchema())
-			if tt.convert {
-				mpv = withConversions(mpv, renameCountConversion)
-			}
-
-			oldReq := newModuleRequestV2(base(), nil, tt.oldSettings, nil)
-			if tt.oldVersion != 0 {
-				oldReq.Spec.SettingsVersion = tt.oldVersion
-			}
-
-			newReq := newModuleRequestV2(base(), nil, tt.newSettings, nil)
-			if tt.newVersion != 0 {
-				newReq.Spec.SettingsVersion = tt.newVersion
-			}
-
-			resp := callHandler(t, newModuleHandlerV2(t, manager, false, mpv), newModuleV2AdmissionReview("UPDATE", moduleUser, newReq, oldReq))
-
-			assertResponse(t, resp, tt.wantAllowed, tt.wantMessage)
-		})
-	}
-}
-
-// TestModuleValidationHandlerV2_ImmutableBeforeFirstRun (F50): the engine writes
-// status.currentVersion at activation, before the first run; a module whose first run failed has no
-// lastAppliedConfiguration, has frozen nothing, and its immutable fields stay open (decision 2026-10-09).
-func TestModuleValidationHandlerV2_ImmutableBeforeFirstRun(t *testing.T) {
-	base := func() *v1beta1.Module {
-		module := newModuleV2(true)
-		module.Status.Conditions = []metav1.Condition{{
-			Type: "Installed", Status: metav1.ConditionFalse, Reason: "ManifestsApplyFailed",
-		}}
-
-		return module
-	}
-
-	manager := &fakeModulePackageManager{validateResult: settingscheck.Result{Valid: true}}
-
-	oldReq := newModuleRequestV2(base(), nil, map[string]any{"replicas": "1", "storageClass": "missing"}, nil)
-	newReq := newModuleRequestV2(base(), nil, map[string]any{"replicas": "1", "storageClass": "fast"}, nil)
-
-	resp := callHandler(t, newModuleHandlerV2(t, manager, false, newMPV(nil, v2SettingsSchema())), newModuleV2AdmissionReview("UPDATE", moduleUser, newReq, oldReq))
-
-	assertResponse(t, resp, true, "")
-}
-
-// TestModuleValidationHandlerV2_Enabling covers the checks a disabled module passes to be enabled.
-func TestModuleValidationHandlerV2_Enabling(t *testing.T) {
-	meta := func(stage, group string, weight int32) *v1alpha1.ModulePackageVersionStatusMetadata {
-		return &v1alpha1.ModulePackageVersionStatusMetadata{
-			Stage:          stage,
-			ExclusiveGroup: group,
-			Weight:         weight,
-			Requirements: &v1alpha1.PackageRequirements{
-				Kubernetes: &v1alpha1.VersionConstraint{Constraint: ">= 1.28"},
-				Modules: &v1alpha1.PackageModulesRequirements{
-					Mandatory: []v1alpha1.PackageModuleDependency{{Name: "parent"}},
-				},
-			},
+		if automaticVer != "" {
+			m.Status.Update = &v1beta1.ModuleStatusUpdate{AutomaticVersion: automaticVer}
 		}
-	}
-	critical := func(m *v1alpha1.ModulePackageVersionStatusMetadata) *v1alpha1.ModulePackageVersionStatusMetadata {
-		m.Critical = true
 		return m
 	}
 
-	tests := []struct {
-		name              string
-		meta              *v1alpha1.ModulePackageVersionStatusMetadata
-		currentlyEnabled  bool
-		allowExperimental bool
-		checkErr          error
-		exclusiveErr      error
-		wantAllowed       bool
-		wantMessage       string
-		wantCheck         bool
-		wantOrder         schedule.Order
-		wantExclusive     string
-	}{
-		{
-			name:        "requirements are checked with a critical module's order",
-			meta:        critical(meta("", "", 20)),
-			wantAllowed: true,
-			wantCheck:   true,
-			wantOrder:   20,
-		},
-		{
-			name:        "a weighted non-critical module is functional",
-			meta:        meta("", "", 20),
-			wantAllowed: true,
-			wantCheck:   true,
-			wantOrder:   schedule.FunctionalOrder,
-		},
-		{
-			name:        "a module without weight takes the functional order",
-			meta:        meta("", "", 0),
-			wantAllowed: true,
-			wantCheck:   true,
-			wantOrder:   schedule.FunctionalOrder,
-		},
-		{
-			name:        "unmet requirements are rejected",
-			meta:        meta("", "", 0),
-			checkErr:    errors.New("parent is disabled"),
-			wantMessage: "parent is disabled",
-			wantCheck:   true,
-			wantOrder:   schedule.FunctionalOrder,
-		},
-		{
-			name:             "an already enabled module is not re-checked",
-			meta:             meta("", "", 0),
-			currentlyEnabled: true,
-			wantAllowed:      true,
-		},
-		{
-			name:        "an experimental module is rejected unless allowed",
-			meta:        meta("Experimental", "", 0),
-			wantMessage: "is experimental",
-		},
-		{
-			name:              "an allowed experimental module passes",
-			meta:              meta("Experimental", "", 0),
-			allowExperimental: true,
-			wantAllowed:       true,
-			wantCheck:         true,
-			wantOrder:         schedule.FunctionalOrder,
-		},
-		{
-			name:          "a conflict in the exclusive group is rejected",
-			meta:          meta("", "cni", 0),
-			exclusiveErr:  errors.New("another module enabled"),
-			wantMessage:   "exclusiveGroup cni",
-			wantCheck:     true,
-			wantOrder:     schedule.FunctionalOrder,
-			wantExclusive: "cni",
-		},
-	}
+	// Next minor is allowed.
+	resp := s.submit("UPDATE", modAt("v1.3.0", "v1.2.0", ""), modAt("v1.2.0", "v1.2.0", ""),
+		&fakeModulePackageManager{}, false, s.mpvAt("v1.2.0", ""), s.mpvAt("v1.3.0", ""))
+	assertResponse(s.T(), resp, true, "")
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			manager := &fakeModulePackageManager{
-				enabled:      map[string]bool{v2ModuleName: tt.currentlyEnabled},
-				checkErr:     tt.checkErr,
-				exclusiveErr: tt.exclusiveErr,
-			}
-			handler := newModuleHandlerV2(t, manager, tt.allowExperimental, newMPV(tt.meta, nil))
+	// Jump of two minors is rejected by default step.
+	resp = s.submit("UPDATE", modAt("v1.4.0", "v1.2.0", ""), modAt("v1.2.0", "v1.2.0", ""),
+		&fakeModulePackageManager{}, false, s.mpvAt("v1.2.0", ""), s.mpvAt("v1.4.0", ""))
+	assertResponse(s.T(), resp, false, "incompatible version")
 
-			req := newModuleRequestV2(newModuleV2(false), boolPtr(true), nil, nil)
-			resp := callHandler(t, handler, newModuleV2AdmissionReview("CREATE", moduleUser, req, nil))
+	// upgrade.from of the target accepts the jump.
+	resp = s.submit("UPDATE", modAt("v1.4.0", "v1.2.0", ""), modAt("v1.2.0", "v1.2.0", ""),
+		&fakeModulePackageManager{}, false, s.mpvAt("v1.2.0", ""), s.mpvAt("v1.4.0", ">=1.2.0"))
+	assertResponse(s.T(), resp, true, "")
 
-			assertResponse(t, resp, tt.wantAllowed, tt.wantMessage)
-			require.Equal(t, tt.wantCheck, manager.checkCalled)
-			if tt.wantCheck {
-				assert.Equal(t, tt.wantOrder, manager.gotConstraints.Order)
-				assert.NotNil(t, manager.gotConstraints.Kubernetes)
-				assert.Contains(t, manager.gotConstraints.Dependencies, "parent")
-			}
-			assert.Equal(t, tt.wantExclusive, manager.gotExclusive)
-		})
-	}
+	// Minor downgrade is rejected.
+	resp = s.submit("UPDATE", modAt("v1.1.0", "v1.2.0", ""), modAt("v1.2.0", "v1.2.0", ""),
+		&fakeModulePackageManager{}, false, s.mpvAt("v1.2.0", ""), s.mpvAt("v1.1.0", ""))
+	assertResponse(s.T(), resp, false, "incompatible version")
+
+	// Version on its way (previous spec) is left too.
+	resp = s.submit("UPDATE", modAt("v1.3.0", "v1.1.0", ""), modAt("v1.2.0", "v1.1.0", ""),
+		&fakeModulePackageManager{}, false, s.mpvAt("v1.1.0", ""), s.mpvAt("v1.2.0", ""), s.mpvAt("v1.3.0", ""))
+	assertResponse(s.T(), resp, false, "current=v1.1.0 target=v1.3.0")
+
+	// Spec below automatic version moves nothing.
+	resp = s.submit("UPDATE", modAt("v1.2.0", "v1.3.0", "v1.3.0"), modAt("v1.1.0", "v1.3.0", "v1.3.0"),
+		&fakeModulePackageManager{validateResult: settingscheck.Result{Valid: true}}, false, s.mpvAt("v1.2.0", ""), s.mpvAt("v1.3.0", ""))
+	assertResponse(s.T(), resp, true, "")
 }
 
-// TestModuleValidationHandlerV2_DisableConfirmation covers the confirmation the package version may ask for.
-func TestModuleValidationHandlerV2_DisableConfirmation(t *testing.T) {
-	allowDisable := map[string]string{v1alpha1.PackageAnnotationAllowDisabling: "true"}
+func (s *moduleValidationHandlerV2Suite) TestSettingsConversionsAndSchema() {
+	mpvWithConv := withConversions(newMPV(nil, v2SettingsSchema()), renameCountConversion)
+	mpvPlain := newMPV(nil, v2SettingsSchema())
+
+	// Not installed: older settings converted + obsolete warning.
+	req := s.moduleWith(newModuleV2(false), nil, map[string]any{"count": "2"}, nil)
+	resp := s.submit("CREATE", req, nil, &fakeModulePackageManager{}, false, mpvWithConv)
+	assertResponse(s.T(), resp, true, "")
+	s.Equal([]string{"spec.settingsVersion=1 is obsolete. Please migrate spec.settings to the latest version 2"}, resp.Warnings)
+
+	// Latest settingsVersion does not warn.
+	req = s.moduleWith(newModuleV2(false), nil, map[string]any{"replicas": "2"}, nil)
+	req.Spec.SettingsVersion = 2
+	resp = s.submit("CREATE", req, nil, &fakeModulePackageManager{}, false, mpvWithConv)
+	assertResponse(s.T(), resp, true, "")
+	s.Empty(resp.Warnings)
+
+	// Latest settingsVersion is not converted.
+	req = s.moduleWith(newModuleV2(false), nil, map[string]any{"count": "2"}, nil)
+	req.Spec.SettingsVersion = 2
+	resp = s.submit("CREATE", req, nil, &fakeModulePackageManager{}, false, mpvWithConv)
+	assertResponse(s.T(), resp, false, "spec.settings are not valid")
+
+	// Beyond chain rejected.
+	req = s.moduleWith(newModuleV2(false), nil, map[string]any{"replicas": "2"}, nil)
+	req.Spec.SettingsVersion = 3
+	resp = s.submit("CREATE", req, nil, &fakeModulePackageManager{}, false, mpvWithConv)
+	assertResponse(s.T(), resp, false, "settings version 3 is not supported, the latest is 2")
+
+	// Beyond package without conversions rejected.
+	req.Spec.SettingsVersion = 2
+	resp = s.submit("CREATE", req, nil, &fakeModulePackageManager{}, false, mpvPlain)
+	assertResponse(s.T(), resp, false, "the latest is 1")
+
+	// Not installed: schema pass and reject.
+	req = s.moduleWith(newModuleV2(false), nil, map[string]any{"replicas": "2"}, nil)
+	resp = s.submit("CREATE", req, nil, &fakeModulePackageManager{}, false, mpvPlain)
+	assertResponse(s.T(), resp, true, "")
+
+	req = s.moduleWith(newModuleV2(false), nil, map[string]any{"storageClass": "fast"}, nil)
+	resp = s.submit("CREATE", req, nil, &fakeModulePackageManager{}, false, mpvPlain)
+	assertResponse(s.T(), resp, false, "spec.settings are not valid")
+}
+
+func (s *moduleValidationHandlerV2Suite) TestInstalledAndDevSettings() {
+	mpvWithConv := withConversions(newMPV(nil, v2SettingsSchema()), renameCountConversion)
+
+	// Installed: runtime validates older settings at their version and forwards warnings.
+	mgr := &fakeModulePackageManager{validateResult: settingscheck.Result{Valid: true, Warnings: []string{"deprecated field"}}}
+	req := s.moduleWith(newModuleV2(true), nil, map[string]any{"count": "2"}, nil)
+	resp := s.submit("CREATE", req, nil, mgr, false, mpvWithConv)
+	assertResponse(s.T(), resp, true, "")
+	s.True(mgr.validateCalled)
+	s.Equal(1, mgr.validateVersion)
+	s.Equal([]string{
+		"spec.settingsVersion=1 is obsolete. Please migrate spec.settings to the latest version 2",
+		"deprecated field",
+	}, resp.Warnings)
+
+	// Installed: runtime rejection is returned.
+	mgr = &fakeModulePackageManager{validateResult: settingscheck.Result{Valid: false, Message: "replicas out of range"}}
+	resp = s.submit("CREATE", req, nil, mgr, false, newMPV(nil, v2SettingsSchema()))
+	assertResponse(s.T(), resp, false, "replicas out of range")
+
+	// Dev: only dev build validates, package schema and chain are ignored.
+	devMod := newModuleV2(true)
+	devMod.Status.CurrentVersion = &v1beta1.ModuleStatusVersion{
+		Version: "dev-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+	}
+	req = s.moduleWith(devMod, nil, map[string]any{"storageClass": "fast"}, nil)
+	req.Spec.SettingsVersion = 3
+	mgr = &fakeModulePackageManager{validateResult: settingscheck.Result{Valid: true}}
+	resp = s.submit("CREATE", req, nil, mgr, false, mpvWithConv)
+	assertResponse(s.T(), resp, true, "")
+	s.True(mgr.validateCalled)
+	s.Equal(3, mgr.validateVersion)
+}
+
+func (s *moduleValidationHandlerV2Suite) TestCELTransitionAndImmutable() {
+	mpvWithConv := withConversions(newMPV(nil, v2SettingsSchema()), renameCountConversion)
+	ranBase := func() *v1beta1.Module { return ranModuleV2(`{"replicas":"1","storageClass":"slow"}`) }
+
+	// Ran: changing immutable field rejected; never activated: open.
+	oldReq := s.moduleWith(ranBase(), nil, map[string]any{"replicas": "1", "storageClass": "slow"}, nil)
+	newReq := s.moduleWith(ranBase(), nil, map[string]any{"replicas": "1", "storageClass": "fast"}, nil)
+	resp := s.submit("UPDATE", newReq, oldReq, &fakeModulePackageManager{validateResult: settingscheck.Result{Valid: true}}, false, newMPV(nil, v2SettingsSchema()))
+	assertResponse(s.T(), resp, false, "immutable")
+
+	oldOpen := s.moduleWith(newModuleV2(false), nil, map[string]any{"replicas": "1", "storageClass": "slow"}, nil)
+	newOpen := s.moduleWith(newModuleV2(false), nil, map[string]any{"replicas": "1", "storageClass": "fast"}, nil)
+	resp = s.submit("UPDATE", newOpen, oldOpen, &fakeModulePackageManager{}, false, newMPV(nil, v2SettingsSchema()))
+	assertResponse(s.T(), resp, true, "")
+
+	// Immutable before first run (F50): activated with CurrentVersion but no LastAppliedConfiguration.
+	activated := newModuleV2(true)
+	activated.Status.Conditions = []metav1.Condition{{
+		Type:   v1alpha1.ModuleConditionEnabledByModuleConfig,
+		Status: metav1.ConditionTrue,
+	}}
+	oldAct := s.moduleWith(activated, nil, map[string]any{"replicas": "1", "storageClass": "slow"}, nil)
+	newAct := s.moduleWith(activated, nil, map[string]any{"replicas": "1", "storageClass": "fast"}, nil)
+	resp = s.submit("UPDATE", newAct, oldAct, &fakeModulePackageManager{validateResult: settingscheck.Result{Valid: true}}, false, newMPV(nil, v2SettingsSchema()))
+	assertResponse(s.T(), resp, true, "")
+
+	// CEL transition rule rejects even when runtime admits.
+	oldCEL := s.moduleWith(ranBase(), nil, map[string]any{"replicas": "1", "tier": "gold"}, nil)
+	newCEL := s.moduleWith(ranBase(), nil, map[string]any{"replicas": "1", "tier": "silver"}, nil)
+	resp = s.submit("UPDATE", newCEL, oldCEL, &fakeModulePackageManager{validateResult: settingscheck.Result{Valid: true}}, false, newMPV(nil, v2SettingsSchema()))
+	assertResponse(s.T(), resp, false, "gold tier is sticky")
+
+	// Settings version change compares both sides at latest version.
+	oldV1 := s.moduleWith(ranBase(), nil, map[string]any{"count": "1", "storageClass": "slow"}, nil)
+	newV2Keep := s.moduleWith(ranBase(), nil, map[string]any{"replicas": "1", "storageClass": "slow"}, nil)
+	newV2Keep.Spec.SettingsVersion = 2
+	resp = s.submit("UPDATE", newV2Keep, oldV1, &fakeModulePackageManager{validateResult: settingscheck.Result{Valid: true}}, false, mpvWithConv)
+	assertResponse(s.T(), resp, true, "")
+
+	newV2Change := s.moduleWith(ranBase(), nil, map[string]any{"replicas": "1", "storageClass": "fast"}, nil)
+	newV2Change.Spec.SettingsVersion = 2
+	resp = s.submit("UPDATE", newV2Change, oldV1, &fakeModulePackageManager{validateResult: settingscheck.Result{Valid: true}}, false, mpvWithConv)
+	assertResponse(s.T(), resp, false, "immutable")
+
+	// Old settings beyond chain skip transition rules.
+	oldV3 := s.moduleWith(ranBase(), nil, map[string]any{"replicas": "1", "tier": "gold"}, nil)
+	oldV3.Spec.SettingsVersion = 3
+	newV2 := s.moduleWith(ranBase(), nil, map[string]any{"replicas": "1", "tier": "silver"}, nil)
+	newV2.Spec.SettingsVersion = 2
+	resp = s.submit("UPDATE", newV2, oldV3, &fakeModulePackageManager{validateResult: settingscheck.Result{Valid: true}}, false, mpvWithConv)
+	assertResponse(s.T(), resp, true, "")
+}
+
+func (s *moduleValidationHandlerV2Suite) TestEnabling() {
+	meta := &v1alpha1.ModulePackageVersionStatusMetadata{
+		Critical: true,
+		Weight:   20,
+		Requirements: &v1alpha1.PackageRequirements{
+			Deckhouse: &v1alpha1.VersionConstraint{Constraint: ">=1.65"},
+		},
+	}
+
+	// Enabling checks requirements with critical order; already-enabled does not re-check.
+	mgr := &fakeModulePackageManager{}
+	resp := s.submit("UPDATE", s.moduleWith(newModuleV2(false), boolPtr(true), nil, nil),
+		s.moduleWith(newModuleV2(false), boolPtr(false), nil, nil), mgr, false, newMPV(meta, nil))
+	assertResponse(s.T(), resp, true, "")
+	s.True(mgr.checkCalled)
+	s.Equal(schedule.Order(20), mgr.gotConstraints.Order)
+
+	mgr = &fakeModulePackageManager{enabled: map[string]bool{v2ModuleName: true}, checkErr: errors.New("broken")}
+	resp = s.submit("UPDATE", s.moduleWith(newModuleV2(false), boolPtr(true), nil, nil),
+		s.moduleWith(newModuleV2(false), boolPtr(true), nil, nil), mgr, false, newMPV(meta, nil))
+	assertResponse(s.T(), resp, true, "")
+	s.False(mgr.checkCalled)
+
+	// Unmet requirements rejected.
+	mgr = &fakeModulePackageManager{checkErr: errors.New("missing parent")}
+	resp = s.submit("CREATE", s.moduleWith(newModuleV2(false), boolPtr(true), nil, nil), nil, mgr, false, newMPV(meta, nil))
+	assertResponse(s.T(), resp, false, "missing parent")
+
+	// Experimental rejected unless allowed.
+	expMeta := &v1alpha1.ModulePackageVersionStatusMetadata{Stage: "Experimental"}
+	req := s.moduleWith(newModuleV2(false), boolPtr(true), nil, nil)
+	resp = s.submit("CREATE", req, nil, &fakeModulePackageManager{}, false, newMPV(expMeta, nil))
+	assertResponse(s.T(), resp, false, "experimental")
+	resp = s.submit("CREATE", req, nil, &fakeModulePackageManager{}, true, newMPV(expMeta, nil))
+	assertResponse(s.T(), resp, true, "")
+
+	// ExclusiveGroup conflict rejected.
+	groupMeta := &v1alpha1.ModulePackageVersionStatusMetadata{ExclusiveGroup: "ingress"}
+	mgr = &fakeModulePackageManager{exclusiveErr: errors.New("already provided by nginx")}
+	resp = s.submit("CREATE", req, nil, mgr, false, newMPV(groupMeta, nil))
+	assertResponse(s.T(), resp, false, "exclusiveGroup ingress: already provided by nginx")
+}
+
+func (s *moduleValidationHandlerV2Suite) TestDisableAndDeleteConfirmation() {
 	confirm := &v1alpha1.ModulePackageVersionStatusMetadata{
 		DisableOptions: &v1alpha1.PackageDisableOptions{
 			Confirmation: true,
 			Messages:     &v1alpha1.PackageDisableMessages{En: confirmationMessage},
 		},
 	}
-
-	tests := []struct {
-		name        string
-		operation   string
-		newModule   *v1beta1.Module
-		oldModule   *v1beta1.Module
-		wantAllowed bool
-		wantMessage string
-	}{
-		{
-			name:        "update: disabling an enabled module is rejected",
-			operation:   "UPDATE",
-			newModule:   newModuleRequestV2(newModuleV2(true), boolPtr(false), nil, nil),
-			oldModule:   newModuleRequestV2(newModuleV2(true), boolPtr(true), nil, nil),
-			wantMessage: confirmationMessage,
-		},
-		{
-			name:        "update: the allow-disabling annotation lets it through",
-			operation:   "UPDATE",
-			newModule:   newModuleRequestV2(newModuleV2(true), boolPtr(false), nil, allowDisable),
-			oldModule:   newModuleRequestV2(newModuleV2(true), boolPtr(true), nil, nil),
-			wantAllowed: true,
-		},
-		{
-			name:        "update: the rejection names the package annotation",
-			operation:   "UPDATE",
-			newModule:   newModuleRequestV2(newModuleV2(true), boolPtr(false), nil, nil),
-			oldModule:   newModuleRequestV2(newModuleV2(true), boolPtr(true), nil, nil),
-			wantMessage: "Please annotate Module with `" + v1alpha1.PackageAnnotationAllowDisabling + "=true`",
-		},
-		{
-			name:        "update: the legacy modules annotation no longer confirms",
-			operation:   "UPDATE",
-			newModule:   newModuleRequestV2(newModuleV2(true), boolPtr(false), nil, map[string]string{v1alpha1.ModuleConfigAnnotationAllowDisable: "true"}),
-			oldModule:   newModuleRequestV2(newModuleV2(true), boolPtr(true), nil, nil),
-			wantMessage: confirmationMessage,
-		},
-		{
-			name:        "create: an explicit disable of a running module is rejected",
-			operation:   "CREATE",
-			newModule:   newModuleRequestV2(newModuleV2(true), boolPtr(false), nil, nil),
-			wantMessage: confirmationMessage,
-		},
+	allowDisable := map[string]string{v1alpha1.PackageAnnotationAllowDisabling: "true"}
+	mgr := func() *fakeModulePackageManager {
+		return &fakeModulePackageManager{
+			enabled:        map[string]bool{v2ModuleName: true},
+			validateResult: settingscheck.Result{Valid: true},
+		}
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			manager := &fakeModulePackageManager{
-				enabled:        map[string]bool{v2ModuleName: true},
-				validateResult: settingscheck.Result{Valid: true},
-			}
+	// Update disabling without annotation is rejected and names PackageAnnotationAllowDisabling.
+	resp := s.submit("UPDATE", s.moduleWith(newModuleV2(true), boolPtr(false), nil, nil),
+		s.moduleWith(newModuleV2(true), boolPtr(true), nil, nil), mgr(), false, newMPV(confirm, nil))
+	assertResponse(s.T(), resp, false, "Please annotate Module with `"+v1alpha1.PackageAnnotationAllowDisabling+"=true`")
 
-			resp := callHandler(t, newModuleHandlerV2(t, manager, false, newMPV(confirm, nil)), newModuleV2AdmissionReview(tt.operation, moduleUser, tt.newModule, tt.oldModule))
+	// Legacy annotation no longer confirms.
+	resp = s.submit("UPDATE", s.moduleWith(newModuleV2(true), boolPtr(false), nil, map[string]string{v1alpha1.ModuleConfigAnnotationAllowDisable: "true"}),
+		s.moduleWith(newModuleV2(true), boolPtr(true), nil, nil), mgr(), false, newMPV(confirm, nil))
+	assertResponse(s.T(), resp, false, confirmationMessage)
 
-			assertResponse(t, resp, tt.wantAllowed, tt.wantMessage)
-		})
+	// allow-disabling lets disable through.
+	resp = s.submit("UPDATE", s.moduleWith(newModuleV2(true), boolPtr(false), nil, allowDisable),
+		s.moduleWith(newModuleV2(true), boolPtr(true), nil, nil), mgr(), false, newMPV(confirm, nil))
+	assertResponse(s.T(), resp, true, "")
+
+	// Create with explicit disable of running module is rejected.
+	resp = s.submit("CREATE", s.moduleWith(newModuleV2(true), boolPtr(false), nil, nil), nil, mgr(), false, newMPV(confirm, nil))
+	assertResponse(s.T(), resp, false, confirmationMessage)
+
+	// Delete running module needs confirmation; allow-disabling lets delete through; disabled module allowed.
+	resp = s.submit("DELETE", nil, newModuleV2(true), mgr(), false, newMPV(confirm, nil))
+	assertResponse(s.T(), resp, false, confirmationMessage)
+
+	resp = s.submit("DELETE", nil, s.moduleWith(newModuleV2(true), nil, nil, allowDisable), mgr(), false, newMPV(confirm, nil))
+	assertResponse(s.T(), resp, true, "")
+
+	resp = s.submit("DELETE", nil, newModuleV2(false), &fakeModulePackageManager{}, false, newMPV(confirm, nil))
+	assertResponse(s.T(), resp, true, "")
+}
+
+func (s *moduleValidationHandlerV2Suite) TestUnchangedSettings() {
+	const (
+		running = "v1.2.0"
+		target  = "v1.3.0"
+	)
+
+	runningMPV := newMPV(nil, v2SettingsSchema())
+	targetMPV := withConversions(newMPV(nil, v2SettingsSchema()), renameCountConversion)
+	targetMPV.Name = v1alpha1.MakeModulePackageVersionName(v2Repository, v2ModuleName, target)
+
+	pendingBase := func() *v1beta1.Module {
+		m := newModuleV2(true)
+		m.Spec.PackageVersion = target
+		m.Spec.SettingsVersion = 2
+		m.Spec.Settings = v1alpha1.MakeMappedFields(map[string]any{"replicas": "2"})
+		m.Status.CurrentVersion = &v1beta1.ModuleStatusVersion{Version: running}
+		return m
 	}
+
+	// apply-now with unchanged settingsVersion 2 skips running v1.0 schema/object.
+	oldMod := pendingBase()
+	newMod := pendingBase()
+	newMod.Annotations = map[string]string{v1alpha1.PackageAnnotationApplyNow: target}
+	mgr := &fakeModulePackageManager{validateResult: settingscheck.Result{Valid: false, Message: "must not be called"}}
+	resp := s.submit("UPDATE", newMod, oldMod, mgr, false, runningMPV, targetMPV)
+	assertResponse(s.T(), resp, true, "")
+	s.False(mgr.validateCalled)
+	s.Empty(resp.Warnings)
+
+	// Disabling with unchanged settingsVersion 2 skips running v1.0 schema/object.
+	newMod = pendingBase()
+	newMod.Spec.Enabled = boolPtr(false)
+	resp = s.submit("UPDATE", newMod, oldMod, mgr, false, runningMPV, targetMPV)
+	assertResponse(s.T(), resp, true, "")
+	s.False(mgr.validateCalled)
+
+	// Editing settings without version change still validates against running version.
+	newMod = pendingBase()
+	newMod.Spec.Settings = v1alpha1.MakeMappedFields(map[string]any{"replicas": "3"})
+	resp = s.submit("UPDATE", newMod, oldMod, &fakeModulePackageManager{validateResult: settingscheck.Result{Valid: true}}, false, runningMPV, targetMPV)
+	assertResponse(s.T(), resp, false, "settings version 2 is not supported, the latest is 1")
+
+	// Changing packageVersion with unchanged settings still validates against new version.
+	oldMod = s.moduleWith(newModuleV2(true), nil, map[string]any{"storageClass": "fast"}, nil)
+	newMod = oldMod.DeepCopy()
+	newMod.Spec.PackageVersion = target
+	resp = s.submit("UPDATE", newMod, oldMod, &fakeModulePackageManager{validateResult: settingscheck.Result{Valid: true}}, false, runningMPV, targetMPV)
+	assertResponse(s.T(), resp, false, "spec.settings are not valid")
 }

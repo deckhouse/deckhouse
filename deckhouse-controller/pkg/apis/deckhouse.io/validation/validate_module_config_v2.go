@@ -18,13 +18,10 @@ package validation
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"strings"
 
-	kwhhttp "github.com/slok/kubewebhook/v2/pkg/http"
 	kwhmodel "github.com/slok/kubewebhook/v2/pkg/model"
-	kwhvalidating "github.com/slok/kubewebhook/v2/pkg/webhook/validating"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
@@ -32,39 +29,31 @@ import (
 
 // moduleConfigValidationHandlerV2 keeps a migrated ModuleConfig, the mirror of its Module, to system accounts.
 func moduleConfigValidationHandlerV2() http.Handler {
-	wh, _ := kwhvalidating.NewWebhook(kwhvalidating.WebhookConfig{
-		ID:        "module-config-operations",
-		Validator: kwhvalidating.ValidatorFunc(validateModuleConfigV2),
-		// logger is nil, because webhook has Info level for reporting about http handler
-		// and we get a log of useless spam here. So we decided to use Noop logger here
-		Logger: nil,
-		Obj:    &v1alpha1.ModuleConfig{},
-	})
-
-	return kwhhttp.MustHandlerFor(kwhhttp.HandlerConfig{Webhook: wh, Logger: nil})
+	return newValidatingHandler("module-config-operations", &v1alpha1.ModuleConfig{}, validateModuleConfigV2)
 }
 
 // validateModuleConfigV2 rejects a change of a migrated config, or marking one migrated, by anyone but a system account.
-func validateModuleConfigV2(_ context.Context, review *kwhmodel.AdmissionReview, obj metav1.Object) (*kwhvalidating.ValidatorResult, error) {
+func validateModuleConfigV2(_ context.Context, review *kwhmodel.AdmissionReview, obj metav1.Object) ([]string, error) {
 	if isSystemAccount(review.UserInfo.Username) {
-		return allowResult(nil)
+		return nil, nil
 	}
 
 	migrated := isMigratedConfig(obj.GetAnnotations())
-	if !migrated && review.Operation == kwhmodel.OperationUpdate {
-		oldCfg := new(v1alpha1.ModuleConfig)
-		if err := decodeOldObject(review.OldObjectRaw, oldCfg); err != nil {
+	if !migrated {
+		oldCfg, err := decodeOldOnUpdate[v1alpha1.ModuleConfig](review)
+		if err != nil {
 			return nil, err
 		}
-
-		migrated = isMigratedConfig(oldCfg.Annotations)
+		if oldCfg != nil {
+			migrated = isMigratedConfig(oldCfg.Annotations)
+		}
 	}
 
 	if migrated {
-		return rejectResult(fmt.Sprintf("the '%s' ModuleConfig mirrors the '%s' Module: change the Module instead", obj.GetName(), obj.GetName()))
+		return nil, rejectf("the '%s' ModuleConfig mirrors the '%s' Module: change the Module instead", obj.GetName(), obj.GetName())
 	}
 
-	return allowResult(nil)
+	return nil, nil
 }
 
 // isMigratedConfig reports whether the config annotations mark it migrated into its Module.

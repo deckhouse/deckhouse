@@ -24,7 +24,7 @@ import (
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/flant/addon-operator/pkg/values/validation"
-	kwhhttp "github.com/slok/kubewebhook/v2/pkg/http"
+	"github.com/go-openapi/spec"
 	kwhmodel "github.com/slok/kubewebhook/v2/pkg/model"
 	kwhvalidating "github.com/slok/kubewebhook/v2/pkg/webhook/validating"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -36,12 +36,12 @@ import (
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/gate"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/schedule"
 	packageschema "github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/values/schema"
-	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/values/schema/cel"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/registry"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/addonutils"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1beta1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/helpers"
+	"github.com/deckhouse/deckhouse/go_lib/configtools/conversion"
 	metricsstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
 )
 
@@ -91,20 +91,11 @@ func moduleValidationHandlerV2(
 		},
 	}
 
-	wh, _ := kwhvalidating.NewWebhook(kwhvalidating.WebhookConfig{
-		ID:        "module-operations",
-		Validator: kwhvalidating.ValidatorFunc(validator.validate),
-		// logger is nil, because webhook has Info level for reporting about http handler
-		// and we get a log of useless spam here. So we decided to use Noop logger here
-		Logger: nil,
-		Obj:    &v1beta1.Module{},
-	})
-
-	return kwhhttp.MustHandlerFor(kwhhttp.HandlerConfig{Webhook: wh, Logger: nil})
+	return newValidatingHandler("module-operations", &v1beta1.Module{}, validator.validate)
 }
 
 // validate is the admission entrypoint.
-func (v *moduleValidatorV2) validate(ctx context.Context, review *kwhmodel.AdmissionReview, obj metav1.Object) (*kwhvalidating.ValidatorResult, error) {
+func (v *moduleValidatorV2) validate(ctx context.Context, review *kwhmodel.AdmissionReview, obj metav1.Object) ([]string, error) {
 	module, ok := obj.(*v1beta1.Module)
 	if !ok {
 		return nil, fmt.Errorf("expect Module as unstructured, got %T", obj)
@@ -112,69 +103,67 @@ func (v *moduleValidatorV2) validate(ctx context.Context, review *kwhmodel.Admis
 
 	switch review.Operation {
 	case kwhmodel.OperationDelete:
-		return v.validateDelete(ctx, module)
-
+		return nil, v.validateDelete(ctx, module)
 	case kwhmodel.OperationConnect, kwhmodel.OperationUnknown:
-		return rejectResult(fmt.Sprintf("operation '%s' is not applicable", review.Operation))
+		return nil, rejectf("operation '%s' is not applicable", review.Operation)
 	}
 
 	// no sense to check an already deleted module
 	if !module.DeletionTimestamp.IsZero() {
-		return allowResult(nil)
+		return nil, nil
 	}
 
 	if err := validateModuleVersion(module); err != nil {
-		return rejectResult(err.Error())
+		return nil, reject(err.Error())
 	}
 
-	var oldModule *v1beta1.Module
-	if review.Operation == kwhmodel.OperationUpdate {
-		oldModule = new(v1beta1.Module)
-		if err := decodeOldObject(review.OldObjectRaw, oldModule); err != nil {
-			return nil, err
-		}
+	oldModule, err := decodeOldOnUpdate[v1beta1.Module](review)
+	if err != nil {
+		return nil, err
 	}
 
-	if res, err := v.validateApplyGuards(ctx, module, oldModule); res != nil || err != nil {
-		return res, err
+	if err := v.validateApplyGuards(ctx, module, oldModule); err != nil {
+		return nil, err
 	}
 
 	target := v.newTarget(module, oldModule)
 
 	// a dev build has no package version, so the target one stands for it; an embedded module runs one version
 	running := module.InstalledVersion()
-	at, pending := checkedVersions(target.versionChanged || registry.IsDevVersion(running) || module.IsEmbedded(),
+	version, pending := checkedVersions(target.versionChanged || registry.IsDevVersion(running) || module.IsEmbedded(),
 		running, module.TargetVersion())
 
 	// unlike a ModuleConfig, a Module names its version, so a version that does not exist is the user's mistake
-	version, reason, err := v.versionFor(ctx, module, at)
+	mpv, mpvName, err := v.findMPV(ctx, module, module.Spec.PackageRepositoryName, version)
 	if err != nil {
 		return nil, err
 	}
-	if version == nil {
-		return rejectResult(reason)
+	if mpv == nil {
+		return nil, rejectf("the '%s' module package version '%s' not found", module.Name, mpvName)
+	}
+	if mpv.IsDraft() {
+		return nil, rejectf("the '%s' module package version '%s' is draft", module.Name, mpv.Name)
 	}
 
-	target.version, target.at = version, at
+	target.mpv, target.version = mpv, version
 
-	if version.IsDraft() {
-		return rejectResult(fmt.Sprintf("the '%s' module package version '%s' is draft", module.Name, version.Name))
+	var warnings []string
+	if target.settingsChanged() {
+		warnings, err = v.validateSettings(ctx, target, pending)
+		if err != nil {
+			return nil, err
+		}
 	}
 
-	warnings, res, err := v.validateSettings(ctx, target)
-	if res != nil || err != nil {
-		return res, err
+	if err := v.validateEnablement(target); err != nil {
+		return nil, err
 	}
 
-	if res, err := v.validateEnablement(target); res != nil || err != nil {
-		return res, err
+	if err := v.validateVersionChange(ctx, target); err != nil {
+		return nil, err
 	}
 
-	if res, err := v.validateVersionChange(ctx, target); res != nil || err != nil {
-		return res, err
-	}
-
-	return allowResult(append(warnings, v.pendingModuleUpdateWarnings(ctx, module, pending)...))
+	return warnings, nil
 }
 
 // validateModuleVersion checks the embedded selector or the external package's semantic version.
@@ -195,102 +184,96 @@ func validateModuleVersion(module *v1beta1.Module) error {
 }
 
 // validateDelete runs the control-plane-manager guards and the disable confirmation.
-func (v *moduleValidatorV2) validateDelete(ctx context.Context, module *v1beta1.Module) (*kwhvalidating.ValidatorResult, error) {
-	if res, err := v.validateDeleteGuards(ctx, module); res != nil || err != nil {
-		return res, err
+func (v *moduleValidatorV2) validateDelete(ctx context.Context, module *v1beta1.Module) error {
+	if err := v.validateDeleteGuards(ctx, module); err != nil {
+		return err
 	}
 
 	if hasAllowDisablingAnnotation(module.Annotations) || !v.packages.IsPackageEnabled(module.Name) {
-		return allowResult(nil)
+		return nil
 	}
 
-	version, _, err := v.versionFor(ctx, module, module.TargetVersion())
-	if err != nil {
-		return nil, err
-	}
-	if version == nil {
-		return allowResult(nil)
+	mpv, _, err := v.findMPV(ctx, module, module.Spec.PackageRepositoryName, module.TargetVersion())
+	if err != nil || mpv == nil || mpv.Status.PackageMetadata == nil {
+		return err
 	}
 
-	if res, err := confirmationRejection(&moduleTarget{module: module, version: version, at: module.TargetVersion()}); res != nil || err != nil {
-		return res, err
-	}
-
-	return allowResult(nil)
+	return packageDisableRejection(mpv.Status.PackageMetadata.DisableOptions, v1beta1.ModuleKind, fmt.Sprintf("the '%s' module", module.Name))
 }
 
 // validateApplyGuards runs the control-plane-manager migration guards on CREATE and UPDATE.
-func (v *moduleValidatorV2) validateApplyGuards(ctx context.Context, module, oldModule *v1beta1.Module) (*kwhvalidating.ValidatorResult, error) {
+func (v *moduleValidatorV2) validateApplyGuards(ctx context.Context, module, oldModule *v1beta1.Module) error {
 	if module.Name != controlPlaneManagerModuleName {
-		return nil, nil
+		return nil
 	}
 
 	settings, oldSettings := moduleSettings(module), moduleSettings(oldModule)
-	if res, err := v.shared.validateControlPlaneManagerKubernetesVersion(ctx, settings, oldSettings); res != nil || err != nil {
-		return res, err
+	if err := resultToErr(v.shared.validateControlPlaneManagerKubernetesVersion(ctx, settings, oldSettings)); err != nil {
+		return err
 	}
-	if res, err := v.shared.validateControlPlaneManagerNetwork(ctx, settings, oldSettings, module.Annotations); res != nil || err != nil {
-		return res, err
+	if err := resultToErr(v.shared.validateControlPlaneManagerNetwork(ctx, settings, oldSettings, module.Annotations)); err != nil {
+		return err
 	}
 
-	return v.shared.validateControlPlaneManagerClusterDomain(ctx, settings, oldSettings)
+	return resultToErr(v.shared.validateControlPlaneManagerClusterDomain(ctx, settings, oldSettings))
 }
 
 // validateDeleteGuards runs the control-plane-manager migration guards on DELETE.
-func (v *moduleValidatorV2) validateDeleteGuards(ctx context.Context, module *v1beta1.Module) (*kwhvalidating.ValidatorResult, error) {
+func (v *moduleValidatorV2) validateDeleteGuards(ctx context.Context, module *v1beta1.Module) error {
 	if module.Name != controlPlaneManagerModuleName {
-		return nil, nil
+		return nil
 	}
 
 	settings := moduleSettings(module)
-	if res, err := v.shared.validateControlPlaneManagerKubernetesVersion(ctx, nil, settings); res != nil || err != nil {
-		return res, err
+	if err := resultToErr(v.shared.validateControlPlaneManagerKubernetesVersion(ctx, nil, settings)); err != nil {
+		return err
 	}
-	if res, err := v.shared.validateControlPlaneManagerNetwork(ctx, nil, settings, module.Annotations); res != nil || err != nil {
-		return res, err
+	if err := resultToErr(v.shared.validateControlPlaneManagerNetwork(ctx, nil, settings, module.Annotations)); err != nil {
+		return err
 	}
 
-	return v.shared.validateControlPlaneManagerClusterDomainDelete(ctx, settings)
+	return resultToErr(v.shared.validateControlPlaneManagerClusterDomainDelete(ctx, settings))
 }
 
-// versionChanged reports a create or a change of the version spec names (repository or version).
-func versionChanged(module, oldModule *v1beta1.Module) bool {
-	return oldModule == nil ||
-		oldModule.Spec.PackageVersion != module.Spec.PackageVersion ||
-		oldModule.Spec.PackageRepositoryName != module.Spec.PackageRepositoryName
+func resultToErr(res *kwhvalidating.ValidatorResult, err error) error {
+	if err != nil {
+		return err
+	}
+	if res != nil && !res.Valid {
+		return reject(res.Message)
+	}
+	return nil
 }
 
-// versionFor finds the package version of the Module at version; a nil version comes with the reason it is missing.
-func (v *moduleValidatorV2) versionFor(ctx context.Context, module *v1beta1.Module, version string) (*v1alpha1.ModulePackageVersion, string, error) {
+// findMPV finds the ModulePackageVersion of module in repo at version; returns (nil, name, nil) when not found.
+func (v *moduleValidatorV2) findMPV(ctx context.Context, module *v1beta1.Module, repo, version string) (*v1alpha1.ModulePackageVersion, string, error) {
 	// named as the module controller names it: the embedded repository keeps one version object
-	versionName := fmt.Sprintf("%s-%s", module.Spec.PackageRepositoryName, module.Name)
+	name := fmt.Sprintf("%s-%s", repo, module.Name)
 	if !module.IsEmbedded() {
-		versionName = fmt.Sprintf("%s-%s", versionName, version)
+		name = v1alpha1.MakeModulePackageVersionName(repo, module.Name, version)
 	}
 
 	mpv := new(v1alpha1.ModulePackageVersion)
-	if err := v.client.Get(ctx, client.ObjectKey{Name: versionName}, mpv); err != nil {
+	if err := v.client.Get(ctx, client.ObjectKey{Name: name}, mpv); err != nil {
 		if apierrors.IsNotFound(err) {
-			return nil, fmt.Sprintf("the '%s' module package version '%s' not found", module.Name, versionName), nil
+			return nil, name, nil
 		}
 
-		return nil, "", fmt.Errorf("get the '%s' module package version: %w", module.Name, err)
+		return nil, name, fmt.Errorf("get the '%s' module package version: %w", module.Name, err)
 	}
 
-	return mpv, "", nil
+	return mpv, name, nil
 }
 
 // moduleTarget is the Module a request is about and the package version it is validated at (checkedVersions).
 type moduleTarget struct {
-	module    *v1beta1.Module
-	oldModule *v1beta1.Module // nil on CREATE and DELETE
-	version   *v1alpha1.ModulePackageVersion
-	// at is the version the package version stands for.
-	at string
-	// versionChanged reports a create or a change of the version spec names.
+	module         *v1beta1.Module
+	oldModule      *v1beta1.Module // nil on CREATE and DELETE
+	mpv            *v1alpha1.ModulePackageVersion
+	version        string
 	versionChanged bool
-	// wasEnabled is enabled by the scheduler or by the previous spec; enabled is the state the request asks for.
-	wasEnabled, enabled bool
+	wasEnabled     bool
+	enabled        bool
 }
 
 // newTarget describes the request; the package version it is validated at is set once found.
@@ -298,11 +281,13 @@ func (v *moduleValidatorV2) newTarget(module, oldModule *v1beta1.Module) *module
 	scheduled := v.packages.IsPackageEnabled(module.Name)
 
 	return &moduleTarget{
-		module:         module,
-		oldModule:      oldModule,
-		versionChanged: versionChanged(module, oldModule),
-		wasEnabled:     scheduled || (oldModule != nil && enabledOr(oldModule, false)),
-		enabled:        enabledOr(module, scheduled),
+		module:    module,
+		oldModule: oldModule,
+		versionChanged: oldModule == nil ||
+			oldModule.Spec.PackageVersion != module.Spec.PackageVersion ||
+			oldModule.Spec.PackageRepositoryName != module.Spec.PackageRepositoryName,
+		wasEnabled: scheduled || (oldModule != nil && enabledOr(oldModule, false)),
+		enabled:    enabledOr(module, scheduled),
 	}
 }
 
@@ -311,9 +296,9 @@ func (v *moduleValidatorV2) newTarget(module, oldModule *v1beta1.Module) *module
 func (t *moduleTarget) installed() bool {
 	current := t.module.InstalledVersion()
 
-	version := t.at
+	version := t.version
 	if t.module.IsEmbedded() {
-		version = t.version.Spec.PackageVersion
+		version = t.mpv.Spec.PackageVersion
 	}
 
 	return current != "" && current == version
@@ -332,16 +317,29 @@ func (t *moduleTarget) ranBefore() bool {
 	return hasRun(t.module.Status.LastAppliedConfiguration)
 }
 
+// settingsChanged reports whether settings must be validated: on CREATE, on a version change, or when
+// spec.settings or spec.settingsVersion changed relative to the stored object. An unchanged edit while
+// a new version waits for activation has already been admitted by that version.
+func (t *moduleTarget) settingsChanged() bool {
+	return t.oldModule == nil ||
+		t.versionChanged ||
+		!settingsUnchanged(t.module.Spec.SettingsVersion, t.oldModule.Spec.SettingsVersion, t.module.Spec.Settings, t.oldModule.Spec.Settings)
+}
+
 // validateEnablement checks the enabled state the request moves to: enabling, or a disable to confirm.
-func (v *moduleValidatorV2) validateEnablement(target *moduleTarget) (*kwhvalidating.ValidatorResult, error) {
+func (v *moduleValidatorV2) validateEnablement(target *moduleTarget) error {
 	switch {
 	case !target.wasEnabled && target.enabled:
 		return v.validateEnabling(target)
 	case target.wasEnabled && !target.enabled && !target.disablingAllowed():
-		return confirmationRejection(target)
+		var opts *v1alpha1.PackageDisableOptions
+		if target.mpv.Status.PackageMetadata != nil {
+			opts = target.mpv.Status.PackageMetadata.DisableOptions
+		}
+		return packageDisableRejection(opts, v1beta1.ModuleKind, fmt.Sprintf("the '%s' module", target.module.Name))
 	}
 
-	return nil, nil
+	return nil
 }
 
 // disablingAllowed reports the allow-disabling annotation on the new or the previous spec.
@@ -350,147 +348,118 @@ func (t *moduleTarget) disablingAllowed() bool {
 		(t.oldModule != nil && hasAllowDisablingAnnotation(t.oldModule.Annotations))
 }
 
-// validateSettings checks the settings against the package version: they are converted from the
-// request's settings version to the latest one by the conversions the version publishes, then checked
-// against its schema and, on UPDATE, its transition rules, both sides at the latest version.
-func (v *moduleValidatorV2) validateSettings(ctx context.Context, target *moduleTarget) ([]string, *kwhvalidating.ValidatorResult, error) {
+// validateSettings checks the settings against the package version (or dev runtime object) and warns about pending updates.
+func (v *moduleValidatorV2) validateSettings(ctx context.Context, target *moduleTarget, pending string) ([]string, error) {
 	module, oldModule := target.module, target.oldModule
 
 	if target.dev() {
-		return v.validateByObject(ctx, module)
-	}
-
-	converter, err := settingsConverter(target.version.Status.PackageSchemas)
-	if err != nil {
-		return nil, nil, fmt.Errorf("the '%s' module settings conversions: %w", module.Name, err)
-	}
-
-	settings, err := convertSettingsToLatest(converter, module.Spec.SettingsVersion, module.Spec.Settings.GetMap())
-	if err != nil {
-		reject, err := rejectResult(fmt.Sprintf("spec.settings are not valid: %v", err))
-		return nil, reject, err
-	}
-
-	warnings := obsoleteSettingsWarnings("spec.settingsVersion", module.Spec.SettingsVersion, module.Spec.Settings.GetMap(), converter)
-	if target.installed() {
-		objectWarnings, res, err := v.validateByObject(ctx, module)
-		if res != nil || err != nil {
-			return nil, res, err
+		res, err := v.packages.ValidatePackageSettings(ctx, module.Name, module.Spec.SettingsVersion, module.Spec.Settings.GetMap())
+		if err != nil {
+			return nil, fmt.Errorf("validate the '%s' module settings: %w", module.Name, err)
 		}
-
-		warnings = append(warnings, objectWarnings...)
+		if !res.Valid {
+			return nil, reject(res.Message)
+		}
+		return res.Warnings, nil
 	}
 
-	storage, err := settingsSchemaStorage(target.version.Status.PackageSchemas)
+	in := packageSettingsInput{
+		name:            module.Name,
+		runtimeName:     module.Name,
+		schemas:         target.mpv.Status.PackageSchemas,
+		settingsVersion: module.Spec.SettingsVersion,
+		settings:        module.Spec.Settings.GetMap(),
+		installed:       target.installed(),
+		runtime:         v.packages,
+	}
+	if oldModule != nil {
+		in.hasOld = true
+		in.oldVersion = oldModule.Spec.SettingsVersion
+		in.oldSettings = oldModule.Spec.Settings.GetMap()
+	}
+
+	validated, err := validatePackageSettings(ctx, in)
 	if err != nil {
-		return nil, nil, fmt.Errorf("the '%s' module settings schema: %w", module.Name, err)
-	}
-	if storage == nil {
-		return warnings, nil, nil
+		return nil, err
 	}
 
-	// a running version is checked by its object, which converts older settings with the same chain
-	if !target.installed() {
-		if err := storage.ValidateConfigValues(module.Name, addonutils.Values{module.Name: settings}); err != nil {
-			reject, err := rejectResult(fmt.Sprintf("spec.settings are not valid: %v", err))
-			return nil, reject, err
+	if oldModule != nil && target.ranBefore() && validated.schema != nil {
+		if err := checkModuleImmutable(validated.schema, validated.converter, validated.values, oldModule); err != nil {
+			return nil, err
 		}
 	}
 
-	schema := storage.Schemas[validation.ConfigValuesSchema]
-	if oldModule == nil || schema == nil {
-		return warnings, nil, nil
+	if pending != "" {
+		if pendingMPV, _, err := v.findMPV(ctx, module, module.Spec.PackageRepositoryName, pending); err == nil && pendingMPV != nil {
+			validated.warnings = append(validated.warnings, pendingUpdateWarnings(
+				module.Name, pending, pendingMPV.Status.PackageSchemas, module.Spec.SettingsVersion, module.Spec.Settings.GetMap(),
+			)...)
+		}
 	}
 
-	// transition rules compare like with like, so both sides go to the latest version; old settings
-	// the chain cannot convert (written for a later version) have nothing to compare with
-	oldSettings, err := convertSettingsToLatest(converter, oldModule.Spec.SettingsVersion, oldModule.Spec.Settings.GetMap())
-	if err != nil {
-		return warnings, nil, nil
-	}
-
-	// checked here even for an installed version: its object validates nothing while the engine holds none, as after
-	// a restart, so the transition rules would be skipped
-	errs, celErr := cel.ValidateTransition(schema, settings, oldSettings)
-	if celErr != nil {
-		reject, err := rejectResult(fmt.Sprintf("cel transition validation: %v", celErr))
-		return nil, reject, err
-	}
-
-	if target.ranBefore() {
-		validation.ApplyDefaults(oldSettings, schema)
-		validation.ApplyDefaults(settings, schema)
-		errs = append(errs, packageschema.CheckImmutable(schema, oldSettings, settings)...)
-	}
-
-	if len(errs) > 0 {
-		reject, err := rejectResult(fmt.Sprintf("spec.settings are not valid (version %d): %s", latestSettingsVersion(converter), errors.Join(errs...)))
-		return nil, reject, err
-	}
-
-	return warnings, nil, nil
+	return validated.warnings, nil
 }
 
-// validateByObject checks the settings with the activated object, which converts older settings.
-func (v *moduleValidatorV2) validateByObject(ctx context.Context, module *v1beta1.Module) ([]string, *kwhvalidating.ValidatorResult, error) {
-	res, err := v.packages.ValidatePackageSettings(ctx, module.Name, module.Spec.SettingsVersion, module.Spec.Settings.GetMap())
+func checkModuleImmutable(schema *spec.Schema, converter *conversion.Converter, settings map[string]any, oldModule *v1beta1.Module) error {
+	oldSettings, err := convertSettingsToLatest(converter, oldModule.Spec.SettingsVersion, oldModule.Spec.Settings.GetMap())
 	if err != nil {
-		return nil, nil, fmt.Errorf("validate the '%s' module settings: %w", module.Name, err)
+		return nil
 	}
 
-	if !res.Valid {
-		reject, err := rejectResult(res.Message)
-		return nil, reject, err
+	validation.ApplyDefaults(oldSettings, schema)
+	validation.ApplyDefaults(settings, schema)
+	if errs := packageschema.CheckImmutable(schema, oldSettings, settings); len(errs) > 0 {
+		return rejectf("spec.settings are not valid (version %d): %s", latestSettingsVersion(converter), errors.Join(errs...))
 	}
 
-	return res.Warnings, nil, nil
+	return nil
 }
 
 // validateEnabling runs the checks a disabled module must pass to be enabled: experimental gate, requirements, exclusive group.
-func (v *moduleValidatorV2) validateEnabling(target *moduleTarget) (*kwhvalidating.ValidatorResult, error) {
+func (v *moduleValidatorV2) validateEnabling(target *moduleTarget) error {
 	name := target.module.Name
 
-	meta := target.version.Status.PackageMetadata
+	meta := target.mpv.Status.PackageMetadata
 	if meta == nil {
-		return nil, nil
+		return nil
 	}
 
-	if target.version.IsModuleExperimental() && !v.settings.ExperimentalModuleAllowed(name) {
-		return rejectResult(experimentalRejectMessage(name))
+	if target.mpv.IsModuleExperimental() && !v.settings.ExperimentalModuleAllowed(name) {
+		return reject(experimentalRejectMessage(name))
 	}
 
-	if res, err := v.checkRequirements(target); res != nil || err != nil {
-		return res, err
+	if err := v.checkRequirements(target); err != nil {
+		return err
 	}
 
 	if meta.ExclusiveGroup != "" {
 		if err := v.packages.ValidateModuleExclusiveGroup(meta.ExclusiveGroup); err != nil {
-			return rejectResult(fmt.Sprintf("can't enable module %q: exclusiveGroup %s: %v", name, meta.ExclusiveGroup, err))
+			return rejectf("can't enable module %q: exclusiveGroup %s: %v", name, meta.ExclusiveGroup, err)
 		}
 	}
 
-	return nil, nil
+	return nil
 }
 
 // validateVersionChange gates a spec version change of an UPDATE: between external versions by the compatibility
 // rules (checkVersionCompatibility), and of a module that stays enabled by the requirements (enabling checks its own).
-func (v *moduleValidatorV2) validateVersionChange(ctx context.Context, target *moduleTarget) (*kwhvalidating.ValidatorResult, error) {
+func (v *moduleValidatorV2) validateVersionChange(ctx context.Context, target *moduleTarget) error {
 	module, oldModule := target.module, target.oldModule
 
 	if oldModule == nil || !target.versionChanged {
-		return nil, nil
+		return nil
 	}
 
 	// an embedded module has no version to choose
 	if !module.IsEmbedded() && !oldModule.IsEmbedded() {
 		var rules *v1alpha1.PackageVersionCompatibilityRules
-		if target.version.Status.PackageMetadata != nil {
-			rules = target.version.Status.PackageMetadata.Compatibility
+		if target.mpv.Status.PackageMetadata != nil {
+			rules = target.mpv.Status.PackageMetadata.Compatibility
 		}
 
 		left := leftVersions(module.InstalledVersion(), oldModule.TargetVersion())
-		if err := checkVersionCompatibility(ctx, left, target.at, rules, v.previousRules(oldModule)); err != nil {
-			return rejectResult(fmt.Sprintf("the '%s' module: %v", module.Name, err))
+		if err := checkVersionCompatibility(ctx, left, target.version, rules, v.previousRules(oldModule)); err != nil {
+			return rejectf("the '%s' module: %v", module.Name, err)
 		}
 	}
 
@@ -498,77 +467,39 @@ func (v *moduleValidatorV2) validateVersionChange(ctx context.Context, target *m
 		return v.checkRequirements(target)
 	}
 
-	return nil, nil
+	return nil
 }
 
 // checkRequirements rejects when the scheduler would not admit the requirements of the target version now;
 // a version without metadata declares none.
-func (v *moduleValidatorV2) checkRequirements(target *moduleTarget) (*kwhvalidating.ValidatorResult, error) {
-	name := target.module.Name
-
-	meta := target.version.Status.PackageMetadata
+func (v *moduleValidatorV2) checkRequirements(target *moduleTarget) error {
+	meta := target.mpv.Status.PackageMetadata
 	if meta == nil {
-		return nil, nil
+		return nil
 	}
 
 	constraints, err := meta.ToScheduleConstraints()
 	if err != nil {
-		return rejectResult(fmt.Sprintf("the '%s' module requirements: %v", name, err))
+		return rejectf("the '%s' module requirements: %v", target.module.Name, err)
 	}
 
-	if err := v.packages.CheckConstraints(name, constraints); err != nil {
-		return rejectResult(fmt.Sprintf("the '%s' module requirements are not met: %s", name, gate.ConstraintMessage(err)))
+	if err := v.packages.CheckConstraints(target.module.Name, constraints); err != nil {
+		return rejectf("the '%s' module requirements are not met: %s", target.module.Name, gate.ConstraintMessage(err))
 	}
 
-	return nil, nil
-}
-
-// pendingModuleUpdateWarnings warns when the settings will block the update the automatic update heads to
-// (pendingUpdateWarnings); none without one, or when its package version is gone or cannot be read.
-func (v *moduleValidatorV2) pendingModuleUpdateWarnings(ctx context.Context, module *v1beta1.Module, pending string) []string {
-	if pending == "" {
-		return nil
-	}
-
-	version, _, err := v.versionFor(ctx, module, pending)
-	if err != nil || version == nil {
-		return nil
-	}
-
-	return pendingUpdateWarnings(module.Name, pending, version.Status.PackageSchemas, module.Spec.SettingsVersion, module.Spec.Settings.GetMap())
+	return nil
 }
 
 // previousRules reads the rules of a version the request leaves, from the repository the previous spec named.
 func (v *moduleValidatorV2) previousRules(oldModule *v1beta1.Module) compatibilityRules {
 	return func(ctx context.Context, version string) (*v1alpha1.PackageVersionCompatibilityRules, error) {
-		name := v1alpha1.MakeModulePackageVersionName(oldModule.Spec.PackageRepositoryName, oldModule.Name, version)
-
-		mpv := new(v1alpha1.ModulePackageVersion)
-		if err := v.client.Get(ctx, client.ObjectKey{Name: name}, mpv); err != nil {
-			if apierrors.IsNotFound(err) {
-				return nil, nil
-			}
-
-			return nil, fmt.Errorf("get previous module package version '%s': %w", name, err)
-		}
-
-		if mpv.Status.PackageMetadata == nil {
-			return nil, nil
+		mpv, _, err := v.findMPV(ctx, oldModule, oldModule.Spec.PackageRepositoryName, version)
+		if err != nil || mpv == nil || mpv.Status.PackageMetadata == nil {
+			return nil, err
 		}
 
 		return mpv.Status.PackageMetadata.Compatibility, nil
 	}
-}
-
-// confirmationRejection rejects when the package version asks for disable confirmation.
-func confirmationRejection(target *moduleTarget) (*kwhvalidating.ValidatorResult, error) {
-	if target.version.Status.PackageMetadata == nil {
-		return nil, nil
-	}
-
-	subject := fmt.Sprintf("the '%s' module", target.module.Name)
-
-	return packageDisableRejection(target.version.Status.PackageMetadata.DisableOptions, v1beta1.ModuleKind, subject)
 }
 
 // enabledOr resolves the module's enabled intent, falling back to def when it is unset.

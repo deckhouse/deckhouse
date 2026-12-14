@@ -21,23 +21,79 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"reflect"
 	"strings"
 
 	"github.com/flant/addon-operator/pkg/values/validation"
+	"github.com/go-openapi/spec"
+	kwhhttp "github.com/slok/kubewebhook/v2/pkg/http"
+	kwhmodel "github.com/slok/kubewebhook/v2/pkg/model"
 	kwhvalidating "github.com/slok/kubewebhook/v2/pkg/webhook/validating"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 
+	"github.com/deckhouse/module-sdk/pkg/settingscheck"
+
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/values/schema/cel"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/registry"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/addonutils"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
 	"github.com/deckhouse/deckhouse/go_lib/configtools/conversion"
 )
 
-// The checks the Application and the Module webhooks share: settings versions, compatibility of a version change,
-// the disable confirmation and the old object of an UPDATE.
+// The checks the Application and the Module webhooks share: settings validation, compatibility of a version change,
+// disable confirmation, and UPDATE old-object decoding.
 
 // deckhouseServiceAccount is the identity Deckhouse writes its objects under.
 const deckhouseServiceAccount = "system:serviceaccount:d8-system:deckhouse"
+
+// rejectionError marks an admission denial, distinguishing user mistakes from internal errors.
+type rejectionError struct {
+	msg string
+}
+
+func (e rejectionError) Error() string { return e.msg }
+
+func reject(msg string) error {
+	return rejectionError{msg: msg}
+}
+
+func rejectf(format string, args ...any) error {
+	return rejectionError{msg: fmt.Sprintf(format, args...)}
+}
+
+// newValidatingHandler wraps validate into a kubewebhook HTTP handler, mapping rejectionError to an admission denial.
+func newValidatingHandler(
+	id string,
+	obj metav1.Object,
+	validate func(ctx context.Context, review *kwhmodel.AdmissionReview, obj metav1.Object) ([]string, error),
+) http.Handler {
+	vf := kwhvalidating.ValidatorFunc(func(ctx context.Context, review *kwhmodel.AdmissionReview, o metav1.Object) (*kwhvalidating.ValidatorResult, error) {
+		warnings, err := validate(ctx, review, o)
+		if err == nil {
+			return allowResult(warnings)
+		}
+
+		var rej rejectionError
+		if errors.As(err, &rej) {
+			return rejectResult(rej.Error())
+		}
+
+		return nil, err
+	})
+
+	wh, _ := kwhvalidating.NewWebhook(kwhvalidating.WebhookConfig{
+		ID:        id,
+		Validator: vf,
+		// logger is nil, because webhook has Info level for reporting about http handler
+		// and we get a log of useless spam here. So we decided to use Noop logger here
+		Logger: nil,
+		Obj:    obj,
+	})
+
+	return kwhhttp.MustHandlerFor(kwhhttp.HandlerConfig{Webhook: wh, Logger: nil})
+}
 
 // compatibilityRules reads the compatibility rules of a version a request leaves; nil, the defaults, when it is gone.
 type compatibilityRules func(ctx context.Context, version string) (*v1alpha1.PackageVersionCompatibilityRules, error)
@@ -83,7 +139,7 @@ func checkVersionCompatibility(ctx context.Context, left []string, wanted string
 		}
 
 		if !rules.IsCompatibleWith(current, wanted, target) {
-			return fmt.Errorf("incompatible version: current=%s target=%s", current, wanted)
+			return rejectf("incompatible version: current=%s target=%s", current, wanted)
 		}
 	}
 
@@ -120,6 +176,92 @@ func validateSettingsSchema(name string, schemas *v1alpha1.PackageVersionStatusS
 	}
 
 	return storage.ValidateConfigValues(name, addonutils.Values{name: converted})
+}
+
+type settingsRuntime interface {
+	ValidatePackageSettings(ctx context.Context, name string, settingsVersion int, settings addonutils.Values) (settingscheck.Result, error)
+}
+
+type packageSettingsInput struct {
+	name            string
+	runtimeName     string
+	schemas         *v1alpha1.PackageVersionStatusSchemas
+	settingsVersion int
+	settings        map[string]any
+	hasOld          bool
+	oldVersion      int
+	oldSettings     map[string]any
+	installed       bool
+	runtime         settingsRuntime
+}
+
+type validatedSettings struct {
+	values    map[string]any
+	schema    *spec.Schema
+	converter *conversion.Converter
+	warnings  []string
+}
+
+// validatePackageSettings converts settings to the latest version, validates against the runtime object (if
+// installed) or schema, runs CEL transition rules on UPDATE, and returns converted values/schema for immutability checks.
+func validatePackageSettings(ctx context.Context, in packageSettingsInput) (validatedSettings, error) {
+	converter, err := settingsConverter(in.schemas)
+	if err != nil {
+		return validatedSettings{}, err
+	}
+
+	values, err := convertSettingsToLatest(converter, in.settingsVersion, in.settings)
+	if err != nil {
+		return validatedSettings{}, rejectf("spec.settings are not valid: %v", err)
+	}
+
+	warnings := obsoleteSettingsWarnings("spec.settingsVersion", in.settingsVersion, in.settings, converter)
+
+	if in.installed && in.runtime != nil {
+		res, err := in.runtime.ValidatePackageSettings(ctx, in.runtimeName, in.settingsVersion, in.settings)
+		if err != nil {
+			return validatedSettings{}, fmt.Errorf("validate the '%s' settings: %w", in.name, err)
+		}
+
+		if !res.Valid {
+			return validatedSettings{}, reject(res.Message)
+		}
+
+		warnings = append(warnings, res.Warnings...)
+	}
+
+	storage, err := settingsSchemaStorage(in.schemas)
+	if err != nil || storage == nil {
+		return validatedSettings{values: values, converter: converter, warnings: warnings}, err
+	}
+
+	if !in.installed {
+		if err := storage.ValidateConfigValues(in.name, addonutils.Values{in.name: values}); err != nil {
+			return validatedSettings{}, rejectf("spec.settings are not valid: %v", err)
+		}
+	}
+
+	schema := storage.Schemas[validation.ConfigValuesSchema]
+	if in.hasOld && schema != nil {
+		// transition rules compare like with like; old settings the chain cannot convert have nothing to compare with
+		if oldValues, err := convertSettingsToLatest(converter, in.oldVersion, in.oldSettings); err == nil {
+			errs, celErr := cel.ValidateTransition(schema, values, oldValues)
+			if celErr != nil {
+				return validatedSettings{}, rejectf("cel transition validation: %v", celErr)
+			}
+
+			if len(errs) > 0 {
+				return validatedSettings{}, rejectf("spec.settings are not valid (version %d): %s", latestSettingsVersion(converter), errors.Join(errs...))
+			}
+		}
+	}
+
+	return validatedSettings{
+		values:    values,
+		schema:    schema,
+		converter: converter,
+		warnings:  warnings,
+	}, nil
 }
 
 // obsoleteSettingsWarnings tells about settings written for an older settings version than the
@@ -231,9 +373,9 @@ func hasRun(lastApplied runtime.RawExtension) bool {
 }
 
 // packageDisableRejection rejects disabling a package whose options ask for confirmation; kind names the object to annotate.
-func packageDisableRejection(options *v1alpha1.PackageDisableOptions, kind, subject string) (*kwhvalidating.ValidatorResult, error) {
+func packageDisableRejection(options *v1alpha1.PackageDisableOptions, kind, subject string) error {
 	if options == nil || !options.Confirmation {
-		return nil, nil
+		return nil
 	}
 
 	reason := subject + " requires confirmation to be disabled"
@@ -245,7 +387,7 @@ func packageDisableRejection(options *v1alpha1.PackageDisableOptions, kind, subj
 		reason += "."
 	}
 
-	return rejectResult(fmt.Sprintf("%s Please annotate %s with `%s=true` if you're sure that you want to disable it.", reason, kind, v1alpha1.PackageAnnotationAllowDisabling))
+	return rejectf("%s Please annotate %s with `%s=true` if you're sure that you want to disable it.", reason, kind, v1alpha1.PackageAnnotationAllowDisabling)
 }
 
 // hasAllowDisablingAnnotation reports whether the package object confirms disabling.
@@ -265,4 +407,23 @@ func decodeOldObject(raw []byte, into any) error {
 	}
 
 	return nil
+}
+
+// decodeOldOnUpdate decodes the stored object on UPDATE; returns nil on other operations.
+func decodeOldOnUpdate[T any](review *kwhmodel.AdmissionReview) (*T, error) {
+	if review == nil || review.Operation != kwhmodel.OperationUpdate {
+		return nil, nil
+	}
+
+	oldObj := new(T)
+	if err := decodeOldObject(review.OldObjectRaw, oldObj); err != nil {
+		return nil, err
+	}
+
+	return oldObj, nil
+}
+
+// settingsUnchanged reports whether spec.settingsVersion and spec.settings match the stored object.
+func settingsUnchanged(version, oldVersion int, settings, oldSettings *v1alpha1.MappedFields) bool {
+	return version == oldVersion && reflect.DeepEqual(settings.GetMap(), oldSettings.GetMap())
 }
