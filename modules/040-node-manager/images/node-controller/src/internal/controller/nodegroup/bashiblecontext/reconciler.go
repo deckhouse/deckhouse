@@ -41,7 +41,15 @@ type Reconciler struct {
 func (r *Reconciler) Assemble(ctx context.Context) error {
 	logger := log.FromContext(ctx)
 
-	prior := r.readPriorNodeGroups(ctx)
+	integrityEnabled, err := r.Context.readContainerdIntegrityEnabled(ctx)
+	if err != nil {
+		return err
+	}
+
+	prior, err := r.readPriorNodeGroups(ctx)
+	if err != nil {
+		return fmt.Errorf("read prior context Secret: %w", err)
+	}
 	publishedStatic := publishedStaticBlock(prior)
 	var keptCIDRs []string
 
@@ -67,15 +75,22 @@ func (r *Reconciler) Assemble(ctx context.Context) error {
 			return fmt.Errorf("resolve NodeGroup %s: %w", ng.Name, err)
 		}
 
+		integrityForGenericOS := integrityEnabled && !v1.IsDeckhouseEngine(ng.Spec.SystemType)
 		if errStr != "" {
 			logger.Info("NodeGroup failed validation", "nodeGroup", ng.Name, "error", errStr)
 			if p, ok := prior[ng.Name]; ok {
+				if !integrityForGenericOS {
+					delete(p, integritySetting)
+				}
 				nodeGroups = append(nodeGroups, withProviderType(p, provider))
 			}
 			continue
 		}
 
 		entry := resolved.ToMap()
+		if integrityForGenericOS && resolved.CRIType == string(v1.CRITypeContainerdV2) {
+			entry[integritySetting] = true
+		}
 		// Nodes match their own IP against internalNetworkCIDRs (candi/bashible/common-steps/all/
 		// 000_discover_node_ip.sh.tpl:23), so a static group that lost them keeps the published
 		// ones — only that block, the rest of the entry stays fresh — and the pass reports it.
@@ -120,24 +135,24 @@ func withProviderType(entry map[string]interface{}, provider cloudprovider.Regis
 // name. They stay raw parsed maps on purpose: the Secret may have been written by an older
 // node-controller, and a shape this build does not model must survive the last-good fallback
 // unchanged.
-func (r *Reconciler) readPriorNodeGroups(ctx context.Context) map[string]map[string]interface{} {
+func (r *Reconciler) readPriorNodeGroups(ctx context.Context) (map[string]map[string]interface{}, error) {
 	out := map[string]map[string]interface{}{}
 
 	secret := &corev1.Secret{}
 	if err := r.Client.Get(ctx, types.NamespacedName{Namespace: secretNamespace, Name: secretName}, secret); err != nil {
-		return out
+		return nil, client.IgnoreNotFound(err)
 	}
 	raw, ok := secret.Data[secretInputKey]
 	if !ok {
-		return out
+		return out, nil
 	}
 	var parsed map[string]interface{}
 	if err := yaml.Unmarshal(raw, &parsed); err != nil {
-		return out
+		return out, nil
 	}
 	ngs, ok := parsed["nodeGroups"].([]interface{})
 	if !ok {
-		return out
+		return out, nil
 	}
 	for _, item := range ngs {
 		nodeGroup, ok := item.(map[string]interface{})
@@ -148,7 +163,7 @@ func (r *Reconciler) readPriorNodeGroups(ctx context.Context) map[string]map[str
 			out[name] = nodeGroup
 		}
 	}
-	return out
+	return out, nil
 }
 
 func nodeGroupName(nodeGroup map[string]interface{}) string {

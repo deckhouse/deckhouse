@@ -18,6 +18,7 @@ package bashiblecontext
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -25,15 +26,18 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/yaml"
 
 	v1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
 	providermock "github.com/deckhouse/node-controller/internal/cloudprovider/mock"
 	"github.com/deckhouse/node-controller/internal/controller/nodegroup/derived_status"
+	"github.com/deckhouse/node-controller/internal/network"
 )
 
 func newReconciler(t *testing.T, objs ...client.Object) *Reconciler {
@@ -118,7 +122,7 @@ func TestAssemble_SortsAndWritesAllNodeGroups(t *testing.T) {
 func TestAssemble_PreservesPriorOnValidationFailure(t *testing.T) {
 	priorInput, err := Marshal(map[string]interface{}{
 		"nodeGroups": []interface{}{
-			map[string]interface{}{"name": "worker", "marker": "kept-from-prior"},
+			map[string]interface{}{"name": "worker", "marker": "kept-from-prior", integritySetting: true},
 		},
 	})
 	require.NoError(t, err)
@@ -149,6 +153,7 @@ func TestAssemble_PreservesPriorOnValidationFailure(t *testing.T) {
 	require.Len(t, ngs, 1)
 	el := ngs[0].(map[string]interface{})
 	assert.Equal(t, "worker", el["name"])
+	assert.NotContains(t, el, integritySetting, "deleting the ModuleConfig must also disable integrity on the prior entry")
 	assert.Equal(t, "kept-from-prior", el["marker"], "failed NG must reuse the prior element")
 }
 
@@ -280,4 +285,103 @@ func TestAssemble_DropsNodeGroupsThatNoLongerExist(t *testing.T) {
 	ngs := readAssembledNodeGroups(t, r.Client)
 	require.Len(t, ngs, 1)
 	assert.Equal(t, "alive", ngs[0].(map[string]interface{})["name"])
+}
+
+func integrityModuleConfig(settings map[string]any) *unstructured.Unstructured {
+	mc := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"settings": settings, "version": int64(3)}}}
+	mc.SetGroupVersionKind(network.ModuleConfigGVK())
+	mc.SetName(nodeManagerModuleConfig)
+	return mc
+}
+
+func TestAssemble_IntegrityUsesEffectiveCRI(t *testing.T) {
+	ctx := t.Context()
+	mc := integrityModuleConfig(map[string]any{integritySetting: true})
+	worker := staticNodeGroup("worker")
+	worker.Spec.CRI = &v1.CRISpec{Type: v1.CRITypeContainerdV2}
+	legacy := staticNodeGroup("legacy")
+	legacy.Spec.SystemType = v1.SystemTypeLegacyImmutable
+	r := newReconciler(t, mc, worker, legacy, staticNodeGroup("inherited"))
+
+	cfg := clusterConfigurationSecret("cluster.local")
+	require.NoError(t, r.Client.Get(ctx, client.ObjectKeyFromObject(cfg), cfg))
+	cfg.Data[clusterConfigKey] = []byte("clusterDomain: cluster.local\ndefaultCRI: ContainerdV2\n")
+	require.NoError(t, r.Client.Update(ctx, cfg))
+	assemble := func() map[string]map[string]any {
+		t.Helper()
+		require.NoError(t, r.Assemble(ctx))
+		groups := map[string]map[string]any{}
+		for _, item := range readAssembledNodeGroups(t, r.Client) {
+			group := item.(map[string]any)
+			groups[nodeGroupName(group)] = group
+		}
+		return groups
+	}
+	before := assemble()
+	require.Equal(t, true, before["worker"][integritySetting])
+	require.Equal(t, true, before["inherited"][integritySetting])
+	require.Contains(t, before, "legacy")
+	assert.NotContains(t, before["legacy"], integritySetting)
+
+	require.NoError(t, r.Client.Get(ctx, client.ObjectKeyFromObject(worker), worker))
+	worker.Spec.CRI.Type = v1.CRITypeNotManaged
+	require.NoError(t, r.Client.Update(ctx, worker))
+	newGroup := staticNodeGroup("new")
+	newGroup.Spec.CRI = &v1.CRISpec{Type: v1.CRITypeContainerd}
+	require.NoError(t, r.Client.Create(ctx, newGroup))
+	healthy := staticNodeGroup("healthy")
+	require.NoError(t, r.Client.Create(ctx, healthy))
+	groups := assemble()
+	require.Contains(t, groups, "worker")
+	assert.Equal(t, map[string]any{"type": "NotManaged"}, groups["worker"]["cri"])
+	assert.NotContains(t, groups["worker"], integritySetting)
+	require.Contains(t, groups, "new")
+	assert.Equal(t, map[string]any{"type": "Containerd"}, groups["new"]["cri"])
+	assert.NotContains(t, groups["new"], integritySetting)
+	assert.Equal(t, true, groups["healthy"][integritySetting])
+
+	newGroup.Spec.CRI.Type = v1.CRITypeContainerdV2
+	require.NoError(t, r.Client.Update(ctx, newGroup))
+	assert.Equal(t, true, assemble()["new"][integritySetting])
+
+	require.NoError(t, r.Client.Get(ctx, client.ObjectKeyFromObject(mc), mc))
+	require.NoError(t, unstructured.SetNestedField(mc.Object, false, "spec", "settings", integritySetting))
+	require.NoError(t, r.Client.Update(ctx, mc))
+	groups = assemble()
+	assert.NotContains(t, groups["worker"], integritySetting)
+	assert.Equal(t, map[string]any{"type": "NotManaged"}, groups["worker"]["cri"])
+}
+
+func TestAssemble_IntegrityReadFailureKeepsSecret(t *testing.T) {
+	const input = "nodeGroups: [{name: worker, containerdIntegrityEnabled: true}]"
+	for _, tc := range []struct {
+		name    string
+		value   any
+		readErr error
+	}{
+		{name: "wrong type", value: "false"},
+		{name: "API error", readErr: errors.New("apiserver unavailable")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mc := integrityModuleConfig(map[string]any{integritySetting: tc.value})
+			published := secret(secretNamespace, secretName, map[string][]byte{secretInputKey: []byte(input)})
+			r := newReconciler(t, mc, published)
+			if tc.readErr != nil {
+				r.Context.Reader = fake.NewClientBuilder().WithInterceptorFuncs(interceptor.Funcs{
+					Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
+						return tc.readErr
+					},
+				}).Build()
+			}
+			err := r.Assemble(t.Context())
+			require.ErrorContains(t, err, nodeManagerModuleConfig)
+			if tc.readErr != nil {
+				require.ErrorIs(t, err, tc.readErr)
+			} else {
+				require.ErrorContains(t, err, integritySetting)
+			}
+			require.NoError(t, r.Client.Get(t.Context(), client.ObjectKeyFromObject(published), published))
+			assert.Equal(t, input, string(published.Data[secretInputKey]))
+		})
+	}
 }

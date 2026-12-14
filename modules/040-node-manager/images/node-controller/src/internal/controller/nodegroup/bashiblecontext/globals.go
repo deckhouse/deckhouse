@@ -21,8 +21,11 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	sigsyaml "sigs.k8s.io/yaml"
@@ -32,6 +35,9 @@ import (
 )
 
 const (
+	nodeManagerModuleConfig = "node-manager"
+	integritySetting        = "containerdIntegrityEnabled"
+
 	versionInfoCMName = "d8-deckhouse-version-info"
 	versionInfoCMNS   = "d8-system"
 
@@ -56,6 +62,22 @@ func (s *Service) ReadGlobals(ctx context.Context) Globals {
 		g.Proxy = buildProxy(cfg)
 	}
 	return g
+}
+
+func (s *Service) readContainerdIntegrityEnabled(ctx context.Context) (bool, error) {
+	mc := &unstructured.Unstructured{}
+	mc.SetGroupVersionKind(network.ModuleConfigGVK())
+	if err := s.reader().Get(ctx, client.ObjectKey{Name: nodeManagerModuleConfig}, mc); err != nil {
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("get ModuleConfig %s: %w", nodeManagerModuleConfig, err)
+	}
+	enabled, _, err := unstructured.NestedBool(mc.Object, "spec", "settings", integritySetting)
+	if err != nil {
+		return false, fmt.Errorf("read %s from ModuleConfig %s: %w", integritySetting, nodeManagerModuleConfig, err)
+	}
+	return enabled, nil
 }
 
 type deckhouseVersionInfo struct {

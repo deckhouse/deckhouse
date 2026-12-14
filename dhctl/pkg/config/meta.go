@@ -1078,8 +1078,35 @@ func (m *MetaConfig) ConfigForBashibleBundleTemplate(ctx context.Context, nodeIP
 		nodeGroup["cloudProviderType"] = m.ProviderName
 	}
 
+	if mc := m.FindModuleConfig("node-manager"); mc != nil {
+		const setting = "containerdIntegrityEnabled"
+		enabled, _, err := unstructured.NestedBool(mc.Spec.Settings, setting)
+		if err != nil {
+			return nil, fmt.Errorf("read node-manager %s: %w", setting, err)
+		}
+		if enabled {
+			master, err := m.MasterNodeGroup()
+			if err != nil {
+				return nil, err
+			}
+			masterCRI, _, err := unstructured.NestedString(master, "spec", "cri", "type")
+			if err != nil {
+				return nil, fmt.Errorf("read master NodeGroup CRI: %w", err)
+			}
+			const v2 = string(registry_const.CRIContainerdV2)
+			if data["defaultCRI"] != v2 || (masterCRI != "" && masterCRI != v2) {
+				return nil, fmt.Errorf("%s requires %s: ClusterConfiguration.defaultCRI=%v, master NodeGroup spec.cri.type=%q (empty inherits defaultCRI)", setting, v2, data["defaultCRI"], masterCRI)
+			}
+			nodeGroup[setting] = true
+		}
+	}
+
 	configForBashibleBundleTemplate := make(map[string]any)
 	maps.Copy(configForBashibleBundleTemplate, m.VersionMap)
+
+	if IsCSEdition(Edition) {
+		configForBashibleBundleTemplate["deckhouse"] = map[string]any{"edition": "CSE"}
+	}
 
 	configForBashibleBundleTemplate["runType"] = "ClusterBootstrap"
 

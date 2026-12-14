@@ -259,3 +259,33 @@ func TestTheFirstMasterSeedInstallsThePlatformPackages(t *testing.T) {
 		requireBashSyntax(t, body)
 	}
 }
+
+func TestContainerdPrefetchAndInstallUseTheSameDigest(t *testing.T) {
+	chdirToRepositoryRoot(t)
+	const installStep = "candi/bashible/common-steps/all/031_install_containerd.sh.tpl"
+	for _, run := range []string{"ClusterBootstrap", "Normal"} {
+		for _, tc := range []struct {
+			cri string
+			on  bool
+			key string
+		}{
+			{"Containerd", false, "containerd1736"},
+			{"ContainerdV2", false, "containerd2210"},
+			{"ContainerdV2", true, "containerdIntegrity2210"},
+		} {
+			t.Run(run+"/"+tc.key, func(t *testing.T) {
+				ctx := stepContext(t)
+				ctx["cri"], ctx["runType"] = tc.cri, run
+				ctx["deckhouse"] = map[string]any{"edition": "EE"}
+				ctx["nodeGroup"].(map[string]any)["containerdIntegrityEnabled"] = tc.on
+				ctx["images"] = library.DefaultImagesDigests
+				packages := library.DefaultImagesDigests["registrypackages"].(map[string]any)
+				digest := packages[tc.key].(string)
+				require.Contains(t, renderFile(t, prefetchStep, ctx), fmt.Sprintf(`\"containerd:%s\"`, digest))
+				body := renderFile(t, installStep, ctx)
+				require.Contains(t, body, fmt.Sprintf(`bb-rpp-wait-fetched "containerd" "%s"`, digest))
+				require.Contains(t, body, fmt.Sprintf(`rpp-get install --result "${containerd_result}" "containerd:%s"`, digest))
+			})
+		}
+	}
+}

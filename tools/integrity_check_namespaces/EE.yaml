@@ -1,0 +1,5 @@
+excludeNamespaces:
+  - all
+additionalNamespaces:
+  - d8-system
+  - kube-system

@@ -111,21 +111,19 @@ func (c *Controller) SetupWatches(w register.Watcher) {
 	// The source is deferred: the kind and version come from the provider registration Secret,
 	// which may appear only after this pod started.
 	w.WatchesRawSource(cloudprovider.LazyInstanceClassSource(c.cache, enqueue, predicate.GenerationChangedPredicate{}))
-	// The network group reaches the published context, and editing it touches none of the objects
-	// watched above.
 	watchedModuleConfig := &unstructured.Unstructured{}
 	watchedModuleConfig.SetGroupVersionKind(network.ModuleConfigGVK())
-	w.Watches(watchedModuleConfig, enqueue, builder.WithPredicates(predicate.Funcs{
-		CreateFunc: func(e event.CreateEvent) bool {
-			return e.Object.GetName() == network.ModuleConfigName
-		},
-		DeleteFunc: func(e event.DeleteEvent) bool {
-			return e.Object.GetName() == network.ModuleConfigName
-		},
-		UpdateFunc: func(e event.UpdateEvent) bool {
-			return e.ObjectNew.GetName() == network.ModuleConfigName && network.NetworkGroupChanged(e.ObjectOld, e.ObjectNew)
-		},
-	}))
+	w.Watches(watchedModuleConfig, enqueue, builder.WithPredicates(
+		predicate.NewPredicateFuncs(func(obj client.Object) bool {
+			return obj.GetName() == network.ModuleConfigName || obj.GetName() == nodeManagerModuleConfig
+		}),
+		predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
+			if e.ObjectNew.GetName() == nodeManagerModuleConfig {
+				return e.ObjectOld.GetGeneration() != e.ObjectNew.GetGeneration()
+			}
+			return network.NetworkGroupChanged(e.ObjectOld, e.ObjectNew)
+		}},
+	))
 }
 
 func inNamespaces(namespaces ...string) predicate.Predicate {

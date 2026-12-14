@@ -1,2 +1,3 @@
 dirs:
 - /cache
+- /etc/kubernetes/registry-agent/pki

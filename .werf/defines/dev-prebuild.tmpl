@@ -97,9 +97,17 @@ git:
   owner: 64535
   group: 64535
 - add: /tools/mounts/mountdir
+  to: /etc/deckhouse/kube-rbac-proxy
+- add: /tools/mounts/mountdir
+  to: /etc/deckhouse/rbac-proxy-tls
+- add: /tools/mounts/mountdir
+  to: /etc/deckhouse/rbac-proxy-client-ca
+- add: /tools/mounts/mountdir
   to: /deckhouse/downloaded
   owner: 64535
   group: 64535
+- add: /tools/mounts/mountdir
+  to: /etc/kubernetes/registry-agent/pki
 {{- end }}
 
 #  render create ln part of setup script

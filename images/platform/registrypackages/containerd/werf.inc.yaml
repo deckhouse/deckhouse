@@ -1,48 +1,26 @@
 {{- $containerd_v1_version := include "get_oss_version_by_id_and_condition" (list "containerd" (dict "mainline" "v1") $) }}
 {{- $containerd_v2_version := include "get_oss_version_by_id_and_condition" (list "containerd" (dict "mainline" "v2") $) }}
 
-{{- $runc_version := include "get_oss_version_by_id" (list "runc" $ )  -}}
+{{- $runc_version := include "get_oss_version_by_id" (list "runc" $) }}
+{{- $is_cse := eq $.Env "CSE" }}
+{{- $patches_version := $.IntegrityPatchesVersion | default "3" }}
+{{- $build_integrity_package := has $.Env (list "EE" "FE") }}
 
-{{- $containerd_versions := list $containerd_v2_version }}
-{{- if ne $.Env "CSE" }}
-  {{- $containerd_versions = list $containerd_v1_version $containerd_v2_version }}
+{{- /* CSE uses integrity in its standard v2 package. EE and FE ship a separate variant. */}}
+{{- $containerd_builds := list (dict "version" $containerd_v2_version "integrity" $is_cse "prefix" "") }}
+{{- if not $is_cse }}
+  {{- $containerd_builds = prepend $containerd_builds (dict "version" $containerd_v1_version "integrity" false "prefix" "") }}
 {{- end }}
-{{- $runc_versions := list $runc_version }}
-{{- $containerd2runc := dict $containerd_v1_version $runc_version $containerd_v2_version $runc_version }}
-{{- $containerd_integrity_patches_version := .IntegrityPatchesVersion | default "3" }} # may be redefine in CSE
-
-# calculate additional build options for containerd
-# skip for v1 and not CSE. Now we calculate namespaces for integrity check
-# from /tools/build_includes/integrity-check-namespaces-{Env}.yaml file (e.g. integrity-check-namespaces-CSE.yaml)
-# and the CAs trusted for image signatures from the "signature ca certs" define.
-# . is dict with keys:
-#   rootContext - context of template. Should contain Files and Env (werf env) keys
-#   isV2 - bool value that indicates that we render container v2 template
-{{- define "render_containerd_build_options" }}
-{{- $context := .rootContext -}}
-{{- $is_v2 := .isV2 -}}
-
-  {{- if and (eq $context.Env "CSE") $is_v2 -}}
-    {{- $namespacesFile := printf "/tools/build_includes/integrity-check-namespaces-%s.yaml" $context.Env -}}
-    {{- $namespacesSettings := ($context.Files.Get $namespacesFile | fromYaml) }}
-    {{- if not (hasKey $namespacesSettings "namespaces_for_integrity") -}}
-      {{- fail (printf "file %s has not key namespaces_for_integrity" $namespacesFile) -}}
-    {{- end }}
-
-    {{- $namespaces := get $namespacesSettings "namespaces_for_integrity" | join "," -}}
-    {{- if $namespaces -}}
-INTEGRITY_NAMESPACES="{{ $namespaces }}"
-    {{- end }} INTEGRITY_CA_CERTS="{{ include "signature ca certs" $context }}"
-  {{- end }}
+{{- if $build_integrity_package }}
+  {{- $containerd_builds = append $containerd_builds (dict
+    "version" $containerd_v2_version
+    "integrity" true
+    "prefix" "integrity-"
+    "versionSuffix" (printf "+integrity.%s" $patches_version)) }}
 {{- end }}
 
-
-{{- range $runc_version := $runc_versions }}
 {{- $runcPatchesPath := printf "/%s/patches/runc/%s" $.ImagePath $runc_version }}
-{{- $runcHasPatch := false }}
-{{- range $path, $_ := $.Files.Glob (printf "%s/*.patch" $runcPatchesPath) }}
-  {{- $runcHasPatch = true }}
-{{- end }}
+{{- $runcHasPatch := gt (len ($.Files.Glob (printf "%s/*.patch" $runcPatchesPath))) 0 }}
 ---
 image: {{ $.ModuleName }}/{{ $.ImageName }}-runc-src-artifact-{{ $runc_version }}
 final: false
@@ -99,13 +77,13 @@ shell:
   - mv runc /out/runc
   - chown -R 64535:64535 /out
   - chmod 755 /out/runc
-{{- end }}
 
-{{- range $containerd_version := $containerd_versions }}
-  {{- $image_version := $containerd_version | replace "." "-" }}
-  {{- $is_v2 := hasPrefix "2." $containerd_version }}
-  {{- $major_version := index (splitList "-" $image_version) 0 }}
-  {{- $runc_version := index $containerd2runc $containerd_version }}
+{{- range $build := $containerd_builds }}
+  {{- $containerd_version := $build.version }}
+  {{- $image_version := printf "%s%s" $build.prefix ($containerd_version | replace "." "-") }}
+  {{- $version_parts := splitList "." $containerd_version }}
+  {{- $major_version := index $version_parts 0 }}
+  {{- $is_v2 := eq $major_version "2" }}
 ---
 image: {{ $.ModuleName }}/{{ $.ImageName }}-{{ $image_version }}
 from: scratch
@@ -116,7 +94,9 @@ import:
   to: /
   includePaths:
   - containerd
+  {{- if $is_cse }}
   - .containerd_fallback
+  {{- end }}
   - containerd-shim-runc-v1
   - containerd-shim-runc-v2
   - ctr
@@ -124,7 +104,7 @@ import:
   - uninstall
   - containerd.service
   before: setup
-{{- if and (eq $.Env "CSE") $is_v2 }}
+{{- if $build.integrity }}
 - from: {{ $.ModuleName }}/{{ $.ImageName }}-pidumount-artifact
   add: /pidumount
   before: setup
@@ -159,13 +139,14 @@ git:
 secrets:
 - id: SOURCE_REPO
   value: {{ $.SOURCE_REPO }}
+{{- if $build.integrity }}
 - id: DECKHOUSE_PRIVATE_REPO
   value: {{ $.DECKHOUSE_PRIVATE_REPO }}
+{{- end }}
 shell:
   install:
-{{- if and (eq $.Env "CSE") $is_v2 }}
-  - echo "Attention! Use integrity patches!"
-  - git clone --depth 1 --branch v{{ $containerd_version }}-{{ $containerd_integrity_patches_version }} git@$(cat /run/secrets/DECKHOUSE_PRIVATE_REPO):deckhouse/kubernetes/platform/containerd-integrity-patches.git /src/integrity-patches
+{{- if $build.integrity }}
+  - git clone --depth 1 --branch v{{ $containerd_version }}-{{ $patches_version }} git@$(cat /run/secrets/DECKHOUSE_PRIVATE_REPO):deckhouse/kubernetes/platform/containerd-integrity-patches.git /src/integrity-patches
   - alias cp='cp'
   - cp /src/integrity-patches/patches/*.patch /patches
   - rm -rf /src/integrity-patches
@@ -206,25 +187,36 @@ shell:
   - cd /src/containerd
   - git config --global user.email "builder@deckhouse.io"
   - GOPROXY=$(cat /run/secrets/GOPROXY) go mod vendor
-  {{- if and (eq $.Env "CSE") $is_v2 }}
+  {{- if $is_cse }}
   - GOOS=linux GOARCH=amd64 make STATIC=1 INTEGRITY_IMAGE_SIGN_CHECK="false" INTEGRITY_DEV_MAPPER_CHECK="false" INTEGRITY_PERIODICAL_CHECK="false" INTEGRITY_STOP_CONTAINER_IF_FAIL="false" bin/containerd
   - mv bin/containerd /out/.containerd_fallback
   {{- end }}
-  {{- $additionalBuildOptions := include "render_containerd_build_options" (dict "rootContext" $ "isV2" $is_v2 ) }}
-  - echo "Using next additional build options:'{{ $additionalBuildOptions }}'"
   - |
+  {{- $buildCommand := printf `make STATIC=1 VERSION="$(cat VERSION)%s" REVISION="$(cat REVISION)"` ($build.versionSuffix | default "") }}
+  {{- if $build.integrity }}
+    {{- $namespacesFile := printf "/tools/build_includes/integrity-check-namespaces-%s.yaml" $.Env }}
+    {{- $settings := $.Files.Get $namespacesFile | fromYaml }}
+    {{- if not (hasKey $settings "namespaces_for_integrity") }}
+      {{- fail (printf "file %s is missing namespaces_for_integrity" $namespacesFile) }}
+    {{- end }}
+    {{- with join "," $settings.namespaces_for_integrity }}
+      {{- $buildCommand = printf "%s INTEGRITY_NAMESPACES=%q" $buildCommand . }}
+    {{- end }}
+    {{- $buildCommand = printf "%s INTEGRITY_CA_CERTS=%q" $buildCommand (include "signature ca certs" $) }}
+  {{- end }}
   {{- $buildContext := deepCopy $ -}}
-  {{- $parted_version := split "." $containerd_version -}}
   {{- $_ := set $buildContext "SvaceBuildOptions" "--enable-ptrace-all" -}}
-  {{- $_ := set $buildContext "BuildCommand" (printf "make STATIC=1 VERSION=\"$(cat VERSION)\" REVISION=\"$(cat REVISION)\" %s all" $additionalBuildOptions) -}}
-  {{- $_ := set $buildContext "ProjectName" (printf "%s/containerd-%s.%s" $.ModuleName $parted_version._0 $parted_version._1) -}}
+  {{- $_ := set $buildContext "BuildCommand" (printf "%s all" $buildCommand) -}}
+  {{- $_ := set $buildContext "ProjectName" (printf "%s/containerd-%s%s.%s" $.ModuleName $build.prefix $major_version (index $version_parts 1)) -}}
   {{- include "image-build.build" $buildContext | indent 6 }}
   - mv bin/* /out
   - mv /src/scripts/* /out
   - chown -R 64535:64535 /out
   - chmod 755 /out/*
 
-  {{- if and (eq $.Env "CSE") $is_v2 }}
+{{- end }}
+
+{{- if or $is_cse $build_integrity_package }}
 ---
 image: {{ $.ModuleName }}/{{ $.ImageName }}-pidumount-src-artifact
 final: false
@@ -256,10 +248,9 @@ shell:
     {{- include "image-build.build" $buildContext | indent 4 }}
   - strip /pidumount
   - chmod 0700 /pidumount
-  {{- end }}
 {{- end }}
 
-{{- if ne $.Env "CSE" }}
+{{- if not $is_cse }}
 # containerd sysext (built for containerd v2 only)
 
 {{- $image_version := $containerd_v2_version | replace "." "-" }}
@@ -313,7 +304,7 @@ git:
 {{- include "engine sysext sign secrets" . }}
 shell:
   beforeInstall:
-  - pm install erofs-utils coreutils cryptsetup systemd
+  - pm install erofs-utils-static-bin@1.9.4 coreutils cryptsetup systemd
   - mkdir -p /out
   install:
   - mkdir -p /sysext/usr/lib/extension-release.d /sysext/usr/lib/systemd/system
@@ -338,7 +329,7 @@ import:
   before: setup
 imageSpec:
   config:
-    labels: { "distro": "deckhouse-engine", "sysext_level": "1.0", "containerd": "{{ $containerd_v2_version }}", "runc": "{{ index $containerd2runc $containerd_v2_version }}" }
+    labels: { "distro": "deckhouse-engine", "sysext_level": "1.0", "containerd": "{{ $containerd_v2_version }}", "runc": "{{ $runc_version }}" }
     clearUser: true
     clearWorkingDir: true
     clearCmd: true

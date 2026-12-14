@@ -346,10 +346,22 @@ func buildIncludesOutputPath(workDir, edition string) string {
 }
 
 func collectNamespaces(workDir string, config Config, modulesForFilter enabledModules) namespacesForIntegrity {
+	namespacesMap := collectNamespacesFromModules(workDir, config, modulesForFilter)
+	for _, exclude := range config.ExcludeNamespaces {
+		delete(namespacesMap, exclude)
+	}
+	for _, ns := range config.AdditionalNamespaces {
+		namespacesMap[ns] = struct{}{}
+	}
+	return namespacesMap
+}
+
+func collectNamespacesFromModules(workDir string, config Config, modulesForFilter enabledModules) namespacesForIntegrity {
 	namespacesMap := make(namespacesForIntegrity)
 	if len(config.ExcludeNamespaces) > 0 && config.ExcludeNamespaces[0] == "all" {
 		return namespacesMap
 	}
+
 	res := findModules(workDir)
 	for moduleYamlPath := range res {
 		err := processModule(moduleYamlPath, namespacesMap, modulesForFilter)
@@ -358,12 +370,7 @@ func collectNamespaces(workDir string, config Config, modulesForFilter enabledMo
 			panic(err)
 		}
 	}
-	for _, exclude := range config.ExcludeNamespaces {
-		delete(namespacesMap, exclude)
-	}
-	for _, ns := range config.AdditionalNamespaces {
-		namespacesMap[ns] = struct{}{}
-	}
+
 	return namespacesMap
 }
 

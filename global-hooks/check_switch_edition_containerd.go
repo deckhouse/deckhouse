@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 
 	"github.com/flant/addon-operator/pkg/module_manager/go_hook"
@@ -40,6 +41,69 @@ var nodeGroupGVRForCRICheck = schema.GroupVersionResource{
 	Group:    "deckhouse.io",
 	Version:  "v1",
 	Resource: "nodegroups",
+}
+
+func containerdIntegritySwitchEditionChecker(
+	ctx context.Context,
+	_ *go_hook.HookInput,
+	dc dependency.Container,
+	p *switchEditionCheckerParams,
+) error {
+	integrityEditions := []string{"EE", "FE"}
+	if !slices.Contains(integrityEditions, p.previousEdition) ||
+		slices.Contains(integrityEditions, p.currentEdition) {
+		return nil
+	}
+
+	client, err := dc.GetK8sClient()
+	if err != nil {
+		return fmt.Errorf("get k8s client: %w", err)
+	}
+
+	const setting = "containerdIntegrityEnabled"
+	moduleConfig, err := client.Dynamic().Resource(moduleConfigGVR).
+		Get(ctx, "node-manager", metav1.GetOptions{})
+	switch {
+	case err == nil:
+		_, exists, err := unstructured.NestedFieldNoCopy(
+			moduleConfig.Object, moduleConfigSettingFullPath(setting)...,
+		)
+		if err != nil {
+			return fmt.Errorf("read ModuleConfig/node-manager spec.settings.%s: %w", setting, err)
+		}
+		if exists {
+			return fmt.Errorf(
+				"ModuleConfig/node-manager still has spec.settings.%s. "+
+					"Return to EE or FE, set the field to false, wait for integrity to be disabled "+
+					"on all nodes, then remove the field and retry the edition switch",
+				setting,
+			)
+		}
+	case !k8serrors.IsNotFound(err):
+		return fmt.Errorf("get ModuleConfig/node-manager for containerd integrity check: %w", err)
+	}
+
+	nodes, err := client.CoreV1().Nodes().List(ctx, metav1.ListOptions{
+		LabelSelector: "node.deckhouse.io/cri-integrity in (enabled,in-progress)",
+	})
+	if err != nil {
+		return fmt.Errorf("list nodes for containerd integrity check: %w", err)
+	}
+	if len(nodes.Items) == 0 {
+		return nil
+	}
+
+	blocked := make([]string, 0, len(nodes.Items))
+	for _, node := range nodes.Items {
+		blocked = append(blocked, node.Name)
+	}
+	sort.Strings(blocked)
+	return fmt.Errorf(
+		"nodes %v still have the node.deckhouse.io/cri-integrity label. "+
+			"Return to EE or FE, disable integrity, wait for the labels to clear, "+
+			"then remove spec.settings.%s from ModuleConfig/node-manager and retry the edition switch",
+		blocked, setting,
+	)
 }
 
 // containerdV1SwitchEditionChecker blocks a switch to CSE while the cluster still asks for containerd v1 (EE to CSE).

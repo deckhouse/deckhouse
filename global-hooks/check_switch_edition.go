@@ -60,6 +60,7 @@ type switchEditionChecker func(context.Context, *go_hook.HookInput, dependency.C
 var switchEditionCheckers = []switchEditionChecker{
 	controlPlaneSwitchEditionChecker,
 	containerdV1SwitchEditionChecker,
+	containerdIntegritySwitchEditionChecker,
 }
 
 func checkSwitchDeckhouseEdition(ctx context.Context, input *go_hook.HookInput, dc dependency.Container) error {

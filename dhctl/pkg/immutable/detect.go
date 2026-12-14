@@ -23,70 +23,22 @@ import (
 	"strings"
 
 	libdhctlyaml "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/yaml"
-	yamlvalidation "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/yaml/validation"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/yaml"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
-	"github.com/deckhouse/deckhouse/dhctl/pkg/global"
 )
 
 // IsImmutableMaster reports whether the master NodeGroup asks for an immutable
 // system. A cloud bootstrap has the group parsed into CloudProviderVars; a
 // static one has no cloud filler at all, so the documents are read here.
 func IsImmutableMaster(_ context.Context, metaConfig *config.MetaConfig) (bool, error) {
-	if metaConfig == nil {
-		return false, nil
-	}
-
-	if metaConfig.CloudProviderVars != nil {
-		master := metaConfig.CloudProviderVars.NodeGroups[global.MasterNodeGroupName]
-		systemType, _, _ := unstructured.NestedString(master, "spec", "systemType")
-		return SystemTypeIsImmutable(systemType), nil
-	}
-
-	systemType, err := masterSystemTypeFromResources(metaConfig.ResourcesYAML)
+	master, err := metaConfig.MasterNodeGroup()
 	if err != nil {
 		return false, err
 	}
+	systemType, _, _ := unstructured.NestedString(master, "spec", "systemType")
 	return SystemTypeIsImmutable(systemType), nil
-}
-
-// The group the master NodeGroup must belong to. Matched the way the other
-// walks over this same stream do (pkg/config/cloud_provider_resources.go):
-// without it a foreign NodeGroup named master masks the real one.
-const (
-	nodeGroupKind     = "NodeGroup"
-	nodeGroupAPIGroup = "deckhouse.io"
-)
-
-// masterSystemTypeFromResources reads spec.systemType of the master NodeGroup
-// straight from the documents. ParseResourcesYAML cannot answer this: it keeps
-// CloudPermanent groups only, and a static master group is not one.
-func masterSystemTypeFromResources(resourcesYAML string) (string, error) {
-	for i, document := range libdhctlyaml.SplitYAML(resourcesYAML) {
-		// Lenient, the way the rest of dhctl reads this stream: this runs on every
-		// bootstrap before any gate, and a document it cannot read — a comment, a
-		// stray fragment, a foreign resource — says nothing about the master.
-		var obj map[string]any
-		if err := yaml.Unmarshal([]byte(document), &obj); err != nil || !isNodeGroup(obj) {
-			continue
-		}
-		if name, _, _ := unstructured.NestedString(obj, "metadata", "name"); name != global.MasterNodeGroupName {
-			continue
-		}
-
-		// The master group, and only it, is read strictly too: a duplicated key reads
-		// differently depending on who parses it, and one of those readings is a master
-		// NodeGroup nobody sees — taken for "not immutable" it sends the bootstrap over SSH.
-		if err := yaml.UnmarshalStrict([]byte(document), &obj); err != nil {
-			return "", fmt.Errorf("read the master NodeGroup in resource document %d: %w", i+1, err)
-		}
-
-		systemType, _, _ := unstructured.NestedString(obj, "spec", "systemType")
-		return systemType, nil
-	}
-	return "", nil
 }
 
 // SystemTypeIsImmutable reports whether a NodeGroup's spec.systemType names a Deckhouse
@@ -127,7 +79,7 @@ func RefuseLegacySystemType(metaConfig *config.MetaConfig) error {
 	}
 	for _, document := range libdhctlyaml.SplitYAML(metaConfig.ResourcesYAML) {
 		var obj map[string]any
-		if err := yaml.Unmarshal([]byte(document), &obj); err != nil || !isNodeGroup(obj) {
+		if err := yaml.Unmarshal([]byte(document), &obj); err != nil || !config.IsNodeGroup(obj) {
 			continue
 		}
 		name, _, _ := unstructured.NestedString(obj, "metadata", "name")
@@ -141,13 +93,6 @@ func RefuseLegacySystemType(metaConfig *config.MetaConfig) error {
 		}
 	}
 	return nil
-}
-
-func isNodeGroup(obj map[string]any) bool {
-	kind, _, _ := unstructured.NestedString(obj, "kind")
-	apiVersion, _, _ := unstructured.NestedString(obj, "apiVersion")
-	index := yamlvalidation.SchemaIndex{Kind: kind, Version: apiVersion}
-	return index.Kind == nodeGroupKind && index.Group() == nodeGroupAPIGroup
 }
 
 // ValidateInputs refuses the combinations that leave the bootstrap with a node

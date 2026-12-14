@@ -24,10 +24,12 @@ import (
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
+	v1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
 	"github.com/deckhouse/node-controller/internal/testenv"
 )
 
@@ -130,5 +132,47 @@ var _ = Describe("Bashible context endpoint discovery", Ordered, func() {
 		Eventually(func(g Gomega) []string {
 			return apiserverEndpoints(g)
 		}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(ContainElement("10.20.0.7:6443"))
+	})
+})
+
+var _ = Describe("Bashible context containerd integrity", func() {
+	It("updates GenericOS groups when only the node-manager ModuleConfig changes", func() {
+		worker := staticNodeGroup("integrity-worker")
+		worker.Spec.CRI = &v1.CRISpec{Type: v1.CRITypeContainerdV2}
+		engine := staticNodeGroup("integrity-engine")
+		engine.Spec.SystemType = v1.SystemTypeDeckhouseEngine
+		engine.Spec.CRI = &v1.CRISpec{Type: v1.CRITypeContainerd}
+		for _, ng := range []*v1.NodeGroup{worker, engine} {
+			Expect(k8sClient.Create(suiteCtx, ng)).To(Succeed())
+			DeferCleanup(k8sClient.Delete, suiteCtx, ng)
+		}
+
+		mc := integrityModuleConfig(map[string]any{integritySetting: false})
+		Expect(k8sClient.Create(suiteCtx, mc)).To(Succeed())
+		DeferCleanup(k8sClient.Delete, suiteCtx, mc)
+
+		expectPublished := func(enabled bool) {
+			GinkgoHelper()
+			Eventually(func(g Gomega) {
+				secret := &corev1.Secret{}
+				g.Expect(k8sClient.Get(suiteCtx, client.ObjectKey{Namespace: secretNamespace, Name: secretName}, secret)).To(Succeed())
+				var input struct{ NodeGroups []map[string]any }
+				g.Expect(yaml.Unmarshal(secret.Data[secretInputKey], &input)).To(Succeed())
+				g.Expect(input.NodeGroups).To(ContainElement(And(HaveKeyWithValue("name", engine.Name), Not(HaveKey(integritySetting)))))
+				mode := Not(HaveKey(integritySetting))
+				if enabled {
+					mode = HaveKeyWithValue(integritySetting, true)
+				}
+				g.Expect(input.NodeGroups).To(ContainElement(And(HaveKeyWithValue("name", worker.Name), mode)))
+			}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Succeed())
+		}
+
+		expectPublished(false)
+		Expect(unstructured.SetNestedField(mc.Object, true, "spec", "settings", integritySetting)).To(Succeed())
+		Expect(k8sClient.Update(suiteCtx, mc)).To(Succeed())
+		expectPublished(true)
+		unstructured.RemoveNestedField(mc.Object, "spec", "settings", integritySetting)
+		Expect(k8sClient.Update(suiteCtx, mc)).To(Succeed())
+		expectPublished(false)
 	})
 })

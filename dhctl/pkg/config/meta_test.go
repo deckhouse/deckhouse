@@ -1814,3 +1814,51 @@ func TestHasProviderModuleConfigIsFalseWithLegacyProviderConfig(t *testing.T) {
 		require.True(t, m.HasProviderModuleConfig())
 	})
 }
+
+func TestFirstMasterContainerdIntegrity(t *testing.T) {
+	minget := filepath.Join(t.TempDir(), "minget")
+	require.NoError(t, os.WriteFile(minget, []byte("test-minget"), 0600))
+	t.Setenv("DHCTL_MINGET_PATH", minget)
+
+	for _, tc := range []struct {
+		name, clusterCRI, masterCRI string
+		setting                     any
+		wantError                   string
+	}{
+		{"absent keeps cluster v1", "Containerd", "ContainerdV2", nil, ""},
+		{"off keeps cluster v2", "ContainerdV2", "NotManaged", false, ""},
+		{"cluster v2", "ContainerdV2", "", true, ""},
+		{"both v2", "ContainerdV2", "ContainerdV2", true, ""},
+		{"cluster v1", "Containerd", "", true, "ClusterConfiguration.defaultCRI=Containerd,"},
+		{"master v2 with cluster v1", "Containerd", "ContainerdV2", true, `ClusterConfiguration.defaultCRI=Containerd, master NodeGroup spec.cri.type="ContainerdV2"`},
+		{"master v1 with cluster v2", "ContainerdV2", "Containerd", true, `ClusterConfiguration.defaultCRI=ContainerdV2, master NodeGroup spec.cri.type="Containerd"`},
+		{"unmanaged master", "ContainerdV2", "NotManaged", true, `master NodeGroup spec.cri.type="NotManaged"`},
+		{"invalid setting", "ContainerdV2", "", "true", "containerdIntegrityEnabled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &MetaConfig{ClusterConfig: map[string]json.RawMessage{"defaultCRI": json.RawMessage(fmt.Sprintf("%q", tc.clusterCRI))}}
+			if tc.setting != nil {
+				mc := &ModuleConfig{Spec: ModuleConfigSpec{Settings: SettingsValues{"containerdIntegrityEnabled": tc.setting}}}
+				mc.SetName("node-manager")
+				cfg.ModuleConfigs = []*ModuleConfig{mc}
+			}
+			if tc.masterCRI != "" {
+				cfg.ResourcesYAML = "apiVersion: deckhouse.io/v1\nkind: NodeGroup\nmetadata: {name: master}\nspec: {nodeType: Static, cri: {type: " + tc.masterCRI + "}}"
+			}
+			require.NoError(t, cfg.prepareRegistry())
+			data, err := cfg.ConfigForBashibleBundleTemplate(t.Context(), "")
+			if tc.wantError != "" {
+				require.ErrorContains(t, err, tc.wantError)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.clusterCRI, data["cri"])
+			group := data["nodeGroup"].(map[string]any)
+			if tc.setting == true {
+				require.Equal(t, true, group["containerdIntegrityEnabled"])
+			} else {
+				require.NotContains(t, group, "containerdIntegrityEnabled")
+			}
+		})
+	}
+}

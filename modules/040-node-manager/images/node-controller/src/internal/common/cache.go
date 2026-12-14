@@ -159,12 +159,11 @@ func CacheOptions() (cache.Options, client.Options) {
 			// apply and creates the static one, and the apply reads the live object through the
 			// APIReader, so an informer would never even start. Add a scope here if that changes.
 			newUnstructured("infrastructure.cluster.x-k8s.io", "v1alpha1", "DeckhouseControlPlane"): machineNS,
-			// Unfiltered on purpose: field selectors have no OR, and this binary now reads two
-			// ModuleConfig objects by name — "global" (cluster prefix) and "control-plane-manager"
-			// (network CIDRs). A name FieldSelector can pin exactly one, so narrowing it would
-			// silently starve whichever consumer came second. ModuleConfig objects are small and
-			// bounded by the module count, so one unscoped informer is cheaper than a live GET on
-			// either hot path.
+			// Cached reads use "global" for the cluster prefix and "control-plane-manager"
+			// for network settings. The bashible-context controller also watches "node-manager"
+			// through this informer.
+			// Field selectors cannot express an OR across names. ModuleConfigs are small
+			// and bounded by the module count, so keep one unfiltered informer.
 			newUnstructured("deckhouse.io", "v1alpha1", "ModuleConfig"): {},
 		},
 	}
