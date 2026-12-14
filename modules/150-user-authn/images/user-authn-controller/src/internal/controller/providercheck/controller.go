@@ -64,6 +64,8 @@ type Reconciler struct {
 	now      func() time.Time
 	// deleted holds the checks deleted lately, which are not created again until recreateDelay passes.
 	deleted *deletedChecks
+
+	clusterDomain string
 }
 
 // New constructs a Reconciler. http/ldap/now default when nil.
@@ -102,7 +104,7 @@ func New(c client.Client, apiReader client.Reader, log logr.Logger, http HTTPFac
 //	dexproviders: get, list, watch
 //	tokenexchangeproviders: get, list, watch (granted for the tokenexchangeprovider controller)
 //	secrets: get (Kerberos keytab in d8-user-authn)
-func Register(mgr manager.Manager) error {
+func Register(mgr manager.Manager, clusterDomain string) error {
 	if err := AddToScheme(mgr.GetScheme()); err != nil {
 		return fmt.Errorf("add dexprovidercheck types: %w", err)
 	}
@@ -110,6 +112,7 @@ func Register(mgr manager.Manager) error {
 		return err
 	}
 	r := New(mgr.GetClient(), mgr.GetAPIReader(), mgr.GetLogger().WithName("dexprovidercheck"), nil, nil, nil)
+	r.clusterDomain = clusterDomain
 	r.recorder = mgr.GetEventRecorder(recorderName)
 	if err := r.SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("setup dexprovidercheck controller: %w", err)

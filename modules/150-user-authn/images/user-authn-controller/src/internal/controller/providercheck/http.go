@@ -240,22 +240,23 @@ func (r *Reconciler) checkHTTPReachability(
 	}
 }
 
-func checkPublicBrowserURL(result *dexProviderCheckResult, stepName, rawURL string) {
+func (r *Reconciler) checkPublicBrowserURL(result *dexProviderCheckResult, stepName, rawURL string) {
 	parsed, err := url.Parse(rawURL)
 	if err != nil || parsed.Hostname() == "" {
 		result.fail(stepName, "URL %q is invalid: %v", rawURL, err)
 		return
 	}
-	if reason := clusterInternalHostReason(parsed.Hostname()); reason != "" {
+	if reason := clusterInternalHostReason(parsed.Hostname(), r.clusterDomain); reason != "" {
 		result.fail(stepName,
-			"URL %q is not browser-reachable (%s); the user's browser is redirected here during login, so it must be a publicly resolvable domain",
+			"URL %q uses a hostname or address unsuitable for browser sign-in (%s). Use one reachable from the user's browser",
 			rawURL, reason)
 		return
 	}
-	result.succeed(stepName, "URL %q uses a publicly resolvable host", rawURL)
+	result.succeed(stepName, "URL %q passed hostname validation. Confirm access from the user's network", rawURL)
 }
 
-func clusterInternalHostReason(host string) string {
+// Private IP addresses and corporate .local domains can be reachable from the user's network.
+func clusterInternalHostReason(host, clusterDomain string) string {
 	h := strings.ToLower(strings.TrimSuffix(host, "."))
 	if ip := net.ParseIP(h); ip != nil {
 		switch {
@@ -263,8 +264,6 @@ func clusterInternalHostReason(host string) string {
 			return "loopback IP address"
 		case ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast():
 			return "link-local IP address"
-		case ip.IsPrivate():
-			return "private IP address"
 		case ip.IsUnspecified():
 			return "unspecified IP address"
 		}
@@ -273,13 +272,17 @@ func clusterInternalHostReason(host string) string {
 	if h == "localhost" {
 		return "localhost"
 	}
-	for _, suffix := range []string{".cluster.local", ".svc", ".local"} {
+	suffixes := []string{".cluster.local", ".svc"}
+	if domain := strings.ToLower(strings.TrimSuffix(clusterDomain, ".")); domain != "" {
+		suffixes = append(suffixes, ".svc."+domain)
+	}
+	for _, suffix := range suffixes {
 		if strings.HasSuffix(h, suffix) {
 			return "cluster-internal domain (" + suffix + ")"
 		}
 	}
 	if !strings.Contains(h, ".") {
-		return "single-label hostname resolvable only inside the cluster"
+		return "single-label hostname"
 	}
 	return ""
 }

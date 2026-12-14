@@ -177,7 +177,7 @@ func (r *Reconciler) checkOIDC(ctx context.Context, result *dexProviderCheckResu
 		return
 	}
 
-	checkPublicBrowserURL(result, "oidcIssuerPublic", issuer)
+	r.checkPublicBrowserURL(result, "oidcIssuerPublic", issuer)
 	checkCABundle(result, "oidcCABundle", provider.Spec.OIDC.RootCAData)
 	checkTLSCertificate(ctx, result, "oidcCertificate", issuer, provider.Spec.OIDC.RootCAData, provider.Spec.OIDC.InsecureSkipVerify)
 
@@ -323,7 +323,7 @@ func (r *Reconciler) checkSAML(ctx context.Context, result *dexProviderCheckResu
 		return
 	}
 
-	checkPublicBrowserURL(result, "samlSSOURLPublic", provider.Spec.SAML.SSOURL)
+	r.checkPublicBrowserURL(result, "samlSSOURLPublic", provider.Spec.SAML.SSOURL)
 	checkCABundle(result, "samlCABundle", provider.Spec.SAML.RootCAData)
 	checkTLSCertificate(ctx, result, "samlCertificate", provider.Spec.SAML.SSOURL, provider.Spec.SAML.RootCAData, false)
 	r.checkHTTPReachability(ctx, result, "samlSSOURL", provider.Spec.SAML.SSOURL, provider.Spec.SAML.RootCAData)

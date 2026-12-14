@@ -432,28 +432,33 @@ func TestClusterInternalHostReason(t *testing.T) {
 		"keycloak.keycloak1.svc.cluster.local",
 		"keycloak",
 		"localhost",
-		"idp.local",
 		"127.0.0.1",
-		"10.0.0.1",
-		"192.168.1.10",
-		"172.16.5.4",
+		"::1",
 		"169.254.1.1",
+		"fe80::1",
+		"0.0.0.0",
+		"::",
 	}
 	for _, host := range internal {
-		if reason := clusterInternalHostReason(host); reason == "" {
+		if reason := clusterInternalHostReason(host, ""); reason == "" {
 			t.Errorf("expected %q to be detected as cluster-internal", host)
 		}
 	}
 
-	public := []string{
+	allowed := []string{
 		"keycloak.example.com",
 		"accounts.google.com",
 		"idp.185.11.73.222.sslip.io",
 		"8.8.8.8",
+		"idp.corp.local",
+		"10.0.0.1",
+		"192.168.1.10",
+		"172.16.5.4",
+		"fd00::1",
 	}
-	for _, host := range public {
-		if reason := clusterInternalHostReason(host); reason != "" {
-			t.Errorf("expected %q to be public, got reason %q", host, reason)
+	for _, host := range allowed {
+		if reason := clusterInternalHostReason(host, ""); reason != "" {
+			t.Errorf("expected %q to pass the hostname check, got reason %q", host, reason)
 		}
 	}
 }
@@ -461,20 +466,26 @@ func TestClusterInternalHostReason(t *testing.T) {
 func TestCheckPublicBrowserURL(t *testing.T) {
 	t.Parallel()
 
+	r := &Reconciler{}
+
 	tests := []struct {
 		name   string
 		rawURL string
 		want   string
 	}{
 		{name: "internal svc fails", rawURL: "https://keycloak.keycloak1.svc:8443/realms/d8test", want: stepFailed},
+		{name: "cluster domain fails", rawURL: "https://keycloak.keycloak1.svc.cluster.local./realms/d8test", want: stepFailed},
 		{name: "single label fails", rawURL: "https://keycloak:8443/realms/d8test", want: stepFailed},
 		{name: "public domain succeeds", rawURL: "https://keycloak.example.com/realms/d8test", want: stepSucceeded},
+		{name: "corporate local domain succeeds", rawURL: "https://idp.corp.local/realms/d8test", want: stepSucceeded},
+		{name: "private ipv4 succeeds", rawURL: "https://192.168.1.10/saml", want: stepSucceeded},
+		{name: "private ipv6 succeeds", rawURL: "https://[fd00::1]/saml", want: stepSucceeded},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			result := &dexProviderCheckResult{}
-			checkPublicBrowserURL(result, "public", tt.rawURL)
+			r.checkPublicBrowserURL(result, "public", tt.rawURL)
 			if len(result.checks) != 1 || result.checks[0].Status != tt.want {
 				t.Fatalf("expected status %q, got %#v", tt.want, result.checks)
 			}

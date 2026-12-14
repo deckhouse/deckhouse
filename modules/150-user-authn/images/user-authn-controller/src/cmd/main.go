@@ -63,6 +63,7 @@ import (
 const (
 	controllerName          = "user-authn-controller"
 	leaderElectionNamespace = "d8-user-authn"
+	clusterDomainEnv        = "CLUSTER_DOMAIN"
 	// dexClientCommand runs the DexClient reconciler alone, in the dexclient-controller Deployment
 	// under a ServiceAccount of its own: it is the only part that writes Secrets, in every
 	// namespace, so it runs without the revocation feed and without any listener but health and
@@ -249,7 +250,7 @@ func setupRuntimeManager() (ctrl.Manager, error) {
 	if err = userexpire.Register(runtimeManager); err != nil {
 		return nil, fmt.Errorf("register userexpire controller: %w", err)
 	}
-	if err = providercheck.Register(runtimeManager); err != nil {
+	if err = providercheck.Register(runtimeManager, os.Getenv(clusterDomainEnv)); err != nil {
 		return nil, fmt.Errorf("register dexprovidercheck controller: %w", err)
 	}
 	if err = tlsconflict.Register(runtimeManager); err != nil {

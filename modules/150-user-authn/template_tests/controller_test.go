@@ -49,6 +49,15 @@ var _ = Describe("Module :: user-authn :: helm template :: controller", func() {
 		hec.HelmRender()
 	})
 
+	It("Should give DexProviderCheck the discovered cluster domain", func() {
+		hec.ValuesSet("global.discovery.clusterDomain", "k8s.local")
+		hec.HelmRender()
+		Expect(hec.RenderError).ShouldNot(HaveOccurred())
+
+		deployment := hec.KubernetesResource("Deployment", "d8-user-authn", "user-authn-controller")
+		Expect(deployment.Field(`spec.template.spec.containers.0.env.#(name=="CLUSTER_DOMAIN").value`).String()).To(Equal("k8s.local"))
+	})
+
 	It("Should run the controller with leader election that does not depend on the HA mode", func() {
 		Expect(hec.RenderError).ShouldNot(HaveOccurred())
 
