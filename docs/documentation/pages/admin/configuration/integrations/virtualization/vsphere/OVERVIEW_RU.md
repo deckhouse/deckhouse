@@ -4,18 +4,16 @@ permalink: ru/admin/integrations/virtualization/vsphere/overview.html
 lang: ru
 ---
 
-Deckhouse Platform интегрируется с [VMware vSphere](https://www.vmware.com/products/vsphere.html) и заказывает в нём узлы кластера. Параметры виртуальных машин задаются в ресурсе [VsphereInstanceClass](/modules/cloud-provider-vsphere/cr.html#vsphereinstanceclass), который указывается в [группе узлов](../../../../glossary.html#node-group) [NodeGroup](/modules/node-manager/cr.html#nodegroup).
+Deckhouse Platform интегрируется с инфраструктурой VMware vSphere. Характеристики виртуальных машин, создаваемых в составе кластера, описывает ресурс [VsphereInstanceClass](/modules/cloud-provider-vsphere/cr.html#vsphereinstanceclass), а параметры облачной инфраструктуры кластера задаёт ресурс [VsphereClusterConfiguration](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration).
 
-Возможности интеграции:
+Основные возможности:
 
-- Управление ресурсами vSphere:
-  - создание сетевых маршрутов для сети `PodNetwork` на стороне vSphere;
-  - актуализация метаданных виртуальных машин и узлов кластера, удаление из кластера узлов, которых больше нет в vSphere.
-- Заказ дисков через CSI на datastore. По умолчанию используются CNS-тома с изменением размера на лету. Режим First-Class Disk (FCD) доступен как legacy и настраивается параметром [`compatibilityFlag`](/modules/cloud-provider-vsphere/configuration.html#parameters-storageclass-compatibilityflag).
-- Заказ базовой инфраструктуры и CloudPermanent-узлов с помощью [Terraform/OpenTofu-провайдера](../../../../architecture/cluster-and-infrastructure/cloud-providers/cloud-provider-vsphere.html#взаимодействия-модуля) `terraform-provider-vsphere`.
-- Заказ CloudEphemeral-узлов через Machine Controller Manager (MCM) или Cluster API (CAPI).
-- Автоматическое включение CNI в новых кластерах. По умолчанию используется [`cni-cilium`](/modules/cni-cilium/).
-
-{% alert level="info" %}
-Deckhouse Platform поддерживает гибридную интеграцию с VMware vSphere. Подробнее о настройке можно узнать в разделе [«Гибридный кластер с vSphere»](../../hybrid/vsphere-hybrid.html).
-{% endalert %}
+- Заказ и удаление виртуальных машин через vCenter API. Как это работает для разных типов узлов, описано в разделе [«Управление ресурсами vSphere»](node-management.html#управление-ресурсами-vsphere).
+- Размещение узлов кластера в нескольких объектах Cluster ([`zones`](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration-zones)) одного Datacenter ([`region`](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration-region)).
+- Использование шаблонов виртуальных машин с `cloud-init`. Требования к образу и подготовка шаблона описаны в разделе [«Подключение и авторизация в VMware vSphere»](authorization.html#подготовка-образа-виртуальной-машины).
+- Поддержка сетей с DHCP, статической адресацией и дополнительными интерфейсами. Схема размещения ресурсов приведена в разделе [«Standard»](layout.html#standard).
+- Работа с хранилищем. Порядок заказа корневых дисков и томов PersistentVolume на базе Datastore и дисков CNS описан на странице [«Хранилище и балансировка нагрузки»](load-balancing-and-storage.html).
+- Поддержка механизмов балансировки входящего трафика. Доступные варианты описаны на странице [«Хранилище и балансировка нагрузки»](load-balancing-and-storage.html):
+  - через внешние балансировщики;
+  - через MetalLB в режимах L2 и BGP;
+  - через NSX-T.

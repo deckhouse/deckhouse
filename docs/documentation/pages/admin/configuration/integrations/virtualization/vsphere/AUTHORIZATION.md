@@ -1,50 +1,60 @@
 ---
 title: Connection and authorization in VMware vSphere
 permalink: en/admin/integrations/virtualization/vsphere/authorization.html
+lang: en
 ---
 
-## Requirements
+## Environment requirements
 
 The following prerequisites must be met for Deckhouse Platform to work correctly with VMware vSphere:
 
 - Access to vCenter;
 - A user account with the required set of privileges;
 - Tags and tag categories created in vSphere;
-- Networks with DHCP and Internet access;
+- Networks with access to vCenter and the container image registry;
 - Shared Datastore resources available on all ESXi hosts in use;
 - vSphere version `7.x` or `8.x` with support for [`Online volume expansion`](https://github.com/kubernetes-sigs/vsphere-csi-driver/blob/v2.3.0/docs/book/features/volume_expansion.md#vsphere-csi-driver---volume-expansion);
 - vCenter accessible from inside the cluster from the [master nodes](../../../../glossary.html#master-node);
 - A configured Datacenter that includes the following objects:
   1. VirtualMachine template:
-     - The [virtual machine image](../../../../glossary.html#vm-image) must use `Virtual machines with hardware version 15 or later` — this is required for online resize support.
-     - The image must include the `open-vm-tools`, `cloud-init`, and [`cloud-init-vmware-guestinfo`](https://github.com/vmware-archive/cloud-init-vmware-guestinfo#installation) packages if the `cloud-init` version is lower than `21.3`.
+     - The [virtual machine image](../../../../glossary.html#vm-image) must use `Virtual machines with hardware version 15 or later`. This version is required for online resize support.
+     - The image must include the `open-vm-tools` and `cloud-init` packages. For `cloud-init` versions earlier than 21.3, also install [`cloud-init-vmware-guestinfo`](https://github.com/vmware-archive/cloud-init-vmware-guestinfo#installation).
   1. Network:
      - The network must be available on all ESXi hosts where virtual machines are planned to be created.
   1. Datastore (one or more):
      - The Datastore must be connected to all ESXi hosts where virtual machines are planned to be created.
-     - A tag from the category specified in the [`zoneTagCategory`](/modules/cloud-provider-vsphere/configuration.html#parameters-zonetagcategory) parameter must be assigned to the Datastore (default: `k8s-zone`). This tag defines the zone.
+     - A tag from the category specified in the [`zoneTagCategory`](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration-zonetagcategory) parameter must be assigned to the Datastore (default: `k8s-zone`). This tag defines the zone.
      - All Cluster objects within the same zone must have access to all Datastore objects in that zone.
   1. Cluster:
      - All ESXi hosts in use must be added to the Cluster.
-     - A tag from the category specified in the [`zoneTagCategory`](/modules/cloud-provider-vsphere/configuration.html#parameters-zonetagcategory) parameter must be assigned to the Cluster (default: `k8s-zone`). This tag defines the zone.
-     - DRS must be enabled in the Cluster. The platform does not pick a specific host when creating a virtual machine, so vSphere chooses the host.
+     - A tag from the category specified in the [`zoneTagCategory`](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration-zonetagcategory) parameter must be assigned to the Cluster (default: `k8s-zone`). This tag defines the zone.
+     - Distributed Resource Scheduler (DRS) must be enabled in the Cluster. To check and enable DRS, refer to [Enabling DRS in vSphere Client](#enabling-drs-in-vsphere-client).
   1. Folder for the virtual machines being created:
-     - This parameter is optional.
-     - By default, the root virtual machine folder is used.
+     - You do not need to create the folder in advance. The installer creates it at the path from the [`vmFolderPath`](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration-vmfolderpath) parameter. The parent folders of this path must exist, the installer does not create them.
+     - If the folder already exists, set [`vmFolderExists: true`](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration-vmfolderexists), otherwise the installation fails with the `The name '<FOLDER>' already exists` error.
+     - More than one Deckhouse Platform cluster cannot be placed in the same folder.
   1. Role:
      - The role must include the required [set of privileges](#list-of-required-privileges).
   1. User:
      - The user must be assigned the role specified in the previous item.
-- A tag from the category specified in the [`regionTagCategory`](/modules/cloud-provider-vsphere/configuration.html#parameters-regiontagcategory) parameter must be assigned to the created Datacenter (default: `k8s-region`). This tag defines the region.
+- A tag from the category specified in the [`regionTagCategory`](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration-regiontagcategory) parameter must be assigned to the created Datacenter (default: `k8s-region`). This tag defines the region.
 
-### VM image requirements
+## Virtual machine template
 
-To create a VM template (Template), it is recommended to use a ready-made cloud image/OVA file provided by the OS vendor:
+Deckhouse Platform creates node virtual machines by cloning a prepared template.
 
-* [**Ubuntu**](https://cloud-images.ubuntu.com/)
-* [**Debian**](https://cloud.debian.org/images/cloud/)
-* [**CentOS**](https://cloud.centos.org/)
-* [**Rocky Linux**](https://rockylinux.org/alternative-images/) (section *Generic Cloud / OpenStack*)
+### Virtual machine image requirements
+
+To create a virtual machine template (`Template`), it is recommended to use a ready-made cloud image/OVA file provided by the OS vendor:
+
+- [Ubuntu](https://cloud-images.ubuntu.com/)
+- [Debian](https://cloud.debian.org/images/cloud/)
+- [CentOS](https://cloud.centos.org/)
+- [Rocky Linux](https://rockylinux.org/alternative-images/) ("Generic Cloud / OpenStack" section)
+
+{% alert %}
+If no ready-made cloud image is available, request an image or OVA file from the OS vendor.
+{% endalert %}
 
 {% alert level="warning" %}
 The provider supports working with only one disk in the virtual machine template. Make sure the template contains only one disk.
@@ -52,177 +62,281 @@ The provider supports working with only one disk in the virtual machine template
 
 ### Preparing the virtual machine image
 
+Deckhouse Platform uses `cloud-init` to configure the virtual machine after startup.
+
 {% alert level="warning" %}
 Disable VMware Guest OS Customization (and any vApp/OS customization mechanisms, if applicable in your setup) for the template and the cluster virtual machines. Deckhouse Platform performs the initial node configuration via `cloud-init` (VMware GuestInfo datasource). Enabled customization can conflict with `cloud-init` and lead to incorrect node initialization.
 {% endalert %}
 
+To prepare `cloud-init` and the virtual machine image, follow these steps:
+
 1. Install the required packages:
 
-   If you use `cloud-init` version lower than 21.3 (VMware GuestInfo support is required):
-
-   ```shell
-   sudo apt-get update
-   sudo apt-get install -y open-vm-tools cloud-init cloud-init-vmware-guestinfo
-   ```
-
-   If you use `cloud-init` version 21.3 or higher:
+   For Ubuntu or Debian, install the packages from the distribution repository:
 
    ```shell
    sudo apt-get update
    sudo apt-get install -y open-vm-tools cloud-init
    ```
 
-1. Verify that the `disable_vmware_customization: false` parameter is set in `/etc/cloud/cloud.cfg`.
+   For `cloud-init` versions earlier than 21.3, also install the [VMware GuestInfo datasource](https://github.com/vmware-archive/cloud-init-vmware-guestinfo#installation).
+   In version 21.3 and later, it is included in `cloud-init`.
 
-1. Make sure the `default_user` parameter is specified in `/etc/cloud/cloud.cfg`. It is required to add an SSH key when the VM starts.
+1. Make sure that `datasource_list` in `/etc/cloud/cloud.cfg` or `/etc/cloud/cloud.cfg.d/` does not exclude the VMware datasource. In `cloud-init` version 21.3 and later, it is named `VMware`. Earlier versions with the separately installed datasource use `VMwareGuestInfo`.
 
-1. Add the VMware GuestInfo datasource — create `/etc/cloud/cloud.cfg.d/99-DataSourceVMwareGuestInfo.cfg`:
+1. Make sure the `system_info.default_user` parameter is specified in `/etc/cloud/cloud.cfg`. It is required to add an SSH key when the virtual machine starts.
 
-   ```yaml
-   datasource:
-     VMware:
-       vmware_cust_file_max_wait: 10
-   ```
-
-1. Before creating the VM template, reset the `cloud-init` identifiers and state using the following commands:
+1. Before creating the virtual machine template, reset the `cloud-init` identifiers and state using the following commands:
 
    ```shell
-   truncate -s 0 /etc/machine-id &&
-   rm /var/lib/dbus/machine-id &&
-   ln -s /etc/machine-id /var/lib/dbus/machine-id
+   sudo truncate -s 0 /etc/machine-id
+   sudo ln -sf /etc/machine-id /var/lib/dbus/machine-id
    ```
 
 1. Clear `cloud-init` event logs:
 
    ```shell
-   cloud-init clean --logs --seed
+   sudo cloud-init clean --logs --seed
    ```
 
-{% alert level="warning" %}
-
-After the virtual machine starts, the following services related to the packages installed during `cloud-init` preparation must be running:
-
-- `cloud-config.service`,
-- `cloud-final.service`,
-- `cloud-init.service`.
-
-To ensure that the services are enabled, use the command:
+On a test virtual machine created from the prepared image, check that initial configuration has completed:
 
 ```shell
-systemctl is-enabled cloud-config.service cloud-init.service cloud-final.service
+cloud-init status --wait
 ```
 
-Example output for enabled services:
+If configuration completes successfully, the command prints `status: done`.
 
-```console
-enabled
-enabled
-enabled
-```
-
+{% alert %}
+The separate `kubernetes-data` disk that the platform creates for every master node has the `eagerZeroedThick` type. The VM Storage Policy configured in vSphere may change the type of [virtual machine disks](../../../../glossary.html#vm-disk).
+Virtual disk types are described in the ["About Virtual Disk Provisioning Policies"](https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere/8-0/vsphere-single-host-management-vmware-host-client-8-0/virtual-machine-management-with-the-vsphere-host-client-vSphereSingleHostManagementVMwareHostClient/configuring-virtual-machines-in-the-vsphere-host-client-vSphereSingleHostManagementVMwareHostClient/virtual-disk-configuration-vSphereSingleHostManagementVMwareHostClient/about-virtual-disk-provisioning-policies-vSphereSingleHostManagementVMwareHostClient.html) section of the VMware documentation.
 {% endalert %}
 
 {% alert %}
-Deckhouse Platform creates [VM disks](../../../../glossary.html#vm-disk) of type `eagerZeroedThick`, but the type of disks of created VMs may be changed without notification according to the `VM Storage Policy` settings in vSphere.
-For more details, see the [documentation](https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere/8-0/vsphere-single-host-management-vmware-host-client-8-0/virtual-machine-management-with-the-vsphere-host-client-vSphereSingleHostManagementVMwareHostClient/configuring-virtual-machines-in-the-vsphere-host-client-vSphereSingleHostManagementVMwareHostClient/virtual-disk-configuration-vSphereSingleHostManagementVMwareHostClient/about-virtual-disk-provisioning-policies-vSphereSingleHostManagementVMwareHostClient.html).
+The platform sets the network configuration of master nodes, and of CloudPermanent nodes with static addresses, for the interface named `ens192`. The additional interfaces of master nodes are configured under the names `ens224`, `ens256`, and so on. Make sure the network interfaces in the OS image get these names.
 {% endalert %}
 
-{% alert %}
-Deckhouse Platform uses the `ens192` interface as the default interface for VMs in vSphere. Therefore, when using static IP addresses in [`mainNetwork`](/modules/cloud-provider-vsphere/cr.html#vsphereinstanceclass-v1-spec-mainnetwork), you must create an interface named `ens192` in the OS image as the default interface.
-{% endalert %}
+### Preparing the template in vSphere Client
+
+Once the image is ready, do the following in vSphere Client:
+
+1. Import the operating system image. Select a Datacenter or a Cluster, open "ACTIONS" → "Deploy OVF Template..." and specify the OVA file provided by the OS vendor.
+
+   ![Preparing the template, step 1](../../../../images/cloud-provider-vsphere/vm-template-setup/deploy-ovf-template.png)
+
+1. Check the parameters of the resulting virtual machine. On the "Summary" tab, the "Compatibility" row of the "VM Hardware" panel shows the hardware version, and the device list shows the attached disks. Hardware version 15 or later and a single disk are required.
+
+   ![Preparing the template, step 2](../../../../images/cloud-provider-vsphere/vm-template-setup/vm-hardware-compatibility.png)
+
+1. If the hardware version is lower than 15, upgrade it. Power off the virtual machine and open "ACTIONS" → "Compatibility" → "Upgrade VM Compatibility...". The item is unavailable for a running machine. To schedule the upgrade for the next power off, use "Schedule VM Compatibility Upgrade...".
+
+   ![Preparing the template, step 3](../../../../images/cloud-provider-vsphere/vm-template-setup/upgrade-vm-compatibility.png)
+
+1. Convert the virtual machine to a template. Open "ACTIONS" → "Template" → "Convert to Template". The `template` parameter accepts both a template and a powered off virtual machine.
+
+   ![Preparing the template, step 4](../../../../images/cloud-provider-vsphere/vm-template-setup/convert-to-template.png)
 
 ### Replacing the OS image
 
-Deckhouse Platform creates the nodes from a virtual machine template that is specified in the [`template`](/modules/cloud-provider-vsphere/cr.html#vsphereinstanceclass-v1-spec-template) parameter of the VsphereInstanceClass resource for `CloudEphemeral` nodes and in the `instanceClass` section of the VsphereClusterConfiguration resource for `CloudPermanent` nodes and master nodes. To move the cluster nodes to a new OS image, prepare a new template based on it and follow the steps from ["How do I replace the OS image in a cloud cluster?"](../../../../faq.html#how-do-i-replace-the-os-image-in-a-cloud-cluster).
+Deckhouse Platform creates nodes by cloning a virtual machine template. The template contains the OS image and the prepared environment, so switching to another OS requires a new template.
+
+To replace the node OS image, complete the following steps:
+
+1. Prepare a new template by following the [Preparing the template in vSphere Client](#preparing-the-template-in-vsphere-client) procedure. Give it a name that differs from the previous template name, for example `ubuntu-24-04-new`.
+
+1. Specify the path to the new template relative to the Datacenter in the configuration of the required node group:
+
+   | Node type | Resource | Parameter |
+   | --- | --- | --- |
+   | `CloudEphemeral` | VsphereInstanceClass referenced by the NodeGroup | [`spec.template`](/modules/cloud-provider-vsphere/cr.html#vsphereinstanceclass-v1-spec-template) |
+   | Master nodes | VsphereClusterConfiguration | [`masterNodeGroup.instanceClass.template`](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration-masternodegroup-instanceclass-template) |
+   | `CloudPermanent` | VsphereClusterConfiguration | [`nodeGroups[].instanceClass.template`](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration-nodegroups-instanceclass-template) |
+
+1. Apply the changes and verify that replacement has completed by following [How do I replace the OS image in a cloud cluster?](../../../../faq.html#how-do-i-replace-the-os-image-in-a-cloud-cluster). After `template` changes in VsphereInstanceClass, the platform automatically recreates `CloudEphemeral` nodes. To recreate master nodes and `CloudPermanent` nodes, run `dhctl converge` after completing the preliminary steps from that procedure.
+
+## Connecting to vCenter
+
+The platform uses a vCenter account to create nodes and manage vSphere resources. Configure the connection in the [VsphereClusterConfiguration](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration) resource:
+
+1. Prepare a vCenter account and [assign it a role](#creating-and-assigning-a-role-in-vsphere-client) with the required privileges.
+
+1. Open the connection settings. For a new cloud cluster, add the `provider` section to VsphereClusterConfiguration in the installation configuration file. For an existing cloud cluster, open VsphereClusterConfiguration with the following command:
+
+   ```shell
+   d8 system edit provider-cluster-configuration
+   ```
+
+1. Set the vCenter address and credentials in [`provider.server`](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration-provider-server), [`provider.username`](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration-provider-username), and [`provider.password`](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration-provider-password) in VsphereClusterConfiguration:
+
+   ```yaml
+   provider:
+     server: "<VCENTER_FQDN>"
+     username: "<USERNAME>@<DOMAIN>"
+     password: "<PASSWORD>"
+   ```
+
+   Replace `<VCENTER_FQDN>` with the vCenter domain name, and replace `<USERNAME>`, `<DOMAIN>`, and `<PASSWORD>` with the vCenter account username, domain, and password.
+
+   {% alert level="warning" %}
+   Always specify the username together with the domain, for example `username@vsphere.local`.
+   {% endalert %}
+
+1. Configure certificate verification before saving the changes. If the vCenter certificate is signed by a custom or enterprise certificate authority, add its certificate chain by following the [vCenter TLS certificate verification](#vcenter-tls-certificate-verification) procedure. Save the configuration. When preparing a new cloud cluster, use this file during installation. In an existing cluster, the module processes the saved connection settings.
+
+1. Check module readiness after changing the settings in an existing cluster:
+
+   ```shell
+   d8 k get module cloud-provider-vsphere -o wide
+   ```
+
+   Wait for the module to enter the `Ready` state.
+
+## vCenter TLS certificate verification
+
+Deckhouse Platform connects to vCenter over TLS and verifies its certificate. If the vCenter certificate is issued by a custom or enterprise certificate authority, pass the certificate chain of that authority in the [`provider.caBundle`](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration-provider-cabundle) parameter. Certificate verification stays enabled in this case.
+
+Specify the chain in PEM format. Both the installer, when creating master nodes and CloudPermanent nodes, and the platform components in the cluster use this parameter.
+
+VsphereClusterConfiguration fragment:
+
+```yaml
+apiVersion: deckhouse.io/v1
+kind: VsphereClusterConfiguration
+layout: Standard
+provider:
+  server: '<SERVER>'
+  username: '<USERNAME>@<DOMAIN>'
+  password: '<PASSWORD>'
+  caBundle: |
+    -----BEGIN CERTIFICATE-----
+    <CA_CERTIFICATE_CHAIN_IN_PEM_FORMAT>
+    -----END CERTIFICATE-----
+```
+
+The [`provider.insecure: true`](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration-provider-insecure) parameter disables vCenter certificate verification. Do not set `caBundle` and `insecure: true` at the same time, Deckhouse Platform rejects such a configuration.
+
+For the NSX-T connection, set the certificate chain in the [`nsxt.caBundle`](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration-nsxt-cabundle) parameter of the VsphereClusterConfiguration resource. The [`nsxt.insecureFlag: true`](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration-nsxt-insecureflag) parameter disables NSX-T certificate verification. Do not set `nsxt.caBundle` and `nsxt.insecureFlag: true` at the same time, Deckhouse Platform rejects such a configuration.
+
+{% alert level="warning" %}
+The [`csi-vsphere`](/modules/csi-vsphere/) module does not support the `caBundle` parameter and connects to vCenter either with certificate verification against the system certificate authorities or with the [`insecure`](/modules/csi-vsphere/configuration.html#parameters-insecure) parameter.
+{% endalert %}
 
 ## vSphere configuration
 
-### Configuration in vSphere Client
+To create nodes, the platform requires region and zone tags, Datastores available in these zones, DRS enabled, and an account with the required privileges. Configure the environment using vSphere Client or the `govc` CLI by following the corresponding instructions below.
 
-Configure tags, categories and roles in vSphere Client before connecting the platform.
+### Creating tags and tag categories in vSphere Client
 
-#### Creating tags and tag categories in vSphere Client
-
-VMware vSphere does not have built-in concepts of a "region" or a "zone". In vSphere, a Datacenter acts as a region, and a Cluster acts as a zone. Tags are used to establish this mapping.
+VMware vSphere does not have built-in concepts of a "region" or a "zone". The platform treats a Datacenter object as a region and a Cluster object as a zone and finds them by the assigned tags.
 
 1. Open vSphere Client and go to "Menu" → "Tags & Custom Attributes" → "Tags".
 
-   ![Creating tags and tag categories, step 1](/modules/cloud-provider-vsphere/images/tags-categories-setup/Screenshot-1.png)
+   ![Creating tags and tag categories, step 1](../../../../images/cloud-provider-vsphere/tags-categories-setup/menu-tags-and-custom-attributes.png)
 
-1. Open the "Categories" tab and click "NEW". Create a category for regions (for example, `k8s-region`): set "Tags Per Object" to "One tag" and specify the applicable object types, including Datacenter.
+1. Open the "Categories" tab and click "NEW". Create a category for regions, for example `k8s-region`. Set "Tags Per Object" to "One tag" and specify the applicable object types, including Datacenter.
 
-   ![Creating tags and tag categories, step 2](/modules/cloud-provider-vsphere/images/tags-categories-setup/Screenshot-2.png)
+   ![Creating tags and tag categories, step 2](../../../../images/cloud-provider-vsphere/tags-categories-setup/create-category-region.png)
 
-1. Create a second category for zones (for example, `k8s-zone`) with the object types Host, Cluster, and Datastore.
+1. Create a second category for zones, for example `k8s-zone`, with the Host, Cluster, and Datastore object types. If a Datastore is used in several zones, set "Tags Per Object" to "Many tags" so that it can have the tags of all these zones.
 
-   ![Creating tags and tag categories, step 3](/modules/cloud-provider-vsphere/images/tags-categories-setup/Screenshot-3.png)
+   ![Creating tags and tag categories, step 3](../../../../images/cloud-provider-vsphere/tags-categories-setup/create-category-zone.png)
 
 1. Go to the "Tags" tab and create at least one tag in the region category and one tag in the zone category (for example, `test-region`, `test-zone-1`).
 
-   ![Creating tags and tag categories, step 4](/modules/cloud-provider-vsphere/images/tags-categories-setup/Screenshot-4.png)
+   ![Creating tags and tag categories, step 4](../../../../images/cloud-provider-vsphere/tags-categories-setup/tags-list.png)
 
 1. In the "Inventory" tab, select the target Datacenter, open the "Summary" panel, then choose "Actions" → "Tags & Custom Attributes" → "Assign Tag" and assign the region tag.
-   Repeat this step for each Cluster that will host nodes, assigning the appropriate zone tags.
+   In the same way, assign a zone tag to each Cluster where nodes will be created.
 
-   ![Creating tags and tag categories, step 5.1](/modules/cloud-provider-vsphere/images/tags-categories-setup/Screenshot-5-1.png)
-   ![Creating tags and tag categories, step 5.2](/modules/cloud-provider-vsphere/images/tags-categories-setup/Screenshot-5-2.png)
+   ![Creating tags and tag categories, step 5.1](../../../../images/cloud-provider-vsphere/tags-categories-setup/datacenter-actions-assign-tag.png)
+   ![Creating tags and tag categories, step 5.2](../../../../images/cloud-provider-vsphere/tags-categories-setup/assign-tag-to-datacenter.png)
 
-#### Configuring Datastore in vSphere Client
+### Enabling DRS in vSphere Client
+
+Running the platform in a Cluster without DRS (Distributed Resource Scheduler) is not supported. When creating master nodes, CloudPermanent nodes, and CloudEphemeral nodes managed by Cluster API (CAPI), the platform does not specify an ESXi host, and vSphere chooses the host within the Cluster.
+
+To check and enable DRS, follow these steps for each Cluster that has a zone tag assigned:
+
+1. Open "Menu" → "Inventory" → "Hosts and Clusters" and select the Cluster object.
+
+1. Go to the "Configure" tab and select "vSphere DRS" in the "Services" section. The right part of the window shows whether DRS is enabled.
+
+1. If DRS is disabled, click "EDIT...", turn on the "vSphere DRS" toggle, and click "OK".
+
+### Configuring Datastore in vSphere Client
 
 {% alert level="warning" %}
-For dynamic provisioning of PersistentVolume, the Datastore must be available on **every** ESXi host in the zone (shared datastore).
+For dynamic provisioning of PersistentVolume, the Datastore must be available on every ESXi host in the zone (shared datastore).
 {% endalert %}
 
-In the "Inventory" tab, select the Datastore, open the "Summary" panel, then choose "Actions" → "Tags & Custom Attributes" → "Assign Tag". Assign the Datastore the same region tag as the corresponding Datacenter, and the same zone tag as the corresponding Cluster.
+In the "Inventory" tab, select the Datastore, open the "Summary" panel, then choose "Actions" → "Tags & Custom Attributes" → "Assign Tag". Assign the Datastore the region tag of the Datacenter it belongs to and the zone tag of the Cluster whose hosts are connected to this Datastore. If the Datastore is connected to hosts of several Clusters, assign it the tags of all these zones.
 
-![Creating tags and tag categories, step 6](/modules/cloud-provider-vsphere/images/tags-categories-setup/Screenshot-6.png)
+![Creating tags and tag categories, step 6](../../../../images/cloud-provider-vsphere/tags-categories-setup/assign-tags-to-datastore.png)
 
-#### Creating and assigning a role in vSphere Client
+To make sure the Datastore is connected to every ESXi host in the zone, open "Menu" → "Inventory" → "Storage", select the Datastore, and go to the "Hosts" tab. The list shows the hosts that have access to the Datastore.
 
-Create and assign the required role by following these steps.
+![Checking Datastore availability](../../../../images/cloud-provider-vsphere/datastore-setup/datastore-hosts.png)
 
-1. Go to "Menu" → "Administration" → "Access Control" → "Roles".
+### Creating a virtual machine folder in vSphere Client
 
-   ![Creating and assigning a role, step 1](/modules/cloud-provider-vsphere/images/role-setup/Screenshot-1.png)
+The installer creates the virtual machine folder at the path from the [`vmFolderPath`](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration-vmfolderpath) parameter. If the folder already exists, set [`vmFolderExists: true`](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration-vmfolderexists). The installer creates only the last folder of the path, so create the parent folders in advance, for example `dev` for the `dev/test` path.
+
+To create the folder in advance, open "Menu" → "Inventory" → "Hosts and Clusters", select a Datacenter object in the list, then open "ACTIONS" → "New Folder" → "New VM and Template Folder..." and enter the name.
+
+![Creating a virtual machine folder](../../../../images/cloud-provider-vsphere/vm-folder-setup/new-vm-and-template-folder.png)
+
+### Creating a resource pool in vSphere Client
+
+In every zone, the installer creates a resource pool named after the [`cloud.prefix`](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#clusterconfiguration-cloud-prefix) parameter of the ClusterConfiguration resource. If the [`baseResourcePool`](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration-baseresourcepool) parameter is set, the pool is created inside the pool it points to. The parent pool must exist, the installer does not create it. The same applies to the pool from the [`resourcePool`](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration-nodegroups-instanceclass-resourcepool) parameter of a node group.
+
+To create a pool, open "Menu" → "Inventory" → "Hosts and Clusters", select a Cluster object in the list, then open "ACTIONS" → "New Resource Pool..." and enter the name.
+
+![Creating a resource pool](../../../../images/cloud-provider-vsphere/resource-pool-setup/new-resource-pool.png)
+
+With [`useNestedResourcePool: false`](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration-usenestedresourcepool), the installer does not create a nested pool. Virtual machines are placed in the pool from the `resourcePool` parameter. If that parameter is not set, the machines are placed in the root pool of the Cluster.
+
+### Creating and assigning a role in vSphere Client
+
+Create a role for the Deckhouse Platform account and assign it to the vCenter root object.
+
+1. Open "Menu" → "Administration". A separate vCenter management page opens, where the "Roles" item is in the left pane under "Access Control".
+
+   ![Creating and assigning a role, step 1](../../../../images/cloud-provider-vsphere/role-setup/access-control-roles.png)
 
 1. Click "NEW", enter a role name (for example, `deckhouse`), and add the privileges from the [list](#list-of-required-privileges).
 
-   ![Creating and assigning a role, step 2](/modules/cloud-provider-vsphere/images/role-setup/Screenshot-2.png)
+   ![Creating and assigning a role, step 2](../../../../images/cloud-provider-vsphere/role-setup/new-role-privileges.png)
 
-1. Assign the role to the Deckhouse service account: go to "Menu" → "Administration" → "Access Control" → "Global Permissions", click "ADD", and select the user and the `deckhouse` role.
+1. Assign the role to the Deckhouse Platform account. Go to "Menu" → "Administration" → "Access Control" → "Global Permissions", click "ADD", select the user and the `deckhouse` role, and enable "Propagate to children".
 
-   ![Creating and assigning a role, step 3](/modules/cloud-provider-vsphere/images/role-setup/Screenshot-3.png)
+   ![Creating and assigning a role, step 3](../../../../images/cloud-provider-vsphere/role-setup/add-global-permission.png)
 
-### Configuration with govc
-
-Configure the integration with govc by completing the following steps.
-
-#### Installing govc
+### Installing govc
 
 To continue configuring vSphere, install the [govc](https://github.com/vmware/govmomi/tree/master/govc#installation) CLI utility.
 
 After installation, set the environment variables required to connect to `vCenter`.
 
 {% alert level="warning" %}
-Make sure to specify the username together with the domain, for example: `username@domain.local`.
+Make sure to specify the username together with the domain, for example `username@domain.local`.
 {% endalert %}
 
 ```shell
-export GOVC_URL=example.com
-export GOVC_USERNAME=<username>@vsphere.local
-export GOVC_PASSWORD=<password>
+export GOVC_URL="https://<VCENTER_FQDN>"
+export GOVC_USERNAME="<USERNAME>@<DOMAIN>"
+export GOVC_PASSWORD="<PASSWORD>"
 export GOVC_INSECURE=1
 ```
 
-#### Creating tags and tag categories with govc
+### Creating tags and tag categories with govc
 
-VMware vSphere does not have built-in concepts of a "region" or a "zone". In vSphere, a Datacenter acts as a region, and a Cluster acts as a zone. Tags are used to establish this mapping.
+VMware vSphere does not have built-in concepts of a "region" or a "zone". The platform treats a Datacenter object as a region and a Cluster object as a zone and finds them by the assigned tags.
 
 Create tag categories with the following commands:
 
 ```shell
 govc tags.category.create -d "Kubernetes Region" k8s-region
-govc tags.category.create -d "Kubernetes Zone" k8s-zone
+govc tags.category.create -m -d "Kubernetes Zone" k8s-zone
 ```
 
 Create tags in each category. If you intend to use multiple "zones" (Cluster), create a tag for each one of them:
@@ -236,41 +350,51 @@ govc tags.create -d "Kubernetes Zone Test 2" -c k8s-zone test-zone-2
 Attach the "region" tag to Datacenter:
 
 ```shell
-govc tags.attach -c k8s-region test-region /<DATACENTER_NAME>
+govc tags.attach -c k8s-region test-region "/<DATACENTER_NAME>"
 ```
 
 Attach "zone" tags to the Cluster objects:
 
 ```shell
-govc tags.attach -c k8s-zone test-zone-1 /<DATACENTER_NAME>/host/<CLUSTER_NAME_1>
-govc tags.attach -c k8s-zone test-zone-2 /<DATACENTER_NAME>/host/<CLUSTER_NAME_2>
+govc tags.attach -c k8s-zone test-zone-1 "/<DATACENTER_NAME>/host/<CLUSTER_NAME_1>"
+govc tags.attach -c k8s-zone test-zone-2 "/<DATACENTER_NAME>/host/<CLUSTER_NAME_2>"
 ```
 
-#### Datastore configuration with govc
+### Enabling DRS with govc
+
+Enable DRS in each Cluster that has a zone tag assigned:
+
+```shell
+govc cluster.change -drs-enabled=true "/<DATACENTER_NAME>/host/<CLUSTER_NAME>"
+```
+
+### Datastore configuration with govc
 
 {% alert level="warning" %}
-For dynamic PersistentVolume provisioning, a Datastore must be available on **each** ESXi host (shared datastore).
+For dynamic PersistentVolume provisioning, a Datastore must be available on each ESXi host in the zone (shared datastore).
 {% endalert %}
 
 Assign the "region" and "zone" tags to the Datastore objects to automatically create a StorageClass in the Kubernetes cluster:
 
 ```shell
-govc tags.attach -c k8s-region test-region /<DATACENTER_NAME>/datastore/<DATASTORE_NAME_1>
-govc tags.attach -c k8s-zone test-zone-1 /<DATACENTER_NAME>/datastore/<DATASTORE_NAME_1>
+govc tags.attach -c k8s-region test-region "/<DATACENTER_NAME>/datastore/<DATASTORE_NAME_1>"
+govc tags.attach -c k8s-zone test-zone-1 "/<DATACENTER_NAME>/datastore/<DATASTORE_NAME_1>"
 
-govc tags.attach -c k8s-region test-region /<DATACENTER_NAME>/datastore/<DATASTORE_NAME_2>
-govc tags.attach -c k8s-zone test-zone-2 /<DATACENTER_NAME>/datastore/<DATASTORE_NAME_2>
+govc tags.attach -c k8s-region test-region "/<DATACENTER_NAME>/datastore/<DATASTORE_NAME_2>"
+govc tags.attach -c k8s-zone test-zone-2 "/<DATACENTER_NAME>/datastore/<DATASTORE_NAME_2>"
 ```
 
-#### Creating and assigning a role with govc
+### Creating and assigning a role with govc
 
 {% alert %}
 We've intentionally skipped User creation since there are many ways to authenticate a user in the vSphere.
 
-The role described below includes the privileges from [the list of required privileges](#list-of-required-privileges) section. If you need a more granular Role, please contact your Deckhouse support.
+The role described below includes the privileges from [the list of required privileges](#list-of-required-privileges) section. If you need a role with more specific privileges, contact Deckhouse Platform support.
 {% endalert %}
 
 Create a role with the required privileges:
+
+{% offtopic title="govc command to create the role" %}
 
 ```shell
 govc role.create deckhouse \
@@ -308,25 +432,41 @@ govc role.create deckhouse \
     VirtualMachine.State.CreateSnapshot VirtualMachine.State.RemoveSnapshot VirtualMachine.State.RenameSnapshot
 ```
 
-Assign the role to a user on the vCenter object.
+{% endofftopic %}
 
 {% alert level="warning" %}
-Make sure to specify the username together with the domain, for example: `username@domain.local`.
+Make sure to specify the username together with the domain, for example `username@domain.local`.
 {% endalert %}
+
+Assign the `deckhouse` role to the platform account on the vCenter root object (`/`):
 
 ```shell
-govc permissions.set -principal <username>@vsphere.local -role deckhouse /
+govc permissions.set -principal <USERNAME>@vsphere.local -role deckhouse /
 ```
 
+Replace `<USERNAME>` with the platform account username. If the account belongs to another domain, replace `vsphere.local` with that domain name.
+
 {% alert level="info" %}
-For more detailed permission configuration, refer to [the official documentation](https://pkg.go.dev/github.com/vmware/govmomi).
+The detailed list of required privileges, their UI and API names, and their purpose is provided in the [List of required privileges](#list-of-required-privileges) section.
 {% endalert %}
+
+### Choosing the object for role assignment
+
+Assign the role on the vCenter root object rather than on the folder with the cluster virtual machines. The platform components access objects outside that folder:
+
+- The CSI driver determines volume topology by the ESXi hosts a Datastore is connected to, and reads Cluster and Host objects for that.
+- The CSI driver and the resource discovery component query volumes from the CNS (Container Native Storage) service, which needs the `Cns.Searchable` privilege.
+- The installer creates a resource pool in the Cluster object and a folder in the Datacenter object, which needs the `Resource.CreatePool` and `Folder.Create` privileges.
+
+The `Cns.Searchable`, `Resource.CreatePool`, and `Folder.Create` privileges are part of the [list of required privileges](#list-of-required-privileges).
+
+If you assign the role only on the folder with the virtual machines, the account gets no privileges on the Datacenter, Cluster, and Host objects. In that case, the CSI driver cannot determine volume topology, and the installer cannot create the resource pool and the virtual machine folder.
 
 ## List of required privileges
 
-{% alert level="info" %}
-To create a role and assign it to a user, refer to [Configuration in vSphere Client](authorization.html#configuration-in-vsphere-client) and [Configuration with govc](authorization.html#configuration-with-govc) sections.
-{% endalert %}
+The role for the platform account includes the privileges listed below.
+
+To create the role and assign it to a user, refer to [Creating and assigning a role in vSphere Client](#creating-and-assigning-a-role-in-vsphere-client) and [Creating and assigning a role with govc](#creating-and-assigning-a-role-with-govc).
 
 A detailed list of privileges required for Deckhouse Platform to work in vSphere:
 
@@ -336,7 +476,7 @@ A detailed list of privileges required for Deckhouse Platform to work in vSphere
       <th>Privilege category in UI</th>
       <th>Privileges in UI</th>
       <th>Privileges in API</th>
-      <th>Purpose in Deckhouse</th>
+      <th>Purpose in Deckhouse Platform</th>
     </tr>
   </thead>
   <tbody>
@@ -348,13 +488,13 @@ A detailed list of privileges required for Deckhouse Platform to work in vSphere
         <code>System.Read</code><br/>
         <code>System.View</code>
       </td>
-      <td>Basic access to vSphere Inventory objects required for all Deckhouse vSphere integration components.</td>
+      <td>Basic access to vSphere Inventory objects required for all Deckhouse Platform vSphere integration components</td>
     </tr>
     <tr>
       <td>Cns</td>
       <td>Searchable</td>
       <td><code>Cns.Searchable</code></td>
-      <td>Search and mapping of Container Native Storage objects when the CSI driver works with Kubernetes volumes.</td>
+      <td>Search and mapping of Container Native Storage objects when the CSI driver works with Kubernetes volumes</td>
     </tr>
     <tr>
       <td>Datastore</td>
@@ -368,7 +508,7 @@ A detailed list of privileges required for Deckhouse Platform to work in vSphere
         <code>Datastore.Browse</code><br/>
         <code>Datastore.FileManagement</code>
       </td>
-      <td>Disk provisioning when creating virtual machines and ordering <code>PersistentVolumes</code> in the cluster.</td>
+      <td>Disk provisioning when creating virtual machines and ordering PersistentVolume in the cluster</td>
     </tr>
     <tr>
       <td>Folder</td>
@@ -384,7 +524,7 @@ A detailed list of privileges required for Deckhouse Platform to work in vSphere
         <code>Folder.Move</code><br/>
         <code>Folder.Rename</code>
       </td>
-      <td>Grouping a Deckhouse Platform cluster in a single <code>Folder</code> in vSphere Inventory.</td>
+      <td>Grouping a Deckhouse Platform cluster in a single <code>Folder</code> in vSphere Inventory</td>
     </tr>
     <tr>
       <td>Global</td>
@@ -396,7 +536,7 @@ A detailed list of privileges required for Deckhouse Platform to work in vSphere
         <code>Global.GlobalTag</code><br/>
         <code>Global.SystemTag</code>
       </td>
-      <td>Access to global and system tags used by Deckhouse Platform when working with vSphere objects.</td>
+      <td>Access to global and system tags used by Deckhouse Platform when working with vSphere objects</td>
     </tr>
     <tr>
       <td>vSphere Tagging</td>
@@ -424,13 +564,13 @@ A detailed list of privileges required for Deckhouse Platform to work in vSphere
         <code>InventoryService.Tagging.ModifyUsedByForCategory</code><br/>
         <code>InventoryService.Tagging.ModifyUsedByForTag</code>
       </td>
-      <td>Deckhouse Platform uses tags to identify the <code>Datacenter</code>, <code>Cluster</code>, and <code>Datastore</code> objects available to it, as well as to identify the virtual machines under its control.</td>
+      <td>Deckhouse Platform uses tags to identify the <code>Datacenter</code>, <code>Cluster</code>, and <code>Datastore</code> objects available to it, as well as to identify the virtual machines under its control</td>
     </tr>
     <tr>
       <td>Network</td>
       <td>Assign network</td>
       <td><code>Network.Assign</code></td>
-      <td>Connecting networks and port groups to Deckhouse Platform cluster virtual machines.</td>
+      <td>Connecting networks and port groups to Deckhouse Platform cluster virtual machines</td>
     </tr>
     <tr>
       <td>Resource</td>
@@ -448,13 +588,13 @@ A detailed list of privileges required for Deckhouse Platform to work in vSphere
         <code>Resource.EditPool</code><br/>
         <code>Resource.RenamePool</code>
       </td>
-      <td>Placement of Deckhouse Platform cluster virtual machines into the target resource pool and management of this pool.</td>
+      <td>Placement of Deckhouse Platform cluster virtual machines into the target resource pool and management of this pool</td>
     </tr>
     <tr>
-      <td>VM Storage Policies (<em>Profile-driven Storage Privileges</em> in vSphere 7)</td>
-      <td>View VM storage policies (<em>Profile-driven storage view</em> in vSphere 7)</td>
+      <td>VM Storage Policies (Profile-driven Storage Privileges in vSphere 7)</td>
+      <td>View VM storage policies (Profile-driven storage view in vSphere 7)</td>
       <td><code>StorageProfile.View</code></td>
-      <td>Viewing storage policies used when creating virtual machines and dynamically provisioning volumes in the cluster.</td>
+      <td>Viewing storage policies used when creating virtual machines and dynamically provisioning volumes in the cluster</td>
     </tr>
     <tr>
       <td>vApp</td>
@@ -484,7 +624,7 @@ A detailed list of privileges required for Deckhouse Platform to work in vSphere
         <code>VApp.PowerOn</code><br/>
         <code>VApp.ResourceConfig</code>
       </td>
-      <td>Managing operations related to deployment and configuration of vApp and OVF templates used when creating virtual machines.</td>
+      <td>Managing operations related to deployment and configuration of vApp and OVF templates used when creating virtual machines</td>
     </tr>
     <tr>
       <td>Virtual Machine > Change Configuration</td>
@@ -536,7 +676,7 @@ A detailed list of privileges required for Deckhouse Platform to work in vSphere
         <code>VirtualMachine.Config.SwapPlacement</code><br/>
         <code>VirtualMachine.Config.UpgradeVirtualHardware</code>
       </td>
-      <td>Managing the lifecycle of Deckhouse Platform cluster virtual machines.</td>
+      <td>Managing the lifecycle of Deckhouse Platform cluster virtual machines</td>
     </tr>
     <tr>
       <td>Virtual Machine > Edit Inventory</td>
@@ -552,13 +692,13 @@ A detailed list of privileges required for Deckhouse Platform to work in vSphere
         <code>VirtualMachine.Inventory.Delete</code><br/>
         <code>VirtualMachine.Inventory.Move</code>
       </td>
-      <td>Creating, deleting, and moving Deckhouse Platform cluster virtual machines in vSphere Inventory.</td>
+      <td>Creating, deleting, and moving Deckhouse Platform cluster virtual machines in vSphere Inventory</td>
     </tr>
     <tr>
       <td>Virtual Machine > Guest Operations</td>
       <td>Guest Operation Queries</td>
       <td><code>VirtualMachine.GuestOperations.Query</code></td>
-      <td>Retrieving information from the guest operating system of virtual machines.</td>
+      <td>Retrieving information from the guest operating system of virtual machines</td>
     </tr>
     <tr>
       <td>Virtual Machine > Interaction</td>
@@ -582,7 +722,7 @@ A detailed list of privileges required for Deckhouse Platform to work in vSphere
         <code>VirtualMachine.Interact.SetCDMedia</code><br/>
         <code>VirtualMachine.Interact.ToolsInstall</code>
       </td>
-      <td>Managing virtual machine power state, device connections, and interaction with the guest operating system.</td>
+      <td>Managing virtual machine power state, device connections, and interaction with the guest operating system</td>
     </tr>
     <tr>
       <td>Virtual Machine > Provisioning</td>
@@ -602,7 +742,7 @@ A detailed list of privileges required for Deckhouse Platform to work in vSphere
         <code>VirtualMachine.Provisioning.PutVmFiles</code><br/>
         <code>VirtualMachine.Provisioning.ReadCustSpecs</code>
       </td>
-      <td>Cloning virtual machine templates, customizing them, and deploying them when creating Deckhouse Platform cluster nodes.</td>
+      <td>Cloning virtual machine templates, customizing them, and deploying them when creating Deckhouse Platform cluster nodes</td>
     </tr>
     <tr>
       <td>Virtual Machine > Snapshot Management</td>
@@ -616,7 +756,33 @@ A detailed list of privileges required for Deckhouse Platform to work in vSphere
         <code>VirtualMachine.State.RemoveSnapshot</code><br/>
         <code>VirtualMachine.State.RenameSnapshot</code>
       </td>
-      <td>Managing snapshots of virtual machines and volumes in scenarios where this functionality is used by platform components.</td>
+      <td>Managing snapshots of virtual machines and volumes in scenarios where this functionality is used by platform components</td>
     </tr>
   </tbody>
 </table>
+
+## Checking privileges
+
+When provisioning a volume, the CSI driver checks whether the account has the `Datastore.FileManagement` and `System.Read` privileges on the Datastore. The driver does not use a Datastore without these privileges. The platform still creates a StorageClass for it, but provisioning a PersistentVolume through this StorageClass fails.
+
+{% alert level="warning" %}
+If the cluster is running but PersistentVolume provisioning fails despite the account having the required privileges, check the [`provider.username`](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration-provider-username) parameter. Specify the username together with the domain, for example `username@vsphere.local`. The CSI driver requires the fully qualified account name to check its Datastore privileges.
+{% endalert %}
+
+If provisioning a PersistentVolume through the StorageClass of a tagged Datastore fails, check which role is assigned to the account on this Datastore:
+
+```shell
+govc permissions.ls "/<DATACENTER_NAME>/datastore/<DATASTORE_NAME>"
+```
+
+Then check that this role contains the `Datastore.FileManagement` privilege:
+
+```shell
+govc role.ls "<ROLE_NAME>"
+```
+
+Replace `<ROLE_NAME>` with the role name from the output of the previous command, for example `deckhouse`.
+
+Roles assigned to the account on an object can also be viewed in vSphere Client. Select the object, open the "Permissions" tab, and find the account in the list. The "Defined In" column shows the object the permission is defined on. The "Global Permission" value means the permission is assigned globally.
+
+![Viewing permissions on an object](../../../../images/cloud-provider-vsphere/permissions-check/datastore-permissions.png)

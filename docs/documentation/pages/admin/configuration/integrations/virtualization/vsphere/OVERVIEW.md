@@ -1,20 +1,19 @@
 ---
 title: Integration with VMware vSphere
 permalink: en/admin/integrations/virtualization/vsphere/overview.html
+lang: en
 ---
 
-Deckhouse Platform integrates with [VMware vSphere](https://www.vmware.com/products/vsphere.html) and provisions cluster nodes in it. Virtual machine parameters are set in the [VsphereInstanceClass](/modules/cloud-provider-vsphere/cr.html#vsphereinstanceclass) resource, which you reference in a [NodeGroup](/modules/node-manager/cr.html#nodegroup).
+Deckhouse Platform integrates with VMware vSphere infrastructure. The specifications of virtual machines created as part of the cluster are described in the [VsphereInstanceClass](/modules/cloud-provider-vsphere/cr.html#vsphereinstanceclass) resource, and the cloud infrastructure parameters of the cluster are set in the [VsphereClusterConfiguration](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration) resource.
 
-Integration features:
+Key features:
 
-- Managing vSphere resources:
-  - creates network routes for the `PodNetwork` network on the vSphere side;
-  - updates virtual machine and cluster node metadata and removes from cluster nodes that no longer exist in vSphere.
-- Provisioning disks via CSI on datastore. By default, CNS volumes with online resize are used. First-Class Disk (FCD) mode is available as legacy and is configured with the [`compatibilityFlag`](/modules/cloud-provider-vsphere/configuration.html#parameters-storageclass-compatibilityflag) parameter.
-- Provisioning base infrastructure and [CloudPermanent nodes](../../../../glossary.html#cloud-permanent-node) using the [Terraform/OpenTofu provider](../../../../architecture/cluster-and-infrastructure/cloud-providers/cloud-provider-vsphere.html#module-interactions) `terraform-provider-vsphere`.
-- Provisioning [CloudEphemeral nodes](../../../../glossary.html#cloud-ephemeral-node) via Machine Controller Manager (MCM) or Cluster API (CAPI).
-- Enabling CNI in new clusters automatically. By default, [`cni-cilium`](/modules/cni-cilium/) is used.
-
-{% alert level="info" %}
-Deckhouse Platform supports hybrid integration with VMware vSphere. For configuration details, see [Hybrid cluster with vSphere](../../hybrid/vsphere-hybrid.html) section.
-{% endalert %}
+- Provisioning and removal of virtual machines via the vCenter API. How this works for different node types is covered in the [vSphere resource management](node-management.html#vsphere-resource-management) section.
+- Node placement across multiple Cluster objects ([`zones`](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration-zones)) of a single Datacenter ([`region`](/modules/cloud-provider-vsphere/cluster_configuration.html#vsphereclusterconfiguration-region)).
+- Use of virtual machine templates with `cloud-init`. The image requirements and template preparation are covered in the [Connecting to and authorizing in VMware vSphere](authorization.html#preparing-the-virtual-machine-image) section.
+- Support for networks with DHCP, static addressing, and additional interfaces. The resource layout is shown in the [Standard](layout.html#standard) section.
+- Storage management. Provisioning root disks and PersistentVolume volumes on Datastores and CNS disks is described on the [Storage and load balancing](load-balancing-and-storage.html) page.
+- Support for incoming traffic load balancing. The available options are described on the [Storage and load balancing](load-balancing-and-storage.html) page:
+  - Via external load balancers.
+  - Via MetalLB in the L2 and BGP modes.
+  - Via NSX-T.
