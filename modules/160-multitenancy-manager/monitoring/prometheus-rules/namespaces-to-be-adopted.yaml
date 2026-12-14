@@ -2,7 +2,7 @@
   rules:
   - alert: D8NamespaceToBeAdopted
     expr: |
-      max by (target_namespace) (d8_multitenancy_manager_namespace_to_be_adopted) > 0
+      count(max by (target_namespace) (d8_multitenancy_manager_namespace_to_be_adopted) > 0) > 0
     for: 5m
     labels:
       severity_level: "8"
@@ -11,11 +11,17 @@
     annotations:
       plk_protocol_version: "1"
       plk_markup_format: "markdown"
-      plk_create_group_if_not_exists__d8_namespaces_to_be_adopted: "D8NamespacesToBeAdopted,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
-      plk_grouped_by__d8_namespaces_to_be_adopted: "D8NamespacesToBeAdopted,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
-      summary: Namespace `{{ $labels.target_namespace }}` belongs to no project, and the next release of Deckhouse Platform turns it into a project of its own.
+      summary: The upgrade to Deckhouse Platform 1.78 will create new projects ({{ $value }} in total).
       description: |-
-        Namespace `{{ $labels.target_namespace }}` belongs to no project. The next release of Deckhouse Platform turns every such namespace, except the system ones, into a project of its own within seconds of the update, whatever the `allowNamespacesWithoutProjects` parameter says. It creates a Project named `{{ $labels.target_namespace }}` with parameters taken from the namespace, so nothing inside the namespace changes.
+        With `multitenancy-manager` enabled, Deckhouse Platform 1.78 creates a project for each namespace listed by the command below, even if `allowNamespacesWithoutProjects` is enabled. Each project takes its name and settings from the namespace.
+
+        Run this command to list the affected namespaces. It requires `jq`.
+
+        ```bash
+        d8 k get ns -l '!projects.deckhouse.io/project,heritage notin (deckhouse,upmeter)' -o json |
+          jq -r '.items[].metadata | select(.deletionTimestamp == null) | .name
+            | select(length <= 61 and (test("^(default$|deckhouse$|d8-|kube-|upmeter-)") | not))'
+        ```
 
         The tools that create and delete namespaces by themselves, for example, Argo CD or a CI pipeline, keep working after the update to Deckhouse Platform 1.78.5 or later:
 
@@ -31,10 +37,4 @@
 
         ```bash
         d8 platform module disable multitenancy-manager
-        ```
-
-        To list all the namespaces that the update turns into projects, use the `D8NamespacesToBeAdopted` alert group or run the following query in Prometheus:
-
-        ```text
-        d8_multitenancy_manager_namespace_to_be_adopted
         ```

@@ -2666,7 +2666,15 @@ alerts:
       module: multitenancy-manager
       edition: ce
       description: |-
-        Namespace `{{ $labels.target_namespace }}` belongs to no project. The next release of Deckhouse Platform turns every such namespace, except the system ones, into a project of its own within seconds of the update, whatever the `allowNamespacesWithoutProjects` parameter says. It creates a Project named `{{ $labels.target_namespace }}` with parameters taken from the namespace, so nothing inside the namespace changes.
+        With `multitenancy-manager` enabled, Deckhouse Platform 1.78 creates a project for each namespace listed by the command below, even if `allowNamespacesWithoutProjects` is enabled. Each project takes its name and settings from the namespace.
+
+        Run this command to list the affected namespaces. It requires `jq`.
+
+        ```bash
+        d8 k get ns -l '!projects.deckhouse.io/project,heritage notin (deckhouse,upmeter)' -o json |
+          jq -r '.items[].metadata | select(.deletionTimestamp == null) | .name
+            | select(length <= 61 and (test("^(default$|deckhouse$|d8-|kube-|upmeter-)") | not))'
+        ```
 
         The tools that create and delete namespaces by themselves, for example, Argo CD or a CI pipeline, keep working after the update to Deckhouse Platform 1.78.5 or later:
 
@@ -2683,14 +2691,8 @@ alerts:
         ```bash
         d8 platform module disable multitenancy-manager
         ```
-
-        To list all the namespaces that the update turns into projects, use the `D8NamespacesToBeAdopted` alert group or run the following query in Prometheus:
-
-        ```text
-        d8_multitenancy_manager_namespace_to_be_adopted
-        ```
       summary: |
-        Namespace {{ $labels.target_namespace }} belongs to no project, and the next release of Deckhouse Platform turns it into a project of its own.
+        The upgrade to Deckhouse Platform 1.78 will create new projects ({{ $value }} in total).
       severity: "8"
       markupFormat: markdown
     - name: D8NeedDecreaseEtcdQuotaBackendBytes

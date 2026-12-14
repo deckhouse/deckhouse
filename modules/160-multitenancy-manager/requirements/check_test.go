@@ -46,7 +46,7 @@ func TestCheck(t *testing.T) {
 		assert.Contains(t, err.Error(), "3 namespaces belong to no project: argocd, billing-dev-4f2a9c1, review-1234;")
 		assert.Contains(t, err.Error(), "either disable the multitenancy-manager module if the cluster does not use projects (check with d8 k get projects; the default and deckhouse projects do not count)")
 		assert.Contains(t, err.Error(), "or change these tools to manage Project objects and only then add the projects.deckhouse.io/adopt annotation to the namespaces, not both;")
-		assert.Contains(t, err.Error(), "D8NamespaceToBeAdopted")
+		assert.Contains(t, err.Error(), "the D8NamespaceToBeAdopted alert shows how to list the namespaces")
 	})
 
 	t.Run("a single namespace outside projects", func(t *testing.T) {

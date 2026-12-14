@@ -38,10 +38,9 @@ import (
 // its own. In 1.78.0 to 1.78.4 such a namespace is then changed and deleted only through its Project,
 // and a process that creates and deletes namespaces by itself, such as Argo CD, Pulumi or CI, breaks on
 // that; from 1.78.5 on the project stays managed through the namespace until it is changed through its
-// Project. The alert in monitoring/prometheus-rules/namespaces-to-be-adopted.yaml names the namespaces
-// the next release adopts and says what changes for such tools. This hook exports the metric the alert
-// is built on and records the namespaces for the update check in requirements/check.go; it changes
-// nothing in the cluster.
+// Project. The alert in monitoring/prometheus-rules/namespaces-to-be-adopted.yaml reports the number
+// of such namespaces and shows how to list them. This hook exports the metric for the alert and records
+// the namespaces for the update check in requirements/check.go. It changes nothing in the cluster.
 const (
 	namespacesToBeAdoptedSnapshot = "namespaces_to_be_adopted"
 

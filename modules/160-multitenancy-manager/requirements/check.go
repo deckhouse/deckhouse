@@ -83,7 +83,7 @@ func check(required string, getter requirements.ValueGetter) (bool, error) {
 			"(check with d8 k get projects; the default and deckhouse projects do not count), "+
 			"or change these tools to manage Project objects and only then add the projects.deckhouse.io/adopt annotation to %s, "+
 			"not both; "+
-			"the D8NamespaceToBeAdopted alert lists the namespaces",
+			"the D8NamespaceToBeAdopted alert shows how to list the namespaces",
 		describeNamespaces(names), pronoun(len(names)), definite(len(names)))
 }
 
