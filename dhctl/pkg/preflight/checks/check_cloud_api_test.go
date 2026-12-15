@@ -21,9 +21,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
 	preflight "github.com/deckhouse/deckhouse/dhctl/pkg/preflight"
+	"github.com/deckhouse/deckhouse/dhctl/pkg/tests"
 )
 
 // TestCloudAPIEndpointPerProvider covers the endpoint table. Two of the eleven providers used to
@@ -206,7 +206,8 @@ kind: InitConfiguration
 deckhouse:
   imagesRepo: registry.deckhouse.io/deckhouse/ce
 `
-	metaConfig, err := config.ParseConfigFromData(t.Context(), clusterConfigYAML, config.DummyValidatorProvider(), &options.New().Global)
+
+	metaConfig, err := config.ParseConfigFromData(t.Context(), clusterConfigYAML, config.DummyValidatorProvider(), tests.GlobalOptions(t))
 	require.NoError(t, err)
 
 	metaConfig.ProviderName = providerName

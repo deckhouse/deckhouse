@@ -75,8 +75,10 @@ deckhouse:
 // The bundle this command writes is the one bootstrap runs on the first master, and that
 // master's node agent starts from the seed dhctl builds: without it the render stops.
 func TestRenderBashibleBundleSeedsTheFirstMastersAgent(t *testing.T) {
-	candiDir := tests.RequireCandiDir(t)
-	metaConfig, err := config.ParseConfigFromData(t.Context(), staticClusterConfig, config.DummyValidatorProvider(), &options.New().Global)
+	globalOpts := tests.GlobalOptions(t)
+	candiDir := globalOpts.CandiDir
+	t.Chdir(filepath.Dir(candiDir))
+	metaConfig, err := config.ParseConfigFromData(t.Context(), staticClusterConfig, config.DummyValidatorProvider(), globalOpts)
 	require.NoError(t, err)
 	require.NoError(t, metaConfig.LoadVersionMap(filepath.Join(candiDir, "version_map.yml")))
 	mingetPath := filepath.Join(t.TempDir(), "minget")

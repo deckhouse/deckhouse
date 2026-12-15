@@ -135,12 +135,11 @@ func testCleanup(t *testing.T, testName string, params *CloudProviderGetterParam
 }
 
 func TestFailCloudProviderGet(t *testing.T) {
-	testName := "TestFailCloudProviderGet"
-
-	params := getTestCloudProviderGetterParams(t, testName)
-	defer func() {
-		testCleanup(t, testName, &params)
-	}()
+	params := CloudProviderGetterParams{
+		TmpDir:         t.TempDir(),
+		ProvidersCache: newCloudProvidersMapCache(),
+		GlobalOptions:  tests.GlobalOptions(t),
+	}
 
 	getter := CloudProviderGetter(params)
 
@@ -174,12 +173,11 @@ func TestFailCloudProviderGet(t *testing.T) {
 }
 
 func TestCloudProviderGetForStatic(t *testing.T) {
-	testName := "TestCloudProviderGetForStatic"
-
-	params := getTestCloudProviderGetterParams(t, testName)
-	defer func() {
-		testCleanup(t, testName, &params)
-	}()
+	params := CloudProviderGetterParams{
+		TmpDir:         t.TempDir(),
+		ProvidersCache: newCloudProvidersMapCache(),
+		GlobalOptions:  tests.GlobalOptions(t),
+	}
 
 	getter := CloudProviderGetter(params)
 

@@ -17,6 +17,7 @@ package controlplane
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"testing"
 
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
@@ -25,6 +26,7 @@ import (
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/config/registry"
+	"github.com/deckhouse/deckhouse/dhctl/pkg/tests"
 )
 
 func TestConfigForControlPlaneTemplates_NoModuleConfig(t *testing.T) {
@@ -105,7 +107,7 @@ func TestConfigForControlPlaneTemplates_ToMap(t *testing.T) {
 }
 
 func TestConfigForControlPlaneTemplatesAPIServerSign(t *testing.T) {
-	cseSpec := "/deckhouse/ee/cse/modules/040-control-plane-manager/openapi/config-values.yaml"
+	cseSpec := filepath.Join(tests.RequireRepoRoot(t), "ee", "cse", "modules", "040-control-plane-manager", "openapi", "config-values.yaml")
 	if _, err := os.Stat(cseSpec); err != nil {
 		t.Skip("TestConfigForControlPlaneTemplatesAPIServerSign available only local run now")
 	}
@@ -190,7 +192,7 @@ func getTestTemplateConfig(t *testing.T, c *config.MetaConfig, nodeIP string) *T
 		t,
 		c,
 		"ce",
-		"/deckhouse/modules/040-control-plane-manager/openapi/config-values.yaml",
+		filepath.Join(tests.RequireRepoRoot(t), "modules", "040-control-plane-manager", "openapi", "config-values.yaml"),
 		nodeIP,
 	)
 }

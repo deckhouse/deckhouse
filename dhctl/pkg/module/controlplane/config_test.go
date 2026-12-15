@@ -17,6 +17,7 @@ package controlplane
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
@@ -26,6 +27,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
+	dhctltests "github.com/deckhouse/deckhouse/dhctl/pkg/tests"
 )
 
 func TestSignatureMode(t *testing.T) {
@@ -38,12 +40,15 @@ func TestSignatureMode(t *testing.T) {
 		schemaStore SchemaStore
 	}
 
-	if _, err := os.Stat("/deckhouse/ee/cse/modules/040-control-plane-manager/openapi/config-values.yaml"); err != nil {
+	repoRoot := dhctltests.RequireRepoRoot(t)
+
+	cseSpec := filepath.Join(repoRoot, "ee", "cse", "modules", "040-control-plane-manager", "openapi", "config-values.yaml")
+	if _, err := os.Stat(cseSpec); err != nil {
 		t.Skip("TestSignatureMode available only local run now")
 	}
 
 	notEESchemaStore := func() SchemaStore {
-		return newTestSchemaStore("/deckhouse/modules/040-control-plane-manager/openapi/config-values.yaml")
+		return newTestSchemaStore(filepath.Join(repoRoot, "modules", "040-control-plane-manager", "openapi", "config-values.yaml"))
 	}
 
 	// TODO uncomment here after enable signatures for ee and fe
@@ -52,7 +57,7 @@ func TestSignatureMode(t *testing.T) {
 	// }
 
 	cseSchemaStore := func() SchemaStore {
-		return newTestSchemaStore("/deckhouse/ee/cse/modules/040-control-plane-manager/openapi/config-values.yaml")
+		return newTestSchemaStore(cseSpec)
 	}
 
 	metaConfig := func(set map[string]any) *config.MetaConfig {

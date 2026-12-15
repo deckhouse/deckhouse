@@ -18,8 +18,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
 )
 
 const (
@@ -41,6 +44,8 @@ const (
 	// the /dhctl-tests + /deckhouse trees are present.
 	EnvSkipProvider = "DHCTL_SKIP_PROVIDER_TEST"
 
+	defaultDeckhouseRoot = "/deckhouse"
+
 	// defaultCandiDir is the path where werf builds the cloud-providers
 	// schemas in the CI test image.
 	defaultCandiDir = "/deckhouse/candi"
@@ -54,6 +59,12 @@ const (
 	defaultDhctlTestsDir = "/dhctl-tests"
 )
 
+var editionModulesSubdirs = []string{
+	"modules",
+	filepath.Join("ee", "modules"),
+	filepath.Join("ee", "se-plus", "modules"),
+}
+
 // RequireDir skips the test when path is not a directory. Use it for fixtures
 // that CI prepares (e.g. werf-built schema trees) but that may be missing on
 // a developer machine — the skip message tells the developer what's missing.
@@ -65,9 +76,21 @@ func RequireDir(t *testing.T, path, reason string) {
 	t.Skipf("%s missing (%s); skip", path, reason)
 }
 
-// RequireCandiDir skips the test when neither /deckhouse/candi nor a path
-// pointed to by DHCTL_TEST_CANDI_DIR exists. Returns the resolved path so the
-// test can use it directly.
+func RequireRepoRoot(t *testing.T) string {
+	t.Helper()
+
+	if root, ok := defaultPathResolver().repoRoot(); ok {
+		return root
+	}
+
+	t.Skip("deckhouse repository root (candi/openapi and modules) not found; skip")
+
+	return ""
+}
+
+// RequireCandiDir skips the test when neither /deckhouse/candi, a local
+// checkout candi tree, nor a path pointed to by DHCTL_TEST_CANDI_DIR exists.
+// Returns the resolved path so the test can use it directly.
 func RequireCandiDir(t *testing.T) string {
 	t.Helper()
 	if dir := os.Getenv(EnvCandiDir); dir != "" {
@@ -76,11 +99,32 @@ func RequireCandiDir(t *testing.T) string {
 		}
 		t.Skipf("%s=%q is not a directory; skip", EnvCandiDir, dir)
 	}
-	if isDir(defaultCandiDir) {
-		return defaultCandiDir
+
+	if dir, ok := defaultPathResolver().candiDir(); ok {
+		return dir
 	}
-	t.Skipf("candi schemas not found: %s missing and %s not set; skip", defaultCandiDir, EnvCandiDir)
+
+	t.Skipf("candi schemas not found: %s missing, checkout candi missing, and %s not set; skip", defaultCandiDir, EnvCandiDir)
+
 	return ""
+}
+
+func RepoGlobalOptions() (*options.GlobalOptions, bool) {
+	return defaultPathResolver().globalOptions()
+}
+
+func GlobalOptions(t *testing.T) *options.GlobalOptions {
+	t.Helper()
+
+	opts, ok := RepoGlobalOptions()
+	if !ok {
+		t.Skipf("deckhouse tree not found: %s missing and checkout root unavailable; skip", defaultCandiDir)
+	}
+
+	opts.TmpDir = t.TempDir()
+	opts.DownloadDir = t.TempDir()
+
+	return opts
 }
 
 // ProviderModuleCandiDir returns the candi tree that lives inside a cloud
@@ -89,17 +133,14 @@ func RequireCandiDir(t *testing.T) string {
 // delivered at runtime instead of being baked into the image — so the module
 // tree is the only place their schemas and layouts can be read from in tests.
 func ProviderModuleCandiDir(provider string) string {
-	dir := os.Getenv(EnvModulesDir)
-	if dir == "" {
-		dir = defaultModulesDir
-	}
-	return filepath.Join(dir, "030-cloud-provider-"+strings.ToLower(provider), "candi")
+	return defaultPathResolver().providerModuleCandiDir(provider)
 }
 
 // RequireProviderCandiDir resolves a single provider's candi tree, preferring
 // the build-assembled candi/cloud-providers/<provider> and falling back to the
-// provider module. Skips the test when neither is present. Returns the resolved
-// path so the test can read schemas or layouts from it.
+// provider module (in /deckhouse or the local checkout). Skips the test when
+// neither is present. Returns the resolved path so the test can read schemas
+// or layouts from it.
 //
 // A candidate counts only when it carries openapi/cluster_configuration.yaml:
 // for an external provider the build bakes a partial tree into the image (just
@@ -109,24 +150,14 @@ func ProviderModuleCandiDir(provider string) string {
 // provider a test needs is not in it.
 func RequireProviderCandiDir(t *testing.T, provider string) string {
 	t.Helper()
-	provider = strings.ToLower(provider)
 
-	candiDir := os.Getenv(EnvCandiDir)
-	if candiDir == "" {
-		candiDir = defaultCandiDir
+	dir, candidates, ok := defaultPathResolver().providerCandiDir(provider)
+	if ok {
+		return dir
 	}
 
-	candidates := []string{
-		filepath.Join(candiDir, "cloud-providers", provider),
-		ProviderModuleCandiDir(provider),
-	}
-	for _, dir := range candidates {
-		if isFile(filepath.Join(dir, "openapi", "cluster_configuration.yaml")) {
-			return dir
-		}
-	}
+	t.Skipf("candi tree for provider %q not found in any of %v; skip", strings.ToLower(provider), candidates)
 
-	t.Skipf("candi tree for provider %q not found in any of %v; skip", provider, candidates)
 	return ""
 }
 
@@ -173,6 +204,251 @@ func RequireProviderEnv(t *testing.T) {
 	}
 	RequireDhctlTestsDir(t)
 	RequireCandiDir(t)
+}
+
+type pathResolver struct {
+	defaultRoot   string
+	envCandiDir   string
+	envModulesDir string
+	sourceFile    string
+	workDir       string
+}
+
+func defaultPathResolver() pathResolver {
+	var sourceFile string
+	if _, file, _, ok := runtime.Caller(0); ok {
+		sourceFile = file
+	}
+
+	workDir, err := os.Getwd()
+	if err != nil {
+		workDir = ""
+	}
+
+	return pathResolver{
+		defaultRoot:   defaultDeckhouseRoot,
+		envCandiDir:   os.Getenv(EnvCandiDir),
+		envModulesDir: os.Getenv(EnvModulesDir),
+		sourceFile:    sourceFile,
+		workDir:       workDir,
+	}
+}
+
+func (r pathResolver) defaultPath(elem string) string {
+	if r.defaultRoot == "" {
+		return ""
+	}
+
+	return filepath.Join(r.defaultRoot, elem)
+}
+
+func (r pathResolver) globalOptions() (*options.GlobalOptions, bool) {
+	candiDir, ok := r.candiDir()
+	if !ok {
+		return nil, false
+	}
+
+	modulesDir, ok := r.modulesDir()
+	if !ok {
+		return nil, false
+	}
+
+	globalHooksDir, ok := r.globalHooksDir(candiDir, modulesDir)
+	if !ok {
+		return nil, false
+	}
+
+	deckhouseDir := filepath.Dir(candiDir)
+
+	return &options.GlobalOptions{
+		DeckhouseDir:           deckhouseDir,
+		CandiDir:               candiDir,
+		InfrastructureVersions: filepath.Join(candiDir, "terraform_versions.yml"),
+		GlobalHooksModule:      globalHooksDir,
+		VersionMap:             filepath.Join(candiDir, "version_map.yml"),
+		ModulesDir:             modulesDir,
+		ModuleConfigCRDPath:    moduleConfigCRDPath(deckhouseDir),
+	}, true
+}
+
+func (r pathResolver) repoRoot() (string, bool) {
+	if isDeckhouseRoot(r.defaultRoot) {
+		return r.defaultRoot, true
+	}
+
+	if r.sourceFile != "" {
+		root := filepath.Clean(filepath.Join(filepath.Dir(r.sourceFile), "..", "..", ".."))
+		if isDeckhouseRoot(root) {
+			return root, true
+		}
+	}
+
+	if r.workDir == "" {
+		return "", false
+	}
+
+	dir := r.workDir
+	for {
+		if isDeckhouseRoot(dir) {
+			return dir, true
+		}
+
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", false
+		}
+
+		dir = parent
+	}
+}
+
+func (r pathResolver) candiDir() (string, bool) {
+	if r.envCandiDir != "" {
+		return r.envCandiDir, isDir(r.envCandiDir)
+	}
+
+	if dir := r.defaultPath("candi"); isDir(dir) {
+		return dir, true
+	}
+
+	if root, ok := r.repoRoot(); ok {
+		candidate := filepath.Join(root, "candi")
+		if isDir(candidate) {
+			return candidate, true
+		}
+	}
+
+	return "", false
+}
+
+func (r pathResolver) modulesDir() (string, bool) {
+	if r.envModulesDir != "" {
+		return r.envModulesDir, isDir(r.envModulesDir)
+	}
+
+	if dir := r.defaultPath("modules"); isDir(dir) {
+		return dir, true
+	}
+
+	if root, ok := r.repoRoot(); ok {
+		candidate := filepath.Join(root, "modules")
+		if isDir(candidate) {
+			return candidate, true
+		}
+	}
+
+	return "", false
+}
+
+func (r pathResolver) globalHooksDir(candiDir, modulesDir string) (string, bool) {
+	for _, base := range []string{filepath.Dir(candiDir), filepath.Dir(modulesDir)} {
+		candidate := filepath.Join(base, "global-hooks")
+		if isDir(candidate) {
+			return candidate, true
+		}
+	}
+
+	if dir := r.defaultPath("global-hooks"); isDir(dir) {
+		return dir, true
+	}
+
+	if root, ok := r.repoRoot(); ok {
+		candidate := filepath.Join(root, "global-hooks")
+		if isDir(candidate) {
+			return candidate, true
+		}
+	}
+
+	return "", false
+}
+
+func (r pathResolver) providerModuleCandiDir(provider string) string {
+	moduleName := "030-cloud-provider-" + strings.ToLower(provider)
+	if r.envModulesDir != "" {
+		return filepath.Join(r.envModulesDir, moduleName, "candi")
+	}
+
+	defaultModules := r.defaultPath("modules")
+	if isDir(defaultModules) {
+		return filepath.Join(defaultModules, moduleName, "candi")
+	}
+
+	if root, ok := r.repoRoot(); ok {
+		for _, sub := range editionModulesSubdirs {
+			candidate := filepath.Join(root, sub, moduleName, "candi")
+			if isDir(candidate) {
+				return candidate
+			}
+		}
+
+		return filepath.Join(root, "modules", moduleName, "candi")
+	}
+
+	if defaultModules != "" {
+		return filepath.Join(defaultModules, moduleName, "candi")
+	}
+
+	return filepath.Join(defaultModulesDir, moduleName, "candi")
+}
+
+func (r pathResolver) providerCandiDir(provider string) (string, []string, bool) {
+	provider = strings.ToLower(provider)
+	moduleName := "030-cloud-provider-" + provider
+	candidates := make([]string, 0, 2+len(editionModulesSubdirs))
+
+	if candiDir := r.resolvedCandiOrDefault(); candiDir != "" {
+		candidates = append(candidates, filepath.Join(candiDir, "cloud-providers", provider))
+	}
+
+	candidates = append(candidates, r.providerModuleCandiDir(provider))
+
+	if root, ok := r.repoRoot(); ok {
+		for _, sub := range editionModulesSubdirs {
+			candidates = append(candidates, filepath.Join(root, sub, moduleName, "candi"))
+		}
+	}
+
+	for _, dir := range candidates {
+		if isFile(filepath.Join(dir, "openapi", "cluster_configuration.yaml")) {
+			return dir, candidates, true
+		}
+	}
+
+	return "", candidates, false
+}
+
+func (r pathResolver) resolvedCandiOrDefault() string {
+	if r.envCandiDir != "" {
+		return r.envCandiDir
+	}
+
+	if resolved, ok := r.candiDir(); ok {
+		return resolved
+	}
+
+	return r.defaultPath("candi")
+}
+
+func moduleConfigCRDPath(deckhouseDir string) string {
+	crdPath := filepath.Join(deckhouseDir, "crds", "module-config.yaml")
+	if isFile(crdPath) {
+		return crdPath
+	}
+
+	repoCRD := filepath.Join(deckhouseDir, "deckhouse-controller", "crds", "module-config.yaml")
+	if isFile(repoCRD) {
+		return repoCRD
+	}
+
+	return crdPath
+}
+
+func isDeckhouseRoot(dir string) bool {
+	if dir == "" {
+		return false
+	}
+
+	return isDir(filepath.Join(dir, "candi", "openapi")) && isDir(filepath.Join(dir, "modules"))
 }
 
 func isDir(path string) bool {

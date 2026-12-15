@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	config "github.com/deckhouse/deckhouse/dhctl/pkg/config"
+	"github.com/deckhouse/deckhouse/dhctl/pkg/tests"
 )
 
 var clusterConfig = `
@@ -49,9 +50,12 @@ deckhouse:
 `
 
 func TestRenderBashBooster(t *testing.T) {
-	metaConfig, err := config.ParseConfigFromData(t.Context(), clusterConfig+initConfig, config.DummyValidatorProvider(), nil)
+	opts := tests.GlobalOptions(t)
+	t.Chdir(filepath.Dir(opts.CandiDir))
+
+	metaConfig, err := config.ParseConfigFromData(t.Context(), clusterConfig+initConfig, config.DummyValidatorProvider(), opts)
 	if err != nil {
-		t.Errorf("ParseConfigFromData error: %v", err)
+		t.Fatalf("ParseConfigFromData error: %v", err)
 	}
 	mingetPath := filepath.Join(t.TempDir(), "minget")
 	if err := os.WriteFile(mingetPath, []byte("test-minget"), 0o600); err != nil {
@@ -63,7 +67,8 @@ func TestRenderBashBooster(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ConfigForBashibleBundleTemplate error: %v", err)
 	}
-	data, err := RenderBashBooster("/deckhouse/candi/bashible/bashbooster/", bashibleData)
+
+	data, err := RenderBashBooster(filepath.Join(opts.CandiDir, "bashible", "bashbooster"), bashibleData)
 	if err != nil {
 		t.Errorf("Rendering bash booster error: %v", err)
 	}

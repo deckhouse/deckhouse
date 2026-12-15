@@ -179,6 +179,14 @@ func NewSchemaStore(globalOptions *options.GlobalOptions, paths ...string) *Sche
 	return newOnceSchemaStore(globalOptions, schemaStorePaths(globalOptions, paths...))
 }
 
+type NewSchemaStoreFromPathsOptions struct {
+	Paths []string
+}
+
+func NewSchemaStoreFromPaths(globalOptions *options.GlobalOptions, opts NewSchemaStoreFromPathsOptions) *SchemaStore {
+	return newSchemaStore(globalOptions, schemaStorePaths(globalOptions, opts.Paths...))
+}
+
 func newOnceSchemaStore(globalOptions *options.GlobalOptions, schemasDir []string) *SchemaStore {
 	once.Do(func() {
 		store = newSchemaStore(globalOptions, schemasDir)

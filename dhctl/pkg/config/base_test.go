@@ -464,15 +464,11 @@ spec:
 
 func TestParseConfigFromFiles(t *testing.T) {
 	t.Run("parse wildcard", func(t *testing.T) {
-		err := os.WriteFile("/deckhouse/version", []byte("dev"), 0o666)
-		if err != nil {
-			panic(err)
-		}
+		opts := tests.GlobalOptions(t)
+		opts.DeckhouseDir = t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(opts.DeckhouseDir, "version"), []byte("dev"), 0o600))
 
-		defer func() {
-			os.Remove("/deckhouse/version")
-		}()
-		metaConfig, err := LoadConfigFromFile(t.Context(), []string{"./mocks/*.yml", "./mocks/3-ModuleConfig.yaml"}, DummyValidatorProvider(), &options.GlobalOptions{})
+		metaConfig, err := LoadConfigFromFile(t.Context(), []string{"./mocks/*.yml", "./mocks/3-ModuleConfig.yaml"}, DummyValidatorProvider(), opts)
 		require.NoError(t, err)
 		require.Equal(t, "Static", metaConfig.ClusterType)
 

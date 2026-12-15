@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
+	"github.com/deckhouse/deckhouse/dhctl/pkg/tests"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/util/input"
 )
 
@@ -61,7 +62,7 @@ metadata:
   name: d8-release-data
 `,
 		MetaConfigValidatorProvider(),
-		nil,
+		tests.GlobalOptions(t),
 	)
 	require.NoError(t, err)
 	metaConfig.ProviderName = "yandex"

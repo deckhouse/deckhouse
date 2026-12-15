@@ -101,9 +101,10 @@ func getterFor(kubeCl *client.KubernetesClient) config.KubeClientGetter {
 // the one the dhctl image carries, so nothing is downloaded.
 func yandexBundleOptions(t *testing.T) *options.GlobalOptions {
 	t.Helper()
-	downloadDir := t.TempDir()
-	tests.StubDeliveredProviderBundle(t, downloadDir, "yandex")
-	return &options.GlobalOptions{DownloadDir: downloadDir}
+	opts := tests.GlobalOptions(t)
+	tests.StubDeliveredProviderBundle(t, opts.DownloadDir, "yandex")
+
+	return opts
 }
 
 func noAPIGetter(context.Context) (*client.KubernetesClient, error) {
@@ -391,9 +392,11 @@ spec:
 func parseMetaConfig(t *testing.T, resources, operation string) (*config.MetaConfig, error) {
 	t.Helper()
 
+	globalOptions := tests.GlobalOptions(t)
+
 	// The provider schema of the cluster configuration is delivered by the provider bundle;
 	// the stub places the real schema where the parser looks for it.
-	tests.StubDeliveredProviderBundle(t, options.DefaultTmpDir(), "dvp")
+	tests.StubDeliveredProviderBundle(t, globalOptions.DownloadDir, "dvp")
 
 	stateCache := cache.NewTestCache()
 	require.NoError(t, stateCache.Save(t.Context(), "uuid", []byte("cluster-uuid")))
@@ -404,11 +407,8 @@ func parseMetaConfig(t *testing.T, resources, operation string) (*config.MetaCon
 		params.WithResources([]byte(resources))
 	}
 
-	globalOptions := options.New().Global
-	globalOptions.CandiDir = tests.RequireCandiDir(t)
-
 	// The cluster settings ModuleConfigs are read from the cluster: an empty one has none.
-	return ParseMetaConfig(t.Context(), stateCache, params, operation, getterFor(client.NewFakeKubernetesClient()), &globalOptions)
+	return ParseMetaConfig(t.Context(), stateCache, params, operation, getterFor(client.NewFakeKubernetesClient()), globalOptions)
 }
 
 func TestParseMetaConfigDerivesTheClusterFromResources(t *testing.T) {

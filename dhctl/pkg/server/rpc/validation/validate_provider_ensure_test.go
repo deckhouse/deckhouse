@@ -56,7 +56,7 @@ func TestValidateProviderSpecificClusterConfig_InTreeProviderIsValidated(t *test
 	require.NoError(t, os.WriteFile(filepath.Join(schemaDir, "cluster_configuration.yaml"), []byte(yandexTestSchema), 0o644))
 
 	globalOptions := &options.GlobalOptions{CandiDir: candiDir, ModulesDir: t.TempDir(), DownloadDir: t.TempDir()}
-	s := New(config.NewSchemaStore(globalOptions, candiDir), globalOptions)
+	s := New(config.NewSchemaStoreFromPaths(globalOptions, config.NewSchemaStoreFromPathsOptions{Paths: []string{candiDir}}), globalOptions)
 
 	resp, err := s.ValidateProviderSpecificClusterConfig(context.Background(), &pb.ValidateProviderSpecificClusterConfigRequest{
 		Config:        "apiVersion: deckhouse.io/v1\nkind: YandexClusterConfiguration\nlayout: Standard\n",
@@ -74,7 +74,7 @@ func TestValidateProviderSpecificClusterConfig_ExternalProviderSkipped(t *testin
 	// the check is skipped instead of failing. The real operation revalidates
 	// after reading the registry from the target cluster.
 	globalOptions := &options.GlobalOptions{CandiDir: t.TempDir(), ModulesDir: t.TempDir(), DownloadDir: t.TempDir()}
-	s := New(config.NewSchemaStore(globalOptions), globalOptions)
+	s := New(config.NewSchemaStoreFromPaths(globalOptions, config.NewSchemaStoreFromPathsOptions{}), globalOptions)
 
 	resp, err := s.ValidateProviderSpecificClusterConfig(context.Background(), &pb.ValidateProviderSpecificClusterConfigRequest{
 		Config:        "apiVersion: deckhouse.io/v1\nkind: DVPClusterConfiguration\nlayout: Standard\n",

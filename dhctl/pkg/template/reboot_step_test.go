@@ -22,6 +22,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/deckhouse/deckhouse/dhctl/pkg/tests"
 )
 
 const rebootStepStubs = `
@@ -34,7 +36,7 @@ shutdown() { echo "shutdown $*"; }
 `
 
 func TestRebootStepOnFirstRunSkipsRebootOnlyOnClusterBootstrap(t *testing.T) {
-	tplContent, err := os.ReadFile("/deckhouse/candi/bashible/common-steps/all/099_reboot.sh.tpl")
+	tplContent, err := os.ReadFile(filepath.Join(tests.RequireCandiDir(t), "bashible", "common-steps", "all", "099_reboot.sh.tpl"))
 	require.NoError(t, err)
 
 	wantRebootByRunType := map[string]bool{

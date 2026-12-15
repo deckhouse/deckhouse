@@ -36,6 +36,27 @@ func TestSchemaStorePathsDoNotIncludeTheDownloadDir(t *testing.T) {
 	require.Equal(t, []string{candiDir}, paths)
 }
 
+func TestNewSchemaStoreFromPathsIsIsolatedFromSingleton(t *testing.T) {
+	singleton := NewSchemaStore(nil)
+
+	isolatedCandi := t.TempDir()
+	extraDir := t.TempDir()
+	writeTestProviderSchema(t, isolatedCandi, "IsolatedTestConfiguration")
+	writeTestProviderSchema(t, extraDir, "IsolatedExtraConfiguration")
+
+	globalOpts := &options.GlobalOptions{CandiDir: isolatedCandi, ModulesDir: t.TempDir()}
+
+	isolated := NewSchemaStoreFromPaths(globalOpts, NewSchemaStoreFromPathsOptions{Paths: []string{extraDir}})
+
+	candiIndex := &SchemaIndex{Kind: "IsolatedTestConfiguration", Version: "deckhouse.io/v1"}
+	extraIndex := &SchemaIndex{Kind: "IsolatedExtraConfiguration", Version: "deckhouse.io/v1"}
+
+	require.NotNil(t, isolated.Get(candiIndex))
+	require.NotNil(t, isolated.Get(extraIndex))
+	require.Nil(t, singleton.Get(candiIndex))
+	require.Nil(t, singleton.Get(extraIndex))
+}
+
 func TestVersionBackwardCompatibility(t *testing.T) {
 	newStore := newSchemaStore(&options.New().Global, []string{"/tmp"})
 

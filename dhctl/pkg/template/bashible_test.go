@@ -21,14 +21,16 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
+	"github.com/deckhouse/deckhouse/dhctl/pkg/tests"
 )
 
 const testRPPBootstrapServerPort = 4282
 
 func TestRenderBashibleTemplateUsesOnlyKubeAPIEndpoints(t *testing.T) {
-	tplContent, err := os.ReadFile("/deckhouse/candi/bashible/bashible.sh.tpl")
+	candiDir := tests.RequireCandiDir(t)
+	t.Chdir(filepath.Dir(candiDir))
+	tplContent, err := os.ReadFile(filepath.Join(candiDir, "bashible", "bashible.sh.tpl"))
 	require.NoError(t, err)
 
 	data := map[string]any{
@@ -80,7 +82,9 @@ func TestRenderBashibleTemplateUsesOnlyKubeAPIEndpoints(t *testing.T) {
 }
 
 func TestRenderBashibleTemplateUsesClusterMasterRPPAddressesForBootstrap(t *testing.T) {
-	metaConfig, err := config.ParseConfigFromData(t.Context(), clusterConfig+initConfig, config.DummyValidatorProvider(), &options.New().Global)
+	opts := tests.GlobalOptions(t)
+	t.Chdir(filepath.Dir(opts.CandiDir))
+	metaConfig, err := config.ParseConfigFromData(t.Context(), clusterConfig+initConfig, config.DummyValidatorProvider(), opts)
 	require.NoError(t, err)
 	mingetPath := filepath.Join(t.TempDir(), "minget")
 	require.NoError(t, os.WriteFile(mingetPath, []byte("test-minget"), 0o600))
@@ -89,7 +93,7 @@ func TestRenderBashibleTemplateUsesClusterMasterRPPAddressesForBootstrap(t *test
 	data, err := metaConfig.ConfigForBashibleBundleTemplate(t.Context(), "10.0.0.2")
 	require.NoError(t, err)
 
-	tplContent, err := os.ReadFile("/deckhouse/candi/bashible/bashible.sh.tpl")
+	tplContent, err := os.ReadFile(filepath.Join(opts.CandiDir, "bashible", "bashible.sh.tpl"))
 	require.NoError(t, err)
 
 	rendered, err := RenderTemplate("bashible.sh.tpl", tplContent, data)

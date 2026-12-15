@@ -72,20 +72,7 @@ func TestBootstrapGetNodesFromCache(t *testing.T) {
 
 func TestInstallDeckhouse(t *testing.T) {
 	ctx := t.Context()
-	err := os.Setenv("DHCTL_TEST", "yes")
-	require.NoError(t, err)
-	defer func() {
-		os.Unsetenv("DHCTL_TEST")
-	}()
-
-	err = os.WriteFile("/deckhouse/version", []byte("dev"), 0o666)
-	if err != nil {
-		panic(err)
-	}
-
-	defer func() {
-		os.Remove("/deckhouse/version")
-	}()
+	t.Setenv("DHCTL_TEST", "yes")
 
 	createReadyDeckhousePod := func(fakeClient *client.KubernetesClient) {
 		pod := &v1.Pod{

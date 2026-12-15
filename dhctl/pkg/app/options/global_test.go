@@ -12,29 +12,30 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package options
+package options_test
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/tests"
 )
 
 func TestSetPathsModuleConfigCRDPath(t *testing.T) {
-	o := GlobalOptions{}
-	SetPaths("/some/root", &o)
+	o := options.GlobalOptions{}
+	options.SetPaths("/some/root", &o)
 
 	require.Equal(t, "/some/root/deckhouse/crds/module-config.yaml", o.ModuleConfigCRDPath)
 }
 
 func TestDefaultModuleConfigCRDPath(t *testing.T) {
-	require.Equal(t, "/deckhouse/crds/module-config.yaml", DefaultModuleConfigCRDPath)
+	require.Equal(t, "/deckhouse/crds/module-config.yaml", options.DefaultModuleConfigCRDPath)
 }
 
 func TestConvergerSkipsModuleConfigCRDPath(t *testing.T) {
-	require.Contains(t, ConvergerPodsSpiCheckPaths, DefaultModuleConfigCRDPath)
+	require.Contains(t, options.ConvergerPodsSpiCheckPaths, options.DefaultModuleConfigCRDPath)
 }
 
 const testCandiDigest = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
@@ -44,8 +45,8 @@ const testCandiDigest = "sha256:333333333333333333333333333333333333333333333333
 func TestResolveAndApplyPathsRootsAtTheCandiDigest(t *testing.T) {
 	tests.StubImagesDigests(t, `{"common": {"candi": "`+testCandiDigest+`"}}`)
 
-	opts := &GlobalOptions{DownloadDir: "/tmp/dl"}
-	ResolveAndApplyPaths(opts)
+	opts := &options.GlobalOptions{DownloadDir: "/tmp/dl"}
+	options.ResolveAndApplyPaths(opts)
 
 	require.True(t, opts.EnsureCandiAvailable)
 	require.Equal(t, "/tmp/dl/candi@"+testCandiDigest+"/deckhouse", opts.DeckhouseDir)
@@ -56,8 +57,8 @@ func TestResolveAndApplyPathsRootsAtTheCandiDigest(t *testing.T) {
 func TestResolveAndApplyPathsWithoutCandiDigest(t *testing.T) {
 	tests.StubImagesDigests(t, `{"something": {"app": "sha256:x"}}`)
 
-	opts := &GlobalOptions{DownloadDir: "/tmp/dl"}
-	ResolveAndApplyPaths(opts)
+	opts := &options.GlobalOptions{DownloadDir: "/tmp/dl"}
+	options.ResolveAndApplyPaths(opts)
 
 	require.Equal(t, "/tmp/dl/deckhouse", opts.DeckhouseDir)
 }

@@ -117,7 +117,8 @@ func TestGetMasterIPAddressForSSHDecodesAsApply(t *testing.T) {
 }
 
 func TestCheckBaseInfrastructurePipeline(t *testing.T) {
-	tests.RequireDir(t, "/deckhouse/candi/cloud-providers", "werf bundles cloud-providers from modules/030-cloud-provider-* at CI time")
+	tests.RequireProviderCandiDir(t, "yandex")
+	globalOpts := tests.GlobalOptions(t)
 	okPlan, err := os.ReadFile("./mocks/pipeline/base_infra_ok_plan.json")
 	require.NoError(t, err)
 
@@ -169,7 +170,7 @@ func TestCheckBaseInfrastructurePipeline(t *testing.T) {
 				WithName("test").
 				WithStatePath("./mocks/pipeline/empty_state.json")
 
-			res, pl, _, err := CheckBaseInfrastructurePipeline(t.Context(), runner, "test", nil)
+			res, pl, _, err := CheckBaseInfrastructurePipeline(t.Context(), runner, "test", globalOpts)
 			if tc.expectedErr != nil {
 				require.EqualError(t, err, tc.expectedErr.Error())
 			} else {

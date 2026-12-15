@@ -24,6 +24,7 @@ import (
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
+	dhctltests "github.com/deckhouse/deckhouse/dhctl/pkg/tests"
 )
 
 // PrepareDeckhouseInstallConfig no longer says the default-registry warning itself, because dhctl
@@ -69,7 +70,7 @@ spec:
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			metaConfig, err := config.ParseConfigFromData(t.Context(), tt.config, config.DummyValidatorProvider(), nil)
+			metaConfig, err := config.ParseConfigFromData(t.Context(), tt.config, config.DummyValidatorProvider(), dhctltests.GlobalOptions(t))
 			require.NoError(t, err)
 
 			var logged bytes.Buffer

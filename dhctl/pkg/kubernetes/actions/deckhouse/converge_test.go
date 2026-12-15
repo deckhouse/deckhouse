@@ -175,7 +175,7 @@ internalNetworkCIDRs:
 }
 
 func TestCloudClusterManifestConverge(t *testing.T) {
-	tests.RequireDir(t, "/deckhouse/candi/cloud-providers", "werf bundles cloud-providers from modules/030-cloud-provider-* at CI time")
+	tests.RequireProviderCandiDir(t, "yandex")
 	// need for prevent set equal versions during add new k8s version
 	require.NotEqual(t, kubeVersionBefore, kubeVersionAfter)
 
@@ -542,7 +542,7 @@ func testCreateMetaConfigForConvergeManifests(t *testing.T, ctx context.Context,
 		ctx,
 		configData,
 		config.DummyValidatorProvider(),
-		nil,
+		tests.GlobalOptions(t),
 	)
 
 	require.NoError(t, err)

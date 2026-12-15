@@ -27,6 +27,8 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/yaml"
+
+	"github.com/deckhouse/deckhouse/dhctl/pkg/tests"
 )
 
 func TestControlplaneRendering(t *testing.T) {
@@ -1037,6 +1039,9 @@ var controlPlaneTemplatesPath = "/deckhouse/candi/control-plane"
 // Don't pass requestedManifests to get all manifests
 func renderFullManifests(data map[string]any, requestedManifests ...string) (map[string]string, error) {
 	templatesPath := controlPlaneTemplatesPath
+	if opts, ok := tests.RepoGlobalOptions(); ok {
+		templatesPath = filepath.Join(opts.CandiDir, "control-plane")
+	}
 	manifests := make(map[string]string)
 
 	templateMap := map[string]string{

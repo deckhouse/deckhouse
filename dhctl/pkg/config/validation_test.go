@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
+	dhctltests "github.com/deckhouse/deckhouse/dhctl/pkg/tests"
 )
 
 func TestValidateResources(t *testing.T) {
@@ -82,7 +83,8 @@ metadata:
 func TestValidateInitConfiguration(t *testing.T) {
 	const schemasDir = "./../../../candi/openapi"
 	const deckhouseSchemasDir = "./../../../modules/002-deckhouse/openapi"
-	newStore := newSchemaStore(nil, []string{schemasDir, deckhouseSchemasDir})
+
+	newStore := newSchemaStore(dhctltests.GlobalOptions(t), []string{schemasDir, deckhouseSchemasDir})
 
 	tests := map[string]struct {
 		config        string
