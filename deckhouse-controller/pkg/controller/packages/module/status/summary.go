@@ -25,6 +25,8 @@ import (
 //
 //   - Pending:   first install has not started or is blocked by an external
 //     factor (Installed=False with a Pending or scheduler-verdict reason).
+//   - Disabled: the module was switched off explicitly, by its edition bundle,
+//     or by its enabled-script.
 //   - Failed:    no working version is running — either first install failed
 //     (Installed=False, other reason) or an update failed at a late stage.
 //   - Updating:  a new version is installing while the old one still runs.
@@ -34,12 +36,14 @@ import (
 //   - Degraded:  Installed=True with a reconcile problem and no active update.
 //   - Suspended: the scheduler withdrew an installed module — it was disabled
 //     or lost a requirement — while its release is still installed; once the
-//     disable took it down, Installed=False with the scheduler reason and the
-//     state is Pending.
+//     release is removed, an intentional disable reports Disabled and an
+//     unmet requirement reports Pending.
 //   - Deleting:  the runtime accepted the removal and is tearing the module
 //     down; every condition reports Deleting until the resource disappears.
 const (
-	statePending     = "Pending"
+	statePending = "Pending"
+	// stateDisabled indicates that the module was switched off.
+	stateDisabled    = "Disabled"
 	stateFailed      = "Failed"
 	stateUpdating    = "Updating"
 	stateConfiguring = "Configuring"
@@ -84,17 +88,17 @@ var summaryTable = map[phase]map[string]advice{
 		// Scheduler verdicts — the module is blocked, not broken. Which gate
 		// blocked it is the whole message, so every verdict has its own row.
 		reasonDisabled: {
-			statePending,
+			stateDisabled,
 			"Installation is blocked: the module is disabled",
 			"Enable the module to start the installation.",
 		},
 		reasonDisabledByBundle: {
-			statePending,
+			stateDisabled,
 			"Installation is blocked: the module is disabled by the edition bundle",
 			"Enable the module explicitly to override the bundle default.",
 		},
 		reasonDisabledByScript: {
-			statePending,
+			stateDisabled,
 			"Installation is blocked: the module is disabled by its enabled-script",
 			"The enabled-script evaluated to false. Check the cluster state the script depends on, or enable the module explicitly.",
 		},

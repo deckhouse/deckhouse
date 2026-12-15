@@ -1,14 +1,14 @@
 - case: install/scheduler/Disabled
   message: 'Installation is blocked: the module is disabled'
-  state: Pending
+  state: Disabled
   tip: Enable the module to start the installation.
 - case: install/scheduler/DisabledByBundle
   message: 'Installation is blocked: the module is disabled by the edition bundle'
-  state: Pending
+  state: Disabled
   tip: Enable the module explicitly to override the bundle default.
 - case: install/scheduler/DisabledByScript
   message: 'Installation is blocked: the module is disabled by its enabled-script'
-  state: Pending
+  state: Disabled
   tip: The enabled-script evaluated to false. Check the cluster state the script depends
     on, or enable the module explicitly.
 - case: install/scheduler/EnabledScriptError

@@ -238,7 +238,7 @@ func TestFirstInstall(t *testing.T) {
 				Decision: disabled("DisabledByBundle"),
 			}},
 			want:    map[string]cond{ConditionInstalled: wantFalse("DisabledByBundle")},
-			summary: statePending,
+			summary: stateDisabled,
 		},
 		{
 			name:    "release installed, workloads rolling out: still Pending (G4)",
