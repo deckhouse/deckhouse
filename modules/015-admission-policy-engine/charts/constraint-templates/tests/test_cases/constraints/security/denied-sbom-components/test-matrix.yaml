@@ -1,0 +1,271 @@
+apiVersion: deckhouse.io/v1alpha1
+kind: ConstraintTestMatrix
+metadata:
+  name: denied-sbom-components
+spec:
+  suiteName: denied-sbom-components
+  outputTestDirectory: rendered
+  defaultObjectBase: admissionPod
+  defaultInventory:
+    - ref: $TEST_ROOT/constraints/_test-samples/ns.yaml
+  externalData:
+    providers:
+      - name: trivy-sbom-provider
+        errors: []
+        system_error: ""
+        responses:
+          testns::nginx:latest: "disallowed components not found"
+          testns::busybox:latest: "disallowed components not found"
+          testns::registry.invalid.local/disallowed/app:latest: "disallowed components not found"
+  bases:
+    admissionPod:
+      document:
+        apiVersion: v1
+        kind: Pod
+        metadata:
+          namespace: testns
+        spec:
+          containers:
+            - image: nginx:latest
+              name: nginx
+    admissionDeployment:
+      document:
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata:
+          namespace: testns
+        spec:
+          template:
+            spec:
+              containers:
+                - image: nginx:latest
+                  name: nginx
+    otherNamespace:
+      document:
+        apiVersion: v1
+        kind: Namespace
+        metadata:
+          name: otherns
+    otherExternalDataInventory:
+      document:
+        apiVersion: deckhouse.io/v1alpha1
+        kind: ExternalDataInventory
+        metadata:
+          name: default
+          namespace: otherns
+        spec:
+          providers:
+            trivy-sbom-provider:
+              errors:
+                - - otherns::nginx:latest
+                  - "disallowed SBOM components: [curl@7.88.1 (rule: no-curl)]"
+              system_error: ""
+              responses: {}
+  namedExceptions: {}
+  blocks:
+    - name: security-policy
+      gatorBlock: security-policy
+      defaultObjectBase: ""
+      template: ../rendered/constraint-template.yaml
+      constraint: constraints/policy_1.yaml
+      cases:
+        - name: allowed
+          violations: "no"
+          assertionMessage: ""
+          fields:
+            - path: spec.containers[].image
+              scenario: positive
+          exception: ""
+          exceptionRef: ""
+          object:
+            base: admissionPod
+            merge:
+              metadata:
+                name: allowed
+              spec:
+                containers:
+                  - command:
+                      - ls
+                    image: nginx:latest
+                    name: nginx
+        - name: negative-disallowed-sbom-component
+          violations: "yes"
+          assertionMessage: "Pod uses image with disallowed SBOM components"
+          fields:
+            - path: spec.containers[].image
+              scenario: negative
+          exception: ""
+          exceptionRef: ""
+          externalData:
+            providers:
+              - name: trivy-sbom-provider
+                errors:
+                  - - testns::registry.invalid.local/disallowed/app:latest
+                    - "disallowed SBOM components: [log4j-core@2.14.1 (rule: ban-log4j)]"
+                system_error: ""
+                responses: {}
+          object:
+            base: admissionPod
+            merge:
+              metadata:
+                name: negative-disallowed-sbom-component
+              spec:
+                containers:
+                  - image: registry.invalid.local/disallowed/app:latest
+                    name: app
+        - name: init-container-image
+          violations: "no"
+          assertionMessage: ""
+          fields:
+            - path: spec.containers[].image
+              scenario: initContainer
+          exception: ""
+          exceptionRef: ""
+          object:
+            base: admissionPod
+            merge:
+              metadata:
+                name: init-container-image
+              spec:
+                initContainers:
+                  - image: nginx:latest
+                    name: init-nginx
+        - name: init-container-disallowed
+          violations: "yes"
+          assertionMessage: "Pod uses image with disallowed SBOM components"
+          fields:
+            - path: spec.containers[].image
+              scenario: initContainer
+          exception: ""
+          exceptionRef: ""
+          externalData:
+            providers:
+              - name: trivy-sbom-provider
+                errors:
+                  - - testns::registry.invalid.local/disallowed/app:latest
+                    - "disallowed SBOM components: [curl@7.88.1 (rule: no-curl)]"
+                system_error: ""
+                responses: {}
+          object:
+            base: admissionPod
+            merge:
+              metadata:
+                name: init-container-disallowed
+              spec:
+                initContainers:
+                  - image: registry.invalid.local/disallowed/app:latest
+                    name: init-app
+        - name: multi-container-system-error
+          violations: "yes"
+          assertionMessage: "Pod request denied by external data provider"
+          fields:
+            - path: spec.containers[].image
+              scenario: multiContainer
+          exception: ""
+          exceptionRef: ""
+          externalData:
+            providers:
+              - name: trivy-sbom-provider
+                errors: []
+                system_error: "trivy-provider is starting: DeniedSBOMComponent cache is not synced, retry the request"
+                responses: {}
+          object:
+            base: admissionPod
+            merge:
+              metadata:
+                name: multi-container-system-error
+              spec:
+                containers:
+                  - image: nginx:latest
+                    name: nginx
+                  - image: busybox:latest
+                    name: sidecar
+        - name: ephemeral-container-image
+          violations: "no"
+          assertionMessage: ""
+          fields:
+            - path: spec.containers[].image
+              scenario: ephemeralContainer
+          exception: ""
+          exceptionRef: ""
+          object:
+            base: admissionPod
+            merge:
+              metadata:
+                name: ephemeral-container-image
+              spec:
+                ephemeralContainers:
+                  - image: busybox:latest
+                    name: debugger
+        - name: other-namespace-isolated
+          violations: "yes"
+          assertionMessage: "otherns::nginx:latest"
+          fields:
+            - path: spec.containers[].image
+              scenario: negative
+          exception: ""
+          exceptionRef: ""
+          inventory:
+            - base: otherNamespace
+            - base: otherExternalDataInventory
+          object:
+            base: admissionPod
+            merge:
+              metadata:
+                name: other-namespace-isolated
+                namespace: otherns
+              spec:
+                containers:
+                  - image: nginx:latest
+                    name: nginx
+    - name: pss-controller-deployment
+      gatorBlock: pss-controller-deployment
+      template: ../rendered/constraint-template.yaml
+      constraint: constraints/policy_1.yaml
+      cases:
+        - name: controller-allowed-sbom
+          violations: "no"
+          assertionMessage: ""
+          fields:
+            - path: spec.template.spec.containers[].image
+              scenario: positive
+          object:
+            base: admissionDeployment
+            merge:
+              metadata:
+                name: controller-allowed-sbom
+              spec:
+                template:
+                  spec:
+                    containers:
+                      - image: nginx:latest
+                        name: nginx
+          exception: ""
+          exceptionRef: ""
+        - name: controller-disallowed-sbom
+          violations: "yes"
+          assertionMessage: "Deployment uses image with disallowed SBOM components"
+          fields:
+            - path: spec.template.spec.containers[].image
+              scenario: negative
+          externalData:
+            providers:
+              - name: trivy-sbom-provider
+                errors:
+                  - - testns::registry.invalid.local/disallowed/app:latest
+                    - "disallowed SBOM components: [openssl@1.1.1 (rule: old-openssl)]"
+                system_error: ""
+                responses: {}
+          object:
+            base: admissionDeployment
+            merge:
+              metadata:
+                name: controller-disallowed-sbom
+              spec:
+                template:
+                  spec:
+                    containers:
+                      - image: registry.invalid.local/disallowed/app:latest
+                        name: app
+          exception: ""
+          exceptionRef: ""

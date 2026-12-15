@@ -1,0 +1,10 @@
+apiVersion: deckhouse.io/v1alpha1
+kind: ConstraintTestProfile
+metadata:
+  name: denied-sbom-components
+spec:
+  testDirectory: denied-sbom-components
+  suite:
+    expectedTestBlockNames:
+      - security-policy
+      - pss-controller-deployment

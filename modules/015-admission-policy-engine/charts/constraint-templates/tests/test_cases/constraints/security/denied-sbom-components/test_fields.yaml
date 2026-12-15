@@ -1,0 +1,16 @@
+apiVersion: deckhouse.io/v1alpha1
+kind: ConstraintTestFields
+metadata:
+  name: denied-sbom-components
+spec:
+  objectKind: Pod
+  objectKinds:
+    - Pod
+    - Deployment
+  objectFields:
+    - path: spec.containers[].image
+      level: container
+      description: Image reference checked against namespace DeniedSBOMComponent rules via external data provider
+      requiredScenarios: [positive, negative, initContainer, multiContainer, ephemeralContainer]
+  applicableTracks:
+    functional: true
