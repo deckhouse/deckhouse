@@ -33,6 +33,9 @@ var (
 	NetappStorageClassGVR             = storageClassGVR("netappstorageclasses")
 	HuaweiStorageClassGVR             = storageClassGVR("huaweistorageclasses")
 	HPEStorageClassGVR                = storageClassGVR("hpestorageclasses")
+	HitachiStorageClassGVR            = storageClassGVR("hitachistorageclasses")
+	MindUstorStorageClassGVR          = storageClassGVR("mindustorstorageclasses")
+	ElasticStorageClassGVR            = storageClassGVR("elasticstorageclasses")
 
 	d8StoragesListKindToGVR = apis.ListKindToGVR{
 		"LocalStorageClassList":              LocalStorageClassGVR,
@@ -45,6 +48,9 @@ var (
 		"NetappStorageClassList":             NetappStorageClassGVR,
 		"HuaweiStorageClassList":             HuaweiStorageClassGVR,
 		"HPEStorageClassList":                HPEStorageClassGVR,
+		"HitachiStorageClassList":            HitachiStorageClassGVR,
+		"MindUstorStorageClassList":          MindUstorStorageClassGVR,
+		"ElasticStorageClassList":            ElasticStorageClassGVR,
 	}
 )
 

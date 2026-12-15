@@ -481,11 +481,46 @@ spec:
   volumeBindingMode: Immediate
 `,
 		},
+		{
+			gvr: v1alpha1.HitachiStorageClassGVR,
+			resourceYAML: `
+apiVersion: storage.deckhouse.io/v1alpha1
+kind: HitachiStorageClass
+metadata:
+  name: hitachi-storage-class
+spec:
+  reclaimPolicy: Delete
+  volumeBindingMode: WaitForFirstConsumer
+`,
+		},
+		{
+			gvr: v1alpha1.MindUstorStorageClassGVR,
+			resourceYAML: `
+apiVersion: storage.deckhouse.io/v1alpha1
+kind: MindUstorStorageClass
+metadata:
+  name: mind-ustor-storage-class
+spec:
+  reclaimPolicy: Delete
+  volumeBindingMode: WaitForFirstConsumer
+`,
+		},
 	}
 
 	for _, sc := range deckhouseSC {
 		createdResources = append(createdResources, testAddDeckhouseStorageClass(t, ctx, kubeCl, sc.gvr, sc.resourceYAML))
 	}
+
+	// ElasticStorageClass is the only namespaced one.
+	createdResources = append(createdResources, testAddDynamicResource(t, kubeCl, v1alpha1.ElasticStorageClassGVR, `
+apiVersion: storage.deckhouse.io/v1alpha1
+kind: ElasticStorageClass
+metadata:
+  name: elastic-storage-class
+  namespace: d8-sds-elastic
+spec:
+  reclaimPolicy: Delete
+`))
 
 	deckhouseALB := []struct {
 		gvr          schema.GroupVersionResource
