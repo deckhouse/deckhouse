@@ -3,11 +3,8 @@ apiVersion: deckhouse.io/v1alpha1
 approved: false
 kind: DeckhouseRelease
 metadata:
-  annotations:
-    release.deckhouse.io/isUpdating: "false"
-    release.deckhouse.io/notified: "true"
   name: v1.31.0
-  resourceVersion: "1000"
+  resourceVersion: "999"
 spec:
   version: v1.31.0
 status:
@@ -82,7 +79,7 @@ spec:
     metadata: {}
     spec:
       containers:
-      - image: my.registry.com/deckhouse:v1.25.0
+      - image: my.registry.com/deckhouse:v1.31.0
         name: deckhouse
         resources: {}
 status: {}
