@@ -1129,6 +1129,7 @@
  - **[user-authn]** DexClient and DexAuthenticator can limit the providers users sign in through with spec.allowedProviders.
  - **[user-authn]** DexProvider of the LDAP type can follow nested groups (recursionGroupAttr) and take several attributes for the username (usernames).
  - **[user-authn]** Every device in UserAccount `status.sessions` and in the user-api device list shows when its session ends (`endsAt`).
+ - **[user-authn]** For OIDC and GitLab sign-ins, Dex warns if a client requests offline access and the offline session has no provider refresh token after sign-in. On clusters that support admission policies and bindings, Kubernetes warns when an OIDC DexProvider is created or updated with a nonempty scope list that omits offline_access.
  - **[user-authn]** Lock, password and 2FA resets, the new Logout operation and user deletion end the sessions of the user at once in Dex, DexAuthenticator, the Kubernetes API and Basic Authentication through LDAP, and cancel sign-ins in progress.
     Dex, DexAuthenticator, user-authn-controller, user-api and basic-auth-proxy pods restart. Tokens issued before the update keep working until the first revocation of their user, so nobody has to sign in again.
     A `Lock` of an external user through `spec.target` now ends the user's sessions.
@@ -1266,6 +1267,7 @@
  - **[admission-policy-engine]** Fixed CVE-2026-128085 in `go.opentelemetry.io/otel/sdk`, CVE-2026-128085 in `go.opentelemetry.io/otel/trace`, GO-2026-5932 in `golang.org/x/crypto` and CVE-2026-97044 and CVE-2026-97047 in `golang.org/x/net`.
  - **[admission-policy-engine]** Fixed CVE-2026-78659, CVE-2026-78660, CVE-2026-78663, CVE-2026-78669 and CVE-2026-97032 in `golang.org/x/net` and CVE-2026-56851 in `golang.org/x/text`.
  - **[admission-policy-engine]** Fixed CVE-2026-78661 and CVE-2026-97045 in `golang.org/x/net` of gatekeeper.
+ - **[admission-policy-engine]** Fixed CVE-2026-85280 in `github.com/go-openapi/swag/yamlutils` and CVE-2026-116591 in `github.com/klauspost/compress`.
  - **[admission-policy-engine]** Fixed CVEs in the `gatekeeper` and `ratify` images. [#23291](https://github.com/deckhouse/deckhouse/pull/23291)
  - **[admission-policy-engine]** Fixed D8AllowedSysctls ignoring a policy that sets only one of allowedUnsafeSysctls and forbiddenSysctls. [#21556](https://github.com/deckhouse/deckhouse/pull/21556)
     A SecurityPolicy that set only one of the two keys denied nothing at all.
@@ -1628,6 +1630,7 @@
  - **[deckhouse]** Fixed the `D8CloudProviderDVPMigrationPending` alert that kept firing after the migration resources were applied. [#23241](https://github.com/deckhouse/deckhouse/pull/23241)
  - **[deckhouse]** Fixes cluster bootstrap getting stuck when `capdvp-controller-manager` and the validation webhook cannot reach the API server and DNS before the CNI is ready. [#23340](https://github.com/deckhouse/deckhouse/pull/23340)
  - **[deckhouse]** Gate the package status summary on the workload health report [#22714](https://github.com/deckhouse/deckhouse/pull/22714)
+ - **[deckhouse]** Keep the CNI configuration source priority annotation on Secret kube-system/d8-cni-configuration owned by the deckhouse-hook field manager, so nelm no longer prunes it on cloud-provider converges
  - **[deckhouse]** Module and Application status conditions now re-sync periodically, so a stale Scaled condition is repaired automatically instead of persisting until the workload changes. [#23165](https://github.com/deckhouse/deckhouse/pull/23165)
  - **[deckhouse]** Objects labeled `heritage: deckhouse` can no longer be modified by attaching changes to the pod template restart annotation or to a ModuleSource scan interval change. [#22257](https://github.com/deckhouse/deckhouse/pull/22257)
  - **[deckhouse]** Prevent NELM resource monitor reflector retries and handle resource namespaces correctly. [#22086](https://github.com/deckhouse/deckhouse/pull/22086)
@@ -1848,6 +1851,7 @@
  - **[multitenancy-manager]** During a rollout, the controller waits up to 10 minutes for the pods of the previous revision to stop before it reconciles, so that two controller versions do not write the Helm releases of projects at the same time. After 10 minutes the controllers start anyway, and the new `MultitenancyManagerPreviousRevisionStillRunning` alert fires while pods of two revisions keep running.
  - **[multitenancy-manager]** Fixed CVE-2026-116585, CVE-2026-116586 and CVE-2026-116587 in `github.com/go-jose/go-jose/v4`, CVE-2026-63209 in `github.com/klauspost/compress` and CVE-2026-78661 and CVE-2026-97045 in `golang.org/x/net`.
  - **[multitenancy-manager]** Fixed CVE-2026-78659, CVE-2026-78660, CVE-2026-78663, CVE-2026-78669 and CVE-2026-97032 in `golang.org/x/net`.
+ - **[multitenancy-manager]** Fixed CVE-2026-85280 in `github.com/go-openapi/swag/yamlutils` and CVE-2026-116591 in `github.com/klauspost/compress`.
  - **[multitenancy-manager]** Fixed CVE-2026-97044 and CVE-2026-97047 in `golang.org/x/net`.
  - **[multitenancy-manager]** Fixed a vulnerability in the `multitenancy-manager` image.
  - **[multitenancy-manager]** Fixed vulnerabilities in the `multitenancy-manager` image. [#23285](https://github.com/deckhouse/deckhouse/pull/23285)
@@ -1934,6 +1938,7 @@
     `d8_node_draining` metric lost its `message` label, the error is read from the node.
  - **[node-manager]** A new kubernetes-api-proxy image now takes effect on containerd nodes when Deckhouse is updated, without a node reboot.
  - **[node-manager]** A node-manager release no longer waits for every capi-controller-manager replica on a bootstrapped cluster; new alerts report missing replicas.
+ - **[node-manager]** Allow cluster-autoscaler to list and watch StaticMachineTemplates for CAPI scale-from-zero.
  - **[node-manager]** An interrupted bootstrap of a static node is completed on the next attempt instead of being refused. [#22944](https://github.com/deckhouse/deckhouse/pull/22944)
  - **[node-manager]** Annotate CAPI MachineDeployments with CPU/memory capacity for scale-from-zero [#21820](https://github.com/deckhouse/deckhouse/pull/21820)
  - **[node-manager]** Approve only kubelet-serving CSRs in the kubelet_csr_approver hook. [#22901](https://github.com/deckhouse/deckhouse/pull/22901)
@@ -2226,7 +2231,9 @@
     `kubectl get dexclient,dexauthenticator -A -o json | jq -r '.items[] | select(.metadata.annotations | to_entries[]? | select(.key | endswith("deckhouse.io/allow-access-to-kubernetes")) | .value | ascii_downcase | IN("1","t","true") | not) | "\(.kind)/\(.metadata.namespace)/\(.metadata.name)"'`
     and, for every object listed, either set the annotation to "true" if it genuinely needs
     Kubernetes API access, or remove the annotation to confirm it does not.
+ - **[user-authn]** DexProviderCheck accepts corporate `.local` names and private IP addresses when checking sign-in URLs.
  - **[user-authn]** Drop the dead per-DexAuthenticator redirect URI from the privileged kubernetes OAuth2 client. [#22216](https://github.com/deckhouse/deckhouse/pull/22216)
+ - **[user-authn]** Each DexAuthenticator replica temporarily skips retries for refresh tokens it has recorded after a permanent error from Dex. The retry delay is one cookie refresh interval, capped at 24 hours.
  - **[user-authn]** Fix Dex token refresh with upstream providers that rotate refresh tokens (GitLab), which logged users out every `idTokenTTL`. [#21615](https://github.com/deckhouse/deckhouse/pull/21615)
  - **[user-authn]** Fixed CVE-2026-116585, CVE-2026-116586 and CVE-2026-116587 in `github.com/go-jose/go-jose/v4` and CVE-2026-78661 and CVE-2026-97045 in `golang.org/x/net`.
  - **[user-authn]** Fixed CVE-2026-128085 in `go.opentelemetry.io/otel/trace` and CVE-2026-97044 and CVE-2026-97047 in `golang.org/x/net`.
@@ -2380,10 +2387,12 @@
  - **[user-authz]** Creating ModuleConfig user-authz without enableMultiTenancy no longer fails with an internal webhook error.
  - **[user-authz]** Fix multitenancy check hooks [#22158](https://github.com/deckhouse/deckhouse/pull/22158)
  - **[user-authz]** Fix multitenancy validatiing webhook to read effective enableMultiTenancy from the Module `v1alpha2` CR [#21936](https://github.com/deckhouse/deckhouse/pull/21936)
+ - **[user-authz]** Fixed CVE-2026-116591 in `github.com/klauspost/compress`.
  - **[user-authz]** Fixed CVE-2026-128085 in `go.opentelemetry.io/otel/sdk`, CVE-2026-128085 in `go.opentelemetry.io/otel/trace` and CVE-2026-97044 and CVE-2026-97047 in `golang.org/x/net`.
  - **[user-authz]** Fixed CVE-2026-63209 in `github.com/klauspost/compress` and CVE-2026-78661 and CVE-2026-97045 in `golang.org/x/net`.
  - **[user-authz]** Fixed CVE-2026-78659, CVE-2026-78660, CVE-2026-78663, CVE-2026-78669 and CVE-2026-97032 in `golang.org/x/net` and CVE-2026-56851 in `golang.org/x/text`.
  - **[user-authz]** Fixed CVEs in the `permission-browser-apiserver` image. [#23287](https://github.com/deckhouse/deckhouse/pull/23287)
+ - **[user-authz]** Fixed a webhook reload failure when the `User`, `Group`, `ClusterProjectRoleBinding`, or `ProjectRoleBinding` API was unavailable.
  - **[user-authz]** Grant custom ClusterRoles (annotated with `user-authz.deckhouse.io/access-level`) through one aggregated ClusterRole per access level, so the number of bindings per ClusterAuthorizationRule/AuthorizationRule no longer depends on the number of such roles. [#22824](https://github.com/deckhouse/deckhouse/pull/22824)
     During the first `user-authz` release after the update the per-role bindings are protected from the release engine, the aggregated ones are created, and the per-role bindings are deleted right after the release. Permissions granted through annotated ClusterRoles stay in place throughout.
     The `user-authz.deckhouse.io/access-level` label is now set automatically on annotated ClusterRoles.
@@ -2616,6 +2625,10 @@
 ## Fixed vulnerabilities
 
 ```yaml
+common:
+  debugContainer:
+  - CVE-2026-116591
+  - CVE-2026-85280
 deckhouse:
   webhookHandler:
   - CVE-2026-128085
@@ -2631,6 +2644,75 @@ documentation:
   - CVE-2026-97049
   - CVE-2026-97050
   - CVE-2026-97053
+istio:
+  cniV1x25x2:
+  - CVE-2026-85280
+  - CVE-2026-97044
+  - CVE-2026-97047
+  cniV1x27x9:
+  - CVE-2026-85280
+  - CVE-2026-97044
+  - CVE-2026-97047
+  cniV1x29x6:
+  - CVE-2026-85280
+  - CVE-2026-97044
+  - CVE-2026-97047
+  configAnalyzerV1x25x2:
+  - CVE-2026-116591
+  - CVE-2026-85280
+  - CVE-2026-97044
+  - CVE-2026-97047
+  configAnalyzerV1x27x9:
+  - CVE-2026-116591
+  - CVE-2026-85280
+  - CVE-2026-97044
+  - CVE-2026-97047
+  configAnalyzerV1x29x6:
+  - CVE-2026-116591
+  - CVE-2026-85280
+  - CVE-2026-97044
+  - CVE-2026-97047
+  kialiV1x25x2:
+  - CVE-2026-97044
+  - CVE-2026-97047
+  kialiV1x27x9:
+  - CVE-2026-97044
+  - CVE-2026-97047
+  operatorV1x25x2:
+  - CVE-2026-116591
+  - CVE-2026-97044
+  - CVE-2026-97047
+  pilotV1x25x2:
+  - CVE-2026-116591
+  - CVE-2026-85280
+  - CVE-2026-97044
+  - CVE-2026-97047
+  pilotV1x27x9:
+  - CVE-2026-116591
+  - CVE-2026-85280
+  - CVE-2026-97044
+  - CVE-2026-97047
+  pilotV1x29x6:
+  - CVE-2026-116591
+  - CVE-2026-85280
+  - CVE-2026-97044
+  - CVE-2026-97047
+  proxyv2V1x25x2:
+  - CVE-2026-116591
+  - CVE-2026-97044
+  - CVE-2026-97047
+  proxyv2V1x27x9:
+  - CVE-2026-116591
+  - CVE-2026-97044
+  - CVE-2026-97047
+  proxyv2V1x29x6:
+  - CVE-2026-116591
+  - CVE-2026-97044
+  - CVE-2026-97047
+  waypointController:
+  - CVE-2026-85280
+  - CVE-2026-97044
+  - CVE-2026-97047
 nodeManager:
   clusterAutoscaler133:
   - CVE-2026-128085
