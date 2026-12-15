@@ -25,6 +25,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	ctrl "sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -119,4 +120,70 @@ func TestWithoutEitherItStillFails(t *testing.T) {
 
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "deckhouse registry secret")
+}
+
+func TestCacheTransform(t *testing.T) {
+	managedFields := []metav1.ManagedFieldsEntry{{Manager: "helm"}}
+	secret := func(namespace, name string) *corev1.Secret {
+		return &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace:     namespace,
+				Name:          name,
+				Labels:        map[string]string{"owner": "helm"},
+				Annotations:   map[string]string{"meta.helm.sh/release-name": "release"},
+				ManagedFields: managedFields,
+			},
+			Data:       map[string][]byte{"release": []byte("payload")},
+			StringData: map[string]string{"release": "payload"},
+		}
+	}
+
+	tests := []struct {
+		name        string
+		secret      *corev1.Secret
+		keepContent bool
+	}{
+		{name: "deckhouse-registry", secret: secret("d8-system", deckhouseRegistrySecretName), keepContent: true},
+		{name: "registry-bashible-config", secret: secret("d8-system", bashibleConfigSecretName), keepContent: true},
+		{name: "helm release", secret: secret("d8-system", "sh.helm.release.v1.node-manager.v1")},
+		{name: "same name in another namespace", secret: secret("kube-system", deckhouseRegistrySecretName)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			obj, err := CacheTransform(tt.secret)
+			require.NoError(t, err)
+
+			got := obj.(*corev1.Secret)
+			require.Nil(t, got.ManagedFields)
+			require.Equal(t, map[string]string{"owner": "helm"}, got.Labels)
+
+			if tt.keepContent {
+				require.Equal(t, map[string][]byte{"release": []byte("payload")}, got.Data)
+				require.Equal(t, map[string]string{"release": "payload"}, got.StringData)
+				require.Equal(t, map[string]string{"meta.helm.sh/release-name": "release"}, got.Annotations)
+
+				return
+			}
+
+			require.Nil(t, got.Data)
+			require.Nil(t, got.StringData)
+			require.Nil(t, got.Annotations)
+		})
+	}
+
+	t.Run("RegistryUpstream keeps everything but managedFields", func(t *testing.T) {
+		upstream := newUpstreamObject()
+		upstream.SetName("mirror")
+		upstream.SetManagedFields(managedFields)
+		upstream.Object["spec"] = map[string]any{"match": "docker.io"}
+		upstream.Object["status"] = map[string]any{"accepted": true}
+
+		obj, err := CacheTransform(upstream)
+		require.NoError(t, err)
+
+		got := obj.(*unstructured.Unstructured)
+		require.Nil(t, got.GetManagedFields())
+		require.Equal(t, map[string]any{"match": "docker.io"}, got.Object["spec"])
+		require.Equal(t, map[string]any{"accepted": true}, got.Object["status"])
+	})
 }

@@ -69,7 +69,8 @@ func init() {
 
 // ExtraConfig holds custom apiserver config
 type ExtraConfig struct { // Place you custom config here.
-	CtrlManager ctrl.Manager
+	CtrlManager  ctrl.Manager
+	DebugContext bool
 }
 
 // Config defines the config for the apiserver
@@ -147,11 +148,11 @@ func (c completedConfig) New() (*BashibleServer, error) {
 
 	cachesManager := bashibleregistry.NewCachesManager()
 	secretUpdater := checksumSecretUpdater{client: kubeClient}
-	bashibleContext := template.NewContext(ctx, stepsStorage, kubeClient, resyncTimeout, secretUpdater, cachesManager, s.CtrlManager)
+	bashibleContext := template.NewContext(ctx, stepsStorage, kubeClient, resyncTimeout, secretUpdater, cachesManager, s.CtrlManager, c.ExtraConfig.DebugContext)
 
 	// Template-based REST API
 	apiGroupInfo := genericapiserver.NewDefaultAPIGroupInfo(bashible.GroupName, Scheme, metav1.ParameterCodec, Codecs)
-	apiGroupInfo.VersionedResourcesStorageMap["v1alpha1"] = bashibleregistry.GetStorage(templatesRootDir, bashibleContext, stepsStorage, cachesManager)
+	apiGroupInfo.VersionedResourcesStorageMap["v1alpha1"] = bashibleregistry.GetStorage(templatesRootDir, bashibleContext, cachesManager)
 
 	if err := s.GenericAPIServer.InstallAPIGroup(&apiGroupInfo); err != nil {
 		return nil, err

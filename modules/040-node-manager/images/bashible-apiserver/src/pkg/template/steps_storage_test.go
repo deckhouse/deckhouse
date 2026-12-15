@@ -17,9 +17,11 @@ limitations under the License.
 package template
 
 import (
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func TestRenderSystemScriptsWithCloudProviderSecret(t *testing.T) {
@@ -113,4 +115,77 @@ func TestRenderSystemScriptsWithCloudProviderSecret(t *testing.T) {
 			)
 		})
 	}
+}
+
+func TestRenderSystemScriptsIsolatesCloudProviderSecretContext(t *testing.T) {
+	storage := &StepsStorage{
+		systemScripts: map[string]map[string][]byte{
+			"all:": {
+				"001_common_a.sh.tpl": []byte(`{{ .value }}-{{ default "clean" .leaked }}`),
+				"002_common_b.sh.tpl": []byte(`{{ .value }}-{{ default "clean" .leaked }}`),
+			},
+		},
+		cloudProviderStepSecrets: map[string]cloudProviderStepsSecret{
+			"aws-steps": {
+				provider: "aws",
+				data: map[string][]byte{
+					"000_mutator.sh.tpl": []byte(`{{- $_ := set . "value" "mutated" -}}{{- $_ := set . "leaked" "yes" -}}{{ .value }}`),
+				},
+			},
+		},
+	}
+
+	templateContext := map[string]any{"value": "original"}
+
+	steps, err := storage.renderSystemScripts("all", "aws", templateContext)
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{
+		"000_mutator.sh":  "mutated",
+		"001_common_a.sh": "original-clean",
+		"002_common_b.sh": "original-clean",
+	}, steps)
+	require.Equal(t, map[string]any{"value": "original"}, templateContext)
+}
+
+func TestNodeGroupConfigurationsConcurrentAccess(t *testing.T) {
+	storage := &StepsStorage{
+		systemScripts: map[string]map[string][]byte{
+			"all:": {
+				"001_common.sh.tpl": []byte("common"),
+			},
+		},
+		nodeGroupConfigurations:  make(map[string][]*nodeConfigurationScript),
+		cloudProviderStepSecrets: make(map[string]cloudProviderStepsSecret),
+	}
+
+	nc := &NodeGroupConfiguration{
+		ObjectMeta: metav1.ObjectMeta{Name: "custom.sh"},
+		Spec: NodeGroupConfigurationSpec{
+			Content:    "echo ok",
+			Weight:     50,
+			NodeGroups: []string{"worker"},
+			Bundles:    []string{"*"},
+		},
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+
+	go func() {
+		defer wg.Done()
+		for range 100 {
+			storage.AddNodeGroupConfiguration(nc)
+			storage.RemoveNodeGroupConfiguration(nc)
+		}
+	}()
+
+	go func() {
+		defer wg.Done()
+		for range 100 {
+			_, err := storage.Render("all", "", map[string]any{}, "worker")
+			require.NoError(t, err)
+		}
+	}()
+
+	wg.Wait()
 }

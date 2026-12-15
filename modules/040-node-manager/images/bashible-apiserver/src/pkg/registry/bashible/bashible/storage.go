@@ -92,7 +92,11 @@ func (s Storage) Render(name string) (runtime.Object, error) {
 	obj.Data[r.FileName] = r.Content.String()
 	obj.Data[cleanup.FileName] = cleanup.Content.String()
 
-	util.SetConfigurationChecksumAnnotation(s.bashibleContext, ngName, &obj.ObjectMeta)
+	if checksum, ok := data["configurationChecksum"].(string); ok && checksum != "" {
+		obj.ObjectMeta.Annotations = map[string]string{util.ConfigurationChecksumAnnotation: checksum}
+	} else {
+		util.SetConfigurationChecksumAnnotation(s.bashibleContext, ngName, &obj.ObjectMeta)
+	}
 
 	return &obj, nil
 }

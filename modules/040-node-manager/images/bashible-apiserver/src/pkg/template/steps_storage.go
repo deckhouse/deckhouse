@@ -25,15 +25,13 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/mitchellh/copystructure"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/klog/v2"
 )
-
-// NameMapper maps the name of resource to the secretKey of a template
-type NameMapper func(name string) (string, error)
 
 // StepsStorage is the storage if bashible steps for a particular steps target
 type StepsStorage struct {
@@ -88,22 +86,27 @@ func (s *StepsStorage) Render(target, provider string, templateContext map[strin
 	}
 
 	if len(ng) > 0 {
-		userConfigurations, err := s.renderNodeGroupConfigurations(ng[0], templateContext)
-		if err != nil {
-			klog.Errorf("Render user NodeGroupConfigurations failed: %s", err)
-			return steps, nil
-		}
-
-		for k, v := range userConfigurations {
-			if _, ok := steps[k]; ok {
-				klog.Errorf("NodeGroupConfigurations conflicts with system script: %s", k)
-				continue
-			}
-			steps[k] = v
-		}
+		s.addNodeGroupConfigurations(steps, s.snapshotNodeGroupConfigurations(ng[0]), templateContext)
 	}
 
 	return steps, nil
+}
+
+func (s *StepsStorage) addNodeGroupConfigurations(steps map[string]string, configurations []*nodeConfigurationScript, templateContext map[string]any) {
+	userConfigurations, err := renderNodeGroupConfigurations(configurations, templateContext)
+	if err != nil {
+		klog.Errorf("Render user NodeGroupConfigurations failed: %s", err)
+		return
+	}
+
+	for k, v := range userConfigurations {
+		if _, ok := steps[k]; ok {
+			klog.Errorf("NodeGroupConfigurations conflicts with system script: %s", k)
+			continue
+		}
+
+		steps[k] = v
+	}
 }
 
 func (s *StepsStorage) OnNodeGroupConfigurationsChanged() chan struct{} {
@@ -127,6 +130,7 @@ func (s *StepsStorage) subscribeOnCRD(ctx context.Context, ngConfigFactory dynam
 
 	informer := ginformer.Informer()
 	_ = informer.SetWatchErrorHandler(cache.DefaultWatchErrorHandler)
+	_ = informer.SetTransform(dropManagedFields)
 
 	_, _ = informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc: func(obj interface{}) {
@@ -159,6 +163,11 @@ func (s *StepsStorage) subscribeOnCRD(ctx context.Context, ngConfigFactory dynam
 }
 
 func (s *StepsStorage) renderSystemScripts(target, provider string, templateContext map[string]interface{}) (map[string]string, error) {
+	steps, _, err := s.renderSystemScriptsWithProviderTemplates(target, provider, templateContext)
+	return steps, err
+}
+
+func (s *StepsStorage) renderSystemScriptsWithProviderTemplates(target, provider string, templateContext map[string]any) (map[string]string, map[string][]byte, error) {
 	var (
 		providerTemplates      map[string][]byte
 		hasProviderStepsSecret bool
@@ -168,7 +177,7 @@ func (s *StepsStorage) renderSystemScripts(target, provider string, templateCont
 	if target == "all" {
 		providerTemplates, hasProviderStepsSecret, err = s.cloudProviderStepsFor(provider)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 
@@ -188,7 +197,7 @@ func (s *StepsStorage) renderSystemScripts(target, provider string, templateCont
 	if !ok {
 		templates, err = s.loadTemplates(target, filesystemProvider)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 
@@ -208,16 +217,42 @@ func (s *StepsStorage) renderSystemScripts(target, provider string, templateCont
 		templates = combinedTemplates
 	}
 
-	steps := make(map[string]string)
+	data, err := copystructure.Copy(templateContext)
+	if err != nil {
+		return nil, nil, fmt.Errorf("copy template context: %w", err)
+	}
+
+	sharedData := data.(map[string]any)
+	sharedData["Files"] = Files{}
+
+	steps := make(map[string]string, len(templates))
 	for name, content := range templates {
-		step, err := RenderTemplate(name, content, templateContext)
+		var step *RenderedTemplate
+		if _, fromSecret := providerTemplates[name]; fromSecret {
+			step, err = RenderTemplate(name, content, templateContext)
+		} else {
+			step, err = renderSharedTemplate(name, content, sharedData)
+		}
 		if err != nil {
-			return nil, fmt.Errorf("cannot render template %q: %v", name, err)
+			return nil, nil, fmt.Errorf("cannot render template %q: %v", name, err)
 		}
 		steps[step.FileName] = step.Content.String()
 	}
 
-	return steps, nil
+	return steps, providerTemplates, nil
+}
+
+func renderCloudProviderSteps(steps map[string]string, providerTemplates map[string][]byte, templateContext map[string]any) error {
+	for name, content := range providerTemplates {
+		step, err := RenderTemplate(name, content, templateContext)
+		if err != nil {
+			return fmt.Errorf("cannot render template %q: %v", name, err)
+		}
+
+		steps[step.FileName] = step.Content.String()
+	}
+
+	return nil
 }
 
 func (s *StepsStorage) loadTemplates(target, provider string) (map[string][]byte, error) {
@@ -335,7 +370,23 @@ func (s *StepsStorage) RemoveNodeGroupConfiguration(nc *NodeGroupConfiguration) 
 	}
 }
 
-func (s *StepsStorage) renderNodeGroupConfigurations(ng string, templateContext map[string]interface{}) (map[string]string, error) {
+func (s *StepsStorage) snapshotNodeGroupConfigurations(ng string) []*nodeConfigurationScript {
+	keyNg := fmt.Sprintf("*:%s", ng)
+	wildcard := "*:*"
+
+	s.m.RLock()
+	defer s.m.RUnlock()
+
+	ngConfigs := s.nodeGroupConfigurations[keyNg]
+	wildcardConfigs := s.nodeGroupConfigurations[wildcard]
+	configurations := make([]*nodeConfigurationScript, 0, len(ngConfigs)+len(wildcardConfigs))
+	configurations = append(configurations, ngConfigs...)
+	configurations = append(configurations, wildcardConfigs...)
+
+	return configurations
+}
+
+func renderNodeGroupConfigurations(configurations []*nodeConfigurationScript, templateContext map[string]any) (map[string]string, error) {
 	const autoGenHeader = `
 ### Auto-generated NGC header start ###
 case $(bb-is-bundle) in
@@ -344,16 +395,6 @@ case $(bb-is-bundle) in
 esac
 ### Auto-generated NGC header end ###
 `
-
-	keyNg := fmt.Sprintf("*:%s", ng)
-	wildcard := "*:*"
-	configurations := make([]*nodeConfigurationScript, 0, len(s.nodeGroupConfigurations[keyNg])+len(s.nodeGroupConfigurations[wildcard]))
-
-	s.m.RLock()
-	configurations = append(configurations, s.nodeGroupConfigurations[keyNg]...)
-
-	configurations = append(configurations, s.nodeGroupConfigurations[wildcard]...)
-	s.m.RUnlock()
 
 	steps := make(map[string]string, len(configurations))
 	for _, sc := range configurations {

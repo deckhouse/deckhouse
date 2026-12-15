@@ -28,11 +28,14 @@ type RenderedTemplate struct {
 
 // RenderTemplate renders the template using the wrapper knowing the template name, its body and the template data to fill in.
 func RenderTemplate(name string, content []byte, data map[string]interface{}) (*RenderedTemplate, error) {
-	e := Engine{
-		Name: name,
-		Data: data,
-	}
+	return renderTemplate(Engine{Name: name, Data: data}, content)
+}
 
+func renderSharedTemplate(name string, content []byte, data map[string]any) (*RenderedTemplate, error) {
+	return renderTemplate(Engine{Name: name, Data: data, sharedData: true}, content)
+}
+
+func renderTemplate(e Engine, content []byte) (*RenderedTemplate, error) {
 	out, err := e.Render(content)
 	if err != nil {
 		return nil, err
@@ -40,7 +43,7 @@ func RenderTemplate(name string, content []byte, data map[string]interface{}) (*
 
 	rendered := &RenderedTemplate{
 		Content:  out,
-		FileName: strings.TrimSuffix(name, ".tpl"),
+		FileName: strings.TrimSuffix(e.Name, ".tpl"),
 	}
 
 	return rendered, nil

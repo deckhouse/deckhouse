@@ -46,6 +46,10 @@ objects returned by the apiserver contain a map where keys are script file names
 
 `metadata.creationTimestamp` is generated in the request time.
 
+To see the built context, set `BASHIBLE_APISERVER_DEBUG_CONTEXT=true` on the container. Every context update then
+writes it to `/tmp/context.yaml`, and checksum errors go to `/tmp/context.error`. The context holds the
+`apiserverProxyCerts` private key, so turn this off when you are done.
+
 ## Motivation
 
 The number of combinations of bashible steps is the product of four factors:

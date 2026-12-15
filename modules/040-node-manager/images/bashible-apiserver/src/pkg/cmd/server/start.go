@@ -22,14 +22,19 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/sync/errgroup"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/fields"
 	utilerrors "k8s.io/apimachinery/pkg/util/errors"
 	"k8s.io/apiserver/pkg/endpoints/openapi"
 	genericapiserver "k8s.io/apiserver/pkg/server"
 	genericoptions "k8s.io/apiserver/pkg/server/options"
 	utilfeature "k8s.io/apiserver/pkg/util/feature"
+	appsinformers "k8s.io/client-go/informers/apps/v1"
+	"k8s.io/client-go/kubernetes"
 
 	"bashible-apiserver/pkg/apis/bashible/v1alpha1"
 	"bashible-apiserver/pkg/apiserver"
@@ -37,6 +42,12 @@ import (
 	bashibleopenapi "bashible-apiserver/pkg/generated/openapi"
 	"bashible-apiserver/pkg/requestlog"
 	"bashible-apiserver/pkg/util/retry"
+)
+
+const (
+	deckhouseNamespace  = "d8-system"
+	deckhouseDeployment = "deckhouse"
+	debugContextEnv     = "BASHIBLE_APISERVER_DEBUG_CONTEXT"
 )
 
 // BashibleServerOptions contains state for master/api server
@@ -58,6 +69,7 @@ func NewBashibleServerOptions(out, errOut io.Writer) *BashibleServerOptions {
 		StdErr: errOut,
 	}
 	o.RecommendedOptions.Etcd = nil
+	o.RecommendedOptions.Admission = nil
 	o.RecommendedOptions.Features.EnableProfiling = true
 
 	return o
@@ -120,14 +132,6 @@ func (o *BashibleServerOptions) Config(stopCh <-chan struct{}) (*apiserver.Confi
 		openapi.NewDefinitionNamer(apiserver.Scheme))
 	serverConfig.OpenAPIV3Config.Info.Title = "Bashible"
 	serverConfig.OpenAPIV3Config.Info.Version = "0.1"
-	if err := retry.DoWithRetry(context.Background(), "apply recommended options (authn/authz)", retry.DefaultKubeAPIRetryBackoff, func(ctx context.Context) (bool, error) {
-		if err := o.RecommendedOptions.ApplyTo(serverConfig); err != nil {
-			return false, err
-		}
-		return true, nil
-	}); err != nil {
-		return nil, err
-	}
 
 	serverConfig.OpenAPIConfig = genericapiserver.DefaultOpenAPIConfig(
 		bashibleopenapi.GetOpenAPIDefinitions,
@@ -143,8 +147,16 @@ func (o *BashibleServerOptions) Config(stopCh <-chan struct{}) (*apiserver.Confi
 		return nil, err
 	}
 
-	deployInformer := serverConfig.SharedInformerFactory.Apps().V1().Deployments().Informer()
-	deployHealthChecker, err := readyz.NewDeploymentReadinessCheck(stopCh, deployInformer, "d8-system", "deckhouse")
+	kubeClient, err := kubernetes.NewForConfig(serverConfig.ClientConfig)
+	if err != nil {
+		return nil, fmt.Errorf("error creating kubernetes client: %w", err)
+	}
+
+	deployInformer := appsinformers.NewFilteredDeploymentInformer(kubeClient, deckhouseNamespace, 0, nil, func(opts *metav1.ListOptions) {
+		opts.FieldSelector = fields.OneTermEqualSelector("metadata.name", deckhouseDeployment).String()
+	})
+
+	deployHealthChecker, err := readyz.NewDeploymentReadinessCheck(stopCh, deployInformer, deckhouseNamespace, deckhouseDeployment)
 	if err != nil {
 		return nil, fmt.Errorf("readyz.NewDeploymentReadinessCheck: %w", err)
 	}
@@ -158,7 +170,8 @@ func (o *BashibleServerOptions) Config(stopCh <-chan struct{}) (*apiserver.Confi
 	config := &apiserver.Config{
 		GenericConfig: serverConfig,
 		ExtraConfig: apiserver.ExtraConfig{
-			CtrlManager: ctrlManager,
+			CtrlManager:  ctrlManager,
+			DebugContext: os.Getenv(debugContextEnv) == "true",
 		},
 	}
 	return config, nil

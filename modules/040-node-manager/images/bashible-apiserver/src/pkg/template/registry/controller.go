@@ -23,6 +23,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/klog/v2"
@@ -61,14 +62,7 @@ func (sc *StateController) SetupWithManager(ctx context.Context, ctrlManager ctr
 	sc.client = ctrlManager.GetClient()
 	sc.dataCh = make(chan HashedRegistryData)
 
-	secretsPredicate := predicate.NewPredicateFuncs(func(obj client.Object) bool {
-		if obj.GetNamespace() != sc.namespace {
-			return false
-		}
-		name := obj.GetName()
-		return name == deckhouseRegistrySecretName ||
-			name == bashibleConfigSecretName
-	})
+	secretsPredicate := predicate.NewPredicateFuncs(isRegistrySecret)
 
 	klog.Infof("Setting up controller %q with manager", sc.controllerName)
 
@@ -87,6 +81,33 @@ func (sc *StateController) SetupWithManager(ctx context.Context, ctrlManager ctr
 		klog.Fatalf("cannot build %q controller: %v", sc.controllerName, err)
 	}
 	return sc.dataCh
+}
+
+func isRegistrySecret(obj client.Object) bool {
+	if obj.GetNamespace() != namespace {
+		return false
+	}
+
+	name := obj.GetName()
+
+	return name == deckhouseRegistrySecretName ||
+		name == bashibleConfigSecretName
+}
+
+// The cache watches every Secret of d8-system, Helm releases included: a field selector takes one
+// name, and no label set on every path that writes the two Secrets read here sets them apart.
+func CacheTransform(obj any) (any, error) {
+	if object, ok := obj.(metav1.Object); ok {
+		object.SetManagedFields(nil)
+	}
+
+	if secret, ok := obj.(*corev1.Secret); ok && !isRegistrySecret(secret) {
+		secret.Annotations = nil
+		secret.Data = nil
+		secret.StringData = nil
+	}
+
+	return obj, nil
 }
 
 func (sc *StateController) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {

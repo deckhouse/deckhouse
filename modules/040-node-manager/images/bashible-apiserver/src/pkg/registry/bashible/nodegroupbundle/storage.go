@@ -19,6 +19,7 @@ package nodegroupbundle
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -30,23 +31,19 @@ import (
 )
 
 // NewStorage returns a RESTStorage object that will work against API services.
-func NewStorage(rootDir string, stepsStorage *template.StepsStorage, bashibleContext template.Context) (*StorageWithK8sBundles, error) {
-	ngRenderer := template.NewStepsRenderer(stepsStorage, bashibleContext, rootDir, "all", template.GetNodegroupContextKey)
-
+func NewStorage(bashibleContext template.Context) (*StorageWithK8sBundles, error) {
 	return &StorageWithK8sBundles{
-		ngRenderer:      ngRenderer,
 		bashibleContext: bashibleContext,
 	}, nil
 }
 
 type StorageWithK8sBundles struct {
-	ngRenderer      *template.StepsRenderer
 	bashibleContext template.Context
 }
 
 // Render renders single script content by ng name.
 func (s StorageWithK8sBundles) Render(ng string) (runtime.Object, error) {
-	ngBundleData, err := s.ngRenderer.Render(ng)
+	ngBundleData, checksum, err := s.bashibleContext.GetNodeGroupBundle(ng)
 	if err != nil {
 		var cnf *template.ContextNotFoundError
 		if errors.As(err, &cnf) {
@@ -58,9 +55,11 @@ func (s StorageWithK8sBundles) Render(ng string) (runtime.Object, error) {
 	obj := bashible.NodeGroupBundle{}
 	obj.ObjectMeta.Name = ng
 	obj.ObjectMeta.CreationTimestamp = metav1.NewTime(time.Now())
-	obj.Data = ngBundleData
+	obj.Data = maps.Clone(ngBundleData)
 
-	util.SetConfigurationChecksumAnnotation(s.bashibleContext, ng, &obj.ObjectMeta)
+	if checksum != "" {
+		obj.ObjectMeta.Annotations = map[string]string{util.ConfigurationChecksumAnnotation: checksum}
+	}
 
 	return &obj, nil
 }

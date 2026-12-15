@@ -17,10 +17,15 @@ limitations under the License.
 package nodegroupbundle
 
 import (
+	"errors"
 	"testing"
 
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
+
+	"bashible-apiserver/pkg/apis/bashible"
+	"bashible-apiserver/pkg/template"
+	"bashible-apiserver/pkg/util"
 )
 
 func TestNodegroupbundle(t *testing.T) {
@@ -28,41 +33,101 @@ func TestNodegroupbundle(t *testing.T) {
 	RunSpecs(t, "Nodegroupbundle Suite")
 }
 
-type testStorageParams struct {
-	k8sVer string
-}
+var _ = Describe("Module :: node-manager :: bashible-apiserver :: nodegroupbundle storage", func() {
+	It("returns a cloned pre-rendered bundle with checksum annotation", func() {
+		sourceBundle := map[string]string{
+			"000_common.sh": "echo common",
+			"050_custom.sh": "echo custom",
+		}
+		ctx := &testTemplateContext{
+			bundle:   sourceBundle,
+			checksum: "abc123",
+		}
 
-type testStorageFixture struct {
-	storage *StorageWithK8sBundles
-}
+		storage, err := NewStorage(ctx)
+		Expect(err).To(BeNil())
 
-func setupTestStorage(p *testStorageParams) *testStorageFixture {
-	ctx := &testTemplateContext{
-		returnedVal: map[string]interface{}{
-			"kubernetesVersion": p.k8sVer,
-		},
-	}
+		obj, err := storage.Render("worker")
+		Expect(err).To(BeNil())
 
-	storage, err := NewStorage("", nil, ctx)
-	Expect(err).To(BeNil())
+		ngBundle, ok := obj.(*bashible.NodeGroupBundle)
+		Expect(ok).To(BeTrue())
+		Expect(ngBundle.Name).To(Equal("worker"))
+		Expect(ngBundle.CreationTimestamp.IsZero()).To(BeFalse())
+		Expect(ngBundle.Annotations).To(Equal(map[string]string{
+			util.ConfigurationChecksumAnnotation: "abc123",
+		}))
+		Expect(ngBundle.Data).To(Equal(sourceBundle))
 
-	return &testStorageFixture{
-		storage: storage,
-	}
-}
+		ngBundle.Data["000_common.sh"] = "mutated"
+		ngBundle.Data["999_extra.sh"] = "extra"
+
+		Expect(sourceBundle).To(Equal(map[string]string{
+			"000_common.sh": "echo common",
+			"050_custom.sh": "echo custom",
+		}))
+	})
+
+	It("omits checksum annotation when checksum is empty", func() {
+		ctx := &testTemplateContext{
+			bundle: map[string]string{"000_common.sh": "echo common"},
+		}
+
+		storage, err := NewStorage(ctx)
+		Expect(err).To(BeNil())
+
+		obj, err := storage.Render("worker")
+		Expect(err).To(BeNil())
+
+		ngBundle := obj.(*bashible.NodeGroupBundle)
+		Expect(ngBundle.Annotations).To(BeNil())
+	})
+
+	It("maps ContextNotFoundError to nodegroup not found error", func() {
+		ctx := &testTemplateContext{
+			errVal: &template.ContextNotFoundError{Key: "bundle-missing"},
+		}
+
+		storage, err := NewStorage(ctx)
+		Expect(err).To(BeNil())
+
+		_, err = storage.Render("missing")
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(Equal(`cannot get nodegroup bundle for nodeGroup "missing": nodegroup not found`))
+	})
+
+	It("propagates unexpected context errors", func() {
+		sentinel := errors.New("boom")
+		ctx := &testTemplateContext{
+			errVal: sentinel,
+		}
+
+		storage, err := NewStorage(ctx)
+		Expect(err).To(BeNil())
+
+		_, err = storage.Render("worker")
+		Expect(err).To(HaveOccurred())
+		Expect(errors.Is(err, sentinel)).To(BeTrue())
+	})
+})
 
 type testTemplateContext struct {
-	returnedVal map[string]interface{}
+	returnedVal map[string]any
+	bundle      map[string]string
 	errVal      error
 	checksum    string
 }
 
-func (c *testTemplateContext) Get(_ string) (map[string]interface{}, error) {
+func (c *testTemplateContext) Get(_ string) (map[string]any, error) {
 	return c.returnedVal, c.errVal
 }
 
-func (c *testTemplateContext) GetBootstrapContext(string) (map[string]interface{}, error) {
+func (c *testTemplateContext) GetBootstrapContext(string) (map[string]any, error) {
 	return c.returnedVal, c.errVal
+}
+
+func (c *testTemplateContext) GetNodeGroupBundle(string) (map[string]string, string, error) {
+	return c.bundle, c.checksum, c.errVal
 }
 
 func (c *testTemplateContext) GetConfigurationChecksum(string) (string, bool) {

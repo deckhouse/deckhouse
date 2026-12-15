@@ -2,8 +2,6 @@
 Copyright 2021 The Kubernetes Authors
 Copyright 2026 Flant JSC
 
-Modifications made by Flant JSC as part of the Deckhouse project.
-
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
 You may obtain a copy of the License at
@@ -15,6 +13,8 @@ distributed under the License is distributed on an "AS IS" BASIS,
 WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
+
+Modifications made by Flant JSC as part of the Deckhouse project.
 */
 
 package registry
@@ -26,7 +26,6 @@ import (
 	metainternalversion "k8s.io/apimachinery/pkg/apis/meta/internalversion"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/client-go/tools/cache"
 
 	"bashible-apiserver/pkg/requestlog"
 )
@@ -43,8 +42,9 @@ type TemplateStorage interface {
 
 // REST implements a RESTStorage for API services against etcd
 type REST struct {
-	storage TemplateStorage
-	cache   cache.ThreadSafeStore
+	storage  TemplateStorage
+	cache    *RenderCache
+	cacheKey func(name string) string
 }
 
 // RESTBootstrap implements RESTStorage without caching
@@ -52,7 +52,7 @@ type RESTBootstrap struct {
 	REST
 }
 
-func RESTInPeace(storage TemplateStorage, err error, cache cache.ThreadSafeStore) *REST {
+func RESTInPeace(storage TemplateStorage, err error, cache *RenderCache) *REST {
 	if err != nil {
 		err = fmt.Errorf("unable to create REST storage for a resource due to %v, will die", err)
 		panic(err)
@@ -60,26 +60,27 @@ func RESTInPeace(storage TemplateStorage, err error, cache cache.ThreadSafeStore
 	return NewREST(storage, cache)
 }
 
-func RESTBootstrapInPeace(storage TemplateStorage, err error, cache cache.ThreadSafeStore) *RESTBootstrap {
+func RESTBootstrapInPeace(storage TemplateStorage, err error) *RESTBootstrap {
 	if err != nil {
 		err = fmt.Errorf("unable to create REST storage for a resource due to %v, will die", err)
 		panic(err)
 	}
-	return NewRESTBootstrap(storage, cache)
+
+	return NewRESTBootstrap(storage)
 }
 
-func NewREST(storage TemplateStorage, cache cache.ThreadSafeStore) *REST {
+func NewREST(storage TemplateStorage, cache *RenderCache) *REST {
 	return &REST{
-		storage: storage,
-		cache:   cache,
+		storage:  storage,
+		cache:    cache,
+		cacheKey: func(name string) string { return name },
 	}
 }
 
-func NewRESTBootstrap(storage TemplateStorage, cache cache.ThreadSafeStore) *RESTBootstrap {
+func NewRESTBootstrap(storage TemplateStorage) *RESTBootstrap {
 	return &RESTBootstrap{
 		REST{
 			storage: storage,
-			cache:   cache,
 		},
 	}
 }
@@ -91,21 +92,17 @@ func NewRESTBootstrap(storage TemplateStorage, cache cache.ThreadSafeStore) *RES
 func (r *REST) GetSingularName() string { return "" }
 
 func (r *REST) Get(ctx context.Context, name string, options *metav1.GetOptions) (runtime.Object, error) {
-	obj, exists := r.cache.Get(name)
-	if !exists {
-		var err error
-		obj, err = r.storage.Render(name)
-		if err != nil {
-			requestlog.LogRenderResult(ctx, nil, exists, err)
-			return nil, err // TODO form status error
-		}
-		r.cache.Add(name, obj)
+	obj, exists, err := r.cache.getOrRender(r.cacheKey(name), func() (runtime.Object, error) {
+		return r.storage.Render(name)
+	})
+	if err != nil {
+		requestlog.LogRenderResult(ctx, nil, exists, err)
+		return nil, err // TODO form status error
 	}
 
-	runtimeObj := obj.(runtime.Object)
-	requestlog.LogRenderResult(ctx, runtimeObj, exists, nil)
+	requestlog.LogRenderResult(ctx, obj, exists, nil)
 
-	return runtimeObj, nil
+	return obj, nil
 }
 
 func (r *RESTBootstrap) Get(ctx context.Context, name string, options *metav1.GetOptions) (runtime.Object, error) {

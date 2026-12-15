@@ -24,6 +24,8 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
+
+	templateregistry "bashible-apiserver/pkg/template/registry"
 )
 
 const (
@@ -42,6 +44,7 @@ func NewCtrlManager() (ctrl.Manager, error) {
 		DefaultNamespaces: map[string]cache.Config{
 			CtrlManagerNamespace: {},
 		},
+		DefaultTransform: templateregistry.CacheTransform,
 	}
 
 	mgr, err := ctrl.NewManager(cfg, ctrl.Options{

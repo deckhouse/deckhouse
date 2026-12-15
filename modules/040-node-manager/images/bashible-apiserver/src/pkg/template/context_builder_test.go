@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 
 	"sigs.k8s.io/yaml"
@@ -393,4 +394,119 @@ func keysOf(m map[string]string) []string {
 	sort.Strings(names)
 
 	return names
+}
+
+func TestTemplateDataSharesImagesAndRegistry(t *testing.T) {
+	root := t.TempDir()
+	writeStepTemplate(t, root, "bashible/common-steps/all/000_common.sh.tpl", "echo common")
+
+	cb := NewContextBuilder(t.Context(), NewStepsStorage(t.Context(), root, nil))
+	cb.SetImagesData(map[string]map[string]string{"common": {"pause": "sha256:0123"}})
+	cb.SetVersionMapData(map[string]any{"k8s": map[string]any{"1.33": map[string]any{"patch": 4}}})
+	cb.SetRegistryData(map[string]any{
+		"mode":  "unmanaged",
+		"port":  5001,
+		"hosts": map[string]any{"r.example.com": map[string]any{"mirrors": []any{"m1"}}},
+	})
+	cb.SetInputData(inputData{
+		NodeGroups: []nodeGroup{
+			{"name": "worker", "nodeType": "Static", "kubernetesVersion": "1.33"},
+			{"name": "master", "nodeType": "Static", "kubernetesVersion": "1.33"},
+		},
+	})
+
+	built, _, errs := cb.Build()
+	if len(errs) > 0 {
+		t.Fatalf("build errors: %v", errs)
+	}
+
+	got, err := built.templateData()
+	if err != nil {
+		t.Fatalf("templateData: %v", err)
+	}
+
+	raw, err := yaml.Marshal(built.Map())
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+
+	var want map[string]any
+	if err := yaml.Unmarshal(raw, &want); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("templateData differs from the whole-map YAML round trip:\ngot:  %v\nwant: %v", got, want)
+	}
+
+	const tpl = `{{ .images.common.pause }} {{ .registry.port }} {{ range $h, $v := .registry.hosts }}{{ $h }}={{ $v.mirrors }}{{ end }}`
+
+	for _, name := range []string{"bundle-worker", "bashible-worker", "bundle-master", "bashible-master"} {
+		ngContext := got[name].(map[string]any)
+		for _, key := range []string{"images", "registry"} {
+			if reflect.ValueOf(ngContext[key]).UnsafePointer() != reflect.ValueOf(got[key]).UnsafePointer() {
+				t.Errorf("%s.%s is a separate copy, want the top-level %s", name, key, key)
+			}
+		}
+
+		gotRendered, err := RenderTemplate("test", []byte(tpl), ngContext)
+		if err != nil {
+			t.Fatalf("render %s: %v", name, err)
+		}
+
+		wantRendered, err := RenderTemplate("test", []byte(tpl), want[name].(map[string]any))
+		if err != nil {
+			t.Fatalf("render %s: %v", name, err)
+		}
+
+		if gotRendered.Content.String() != wantRendered.Content.String() {
+			t.Errorf("%s renders %q, want %q", name, gotRendered.Content.String(), wantRendered.Content.String())
+		}
+	}
+}
+
+func TestBuildRejectsNonStringCloudProviderType(t *testing.T) {
+	tests := []struct {
+		name     string
+		provider cloudProvider
+	}{
+		{
+			name:     "non-string type",
+			provider: cloudProvider{"type": 123},
+		},
+		{
+			name:     "missing type in non-empty cloudProvider",
+			provider: cloudProvider{"region": "eu-central-1"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeStepTemplate(t, root, "bashible/common-steps/all/000_common.sh.tpl", "echo common")
+
+			cb := NewContextBuilder(t.Context(), NewStepsStorage(t.Context(), root, nil))
+			cb.SetInputData(inputData{
+				CloudProvider: tt.provider,
+				NodeGroups: []nodeGroup{
+					{"name": "worker", "nodeType": "CloudEphemeral", "kubernetesVersion": "1.33"},
+				},
+			})
+
+			built, _, errs := cb.Build()
+
+			err, ok := errs["bundle-worker"]
+			if !ok {
+				t.Fatalf("expected error for bundle-worker, got none")
+			}
+
+			if !strings.Contains(err.Error(), "cloudProvider.type is not a string") {
+				t.Fatalf("error = %q, want substring %q", err.Error(), "cloudProvider.type is not a string")
+			}
+
+			if _, exists := built.nodeGroupBundles["worker"]; exists {
+				t.Fatalf("expected no pre-rendered nodeGroupBundle on invalid cloudProvider.type")
+			}
+		})
+	}
 }

@@ -18,6 +18,9 @@ package registry
 
 import (
 	"context"
+	"fmt"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	. "github.com/onsi/ginkgo"
@@ -25,7 +28,6 @@ import (
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	k8scache "k8s.io/client-go/tools/cache"
 )
 
 func TestRegistry(t *testing.T) {
@@ -38,7 +40,7 @@ type testRestRegistryParams struct {
 }
 
 type testRegistryFixture struct {
-	cache        k8scache.ThreadSafeStore
+	cache        *RenderCache
 	restRegistry *REST
 	params       *testRestRegistryParams
 	resourceName string
@@ -56,7 +58,7 @@ func setupTestRestRegistry(p *testRestRegistryParams) *testRegistryFixture {
 	resourceName := "some"
 
 	if p.hitCache {
-		cache.Add(resourceName, renderVal)
+		cache.addIfCurrent(resourceName, renderVal, 0)
 	}
 
 	render := &testTemplateRender{
@@ -104,7 +106,7 @@ var _ = Describe("Module :: node-manager :: bashible-apiserver :: rest registry"
 				})
 
 				_, err := fixtures.restRegistry.Get(context.TODO(), fixtures.resourceName, &v1.GetOptions{})
-				cachedObj, exists := fixtures.cache.Get(fixtures.resourceName)
+				cachedObj, _, exists := fixtures.cache.get(fixtures.resourceName)
 
 				Expect(err).To(BeNil())
 				Expect(exists).To(BeTrue())
@@ -113,6 +115,109 @@ var _ = Describe("Module :: node-manager :: bashible-apiserver :: rest registry"
 		})
 	})
 })
+
+var _ = Describe("Module :: node-manager :: bashible-apiserver :: rest registry :: context update", func() {
+	It("does not cache an object rendered from the context an update replaced", func() {
+		manager := NewCachesManager()
+		render := &blockingRender{started: make(chan struct{}), release: make(chan struct{})}
+		restRegistry := NewREST(render, manager.GetCache())
+
+		var (
+			wg       sync.WaitGroup
+			firstObj runtime.Object
+			firstErr error
+		)
+
+		wg.Go(func() {
+			firstObj, firstErr = restRegistry.Get(context.TODO(), "worker", &v1.GetOptions{})
+		})
+
+		<-render.started
+		manager.OnUpdate()
+		close(render.release)
+		wg.Wait()
+
+		Expect(firstErr).To(BeNil())
+		Expect(firstObj).To(BeEquivalentTo(&fakeObj{v: "render 1"}))
+
+		obj, err := restRegistry.Get(context.TODO(), "worker", &v1.GetOptions{})
+		Expect(err).To(BeNil())
+		Expect(obj).To(BeEquivalentTo(&fakeObj{v: "render 2"}))
+	})
+
+	It("renders once for concurrent requests of one object", func() {
+		manager := NewCachesManager()
+		render := &blockingRender{started: make(chan struct{}), release: make(chan struct{})}
+		restRegistry := NewREST(render, manager.GetCache())
+
+		var (
+			wg      sync.WaitGroup
+			entered atomic.Int32
+			objs    = make([]runtime.Object, 8)
+			errs    = make([]error, 8)
+		)
+
+		for i := range objs {
+			wg.Go(func() {
+				entered.Add(1)
+
+				objs[i], errs[i] = restRegistry.Get(context.TODO(), "worker", &v1.GetOptions{})
+			})
+		}
+
+		<-render.started
+		Eventually(entered.Load).Should(BeEquivalentTo(len(objs)))
+		close(render.release)
+		wg.Wait()
+
+		Expect(render.calls.Load()).To(BeEquivalentTo(1))
+
+		for i, obj := range objs {
+			Expect(errs[i]).To(BeNil())
+			Expect(obj).To(BeEquivalentTo(&fakeObj{v: "render 1"}))
+		}
+	})
+})
+
+var _ = Describe("Module :: node-manager :: bashible-apiserver :: rest registry :: bashibles", func() {
+	It("caches the bundle-qualified and the plain NodeGroup name as one object", func() {
+		render := &blockingRender{started: make(chan struct{}), release: make(chan struct{})}
+		close(render.release)
+		restRegistry := NewREST(render, NewCachesManager().GetCache())
+		restRegistry.cacheKey = bashibleCacheKey
+
+		first, err := restRegistry.Get(context.TODO(), "ubuntu-lts.worker", &v1.GetOptions{})
+		Expect(err).To(BeNil())
+		second, err := restRegistry.Get(context.TODO(), "worker", &v1.GetOptions{})
+		Expect(err).To(BeNil())
+
+		Expect(second).To(BeIdenticalTo(first))
+		Expect(render.calls.Load()).To(BeEquivalentTo(1))
+	})
+})
+
+type blockingRender struct {
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+	calls   atomic.Int32
+}
+
+func (r *blockingRender) Render(_ string) (runtime.Object, error) {
+	call := r.calls.Add(1)
+	r.once.Do(func() { close(r.started) })
+	<-r.release
+
+	return &fakeObj{v: fmt.Sprintf("render %d", call)}, nil
+}
+
+func (r *blockingRender) New() runtime.Object {
+	return nil
+}
+
+func (r *blockingRender) NewList() runtime.Object {
+	return nil
+}
 
 type testTemplateRender struct {
 	returnedVal runtime.Object

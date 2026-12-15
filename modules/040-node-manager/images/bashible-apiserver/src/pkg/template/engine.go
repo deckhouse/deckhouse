@@ -28,9 +28,39 @@ import (
 	"github.com/pkg/errors"
 )
 
+var engineFuncs = engineFuncMap()
+
+func engineFuncMap() template.FuncMap {
+	funcMap := FuncMap()
+
+	// include function doesn't required in candi templates
+	funcMap["include"] = func(name string, data any) (string, error) {
+		return "NotImplemented", nil
+	}
+
+	// Add the `required` function here so we can use lintMode
+	funcMap["required"] = func(warn string, val any) (any, error) {
+		if val == nil {
+			return val, errors.New(warnWrap(warn))
+		} else if _, ok := val.(string); ok {
+			if val == "" {
+				return val, errors.New(warnWrap(warn))
+			}
+		}
+
+		return val, nil
+	}
+
+	return funcMap
+}
+
 type Engine struct {
 	Name string
 	Data map[string]interface{}
+
+	// sharedData executes every template, tpl included, over Data itself instead of a deep copy;
+	// the caller puts Files into Data and guarantees the templates do not modify it.
+	sharedData bool
 }
 
 // deepCopyData make a non-shallow copy of Data field
@@ -39,23 +69,25 @@ func (e Engine) deepCopyData() map[string]interface{} {
 	return ret.(map[string]interface{})
 }
 
+func (e Engine) executionData() map[string]any {
+	if e.sharedData {
+		return e.Data
+	}
+
+	data := e.deepCopyData()
+	data["Files"] = Files{}
+
+	return data
+}
+
 // Render
 func (e Engine) Render(tmpl []byte) (*bytes.Buffer, error) {
-	t := template.New(e.Name)
+	t := template.New(e.Name).Funcs(engineFuncs)
 	return e.renderWithTemplate(string(tmpl), t)
 }
 
-// initFunMap creates the Engine's FuncMap and adds getContext-specific functions.
-func (e Engine) initFunMap(t *template.Template) {
-	funcMap := FuncMap()
-
-	// include function doesn't required in candi templates
-	funcMap["include"] = func(name string, data interface{}) (string, error) {
-		return "NotImplemented", nil
-	}
-
-	// Add the 'tpl' function here
-	funcMap["tpl"] = func(tpl string, vals map[string]interface{}) (string, error) {
+func (e Engine) tplFunc(t *template.Template) func(string, map[string]any) (string, error) {
+	return func(tpl string, vals map[string]any) (string, error) {
 		clone, err := t.Clone()
 		if err != nil {
 			return "", errors.Errorf("clone template failed: %v", err)
@@ -67,20 +99,6 @@ func (e Engine) initFunMap(t *template.Template) {
 		}
 		return result.String(), nil
 	}
-
-	// Add the `required` function here so we can use lintMode
-	funcMap["required"] = func(warn string, val interface{}) (interface{}, error) {
-		if val == nil {
-			return val, errors.New(warnWrap(warn))
-		} else if _, ok := val.(string); ok {
-			if val == "" {
-				return val, errors.New(warnWrap(warn))
-			}
-		}
-		return val, nil
-	}
-
-	t.Funcs(funcMap)
 }
 
 // renderWithTemplate takes a map of templates/values to render using
@@ -105,18 +123,15 @@ func (e Engine) renderWithTemplate(tmpl string, t *template.Template) (out *byte
 		}
 	}()
 
-	e.initFunMap(t)
+	t.Funcs(template.FuncMap{"tpl": e.tplFunc(t)})
 
 	_, err = t.New(e.Name).Parse(tmpl)
 	if err != nil {
 		return nil, cleanupParseError(e.Name, err)
 	}
 
-	data := e.deepCopyData()
-	data["Files"] = Files{}
-
 	var buf bytes.Buffer
-	if err := t.ExecuteTemplate(&buf, e.Name, data); err != nil {
+	if err := t.ExecuteTemplate(&buf, e.Name, e.executionData()); err != nil {
 		return nil, cleanupExecError(e.Name, err)
 	}
 

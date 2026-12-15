@@ -21,7 +21,10 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"hash"
+	"maps"
+	"reflect"
 	"sort"
+	"strings"
 
 	"github.com/mohae/deepcopy"
 	"github.com/pkg/errors"
@@ -61,6 +64,8 @@ type bashibleContexts map[string]interface{}
 type BashibleContextData struct {
 	bashibleContexts // rendered contexts
 
+	nodeGroupBundles map[string]map[string]string
+
 	Images     map[string]map[string]string `json:"images" yaml:"images"`
 	VersionMap map[string]interface{}       `json:"versionMap" yaml:"versionMap"`
 	Registry   map[string]interface{}       `json:"registry" yaml:"registry"`
@@ -86,6 +91,46 @@ func (bd BashibleContextData) Map() map[string]interface{} {
 	}
 
 	return result
+}
+
+// templateData shares one images and one registry map between all NodeGroup contexts. Nothing may
+// mutate them: templates render on the deep copy Engine.deepCopyData makes.
+func (bd BashibleContextData) templateData() (map[string]any, error) {
+	contexts := bd.Map()
+	data := make(map[string]any, len(contexts))
+
+	for key, value := range contexts {
+		raw, err := yaml.Marshal(value)
+		if err != nil {
+			return nil, fmt.Errorf("marshal %s: %w", key, err)
+		}
+
+		var converted any
+		if err := yaml.Unmarshal(raw, &converted); err != nil {
+			return nil, fmt.Errorf("unmarshal %s: %w", key, err)
+		}
+
+		data[key] = converted
+	}
+
+	shareTopLevelValues(data, "images", "registry")
+
+	return data, nil
+}
+
+func shareTopLevelValues(data map[string]any, keys ...string) {
+	for name, value := range data {
+		ngContext, ok := value.(map[string]any)
+		if !ok || (!strings.HasPrefix(name, "bundle-") && !strings.HasPrefix(name, "bashible-")) {
+			continue
+		}
+
+		for _, key := range keys {
+			if current, ok := ngContext[key]; ok && reflect.DeepEqual(current, data[key]) {
+				ngContext[key] = data[key]
+			}
+		}
+	}
 }
 
 func (cb *ContextBuilder) SetRegistryData(rd map[string]interface{}) {
@@ -114,6 +159,7 @@ func (cb *ContextBuilder) SetInputData(data inputData) {
 func (cb *ContextBuilder) Build() (BashibleContextData, map[string][]byte, map[string]error) {
 	bb := BashibleContextData{
 		bashibleContexts: make(map[string]interface{}),
+		nodeGroupBundles: make(map[string]map[string]string, len(cb.clusterInputData.NodeGroups)),
 		VersionMap:       cb.versionMap,
 		Images:           cb.imagesDigests,
 		Registry:         cb.registryData,
@@ -166,9 +212,11 @@ func (cb *ContextBuilder) Build() (BashibleContextData, map[string][]byte, map[s
 		bundleNgContext := cb.newBundleNGContext(ng, cb.clusterInputData.Freq, cloudProvider, commonContext)
 		bb.bashibleContexts[bundleContextName] = bundleNgContext
 
-		bashibleContext, err := cb.newBashibleContext(checksumCollector, ng, cb.versionMap, cloudProvider, &bundleNgContext)
+		bashibleContext, ngSteps, err := cb.newBashibleContext(checksumCollector, ng, cb.versionMap, cloudProvider, &bundleNgContext)
 		if err != nil {
 			errorsMap[bundleContextName] = err
+		} else {
+			bb.nodeGroupBundles[ng.Name()] = ngSteps
 		}
 		// bashibleContext always exists. Err is only for checksum generation
 		bb.bashibleContexts[bashibleContextName] = bashibleContext
@@ -188,7 +236,7 @@ func (cb *ContextBuilder) Build() (BashibleContextData, map[string][]byte, map[s
 	return bb, ngMap, errorsMap
 }
 
-func (cb *ContextBuilder) newBashibleContext(checksumCollector hash.Hash, ng nodeGroup, versionMap map[string]interface{}, cloudProvider cloudProvider, bundleNgContext *bundleNGContext) (bashibleContext, error) {
+func (cb *ContextBuilder) newBashibleContext(checksumCollector hash.Hash, ng nodeGroup, versionMap map[string]any, cloudProvider cloudProvider, bundleNgContext *bundleNGContext) (bashibleContext, map[string]string, error) {
 	bc := bashibleContext{
 		KubernetesVersion:                  ng.KubernetesVersion(),
 		ClusterUUID:                        cb.clusterInputData.ClusterUUID,
@@ -196,7 +244,7 @@ func (cb *ContextBuilder) newBashibleContext(checksumCollector hash.Hash, ng nod
 		ClusterMasterKubeAPIEndpoints:      bundleNgContext.tplContextCommon.ClusterMasterKubeAPIEndpoints,
 		ClusterMasterRPPAddresses:          bundleNgContext.tplContextCommon.ClusterMasterRPPAddresses,
 		ClusterMasterRPPBootstrapAddresses: bundleNgContext.tplContextCommon.ClusterMasterRPPBootstrapAddresses,
-		Normal: map[string]interface{}{
+		Normal: map[string]any{
 			"apiserverEndpoints":     bundleNgContext.tplContextCommon.Normal.APIServerEndpoints,
 			"clusterMasterEndpoints": bundleNgContext.tplContextCommon.Normal.ClusterMasterEndpoints,
 			"apiserverProxyCerts":    bundleNgContext.tplContextCommon.Normal.APIServerProxyCerts,
@@ -213,30 +261,42 @@ func (cb *ContextBuilder) newBashibleContext(checksumCollector hash.Hash, ng nod
 		AllowedKubeletFeatureGates: cb.clusterInputData.AllowedKubeletFeatureGates,
 	}
 
-	err := cb.generateBashibleChecksum(checksumCollector, bc, bundleNgContext, versionMap)
+	bundleInput, err := cb.generateBashibleChecksum(checksumCollector, bc, bundleNgContext, versionMap)
 	if err != nil {
-		return bc, errors.Wrap(err, "checksum calc failed")
+		return bc, nil, errors.Wrap(err, "checksum calc failed")
 	}
 
-	return bc, nil
+	ngSteps, err := cb.buildNodeGroupBundle(bundleInput, versionMap)
+	if err != nil {
+		return bc, nil, errors.Wrap(err, "node group bundle build failed")
+	}
+
+	return bc, ngSteps, nil
 }
 
-func (cb *ContextBuilder) generateBashibleChecksum(checksumCollector hash.Hash, bc bashibleContext, bundleNgContext *bundleNGContext, versionMap map[string]interface{}) error {
+type nodeGroupBundleRenderInput struct {
+	systemSteps       map[string]string
+	providerTemplates map[string][]byte
+	ngConfigs         []*nodeConfigurationScript
+	bundleContext     map[string]any
+}
+
+func (cb *ContextBuilder) generateBashibleChecksum(checksumCollector hash.Hash, bc bashibleContext, bundleNgContext *bundleNGContext, versionMap map[string]any) (nodeGroupBundleRenderInput, error) {
 	err := bc.AddToChecksum(checksumCollector)
 	if err != nil {
-		return err
+		return nodeGroupBundleRenderInput{}, err
 	}
 
 	bcData, err := yaml.Marshal(bc)
 	if err != nil {
-		return errors.Wrap(err, "marshal bashibleContext failed")
+		return nodeGroupBundleRenderInput{}, errors.Wrap(err, "marshal bashibleContext failed")
 	}
 
-	var res map[string]interface{}
+	var res map[string]any
 
 	err = yaml.Unmarshal(bcData, &res)
 	if err != nil {
-		return errors.Wrap(err, "unmarshal bashibleContext failed")
+		return nodeGroupBundleRenderInput{}, errors.Wrap(err, "unmarshal bashibleContext failed")
 	}
 
 	// enrich context map with version-map data
@@ -244,12 +304,15 @@ func (cb *ContextBuilder) generateBashibleChecksum(checksumCollector hash.Hash, 
 		res[k] = v
 	}
 
-	providerType := bundleNgContext.CloudProvider.Type()
+	providerType, err := bundleNgContext.CloudProvider.providerType()
+	if err != nil {
+		return nodeGroupBundleRenderInput{}, err
+	}
 
 	// render steps
 	steps, err := cb.stepsStorage.Render("all", providerType, res)
 	if err != nil {
-		return errors.Wrap(err, "steps render failed")
+		return nodeGroupBundleRenderInput{}, errors.Wrap(err, "steps render failed")
 	}
 
 	if cb.emitStepsOutput != nil {
@@ -258,28 +321,33 @@ func (cb *ContextBuilder) generateBashibleChecksum(checksumCollector hash.Hash, 
 
 	stepsData, err := yaml.Marshal(steps)
 	if err != nil {
-		return errors.Wrap(err, "marshal steps failed")
+		return nodeGroupBundleRenderInput{}, errors.Wrap(err, "marshal steps failed")
 	}
 
 	checksumCollector.Write(stepsData)
 
-	var bundleRes map[string]interface{}
+	var bundleRes map[string]any
 
 	bundleData, err := yaml.Marshal(bundleNgContext)
 	if err != nil {
-		return errors.Wrap(err, "marshal bundleNGContext failed")
+		return nodeGroupBundleRenderInput{}, errors.Wrap(err, "marshal bundleNGContext failed")
 	}
 
 	err = yaml.Unmarshal(bundleData, &bundleRes)
 	if err != nil {
-		return errors.Wrap(err, "unmarshal bundleNGContext failed")
+		return nodeGroupBundleRenderInput{}, errors.Wrap(err, "unmarshal bundleNGContext failed")
 	}
 
 	// render ng steps
-	ngSteps, err := cb.stepsStorage.Render("all", providerType, bundleRes, bc.NodeGroup.Name())
+	systemSteps, providerTemplates, err := cb.stepsStorage.renderSystemScriptsWithProviderTemplates("all", providerType, bundleRes)
 	if err != nil {
-		return errors.Wrap(err, "NG steps render failed")
+		return nodeGroupBundleRenderInput{}, errors.Wrap(err, "NG steps render failed")
 	}
+
+	ngConfigs := cb.stepsStorage.snapshotNodeGroupConfigurations(bc.NodeGroup.Name())
+
+	ngSteps := maps.Clone(systemSteps)
+	cb.stepsStorage.addNodeGroupConfigurations(ngSteps, ngConfigs, bundleRes)
 
 	if cb.emitStepsOutput != nil {
 		cb.emitStepsOutput(bc.NodeGroup.Name(), ngSteps)
@@ -287,12 +355,47 @@ func (cb *ContextBuilder) generateBashibleChecksum(checksumCollector hash.Hash, 
 
 	ngStepsData, err := yaml.Marshal(ngSteps)
 	if err != nil {
-		return errors.Wrap(err, "marshal NG steps failed")
+		return nodeGroupBundleRenderInput{}, errors.Wrap(err, "marshal NG steps failed")
 	}
 
 	checksumCollector.Write(ngStepsData)
 
-	return nil
+	return nodeGroupBundleRenderInput{
+		systemSteps:       systemSteps,
+		providerTemplates: providerTemplates,
+		ngConfigs:         ngConfigs,
+		bundleContext:     bundleRes,
+	}, nil
+}
+
+// The checksum renders steps over the bundle context alone, while nodegroupbundles
+// has always served external provider steps and NodeGroupConfigurations over the full
+// version map under the bundle context. Built-in steps read no extra version map keys.
+func (cb *ContextBuilder) buildNodeGroupBundle(input nodeGroupBundleRenderInput, versionMap map[string]any) (map[string]string, error) {
+	bundleSteps := maps.Clone(input.systemSteps)
+	if len(input.providerTemplates) == 0 && len(input.ngConfigs) == 0 {
+		return bundleSteps, nil
+	}
+
+	fullContext := withVersionMap(input.bundleContext, versionMap)
+	if err := renderCloudProviderSteps(bundleSteps, input.providerTemplates, fullContext); err != nil {
+		return nil, err
+	}
+
+	cb.stepsStorage.addNodeGroupConfigurations(bundleSteps, input.ngConfigs, fullContext)
+
+	return bundleSteps, nil
+}
+
+func withVersionMap(bundleContext, versionMap map[string]any) map[string]any {
+	templateContext := maps.Clone(versionMap)
+	if templateContext == nil {
+		templateContext = make(map[string]any, len(bundleContext))
+	}
+
+	maps.Copy(templateContext, bundleContext)
+
+	return templateContext
 }
 
 func (cb *ContextBuilder) newBundleNGContext(ng nodeGroup, freq interface{}, cloudProvider cloudProvider, contextCommon *tplContextCommon) bundleNGContext {
@@ -526,13 +629,23 @@ type cloudProvider map[string]interface{}
 
 // Type names the directory the provider's bashible steps are loaded from.
 func (cp cloudProvider) Type() string {
+	pType, _ := cp.providerType()
+
+	return pType
+}
+
+func (cp cloudProvider) providerType() (string, error) {
 	// absent cloud provider means static nodes
 	if len(cp) == 0 {
-		return ""
+		return "", nil
 	}
 
-	pType, _ := cp["type"].(string)
-	return pType
+	pType, ok := cp["type"].(string)
+	if !ok {
+		return "", fmt.Errorf("cloudProvider.type is not a string")
+	}
+
+	return pType, nil
 }
 
 type inputData struct {

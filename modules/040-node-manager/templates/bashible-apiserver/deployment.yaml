@@ -75,6 +75,7 @@ spec:
         args:
           - "--cert-dir=/var/certs"
           - "--secure-port=4221"
+          - "--feature-gates=APIResponseCompression=false"
         volumeMounts:
           - name: certs
             mountPath: /var/certs

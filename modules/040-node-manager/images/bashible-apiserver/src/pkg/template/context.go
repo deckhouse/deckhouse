@@ -58,6 +58,7 @@ type Context interface {
 	Get(contextKey string) (map[string]interface{}, error)
 	GetBootstrapContext(ng string) (map[string]interface{}, error)
 	GetConfigurationChecksum(ng string) (string, bool)
+	GetNodeGroupBundle(ng string) (map[string]string, string, error)
 }
 
 type UpdateHandler interface {
@@ -88,6 +89,8 @@ type BashibleContext struct {
 	// the being arbitrary data for a combination of os, nodegroup, & kubeversion
 	data map[string]interface{}
 
+	nodeGroupBundles map[string]map[string]string
+
 	stepsStorage *StepsStorage
 	emitter      changesEmitter
 
@@ -100,6 +103,8 @@ type BashibleContext struct {
 	updateLocked bool
 
 	configurationChecksums map[string]string
+
+	debugContext bool
 }
 
 type ContextNotFoundError struct {
@@ -121,7 +126,7 @@ type UserConfiguration struct {
 	Spec NodeUserSpec `json:"spec" yaml:"spec"`
 }
 
-func NewContext(ctx context.Context, stepsStorage *StepsStorage, kubeClient client.Client, resyncTimeout time.Duration, secretHandler checksumSecretUpdater, updateHandler UpdateHandler, ctrlManager ctrl.Manager) *BashibleContext {
+func NewContext(ctx context.Context, stepsStorage *StepsStorage, kubeClient client.Client, resyncTimeout time.Duration, secretHandler checksumSecretUpdater, updateHandler UpdateHandler, ctrlManager ctrl.Manager, debugContext bool) *BashibleContext {
 	c := BashibleContext{
 		ctx:                               ctx,
 		updateHandler:                     updateHandler,
@@ -134,6 +139,7 @@ func NewContext(ctx context.Context, stepsStorage *StepsStorage, kubeClient clie
 		moduleSourcesQueue:                make(chan queueAction, 100),
 		moduleSourcesConfigurationChanged: make(chan struct{}, 1),
 		configurationChecksums:            make(map[string]string),
+		debugContext:                      debugContext,
 	}
 
 	c.runFilesParser()
@@ -309,18 +315,25 @@ func (c *BashibleContext) onSecretsUpdate(ctx context.Context, contextSecretC ch
 		select {
 		case data := <-contextSecretC:
 			var input inputData
+
 			dataKey := "input.yaml"
-			inputBytes := data[dataKey]
-			hash := sha256.New()
-			checksum := fmt.Sprintf("%x", hash.Sum(inputBytes))
-			if c.isChecksumEqual(dataKey, checksum) {
-				continue
-			}
-			err := yaml.Unmarshal(inputBytes, &input)
+
+			err := yaml.Unmarshal(data[dataKey], &input)
 			if err != nil {
 				klog.Errorf("unmarshal input.yaml failed: %s", err)
 				continue
 			}
+
+			checksum, err := inputChecksum(input)
+			if err != nil {
+				klog.Errorf("checksum input.yaml failed: %s", err)
+				continue
+			}
+
+			if c.isChecksumEqual(dataKey, checksum) {
+				continue
+			}
+
 			c.contextBuilder.SetInputData(input)
 			c.contextSynced = true
 			c.saveChecksum(dataKey, checksum)
@@ -371,15 +384,9 @@ func (c *BashibleContext) update(src string) {
 	// renderErr contains errors only from template rendering. We always have data here
 	data, ngmap, checksumErrors := c.contextBuilder.Build()
 
-	// easiest way to make appropriate map[string]interface{} struct
-	rawData, err := yaml.Marshal(data.Map())
-	if err != nil {
-		klog.Errorf("Failed to marshal data: %v", err)
-		return
+	if c.debugContext {
+		writeDebugContext(data)
 	}
-
-	// write for ability to check generated context from container
-	_ = os.WriteFile("/tmp/context.yaml", rawData, 0666)
 
 	if len(checksumErrors) > 0 {
 		klog.Warning("Context was saved without checksums. Bashible context hasn't been upgraded")
@@ -388,29 +395,56 @@ func (c *BashibleContext) update(src string) {
 			_, _ = errStr.WriteString(fmt.Sprintf("\t%s: %s\n", bundle, err))
 		}
 		klog.Warningf("bundles checksums have errors:\n%s", errStr.String())
-		_ = os.WriteFile("/tmp/context.error", []byte(errStr.String()), 0644)
+
+		if c.debugContext {
+			_ = os.WriteFile("/tmp/context.error", []byte(errStr.String()), 0600)
+		}
 		return
 	}
 
-	_ = os.Remove("/tmp/context.error")
+	if c.debugContext {
+		_ = os.Remove("/tmp/context.error")
+	}
+
+	res, err := data.templateData()
+	if err != nil {
+		klog.Errorf("Failed to convert data: %v", err)
+		return
+	}
 
 	c.configurationChecksums = make(map[string]string, len(ngmap))
 	for ng, sum := range ngmap {
 		c.configurationChecksums[ng] = string(sum)
 	}
 
-	var res map[string]interface{}
-
-	err = yaml.Unmarshal(rawData, &res)
-	if err != nil {
-		klog.Errorf("Failed to unmarshal data: %v", err)
-		return
-	}
-
 	c.data = res
+	c.nodeGroupBundles = data.nodeGroupBundles
 
 	c.secretHandler.OnChecksumUpdate(ngmap)
 	c.updateHandler.OnUpdate()
+}
+
+// inputChecksum leaves out bootstrapTokens: no template reads them, and node-controller rotates them
+// about hourly, which would otherwise rebuild every context for nothing.
+func inputChecksum(input inputData) (string, error) {
+	input.BootstrapTokens = nil
+
+	raw, err := yaml.Marshal(input)
+	if err != nil {
+		return "", fmt.Errorf("marshal input: %w", err)
+	}
+
+	return fmt.Sprintf("%x", sha256.Sum256(raw)), nil
+}
+
+func writeDebugContext(data BashibleContextData) {
+	rawData, err := yaml.Marshal(data.Map())
+	if err != nil {
+		klog.Errorf("Failed to marshal debug context: %v", err)
+		return
+	}
+
+	_ = os.WriteFile("/tmp/context.yaml", rawData, 0600)
 }
 
 // Get retrieves a copy of context for the given secretKey.
@@ -459,6 +493,18 @@ func (c *BashibleContext) GetBootstrapContext(contextKey string) (map[string]int
 	}
 
 	return copied, nil
+}
+
+func (c *BashibleContext) GetNodeGroupBundle(ng string) (map[string]string, string, error) {
+	c.rw.RLock()
+	defer c.rw.RUnlock()
+
+	steps, ok := c.nodeGroupBundles[ng]
+	if !ok {
+		return nil, "", contextNotFoundError(fmt.Sprintf("bundle-%s", ng))
+	}
+
+	return steps, c.configurationChecksums[ng], nil
 }
 
 func contextNotFoundError(contextKey string) error {
@@ -601,6 +647,7 @@ func (c *BashibleContext) subscribeOnNodeUserCRD(ctx context.Context, ngConfigFa
 
 	informer := ginformer.Informer()
 	_ = informer.SetWatchErrorHandler(cache.DefaultWatchErrorHandler)
+	_ = informer.SetTransform(dropManagedFieldsAndStatus)
 
 	_, _ = informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc: func(obj interface{}) {
@@ -648,6 +695,7 @@ func (c *BashibleContext) subscribeOnModuleSource(ctx context.Context, moduleSou
 
 	informer := ginformer.Informer()
 	_ = informer.SetWatchErrorHandler(cache.DefaultWatchErrorHandler)
+	_ = informer.SetTransform(dropManagedFieldsAndStatus)
 
 	_, _ = informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc: func(obj interface{}) {

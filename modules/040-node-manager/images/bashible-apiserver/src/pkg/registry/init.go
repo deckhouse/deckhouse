@@ -25,17 +25,30 @@ import (
 	"bashible-apiserver/pkg/template"
 )
 
-func GetStorage(rootDir string, bashibleContext *template.BashibleContext, stepsStorage *template.StepsStorage, manager CachesManager) map[string]rest.Storage {
+func GetStorage(rootDir string, bashibleContext *template.BashibleContext, manager CachesManager) map[string]rest.Storage {
 	v1alpha1storage := map[string]rest.Storage{}
 
 	bashiblesStorage, err := bashible.NewStorage(rootDir, bashibleContext)
-	v1alpha1storage["bashibles"] = RESTInPeace(bashiblesStorage, err, manager.GetCache())
+	bashibles := RESTInPeace(bashiblesStorage, err, manager.GetCache())
+	bashibles.cacheKey = bashibleCacheKey
+	v1alpha1storage["bashibles"] = bashibles
 
-	ngStorage, err := nodegroupbundle.NewStorage(rootDir, stepsStorage, bashibleContext)
+	ngStorage, err := nodegroupbundle.NewStorage(bashibleContext)
 	v1alpha1storage["nodegroupbundles"] = RESTInPeace(ngStorage, err, manager.GetCache())
 
 	bootstrapStorage, err := bootstrap.NewStorage(rootDir, bashibleContext)
-	v1alpha1storage["bootstrap"] = RESTBootstrapInPeace(bootstrapStorage, err, manager.GetCache())
+	v1alpha1storage["bootstrap"] = RESTBootstrapInPeace(bootstrapStorage, err)
 
 	return v1alpha1storage
+}
+
+// bashibleCacheKey keys "<bundle>.<nodegroup>" and "<nodegroup>" alike: bashible.Storage renders both
+// into the same object.
+func bashibleCacheKey(name string) string {
+	ng, err := template.TransformName(name)
+	if err != nil {
+		return name
+	}
+
+	return ng
 }
