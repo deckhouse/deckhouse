@@ -22,6 +22,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"strings"
 
@@ -36,33 +37,42 @@ const (
 	mingetEmbeddedPath  = "embed/minget"
 )
 
-var mingetBinaryPath = "/minget"
+var (
+	mingetBinaryPath               = "/minget"
+	mingetEmbeddedFS fs.ReadFileFS = mingetEmbeddedBinary
+)
 
 func Bytes(ctx context.Context) ([]byte, error) {
 	binaryPath := mingetBinaryPath
-	if path := os.Getenv(mingetBinaryPathEnv); path != "" {
-		binaryPath = path
+
+	explicitPath := os.Getenv(mingetBinaryPathEnv)
+	if explicitPath != "" {
+		binaryPath = explicitPath
 	}
 
 	stat, err := os.Stat(binaryPath)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			dhlog.FromContext(ctx).InfoContext(ctx, fmt.Sprintf("%s does not exist. Falling back to embedded minget", binaryPath))
-		} else {
+		switch {
+		case errors.Is(err, os.ErrNotExist) && explicitPath == "":
+			dhlog.FromContext(ctx).DebugContext(ctx, fmt.Sprintf("%s does not exist. Falling back to embedded minget", binaryPath))
+		case errors.Is(err, os.ErrNotExist):
+			dhlog.FromContext(ctx).WarnContext(ctx, fmt.Sprintf("%s does not exist. Falling back to embedded minget", binaryPath))
+		default:
 			dhlog.FromContext(ctx).WarnContext(ctx, strings.TrimRight(fmt.Sprintf("Failed to stat %s: %v. Falling back to embedded minget", binaryPath, err), "\n"))
 		}
-		return mingetEmbeddedBinary.ReadFile(mingetEmbeddedPath)
+
+		return mingetEmbeddedFS.ReadFile(mingetEmbeddedPath)
 	}
 
 	if stat.IsDir() {
 		dhlog.FromContext(ctx).WarnContext(ctx, strings.TrimRight(fmt.Sprintf("%s is a directory. Falling back to embedded minget", binaryPath), "\n"))
-		return mingetEmbeddedBinary.ReadFile(mingetEmbeddedPath)
+		return mingetEmbeddedFS.ReadFile(mingetEmbeddedPath)
 	}
 
 	file, err := os.ReadFile(binaryPath)
 	if err != nil {
 		dhlog.FromContext(ctx).WarnContext(ctx, strings.TrimRight(fmt.Sprintf("Failed to open %s: %v. Falling back to embedded minget", binaryPath, err), "\n"))
-		return mingetEmbeddedBinary.ReadFile(mingetEmbeddedPath)
+		return mingetEmbeddedFS.ReadFile(mingetEmbeddedPath)
 	}
 
 	dhlog.FromContext(ctx).DebugContext(ctx, fmt.Sprintf("Using %s", binaryPath))
