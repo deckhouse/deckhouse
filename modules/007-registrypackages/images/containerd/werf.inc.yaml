@@ -196,9 +196,11 @@ shell:
   - cd /src/containerd
   - git config --global user.email "builder@deckhouse.io"
   - GOPROXY=$(cat /run/secrets/GOPROXY) go mod vendor
+  {{- $versionSuffix := "" }}
   {{- if and (eq $.Env "CSE") $is_v2 }}
-  - GOOS=linux GOARCH=amd64 make STATIC=1 INTEGRITY_IMAGE_SIGN_CHECK="false" INTEGRITY_DEV_MAPPER_CHECK="false" INTEGRITY_PERIODICAL_CHECK="false" INTEGRITY_STOP_CONTAINER_IF_FAIL="false" bin/containerd
+  - GOOS=linux GOARCH=amd64 make STATIC=1 VERSION="$(cat VERSION)" INTEGRITY_IMAGE_SIGN_CHECK="false" INTEGRITY_DEV_MAPPER_CHECK="false" INTEGRITY_PERIODICAL_CHECK="false" INTEGRITY_STOP_CONTAINER_IF_FAIL="false" bin/containerd
   - mv bin/containerd /out/.containerd_fallback
+  {{- $versionSuffix = printf "+integrity.%s" $containerd_integrity_patches_version }}
   {{- end }}
   {{- $additionalBuildOptions := include "render_containerd_build_options" (dict "rootContext" $ "isV2" $is_v2 ) }}
   - echo "Using next additional build options:'{{ $additionalBuildOptions }}'"
@@ -206,7 +208,7 @@ shell:
   {{- $buildContext := deepCopy $ -}}
   {{- $parted_version := split "." $containerd_version -}}
   {{- $_ := set $buildContext "SvaceBuildOptions" "--enable-ptrace-all" -}}
-  {{- $_ := set $buildContext "BuildCommand" (printf "make STATIC=1 VERSION=\"$(cat VERSION)\" REVISION=\"$(cat REVISION)\" %s all" $additionalBuildOptions) -}}
+  {{- $_ := set $buildContext "BuildCommand" (printf `make STATIC=1 VERSION="$(cat VERSION)%s" REVISION="$(cat REVISION)" %s all` $versionSuffix $additionalBuildOptions) -}}
   {{- $_ := set $buildContext "ProjectName" (printf "%s/containerd-%s.%s" $.ModuleName $parted_version._0 $parted_version._1) -}}
   {{- include "image-build.build" $buildContext | indent 6 }}
   - mv bin/* /out

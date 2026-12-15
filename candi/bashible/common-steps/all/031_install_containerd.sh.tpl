@@ -94,13 +94,14 @@ cntrd_integrity_migration_check() {
   local migrated_marker="/var/lib/containerd/.cntrd-integrity-migrated"
   [ -f "$migrated_marker" ] && return 0
 
-  local help_output
-  if ! help_output="$(cntrd_safe_output containerd --help)"; then
+  local version_output help_output
+  if ! version_output="$(cntrd_safe_output containerd --version)" ||
+     ! help_output="$(cntrd_safe_output containerd --help)"; then
     bb-log-error "Cannot determine containerd integrity-check support, refusing to continue"
     exit 1
   fi
 
-  if [[ "$help_output" == *'--integrity-check-interval'* ]]; then
+  if [[ "$version_output" == *'+integrity.'* || "$help_output" == *'--integrity-check-interval'* ]]; then
     [ -d /var/lib/containerd ] && touch "$migrated_marker"
     return 0
   fi
