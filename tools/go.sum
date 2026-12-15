@@ -212,8 +212,8 @@ github.com/fatih/structtag v1.2.0 h1:/OdNE99OxoI/PqaW/SuSK9uxxT3f/tcSZgon/ssNSx4
 github.com/fatih/structtag v1.2.0/go.mod h1:mBJUNpUnHmRKrKlQQlmCrh5PuhftFbNv8Ys4/aAZl94=
 github.com/felixge/httpsnoop v1.1.0 h1:3YtUj32ZZkqZtt3sZZsClsymw/QDuVfpNhoA31zeORc=
 github.com/felixge/httpsnoop v1.1.0/go.mod h1:Zqxgdd+1Rkcz8euOqdr7lqgCRJztwr5hp9vDSi5UZCE=
-github.com/flant/addon-operator v1.26.7 h1:t5YZXp11XIUhgYBZOsRMB7AJEgbFZWlFDonls2c9Bd0=
-github.com/flant/addon-operator v1.26.7/go.mod h1:Gu15E8F46F1bRZLdIulB2HmYS+FRdjn/9RW3Aykcaa4=
+github.com/flant/addon-operator v1.27.0 h1:rpKDah7YiQ5yu6l6C0qmARjV/PFVobHOEu4HVcV93cU=
+github.com/flant/addon-operator v1.27.0/go.mod h1:HsOLEtPb3l+tcQ7SDHRAx7EcuED0BPMlnBLgo6Tesxk=
 github.com/flant/kube-client v1.11.0 h1:dufvTi5nh9vdnoIBpcxCKbvi2x096Ut6uNpHT8wdav0=
 github.com/flant/kube-client v1.11.0/go.mod h1:ihMelXzdh4ogAFJQ0I/O2aCm5MAZPnYnrkUxbyZko2k=
 github.com/flant/shell-operator v1.21.5 h1:xE8j7KDekZsczj/jTO7mgvmVvbKkAz/LYa0gXz1CCJ0=
