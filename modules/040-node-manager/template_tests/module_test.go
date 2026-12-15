@@ -668,6 +668,11 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 			Expect(f.KubernetesResource("Deployment", nodeManagerNamespace, "cluster-autoscaler-mcm").Exists()).To(BeFalse())
 			capi := f.KubernetesResource("Deployment", nodeManagerNamespace, "cluster-autoscaler")
 			Expect(capi.Field("spec.template.spec.containers.0.args").AsStringSlice()).To(ContainElement("--cloud-provider=clusterapi"))
+
+			role := f.KubernetesResource("Role", nodeManagerNamespace, "cluster-autoscaler")
+			clusterRole := f.KubernetesGlobalResource("ClusterRole", "d8:node-manager:cluster-autoscaler")
+			Expect(role.Field("rules").String()).To(ContainSubstring("staticmachinetemplates"))
+			Expect(clusterRole.Field("rules").String()).To(ContainSubstring("staticmachinetemplates"))
 		})
 	})
 

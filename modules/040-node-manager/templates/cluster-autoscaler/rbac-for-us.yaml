@@ -58,6 +58,7 @@ rules:
   - yandexmachinetemplates
   - openstackmachinetemplates
   - vspheremachinetemplates
+  - staticmachinetemplates
 - apiGroups:
   - cluster.x-k8s.io
   resources:
@@ -192,6 +193,7 @@ rules:
   - yandexmachinetemplates
   - openstackmachinetemplates
   - vspheremachinetemplates
+  - staticmachinetemplates
 - apiGroups: ["cluster.x-k8s.io"]
   resources:
   - machinedeployments
