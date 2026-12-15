@@ -17,9 +17,13 @@ limitations under the License.
 package metrics
 
 import (
+	"fmt"
+	"sync"
 	"testing"
 
+	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	v1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
@@ -194,5 +198,155 @@ func TestRegister_AddsCollectorToControllerRegistry(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("expected node_group_node_status metric family to be registered")
+	}
+}
+
+func resetMetricsForTest() {
+	trackedNodesMu.Lock()
+	clear(trackedNodes)
+	trackedNodesMu.Unlock()
+
+	updateApprovalNodeGroupNodeStatus.Reset()
+}
+
+func hasSeries(t *testing.T, nodeGroup, nodeName string) bool {
+	t.Helper()
+
+	reg := prometheus.NewRegistry()
+	if err := reg.Register(updateApprovalNodeGroupNodeStatus); err != nil {
+		t.Fatalf("register gauge: %v", err)
+	}
+
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatalf("gather registry: %v", err)
+	}
+
+	for _, fam := range families {
+		if fam.GetName() != "node_group_node_status" {
+			continue
+		}
+
+		for _, m := range fam.GetMetric() {
+			var gotGroup, gotNode bool
+
+			for _, lp := range m.GetLabel() {
+				if lp.GetName() == "node_group" && lp.GetValue() == nodeGroup {
+					gotGroup = true
+				}
+
+				if lp.GetName() == "node" && lp.GetValue() == nodeName {
+					gotNode = true
+				}
+			}
+
+			if gotGroup && gotNode {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+func TestSyncNodeGroupMetrics_DeletesRemovedNodes(t *testing.T) {
+	resetMetricsForTest()
+
+	ng := &v1.NodeGroup{ObjectMeta: metav1.ObjectMeta{Name: "worker"}}
+	otherNG := &v1.NodeGroup{ObjectMeta: metav1.ObjectMeta{Name: "system"}}
+
+	SyncNodeGroupMetrics(ng, []ua.NodeInfo{
+		{Name: "n1", NodeGroup: "worker"},
+		{Name: "n2", NodeGroup: "worker", ConfigurationChecksum: "abc"},
+	}, "abc")
+	SyncNodeGroupMetrics(otherNG, []ua.NodeInfo{
+		{Name: "s1", NodeGroup: "system", ConfigurationChecksum: "abc"},
+	}, "abc")
+
+	if got := gaugeValue(t, "n1", "worker", "UpdateFailedNoConfigChecksum"); got != 1 {
+		t.Fatalf("expected UpdateFailedNoConfigChecksum=1 for n1, got %v", got)
+	}
+
+	SyncNodeGroupMetrics(ng, []ua.NodeInfo{
+		{Name: "n2", NodeGroup: "worker", ConfigurationChecksum: "abc"},
+	}, "abc")
+
+	if hasSeries(t, "worker", "n1") {
+		t.Fatal("expected stale series for removed node n1 to be deleted")
+	}
+
+	if !hasSeries(t, "worker", "n2") {
+		t.Fatal("expected series for remaining node n2 to stay")
+	}
+
+	if !hasSeries(t, "system", "s1") {
+		t.Fatal("expected series for unrelated group system to stay")
+	}
+
+	SyncNodeGroupMetrics(ng, nil, "abc")
+
+	if hasSeries(t, "worker", "n2") {
+		t.Fatal("expected series for last node n2 to be deleted when group becomes empty")
+	}
+
+	trackedNodesMu.Lock()
+	_, exists := trackedNodes["worker"]
+	trackedNodesMu.Unlock()
+
+	if exists {
+		t.Fatal("expected empty nodegroup entry to be removed from trackedNodes")
+	}
+}
+
+func TestDeleteNodeGroupMetrics_ClearsGaugeAndTracking(t *testing.T) {
+	resetMetricsForTest()
+
+	ng := &v1.NodeGroup{ObjectMeta: metav1.ObjectMeta{Name: "ephemeral"}}
+	SyncNodeGroupMetrics(ng, []ua.NodeInfo{
+		{Name: "e1", NodeGroup: "ephemeral"},
+	}, "abc")
+
+	DeleteNodeGroupMetrics("ephemeral")
+
+	if hasSeries(t, "ephemeral", "e1") {
+		t.Fatal("expected series for deleted nodegroup to be cleared")
+	}
+
+	trackedNodesMu.Lock()
+	_, exists := trackedNodes["ephemeral"]
+	trackedNodesMu.Unlock()
+
+	if exists {
+		t.Fatal("expected deleted nodegroup entry to be removed from trackedNodes")
+	}
+}
+
+func TestSyncNodeGroupMetrics_ConcurrentNodeGroups(t *testing.T) {
+	resetMetricsForTest()
+
+	const groups = 8
+
+	var wg sync.WaitGroup
+	for i := range groups {
+		wg.Go(func() {
+			ngName := fmt.Sprintf("group-%d", i)
+			ng := &v1.NodeGroup{ObjectMeta: metav1.ObjectMeta{Name: ngName}}
+			n1 := ua.NodeInfo{Name: fmt.Sprintf("node-%d-1", i), NodeGroup: ngName}
+			n2 := ua.NodeInfo{Name: fmt.Sprintf("node-%d-2", i), NodeGroup: ngName, ConfigurationChecksum: "abc"}
+
+			SyncNodeGroupMetrics(ng, []ua.NodeInfo{n1, n2}, "abc")
+			SyncNodeGroupMetrics(ng, []ua.NodeInfo{n2}, "abc")
+			DeleteNodeGroupMetrics(ngName)
+		})
+	}
+
+	wg.Wait()
+
+	trackedNodesMu.Lock()
+	remaining := len(trackedNodes)
+	trackedNodesMu.Unlock()
+
+	if remaining != 0 {
+		t.Fatalf("expected no tracked groups remaining, got %d", remaining)
 	}
 }

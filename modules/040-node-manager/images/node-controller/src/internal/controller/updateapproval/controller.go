@@ -72,6 +72,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	ng, err := nodecommon.GetNodeGroup(ctx, r.Client, req.Name)
 	if err != nil {
 		if errors.IsNotFound(err) {
+			uametrics.DeleteNodeGroupMetrics(req.Name)
+
 			return ctrl.Result{}, nil
 		}
 		return ctrl.Result{}, fmt.Errorf("failed to get nodegroup %s: %w", req.Name, err)
@@ -112,9 +114,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		nodeInfos = append(nodeInfos, ua.BuildNodeInfo(&node))
 	}
 
-	for _, node := range nodeInfos {
-		uametrics.SetNodeMetrics(node, ng, ngChecksum)
-	}
+	uametrics.SyncNodeGroupMetrics(ng, nodeInfos, ngChecksum)
 
 	finished, err := engineSvc.ProcessUpdatedNodes(ctx, ng, nodeInfos, ngChecksum)
 	if err != nil {

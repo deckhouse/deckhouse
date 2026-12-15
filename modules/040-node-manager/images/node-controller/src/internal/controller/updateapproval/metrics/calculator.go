@@ -17,6 +17,8 @@ limitations under the License.
 package metrics
 
 import (
+	"sync"
+
 	"github.com/prometheus/client_golang/prometheus"
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
@@ -38,6 +40,9 @@ var (
 		"WaitingForDisruptionApproval", "WaitingForManualDisruptionApproval", "DisruptionApproved",
 		"RollingUpdate", "ToBeUpdated", "UpToDate", "UpdateFailedNoConfigChecksum",
 	}
+
+	trackedNodesMu sync.Mutex
+	trackedNodes   = make(map[string]map[string]struct{})
 )
 
 func Register() {
@@ -50,17 +55,75 @@ func SetNodeMetrics(node ua.NodeInfo, ng *v1.NodeGroup, desiredChecksum string) 
 }
 
 func SetNodeStatusMetrics(nodeName, nodeGroup, nodeStatus string) {
+	trackNode(nodeGroup, nodeName)
+
 	for _, status := range updateApprovalMetricStatuses {
 		var value float64
 		if status == nodeStatus {
 			value = 1
 		}
+
 		updateApprovalNodeGroupNodeStatus.WithLabelValues(nodeName, nodeGroup, status).Set(value)
 	}
 }
 
+func SyncNodeGroupMetrics(ng *v1.NodeGroup, nodes []ua.NodeInfo, desiredChecksum string) {
+	current := make(map[string]struct{}, len(nodes))
+	for _, node := range nodes {
+		nodeStatus := CalculateNodeStatus(node, ng, desiredChecksum)
+		SetNodeStatusMetrics(node.Name, ng.Name, nodeStatus)
+		current[node.Name] = struct{}{}
+	}
+
+	stale := replaceTrackedNodes(ng.Name, current)
+	for _, nodeName := range stale {
+		updateApprovalNodeGroupNodeStatus.DeletePartialMatch(prometheus.Labels{
+			"node_group": ng.Name,
+			"node":       nodeName,
+		})
+	}
+}
+
 func DeleteNodeGroupMetrics(nodeGroup string) {
+	trackedNodesMu.Lock()
+	delete(trackedNodes, nodeGroup)
+	trackedNodesMu.Unlock()
+
 	updateApprovalNodeGroupNodeStatus.DeletePartialMatch(prometheus.Labels{"node_group": nodeGroup})
+}
+
+func trackNode(nodeGroup, nodeName string) {
+	trackedNodesMu.Lock()
+	defer trackedNodesMu.Unlock()
+
+	nodes, ok := trackedNodes[nodeGroup]
+	if !ok {
+		nodes = make(map[string]struct{})
+		trackedNodes[nodeGroup] = nodes
+	}
+
+	nodes[nodeName] = struct{}{}
+}
+
+func replaceTrackedNodes(nodeGroup string, current map[string]struct{}) []string {
+	trackedNodesMu.Lock()
+	defer trackedNodesMu.Unlock()
+
+	var stale []string
+
+	for nodeName := range trackedNodes[nodeGroup] {
+		if _, ok := current[nodeName]; !ok {
+			stale = append(stale, nodeName)
+		}
+	}
+
+	if len(current) == 0 {
+		delete(trackedNodes, nodeGroup)
+	} else {
+		trackedNodes[nodeGroup] = current
+	}
+
+	return stale
 }
 
 func CalculateNodeStatus(node ua.NodeInfo, ng *v1.NodeGroup, desiredChecksum string) string {

@@ -419,6 +419,140 @@ func TestReconcile_TransitionToDeckhouseEngine_ClearsStaleMetrics(t *testing.T) 
 	}
 }
 
+func TestReconcile_DeletedNode_ClearsStaleMetrics(t *testing.T) {
+	const (
+		ngName = "deleted-node-group"
+		node1  = "deleted-node-1"
+		node2  = "deleted-node-2"
+	)
+
+	ng := &v1.NodeGroup{
+		ObjectMeta: metav1.ObjectMeta{Name: ngName},
+		Spec:       v1.NodeGroupSpec{NodeType: v1.NodeTypeStatic},
+	}
+	secret := makeChecksumSecret(map[string]string{ngName: "abc123"})
+	n1 := makeReadyNode(node1, ngName, nil)
+	n2 := makeReadyNode(node2, ngName, map[string]string{
+		ua.ConfigurationChecksumAnnotation: "abc123",
+	})
+
+	r := newTestReconciler(t, ng, secret, n1, n2)
+	reconcileUA(t, r, ngName)
+
+	if !hasNodeStatusMetric(t, ngName, node1) {
+		t.Fatalf("expected node_group_node_status metric for %s before deletion", node1)
+	}
+
+	if !hasNodeStatusMetric(t, ngName, node2) {
+		t.Fatalf("expected node_group_node_status metric for %s before deletion", node2)
+	}
+
+	if err := r.Client.Delete(t.Context(), n1); err != nil {
+		t.Fatalf("delete node %s: %v", node1, err)
+	}
+
+	reconcileUA(t, r, ngName)
+
+	if hasNodeStatusMetric(t, ngName, node1) {
+		t.Fatalf("expected stale node_group_node_status metrics for deleted node %s to be cleared", node1)
+	}
+
+	if !hasNodeStatusMetric(t, ngName, node2) {
+		t.Fatalf("expected node_group_node_status metrics for remaining node %s to stay", node2)
+	}
+
+	if err := r.Client.Delete(t.Context(), n2); err != nil {
+		t.Fatalf("delete node %s: %v", node2, err)
+	}
+
+	reconcileUA(t, r, ngName)
+
+	if hasNodeGroupStatusMetric(t, ngName) {
+		t.Fatalf("expected all node_group_node_status metrics for %s to be cleared when last node is deleted", ngName)
+	}
+}
+
+func TestReconcile_DeletedNodeGroup_ClearsStaleMetrics(t *testing.T) {
+	const (
+		deletedNG = "deleted-ng"
+		deletedNd = "deleted-ng-n1"
+		otherNG   = "deleted-ng-other"
+		otherNd   = "deleted-ng-other-n1"
+	)
+
+	ng := &v1.NodeGroup{
+		ObjectMeta: metav1.ObjectMeta{Name: deletedNG},
+		Spec:       v1.NodeGroupSpec{NodeType: v1.NodeTypeStatic},
+	}
+	keepNG := &v1.NodeGroup{
+		ObjectMeta: metav1.ObjectMeta{Name: otherNG},
+		Spec:       v1.NodeGroupSpec{NodeType: v1.NodeTypeStatic},
+	}
+	secret := makeChecksumSecret(map[string]string{
+		deletedNG: "abc123",
+		otherNG:   "abc123",
+	})
+	n1 := makeReadyNode(deletedNd, deletedNG, nil)
+	n2 := makeReadyNode(otherNd, otherNG, nil)
+
+	r := newTestReconciler(t, ng, keepNG, secret, n1, n2)
+	reconcileUA(t, r, deletedNG)
+	reconcileUA(t, r, otherNG)
+
+	if !hasNodeGroupStatusMetric(t, deletedNG) {
+		t.Fatalf("expected node_group_node_status metric for %s before deletion", deletedNG)
+	}
+
+	if err := r.Client.Delete(t.Context(), ng); err != nil {
+		t.Fatalf("delete nodegroup %s: %v", deletedNG, err)
+	}
+
+	reconcileUA(t, r, deletedNG)
+
+	if hasNodeGroupStatusMetric(t, deletedNG) {
+		t.Fatalf("expected stale node_group_node_status metrics for deleted group %s to be cleared", deletedNG)
+	}
+
+	if !hasNodeGroupStatusMetric(t, otherNG) {
+		t.Fatalf("expected node_group_node_status metrics for unrelated group %s to remain", otherNG)
+	}
+}
+
+func hasNodeStatusMetric(t *testing.T, ngName, nodeName string) bool {
+	t.Helper()
+
+	families, err := ctrlmetrics.Registry.Gather()
+	if err != nil {
+		t.Fatalf("gather metrics: %v", err)
+	}
+
+	for _, fam := range families {
+		if fam.GetName() != "node_group_node_status" {
+			continue
+		}
+
+		for _, m := range fam.GetMetric() {
+			var gotGroup, gotNode bool
+
+			for _, lp := range m.GetLabel() {
+				if lp.GetName() == "node_group" && lp.GetValue() == ngName {
+					gotGroup = true
+				}
+
+				if lp.GetName() == "node" && lp.GetValue() == nodeName {
+					gotNode = true
+				}
+			}
+
+			if gotGroup && gotNode {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
 func hasNodeGroupStatusMetric(t *testing.T, ngName string) bool {
 	t.Helper()
 

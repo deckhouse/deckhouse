@@ -19,6 +19,7 @@ package updateapproval
 import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	v1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
 	ua "github.com/deckhouse/node-controller/internal/controller/updateapproval/common"
@@ -175,4 +176,66 @@ var _ = Describe("Update approval", func() {
 			g.Expect(hasAnnotation(got, ua.WaitingForApprovalAnnotation)).To(BeFalse())
 		}, eventuallyTimeout, eventuallyPoll).Should(Succeed())
 	})
+
+	It("clears node_group_node_status metrics when a node or node group is deleted", func() {
+		ng := uniqueName("metrics-cleanup")
+		ngObj := createNodeGroup(ng, nil)
+		setChecksum(ng, "ng-checksum")
+
+		n1 := uniqueName("metrics-deleted")
+		n2 := uniqueName("metrics-kept")
+		node1 := createReadyNode(n1, ng, nil)
+		createReadyNode(n2, ng, map[string]string{
+			ua.ConfigurationChecksumAnnotation: "ng-checksum",
+		})
+
+		Eventually(func(g Gomega) {
+			g.Expect(hasMetricSeries(ng, n1)).To(BeTrue())
+			g.Expect(hasMetricSeries(ng, n2)).To(BeTrue())
+		}, eventuallyTimeout, eventuallyPoll).Should(Succeed())
+
+		Expect(k8sClient.Delete(suiteCtx, node1)).To(Succeed())
+
+		Eventually(func(g Gomega) {
+			g.Expect(hasMetricSeries(ng, n1)).To(BeFalse())
+			g.Expect(hasMetricSeries(ng, n2)).To(BeTrue())
+		}, eventuallyTimeout, eventuallyPoll).Should(Succeed())
+
+		Expect(k8sClient.Delete(suiteCtx, ngObj)).To(Succeed())
+
+		Eventually(func() bool {
+			return hasMetricSeries(ng, n2)
+		}, eventuallyTimeout, eventuallyPoll).Should(BeFalse())
+	})
 })
+
+func hasMetricSeries(ngName, nodeName string) bool {
+	families, err := ctrlmetrics.Registry.Gather()
+	Expect(err).NotTo(HaveOccurred())
+
+	for _, fam := range families {
+		if fam.GetName() != "node_group_node_status" {
+			continue
+		}
+
+		for _, m := range fam.GetMetric() {
+			var gotGroup, gotNode bool
+
+			for _, lp := range m.GetLabel() {
+				if lp.GetName() == "node_group" && lp.GetValue() == ngName {
+					gotGroup = true
+				}
+
+				if lp.GetName() == "node" && lp.GetValue() == nodeName {
+					gotNode = true
+				}
+			}
+
+			if gotGroup && gotNode {
+				return true
+			}
+		}
+	}
+
+	return false
+}
