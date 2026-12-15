@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -69,6 +70,9 @@ const (
 	// fieldOwner identifies this controller as the server-side apply field manager
 	// that owns the deckhouse Deployment container image during a release bump.
 	fieldOwner = "deckhouse-release-controller"
+
+	// helmFieldManager is the field manager nelm applies Helm releases with.
+	helmFieldManager = "helm"
 )
 
 const defaultCheckInterval = 15 * time.Second
@@ -110,9 +114,10 @@ type MetricsUpdater interface {
 }
 
 type deckhouseReleaseReconciler struct {
-	client client.Client
-	dc     dependency.Container
-	exts   extenders.IExtendersStack
+	client    client.Client
+	apiReader client.Reader
+	dc        dependency.Container
+	exts      extenders.IExtendersStack
 
 	logger        *log.Logger
 	moduleManager moduleManager
@@ -140,6 +145,7 @@ func NewDeckhouseReleaseController(ctx context.Context, mgr manager.Manager, dc 
 
 	r := &deckhouseReleaseReconciler{
 		client:           mgr.GetClient(),
+		apiReader:        mgr.GetAPIReader(),
 		dc:               dc,
 		exts:             exts,
 		logger:           logger.Named(controllerName),
@@ -1197,19 +1203,22 @@ func (r *deckhouseReleaseReconciler) reconcileDeployedRelease(ctx context.Contex
 
 	var res ctrl.Result
 
-	if r.isDeckhousePodReady(ctx) {
-		err := ctrlutils.UpdateWithRetry(ctx, r.client, dr, func() error {
-			if len(dr.Annotations) == 0 {
-				dr.Annotations = make(map[string]string, 2)
-			}
-
-			dr.Annotations[v1alpha1.DeckhouseReleaseAnnotationIsUpdating] = "false"
-			dr.Annotations[v1alpha1.DeckhouseReleaseAnnotationNotified] = "true"
-			r.metricStorage.Grouped().ExpireGroupMetrics(metrics.D8Updating)
-
-			return nil
-		})
+	// Deployed only means the image was applied once: until deckhouse runs the
+	// release, Helm of the old leader may still roll the image back.
+	if dr.GetIsUpdating() {
+		behind, err := r.reapplyRevertedImage(ctx, dr)
 		if err != nil {
+			return res, fmt.Errorf("reapply reverted image: %w", err)
+		}
+		if behind {
+			return ctrl.Result{RequeueAfter: defaultCheckInterval}, nil
+		}
+	}
+
+	// Right after the bump the old pod is still ready, so readiness alone does not
+	// mean the release runs.
+	if r.deckhouseVersion == dr.Spec.Version && r.isDeckhousePodReady(ctx) {
+		if err := r.finishUpdate(ctx, dr); err != nil {
 			return res, fmt.Errorf("update with retry: %w", err)
 		}
 
@@ -1233,6 +1242,124 @@ func (r *deckhouseReleaseReconciler) reconcileDeployedRelease(ctx context.Contex
 	}
 
 	return res, nil
+}
+
+// finishUpdate marks the update to dr as over, which also stops reapplyRevertedImage.
+func (r *deckhouseReleaseReconciler) finishUpdate(ctx context.Context, dr *v1alpha1.DeckhouseRelease) error {
+	return ctrlutils.UpdateWithRetry(ctx, r.client, dr, func() error {
+		if len(dr.Annotations) == 0 {
+			dr.Annotations = make(map[string]string, 2)
+		}
+
+		dr.Annotations[v1alpha1.DeckhouseReleaseAnnotationIsUpdating] = "false"
+		dr.Annotations[v1alpha1.DeckhouseReleaseAnnotationNotified] = "true"
+		r.metricStorage.Grouped().ExpireGroupMetrics(metrics.D8Updating)
+
+		return nil
+	})
+}
+
+// reapplyRevertedImage applies the image of dr again when Helm of the deckhouse
+// module has rolled it back, and reports whether the Deployment is still behind dr.
+//
+// The image has two writers: bumpDeckhouseDeployment and the Helm release of the
+// deckhouse module, which renders it from a snapshot of this Deployment. If the old
+// leader takes that snapshot before the bump and applies the manifest after it,
+// Helm wins and the release stays Deployed on the old image for good.
+//
+// Only Helm's rollback is undone. An image set by anybody else, such as
+// `kubectl set image` back from a broken release, ends the update instead. That has
+// to be decided on the first look: the next Helm run of the module takes the field
+// over, and then the managedFields no longer tell the two apart.
+func (r *deckhouseReleaseReconciler) reapplyRevertedImage(ctx context.Context, dr *v1alpha1.DeckhouseRelease) (bool, error) {
+	if dr.GetDryRun() {
+		// a dry run never changes the image
+		return false, nil
+	}
+
+	// Not the cache: it strips managedFields.
+	depl := new(appsv1.Deployment)
+	err := r.apiReader.Get(ctx, client.ObjectKey{Namespace: app.NamespaceDeckhouse, Name: app.DeploymentName}, depl)
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("get deployment: %w", err)
+	}
+
+	idx := getDeckhouseContainerIndex(depl.Spec.Template.Spec.Containers)
+	if idx < 0 {
+		return false, nil
+	}
+
+	image := depl.Spec.Template.Spec.Containers[idx].Image
+	if strings.HasSuffix(image, ":"+dr.Spec.Version) {
+		return false, nil
+	}
+
+	managers := imageManagers(depl.ManagedFields)
+	if len(managers) == 0 || slices.ContainsFunc(managers, func(m string) bool { return m != helmFieldManager }) {
+		r.logger.Info("deckhouse image was changed outside of the release, the update is over",
+			slog.String("release", dr.GetName()), slog.String("image", image), slog.Any("managers", managers))
+		if r.eventRecorder != nil {
+			r.eventRecorder.Eventf(dr, corev1.EventTypeNormal, "UpdateInterrupted",
+				"Deckhouse image was set to %s by %v, %s is no longer applied", image, managers, dr.Spec.Version)
+		}
+
+		return false, r.finishUpdate(ctx, dr)
+	}
+
+	// Same gate as the first apply: do not restart deckhouse in the middle of a converge.
+	if !r.isDeckhousePodReady(ctx) {
+		return true, nil
+	}
+
+	if err := r.bumpDeckhouseDeployment(ctx, dr); err != nil {
+		return true, err
+	}
+
+	r.logger.Warn("Helm rolled the deckhouse image back, applied the release again",
+		slog.String("release", dr.GetName()), slog.String("image", image))
+	if r.eventRecorder != nil {
+		r.eventRecorder.Eventf(dr, corev1.EventTypeWarning, "DeploymentReverted",
+			"Helm rolled the deckhouse image back to %s, applied %s again", image, dr.Spec.Version)
+	}
+
+	return true, nil
+}
+
+// deckhouseImageField is the path to the deckhouse container image in managedFields.
+var deckhouseImageField = []string{"f:spec", "f:template", "f:spec", "f:containers", `k:{"name":"deckhouse"}`, "f:image"}
+
+// imageManagers returns the field managers that own the deckhouse container image.
+func imageManagers(entries []metav1.ManagedFieldsEntry) []string {
+	var managers []string
+	for _, e := range entries {
+		if e.FieldsV1 != nil && hasField(e.FieldsV1.Raw, deckhouseImageField) {
+			managers = append(managers, e.Manager)
+		}
+	}
+
+	return managers
+}
+
+func hasField(fieldsV1 []byte, path []string) bool {
+	var node any
+	if json.Unmarshal(fieldsV1, &node) != nil {
+		return false
+	}
+
+	for _, key := range path {
+		fields, ok := node.(map[string]any)
+		if !ok {
+			return false
+		}
+		if node, ok = fields[key]; !ok {
+			return false
+		}
+	}
+
+	return true
 }
 
 func (r *deckhouseReleaseReconciler) updateReleaseStatus(ctx context.Context, dr *v1alpha1.DeckhouseRelease, status *v1alpha1.DeckhouseReleaseStatus) error {

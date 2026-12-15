@@ -111,6 +111,7 @@ func newDeckhouseReleaseReconciler(
 	metricStorage := metricstorage.NewMetricStorage(metricstorage.WithNewRegistry(), metricstorage.WithLogger(log.NewNop()))
 	rec := &deckhouseReleaseReconciler{
 		client:           cl,
+		apiReader:        cl,
 		deckhouseVersion: testDeckhouseVersion,
 		dc:               dependency.NewDependencyContainer(),
 		logger:           log.NewNop(),

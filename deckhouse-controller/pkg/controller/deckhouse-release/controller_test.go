@@ -34,8 +34,10 @@ import (
 	"github.com/tidwall/sjson"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/record"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -597,6 +599,80 @@ func (suite *ControllerTestSuite) TestCreateReconcile() {
 		dr := suite.getDeckhouseRelease("v1.26.0")
 		_, err := suite.ctr.createOrUpdateReconcile(ctx, dr)
 		require.NoError(suite.T(), err)
+	})
+
+	// Helm of the deckhouse module on the old leader rolled the bump back.
+	suite.Run("Deployed release: Helm rolled the image back", func() {
+		suite.setupController("deployed-release-image-rolled-back.yaml", initValues, embeddedMUP)
+		suite.ctr.apiReader = imageOwnedBy{suite.Client(), helmFieldManager}
+		recorder := record.NewFakeRecorder(1)
+		suite.ctr.eventRecorder = recorder
+
+		dr := suite.getDeckhouseRelease("v1.26.0")
+		res, err := suite.ctr.createOrUpdateReconcile(ctx, dr)
+		require.NoError(suite.T(), err)
+		require.Equal(suite.T(), defaultCheckInterval, res.RequeueAfter)
+		require.Len(suite.T(), recorder.Events, 1)
+		require.Contains(suite.T(), <-recorder.Events, "DeploymentReverted")
+	})
+
+	suite.Run("Deployed release: Helm rolled the image back, deckhouse is not ready", func() {
+		dependency.TestDC.HTTPClient.DoMock.
+			Expect(&http.Request{}).
+			Return(&http.Response{
+				StatusCode: http.StatusInternalServerError,
+			}, errors.New("some internal error"))
+
+		suite.setupController("deployed-release-image-rolled-back-not-ready.yaml", initValues, embeddedMUP)
+		suite.ctr.apiReader = imageOwnedBy{suite.Client(), helmFieldManager}
+		dr := suite.getDeckhouseRelease("v1.26.0")
+		res, err := suite.ctr.createOrUpdateReconcile(ctx, dr)
+		require.NoError(suite.T(), err)
+		require.Equal(suite.T(), defaultCheckInterval, res.RequeueAfter)
+	})
+
+	// `kubectl set image` back from a broken release ends the update.
+	suite.Run("Deployed release: image changed by hand during the update", func() {
+		suite.setupController("deployed-release-image-changed-by-hand.yaml", initValues, embeddedMUP)
+		suite.ctr.apiReader = imageOwnedBy{suite.Client(), "kubectl-set"}
+		recorder := record.NewFakeRecorder(1)
+		suite.ctr.eventRecorder = recorder
+
+		dr := suite.getDeckhouseRelease("v1.26.0")
+		res, err := suite.ctr.createOrUpdateReconcile(ctx, dr)
+		require.NoError(suite.T(), err)
+		require.Zero(suite.T(), res.RequeueAfter)
+		require.Len(suite.T(), recorder.Events, 1)
+		require.Contains(suite.T(), <-recorder.Events, "UpdateInterrupted")
+	})
+
+	// The old pod is still ready right after the bump, and Helm on it may yet roll it back.
+	suite.Run("Deployed release: old deckhouse is ready after the bump", func() {
+		suite.setupController("deployed-release-bumped.yaml", initValues, embeddedMUP)
+		dr := suite.getDeckhouseRelease("v1.26.0")
+		res, err := suite.ctr.createOrUpdateReconcile(ctx, dr)
+		require.NoError(suite.T(), err)
+		require.Equal(suite.T(), defaultCheckInterval, res.RequeueAfter)
+	})
+
+	suite.Run("Deployed release: deckhouse runs the release", func() {
+		suite.setupController("deployed-release-runs.yaml", initValues, embeddedMUP)
+		suite.ctr.deckhouseVersion = "v1.26.0"
+		dr := suite.getDeckhouseRelease("v1.26.0")
+		res, err := suite.ctr.createOrUpdateReconcile(ctx, dr)
+		require.NoError(suite.T(), err)
+		require.Zero(suite.T(), res.RequeueAfter)
+	})
+
+	// By now Helm owns the image: nelm takes over fields of other managers on every run.
+	suite.Run("Deployed release: image pinned by hand after the update", func() {
+		suite.setupController("deployed-release-image-pinned-after-update.yaml", initValues, embeddedMUP)
+		suite.ctr.apiReader = imageOwnedBy{suite.Client(), helmFieldManager}
+
+		dr := suite.getDeckhouseRelease("v1.26.0")
+		res, err := suite.ctr.createOrUpdateReconcile(ctx, dr)
+		require.NoError(suite.T(), err)
+		require.Zero(suite.T(), res.RequeueAfter)
 	})
 
 	suite.Run("apply now annotation", func() {
@@ -1710,4 +1786,26 @@ func TestImageAtVersionKeepsTheRegistry(t *testing.T) {
 			assert.Equal(t, tt.want, got)
 		})
 	}
+}
+
+// imageOwnedBy reads through a client that drops managedFields, as the fake one
+// does, and reports manager as the only owner of the deckhouse image.
+type imageOwnedBy struct {
+	client.Reader
+	manager string
+}
+
+func (r imageOwnedBy) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if err := r.Reader.Get(ctx, key, obj, opts...); err != nil {
+		return err
+	}
+
+	obj.SetManagedFields([]metav1.ManagedFieldsEntry{{
+		Manager:    r.manager,
+		Operation:  metav1.ManagedFieldsOperationApply,
+		FieldsType: "FieldsV1",
+		FieldsV1:   &metav1.FieldsV1{Raw: []byte(`{"f:spec":{"f:template":{"f:spec":{"f:containers":{"k:{\"name\":\"deckhouse\"}":{".":{},"f:image":{},"f:name":{}}}}}}}`)},
+	}})
+
+	return nil
 }

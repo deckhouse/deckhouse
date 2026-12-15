@@ -78,4 +78,4 @@ spec:
     spec:
       containers:
         - name: deckhouse
-          image: my.registry.com/deckhouse:v1.26.2
+          image: my.registry.com/deckhouse:v1.70.17
