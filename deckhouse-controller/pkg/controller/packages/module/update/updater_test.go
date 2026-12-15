@@ -58,6 +58,16 @@ func (s *UpdaterSuite) TestUpdateStopsAtChannelVersion() {
 	s.Equal(&v1beta1.ModuleStatusUpdate{AutomaticVersion: "v1.1.0"}, got.Status.Update)
 }
 
+// TestUpdateCrossesFirstMajor verifies that Auto can reach major 1 from major 0.
+func (s *UpdaterSuite) TestUpdateCrossesFirstMajor() {
+	cli := s.client(installedModule("v0.9.0"), channels(repositoryName, "stable", "v2.0.0"),
+		mpvList("v0.9.0", "v1.0.0", "v2.0.0")...)
+
+	got := s.update(cli, v1alpha2.UpdateModeAuto, "Stable")
+
+	s.Equal(&v1beta1.ModuleStatusUpdate{AutomaticVersion: "v1.0.0"}, got.Status.Update)
+}
+
 func (s *UpdaterSuite) TestUpdatePlanGoesOnToChannelVersion() {
 	cli := s.client(installedModule("v1.0.0"), channels(repositoryName, "stable", "v1.2.0"),
 		mpvList("v1.1.0", "v1.2.0", "v1.3.0")...)

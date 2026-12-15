@@ -117,8 +117,9 @@ func (u *Updater) channelVersion(ctx context.Context, module *v1beta1.Module, ch
 // progressOf returns the automatic update progress of an installed module.
 func progressOf(module *v1beta1.Module) updateplan.Progress {
 	progress := updateplan.Progress{
-		Current: module.Status.CurrentVersion.Version,
-		Holding: holding(module),
+		AllowMajorZeroToOne: true,
+		Current:             module.Status.CurrentVersion.Version,
+		Holding:             holding(module),
 	}
 
 	if module.Status.Update != nil {

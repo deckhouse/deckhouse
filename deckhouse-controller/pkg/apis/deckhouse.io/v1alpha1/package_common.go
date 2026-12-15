@@ -491,6 +491,21 @@ func (r *PackageVersionCompatibilityRules) IsCompatibleWith(from, to string, tar
 	return satisfiesConstraint(constraint, from)
 }
 
+// IsModuleCompatibleWith checks module compatibility, allowing the legacy 0-to-1 upgrade when the target has no upgrade.from.
+func (r *PackageVersionCompatibilityRules) IsModuleCompatibleWith(from, to string, target *PackageVersionCompatibilityRules) bool {
+	if target.upgradeFrom() == "" {
+		fromVer, err := semver.NewVersion(from)
+		if err == nil && fromVer.Major() == 0 {
+			toVer, err := semver.NewVersion(to)
+			if err == nil && toVer.Major() == 1 {
+				return true
+			}
+		}
+	}
+
+	return r.IsCompatibleWith(from, to, target)
+}
+
 // upgradeFrom returns the upgrade.from constraint; empty when it is unset.
 func (r *PackageVersionCompatibilityRules) upgradeFrom() string {
 	if r == nil || r.Upgrade == nil {

@@ -458,7 +458,7 @@ func (v *moduleValidatorV2) validateVersionChange(ctx context.Context, target *m
 		}
 
 		left := leftVersions(module.InstalledVersion(), oldModule.TargetVersion())
-		if err := checkVersionCompatibility(ctx, left, target.version, rules, v.previousRules(oldModule)); err != nil {
+		if err := checkVersionCompatibility(ctx, left, target.version, rules, v.previousRules(oldModule), (*v1alpha1.PackageVersionCompatibilityRules).IsModuleCompatibleWith); err != nil {
 			return rejectf("the '%s' module: %v", module.Name, err)
 		}
 	}

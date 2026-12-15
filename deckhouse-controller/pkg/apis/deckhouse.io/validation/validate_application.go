@@ -227,7 +227,7 @@ func (v *applicationValidator) validateAgainstVersion(ctx context.Context, adm a
 	// Only a spec version change is gated, so the controller's own patches never trip it; nothing is installed on create.
 	if adm.oldApp != nil && adm.oldApp.Spec.PackageVersion != app.Spec.PackageVersion {
 		left := leftVersions(app.InstalledVersion(), adm.oldApp.TargetVersion())
-		if err := checkVersionCompatibility(ctx, left, adm.version, metadata.Compatibility, v.previousRules(adm.oldApp)); err != nil {
+		if err := checkVersionCompatibility(ctx, left, adm.version, metadata.Compatibility, v.previousRules(adm.oldApp), (*v1alpha1.PackageVersionCompatibilityRules).IsCompatibleWith); err != nil {
 			return nil, err
 		}
 	}

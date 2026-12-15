@@ -42,6 +42,8 @@ type Progress struct {
 	Automatic string
 	// Holding is set while the version on its way is not installed and ready yet.
 	Holding bool
+	// AllowMajorZeroToOne enables the legacy module upgrade from major 0 to major 1.
+	AllowMajorZeroToOne bool
 }
 
 // candidate is a version on the way of the plan, with its rules: their upgrade.from bounds the step to it, their step
@@ -56,7 +58,7 @@ type candidate struct {
 func Next(mode v1alpha2.UpdateMode, ceiling string, progress Progress, versions []Version) ([]string, string) {
 	var automatic string
 	if mode != v1alpha2.UpdateModeManual {
-		automatic = AutoVersion(progress, Plan(mode, progress.Current, ceiling, versions), InstallableVersions(versions))
+		automatic = AutoVersion(progress, plan(mode, progress.Current, ceiling, versions, progress.AllowMajorZeroToOne), InstallableVersions(versions))
 	}
 
 	from := progress.Current
@@ -65,7 +67,7 @@ func Next(mode v1alpha2.UpdateMode, ceiling string, progress Progress, versions 
 	}
 
 	// Auto, unlike AutoPatch, does not stop at the current minor: the whole path.
-	return Plan(v1alpha2.UpdateModeAuto, from, ceiling, versions), automatic
+	return plan(v1alpha2.UpdateModeAuto, from, ceiling, versions, progress.AllowMajorZeroToOne), automatic
 }
 
 // Plan returns the update path from current to the newest version the steps and the upgrade.from constraints
@@ -73,6 +75,11 @@ func Next(mode v1alpha2.UpdateMode, ceiling string, progress Progress, versions 
 // Versions that are not installable, newer than ceiling when it is set, or on AutoPatch outside the current minor
 // are skipped. An unparsable current or ceiling yields no plan.
 func Plan(mode v1alpha2.UpdateMode, current, ceiling string, versions []Version) []string {
+	return plan(mode, current, ceiling, versions, false)
+}
+
+// plan finds the update path using the package's compatibility policy.
+func plan(mode v1alpha2.UpdateMode, current, ceiling string, versions []Version, allowMajorZeroToOne bool) []string {
 	from, err := semver.NewVersion(current)
 	if err != nil {
 		return nil
@@ -129,7 +136,7 @@ func Plan(mode v1alpha2.UpdateMode, current, ceiling string, versions []Version)
 				continue
 			}
 
-			if !canStep(nodes[i], nodes[j]) {
+			if !canStep(nodes[i], nodes[j], allowMajorZeroToOne) {
 				continue
 			}
 
@@ -199,7 +206,11 @@ func Newer(version, current string) bool {
 
 // canStep reports whether the plan may go from one version straight to a newer one: the upgrade.from of the newer
 // version decides when it sets one, the step of the version left otherwise.
-func canStep(from, to candidate) bool {
+func canStep(from, to candidate, allowMajorZeroToOne bool) bool {
+	if allowMajorZeroToOne {
+		return from.rules.IsModuleCompatibleWith(from.version.Original(), to.version.Original(), to.rules)
+	}
+
 	return from.rules.IsCompatibleWith(from.version.Original(), to.version.Original(), to.rules)
 }
 

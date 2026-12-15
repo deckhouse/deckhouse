@@ -127,7 +127,7 @@ func checkedVersions(changed bool, running, target string) (string, string) {
 // checkVersionCompatibility gates a move to wanted by the rules of every version left, in either direction; an
 // upgrade to a version whose rules, target, set upgrade.from is gated by that constraint instead, as the automatic
 // update is.
-func checkVersionCompatibility(ctx context.Context, left []string, wanted string, target *v1alpha1.PackageVersionCompatibilityRules, rulesOf compatibilityRules) error {
+func checkVersionCompatibility(ctx context.Context, left []string, wanted string, target *v1alpha1.PackageVersionCompatibilityRules, rulesOf compatibilityRules, compatible func(*v1alpha1.PackageVersionCompatibilityRules, string, string, *v1alpha1.PackageVersionCompatibilityRules) bool) error {
 	for _, current := range left {
 		if current == wanted {
 			continue
@@ -138,7 +138,7 @@ func checkVersionCompatibility(ctx context.Context, left []string, wanted string
 			return err
 		}
 
-		if !rules.IsCompatibleWith(current, wanted, target) {
+		if !compatible(rules, current, wanted, target) {
 			return rejectf("incompatible version: current=%s target=%s", current, wanted)
 		}
 	}
