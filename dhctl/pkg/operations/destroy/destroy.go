@@ -22,7 +22,6 @@ import (
 	libcon "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg"
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
 	"github.com/google/uuid"
-	"github.com/name212/govalue"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
@@ -207,7 +206,7 @@ func (d *ClusterDestroyer) preflightOptions() *options.PreflightOptions {
 // NewClusterDestroyer
 // params.SSHClient should not START!
 func NewClusterDestroyer(ctx context.Context, params *Params) (*ClusterDestroyer, error) {
-	if govalue.IsNil(params.StateCache) {
+	if params.StateCache == nil {
 		return nil, fmt.Errorf("State cache is required")
 	}
 

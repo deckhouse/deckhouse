@@ -28,7 +28,6 @@ import (
 
 	dhlogger "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
 	"github.com/google/uuid"
-	"github.com/name212/govalue"
 	"github.com/stretchr/testify/require"
 	"k8s.io/utils/pointer"
 
@@ -519,13 +518,13 @@ func TestSkipIncorrectAndDebug(t *testing.T) {
 
 func TestGlobalCleanerProvider(t *testing.T) {
 	cleaner := GetGlobalTmpCleaner()
-	require.False(t, govalue.IsNil(cleaner))
+	require.NotNil(t, cleaner)
 
 	dummyCleaner := NewDummyTmpCleaner("")
 	SetGlobalTmpCleaner(dummyCleaner)
 
 	cleaner = GetGlobalTmpCleaner()
-	require.False(t, govalue.IsNil(cleaner))
+	require.NotNil(t, cleaner)
 	require.Equal(t, cleaner, dummyCleaner)
 }
 
@@ -701,11 +700,11 @@ func getTestClearFunc(t *testing.T, params testClearFuncParams) testFunc {
 func clearTmpCleanTest(t *testing.T, params testFunc) {
 	t.Helper()
 
-	require.False(t, govalue.IsNil(params.logger))
+	require.NotNil(t, params.logger)
 
 	logger := params.logger
 
-	require.False(t, govalue.IsNil(logger))
+	require.NotNil(t, logger)
 
 	require.NotEqual(t, path.Clean(params.tmpRoot), "/", params.testName)
 	require.NotEqual(t, path.Clean(params.tmpRoot), ".", params.testName)
@@ -732,8 +731,8 @@ func clearTmpCleanTest(t *testing.T, params testFunc) {
 func assertNoErrorsInLog(t *testing.T, f testFunc) {
 	t.Helper()
 
-	require.False(t, govalue.IsNil(f.logger))
-	require.False(t, govalue.IsNil(f.logBuf))
+	require.NotNil(t, f.logger)
+	require.NotNil(t, f.logBuf)
 
 	require.NotContains(t, f.logBuf.String(), "level=ERROR",
 		fmt.Sprintf("Expected no errors in log: %s", f.logBuf.String()))

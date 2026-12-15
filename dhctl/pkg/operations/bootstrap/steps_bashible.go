@@ -33,7 +33,6 @@ import (
 	libcon "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg"
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
 	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/retry"
-	"github.com/name212/govalue"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
@@ -66,11 +65,11 @@ type BashiblePipelineParams struct {
 }
 
 func (p *BashiblePipelineParams) Validate() error {
-	if govalue.IsNil(p.Node) {
+	if p.Node == nil {
 		return p.errIsNil("Node")
 	}
 
-	if govalue.IsNil(p.MetaConfig) {
+	if p.MetaConfig == nil {
 		return p.errIsNil("MetaConfig")
 	}
 

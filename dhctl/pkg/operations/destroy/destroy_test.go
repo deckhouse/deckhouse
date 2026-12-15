@@ -20,7 +20,6 @@ import (
 
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
 	"github.com/google/uuid"
-	"github.com/name212/govalue"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -317,7 +316,7 @@ func (ts *testInitStateLoader) do(t *testing.T) {
 	require.IsType(t, ts.expectedKubeProviderType, provider, "incorrect kube provider type")
 	require.IsType(t, ts.expectedStateLoaderType, stateLoader, "incorrect state loader type")
 
-	if ts.hasInitError && govalue.IsNil(stateLoader) {
+	if ts.hasInitError && stateLoader == nil {
 		dhlog.Discard().Info("Has init error and state loader is nil. Skip")
 		return
 	}
@@ -358,7 +357,7 @@ func assertFromClusterKeysInCacheAfterLoad(t *testing.T, tst *testInitStateLoade
 }
 
 func testCreateMetaConfigForInitLoaderTestInCluster(t *testing.T, tst *testInitStateLoader) {
-	require.False(t, govalue.IsNil(tst.kubeProvider))
+	require.NotNil(t, tst.kubeProvider)
 	require.NotEmpty(t, tst.clusterUUID, "cluster UUID should not be empty")
 
 	ctx := t.Context()

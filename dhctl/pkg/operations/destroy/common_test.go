@@ -25,7 +25,6 @@ import (
 
 	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg/ssh/session"
 	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg/ssh/testssh"
-	"github.com/name212/govalue"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -947,7 +946,7 @@ type baseTest struct {
 }
 
 func (ts *baseTest) stateCacheKeys(t *testing.T) []string {
-	require.False(t, govalue.IsNil(ts.stateCache))
+	require.NotNil(t, ts.stateCache)
 
 	keys := make([]string, 0)
 
@@ -965,7 +964,7 @@ func (ts *baseTest) clean(t *testing.T) {
 	logger := ts.logger
 
 	require.NotEmpty(t, tmpDir)
-	require.False(t, govalue.IsNil(logger))
+	require.NotNil(t, logger)
 
 	err := os.RemoveAll(tmpDir)
 	if err != nil {
@@ -977,22 +976,22 @@ func (ts *baseTest) clean(t *testing.T) {
 }
 
 func (ts *baseTest) setResourcesDestroyed(t *testing.T) {
-	require.False(t, govalue.IsNil(ts.stateCache))
+	require.NotNil(t, ts.stateCache)
 
 	err := deckhouse.NewState(ts.stateCache).SetResourcesDestroyed(t.Context())
 	require.NoError(t, err, "resources destroyed should save in cache")
 }
 
 func (ts *baseTest) saveMetaConfigToCache(t *testing.T) {
-	require.False(t, govalue.IsNil(ts.stateCache))
-	require.False(t, govalue.IsNil(ts.metaConfig))
+	require.NotNil(t, ts.stateCache)
+	require.NotNil(t, ts.metaConfig)
 
 	err := ts.stateCache.SaveStruct(t.Context(), metaConfigKey, ts.metaConfig)
 	require.NoError(t, err, "metaconfig should be saved in cache")
 }
 
 func (ts *baseTest) assertHasMetaConfigInCache(t *testing.T, saved bool) {
-	require.False(t, govalue.IsNil(ts.stateCache))
+	require.NotNil(t, ts.stateCache)
 
 	inCache, err := ts.stateCache.InCache(t.Context(), metaConfigKey)
 
@@ -1006,7 +1005,7 @@ func (ts *baseTest) assertHasMetaConfigInCache(t *testing.T, saved bool) {
 }
 
 func (ts *baseTest) assertResourcesSetDestroyedInCache(t *testing.T, destroyed bool) {
-	require.False(t, govalue.IsNil(ts.stateCache))
+	require.NotNil(t, ts.stateCache)
 
 	destroyedInCache, err := deckhouse.NewState(ts.stateCache).IsResourcesDestroyed(t.Context())
 	require.NoError(t, err, "resources destroyed flag should be set")
@@ -1014,7 +1013,7 @@ func (ts *baseTest) assertResourcesSetDestroyedInCache(t *testing.T, destroyed b
 }
 
 func (ts *baseTest) assertKubeProviderCleaned(t *testing.T, cleaned, shouldStop bool) {
-	require.False(t, govalue.IsNil(ts.kubeProvider))
+	require.NotNil(t, ts.kubeProvider)
 
 	kubeProvider, ok := ts.kubeProvider.(*fakeKubeClientProvider)
 	if !cleaned && !ok {
@@ -1026,7 +1025,7 @@ func (ts *baseTest) assertKubeProviderCleaned(t *testing.T, cleaned, shouldStop 
 }
 
 func (ts *baseTest) assertKubeProviderIsErrorProvider(t *testing.T) {
-	require.False(t, govalue.IsNil(ts.kubeProvider))
+	require.NotNil(t, ts.kubeProvider)
 	require.IsType(t, &kubeClientErrorProvider{}, ts.kubeProvider, "kube provider should be error provider")
 }
 
@@ -1073,7 +1072,7 @@ const (
 )
 
 func testAddCloudStatesToCache(t *testing.T, stateCache dhctlstate.Cache, uuid string) {
-	require.False(t, govalue.IsNil(stateCache))
+	require.NotNil(t, stateCache)
 
 	err := stateCache.Save(t.Context(), uuidKey, []byte(uuid))
 	require.NoError(t, err, "uuid should save")

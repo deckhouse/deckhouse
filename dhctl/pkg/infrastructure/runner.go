@@ -28,7 +28,6 @@ import (
 
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
 	"github.com/hashicorp/go-multierror"
-	"github.com/name212/govalue"
 	otattribute "go.opentelemetry.io/otel/attribute"
 	ottrace "go.opentelemetry.io/otel/trace"
 
@@ -386,7 +385,7 @@ func (r *Runner) stateName() string {
 }
 
 func (r *Runner) getHook() InfraActionHook {
-	if govalue.IsNil(r.hook) {
+	if r.hook == nil {
 		return &DummyHook{}
 	}
 
@@ -526,7 +525,7 @@ func (r *Runner) Apply(ctx context.Context) error {
 			return nil
 		}
 
-		if !govalue.IsNil(r.stateChecker) {
+		if r.stateChecker != nil {
 			err = dhlog.RunProcess(ctx, dhlog.FromContext(ctx), "infrastructure state check before apply...", func(ctx context.Context) error {
 				if r.statePath == "" {
 					dhlog.FromContext(ctx).InfoContext(ctx, "Infrastructure state path is empty. Skipping infrastructure state check.")

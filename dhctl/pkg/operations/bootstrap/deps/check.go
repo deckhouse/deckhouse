@@ -33,7 +33,6 @@ import (
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
 	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/retry"
 	"github.com/hashicorp/go-multierror"
-	"github.com/name212/govalue"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/telemetry"
 )
@@ -79,7 +78,7 @@ func (c *DependenciesChecker) Check(ctx context.Context) error {
 	ctx, span := telemetry.StartSpan(ctx, "DependenciesChecker.Check")
 	defer span.End()
 
-	if govalue.IsNil(c.nodeInterface) {
+	if c.nodeInterface == nil {
 		return fmt.Errorf("Internal error: node is nil for dependencies checker")
 	}
 

@@ -36,6 +36,8 @@ linters:
               desc: "In public archive. Use 'github.com/gojuno/minimock' instead."
             - pkg: "github.com/samber/lo"
               desc: "This package must not be used, because of increasing cognitive complexity."
+            - pkg: "github.com/name212/govalue"
+              desc: "Use direct nil comparisons (== nil / != nil) or testify require.Nil/NotNil in tests."
         # The dependency on addon-operator's values machinery is re-exported by
         # deckhouse-controller/pkg/addonutils and must stay behind that one seam,
         # so replacing it later is a change to that package and not to every caller.

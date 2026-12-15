@@ -24,7 +24,6 @@ import (
 	"testing"
 
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
-	"github.com/name212/govalue"
 	"github.com/stretchr/testify/require"
 	"k8s.io/utils/pointer"
 
@@ -275,7 +274,7 @@ type tmpDirLockAlreadyAcquiredTest struct {
 func createTmpDirLockAlreadyAcquiredTest(t *testing.T, params tmpDirLockAlreadyAcquiredParams) tmpDirLockAlreadyAcquiredTest {
 	require.NotEmpty(t, params.title)
 	require.NotEmpty(t, params.subDirForCheck)
-	require.False(t, govalue.IsNil(params.logger))
+	require.NotNil(t, params.logger)
 
 	rootDir, err := fs.RandomTmpDirWithNRunes(testTmpDirLockCheckDir, params.title, 8)
 	require.NoError(t, err)

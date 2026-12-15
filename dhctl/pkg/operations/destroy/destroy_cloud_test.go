@@ -28,7 +28,6 @@ import (
 
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
 	"github.com/google/uuid"
-	"github.com/name212/govalue"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -504,7 +503,7 @@ func TestCloudDestroy(t *testing.T) {
 
 				before: setAllInCache,
 				assert: func(t *testing.T, tst *testCloudDestroyTest) {
-					require.False(t, govalue.IsNil(tst.d8State))
+					require.NotNil(t, tst.d8State)
 					inCacheUUID, err := tst.d8State.CommanderUUID(t.Context())
 					require.NoError(t, err)
 					require.Equal(t, tst.params.commanderUUIDInCluster.String(), inCacheUUID, "in cache commander UUID should same in cluster")
@@ -607,7 +606,7 @@ type testCloudDestroyTest struct {
 }
 
 func (ts *testCloudDestroyTest) saveInfraStateKeys(t *testing.T) {
-	require.False(t, govalue.IsNil(ts.stateCache))
+	require.NotNil(t, ts.stateCache)
 
 	err := ts.stateCache.Save(t.Context(), clusterStateKey, []byte(`{}`))
 	require.NoError(t, err)
@@ -625,14 +624,14 @@ func (ts *testCloudDestroyTest) saveInfraStateKeys(t *testing.T) {
 }
 
 func (ts *testCloudDestroyTest) setCommanderUUIDInCache(t *testing.T, uuid string) {
-	require.False(t, govalue.IsNil(ts.d8State))
+	require.NotNil(t, ts.d8State)
 
 	err := ts.d8State.SetCommanderUUID(t.Context(), uuid)
 	require.NoError(t, err, "resources destroyed should save in cache")
 }
 
 func (ts *testCloudDestroyTest) assertInfraStateInCache(t *testing.T, inCache bool) {
-	require.False(t, govalue.IsNil(ts.stateCache))
+	require.NotNil(t, ts.stateCache)
 
 	clusterState, err := ts.stateCache.Load(t.Context(), clusterStateKey)
 	require.NoError(t, err)
@@ -654,14 +653,14 @@ func (ts *testCloudDestroyTest) assertInfraStateInCache(t *testing.T, inCache bo
 }
 
 func (ts *testCloudDestroyTest) setConvergeLock(t *testing.T) {
-	require.False(t, govalue.IsNil(ts.stateCache))
+	require.NotNil(t, ts.stateCache)
 
 	err := cloud.NewDestroyState(ts.stateCache).SetConvergeLocked(t.Context())
 	require.NoError(t, err)
 }
 
 func (ts *testCloudDestroyTest) assertConvergeLockSetInCache(t *testing.T, locked bool) {
-	require.False(t, govalue.IsNil(ts.stateCache))
+	require.NotNil(t, ts.stateCache)
 
 	lockedInCache, err := cloud.NewDestroyState(ts.stateCache).IsConvergeLocked(t.Context())
 	require.NoError(t, err)
@@ -670,7 +669,7 @@ func (ts *testCloudDestroyTest) assertConvergeLockSetInCache(t *testing.T, locke
 }
 
 func (ts *testCloudDestroyTest) assertDestroyLocked(t *testing.T, locked bool) {
-	require.False(t, govalue.IsNil(ts.kubeCl))
+	require.NotNil(t, ts.kubeCl)
 
 	lockConfig := lock.GetLockLeaseConfig(t.Context(), "not necessary", "")
 	lockedInCluster, err := lock.IsConvergeLocked(t.Context(), kubernetes.NewSimpleKubeClientGetter(ts.kubeCl), lockConfig, false)
@@ -680,7 +679,7 @@ func (ts *testCloudDestroyTest) assertDestroyLocked(t *testing.T, locked bool) {
 }
 
 func (ts *testCloudDestroyTest) assertSkipCheckCommanderUUID(t *testing.T, skip bool) {
-	require.False(t, govalue.IsNil(ts.logBuf))
+	require.NotNil(t, ts.logBuf)
 
 	matched := strings.Contains(ts.logBuf.String(), "Check commander UUID skipped")
 

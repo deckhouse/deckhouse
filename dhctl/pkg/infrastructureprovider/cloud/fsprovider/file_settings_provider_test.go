@@ -21,7 +21,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/name212/govalue"
 	"github.com/stretchr/testify/require"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
@@ -134,7 +133,7 @@ func TestProviderSettingsLoadedAndStoreInCache(t *testing.T) {
 	// get settings for existing provider
 	settingsVCD, err := sFirst.GetSettings(t.Context(), vcd.ProviderName, cloud.ProviderAdditionalParams{})
 	require.NoError(t, err)
-	require.False(t, govalue.IsNil(settingsVCD))
+	require.NotNil(t, settingsVCD)
 	require.Equal(t, settingsVCD.CloudName(), vcd.ProviderName)
 	assertGettingDoesNotAffectStores(t, sFirst)
 

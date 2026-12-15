@@ -20,7 +20,6 @@ import (
 	"log/slog"
 
 	"github.com/go-openapi/spec"
-	"github.com/name212/govalue"
 	"k8s.io/apimachinery/pkg/api/resource"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
@@ -55,7 +54,7 @@ func NewSettingsExtractor(cfg *config.MetaConfig, schemaStore SchemaStore, editi
 // SignatureMode
 // if not cse returns NoSignatureMode
 func (e *SettingsExtractor) SignatureMode() (string, error) {
-	if govalue.IsNil(e.cfg) {
+	if e.cfg == nil {
 		return "", fmt.Errorf("Internal error: meta config was not passed to control-plane settings extractor")
 	}
 
@@ -88,7 +87,7 @@ func (e *SettingsExtractor) SignatureMode() (string, error) {
 		return defaultMode, nil
 	}
 
-	if govalue.IsNil(mc) {
+	if mc == nil {
 		return logAndReturnDefaultMode("Module config not found")
 	}
 

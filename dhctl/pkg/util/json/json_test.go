@@ -19,7 +19,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/name212/govalue"
 	"github.com/stretchr/testify/require"
 )
 
@@ -51,12 +50,12 @@ func TestUnmarshalMessage(t *testing.T) {
 
 	resultEmptyArr, err := UnmarshalToFromMessage[[]testMsg](testEmptyArrayJsonMsg)
 	require.NoError(t, err)
-	require.False(t, govalue.IsNil(resultEmptyArr))
+	require.NotNil(t, resultEmptyArr)
 	require.Len(t, *resultEmptyArr, 0)
 
 	resultArrPointer, err := UnmarshalToFromMessage[[]string](testNotEmptyArrayJsonMsg)
 	require.NoError(t, err)
-	require.False(t, govalue.IsNil(resultArrPointer))
+	require.NotNil(t, resultArrPointer)
 
 	resultArr := *resultArrPointer
 	require.Len(t, resultArr, 1)
@@ -64,7 +63,7 @@ func TestUnmarshalMessage(t *testing.T) {
 
 	resultEmptyObject, err := UnmarshalToFromMessage[testMsg](testEmptyObjectJsonMsg)
 	require.NoError(t, err)
-	require.False(t, govalue.IsNil(resultEmptyObject))
+	require.NotNil(t, resultEmptyObject)
 	require.Empty(t, resultEmptyObject.Int)
 	require.Empty(t, resultEmptyObject.Str)
 
@@ -73,7 +72,7 @@ func TestUnmarshalMessage(t *testing.T) {
 
 	resultIncorrectTyped, err := UnmarshalToFromMessage[testMsg](testNotEmptyArrayJsonMsg)
 	require.Error(t, err)
-	require.True(t, govalue.IsNil(resultIncorrectTyped))
+	require.Nil(t, resultIncorrectTyped)
 }
 
 func TestUnmarshalMessageMap(t *testing.T) {
@@ -106,7 +105,7 @@ func TestUnmarshalMessageMap(t *testing.T) {
 	resultNotExists, err := UnmarshalToFromMessageMap[testMsg](m, "not exists")
 	require.Error(t, err)
 	require.True(t, errors.Is(err, ErrNotFound))
-	require.True(t, govalue.IsNil(resultNotExists))
+	require.Nil(t, resultNotExists)
 	require.Len(t, m, initialLen)
 }
 
@@ -114,7 +113,7 @@ func assertTestMsg(t *testing.T, result *testMsg, err error) {
 	t.Helper()
 
 	require.NoError(t, err)
-	require.False(t, govalue.IsNil(result))
+	require.NotNil(t, result)
 	require.Equal(t, result.Int, 1)
 	require.Equal(t, result.Str, "string")
 }
@@ -123,13 +122,13 @@ func assertIncorrectTestMsg(t *testing.T, result *testMsg, err error) {
 	t.Helper()
 
 	require.Error(t, err)
-	require.True(t, govalue.IsNil(result))
+	require.Nil(t, result)
 }
 
 func assertTestStr(t *testing.T, resultStr *string, err error) {
 	t.Helper()
 
 	require.NoError(t, err)
-	require.False(t, govalue.IsNil(resultStr))
+	require.NotNil(t, resultStr)
 	require.Equal(t, *resultStr, "string")
 }

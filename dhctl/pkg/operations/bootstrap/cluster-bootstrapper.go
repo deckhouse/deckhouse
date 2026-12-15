@@ -30,7 +30,6 @@ import (
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
 	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/retry"
 	"github.com/google/uuid"
-	"github.com/name212/govalue"
 	otattribute "go.opentelemetry.io/otel/attribute"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -690,7 +689,7 @@ func isCloudCluster(bctx *bootstrapContext) bool {
 // by FirstMaster around the master it has just created, on a static one it arrives ready-made in
 // Params from the connection flags of the command line.
 func (b *ClusterBootstrapper) validateKubeProviderInput(_ context.Context, bctx *bootstrapContext) error {
-	if govalue.NotNil(b.KubeProvider) {
+	if b.KubeProvider != nil {
 		return nil
 	}
 
@@ -1457,7 +1456,7 @@ func (b *ClusterBootstrapper) bootstrapKubernetes(ctx context.Context, bctx *boo
 	// Taking the method value below dereferences the interface, so a nil one panics here rather
 	// than reaching the guard in BashiblePipelineParams.Validate that exists for exactly this.
 	pec := b.PhasedExecutionContext
-	if govalue.IsNil(pec) {
+	if pec == nil {
 		return fmt.Errorf("Internal error: ClusterBootstrapper PhasedExecutionContext is nil")
 	}
 

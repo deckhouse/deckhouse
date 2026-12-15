@@ -23,7 +23,6 @@ import (
 	libcon "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg"
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
 	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/retry"
-	"github.com/name212/govalue"
 	apiv1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -152,7 +151,7 @@ func (h *HookForUpdatePipeline) BeforeAction(ctx context.Context, runner infrast
 		return false, nil
 	}
 
-	if !govalue.IsNil(h.clientSwitcher) && h.nodeToConverge != "" {
+	if h.clientSwitcher != nil && h.nodeToConverge != "" {
 		if err := h.clientSwitcher.SwitchClientsToAnotherNodeIfNeed(ctx, h.nodeToConverge, masterIP); err != nil {
 			return false, err
 		}

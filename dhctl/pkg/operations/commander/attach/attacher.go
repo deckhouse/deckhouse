@@ -23,7 +23,6 @@ import (
 	libcon "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg"
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
 	"github.com/google/uuid"
-	"github.com/name212/govalue"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -292,7 +291,7 @@ func (i *Attacher) scan(
 
 		// SSHProvider is nil when helper.SSHProviderOrNil tolerated a kubeconfig-driven request
 		// that supplied no master hosts.
-		if govalue.NotNil(i.Params.SSHProvider) {
+		if i.Params.SSHProvider != nil {
 			sshCl, err := i.Params.SSHProvider.Client(ctx)
 			if err != nil {
 				return err

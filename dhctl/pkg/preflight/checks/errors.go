@@ -33,7 +33,6 @@ import (
 	sshconfig "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg/ssh/config"
 	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg/ssh/session"
 	sshutils "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg/ssh/utils"
-	"github.com/name212/govalue"
 
 	preflight "github.com/deckhouse/deckhouse/dhctl/pkg/preflight"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/system/helper"
@@ -343,7 +342,7 @@ func ResolveStandaloneNodeInterface(
 	host string,
 ) (libcon.Interface, error) {
 	sshProvider, err := initializer.GetSSHProvider(ctx)
-	if err != nil || govalue.Nil(sshProvider) {
+	if err != nil || sshProvider == nil {
 		return nil, nodeConnectionFailureForHost(initializer.GetConfig(), host, err)
 	}
 
@@ -395,7 +394,7 @@ func StopStandaloneClients(
 	defer cancel()
 
 	sshProvider, err := initializer.GetSSHProvider(stopCtx)
-	if err != nil || govalue.Nil(sshProvider) {
+	if err != nil || sshProvider == nil {
 		return
 	}
 

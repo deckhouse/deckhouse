@@ -18,7 +18,6 @@ import (
 	"context"
 
 	"github.com/hashicorp/go-multierror"
-	"github.com/name212/govalue"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/kubernetes"
@@ -51,7 +50,7 @@ func GetCheckers(ctx context.Context, kubeCl *client.KubernetesClient, resources
 			return
 		}
 
-		if govalue.IsNil(check) {
+		if check == nil {
 			return
 		}
 

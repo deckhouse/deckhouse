@@ -18,7 +18,6 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/name212/govalue"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/yaml"
@@ -2015,7 +2014,7 @@ func assertAllCheckersTest(t *testing.T, tests []testChecker) {
 func assertChecker(t *testing.T, tst testChecker) {
 	require.NotEmpty(t, tst.testName)
 	require.NotEmpty(t, tst.content, tst.testName)
-	require.False(t, govalue.IsNil(tst.checkerType), tst.testName)
+	require.NotNil(t, tst.checkerType, tst.testName)
 
 	obj, resourceName := testYAMLToUnstructured(t, tst.content)
 	gvk := obj.GroupVersionKind()
@@ -2023,7 +2022,7 @@ func assertChecker(t *testing.T, tst testChecker) {
 
 	checker, err := GetCheckerByGvk(&gvk, GetCheckerParams{})
 	require.NoError(t, err, tst.testName)
-	require.False(t, govalue.IsNil(checker), tst.testName)
+	require.NotNil(t, checker, tst.testName)
 	require.IsType(t, tst.checkerType, checker, tst.testName)
 
 	ready, err := checker.IsReady(t.Context(), obj, resourceName)

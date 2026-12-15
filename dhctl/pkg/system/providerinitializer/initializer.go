@@ -26,7 +26,6 @@ import (
 	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg/settings"
 	sshconfig "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg/ssh/config"
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
-	"github.com/name212/govalue"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/state"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/state/cache"
@@ -82,7 +81,7 @@ func (i *SSHProviderInitializer) Reinitialize(ctx context.Context, baseProviderS
 	i.mut.Lock()
 	defer i.mut.Unlock()
 
-	if govalue.NotNil(i.provider) {
+	if i.provider != nil {
 		if err := i.provider.Cleanup(ctx); err != nil {
 			dhlog.FromContext(ctx).WarnContext(ctx, fmt.Sprintf("failed to cleanup ssh provider: %v", err))
 		}
@@ -104,7 +103,7 @@ func (i *SSHProviderInitializer) GetSSHProvider(ctx context.Context) (libcon.SSH
 	i.mut.Lock()
 	defer i.mut.Unlock()
 
-	if govalue.NotNil(i.provider) {
+	if i.provider != nil {
 		return i.provider, nil
 	}
 
@@ -133,7 +132,7 @@ func (i *SSHProviderInitializer) SSHConnect() func(ctx context.Context) (libcon.
 	sshProvider := i.provider
 	i.mut.Unlock()
 
-	if govalue.Nil(sshProvider) {
+	if sshProvider == nil {
 		return nil
 	}
 
@@ -142,7 +141,7 @@ func (i *SSHProviderInitializer) SSHConnect() func(ctx context.Context) (libcon.
 		current := i.provider
 		i.mut.Unlock()
 
-		if govalue.Nil(current) {
+		if current == nil {
 			return nil, errors.New("the SSH connection is gone")
 		}
 
@@ -151,7 +150,7 @@ func (i *SSHProviderInitializer) SSHConnect() func(ctx context.Context) (libcon.
 }
 
 func (i *SSHProviderInitializer) Cleanup(ctx context.Context) error {
-	if govalue.Nil(i.provider) {
+	if i.provider == nil {
 		return nil
 	}
 

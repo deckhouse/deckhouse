@@ -108,7 +108,7 @@ func AllowMissingConnectionConfig() CreateProvidersOption {
 }
 
 // SSHProviderOrNil returns nil, not the provider GetSSHProvider hands back alongside the sentinel:
-// initializer.go pairs the error with a hostless provider that passes every govalue.IsNil guard
+// initializer.go pairs the error with a hostless provider that passes every nil guard
 // downstream and only fails deep inside lib-connection once something dials it. A nil initializer
 // is safe to call here - its methods guard the nil receiver in initializer.go.
 func SSHProviderOrNil(ctx context.Context, initializer *providerinitializer.SSHProviderInitializer, kubeConfig string) (libcon.SSHProvider, error) {

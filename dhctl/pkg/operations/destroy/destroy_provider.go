@@ -20,7 +20,6 @@ import (
 	"log/slog"
 
 	libcon "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg"
-	"github.com/name212/govalue"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/infrastructure/controller"
@@ -52,7 +51,7 @@ func (f *infraDestroyerProvider) Cloud(context.Context, *config.MetaConfig) (inf
 		return nil, err
 	}
 
-	if govalue.IsNil(f.cloudStateProvider) {
+	if f.cloudStateProvider == nil {
 		return nil, fmt.Errorf("Cloud state provider should be provided to infraDestroyerProvider")
 	}
 
@@ -61,11 +60,11 @@ func (f *infraDestroyerProvider) Cloud(context.Context, *config.MetaConfig) (inf
 		return nil, err
 	}
 
-	if govalue.IsNil(stateLoader) {
+	if stateLoader == nil {
 		return nil, fmt.Errorf("Cloud state loader should be provided by cloudStateProvider")
 	}
 
-	if govalue.IsNil(clusterInfra) {
+	if clusterInfra == nil {
 		return nil, fmt.Errorf("Cluster infrastructure should be provided by cloudStateProvider")
 	}
 
@@ -88,7 +87,7 @@ func (f *infraDestroyerProvider) Static(context.Context, *config.MetaConfig) (in
 		return nil, err
 	}
 
-	if govalue.IsNil(f.sshClientProvider) {
+	if f.sshClientProvider == nil {
 		return nil, fmt.Errorf("SSH client provider should be provided to infraDestroyerProvider")
 	}
 
@@ -110,15 +109,15 @@ func (f *infraDestroyerProvider) Incorrect(_ context.Context, metaConfig *config
 }
 
 func (f *infraDestroyerProvider) checkGeneralParams() error {
-	if govalue.IsNil(f.stateCache) {
+	if f.stateCache == nil {
 		return fmt.Errorf("State cache should be provided to infraDestroyerProvider")
 	}
 
-	if govalue.IsNil(f.kubeProvider) {
+	if f.kubeProvider == nil {
 		return fmt.Errorf("Kubernetes provider should be provided to infraDestroyerProvider")
 	}
 
-	if govalue.IsNil(f.phasesActionProvider) {
+	if f.phasesActionProvider == nil {
 		return fmt.Errorf("Phases action provider should be provided to infraDestroyerProvider")
 	}
 

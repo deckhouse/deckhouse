@@ -21,7 +21,6 @@ import (
 	"sync"
 
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
-	"github.com/name212/govalue"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/infrastructure"
@@ -84,7 +83,7 @@ func (c *cloudProvidersMapCache) GetOrAdd(ctx context.Context, clusterUUID strin
 			return nil, err
 		}
 
-		if govalue.IsNil(provider) {
+		if provider == nil {
 			return nil, fmt.Errorf("Will not store nil provider for cluster %s in cache", clusterUUID)
 		}
 
@@ -171,7 +170,7 @@ func (c *cloudProvidersMapCache) Get(clusterUUID string, metaConfig *config.Meta
 		return nil, false, nil
 	}
 
-	if govalue.IsNil(provider) {
+	if provider == nil {
 		dhlog.FromContext(ctx).DebugContext(ctx, fmt.Sprintf("Provider with key %s is nil.", cacheKey))
 		return nil, false, nil
 	}

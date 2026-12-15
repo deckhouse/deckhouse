@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/name212/govalue"
 	"github.com/stretchr/testify/require"
 	"k8s.io/utils/pointer"
 
@@ -122,5 +121,5 @@ func TestVCDClientProvider(t *testing.T) {
 	pcc := makeInputWithServer("https://my-server:8080")
 	c, err := newVcdCloudClient(pcc)
 	require.NoError(t, err)
-	require.False(t, govalue.IsNil(c))
+	require.NotNil(t, c)
 }

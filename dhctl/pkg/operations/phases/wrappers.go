@@ -22,7 +22,6 @@ import (
 	"sync"
 
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
-	"github.com/name212/govalue"
 
 	dstate "github.com/deckhouse/deckhouse/dhctl/pkg/state"
 )
@@ -224,7 +223,7 @@ func (p *PipelineWithStateCache[OperationPhaseDataT]) Run(ctx context.Context, a
 
 	err := action(p.phaseSwitcher)
 
-	if govalue.IsNil(err) {
+	if err == nil {
 		return p.complete(ctx)
 	}
 
@@ -240,7 +239,7 @@ func (p *PipelineWithStateCache[OperationPhaseDataT]) Run(ctx context.Context, a
 }
 
 func (p *PipelineWithStateCache[OperationPhaseDataT]) GetLastState() DhctlState {
-	if govalue.IsNil(p.phaseContext) {
+	if p.phaseContext == nil {
 		return DhctlState(nil)
 	}
 
@@ -248,7 +247,7 @@ func (p *PipelineWithStateCache[OperationPhaseDataT]) GetLastState() DhctlState 
 }
 
 func (p *PipelineWithStateCache[OperationPhaseDataT]) SetClusterConfig(cfg ClusterConfig) {
-	if govalue.IsNil(p.phaseContext) {
+	if p.phaseContext == nil {
 		return
 	}
 
@@ -260,7 +259,7 @@ func (p *PipelineWithStateCache[OperationPhaseDataT]) ActionInPipeline() PhaseAc
 		return newPhaseActionWithError[OperationPhaseDataT](ErrPipelineDidNotStart)
 	}
 
-	if govalue.IsNil(p.phaseContext) {
+	if p.phaseContext == nil {
 		return &dummyPhaseAction[OperationPhaseDataT]{}
 	}
 
@@ -268,7 +267,7 @@ func (p *PipelineWithStateCache[OperationPhaseDataT]) ActionInPipeline() PhaseAc
 }
 
 func (p *PipelineWithStateCache[OperationPhaseDataT]) phaseSwitcher(ctx context.Context, phase OperationPhase, isCritical bool, completedPhaseData OperationPhaseDataT) error {
-	if govalue.IsNil(p.phaseContext) {
+	if p.phaseContext == nil {
 		return nil
 	}
 
@@ -282,7 +281,7 @@ func (p *PipelineWithStateCache[OperationPhaseDataT]) phaseSwitcher(ctx context.
 }
 
 func (p *PipelineWithStateCache[OperationPhaseDataT]) complete(ctx context.Context) error {
-	if govalue.IsNil(p.phaseContext) {
+	if p.phaseContext == nil {
 		return nil
 	}
 
@@ -290,7 +289,7 @@ func (p *PipelineWithStateCache[OperationPhaseDataT]) complete(ctx context.Conte
 }
 
 func (p *PipelineWithStateCache[OperationPhaseDataT]) finalize(ctx context.Context) {
-	if govalue.IsNil(p.phaseContext) {
+	if p.phaseContext == nil {
 		return
 	}
 
@@ -300,7 +299,7 @@ func (p *PipelineWithStateCache[OperationPhaseDataT]) finalize(ctx context.Conte
 }
 
 func (p *PipelineWithStateCache[OperationPhaseDataT]) initPipeline(ctx context.Context) error {
-	if govalue.IsNil(p.phaseContext) {
+	if p.phaseContext == nil {
 		return nil
 	}
 

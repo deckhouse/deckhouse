@@ -31,7 +31,6 @@ import (
 	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg/ssh/session"
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
 	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/retry"
-	"github.com/name212/govalue"
 
 	v1 "github.com/deckhouse/deckhouse/dhctl/pkg/apis/deckhouse/v1"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/kubernetes/actions/entity"
@@ -134,7 +133,7 @@ func (d *Destroyer) CleanupBeforeDestroy(ctx context.Context) error {
 }
 
 func (d *Destroyer) DestroyCluster(ctx context.Context, autoApprove bool) error {
-	if govalue.IsNil(d.params.SSHClientProvider) {
+	if d.params.SSHClientProvider == nil {
 		return errors.New("Internal error. SSH provider was not passed")
 	}
 

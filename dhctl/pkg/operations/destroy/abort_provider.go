@@ -20,7 +20,6 @@ import (
 	"log/slog"
 
 	libcon "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg"
-	"github.com/name212/govalue"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
@@ -57,23 +56,23 @@ type GetAbortDestroyerParams struct {
 }
 
 func GetAbortDestroyer(ctx context.Context, params *GetAbortDestroyerParams) (Destroyer, error) {
-	if govalue.IsNil(params) {
+	if params == nil {
 		return nil, fmt.Errorf("GetAbortDestroyer: params are required")
 	}
 
-	if govalue.IsNil(params.MetaConfig) {
+	if params.MetaConfig == nil {
 		return nil, fmt.Errorf("GetAbortDestroyer: meta config is required")
 	}
 
-	if govalue.IsNil(params.PhasedExecutionContext) {
+	if params.PhasedExecutionContext == nil {
 		return nil, fmt.Errorf("GetAbortDestroyer: phase execution context is required")
 	}
 
-	if govalue.IsNil(params.SSHClientProvider) {
+	if params.SSHClientProvider == nil {
 		return nil, fmt.Errorf("GetAbortDestroyer: ssh client provider is required")
 	}
 
-	if govalue.IsNil(params.StateCache) {
+	if params.StateCache == nil {
 		return nil, fmt.Errorf("GetAbortDestroyer: state cache is required")
 	}
 
@@ -95,7 +94,7 @@ func newAbortDestroyerProvider(params *GetAbortDestroyerParams) *abortDestroyerP
 }
 
 func (a *abortDestroyerProvider) Cloud(_ context.Context, metaConfig *config.MetaConfig) (Destroyer, error) {
-	if govalue.IsNil(a.params.InfrastructureContext) {
+	if a.params.InfrastructureContext == nil {
 		return nil, fmt.Errorf("GetAbortDestroyer: infrastructure context is required for cloud clusters")
 	}
 
@@ -146,7 +145,7 @@ func (a *abortDestroyerProvider) Incorrect(_ context.Context, metaConfig *config
 func (a *abortDestroyerProvider) phaseProvider() phases.DefaultActionProvider {
 	// todo pass pipeline provider
 
-	if !govalue.IsNil(a.params.overridePhaseProvider) {
+	if a.params.overridePhaseProvider != nil {
 		return a.params.overridePhaseProvider
 	}
 

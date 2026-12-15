@@ -35,7 +35,6 @@ import (
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
 	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/retry"
 	"github.com/google/uuid"
-	"github.com/name212/govalue"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	k8errors "k8s.io/apimachinery/pkg/api/errors"
@@ -1326,7 +1325,7 @@ type testStaticDestroyTest struct {
 }
 
 func (ts *testStaticDestroyTest) setNodeUserExistsInCache(t *testing.T) {
-	require.False(t, govalue.IsNil(ts.stateCache))
+	require.NotNil(t, ts.stateCache)
 
 	err := static.NewDestroyState(ts.stateCache).SetNodeUserExists(t.Context())
 	require.NoError(t, err, "node user exists flag should in cache")
@@ -1340,7 +1339,7 @@ type testNodeUserSaveParams struct {
 }
 
 func (ts *testStaticDestroyTest) generateAndSaveNodeUserToCache(t *testing.T, params testNodeUserSaveParams) {
-	require.False(t, govalue.IsNil(ts.stateCache))
+	require.NotNil(t, ts.stateCache)
 
 	var nodeUser *v1.NodeUser
 	var credentials *v1.NodeUserCredentials
@@ -1375,14 +1374,14 @@ func (ts *testStaticDestroyTest) generateAndSaveNodeUserToCache(t *testing.T, pa
 		return
 	}
 
-	require.False(t, govalue.IsNil(ts.kubeCl))
+	require.NotNil(t, ts.kubeCl)
 	err = entity.CreateOrUpdateNodeUser(t.Context(), newFakeKubeClientProvider(ts.kubeCl), ts.nodeUser, retry.NewEmptyParams())
 	require.NoError(t, err, "create or update node user")
 }
 
 func (ts *testStaticDestroyTest) assertNodeUserIsNotUpdated(t *testing.T, checkInKube bool) {
-	require.False(t, govalue.IsNil(ts.stateCache))
-	require.False(t, govalue.IsNil(ts.nodeUserCreds))
+	require.NotNil(t, ts.stateCache)
+	require.NotNil(t, ts.nodeUserCreds)
 
 	nodeUserCreds, err := static.NewDestroyState(ts.stateCache).NodeUser(t.Context())
 	require.NoError(t, err, "node user should save in cache")
@@ -1392,8 +1391,8 @@ func (ts *testStaticDestroyTest) assertNodeUserIsNotUpdated(t *testing.T, checkI
 		return
 	}
 
-	require.False(t, govalue.IsNil(ts.kubeCl))
-	require.False(t, govalue.IsNil(ts.nodeUser))
+	require.NotNil(t, ts.kubeCl)
+	require.NotNil(t, ts.nodeUser)
 	nodeUserUnstruct, err := ts.kubeCl.Dynamic().Resource(v1.NodeUserGVR).Get(t.Context(), ts.nodeUser.GetName(), metav1.GetOptions{})
 	require.NoError(t, err, "node user should in kubernetes cluster")
 
@@ -1405,14 +1404,14 @@ func (ts *testStaticDestroyTest) assertNodeUserIsNotUpdated(t *testing.T, checkI
 }
 
 func (ts *testStaticDestroyTest) assertNodeUserExistsSavedInCache(t *testing.T, saved bool) {
-	require.False(t, govalue.IsNil(ts.stateCache))
+	require.NotNil(t, ts.stateCache)
 
 	exists := static.NewDestroyState(ts.stateCache).IsNodeUserExists(t.Context())
 	require.Equal(t, saved, exists, "node user exists flag")
 }
 
 func (ts *testStaticDestroyTest) assertNodeUserSavedInCache(t *testing.T, saved bool) *static.NodesWithCredentials {
-	require.False(t, govalue.IsNil(ts.stateCache))
+	require.NotNil(t, ts.stateCache)
 
 	state := static.NewDestroyState(ts.stateCache)
 	nodeUser, err := state.NodeUser(t.Context())
@@ -1473,7 +1472,7 @@ type testHostWithBastion struct {
 }
 
 func (ts *testStaticDestroyTest) assertClientSwitches(t *testing.T, hosts []testHostWithBastion) {
-	require.False(t, govalue.IsNil(ts.sshProvider))
+	require.NotNil(t, ts.sshProvider)
 
 	switches := ts.sshProvider.Switches()
 	require.Len(t, hosts, len(switches), "should have len switches")
@@ -1552,7 +1551,7 @@ func (ts *testStaticDestroyTest) assertPrivateKeyWritten(t *testing.T, keysCount
 }
 
 func (ts *testStaticDestroyTest) assertNodeUserCreated(t *testing.T, created bool) {
-	require.False(t, govalue.IsNil(ts.kubeCl))
+	require.NotNil(t, ts.kubeCl)
 
 	_, err := ts.kubeCl.Dynamic().Resource(v1.NodeUserGVR).Get(t.Context(), global.ConvergeNodeUserName, metav1.GetOptions{})
 

@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/retry"
-	"github.com/name212/govalue"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -355,8 +354,8 @@ type testNodeUserWaiterTest struct {
 
 func testCreateWaiterTest(t *testing.T, test testNodeUserWaiterParams) testNodeUserWaiterTest {
 	require.NotEmpty(t, test.name)
-	require.False(t, govalue.IsNil(test.nodeUser.nodeUser))
-	require.False(t, govalue.IsNil(test.nodeUser.checker))
+	require.NotNil(t, test.nodeUser.nodeUser)
+	require.NotNil(t, test.nodeUser.checker)
 
 	kubeCl := client.NewFakeKubernetesClient()
 	ctx := t.Context()

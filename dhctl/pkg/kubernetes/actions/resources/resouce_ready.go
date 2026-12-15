@@ -130,5 +130,10 @@ func newResourceIsReadyChecker(r *template.Resource, params constructorParams) (
 }
 
 func tryToGetResourceIsReadyChecker(_ context.Context, r *template.Resource, params constructorParams) (Checker, error) {
-	return newResourceIsReadyChecker(r, params)
+	checker, err := newResourceIsReadyChecker(r, params)
+	if err != nil {
+		return nil, err
+	}
+
+	return checker, nil
 }

@@ -19,7 +19,6 @@ import (
 	"fmt"
 
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
-	"github.com/name212/govalue"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/infrastructure"
@@ -34,7 +33,7 @@ func CloudProviderGetter(params CloudProviderGetterParams) infrastructure.CloudP
 			return nil, fmt.Errorf("Cannot get CloudProvider. metaConfig must not be nil")
 		}
 
-		if govalue.IsNil(ctx) {
+		if ctx == nil {
 			return nil, fmt.Errorf("Cannot get CloudProvider. context must not be nil")
 		}
 

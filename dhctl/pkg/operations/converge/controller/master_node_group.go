@@ -27,7 +27,6 @@ import (
 	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg/ssh/utils"
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
 	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/retry"
-	"github.com/name212/govalue"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/global"
@@ -112,7 +111,7 @@ func (c *MasterNodeGroupController) masterHostsForChecks(ctx *context.Context, n
 	// session knows only the address from --ssh-host, with no node name attached. Refresh
 	// first so readiness mapping is built from the authoritative, named state inventory.
 	clientSwitcher := ctx.ClientSwitcher()
-	if !govalue.IsNil(clientSwitcher) {
+	if clientSwitcher != nil {
 		hosts, err := clientSwitcher.RefreshMasterHostsFromStates(ctx.Ctx(), c.inventoryStates())
 		if err != nil {
 			return nil, fmt.Errorf("%w: refresh hosts before building readiness inventory: %w", errMasterHostsRefreshFailed, err)
@@ -269,7 +268,7 @@ func (c *MasterNodeGroupController) run(ctx *context.Context) error {
 
 func (c *MasterNodeGroupController) switchClientToNotFirstMaster(ctx *context.Context) error {
 	clientSwitcher := ctx.ClientSwitcher()
-	if govalue.IsNil(clientSwitcher) {
+	if clientSwitcher == nil {
 		dhlog.FromContext(ctx.Ctx()).DebugContext(ctx.Ctx(), "Skipping switch of client to not-first master. Got empty client switcher")
 		return nil
 	}
@@ -284,7 +283,7 @@ func (c *MasterNodeGroupController) switchClientToNotFirstMaster(ctx *context.Co
 
 func (c *MasterNodeGroupController) switchClientToFirstMaster(ctx *context.Context) error {
 	clientSwitcher := ctx.ClientSwitcher()
-	if govalue.IsNil(clientSwitcher) {
+	if clientSwitcher == nil {
 		dhlog.FromContext(ctx.Ctx()).DebugContext(ctx.Ctx(), "Skipping switch of client to first master. Got empty client switcher")
 		return nil
 	}
@@ -724,7 +723,7 @@ func (c *MasterNodeGroupController) deleteNodes(ctx *context.Context, nodesToDel
 // new state, so the refresh after it runs no "output" for this master.
 func (c *MasterNodeGroupController) rememberMasterIPs(ctx *context.Context, nodeName string, outputs *infrastructure.PipelineOutputs) {
 	clientSwitcher := ctx.ClientSwitcher()
-	if c.immutable || govalue.IsNil(clientSwitcher) || outputs == nil {
+	if c.immutable || clientSwitcher == nil || outputs == nil {
 		return
 	}
 
@@ -738,7 +737,7 @@ func (c *MasterNodeGroupController) refreshMasterHostsFromStates(ctx *context.Co
 	}
 
 	clientSwitcher := ctx.ClientSwitcher()
-	if govalue.IsNil(clientSwitcher) {
+	if clientSwitcher == nil {
 		dhlog.FromContext(ctx.Ctx()).DebugContext(ctx.Ctx(), "Skipping refresh of master SSH hosts. Got empty client switcher")
 		return nil
 	}

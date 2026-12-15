@@ -21,7 +21,6 @@ import (
 	"path/filepath"
 
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
-	"github.com/name212/govalue"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/infrastructureprovider/cloud"
@@ -50,7 +49,7 @@ type CloudProviderGetterParams struct {
 func (p *CloudProviderGetterParams) getProvidersCache(ctx context.Context) CloudProvidersCache {
 	providersCache := p.ProvidersCache
 	providersCacheLogMessage := "Provider cache is not nil. Using custom"
-	if govalue.IsNil(providersCache) {
+	if providersCache == nil {
 		providersCacheLogMessage = "Provider cache is nil. Using default"
 		providersCache = defaultProvidersCache
 	}

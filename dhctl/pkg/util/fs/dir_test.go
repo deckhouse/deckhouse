@@ -25,7 +25,6 @@ import (
 	"testing"
 
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
-	"github.com/name212/govalue"
 	"github.com/stretchr/testify/require"
 )
 
@@ -221,7 +220,7 @@ type testFileExistsInDirAndParentsDirs struct {
 
 func (tt *testFileExistsInDirAndParentsDirs) do(t *testing.T) {
 	require.NotEmpty(t, tt.dirToCheck)
-	require.False(t, govalue.IsNil(tt.logger))
+	require.NotNil(t, tt.logger)
 
 	existsIn, err := FileExistsInDirAndParentsDirs(tt.dirToCheck, testLockFileToCheck)
 	if tt.isErr {

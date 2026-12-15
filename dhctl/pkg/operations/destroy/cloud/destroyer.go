@@ -19,8 +19,6 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/name212/govalue"
-
 	"github.com/deckhouse/deckhouse/dhctl/pkg/infrastructure/controller"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/kubernetes"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/operations/converge/lock"
@@ -118,7 +116,7 @@ func (d *Destroyer) CleanupBeforeDestroy(ctx context.Context) error {
 }
 
 func (d *Destroyer) DestroyCluster(ctx context.Context, autoApprove bool) error {
-	if govalue.IsNil(d.params.ClusterInfra) {
+	if d.params.ClusterInfra == nil {
 		return fmt.Errorf("Internal error. Cluster infra destroy is nil")
 	}
 

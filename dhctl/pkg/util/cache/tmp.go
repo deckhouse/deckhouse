@@ -28,7 +28,6 @@ import (
 	"time"
 
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
-	"github.com/name212/govalue"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/infrastructureprovider/providerdir"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/state"
@@ -107,7 +106,7 @@ func GetGlobalTmpCleaner() TmpCleaner {
 	globalTmpCleanerMutex.Lock()
 	defer globalTmpCleanerMutex.Unlock()
 
-	if govalue.IsNil(globalTmpCleaner) {
+	if globalTmpCleaner == nil {
 		return NewDummyTmpCleaner("")
 	}
 

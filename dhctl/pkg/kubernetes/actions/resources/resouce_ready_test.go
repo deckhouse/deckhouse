@@ -994,6 +994,33 @@ status:
 	})
 }
 
+func TestTryToGetResourceIsReadyChecker(t *testing.T) {
+	t.Run("returns untyped nil checker on empty GVK", func(t *testing.T) {
+		checker, err := tryToGetResourceIsReadyChecker(t.Context(), &template.Resource{}, constructorParams{})
+		require.Error(t, err)
+
+		if checker != nil {
+			t.Fatalf("expected untyped nil Checker on error, got %T", checker)
+		}
+	})
+
+	t.Run("returns checker for valid GVK", func(t *testing.T) {
+		resource := &template.Resource{
+			GVK: schema.GroupVersionKind{
+				Version: "v1",
+				Kind:    "ConfigMap",
+			},
+		}
+		resource.Object.SetNamespace("default")
+		resource.Object.SetName("test-cm")
+
+		checker, err := tryToGetResourceIsReadyChecker(t.Context(), resource, constructorParams{})
+		require.NoError(t, err)
+		require.NotNil(t, checker)
+		require.Equal(t, "/v1, Kind=ConfigMap 'default/test-cm'", checker.Name())
+	})
+}
+
 func assertResourceReadyAfterAttempts(t *testing.T, checker *resourceReadinessChecker, cooldownAttempts int, ready bool) {
 	i := 1
 	for ; i <= cooldownAttempts; i++ {

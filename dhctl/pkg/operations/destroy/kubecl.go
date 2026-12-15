@@ -21,7 +21,6 @@ import (
 
 	libcon "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg"
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
-	"github.com/name212/govalue"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/kubernetes/client"
 )
@@ -76,14 +75,14 @@ func (p *kubeClientProvider) sshClient(ctx context.Context) libcon.SSHClient {
 func (p *kubeClientProvider) Cleanup(ctx context.Context, stopSSH bool) {
 	// Either provider can legitimately be absent: a kubeconfig-driven destroy builds no SSH
 	// provider, and a request that built no providers at all reaches this with neither.
-	if govalue.NotNil(p.kubeProvider) {
+	if p.kubeProvider != nil {
 		err := p.kubeProvider.Cleanup(ctx)
 		if err != nil {
 			dhlog.FromContext(ctx).WarnContext(ctx, strings.TrimRight(fmt.Sprintf("failed to clean up kube provider: %v", err), "\n"))
 		}
 	}
 
-	if stopSSH && govalue.NotNil(p.sshProvider) {
+	if stopSSH && p.sshProvider != nil {
 		err := p.sshProvider.Cleanup(ctx)
 		if err != nil {
 			dhlog.FromContext(ctx).WarnContext(ctx, fmt.Sprintf("failed to clean up ssh provider: %v", err))

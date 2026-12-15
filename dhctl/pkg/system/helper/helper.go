@@ -22,7 +22,6 @@ import (
 	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg/settings"
 	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg/ssh"
 	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg/ssh/local"
-	"github.com/name212/govalue"
 )
 
 // get ssh node wrapper if hosts are not empty; otherwise, get local NodeInterface
@@ -31,7 +30,7 @@ func GetNodeInterface(ctx context.Context, sshProviderinitializer provider.SSHPr
 	// A nil provider without an error is what an uninitialized initializer hands back. It used
 	// to reach Client() below and panic there, which is a worse way to say "there are no hosts"
 	// than the local interface the error branch already falls back to.
-	if err != nil || !govalue.NotNil(sshProvider) {
+	if err != nil || sshProvider == nil {
 		return local.NewNodeInterface(settings), nil
 	}
 

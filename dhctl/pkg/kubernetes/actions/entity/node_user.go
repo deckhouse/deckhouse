@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/retry"
-	"github.com/name212/govalue"
 	corev1 "k8s.io/api/core/v1"
 	k8errors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -173,7 +172,7 @@ func NewConvergerNodeUserExistsWaiter(kubeProvider kubernetes.KubeClientProvider
 
 func (w *NodeUserPresentsWaiter) WithParams(params retry.Params) *NodeUserPresentsWaiter {
 	// no-op if filled params nil or invalid
-	if govalue.IsNil(params) {
+	if params == nil {
 		return w
 	}
 

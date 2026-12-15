@@ -24,7 +24,6 @@ import (
 
 	libcon "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg"
 	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg/ssh/utils"
-	"github.com/name212/govalue"
 
 	rpp_log "github.com/deckhouse/deckhouse/go_lib/registry-packages-proxy/log"
 	"github.com/deckhouse/deckhouse/go_lib/registry-packages-proxy/proxy"
@@ -134,15 +133,15 @@ func (p *RegistryPackagesProxy) Start(ctx context.Context) error {
 }
 
 func (p *RegistryPackagesProxy) upTunnel(ctx context.Context, sshCl libcon.SSHClient) error {
-	if govalue.Nil(sshCl) {
+	if sshCl == nil {
 		return upTunnelError(fmt.Errorf("internal error - ssh client is nil"))
 	}
 
-	if govalue.Nil(p.opts) {
+	if p.opts == nil {
 		return upTunnelError(fmt.Errorf("internal error - global options is nil"))
 	}
 
-	if govalue.Nil(p.proxy) {
+	if p.proxy == nil {
 		return upTunnelError(fmt.Errorf("internal error - proxy is not started"))
 	}
 
@@ -173,13 +172,13 @@ func (p *RegistryPackagesProxy) Stop() {
 		tunnelMessage = stoppedMsg
 	}
 
-	if !govalue.Nil(p.proxy) {
+	if p.proxy != nil {
 		p.proxy.StopProxy()
 		p.proxy = nil
 		proxyMessage = stoppedMsg
 	}
 
-	if !govalue.Nil(p.rppGetServer) {
+	if p.rppGetServer != nil {
 		p.rppGetServer.Stop()
 		p.rppGetServer = nil
 		rppGetServerMessage = stoppedMsg
@@ -193,7 +192,7 @@ func (p *RegistryPackagesProxy) Stop() {
 func (p *RegistryPackagesProxy) startProxy() error {
 	p.debug("Starting registry packages proxy...")
 
-	if govalue.Nil(p.configGetter) {
+	if p.configGetter == nil {
 		return fmt.Errorf("internal error: proxy configuration getter is nil")
 	}
 
