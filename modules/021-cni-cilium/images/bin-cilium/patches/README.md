@@ -54,6 +54,11 @@ the agent fills with `RouteMTU` — the same value the CNI plugin sets on both e
 the pod veth pair (see `003-mtu.patch`). Only the `veth` datapath mode is covered:
 the `netkit` branch of the CNI plugin still creates devices with `DeviceMTU`.
 
+A packet is handled as a DHCP request only if its IPv4 header has no options and the
+DHCP Message Type option (53) with length 1 is found among the first `DHCP_MAX_OPTS`
+(16) options; each `PAD` counts as an option. Other packets pass on as normal traffic.
+The server answers DISCOVER and REQUEST and drops the other message types.
+
 ## 006-add-pod-prioroty-management.patch
 
 Added a `network.deckhouse.io/pod-common-ip-priority` label allows you to share a single IP between  several Pods and to switch the actual owner.

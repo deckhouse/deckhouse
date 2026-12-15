@@ -6,11 +6,11 @@ Subject: [PATCH] add dhcp server for pods
 Signed-off-by: Dmitriy Andreychenko <dmitriy.andreychenko@flant.com>
 ---
  bpf/bpf_lxc.c                       |   8 +
- bpf/lib/dhcp.h                      | 408 ++++++++++++++++++++++++++++
+ bpf/lib/dhcp.h                      | 433 ++++++++++++++++++++++++++++
  pkg/datapath/linux/config/config.go |  47 ++++
  pkg/defaults/defaults.go            |   4 +
  pkg/option/config.go                |  12 +
- 5 files changed, 479 insertions(+)
+ 5 files changed, 504 insertions(+)
  create mode 100644 bpf/lib/dhcp.h
 
 diff --git a/bpf/bpf_lxc.c b/bpf/bpf_lxc.c
@@ -41,10 +41,10 @@ index 878185780a..46919871f1 100644
  		sec_label = SECLABEL_IPV4;
 diff --git a/bpf/lib/dhcp.h b/bpf/lib/dhcp.h
 new file mode 100644
-index 0000000000..682fc7e4c6
+index 0000000000..7804d3eeaa
 --- /dev/null
 +++ b/bpf/lib/dhcp.h
-@@ -0,0 +1,408 @@
+@@ -0,0 +1,433 @@
 +/*
 +Copyright 2024 Flant JSC
 +
@@ -178,7 +178,8 @@ index 0000000000..682fc7e4c6
 +#define DHO_CLASSLESS_ROUTE                 121
 +#define DHO_END                             255
 +
-+#define DHO_DHCP_MESSAGE_TYPE_LEN             3
++/* options scanned for option 53 (usually the first one), each PAD counts as one */
++#define DHCP_MAX_OPTS                        16
 +#define BOOTP_ABSOLUTE_MIN_LEN              240
 +#define DHCP_VEND_SIZE                       60
 +#define DHCP_LEASE_TIME              0x7FFFFFFE
@@ -372,6 +373,36 @@ index 0000000000..682fc7e4c6
 +	return type == DHCP_DISCOVER || type == DHCP_REQUEST;
 +}
 +
++/* RFC 2131 does not require option 53 to be the first one */
++static __always_inline bool
++dhcp_find_message_type(struct __ctx_buff *ctx, __u32 offset, __u8 *request_type)
++{
++	__u8 opt[2];
++	int i;
++
++#pragma unroll(DHCP_MAX_OPTS)
++	for (i = 0; i < DHCP_MAX_OPTS; i++) {
++		if (ctx_load_bytes(ctx, offset, opt, sizeof(opt)) < 0)
++			return false;
++
++		if (opt[0] == DHO_END)
++			return false;
++
++		if (opt[0] == DHO_PAD) {
++			offset++;
++			continue;
++		}
++
++		if (opt[0] == DHO_DHCP_MESSAGE_TYPE)
++			return opt[1] == 1 &&
++			       ctx_load_bytes(ctx, offset + 2, request_type, 1) == 0;
++
++		offset += 2 + opt[1];
++	}
++
++	return false;
++}
++
 +static __always_inline bool
 +is_dhcp_request(struct __ctx_buff *ctx, __u8 *request_type)
 +{
@@ -379,8 +410,7 @@ index 0000000000..682fc7e4c6
 +	struct iphdr *ip;
 +	struct udphdr *udp;
 +	struct dhcp_packet *dhcp;
-+	__u32 dhcp_len;
-+	__u8 *dhcp_options;
++	__u32 opts_off;
 +
 +	char dhcp_magic_cookie[4] = {0x63, 0x82, 0x53, 0x63};
 +	void *data_end = ctx_data_end(ctx);
@@ -391,6 +421,10 @@ index 0000000000..682fc7e4c6
 +		return false;
 +
 +	if (unlikely(ip->version != 4))
++		return false;
++
++	/* the udp header is expected right after an ip header without options */
++	if (ip->ihl != 5)
 +		return false;
 +
 +	if (ip->protocol != IPPROTO_UDP)
@@ -404,8 +438,8 @@ index 0000000000..682fc7e4c6
 +	if (likely(!is_dhcp_flow))
 +		return false;
 +
-+	dhcp_len = sizeof(struct ethhdr) + sizeof(*ip) + sizeof(*udp) + sizeof(*dhcp);
-+	if (data + dhcp_len > data_end)
++	opts_off = sizeof(struct ethhdr) + sizeof(*ip) + sizeof(*udp) + sizeof(*dhcp);
++	if (data + opts_off > data_end)
 +		return false;
 +
 +	dhcp = (struct dhcp_packet *)(udp + 1);
@@ -415,16 +449,7 @@ index 0000000000..682fc7e4c6
 +	if (memcmp(dhcp_magic_cookie, &dhcp->cookies, sizeof(dhcp->cookies)) != 0)
 +		return false;
 +
-+	dhcp_options = (__u8 *)(dhcp + 1);
-+	if ((void*)dhcp_options + DHO_DHCP_MESSAGE_TYPE_LEN > data_end)
-+		return false;
-+
-+	if (dhcp_options[0] != DHO_DHCP_MESSAGE_TYPE && dhcp_options[1] != 1)
-+		return false;
-+
-+	*request_type = dhcp_options[2];
-+
-+	return true;
++	return dhcp_find_message_type(ctx, opts_off, request_type);
 +}
 +
 +static __always_inline bool
