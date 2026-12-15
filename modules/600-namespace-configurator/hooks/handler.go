@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 
 	"github.com/flant/addon-operator/pkg/module_manager/go_hook"
 	"github.com/flant/addon-operator/sdk"
@@ -31,6 +32,8 @@ import (
 	sdkobjectpatch "github.com/deckhouse/module-sdk/pkg/object-patch"
 )
 
+const multitenancyManager = "multitenancy-manager"
+
 var _ = sdk.RegisterFunc(&go_hook.HookConfig{
 	Queue:        "/modules/namespace-configurator/namespaces_discovery",
 	OnBeforeHelm: &go_hook.OrderedConfig{Order: 10},
@@ -39,17 +42,14 @@ var _ = sdk.RegisterFunc(&go_hook.HookConfig{
 			Name:       "namespaces",
 			ApiVersion: "v1",
 			Kind:       "Namespace",
-			// Ignore upmeter probe fake namespaces, because upmeter deletes them immediately.
-			// Ignore deckhouse and multitenancy-manager namespaces, because they are managed by Deckhouse.
-			// They do not require any labels.
+			// Keep project namespaces in the snapshot so BeforeHelm can reconsider them
+			// when multitenancy-manager is disabled without a Namespace event.
 			LabelSelector: &metav1.LabelSelector{
 				MatchExpressions: []metav1.LabelSelectorRequirement{
 					{
 						Key:      "heritage",
 						Operator: metav1.LabelSelectorOpNotIn,
-						Values: []string{
-							"upmeter", "deckhouse", "multitenancy-manager",
-						},
+						Values:   []string{"upmeter", "deckhouse"},
 					},
 				},
 			},
@@ -72,10 +72,15 @@ func applyNamespaceFilter(obj *unstructured.Unstructured) (go_hook.FilterResult,
 	}, nil
 }
 
-func handleNamespaceConfiguration(ctx context.Context, input *go_hook.HookInput) error {
+func handleNamespaceConfiguration(_ context.Context, input *go_hook.HookInput) error {
 	namespaces, err := sdkobjectpatch.UnmarshalToStruct[Namespace](input.Snapshots, "namespaces")
 	if err != nil {
 		return fmt.Errorf("failed to unmarshal namespaces snapshot: %w", err)
+	}
+	if !multitenancyManagerDisabled(input.Values.Get("global.enabledModules")) {
+		namespaces = slices.DeleteFunc(namespaces, func(ns Namespace) bool {
+			return ns.Labels["heritage"] == multitenancyManager
+		})
 	}
 	if len(namespaces) == 0 {
 		input.Logger.Debug("Namespaces not found. Skip")
@@ -91,13 +96,22 @@ func handleNamespaceConfiguration(ctx context.Context, input *go_hook.HookInput)
 		if err != nil {
 			return err
 		}
-		err = configItem.Apply(ctx, input)
-		if err != nil {
-			return err
-		}
+		configItem.Apply(input, namespaces)
 	}
 
 	return nil
+}
+
+func multitenancyManagerDisabled(enabledModules gjson.Result) bool {
+	if !enabledModules.IsArray() {
+		return false
+	}
+	for _, name := range enabledModules.Array() {
+		if name.Type != gjson.String || name.Str == "" || name.Str == multitenancyManager {
+			return false
+		}
+	}
+	return true
 }
 
 type namespaceConfigurationItem struct {
@@ -151,21 +165,15 @@ func (configItem *namespaceConfigurationItem) Load(result gjson.Result) error {
 	return nil
 }
 
-func (configItem *namespaceConfigurationItem) Apply(_ context.Context, input *go_hook.HookInput) error {
-	namespaces, err := sdkobjectpatch.UnmarshalToStruct[Namespace](input.Snapshots, "namespaces")
-	if err != nil {
-		return fmt.Errorf("failed to unmarshal namespaces snapshot: %w", err)
-	}
-
+func (configItem *namespaceConfigurationItem) Apply(input *go_hook.HookInput, namespaces []Namespace) {
 	for _, ns := range namespaces {
-		input.Logger.Debug("Processing namespace:", ns.Name)
+		input.Logger.Debug("Processing namespace", slog.String("namespace", ns.Name))
 
 		mergePatch := makePatch(input, ns, configItem)
 		if mergePatch != nil {
 			input.PatchCollector.PatchWithMerge(mergePatch, "v1", "Namespace", "", ns.Name)
 		}
 	}
-	return nil
 }
 
 func makePatch(input *go_hook.HookInput, ns Namespace, configItem *namespaceConfigurationItem) interface{} {

@@ -9,11 +9,13 @@ It facilitates to enable new namespaces to monitoring system by adding `extended
 
 ## How does it work?
 
-This module monitors the namespaces and configuration:
+The module watches namespaces and its configuration for changes. For each rule, it checks the namespace name and labels.
 
-* It assigns labels and annotations from the configuration to all namespaces that match the `includeNames` pattern and do not match the `excludeNames` pattern.
-* Namespaces labeled `heritage` with one of the values `upmeter`, `deckhouse` or `multitenancy-manager` are ignored;
-* When changing the module configuration, namespace labels and annotations will be reassigned according to the configuration.
+- The module applies labels and annotations if the name matches at least one pattern in `includeNames` and no pattern in `excludeNames`.
+- The module always skips namespaces labeled `heritage=upmeter` or `heritage=deckhouse`.
+- While `multitenancy-manager` is enabled, the module skips namespaces labeled `heritage=multitenancy-manager`, including those for which a project was created automatically.
+  Use Project and ProjectTemplate to set the labels and annotations managed by `multitenancy-manager`.
+  After you disable `multitenancy-manager`, the usual selection rules apply. You do not need to remove the `heritage` label.
 
 ## What do I need to configure?
 
