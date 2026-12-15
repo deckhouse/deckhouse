@@ -17,8 +17,11 @@ limitations under the License.
 package hooks
 
 import (
+	"testing"
+
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
+	"github.com/tidwall/gjson"
 
 	. "github.com/deckhouse/deckhouse/testing/hooks"
 )
@@ -260,14 +263,15 @@ metadata:
 			Expect(ns.Field(`metadata.labels.extended-monitoring\.deckhouse\.io/enabled`).Exists()).To(BeFalse())
 		})
 	})
-	Context("Do change in existing namespace, but not in namespaces with heritage label", func() {
+	Context("Namespace ownership", func() {
 		BeforeEach(func() {
+			f.ValuesSet("global.enabledModules", []string{"namespace-configurator", "multitenancy-manager"})
 			f.ValuesSetFromYaml("namespaceConfigurator", []byte(`
 ---
 configurations:
   - labels:
       test-label: "test-value"
-    includeNames: ["default"]
+    includeNames: [".*"]
 `))
 			f.BindingContexts.Set(f.KubeStateSet(`
 ---
@@ -275,6 +279,13 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: default
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: other-ns
+  labels:
+    heritage: other
 ---
 apiVersion: v1
 kind: Namespace
@@ -300,8 +311,11 @@ metadata:
 			f.RunHook()
 		})
 
-		It("Should apply labels to default namespace, but not to deckhouse namespace with heritage label", func() {
+		It("configures ordinary namespaces and skips namespaces managed by enabled modules", func() {
 			ns := f.KubernetesResource("Namespace", "", "default")
+			Expect(ns.Field(`metadata.labels.test-label`).String()).To(Equal("test-value"))
+
+			ns = f.KubernetesResource("Namespace", "", "other-ns")
 			Expect(ns.Field(`metadata.labels.test-label`).String()).To(Equal("test-value"))
 
 			ns = f.KubernetesResource("Namespace", "", "deckhouse-ns")
@@ -314,4 +328,112 @@ metadata:
 			Expect(ns.Field(`metadata.labels.test-label`).Exists()).To(BeFalse())
 		})
 	})
+
+	Context("An existing project namespace", func() {
+		BeforeEach(func() {
+			f.ValuesSetFromYaml("namespaceConfigurator", []byte(`
+configurations:
+  - includeNames: ["^tenant$"]
+    labels:
+      team: new
+    annotations:
+      owner: new
+`))
+			f.KubeStateSet(`
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant
+  labels:
+    heritage: multitenancy-manager
+    projects.deckhouse.io/project: tenant
+    projects.deckhouse.io/adopted: "true"
+    projects.deckhouse.io/managed-through-namespace: "true"
+    team: old
+  annotations:
+    owner: old
+`)
+		})
+
+		runBeforeHelm := func() {
+			f.BindingContexts.Set(f.GenerateBeforeHelmContext())
+			f.RunHook()
+			Expect(f).To(ExecuteSuccessfully())
+		}
+
+		expectMetadata := func(value string) {
+			ns := f.KubernetesResource("Namespace", "", "tenant")
+			Expect(ns.Field("metadata.labels.team").String()).To(Equal(value))
+			Expect(ns.Field("metadata.annotations.owner").String()).To(Equal(value))
+			Expect(ns.Field("metadata.labels.heritage").String()).To(Equal("multitenancy-manager"))
+			Expect(ns.Field(`metadata.labels.projects\.deckhouse\.io/project`).String()).To(Equal("tenant"))
+			Expect(ns.Field(`metadata.labels.projects\.deckhouse\.io/adopted`).String()).To(Equal("true"))
+			Expect(ns.Field(`metadata.labels.projects\.deckhouse\.io/managed-through-namespace`).String()).To(Equal("true"))
+		}
+
+		It("applies configuration only while multitenancy-manager is disabled", func() {
+			f.ValuesSet("global.enabledModules", []string{"namespace-configurator", "multitenancy-manager"})
+			runBeforeHelm()
+			expectMetadata("old")
+
+			f.ValuesSet("global.enabledModules", []string{"namespace-configurator"})
+			runBeforeHelm()
+			expectMetadata("new")
+
+			// Sync the snapshot with the hook's own patch before checking for redundant writes.
+			f.KubeStateSet(f.KubernetesResource("Namespace", "", "tenant").ToYaml())
+			runBeforeHelm()
+			Expect(f.PatchCollector.Operations()).To(BeEmpty())
+
+			f.ValuesSet("global.enabledModules", []string{"namespace-configurator", "multitenancy-manager"})
+			f.ValuesSet("namespaceConfigurator.configurations.0.labels.team", "changed")
+			f.ValuesSet("namespaceConfigurator.configurations.0.annotations.owner", "changed")
+			runBeforeHelm()
+			expectMetadata("new")
+			Expect(f.PatchCollector.Operations()).To(BeEmpty())
+		})
+
+		It("respects name filters while multitenancy-manager is disabled", func() {
+			f.ValuesSet("global.enabledModules", []string{"namespace-configurator"})
+			f.ValuesSet("namespaceConfigurator.configurations.0.excludeNames", []string{"^tenant$"})
+			runBeforeHelm()
+			expectMetadata("old")
+
+			f.ValuesSet("namespaceConfigurator.configurations.0.excludeNames", []string{})
+			f.ValuesSet("namespaceConfigurator.configurations.0.includeNames", []string{"^other$"})
+			runBeforeHelm()
+			expectMetadata("old")
+		})
+
+		It("leaves the namespace alone when the enabled module list is unavailable", func() {
+			runBeforeHelm()
+			expectMetadata("old")
+		})
+
+		It("skips loading configurations when all namespaces are managed", func() {
+			f.ValuesSet("global.enabledModules", []string{"namespace-configurator", "multitenancy-manager"})
+			f.ValuesSet("namespaceConfigurator.configurations.0.includeNames", []string{"["})
+			runBeforeHelm()
+			expectMetadata("old")
+		})
+	})
 })
+
+func TestMultitenancyManagerDisabledWithInvalidModules(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		input string
+	}{
+		{"null list", `null`},
+		{"object instead of a list", `{}`},
+		{"null module name", `["namespace-configurator", null]`},
+		{"numeric module name", `["namespace-configurator", 42]`},
+		{"empty module name", `["namespace-configurator", ""]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if multitenancyManagerDisabled(gjson.Parse(tc.input)) {
+				t.Errorf("invalid enabledModules %s must not imply that multitenancy-manager is disabled", tc.input)
+			}
+		})
+	}
+}
