@@ -1,7 +1,7 @@
 {
   "name": "d8",
   "description": "d8 controls the Deckhouse Kubernetes Platform",
-  "version": "v0.34.13",
+  "version": "v0.34.15",
   "aliases": null,
   "flags": {
     "help": {
@@ -49423,7 +49423,7 @@
               "global": false
             },
             "tmp-dir": {
-              "description": "Path to a temporary directory to use for image pulling and pushing. All processing is done in this directory, so make sure there is enough free disk space to accommodate the entire bundle you are downloading;",
+              "description": "Directory for temporary files (default \u003cbundle\u003e/.tmp). Pull uses a private subdirectory per source and bundle, retained for 24-hour resume on failure or cancellation. Allow space for the entire bundle.",
               "shorthand": "",
               "global": false
             },
@@ -49472,7 +49472,7 @@
               "global": false
             },
             "tmp-dir": {
-              "description": "Path to a temporary directory to use for image pulling and pushing. All processing is done in this directory, so make sure there is enough free disk space to accommodate the entire bundle you are downloading;",
+              "description": "Directory for temporary files. Push works only in its .d8-mirror-tmp subdirectory and removes it on exit, on failure too; nothing else in the directory is touched. Push refuses to start if .d8-mirror-tmp already exists. Ensure sufficient disk space for the entire unpacked bundle.",
               "shorthand": "",
               "global": false
             }

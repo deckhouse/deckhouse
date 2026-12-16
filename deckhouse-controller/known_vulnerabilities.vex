@@ -2,7 +2,7 @@
   "@context": "https://openvex.dev/ns/v0.2.0",
   "@id": "https://openvex.dev/docs/public/vex-5a4509a04e8128126aee080324a6b663a7748bf44b58a9a4b9c74d4801844f53",
   "author": "Deckhouse <contact@deckhouse.io>",
-  "version": 21,
+  "version": 22,
   "statements": [
     {
       "vulnerability": {
@@ -276,13 +276,18 @@
       },
       "products": [
         {
-          "@id": "pkg:golang/golang.org/x/crypto"
+          "@id": "pkg:golang/github.com/deckhouse/deckhouse",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/golang.org/x/crypto/openpgp@v0.1.0-deprecated"
+            }
+          ]
         }
       ],
       "status": "not_affected",
       "justification": "vulnerable_code_not_in_execute_path",
-      "impact_statement": "GO-2026-5932 относится к пакету golang.org/x/crypto/openpgp, для которого исправления нет. В deckhouse-controller он попадает транзитивно через helm.sh/helm/v3/pkg/provenance и его копию в werf/nelm — проверку PGP-подписей чартов (.prov-файлы). deckhouse-controller не проверяет provenance-файлы и не вызывает verify-функции helm, уязвимый код не выполняется.",
-      "timestamp": "2026-09-15T12:00:00Z"
+      "impact_statement": "Only the Helm v3 provenance package imports this OpenPGP implementation in deckhouse-controller. The addon-operator Helm adapter loads local charts and passes them to Helm without signing charts or verifying provenance files. Nelm uses a different OpenPGP implementation.",
+      "timestamp": "2026-12-14T12:37:57Z"
     },
     {
       "vulnerability": {
@@ -830,5 +835,5 @@
     }
   ],
   "timestamp": "2025-10-09T14:31:31Z",
-  "last_updated": "2026-10-29T09:36:06Z"
+  "last_updated": "2026-12-14T12:37:57Z"
 }

@@ -2,7 +2,7 @@
   "@context": "https://openvex.dev/ns/v0.2.0",
   "@id": "https://openvex.dev/docs/public/vex-5a4509a04e8128126aee080324a6b663a7748bf44b58a9a4b9c74d4801844f53",
   "author": "Deckhouse <contact@deckhouse.io>",
-  "version": 22,
+  "version": 23,
   "statements": [
     {
       "vulnerability": {
@@ -1563,8 +1563,128 @@
       "justification": "vulnerable_code_not_in_execute_path",
       "impact_statement": "The CustomPrometheusRules webhook runs promtool check rules as a subprocess to validate a local rule file. This command handles no HTTP requests and does not run an HTTP/1 server with MaxBytesReader or MaxBytesHandler.",
       "timestamp": "2026-12-07T10:21:07Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-116591"
+      },
+      "products": [
+        {
+          "@id": "pkg:golang/github.com/prometheus/prometheus",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/github.com/klauspost/compress@v1.17.9"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The CustomPrometheusRules webhook writes the submitted spec as YAML and runs promtool check rules on that local file. The rule parser reads the file directly into a YAML decoder. The input never reaches a zstd decoder or its Huffman table reader.",
+      "timestamp": "2026-12-14T11:24:51Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-97044"
+      },
+      "products": [
+        {
+          "@id": "pkg:golang/github.com/prometheus/prometheus",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/golang.org/x/net@v0.52.0"
+            },
+            {
+              "@id": "pkg:golang/stdlib@v1.25.14"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The CustomPrometheusRules webhook runs promtool check rules on a local YAML file. The command parses PromQL and alert templates without evaluating them or sending HTTP requests. It does not convert user-supplied hostnames via IDNA.",
+      "timestamp": "2026-12-14T11:24:51Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-97047"
+      },
+      "products": [
+        {
+          "@id": "pkg:golang/github.com/prometheus/prometheus",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/golang.org/x/net@v0.52.0"
+            },
+            {
+              "@id": "pkg:golang/stdlib@v1.25.14"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The CustomPrometheusRules webhook invokes promtool check rules as a subprocess on a local YAML file. It starts no HTTP server or reverse proxy and forwards no response trailers.",
+      "timestamp": "2026-12-14T11:24:51Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-97048"
+      },
+      "products": [
+        {
+          "@id": "pkg:golang/github.com/prometheus/prometheus",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/stdlib@v1.25.14"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The CustomPrometheusRules webhook invokes promtool check rules on a local YAML file. It parses YAML and PromQL without processing HTTP forms, proxy headers or MIME multipart fields.",
+      "timestamp": "2026-12-14T11:24:51Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-97049"
+      },
+      "products": [
+        {
+          "@id": "pkg:golang/github.com/prometheus/prometheus",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/stdlib@v1.25.14"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The CustomPrometheusRules webhook runs promtool check rules with a local YAML file as its only input. The command never parses multipart form data or Content-Disposition headers.",
+      "timestamp": "2026-12-14T11:24:51Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-97053"
+      },
+      "products": [
+        {
+          "@id": "pkg:golang/github.com/prometheus/prometheus",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/stdlib@v1.25.14"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The CustomPrometheusRules webhook runs promtool check rules on a local YAML file. The command parses rules and templates without evaluating queries or sending HTTP requests. It cannot reuse a pooled HTTPS proxy connection.",
+      "timestamp": "2026-12-14T11:24:51Z"
     }
   ],
   "timestamp": "2026-02-16T12:00:00Z",
-  "last_updated": "2026-12-07T10:21:07Z"
+  "last_updated": "2026-12-14T11:24:51Z"
 }
