@@ -601,7 +601,7 @@ This is the only allowed modification of built-in roles: changing their rules, a
 
 ## Deprecated role names
 
-The previous role names of the granular model (`d8:manage:<subsystem>:<level>`, `d8:manage:all:<level>`, and `d8:use:role:<level>`) are deprecated and will be removed in the next release. For backward compatibility they are temporarily kept as alias roles. A binding to an alias aggregates the **new** role's capabilities, except where the list of subsystems changed (see [below](#the-subsystem-list-of-the-aliases)).
+The previous role names of the granular model (`d8:manage:<subsystem>:<level>`, `d8:manage:all:<level>`, and `d8:use:role:<level>`) are deprecated. Deckhouse Platform 1.79 keeps these names as compatibility aliases. Their removal is planned for version 1.80. A binding to an alias aggregates the **new** role's capabilities, except where the list of subsystems changed (see [below](#the-subsystem-list-of-the-aliases)).
 
 The rights of an alias are not identical to the pre-migration ones. The deprecated `d8:use:role:admin` no longer grants ServiceAccount token minting or impersonation, which moved to `superadmin`. The `d8:manage:*` aliases are not `delegatable`. The `d8:use:role:*` aliases are, so a RoleBinding to them inside a project namespace keeps working, but a new ProjectRoleBinding or ClusterProjectRoleBinding to an old name is refused.
 

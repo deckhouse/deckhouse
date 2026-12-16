@@ -35,7 +35,7 @@ import (
 // The new subsystem list merged deckhouse, infrastructure and kubernetes into cluster and renamed
 // networking to network. No d8:system:* or d8:subsystem:* role collects the aggregation labels of
 // these four subsystems any more, so the rules of a ClusterRole that still carries one reach none of
-// them. Only the compatibility aliases of the old roles still collect such a label, for one release.
+// them. Only the platform compatibility aliases still collect such a label.
 // The template test keeps the modules of this repository off these labels, but a module released on
 // its own and a custom capability may still carry one. This hook exports every such ClusterRole that
 // a user made, and the alert on the metric names the lineage to label it with instead. A ClusterRole

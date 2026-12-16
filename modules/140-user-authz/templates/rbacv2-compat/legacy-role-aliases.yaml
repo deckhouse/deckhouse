@@ -1,5 +1,5 @@
 {{- /*
-  RBACv2 legacy compatibility aliases (one release only).
+  Platform-provided RBACv2 compatibility aliases.
 
   The RBACv2 role model was renamed: d8:manage:<subsystem|all>:<level> -> d8:{system,subsystem}:...
   and d8:use:role:<level>[:kubernetes] -> d8:namespace:<level>. Clusters that ran the PREVIOUS
@@ -7,7 +7,7 @@
   old ClusterRole objects simply disappear, those bindings become inert and users silently lose
   access.
 
-  These aliases keep the OLD names alive for exactly one release. Each alias is an empty ClusterRole
+  These aliases preserve bindings to the old platform role names. Each alias is an empty ClusterRole
   whose aggregationRule reuses the NEW role's selector, so it aggregates the same capabilities as
   its new-model counterpart (roleRef is immutable, so we cannot rewrite their bindings for them).
   The aliases of the subsystems the new subsystem list merged or renamed select the capabilities of
@@ -35,8 +35,7 @@
   moment on every reconcile.
 
   They live under templates/rbacv2-compat/ (NOT templates/rbacv2/) so the RBACv2 template-contract CI
-  invariant — which requires the new naming — does not scan them. Remove this whole directory (and the
-  deprecation hook/alert) in the next release.
+  invariant — which requires the new naming — does not scan them.
 */ -}}
 {{- $aliases := list -}}
 
@@ -52,8 +51,7 @@
   repository carries them any more, the RBACv2 template contract test sees to that, and no role of
   the new model collects them. A module released on its own and a custom capability may still carry
   one, and the old roles collected it, so the aliases of these roles and d8:manage:all:<level> select
-  these lineages too: a binding to an old name keeps those capabilities for the compatibility
-  release. */ -}}
+  these lineages too. A binding to an alias keeps those capabilities. */ -}}
 {{- $retiredLineages := list "deckhouse" "infrastructure" "kubernetes" "networking" -}}
 {{- /* Every selector of a d8:manage:* alias by a lineage leaves out rbac.deckhouse.io/kind: use, as
   the d8:system:* and d8:subsystem:* roles do. The old scheme labelled its namespace-level use
@@ -304,8 +302,7 @@
   These are marked delegatable, exactly like the d8:namespace:<level> roles they alias. Without the
   marker the project grant registry does not list them, and a RoleBinding to an alias inside a
   project namespace is refused by cluster-objects-grants-validator. Every namespace belongs to a
-  project now, so that refusal would apply everywhere and the compatibility layer would be dead on
-  arrival — which is the opposite of keeping the old names working for one release.
+  project now, so that refusal would prevent bindings to these aliases in every namespace.
 
   The d8:manage:* aliases above are deliberately NOT delegatable: they alias cluster-scoped system
   and subsystem roles, which are bound with a ClusterRoleBinding and never go through the
@@ -322,8 +319,8 @@
   the levels below, rbac.deckhouse.io/kind: use with the kubernetes lineage, through the
   d8:use:role:<level>:kubernetes chain. Modules released on their own still ship such capabilities,
   for example the view and edit capabilities of log-shipper, so both aliases of a level select them
-  next to the namespace lineage, and a RoleBinding to an old name keeps their rights for the
-  compatibility release. d8:namespace:<level> selects them only with the module label, so it takes
+  next to the namespace lineage, and a RoleBinding to an alias keeps their rights.
+  d8:namespace:<level> selects them only with the module label, so it takes
   the capabilities of modules and leaves out the custom use capabilities of users, which keep their
   rights through these aliases only. The kind is part of the selector:
   the old manage roles never took these capabilities, the rbacv2-cluster-roles webhook guards the
@@ -358,8 +355,8 @@
 {{- /*
   The can-assign ranges of the identity-assign webhook live on the roles as labels, and aggregation
   copies rules, not labels. An alias therefore carries the range the old role had, so a subject
-  still bound to the old name keeps the right to assign roles for the compatibility release, not
-  only the rights the alias aggregates. The ranges are keyed by the old name: the range of the
+  bound to the alias keeps the right to assign roles along with the rights the alias aggregates.
+  The ranges are keyed by the old name: the range of the
   security manager moved to d8:subsystem:iam:manager, while d8:manage:security:manager keeps
   assigning the security roles it assigned before. A manager assigns up to the manager level and
   ClusterEditor, with no access to the system namespaces, as the current manager roles do.
@@ -378,8 +375,8 @@ metadata:
   annotations:
     en.meta.deckhouse.io/title: "Deprecated: {{ $alias.name }}"
     ru.meta.deckhouse.io/title: "Устарело: {{ $alias.name }}"
-    en.meta.deckhouse.io/description: "Deprecated RBACv2 role kept for one release for backward compatibility. Migrate bindings to {{ $alias.target }}.{{ $alias.alsoEn | default "" }}"
-    ru.meta.deckhouse.io/description: "Устаревшая роль RBACv2, оставленная на один релиз для обратной совместимости. Переведите привязки на {{ $alias.target }}.{{ $alias.alsoRu | default "" }}"
+    en.meta.deckhouse.io/description: "Deprecated RBACv2 alias available in Deckhouse Platform 1.79. Its removal is planned for 1.80. Migrate bindings to {{ $alias.target }}.{{ $alias.alsoEn | default "" }}"
+    ru.meta.deckhouse.io/description: "Устаревший алиас RBACv2 доступен в Deckhouse Platform 1.79. Его удаление запланировано на 1.80. Переведите привязки на {{ $alias.target }}.{{ $alias.alsoRu | default "" }}"
     rbac.deckhouse.io/deprecated-replaced-by: {{ $alias.target | quote }}
     {{- if $alias.disabledForProjects }}
     rbac.deckhouse.io/disabled-for-direct-use-in-projects: "true"

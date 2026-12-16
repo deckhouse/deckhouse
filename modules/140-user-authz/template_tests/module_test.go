@@ -198,13 +198,13 @@ var _ = Describe("Module :: user-authz :: helm template ::", func() {
 			dict := f.KubernetesGlobalResource("ClusterRole", "d8:dict")
 			Expect(dict.Exists()).To(BeTrue())
 
-			// The legacy role names are kept for one release as deprecated compatibility aliases so
-			// existing bindings to them keep working; they must carry the deprecation marker.
+			// Platform compatibility aliases keep existing bindings working and carry
+			// the deprecation marker.
 			legacyManage := f.KubernetesGlobalResource("ClusterRole", "d8:manage:all:manager")
 			Expect(legacyManage.Exists()).To(BeTrue())
 			Expect(legacyManage.Field(`metadata.labels.rbac\.deckhouse\.io/deprecated`).String()).To(Equal("true"))
-			// an alias carries the can-assign range of the old role, so holders of the old name keep
-			// the right to assign roles for the compatibility release
+			// An alias carries the old can-assign range so subjects bound to it retain
+			// the right to assign roles.
 			Expect(legacyManage.Field(`metadata.labels.user-authz\.deckhouse\.io/can-assign-scope`).String()).To(Equal("system"))
 			// a manager assigns up to the manager level and ClusterEditor, the old names as the new ones
 			Expect(legacyManage.Field(`metadata.labels.user-authz\.deckhouse\.io/can-assign-max-level`).String()).To(Equal("manager"))

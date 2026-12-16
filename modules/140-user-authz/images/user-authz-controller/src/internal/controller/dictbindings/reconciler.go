@@ -77,9 +77,8 @@ const (
 	labelDict      = "rbac.deckhouse.io/dict"
 
 	useRolePrefix = "d8:namespace:"
-	// legacyUseRolePrefix is the previous name of the namespace roles, kept for one release as
-	// deprecated aliases (templates/rbacv2-compat); their holders keep the dictionary too. Remove
-	// together with the aliases.
+	// legacyUseRolePrefix matches the old names of the platform namespace roles. Bindings to
+	// their compatibility aliases (templates/rbacv2-compat) still grant the dictionary.
 	legacyUseRolePrefix = "d8:use:role:"
 	// projectRolePrefix names the project roles (d8:project:*). Their holders reach them through
 	// ProjectRoleBinding / ClusterProjectRoleBinding, which multitenancy-manager fans out into

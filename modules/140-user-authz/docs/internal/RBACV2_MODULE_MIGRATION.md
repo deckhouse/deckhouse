@@ -495,8 +495,10 @@ d8 k get clusterrole d8:subsystem:network:manager -o json | jq '[.rules[] | sele
 
 ## What the compatibility aliases do not carry
 
-The old role names survive one release as aggregating aliases. A binding to `d8:manage:*` or
-`d8:use:role:*` keeps what the old role granted, which can be narrower than the role that replaces it.
+Deckhouse Platform 1.79 keeps the old platform RBACv2 role names `d8:manage:*` and `d8:use:role:*`
+as aggregating aliases. Their removal is planned for 1.80.
+A binding to one of these aliases keeps what the old role granted, which can be narrower than the
+role that replaces it.
 `d8:manage:deckhouse:*`, `d8:manage:infrastructure:*` and `d8:manage:kubernetes:*` select only the
 capabilities of the modules that were in those subsystems, while `d8:subsystem:cluster:*` covers the
 whole `cluster` subsystem. `d8:manage:security:*` also keeps the rights for user-authn and user-authz,
@@ -515,8 +517,8 @@ modules of the new subsystem.
 What does not come back is `serviceaccounts/token` and `impersonate`, which moved from admin to
 superadmin by design.
 
-Check your own documentation as well: examples that name `d8:manage:*` or `d8:use:role:*` keep
-working only for this release. The `d8:use:role:*` aliases are delegatable, so a plain RoleBinding to
+Update examples in your documentation that refer to these aliases to use the replacement role names.
+The `d8:use:role:*` aliases are delegatable, so a plain RoleBinding to
 one of them inside a project namespace keeps working; what is refused is a new ProjectRoleBinding or
 ClusterProjectRoleBinding to an old name, because the alias carries
 `rbac.deckhouse.io/disabled-for-direct-use-in-projects`. The aliases a module keeps for its own namespace roles

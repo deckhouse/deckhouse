@@ -15,10 +15,10 @@ limitations under the License.
 */
 
 // Emits a metric for every (Cluster)RoleBinding whose roleRef still points at a DEPRECATED RBACv2
-// role name (d8:manage:* / d8:use:role:*). The RBACv2 role model was renamed; the old names are kept
-// alive for one release by the aliases in templates/rbacv2-compat/. This metric drives the
+// role name (d8:manage:* / d8:use:role:*). The aliases in templates/rbacv2-compat/ preserve
+// bindings to the renamed platform roles. This metric drives the
 // D8UserAuthzDeprecatedRBACv2RoleInUse alert that nudges operators to migrate their bindings to the
-// new names (d8:{system,subsystem,namespace,project}:*) before the aliases are removed next release.
+// new names (d8:{system,subsystem,namespace,project}:*) before the platform aliases are removed.
 //
 // The bindings to an aliased name are published as a release requirement value: the release that
 // removes the aliases carries the deprecatedRBACv2BindingsCount requirement
@@ -84,8 +84,8 @@ const (
 
 // Legacy RBACv2 name families replaced by the new model. Two tiers matter for the operator:
 //
-//   - ALIASED (roles): d8:manage:<all|subsystem>:<level> and d8:use:role:<level>[:kubernetes] are kept
-//     alive for one release by the compat aliases (templates/rbacv2-compat/), ClusterRoles of
+//   - ALIASED (roles): the old platform role names d8:manage:<all|subsystem>:<level> and
+//     d8:use:role:<level>[:kubernetes] are kept by the compatibility aliases, ClusterRoles of
 //     user-authz labelled rbac.deckhouse.io/deprecated. A binding to these still authorizes the *new*
 //     role's capabilities (admin lost token/impersonate), except for the subsystems merged into
 //     cluster, whose aliases keep the capabilities of their former modules. A ClusterRoleBinding to a

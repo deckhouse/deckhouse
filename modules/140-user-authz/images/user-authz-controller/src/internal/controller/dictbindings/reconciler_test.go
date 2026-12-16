@@ -195,8 +195,7 @@ func TestReconcile_MigratesBindingsOfTheFormerDictRole(t *testing.T) {
 	}
 }
 
-// A binding to a deprecated alias of a namespace role still grants the dictionary: the alias keeps
-// the old name alive for one release, and its holders must not lose d8:dict with it.
+// A binding to a deprecated platform alias of a namespace role still grants d8:dict.
 func TestReconcile_LegacyAliasHoldersKeepDict(t *testing.T) {
 	t.Parallel()
 	c := reconcileWith(t,

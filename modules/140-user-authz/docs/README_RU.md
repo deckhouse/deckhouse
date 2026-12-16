@@ -356,7 +356,7 @@ d8 k annotate clusterrole d8:namespace:admin custom.meta.deckhouse.io/title='А�
 
 ### Устаревшие имена ролей
 
-Прежние имена ролей гранулярной модели (`d8:manage:<подсистема>:<уровень>`, `d8:manage:all:<уровень>` и `d8:use:role:<уровень>`) устарели и будут удалены в следующем релизе. Для обратной совместимости они временно сохранены как роли-псевдонимы. Привязка к псевдониму агрегирует capabilities **новой** роли, кроме случаев, когда изменился список подсистем (подробнее [ниже](#список-подсистем-у-псевдонимов)).
+Прежние имена ролей гранулярной модели (`d8:manage:<подсистема>:<уровень>`, `d8:manage:all:<уровень>` и `d8:use:role:<уровень>`) устарели. В Deckhouse Platform 1.79 эти имена сохраняются как роли-псевдонимы. Удаление псевдонимов запланировано на версию 1.80. Привязка к псевдониму агрегирует capabilities **новой** роли, кроме случаев, когда изменился список подсистем (подробнее [ниже](#список-подсистем-у-псевдонимов)).
 Права псевдонима не совпадают с правами до апгрейда. `d8:use:role:admin` больше не даёт выпуск токена ServiceAccount и impersonate, это перешло на уровень `superadmin`. Псевдонимы `d8:manage:*` не `delegatable`. Псевдонимы `d8:use:role:*` `delegatable`, поэтому RoleBinding на них в неймспейсе проекта продолжает работать, но новые ProjectRoleBinding и ClusterProjectRoleBinding на старые имена отклоняются.
 
 ClusterRoleBinding на псевдоним `d8:manage:*` сохраняет RoleBinding, которые для него создал прошлый релиз в неймспейсах модулей старой подсистемы. У псевдонима уровня `viewer` они называются `d8:use:viewer:binding:<имя ClusterRoleBinding>` и ссылаются на `d8:use:role:viewer`, у псевдонима уровня `manager` это `d8:use:user:binding:<имя ClusterRoleBinding>` и `d8:use:role:user`. Они привязывают субъектов ClusterRoleBinding и поддерживаются, как и раньше.
@@ -364,8 +364,18 @@ ClusterRoleBinding на псевдоним `d8:manage:*` сохраняет Role
 RoleBinding, которые прошлый релиз создал для привязки, остаются, пока привязка ссылается на старое имя, даже в неймспейсе, который больше не входит в их число, например когда модуль с собственным циклом выпуска переходит на новые лейблы. ClusterRoleBinding, который удалили и создали заново под тем же именем, сохраняет их только в этих неймспейсах.
 Когда вы пересоздаёте привязку на новое имя роли, эти RoleBinding заменяются на `d8:namespace:<уровень>:binding:<имя ClusterRoleBinding>` в неймспейсах модулей новой подсистемы, с namespace-ролью новой роли (`admin` у роли уровня `manager`).
 RoleBinding, которые прошлый релиз создал для привязки к кастомной роли старой схемы с `rbac.deckhouse.io/kind: manage`, например `custom:manage:mycustom:manager`, при обновлении удаляются, потому что `user-authz-controller` поддерживает такие RoleBinding только для ролей Deckhouse. Они появляются снова как `d8:namespace:<уровень>:binding:<имя ClusterRoleBinding>`, когда роль пересоздана как роль `d8:custom:*` с лейблами `rbac.deckhouse.io/scope: system` или `subsystem` и `rbac.deckhouse.io/use-role`, а привязка ссылается на новую роль, но только в неймспейсах модулей, которые уже несут новые лейблы. Модуль, который ещё несёт старые лейблы, не получает такой RoleBinding, пока не перейдёт на новые.
-До этого создайте в неймспейсе этого модуля для субъектов привязки RoleBinding на `d8:namespace:<уровень>` и на каждую ClusterRole этого модуля с меткой `rbac.deckhouse.io/kind: use`. Список таких ролей выводит команда `d8 k get clusterroles -l module=<MODULE>,rbac.deckhouse.io/kind=use`. Ни одна из этих ролей не является псевдонимом, поэтому такие RoleBinding следующий релиз не держат, а вебхук, который проверяет RoleBinding в неймспейсах проектов, неймспейс модуля не проверяет. Удалите их, когда у модуля появятся новые лейблы и контроллер создаст там свою RoleBinding.
-RoleBinding на `d8:use:role:<уровень>` тоже даёт эти права, но о ней сообщает алерт `D8UserAuthzDeprecatedRBACv2RoleInUse`, и она держит релиз, который удаляет псевдонимы.
+
+Пока модуль использует старые лейблы, создайте в его неймспейсе RoleBinding на `d8:namespace:<уровень>` для субъектов исходной привязки. Эта роль уже включает ClusterRole с метками `module=<MODULE>` и `rbac.deckhouse.io/kind: use`, у которых значение метки `rbac.deckhouse.io/aggregate-to-kubernetes-as` или `rbac.deckhouse.io/aggregate-to-all-as` соответствует выбранному уровню или уровню ниже.
+
+Чтобы вывести роли модуля с меткой `rbac.deckhouse.io/kind: use` и их уровни агрегации, выполните команду:
+
+```shell
+d8 k get clusterroles -l 'module=<MODULE>,rbac.deckhouse.io/kind=use' -L rbac.deckhouse.io/aggregate-to-kubernetes-as,rbac.deckhouse.io/aggregate-to-all-as
+```
+
+Если роль неймспейса не даёт нужного права, проверьте правила соответствующей ClusterRole. Создайте отдельную RoleBinding на неё, только если все её права соответствуют уровню доступа субъектов. Вебхук, который проверяет RoleBinding в неймспейсах проектов, пропускает неймспейсы модулей. Удалите временные привязки, когда модуль перейдёт на новые лейблы и контроллер создаст в этом неймспейсе свою RoleBinding.
+
+Если существующая RoleBinding ссылается на `d8:use:role:<уровень>`, этот псевдоним выбирает роли старой схемы по метке агрегации и уровню. Такая привязка вызывает алерт `D8UserAuthzDeprecatedRBACv2RoleInUse`. Переведите её на новую роль перед обновлением до Deckhouse Platform 1.80.
 
 Соответствие имён:
 
@@ -400,9 +410,9 @@ RoleBinding на `d8:use:role:<уровень>` тоже даёт эти пра�
 Этот алерт называет также ClusterRole с лейблом `rbac.deckhouse.io/kind: use` и лейблом агрегации системной области, встроенной подсистемы либо `deckhouse`, `infrastructure` или `networking`. Такую ClusterRole не выбирает ни одна роль, поэтому её правила даёт только привязка к самой ClusterRole.
 Вебхук `rbacv2-cluster-roles.deckhouse.io` не даёт пользователю создать такую ClusterRole, а оставшуюся от прошлого релиза позволяет изменить, только удалив из неё лейбл агрегации.
 
-Пока модуль не перейдёт на новые лейблы, создайте для субъектов, которым нужны эти права, RoleBinding на ClusterRole модуля с меткой `rbac.deckhouse.io/kind: use`, например на `d8:use:role:<уровень>:virtualization` или на use-capability модуля (`d8 k get clusterroles -l module=<MODULE>,rbac.deckhouse.io/kind=use`), в том неймспейсе, где у них есть RoleBinding на `d8:namespace:<уровень>`. Ни одна из этих ролей не является псевдонимом, поэтому такие RoleBinding следующий релиз не держат.
+Пока модуль не перейдёт на новые лейблы, создайте для субъектов, которым нужны эти права, RoleBinding на ClusterRole модуля с меткой `rbac.deckhouse.io/kind: use`, например на `d8:use:role:<уровень>:virtualization` или на use-capability модуля (`d8 k get clusterroles -l module=<MODULE>,rbac.deckhouse.io/kind=use`), в том неймспейсе, где у них есть RoleBinding на `d8:namespace:<уровень>`. Эти объекты RoleBinding ссылаются напрямую на роли модуля.
 В неймспейсе проекта вебхук `cluster-objects-grants-validator.multitenancy.deckhouse.io` допускает такую RoleBinding, только если у ClusterRole есть лейбл `rbac.deckhouse.io/delegatable: "true"`, а у use-capabilities прошлого релиза его нет.
-Если вебхук её не допускает, оставьте RoleBinding на старом имени. Она сохраняет эти права, но держит релиз, который удаляет псевдонимы, поэтому обновите модуль до этого релиза и затем переведите RoleBinding на `d8:namespace:<уровень>`.
+Если вебхук отклоняет привязку, оставьте RoleBinding на старом имени, чтобы сохранить доступ. Обновите модуль перед переходом на Deckhouse Platform 1.80, затем переведите RoleBinding на `d8:namespace:<уровень>`.
 
 В пределах своих модулей привязка к старому имени получает их capabilities такими, какие они в этом релизе. Они отличаются от прошлого релиза, потому что модули добавили в них ресурсы. Например, capabilities `multitenancy-manager` включают объекты ProjectRoleBinding, ClusterProjectRoleBinding и ProjectNamespace, а менеджеры `iam` и `security` могут разбирать права любого субъекта.
 

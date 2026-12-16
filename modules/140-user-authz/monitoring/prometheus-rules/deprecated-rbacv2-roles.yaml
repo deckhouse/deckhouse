@@ -1,7 +1,6 @@
 - name: d8.user-authz.rbacv2.deprecated-roles
   rules:
-  # Bindings to a deprecated ROLE name that still works via a one-release compat alias — nudge to
-  # migrate before the alias is removed next release.
+  # Bindings to deprecated role names that still work through platform compatibility aliases.
   - alert: D8UserAuthzDeprecatedRBACv2RoleInUse
     expr: |
       max by (binding_kind, binding_name, namespace, role_name) (d8_rbacv2_deprecated_role_in_use{aliased="true"}) > 0
@@ -20,7 +19,7 @@
       description: |-
         The `{{ $labels.binding_kind }}` `{{ $labels.binding_name }}`{{ if $labels.namespace }} in namespace `{{ $labels.namespace }}`{{ end }} references the deprecated RBACv2 ClusterRole `{{ $labels.role_name }}`.
 
-        The RBACv2 role model was renamed: `d8:manage:<subsystem|all>:<level>` became `d8:system:*` / `d8:subsystem:*:*`, and `d8:use:role:<level>` became `d8:namespace:<level>`. This name still works via a compatibility alias kept for one release and will be removed in the next one — after that this binding will grant nothing. The release that removes the aliases is held back by the `deprecatedRBACv2BindingsCount` release requirement until this binding is recreated on the new name.
+        The RBACv2 role model was renamed: `d8:manage:<subsystem|all>:<level>` became `d8:system:*` / `d8:subsystem:*:*`, and `d8:use:role:<level>` became `d8:namespace:<level>`. The compatibility alias remains available in Deckhouse Platform 1.79. Its removal is planned for 1.80. Once the alias is removed, this binding will grant no permissions. The release that removes the aliases is held back by the `deprecatedRBACv2BindingsCount` release requirement until this binding is recreated on the new name.
 
         Migrate the binding to the new role name. Because `roleRef` is immutable, delete and recreate the binding pointing at the new role:
         ```bash
