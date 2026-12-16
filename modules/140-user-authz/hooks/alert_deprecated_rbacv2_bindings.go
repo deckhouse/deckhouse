@@ -196,6 +196,7 @@ type deprecatedBinding struct {
 	BindingName string `json:"binding_name"`
 	Namespace   string `json:"namespace"`
 	RoleName    string `json:"role_name"`
+	Module      string `json:"module,omitempty"`
 }
 
 func deprecatedRoleName(name string) bool {
@@ -228,6 +229,32 @@ func watchedRoleName(name string) bool {
 	return deprecatedRoleName(name) || moduleAliasCandidate(name)
 }
 
+// bindingModule identifies the module that owns the binding independently of the referenced role.
+// Bindings generated from authorization and project resources stay on the customer alerts.
+func bindingModule(meta metav1.ObjectMeta) string {
+	if meta.Labels["heritage"] != "deckhouse" ||
+		meta.Labels["user-authz.deckhouse.io/managed-by"] == "user-authz-controller" {
+		return ""
+	}
+	module := meta.Labels["module"]
+	switch module {
+	case "", "user-authz", "multitenancy-manager":
+		// Bindings from older versions of these controllers can have only module labels.
+		return ""
+	}
+	for _, owner := range meta.OwnerReferences {
+		if !strings.HasPrefix(owner.APIVersion, "deckhouse.io/") {
+			continue
+		}
+		switch owner.Kind {
+		case "AuthorizationRule", "ClusterAuthorizationRule", "Project", "ProjectTemplate",
+			"ProjectRoleBinding", "ClusterProjectRoleBinding":
+			return ""
+		}
+	}
+	return module
+}
+
 func filterDeprecatedClusterRoleBinding(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
 	binding := new(rbacv1.ClusterRoleBinding)
 	if err := sdk.FromUnstructured(obj, binding); err != nil {
@@ -240,6 +267,7 @@ func filterDeprecatedClusterRoleBinding(obj *unstructured.Unstructured) (go_hook
 		BindingKind: "ClusterRoleBinding",
 		BindingName: binding.Name,
 		RoleName:    binding.RoleRef.Name,
+		Module:      bindingModule(binding.ObjectMeta),
 	}, nil
 }
 
@@ -264,6 +292,7 @@ func filterDeprecatedRoleBinding(obj *unstructured.Unstructured) (go_hook.Filter
 		BindingName: binding.Name,
 		Namespace:   binding.Namespace,
 		RoleName:    binding.RoleRef.Name,
+		Module:      bindingModule(binding.ObjectMeta),
 	}, nil
 }
 
@@ -353,12 +382,13 @@ func handleDeprecatedRBACv2Bindings(_ context.Context, input *go_hook.HookInput)
 			input.MetricsCollector.Set(
 				deprecatedRBACv2Metric, 1,
 				map[string]string{
-					"binding_kind": binding.BindingKind,
-					"binding_name": binding.BindingName,
-					"namespace":    binding.Namespace,
-					"role_name":    binding.RoleName,
-					"aliased":      aliased,
-					"replaced_by":  replacedBy[binding.RoleName],
+					"binding_kind":   binding.BindingKind,
+					"binding_name":   binding.BindingName,
+					"namespace":      binding.Namespace,
+					"role_name":      binding.RoleName,
+					"aliased":        aliased,
+					"replaced_by":    replacedBy[binding.RoleName],
+					"binding_module": binding.Module,
 				},
 				metrics.WithGroup(deprecatedRBACv2Metric),
 			)

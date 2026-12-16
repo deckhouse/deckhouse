@@ -17,8 +17,12 @@ limitations under the License.
 package hooks
 
 import (
+	"encoding/json"
+
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
+	rbacv1 "k8s.io/api/rbac/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 
 	"github.com/deckhouse/deckhouse/go_lib/dependency/requirements"
@@ -512,12 +516,13 @@ var _ = Describe("User-authz hooks :: alert_deprecated_rbacv2_bindings ::", func
 				Action: operation.ActionGaugeSet,
 				Value:  ptr.To(1.0),
 				Labels: map[string]string{
-					"binding_kind": "ClusterRoleBinding",
-					"binding_name": "legacy-observability",
-					"namespace":    "",
-					"role_name":    "d8:manage:observability:manager",
-					"aliased":      "true",
-					"replaced_by":  "",
+					"binding_kind":   "ClusterRoleBinding",
+					"binding_name":   "legacy-observability",
+					"namespace":      "",
+					"role_name":      "d8:manage:observability:manager",
+					"aliased":        "true",
+					"replaced_by":    "",
+					"binding_module": "",
 				},
 			}))
 		})
@@ -556,12 +561,13 @@ var _ = Describe("User-authz hooks :: alert_deprecated_rbacv2_bindings ::", func
 				Action: operation.ActionGaugeSet,
 				Value:  ptr.To(1.0),
 				Labels: map[string]string{
-					"binding_kind": "RoleBinding",
-					"binding_name": "legacy-viewer",
-					"namespace":    "team-a",
-					"role_name":    "d8:use:role:viewer",
-					"aliased":      "true",
-					"replaced_by":  "",
+					"binding_kind":   "RoleBinding",
+					"binding_name":   "legacy-viewer",
+					"namespace":      "team-a",
+					"role_name":      "d8:use:role:viewer",
+					"aliased":        "true",
+					"replaced_by":    "",
+					"binding_module": "",
 				},
 			}))
 		})
@@ -583,12 +589,13 @@ var _ = Describe("User-authz hooks :: alert_deprecated_rbacv2_bindings ::", func
 				Action: operation.ActionGaugeSet,
 				Value:  ptr.To(1.0),
 				Labels: map[string]string{
-					"binding_kind": "ClusterRoleBinding",
-					"binding_name": "legacy-modcap",
-					"namespace":    "",
-					"role_name":    "d8:manage:permission:module:prometheus:view",
-					"aliased":      "false",
-					"replaced_by":  "",
+					"binding_kind":   "ClusterRoleBinding",
+					"binding_name":   "legacy-modcap",
+					"namespace":      "",
+					"role_name":      "d8:manage:permission:module:prometheus:view",
+					"aliased":        "false",
+					"replaced_by":    "",
+					"binding_module": "",
 				},
 			}))
 		})
@@ -618,12 +625,13 @@ var _ = Describe("User-authz hooks :: alert_deprecated_rbacv2_bindings ::", func
 					Action: operation.ActionGaugeSet,
 					Value:  ptr.To(1.0),
 					Labels: map[string]string{
-						"binding_kind": "RoleBinding",
-						"binding_name": "backup-agent",
-						"namespace":    "backup",
-						"role_name":    "d8:use:capability:module:state-snapshotter:backup_agent",
-						"aliased":      "module",
-						"replaced_by":  "d8:state-snapshotter:backup-agent",
+						"binding_kind":   "RoleBinding",
+						"binding_name":   "backup-agent",
+						"namespace":      "backup",
+						"role_name":      "d8:use:capability:module:state-snapshotter:backup_agent",
+						"aliased":        "module",
+						"replaced_by":    "d8:state-snapshotter:backup-agent",
+						"binding_module": "",
 					},
 				},
 				operation.MetricOperation{
@@ -632,12 +640,13 @@ var _ = Describe("User-authz hooks :: alert_deprecated_rbacv2_bindings ::", func
 					Action: operation.ActionGaugeSet,
 					Value:  ptr.To(1.0),
 					Labels: map[string]string{
-						"binding_kind": "RoleBinding",
-						"binding_name": "legacy-viewer",
-						"namespace":    "team-a",
-						"role_name":    "d8:use:role:viewer",
-						"aliased":      "true",
-						"replaced_by":  "",
+						"binding_kind":   "RoleBinding",
+						"binding_name":   "legacy-viewer",
+						"namespace":      "team-a",
+						"role_name":      "d8:use:role:viewer",
+						"aliased":        "true",
+						"replaced_by":    "",
+						"binding_module": "",
 					},
 				},
 			))
@@ -667,12 +676,13 @@ var _ = Describe("User-authz hooks :: alert_deprecated_rbacv2_bindings ::", func
 				Action: operation.ActionGaugeSet,
 				Value:  ptr.To(1.0),
 				Labels: map[string]string{
-					"binding_kind": "RoleBinding",
-					"binding_name": "legacy-nscap",
-					"namespace":    "team-a",
-					"role_name":    "d8:use:capability:kubernetes:view_secrets",
-					"aliased":      "false",
-					"replaced_by":  "",
+					"binding_kind":   "RoleBinding",
+					"binding_name":   "legacy-nscap",
+					"namespace":      "team-a",
+					"role_name":      "d8:use:capability:kubernetes:view_secrets",
+					"aliased":        "false",
+					"replaced_by":    "",
+					"binding_module": "",
 				},
 			}))
 		})
@@ -693,12 +703,13 @@ var _ = Describe("User-authz hooks :: alert_deprecated_rbacv2_bindings ::", func
 				Action: operation.ActionGaugeSet,
 				Value:  ptr.To(1.0),
 				Labels: map[string]string{
-					"binding_kind": "ClusterRoleBinding",
-					"binding_name": "backup-agent",
-					"namespace":    "",
-					"role_name":    "d8:state-snapshotter:backup-agent",
-					"aliased":      "module",
-					"replaced_by":  "d8:state-snapshotter:snapshot-agent",
+					"binding_kind":   "ClusterRoleBinding",
+					"binding_name":   "backup-agent",
+					"namespace":      "",
+					"role_name":      "d8:state-snapshotter:backup-agent",
+					"aliased":        "module",
+					"replaced_by":    "d8:state-snapshotter:snapshot-agent",
+					"binding_module": "",
 				},
 			}))
 		})
@@ -726,12 +737,13 @@ var _ = Describe("User-authz hooks :: alert_deprecated_rbacv2_bindings ::", func
 				Action: operation.ActionGaugeSet,
 				Value:  ptr.To(1.0),
 				Labels: map[string]string{
-					"binding_kind": "ClusterRoleBinding",
-					"binding_name": "virt-admins",
-					"namespace":    "",
-					"role_name":    "d8:manage:virtualization:manager",
-					"aliased":      "module",
-					"replaced_by":  "d8:subsystem:cluster:manager",
+					"binding_kind":   "ClusterRoleBinding",
+					"binding_name":   "virt-admins",
+					"namespace":      "",
+					"role_name":      "d8:manage:virtualization:manager",
+					"aliased":        "module",
+					"replaced_by":    "d8:subsystem:cluster:manager",
+					"binding_module": "",
 				},
 			}))
 		})
@@ -815,5 +827,150 @@ var _ = Describe("User-authz hooks :: alert_deprecated_rbacv2_bindings ::", func
 			Expect(exists).To(BeTrue())
 			Expect(value).To(BeEmpty())
 		})
+	})
+})
+
+var _ = Describe("User-authz hooks :: module binding ownership", func() {
+	const (
+		platformRole = "d8:use:role:viewer"
+		moduleAlias  = "d8:use:capability:module:state-snapshotter:backup_agent"
+		replacement  = "d8:state-snapshotter:backup-agent"
+		missingRole  = "d8:manage:permission:module:example:view"
+		oldRole      = "d8:manage:virtualization:manager"
+	)
+
+	f := HookExecutionConfigInit(`{"userAuthz":{"internal":{}}}`, `{}`)
+
+	moduleLabels := map[string]string{"heritage": "deckhouse", "module": "example"}
+	bindingManifest := func(kind, name, namespace, role string, labels map[string]string, owner *metav1.OwnerReference) string {
+		type binding struct {
+			metav1.TypeMeta `json:",inline"`
+			Metadata        metav1.ObjectMeta `json:"metadata"`
+			RoleRef         rbacv1.RoleRef    `json:"roleRef"`
+		}
+		object := binding{
+			TypeMeta: metav1.TypeMeta{APIVersion: rbacv1.SchemeGroupVersion.String(), Kind: kind},
+			Metadata: metav1.ObjectMeta{Name: name, Namespace: namespace, Labels: labels},
+			RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: role},
+		}
+		if owner != nil {
+			object.Metadata.OwnerReferences = []metav1.OwnerReference{*owner}
+		}
+		data, err := json.Marshal(object)
+		Expect(err).NotTo(HaveOccurred())
+		return "\n---\n" + string(data) + "\n"
+	}
+
+	setMetrics := func() map[string]operation.MetricOperation {
+		Expect(f).To(ExecuteSuccessfully())
+		result := map[string]operation.MetricOperation{}
+		for _, metric := range f.MetricsCollector.CollectedMetrics() {
+			Expect(metric.Group).To(Equal(deprecatedRBACv2Metric))
+			if metric.Action != operation.ActionGaugeSet {
+				continue
+			}
+			Expect(metric.Name).To(Equal(deprecatedRBACv2Metric))
+			name := metric.Labels["binding_name"]
+			Expect(result).NotTo(HaveKey(name), "multiple metrics for binding %s", name)
+			result[name] = metric
+		}
+		return result
+	}
+
+	Context("all three deprecated reference types", func() {
+		BeforeEach(func() {
+			state := crPlatformAlias + crModuleAlias + crModuleRolesOfPreviousScheme + rbDeprecatedUse + rbModuleAlias
+			state += bindingManifest("RoleBinding", "module-platform", "d8-example", platformRole, moduleLabels, nil)
+			state += bindingManifest("ClusterRoleBinding", "module-alias", "", moduleAlias, moduleLabels, nil)
+			state += bindingManifest("RoleBinding", "module-missing", "d8-example", missingRole, moduleLabels, nil)
+			state += bindingManifest("ClusterRoleBinding", "module-current-old-role", "", oldRole, moduleLabels, nil)
+			f.BindingContexts.Set(f.KubeStateSet(state))
+			f.RunHook()
+		})
+
+		It("blocks only on bindings to platform aliases, including a module binding", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			value, exists := requirements.GetValue(DeprecatedRBACv2BindingsValueKey)
+			Expect(exists).To(BeTrue())
+			Expect(value).To(Equal([]string{
+				"RoleBinding d8-example/module-platform -> " + platformRole,
+				"RoleBinding team-a/legacy-viewer -> " + platformRole,
+			}))
+		})
+
+		It("reports distinct reasons once, using the binding's module", func() {
+			metrics := setMetrics()
+			Expect(metrics).To(HaveLen(5))
+			for _, expected := range []struct {
+				name, kind, namespace, role, aliased, replacedBy string
+			}{
+				{"module-platform", "RoleBinding", "d8-example", platformRole, "true", ""},
+				{"module-alias", "ClusterRoleBinding", "", moduleAlias, "module", replacement},
+				{"module-missing", "RoleBinding", "d8-example", missingRole, "false", ""},
+			} {
+				metric := metrics[expected.name]
+				Expect(metric.Labels).To(Equal(map[string]string{
+					"binding_kind":   expected.kind,
+					"binding_name":   expected.name,
+					"namespace":      expected.namespace,
+					"role_name":      expected.role,
+					"aliased":        expected.aliased,
+					"replaced_by":    expected.replacedBy,
+					"binding_module": "example",
+				}))
+			}
+			Expect(metrics).NotTo(HaveKey("module-current-old-role"))
+		})
+
+		It("keeps the shared metric and an empty owner for a customer binding to a module alias", func() {
+			metric := setMetrics()["backup-agent"]
+			Expect(metric.Labels).To(Equal(map[string]string{
+				"binding_kind":   "RoleBinding",
+				"binding_name":   "backup-agent",
+				"namespace":      "backup",
+				"role_name":      moduleAlias,
+				"aliased":        "module",
+				"replaced_by":    replacement,
+				"binding_module": "",
+			}))
+		})
+	})
+
+	It("leaves bindings generated from Deckhouse CRs and controller labels on the customer metric", func() {
+		state := crPlatformAlias
+		for _, source := range []struct{ name, kind, version string }{
+			{"car", "ClusterAuthorizationRule", "v1"},
+			{"ar", "AuthorizationRule", "v1alpha1"},
+			{"project", "Project", "v1alpha3"},
+			{"template", "ProjectTemplate", "v1alpha2"},
+			{"prb", "ProjectRoleBinding", "v1alpha3"},
+			{"cprb", "ClusterProjectRoleBinding", "v1alpha3"},
+		} {
+			owner := &metav1.OwnerReference{Kind: source.kind, APIVersion: "deckhouse.io/" + source.version, Name: "source", UID: "source"}
+			state += bindingManifest("RoleBinding", "generated-"+source.name, "team", platformRole, moduleLabels, owner)
+		}
+		state += bindingManifest("RoleBinding", "rule-controller", "team", platformRole, map[string]string{
+			"heritage": "deckhouse", "module": "user-authz", "user-authz.deckhouse.io/managed-by": "user-authz-controller",
+		}, nil)
+		state += bindingManifest("RoleBinding", "project-controller", "team", platformRole, map[string]string{
+			"heritage": "multitenancy-manager", "projects.deckhouse.io/owned-by-cprb": "project-admin",
+		}, nil)
+		state += bindingManifest("RoleBinding", "legacy-rule-controller", "team", platformRole, map[string]string{
+			"heritage": "deckhouse", "module": "user-authz", "app.kubernetes.io/managed-by": "Helm",
+		}, nil)
+		state += bindingManifest("RoleBinding", "label-only", "team", platformRole, map[string]string{"module": "example"}, nil)
+		state += bindingManifest("RoleBinding", "d8:looks-managed", "team", platformRole, nil, nil)
+		state += bindingManifest("RoleBinding", "other-api", "team", platformRole, moduleLabels,
+			&metav1.OwnerReference{Kind: "Project", APIVersion: "example.io/v1", Name: "source", UID: "source"})
+		f.BindingContexts.Set(f.KubeStateSet(state))
+		f.RunHook()
+
+		metrics := setMetrics()
+		Expect(metrics).To(HaveLen(12))
+		Expect(metrics["other-api"].Labels).To(HaveKeyWithValue("binding_module", "example"))
+		delete(metrics, "other-api")
+		for name, metric := range metrics {
+			Expect(metric.Labels).To(HaveKeyWithValue("binding_module", ""), name)
+		}
 	})
 })

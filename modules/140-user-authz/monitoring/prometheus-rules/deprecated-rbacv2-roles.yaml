@@ -4,7 +4,7 @@
   # migrate before the alias is removed next release.
   - alert: D8UserAuthzDeprecatedRBACv2RoleInUse
     expr: |
-      max by (binding_kind, binding_name, namespace, role_name) (d8_rbacv2_deprecated_role_in_use{aliased="true"}) > 0
+      max by (binding_kind, binding_name, namespace, role_name) (d8_rbacv2_deprecated_role_in_use{aliased="true",binding_module=""}) > 0
     for: 15m
     labels:
       severity_level: "7"
@@ -44,7 +44,7 @@
   # hold the release.
   - alert: D8UserAuthzDeprecatedRBACv2ModuleRoleInUse
     expr: |
-      max by (binding_kind, binding_name, namespace, role_name, replaced_by) (d8_rbacv2_deprecated_role_in_use{aliased="module"}) > 0
+      max by (binding_kind, binding_name, namespace, role_name, replaced_by) (d8_rbacv2_deprecated_role_in_use{aliased="module",binding_module=""}) > 0
     for: 15m
     labels:
       severity_level: "7"
@@ -73,7 +73,7 @@
   # Higher urgency than the aliased-role case.
   - alert: D8UserAuthzDeprecatedRBACv2CapabilityInUse
     expr: |
-      max by (binding_kind, binding_name, namespace, role_name) (d8_rbacv2_deprecated_role_in_use{aliased="false"}) > 0
+      max by (binding_kind, binding_name, namespace, role_name) (d8_rbacv2_deprecated_role_in_use{aliased="false",binding_module=""}) > 0
     for: 15m
     labels:
       severity_level: "5"
@@ -97,3 +97,25 @@
         ```bash
         d8 k get {{ $labels.binding_kind | toLower }} {{ $labels.binding_name }}{{ if $labels.namespace }} -n {{ $labels.namespace }}{{ end }} -o yaml
         ```
+
+  - alert: D8UserAuthzModuleBindingDeprecatedRBACv2Role
+    expr: |
+      max by (binding_kind, binding_name, namespace, role_name, binding_module, aliased, replaced_by) (d8_rbacv2_deprecated_role_in_use{binding_module!=""}) > 0
+    for: 15m
+    labels:
+      severity_level: '{{ if eq $labels.aliased "false" }}5{{ else }}7{{ end }}'
+      tier: cluster
+      d8_module: user-authz
+      d8_component: rbacv2
+    annotations:
+      plk_protocol_version: "1"
+      plk_markup_format: "markdown"
+      plk_create_group_if_not_exists__d8_user_authz_deprecated_rbacv2: "D8UserAuthzDeprecatedRBACv2,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
+      plk_grouped_by__d8_user_authz_deprecated_rbacv2: "D8UserAuthzDeprecatedRBACv2,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
+      summary: The {{ $labels.binding_module }} module references a deprecated or missing RBACv2 role.
+      description: |-
+        The `{{ $labels.binding_module }}` module manages the {{ $labels.binding_kind }} `{{ $labels.binding_name }}`{{ if $labels.namespace }} in namespace `{{ $labels.namespace }}`{{ end }}. This binding references the ClusterRole `{{ $labels.role_name }}`.
+
+        {{ if eq $labels.aliased "false" }}The ClusterRole does not exist, so this binding grants no permissions.{{ else if eq $labels.aliased "true" }}The binding still works through a compatibility alias provided by Deckhouse.{{ else }}The binding still works through a module alias for `{{ $labels.replaced_by }}`.{{ end }}
+
+        Update `{{ $labels.binding_module }}` to a version that references an available role. If no such version is available, contact the module maintainer. The module can overwrite manual changes to the binding.
