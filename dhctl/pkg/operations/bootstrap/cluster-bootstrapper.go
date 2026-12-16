@@ -482,6 +482,21 @@ func (b *ClusterBootstrapper) bootstrapPreflight(ctx context.Context, bctx *boot
 	return nil
 }
 
+func (b *ClusterBootstrapper) configureCloudFirstMasterConnection(ctx context.Context, stateCache state.Cache, bastionHost, firstMasterIP string) {
+	config := b.SSHProviderInitializer.GetConfig()
+	if bastionHost != "" {
+		config.Config.BastionHost = bastionHost
+		if err := SaveBastionHostToCache(ctx, stateCache, bastionHost); err != nil {
+			dhlog.FromContext(ctx).WarnContext(ctx, fmt.Sprintf("Cannot save bastion host to cache %v", err))
+		}
+	}
+
+	// Preflight may have loaded all masters from the cache on a resumed bootstrap.
+	config.Hosts = []sshconfig.Host{{Host: firstMasterIP}}
+	b.SSHProviderInitializer.Reinitialize(ctx, b.SSHProviderInitializer.GetSettings(), config)
+	b.KubeProvider = b.SSHProviderInitializer.GetKubeProvider(ctx)
+}
+
 func (b *ClusterBootstrapper) bootstrapBaseInfra(ctx context.Context, bctx *bootstrapContext) error {
 	if shouldStop, err := b.PhasedExecutionContext.SwitchPhase(ctx, phases.BaseInfraPhase, false, bctx.stateCache, nil); err != nil {
 		return err
@@ -543,25 +558,7 @@ func (b *ClusterBootstrapper) bootstrapBaseInfra(ctx context.Context, bctx *boot
 			bctx.deckhouseInstallConfig.CloudDiscovery = baseOutputs.CloudDiscovery
 			bctx.deckhouseInstallConfig.InfrastructureState = baseOutputs.InfrastructureState
 
-			// providers should be reinitialized here
-			baseSettings := b.SSHProviderInitializer.GetSettings()
-			connectionConfig := b.SSHProviderInitializer.GetConfig()
-
-			if baseOutputs.BastionHost != "" {
-				connectionConfig.Config.BastionHost = baseOutputs.BastionHost
-				if err := SaveBastionHostToCache(ctx, bctx.stateCache, baseOutputs.BastionHost); err != nil {
-					dhlog.FromContext(ctx).WarnContext(ctx, fmt.Sprintf("Cannot save bastion host to cache %v", err))
-				}
-			}
-
-			connectionConfig.Hosts = append(connectionConfig.Hosts, sshconfig.Host{Host: masterOutputs.MasterIPForSSH})
-
-			b.SSHProviderInitializer.Reinitialize(
-				ctx,
-				baseSettings,
-				connectionConfig,
-			)
-			b.KubeProvider = b.SSHProviderInitializer.GetKubeProvider(ctx)
+			b.configureCloudFirstMasterConnection(ctx, bctx.stateCache, baseOutputs.BastionHost, masterOutputs.MasterIPForSSH)
 
 			bctx.nodeIP = masterOutputs.NodeInternalIP
 			bctx.devicePath = masterOutputs.KubeDataDevicePath
