@@ -459,6 +459,12 @@ func (p customPredicate[T]) Update(e event.TypedUpdateEvent[T]) bool {
 		return false
 	}
 
+	// Refresh WaitingForFinalizers when another controller removes its finalizer.
+	if !e.ObjectNew.GetDeletionTimestamp().IsZero() &&
+		(e.ObjectOld.GetDeletionTimestamp().IsZero() || !slices.Equal(e.ObjectOld.GetFinalizers(), e.ObjectNew.GetFinalizers())) {
+		return true
+	}
+
 	// skip projects that do not require sync
 	if val, ok := e.ObjectNew.GetAnnotations()[v1alpha3.ProjectAnnotationRequireSync]; ok && val == "true" {
 		return true

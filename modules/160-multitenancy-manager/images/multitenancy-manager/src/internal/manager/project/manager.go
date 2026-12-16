@@ -41,6 +41,7 @@ import (
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/structured-merge-diff/v6/fieldpath"
@@ -985,8 +986,26 @@ func (m *Manager) refreshVirtualProjects(ctx context.Context) error {
 	return nil
 }
 
-// Delete deletes project`s resources
+// Delete removes the resources of a project.
 func (m *Manager) Delete(ctx context.Context, project *v1alpha3.Project) (ctrl.Result, error) {
+	if _, issued := m.deletesIssued.Load(project.UID); !issued && !project.DeletionTimestamp.IsZero() {
+		// A stale event must not start cleanup of a replacement project with the same name.
+		current, err := readReconciledProject(ctx, m.apiReader, project)
+		if errors.Is(err, errProjectEnded) {
+			return ctrl.Result{}, nil
+		}
+		if err != nil {
+			return ctrl.Result{}, m.deletionFailure(ctx, project, "ProjectReadFailed", "read the project before cleanup", err)
+		}
+		if !controllerutil.ContainsFinalizer(current, v1alpha3.ProjectFinalizer) {
+			m.reportOtherFinalizers(ctx, current)
+			return ctrl.Result{}, nil
+		}
+		if project.Status.State != v1alpha3.ProjectStateDeleting {
+			// Publish before cleanup: the uninstall alone can take a long time.
+			m.reportDeletion(ctx, project, "", "", "")
+		}
+	}
 	m.Forget(project.Name)
 
 	// The deletes are issued once per deletion of the project; the passes that follow only wait for the
@@ -1026,12 +1045,13 @@ func (m *Manager) Delete(ctx context.Context, project *v1alpha3.Project) (ctrl.R
 				// lets whoever may delete or update it do so (see namespacemanager.LabelOrphaned).
 				state := v1alpha3.OrphanedKept
 				if err := namespacemanager.LabelOrphaned(ctx, m.client, namespace, &state); err != nil {
-					return ctrl.Result{}, err
+					return ctrl.Result{}, m.deletionFailure(ctx, project, "NamespaceLabelFailed", "mark the retained namespace", err)
 				}
 				m.logger.Info("the project namespace is kept, leaving it", "project", project.Name)
 				break
 			}
-			// The delete issued above has not reached the cache yet.
+			m.reportDeletion(ctx, project, v1alpha3.ProjectConditionNamespaceDeleted, "NamespaceDeletionPending",
+				fmt.Sprintf("waiting for deletion of the %q namespace to start", project.Name))
 			m.logger.Info("the project namespace is not terminating yet, waiting", "project", project.Name)
 			return ctrl.Result{RequeueAfter: namespaceDeletionPoll}, nil
 		}
@@ -1048,35 +1068,33 @@ func (m *Manager) Delete(ctx context.Context, project *v1alpha3.Project) (ctrl.R
 			uid := namespace.UID
 			m.logger.Info("the project namespace is finalized but still there, delete it again", "project", project.Name, "namespace", uid)
 			if err := m.client.Delete(ctx, namespace, client.Preconditions{UID: &uid}); err != nil && !apierrors.IsNotFound(err) && !apierrors.IsConflict(err) {
-				return ctrl.Result{}, fmt.Errorf("delete the finalized '%s' namespace: %w", project.Name, err)
+				err = fmt.Errorf("delete the finalized '%s' namespace: %w", project.Name, err)
+				return ctrl.Result{}, m.deletionFailure(ctx, project, "NamespaceDeletionFailed", "delete the finalized namespace", err)
 			}
 		}
 		terminatingFor := time.Since(namespace.DeletionTimestamp.Time)
 		message := fmt.Sprintf("waiting for the '%s' namespace to be deleted (terminating since %s); %s",
 			project.Name, namespace.DeletionTimestamp.UTC().Format(time.RFC3339), namespaceTerminationSummary(namespace))
-		if !project.IsConditionFalseWithMessage(v1alpha3.ProjectConditionNamespaceDeleted, message) {
-			project.SetConditionFalse(v1alpha3.ProjectConditionNamespaceDeleted, message)
-			if err := m.updateProjectStatus(ctx, project); err != nil {
-				// The status is a courtesy; the deletion itself does not depend on it.
-				m.logger.Error(err, "failed to record the namespace deletion status", "project", project.Name)
-			}
-		}
+		m.reportDeletion(ctx, project, v1alpha3.ProjectConditionNamespaceDeleted, namespaceDeletionReason(namespace), message)
 		poll := namespaceDeletionPollFor(terminatingFor)
 		m.logger.Info("the project namespace is still terminating, waiting",
 			"project", project.Name, "terminatingFor", terminatingFor.Round(time.Second), "nextCheck", poll)
 		return ctrl.Result{RequeueAfter: poll}, nil
 	case !apierrors.IsNotFound(err):
-		return ctrl.Result{}, fmt.Errorf("get the '%s' namespace: %w", project.Name, err)
+		err = fmt.Errorf("get the '%s' namespace: %w", project.Name, err)
+		return ctrl.Result{}, m.deletionFailure(ctx, project, "NamespaceReadFailed", "read the namespace", err)
 	}
 
-	// remove finalizer
-	m.deletesIssued.Delete(project.UID)
+	// Retry a failed finalizer update without repeating a successful uninstall.
 	if err := m.removeFinalizer(ctx, project); err != nil {
-		m.logger.Error(err, "failed to remove finalizer from the project", "project", project.Name)
-		return ctrl.Result{}, err
+		if !errors.Is(err, errProjectEnded) && !apierrors.IsNotFound(err) {
+			return ctrl.Result{}, m.deletionFailure(ctx, project, "FinalizerRemovalFailed", "remove the project finalizer", err)
+		}
+	} else {
+		m.reportOtherFinalizers(ctx, project)
 	}
-
-	m.logger.Info("the project deleted", "project", project.Name)
+	m.deletesIssued.Delete(project.UID)
+	m.logger.Info("project cleanup completed", "project", project.Name)
 	return ctrl.Result{}, nil
 }
 
@@ -1105,21 +1123,18 @@ func (m *Manager) issueDeletes(ctx context.Context, project *v1alpha3.Project) (
 
 	// delete the auto-managed cluster-scoped standard-field objects (administrators binding)
 	if err := m.deleteStandardFields(ctx, project); err != nil {
-		m.logger.Error(err, "failed to delete the project standard fields", "project", project.Name)
-		return false, err
+		return false, m.deletionFailure(ctx, project, "AdministratorsDeletionFailed", "delete the administrators binding", err)
 	}
 
 	// the user that applied the manifests of the template loses its rights first; the objects it
 	// applied are in the namespaces of the project and go with them
 	if err := m.deleteManifestsBinding(ctx, project); err != nil {
-		m.logger.Error(err, "failed to delete the manifests binding", "project", project.Name)
-		return false, err
+		return false, m.deletionFailure(ctx, project, "ManifestsBindingDeletionFailed", "delete the manifests binding", err)
 	}
 
 	// the cluster-scoped objects a switch left go with the project; the others go with its namespaces
 	if err := m.deleteLeftClusterObjects(ctx, project); err != nil {
-		m.logger.Error(err, "failed to delete the cluster-scoped objects left from the Helm text release", "project", project.Name)
-		return false, err
+		return false, m.deletionFailure(ctx, project, "ClusterObjectsDeletionFailed", "delete the retained cluster-scoped objects", err)
 	}
 
 	// The namespace of the project is deleted here, by its UID, rather than by the uninstall below: Helm
@@ -1128,14 +1143,12 @@ func (m *Manager) issueDeletes(ctx context.Context, project *v1alpha3.Project) (
 	// helm.Client.Delete).
 	fate, err := m.namespaceKeptOnDelete(ctx, project)
 	if err != nil {
-		m.logger.Error(err, "failed to decide whether the template keeps the project namespace", "project", project.Name)
-		return false, err
+		return false, m.deletionFailure(ctx, project, "NamespacePolicyFailed", "determine whether to retain the namespace", err)
 	}
 	kept := fate != namespaceDeleted
 	if !kept {
 		if err := m.deleteOwnNamespace(ctx, project); err != nil {
-			m.logger.Error(err, "failed to delete the project namespace", "project", project.Name)
-			return false, err
+			return false, m.deletionFailure(ctx, project, "NamespaceDeletionFailed", "delete the project namespace", err)
 		}
 	}
 
@@ -1143,17 +1156,15 @@ func (m *Manager) issueDeletes(ctx context.Context, project *v1alpha3.Project) (
 		// Read actual namespace membership before changing the release or uninstalling it.
 		// This includes additional namespaces retained after a change of edition.
 		if err := m.forgetKeptNamespaceObjects(ctx, project); err != nil {
-			return false, err
+			return false, m.deletionFailure(ctx, project, "ReleasePreparationFailed", "exclude retained objects from the Helm release", err)
 		}
 	} else if err := m.forgetObjectsOfALostNamespace(ctx, project); err != nil {
-		return false, err
+		return false, m.deletionFailure(ctx, project, "ReleasePreparationFailed", "exclude objects of a replaced namespace from the Helm release", err)
 	}
 
 	// delete helm-managed resources
 	if err := m.helmClient.Delete(ctx, project.Name); err != nil {
-		// TODO: add error to the project`s status
-		m.logger.Error(err, "failed to delete the project", "project", project.Name)
-		return false, err
+		return false, m.deletionFailure(ctx, project, "ReleaseDeletionFailed", "uninstall the Helm release", err)
 	}
 
 	m.deletesIssued.Store(project.UID, kept)

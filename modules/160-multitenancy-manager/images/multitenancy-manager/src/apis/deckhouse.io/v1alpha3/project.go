@@ -32,6 +32,7 @@ import (
 const (
 	ProjectStateError    = "Error"
 	ProjectStateDeployed = "Deployed"
+	ProjectStateDeleting = "Deleting"
 
 	ProjectConditionProjectTemplateFound     = "ProjectTemplateFound"
 	ProjectConditionProjectValidated         = "Validated"
@@ -43,6 +44,8 @@ const (
 	// terminating; the message says for how long and what the namespace reports as remaining, so
 	// that "kubectl describe project" tells what the deletion is waiting for.
 	ProjectConditionNamespaceDeleted = "NamespaceDeleted"
+	// ProjectConditionDeletionComplete is False when cleanup fails or another finalizer holds the project.
+	ProjectConditionDeletionComplete = "DeletionComplete"
 	// ProjectConditionHandoverPending is True while AuthorizationRule and ResourceQuota objects that a
 	// handover kept from a release rendered from a Helm text wait for the standard fields that replace
 	// them; the message says what they wait for. It is the record of the handover, kept in the status
@@ -583,6 +586,8 @@ func (o *ResourceKind) DeepCopyInto(newObj *ResourceKind) {
 }
 
 type Condition struct {
+	// Reason is a machine-readable explanation of the current status.
+	Reason string `json:"reason,omitempty"`
 	// Type is the type of the condition.
 	Type string `json:"type,omitempty"`
 	// Human-readable message indicating details about last transition.
@@ -698,25 +703,32 @@ func (p *Project) SetConditionFalse(condName, message string) {
 // It is the single condition helper shared by the ProjectRoleBinding, ClusterProjectRoleBinding and
 // ProjectNamespace reconcilers.
 func SetCondition(conditions *[]Condition, condType string, status corev1.ConditionStatus, message string) bool {
+	return SetConditionWithReason(conditions, condType, status, "", message)
+}
+
+// SetConditionWithReason also records changes of reason that leave the status unchanged.
+func SetConditionWithReason(conditions *[]Condition, condType string, status corev1.ConditionStatus, reason, message string) bool {
 	now := metav1.Now()
 	for i := range *conditions {
 		cond := &(*conditions)[i]
 		if cond.Type != condType {
 			continue
 		}
-		if cond.Status == status && cond.Message == message {
+		if cond.Status == status && cond.Reason == reason && cond.Message == message {
 			return false
 		}
 		if cond.Status != status {
 			cond.LastTransitionTime = now
 		}
 		cond.Status = status
+		cond.Reason = reason
 		cond.Message = message
 		cond.LastProbeTime = now
 		return true
 	}
 	*conditions = append(*conditions, Condition{
 		Type:               condType,
+		Reason:             reason,
 		Status:             status,
 		Message:            message,
 		LastProbeTime:      now,

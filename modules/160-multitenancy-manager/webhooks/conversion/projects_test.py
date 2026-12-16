@@ -291,6 +291,33 @@ class TestQuotaKeys(unittest.TestCase):
 
 
 class TestStatus(unittest.TestCase):
+    def test_deletion_progress_survives_conversion(self):
+        status = {
+            "state": "Deleting",
+            "conditions": [{"type": "DeletionComplete", "status": "False",
+                            "reason": "ReleaseDeletionFailed", "message": "failed to uninstall the Helm release"}],
+        }
+        obj = project("v1alpha3", {"projectTemplateName": "default"}, copy.deepcopy(status))
+        down = convert("v1alpha3_to_v1alpha2", obj)
+        self.assertEqual(down["status"], status)
+        self.assertEqual(convert("v1alpha2_to_v1alpha3", down)["status"], status)
+
+    def test_served_versions_expose_deletion_progress(self):
+        module = module_dir()
+        if module is None:
+            self.skipTest("the CRD is in the repository, which is not around")
+        crd = yaml.safe_load((module / "crds" / "projects.yaml").read_text())
+        served = [v for v in crd["spec"]["versions"] if v["served"]]
+        self.assertTrue(served)
+        for version in served:
+            with self.subTest(version=version["name"]):
+                status = version["schema"]["openAPIV3Schema"]["properties"]["status"]["properties"]
+                self.assertEqual(status["conditions"]["items"]["properties"].get("reason", {}).get("type"), "string")
+                self.assertEqual(status["state"]["type"], "string")
+                if "enum" in status["state"]:
+                    self.assertIn("Deleting", status["state"]["enum"])
+                self.assertIn(".status.state", [col["jsonPath"] for col in version["additionalPrinterColumns"]])
+
     def test_namespaces_round_trip(self):
         original = project("v1alpha3", {"projectTemplateName": "default"}, {
             "state": "Deployed",

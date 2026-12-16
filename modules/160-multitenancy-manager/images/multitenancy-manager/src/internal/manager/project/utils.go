@@ -233,7 +233,7 @@ func keepConditionTimes(conditions, stored []v1alpha3.Condition) {
 			}
 			if old.Status == conditions[i].Status {
 				conditions[i].LastTransitionTime = old.LastTransitionTime
-				if old.Message == conditions[i].Message {
+				if old.Reason == conditions[i].Reason && old.Message == conditions[i].Message {
 					conditions[i].LastProbeTime = old.LastProbeTime
 				}
 			}
@@ -289,9 +289,11 @@ func (m *Manager) prepareProject(ctx context.Context, project *v1alpha3.Project)
 func (m *Manager) removeFinalizer(ctx context.Context, project *v1alpha3.Project) error {
 	return retry.OnError(retry.DefaultRetry, apierrors.IsServiceUnavailable, func() error {
 		return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-			if err := m.client.Get(ctx, client.ObjectKey{Name: project.Name}, project); err != nil {
-				return fmt.Errorf("get the '%s' project: %w", project.Name, err)
+			current, err := readReconciledProject(ctx, m.apiReader, project)
+			if err != nil {
+				return err
 			}
+			*project = *current
 			if !controllerutil.ContainsFinalizer(project, v1alpha3.ProjectFinalizer) {
 				return nil
 			}

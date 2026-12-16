@@ -28,6 +28,7 @@ import (
 const (
 	ProjectStateError    = "Error"
 	ProjectStateDeployed = "Deployed"
+	ProjectStateDeleting = "Deleting"
 
 	ProjectConditionProjectTemplateFound     = "ProjectTemplateFound"
 	ProjectConditionProjectValidated         = "Validated"
@@ -256,6 +257,8 @@ func (o *ResourceKind) DeepCopyInto(newObj *ResourceKind) {
 }
 
 type Condition struct {
+	// Reason is a machine-readable explanation of the current status.
+	Reason string `json:"reason,omitempty"`
 	// Type is the type of the condition.
 	// More info: https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle#pod-conditions
 	Type string `json:"type,omitempty"`

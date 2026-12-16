@@ -162,6 +162,9 @@ spec:
                       status:
                         description: "Condition state: `True`, `False` or `Unknown`."
                         type: string
+                      reason:
+                        description: Reason for the current condition status.
+                        type: string
                       message:
                         description: Message with details of the condition state.
                         type: string
@@ -170,7 +173,7 @@ spec:
                         format: date-time
                         type: string
                       lastProbeTime:
-                        description: Time of the last check that changed the status or the message of the condition.
+                        description: Time of the last check that changed the condition status, reason, or message.
                         format: date-time
                         type: string
                 # The controller writes keptObjects and manifestObjects at v1alpha3, and this version
@@ -247,7 +250,7 @@ spec:
                         description: Release revision the upgrade is expected to deploy.
                         type: integer
                 state:
-                  description: "State of the project: `Deployed` or `Error`. The conditions and their messages give the details."
+                  description: "Project state. Possible values are `Deployed`, `Error`, and `Deleting`. See `conditions` for details."
                   type: string
     - name: v1alpha3
       served: true
@@ -556,6 +559,9 @@ spec:
                       status:
                         description: "Condition state: `True`, `False` or `Unknown`."
                         type: string
+                      reason:
+                        description: Reason for the current condition status.
+                        type: string
                       message:
                         description: Message with details of the condition state.
                         type: string
@@ -564,7 +570,7 @@ spec:
                         format: date-time
                         type: string
                       lastProbeTime:
-                        description: Time of the last check that changed the status or the message of the condition.
+                        description: Time of the last check that changed the condition status, reason, or message.
                         format: date-time
                         type: string
                 keptObjects:
@@ -636,5 +642,5 @@ spec:
                         description: Release revision the upgrade is expected to deploy.
                         type: integer
                 state:
-                  description: "State of the project: `Deployed` or `Error`. The conditions and their messages give the details."
+                  description: "Project state. Possible values are `Deployed`, `Error`, and `Deleting`. See `conditions` for details."
                   type: string

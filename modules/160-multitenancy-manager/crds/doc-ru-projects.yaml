@@ -51,12 +51,14 @@ spec:
                         description: Тип условия.
                       status:
                         description: "Состояние условия: `True`, `False` или `Unknown`."
+                      reason:
+                        description: Причина текущего статуса условия.
                       message:
                         description: Сообщение с подробностями о состоянии условия.
                       lastTransitionTime:
                         description: Время последнего изменения условия.
                       lastProbeTime:
-                        description: Время последней проверки, которая изменила статус или сообщение условия.
+                        description: Время последней проверки, которая изменила статус, причину или сообщение условия.
                 keptObjects:
                   description: |
                     Объекты, которые релиз проекта перестал содержать и которые остались на месте вместо удаления.
@@ -107,7 +109,7 @@ spec:
                       revision:
                         description: Ревизия релиза, которую обновление должно развернуть.
                 state:
-                  description: "Состояние проекта: `Deployed` или `Error`. Подробности приведены в условиях и их сообщениях."
+                  description: "Состояние проекта. Возможные значения — `Deployed`, `Error` и `Deleting`. Подробности приведены в `conditions`."
     - name: v1alpha3
       schema:
         openAPIV3Schema:
@@ -286,12 +288,14 @@ spec:
                         description: Тип условия.
                       status:
                         description: "Состояние условия: `True`, `False` или `Unknown`."
+                      reason:
+                        description: Причина текущего статуса условия.
                       message:
                         description: Сообщение с подробностями о состоянии условия.
                       lastTransitionTime:
                         description: Время последнего изменения условия.
                       lastProbeTime:
-                        description: Время последней проверки, которая изменила статус или сообщение условия.
+                        description: Время последней проверки, которая изменила статус, причину или сообщение условия.
                 keptObjects:
                   description: |
                     Объекты, которые релиз проекта перестал содержать и которые остались на месте вместо удаления.
@@ -342,4 +346,4 @@ spec:
                       revision:
                         description: Ревизия релиза, которую обновление должно развернуть.
                 state:
-                  description: "Состояние проекта: `Deployed` или `Error`. Подробности приведены в условиях и их сообщениях."
+                  description: "Состояние проекта. Возможные значения — `Deployed`, `Error` и `Deleting`. Подробности приведены в `conditions`."

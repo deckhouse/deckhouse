@@ -134,10 +134,10 @@ A project can be named after another project with a dash and a suffix (`foo-bar`
 
 ## Project status and diagnostics
 
-The `.status.state` field of a project is either `Deployed` (all project resources are in sync, or the objects of `manifests` wait for their binding) or `Error`. The cause of an error is described in the conditions (`.status.conditions`):
+The `.status.state` field shows the current project state. `Deployed` means that the project resources are in sync or that objects from `manifests` are waiting for their binding. `Error` indicates a reconciliation error. When the controller starts deleting the project, the state changes to `Deleting` and stays `Deleting` even if cleanup fails. The controller retries failed steps. To see what is delaying deletion, check `.status.conditions`.
 
 ```shell
-d8 k get project my-project -o jsonpath='{range .status.conditions[*]}{.type}={.status}: {.message}{"\n"}{end}'
+d8 k get project my-project -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason}: {.message}{"\n"}{end}'
 ```
 
 | Condition | `False` means |
@@ -149,8 +149,15 @@ d8 k get project my-project -o jsonpath='{range .status.conditions[*]}{.type}={.
 | `TemplateRolesAllowed` | The template creates a binding to a role [forbidden for granting in projects](#granting-access-within-a-project) — the project switches to `Error`, the role is named in `message`. |
 | `ManifestsApplied` | The objects of the template's [`manifests`](#describing-other-objects-in-manifests) are not applied. The `message` says what they wait for, why none of them is applied, which existing objects they leave alone, or which objects the API server refused, with the code of each refusal (for example, `403 Forbidden`). |
 | `HelmOwnership` | The namespace of the project belongs to another Helm release. The `message` names the release (see [Creating a project automatically for a namespace](#creating-a-project-automatically-for-a-namespace)). |
-| `NamespaceDeleted` | The project is being deleted, and its namespace is still terminating. The `message` says since when and what remains in it. |
+| `NamespaceDeleted` | The controller is waiting for the project namespace to disappear. Once termination starts, `message` shows when it started and what Kubernetes reports as remaining. |
+| `DeletionComplete` | A cleanup step failed or another finalizer is holding the Project. `reason` identifies the cause, and `message` provides details. |
 | `QuotaWithinLimits` | The usage of the project is above its [quota](#project-quota); the `message` names the limits. A project without a quota does not have the condition. |
+
+When `DeletionComplete` has the reason `WaitingForFinalizers`, its message lists the finalizers the controller saw when it last updated the condition. To see which finalizers still hold the Project, check its `.metadata.finalizers` field. This field is available even if the `DeletionComplete` condition is absent.
+
+```shell
+d8 k get project my-project -o jsonpath='{range .metadata.finalizers[*]}{@}{"\n"}{end}'
+```
 
 The `HandoverPending` condition is read the other way round. It is `True` while AuthorizationRule and ResourceQuota objects kept from a Helm text wait for the standard fields that replace them, and it is removed once they are deleted (see [Switching a project from a Helm text](#switching-a-project-from-a-helm-text)).
 

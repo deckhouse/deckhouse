@@ -357,3 +357,26 @@ func TestProjectQuotaStatusObserversStillReceiveUsageAndExceededChanges(t *testi
 		assert.Equal(t, handler.LowPriority, priority)
 	}
 }
+
+func TestProjectPredicate_DeletionUpdatesWithoutGenerationChange(t *testing.T) {
+	p := projectInState("proj", v1alpha3.ProjectStateDeployed, "1")
+	p.Spec.ProjectTemplateName = "simple"
+	p.Labels = map[string]string{v1alpha3.ResourceLabelProject: p.Name, v1alpha3.ResourceLabelTemplate: "simple"}
+	p.Finalizers = []string{"example.invalid/a", "example.invalid/b"}
+	pred := projectPredicate(logr.Discard())
+	active := p.DeepCopy()
+	active.Finalizers = active.Finalizers[1:]
+	assert.False(t, pred.Update(event.UpdateEvent{ObjectOld: p, ObjectNew: active}))
+
+	deleting := p.DeepCopy()
+	now := metav1.Now()
+	deleting.DeletionTimestamp = &now
+	assert.True(t, pred.Update(event.UpdateEvent{ObjectOld: p, ObjectNew: deleting}))
+	reported := deleting.DeepCopy()
+	reported.Status.State = v1alpha3.ProjectStateDeleting
+	assert.False(t, pred.Update(event.UpdateEvent{ObjectOld: deleting, ObjectNew: reported}))
+
+	remaining := reported.DeepCopy()
+	remaining.Finalizers = remaining.Finalizers[1:]
+	assert.True(t, pred.Update(event.UpdateEvent{ObjectOld: reported, ObjectNew: remaining}))
+}
