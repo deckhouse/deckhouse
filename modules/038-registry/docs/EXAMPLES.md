@@ -84,6 +84,176 @@ alone, so turning it on again refills from what is already there rather than fro
 [how to reclaim that space](faq.html#how-do-i-remove-leftover-cache-data-from-a-node)
 if you do not intend to.
 
+## Installing an air-gapped cluster
+
+A cluster can be installed air-gapped from the start: its images arrive from a bundle through the installer, and the
+cluster never has an upstream. How such an installation works and what its limitations are is described in
+[Installing from a bundle](/modules/registry/#installing-from-a-bundle).
+
+To install an air-gapped cluster from a bundle, follow these steps:
+
+1. Prepare a list of modules that will work in the cluster and will be added to the bundle manually. [The built-in Deckhouse Platform modules](/products/kubernetes-platform/documentation/v1/glossary.html#built-in-module) are always in the bundle (you don't need to add them to the list), while [modules from a source](/products/kubernetes-platform/documentation/v1/architecture/module-development/run/#module-source) are pulled only when you name them. If you name none, `d8 mirror pull` pulls every module of the source: for Ultimate/EE 1.78 that is 77 modules and about 75 GB, 40% of which are modules a typical cluster does not enable (`ai-*`, `code`, `sds-*`, `managed-*`). The whole bundle goes over the installer's SSH connection to the first control-plane node and lands on its disk, so needless modules cost both disk space and installation time.
+
+   Add it to the list:
+
+   - the cloud provider module (if an air-gapped cluster is installed in the cloud);
+   - modules from the source that you need;
+   - the modules in `requirements.modules` of all of the above: `d8 mirror pull` does not add dependencies.
+
+   A module's bundles and dependencies are recorded in its `module.yaml`
+   (`accessibility.editions.<edition>.enabledInBundles`, or `accessibility.editions._default.enabledInBundles` when
+   there is no key for the edition; `requirements.modules`). To get this information, use the commands:
+
+   Get a list of modules available for a specific edition:
+
+   ```bash
+   crane ls registry.deckhouse.ru/deckhouse/<EDITION>/modules
+   ```
+
+   View the `module.yaml` file for a specific module:
+
+   ```bash
+   crane export registry.deckhouse.ru/deckhouse/<EDITION>/modules/<MODULE_NAME>/release:<CHANNEL> - \
+     | tar -xO module.yaml
+   ```
+
+   Example of the `module.yaml` fragment with dependencies on other modules:
+
+   ```yaml
+   requirements:
+     deckhouse: ">= 1.68"
+     kubernetes: ">= 1.29"
+     bootstrapped: true
+     modules:
+       cert-manager: ">= 0.0.0"
+   ```
+
+   Push a modules you need later into the cluster with `d8 mirror push`, as described in
+   [Module from source update mechanism](/products/kubernetes-platform/documentation/v1/guides/airgapped-update.html#module-from-source-update-mechanism).
+
+1. On a machine with internet access, pull the bundle of the Deckhouse Platform version and edition you are going to install. List all modules from the list prepared in the previous step using the `--include-module` options:
+
+   ```bash
+   d8 mirror pull --source registry.deckhouse.ru/deckhouse/<EDITION> --license <LICENSE_KEY> \
+     --deckhouse-tag <VERSION> --no-security-db \
+     --include-module <MODULE_NAME> --include-module <MODULE_NAME> ./d8-bundle
+   ```
+
+   If the `--no-security-db` option is specified, vulnerability scanner databases are not downloaded: they are needed only if the `operator-trivy` module is enabled in the cluster.
+
+1. Count the distinct digests in the bundle; this is the value for
+   [`storage.source.expectedDigests`](configuration.html#parameters-storage-source-expecteddigests):
+
+   ```bash
+   for t in ./d8-bundle/*.tar; do tar -xOf "$t" --wildcards '*index.json'; done \
+     | jq -r '.manifests[]?.digest' | sort -u > bundle-digests
+   wc -l < bundle-digests
+   ```
+
+   Count across every archive of the bundle. `platform.tar` holds its `index.json` at the root, while the module
+   archives hold theirs in subdirectories, so counting `platform.tar` alone gives too low a value.
+
+   Then check that the bundle and the installer come from the same build. The installer asks the bundle for images
+   by the digests recorded in it at build time, and all of them must be in the bundle:
+
+   ```bash
+   docker run --rm --entrypoint cat registry.deckhouse.ru/deckhouse/<EDITION>/install:<VERSION> \
+     /deckhouse/candi/images_digests.json \
+     | jq -r '.. | strings | select(startswith("sha256:"))' | sort -u > installer-digests
+   comm -23 installer-digests bundle-digests | wc -l
+   ```
+
+   The command must print `0`. Otherwise the bundle and the installer differ in version or edition: in a cloud
+   cluster the installation stops at its very start with `manifest descriptor ... not found`, and in a static one
+   after the first node is set up, with the `deckhouse` pod left in `ImagePullBackOff` and `not found` for
+   `registry.d8-system.svc:5001/system/deckhouse@sha256:...`.
+
+1. Move the bundle to a machine inside your perimeter that you will run the installer from. The installer serves the
+   bundle from this machine, and the first control-plane node reaches it through a reverse SSH tunnel, so the whole
+   bundle goes over the SSH connection to the node. Pick a machine in the same network as the nodes: over a slow or
+   unstable link the installation drags on or breaks off. For a cloud cluster, the cloud API must be reachable both
+   from this machine and from the cluster.
+
+1. Prepare the installation configuration:
+
+   - Do not name a registry in InitConfiguration (`imagesRepo` and `registryDockerCfg`).
+   - Add the `registry` ModuleConfig with the cache, the bundle description and no `primary.upstream`:
+
+     ```yaml
+     apiVersion: deckhouse.io/v1alpha1
+     kind: ModuleConfig
+     metadata:
+       name: registry
+     spec:
+       enabled: true
+       version: 1
+       settings:
+         mode: Managed
+         storage:
+           cache: true
+           size: 40Gi # At least the size of the bundle.
+           source:
+             bundleRef: d8-mirror-bundle
+             expectedDigests: 860 # The number from step 3.
+     ```
+
+   - Size the disks of the control-plane nodes. During the installation,
+     [`storage.size`](configuration.html#parameters-storage-size) is not applied: the installer uploads the whole
+     bundle to `/opt/deckhouse/registry` on the first control-plane node, and the only limit on writes is the reserve,
+     20% of the filesystem (60 GiB at most) kept free. The cache keeps working with that data, while the other
+     control-plane nodes get a copy of the image set. The root disk of every control-plane node must hold the bundle,
+     the system with its container images, and the reserve. For example, a bundle of 18 GB fits a 60 GiB disk with
+     `storage.size: 40Gi`.
+   - Prepare the way in for updates. New images reach an air-gapped cluster only with `d8 mirror push` through the
+     publication endpoint. For the endpoint to exist, set
+     [`publicDomainTemplate`](/products/kubernetes-platform/documentation/v1/reference/api/global.html#parameters-modules-publicdomaintemplate),
+     keep the `cert-manager` module enabled and add an
+     [IngressNginxController](/modules/ingress-nginx/cr.html#ingressnginxcontroller) to the installation
+     configuration. See [Air-gapped clusters](/modules/registry/#air-gapped-clusters) for details.
+
+1. Run the installer of the same version and edition as the bundle and pass it the bundle directory with
+   `--img-bundle-path`. If the installer runs in a container, mount the bundle directory into it.
+
+   ```bash
+   dhctl bootstrap \
+     --ssh-user=<SSH_USER> --ssh-agent-private-keys=/tmp/.ssh/<SSH_PRIVATE_KEY_FILE> \
+     --config=/config.yml \
+     --img-bundle-path=/d8-bundle
+   ```
+
+1. After the installation, check that the cache is ready and the cluster has no upstream:
+
+   ```bash
+   d8 k get registrystorage registry -o jsonpath='{.status}' | jq '{phase,fill,leader}'
+   d8 k get registryconfig registry -o jsonpath='{.status.effectiveUpstream}'
+   ```
+
+   `phase` must be `Ready`, and `effectiveUpstream` must be empty. `fill.total` equals `expectedDigests`, the number
+   of images in the whole bundle, while `fill.filled` is how many images of the set the cluster needs the leader
+   holds. So with `Ready`, `filled` is below `total`.
+
+   Then look for pods that could not pull their image:
+
+   ```bash
+   d8 k get pods -A | grep -E 'ErrImagePull|ImagePullBackOff'
+   ```
+
+   Such a pod means that the images of its module are not in the bundle. Pull a bundle with that module
+   (`d8 mirror pull --include-module <MODULE_NAME>`) and push it into the cluster with `d8 mirror push`, as described
+   in [Going air-gapped](#going-air-gapped).
+
+   Right after the installation, some modules may run versions that are not the latest on their release channel,
+   with their minor updates waiting for approval: releases in `Pending` with a message about the
+   `modules.deckhouse.io/approved` annotation. This has nothing to do with the cluster being air-gapped.
+
+   ```bash
+   d8 k get modulereleases | grep Pending
+   ```
+
+For `dhctl converge`, changing the number of control-plane nodes and `dhctl destroy` in an air-gapped cluster, the
+installer needs no access to a registry: it gets the images it lacks from the cluster's store over the SSH connection
+to a control-plane node. Use the installer of the same DP version as the one running in the cluster.
+
 ## Going air-gapped
 
 An air-gapped cluster has no upstream (not set in the [`primary.upstream`](configuration.html#parameters-primary-upstream) parameter). For such a cluster, the cache is the only source of images, and

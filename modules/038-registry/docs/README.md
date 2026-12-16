@@ -302,7 +302,8 @@ spec:
 ```
 
 A temporary registry on the first control-plane node serves the bundle until the in-cluster cache starts on that node,
-and the installer then hands the node over to the cache.
+and the installer then hands the node over to the cache. For the steps, see
+[Installing an air-gapped cluster](examples.html#installing-an-air-gapped-cluster).
 
 Installing from a bundle has the following limitations:
 
