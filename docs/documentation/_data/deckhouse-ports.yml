@@ -452,6 +452,11 @@ groups:
     description:
       en: "`sds-replicated-volume` agent metrics, the address the proxy forwards to"
       ru: "Метрики агента модуля `sds-replicated-volume`, адрес, на который проксируется запрос"
+  - ports: "4272"
+    protocol: TCP
+    description:
+      en: "S3 API of the Ceph Object Gateway (RGW) of an `SDSElasticStore` of the `sds-object` module. RGW runs in the host network namespace on the nodes of the store's gateways; clients of the cluster connect to it at the node addresses"
+      ru: "S3 API шлюза Ceph Object Gateway (RGW) хранилища `SDSElasticStore` модуля `sds-object`. RGW работает в сетевом пространстве имён узла на узлах шлюзов хранилища; клиенты кластера подключаются к нему по адресам узлов"
   - ports: "4273"
     protocol: TCP
     description:
