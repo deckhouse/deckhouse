@@ -62,6 +62,7 @@ import (
 	releaseUpdater "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/releaseupdater"
 	"github.com/deckhouse/deckhouse/go_lib/d8env"
 	"github.com/deckhouse/deckhouse/go_lib/dependency"
+	"github.com/deckhouse/deckhouse/go_lib/dependency/cr"
 	"github.com/deckhouse/deckhouse/go_lib/dependency/extenders"
 	"github.com/deckhouse/deckhouse/go_lib/hooks/update"
 	"github.com/deckhouse/deckhouse/pkg/log"
@@ -117,6 +118,194 @@ func (suite *ReleaseControllerTestSuite) TearDownSubTest() {
 
 	goldenFile := filepath.Join("./testdata/releases", "golden", suite.testDataFileName)
 	reconcilertest.CompareOrUpdate(suite.T(), goldenFile, suite.fetchResults(), reconcilertest.PerDocument)
+}
+
+func (suite *ReleaseControllerTestSuite) TestFirstInstallBlockedByIncompatibleRelease() {
+	const manifests = `
+apiVersion: deckhouse.io/v1alpha1
+kind: ModuleSource
+metadata:
+  name: deckhouse
+spec:
+  registry:
+    repo: registry.example.com/deckhouse/modules
+    scheme: HTTPS
+status:
+  modules:
+    - name: operator-trivy
+      version: v0.9.1
+      checksum: %q
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: Module
+metadata:
+  name: operator-trivy
+properties:
+  source: deckhouse
+  releaseChannel: Beta
+status:
+  phase: Downloading
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: ModuleRelease
+metadata:
+  name: operator-trivy-v0.8.4
+  annotations:
+    modules.deckhouse.io/apply-now: "true"
+    modules.deckhouse.io/approved: "true"
+  finalizers:
+    - modules.deckhouse.io/metrics-registered
+  labels:
+    module: operator-trivy
+    source: deckhouse
+    modules.deckhouse.io/update-policy: ""
+spec:
+  moduleName: operator-trivy
+  version: 0.8.4
+  requirements:
+    deckhouse: %q
+status:
+  phase: Pending
+  approved: true
+  pullDuration: 0s
+  transitionTime: "2026-12-09T15:08:27Z"
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: ModuleRelease
+metadata:
+  name: operator-trivy-v0.9.1
+  annotations:
+    modules.deckhouse.io/approved: "true"
+  finalizers:
+    - modules.deckhouse.io/metrics-registered
+  labels:
+    module: operator-trivy
+    source: deckhouse
+    modules.deckhouse.io/update-policy: ""
+spec:
+  moduleName: operator-trivy
+  version: 0.9.1
+  requirements:
+    deckhouse: %q
+status:
+  phase: Pending
+  approved: true
+  pullDuration: 0s
+  transitionTime: "2026-12-09T15:10:54Z"
+`
+	const installedHistory = `
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: ModuleRelease
+metadata:
+  name: operator-trivy-v0.7.0
+  labels:
+    module: operator-trivy
+    source: deckhouse
+spec:
+  moduleName: operator-trivy
+  version: 0.7.0
+status:
+  phase: Superseded
+`
+	const awaiting = "awaiting for v0.8.4 release to be deployed"
+	channelDigest := "sha256:" + strings.Repeat("a", 64)
+	staleDigest := "sha256:" + strings.Repeat("b", 64)
+	for _, tc := range []struct {
+		name             string
+		oldConstraint    string
+		targetConstraint string
+		observedDigest   string
+		history          string
+		wantMessage      string
+	}{
+		{
+			name: "installs the compatible Beta release", oldConstraint: "<= 1.77, >= 1.76",
+			targetConstraint: ">= 1.76", observedDigest: channelDigest,
+		},
+		{
+			name: "checks target requirements", oldConstraint: "<= 1.77, >= 1.76",
+			targetConstraint: ">= 1.79", observedDigest: channelDigest, wantMessage: "current deckhouse version is not suitable",
+		},
+		{
+			name: "keeps an eligible predecessor", oldConstraint: ">= 1.76",
+			targetConstraint: ">= 1.76", observedDigest: channelDigest, wantMessage: awaiting,
+		},
+		{
+			name: "waits for the source to observe the current channel", oldConstraint: "<= 1.77, >= 1.76",
+			targetConstraint: ">= 1.76", observedDigest: staleDigest, wantMessage: awaiting,
+		},
+		{
+			name: "keeps the queue when a release has already run", oldConstraint: "<= 1.77, >= 1.76",
+			targetConstraint: ">= 1.76", observedDigest: channelDigest, history: installedHistory, wantMessage: awaiting,
+		},
+	} {
+		suite.Run(tc.name, func() {
+			suite.testDataFileName = ""
+			suite.T().Setenv("TEST_EXTENDER_DECKHOUSE_VERSION", "v1.78.5")
+
+			dc := dependency.NewMockedContainer()
+			dc.CRClientMap = map[string]cr.Client{
+				"registry.example.com/deckhouse/modules/operator-trivy/release": cr.NewClientMock(suite.T()).DigestMock.Optional().Set(
+					func(_ context.Context, tag string) (string, error) {
+						suite.Equal("beta", tag)
+						return channelDigest, nil
+					},
+				),
+			}
+			var installed []string
+			suite.setupReleaseController(fmt.Sprintf(manifests, tc.observedDigest, tc.oldConstraint, tc.targetConstraint)+tc.history,
+				func(r *reconciler) {
+					// Use the underlying client for the inherited-policy merge patch.
+					r.client = suite.Suite.Client().Client
+					r.dependencyContainer = dc
+					r.embeddedPolicy = helpers.NewModuleUpdatePolicySpecContainer(&v1alpha2.ModuleUpdatePolicySpec{
+						ReleaseChannel: "Beta",
+						Update: v1alpha2.ModuleUpdatePolicySpecUpdate{
+							Mode:    v1alpha2.UpdateModeAutoPatch.String(),
+							Windows: make(update.Windows, 0),
+						},
+					})
+				},
+				withInstaller(&installermock.Installer{
+					DownloadFunc: func(context.Context, *v1alpha1.ModuleSource, string, string) (string, error) {
+						return suite.T().TempDir(), nil
+					},
+					InstallFunc: func(_ context.Context, moduleName, version, _ string) error {
+						suite.Equal("operator-trivy", moduleName)
+						installed = append(installed, version)
+						return nil
+					},
+				}),
+			)
+			ctx := suite.Context()
+			const old = "operator-trivy-v0.8.4"
+			const target = "operator-trivy-v0.9.1"
+
+			if tc.wantMessage == "" {
+				_, err := suite.ctr.handleRelease(ctx, suite.getModuleRelease(old))
+				suite.Require().NoError(err)
+				suite.Contains(suite.getModuleRelease(old).Status.Message, "current deckhouse version is not suitable")
+				suite.Empty(installed)
+			}
+
+			_, err := suite.ctr.handleRelease(ctx, suite.getModuleRelease(target))
+			suite.Require().NoError(err)
+			got := suite.getModuleRelease(target)
+			if tc.wantMessage != "" {
+				suite.Equal(v1alpha1.ModuleReleasePhasePending, got.GetPhase())
+				suite.Contains(got.Status.Message, tc.wantMessage)
+				suite.Empty(installed)
+				return
+			}
+
+			suite.Equal(v1alpha1.ModuleReleasePhaseDeployed, got.GetPhase())
+			suite.Equal([]string{"v0.9.1"}, installed)
+			_, err = suite.ctr.handleRelease(ctx, suite.getModuleRelease(old))
+			suite.Require().NoError(err)
+			suite.Equal(v1alpha1.ModuleReleasePhaseSkipped, suite.getModuleRelease(old).GetPhase())
+		})
+	}
 }
 
 func (suite *ReleaseControllerTestSuite) TestCreateReconcile() {
