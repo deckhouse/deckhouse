@@ -24,11 +24,40 @@ User-stories:
 package hooks
 
 import (
+	"testing"
+
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
+	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	. "github.com/deckhouse/deckhouse/testing/hooks"
 )
+
+func TestFilterKubeadmConfigUID(t *testing.T) {
+	for _, tc := range []struct {
+		name, uid, version, data string
+	}{
+		{"initial object", "first", "1", "original"},
+		{"updated object", "first", "2", "updated"},
+		{"recreated object", "second", "3", "original"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			obj := &unstructured.Unstructured{Object: map[string]any{
+				"metadata": map[string]any{
+					"namespace":       "kube-system",
+					"name":            "kubeadm-config",
+					"uid":             tc.uid,
+					"resourceVersion": tc.version,
+				},
+				"data": map[string]any{"ClusterConfiguration": tc.data},
+			}}
+			result, err := filterKubeadmConfigUID(obj)
+			require.NoError(t, err)
+			require.Equal(t, tc.uid, result)
+		})
+	}
+}
 
 var _ = Describe("Modules :: control-plane-manager :: hooks :: kubeadm_config_cleanup ::", func() {
 	const (

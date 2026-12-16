@@ -40,12 +40,15 @@ var _ = sdk.RegisterFunc(&go_hook.HookConfig{
 			NameSelector: &types.NameSelector{
 				MatchNames: []string{"kubeadm-config"},
 			},
-			FilterFunc: func(unstructured *unstructured.Unstructured) (go_hook.FilterResult, error) {
-				return unstructured, nil
-			},
+			FilterFunc: filterKubeadmConfigUID,
 		},
 	},
 }, handleKubeadmConfig)
+
+// A replacement can arrive as an update with the same name and a new UID.
+func filterKubeadmConfigUID(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
+	return string(obj.GetUID()), nil
+}
 
 func handleKubeadmConfig(_ context.Context, input *go_hook.HookInput) error {
 	snaps := input.Snapshots.Get("cm_kubeadm_config")
