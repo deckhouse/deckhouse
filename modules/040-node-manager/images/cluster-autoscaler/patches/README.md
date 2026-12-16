@@ -1,5 +1,12 @@
 # Patches
 
+## CAPI changes and Static MachineDeployments
+
+When updating the gardener tag or CAPI patches, include zero-replica Static
+MachineDeployments in discovery/RBAC checks and regression coverage. Manual Static
+nodes and cloud scale-from-zero tests exercise different paths. Follow the
+[Static MD review rules](../../../e2e/cluster-autoscaler/static-machinedeployments.md).
+
 ## Go module updates (CVE remediation)
 
 `001-go-mod.patch` bumps Go module dependencies to remediate CVEs reported by

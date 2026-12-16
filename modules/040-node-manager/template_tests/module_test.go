@@ -668,6 +668,23 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 			Expect(f.KubernetesResource("Deployment", nodeManagerNamespace, "cluster-autoscaler-mcm").Exists()).To(BeFalse())
 			capi := f.KubernetesResource("Deployment", nodeManagerNamespace, "cluster-autoscaler")
 			Expect(capi.Field("spec.template.spec.containers.0.args").AsStringSlice()).To(ContainElement("--cloud-provider=clusterapi"))
+
+			role := f.KubernetesResource("Role", nodeManagerNamespace, "cluster-autoscaler")
+			clusterRole := f.KubernetesGlobalResource("ClusterRole", "d8:node-manager:cluster-autoscaler")
+			Expect(roleVerbs(role, "infrastructure.cluster.x-k8s.io", "staticmachinetemplates")).To(ConsistOf("get", "list", "watch"))
+			Expect(roleVerbs(clusterRole, "infrastructure.cluster.x-k8s.io", "staticmachinetemplates")).To(ConsistOf("get", "list", "watch"))
+
+			for _, binding := range []object_store.KubeObject{
+				f.KubernetesResource("RoleBinding", nodeManagerNamespace, "cluster-autoscaler"),
+				f.KubernetesGlobalResource("ClusterRoleBinding", "d8:node-manager:cluster-autoscaler"),
+			} {
+				Expect(binding.Exists()).To(BeTrue())
+				Expect(binding.Field("subjects.0.kind").String()).To(Equal("ServiceAccount"))
+				Expect(binding.Field("subjects.0.name").String()).To(Equal("cluster-autoscaler"))
+				Expect(binding.Field("subjects.0.namespace").String()).To(Equal(nodeManagerNamespace))
+			}
+			Expect(f.KubernetesResource("RoleBinding", nodeManagerNamespace, "cluster-autoscaler").Field("roleRef.name").String()).To(Equal("cluster-autoscaler"))
+			Expect(f.KubernetesGlobalResource("ClusterRoleBinding", "d8:node-manager:cluster-autoscaler").Field("roleRef.name").String()).To(Equal("d8:node-manager:cluster-autoscaler"))
 		})
 	})
 

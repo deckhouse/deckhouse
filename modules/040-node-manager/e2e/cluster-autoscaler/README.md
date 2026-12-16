@@ -84,6 +84,15 @@ kubectl cluster-info
 - `ca-zone-balancing-yandex` is the exception to the MCM note below: its NodeGroup runs on CAPI (Deckhouse 1.77+) and spans every zone, so it needs at least two zones and uses the CA Deployment with `--cloud-provider=clusterapi`.
 - The test NodeGroups carry `node.deckhouse.io/use-mcm: "true"`, so they run on MCM even when Yandex NodeGroups default to CAPI. Their CA is the Deployment with `--cloud-provider=mcm`: `cluster-autoscaler` when the cluster has only MCM NodeGroups, `cluster-autoscaler-mcm` next to the CAPI one otherwise. The tests look it up after creating the NodeGroups.
 
+**Static MachineDeployments:**
+
+CAPI changes must also cover an unrelated Static MachineDeployment at zero
+replicas in the discovery scope. Cloud DVP/Yandex scale-from-zero tests do not
+exercise StaticMachineTemplate RBAC. Check the effective CA ServiceAccount rights
+and that later CA loops still complete; Pod readiness is insufficient. See
+[Static MachineDeployments in CA changes](static-machinedeployments.md) for the
+failure mechanism, review rules and regression-test scope.
+
 **Resources and cost:**
 
 - Tests create NodeGroups `e2e-worker-100`, `e2e-worker-50`, and/or other `e2e-*` groups, clone instance classes, and deploy `e2e-nginx` (3 replicas with anti-affinity → up to 3 new VMs).
