@@ -15,11 +15,64 @@
 package bootstrap
 
 import (
+	"os"
+	"os/exec"
 	"testing"
 
 	sshconfig "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg/ssh/config"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
+	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
+	"github.com/deckhouse/deckhouse/dhctl/pkg/infrastructure"
+	"github.com/deckhouse/deckhouse/dhctl/pkg/state"
+	"github.com/deckhouse/deckhouse/dhctl/pkg/state/cache"
 )
+
+func TestCloudFirstMasterOnResumedBootstrap(t *testing.T) {
+	// GetSSHProvider reads the process-wide state cache. Isolate it from other bootstrap tests.
+	const child = "DHCTL_TEST_FIRST_MASTER_CACHE"
+	if os.Getenv(child) != "1" {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestCloudFirstMasterOnResumedBootstrap$")
+		cmd.Env = append(os.Environ(), child+"=1")
+		output, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s", output)
+		return
+	}
+
+	ctx := t.Context()
+	require.NoError(t, cache.Init(ctx, t.Name(), options.CacheOptions{Dir: t.TempDir()}))
+	stateCache := cache.Global()
+	const firstMaster = "192.0.2.10"
+	require.NoError(t, state.SaveMasterHosts(ctx, stateCache, map[string]string{
+		"master-0": firstMaster,
+		"master-1": "192.0.2.11",
+		"master-2": "192.0.2.12",
+	}))
+
+	initializer := hostlessInitializer()
+	preflightProvider, err := initializer.GetSSHProvider(ctx)
+	require.NoError(t, err)
+	require.Len(t, initializer.GetConfig().Hosts, 3)
+
+	b := &ClusterBootstrapper{Params: &Params{
+		SSHProviderInitializer: initializer,
+		Options:                &options.Options{},
+	}}
+	bctx := &bootstrapContext{
+		stateCache:             stateCache,
+		masterAddressesForSSH:  make(map[string]string),
+		deckhouseInstallConfig: &config.DeckhouseInstaller{},
+	}
+	outputs := &infrastructure.PipelineOutputs{MasterIPForSSH: firstMaster}
+	require.NoError(t, b.configureCloudFirstMaster(ctx, bctx, "master-0", outputs))
+
+	provider, err := initializer.GetSSHProvider(ctx)
+	require.NoError(t, err)
+	require.NotSame(t, preflightProvider, provider)
+	require.Equal(t, []sshconfig.Host{{Host: firstMaster}}, initializer.GetConfig().Hosts)
+}
 
 // TestMasterConnectionString: this line is printed for the operator's convenience, and printing it
 // used to cost a live SSH connection — the provider starts the client it hands back. A master that
