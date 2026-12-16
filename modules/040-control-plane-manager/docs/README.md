@@ -348,6 +348,31 @@ In Deckhouse Platform Open, this feature gate has no effect, so it can stay in M
 
 To restore a single object with a compressed value from an etcd backup, you need the `zstd` utility. For details, see ["How do I restore a Kubernetes object from an etcd backup?"](faq.html#how-do-i-restore-a-kubernetes-object-from-an-etcd-backup).
 
+## Compact OpenAPI v2 cache
+
+In Deckhouse Platform Core and Ultimate, `kube-apiserver` stores the cached `/openapi/v2` specification as compressed bytes rather than parsed object structures in memory. This reduces the memory footprint of `kube-apiserver`, especially in clusters with many CustomResourceDefinitions, without changing the API responses or headers.
+
+### Disabling the compact cache
+
+To disable the compact `/openapi/v2` cache and restore the upstream behavior, add the `D8DisableOpenAPIV2CompactCache` feature gate to the [`enabledFeatureGates`](configuration.html#parameters-enabledFeatureGates) parameter of the ModuleConfig resource of `control-plane-manager`:
+
+```yaml
+apiVersion: deckhouse.io/v1alpha1
+kind: ModuleConfig
+metadata:
+  name: control-plane-manager
+spec:
+  version: 3
+  enabled: true
+  settings:
+    enabledFeatureGates:
+      - D8DisableOpenAPIV2CompactCache
+```
+
+After the configuration is applied, `kube-apiserver` restarts.
+
+In Deckhouse Platform Open, this feature gate has no effect, so it can stay in ModuleConfig when the edition changes.
+
 ## Protecting sensitive fields in custom resources
 
 The `CRDSensitiveData` feature gate provides field-level protection for sensitive data in resources

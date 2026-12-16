@@ -472,9 +472,10 @@ Run `GOWORK=off go test -mod=mod ./test/integration/apiserver -run '^TestFieldVa
 Registers the Deckhouse feature gates of kube-apiserver (Beta, default `false`) in all editions, so that `--feature-gates` with them does not stop kube-apiserver from starting. The gates act in editions with the patches from `ee/images/kubernetes/kubernetes/patches` and are a no-op in other editions:
 
 - `D8DisableStorageCompression` turns off zstd write compression of `*/102-apiserver-storage-compression-write.patch`.
-- `D8DisableBlobWatchCache` turns off the blob watch cache of `*/103-apiserver-blob-watch-cache.patch`.
+- `D8DisableBlobWatchCache` (1.35+) turns off the blob watch cache of `*/103-apiserver-blob-watch-cache.patch`.
+- `D8DisableOpenAPIV2CompactCache` turns off the compact `/openapi/v2` cache of `*/104-openapi-v2-compact-cache.patch`.
 
-The patch is carried on 1.35+. On 1.33 and 1.34 it is named `apiserver-storage-compression-feature-gate.patch` and registers only `D8DisableStorageCompression`.
+The patch is carried on 1.33 (`034`), 1.34 (`035`), 1.35 (`034`), 1.36 (`032`) and 1.37 (`030`).
 
 ### cbor-decode-limits.patch (1.33-1.35)
 

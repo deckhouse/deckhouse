@@ -336,6 +336,31 @@ spec:
 
 Чтобы восстановить отдельный объект со сжатым значением из резервной копии etcd, вам понадобится утилита `zstd`. Подробнее — [в разделе «Как восстановить объект Kubernetes из резервной копии etcd»](faq.html#как-восстановить-объект-kubernetes-из-резервной-копии-etcd).
 
+## Компактный кеш OpenAPI v2
+
+В редакциях Deckhouse Platform Core, Ultimate, Certified Core и Certified Pro компонент `kube-apiserver` хранит кеш спецификации `/openapi/v2` в виде сжатых байтов вместо разобранных структур в памяти. Это снижает потребление памяти `kube-apiserver`, особенно в кластерах с большим числом CustomResourceDefinition, не меняя ответы и заголовки API.
+
+### Отключение компактного кеша
+
+Чтобы отключить компактный кеш `/openapi/v2` и вернуть стандартное поведение Kubernetes, добавьте feature gate `D8DisableOpenAPIV2CompactCache` в параметр [`enabledFeatureGates`](configuration.html#parameters-enabledFeatureGates) ресурса ModuleConfig модуля `control-plane-manager`:
+
+```yaml
+apiVersion: deckhouse.io/v1alpha1
+kind: ModuleConfig
+metadata:
+  name: control-plane-manager
+spec:
+  version: 3
+  enabled: true
+  settings:
+    enabledFeatureGates:
+      - D8DisableOpenAPIV2CompactCache
+```
+
+После применения конфигурации компонент `kube-apiserver` перезапустится.
+
+В редакции Deckhouse Platform Open этот feature gate ни на что не влияет, поэтому его можно оставить в ModuleConfig при смене редакции.
+
 ## Защита чувствительных полей кастомных ресурсов
 
 Feature gate `CRDSensitiveData` обеспечивает защиту чувствительных данных на уровне полей в ресурсах, помеченных маркером `x-kubernetes-sensitive-data: true`. Функция реализована в виде патча к `kube-apiserver` (`apiextensions-apiserver`)
