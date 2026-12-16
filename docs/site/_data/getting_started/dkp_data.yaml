@@ -74,7 +74,7 @@ installTypes:
           ru: Куда двигаться дальше?
         template: getting_started/global/STEP_FINISH.md
   dvp-provider:
-    iconPath: images/icons/platforms/dvp.png
+    iconPath: images/icons/platforms/dp.png
     layout:
       code: standard
       name: Standard
@@ -84,8 +84,8 @@ installTypes:
     type: cloud
     installer_support: true
     name:
-      en: DVP
-      ru: DVP
+      en: Build-in virtualization
+      ru: Встроенная виртуализация
     steps:
       step2:
         name:
