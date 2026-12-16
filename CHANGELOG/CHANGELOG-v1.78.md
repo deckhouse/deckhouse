@@ -280,8 +280,10 @@
  - Flannel pods will be restarted.
  - Holders of `d8:system:manager`, `d8:subsystem:iam:manager` and the deprecated `d8:manage:all:manager` and `d8:manage:security:manager` can no longer write a ClusterAuthorizationRule with `Admin`, `ClusterAdmin` or `SuperAdmin` or one that opens the system namespaces (`allowAccessToSystemNamespaces`, `namespaceSelector.matchAny`, a `labelSelector` that does not name its namespaces by `kubernetes.io/metadata.name`, a rule for a request another such rule already lets in, the requester's own included, or any rule while multitenancy mode is disabled, so in CE no ClusterAuthorizationRule at all), cannot create Users, add Group members, run UserOperations or connect DexProviders for the identities of such rules, cannot add a member already let into the system namespaces to a Group with such a rule, need the range for the roles of the groups above a Group they write, cannot turn multitenancy mode off, cannot assign `admin` and `superadmin` roles of the granular model, and cannot write admission webhooks and policies. Existing rules stay; a ClusterAdmin or a SuperAdmin does these.
  - If `applications.update` is not set in the global settings, applications use the `update.notification` settings of the `deckhouse` module, so their updates are announced to the same webhook with `subject - Application` and wait for `minimalNotificationTime`. A webhook that does not answer such a request with 2xx blocks application updates. To update applications without notifications, set `applications.update` without `notification`.
+ - If `multitenancy-manager` is disabled, existing rules can now overwrite or remove labels and annotations on namespaces that retain `heritage=multitenancy-manager`. Rolling back does not restore previous values. To keep these namespaces excluded, add their names to `excludeNames` in every matching rule before upgrading.
  - If the `global` ModuleConfig sets `applications.update`, remove the parameter before the update, otherwise the global settings fail validation.
  - If the configured NTP servers are unreachable, a master boot can wait up to 30 seconds by default. On bashible nodes this limit can be raised to 60 seconds. Kubelet starts after the timeout and NodeTimeNotSynchronizedAtBoot fires after the failure metric is collected. For isolated clusters, configure reachable ntpServers or set earlyTimeSync.enabled to false.
+ - If you filter RBACv2 migration alerts by name, include `D8UserAuthzModuleBindingDeprecatedRBACv2Role` in your Alertmanager routes and silences for module-managed bindings.
  - If your `multitenancy-manager` ModuleConfig sets `allowNamespacesWithoutProjects`, remove the parameter. It has no effect, and in the next minor release a ModuleConfig that still carries it will fail validation and stop applying.
  - In 1.78.0–1.78.3, Deckhouse does not start after the update if `refreshTokenAbsoluteLifetime` of `user-authn` is shorter than 2190h and `refreshTokenValidIfNotUsedFor` is not set. Before updating such a cluster, set `refreshTokenValidIfNotUsedFor` to a value not longer than `refreshTokenAbsoluteLifetime`. If Deckhouse already does not start, delete the `deckhouse-webhook` ValidatingWebhookConfiguration and set that value in the ModuleConfig; Deckhouse recreates the webhook when it starts.
  - In 1.78.0–1.78.3, Deckhouse does not start after the update if the `user-authn` ModuleConfig of settings version 1 or 2 sets `idTokenTTL` to zero. Such an `idTokenTTL` is now converted to `5h59m`, or to `refreshTokenAbsoluteLifetime` if it is shorter. If Deckhouse already does not start, delete the `deckhouse-webhook` ValidatingWebhookConfiguration and remove the zero `idTokenTTL` from the ModuleConfig; Deckhouse recreates the webhook when it starts.
@@ -1710,6 +1712,8 @@
  - **[docs]** The documentation of external cloud provider modules shows the provider cluster configuration (for example, `DVPClusterConfiguration`).
  - **[documentation]** Fix a memory leak in the documentation builder so memory is released between builds; add CPU/memory limits and an opt-in profiling endpoint. [#21816](https://github.com/deckhouse/deckhouse/pull/21816)
  - **[documentation]** Module documentation renders on licensed editions in the `Managed` registry mode docs-builder can read the upstream credentials.
+ - **[documentation]** The documentation builder uses Hugo v0.172.3 and patched zstd and Go networking libraries.
+    Documentation pods restart during the upgrade.
  - **[global-hooks]** Fixed falling back to default ingress class 'nginx'.
  - **[global-hooks]** Removed the `applications.update` global parameter; the update settings of an application are set only in its `spec.update`.
     If the `global` ModuleConfig sets `applications.update`, remove the parameter before the update, otherwise the global settings fail validation.
@@ -1911,6 +1915,8 @@
  - **[multitenancy-manager]** With `allowNamespacesWithoutProjects` set to `false`, namespaces are still created only as a part of a project. A ValidatingAdmissionPolicy now enforces it instead of the module webhook, the parameter is no longer deprecated, and the `MultitenancyManagerDeprecatedConfigParameter` alert is removed.
  - **[multitenancy-manager]** fix concurrent map writes panic in webhook when copying ProjectTemplate from cache [#22181](https://github.com/deckhouse/deckhouse/pull/22181)
  - **[multitenancy-manager]** fix cve [#21817](https://github.com/deckhouse/deckhouse/pull/21817)
+ - **[namespace-configurator]** The namespace-configurator module now applies configured labels and annotations to matching namespaces after multitenancy-manager is disabled, even if they retain the heritage=multitenancy-manager label.
+    If `multitenancy-manager` is disabled, existing rules can now overwrite or remove labels and annotations on namespaces that retain `heritage=multitenancy-manager`. Rolling back does not restore previous values. To keep these namespaces excluded, add their names to `excludeNames` in every matching rule before upgrading.
  - **[network-gateway]** Fix dnsmasq (DHCP) and snat containers crash-loop. [#22132](https://github.com/deckhouse/deckhouse/pull/22132)
  - **[network-gateway]** Fixed user and group in ConfigMap [#22295](https://github.com/deckhouse/deckhouse/pull/22295)
     network-gateway pod's will be restarted
@@ -1954,6 +1960,7 @@
  - **[node-manager]** Fix coexistence between NodeOperation and annotation-based node draining, clean up deleted Reboot/Disruption operations, and respect Automatic and RollingUpdate disruption windows on Engine nodes.
  - **[node-manager]** Fix create_rbac_and_certificate_for_kubernetes_api_proxy hook behavior. [#21622](https://github.com/deckhouse/deckhouse/pull/21622)
  - **[node-manager]** Fix d8-shutdown-inhibitor failing to start on nodes where another package overrides the logind inhibit delay. [#22513](https://github.com/deckhouse/deckhouse/pull/22513)
+ - **[node-manager]** Fix stale `node_group_node_status` metrics remaining after a `Node` or `NodeGroup` is deleted.
  - **[node-manager]** Fixed Deckhouse Engine nodes failing to mount their data disks and rolling back their configuration in a loop - the Engine image v0.1.14 ships the `libtinfo` library that `lsblk` needs.
  - **[node-manager]** Fixed cluster-autoscaler not scaling CAPI node groups up from zero for pods requesting ephemeral storage, and putting the whole scale-up of a multi-zone node group into a single zone.
  - **[node-manager]** Fixed cluster-autoscaler stopping autoscaling of all node groups and restarting every two hours when an MCM node group has `minPerZone` equal to `maxPerZone`.
@@ -2383,6 +2390,7 @@
     - Users already bound to Admin (and above) will gain the ability to mint ServiceAccount tokens (serviceaccounts/token: create) in their namespaces."
  - **[user-authz]** Allow cluster bootstrap administrators to create Commander ClusterRoles while keeping role content validation.
  - **[user-authz]** Below the superadmin level, creating an object with the `deckhouse.io/system-resource` label, or putting the label into the pod template of a workload, is denied, as changing or deleting such an object already was.
+ - **[user-authz]** Clarify that the platform RBACv2 role aliases remain available in 1.79 and are scheduled for removal in 1.80.
  - **[user-authz]** Create the user-authz-controller namespace and registry secret regardless of MultiTenancy, so the module converges with MultiTenancy disabled. [#22921](https://github.com/deckhouse/deckhouse/pull/22921)
  - **[user-authz]** Creating ModuleConfig user-authz without enableMultiTenancy no longer fails with an internal webhook error.
  - **[user-authz]** Fix multitenancy check hooks [#22158](https://github.com/deckhouse/deckhouse/pull/22158)
@@ -2419,6 +2427,8 @@
  - **[user-authz]** Subjects that hold a project role through ProjectRoleBinding or ClusterProjectRoleBinding receive the read-only dictionaries (d8:dict) like namespace-role holders; the exec webhook binding excludes the aggregation controller and the multitenancy-manager controller at the API server. [#23022](https://github.com/deckhouse/deckhouse/pull/23022)
  - **[user-authz]** System and subsystem managers are projected into the namespaces of their modules as `viewer`; the `admin` level there gave the identity of the ServiceAccounts of the platform.
     The holders of `d8\:system\:manager`, `d8\:subsystem\:<subsystem>\:manager` and of the deprecated `d8\:manage\:*\:manager` roles lose, in the namespaces of their modules, the operations of the `user` level they had in the previous release - reading secrets, `kubectl exec`, `attach` and `port-forward`, deleting and scaling pods. They keep the full management of ModuleConfig objects and of the cluster-wide resources of the modules, and the read access to the module namespaces. Grant a `superadmin` role of the subsystem to the people who must work inside the module namespaces.
+ - **[user-authz]** The D8UserAuthzModuleBindingDeprecatedRBACv2Role alert now identifies the module that manages a binding to an outdated role.
+    If you filter RBACv2 migration alerts by name, include `D8UserAuthzModuleBindingDeprecatedRBACv2Role` in your Alertmanager routes and silences for module-managed bindings.
  - **[user-authz]** The DexProvider check measures an OIDC or a Crowd provider with `enableBasicAuth` as one without identity limits, because its basic auth bypasses Dex.
     Creating an OIDC or a Crowd DexProvider with `enableBasicAuth - true`, or turning it on, requires the right to assign every role already granted to users and groups (in practice SuperAdmin); for Crowd the groups count only up to `crowd.groups`.
  - **[user-authz]** The `D8UserAuthzLegacyRBACv2CustomRoleFound` alert reports every custom role that still selects capabilities by the old `rbac.deckhouse.io/kind` label or by the aggregation label of a lineage no built-in role collects, whatever its name, no longer counts frozen roles and capabilities, and describes how to restore the access of such a role.
@@ -2640,6 +2650,9 @@ deckhouseTools:
   - CVE-2026-92542
 documentation:
   docsBuilder:
+  - CVE-2026-116591
+  - CVE-2026-97044
+  - CVE-2026-97047
   - CVE-2026-97048
   - CVE-2026-97049
   - CVE-2026-97050
