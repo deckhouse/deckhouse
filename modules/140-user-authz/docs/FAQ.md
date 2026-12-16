@@ -982,8 +982,18 @@ A role frozen before the built-in capabilities got the new labels, by removing i
 * A frozen role does not gain permissions for resources added later, such as the resources of a new module. To get them, replace it with a role of the new scheme as described in [Fixing a role](#fixing-a-role).
 
 The RoleBindings that the previous release created in the module namespaces for a binding to a custom role with `rbac.deckhouse.io/kind: manage` and `rbac.deckhouse.io/use-role` are removed on the upgrade. Once the new role carries `rbac.deckhouse.io/scope: system` or `subsystem` and `rbac.deckhouse.io/use-role` and the binding refers to it, they come back as `d8:namespace:<level>:binding:<ClusterRoleBinding name>`, but only in the namespaces of the modules that already carry the new labels and whose system capabilities the new role aggregates. A module that still carries the old labels, such as `rbac.deckhouse.io/kind: manage`, gets no such RoleBinding until it moves to the new ones.
-Until then, create a RoleBinding to `d8:namespace:<level>` in the namespace of that module for the subjects of the binding. The `d8:namespace:<level>` role includes the ClusterRoles of the module with the `rbac.deckhouse.io/kind: use` label and the `rbac.deckhouse.io/aggregate-to-kubernetes-as` or `rbac.deckhouse.io/aggregate-to-all-as` label at this level or below. For every other ClusterRole of the module with the `rbac.deckhouse.io/kind: use` label, create one more RoleBinding to it. To list these ClusterRoles with their levels, run `d8 k get clusterroles -l module=<MODULE>,rbac.deckhouse.io/kind=use -L rbac.deckhouse.io/aggregate-to-kubernetes-as,rbac.deckhouse.io/aggregate-to-all-as`. None of these roles is an alias, so the RoleBinding objects do not hold the next release, and the webhook that checks RoleBinding objects in project namespaces does not check the namespace of a module. Delete them once the module carries the new labels and the controller creates its own RoleBinding there.
-A RoleBinding to `d8:use:role:<level>` gives these rights as well, but the `D8UserAuthzDeprecatedRBACv2RoleInUse` alert reports it, and it holds the release that removes the aliases.
+
+Until the module uses the new labels, create a RoleBinding to `d8:namespace:<level>` in the module namespace for the subjects of the original binding. This role already includes ClusterRoles labeled `module=<MODULE>` and `rbac.deckhouse.io/kind: use` with `rbac.deckhouse.io/aggregate-to-kubernetes-as` or `rbac.deckhouse.io/aggregate-to-all-as` at the selected level or below.
+
+To list the module's use roles and their aggregation levels, run:
+
+```shell
+d8 k get clusterroles -l 'module=<MODULE>,rbac.deckhouse.io/kind=use' -L rbac.deckhouse.io/aggregate-to-kubernetes-as,rbac.deckhouse.io/aggregate-to-all-as
+```
+
+If the namespace role lacks a required permission, check the rules of the relevant ClusterRole. Create a separate RoleBinding to it only if all its permissions are appropriate for the subjects at their access level. The webhook that validates RoleBindings in project namespaces skips module namespaces. Delete the temporary bindings once the module uses the new labels and the controller creates its own RoleBinding there.
+
+If an existing RoleBinding refers to `d8:use:role:<level>`, the alias selects legacy use roles by aggregation label and level. This binding triggers the `D8UserAuthzDeprecatedRBACv2RoleInUse` alert. Migrate it before upgrading to Deckhouse Platform 1.80.
 
 ### Examples
 
