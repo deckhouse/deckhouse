@@ -69,18 +69,18 @@ secrets:
   env: GOPROXY
 - id: DECKHOUSE_PRIVATE_REPO
   value: {{ .DECKHOUSE_PRIVATE_REPO }}
+- id: CI_JOB_TOKEN
+  env: CI_JOB_TOKEN
 shell:
   beforeInstall:
-    - pm install git ssh-static make coreutils findutils file jq pkgconf gnu-glibc-devel btrfs-progs-devel task
+    - pm install git make coreutils findutils file jq pkgconf gnu-glibc-devel btrfs-progs-devel task
   install:
     - export GOPROXY=$(cat /run/secrets/GOPROXY)
     - export PRIVATE_REPO=$(cat /run/secrets/DECKHOUSE_PRIVATE_REPO)
+    - export CI_JOB_TOKEN=$(cat /run/secrets/CI_JOB_TOKEN)
     - export GOPRIVATE="flant.internal"
-    - git config --global url."ssh://git@${PRIVATE_REPO}/".insteadOf "https://flant.internal/"
+    - git config --global url."https://gitlab-ci-token:${CI_JOB_TOKEN}@${PRIVATE_REPO}/".insteadOf "https://flant.internal/"
     - git config --global --add safe.directory '*'
-    - mkdir -p ~/.ssh
-    - touch ~/.ssh/known_hosts
-    - ssh-keyscan -H ${PRIVATE_REPO} >> ~/.ssh/known_hosts
 
     - cd /src
     # Build with the pinned version: git describe in the clone can pick another tag on the same commit.

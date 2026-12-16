@@ -9,6 +9,6 @@
 # candi/terraform_versions.yml entry to look useOpentofu up in, and every
 # external provider runs on opentofu.
 image: {{ .ModuleName }}/{{ .ImageName }}
-fromImage: terraform-manager/base-terraform-manager-opentofu
+from: terraform-manager/base-terraform-manager-opentofu
 
 {{ include "image_spec_for_infrastructure_manager" . }}
