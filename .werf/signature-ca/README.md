@@ -3,7 +3,7 @@
 CAs trusted for signatures on Deckhouse images and binaries, picked by the `signature ca certs` define
 in [`.werf/defines/signature-ca.tmpl`](../defines/signature-ca.tmpl):
 
-- dev — `dev-int-ca.pem`, `prod-int-ca.pem`
+- dev — `dev-int-ca.pem`, `prod-int-ca.pem`, `cse-int-ca.pem`
 - prod — `prod-int-ca.pem`
 - cse — `cse-int-ca.pem`
 

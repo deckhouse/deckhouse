@@ -1,14 +1,13 @@
 # CAs that components in the cluster (e.g. containerd) trust when they verify signatures on our images and binaries:
 # comma separated base64-encoded PEM from .werf/signature-ca/<name>.pem, picked by the edition.
 # A release build (from a tag) trusts its edition's CA: cse-int-ca in CSE, prod-int-ca in the others.
-# Any other build (MR, main, release branch, local) trusts dev-int-ca and prod-int-ca.
-# A release is detected as in the build job: a tag means BUILD_MODE=release (detect_build_mode in .gitlab/helpers.yml),
-# and .gitlab/build.yml signs it with the prod key, any other build with the dev key.
+# All builds without a tag trust dev-int-ca, prod-int-ca and cse-int-ca.
+# The deckhouse-cse pipeline also signs images with the CSE key on branches and in MRs.
 # A component gets the set at build time (e.g. through -ldflags -X) instead of embedding a fixed CA.
 # . is the root context or a dict with Files and Env.
 {{- define "signature ca certs" -}}
   {{- $tag := env "CI_COMMIT_TAG" "" -}}
-  {{- $names := list "dev-int-ca" "prod-int-ca" -}}
+  {{- $names := list "dev-int-ca" "prod-int-ca" "cse-int-ca" -}}
   {{- if and $tag (eq .Env "CSE") -}}
     {{- $names = list "cse-int-ca" -}}
   {{- else if $tag -}}
