@@ -36,6 +36,7 @@ rc=0
 # namespace or a Project of that name (an orphan left by a raced adoption) still exists.
 extra_namespaces=(
   e2e-authz
+  e2e-authz-bind-outside
   e2e-authz-rbacv2-other
   e2e-authz-converge-other
   e2e-authz-mt-b
@@ -45,6 +46,10 @@ extra_namespaces=(
 delete_rules() {
   kubectl delete clusterauthorizationrules.deckhouse.io -l e2e.deckhouse.io/suite=user-authz \
     --ignore-not-found --wait=true
+}
+
+delete_bind_delegation_bindings() {
+  kubectl delete clusterrolebindings e2e-authz-bind-writer e2e-authz-bind-delegator --ignore-not-found
 }
 
 delete_cluster_roles() {
@@ -85,8 +90,8 @@ restore_module_enabled() {
   bash "${E2E_LIB_DIR}/module-enabled.sh" restore user-authz "${E2E_STATE_DIR}"
 }
 
-for section in delete_rules delete_cluster_roles delete_extra_namespaces reschedule_webhook \
-    restore_controller restore_multitenancy restore_module_enabled; do
+for section in delete_rules delete_bind_delegation_bindings delete_cluster_roles delete_extra_namespaces \
+    reschedule_webhook restore_controller restore_multitenancy restore_module_enabled; do
   log "Cleanup: ${section}"
   if ! "${section}"; then
     >&2 log "Cleanup section ${section} failed"

@@ -14,7 +14,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
+import subprocess
 import unittest
+from unittest.mock import patch
 
 import identity_assign as assign
 from pathlib import Path
@@ -26,7 +29,11 @@ from dotmap import DotMap
 from identity_assign_test import STAR, STAR_ALL, CAR_EDIT, USERS_EDIT
 
 # The ValidationWebhook renders the kernel and the check into one hook.
-identity_privilege = load_validation_webhook(Path(__file__).parent / "identity_assign.py", Path(__file__).parent / "identity_privilege.py")
+identity_privilege = load_validation_webhook(
+    Path(__file__).parent / "identity_assign.py",
+    Path(__file__).parent / "identity_bind.py",
+    Path(__file__).parent / "identity_privilege.py",
+)
 
 
 HELPDESK = "eve@corp"
@@ -1856,6 +1863,189 @@ class TestTokenExchangeProviderTrustedGate(unittest.TestCase):
             "name": "ci-root", "accessLevel": "SuperAdmin", "additionalRoles": [],
             "userSubjects": ["ci:root"], "groupSubjects": [], "saSubjects": []}}]
         self.allowed(tep_ctx("CREATE", TEP_PREFIXED, username=IAM_MANAGER, extra_snaps=extra))
+
+
+class TestBindDelegation(unittest.TestCase):
+    runner = "system:serviceaccount:automation:runner"
+    groups = ["system:serviceaccounts", "system:serviceaccounts:automation", "system:authenticated"]
+    role = "application-deployer"
+    ref = {"name": role, "kind": "ClusterRole", "apiGroup": "rbac.authorization.k8s.io"}
+    subject = {"kind": "ServiceAccount", "name": "worker", "namespace": "app"}
+
+    def setUp(self):
+        self.spec = {"subjects": [self.subject], "limitNamespaces": ["app"],
+                     "additionalRoles": [self.ref], "allowScale": True}
+        self.bound = {(self.role, ""), ("user-authz:scale", "")}
+        self.checked = []
+        self.multitenancy = True
+
+    def request(self, kind, operation, spec, old_spec=None, username=None):
+        roles = [clusterrole(name, USERS_EDIT, heritage=False) for name in
+                 (self.role, "release-viewer", "user-authz:scale", "user-authz:port-forward", "user-authz:user:custom")]
+        ctx_ = ctx(kind, operation, spec, old_spec=old_spec,
+                   username=username or self.runner, groups=self.groups, extra_snaps={
+                       assign.CROLE_SNAP: roles,
+                       assign.MT_STATE_SNAP: [{"filterResult": {"enableMultiTenancy": self.multitenancy}}],
+                   })
+        ctx_.review.request.userInfo.uid = "runner-uid"
+        ctx_.review.request.userInfo.extra = {"authentication.kubernetes.io/credential-id": ["test-credential"]}
+        if kind == "AuthorizationRule":
+            ctx_.review.request.namespace = "app"
+        return ctx_
+
+    def review(self, argv, **kwargs):
+        self.assertEqual(argv, ["kubectl", "create", "--raw",
+                               "/apis/authorization.k8s.io/v1/subjectaccessreviews", "-f", "-"])
+        self.assertGreater(kwargs["timeout"], 0)
+        data = json.loads(kwargs["input"])
+        self.assertEqual(data["kind"], "SubjectAccessReview")
+        review = data["spec"]
+        self.assertEqual(review["user"], self.runner)
+        self.assertEqual(review["groups"], self.groups)
+        self.assertEqual(review["uid"], "runner-uid")
+        self.assertEqual(review["extra"], {"authentication.kubernetes.io/credential-id": ["test-credential"]})
+        attrs = review["resourceAttributes"]
+        self.assertEqual(attrs["group"], "rbac.authorization.k8s.io")
+        self.assertEqual(attrs["resource"], "clusterroles")
+        self.assertEqual(attrs["verb"], "bind")
+        key = (attrs["name"], attrs.get("namespace", ""))
+        self.checked.append(key)
+        return subprocess.CompletedProcess(argv, 0, json.dumps({
+            "status": {"allowed": key in self.bound},
+        }), "")
+
+    def validate(self, request):
+        with patch("subprocess.run", side_effect=self.review):
+            return identity_privilege.validate(request)
+
+    def test_scoped_car_with_additional_role_and_scale(self):
+        request = self.request("ClusterAuthorizationRule", "CREATE", self.spec)
+        self.assertEqual(self.validate(request), (None, True))
+        self.assertCountEqual(self.checked, self.bound)
+
+    def test_requires_bind_on_scale_and_does_not_reuse_admission(self):
+        request = self.request("ClusterAuthorizationRule", "CREATE", self.spec)
+        self.assertTrue(self.validate(request)[1])
+        self.bound.remove(("user-authz:scale", ""))
+        error, allowed = self.validate(self.request("ClusterAuthorizationRule", "UPDATE", self.spec, self.spec))
+        self.assertFalse(allowed)
+        self.assertIn("user-authz:scale", error)
+
+    def test_namespaced_bind_does_not_authorize_car(self):
+        self.bound = {(self.role, "app"), ("user-authz:scale", "app")}
+        self.assertFalse(self.validate(self.request("ClusterAuthorizationRule", "CREATE", self.spec))[1])
+        self.assertTrue(self.checked)
+        self.assertTrue(all(namespace == "" for _, namespace in self.checked))
+
+    def test_unrestricted_car_cannot_use_bind(self):
+        shapes = ({}, {"limitNamespaces": ["^.+$"]}, {"namespaceSelector": {"matchAny": True}},
+                  {"namespaceSelector": {"labelSelector": {}}, "limitNamespaces": ["app"]})
+        for shape in shapes:
+            with self.subTest(shape=shape):
+                spec = {key: value for key, value in self.spec.items() if key != "limitNamespaces"}
+                self.assertFalse(self.validate(self.request("ClusterAuthorizationRule", "CREATE", spec | shape))[1])
+        self.assertEqual(self.checked, [])
+
+    def test_car_checks_previous_role_on_update(self):
+        old = self.spec | {"additionalRoles": [self.ref | {"name": "release-viewer"}]}
+        error, allowed = self.validate(self.request("ClusterAuthorizationRule", "UPDATE", self.spec, old))
+        self.assertFalse(allowed)
+        self.assertIn("release-viewer", error)
+
+    def test_car_keeps_system_namespace_check(self):
+        spec = self.spec | {"allowAccessToSystemNamespaces": True}
+        error, allowed = self.validate(self.request("ClusterAuthorizationRule", "CREATE", spec))
+        self.assertFalse(allowed)
+        self.assertIn("system namespaces", error)
+
+    def test_normal_user_cannot_use_bind(self):
+        self.assertFalse(self.validate(self.request("ClusterAuthorizationRule", "CREATE", self.spec,
+                                                    username="writer@example.com"))[1])
+        self.assertEqual(self.checked, [])
+
+    def test_ar_checks_roles_of_both_states_in_request_namespace(self):
+        old = {"subjects": [self.subject], "accessLevel": "User", "portForwarding": True}
+        new = {"subjects": [self.subject], "allowScale": True}
+        self.bound = {(role, "app") for role in ("user-authz:user", "user-authz:user:custom",
+                                                 "user-authz:scale", "user-authz:port-forward")}
+        request = self.request("AuthorizationRule", "UPDATE", new, old)
+        self.assertEqual(self.validate(request), (None, True))
+        self.assertCountEqual(self.checked, self.bound)
+        self.bound.remove(("user-authz:port-forward", "app"))
+        self.assertFalse(self.validate(request)[1])
+
+    def test_disabled_or_unknown_multitenancy_cannot_use_bind(self):
+        for state in (False, None):
+            with self.subTest(state=state):
+                self.multitenancy = state
+                request = self.request("ClusterAuthorizationRule", "CREATE", self.spec)
+                self.assertFalse(self.validate(request)[1])
+        self.assertEqual(self.checked, [])
+
+    def test_car_filter_forms_use_cluster_bind(self):
+        for shape in (
+            {"limitNamespaces": ["app", "review"]},
+            {"limitNamespaces": ["app-.*"]},
+            {"namespaceSelector": {"labelSelector": {"matchLabels": {"kubernetes.io/metadata.name": "app"}}},
+             "limitNamespaces": [".*"]},
+        ):
+            with self.subTest(shape=shape):
+                self.checked.clear()
+                request = self.request("ClusterAuthorizationRule", "CREATE", self.spec | shape)
+                self.assertTrue(self.validate(request)[1])
+                self.assertCountEqual(self.checked, self.bound)
+
+    def test_alpha_car_uses_stored_v1_before_authorizing_old_state(self):
+        request = self.request("ClusterAuthorizationRule", "UPDATE", self.spec, self.spec)
+        request.review.request.kind.version = "v1alpha1"
+        request.review.request.oldObject.metadata.resourceVersion = "42"
+        read = "kubectl", "get", "--raw", "/apis/deckhouse.io/v1/clusterauthorizationrules/obj"
+        stored = {
+            "kind": "ClusterAuthorizationRule",
+            "metadata": {"resourceVersion": "42"},
+            "spec": self.spec | {"namespaceSelector": {"matchAny": True}},
+        }
+
+        def serve(argv, **kwargs):
+            if tuple(argv) == read:
+                return subprocess.CompletedProcess(argv, 0, json.dumps(stored), "")
+            return self.review(argv, **kwargs)
+
+        with patch("subprocess.run", side_effect=serve):
+            self.assertFalse(identity_privilege.validate(request)[1])
+            self.assertEqual(self.checked, [])
+            stored["spec"].pop("namespaceSelector")
+            self.assertTrue(identity_privilege.validate(request)[1])
+            self.assertCountEqual(self.checked, self.bound)
+            stored["metadata"]["resourceVersion"] = "43"
+            self.assertFalse(identity_privilege.validate(request)[1])
+
+    def test_nonauthorized_identity_cannot_enable_car_bind(self):
+        request = self.request("ClusterAuthorizationRule", "CREATE", self.spec)
+        request.review.request.userInfo.groups = ["system:authenticated"]
+        self.assertFalse(self.validate(request)[1])
+        self.assertEqual(self.checked, [])
+
+    def test_ar_ordinary_users_and_mtm_cleanup_keep_their_previous_path(self):
+        for username in ("writer@example.com", "system:serviceaccount:d8-multitenancy-manager:multitenancy-manager"):
+            request = self.request("AuthorizationRule", "UPDATE", {"accessLevel": "User"}, {"accessLevel": "Admin"},
+                                   username=username)
+            if username.endswith(":multitenancy-manager"):
+                request.review.request.userInfo.groups = ["system:serviceaccounts",
+                                                           "system:serviceaccounts:d8-multitenancy-manager"]
+            self.assertTrue(self.validate(request)[1])
+        self.assertEqual(self.checked, [])
+
+    def test_sar_indeterminate_result_is_denied_even_with_allowed(self):
+        status = {"allowed": True, "evaluationError": "authorizer unavailable"}
+        result = subprocess.CompletedProcess([], 0, json.dumps({"status": status}), "")
+        with patch("subprocess.run", return_value=result):
+            self.assertFalse(identity_privilege.validate(self.request("ClusterAuthorizationRule", "CREATE", self.spec))[1])
+
+    def test_bind_backend_failure_refuses_ar(self):
+        spec = {"subjects": [self.subject], "allowScale": True}
+        with patch("subprocess.run", side_effect=subprocess.TimeoutExpired("kubectl", 1)):
+            self.assertFalse(identity_privilege.validate(self.request("AuthorizationRule", "CREATE", spec))[1])
 
 
 if __name__ == "__main__":

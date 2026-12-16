@@ -47,6 +47,11 @@ validationObject:
     scope:       "Cluster"
   - apiGroups:   ["deckhouse.io"]
     apiVersions: ["*"]
+    operations:  ["CREATE", "UPDATE"]
+    resources:   ["authorizationrules"]
+    scope:       "Namespaced"
+  - apiGroups:   ["deckhouse.io"]
+    apiVersions: ["*"]
     operations:  ["CREATE"]
     resources:   ["useroperations"]
     scope:       "Cluster"
@@ -215,9 +220,9 @@ context:
         {"enableMultiTenancy": (if .data.enableMultiTenancy == "true" then true
           elif .data.enableMultiTenancy == "false" then false else null end)}
 handler:
-  # The code of the hook is webhooks/validating/identity_assign.py, the can-assign kernel, followed
-  # by webhooks/validating/identity_privilege.py. The unit tests import them from there.
+  # Concatenate the can-assign kernel, bind helpers, and admission handler in the same order as the unit tests.
   {{- $kernel := required "webhooks/validating/identity_assign.py is missing" (.Files.Get "webhooks/validating/identity_assign.py") }}
+  {{- $bind := required "webhooks/validating/identity_bind.py is missing" (.Files.Get "webhooks/validating/identity_bind.py") }}
   {{- $check := required "webhooks/validating/identity_privilege.py is missing" (.Files.Get "webhooks/validating/identity_privilege.py") }}
   python: |
-    {{- printf "%s\n%s" $kernel $check | nindent 4 }}
+    {{- printf "%s\n%s\n%s" $kernel $bind $check | nindent 4 }}

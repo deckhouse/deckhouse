@@ -37,7 +37,7 @@ var userAuthzValidationWebhooks = map[string][]string{
 	"user-authz-cluster-authorization-rule": {"webhooks/validating/cluster_authorization_rule.py"},
 	"user-authz-identity-collision-group":   {"webhooks/validating/identity_collision.py"},
 	"user-authz-identity-collision-user":    {"webhooks/validating/identity_collision.py"},
-	"user-authz-identity-privilege":         {"webhooks/validating/identity_assign.py", "webhooks/validating/identity_privilege.py"},
+	"user-authz-identity-privilege":         {"webhooks/validating/identity_assign.py", "webhooks/validating/identity_bind.py", "webhooks/validating/identity_privilege.py"},
 	"user-authz-multitenancy-car":           {"webhooks/validating/multitenancy.py"},
 	"user-authz-multitenancy-moduleconfig":  {"webhooks/validating/multitenancy.py"},
 	"user-authz-rbacv2-cluster-roles":       {"webhooks/validating/cluster_roles.py"},
@@ -265,11 +265,12 @@ var _ = Describe("Module :: user-authz :: helm template :: validation webhooks",
 				}
 			}
 			Expect(resources).To(ConsistOf(
-				"clusterauthorizationrules", "clusterroles", "dexproviders", "groups", "moduleconfigs",
-				"tokenexchangeproviders", "useroperations", "users",
+				"authorizationrules", "clusterauthorizationrules", "clusterroles", "dexproviders", "groups",
+				"moduleconfigs", "tokenexchangeproviders", "useroperations", "users",
 			))
 			Expect(rulesFor("useroperations")).To(Equal([]string{"CREATE"}))
 			Expect(rulesFor("clusterauthorizationrules")).To(Equal([]string{"CREATE", "DELETE", "UPDATE"}))
+			Expect(rulesFor("authorizationrules")).To(Equal([]string{"CREATE", "UPDATE"}))
 			// Turning multi-tenancy off in the user-authz ModuleConfig opens the system namespaces.
 			Expect(rulesFor("moduleconfigs")).To(Equal([]string{"DELETE", "UPDATE"}))
 			// A TokenExchangeProvider is checked on CREATE and UPDATE only: deleting one narrows nothing.

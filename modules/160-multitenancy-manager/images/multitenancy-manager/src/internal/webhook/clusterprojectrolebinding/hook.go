@@ -51,7 +51,7 @@ func (v *validator) Handle(ctx context.Context, req admission.Request) admission
 		return admission.Errored(http.StatusBadRequest, err)
 	}
 
-	// The old object is read for its labels alone, and only where it exists: an UPDATE that strips
+	// Read the stored labels and role reference on UPDATE. An UPDATE that strips
 	// the managed-by marking must not thereby escape it.
 	old := new(v1alpha3.ClusterProjectRoleBinding)
 	if req.Operation == admissionv1.Update {
@@ -61,10 +61,11 @@ func (v *validator) Handle(ctx context.Context, req admission.Request) admission
 	}
 
 	return rolebindingwebhook.Validate(ctx, v.client, req, rolebindingwebhook.Input{
-		RoleRefKind: cprb.Spec.RoleRef.Kind,
-		RoleRefName: cprb.Spec.RoleRef.Name,
-		Subjects:    cprb.Spec.Subjects,
-		Namespace:   "",
-		ManagedBy:   rolebindingwebhook.ResolveManagedBy(req.Operation, cprb.Labels, old.Labels),
+		RoleRefKind:    cprb.Spec.RoleRef.Kind,
+		RoleRefName:    cprb.Spec.RoleRef.Name,
+		OldRoleRefName: old.Spec.RoleRef.Name,
+		Subjects:       cprb.Spec.Subjects,
+		Namespace:      "",
+		ManagedBy:      rolebindingwebhook.ResolveManagedBy(req.Operation, cprb.Labels, old.Labels),
 	})
 }

@@ -238,6 +238,9 @@ var _ = Describe("Module :: deckhouse :: webhook-handler ::", func() {
 				"deckhouse.io/validationwebhooks":                              {"get", "list", "update"},
 				"deckhouse.io/conversionwebhooks":                              {"get", "list", "update"},
 
+				// Asking the authorizer about the identity making the admission request.
+				"authorization.k8s.io/subjectaccessreviews": {"create"},
+
 				// What the hooks watch.
 				"deckhouse.io/*": rbacReadVerbs,
 				"secrets":        rbacReadVerbs,

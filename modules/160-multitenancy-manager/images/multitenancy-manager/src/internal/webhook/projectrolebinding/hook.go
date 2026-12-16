@@ -55,7 +55,7 @@ func (v *validator) Handle(ctx context.Context, req admission.Request) admission
 		return admission.Errored(http.StatusBadRequest, err)
 	}
 
-	// The old object is read for its labels and subjects, and only where it exists: an UPDATE that
+	// Read the stored labels, subjects and role reference on UPDATE. An UPDATE that
 	// strips the managed-by marking must not thereby escape it, and a subject the stored binding
 	// already has is not checked for project membership again.
 	old := new(v1alpha3.ProjectRoleBinding)
@@ -89,13 +89,14 @@ func (v *validator) Handle(ctx context.Context, req admission.Request) admission
 	}
 
 	return rolebindingwebhook.Validate(ctx, v.client, req, rolebindingwebhook.Input{
-		RoleRefKind: prb.Spec.RoleRef.Kind,
-		RoleRefName: prb.Spec.RoleRef.Name,
-		Subjects:    prb.Spec.Subjects,
-		OldSubjects: old.Spec.Subjects,
-		Name:        prb.Name,
-		Namespace:   req.Namespace,
-		Reader:      v.reader,
-		ManagedBy:   rolebindingwebhook.ResolveManagedBy(req.Operation, prb.Labels, old.Labels),
+		RoleRefKind:    prb.Spec.RoleRef.Kind,
+		RoleRefName:    prb.Spec.RoleRef.Name,
+		OldRoleRefName: old.Spec.RoleRef.Name,
+		Subjects:       prb.Spec.Subjects,
+		OldSubjects:    old.Spec.Subjects,
+		Name:           prb.Name,
+		Namespace:      req.Namespace,
+		Reader:         v.reader,
+		ManagedBy:      rolebindingwebhook.ResolveManagedBy(req.Operation, prb.Labels, old.Labels),
 	})
 }

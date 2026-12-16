@@ -13,10 +13,10 @@
 # limitations under the License.
 
 
-# Identity can-assign admission: User, Group, ClusterAuthorizationRule
+# Identity can-assign admission: User, Group, AuthorizationRule, ClusterAuthorizationRule
 # (including DELETE), UserOperation, DexProvider, TokenExchangeProvider with
 # names without a prefix, and can-assign-* labels on ClusterRole.
-# Kernel is identity_assign.py.
+# Helpers are in identity_assign.py and identity_bind.py.
 
 import json
 import subprocess
@@ -26,7 +26,7 @@ from typing import Any, List, Optional
 
 from dotmap import DotMap
 
-# The ValidationWebhook renders identity_assign.py and this file into one hook, so the kernel's
+# The ValidationWebhook renders the helpers and this file into one hook, so the kernel's
 # names are defined in this very module. `assign` keeps them under the prefix they have when the
 # kernel is a module of its own.
 assign = sys.modules[__name__]
@@ -106,6 +106,22 @@ def validation_error(ctx: DotMap) -> Optional[str]:
 
     if kind == "clusterrole":
         return validate_clusterrole(req)
+
+    if kind == "authorizationrule":
+        # The MTM controller cleans up legacy rules that are replaced by project bindings.
+        if (req.operation not in ("CREATE", "UPDATE") or not is_service_account(req.userInfo)
+                or req.userInfo.username == _MTM_CONTROLLER):
+            return None
+        namespace = req.namespace
+        if not isinstance(namespace, str) or not namespace:
+            return "Cannot determine the namespace of the AuthorizationRule"
+        if not req.object or (req.operation == "UPDATE" and not req.oldObject):
+            return "Cannot determine both states of the AuthorizationRule"
+        specs = [_spec(req.object)]
+        if req.operation == "UPDATE":
+            specs.insert(0, _spec(req.oldObject))
+        return validate_bind(req, specs, namespace, assign.load_catalog(ctx.snapshots),
+                             time.monotonic() + _BIND_TIMEOUT_SECONDS)
 
     catalog = assign.load_catalog(ctx.snapshots)
     actor = assign.actor_roles(req.userInfo, ctx.snapshots)
@@ -236,19 +252,36 @@ def validate_car(req, snapshots, actor: List[str], catalog: dict, full_access: b
     leftover = assign.can_assign(actor, targets, catalog, full_access=full_access)
     if leftover is not None:
         rng = assign.actor_range(actor, catalog, full_access=full_access)
-        return assign.deny_car_message(_meta_name(obj) or "obj", leftover, rng)
+        ordinary_denial = assign.deny_car_message(_meta_name(obj) or "obj", leftover, rng)
+        if (not is_service_account(req.userInfo) or assign.multitenancy_state(snapshots) is not True
+                or any(assign.is_disaster(name, catalog.get(name)) for name in leftover)):
+            return ordinary_denial
+        deadline = time.monotonic() + _BIND_TIMEOUT_SECONDS
+        if req.operation in ("UPDATE", "DELETE"):
+            if not req.oldObject:
+                return ordinary_denial
+            if req.kind.version == "v1alpha1":
+                try:
+                    specs[0] = _stored_car_spec(req, deadline)
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    return "Cannot verify the previous state of the ClusterAuthorizationRule"
+        if not all(car_has_bind_scope(spec) for spec in specs):
+            return ordinary_denial
+    else:
+        deadline = None
     # Opening the system namespaces is a ClusterAdmin assignment, whatever the access level of the rule:
     # by its own fields, or because a request it applies to, the requester's own among them, is already
     # let into them by another rule, which the authorization webhook joins with this one. An actor who may
     # assign ClusterAdmin skips the walk.
     system_role = assign.BASIC_LEVEL_ROLE[assign.SYSTEM_NAMESPACES_LEVEL]
-    if assign.can_assign(actor, [system_role], catalog, full_access=full_access) is None:
-        return None
-    if any(assign.car_reaches_system_namespaces(spec, snapshots)
-           or assign.car_shares_subjects_with_a_reaching_rule(spec, snapshots, req.userInfo)
-           for spec in specs):
-        rng = assign.actor_range(actor, catalog, full_access=full_access)
-        return assign.deny_car_system_namespaces_message(_meta_name(obj) or "obj", rng)
+    if assign.can_assign(actor, [system_role], catalog, full_access=full_access) is not None:
+        if any(assign.car_reaches_system_namespaces(spec, snapshots)
+               or assign.car_shares_subjects_with_a_reaching_rule(spec, snapshots, req.userInfo)
+               for spec in specs):
+            rng = assign.actor_range(actor, catalog, full_access=full_access)
+            return assign.deny_car_system_namespaces_message(_meta_name(obj) or "obj", rng)
+    if deadline is not None:
+        return validate_bind(req, specs, "", catalog, deadline)
     return None
 
 

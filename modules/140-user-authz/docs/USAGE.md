@@ -303,6 +303,25 @@ Write an email for the `User` subject in lowercase. It's recorded to the token i
 
 This restriction is applied when a User or Group is created and when its `spec.email` or `spec.name` is changed. Deleting a User or Group whose name a rule still grants privileges to is allowed with a warning: the name stays granted, and recreating the object restores the privileges. The restriction doesn't prevent adding existing users or groups to a ClusterAuthorizationRule or AuthorizationRule. If a matching User or Group already exists, it receives the privileges immediately after it's added to the rule.
 
+### Delegating role assignment to a ServiceAccount
+
+Grant the automation ServiceAccount permission to write the authorization rule and the Kubernetes `bind` permission for each ClusterRole the rule grants. Include the role for `accessLevel`, its `:custom` aggregate when present, any roles in `additionalRoles`, and the roles for enabled `portForwarding` or `allowScale`.
+
+For an AuthorizationRule, grant `bind` in the namespace of the rule. When updating a rule using `bind`, the ServiceAccount needs this permission for every role in either the stored or the new configuration. For example, turning off `allowScale` still requires `bind` on `user-authz:scale` for that update.
+
+To delegate a ClusterAuthorizationRule through `bind`, grant `bind` at cluster scope, enable multi-tenancy, and restrict the namespaces in the rule. A ClusterAuthorizationRule creates ClusterRoleBindings. The authorization webhook combines the namespaces allowed by all rules for the recipient. Cluster-scoped resources and [identities excluded from the webhook](#example-of-granting-access-to-all-namespaces) fall outside these restrictions. Use a RoleBinding to confine a grant to one namespace.
+
+If a ServiceAccount relies on `bind` to write a ClusterAuthorizationRule with `namespaceSelector`, use the `kubernetes.io/metadata.name` label to select application namespaces by name. A selector based only on labels such as `stage` and `team` is treated as potentially matching system namespaces and requires permission to assign the `ClusterAdmin` access level. The following excerpt from `spec` selects the `app-frontend` namespace.
+
+```yaml
+namespaceSelector:
+  labelSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: app-frontend
+```
+
+Revoking `bind` prevents subsequent writes that rely on it. Previously granted permissions remain active for as long as the rule grants them. Before disabling multi-tenancy, remove or replace ClusterAuthorizationRules that rely on namespace restrictions.
+
 ## Managing permissions via CLI
 
 {% alert level="info" %}

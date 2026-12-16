@@ -25,12 +25,14 @@ import (
 	"github.com/stretchr/testify/require"
 	admissionv1 "k8s.io/api/admission/v1"
 	authnv1 "k8s.io/api/authentication/v1"
+	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	"controller/apis/deckhouse.io/v1alpha3"
@@ -125,6 +127,58 @@ func TestHandle_AllowsBindingInRealProject(t *testing.T) {
 	v := newValidator(t, realProject("team"))
 	resp := v.Handle(context.Background(), createRequest(t, "team", rolebinding.ControllerServiceAccount, binding("d8:project:viewer")))
 	assert.True(t, resp.Allowed)
+}
+
+func TestHandle_RequiresBindOnPreviousRoleInProjectNamespace(t *testing.T) {
+	t.Parallel()
+	const project = "team"
+	const previous = "d8:project:admin"
+	const next = "d8:project:viewer"
+
+	req := updateRequest(t, project, "system:serviceaccount:automation:runner", binding(next))
+	old, err := json.Marshal(binding(previous))
+	require.NoError(t, err)
+	req.OldObject = runtime.RawExtension{Raw: old}
+	req.UserInfo.Groups = []string{"system:serviceaccounts", "system:serviceaccounts:automation"}
+
+	var checked []string
+	allowPrevious := false
+	v := newValidator(t, realProject(project))
+	scheme := v.client.Scheme()
+	require.NoError(t, authorizationv1.AddToScheme(scheme))
+
+	v.client = fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+		realProject(project),
+		&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: previous}},
+		&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: next}},
+	).WithInterceptorFuncs(interceptor.Funcs{
+		Create: func(_ context.Context, _ client.WithWatch, obj client.Object, _ ...client.CreateOption) error {
+			sar, ok := obj.(*authorizationv1.SubjectAccessReview)
+			require.True(t, ok)
+			attrs := sar.Spec.ResourceAttributes
+			require.NotNil(t, attrs)
+			assert.Equal(t, project, attrs.Namespace)
+			assert.Equal(t, "bind", attrs.Verb)
+			assert.Equal(t, rbacv1.GroupName, attrs.Group)
+			assert.Equal(t, "clusterroles", attrs.Resource)
+			assert.Equal(t, req.UserInfo.Username, sar.Spec.User)
+			checked = append(checked, attrs.Name)
+			sar.Status.Allowed = attrs.Namespace == project && (attrs.Name == next || attrs.Name == previous && allowPrevious)
+
+			return nil
+		},
+	}).Build()
+
+	resp := v.Handle(context.Background(), req)
+	require.False(t, resp.Allowed)
+	assert.Contains(t, resp.Result.Message, previous)
+	assert.ElementsMatch(t, []string{previous, next}, checked)
+
+	allowPrevious = true
+	checked = nil
+	resp = v.Handle(context.Background(), req)
+	assert.True(t, resp.Allowed, resp.Result)
+	assert.ElementsMatch(t, []string{previous, next}, checked)
 }
 
 func TestHandle_AllowsFinalizerRemovalDuringProjectTeardown(t *testing.T) {

@@ -1,0 +1,54 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: bind-delegation
+spec:
+  description: >-
+    Delegate a mixed-scope ClusterRole and the scale role through a scoped ClusterAuthorizationRule.
+    A namespaced bind is insufficient, and revoking the cluster-wide bind stops later writes.
+  timeouts:
+    apply: 1m
+    assert: 2m
+    exec: 3m
+  steps:
+    - name: enable-multitenancy
+      try:
+        - description: Check prerequisites
+          script:
+            timeout: 20m
+            content: bash ../common/scripts/ensure-user-authz.sh
+        - description: Enable multi-tenancy and wait for the authorization webhook
+          script:
+            timeout: 40m
+            content: bash ../common/scripts/multitenancy.sh enable
+      cleanup:
+        - description: Restore the initial multi-tenancy mode after test resource cleanup
+          script:
+            timeout: 40m
+            content: bash ../common/scripts/multitenancy.sh restore
+
+    - name: create-outside-namespace
+      try:
+        - description: Create an application namespace outside the rule's scope
+          script:
+            timeout: 6m
+            content: bash "${E2E_LIB_DIR}/create-namespace.sh" e2e-authz-bind-outside
+      cleanup:
+        - description: Remove the outside namespace or its owning project
+          script:
+            timeout: 6m
+            content: bash "${E2E_LIB_DIR}/delete-namespace.sh" e2e-authz-bind-outside
+
+    - name: delegate
+      try:
+        - description: Verify authorization and reconciliation before and after revoking bind
+          script:
+            content: bash check.sh e2e-authz-bind-outside
+      finally:
+        - description: Remove cluster-scoped test resources
+          script:
+            content: |
+              set -e
+              kubectl delete clusterauthorizationrule e2e-authz-bind-grant --ignore-not-found
+              kubectl delete clusterrolebinding e2e-authz-bind-writer e2e-authz-bind-delegator --ignore-not-found
+              kubectl delete clusterrole e2e-authz-bind-writer e2e-authz-bind-delegator e2e-authz-bind-target --ignore-not-found

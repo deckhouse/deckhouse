@@ -31,6 +31,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	"controller/apis/deckhouse.io/v1alpha3"
@@ -111,4 +112,52 @@ func TestHandle_DeleteReadsManagedByFromOldObject(t *testing.T) {
 	resp := v.Handle(context.Background(), request(t, admissionv1.Delete, "alice", managed))
 	assert.False(t, resp.Allowed)
 	assert.Contains(t, resp.Result.Message, "managed by the controller")
+}
+
+func TestHandle_RequiresBindOnPreviousRole(t *testing.T) {
+	t.Parallel()
+	const previous = "d8:project:admin"
+	oldBinding := clusterBinding("ClusterRole", nil)
+	oldBinding.Spec.RoleRef.Name = previous
+	newBinding := clusterBinding("ClusterRole", nil)
+	req := request(t, admissionv1.Update, "system:serviceaccount:automation:runner", newBinding)
+	raw, err := json.Marshal(oldBinding)
+	require.NoError(t, err)
+	req.OldObject = runtime.RawExtension{Raw: raw}
+	req.UserInfo.Groups = []string{"system:serviceaccounts", "system:serviceaccounts:automation"}
+
+	var checked []string
+	allowPrevious := false
+	v := newValidator(t)
+	v.client = fake.NewClientBuilder().WithScheme(v.client.Scheme()).WithObjects(
+		&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: newBinding.Spec.RoleRef.Name}},
+		&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: previous}},
+	).WithInterceptorFuncs(interceptor.Funcs{
+		Create: func(_ context.Context, _ client.WithWatch, obj client.Object, _ ...client.CreateOption) error {
+			sar := obj.(*authorizationv1.SubjectAccessReview)
+			attrs := sar.Spec.ResourceAttributes
+			assert.Empty(t, attrs.Namespace)
+			assert.Equal(t, "bind", attrs.Verb)
+			assert.Equal(t, req.UserInfo.Username, sar.Spec.User)
+			checked = append(checked, attrs.Name)
+			sar.Status.Allowed = attrs.Name != previous || allowPrevious
+			return nil
+		},
+	}).Build()
+
+	resp := v.Handle(context.Background(), req)
+	assert.False(t, resp.Allowed)
+	assert.Contains(t, checked, previous)
+	allowPrevious = true
+	checked = nil
+	resp = v.Handle(context.Background(), req)
+	assert.True(t, resp.Allowed, resp.Result)
+	assert.ElementsMatch(t, []string{previous, newBinding.Spec.RoleRef.Name}, checked)
+
+	allowPrevious = false
+	checked = nil
+	req.UserInfo = authnv1.UserInfo{Username: "writer@example.com"}
+	resp = v.Handle(context.Background(), req)
+	assert.True(t, resp.Allowed, resp.Result)
+	assert.Equal(t, []string{newBinding.Spec.RoleRef.Name}, checked)
 }

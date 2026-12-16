@@ -55,8 +55,9 @@ const (
 
 // Input carries the binding fields needed for validation.
 type Input struct {
-	RoleRefKind string
-	RoleRefName string
+	RoleRefKind    string
+	RoleRefName    string
+	OldRoleRefName string // Role referenced by the stored binding on UPDATE.
 	// Subjects are the binding subjects (validated for kind and, for ServiceAccounts, namespace).
 	Subjects []rbacv1.Subject
 	// OldSubjects are the subjects of the stored binding on UPDATE. A ServiceAccount subject the
@@ -193,12 +194,20 @@ func Validate(ctx context.Context, c client.Client, req admission.Request, in In
 
 	// privilege escalation check: the requesting user must be allowed to bind the ClusterRole.
 	if !privileged {
-		allowed, reason, err := canBind(ctx, c, req, in)
-		if err != nil {
-			return admission.Errored(http.StatusInternalServerError, err)
+		automation := isServiceAccount(req)
+		roles := []string{in.RoleRefName}
+		if automation && req.Operation == admissionv1.Update &&
+			in.OldRoleRefName != "" && in.OldRoleRefName != in.RoleRefName {
+			roles = append(roles, in.OldRoleRefName)
 		}
-		if !allowed {
-			return admission.Denied(fmt.Sprintf("user %q is not allowed to bind ClusterRole %q: %s", user, in.RoleRefName, reason))
+		for _, role := range roles {
+			allowed, reason, err := canBind(ctx, c, req, in.Namespace, role, automation)
+			if err != nil {
+				return admission.Errored(http.StatusInternalServerError, err)
+			}
+			if !allowed {
+				return admission.Denied(fmt.Sprintf("user %q is not allowed to bind ClusterRole %q: %s", user, role, reason))
+			}
 		}
 	}
 
@@ -307,7 +316,17 @@ func namespaceOfProject(ctx context.Context, c client.Reader, namespace, project
 	return claim != nil && claim.Namespace == project, nil
 }
 
-func canBind(ctx context.Context, c client.Client, req admission.Request, in Input) (bool, string, error) {
+func isServiceAccount(req admission.Request) bool {
+	namespace, ok := rolebinding.ServiceAccountNamespace(rbacv1.Subject{
+		Kind: rbacv1.UserKind,
+		Name: req.UserInfo.Username,
+	})
+
+	return ok && slices.Contains(req.UserInfo.Groups, "system:serviceaccounts") &&
+		slices.Contains(req.UserInfo.Groups, "system:serviceaccounts:"+namespace)
+}
+
+func canBind(ctx context.Context, c client.Client, req admission.Request, namespace, role string, automation bool) (bool, string, error) {
 	extra := map[string]authorizationv1.ExtraValue{}
 	for k, v := range req.UserInfo.Extra {
 		extra[k] = authorizationv1.ExtraValue(v)
@@ -319,16 +338,19 @@ func canBind(ctx context.Context, c client.Client, req admission.Request, in Inp
 			UID:    req.UserInfo.UID,
 			Extra:  extra,
 			ResourceAttributes: &authorizationv1.ResourceAttributes{
-				Namespace: in.Namespace,
+				Namespace: namespace,
 				Verb:      "bind",
 				Group:     rbacv1.GroupName,
 				Resource:  "clusterroles",
-				Name:      in.RoleRefName,
+				Name:      role,
 			},
 		},
 	}
 	if err := c.Create(ctx, sar); err != nil {
 		return false, "", fmt.Errorf("create SubjectAccessReview: %w", err)
+	}
+	if automation && sar.Status.EvaluationError != "" {
+		return false, "", fmt.Errorf("evaluate bind on ClusterRole %q: %s", role, sar.Status.EvaluationError)
 	}
 	return sar.Status.Allowed, sar.Status.Reason, nil
 }
