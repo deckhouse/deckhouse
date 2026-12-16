@@ -42,6 +42,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/metrics"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha2"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/helpers"
@@ -51,6 +52,7 @@ import (
 	"github.com/deckhouse/deckhouse/go_lib/dependency/requirements"
 	"github.com/deckhouse/deckhouse/go_lib/hooks/update"
 	"github.com/deckhouse/deckhouse/go_lib/libapi"
+	metricstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
 	"github.com/deckhouse/deckhouse/testing/controller/reconcilertest"
 )
 
@@ -519,9 +521,28 @@ func (suite *ControllerTestSuite) TestCreateReconcile() {
 	suite.Run("Suspend release", func() {
 		suite.setupController("suspend-release.yaml", initValues, embeddedMUP)
 		dr := suite.getDeckhouseRelease("v1.25.1")
+
+		metricStorage := metricstorage.NewMetricStorage(metricstorage.WithNewRegistry())
+		require.NoError(suite.T(), metrics.RegisterDeckhouseControllerMetrics(metricStorage))
+		suite.ctr.metricsUpdater = updater.NewMetricsUpdater(metricStorage, updater.D8ReleaseBlockedMetricName)
+		metricsHandler := metricStorage.Handler()
+		scrapeMetrics := func() string {
+			response := httptest.NewRecorder()
+			metricsHandler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+			require.Equal(suite.T(), http.StatusOK, response.Code)
+			return response.Body.String()
+		}
+
+		labels := updater.NewReleaseMetricLabels(dr)
+		labels.SetTrue(metrics.LabelRequirementsNotMet)
+		suite.ctr.metricsUpdater.UpdateReleaseMetric(dr.GetName(), labels)
+		require.Regexp(suite.T(), updater.D8ReleaseBlockedMetricName+`\{[^\n]*name="v1\.25\.1"[^\n]*requirementsNotMet="true"`, scrapeMetrics())
+
 		_, err := suite.ctr.createOrUpdateReconcile(ctx, dr)
 		require.Error(suite.T(), err)
 		require.Contains(suite.T(), err.Error(), "release phase is not pending")
+		assert.NotContains(suite.T(), scrapeMetrics(), updater.D8ReleaseBlockedMetricName+"{")
+
 		dr = suite.getDeckhouseRelease("v1.25.2")
 		_, err = suite.ctr.createOrUpdateReconcile(ctx, dr)
 		require.NoError(suite.T(), err)
