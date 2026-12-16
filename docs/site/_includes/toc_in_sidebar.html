@@ -3,7 +3,7 @@
         // Handler for .ready() called.
 
         function getHeaderOffset() {
-            return $('header').outerHeight(true) || 0;
+            return parseFloat(document.documentElement.style.getPropertyValue('--header-offset')) || $('header').outerHeight(true) || 0;
         }
 
         const $toc = $('#toc-sidebar');

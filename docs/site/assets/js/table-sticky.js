@@ -276,7 +276,7 @@ class StickyHeaderTable {
   }
 
   calcOffsets(evtType) {
-    this.TopOffset = this.pageHeader.clientHeight;
+    this.TopOffset = parseFloat(this.pageHeader.style.getPropertyValue('--sticky-header-height')) || this.pageHeader.clientHeight;
 
     if (evtType == 'default' || evtType == 'resize') {
       this.updateAdminbarHeight();

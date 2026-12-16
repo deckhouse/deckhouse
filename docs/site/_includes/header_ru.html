@@ -25,6 +25,19 @@
 <!--noindex-->
 <div class="header-container">
   <header class="header header_float header--ik-ru">
+    {%- unless site.mode == "module" %}
+    {%- assign bannerVersion = site.time | date: "%s" %}
+    <link rel="stylesheet" href="/assets/css/webinar-banner.css?v={{ bannerVersion }}">
+    <aside class="webinar-banner" aria-label="Объявление" hidden>
+      <div class="webinar-banner__inner">
+        <span class="webinar-banner__meta">Вебинар<time hidden></time></span>
+        <span class="webinar-banner__text" hidden></span>
+        <a class="webinar-banner__link" hidden>Зарегистрироваться</a>
+      </div>
+    </aside>
+    {% comment %}Restore the announcement before the navigation and page content are painted.{% endcomment %}
+    <script src="/assets/js/webinar-banner.js?v={{ bannerVersion }}"></script>
+    {%- endunless %}
     {% include {{ ikFragment }} %}
   </header>
 </div>

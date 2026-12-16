@@ -1,0 +1,191 @@
+/* On narrow screens the footer layout makes .content a scroll container.
+   Clip overflow without taking sticky positioning away from the viewport. */
+@media (max-width: 550px) {
+  .content:has(> .header-container .webinar-banner) {
+    overflow: clip visible;
+  }
+}
+
+@media (min-width: 1024px) {
+  .content:has(> .header-container > .header_product-only) .navigation__container.hidden {
+    visibility: hidden;
+  }
+}
+
+.header-container:has(.webinar-banner) {
+  top: calc(-1 * var(--webinar-height, 0px));
+  /* The untransformed wrapper must not intercept clicks below the product row. */
+  pointer-events: none;
+}
+
+.header--ik-ru:has(.webinar-banner) {
+  pointer-events: auto;
+  --header-slide-duration: 340ms;
+  transition: transform var(--header-slide-duration) cubic-bezier(.45, 0, .55, 1);
+}
+
+.header--ik-ru.header_at-top {
+  --header-slide-duration: 0ms;
+}
+
+.header_product-only {
+  transform: translateY(calc(-1 * var(--header-main-row-height)));
+}
+
+.header_product-only .ik-header__row1 {
+  visibility: hidden;
+  transition: visibility 0s var(--header-slide-duration);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .header--ik-ru:has(.webinar-banner) {
+    --header-slide-duration: 0ms;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .webinar-banner {
+    opacity: var(--webinar-opacity, 1);
+  }
+}
+
+@keyframes webinar-banner-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.webinar-banner {
+  position: relative;
+  overflow: hidden;
+  background: #000;
+  color: #fff;
+  /* The WP theme maps Onest 500 and 400 to the 400 and 300 font files. */
+  font: 400 12px/17px Onest, sans-serif;
+  transition: .15s ease;
+}
+
+.webinar-banner [hidden] {
+  display: none;
+}
+
+.webinar-banner__inner {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px 16px;
+  box-sizing: content-box;
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 12px 16px;
+}
+
+.webinar-banner--enter .webinar-banner__inner > * {
+  animation: webinar-banner-in .5s ease-out .1s backwards;
+}
+
+.webinar-banner__text {
+  order: -1;
+  grid-column: 1 / -1;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #6e7084;
+}
+
+.webinar-banner__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  color: #c8ff50;
+  font-weight: 300;
+  white-space: nowrap;
+}
+
+.webinar-banner time {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.webinar-banner time::before {
+  content: '';
+  display: inline-block;
+  width: 3px;
+  height: 3px;
+  margin-top: 1px;
+  background: currentColor;
+}
+
+.webinar-banner__link {
+  grid-column: 2;
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 4px;
+  white-space: nowrap;
+  color: #c8ff50;
+  text-decoration: none;
+  transition: color .2s ease;
+}
+
+.webinar-banner__link::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.webinar-banner__link::after {
+  content: '';
+  width: 16px;
+  height: 16px;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.33333' stroke-linejoin='round'%3E%3Cpath d='M3.33325 8H12.6666'/%3E%3Cpath d='M10 10.6667L12.6667 8M12.6667 7.99967L10.0001 5.33301' stroke-linecap='square'/%3E%3C/svg%3E") center / contain no-repeat;
+  transition: transform .2s ease, background-color .2s ease;
+}
+
+.webinar-banner__link:is(:hover, :focus-visible) {
+  color: #2be5ff;
+}
+
+.webinar-banner__link:is(:hover, :focus-visible)::after {
+  transform: translateX(4.8px);
+}
+
+@media (min-width: 728px) {
+  .webinar-banner__inner {
+    padding-inline: 32px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .webinar-banner {
+    font-size: 14px;
+    line-height: 20px;
+  }
+
+  .webinar-banner__inner {
+    display: flex;
+    align-items: baseline;
+    justify-content: center;
+    padding-inline: 60px;
+  }
+
+  .webinar-banner__text {
+    order: 0;
+    min-width: 0;
+    padding-bottom: 0;
+    border: 0;
+  }
+}
+
+@media (min-width: 1440px) {
+  .webinar-banner__inner {
+    max-width: 1568px;
+  }
+}
