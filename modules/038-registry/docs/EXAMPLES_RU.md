@@ -80,6 +80,173 @@ d8 k get registrystorage registry -o jsonpath='{.status}' | jq '{phase,fill,lead
 
 Выключение внутрикластерного кеша — то же изменение в обратную сторону, и такое же безопасное. Блобы на диске остаются нетронутыми, поэтому при повторном включении кеш пополнится уже накопленными данными, а не начнёт наполняться с нуля. Если возвращаться к кешу вы не собираетесь, [освободите занимаемое им место](faq.html#как-удалить-с-узла-оставшиеся-данные-кеша).
 
+## Установка изолированного кластера
+
+Кластер можно сразу установить изолированным: образы попадают в него из бандла через установщик, а upstream'а у
+кластера нет с самого начала. Как устроена такая установка и какие у неё ограничения, описано в разделе
+[«Установка из бандла»](/modules/registry/#установка-из-бандла).
+
+Чтобы установить изолированный кластер из бандла, выполните следующие шаги:
+
+1. Подготовьте список модулей, которые будут работать в кластере и будут добавлены в бандл вручную. [Встроенные модули](/products/kubernetes-platform/documentation/v1/glossary.html#built-in-module) Deckhouse Platform всегда входят в бандл (их добавлять в список не нужно), а [модули из источника](/products/kubernetes-platform/documentation/v1/architecture/module-development/run/#источник-модулей) скачиваются, только если их указать в списке. Но при этом если ни один модуль из источника не указан в списке, при выполнении команды `d8 mirror pull` будут скачаны все модули из источника: для редакции Ultimate/EE 1.78, например, это 77 модулей и около 75 ГБ, из них 40 % — модули, которые в типовом кластере не включаются (`ai-*`, `code`, `sds-*`, `managed-*`). Весь бандл проходит через SSH-соединение установщика с первым master-узлом и размещается на его диске, поэтому лишние модули увеличивают время установки и занимают место на диске.
+
+   Включите в список:
+
+   - модуль облачного провайдера (если изолированный кластер устанавливается в облаке);
+   - модули из источника, которые вам необходимы;
+   - модули из `requirements.modules` всех выше перечисленных модулей: `d8 mirror pull` зависимости не добавляет.
+
+   Наборы модулей и зависимости модуля записаны в его `module.yaml` (`accessibility.editions.<редакция>.enabledInBundles`,
+   а если ключа редакции нет — `accessibility.editions._default.enabledInBundles`; `requirements.modules`). Для получения этой информации используйте команды:
+
+   Получить список модулей, доступных для определенной редакции:
+
+   ```bash
+   crane ls registry.deckhouse.ru/deckhouse/<EDITION>/modules
+   ```
+
+   Посмотреть файл `module.yaml` для конкретного модуля:
+
+   ```bash
+   crane export registry.deckhouse.ru/deckhouse/<EDITION>/modules/<MODULE_NAME>/release:<CHANNEL> - \
+     | tar -xO module.yaml
+   ```
+
+   Пример фрагмента `module.yaml` с зависимостями от других модулей:
+
+   ```yaml
+   requirements:
+     deckhouse: ">= 1.68"
+     kubernetes: ">= 1.29"
+     bootstrapped: true
+     modules:
+       cert-manager: ">= 0.0.0"
+   ```
+
+   Модули, которые понадобятся позже, загрузите в кластер командой `d8 mirror push`, как описано в разделе
+   [«Механика обновления модулей из источника»](/products/kubernetes-platform/documentation/v1/guides/airgapped-update.html#механика-обновления-модулей-из-источника).
+
+1. На машине с доступом в интернет скачайте бандл той версии и редакции Deckhouse Platform, которую будете устанавливать. Все модули из списка, подготовленного на предыдущем шаге, перечислите с помощью флагов `--include-module`:
+
+   ```bash
+   d8 mirror pull --source registry.deckhouse.ru/deckhouse/<EDITION> --license <LICENSE_KEY> \
+     --deckhouse-tag <VERSION> --no-security-db \
+     --include-module <MODULE_NAME> --include-module <MODULE_NAME> ./d8-bundle
+   ```
+
+   Если указан флаг `--no-security-db`, базы сканера уязвимостей не скачиваются: они нужны, только если в кластере будет включён модуль `operator-trivy`.
+
+1. Посчитайте число уникальных дайджестов в бандле — это значение для
+   [`storage.source.expectedDigests`](configuration.html#parameters-storage-source-expecteddigests):
+
+   ```bash
+   for t in ./d8-bundle/*.tar; do tar -xOf "$t" --wildcards '*index.json'; done \
+     | jq -r '.manifests[]?.digest' | sort -u > bundle-digests
+   wc -l < bundle-digests
+   ```
+
+   Считайте по всем архивам бандла. В `platform.tar` файл `index.json` лежит в корне, а в архивах модулей — в
+   подкаталогах, поэтому подсчёт только по `platform.tar` даст заниженное значение.
+
+   Затем проверьте, что бандл и установщик из одной сборки. Установщик запрашивает из бандла образы по
+   дайджестам, записанным в него при сборке, и все они должны быть в бандле:
+
+   ```bash
+   docker run --rm --entrypoint cat registry.deckhouse.ru/deckhouse/<EDITION>/install:<VERSION> \
+     /deckhouse/candi/images_digests.json \
+     | jq -r '.. | strings | select(startswith("sha256:"))' | sort -u > installer-digests
+   comm -23 installer-digests bundle-digests | wc -l
+   ```
+
+   Команда должна вывести `0`. Иначе бандл и установщик разных версий или редакций. Если использовать бандл и установщик разных версий или редакций, в облачном кластере установка
+   остановится в самом начале с ошибкой `manifest descriptor ... not found`, а в статическом — после настройки
+   первого узла, когда под `deckhouse` останется в `ImagePullBackOff` с ошибкой `not found` для образа
+   `registry.d8-system.svc:5001/system/deckhouse@sha256:...`.
+
+1. Перенесите бандл на машину внутри периметра, с которой будете запускать установщик. Установщик раздаёт бандл
+   с этой машины, а первый master-узел получает его через обратный SSH-туннель, то есть весь бандл проходит через
+   SSH-соединение с узлом. Выбирайте машину в одной сети с узлами: на медленном или нестабильном канале установка
+   затягивается или прерывается. Для облачного кластера с этой машины и из кластера должен быть доступен API облака.
+
+1. Подготовьте конфигурацию установки:
+
+   - В InitConfiguration не указывайте хранилище образов контейнеров (`imagesRepo` и `registryDockerCfg`).
+   - Добавьте ModuleConfig `registry` с кешем, описанием бандла и без `primary.upstream`:
+
+     ```yaml
+     apiVersion: deckhouse.io/v1alpha1
+     kind: ModuleConfig
+     metadata:
+       name: registry
+     spec:
+       enabled: true
+       version: 1
+       settings:
+         mode: Managed
+         storage:
+           cache: true
+           size: 40Gi # Не меньше размера бандла.
+           source:
+             bundleRef: d8-mirror-bundle
+             expectedDigests: 860 # Число из шага 3.
+     ```
+
+   - Рассчитайте диск master-узлов. Во время установки [`storage.size`](configuration.html#parameters-storage-size)
+     не применяется: установщик загружает весь бандл в каталог `/opt/deckhouse/registry` на первом master-узле,
+     а ограничивает запись только резерв — 20 % файловой системы (не больше 60 ГиБ), которые остаются свободными. Кеш продолжает
+     работать с этими данными, а остальные master-узлы получают копию набора образов. На корневом диске каждого
+     master-узла должны поместиться бандл, система с образами контейнеров и резерв. Например, для бандла 18 ГБ
+     хватает диска 60 ГиБ и `storage.size: 40Gi`.
+   - Подготовьте путь для обновлений. Новые образы попадают в изолированный кластер только через `d8 mirror push`
+     через эндпоинт публикации. Чтобы он появился, задайте
+     [`publicDomainTemplate`](/products/kubernetes-platform/documentation/v1/reference/api/global.html#parameters-modules-publicdomaintemplate),
+     не выключайте модуль `cert-manager` и добавьте в конфигурацию установки
+     [IngressNginxController](/modules/ingress-nginx/cr.html#ingressnginxcontroller). Подробнее — в разделе
+     [«Изолированные кластеры»](/modules/registry/#изолированные-кластеры).
+
+1. Запустите установщик той же версии и редакции, что и бандл, и передайте ему каталог бандла в флаге
+   `--img-bundle-path`. Если установщик работает в контейнере, смонтируйте каталог бандла в контейнер.
+
+   ```bash
+   dhctl bootstrap \
+     --ssh-user=<SSH_USER> --ssh-agent-private-keys=/tmp/.ssh/<SSH_PRIVATE_KEY_FILE> \
+     --config=/config.yml \
+     --img-bundle-path=/d8-bundle
+   ```
+
+1. После установки проверьте, что кеш готов, а upstream'а у кластера нет:
+
+   ```bash
+   d8 k get registrystorage registry -o jsonpath='{.status}' | jq '{phase,fill,leader}'
+   d8 k get registryconfig registry -o jsonpath='{.status.effectiveUpstream}'
+   ```
+
+   `phase` должен быть `Ready`, а `effectiveUpstream` — пустым. `fill.total` равен `expectedDigests`, то есть
+   числу образов во всём бандле, а `fill.filled` — числу образов из набора, нужного кластеру, которые хранит
+   лидер. Поэтому при `Ready` `filled` меньше `total`.
+
+   Затем найдите поды, которые не смогли загрузить образ:
+
+   ```bash
+   d8 k get pods -A | grep -E 'ErrImagePull|ImagePullBackOff'
+   ```
+
+   Такой под означает, что образа его модуля нет в бандле. Скачайте бандл с этим модулем
+   (`d8 mirror pull --include-module <MODULE_NAME>`) и загрузите его в кластер командой `d8 mirror push`, как
+   описано в разделе [«Переход в air-gap»](#переход-в-air-gap).
+
+   Сразу после установки часть модулей может работать не на последних версиях своего канала обновлений, а их
+   минорные обновления — ждать подтверждения: релизы в статусе `Pending` с сообщением об аннотации
+   `modules.deckhouse.io/approved`. С изолированностью кластера это не связано.
+
+   ```bash
+   d8 k get modulereleases | grep Pending
+   ```
+
+Для `dhctl converge`, изменения числа master-узлов и `dhctl destroy` в изолированном кластере установщику не нужен
+доступ к хранилищу образов: недостающие образы он получает из хранилища кластера через SSH-соединение с master-узлом.
+Используйте установщик той же версии DP, что работает в кластере.
+
 ## Переход в air-gap
 
 У изолированного кластера нет upstream'а (не указан в параметре [`primary.upstream`](configuration.html#parameters-primary-upstream)). Кеш для такого кластера — единственный источник образов, а путь внутрь — `d8 mirror push`. Поскольку полнота кеша должна быть проверяемой, прежде чем можно будет доверять только ему, в [`storage.source`](configuration.html#parameters-storage-source) необходимо описать ожидаемый набор образов.
