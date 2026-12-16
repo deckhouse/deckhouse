@@ -42,6 +42,18 @@ type grantWebhookResource struct {
 	resource string
 }
 
+type grantRegistration struct {
+	Name        string
+	Enforcement string
+}
+
+type grantReference struct {
+	Name       string
+	Definition string
+	APIGroups  []string
+	Resources  []string
+}
+
 var volumeClaimTemplateReferences = map[string]struct{}{
 	"storageclasses-statefulset-claims":            {},
 	"storageclasses-statefulset-claims-annotation": {},
@@ -53,9 +65,9 @@ var volumeClaimTemplateReferences = map[string]struct{}{
 	"storageclasses-batch-ephemeral-annotation":    {},
 }
 
-func isVolumeClaimTemplateReference(ref *unstructured.Unstructured, definition string) bool {
-	_, ok := volumeClaimTemplateReferences[ref.GetName()]
-	return ok && definition == "storageclasses"
+func (ref grantReference) isVolumeClaimTemplateReference() bool {
+	_, ok := volumeClaimTemplateReferences[ref.Name]
+	return ok && ref.Definition == "storageclasses"
 }
 
 // The rules are values, not objects: Helm renders both webhook configurations, so they are part
@@ -86,14 +98,22 @@ func discoverGrantWebhookRules(_ context.Context, input *go_hook.HookInput) erro
 	return nil
 }
 
-// filterRegistrations is the snapshot filter for GrantableClusterResourceDefinition objects.
+// Only fields used to build webhook rules should trigger a new hook run.
 func filterRegistrations(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
-	return obj, nil
+	enforcement, _, _ := unstructured.NestedString(obj.Object, "spec", "enforcement")
+	return grantRegistration{Name: obj.GetName(), Enforcement: enforcement}, nil
 }
 
-// filterReferences is the snapshot filter for GrantableClusterResourceReference objects.
 func filterReferences(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
-	return obj, nil
+	definition, _, _ := unstructured.NestedString(obj.Object, "spec", "grantableClusterResourceName")
+	groups, _, _ := unstructured.NestedFieldNoCopy(obj.Object, "spec", "rule", "apiGroups")
+	resources, _, _ := unstructured.NestedFieldNoCopy(obj.Object, "spec", "rule", "resources")
+	return grantReference{
+		Name:       obj.GetName(),
+		Definition: definition,
+		APIGroups:  toStringSlice(groups),
+		Resources:  toStringSlice(resources),
+	}, nil
 }
 
 // grantableWebhookRules derives the admission webhook rules from the registered
@@ -105,31 +125,26 @@ func grantableWebhookRules(input *go_hook.HookInput) []grantWebhookRule {
 	// Enforcement mode by definition name; absent ⇒ the reference is dangling and intercepts nothing.
 	enforcement := make(map[string]string)
 	for _, snap := range input.Snapshots.Get("registrations") {
-		def := &unstructured.Unstructured{}
-		if err := snap.UnmarshalTo(def); err != nil {
+		var def grantRegistration
+		if err := snap.UnmarshalTo(&def); err != nil {
 			continue
 		}
-		e, _, _ := unstructured.NestedString(def.Object, "spec", "enforcement")
-		enforcement[def.GetName()] = e
+		enforcement[def.Name] = def.Enforcement
 	}
 
 	templatesOnly := make(map[grantWebhookResource]bool)
 
 	for _, snap := range input.Snapshots.Get("references") {
-		ref := &unstructured.Unstructured{}
-		if err := snap.UnmarshalTo(ref); err != nil {
+		var ref grantReference
+		if err := snap.UnmarshalTo(&ref); err != nil {
 			continue
 		}
-		defName, _, _ := unstructured.NestedString(ref.Object, "spec", "grantableClusterResourceName")
 		// Skip dangling references and those pointing at External-enforcement definitions.
-		if e, ok := enforcement[defName]; !ok || e == "External" {
+		if e, ok := enforcement[ref.Definition]; !ok || e == "External" {
 			continue
 		}
-		rule, found, _ := unstructured.NestedMap(ref.Object, "spec", "rule")
-		if !found {
-			continue
-		}
-		for _, g := range toStringSlice(rule["apiGroups"]) {
+		templateOnly := ref.isVolumeClaimTemplateReference()
+		for _, g := range ref.APIGroups {
 			if g == "*" {
 				// The CRD refuses "*" in apiGroups now (a wildcard would silently intercept
 				// nothing, see the schema description). This stays as the safety net for an
@@ -137,10 +152,10 @@ func grantableWebhookRules(input *go_hook.HookInput) []grantWebhookRule {
 				// rules rather than turned into a catch-all on every namespaced object.
 				continue
 			}
-			for _, res := range toStringSlice(rule["resources"]) {
+			for _, res := range ref.Resources {
 				key := grantWebhookResource{group: g, resource: res}
 				only, seen := templatesOnly[key]
-				templatesOnly[key] = (!seen || only) && isVolumeClaimTemplateReference(ref, defName)
+				templatesOnly[key] = (!seen || only) && templateOnly
 			}
 		}
 	}

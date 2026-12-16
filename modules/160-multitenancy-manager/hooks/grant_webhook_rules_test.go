@@ -20,15 +20,72 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"testing"
 
+	"github.com/flant/addon-operator/pkg/module_manager/go_hook"
+	"github.com/flant/shell-operator/pkg/utils/json"
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
+	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chartutil"
 	helmengine "helm.sh/helm/v3/pkg/engine"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	. "github.com/deckhouse/deckhouse/testing/hooks"
 )
+
+func TestGrantWebhookFilters(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		filter  go_hook.FilterFunc
+		path    []string
+		value   any
+		changed bool
+	}{
+		{"definition version", filterRegistrations, []string{"metadata", "resourceVersion"}, "2", false},
+		{"availability", filterRegistrations, []string{"spec", "defaultAvailability"}, "All", false},
+		{"definition name", filterRegistrations, []string{"metadata", "name"}, "clusterroles", true},
+		{"enforcement", filterRegistrations, []string{"spec", "enforcement"}, "External", true},
+		{"reference version", filterReferences, []string{"metadata", "resourceVersion"}, "2", false},
+		{"API versions", filterReferences, []string{"spec", "rule", "apiVersions"}, []any{"v2"}, false},
+		{"reference name", filterReferences, []string{"metadata", "name"}, "storageclasses-pod-ephemeral", true},
+		{"target", filterReferences, []string{"spec", "grantableClusterResourceName"}, "clusterroles", true},
+		{"API groups", filterReferences, []string{"spec", "rule", "apiGroups"}, []any{"apps"}, true},
+		{"resources", filterReferences, []string{"spec", "rule", "resources"}, []any{"deployments"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			obj := &unstructured.Unstructured{Object: map[string]any{
+				"metadata": map[string]any{"name": "storageclasses", "resourceVersion": "1"},
+				"spec": map[string]any{
+					"enforcement":                  "Managed",
+					"grantableClusterResourceName": "storageclasses",
+					"rule": map[string]any{
+						"apiGroups":   []any{""},
+						"apiVersions": []any{"v1"},
+						"resources":   []any{"pods"},
+					},
+				},
+			}}
+			// Compare the bytes shell-operator uses to decide whether to enqueue the hook.
+			filteredJSON := func() []byte {
+				t.Helper()
+				result, err := tc.filter(obj)
+				require.NoError(t, err)
+				data, err := json.Marshal(result)
+				require.NoError(t, err)
+				return data
+			}
+			before := filteredJSON()
+			require.NoError(t, unstructured.SetNestedField(obj.Object, tc.value, tc.path...))
+			if tc.changed {
+				require.NotEqual(t, before, filteredJSON())
+			} else {
+				require.Equal(t, before, filteredJSON())
+			}
+		})
+	}
+}
 
 var _ = Describe("Modules :: multitenancy-manager :: hooks :: grant_webhook_rules ::", func() {
 	const initValues = `
