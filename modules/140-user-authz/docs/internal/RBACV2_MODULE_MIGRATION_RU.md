@@ -266,8 +266,10 @@ Helm-релиза не могут владеть одним объектом, п
    Этот лейбл повесьте на каждую capability, которую она собирает, во всех модулях, где такие есть. Старое
    имя оставьте алиасом в `templates/rbacv2-compat/`, как это делает user-authz: пустая ClusterRole, у
    которой `aggregationRule` повторяет селектор новой роли, с лейблом `rbac.deckhouse.io/deprecated: "true"`
-   и аннотацией `rbac.deckhouse.io/deprecated-replaced-by`. Привязка к алиасу вызывает алерт
-   `D8UserAuthzDeprecatedRBACv2ModuleRoleInUse` и релиз Deckhouse не держит. Аннотация обязательна:
+   и аннотацией `rbac.deckhouse.io/deprecated-replaced-by`. Требование `deprecatedRBACv2BindingsCount` не учитывает привязки к этому алиасу.
+   Если привязкой управляет модуль, алерт `D8UserAuthzModuleBindingDeprecatedRBACv2Role` указывает его имя.
+   Обновите модуль, который управляет привязкой. Он может отменить внесённые вручную изменения привязки.
+   Если управляющий модуль не определён, алерт `D8UserAuthzDeprecatedRBACv2ModuleRoleInUse` показывает новое имя роли. Аннотация обязательна:
    алиас без неё игнорируется с предупреждением в логе. Так же работает и следующее переименование роли
    `d8:<модуль>:<имя>`: у алиаса может быть любое имя `d8:`, кроме семейств ролей самой платформы
    (`d8:system:`, `d8:subsystem:`, `d8:namespace:`, `d8:project:`, `d8:custom:`, `d8:dict`).

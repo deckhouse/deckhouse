@@ -346,8 +346,10 @@ clusters below 1.78.
    the label put on every capability it collects, in every module that ships one. Keep the old name
    as an alias in `templates/rbacv2-compat/`, the way user-authz keeps its own: an empty ClusterRole whose
    `aggregationRule` repeats the new role's selector, with the `rbac.deckhouse.io/deprecated: "true"` label
-   and the `rbac.deckhouse.io/deprecated-replaced-by` annotation. A binding to the alias raises
-   `D8UserAuthzDeprecatedRBACv2ModuleRoleInUse` and does not hold a Deckhouse release. The annotation
+   and the `rbac.deckhouse.io/deprecated-replaced-by` annotation. The `deprecatedRBACv2BindingsCount` release requirement excludes bindings to this alias.
+   If a module manages the binding, `D8UserAuthzModuleBindingDeprecatedRBACv2Role` identifies it.
+   Update the module that manages the binding. It can undo manual changes to the binding.
+   If no managing module is identified, `D8UserAuthzDeprecatedRBACv2ModuleRoleInUse` shows the new role name. The annotation
    is required: an alias without it is ignored with a warning in the log. The same works for a later
    rename of a `d8:<module>:<name>` role: the alias may carry any `d8:` name except the platform's own
    role families (`d8:system:`, `d8:subsystem:`, `d8:namespace:`, `d8:project:`, `d8:custom:`, `d8:dict`).

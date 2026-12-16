@@ -7263,6 +7263,21 @@ alerts:
         ClusterRole {{ $labels.name }} carries the use labels of the previous scheme, and the namespace and project roles do not collect it.
       severity: "7"
       markupFormat: markdown
+    - name: D8UserAuthzModuleBindingDeprecatedRBACv2Role
+      sourceFile: modules/140-user-authz/monitoring/prometheus-rules/deprecated-rbacv2-roles.yaml
+      moduleUrl: 140-user-authz
+      module: user-authz
+      edition: ce
+      description: |-
+        The `{{ $labels.binding_module }}` module manages the {{ $labels.binding_kind }} `{{ $labels.binding_name }}`{{ if $labels.namespace }} in namespace `{{ $labels.namespace }}`{{ end }}. This binding references the ClusterRole `{{ $labels.role_name }}`.
+
+        {{ if eq $labels.aliased "false" }}The ClusterRole does not exist, so this binding grants no permissions.{{ else if eq $labels.aliased "true" }}The binding still works through a compatibility alias provided by Deckhouse.{{ else }}The binding still works through a module alias for `{{ $labels.replaced_by }}`.{{ end }}
+
+        Update `{{ $labels.binding_module }}` to a version that references an available role. If no such version is available, contact the module maintainer. The module can overwrite manual changes to the binding.
+      summary: |
+        The {{ $labels.binding_module }} module references a deprecated or missing RBACv2 role.
+      severity: undefined
+      markupFormat: markdown
     - name: D8UserAuthzPermissionBrowserUnavailable
       sourceFile: modules/140-user-authz/monitoring/prometheus-rules/permission-browser-apiserver.tpl
       moduleUrl: 140-user-authz
