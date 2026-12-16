@@ -46,7 +46,8 @@ type TaskCalculator struct {
 
 	log *log.Logger
 
-	releaseChannel string
+	releaseChannel         string
+	canRecoverFirstInstall func(context.Context, []v1alpha1.Release) (bool, error)
 }
 
 func NewDeckhouseReleaseTaskCalculator(k8sclient client.Client, logger *log.Logger, releaseChannel string) *TaskCalculator {
@@ -57,12 +58,15 @@ func NewDeckhouseReleaseTaskCalculator(k8sclient client.Client, logger *log.Logg
 		releaseChannel: releaseChannel,
 	}
 }
-func NewModuleReleaseTaskCalculator(k8sclient client.Client, releaseChannel string, logger *log.Logger) *TaskCalculator {
+func NewModuleReleaseTaskCalculator(k8sclient client.Client, releaseChannel string, logger *log.Logger,
+	canRecoverFirstInstall func(context.Context, []v1alpha1.Release) (bool, error),
+) *TaskCalculator {
 	return &TaskCalculator{
-		k8sclient:      k8sclient,
-		listFunc:       listModuleReleases,
-		log:            logger,
-		releaseChannel: releaseChannel,
+		k8sclient:              k8sclient,
+		listFunc:               listModuleReleases,
+		log:                    logger,
+		releaseChannel:         releaseChannel,
+		canRecoverFirstInstall: canRecoverFirstInstall,
 	}
 }
 
@@ -92,11 +96,12 @@ type Task struct {
 	TaskType TaskType
 	Message  string
 
-	IsMajor  bool
-	IsFromTo bool
-	IsPatch  bool
-	IsSingle bool
-	IsLatest bool
+	IsMajor        bool
+	IsFromTo       bool
+	IsPatch        bool
+	IsSingle       bool
+	IsLatest       bool
+	IsFirstInstall bool
 
 	DeployedReleaseInfo *ReleaseInfo
 	QueueDepth          *ReleaseQueueDepthDelta
@@ -527,6 +532,21 @@ func (p *TaskCalculator) CalculatePendingReleaseTask(ctx context.Context, releas
 				// it must await if previous release has Pending state (unless it's forced)
 				// truncate all not deployed phase releases
 				if prevRelease.GetPhase() == v1alpha1.DeckhouseReleasePhasePending && !prevRelease.GetForce() {
+					if p.canRecoverFirstInstall != nil && deployedReleaseInfo == nil && forcedReleaseInfo == nil {
+						recoverable, err := p.canRecoverFirstInstall(ctx, releases)
+						if err != nil {
+							return nil, fmt.Errorf("check first module installation: %w", err)
+						}
+						if recoverable {
+							return &Task{
+								TaskType:       Process,
+								IsLatest:       isLatestRelease,
+								IsFirstInstall: true,
+								QueueDepth:     queueDepthDelta,
+							}, nil
+						}
+					}
+
 					msg := prevRelease.GetMessage()
 					if !strings.Contains(msg, "awaiting") {
 						msg = fmt.Sprintf("awaiting for v%s release to be deployed", prevRelease.GetVersion().String())

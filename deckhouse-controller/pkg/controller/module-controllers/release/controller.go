@@ -35,6 +35,7 @@ import (
 	addonmodules "github.com/flant/addon-operator/pkg/module_manager/models/modules"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -53,6 +54,7 @@ import (
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha2"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/ctrlutils"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/module-controllers/downloader"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/module-controllers/utils"
 	moduletypes "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/moduleloader/types"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/helpers"
@@ -869,7 +871,11 @@ func (r *reconciler) handlePendingRelease(ctx context.Context, release *v1alpha1
 		return res, err
 	}
 
-	taskCalculator := releaseUpdater.NewModuleReleaseTaskCalculator(r.client, policy.Spec.ReleaseChannel, logger)
+	taskCalculator := releaseUpdater.NewModuleReleaseTaskCalculator(r.client, policy.Spec.ReleaseChannel, logger,
+		func(ctx context.Context, releases []v1alpha1.Release) (bool, error) {
+			return r.canRecoverFirstInstall(ctx, release, releases, policy)
+		},
+	)
 
 	task, err := taskCalculator.CalculatePendingReleaseTask(ctx, release)
 	if err != nil {
@@ -927,7 +933,7 @@ func (r *reconciler) handlePendingRelease(ctx context.Context, release *v1alpha1
 		return ctrl.Result{RequeueAfter: defaultCheckInterval}, nil
 	}
 
-	if !task.IsSingle && !task.IsPatch && !r.isModuleReady(ctx, release.GetModuleName()) {
+	if !task.IsSingle && !task.IsFirstInstall && !task.IsPatch && !r.isModuleReady(ctx, release.GetModuleName()) {
 		logger.Debug("module is not ready, waiting")
 
 		// the release is not processed until the module is ready, so it must not have the metric
@@ -1048,6 +1054,73 @@ func (r *reconciler) handlePendingRelease(ctx context.Context, release *v1alpha1
 	logger.Debug("module release deployed")
 
 	return ctrl.Result{RequeueAfter: defaultCheckInterval}, nil
+}
+
+// canRecoverFirstInstall lets the channel's target proceed while older releases are blocked by
+// the running Deckhouse version. A compatible pending release or evidence of an earlier install
+// keeps the normal queue order. The target still goes through its own requirement and apply checks.
+func (r *reconciler) canRecoverFirstInstall(ctx context.Context, target *v1alpha1.ModuleRelease, releases []v1alpha1.Release, policy *v1alpha2.ModuleUpdatePolicy) (bool, error) {
+	if target.GetDryRun() || target.GetTriggeredByDryRun() || r.installer.IsEmbeddedPresent(target.GetModuleName()) {
+		return false, nil
+	}
+
+	for _, release := range releases {
+		if release.GetName() == target.Name {
+			continue
+		}
+
+		other := release.(*v1alpha1.ModuleRelease)
+		if other.Labels[v1alpha1.ModuleReleaseLabelStatus] == v1alpha1.ModuleReleaseLabelDeployed ||
+			controllerutil.ContainsFinalizer(other, v1alpha1.ModuleReleaseFinalizerExistOnFs) {
+			return false, nil
+		}
+
+		switch other.GetPhase() {
+		case v1alpha1.ModuleReleasePhaseDeployed, v1alpha1.ModuleReleasePhaseSuperseded:
+			return false, nil
+		case v1alpha1.ModuleReleasePhasePending, "":
+			constraint := other.GetRequirements()[v1alpha1.DeckhouseRequirementFieldName]
+			if constraint == "" || r.exts.GetDeckhouseVersion().ValidateRelease(other.Name, constraint) == nil {
+				return false, nil
+			}
+		}
+	}
+
+	module := new(v1alpha1.Module)
+	if err := r.client.Get(ctx, client.ObjectKey{Name: target.GetModuleName()}, module); err != nil {
+		return false, client.IgnoreNotFound(err)
+	}
+	if module.Properties.Source != target.GetModuleSource() || module.Properties.UpdatePolicy != policy.Name ||
+		module.Status.Phase == v1alpha1.ModulePhaseReady || module.IsCondition(v1alpha1.ModuleConditionEnabledByModuleManager, corev1.ConditionTrue) {
+		return false, nil
+	}
+
+	source := new(v1alpha1.ModuleSource)
+	if err := r.client.Get(ctx, client.ObjectKey{Name: target.GetModuleSource()}, source); err != nil {
+		return false, client.IgnoreNotFound(err)
+	}
+	if !source.DeletionTimestamp.IsZero() {
+		return false, nil
+	}
+	for _, available := range source.Status.AvailableModules {
+		if available.Name != target.GetModuleName() || available.Policy != policy.Name ||
+			available.Version != target.GetModuleVersion() || available.Checksum == "" || available.Overridden {
+			continue
+		}
+
+		// The source status can still describe a previous channel. Check the digest of the
+		// current tag before letting the target leave the queue.
+		opts := utils.GenerateRegistryOptionsFromModuleSource(source, utils.GetClusterUUID(ctx, r.client), r.log)
+		reader := downloader.NewModuleDownloader(r.dependencyContainer, r.downloadedModulesDir, source, r.log, opts)
+		checksum, err := reader.GetReleaseChannelChecksum(ctx, target.GetModuleName(), policy.Spec.ReleaseChannel)
+		if err != nil {
+			return false, fmt.Errorf("verify the target of module release channel %q: %w", policy.Spec.ReleaseChannel, err)
+		}
+
+		return checksum == available.Checksum, nil
+	}
+
+	return false, nil
 }
 
 func (r *reconciler) getUpdatePolicy(ctx context.Context, name string) (*v1alpha2.ModuleUpdatePolicy, error) {
