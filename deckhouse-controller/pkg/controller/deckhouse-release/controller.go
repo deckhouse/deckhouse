@@ -353,6 +353,8 @@ func (r *deckhouseReleaseReconciler) patchSuspendAnnotation(ctx context.Context,
 		return fmt.Errorf("patch suspend phase: %w", err)
 	}
 
+	r.metricsUpdater.PurgeReleaseMetric(dr.GetName())
+
 	delete(dr.Annotations, v1alpha1.DeckhouseReleaseAnnotationSuspended)
 
 	err = r.client.Patch(ctx, dr, patch)
