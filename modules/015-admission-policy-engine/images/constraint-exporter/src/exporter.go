@@ -17,6 +17,7 @@ limitations under the License.
 package main
 
 import (
+	"context"
 	"log/slog"
 	"sync"
 	"time"
@@ -38,6 +39,7 @@ type Exporter struct {
 
 	metricsMu sync.RWMutex
 	metrics   []prometheus.Metric
+	pssOwners gatekeeper.SystemPSSOwnerExporter
 }
 
 func NewExporter() *Exporter {
@@ -84,6 +86,7 @@ func (e *Exporter) Describe(ch chan<- *prometheus.Desc) {
 	ch <- gatekeeper.ConstraintViolation
 	ch <- gatekeeper.ConstraintInformation
 	ch <- gatekeeper.ConstraintViolationsTruncated
+	ch <- gatekeeper.SystemPSSViolationOwner
 }
 
 func (e *Exporter) Collect(ch chan<- prometheus.Metric) {
@@ -164,6 +167,8 @@ func (e *Exporter) fetchConstraints(clientGVR controllerClient.Client) ([]gateke
 
 	truncatedMetrics := gatekeeper.ExportViolationsTruncated(constraints)
 	allMetrics = append(allMetrics, truncatedMetrics...)
+
+	allMetrics = append(allMetrics, e.pssOwners.Export(context.Background(), clientGVR, constraints)...)
 
 	e.metricsMu.Lock()
 	e.metrics = allMetrics

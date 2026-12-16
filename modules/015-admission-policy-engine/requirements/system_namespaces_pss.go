@@ -59,12 +59,12 @@ func checkSystemNamespacesPSS(required string, getter requirements.ValueGetter) 
 	if required != "true" {
 		return false, fmt.Errorf("invalid %s requirement value %q", SystemNamespacesPSSKey, required)
 	}
-	// Only installations crossing into 1.79 need the migration check. A new
+	// Only installations crossing into 1.80 need the migration check. A new
 	// violation after that transition must not block a repair release.
 	rawVersion, _ := getter.Get("global.deckhouseVersion")
 	if installed, ok := rawVersion.(string); ok {
 		v, err := semver.StrictNewVersion(strings.TrimPrefix(installed, "v"))
-		if err == nil && (v.Major() > 1 || v.Major() == 1 && v.Minor() >= 79) {
+		if err == nil && (v.Major() > 1 || v.Major() == 1 && v.Minor() >= 80) {
 			return true, nil
 		}
 	}

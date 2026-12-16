@@ -1,0 +1,36 @@
+rule_files:
+  - rules.yaml
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'deckhouse_build_info{version="v1.79.0"}'
+        values: '1+0x11'
+      # Controller validation is disabled. Only Pods are visible to the audit.
+      - series: 'd8_gatekeeper_exporter_system_pss_violation_owner{owner_type="workload",violating_namespace="d8-test",violating_kind="Pod",violating_name="app-a"}'
+        values: '1+0x4 stale'
+      - series: 'd8_gatekeeper_exporter_system_pss_violation_owner{owner_type="workload",violating_namespace="d8-test",violating_kind="Pod",violating_name="app-b"}'
+        values: '_x5 1+0x4 stale'
+      - series: 'd8_gatekeeper_exporter_system_pss_violation_owner{owner_type="workload",violating_namespace="d8-test",violating_kind="Pod",violating_name="app-c"}'
+        values: '_x10 1 stale'
+      - series: 'd8_gatekeeper_exporter_system_pss_violation_owner{owner_type="workload",violating_namespace="d8-test",violating_kind="Deployment",violating_name="other"}'
+        values: '_x8 1+0x2 stale'
+      - series: 'd8_gatekeeper_exporter_system_pss_violation_owner{owner_type="module",module_origin="external",module="first"}'
+        values: '1+0x10 stale'
+      - series: 'd8_gatekeeper_exporter_system_pss_violation_owner{owner_type="module",module_origin="external",module="second"}'
+        values: '_x5 1+0x5 stale'
+    promql_expr_test:
+      - eval_time: 9m
+        expr: ALERTS{alertstate="firing"}
+        exp_samples: []
+      - eval_time: 10m
+        expr: ALERTS
+        exp_samples:
+          - labels: 'ALERTS{alertname="D8SystemNamespaceRestrictedWorkloadMigrationRequired",alertstate="firing",d8_component="gatekeeper",d8_module="admission-policy-engine",severity_level="5"}'
+            value: 1
+          - labels: 'ALERTS{alertname="D8SystemNamespaceRestrictedModuleUpdateRequired",alertstate="firing",d8_component="gatekeeper",d8_module="admission-policy-engine",severity_level="5"}'
+            value: 1
+      - eval_time: 11m
+        expr: ALERTS
+        exp_samples: []

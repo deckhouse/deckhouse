@@ -64,7 +64,7 @@ func TestSystemNamespacesPSSRequirement(t *testing.T) {
 }
 
 func TestMigrationOnlyOnUpgrade(t *testing.T) {
-	for version, want := range map[string]bool{"v1.78.5": false, "unknown": false, "": false, "v1.79.0": true, "1.79.3": true, "v1.80.0": true} {
+	for version, want := range map[string]bool{"v1.78.5": false, "unknown": false, "": false, "v1.79.0": false, "1.79.3": false, "v1.80.0": true} {
 		t.Run(version, func(t *testing.T) {
 			passed, err := checkSystemNamespacesPSS("true", auditValueGetter{version: version})
 			if passed != want || (err == nil) != want {
