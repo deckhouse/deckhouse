@@ -19,9 +19,9 @@ tests:
         values: '1x6'
     promql_expr_test:
       - eval_time: 1m30s
-        expr: count by (alertname, name) (ALERTS{alertname=~"ModuleReleaseIsOutdated|ModuleReleaseIsBlockedByRequirements|D8ModuleOutdatedByMajorVersion", alertstate="firing"})
+        expr: count by (alertname, name) (ALERTS{alertname=~"ModuleReleaseIsWaitingManualApproval|ModuleReleaseIsBlockedByRequirements|D8ModuleOutdatedByMajorVersion", alertstate="firing"})
         exp_samples:
-          - labels: '{alertname="ModuleReleaseIsOutdated"}'
+          - labels: '{alertname="ModuleReleaseIsWaitingManualApproval"}'
             value: 1
           - labels: '{alertname="ModuleReleaseIsBlockedByRequirements", name="nginx-v2.0.0"}'
             value: 1
@@ -70,9 +70,9 @@ tests:
     promql_expr_test:
       # The failed scrape.
       - eval_time: 1m30s
-        expr: count by (alertname, name) (ALERTS{alertname=~"ModuleReleaseIsOutdated|ModuleReleaseIsBlockedByRequirements|D8ModuleOutdatedByMajorVersion", alertstate="firing"})
+        expr: count by (alertname, name) (ALERTS{alertname=~"ModuleReleaseIsWaitingManualApproval|ModuleReleaseIsBlockedByRequirements|D8ModuleOutdatedByMajorVersion", alertstate="firing"})
         exp_samples: &firing
-          - labels: '{alertname="ModuleReleaseIsOutdated"}'
+          - labels: '{alertname="ModuleReleaseIsWaitingManualApproval"}'
             value: 1
           - labels: '{alertname="ModuleReleaseIsBlockedByRequirements", name="upmeter-v2.0.0"}'
             value: 1
@@ -80,11 +80,30 @@ tests:
             value: 1
       # Both pods have series within the window.
       - eval_time: 2m30s
-        expr: count by (alertname, name) (ALERTS{alertname=~"ModuleReleaseIsOutdated|ModuleReleaseIsBlockedByRequirements|D8ModuleOutdatedByMajorVersion", alertstate="firing"})
+        expr: count by (alertname, name) (ALERTS{alertname=~"ModuleReleaseIsWaitingManualApproval|ModuleReleaseIsBlockedByRequirements|D8ModuleOutdatedByMajorVersion", alertstate="firing"})
         exp_samples: *firing
       # No alert is firing again: each keeps the time it became active.
       - eval_time: 2m30s
-        expr: ALERTS_FOR_STATE{alertname=~"ModuleReleaseIsOutdated|ModuleReleaseIsBlockedByRequirements|D8ModuleOutdatedByMajorVersion"} > 0
+        expr: ALERTS_FOR_STATE{alertname=~"ModuleReleaseIsWaitingManualApproval|ModuleReleaseIsBlockedByRequirements|D8ModuleOutdatedByMajorVersion"} > 0
+        exp_samples: []
+
+  - name: Manual approval triggers the alert even without queue depth and a deep queue alone does not
+    interval: 30s
+    input_series:
+      - series: 'deckhouse_mm_module_info{module="echo", enabled="true"}'
+        values: '1 1'
+      - series: 'd8_module_release_info{name="echo-v1.1.0", module="echo", manualApproval="true"}'
+        values: '1 stale'
+      - series: 'd8_module_release_info{name="echo-v1.1.0", module="echo", manualApproval="false", releaseQueueDepth="4"}'
+        values: '_ 1'
+    promql_expr_test:
+      - eval_time: 0s
+        expr: ALERTS{alertname=~"ModuleReleaseIsWaitingManualApproval|ModuleReleaseIsOutdated", alertstate="firing"}
+        exp_samples:
+          - labels: 'ALERTS{alertname="ModuleReleaseIsWaitingManualApproval", alertstate="firing", d8_module="deckhouse", d8_component="module-releases", tier="cluster", severity_level="6"}'
+            value: 1
+      - eval_time: 30s
+        expr: ALERTS{alertname=~"ModuleReleaseIsWaitingManualApproval|ModuleReleaseIsOutdated", alertstate="firing"}
         exp_samples: []
 
   - name: Manual approvals share one alert and the highest current severity wins
@@ -120,7 +139,7 @@ tests:
       - eval_time: 30s
         expr: ALERTS{alertname=~"ModuleReleaseIsWaitingManualApproval|ModuleReleaseIsOutdated", alertstate="firing"}
         exp_samples: &s5
-          - labels: 'ALERTS{alertname="ModuleReleaseIsOutdated", alertstate="firing", d8_module="deckhouse", d8_component="module-releases", tier="cluster", severity_level="5"}'
+          - labels: 'ALERTS{alertname="ModuleReleaseIsWaitingManualApproval", alertstate="firing", d8_module="deckhouse", d8_component="module-releases", tier="cluster", severity_level="5"}'
             value: 1
       # nginx has a new depth, then misses a scrape. parca is disabled during that scrape.
       - eval_time: 1m30s
@@ -141,7 +160,7 @@ tests:
       - eval_time: 2m30s
         expr: ALERTS{alertname=~"ModuleReleaseIsWaitingManualApproval|ModuleReleaseIsOutdated", alertstate="firing"}
         exp_samples:
-          - labels: 'ALERTS{alertname="ModuleReleaseIsOutdated", alertstate="firing", d8_module="deckhouse", d8_component="module-releases", tier="cluster", severity_level="6"}'
+          - labels: 'ALERTS{alertname="ModuleReleaseIsWaitingManualApproval", alertstate="firing", d8_module="deckhouse", d8_component="module-releases", tier="cluster", severity_level="6"}'
             value: 1
 
   - name: Manual approval describes up to ten distinct releases and shows S5 releases first
@@ -177,11 +196,11 @@ tests:
       - eval_time: 0s
         expr: ALERTS{alertname=~"ModuleReleaseIsWaitingManualApproval|ModuleReleaseIsOutdated", alertstate="firing"}
         exp_samples:
-          - labels: 'ALERTS{alertname="ModuleReleaseIsOutdated", alertstate="firing", d8_module="deckhouse", d8_component="module-releases", tier="cluster", severity_level="6"}'
+          - labels: 'ALERTS{alertname="ModuleReleaseIsWaitingManualApproval", alertstate="firing", d8_module="deckhouse", d8_component="module-releases", tier="cluster", severity_level="6"}'
             value: 1
     alert_rule_test:
       - eval_time: 30s
-        alertname: ModuleReleaseIsOutdated
+        alertname: ModuleReleaseIsWaitingManualApproval
         exp_alerts:
           - exp_labels:
               d8_module: deckhouse
@@ -233,5 +252,5 @@ tests:
                 d8 k patch mr RELEASE_NAME --type=merge -p='{"metadata":{"annotations":{"modules.deckhouse.io/approved":"true"}}}'
                 ```
       - eval_time: 3m
-        alertname: ModuleReleaseIsOutdated
+        alertname: ModuleReleaseIsWaitingManualApproval
         exp_alerts: []

@@ -168,7 +168,7 @@
         or 6 * d8:module_release:awaiting_manual_approval
       )
 
-  - alert: ModuleReleaseIsOutdated
+  - alert: ModuleReleaseIsWaitingManualApproval
     expr: min(d8:module_release:manual_approval_severity)
     labels:
       severity_level: '{{ printf "%.0f" $value }}'

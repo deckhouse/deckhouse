@@ -8612,7 +8612,7 @@ alerts:
         A new release for module {{ $labels.module }} has been blocked due to unmet requirements.
       severity: "6"
       markupFormat: markdown
-    - name: ModuleReleaseIsOutdated
+    - name: ModuleReleaseIsWaitingManualApproval
       sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/alerting.yaml
       moduleUrl: 002-deckhouse
       module: deckhouse
