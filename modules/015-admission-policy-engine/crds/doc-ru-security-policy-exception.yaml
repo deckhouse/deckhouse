@@ -18,14 +18,30 @@ spec:
                         allowedValue:
                           description: Допустимое значение для `readOnlyRootFilesystem`.
                         metadata:
-                          description: Метаданные, связанные с исключением.
+                          description: Обоснование и дополнительные метаданные исключения.
+                          properties:
+                            description:
+                              description: |
+                                Обоснование на английском языке.
+
+                                Веб-интерфейс Deckhouse показывает его, если нет перевода на выбранный язык.
+                            descriptionRu:
+                              description: Обоснование на русском языке.
                     allowPrivilegeEscalation:
                       description: Исключения для параметра `allowPrivilegeEscalation`.
                       properties:
                         allowedValue:
                           description: Допустимое значение для `allowPrivilegeEscalation`.
                         metadata:
-                          description: Метаданные, связанные с исключением.
+                          description: Обоснование и дополнительные метаданные исключения.
+                          properties:
+                            description:
+                              description: |
+                                Обоснование на английском языке.
+
+                                Веб-интерфейс Deckhouse показывает его, если нет перевода на выбранный язык.
+                            descriptionRu:
+                              description: Обоснование на русском языке.
                     capabilities:
                       description: Исключения для параметра `capabilities`.
                       properties:
@@ -37,21 +53,45 @@ spec:
                             add:
                               description: Список привилегий, которые разрешено добавлять контейнеру.
                         metadata:
-                          description: Метаданные, связанные с исключением.
+                          description: Обоснование и дополнительные метаданные исключения.
+                          properties:
+                            description:
+                              description: |
+                                Обоснование на английском языке.
+
+                                Веб-интерфейс Deckhouse показывает его, если нет перевода на выбранный язык.
+                            descriptionRu:
+                              description: Обоснование на русском языке.
                     runAsUser:
                       description: Исключения для параметра `runAsUser`.
                       properties:
                         allowedValues:
                           description: Список разрешенных идентификаторов пользователей (UID).
                         metadata:
-                          description: Метаданные, связанные с исключением.
+                          description: Обоснование и дополнительные метаданные исключения.
+                          properties:
+                            description:
+                              description: |
+                                Обоснование на английском языке.
+
+                                Веб-интерфейс Deckhouse показывает его, если нет перевода на выбранный язык.
+                            descriptionRu:
+                              description: Обоснование на русском языке.
                     runAsNonRoot:
                       description: Исключения для параметра `runAsNonRoot`.
                       properties:
                         allowedValue:
                           description: Допустимое значение для `runAsNonRoot`.
                         metadata:
-                          description: Метаданные, связанные с исключением.
+                          description: Обоснование и дополнительные метаданные исключения.
+                          properties:
+                            description:
+                              description: |
+                                Обоснование на английском языке.
+
+                                Веб-интерфейс Deckhouse показывает его, если нет перевода на выбранный язык.
+                            descriptionRu:
+                              description: Обоснование на русском языке.
                     seccompProfile:
                       description: Исключения для параметра `seccompProfile`.
                       properties:
@@ -62,7 +102,15 @@ spec:
                             Значение, которое заканчивается на `*`, разрешает все профили, начинающиеся с части до `*`.
                             Например, `localhost/profiles/*` разрешает `localhost/profiles/app.json` и `localhost/profiles/team/app.json`.
                         metadata:
-                          description: Метаданные, связанные с исключением.
+                          description: Обоснование и дополнительные метаданные исключения.
+                          properties:
+                            description:
+                              description: |
+                                Обоснование на английском языке.
+
+                                Веб-интерфейс Deckhouse показывает его, если нет перевода на выбранный язык.
+                            descriptionRu:
+                              description: Обоснование на русском языке.
                     appArmorProfile:
                       description: |
                         Список разрешенных значений профилей AppArmor для подов и контейнеров.
@@ -90,7 +138,15 @@ spec:
                             - `unconfined`;
                             - `localhost/*` (где `*` может быть именем профиля или подстановкой (wildcard)).
                         metadata:
-                          description: Метаданные, связанные с исключением.
+                          description: Обоснование и дополнительные метаданные исключения.
+                          properties:
+                            description:
+                              description: |
+                                Обоснование на английском языке.
+
+                                Веб-интерфейс Deckhouse показывает его, если нет перевода на выбранный язык.
+                            descriptionRu:
+                              description: Обоснование на русском языке.
                     seLinuxOptions:
                       description: Исключения для параметра `seLinuxOptions`.
                       properties:
@@ -107,21 +163,45 @@ spec:
                               level:
                                 description: Лейбл уровня SELinux.
                         metadata:
-                          description: Метаданные, связанные с исключением.
+                          description: Обоснование и дополнительные метаданные исключения.
+                          properties:
+                            description:
+                              description: |
+                                Обоснование на английском языке.
+
+                                Веб-интерфейс Deckhouse показывает его, если нет перевода на выбранный язык.
+                            descriptionRu:
+                              description: Обоснование на русском языке.
                     privileged:
                       description: Исключения для параметра `privileged`.
                       properties:
                         allowedValue:
                           description: Допустимое значение для `privileged`.
                         metadata:
-                          description: Метаданные, связанные с исключением.
+                          description: Обоснование и дополнительные метаданные исключения.
+                          properties:
+                            description:
+                              description: |
+                                Обоснование на английском языке.
+
+                                Веб-интерфейс Deckhouse показывает его, если нет перевода на выбранный язык.
+                            descriptionRu:
+                              description: Обоснование на русском языке.
                     procMount:
                       description: Исключения для параметра `procMount`.
                       properties:
                         allowedValues:
                           description: Список разрешенных значений `procMount`.
                         metadata:
-                          description: Метаданные, связанные с исключением.
+                          description: Обоснование и дополнительные метаданные исключения.
+                          properties:
+                            description:
+                              description: |
+                                Обоснование на английском языке.
+
+                                Веб-интерфейс Deckhouse показывает его, если нет перевода на выбранный язык.
+                            descriptionRu:
+                              description: Обоснование на русском языке.
                     sysctls:
                       description: Исключения для параметра `sysctls`.
                       properties:
@@ -138,7 +218,15 @@ spec:
                               value:
                                 description: Допустимое значение для указанного параметра `sysctl`.
                         metadata:
-                          description: Метаданные, связанные с исключением.
+                          description: Обоснование и дополнительные метаданные исключения.
+                          properties:
+                            description:
+                              description: |
+                                Обоснование на английском языке.
+
+                                Веб-интерфейс Deckhouse показывает его, если нет перевода на выбранный язык.
+                            descriptionRu:
+                              description: Обоснование на русском языке.
                 network:
                   description: Исключения для сетевых параметров.
                   properties:
@@ -153,28 +241,60 @@ spec:
                           protocol:
                             description: Протокол для хостового порта.
                           metadata:
-                            description: Метаданные, связанные с исключением.
+                            description: Обоснование и дополнительные метаданные исключения.
+                            properties:
+                              description:
+                                description: |
+                                  Обоснование на английском языке.
+
+                                  Веб-интерфейс Deckhouse показывает его, если нет перевода на выбранный язык.
+                              descriptionRu:
+                                description: Обоснование на русском языке.
                     hostNetwork:
                       description: Исключения для параметра `hostNetwork`.
                       properties:
                         allowedValue:
                           description: Допустимое значение для `hostNetwork`.
                         metadata:
-                          description: Метаданные, связанные с исключением.
+                          description: Обоснование и дополнительные метаданные исключения.
+                          properties:
+                            description:
+                              description: |
+                                Обоснование на английском языке.
+
+                                Веб-интерфейс Deckhouse показывает его, если нет перевода на выбранный язык.
+                            descriptionRu:
+                              description: Обоснование на русском языке.
                     hostPID:
                       description: Исключения для параметра `hostPID`.
                       properties:
                         allowedValue:
                           description: Допустимое значение для `hostPID`.
                         metadata:
-                          description: Метаданные, связанные с исключением.
+                          description: Обоснование и дополнительные метаданные исключения.
+                          properties:
+                            description:
+                              description: |
+                                Обоснование на английском языке.
+
+                                Веб-интерфейс Deckhouse показывает его, если нет перевода на выбранный язык.
+                            descriptionRu:
+                              description: Обоснование на русском языке.
                     hostIPC:
                       description: Исключения для параметра `hostIPC`.
                       properties:
                         allowedValue:
                           description: Допустимое значение для `hostIPC`.
                         metadata:
-                          description: Метаданные, связанные с исключением.
+                          description: Обоснование и дополнительные метаданные исключения.
+                          properties:
+                            description:
+                              description: |
+                                Обоснование на английском языке.
+
+                                Веб-интерфейс Deckhouse показывает его, если нет перевода на выбранный язык.
+                            descriptionRu:
+                              description: Обоснование на русском языке.
                 volumes:
                   description: Исключения для параметров томов.
                   properties:
@@ -184,7 +304,15 @@ spec:
                         allowedValues:
                           description: Список разрешенных типов томов.
                         metadata:
-                          description: Метаданные, связанные с исключением.
+                          description: Обоснование и дополнительные метаданные исключения.
+                          properties:
+                            description:
+                              description: |
+                                Обоснование на английском языке.
+
+                                Веб-интерфейс Deckhouse показывает его, если нет перевода на выбранный язык.
+                            descriptionRu:
+                              description: Обоснование на русском языке.
                     hostPath:
                       description: Исключения для `hostPath`-томов.
                       properties:
@@ -209,8 +337,13 @@ spec:
 
                                   Параметр [readOnly](#securitypolicyexception-v1alpha1-spec-volumes-hostpath-allowedvalues-readonly) применяется к вложенным путям так же, как к самому пути.
                               metadata:
-                                description: Метаданные, связанные с исключением.
+                                description: Обоснование и дополнительные метаданные исключения.
                                 properties:
                                   description:
-                                    description: Описание исключения.
+                                    description: |
+                                      Обоснование на английском языке.
+
+                                      Веб-интерфейс Deckhouse показывает его, если нет перевода на выбранный язык.
+                                  descriptionRu:
+                                    description: Обоснование на русском языке.
 

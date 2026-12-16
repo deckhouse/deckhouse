@@ -528,7 +528,11 @@ To add exceptions for a pod or container, do the following:
 
 1. Create a [SecurityPolicyException](cr.html#securitypolicyexception) object describing the required exceptions.
 
-   It is recommended that you describe the reason for each exception in the rule's `metadata` field (for example, `metadata.description`). This makes auditing and maintenance easier.
+   For each allowance, specify the English justification in `metadata.description` and its Russian translation in `metadata.descriptionRu`.
+   For `network.hostPorts` and `volumes.hostPath.allowedValues`, specify the justification in the metadata of each list item.
+
+   If the justification is unavailable in the selected language, the Deckhouse web UI displays it in English.
+   Justifications make exceptions easier to audit and maintain.
 
 2. In the pod template (usually via `spec.template.metadata.labels` in a Deployment, StatefulSet, or DaemonSet resource), add one of the following labels referencing the exception:
    - `security.deckhouse.io/security-policy-exception: <exception-name>`: Exception for the entire pod.

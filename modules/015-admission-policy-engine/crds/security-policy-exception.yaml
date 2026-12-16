@@ -75,8 +75,18 @@ spec:
                           description: Allowed value for `readOnlyRootFilesystem`.
                         metadata:
                           type: object
-                          description: Metadata related to the exception.
-                          additionalProperties: true
+                          description: Justification and additional metadata for the exception.
+                          x-kubernetes-preserve-unknown-fields: true
+                          properties:
+                            description:
+                              type: string
+                              description: |
+                                English justification.
+
+                                The Deckhouse web UI displays it if no translation is available in the selected language.
+                            descriptionRu:
+                              type: string
+                              description: Russian translation of the justification.
                     allowPrivilegeEscalation:
                       type: object
                       description: Exceptions for the `allowPrivilegeEscalation` parameter.
@@ -87,8 +97,18 @@ spec:
                           description: Allowed value for `allowPrivilegeEscalation`.
                         metadata:
                           type: object
-                          description: Metadata related to the exception.
-                          additionalProperties: true                          
+                          description: Justification and additional metadata for the exception.
+                          x-kubernetes-preserve-unknown-fields: true
+                          properties:
+                            description:
+                              type: string
+                              description: |
+                                English justification.
+
+                                The Deckhouse web UI displays it if no translation is available in the selected language.
+                            descriptionRu:
+                              type: string
+                              description: Russian translation of the justification.
                       required: ["allowedValue"]
                     capabilities:
                       type: object
@@ -112,8 +132,18 @@ spec:
                                 type: string
                         metadata:
                           type: object
-                          description: Metadata related to the exception.
-                          additionalProperties: true
+                          description: Justification and additional metadata for the exception.
+                          x-kubernetes-preserve-unknown-fields: true
+                          properties:
+                            description:
+                              type: string
+                              description: |
+                                English justification.
+
+                                The Deckhouse web UI displays it if no translation is available in the selected language.
+                            descriptionRu:
+                              type: string
+                              description: Russian translation of the justification.
                       required: ["allowedValues"]
                     runAsUser:
                       type: object
@@ -126,8 +156,18 @@ spec:
                             type: integer
                         metadata:
                           type: object
-                          description: Metadata related to the exception.
-                          additionalProperties: true                          
+                          description: Justification and additional metadata for the exception.
+                          x-kubernetes-preserve-unknown-fields: true
+                          properties:
+                            description:
+                              type: string
+                              description: |
+                                English justification.
+
+                                The Deckhouse web UI displays it if no translation is available in the selected language.
+                            descriptionRu:
+                              type: string
+                              description: Russian translation of the justification.
                       required: ["allowedValues"]
                     runAsNonRoot:
                       type: object
@@ -139,8 +179,18 @@ spec:
                           description: Allowed value for `runAsNonRoot`.
                         metadata:
                           type: object
-                          description: Metadata related to the exception.
-                          additionalProperties: true                          
+                          description: Justification and additional metadata for the exception.
+                          x-kubernetes-preserve-unknown-fields: true
+                          properties:
+                            description:
+                              type: string
+                              description: |
+                                English justification.
+
+                                The Deckhouse web UI displays it if no translation is available in the selected language.
+                            descriptionRu:
+                              type: string
+                              description: Russian translation of the justification.
                       required: ["allowedValue"]
                     seccompProfile:
                       type: object
@@ -157,8 +207,18 @@ spec:
                             type: string
                         metadata:
                           type: object
-                          description: Metadata related to the exception.
-                          additionalProperties: true                          
+                          description: Justification and additional metadata for the exception.
+                          x-kubernetes-preserve-unknown-fields: true
+                          properties:
+                            description:
+                              type: string
+                              description: |
+                                English justification.
+
+                                The Deckhouse web UI displays it if no translation is available in the selected language.
+                            descriptionRu:
+                              type: string
+                              description: Russian translation of the justification.
                       required: ["allowedValues"]
                     appArmorProfile:
                       type: object
@@ -193,8 +253,18 @@ spec:
                             pattern: '^(runtime\/default|unconfined|localhost\/.+)$'
                         metadata:
                           type: object
-                          description: Metadata related to the exception.
-                          additionalProperties: true                          
+                          description: Justification and additional metadata for the exception.
+                          x-kubernetes-preserve-unknown-fields: true
+                          properties:
+                            description:
+                              type: string
+                              description: |
+                                English justification.
+
+                                The Deckhouse web UI displays it if no translation is available in the selected language.
+                            descriptionRu:
+                              type: string
+                              description: Russian translation of the justification.
                       required: ["allowedValues"]
                     seLinuxOptions:
                       type: object
@@ -220,8 +290,18 @@ spec:
                                 description: SELinux level label.
                         metadata:
                           type: object
-                          description: Metadata related to the exception.
-                          additionalProperties: true                          
+                          description: Justification and additional metadata for the exception.
+                          x-kubernetes-preserve-unknown-fields: true
+                          properties:
+                            description:
+                              type: string
+                              description: |
+                                English justification.
+
+                                The Deckhouse web UI displays it if no translation is available in the selected language.
+                            descriptionRu:
+                              type: string
+                              description: Russian translation of the justification.
                       required: ["allowedValues"]
                     privileged:
                       type: object
@@ -233,8 +313,18 @@ spec:
                           description: Allowed value for `privileged`.
                         metadata:
                           type: object
-                          description: Metadata related to the exception.
-                          additionalProperties: true                          
+                          description: Justification and additional metadata for the exception.
+                          x-kubernetes-preserve-unknown-fields: true
+                          properties:
+                            description:
+                              type: string
+                              description: |
+                                English justification.
+
+                                The Deckhouse web UI displays it if no translation is available in the selected language.
+                            descriptionRu:
+                              type: string
+                              description: Russian translation of the justification.
                       required: ["allowedValue"]
                     procMount:
                       type: object
@@ -248,8 +338,18 @@ spec:
                             enum: ["Default", "Unmasked"]
                         metadata:
                           type: object
-                          description: Metadata related to the exception.
-                          additionalProperties: true                          
+                          description: Justification and additional metadata for the exception.
+                          x-kubernetes-preserve-unknown-fields: true
+                          properties:
+                            description:
+                              type: string
+                              description: |
+                                English justification.
+
+                                The Deckhouse web UI displays it if no translation is available in the selected language.
+                            descriptionRu:
+                              type: string
+                              description: Russian translation of the justification.
                       required: ["allowedValues"]
                     sysctls:
                       type: object
@@ -273,8 +373,18 @@ spec:
                                 description: Allowed value for the specified `sysctl` parameter.
                         metadata:
                           type: object
-                          description: Metadata related to the exception.
-                          additionalProperties: true                          
+                          description: Justification and additional metadata for the exception.
+                          x-kubernetes-preserve-unknown-fields: true
+                          properties:
+                            description:
+                              type: string
+                              description: |
+                                English justification.
+
+                                The Deckhouse web UI displays it if no translation is available in the selected language.
+                            descriptionRu:
+                              type: string
+                              description: Russian translation of the justification.
                       required: ["allowedValues"]
                 network:
                   type: object
@@ -297,8 +407,18 @@ spec:
                               - UDP
                           metadata:
                             type: object
-                            description: Metadata related to the exception.
-                            additionalProperties: true                           
+                            description: Justification and additional metadata for the exception.
+                            x-kubernetes-preserve-unknown-fields: true
+                            properties:
+                              description:
+                                type: string
+                                description: |
+                                  English justification.
+
+                                  The Deckhouse web UI displays it if no translation is available in the selected language.
+                              descriptionRu:
+                                type: string
+                                description: Russian translation of the justification.
                       required: ["port", "protocol"]
                     hostNetwork:
                       type: object
@@ -312,8 +432,18 @@ spec:
                           description: Allowed value for `hostNetwork`.
                         metadata:
                           type: object
-                          description: Metadata related to the exception.
-                          additionalProperties: true                          
+                          description: Justification and additional metadata for the exception.
+                          x-kubernetes-preserve-unknown-fields: true
+                          properties:
+                            description:
+                              type: string
+                              description: |
+                                English justification.
+
+                                The Deckhouse web UI displays it if no translation is available in the selected language.
+                            descriptionRu:
+                              type: string
+                              description: Russian translation of the justification.
                       required: ["allowedValue"]
                     hostPID:
                       type: object
@@ -325,8 +455,18 @@ spec:
                           description: Allowed value for `hostPID`.
                         metadata:
                           type: object
-                          description: Metadata related to the exception.
-                          additionalProperties: true                          
+                          description: Justification and additional metadata for the exception.
+                          x-kubernetes-preserve-unknown-fields: true
+                          properties:
+                            description:
+                              type: string
+                              description: |
+                                English justification.
+
+                                The Deckhouse web UI displays it if no translation is available in the selected language.
+                            descriptionRu:
+                              type: string
+                              description: Russian translation of the justification.
                       required: ["allowedValue"]
                     hostIPC:
                       type: object
@@ -338,8 +478,18 @@ spec:
                           description: Allowed value for `hostIPC`.
                         metadata:
                           type: object
-                          description: Metadata related to the exception.
-                          additionalProperties: true                          
+                          description: Justification and additional metadata for the exception.
+                          x-kubernetes-preserve-unknown-fields: true
+                          properties:
+                            description:
+                              type: string
+                              description: |
+                                English justification.
+
+                                The Deckhouse web UI displays it if no translation is available in the selected language.
+                            descriptionRu:
+                              type: string
+                              description: Russian translation of the justification.
                       required: ["allowedValue"]
                 volumes:
                   type: object
@@ -356,8 +506,18 @@ spec:
                             type: string
                         metadata:
                           type: object
-                          description: Metadata related to the exception.
-                          additionalProperties: true                          
+                          description: Justification and additional metadata for the exception.
+                          x-kubernetes-preserve-unknown-fields: true
+                          properties:
+                            description:
+                              type: string
+                              description: |
+                                English justification.
+
+                                The Deckhouse web UI displays it if no translation is available in the selected language.
+                            descriptionRu:
+                              type: string
+                              description: Russian translation of the justification.
                       required: ["allowedValues"]
                     hostPath:
                       type: object
@@ -394,9 +554,16 @@ spec:
                                 x-doc-examples: ["Prefix"]
                               metadata:
                                 type: object
-                                description: Metadata related to the exception.
+                                description: Justification and additional metadata for the exception.
+                                x-kubernetes-preserve-unknown-fields: true
                                 properties:
                                   description:
                                     type: string
-                                    description: Description of the exception.                                
+                                    description: |
+                                      English justification.
+
+                                      The Deckhouse web UI displays it if no translation is available in the selected language.
+                                  descriptionRu:
+                                    type: string
+                                    description: Russian translation of the justification.
                       required: ["allowedValues"]

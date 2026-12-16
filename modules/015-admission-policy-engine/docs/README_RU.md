@@ -531,7 +531,11 @@ spec:
 
 1. Создайте объект [SecurityPolicyException](cr.html#securitypolicyexception), описав необходимые исключения.
 
-   Рекомендуется документировать причину каждого исключения в поле `metadata` соответствующего правила (например, `metadata.description`). Это упрощает последующие аудит и сопровождение.
+   Для каждого разрешения укажите обоснование на английском языке в параметре `metadata.description`, а перевод на русский язык — в `metadata.descriptionRu`.
+   В списках `network.hostPorts` и `volumes.hostPath.allowedValues` укажите обоснование в метаданных каждого элемента.
+
+   Если перевода на язык интерфейса нет, веб-интерфейс Deckhouse показывает обоснование на английском языке.
+   Обоснования упрощают аудит и сопровождение исключений.
 
 2. В шаблоне пода (обычно через поле `spec.template.metadata.labels` ресурса Deployment, StatefulSet или DaemonSet) укажите один следующих лейблов со ссылкой на исключение:
    - `security.deckhouse.io/security-policy-exception: <exception-name>` — исключение для всего пода;
