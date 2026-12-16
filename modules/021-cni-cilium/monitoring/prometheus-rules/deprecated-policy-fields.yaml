@@ -18,7 +18,7 @@
       description: |
         The {{ $labels.kind }} `{{ $labels.name }}`{{ if $labels.namespace }} in the `{{ $labels.namespace }}` namespace{{ end }} uses the `fromRequires` or `toRequires` fields.
 
-        Cilium 1.19 and later doesn't support these fields. The Cilium agent of these versions can't read such policies and fails on all nodes. Deckhouse won't deploy a release with such a Cilium version until all these policies are rewritten.
+        Deckhouse blocks normal upgrades to Cilium 1.19 or later until you migrate all affected policies. Forcing the upgrade skips this check. Cilium 1.19 and later cannot read policies that use these fields, which can cause the agent to fail on all nodes.
 
         To resolve this issue, rewrite each `fromRequires` constraint as an `ingressDeny` rule with an inverted selector. Don't move the selector into the deny rule as is: this inverts the policy. A deny rule wins over allow rules of any policy, so it keeps the original scope: `fromRequires` applied to all policies selecting the endpoint.
 
@@ -44,3 +44,31 @@
         - Add the deny rule first, check the traffic, and only then remove `fromRequires` and `toRequires`.
 
         To list all affected policies, use the `d8_cni_cilium_policy_with_requires_fields == 1` expression in Prometheus.
+
+  - alert: CNICiliumPolicyWithRemovedL7RulesFound
+    expr: |-
+      max by (kind, namespace, name) (
+        label_replace(d8_cni_cilium_policy_with_removed_l7_rules == 1, "namespace", "", "kind", "CiliumClusterwideNetworkPolicy")
+      )
+    for: 5m
+    labels:
+      severity_level: "6"
+      tier: cluster
+    annotations:
+      plk_markup_format: "markdown"
+      plk_protocol_version: "1"
+      plk_create_group_if_not_exists__main: "CiliumUpgradeBlocked,tier=~tier,prometheus=deckhouse,kubernetes=~kubernetes"
+      plk_grouped_by__main: "CiliumUpgradeBlocked,tier=~tier,prometheus=deckhouse,kubernetes=~kubernetes"
+      summary: The {{ $labels.kind }} `{{ if $labels.namespace }}{{ $labels.namespace }}/{{ end }}{{ $labels.name }}` uses removed Kafka or proxylib L7 rules.
+      description: |
+        The {{ $labels.kind }} `{{ $labels.name }}`{{ if $labels.namespace }} in the `{{ $labels.namespace }}` namespace{{ end }} uses `rules.kafka`, `rules.l7proto`, or `rules.l7`.
+
+        Deckhouse blocks normal upgrades to Cilium 1.20 or later until you migrate all affected policies. Forcing the upgrade skips this check. When the CRDs are replaced, the port may remain accessible without the previous Kafka or proxylib L7 restrictions.
+
+        To resolve this issue:
+
+        - For Kafka rules restricting specific operations or topics, configure the equivalent restrictions in Kafka ACLs first and verify both allowed and denied requests.
+        - For other proxylib L7 rules (`l7proto`/`l7`), enforce the restrictions at the application or proxy layer before updating the network policy.
+        - Once the restrictions are enforced elsewhere, remove `rules.kafka`, `rules.l7proto`, and `rules.l7` from the policy (leaving L4 port rules if intended) or delete the policy.
+
+        To list all affected policies, use the `d8_cni_cilium_policy_with_removed_l7_rules == 1` expression in Prometheus.

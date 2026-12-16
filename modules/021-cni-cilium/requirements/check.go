@@ -33,8 +33,16 @@ func init() {
 	requirements.RegisterCheck("ciliumReadyForUpgradeTo", checkCiliumReadyForUpgradeToFunc)
 }
 
-// Cilium agent 1.19 and later crashes on CNP/CCNP with non-empty fromRequires/toRequires.
-var ciliumRequiresFieldsRemovedVersion = semver.MustParse("1.19")
+var (
+	// Cilium agent 1.19 and later crashes on CNP/CCNP with non-empty fromRequires/toRequires.
+	ciliumRequiresFieldsRemovedVersion = semver.MustParse("1.19")
+	// Cilium 1.20 and later removes Kafka and proxylib L7 policy support (rules.kafka, rules.l7proto, rules.l7).
+	ciliumRemovedL7RulesVersion = semver.MustParse("1.20")
+	// Older releases require 5.8 and must remain installable before node discovery.
+	kernelVersionRequiringSnapshot = semver.MustParse("5.10.0")
+)
+
+const maxReportedPoliciesInRequirement = 10
 
 func checkCiliumReadyForUpgradeToFunc(requirementValue string, getter requirements.ValueGetter) (bool, error) {
 	if requirementValue == "" {
@@ -50,24 +58,51 @@ func checkCiliumReadyForUpgradeToFunc(requirementValue string, getter requiremen
 		return true, nil
 	}
 
-	rawCount, found := getter.Get(hooks.PoliciesWithRequiresRequirementKey)
+	checkRemovedL7 := !targetVersion.LessThan(ciliumRemovedL7RulesVersion)
+
+	rawState, found := getter.Get(hooks.DeprecatedPoliciesRequirementKey)
 	if !found {
-		return true, nil
+		if !checkRemovedL7 {
+			return true, nil
+		}
+		// Fail closed for Cilium 1.20+ when cni-cilium is enabled (CheckRequirement skips this function
+		// when the module is disabled) and the policy discovery hook has not published its snapshot yet.
+		return false, errors.New("cni-cilium has not checked CiliumNetworkPolicy/CiliumClusterwideNetworkPolicy objects yet; check the module state (d8 k get module cni-cilium)")
 	}
 
-	count, ok := rawCount.(int)
+	state, ok := rawState.(hooks.DeprecatedPoliciesState)
 	if !ok {
-		return false, fmt.Errorf("invalid type for policies with requires count: %T", rawCount)
+		return false, fmt.Errorf("invalid type for deprecated Cilium policies state: %T", rawState)
 	}
 
-	if count > 0 {
-		return false, fmt.Errorf(
+	var problems []string
+
+	if state.RequiresCount > 0 {
+		problems = append(problems, fmt.Sprintf(
 			"%d CiliumNetworkPolicy/CiliumClusterwideNetworkPolicy objects use the fromRequires or toRequires fields, which are not supported by Cilium %s; see ClusterAlerts for details",
-			count, requirementValue,
-		)
+			state.RequiresCount, requirementValue,
+		))
+	}
+
+	if checkRemovedL7 && len(state.RemovedL7) > 0 {
+		problems = append(problems, fmt.Sprintf(
+			"%d CiliumNetworkPolicy/CiliumClusterwideNetworkPolicy objects use Kafka or proxylib L7 rules (rules.kafka, rules.l7proto, or rules.l7), which are not supported by Cilium %s: %s; see ClusterAlerts for details",
+			len(state.RemovedL7), requirementValue, formatPolicyList(state.RemovedL7),
+		))
+	}
+
+	if len(problems) > 0 {
+		return false, errors.New(strings.Join(problems, "; "))
 	}
 
 	return true, nil
+}
+
+func formatPolicyList(policies []string) string {
+	if len(policies) <= maxReportedPoliciesInRequirement {
+		return strings.Join(policies, ", ")
+	}
+	return fmt.Sprintf("%s, and %d more", strings.Join(policies[:maxReportedPoliciesInRequirement], ", "), len(policies)-maxReportedPoliciesInRequirement)
 }
 
 func checkCNIConfigurationSettledFunc(_ string, getter requirements.ValueGetter) (bool, error) {
@@ -86,21 +121,6 @@ func checkCNIConfigurationSettledFunc(_ string, getter requirements.ValueGetter)
 }
 
 func checkMinimalKernelVersionFunc(requirementValue string, getter requirements.ValueGetter) (bool, error) {
-	rawCurrentVersion, found := getter.Get("currentMinimalLinuxKernelVersion")
-	if !found {
-		return true, nil
-	}
-
-	currentVersionStr, ok := rawCurrentVersion.(string)
-	if !ok {
-		return false, fmt.Errorf("invalid type for current minimal kernel version: %T", rawCurrentVersion)
-	}
-
-	currentSemver, err := parseKernelSemver(currentVersionStr)
-	if err != nil {
-		return false, fmt.Errorf("unable to parse current minimal Linux kernel version (%s): %w", currentVersionStr, err)
-	}
-
 	if requirementValue == "" {
 		return true, nil
 	}
@@ -110,11 +130,28 @@ func checkMinimalKernelVersionFunc(requirementValue string, getter requirements.
 		return false, fmt.Errorf("unable to parse required minimal Linux kernel version (%s): %w", requirementValue, err)
 	}
 
-	if currentSemver.LessThan(requiredSemver) {
-		return false, fmt.Errorf(
-			"the current Linux kernel version on cluster nodes (%s) is lower than required version for the module (%s). For more information, please see the `clusteralerts` and the output of `kubectl get nodes -o wide`",
-			currentSemver, requiredSemver,
-		)
+	raw, found := getter.Get(hooks.KernelVersionsRequirementKey)
+	state, ok := raw.(hooks.KernelVersionsState)
+	if found && !ok {
+		return false, fmt.Errorf("invalid type for Cilium kernel versions: %T", raw)
+	}
+
+	// A known incompatible node blocks every target, even during discovery.
+	if state.Minimum != "" {
+		current, err := hooks.ParseKernelVersion(state.Minimum)
+		if err != nil {
+			return false, fmt.Errorf("unable to parse current minimal Linux kernel version (%s): %w", state.Minimum, err)
+		}
+		if current.LessThan(requiredSemver) {
+			return false, fmt.Errorf(
+				"the current Linux kernel version on cluster nodes (%s) is lower than required version for the module (%s). For more information, please see the `clusteralerts` and the output of `kubectl get nodes -o wide`",
+				current, requiredSemver,
+			)
+		}
+	}
+
+	if (!state.Complete || state.Minimum == "") && !requiredSemver.LessThan(kernelVersionRequiringSnapshot) {
+		return false, fmt.Errorf("cni-cilium cannot verify that all Linux nodes run kernel %s or later. Check node versions with `d8 k get nodes -o wide`", requiredSemver)
 	}
 
 	return true, nil
