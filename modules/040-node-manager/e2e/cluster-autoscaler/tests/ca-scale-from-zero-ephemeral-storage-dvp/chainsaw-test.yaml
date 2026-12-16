@@ -5,7 +5,7 @@ metadata:
 spec:
   description: |
     Verifies that a pod requesting ephemeral-storage scales a CAPI NodeGroup up from zero
-    on a DVP cluster.
+    on a DVP cluster alongside an unmanaged Static MachineDeployment with zero replicas.
 
     With no node in a MachineDeployment, the clusterapi provider of CA builds the template
     node from the capacity.cluster-autoscaler.kubernetes.io annotations of that
@@ -113,6 +113,40 @@ spec:
               apiVersion: deckhouse.io/v1
               kind: NodeGroup
               name: e2e-worker-ephemeral
+
+    - name: apply-static-nodegroup
+      try:
+        - description: Create an unrelated Static group with no machines
+          apply:
+            file: manifests/static-nodegroup.yaml
+        - description: Wait for the zero-replica Static MachineDeployment without autoscaler bounds
+          script:
+            timeout: 180s
+            content: |
+              set -eu
+              for i in $(seq 1 30); do
+                if kubectl get machinedeployments.cluster.x-k8s.io -n d8-cloud-instance-manager \
+                  -l node-group=e2e-ca-static-zero -o json | jq -e '
+                    .items | length == 1 and (.[0] |
+                      .spec.replicas == 0 and
+                      .spec.template.spec.infrastructureRef.kind == "StaticMachineTemplate" and
+                      (.metadata.annotations["cluster.x-k8s.io/cluster-api-autoscaler-node-group-max-size"] // "0") == "0")
+                  '; then
+                  exit 0
+                fi
+                sleep 5
+              done
+              echo "The Static MachineDeployment is missing or has unexpected scaling bounds"
+              exit 1
+            check:
+              ($error == null): true
+      cleanup:
+        - description: Delete the unrelated Static NodeGroup
+          delete:
+            ref:
+              apiVersion: deckhouse.io/v1
+              kind: NodeGroup
+              name: e2e-ca-static-zero
 
     - name: assert-cluster-autoscaler-exists
       try:

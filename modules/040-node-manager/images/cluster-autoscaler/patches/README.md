@@ -144,3 +144,26 @@ Regression tests cover empty and trailing-slash IDs, mixed MachinePool IDs,
 manual and adopted Static nodes, legacy CAPS IDs, invalid annotations and cloud
 identity preservation. They also verify CAPI fallback and adopted Machine
 resolution through group lookup, instance accounting and deletion.
+
+### 010-skip-disabled-capi-groups-before-capacity.patch
+
+Check scaling bounds before `CanScaleFromZero()` for CAPI MachineDeployments and
+MachineSets. Groups with missing bounds or `maxSize=0` are excluded without
+reading their infrastructure templates. This prevents an unrelated zero-replica
+Static group from blocking cloud autoscaling when CA cannot list its template.
+Groups with `minSize=maxSize>0` remain eligible.
+
+Regression tests check template API access for excluded and eligible groups,
+including scale from zero and fixed positive bounds.
+
+Upstream: [kubernetes/autoscaler#10894](https://github.com/kubernetes/autoscaler/pull/10894).
+
+Applied to all gardener tags used by `main`: 1.33.1, 1.34.4, 1.35.2 and
+1.36.1 (the last also builds the Kubernetes 1.37 image).
+
+Upstream [#10619](https://github.com/kubernetes/autoscaler/pull/10619) checks
+RBAC before starting infrastructure informers. Its 30-second timeout bounds
+the access-review request; cache synchronization itself still waits on the
+controller stop channel. It was merged on 2026-12-07 but is absent from these tags. This
+patch only avoids template access for groups already excluded by scaling bounds;
+managed groups still need the appropriate template permissions.

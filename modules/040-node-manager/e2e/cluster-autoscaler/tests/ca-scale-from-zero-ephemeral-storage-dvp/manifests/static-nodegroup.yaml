@@ -1,0 +1,11 @@
+apiVersion: deckhouse.io/v1
+kind: NodeGroup
+metadata:
+  name: e2e-ca-static-zero
+spec:
+  nodeType: Static
+  staticInstances:
+    count: 0
+    labelSelector:
+      matchLabels:
+        test.deckhouse.io/ca-static-zero: "true"

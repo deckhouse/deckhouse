@@ -134,3 +134,14 @@ Regression tests cover empty and trailing-slash IDs, mixed MachinePool IDs,
 manual and adopted Static nodes, legacy CAPS IDs, invalid annotations and cloud
 identity preservation. They also verify CAPI fallback and adopted Machine
 resolution through group lookup, instance accounting and deletion.
+
+### 010-skip-disabled-capi-groups-before-capacity.patch
+
+Check scaling bounds before `CanScaleFromZero()` for CAPI MachineDeployments and
+MachineSets. Groups with missing bounds or `maxSize=0` are excluded without
+reading their infrastructure templates. This prevents an unrelated zero-replica
+Static group from blocking cloud autoscaling when CA cannot list its template.
+Groups with `minSize=maxSize>0` remain eligible.
+
+Regression tests check template API access for excluded and eligible groups,
+including scale from zero and fixed positive bounds.

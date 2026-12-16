@@ -132,7 +132,7 @@ Per-scenario details (steps, manifests, expected outcomes): `tests/<name>/<name>
 | `task ca-safe-to-evict-dvp:run`              | clusterapi | Scale-down with `safe-to-evict: "true"` annotation on a standalone pod | Node removed after Deployment deleted                     |
 | `task ca-safe-to-evict-yandex:run`           | mcm        | Same safe-to-evict scale-down for Yandex                               | Node removed after Deployment deleted                     |
 | `task ca-scale-from-zero-node-label-dvp:run` | clusterapi | Scale-from-zero with `nodeSelector` on `node.deckhouse.io/group`       | CA matches system labels in capacity annotation           |
-| `task ca-scale-from-zero-ephemeral-storage-dvp:run` | clusterapi | Scale-from-zero for a pod requesting `ephemeral-storage` | MachineDeployment has `ephemeral-disk`; pod on `e2e-worker-ephemeral` |
+| `task ca-scale-from-zero-ephemeral-storage-dvp:run` | clusterapi | Scale-from-zero for a pod requesting `ephemeral-storage`, alongside an unmanaged zero-replica Static MD | MachineDeployment has `ephemeral-disk`; pod on `e2e-worker-ephemeral` |
 | `task ca-zone-balancing-yandex:run`          | clusterapi | Scale-from-zero of a multi-zone CAPI NodeGroup is split across zones   | Nodes of `e2e-worker-zones` in more than one zone         |
 
 **DVP vs Yandex differences (scale-from-zero / fallback):**
