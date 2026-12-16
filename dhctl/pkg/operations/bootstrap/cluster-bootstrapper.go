@@ -1145,8 +1145,10 @@ func (b *ClusterBootstrapper) bootstrapFirstMaster(ctx context.Context, bctx *bo
 	}
 
 	dhlog.FromContext(ctx).DebugContext(ctx, "First control-plane node was created")
+	return b.configureCloudFirstMaster(ctx, bctx, masterNodeName, masterOutputs)
+}
 
-	// providers should be reinitialized here
+func (b *ClusterBootstrapper) configureCloudFirstMaster(ctx context.Context, bctx *bootstrapContext, masterNodeName string, masterOutputs *infrastructure.PipelineOutputs) error {
 	baseSettings := b.SSHProviderInitializer.GetSettings()
 	connectionConfig := b.SSHProviderInitializer.GetConfig()
 
@@ -1154,7 +1156,9 @@ func (b *ClusterBootstrapper) bootstrapFirstMaster(ctx context.Context, bctx *bo
 	// would send later phases down the SSH path. The Kubernetes client is built in
 	// bootstrapKubernetes against the node's API server.
 	if bctx.immutable == nil {
-		connectionConfig.Hosts = append(connectionConfig.Hosts, sshconfig.Host{Host: masterOutputs.MasterIPForSSH})
+		// Preflight may have loaded every master from the cache on a resumed bootstrap.
+		// The installation phases must connect to the first master.
+		connectionConfig.Hosts = []sshconfig.Host{{Host: masterOutputs.MasterIPForSSH}}
 	}
 
 	b.SSHProviderInitializer.Reinitialize(
