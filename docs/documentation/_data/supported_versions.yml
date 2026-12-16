@@ -153,6 +153,8 @@ osDistributions:
         editions: [ce, cse, be, se, se-plus, ee]
       - version: '8.0'
         editions: [ce, cse, be, se, se-plus, ee]
+        note_content:
+          ru: При использовании РЕД ОС 8 с политикой шифрования FUTURE длина RSA-ключей должна составлять не менее 3072 бит. Укажите соответствующее значение в параметре <a href='/modules/control-plane-manager/configuration.html#parameters-encryptionalgorithm'>encryptionAlgorithm</a> модуля control-plane-manager. Значение по умолчанию (RSA-2048) не соответствует требованиям этой политики
   'rosa':
     name: 'РОСА Сервер'
     url: https://rosa.ru
