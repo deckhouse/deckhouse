@@ -14,18 +14,49 @@
 
 {{- if or ( eq .cri "Containerd") ( eq .cri "ContainerdV2") }}
 
-bb-event-on 'bb-sync-file-changed' '_on_audit_rules_changed'
-_on_audit_rules_changed() {
-  if augenrules --check; then
-    augenrules --load
-    bb-flag-unset auditd-need-reload
-  else
-    bb-log-error "Failed to reload auditd rules"
-    exit 1
+auditctl_available=false
+audit_rules_immutable=false
+if command -v auditctl &>/dev/null; then
+  auditctl_available=true
+  if audit_status="$(LC_ALL=C auditctl -s 2>/dev/null)" &&
+     grep -Eq '^enabled[[:blank:]]+2[[:space:]]*$' <<< "$audit_status"; then
+    audit_rules_immutable=true
   fi
+fi
+
+_reload_audit_rules() {
+  if ! command -v augenrules &>/dev/null; then
+    bb-log-info "augenrules is not installed, skipping audit rule reload"
+    return
+  fi
+
+  if "$audit_rules_immutable"; then
+    if ! augenrules; then
+      bb-log-warning "Failed to regenerate /etc/audit/audit.rules"
+    fi
+    bb-log-warning "Audit rules are immutable, files in /etc/audit/rules.d are synchronized, loading into the kernel was skipped"
+    return
+  fi
+
+  local attempt
+  for attempt in 1 2 3; do
+    if augenrules --load; then
+      bb-flag-unset auditd-need-reload
+      return
+    fi
+    if [[ "$attempt" != 3 ]]; then
+      sleep 1
+    fi
+  done
+  bb-log-warning "Failed to load audit rules after 3 attempts, will retry on the next full Bashible run, see journalctl -t auditctl"
+}
+
+_on_audit_rules_changed() {
+  bb-flag-set auditd-need-reload
 }
 
 if [ -d /etc/audit/rules.d ]; then
+  bb-event-on 'bb-sync-file-changed' '_on_audit_rules_changed'
   bb-sync-file /etc/audit/rules.d/containerd-deckhouse.rules - << "EOF"
 
 # exclude containerd internal operations such as image unpacking and others. A large number of operations can create a heavy load on auditd.
@@ -47,11 +78,14 @@ EOF
   bb-sync-file /etc/audit/rules.d/z99-deckhouse.rules - << "EOF"
 -b 65536
 EOF
+  if bb-flag? auditd-need-reload; then
+    _reload_audit_rules
+  fi
 fi
-if command -v auditctl &>/dev/null; then
-  auditctl -b 65536 || bb-log-warning "Failed to configure auditctl backlog, continuing with defaults"
-else
+if ! "$auditctl_available"; then
   bb-log-info "auditctl is not installed, skipping backlog configuration"
+elif ! "$audit_rules_immutable"; then
+  auditctl -b 65536 || bb-log-warning "Failed to configure auditctl backlog, continuing with defaults"
 fi
 
 {{- end }}
