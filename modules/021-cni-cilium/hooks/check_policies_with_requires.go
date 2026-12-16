@@ -18,8 +18,13 @@ limitations under the License.
 Cilium 1.19 changed the type of fromRequires/toRequires to []string with MaxItems=0.
 Since then the agent fails to decode the whole CNP/CCNP list if at least one policy still
 has a non-empty value there, and exits after k8s-sync-timeout on every node.
-This hook finds such policies, exposes a metric per policy and blocks the release
-with Cilium 1.19 or later through the module requirement.
+
+Cilium 1.20 removed Kafka and proxylib L7 policy support (rules.kafka, rules.l7proto, rules.l7).
+Without blocking the upgrade before CRD replacement, those L7 restrictions would be dropped while
+the L4 port rule would continue allowing traffic.
+
+This hook finds such policies, exposes metrics per policy and blocks the release
+with Cilium 1.19/1.20 or later through the module requirement.
 */
 
 package hooks
@@ -27,6 +32,7 @@ package hooks
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/flant/addon-operator/pkg/module_manager/go_hook"
 	"github.com/flant/addon-operator/pkg/module_manager/go_hook/metrics"
@@ -39,11 +45,20 @@ import (
 )
 
 const (
-	policiesWithRequiresMetricsGroup = "d8_cni_cilium_policies_with_requires"
-	policiesWithRequiresMetricName   = "d8_cni_cilium_policy_with_requires_fields"
-	// PoliciesWithRequiresRequirementKey is also read by the ciliumReadyForUpgradeTo requirement check.
-	PoliciesWithRequiresRequirementKey = "cniCilium:policiesWithRequiresCount"
+	policiesWithRequiresMetricsGroup  = "d8_cni_cilium_policies_with_requires"
+	policiesWithRequiresMetricName    = "d8_cni_cilium_policy_with_requires_fields"
+	policiesWithRemovedL7MetricsGroup = "d8_cni_cilium_policies_with_removed_l7"
+	policiesWithRemovedL7MetricName   = "d8_cni_cilium_policy_with_removed_l7_rules"
+	// DeprecatedPoliciesRequirementKey is read by the ciliumReadyForUpgradeTo requirement check.
+	DeprecatedPoliciesRequirementKey = "cniCilium:deprecatedPolicies"
 )
+
+// DeprecatedPoliciesState holds a single consistent snapshot of deprecated CNP/CCNP findings
+// so requirement checks never read mixed values across two hook executions.
+type DeprecatedPoliciesState struct {
+	RequiresCount int      `json:"requiresCount"`
+	RemovedL7     []string `json:"removedL7"`
+}
 
 var _ = sdk.RegisterFunc(&go_hook.HookConfig{
 	Queue: "/modules/cni-cilium/policies-with-requires",
@@ -52,45 +67,68 @@ var _ = sdk.RegisterFunc(&go_hook.HookConfig{
 			Name:       "cnp",
 			ApiVersion: "cilium.io/v2",
 			Kind:       "CiliumNetworkPolicy",
-			FilterFunc: filterPolicyWithRequires,
+			FilterFunc: filterDeprecatedPolicy,
 		},
 		{
 			Name:       "ccnp",
 			ApiVersion: "cilium.io/v2",
 			Kind:       "CiliumClusterwideNetworkPolicy",
-			FilterFunc: filterPolicyWithRequires,
+			FilterFunc: filterDeprecatedPolicy,
 		},
 	},
-}, handlePoliciesWithRequires)
+}, handleDeprecatedPolicies)
 
-type policyWithRequires struct {
-	Kind      string `json:"kind"`
-	Namespace string `json:"namespace"`
-	Name      string `json:"name"`
+type deprecatedPolicy struct {
+	Kind         string `json:"kind"`
+	Namespace    string `json:"namespace"`
+	Name         string `json:"name"`
+	HasRequires  bool   `json:"hasRequires,omitempty"`
+	HasRemovedL7 bool   `json:"hasRemovedL7,omitempty"`
 }
 
-func filterPolicyWithRequires(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
+func (p deprecatedPolicy) ref() string {
+	if p.Namespace != "" {
+		return fmt.Sprintf("%s/%s/%s", p.Kind, p.Namespace, p.Name)
+	}
+	return fmt.Sprintf("%s/%s", p.Kind, p.Name)
+}
+
+func filterDeprecatedPolicy(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
+	// Read the cached object in place. NestedMap and NestedSlice deep-copy the entire subtree.
 	var specs []interface{}
-	if spec, found, _ := unstructured.NestedMap(obj.Object, "spec"); found {
+	if spec, ok := obj.Object["spec"].(map[string]interface{}); ok {
 		specs = append(specs, spec)
 	}
-	if list, found, _ := unstructured.NestedSlice(obj.Object, "specs"); found {
+	if list, ok := obj.Object["specs"].([]interface{}); ok {
 		specs = append(specs, list...)
 	}
 
+	var hasRequires, hasRemovedL7 bool
 	for _, s := range specs {
 		spec, ok := s.(map[string]interface{})
 		if !ok {
 			continue
 		}
-		if hasNonEmptyField(spec, "fromRequires", "ingress", "ingressDeny") ||
-			hasNonEmptyField(spec, "toRequires", "egress", "egressDeny") {
-			return policyWithRequires{
-				Kind:      obj.GetKind(),
-				Namespace: obj.GetNamespace(),
-				Name:      obj.GetName(),
-			}, nil
+		if !hasRequires && (hasNonEmptyField(spec, "fromRequires", "ingress", "ingressDeny") ||
+			hasNonEmptyField(spec, "toRequires", "egress", "egressDeny")) {
+			hasRequires = true
 		}
+		if !hasRemovedL7 && hasRemovedL7Rules(spec) {
+			hasRemovedL7 = true
+		}
+		if hasRequires && hasRemovedL7 {
+			break
+		}
+	}
+
+	if hasRequires || hasRemovedL7 {
+		return deprecatedPolicy{
+			Kind:         obj.GetKind(),
+			Namespace:    obj.GetNamespace(),
+			Name:         obj.GetName(),
+			HasRequires:  hasRequires,
+			HasRemovedL7: hasRemovedL7,
+		}, nil
 	}
 
 	return nil, nil
@@ -98,7 +136,7 @@ func filterPolicyWithRequires(obj *unstructured.Unstructured) (go_hook.FilterRes
 
 func hasNonEmptyField(spec map[string]interface{}, field string, ruleKeys ...string) bool {
 	for _, key := range ruleKeys {
-		rules, _, _ := unstructured.NestedSlice(spec, key)
+		rules, _ := spec[key].([]interface{})
 		for _, r := range rules {
 			rule, ok := r.(map[string]interface{})
 			if !ok {
@@ -112,35 +150,86 @@ func hasNonEmptyField(spec map[string]interface{}, field string, ruleKeys ...str
 	return false
 }
 
-func handlePoliciesWithRequires(_ context.Context, input *go_hook.HookInput) error {
-	input.MetricsCollector.Expire(policiesWithRequiresMetricsGroup)
+func hasRemovedL7Rules(spec map[string]interface{}) bool {
+	for _, direction := range []string{"ingress", "egress"} {
+		rules, _ := spec[direction].([]interface{})
+		for _, r := range rules {
+			rule, ok := r.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			toPorts, _ := rule["toPorts"].([]interface{})
+			for _, tp := range toPorts {
+				portRule, ok := tp.(map[string]interface{})
+				if !ok {
+					continue
+				}
+				l7Rules, ok := portRule["rules"].(map[string]interface{})
+				if !ok {
+					continue
+				}
+				if kafka, ok := l7Rules["kafka"].([]interface{}); ok && len(kafka) > 0 {
+					return true
+				}
+				if l7, ok := l7Rules["l7"].([]interface{}); ok && len(l7) > 0 {
+					return true
+				}
+				if l7proto, ok := l7Rules["l7proto"].(string); ok && l7proto != "" {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
 
-	count := 0
+func handleDeprecatedPolicies(_ context.Context, input *go_hook.HookInput) error {
+	input.MetricsCollector.Expire(policiesWithRequiresMetricsGroup)
+	input.MetricsCollector.Expire(policiesWithRemovedL7MetricsGroup)
+
+	requiresCount := 0
+	removedL7Policies := make([]string, 0)
+
 	for _, snapshotName := range []string{"cnp", "ccnp"} {
-		for policy, err := range sdkobjectpatch.SnapshotIter[policyWithRequires](input.Snapshots.Get(snapshotName)) {
+		for policy, err := range sdkobjectpatch.SnapshotIter[deprecatedPolicy](input.Snapshots.Get(snapshotName)) {
 			if err != nil {
 				return fmt.Errorf("failed to iterate over %q snapshots: %w", snapshotName, err)
 			}
-			// Policies without the fields are filtered to nil and decode to the zero value.
-			if policy.Name == "" {
-				continue
+
+			labels := map[string]string{
+				"kind":      policy.Kind,
+				"namespace": policy.Namespace,
+				"name":      policy.Name,
 			}
 
-			count++
-			input.MetricsCollector.Set(
-				policiesWithRequiresMetricName,
-				1,
-				map[string]string{
-					"kind":      policy.Kind,
-					"namespace": policy.Namespace,
-					"name":      policy.Name,
-				},
-				metrics.WithGroup(policiesWithRequiresMetricsGroup),
-			)
+			if policy.HasRequires {
+				requiresCount++
+				input.MetricsCollector.Set(
+					policiesWithRequiresMetricName,
+					1,
+					labels,
+					metrics.WithGroup(policiesWithRequiresMetricsGroup),
+				)
+			}
+
+			if policy.HasRemovedL7 {
+				removedL7Policies = append(removedL7Policies, policy.ref())
+				input.MetricsCollector.Set(
+					policiesWithRemovedL7MetricName,
+					1,
+					labels,
+					metrics.WithGroup(policiesWithRemovedL7MetricsGroup),
+				)
+			}
 		}
 	}
 
-	requirements.SaveValue(PoliciesWithRequiresRequirementKey, count)
+	slices.Sort(removedL7Policies)
+
+	requirements.SaveValue(DeprecatedPoliciesRequirementKey, DeprecatedPoliciesState{
+		RequiresCount: requiresCount,
+		RemovedL7:     removedL7Policies,
+	})
 
 	return nil
 }

@@ -80,6 +80,7 @@ module Jekyll
               gsub(/{{\s*\$labels\.job\s*\}\}/m,'JOB_NAME').
               gsub(/{{\s*\$labels\.job_name\s*\}\}/m,'JOB_NAME').
               gsub(/{{\s*\$labels\.k8s_version\s*\}\}/m,'VERSION_NUMBER').
+              gsub(/{{\s*\$labels\.kind\s*\}\}/m,'RESOURCE_KIND').
               gsub(/{{\s*\$labels\.kubelet_version\s*\}\}/m,'VERSION_NUMBER').
               gsub(/{{\s*\$labels\.label_istio_io_rev\s*\}\}/m,'ISTIO_REVISION_LABEL').
               gsub(/{{\s*\$labels\.location\s*\}\}/m,'LOCATION').
@@ -124,6 +125,8 @@ module Jekyll
               gsub(/{{\s*\$labels\.version\s*\}\}/m,'VERSION_NUMBER').
               gsub(/{{\s*\$result\.Labels\.pod\s*\}\}/m,'POD_NAME').
               gsub(/{{\s*[$\.][Vv]alue\s*\}\}/m,'VALUE').
+              gsub(/{{\s*if\s+\$labels\.namespace\s*}}(\s*)([^{}]+){{\s*end\s*}}/m,'\1[\2]').
+              gsub(/{{-\s*if\s+\$labels\.namespace\s*}}#RET((?:(?!\{\{).)+){{-\s*end\s*}}#RET/m,'\1').
               gsub(/\{\{.*?\}\}/m,'XXX').
               gsub(/<([a-zA-Z0-9]+[^>]*)>/,'\1').
               gsub(/#RET/m,"\n").strip
