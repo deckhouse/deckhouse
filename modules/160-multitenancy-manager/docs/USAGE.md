@@ -268,6 +268,24 @@ The built-in templates of adopted projects are rewritten by the controller, so a
 | Labels from the template's `namespaceMetadata.labels` | ✓ | ✓ (inherited) | Labels of the project template. They are listed in the `projects.deckhouse.io/template-labels` annotation of the namespace and changed through the Project or its ProjectTemplate |
 | Any other label set on a namespace directly or by a GitOps tool, including the labels a namespace had before it became a project | — | — | Not set by the module. The project release neither reverts nor restores it, and the additional namespaces do not inherit it |
 
+When you disable `multitenancy-manager`, Deckhouse Platform attempts to remove the `heritage: multitenancy-manager` label from namespaces. Other labels and annotations remain unchanged. When you enable the module again, the controller restores the label on namespaces it resumes managing as part of a project.
+
+If the API server rejects an update or cleanup is interrupted, some namespaces may retain the label. For example, a restart of `deckhouse-controller` can interrupt cleanup. Incomplete cleanup is reported with a `NamespaceCleanupIncomplete` event of type `Warning`. Upgrading Deckhouse Platform while the module is disabled does not start cleanup.
+
+Check the module status and list the namespaces that still have the label.
+
+```shell
+d8 k get module multitenancy-manager
+d8 k get ns -l heritage=multitenancy-manager
+```
+
+If the `ENABLED` column shows `False`, remove the label from all matching namespaces and verify the result.
+
+```shell
+d8 k label ns -l heritage=multitenancy-manager heritage-
+d8 k get ns -l heritage=multitenancy-manager
+```
+
 The common `projects.deckhouse.io/project` label makes it possible to select the project namespaces with a plain `get ns`. To get all namespaces of the project (main and additional), use the command:
 
 ```shell
