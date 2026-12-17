@@ -100,7 +100,7 @@ func TestScanMetrics(t *testing.T) {
 		require.Equal(t, []float64{1}, read(metrics.PackageRepositoryScanFailed))
 	}
 	require.Equal(t, []float64{100}, read(metrics.PackageRepositoryScanReferenceTimestamp))
-	require.Equal(t, []float64{defaultScanInterval.Seconds()}, read(metrics.PackageRepositoryScanInterval))
+	require.Equal(t, []float64{(6 * time.Hour).Seconds()}, read(metrics.PackageRepositoryScanInterval))
 	recovered := repo.DeepCopy()
 	last := metav1.Unix(700, 0)
 	recovered.Status.LastScanTime = &last
@@ -111,7 +111,7 @@ func TestScanMetrics(t *testing.T) {
 	drain()
 	require.Equal(t, []float64{0}, read(metrics.PackageRepositoryScanFailed))
 	require.Equal(t, []float64{700}, read(metrics.PackageRepositoryScanReferenceTimestamp))
-	require.Equal(t, []float64{minScanInterval.Seconds()}, read(metrics.PackageRepositoryScanInterval))
+	require.Equal(t, []float64{(3 * time.Minute).Seconds()}, read(metrics.PackageRepositoryScanInterval))
 	failed := recovered.DeepCopy()
 	failed.Status.Conditions[0].Status = metav1.ConditionFalse
 	update(recovered, failed)

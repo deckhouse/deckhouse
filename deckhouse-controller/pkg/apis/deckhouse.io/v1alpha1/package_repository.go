@@ -17,6 +17,8 @@ limitations under the License.
 package v1alpha1
 
 import (
+	"time"
+
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -79,6 +81,15 @@ type PackageRepository struct {
 
 	// Current state of the package repository.
 	Status PackageRepositoryStatus `json:"status,omitempty"`
+}
+
+// EffectiveScanInterval returns the configured scan interval with the repository default and minimum applied.
+func (r *PackageRepository) EffectiveScanInterval() time.Duration {
+	if r.Spec.ScanInterval == nil {
+		return 6 * time.Hour
+	}
+
+	return max(3*time.Minute, r.Spec.ScanInterval.Duration)
 }
 
 type PackageRepositorySpec struct {

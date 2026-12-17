@@ -43,7 +43,7 @@ func publishScan(g metrics.PackageGauges, old, repo *v1alpha1.PackageRepository)
 
 	labels := map[string]string{metrics.LabelRepository: repo.Name, metrics.LabelScope: scope}
 	g.GaugeSet(group, metrics.PackageRepositoryScanReferenceTimestamp, float64(reference.Unix()), labels)
-	g.GaugeSet(group, metrics.PackageRepositoryScanInterval, effectiveScanInterval(repo).Seconds(), labels)
+	g.GaugeSet(group, metrics.PackageRepositoryScanInterval, repo.EffectiveScanInterval().Seconds(), labels)
 	value := 0.0
 	if apimeta.IsStatusConditionFalse(repo.Status.Conditions, v1alpha1.PackageRepositoryConditionLastScanSucceeded) {
 		value = 1

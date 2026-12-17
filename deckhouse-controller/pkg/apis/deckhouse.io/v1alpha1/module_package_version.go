@@ -36,6 +36,9 @@ const (
 	ModulePackageVersionConditionReasonGetRegistryClientErr = "GetRegistryClientError"
 	ModulePackageVersionConditionReasonGetImageErr          = "GetImageError"
 
+	// ModulePackageVersionConditionReasonDefinitionMissing marks a version image without a module definition.
+	ModulePackageVersionConditionReasonDefinitionMissing = "DefinitionMissing"
+
 	// Finalizer blocking deletion while any module still uses the version.
 	ModulePackageVersionFinalizer = "modulepackageversion.deckhouse.io/used-by-module"
 )

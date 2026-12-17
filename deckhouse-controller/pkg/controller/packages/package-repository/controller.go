@@ -49,9 +49,6 @@ const (
 
 	maxConcurrentReconciles = 1
 
-	defaultScanInterval = 6 * time.Hour
-	minScanInterval     = 3 * time.Minute
-
 	// inUseRequeueAfter is how often a repository held by its users checks whether they are gone
 	inUseRequeueAfter = 30 * time.Second
 )
@@ -149,14 +146,6 @@ func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	return res, nil
 }
 
-// effectiveScanInterval is shared by the scan timer and the overdue alert.
-func effectiveScanInterval(repo *v1alpha1.PackageRepository) time.Duration {
-	if repo.Spec.ScanInterval == nil {
-		return defaultScanInterval
-	}
-	return max(minScanInterval, repo.Spec.ScanInterval.Duration)
-}
-
 func (r *reconciler) handleCreateOrUpdate(ctx context.Context, repo *v1alpha1.PackageRepository) (ctrl.Result, error) {
 	logger := r.logger.With(slog.String("name", repo.Name))
 
@@ -174,17 +163,17 @@ func (r *reconciler) handleCreateOrUpdate(ctx context.Context, repo *v1alpha1.Pa
 		return ctrl.Result{}, fmt.Errorf("sync registry settings: %w", err)
 	}
 
+	scanInterval := repo.EffectiveScanInterval()
+
 	// Persist the default scan interval into the spec when it was not set at creation,
 	// so the effective interval is always visible on the resource.
 	if repo.Spec.ScanInterval == nil {
 		original := repo.DeepCopy()
-		repo.Spec.ScanInterval = &metav1.Duration{Duration: defaultScanInterval}
+		repo.Spec.ScanInterval = &metav1.Duration{Duration: scanInterval}
 		if err := r.client.Patch(ctx, repo, client.MergeFrom(original)); err != nil {
 			return ctrl.Result{}, fmt.Errorf("set default scan interval: %w", err)
 		}
 	}
-
-	scanInterval := effectiveScanInterval(repo)
 
 	// Check if there are any existing PackageRepositoryOperations for this repository
 	operations := new(v1alpha1.PackageRepositoryOperationList)

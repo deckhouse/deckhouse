@@ -33,7 +33,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/registry"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
@@ -86,8 +88,38 @@ func RegisterController(runtimeManager manager.Manager, edit *edition.Edition, d
 	return ctrl.NewControllerManagedBy(runtimeManager).
 		Named(controllerName).
 		For(&v1alpha1.ModulePackageVersion{}).
+		WithEventFilter(predicate.Funcs{UpdateFunc: shouldReconcileVersion}).
 		WithOptions(controller.Options{MaxConcurrentReconciles: maxConcurrentReconciles}).
 		Complete(r)
+}
+
+// shouldReconcileVersion skips the status notification triggered by marking a
+// draft incomplete. Otherwise the notification immediately downloads it again.
+// Changes to the draft, deletion and the scheduled retry remain actionable.
+func shouldReconcileVersion(e event.UpdateEvent) bool {
+	old, ok := e.ObjectOld.(*v1alpha1.ModulePackageVersion)
+	if !ok {
+		return true
+	}
+	next, ok := e.ObjectNew.(*v1alpha1.ModulePackageVersion)
+	if !ok || !next.IsDraft() || !next.DeletionTimestamp.IsZero() {
+		return true
+	}
+
+	if !hasMissingDefinition(next) || hasMissingDefinition(old) {
+		return true
+	}
+
+	return old.UID != next.UID || old.Generation != next.Generation ||
+		!maps.Equal(old.Labels, next.Labels) || !maps.Equal(old.Annotations, next.Annotations) ||
+		!slices.Equal(old.Finalizers, next.Finalizers)
+}
+
+// hasMissingDefinition reports whether the current generation already records a missing definition.
+func hasMissingDefinition(v *v1alpha1.ModulePackageVersion) bool {
+	c := metautils.FindStatusCondition(v.Status.Conditions, v1alpha1.ModulePackageVersionConditionTypeMetadataLoaded)
+	return c != nil && c.Status == metav1.ConditionFalse && c.ObservedGeneration == v.Generation &&
+		c.Reason == v1alpha1.ModulePackageVersionConditionReasonDefinitionMissing
 }
 
 // reconciler promotes draft ModulePackageVersion resources by loading package
@@ -128,13 +160,12 @@ func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 
 	// handle create/update events
-	if err := r.handleCreateOrUpdate(ctx, mpv); err != nil {
+	result, err := r.handleCreateOrUpdate(ctx, mpv)
+	if err != nil {
 		logger.Warn("failed to handle module package version", log.Err(err))
-
-		return ctrl.Result{}, err
 	}
 
-	return ctrl.Result{}, nil
+	return result, err
 }
 
 // handleCreateOrUpdate processes draft ModulePackageVersions through a promotion pipeline:
@@ -148,7 +179,7 @@ func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 //  6. Add a finalizer and remove the draft label, completing promotion
 //
 // Non-draft resources are skipped since they have already been promoted.
-func (r *reconciler) handleCreateOrUpdate(ctx context.Context, mpv *v1alpha1.ModulePackageVersion) error {
+func (r *reconciler) handleCreateOrUpdate(ctx context.Context, mpv *v1alpha1.ModulePackageVersion) (ctrl.Result, error) {
 	logger := r.logger.With(
 		slog.String("name", mpv.Name),
 		slog.String("package", mpv.Spec.PackageName),
@@ -159,7 +190,7 @@ func (r *reconciler) handleCreateOrUpdate(ctx context.Context, mpv *v1alpha1.Mod
 	if !mpv.IsDraft() {
 		logger.Debug("package is not draft")
 
-		return r.ensureModule(ctx, mpv)
+		return ctrl.Result{}, r.ensureModule(ctx, mpv)
 	}
 
 	repo := new(v1alpha1.PackageRepository)
@@ -172,10 +203,10 @@ func (r *reconciler) handleCreateOrUpdate(ctx context.Context, mpv *v1alpha1.Mod
 		)
 
 		if err := r.client.Status().Patch(ctx, mpv, client.MergeFrom(original)); err != nil {
-			return fmt.Errorf("patch status '%s': %w", mpv.Name, err)
+			return ctrl.Result{}, fmt.Errorf("patch status '%s': %w", mpv.Name, err)
 		}
 
-		return fmt.Errorf("get repository '%s': %w", mpv.Spec.PackageRepositoryName, err)
+		return ctrl.Result{}, fmt.Errorf("get repository '%s': %w", mpv.Spec.PackageRepositoryName, err)
 	}
 
 	// Pick "version" by default; legacy images live under "release".
@@ -202,10 +233,10 @@ func (r *reconciler) handleCreateOrUpdate(ctx context.Context, mpv *v1alpha1.Mod
 		)
 
 		if err := r.client.Status().Patch(ctx, mpv, client.MergeFrom(original)); err != nil {
-			return fmt.Errorf("patch status '%s': %w", mpv.Name, err)
+			return ctrl.Result{}, fmt.Errorf("patch status '%s': %w", mpv.Name, err)
 		}
 
-		return fmt.Errorf("get image for '%s': %w", mpv.Name, err)
+		return ctrl.Result{}, fmt.Errorf("get image for '%s': %w", mpv.Name, err)
 	}
 
 	defer img.Close()
@@ -220,18 +251,21 @@ func (r *reconciler) handleCreateOrUpdate(ctx context.Context, mpv *v1alpha1.Mod
 		)
 
 		if err := r.client.Status().Patch(ctx, mpv, client.MergeFrom(original)); err != nil {
-			return fmt.Errorf("patch status '%s': %w", mpv.Name, err)
+			return ctrl.Result{}, fmt.Errorf("patch status '%s': %w", mpv.Name, err)
 		}
 
-		return fmt.Errorf("fetch package metadata '%s': %w", mpv.Name, err)
+		return ctrl.Result{}, fmt.Errorf("fetch package metadata '%s': %w", mpv.Name, err)
 	}
 
 	original := mpv.DeepCopy()
-	setPackageMetadata(mpv, meta)
+	if !setPackageMetadata(mpv, meta) {
+		return r.handleMissingDefinition(ctx, mpv, original, repo.EffectiveScanInterval())
+	}
+
 	r.setMetadataLoadedConditionTrue(mpv)
 
 	if err = r.client.Status().Patch(ctx, mpv, client.MergeFrom(original)); err != nil {
-		return fmt.Errorf("patch status '%s': %w", mpv.Name, err)
+		return ctrl.Result{}, fmt.Errorf("patch status '%s': %w", mpv.Name, err)
 	}
 
 	original = mpv.DeepCopy()
@@ -256,16 +290,32 @@ func (r *reconciler) handleCreateOrUpdate(ctx context.Context, mpv *v1alpha1.Mod
 	// The version lives and dies with its repository: a pre-created draft has no
 	// owner until it is promoted here.
 	if err = controllerutil.SetControllerReference(repo, mpv, r.client.Scheme()); err != nil {
-		return fmt.Errorf("set controller reference '%s': %w", mpv.Name, err)
+		return ctrl.Result{}, fmt.Errorf("set controller reference '%s': %w", mpv.Name, err)
 	}
 
 	delete(mpv.Labels, v1alpha1.PackageLabelDraft)
 
 	if err = r.client.Patch(ctx, mpv, client.MergeFrom(original)); err != nil {
-		return fmt.Errorf("patch '%s': %w", mpv.Name, err)
+		return ctrl.Result{}, fmt.Errorf("patch '%s': %w", mpv.Name, err)
 	}
 
-	return r.ensureModule(ctx, mpv)
+	return ctrl.Result{}, r.ensureModule(ctx, mpv)
+}
+
+// handleMissingDefinition keeps the version in draft and retries in case the tag is corrected.
+func (r *reconciler) handleMissingDefinition(ctx context.Context, mpv, original *v1alpha1.ModulePackageVersion, interval time.Duration) (ctrl.Result, error) {
+	retry := ctrl.Result{RequeueAfter: interval}
+	if hasMissingDefinition(mpv) {
+		return retry, nil
+	}
+
+	r.setMetadataLoadedConditionFalse(mpv, v1alpha1.ModulePackageVersionConditionReasonDefinitionMissing,
+		"The version image has no non-empty package.yaml or module.yaml")
+	if err := r.client.Status().Patch(ctx, mpv, client.MergeFrom(original)); err != nil {
+		return ctrl.Result{}, fmt.Errorf("patch status %q: %w", mpv.Name, err)
+	}
+
+	return retry, nil
 }
 
 // ensureModule creates the Module of a module the active bundle enables, at the latest version of
@@ -438,19 +488,15 @@ func (r *reconciler) setMetadataLoadedConditionFalse(mpv *v1alpha1.ModulePackage
 }
 
 // setPackageMetadata projects parsed module metadata onto the ModulePackageVersion
-// status. Dispatches to the v2 package.yaml path or the legacy module.yaml path,
-// then attaches the changelog and the settings/values schemas if present. A nil
-// meta is a no-op so callers may invoke unconditionally after a best-effort parse.
-func setPackageMetadata(mpv *v1alpha1.ModulePackageVersion, meta *moduleMetadata) {
-	if meta == nil {
-		return
-	}
-
+// status. It returns false when neither definition was present in the image.
+func setPackageMetadata(mpv *v1alpha1.ModulePackageVersion, meta *moduleMetadata) bool {
 	switch {
 	case meta.packageDefinition != nil:
 		mpv.Status.PackageMetadata = meta.packageDefinition.ConvertToStatusMetadata()
 	case meta.moduleDefinition != nil:
 		setFromModuleDefinition(mpv, meta.moduleDefinition)
+	default:
+		return false
 	}
 
 	mpv.Status.PackageMetadata.Changelog = &v1alpha1.PackageChangelog{
@@ -459,6 +505,8 @@ func setPackageMetadata(mpv *v1alpha1.ModulePackageVersion, meta *moduleMetadata
 	}
 
 	mpv.Status.PackageSchemas = meta.schemas
+
+	return true
 }
 
 // setFromModuleDefinition projects a legacy module.yaml onto the MPV status.

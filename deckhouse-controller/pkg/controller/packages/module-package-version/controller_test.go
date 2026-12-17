@@ -27,11 +27,13 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metautils "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/registry"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
@@ -257,6 +259,101 @@ func (suite *ControllerTestSuite) getModulePackageVersion(name string) *v1alpha1
 	err := suite.Client().Get(context.TODO(), client.ObjectKey{Name: name}, &mpv)
 	require.NoError(suite.T(), err)
 	return &mpv
+}
+
+// TestMissingDefinition checks that incomplete versions stay in draft until a corrected image is available.
+func TestMissingDefinition(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		fixture   string
+		corrected map[string]string
+	}{
+		{"legacy", "release-path-segment.yaml", map[string]string{"module.yaml": "name: test-module\n"}},
+		{"v2", "successful-reconcile-v2.yaml", map[string]string{"package.yaml": testModuleV2YAML}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			c, cl := setupFakeController(t, tc.fixture)
+			dc := dependency.NewMockedContainer()
+			withDependencyContainer(dc)(c)
+			dc.CRClient.ImageMock.Return(reconcilertest.Image(map[string]string{
+				"version.json":   `{"version":"1.0.0"}`,
+				"changelog.yaml": "fixes: []\n",
+			}), nil)
+
+			req := ctrl.Request{NamespacedName: client.ObjectKey{Name: "deckhouse-test-module-v1.0.0"}}
+			result, err := c.Reconcile(ctx, req)
+			require.NoError(t, err)
+			require.Equal(t, 6*time.Hour, result.RequeueAfter)
+
+			mpv := new(v1alpha1.ModulePackageVersion)
+			require.NoError(t, cl.Get(ctx, req.NamespacedName, mpv))
+			require.True(t, mpv.IsDraft())
+			require.Nil(t, mpv.Status.PackageMetadata)
+			cond := metautils.FindStatusCondition(mpv.Status.Conditions, v1alpha1.ModulePackageVersionConditionTypeMetadataLoaded)
+			require.NotNil(t, cond)
+			require.Equal(t, metav1.ConditionFalse, cond.Status)
+			require.Equal(t, "DefinitionMissing", cond.Reason)
+
+			repo := new(v1alpha1.PackageRepository)
+			require.NoError(t, cl.Get(ctx, client.ObjectKey{Name: mpv.Spec.PackageRepositoryName}, repo))
+			repo.Spec.ScanInterval = &metav1.Duration{Duration: time.Hour}
+			require.NoError(t, cl.Update(ctx, repo))
+
+			rv := mpv.ResourceVersion
+			retry, err := c.Reconcile(ctx, req)
+			require.NoError(t, err)
+			require.Equal(t, time.Hour, retry.RequeueAfter)
+			require.NoError(t, cl.Get(ctx, req.NamespacedName, mpv))
+			require.Equal(t, rv, mpv.ResourceVersion)
+
+			dc.CRClient.ImageMock.Return(reconcilertest.Image(tc.corrected), nil)
+			dc.CRClient.DigestMock.Return("sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", nil)
+			result, err = c.Reconcile(ctx, req)
+			require.NoError(t, err)
+			require.Zero(t, result)
+			require.NoError(t, cl.Get(ctx, req.NamespacedName, mpv))
+			require.False(t, mpv.IsDraft())
+			require.NotNil(t, mpv.Status.PackageMetadata)
+			require.True(t, metautils.IsStatusConditionTrue(mpv.Status.Conditions, v1alpha1.ModulePackageVersionConditionTypeMetadataLoaded))
+		})
+	}
+}
+
+// TestShouldReconcileVersion checks that only the missing-definition status notification is skipped.
+func TestShouldReconcileVersion(t *testing.T) {
+	before := new(v1alpha1.ModulePackageVersion)
+	before.Labels = map[string]string{v1alpha1.PackageLabelDraft: "true"}
+	missing := before.DeepCopy()
+	missing.Status.Conditions = []metav1.Condition{{
+		Type:   v1alpha1.ModulePackageVersionConditionTypeMetadataLoaded,
+		Status: metav1.ConditionFalse,
+		Reason: v1alpha1.ModulePackageVersionConditionReasonDefinitionMissing,
+	}}
+
+	require.False(t, shouldReconcileVersion(event.UpdateEvent{ObjectOld: before, ObjectNew: missing}))
+	require.True(t, shouldReconcileVersion(event.UpdateEvent{ObjectOld: missing, ObjectNew: missing}))
+
+	for name, change := range map[string]func(*v1alpha1.ModulePackageVersion){
+		"generation": func(v *v1alpha1.ModulePackageVersion) {
+			v.Generation++
+			v.Status.Conditions[0].ObservedGeneration = v.Generation
+		},
+		"deletion": func(v *v1alpha1.ModulePackageVersion) {
+			now := metav1.Now()
+			v.DeletionTimestamp = &now
+		},
+		"label":       func(v *v1alpha1.ModulePackageVersion) { v.Labels["updated"] = "true" },
+		"annotation":  func(v *v1alpha1.ModulePackageVersion) { v.Annotations = map[string]string{"refresh": "true"} },
+		"finalizer":   func(v *v1alpha1.ModulePackageVersion) { v.Finalizers = []string{"example.com/test"} },
+		"replacement": func(v *v1alpha1.ModulePackageVersion) { v.UID = "new" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			next := missing.DeepCopy()
+			change(next)
+			require.True(t, shouldReconcileVersion(event.UpdateEvent{ObjectOld: before, ObjectNew: next}))
+		})
+	}
 }
 
 func TestDeleteBlockedWhileUsed(t *testing.T) {
