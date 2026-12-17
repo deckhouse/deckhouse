@@ -35,6 +35,7 @@ import (
 
 	"github.com/deckhouse/module-sdk/pkg/settingscheck"
 
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/values/schema/cel"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/registry"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/addonutils"
@@ -219,6 +220,10 @@ func validatePackageSettings(ctx context.Context, in packageSettingsInput) (vali
 
 	if in.installed && in.runtime != nil {
 		res, err := in.runtime.ValidatePackageSettings(ctx, in.runtimeName, in.settingsVersion, in.settings)
+		if errors.Is(err, engine.ErrPackageRestoring) {
+			return validatedSettings{}, reject(err.Error())
+		}
+
 		if err != nil {
 			return validatedSettings{}, fmt.Errorf("validate the '%s' settings: %w", in.name, err)
 		}

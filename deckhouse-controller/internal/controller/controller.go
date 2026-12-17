@@ -34,6 +34,7 @@ import (
 	discoveryv1 "k8s.io/api/discovery/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/wait"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -343,7 +344,7 @@ func buildCacheByObject() map[client.Object]cache.ByObject {
 
 // Start runs the manager, cleans the disk up and boots the engine from the cluster: Global, every
 // installed module and application. Boot restores each from its
-// status.currentVersion and status.lastAppliedConfiguration; a Boot error stops deckhouse.
+// status.currentVersion and status.lastAppliedConfiguration, retrying package preparation failures.
 func (c *Controller) Start(ctx context.Context) error {
 	c.mu.Lock()
 	if c.stopped {
@@ -379,6 +380,46 @@ func (c *Controller) Start(ctx context.Context) error {
 		return fmt.Errorf("sync package objects: %w", err)
 	}
 
+	// Global's OnStartup hook labels the leader for the webhook Service while packages restore.
+	global := new(v1beta1.Module)
+	if err := c.ctrl.GetAPIReader().Get(ctx, client.ObjectKey{Name: "global"}, global); client.IgnoreNotFound(err) != nil {
+		return fmt.Errorf("get global module: %w", err)
+	}
+	if err := c.engine.StartGlobal(global.Status.LastAppliedConfiguration.Raw); err != nil {
+		return fmt.Errorf("start global: %w", err)
+	}
+
+	if err := c.bootPackagesWithRetry(ctx); err != nil {
+		return fmt.Errorf("boot packages: %w", err)
+	}
+
+	// update embedded policy and deckhouse settings by the deckhouse moduleConfig
+	go c.runSyncSettingsLoop(ctx)
+
+	return nil
+}
+
+// bootPackagesWithRetry keeps serving admission while boot preparation retries with bounded backoff.
+func (c *Controller) bootPackagesWithRetry(ctx context.Context) error {
+	backoff := wait.Backoff{Duration: time.Second, Factor: 2, Steps: 10, Cap: 10 * time.Minute}
+
+	return wait.DelayFunc(backoff.Step).Until(ctx, true, true, func(ctx context.Context) (bool, error) {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+
+		err := c.bootFromCluster(ctx)
+		if !errors.Is(err, engine.ErrPackagePreparation) {
+			return err == nil, err
+		}
+
+		c.logger.Warn("package boot preparation failed, retrying", log.Err(err), slog.Duration("retry_after", backoff.Duration))
+		return false, nil
+	})
+}
+
+// bootFromCluster reads a fresh package snapshot for one boot attempt.
+func (c *Controller) bootFromCluster(ctx context.Context) error {
 	// this list decides what is deleted and what is restored, so a lagging watch would read as a
 	// package gone
 	applications := new(v1alpha1.ApplicationList)
@@ -391,20 +432,12 @@ func (c *Controller) Start(ctx context.Context) error {
 		return fmt.Errorf("list modules: %w", err)
 	}
 
-	// The controllers wait for the sync, so nothing applies a package before Boot. A leak must
-	// not stop the boot.
+	// Reconcile is gated, so the disk snapshot cannot race with package reconciliation.
 	if err := c.cleanupDisks(ctx, applications.Items, modules.Items); err != nil {
 		c.logger.Warn("failed to cleanup disks", log.Err(err))
 	}
 
-	if err := c.bootPackages(ctx, applications.Items, modules.Items); err != nil {
-		return fmt.Errorf("boot packages: %w", err)
-	}
-
-	// update embedded policy and deckhouse settings by the deckhouse moduleConfig
-	go c.runSyncSettingsLoop(ctx)
-
-	return nil
+	return c.bootPackages(ctx, applications.Items, modules.Items)
 }
 
 // Stop waits for a Start in progress (the engine may stop only after Boot returned), then stops
@@ -467,11 +500,12 @@ func (c *Controller) syncDeckhouseSettings(config addonutils.Values) {
 	c.embeddedPolicy.Set(settings)
 }
 
-// bootPackages restores Global, every installed module and every installed application. A
+// bootPackages prepares every restorable module and application. A
 // resource being deleted is restored to be uninstalled as at runtime (hooks, release, purge),
 // unless restorable rejects it (force-removed, or a disabled module); the controller's remove then
-// deletes its release by name. A disabled module at rest passes only its intent (disabledAtRest).
+// deletes its release by name. A disabled module at rest passes only its intent (DisabledAtRest).
 func (c *Controller) bootPackages(ctx context.Context, applications []v1alpha1.Application, modules []v1beta1.Module) error {
+	reader := c.ctrl.GetAPIReader()
 	bootApps := make([]engine.BootApplication, 0, len(applications))
 	for i := range applications {
 		instance := &applications[i]
@@ -479,7 +513,7 @@ func (c *Controller) bootPackages(ctx context.Context, applications []v1alpha1.A
 			continue
 		}
 
-		boot, err := application.BootOf(ctx, c.ctrl.GetClient(), instance)
+		boot, err := application.BootOf(ctx, reader, instance)
 		if err != nil {
 			return fmt.Errorf("boot application '%s/%s': %w", instance.Namespace, instance.Name, err)
 		}
@@ -490,8 +524,6 @@ func (c *Controller) bootPackages(ctx context.Context, applications []v1alpha1.A
 	// one repository backs many modules, so each is resolved once
 	remotes := make(map[string]registry.Remote)
 
-	var global []byte
-
 	bootModules := make([]engine.BootModule, 0, len(modules))
 	for i := range modules {
 		module := &modules[i]
@@ -500,9 +532,8 @@ func (c *Controller) bootPackages(ctx context.Context, applications []v1alpha1.A
 			continue
 		}
 
-		// The engine built the global module itself; only its settings checkpoint crosses over.
+		// Global is already running its startup hooks.
 		if module.Name == "global" {
-			global = module.Status.LastAppliedConfiguration.Raw
 			continue
 		}
 
@@ -523,7 +554,7 @@ func (c *Controller) bootPackages(ctx context.Context, applications []v1alpha1.A
 		}
 
 		// a disabled module is not restored: only its intent is set, so a lost image cannot fail Boot
-		if disabledAtRest(module) {
+		if module.DisabledAtRest() {
 			boot.CurrentVersion = ""
 		}
 
@@ -537,7 +568,7 @@ func (c *Controller) bootPackages(ctx context.Context, applications []v1alpha1.A
 			remote, ok := remotes[module.Spec.PackageRepositoryName]
 			if !ok {
 				repo := new(v1alpha1.PackageRepository)
-				if err := c.ctrl.GetClient().Get(ctx, client.ObjectKey{Name: module.Spec.PackageRepositoryName}, repo); err != nil {
+				if err := reader.Get(ctx, client.ObjectKey{Name: module.Spec.PackageRepositoryName}, repo); err != nil {
 					return fmt.Errorf("get package repository '%s' of the module '%s': %w",
 						module.Spec.PackageRepositoryName, module.Name, err)
 				}
@@ -552,7 +583,7 @@ func (c *Controller) bootPackages(ctx context.Context, applications []v1alpha1.A
 		bootModules = append(bootModules, boot)
 	}
 
-	return c.engine.Boot(ctx, global, bootApps, bootModules)
+	return c.engine.BootPackages(ctx, bootApps, bootModules)
 }
 
 // cleanupDisks hands the engine every package the cluster still claims, so it drops the rest.
@@ -613,13 +644,4 @@ func restorable(module *v1beta1.Module) bool {
 // modules have no purge), while its restore costs an image and fails Boot when the registry lost it.
 func removedWithoutRestore(module *v1beta1.Module) bool {
 	return v1alpha1.IsForceRemoved(module) || (module.Spec.Enabled != nil && !*module.Spec.Enabled)
-}
-
-// disabledAtRest reports whether a module not being deleted is disabled by an explicit
-// spec.enabled false and its disable has finished, so its restore would load an image nothing runs.
-// One still enabled in status is restored: its disable has to run the deletion hooks.
-func disabledAtRest(module *v1beta1.Module) bool {
-	return module.DeletionTimestamp.IsZero() &&
-		module.Spec.Enabled != nil && !*module.Spec.Enabled &&
-		(module.Status.Enabled == nil || !*module.Status.Enabled)
 }

@@ -21,10 +21,18 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/metrics"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/core"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/hooklane"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/nelm"
 	metricsstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
 )
+
+func TestValidatePackageSettingsBeforeRestore(t *testing.T) {
+	e := &Engine{core: new(core.Engine)}
+
+	_, err := e.ValidatePackageSettings(t.Context(), "test", 1, nil)
+	require.ErrorIs(t, err, ErrPackageRestoring)
+}
 
 func TestMaintenanceMetricPreservesOtherNamespaces(t *testing.T) {
 	storage := metricsstorage.NewMetricStorage(metricsstorage.WithNewRegistry())

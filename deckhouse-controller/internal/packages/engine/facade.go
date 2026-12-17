@@ -160,15 +160,17 @@ func (e *Engine) DiskCleanup(ctx context.Context, apps, modules []disk.PreserveP
 	return errs
 }
 
-// Boot is core.Engine.Boot over the controllers' view of the installed packages. global is the raw
-// lastAppliedConfiguration of the global Module; without EnableModuleV2 it is ignored and modules
-// must be empty.
-func (e *Engine) Boot(ctx context.Context, global []byte, bootApps []BootApplication, bootModules []BootModule) error {
-	var bootGlobal *core.BootGlobal
+// ErrPackagePreparation identifies failures for which a fresh package snapshot can be retried.
+var ErrPackagePreparation = core.ErrPackagePreparation
 
-	if e.cfg.EnableModuleV2 {
-		bootGlobal = &core.BootGlobal{Module: e.global, Settings: e.checkpointSettings(schedule.GlobalNode, global)}
-	} else if len(bootModules) > 0 {
+// StartGlobal starts Global with the persisted settings checkpoint.
+func (e *Engine) StartGlobal(settings []byte) error {
+	return e.core.StartGlobal(&core.BootGlobal{Module: e.global, Settings: e.checkpointSettings(schedule.GlobalNode, settings)})
+}
+
+// BootPackages restores and starts the installed packages.
+func (e *Engine) BootPackages(ctx context.Context, bootApps []BootApplication, bootModules []BootModule) error {
+	if !e.cfg.EnableModuleV2 && len(bootModules) > 0 {
 		return errors.New("modules run in addon-operator without EnableModuleV2: boot them there")
 	}
 
@@ -212,7 +214,7 @@ func (e *Engine) Boot(ctx context.Context, global []byte, bootApps []BootApplica
 		})
 	}
 
-	err := e.core.Boot(ctx, bootGlobal, packages)
+	err := e.core.BootPackages(ctx, packages)
 	if errors.Is(err, core.ErrGlobalNotSynced) {
 		if cause := e.globalSyncCause(); cause != "" {
 			return fmt.Errorf("%w: %s", err, cause)

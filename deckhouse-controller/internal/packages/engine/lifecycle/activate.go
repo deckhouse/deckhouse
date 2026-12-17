@@ -65,7 +65,7 @@ func (r *Reconciler) activate(ctx context.Context, config *model.Configuration, 
 
 	rev := c.prepared.revision()
 
-	if err := r.deps.Scheduler.AddNode(schedulerNode(r.kind, r.name, rev)); err != nil {
+	if err := r.deps.Scheduler.AddNode(SchedulerNode(r.kind, r.name, rev)); err != nil {
 		r.rejectCandidate(ctx, rev.Image.Version, err)
 		return
 	}
@@ -137,7 +137,7 @@ type scriptPackage interface {
 	GetEnabledScriptDescriptor() *script.Descriptor
 }
 
-// schedulerNode builds the node of a loaded revision (with global.Node, the only place nodes are
+// SchedulerNode builds the node of a loaded revision (with global.Node, the only place nodes are
 // built).
 //   - Every package subscribes to global: it renders against the global values (without a Global
 //     the subscription adds nothing).
@@ -145,7 +145,7 @@ type scriptPackage interface {
 //     of modules only, from the view its event brings.
 //   - The revision is the image's version, so a new version reruns Global.
 //   - The enabled script reads the object's live settings, which Current applies on accept.
-func schedulerNode(kind model.Kind, name string, rev model.Revision) schedule.Node {
+func SchedulerNode(kind model.Kind, name string, rev model.Revision) schedule.Node {
 	var obj packageObject = rev.Package
 
 	loaded := obj.GetConstraints()
@@ -186,11 +186,7 @@ func schedulerNode(kind model.Kind, name string, rev model.Revision) schedule.No
 	return n
 }
 
-// Restore brings back the Current revision of one package at boot: the preparation steps once, in
-// place, then AddNode, while the scheduler is paused. Attach verifies against the registry, so a
-// registry outage at restart makes the package unrestorable and Deckhouse exits until it is back
-// (accepted). On error the caller must exit; the cleanup before the next boot removes what was
-// attached.
+// Restore prepares a persisted revision on disk without publishing it to the scheduler.
 func Restore(ctx context.Context, deps Deps, pkg model.BootPackage) (*model.Revision, error) {
 	if pkg.Kind != model.KindApplication && pkg.Kind != model.KindModule {
 		return nil, fmt.Errorf("restore %s@%s: unknown package kind %q", pkg.Name, pkg.Version, pkg.Kind)
@@ -206,10 +202,6 @@ func Restore(ctx context.Context, deps Deps, pkg model.BootPackage) (*model.Revi
 	}
 
 	rev := st.revision()
-
-	if err := deps.Scheduler.AddNode(schedulerNode(pkg.Kind, pkg.Name, rev)); err != nil {
-		return nil, fmt.Errorf("restore %s@%s: add node: %w", pkg.Name, pkg.Version, err)
-	}
 
 	return &rev, nil
 }

@@ -31,6 +31,7 @@ import (
 
 	"github.com/deckhouse/module-sdk/pkg/settingscheck"
 
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/schedule"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1beta1"
@@ -545,4 +546,76 @@ func (s *moduleValidationHandlerV2Suite) TestUnchangedSettings() {
 	newMod.Spec.PackageVersion = target
 	resp = s.submit("UPDATE", newMod, oldMod, &fakeModulePackageManager{validateResult: settingscheck.Result{Valid: true}}, false, runningMPV, targetMPV)
 	assertResponse(s.T(), resp, false, "spec.settings are not valid")
+}
+
+func (s *moduleValidationHandlerV2Suite) TestRestoring() {
+	for _, tt := range []struct {
+		name           string
+		dev            bool
+		force          bool
+		changeSettings bool
+	}{
+		{name: "settings change", changeSettings: true},
+		{name: "dev settings change", dev: true, changeSettings: true},
+		{name: "force-remove without a spec change", force: true},
+		{name: "dev force-remove without a spec change", dev: true, force: true},
+		{name: "force-remove with a settings change", force: true, changeSettings: true},
+		{name: "unchanged settings"},
+	} {
+		s.Run(tt.name, func() {
+			t := s.T()
+			old := s.moduleWith(newModuleV2(true), nil, map[string]any{"replicas": "1"}, nil)
+			if tt.dev {
+				old.Status.CurrentVersion.Version = "dev-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+			}
+			module := old.DeepCopy()
+			if tt.changeSettings {
+				module.Spec.Settings = v1alpha1.MakeMappedFields(map[string]any{"replicas": "2"})
+			}
+			if tt.force {
+				module.Annotations = map[string]string{v1alpha1.PackageAnnotationForceRemove: "true"}
+			}
+
+			manager := &fakeModulePackageManager{validateErr: engine.ErrPackageRestoring}
+			resp := s.submit("UPDATE", module, old, manager, false, newMPV(nil, v2SettingsSchema()))
+			if tt.changeSettings {
+				assertResponse(t, resp, false, "package is still being restored")
+			} else {
+				assertResponse(t, resp, true, "")
+			}
+			s.Equal(tt.changeSettings, manager.validateCalled)
+		})
+	}
+}
+
+func (s *moduleValidationHandlerV2Suite) TestDisabledSettings() {
+	for _, tt := range []struct {
+		name            string
+		enabledInStatus bool
+		dev             bool
+		settings        map[string]any
+		message         string
+		runtime         bool
+	}{
+		{name: "disabled module uses its published schema", settings: map[string]any{"replicas": "2"}},
+		{name: "disabled module rejects invalid settings", settings: map[string]any{"storageClass": "fast"}, message: "spec.settings are not valid"},
+		{name: "disable still in progress", enabledInStatus: true, settings: map[string]any{"replicas": "2"}, message: "package is still being restored", runtime: true},
+		{name: "disabled dev revision is unavailable", dev: true, settings: map[string]any{"replicas": "2"}, message: "settings cannot be validated while the dev module is disabled", runtime: true},
+	} {
+		s.Run(tt.name, func() {
+			t := s.T()
+			old := s.moduleWith(newModuleV2(true), nil, map[string]any{"replicas": "1"}, nil)
+			old.Spec.Enabled = boolPtr(false)
+			old.Status.Enabled = boolPtr(tt.enabledInStatus)
+			if tt.dev {
+				old.Status.CurrentVersion.Version = "dev-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+			}
+			module := old.DeepCopy()
+			module.Spec.Settings = v1alpha1.MakeMappedFields(tt.settings)
+			manager := &fakeModulePackageManager{validateErr: engine.ErrPackageRestoring}
+			resp := s.submit("UPDATE", module, old, manager, false, newMPV(nil, v2SettingsSchema()))
+			assertResponse(t, resp, tt.message == "", tt.message)
+			s.Equal(tt.runtime, manager.validateCalled)
+		})
+	}
 }

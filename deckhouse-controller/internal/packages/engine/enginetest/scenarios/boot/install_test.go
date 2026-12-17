@@ -186,15 +186,23 @@ func (s *installSuite) TestA5RestoredCheckpointIsAppliedAtTheLatestSchema() {
 	s.Equal(3, k.Loader.Latest("m").AppliedSettingsVersion())
 }
 
-// A6: the registry is unreachable at boot: Boot fails and nothing half-starts.
-func (s *installSuite) TestA6BootFailsWhenRestoreCannotAttach() {
+// A6: a failed package download can be retried on the same engine without starting Global twice.
+func (s *installSuite) TestA6BootRetriesAfterRestoreCannotAttach() {
 	k := et.New(s.T(), et.WithGlobal())
-	k.Faults.Fail("attach:m@v1.0.0", errors.New("registry unreachable"))
+	attachFailure := "attach:m@v1.0.0"
+	k.Faults.Fail(attachFailure, errors.New("registry unreachable"))
 
-	err := k.Boot(enabled(et.Restored(et.Module("m", "v1.0.0"), addonutils.Values{})),
-		enabled(et.Restored(et.Module("other", "v1.0.0"), addonutils.Values{})))
-	s.Require().Error(err)
+	packages := []model.BootPackage{
+		enabled(et.Restored(et.Module("m", "v1.0.0"), addonutils.Values{})),
+		enabled(et.Restored(et.Module("other", "v1.0.0"), addonutils.Values{})),
+	}
+
+	ctx := s.T().Context()
+	s.Require().NoError(k.Engine.StartGlobal(&core.BootGlobal{Module: k.Global, Settings: k.GlobalSettings}))
+	err := k.Engine.BootPackages(ctx, packages)
+	s.Require().ErrorIs(err, core.ErrPackagePreparation)
 	s.Contains(err.Error(), "registry unreachable")
+	k.WaitLog(0, "hook:global:onStartup")
 
 	_, known := k.Engine.Report("m")
 	s.False(known, "a package Reconciler was started after a failed restore")
@@ -205,7 +213,10 @@ func (s *installSuite) TestA6BootFailsWhenRestoreCannotAttach() {
 	s.False(k.Engine.Converged(), "the scheduler resumed after a failed boot")
 	s.False(k.Engine.Ready())
 
-	k.Shutdown() // must return after a failed Boot
+	// The next snapshot excludes the force-removed module; its image is still unavailable.
+	s.Require().NoError(k.Engine.BootPackages(ctx, packages[1:]))
+	s.Equal(1, k.Count(0, "hook:global:onStartup"))
+	running(k, "other", "v1.0.0")
 }
 
 // A5: the caller's context ends the boot gate's wait for Global's hooks before its own deadline.
@@ -217,7 +228,8 @@ func (s *installSuite) TestA5BootGateEndsWithTheCallersContext() {
 	ctx, cancel := context.WithTimeout(context.Background(), quiet)
 	defer cancel()
 
-	err := k.Engine.Boot(ctx, &core.BootGlobal{Module: k.Global, Settings: k.GlobalSettings}, nil)
+	s.Require().NoError(k.Engine.StartGlobal(&core.BootGlobal{Module: k.Global, Settings: k.GlobalSettings}))
+	err := k.Engine.BootPackages(ctx, nil)
 	s.Require().Error(err)
 	s.ErrorIs(err, core.ErrGlobalNotSynced)
 	s.False(k.Engine.Converged())
@@ -230,9 +242,10 @@ func (s *installSuite) TestA5BootGateFailsAfterTenMinutes() {
 	release := k.Faults.Block("enable-hooks:global")
 	defer release()
 
+	s.Require().NoError(k.Engine.StartGlobal(&core.BootGlobal{Module: k.Global, Settings: k.GlobalSettings}))
 	booted := make(chan error, 1)
 	go func() {
-		booted <- k.Engine.Boot(context.Background(), &core.BootGlobal{Module: k.Global, Settings: k.GlobalSettings}, nil)
+		booted <- k.Engine.BootPackages(context.Background(), nil)
 	}()
 
 	s.Equal(10*time.Minute, k.AdvanceToNextTimer("the boot deadline"))

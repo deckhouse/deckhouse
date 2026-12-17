@@ -49,7 +49,7 @@ func TestReadyIgnoresModulesBootDidNotRestore(t *testing.T) {
 	t.Cleanup(e.Shutdown)
 
 	// A first install: passed to Boot without a version, so nothing is restored, and never applied.
-	err := e.Boot(context.Background(), nil, []model.BootPackage{{Name: "first-install", Kind: model.KindModule}})
+	err := e.BootPackages(context.Background(), []model.BootPackage{{Name: "first-install", Kind: model.KindModule}})
 	if err != nil {
 		t.Fatalf("Boot() = %v", err)
 	}

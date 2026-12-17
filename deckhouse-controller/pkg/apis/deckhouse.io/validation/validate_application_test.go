@@ -30,11 +30,13 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/deckhouse/module-sdk/pkg/settingscheck"
+
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/schedule"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/addonutils"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/openapi"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
-	"github.com/deckhouse/module-sdk/pkg/settingscheck"
 )
 
 // fakePackageManager implements the packageManager interface for tests.
@@ -120,6 +122,40 @@ func (s *applicationValidationHandlerSuite) TestSettingsAreValidatedByManagerFor
 	s.False(response.Allowed)
 	s.True(manager.validateCalled)
 	s.False(manager.checkCalled)
+}
+
+func (s *applicationValidationHandlerSuite) TestRestoringSettingsAndForceRemove() {
+	for _, tt := range []struct {
+		name           string
+		force          bool
+		changeSettings bool
+	}{
+		{name: "settings change", changeSettings: true},
+		{name: "force-remove without a spec change", force: true},
+		{name: "force-remove with a settings change", force: true, changeSettings: true},
+		{name: "unchanged settings"},
+	} {
+		s.Run(tt.name, func() {
+			old := newApplication("repo", "pkg", "v1.0.0")
+			old.Status.CurrentVersion = &v1alpha1.ApplicationStatusVersion{Version: "v1.0.0"}
+			app := old.DeepCopy()
+			if tt.changeSettings {
+				app.Spec.Settings = v1alpha1.MakeMappedFields(map[string]any{"replicas": float64(2)})
+			}
+			if tt.force {
+				app.Annotations = map[string]string{v1alpha1.PackageAnnotationForceRemove: "true"}
+			}
+
+			manager := &fakePackageManager{validateErr: engine.ErrPackageRestoring}
+			resp := s.submit("UPDATE", app, old, newAPV(apvNameOf(app), false, nil), manager)
+			s.Equal(!tt.changeSettings, resp.Allowed)
+			if tt.changeSettings {
+				s.Require().NotNil(resp.Result)
+				s.Contains(resp.Result.Message, "package is still being restored")
+			}
+			s.Equal(tt.changeSettings, manager.validateCalled)
+		})
+	}
 }
 
 // TestSettingsAreValidatedOnlyByAPVWhileVersionChanges verifies stale manager schemas are skipped.

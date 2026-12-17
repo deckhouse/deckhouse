@@ -74,16 +74,15 @@ func (v *applicationValidator) validate(ctx context.Context, review *kwhmodel.Ad
 		return nil, v.validateDelete(ctx, review, app)
 	}
 
-	// no sense to check already deleted app
-	if !app.DeletionTimestamp.IsZero() {
-		return nil, nil
-	}
-
 	// The previously stored object is what immutable settings fields are frozen
 	// against. It is only present on UPDATE; on CREATE every field is still free.
 	oldApp, err := decodeOldOnUpdate[v1alpha1.Application](review)
 	if err != nil {
 		return nil, err
+	}
+	if oldApp != nil && reflect.DeepEqual(app.Spec, oldApp.Spec) &&
+		(!app.DeletionTimestamp.IsZero() || app.Annotations[v1alpha1.PackageAnnotationForceRemove] == "true") {
+		return nil, nil
 	}
 
 	if len(app.Name) > maxApplicationNameLength {

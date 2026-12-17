@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/flant/addon-operator/pkg/values/validation"
@@ -33,6 +34,7 @@ import (
 
 	"github.com/deckhouse/module-sdk/pkg/settingscheck"
 
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/gate"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/schedule"
 	packageschema "github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/values/schema"
@@ -108,18 +110,17 @@ func (v *moduleValidatorV2) validate(ctx context.Context, review *kwhmodel.Admis
 		return nil, rejectf("operation '%s' is not applicable", review.Operation)
 	}
 
-	// no sense to check an already deleted module
-	if !module.DeletionTimestamp.IsZero() {
+	oldModule, err := decodeOldOnUpdate[v1beta1.Module](review)
+	if err != nil {
+		return nil, err
+	}
+	if oldModule != nil && reflect.DeepEqual(module.Spec, oldModule.Spec) &&
+		(!module.DeletionTimestamp.IsZero() || module.Annotations[v1alpha1.PackageAnnotationForceRemove] == "true") {
 		return nil, nil
 	}
 
 	if err := validateModuleVersion(module); err != nil {
 		return nil, reject(err.Error())
-	}
-
-	oldModule, err := decodeOldOnUpdate[v1beta1.Module](review)
-	if err != nil {
-		return nil, err
 	}
 
 	if err := v.validateApplyGuards(ctx, module, oldModule); err != nil {
@@ -354,6 +355,14 @@ func (v *moduleValidatorV2) validateSettings(ctx context.Context, target *module
 
 	if target.dev() {
 		res, err := v.packages.ValidatePackageSettings(ctx, module.Name, module.Spec.SettingsVersion, module.Spec.Settings.GetMap())
+		if errors.Is(err, engine.ErrPackageRestoring) {
+			if oldModule != nil && oldModule.DisabledAtRest() {
+				return nil, reject("settings cannot be validated while the dev module is disabled")
+			}
+
+			return nil, reject(err.Error())
+		}
+
 		if err != nil {
 			return nil, fmt.Errorf("validate the '%s' module settings: %w", module.Name, err)
 		}
@@ -369,7 +378,7 @@ func (v *moduleValidatorV2) validateSettings(ctx context.Context, target *module
 		schemas:         target.mpv.Status.PackageSchemas,
 		settingsVersion: module.Spec.SettingsVersion,
 		settings:        module.Spec.Settings.GetMap(),
-		installed:       target.installed(),
+		installed:       target.installed() && (oldModule == nil || !oldModule.DisabledAtRest()),
 		runtime:         v.packages,
 	}
 	if oldModule != nil {

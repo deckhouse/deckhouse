@@ -200,19 +200,20 @@ func New(t testing.TB, opts ...Option) *Kit {
 // Boot boots the engine with packages (and Global with WithGlobal). Without Global it resumes the
 // scheduler as the default tree's wiring does after addon-operator's converge.
 func (k *Kit) Boot(packages ...model.BootPackage) error {
-	var bg *core.BootGlobal
 	if k.Global != nil {
-		bg = &core.BootGlobal{Module: k.Global, Settings: k.GlobalSettings}
+		if err := k.Engine.StartGlobal(&core.BootGlobal{Module: k.Global, Settings: k.GlobalSettings}); err != nil {
+			return err
+		}
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
 	defer cancel()
 
-	if err := k.Engine.Boot(ctx, bg, packages); err != nil {
+	if err := k.Engine.BootPackages(ctx, packages); err != nil {
 		return err
 	}
 
-	if bg == nil {
+	if k.Global == nil {
 		k.Engine.Resume()
 	}
 

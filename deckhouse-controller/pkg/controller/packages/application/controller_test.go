@@ -895,7 +895,7 @@ func (s *packageManagerStub) DiskCleanup(_ context.Context, preserve, _ []disk.P
 	return nil
 }
 
-func (s *packageManagerStub) Boot(_ context.Context, _ []byte, apps []engine.BootApplication, _ []engine.BootModule) error {
+func (s *packageManagerStub) BootPackages(_ context.Context, apps []engine.BootApplication, _ []engine.BootModule) error {
 	s.boots = append(s.boots, apps)
 
 	return nil

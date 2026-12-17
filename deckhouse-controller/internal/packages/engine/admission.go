@@ -62,9 +62,11 @@ func (e *Engine) GetEnabledModuleNames() []string {
 	return names
 }
 
+// ErrPackageRestoring reports that the installed revision cannot validate settings yet.
+var ErrPackageRestoring = errors.New("package is still being restored")
+
 // ValidatePackageSettings converts and validates settings with the object of name's activated
-// version, or with Global for global. Valid while the package has no activated object: the
-// engine checks the settings itself before it activates one.
+// version, or with Global for global. Installed packages require an activated revision.
 func (e *Engine) ValidatePackageSettings(ctx context.Context, name string, settingsVersion int, settings addonutils.Values) (settingscheck.Result, error) {
 	if name == schedule.GlobalNode {
 		if e.global == nil {
@@ -76,7 +78,7 @@ func (e *Engine) ValidatePackageSettings(ctx context.Context, name string, setti
 
 	rev, ok := e.core.Activated(name)
 	if !ok {
-		return settingscheck.Result{Valid: true}, nil
+		return settingscheck.Result{}, ErrPackageRestoring
 	}
 
 	return rev.Package.ValidateSettings(ctx, settingsVersion, settings)

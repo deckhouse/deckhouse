@@ -144,7 +144,7 @@ type packageManager interface {
 	Observed(name string) observed.Observation
 	GetAppStatusQueue() workqueue.TypedRateLimitingInterface[string]
 	DiskCleanup(ctx context.Context, apps, modules []disk.PreservePackage) error
-	Boot(ctx context.Context, global []byte, bootApps []engine.BootApplication, bootModules []engine.BootModule) error
+	BootPackages(ctx context.Context, bootApps []engine.BootApplication, bootModules []engine.BootModule) error
 }
 
 // preflight waits for the module manager, then cleans the disk up and restores every installed
@@ -193,7 +193,7 @@ func (r *reconciler) preflight(ctx context.Context) error {
 		r.logger.Warn("failed to cleanup application packages", log.Err(err))
 	}
 
-	if err := r.manager.Boot(ctx, nil, boot, nil); err != nil {
+	if err := r.manager.BootPackages(ctx, boot, nil); err != nil {
 		return fmt.Errorf("boot applications: %w", err)
 	}
 

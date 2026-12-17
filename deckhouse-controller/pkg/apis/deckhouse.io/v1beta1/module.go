@@ -336,6 +336,13 @@ func (m *Module) ApplyNow() bool {
 	return version != "" && version == m.TargetVersion()
 }
 
+// DisabledAtRest reports whether an explicitly disabled module has finished disabling and needs no restore.
+func (m *Module) DisabledAtRest() bool {
+	return m.DeletionTimestamp.IsZero() &&
+		m.Spec.Enabled != nil && !*m.Spec.Enabled &&
+		(m.Status.Enabled == nil || !*m.Status.Enabled)
+}
+
 // InstalledVersion returns status.currentVersion, the version activated last; empty before the first activation.
 func (m *Module) InstalledVersion() string {
 	if m.Status.CurrentVersion == nil {

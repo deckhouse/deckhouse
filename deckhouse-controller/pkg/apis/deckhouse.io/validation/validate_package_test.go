@@ -57,6 +57,7 @@ type fakeModulePackageManager struct {
 	enabled map[string]bool
 
 	validateResult  settingscheck.Result
+	validateErr     error
 	validateCalled  bool
 	validateVersion int
 
@@ -85,7 +86,7 @@ func (f *fakeModulePackageManager) GetEnabledModuleNames() []string {
 func (f *fakeModulePackageManager) ValidatePackageSettings(_ context.Context, _ string, settingsVersion int, _ addonutils.Values) (settingscheck.Result, error) {
 	f.validateCalled = true
 	f.validateVersion = settingsVersion
-	return f.validateResult, nil
+	return f.validateResult, f.validateErr
 }
 
 func (f *fakeModulePackageManager) CheckConstraints(_ string, constraints schedule.Constraints) error {

@@ -69,35 +69,43 @@ type resumeState struct {
 	requested bool // requested: Engine.Resume came before booted; Boot resumes then.
 }
 
-// Boot restores the checkpoints persisted before a restart and starts them, before any controller
-// starts. Blocking; called once, with the scheduler paused. bootGlobal nil boots no Global (no
-// global node, no barrier): the engine without EnableModuleV2, which runs applications only.
-//  0. Refuse a package named global or a name passed twice: AddNode replaces by name, so either
-//     would take another's node, and the registry would lose a package Reconciler Shutdown must
-//     stop.
-//  1. Add the global node and start Global, so its sync (the hooks) runs while packages restore.
-//  2. Restore every package with a Version (lifecycle.Restore), in parallel; the first error is
-//     returned and deckhouse must exit. A package being deleted is restored too, to be uninstalled.
-//  3. Start a package Reconciler for every restored package; its Current's facts accumulate while
-//     paused. A removing one starts removing; readiness does not wait for it.
-//  4. Set the modules' intents.
-//  5. The boot gate: with a Global, wait until its hooks are synchronized, bounded by ctx and by
-//     globalSyncTimeout; without one, return with the scheduler paused until Engine.Resume.
-//  6. With a Global, Resume.
-//
-// Why 4 and 5 come before Resume: an unknown intent falls to the module floor (Disable), and an
-// unknown gate input (the Kubernetes version global discovery fills) reads as Forbid; the first
-// computation would disable modules and delete their releases on every restart.
-//
-// Restored Currents run once after boot with their checkpoint, without waiting for Apply (applied
-// is not persisted); an unchanged release makes that run cheap.
-func (e *Engine) Boot(ctx context.Context, bootGlobal *BootGlobal, packages []model.BootPackage) error {
-	ctx, span := otel.Tracer(tracerName).Start(ctx, "Boot", trace.WithAttributes(
-		attribute.Int("packages", len(packages)),
-		attribute.Bool("global", bootGlobal != nil)))
+// ErrPackagePreparation marks a restore failure before package runtime state is published.
+var ErrPackagePreparation = errors.New("package preparation failed")
+
+// StartGlobal starts the global hooks while the package scheduler is paused.
+func (e *Engine) StartGlobal(bootGlobal *BootGlobal) error {
+	// Global's facts and its node carry one version value.
+	version := bootGlobal.Module.GetVersion().Original()
+
+	if err := e.scheduler.AddNode(global.Node(bootGlobal.Module.GetVersion(), version)); err != nil {
+		return fmt.Errorf("add global node: %w", err)
+	}
+
+	g := global.New(global.Config{
+		Module:   bootGlobal.Module,
+		Version:  version,
+		Settings: checkpointAt(bootGlobal.Settings, bootGlobal.Module.LatestSettingsVersion()),
+		Notify:   e.notifier(schedule.GlobalNode),
+	}, e.deps.Global)
+
+	e.mu.Lock()
+	e.global = g
+	g.Start(e.ctx)
+	e.mu.Unlock()
+	return nil
+}
+
+// BootPackages restores packages and starts them once all installed revisions are available.
+func (e *Engine) BootPackages(ctx context.Context, packages []model.BootPackage) error {
+	e.mu.Lock()
+	g := e.global
+	e.mu.Unlock()
+
+	ctx, span := otel.Tracer(tracerName).Start(ctx, "BootPackages", trace.WithAttributes(
+		attribute.Int("packages", len(packages)), attribute.Bool("global", g != nil)))
 	defer span.End()
 
-	err := e.boot(ctx, bootGlobal, packages)
+	err := e.bootPackages(ctx, packages, g)
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
@@ -106,8 +114,8 @@ func (e *Engine) Boot(ctx context.Context, bootGlobal *BootGlobal, packages []mo
 	return err
 }
 
-// boot is Boot under its span.
-func (e *Engine) boot(ctx context.Context, bootGlobal *BootGlobal, packages []model.BootPackage) error {
+// bootPackages restores the revisions before releasing the scheduler after Global sync.
+func (e *Engine) bootPackages(ctx context.Context, packages []model.BootPackage, g *global.Global) error {
 	seen := make(map[string]struct{}, len(packages))
 	for _, pkg := range packages {
 		if pkg.Name == schedule.GlobalNode {
@@ -121,35 +129,26 @@ func (e *Engine) boot(ctx context.Context, bootGlobal *BootGlobal, packages []mo
 		seen[pkg.Name] = struct{}{}
 	}
 
-	var g *global.Global
-
-	if bootGlobal != nil {
-		// Global's facts and its node carry one version value.
-		version := bootGlobal.Module.GetVersion().Original()
-
-		if err := e.scheduler.AddNode(global.Node(bootGlobal.Module.GetVersion(), version)); err != nil {
-			return fmt.Errorf("add global node: %w", err)
-		}
-
-		g = global.New(global.Config{
-			Module:   bootGlobal.Module,
-			Version:  version,
-			Settings: checkpointAt(bootGlobal.Settings, bootGlobal.Module.LatestSettingsVersion()),
-			Notify:   e.notifier(schedule.GlobalNode),
-		}, e.deps.Global)
-
-		e.mu.Lock()
-		e.global = g
-		g.Start(e.ctx)
-		e.mu.Unlock()
-	}
-
 	restoreCtx, restoreSpan := otel.Tracer(tracerName).Start(ctx, "restore")
 	restored, err := e.restore(restoreCtx, packages)
 	restoreSpan.End()
 
 	if err != nil {
+		return fmt.Errorf("%w: %w", ErrPackagePreparation, err)
+	}
+
+	if err := ctx.Err(); err != nil {
 		return err
+	}
+
+	for i, pkg := range packages {
+		if restored[i] == nil {
+			continue
+		}
+
+		if err := e.scheduler.AddNode(lifecycle.SchedulerNode(pkg.Kind, pkg.Name, restored[i].Revision)); err != nil {
+			return fmt.Errorf("restore package %q: add scheduler node: %w", pkg.Name, err)
+		}
 	}
 
 	e.mu.Lock()
@@ -185,7 +184,7 @@ func (e *Engine) boot(ctx context.Context, bootGlobal *BootGlobal, packages []mo
 	}
 
 	// The deadline counts from here, not from the start of Boot: a restore that downloads images on
-	// a cold node may take long on its own, and its failures end Boot anyway.
+	// a cold node may take long on its own.
 	deadline := retry.OrWall(e.deps.Global.Clock).NewTimer(globalSyncTimeout)
 	defer deadline.Stop()
 
