@@ -32,6 +32,13 @@ shell:
         echo "Render global OpenAPI schemas..."
         bash _tools/prepare_resources.sh
 
+        {{ if ne .Edition "CSE" }}
+        echo "Converting Terraform provider documentation..."
+        {{- range $provider := (.Files.Get (printf "%sdocs/documentation/_data/tfproviders.yml" .ModulePath) | fromYaml) }}
+        bash _tools/prepare_tfprovider_docs.sh pages/{{ $provider.urlPath }} {{ $provider.urlPath }} {{ $provider.tag }}
+        {{- end }}
+        {{ end }}
+
         echo '[] Filling in the array of supported OS & K8S versions...'
         cd _data
         yq eval-all -i 'select(fileIndex == 0) * {"k8s": select(fileIndex == 1).k8s, "d8": select(fileIndex == 1).d8}' supported_versions.yml version_map.yml

@@ -86,3 +86,15 @@
     - '**/docs/readme.md'
     - '**/oss.yaml'
     - '**/module.yaml'
+{{- if ne $.Env "CSE" }}
+# Documentation of the Terraform providers listed in _data/tfproviders.yml, converted into site pages
+# by _tools/prepare_tfprovider_docs.sh.
+{{- range $provider := (.Files.Get (printf "%sdocs/documentation/_data/tfproviders.yml" .ModulePath) | fromYaml) }}
+- url: {{ $provider.repo }}
+  tag: {{ $provider.tag }}
+  add: /docs
+  to: /srv/jekyll-data/documentation/pages/{{ $provider.urlPath }}
+  stageDependencies:
+    setup: ['**/*']
+{{- end }}
+{{- end }}

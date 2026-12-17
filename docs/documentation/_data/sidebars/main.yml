@@ -2202,6 +2202,11 @@ entries:
                 en: Custom Resources
                 ru: Custom Resources
               url: /reference/api/cr.html
+        # The folders are built from _data/tfproviders.yml by _plugins/tfprovider_sidebar.rb.
+        - title:
+            en: Terraform providers
+            ru: Провайдеры Terraform
+          tfProviders: true
         - title:
             en: Release channels
             ru: Каналы обновлений
