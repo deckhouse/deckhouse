@@ -1,12 +1,9 @@
 # KNOWN MODULE DEFECT - skipped until the module is fixed; re-enable together with the fix.
 #
 # A rollout restart of the authorization webhook leaves kube-apiserver without a webhook to call:
-# the DaemonSet runs on the host network (ee/be/modules/140-user-authz/templates/webhook/daemonset.yaml:92,
-# port 40443 at :101) with the default RollingUpdate strategy (maxSurge 0, no updateStrategy in
-# the template, daemonset.yaml:70-76), kube-apiserver calls it only on the node-local endpoint
-# https://127.0.0.1:40443/ (templates/webhook/configmap-control-plane-configurator.yaml:10) and denies
-# on any webhook error (modules/040-control-plane-manager/templates/_authorization_config.tpl:38,
-# failurePolicy: Deny). Between the termination of the old Pod and the readiness of the new one,
+# the DaemonSet runs on the host network with the default RollingUpdate strategy (maxSurge 0).
+# kube-apiserver calls the webhook over loopback and denies on any webhook error (failurePolicy: Deny).
+# Between the termination of the old Pod and the readiness of the new one,
 # every request of a subject the webhook decides for is denied with an evaluationError.
 #
 # The check below is unchanged: zero false denies, false allows and errors under the probe.
@@ -107,7 +104,7 @@ spec:
     - name: webhook-rollout-restart
       description: >-
         Restart the authorization webhook DaemonSet under the probe. The webhook listens on the
-        host network of every master and kube-apiserver calls it on 127.0.0.1:40443 with
+        host network of every master and kube-apiserver calls it over loopback with
         failurePolicy Deny, so any gap between the old and the new Pod shows up as false denies.
       try:
         - description: Probe while the DaemonSet restarts; zero false denies, false allows and errors are allowed

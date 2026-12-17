@@ -118,7 +118,7 @@ properties:
         properties:
           webhookURL:
             description: |
-              URL webhook'а авторизации.
+              URL вебхука авторизации.
           webhookCA:
             description: |
               CA webhook'а авторизации.

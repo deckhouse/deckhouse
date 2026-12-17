@@ -18,6 +18,7 @@ package template_tests
 
 import (
 	"encoding/json"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -1084,9 +1085,8 @@ var _ = Describe("Module :: user-authz :: helm template ::", func() {
 			Expect(ds.Exists()).To(BeTrue())
 			Expect(ds.Field("spec.template.spec.hostNetwork").Bool()).To(BeTrue())
 
-			// Webhook listens on a node-local port, kube-apiserver calls it via https://127.0.0.1:40443.
-			Expect(ds.Field("spec.template.spec.containers.0.ports.0.containerPort").Int()).To(Equal(int64(40443)))
-			Expect(ds.Field("spec.template.spec.containers.0.ports.0.protocol").String()).To(Equal("TCP"))
+			Expect(ds.Field(`spec.template.spec.containers.0.ports.#(name=="authz-webhook").protocol`).String()).
+				To(Equal("TCP"))
 
 			Expect(ds.Field("spec.template.spec.containers.0.env.0.name").String()).To(Equal("KUBERNETES_SERVICE_HOST"))
 			Expect(ds.Field("spec.template.spec.containers.0.env.0.valueFrom.fieldRef.fieldPath").String()).To(Equal("status.hostIP"))
@@ -1094,33 +1094,39 @@ var _ = Describe("Module :: user-authz :: helm template ::", func() {
 			Expect(ds.Field("spec.template.spec.containers.0.env.1.value").String()).To(Equal("6443"))
 		})
 
-		It("Should allow node-local webhook port in SecurityPolicyException", func() {
-			rendered := map[string]string{}
-			f.HelmRender(WithFilteredRenderOutput(rendered, []string{"webhook/daemonset.yaml"}))
-			Expect(f.RenderError).ShouldNot(HaveOccurred())
+		It("Should configure both authorization endpoints on the same loopback listener", func() {
+			configurator := f.KubernetesResource("ConfigMap", "d8-user-authz", "control-plane-configurator")
+			Expect(configurator.Exists()).To(BeTrue())
 
-			manifest := ""
-			for k, v := range rendered {
-				if strings.Contains(k, "webhook/daemonset.yaml") {
-					manifest = v
-					break
-				}
-			}
-			if manifest == "" {
-				if len(rendered) == 1 {
-					for _, v := range rendered {
-						manifest = v
-						break
-					}
-				}
-			}
-			Expect(manifest).ToNot(BeEmpty())
-			Expect(manifest).To(ContainSubstring("kind: SecurityPolicyException"))
-			Expect(manifest).To(ContainSubstring("name: user-authz-webhook"))
-			Expect(manifest).To(ContainSubstring("allowedValue: true"))
-			Expect(manifest).To(ContainSubstring("hostPorts:"))
-			Expect(manifest).To(ContainSubstring("port: 40443"))
-			Expect(manifest).To(ContainSubstring("protocol: TCP"))
+			authzURL, err := url.Parse(configurator.Field("data.url").String())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(authzURL.Scheme).To(Equal("https"))
+			Expect(authzURL.Hostname()).To(Equal("127.0.0.1"))
+			Expect(authzURL.Path).To(Equal("/"))
+
+			revocationURL, err := url.Parse(configurator.Field("data.revocationURL").String())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(revocationURL.Scheme).To(Equal("https"))
+			Expect(revocationURL.Host).To(Equal(authzURL.Host))
+			Expect(revocationURL.Path).To(Equal("/revocation"))
+
+			ds := f.KubernetesResource("DaemonSet", "d8-user-authz", "user-authz-webhook")
+			port, err := strconv.Atoi(authzURL.Port())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(ds.Field(`spec.template.spec.containers.0.ports.#(name=="authz-webhook").containerPort`).Int()).
+				To(BeEquivalentTo(port))
+			Expect(port).To(Equal(21443))
+		})
+
+		It("Should allow node-local webhook port in SecurityPolicyException", func() {
+			exception := f.KubernetesResource("SecurityPolicyException", "d8-user-authz", "user-authz-webhook")
+			Expect(exception.Exists()).To(BeTrue())
+			Expect(exception.Field("spec.network.hostNetwork.allowedValue").Bool()).To(BeTrue())
+
+			ds := f.KubernetesResource("DaemonSet", "d8-user-authz", "user-authz-webhook")
+			port := ds.Field(`spec.template.spec.containers.0.ports.#(name=="authz-webhook").containerPort`).Int()
+			allowedPort := exception.Field("spec.network.hostPorts.#(port==" + strconv.FormatInt(port, 10) + ").protocol")
+			Expect(allowedPort.String()).To(Equal("TCP"))
 		})
 
 		It("Should probe the webhook without depending on the API server for liveness", func() {
@@ -1253,10 +1259,6 @@ var _ = Describe("Module :: user-authz :: helm template ::", func() {
 		// the API server's authorizer chain comes from control-plane-manager, which adds it only
 		// when this ConfigMap names the URL.
 		It("Should serve the revocation check of user-authn", func() {
-			configurator := f.KubernetesResource("ConfigMap", "d8-user-authz", "control-plane-configurator")
-			Expect(configurator.Field("data.url").String()).To(Equal("https://127.0.0.1:40443/"))
-			Expect(configurator.Field("data.revocationURL").String()).To(Equal("https://127.0.0.1:40443/revocation"))
-
 			// It follows the Revocation objects of user-authn, and only reads them.
 			webhookRole := f.KubernetesGlobalResource("ClusterRole", "d8:user-authz:webhook")
 			const dexRule = `rules.#(apiGroups.0=="dex.coreos.com")`
