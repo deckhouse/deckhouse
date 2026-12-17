@@ -287,7 +287,17 @@ spec:
                 x-doc-examples:
                 - deckhouse
               packageVersion:
-                description: Version of the module package to install.
+                description: |-
+                  Published module package version, or the image tag when the `packages.deckhouse.io/dev-mode` annotation is `"true"`.
+
+                  To enable development mode for an external module, add the `packages.deckhouse.io/dev-mode: "true"` annotation and specify a non-empty image tag in this field, for example `pr-123`.
+                  Any other annotation value disables development mode.
+                  Publishing a ModulePackageVersion for this tag is not required.
+
+                  Deckhouse Platform checks the tag immediately when development mode is enabled and then every three minutes.
+                  When the image digest changes, the new build is installed without waiting for an update window or manual confirmation and without sending a notification.
+
+                  To return to regular updates, update the Module in a single request: set a published version in `spec.packageVersion` and remove the `packages.deckhouse.io/dev-mode` annotation or set its value to `"false"`.
                 type: string
                 x-doc-examples:
                 - v1.0.0
@@ -482,7 +492,10 @@ spec:
                 description: Information about the currently installed version.
                 properties:
                   version:
-                    description: Semantic version of the installed module.
+                    description: |-
+                      Activated module version.
+
+                      For a development build, the value is `dev-<hash>`, where `<hash>` is derived from the image digest.
                     type: string
                 type: object
               enabled:

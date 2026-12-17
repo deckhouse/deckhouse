@@ -43,17 +43,17 @@ func (r *reconciler) publishStateMetrics(ctx context.Context, m *v1beta1.Module)
 	if _, ok := m.Annotations[v1alpha1.PackageAnnotationAllowDisabling]; ok {
 		values[metrics.D8ModuleAllowedToDisable] = 1
 	}
-	// Dev modules keep their spec version as an owner. Only released modules follow the automatic plan.
-	version := m.Spec.PackageVersion
-	if isReleased(m) {
-		version = m.TargetVersion()
-	}
-	target, err := r.metricVersion(ctx, m, version)
-	if err != nil {
-		return err
-	}
-	if target == nil || target.IsDraft() || metadataFailed(target) {
-		values[metrics.D8ModuleTargetUnavailable] = 1
+	version := m.TargetVersion()
+	var target *v1alpha1.ModulePackageVersion
+	if !m.IsDevMode() {
+		var err error
+		target, err = r.metricVersion(ctx, m, version)
+		if err != nil {
+			return err
+		}
+		if target == nil || target.IsDraft() || metadataFailed(target) {
+			values[metrics.D8ModuleTargetUnavailable] = 1
+		}
 	}
 	latest, deprecated, err := r.moduleSettingsMetadata(ctx, m, version, target)
 	if err != nil {
@@ -84,12 +84,12 @@ func (r *reconciler) metricVersion(ctx context.Context, m *v1beta1.Module, versi
 // A dev image has no ModulePackageVersion carrying its schema or stage.
 func (r *reconciler) moduleSettingsMetadata(ctx context.Context, m *v1beta1.Module, targetVersion string, target *v1alpha1.ModulePackageVersion) (int, bool, error) {
 	version := m.InstalledVersion()
-	if registry.IsDevVersion(version) {
+	if version == "" && m.IsDevMode() {
+		return 0, false, nil
+	}
+	if m.IsDevMode() || registry.IsDevVersion(version) {
 		latest, deprecated := r.manager.ModuleSettingsMetadata(m.Name, version)
 		return latest, deprecated, nil
-	}
-	if version == "" && isDev(m) {
-		return 0, false, nil
 	}
 	mpv := target
 	if version != "" && version != targetVersion && !m.IsEmbedded() {

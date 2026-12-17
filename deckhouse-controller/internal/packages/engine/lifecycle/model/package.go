@@ -58,6 +58,8 @@ type Package interface {
 	// Image.Version.
 	GetVersion() *semver.Version
 	GetConstraints() schedule.Constraints
+	// GetDisableConfirmation returns the image's message and whether disabling requires confirmation.
+	GetDisableConfirmation() (string, bool)
 
 	// ValidateSettings converts settings from settingsVersion to the revision's schema and
 	// validates them, without changing the object. A verdict is a function of the settings alone

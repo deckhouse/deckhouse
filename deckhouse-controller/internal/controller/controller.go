@@ -180,7 +180,7 @@ func Build(ctx context.Context, client *klient.Client, ms metricsstorage.Storage
 		return nil, fmt.Errorf("register module package version controller: %w", err)
 	}
 
-	err = module.RegisterController(synced, runtime, pkgengine, dc, deckhouseSettings, ms, logger)
+	err = module.RegisterController(synced, runtime, pkgengine, deckhouseSettings, ms, logger)
 	if err != nil {
 		return nil, fmt.Errorf("register module controller: %w", err)
 	}
@@ -613,9 +613,11 @@ func (c *Controller) cleanupDisks(ctx context.Context, applications []v1alpha1.A
 			continue
 		}
 
-		preserveModules = append(preserveModules, disk.PreservePackage{
-			Name: module.Name, Repository: module.Spec.PackageRepositoryName, Version: module.TargetVersion(),
-		})
+		if !module.IsDevMode() {
+			preserveModules = append(preserveModules, disk.PreservePackage{
+				Name: module.Name, Repository: module.Spec.PackageRepositoryName, Version: module.TargetVersion(),
+			})
+		}
 
 		if module.Status.CurrentVersion != nil {
 			preserveModules = append(preserveModules, disk.PreservePackage{

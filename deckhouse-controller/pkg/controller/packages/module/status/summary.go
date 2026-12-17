@@ -153,6 +153,11 @@ var summaryTable = map[phase]map[string]advice{
 			"Installation failed while downloading the module image layers",
 			"Check registry connectivity. Deckhouse will retry the download.",
 		},
+		model.ReasonResolveFailed: {
+			stateFailed,
+			"Installation failed because the image tag could not be resolved.",
+			"Check the image tag, registry access and credentials. Deckhouse will retry automatically.",
+		},
 		model.ReasonAttachFailed: {
 			stateFailed,
 			"Installation failed: module package could not be downloaded or mounted",
@@ -225,6 +230,11 @@ var summaryTable = map[phase]map[string]advice{
 			stateUpdating,
 			"Update is stalled while downloading the new image layers; previous version is still running",
 			"Check registry connectivity. Deckhouse will retry the download.",
+		},
+		model.ReasonResolveFailed: {
+			stateUpdating,
+			"The image tag could not be resolved. The previous version is still running.",
+			"Check the image tag, registry access and credentials. Deckhouse will retry automatically.",
 		},
 		model.ReasonAttachFailed: {
 			stateUpdating,

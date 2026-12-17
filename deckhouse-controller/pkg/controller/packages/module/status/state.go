@@ -202,7 +202,7 @@ func buildFacts(in input) facts {
 // pipeline, afterwards the candidate of an update.
 func buildUpdateFacts(rep model.Report, activated bool, f *facts) {
 	u := rep.Candidate
-	if u.Version == "" {
+	if u.IsZero() {
 		return
 	}
 
@@ -222,6 +222,8 @@ func buildUpdateFacts(rep model.Report, activated bool, f *facts) {
 		f.configured = falseSignal(model.ReasonSettingsInvalid, u.Message)
 		f.candidateConfigured = f.configured
 		f.settingsChanged = false
+	case u.Step == "resolve":
+		f.readyOnFilesystem = falseSignal(model.ReasonResolveFailed, u.Message)
 	case u.Step == "attach":
 		f.readyOnFilesystem = falseSignal(orDefault(u.Reason, model.ReasonAttachFailed), u.Message)
 	case u.Step == "load":
@@ -259,7 +261,7 @@ func buildGlobalFacts(in input, f *facts) {
 func isUpdating(in input, stale bool) bool {
 	rep := in.Report
 
-	if rep.Candidate.Version != "" || stale {
+	if !rep.Candidate.IsZero() || stale {
 		return true
 	}
 

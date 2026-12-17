@@ -87,6 +87,8 @@ const (
 	// ReasonWaitingNotification: the update is not announced yet, or its notification's minimal
 	// time has not passed.
 	ReasonWaitingNotification = "WaitingNotification"
+	// ReasonResolveFailed reports a registry failure before a revision is known.
+	ReasonResolveFailed = "ResolveFailed"
 	// ReasonAttachFailed: the attach step failed (download, verification and mount are one call).
 	ReasonImageDownloadInterrupted = "ImageDownloadInterrupted"
 	ReasonAttachFailed             = "AttachFailed"
@@ -170,11 +172,19 @@ type CandidateReport struct {
 	// Blocked is the reason of the gate that blocks: ReasonSettingsInvalid,
 	// ReasonRequirementsNotMet, ReasonWaitingNotification or ReasonWaitingWindow. Nothing is broken; the world must change.
 	Blocked string `json:"blocked" yaml:"blocked"`
-	// Step is the preparation step that failed (attach, load); the package Reconciler retries it.
+	// DevTag and Repository identify the requested source before Version is known.
+	DevTag     string `json:"devTag,omitempty" yaml:"devTag,omitempty"`
+	Repository string `json:"repository,omitempty" yaml:"repository,omitempty"`
+	// Step is the failed step. Apply retries resolve, the package loop retries attach and load.
 	Step string `json:"step" yaml:"step"`
 	// Reason is the failed step's own reason (AttachFailed, LoadFromFilesystemFailed); the
 	// projection derives the external reason from Step. For Blocked=RequirementsNotMet it is the scheduler's reason
 	// (ConstraintError.Reason, e.g. DependencyNotEnabled), which modules show as is.
 	Reason  string `json:"reason" yaml:"reason"`
 	Message string `json:"message" yaml:"message"`
+}
+
+// IsZero reports whether there is no candidate or resolution failure to report.
+func (c CandidateReport) IsZero() bool {
+	return c == CandidateReport{}
 }

@@ -45,6 +45,14 @@ func State(g metrics.PackageGauges, kind model.Kind, name string, report model.R
 		g.GaugeSet(group, metric, value(active), labels)
 	}
 
+	if kind == model.KindModule {
+		if report.Candidate.Reason == model.ReasonResolveFailed {
+			g.GaugeSet(group, metrics.D8ModuleDevTagResolutionFailed, 1, map[string]string{metrics.LabelModule: name})
+		} else {
+			g.ExpireGroupMetricByName(group, metrics.D8ModuleDevTagResolutionFailed)
+		}
+	}
+
 	set(metrics.PackageReadinessProbeFailed, enabled && ready == "ReadinessProbeFailed" && apimeta.IsStatusConditionTrue(conditions, "Installed"))
 	set(metrics.PackageWorkloadsDegraded, enabled && reason("Scaled") == "Degraded")
 	set(metrics.PackageMaintenanceMode, suspended)

@@ -38,11 +38,12 @@ const (
 	Disable   Kind = "disable"
 	Uninstall Kind = "uninstall"
 	Sync      Kind = "sync"
+	Resolve   Kind = "resolve" // Resolve looks up a mutable image tag.
 	Prepare   Kind = "prepare" // Prepare attaches and loads a candidate (the package Reconciler's).
 	Notify    Kind = "notify"  // Notify sends the update notification (the package Reconciler's).
 )
 
-// Condition is the condition a failing step reports on; unused by Prepare and Notify, whose
+// Condition is the condition a failing step reports on; unused by Resolve, Prepare and Notify, whose
 // failures go to the Candidate section.
 type Condition int
 

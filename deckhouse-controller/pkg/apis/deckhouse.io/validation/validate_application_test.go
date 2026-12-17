@@ -41,6 +41,7 @@ import (
 
 // fakePackageManager implements the packageManager interface for tests.
 type fakePackageManager struct {
+	disableName     string
 	validateResult  settingscheck.Result
 	validateErr     error
 	validateCalled  bool
@@ -49,6 +50,15 @@ type fakePackageManager struct {
 	checkErr       error
 	checkCalled    bool
 	gotConstraints schedule.Constraints
+}
+
+// GetPackageDisableConfirmation reports the policy of the configured application instance.
+func (f *fakePackageManager) GetPackageDisableConfirmation(name string) (string, bool) {
+	if name == f.disableName {
+		return confirmedDeletion, true
+	}
+
+	return "", false
 }
 
 func (f *fakePackageManager) ValidatePackageSettings(_ context.Context, _ string, settingsVersion int, _ addonutils.Values) (settingscheck.Result, error) {
@@ -1117,7 +1127,7 @@ const confirmedDeletion = "Deleting the application destroys its data."
 func (s *applicationValidationHandlerSuite) TestDeleteRequiresConfirmation() {
 	app := runningApplication()
 
-	response := s.submitDelete(app, "admin", confirmationAPV(app, true))
+	response := s.submitDelete(app, "admin", true)
 
 	s.False(response.Allowed)
 	s.Contains(response.Result.Message, confirmedDeletion)
@@ -1129,37 +1139,36 @@ func (s *applicationValidationHandlerSuite) TestDeleteWithAllowDisablingAnnotati
 	app := runningApplication()
 	app.Annotations = map[string]string{v1alpha1.PackageAnnotationAllowDisabling: "true"}
 
-	s.True(s.submitDelete(app, "admin", confirmationAPV(app, true)).Allowed)
+	s.True(s.submitDelete(app, "admin", true).Allowed)
 }
 
 // TestDeleteWithoutConfirmationIsAllowed verifies a version that asks for nothing does not guard the deletion.
 func (s *applicationValidationHandlerSuite) TestDeleteWithoutConfirmationIsAllowed() {
 	app := runningApplication()
 
-	s.True(s.submitDelete(app, "admin", confirmationAPV(app, false)).Allowed)
+	s.True(s.submitDelete(app, "admin", false).Allowed)
 }
 
 // TestDeleteOfNeverRunApplicationIsAllowed verifies an application with no running version is deleted freely.
 func (s *applicationValidationHandlerSuite) TestDeleteOfNeverRunApplicationIsAllowed() {
 	app := runningApplication()
-	apv := confirmationAPV(app, true)
 	app.Status.CurrentVersion = nil
 
-	s.True(s.submitDelete(app, "admin", apv).Allowed)
+	s.True(s.submitDelete(app, "admin", false).Allowed)
 }
 
 // TestDeleteByNamespaceTeardownIsAllowed verifies deleting the namespace is not blocked by its applications.
 func (s *applicationValidationHandlerSuite) TestDeleteByNamespaceTeardownIsAllowed() {
 	app := runningApplication()
 
-	s.True(s.submitDelete(app, namespaceControllerServiceAccount, confirmationAPV(app, true)).Allowed)
+	s.True(s.submitDelete(app, namespaceControllerServiceAccount, true).Allowed)
 }
 
 // TestDeleteByDeckhouseIsAllowed verifies the controller deletes applications without confirmation.
 func (s *applicationValidationHandlerSuite) TestDeleteByDeckhouseIsAllowed() {
 	app := runningApplication()
 
-	s.True(s.submitDelete(app, deckhouseServiceAccount, confirmationAPV(app, true)).Allowed)
+	s.True(s.submitDelete(app, deckhouseServiceAccount, true).Allowed)
 }
 
 // runningApplication is an application running the version its spec names.
@@ -1170,30 +1179,31 @@ func runningApplication() *v1alpha1.Application {
 	return app
 }
 
-// confirmationAPV is the running version of app, asking for disable confirmation when confirmation is set.
-func confirmationAPV(app *v1alpha1.Application, confirmation bool) *v1alpha1.ApplicationPackageVersion {
-	apv := newAPV(v1alpha1.MakeApplicationPackageVersionName(app.Spec.PackageRepositoryName, app.Spec.PackageName, app.Spec.PackageVersion), false, nil)
-	apv.Status.PackageMetadata = &v1alpha1.ApplicationPackageVersionStatusMetadata{
-		DisableOptions: &v1alpha1.PackageDisableOptions{
-			Confirmation: confirmation,
-			Messages:     &v1alpha1.PackageDisableMessages{En: confirmedDeletion},
-		},
-	}
-
-	return apv
-}
-
-// submitDelete submits a DELETE of app by user; like the API server, it carries the stored object only.
-func (s *applicationValidationHandlerSuite) submitDelete(app *v1alpha1.Application, user string, apvs ...*v1alpha1.ApplicationPackageVersion) *admissionv1.AdmissionResponse {
+// submitDelete submits a DELETE with the confirmation policy of the active instance.
+func (s *applicationValidationHandlerSuite) submitDelete(app *v1alpha1.Application, user string, required bool) *admissionv1.AdmissionResponse {
 	s.T().Helper()
 
-	objs := make([]client.Object, 0, len(apvs))
-	for _, apv := range apvs {
-		objs = append(objs, apv)
+	manager := &fakePackageManager{}
+	if required {
+		manager.disableName = app.Namespace + "." + app.Name
 	}
 
 	review := newAdmissionReview("DELETE", nil, app)
 	review.Request.UserInfo.Username = user
 
-	return callHandler(s.T(), applicationValidationHandler(newFakeClient(s.T(), objs...), &fakePackageManager{}), review)
+	return callHandler(s.T(), applicationValidationHandler(newFakeClient(s.T()), manager), review)
+}
+
+// TestDeleteWithoutActiveRevision ignores a published confirmation even with a persisted installed version.
+func (s *applicationValidationHandlerSuite) TestDeleteWithoutActiveRevision() {
+	app := runningApplication()
+	apv := newAPV(v1alpha1.MakeApplicationPackageVersionName(app.Spec.PackageRepositoryName, app.Spec.PackageName, app.InstalledVersion()), false, nil)
+	apv.Status.PackageMetadata = &v1alpha1.ApplicationPackageVersionStatusMetadata{
+		DisableOptions: &v1alpha1.PackageDisableOptions{Confirmation: true},
+	}
+	handler := applicationValidationHandler(newFakeClient(s.T(), apv), &fakePackageManager{})
+	review := newAdmissionReview("DELETE", nil, app)
+	review.Request.UserInfo.Username = "admin"
+
+	s.True(callHandler(s.T(), handler, review).Allowed)
 }

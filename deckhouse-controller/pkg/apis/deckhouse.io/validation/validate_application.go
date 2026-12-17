@@ -71,7 +71,7 @@ func (v *applicationValidator) validate(ctx context.Context, review *kwhmodel.Ad
 	}
 
 	if review.Operation == kwhmodel.OperationDelete {
-		return nil, v.validateDelete(ctx, review, app)
+		return nil, v.validateDelete(review, app)
 	}
 
 	// The previously stored object is what immutable settings fields are frozen
@@ -122,7 +122,7 @@ func (v *applicationValidator) validate(ctx context.Context, review *kwhmodel.Ad
 
 // validateDelete rejects deleting a running application whose version asks for disable confirmation,
 // unless the application carries the allow-disabling annotation.
-func (v *applicationValidator) validateDelete(ctx context.Context, review *kwhmodel.AdmissionReview, app *v1alpha1.Application) error {
+func (v *applicationValidator) validateDelete(review *kwhmodel.AdmissionReview, app *v1alpha1.Application) error {
 	// the controller and the namespace teardown delete applications on their own, a confirmed or a terminating one is let go
 	user := review.UserInfo.Username
 	if user == deckhouseServiceAccount || user == namespaceControllerServiceAccount ||
@@ -130,18 +130,10 @@ func (v *applicationValidator) validateDelete(ctx context.Context, review *kwhmo
 		return nil
 	}
 
-	running := app.InstalledVersion()
-	if running == "" {
-		return nil
+	if message, required := v.packages.GetPackageDisableConfirmation(apps.BuildName(app.Namespace, app.Name)); required {
+		return disableRejection(message, v1alpha1.ApplicationKind, fmt.Sprintf("the '%s/%s' application", app.Namespace, app.Name))
 	}
-
-	apv, err := v.findAPV(ctx, app.Spec.PackageRepositoryName, app.Spec.PackageName, running)
-	if err != nil || apv == nil || apv.Status.PackageMetadata == nil {
-		return err
-	}
-
-	subject := fmt.Sprintf("the '%s/%s' application", app.Namespace, app.Name)
-	return packageDisableRejection(apv.Status.PackageMetadata.DisableOptions, v1alpha1.ApplicationKind, subject)
+	return nil
 }
 
 // admission is what a request is validated against, decided once per request.

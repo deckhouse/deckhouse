@@ -32,14 +32,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/deckhouse/module-sdk/pkg/settingscheck"
-
-	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/gate"
-	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/schedule"
 	packageschema "github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/values/schema"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/registry"
-	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/addonutils"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1beta1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/helpers"
@@ -51,8 +46,7 @@ import (
 type modulePackageManager interface {
 	IsPackageEnabled(name string) bool
 	GetEnabledModuleNames() []string
-	ValidatePackageSettings(ctx context.Context, name string, settingsVersion int, settings addonutils.Values) (settingscheck.Result, error)
-	CheckConstraints(name string, constraints schedule.Constraints) error
+	packageManager
 	ValidateModuleExclusiveGroup(group string) error
 }
 
@@ -114,9 +108,12 @@ func (v *moduleValidatorV2) validate(ctx context.Context, review *kwhmodel.Admis
 	if err != nil {
 		return nil, err
 	}
-	if oldModule != nil && reflect.DeepEqual(module.Spec, oldModule.Spec) &&
-		(!module.DeletionTimestamp.IsZero() || module.Annotations[v1alpha1.PackageAnnotationForceRemove] == "true") {
-		return nil, nil
+	if oldModule != nil && reflect.DeepEqual(module.Spec, oldModule.Spec) {
+		// Changing dev mode changes the meaning of spec.packageVersion even when the spec is unchanged.
+		forceRemove := module.Annotations[v1alpha1.PackageAnnotationForceRemove] == "true"
+		if !module.DeletionTimestamp.IsZero() || (forceRemove && oldModule.IsDevMode() == module.IsDevMode()) {
+			return nil, nil
+		}
 	}
 
 	if err := validateModuleVersion(module); err != nil {
@@ -129,10 +126,26 @@ func (v *moduleValidatorV2) validate(ctx context.Context, review *kwhmodel.Admis
 
 	target := v.newTarget(module, oldModule)
 
-	// a dev build has no package version, so the target one stands for it; an embedded module runs one version
+	if target.wasEnabled && !target.enabled && !target.disablingAllowed() {
+		if err := v.validateDisable(module.Name); err != nil {
+			return nil, err
+		}
+	}
+	if module.IsDevMode() {
+		return nil, v.validateDevRepository(ctx, module, oldModule)
+	}
+
 	running := module.InstalledVersion()
+	wanted := module.TargetVersion()
 	version, pending := checkedVersions(target.versionChanged || registry.IsDevVersion(running) || module.IsEmbedded(),
-		running, module.TargetVersion())
+		running, wanted)
+	if oldModule != nil && oldModule.IsDevMode() {
+		// Validate the selected release. If a release is still running, its automatic update can resume.
+		version = module.Spec.PackageVersion
+		if running != "" && !registry.IsDevVersion(running) && wanted != version && wanted != running {
+			pending = wanted
+		}
+	}
 
 	// unlike a ModuleConfig, a Module names its version, so a version that does not exist is the user's mistake
 	mpv, mpvName, err := v.findMPV(ctx, module, module.Spec.PackageRepositoryName, version)
@@ -156,8 +169,10 @@ func (v *moduleValidatorV2) validate(ctx context.Context, review *kwhmodel.Admis
 		}
 	}
 
-	if err := v.validateEnablement(target); err != nil {
-		return nil, err
+	if !target.wasEnabled && target.enabled {
+		if err := v.validateEnabling(target); err != nil {
+			return nil, err
+		}
 	}
 
 	if err := v.validateVersionChange(ctx, target); err != nil {
@@ -167,6 +182,27 @@ func (v *moduleValidatorV2) validate(ctx context.Context, review *kwhmodel.Admis
 	return warnings, nil
 }
 
+// validateDevRepository checks a newly selected repository before Boot can use it
+// to restore a running revision. The tag itself needs no published package version.
+func (v *moduleValidatorV2) validateDevRepository(ctx context.Context, module, oldModule *v1beta1.Module) error {
+	name := module.Spec.PackageRepositoryName
+	if oldModule != nil && oldModule.IsDevMode() && oldModule.Spec.PackageRepositoryName == name {
+		return nil
+	}
+	if name == "" {
+		return reject("spec.packageRepositoryName is required in dev mode")
+	}
+
+	if err := v.client.Get(ctx, client.ObjectKey{Name: name}, new(v1alpha1.PackageRepository)); err != nil {
+		if apierrors.IsNotFound(err) {
+			return rejectf("package repository %q not found", name)
+		}
+		return fmt.Errorf("get package repository %q: %w", name, err)
+	}
+
+	return nil
+}
+
 // validateModuleVersion checks the embedded selector or the external package's semantic version.
 func validateModuleVersion(module *v1beta1.Module) error {
 	if module.IsEmbedded() {
@@ -174,6 +210,13 @@ func validateModuleVersion(module *v1beta1.Module) error {
 			return fmt.Errorf("spec.packageVersion must be %q for embedded modules", v1beta1.EmbeddedModuleVersion)
 		}
 
+		return nil
+	}
+
+	if module.IsDevMode() {
+		if module.Spec.PackageVersion == "" {
+			return errors.New("spec.packageVersion must contain an image tag in dev mode")
+		}
 		return nil
 	}
 
@@ -194,12 +237,15 @@ func (v *moduleValidatorV2) validateDelete(ctx context.Context, module *v1beta1.
 		return nil
 	}
 
-	mpv, _, err := v.findMPV(ctx, module, module.Spec.PackageRepositoryName, module.TargetVersion())
-	if err != nil || mpv == nil || mpv.Status.PackageMetadata == nil {
-		return err
-	}
+	return v.validateDisable(module.Name)
+}
 
-	return packageDisableRejection(mpv.Status.PackageMetadata.DisableOptions, v1beta1.ModuleKind, fmt.Sprintf("the '%s' module", module.Name))
+// validateDisable checks the active revision on both disable and delete.
+func (v *moduleValidatorV2) validateDisable(name string) error {
+	if message, required := v.packages.GetPackageDisableConfirmation(name); required {
+		return disableRejection(message, v1beta1.ModuleKind, fmt.Sprintf("the '%s' module", name))
+	}
+	return nil
 }
 
 // validateApplyGuards runs the control-plane-manager migration guards on CREATE and UPDATE.
@@ -285,6 +331,7 @@ func (v *moduleValidatorV2) newTarget(module, oldModule *v1beta1.Module) *module
 		module:    module,
 		oldModule: oldModule,
 		versionChanged: oldModule == nil ||
+			oldModule.IsDevMode() != module.IsDevMode() ||
 			oldModule.Spec.PackageVersion != module.Spec.PackageVersion ||
 			oldModule.Spec.PackageRepositoryName != module.Spec.PackageRepositoryName,
 		wasEnabled: scheduled || (oldModule != nil && enabledOr(oldModule, false)),
@@ -305,14 +352,6 @@ func (t *moduleTarget) installed() bool {
 	return current != "" && current == version
 }
 
-// dev reports whether the activated version is a dev build (registry.DevVersion): no package version
-// publishes its schema, so only its object can check settings.
-func (t *moduleTarget) dev() bool {
-	current := t.module.Status.CurrentVersion
-
-	return current != nil && registry.IsDevVersion(current.Version)
-}
-
 // ranBefore reports whether any version has run; one that never ran has frozen no immutable field.
 func (t *moduleTarget) ranBefore() bool {
 	return hasRun(t.module.Status.LastAppliedConfiguration)
@@ -327,50 +366,15 @@ func (t *moduleTarget) settingsChanged() bool {
 		!settingsUnchanged(t.module.Spec.SettingsVersion, t.oldModule.Spec.SettingsVersion, t.module.Spec.Settings, t.oldModule.Spec.Settings)
 }
 
-// validateEnablement checks the enabled state the request moves to: enabling, or a disable to confirm.
-func (v *moduleValidatorV2) validateEnablement(target *moduleTarget) error {
-	switch {
-	case !target.wasEnabled && target.enabled:
-		return v.validateEnabling(target)
-	case target.wasEnabled && !target.enabled && !target.disablingAllowed():
-		var opts *v1alpha1.PackageDisableOptions
-		if target.mpv.Status.PackageMetadata != nil {
-			opts = target.mpv.Status.PackageMetadata.DisableOptions
-		}
-		return packageDisableRejection(opts, v1beta1.ModuleKind, fmt.Sprintf("the '%s' module", target.module.Name))
-	}
-
-	return nil
-}
-
 // disablingAllowed reports the allow-disabling annotation on the new or the previous spec.
 func (t *moduleTarget) disablingAllowed() bool {
 	return hasAllowDisablingAnnotation(t.module.Annotations) ||
 		(t.oldModule != nil && hasAllowDisablingAnnotation(t.oldModule.Annotations))
 }
 
-// validateSettings checks the settings against the package version (or dev runtime object) and warns about pending updates.
+// validateSettings checks the settings against the package version and warns about pending updates.
 func (v *moduleValidatorV2) validateSettings(ctx context.Context, target *moduleTarget, pending string) ([]string, error) {
 	module, oldModule := target.module, target.oldModule
-
-	if target.dev() {
-		res, err := v.packages.ValidatePackageSettings(ctx, module.Name, module.Spec.SettingsVersion, module.Spec.Settings.GetMap())
-		if errors.Is(err, engine.ErrPackageRestoring) {
-			if oldModule != nil && oldModule.DisabledAtRest() {
-				return nil, reject("settings cannot be validated while the dev module is disabled")
-			}
-
-			return nil, reject(err.Error())
-		}
-
-		if err != nil {
-			return nil, fmt.Errorf("validate the '%s' module settings: %w", module.Name, err)
-		}
-		if !res.Valid {
-			return nil, reject(res.Message)
-		}
-		return res.Warnings, nil
-	}
 
 	in := packageSettingsInput{
 		name:            module.Name,
@@ -467,6 +471,12 @@ func (v *moduleValidatorV2) validateVersionChange(ctx context.Context, target *m
 		}
 
 		left := leftVersions(module.InstalledVersion(), oldModule.TargetVersion())
+		if oldModule.IsDevMode() {
+			left = nil
+			if running := module.InstalledVersion(); running != "" && !registry.IsDevVersion(running) {
+				left = []string{running}
+			}
+		}
 		if err := checkVersionCompatibility(ctx, left, target.version, rules, v.previousRules(oldModule), (*v1alpha1.PackageVersionCompatibilityRules).IsModuleCompatibleWith); err != nil {
 			return rejectf("the '%s' module: %v", module.Name, err)
 		}

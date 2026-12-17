@@ -81,7 +81,9 @@ type Module struct {
 	Name string
 	// Version is spec.packageVersion; ignored for an embedded module, whose version is the one the
 	// deckhouse image ships.
-	Version    string
+	Version string
+	// DevMode makes Version a mutable image tag, refreshed on each ApplyModule.
+	DevMode    bool
 	Repository registry.Remote
 	// Embedded is set for a module the deckhouse image ships.
 	Embedded        bool
@@ -308,19 +310,25 @@ func (e *Engine) ApplyModule(m Module) {
 	}
 
 	version := m.Version
+	var devTag string
+	policy := policyOf(m.UpdateSettings, m.ApplyNow)
 	if m.Embedded {
 		version = app.EmbeddedPackageVersion()
+	} else if m.DevMode {
+		devTag, version = version, ""
+		policy = model.Policy{Force: true}
 	}
 
 	e.core.Apply(model.Desired{
 		Name:    m.Name,
 		Kind:    model.KindModule,
 		Version: version,
+		DevTag:  devTag,
 		Configuration: model.Configuration{
 			Settings:    model.Settings{Values: valuesOrEmpty(m.Settings), SchemaVersion: m.SettingsVersion},
 			Maintenance: nelm.MaintenanceState(m.Maintenance),
 		},
-		Policy:       policyOf(m.UpdateSettings, m.ApplyNow),
+		Policy:       policy,
 		Requirements: m.Requirements,
 		Source:       model.Source{Repository: m.Repository, Package: m.Name},
 		Embedded:     m.Embedded,

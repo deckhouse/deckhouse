@@ -36,6 +36,7 @@
 //	reconciler.go  the type, its inputs and Start, which starts a restored package from its
 //	               checkpoint.
 //	loop.go        the loop and reconcile: one decision per wake, the one timer; the settings memo.
+//	resolution/   the asynchronous dev tag lookup requested by Apply, before the gate reads a version.
 //	prepare.go     the Candidate: attach, load, the retry backoff.
 //	notify.go      the update notification: the send, its retry, the sent notification, which
 //	               the activation or a cancelled update clears.

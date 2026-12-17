@@ -35,6 +35,7 @@ import (
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/global"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/hooklane"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/model"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/resolution"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/schedule"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/addonutils"
 	"github.com/deckhouse/deckhouse/pkg/log"
@@ -96,12 +97,18 @@ type Kit struct {
 }
 
 type options struct {
+	registry  resolution.Registry
 	global    bool
 	scheduler []schedule.Option
 }
 
 // Option configures a Kit.
 type Option func(*options)
+
+// WithRegistry supplies the registry for dev image resolution.
+func WithRegistry(reg resolution.Registry) Option {
+	return func(o *options) { o.registry = reg }
+}
 
 // WithGlobal runs the engine with Global (EnableModuleV2): a global node, the barrier, the boot gate.
 func WithGlobal() Option {
@@ -161,6 +168,7 @@ func New(t testing.TB, opts ...Option) *Kit {
 	dir := t.TempDir()
 	deps := core.Deps{
 		Reconciler: lifecycle.Deps{
+			Registry: o.registry,
 			Disks: lifecycle.Disks{
 				Apps:        lifecycle.Disk{Backend: k.Disk, Dir: filepath.Join(dir, "apps")},
 				Modules:     lifecycle.Disk{Backend: k.Disk, Dir: filepath.Join(dir, "modules")},
@@ -556,5 +564,5 @@ func Running(r model.Report, version string) bool {
 	c := r.Current
 
 	return r.CurrentVersion == version && c.Version == version && True(c.HooksProcessed) &&
-		True(c.ManifestsApplied) && True(c.Installed) && r.Candidate == (model.CandidateReport{})
+		True(c.ManifestsApplied) && True(c.Installed) && r.Candidate.IsZero()
 }

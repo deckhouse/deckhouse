@@ -377,15 +377,11 @@ func hasRun(lastApplied runtime.RawExtension) bool {
 	return len(lastApplied.Raw) > 0
 }
 
-// packageDisableRejection rejects disabling a package whose options ask for confirmation; kind names the object to annotate.
-func packageDisableRejection(options *v1alpha1.PackageDisableOptions, kind, subject string) error {
-	if options == nil || !options.Confirmation {
-		return nil
-	}
-
-	reason := subject + " requires confirmation to be disabled"
-	if options.Messages != nil && strings.TrimSpace(options.Messages.En) != "" {
-		reason = strings.TrimSpace(options.Messages.En)
+// disableRejection formats the active revision's confirmation request.
+func disableRejection(message, kind, subject string) error {
+	reason := strings.TrimSpace(message)
+	if reason == "" {
+		reason = subject + " requires confirmation to be disabled"
 	}
 
 	if !strings.HasSuffix(reason, ".") {

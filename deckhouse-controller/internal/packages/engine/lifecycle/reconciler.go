@@ -31,6 +31,7 @@ import (
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/inbox"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/model"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/report"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/resolution"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/retry"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/schedule"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/addonutils"
@@ -40,6 +41,7 @@ import (
 // Deps are the effects of every package Reconciler; shared by all of them and safe for concurrent
 // use.
 type Deps struct {
+	Registry  resolution.Registry
 	Scheduler scheduler
 	Disks     Disks
 	Load      LoadFunc
@@ -106,6 +108,9 @@ type Reconciler struct {
 	done   chan struct{} // done is closed when the loop has exited.
 
 	// Owned by the loop (and by Start before the loop exists).
+	resolver resolution.Resolver
+	// appliedSourceGeneration identifies the source whose pending work the loop owns.
+	appliedSourceGeneration uint64
 	// candidate is the preparation of the desired revision; nil when there is none.
 	candidate *candidate
 	// current runs the node's revision: the package Reconciler has a node exactly while it has a
@@ -132,6 +137,8 @@ type Reconciler struct {
 }
 
 type reconcilerInput struct {
+	// sourceGeneration counts dev source transitions recorded by Apply.
+	sourceGeneration uint64
 	// desired is nil until the first Apply; until then the package Reconciler evaluates no update.
 	desired  *model.Desired
 	event    *schedule.Event // event is passed to Current uninterpreted.
@@ -199,7 +206,26 @@ func (r *Reconciler) Start(parent context.Context) {
 
 // Apply records the latest desired state. Non-blocking.
 func (r *Reconciler) Apply(desired model.Desired) {
-	r.in.Put(func(in *reconcilerInput) { in.desired = &desired })
+	r.in.Put(func(in *reconcilerInput) {
+		in.setDesired(&desired)
+	})
+}
+
+// setDesired preserves source changes even when A → B → A shares a single inbox wake.
+func (in *reconcilerInput) setDesired(next *model.Desired) {
+	if devSourceChanged(in.desired, next) {
+		in.sourceGeneration++
+	}
+	in.desired = next
+}
+
+// devSourceChanged reports entry to or exit from dev mode and changes to a dev tag or repository.
+func devSourceChanged(old, next *model.Desired) bool {
+	if old == nil || old.DevTag == "" {
+		return next.DevTag != ""
+	}
+
+	return old.DevTag != next.DevTag || old.Source != next.Source
 }
 
 // HandleScheduleEvent records the latest scheduler event of this node. Non-blocking.

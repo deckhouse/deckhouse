@@ -45,6 +45,7 @@ type moduleStorage interface {
 }
 
 type packageManager interface {
+	GetPackageDisableConfirmation(name string) (string, bool)
 	ValidatePackageSettings(ctx context.Context, name string, settingsVersion int, settings addonutils.Values) (settingscheck.Result, error)
 	CheckConstraints(name string, constraints schedule.Constraints) error
 }

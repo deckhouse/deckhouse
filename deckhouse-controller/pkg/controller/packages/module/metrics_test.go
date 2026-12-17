@@ -16,7 +16,6 @@ package module
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -26,15 +25,11 @@ import (
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/metrics"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/model"
-	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/registry"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1beta1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/packages/module/status"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/packages/packagemetrics"
-	"github.com/deckhouse/deckhouse/go_lib/dependency"
-	"github.com/deckhouse/deckhouse/go_lib/dependency/cr"
 	"github.com/deckhouse/deckhouse/go_lib/project"
-	"github.com/deckhouse/deckhouse/pkg/log"
 	metricsstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
 )
 
@@ -158,16 +153,7 @@ func TestStateMetrics(t *testing.T) {
 func TestDevTagResolutionMetrics(t *testing.T) {
 	storage := metricsstorage.NewMetricStorage(metricsstorage.WithNewRegistry())
 	require.NoError(t, metrics.RegisterDeckhouseControllerMetrics(storage))
-	dc := dependency.NewMockedContainer()
-	logger := log.NewNop()
-	r := reconciler{logger: logger, registry: registry.NewService(dc, logger), gauges: storage.Grouped()}
-	m := &v1beta1.Module{
-		ObjectMeta: metav1.ObjectMeta{Name: "echo", Annotations: map[string]string{
-			v1alpha1.PackageAnnotationDevTag:    "dev",
-			v1alpha1.PackageAnnotationDevDigest: "pinned",
-		}},
-		Spec: v1beta1.ModuleSpec{PackageRepositoryName: "repo"},
-	}
+	gauges := storage.Grouped()
 	series := func(name string) []map[string]string {
 		families, err := storage.Gather()
 		require.NoError(t, err)
@@ -187,16 +173,10 @@ func TestDevTagResolutionMetrics(t *testing.T) {
 		}
 		return result
 	}
-	ctx := context.Background()
-	remote := registry.Remote{Repository: "registry.example.org/modules"}
-	dc.CRClient = cr.NewClientMock(t).DigestMock.Return("", errors.New("tag lookup failed"))
-	digest, err := r.resolveDevDigest(ctx, m, remote)
-	require.NoError(t, err)
-	require.Equal(t, "pinned", digest)
+	report := model.Report{Candidate: model.CandidateReport{Step: "resolve", Reason: model.ReasonResolveFailed}}
+	packagemetrics.State(gauges, model.KindModule, "echo", report, nil, true, "", false)
 	require.Equal(t, []map[string]string{{"module": "echo"}}, series(metrics.D8ModuleDevTagResolutionFailed))
-	dc.CRClient = cr.NewClientMock(t).DigestMock.Return("next", nil)
-	_, err = r.resolveDevDigest(ctx, m, remote)
-	require.NoError(t, err)
+	packagemetrics.State(gauges, model.KindModule, "echo", model.Report{}, nil, true, "", false)
 	require.Empty(t, series(metrics.D8ModuleDevTagResolutionFailed))
 }
 
@@ -245,11 +225,12 @@ func TestRunFailedCombinesPackageAndRuntimeFailures(t *testing.T) {
 	m.Status.CurrentVersion = &v1beta1.ModuleStatusVersion{Version: "v1.0.0"}
 	m.Status.Update = &v1beta1.ModuleStatusUpdate{AutomaticVersion: "v2.0.0"}
 	check(1)
-	m.Annotations = map[string]string{v1alpha1.PackageAnnotationDevTag: "dev"}
-	check(0) // Dev uses the spec version even if an old automatic target is still present.
-	m.Spec.PackageVersion = "v3.0.0"
-	check(1)
+	m.Status.CurrentVersion = nil
+	m.Annotations = map[string]string{v1alpha1.PackageAnnotationDevMode: "true"}
+	m.Spec.PackageVersion = "pr-123"
+	check(0) // A dev tag needs no published version.
 	m.Annotations = nil
+	m.Status.CurrentVersion = &v1beta1.ModuleStatusVersion{Version: "v1.0.0"}
 	m.Spec.PackageVersion = "v1.0.0"
 	m.Status.Conditions = []metav1.Condition{{Type: status.ConditionReady, Status: metav1.ConditionFalse, Reason: "HookFailed"}}
 	check(1)

@@ -87,7 +87,16 @@ type ModuleSpec struct {
 	// +crd-enricher:deckhouse:documentation:examples=deckhouse
 	PackageRepositoryName string `json:"packageRepositoryName,omitempty"`
 
-	// Version of the module package to install.
+	// Published module package version, or the image tag when the `packages.deckhouse.io/dev-mode` annotation is `"true"`.
+	//
+	// To enable development mode for an external module, add the `packages.deckhouse.io/dev-mode: "true"` annotation and specify a non-empty image tag in this field, for example `pr-123`.
+	// Any other annotation value disables development mode.
+	// Publishing a ModulePackageVersion for this tag is not required.
+	//
+	// Deckhouse Platform checks the tag immediately when development mode is enabled and then every three minutes.
+	// When the image digest changes, the new build is installed without waiting for an update window or manual confirmation and without sending a notification.
+	//
+	// To return to regular updates, update the Module in a single request: set a published version in `spec.packageVersion` and remove the `packages.deckhouse.io/dev-mode` annotation or set its value to `"false"`.
 	// +crd-enricher:deckhouse:documentation:examples=v1.0.0
 	PackageVersion string `json:"packageVersion"`
 
@@ -272,7 +281,9 @@ type ModuleStatusSummary struct {
 }
 
 type ModuleStatusVersion struct {
-	// Semantic version of the installed module.
+	// Activated module version.
+	//
+	// For a development build, the value is `dev-<hash>`, where `<hash>` is derived from the image digest.
 	// +optional
 	Version string `json:"version,omitempty"`
 }
@@ -328,6 +339,11 @@ func (m *Module) IsEmbedded() bool {
 	return m.Spec.PackageRepositoryName == "embedded"
 }
 
+// IsDevMode reports whether an external module follows an image tag.
+func (m *Module) IsDevMode() bool {
+	return m.Name != "global" && !m.IsEmbedded() && m.Annotations[v1alpha1.PackageAnnotationDevMode] == "true"
+}
+
 // ApplyNow reports whether the module asks to skip the update windows for the version the engine runs
 // (v1alpha1.PackageAnnotationApplyNow).
 func (m *Module) ApplyNow() bool {
@@ -354,7 +370,7 @@ func (m *Module) InstalledVersion() string {
 
 // TargetVersion returns the requested version or embedded selector, considering newer automatic versions.
 func (m *Module) TargetVersion() string {
-	if m.Status.Update == nil {
+	if m.IsDevMode() || m.Status.Update == nil {
 		return m.Spec.PackageVersion
 	}
 

@@ -54,7 +54,9 @@ const (
 
 // fakeModulePackageManager implements the modulePackageManager interface for tests.
 type fakeModulePackageManager struct {
-	enabled map[string]bool
+	disableRequired bool
+	disableMessage  string
+	enabled         map[string]bool
 
 	validateResult  settingscheck.Result
 	validateErr     error
@@ -67,6 +69,11 @@ type fakeModulePackageManager struct {
 
 	exclusiveErr error
 	gotExclusive string
+}
+
+// GetPackageDisableConfirmation returns the active revision's disable policy.
+func (f *fakeModulePackageManager) GetPackageDisableConfirmation(_ string) (string, bool) {
+	return f.disableMessage, f.disableRequired
 }
 
 func (f *fakeModulePackageManager) IsPackageEnabled(name string) bool {

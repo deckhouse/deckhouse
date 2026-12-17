@@ -688,17 +688,19 @@ func (s *syncer) deleteUnresolvableModules(ctx context.Context) error {
 	return nil
 }
 
-// syncDevModules carries every module pull override over to the dev tag annotation of its module, the
-// way a module runs from a tag now. An override being deleted, or one whose module is missing or
-// embedded, has nothing to carry: it is skipped and deleted with the others.
+// syncDevModules transfers each override before releasing its finalizer.
 func (s *syncer) syncDevModules(ctx context.Context) error {
 	overrides := new(v1alpha2.ModulePullOverrideList)
 	if err := s.reader.List(ctx, overrides); err != nil {
 		return fmt.Errorf("list module pull overrides: %w", err)
 	}
 
-	for _, override := range overrides.Items {
+	for i := range overrides.Items {
+		override := &overrides.Items[i]
 		if !override.DeletionTimestamp.IsZero() {
+			if err := s.deleteModulePullOverride(ctx, override); err != nil {
+				return err
+			}
 			continue
 		}
 
@@ -717,62 +719,43 @@ func (s *syncer) syncDevModules(ctx context.Context) error {
 			continue
 		}
 
-		if err := s.ensureDevTag(ctx, module, override.Spec.ImageTag); err != nil {
-			return fmt.Errorf("set the dev tag of the '%s' module: %w", module.Name, err)
+		if override.Spec.ImageTag == "" || !module.DeletionTimestamp.IsZero() {
+			continue
 		}
-	}
 
-	if err := s.deleteModuleOverrides(ctx); err != nil {
-		return fmt.Errorf("delete module pull overrides: %w", err)
-	}
-
-	return nil
-}
-
-// ensureDevTag sets the dev tag annotation of the module; a module carrying the tag already is not patched.
-func (s *syncer) ensureDevTag(ctx context.Context, module *v1beta1.Module, tag string) error {
-	if module.Annotations[v1alpha1.PackageAnnotationDevTag] == tag {
-		return nil
-	}
-
-	patch := client.MergeFrom(module.DeepCopy())
-	metav1.SetMetaDataAnnotation(&module.ObjectMeta, v1alpha1.PackageAnnotationDevTag, tag)
-
-	if err := s.writer.Patch(ctx, module, patch); err != nil {
-		return fmt.Errorf("patch: %w", err)
-	}
-
-	s.logger.Info("module pull override carried to the dev tag", slog.String("name", module.Name), slog.String("tag", tag))
-
-	return nil
-}
-
-// deleteModuleOverrides deletes every module pull override once its tag is on the module, so the next
-// start carries nothing over again. No override controller runs here to release the finalizer, so it
-// is dropped first.
-func (s *syncer) deleteModuleOverrides(ctx context.Context) error {
-	overrides := new(v1alpha2.ModulePullOverrideList)
-	if err := s.reader.List(ctx, overrides); err != nil {
-		return fmt.Errorf("list module pull overrides: %w", err)
-	}
-
-	for i := range overrides.Items {
-		override := &overrides.Items[i]
-
-		if controllerutil.ContainsFinalizer(override, v1alpha2.ModulePullOverrideFinalizer) {
-			patch := client.MergeFrom(override.DeepCopy())
-			controllerutil.RemoveFinalizer(override, v1alpha2.ModulePullOverrideFinalizer)
-
-			if err := s.writer.Patch(ctx, override, patch); client.IgnoreNotFound(err) != nil {
-				return fmt.Errorf("drop the finalizer of the '%s' module pull override: %w", override.Name, err)
+		if !module.IsDevMode() || module.Spec.PackageVersion != override.Spec.ImageTag {
+			patch := client.MergeFrom(module.DeepCopy())
+			setModuleAnnotation(module, v1alpha1.PackageAnnotationDevMode)
+			module.Spec.PackageVersion = override.Spec.ImageTag
+			if err := s.writer.Patch(ctx, module, patch); err != nil {
+				return fmt.Errorf("transfer override to module %q: %w", module.Name, err)
 			}
 		}
 
-		if err := s.writer.Delete(ctx, override); client.IgnoreNotFound(err) != nil {
-			return fmt.Errorf("delete the '%s' module pull override: %w", override.Name, err)
+		if err := s.deleteModulePullOverride(ctx, override); err != nil {
+			return err
 		}
+	}
 
-		s.logger.Debug("module pull override deleted", slog.String("name", override.Name))
+	return nil
+}
+
+// deleteModulePullOverride removes the legacy finalizer and requests deletion unless already underway.
+func (s *syncer) deleteModulePullOverride(ctx context.Context, override *v1alpha2.ModulePullOverride) error {
+	if controllerutil.ContainsFinalizer(override, v1alpha2.ModulePullOverrideFinalizer) {
+		patch := client.MergeFrom(override.DeepCopy())
+		controllerutil.RemoveFinalizer(override, v1alpha2.ModulePullOverrideFinalizer)
+		if err := s.writer.Patch(ctx, override, patch); err != nil {
+			return client.IgnoreNotFound(fmt.Errorf("release override %q: %w", override.Name, err))
+		}
+	}
+
+	if !override.DeletionTimestamp.IsZero() {
+		return nil
+	}
+
+	if err := s.writer.Delete(ctx, override); client.IgnoreNotFound(err) != nil {
+		return fmt.Errorf("delete override %q: %w", override.Name, err)
 	}
 
 	return nil

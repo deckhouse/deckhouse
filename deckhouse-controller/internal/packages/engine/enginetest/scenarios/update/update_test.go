@@ -375,7 +375,7 @@ func (s *updateSuite) TestC7RevertDuringPreparation() {
 	k.ApplyModule(et.Module(mod, v1), true)
 	k.WaitLog(mark, "detach:"+mod+"@"+v2)
 
-	r := k.WaitReport(mod, "candidate cleared", func(r model.Report) bool { return r.Candidate == model.CandidateReport{} })
+	r := k.WaitReport(mod, "candidate cleared", func(r model.Report) bool { return r.Candidate.IsZero() })
 	s.True(et.Running(r, v1))
 	s.Equal([]string{mod + "@" + v1}, k.Disk.Attached())
 }
@@ -393,7 +393,7 @@ func (s *updateSuite) TestC7RevertWhileBlocked() {
 
 	k.ApplyModule(et.Module(mod, v1), true)
 	k.WaitLog(mark, "detach:"+mod+"@"+v2)
-	k.WaitReport(mod, "candidate cleared", func(r model.Report) bool { return r.Candidate == model.CandidateReport{} })
+	k.WaitReport(mod, "candidate cleared", func(r model.Report) bool { return r.Candidate.IsZero() })
 	s.Equal([]string{mod + "@" + v1}, k.Disk.Attached())
 }
 
@@ -558,7 +558,7 @@ func (s *updateSuite) TestC11CancelledUpdateClearsTheNotification() {
 
 	k.ApplyModule(s.announced(v1, time.Hour), true)
 	r := k.WaitReport(mod, "the update was cancelled", func(r model.Report) bool {
-		return r.Notified.IsZero() && r.Candidate == model.CandidateReport{}
+		return r.Notified.IsZero() && r.Candidate.IsZero()
 	})
 	s.Equal(v1, r.CurrentVersion)
 

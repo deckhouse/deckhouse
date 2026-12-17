@@ -115,7 +115,9 @@ type Desired struct {
 	Kind Kind
 	// Version is the revision that should become Current: the update decision compares it, and it
 	// names the stored image, the node's revision and status.currentVersion.
-	Version       string
+	Version string
+	// DevTag selects a mutable image. Version is filled on a local copy after resolution.
+	DevTag        string
 	Configuration Configuration
 	Policy        Policy
 	// Requirements are the constraints declared on the package version resource, checked before

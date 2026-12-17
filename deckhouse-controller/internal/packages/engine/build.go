@@ -240,6 +240,7 @@ func Build(cli kclient.Client, moduleManager moduleManager, metricStorage metric
 
 	deps := core.Deps{
 		Reconciler: lifecycle.Deps{
+			Registry: reg,
 			Disks: lifecycle.Disks{
 				Apps:        lifecycle.Disk{Backend: e.appsDisk, Dir: filepath.Join(downloaded, "apps")},
 				Modules:     lifecycle.Disk{Backend: e.modulesDisk, Dir: filepath.Join(downloaded, "modules")},

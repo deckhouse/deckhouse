@@ -444,7 +444,7 @@ func (s *schedulerSuite) TestH1UpdateBlockedByADependentActivatesOnceItIsDisable
 	// No input reaches a: only the computation that disables b wakes its blocked candidate.
 	k.ApplyModule(et.Module("b", v1), false)
 	k.WaitReport("a", "activated once the dependent is disabled", func(r model.Report) bool {
-		return r.CurrentVersion == "v2.0.0" && r.Candidate == model.CandidateReport{}
+		return r.CurrentVersion == "v2.0.0" && r.Candidate.IsZero()
 	})
 }
 

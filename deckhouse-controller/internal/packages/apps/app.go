@@ -673,6 +673,12 @@ func (a *Application) GetConstraints() schedule.Constraints {
 	return a.definition.Constraints()
 }
 
+// GetDisableConfirmation returns the running image's confirmation message and whether it is required.
+func (a *Application) GetDisableConfirmation() (string, bool) {
+	options := a.definition.DisableOptions
+	return options.Messages.En, options.Confirmation
+}
+
 // InitializeHooks initializes hook controllers and bind them to Kubernetes events and schedules
 func (a *Application) InitializeHooks() {
 	a.hooksMu.Lock()

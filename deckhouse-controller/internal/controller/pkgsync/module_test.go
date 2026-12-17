@@ -16,6 +16,7 @@ package pkgsync
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,6 +27,7 @@ import (
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha2"
@@ -179,7 +181,7 @@ func TestSyncModulesFromModuleReleases(t *testing.T) {
 		assert.False(t, module.IsEmbedded())
 	})
 
-	t.Run("a module under a pull override migrates from its deployed release", func(t *testing.T) {
+	t.Run("a pull override takes precedence over the deployed release", func(t *testing.T) {
 		override := &v1alpha2.ModulePullOverride{
 			ObjectMeta: metav1.ObjectMeta{Name: "echo"},
 			Spec:       v1alpha2.ModulePullOverrideSpec{ImageTag: "pr-42"},
@@ -190,7 +192,8 @@ func TestSyncModulesFromModuleReleases(t *testing.T) {
 		require.NoError(t, s.sync(ctx))
 
 		module := getModule(t, cl, "echo")
-		assert.Equal(t, "v1.2.3", module.Spec.PackageVersion, "the override is ignored: the deployed release decides")
+		assert.Equal(t, "pr-42", module.Spec.PackageVersion)
+		assert.True(t, module.IsDevMode())
 		assert.Equal(t, "deckhouse-modules", module.Spec.PackageRepositoryName)
 	})
 
@@ -452,14 +455,40 @@ func TestSyncDevModules(t *testing.T) {
 		}
 	}
 
-	t.Run("an override is carried to the dev tag and deleted", func(t *testing.T) {
+	t.Run("an override replaces the release version and is deleted", func(t *testing.T) {
 		s, cl := newTestSyncer(t, "v1.80.0", t.TempDir(), released("echo"), testModulePullOverride("echo", "pr333"))
 		require.NoError(t, s.sync(ctx))
 
 		module := getModule(t, cl, "echo")
-		assert.Equal(t, "pr333", module.Annotations[v1alpha1.PackageAnnotationDevTag])
-		assert.Equal(t, "v1.2.3", module.Spec.PackageVersion, "the release version stays the one to return to")
+		assert.Equal(t, "true", module.Annotations[v1alpha1.PackageAnnotationDevMode])
+		assert.Equal(t, "pr333", module.Spec.PackageVersion)
 		assert.Empty(t, listModulePullOverrideNames(t, cl), "the finalizer is dropped and the override deleted")
+	})
+
+	t.Run("a rejected module patch keeps the override for retry", func(t *testing.T) {
+		s, cl := newTestSyncer(t, "v1.80.0", t.TempDir(), released("echo"), testModulePullOverride("echo", "pr333"))
+		s.writer = interceptor.NewClient(cl.(client.WithWatch), interceptor.Funcs{
+			Patch: func(_ context.Context, _ client.WithWatch, obj client.Object, _ client.Patch, _ ...client.PatchOption) error {
+				m := obj.(*v1beta1.Module)
+				require.True(t, m.IsDevMode())
+				require.Equal(t, "pr333", m.Spec.PackageVersion)
+				return errors.New("patch rejected")
+			},
+		})
+		require.ErrorContains(t, s.syncDevModules(ctx), "patch rejected")
+		assert.Equal(t, []string{"echo"}, listModulePullOverrideNames(t, cl))
+		assert.Equal(t, "v1.2.3", getModule(t, cl, "echo").Spec.PackageVersion)
+	})
+
+	t.Run("an already transferred override is deleted without patching the module", func(t *testing.T) {
+		m := released("echo")
+		m.Annotations = map[string]string{v1alpha1.PackageAnnotationDevMode: "true"}
+		m.Spec.PackageVersion = "pr333"
+		s, cl := newTestSyncer(t, "v1.80.0", t.TempDir(), m, testModulePullOverride("echo", "pr333"))
+		before := getModule(t, cl, "echo").ResourceVersion
+		require.NoError(t, s.syncDevModules(ctx))
+		assert.Equal(t, before, getModule(t, cl, "echo").ResourceVersion)
+		assert.Empty(t, listModulePullOverrideNames(t, cl))
 	})
 
 	t.Run("the next start carries nothing again", func(t *testing.T) {
@@ -472,23 +501,23 @@ func TestSyncDevModules(t *testing.T) {
 		assert.Equal(t, version, getModule(t, cl, "echo").ResourceVersion)
 	})
 
-	t.Run("an override of a missing module is only deleted", func(t *testing.T) {
+	t.Run("an override of a missing module is preserved", func(t *testing.T) {
 		s, cl := newTestSyncer(t, "v1.80.0", t.TempDir(), testModulePullOverride("echo", "pr333"))
 		require.NoError(t, s.sync(ctx))
 
 		assert.Empty(t, listModuleNamesExceptGlobal(t, cl))
-		assert.Empty(t, listModulePullOverrideNames(t, cl))
+		assert.Equal(t, []string{"echo"}, listModulePullOverrideNames(t, cl))
 	})
 
-	t.Run("an override of an embedded module is only deleted", func(t *testing.T) {
+	t.Run("an override of an embedded module is preserved", func(t *testing.T) {
 		dir := t.TempDir()
 		writeModuleYAML(t, filepath.Join(dir, "900-echo"), "name: echo\n")
 
 		s, cl := newTestSyncer(t, "v1.80.0", dir, testModulePullOverride("echo", "pr333"))
 		require.NoError(t, s.sync(ctx))
 
-		assert.NotContains(t, getModule(t, cl, "echo").Annotations, v1alpha1.PackageAnnotationDevTag)
-		assert.Empty(t, listModulePullOverrideNames(t, cl))
+		assert.NotContains(t, getModule(t, cl, "echo").Annotations, v1alpha1.PackageAnnotationDevMode)
+		assert.Equal(t, []string{"echo"}, listModulePullOverrideNames(t, cl))
 	})
 
 	t.Run("an override being deleted is not carried", func(t *testing.T) {
@@ -498,7 +527,7 @@ func TestSyncDevModules(t *testing.T) {
 		s, cl := newTestSyncer(t, "v1.80.0", t.TempDir(), released("echo"), deleting)
 		require.NoError(t, s.sync(ctx))
 
-		assert.NotContains(t, getModule(t, cl, "echo").Annotations, v1alpha1.PackageAnnotationDevTag)
+		assert.NotContains(t, getModule(t, cl, "echo").Annotations, v1alpha1.PackageAnnotationDevMode)
 		assert.Empty(t, listModulePullOverrideNames(t, cl))
 	})
 }

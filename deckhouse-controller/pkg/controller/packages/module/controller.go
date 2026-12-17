@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -45,7 +46,6 @@ import (
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/ctrlutils"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/packages/module/status"
 	modupdate "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/packages/module/update"
-	"github.com/deckhouse/deckhouse/go_lib/dependency"
 	"github.com/deckhouse/deckhouse/pkg/log"
 	metricsstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
 )
@@ -78,7 +78,6 @@ func RegisterController(
 	sync *sync.WaitGroup,
 	runtime ctrlmanager.Manager,
 	manager packageManager,
-	dc dependency.Container,
 	deckhouseSettings deckhouseSettings,
 	ms metricsstorage.Storage,
 	logger *log.Logger,
@@ -88,7 +87,6 @@ func RegisterController(
 		gauges:            ms.Grouped(),
 		client:            runtime.GetClient(),
 		manager:           manager,
-		registry:          registry.NewService(dc, logger),
 		status:            status.NewService(runtime.GetClient(), manager, ms.Grouped(), logger),
 		updater:           modupdate.NewUpdater(runtime.GetClient(), ms.Grouped()),
 		deckhouseSettings: deckhouseSettings,
@@ -133,7 +131,6 @@ type reconciler struct {
 	init              *sync.WaitGroup
 	client            client.Client
 	manager           packageManager
-	registry          *registry.Service
 	status            *status.Service
 	updater           *modupdate.Updater
 	deckhouseSettings deckhouseSettings
@@ -163,7 +160,6 @@ func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	module := new(v1beta1.Module)
 	if err := r.client.Get(ctx, client.ObjectKey{Name: req.Name}, module); err != nil {
 		if apierrors.IsNotFound(err) {
-			r.gauges.ExpireGroupMetricByName(req.Name, metrics.D8ModuleDevTagResolutionFailed)
 			r.gauges.ExpireGroupMetrics(metrics.ModuleStateGroup(req.Name))
 			r.manager.GetModuleStatusQueue().Add(req.Name)
 			r.updater.Clear(req.Name)
@@ -177,10 +173,6 @@ func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 
 	if !module.DeletionTimestamp.IsZero() || !isReleased(module) {
 		r.updater.Clear(module.Name)
-	}
-
-	if !isDev(module) || !module.DeletionTimestamp.IsZero() {
-		r.gauges.ExpireGroupMetricByName(module.Name, metrics.D8ModuleDevTagResolutionFailed)
 	}
 
 	// handle delete event
@@ -208,7 +200,7 @@ func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 
 	// a dev tag is followed: the next scan picks up a new push
-	if isDev(module) {
+	if module.IsDevMode() {
 		return ctrl.Result{RequeueAfter: devScanInterval}, nil
 	}
 
@@ -269,8 +261,8 @@ func (r *reconciler) handleCreateOrUpdate(ctx context.Context, module *v1beta1.M
 		return r.handleEmbedded(ctx, module, original)
 	}
 
-	// A dev module runs from its dev tag; the spec version stays its owner to return to.
-	if isDev(module) {
+	// A dev module follows the tag in spec.packageVersion without a published version.
+	if module.IsDevMode() {
 		return r.handleDev(ctx, module, original)
 	}
 
@@ -323,89 +315,47 @@ func (r *reconciler) handleDefault(ctx context.Context, module, original *v1beta
 		Requirements:    requirements,
 	})
 
-	// the module left dev mode: the pinned digest goes with it
-	delete(module.Annotations, v1alpha1.PackageAnnotationDevDigest)
-
 	return r.commit(ctx, module, original, pkg, mpv)
 }
 
-// handleDev hands the module to the package engine at the digest its dev tag points to, as the
-// immutable version registry.DevVersion. The spec version stays used and the module's owner: it is
-// what removing the tag returns to, so a module without a released version cannot run a dev tag.
-// The image's own constraints are checked by the engine's final gate, so none are passed.
+// handleDev requests a fresh digest without waiting for the registry or requiring an MPV.
 func (r *reconciler) handleDev(ctx context.Context, module, original *v1beta1.Module) error {
-	logger := r.logger.With(slog.String("name", module.Name))
-
-	pkg, mpv, err := r.resolvePackage(ctx, module, module.Spec.PackageVersion)
-	if err != nil {
-		return err
-	}
-
 	repo := new(v1alpha1.PackageRepository)
 	if err := r.client.Get(ctx, client.ObjectKey{Name: module.Spec.PackageRepositoryName}, repo); err != nil {
-		logger.Error("get package repository", log.Err(err))
-		return fmt.Errorf("get package repository '%s': %w", module.Spec.PackageRepositoryName, err)
-	}
-
-	remote := registry.BuildRemote(repo)
-
-	digest, err := r.resolveDevDigest(ctx, module, remote)
-	if err != nil {
-		return err
-	}
-
-	if err := r.relink(ctx, module, pkg, mpv, module.Spec.PackageVersion); err != nil {
-		logger.Error("failed to relink the module", log.Err(err))
-		return err
+		return fmt.Errorf("get package repository %q: %w", module.Spec.PackageRepositoryName, err)
 	}
 
 	r.manager.ApplyModule(engine.Module{
 		Name:            module.Name,
-		Version:         registry.DevVersion(digest),
-		Repository:      remote,
+		DevMode:         true,
+		Version:         module.Spec.PackageVersion,
+		Repository:      registry.BuildRemote(repo),
 		Settings:        module.Spec.Settings.GetMap(),
 		SettingsVersion: module.Spec.SettingsVersion,
 		Maintenance:     module.Spec.Maintenance,
 		Enabled:         module.Spec.Enabled,
 	})
 
-	metav1.SetMetaDataAnnotation(&module.ObjectMeta, v1alpha1.PackageAnnotationDevDigest, digest)
-
-	return r.commit(ctx, module, original, pkg, mpv)
-}
-
-// resolveDevDigest resolves the module's dev tag; while the registry fails it keeps the pinned
-// digest, so an outage neither stalls the module nor hands the engine an older one.
-func (r *reconciler) resolveDevDigest(ctx context.Context, module *v1beta1.Module, remote registry.Remote) (string, error) {
-	tag := module.Annotations[v1alpha1.PackageAnnotationDevTag]
-
-	digest, err := r.registry.GetImageDigest(ctx, remote, module.Name, tag)
-	if err == nil {
-		r.gauges.ExpireGroupMetricByName(module.Name, metrics.D8ModuleDevTagResolutionFailed)
-		return digest, nil
+	if old := ctrlutils.OwnerRefName(module, v1alpha1.ModulePackageVersionKind); old != "" {
+		if err := r.detachVersion(ctx, old); err != nil {
+			return err
+		}
 	}
-
-	r.gauges.GaugeSet(module.Name, metrics.D8ModuleDevTagResolutionFailed, 1, map[string]string{metrics.LabelModule: module.Name})
-	pinned := module.Annotations[v1alpha1.PackageAnnotationDevDigest]
-	if pinned == "" {
-		r.logger.Error("resolve the dev tag", slog.String("name", module.Name), slog.String("tag", tag), log.Err(err))
-		return "", fmt.Errorf("resolve dev tag '%s': %w", tag, err)
+	if old := ctrlutils.OwnerRefName(module, v1alpha1.ModulePackageKind); old != "" {
+		if err := r.detachPackage(ctx, old); err != nil {
+			return err
+		}
 	}
+	module.OwnerReferences = slices.DeleteFunc(module.OwnerReferences, func(ref metav1.OwnerReference) bool {
+		return ref.Kind == v1alpha1.ModulePackageVersionKind || ref.Kind == v1alpha1.ModulePackageKind
+	})
 
-	r.logger.Warn("resolve the dev tag, keep the pinned digest",
-		slog.String("name", module.Name), slog.String("tag", tag), slog.String("digest", pinned), log.Err(err))
-
-	return pinned, nil
+	return r.commitMetadata(ctx, module, original)
 }
 
 // isReleased reports whether the module runs a version of its repository: not global, embedded or dev.
 func isReleased(module *v1beta1.Module) bool {
-	return module.Name != globalModuleName && !module.IsEmbedded() && !isDev(module)
-}
-
-// isDev reports whether the module runs from a dev tag; an embedded module never does.
-func isDev(module *v1beta1.Module) bool {
-	return !module.IsEmbedded() && module.Name != globalModuleName && module.Annotations[v1alpha1.PackageAnnotationDevTag] != ""
+	return module.Name != globalModuleName && !module.IsEmbedded() && !module.IsDevMode()
 }
 
 // handleEmbedded hands a module the image ships to the package engine. It passes the same package
@@ -516,6 +466,11 @@ func (r *reconciler) commit(ctx context.Context, module, original *v1beta1.Modul
 		ctrlutils.OwnerReference(v1alpha1.ModulePackageVersionGVK, mpv.Name, mpv.UID),
 		ctrlutils.OwnerReference(v1alpha1.ModulePackageGVK, mp.Name, mp.UID),
 	)
+	return r.commitMetadata(ctx, module, original)
+}
+
+// commitMetadata stores owner changes and consumes one-shot annotations.
+func (r *reconciler) commitMetadata(ctx context.Context, module, original *v1beta1.Module) error {
 	delete(module.Annotations, v1alpha1.PackageAnnotationRegistrySpecChanged)
 
 	disabled := module.Spec.Enabled != nil && !*module.Spec.Enabled

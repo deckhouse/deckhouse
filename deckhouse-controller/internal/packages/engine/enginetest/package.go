@@ -137,6 +137,9 @@ func (p *Package) GetMaintenance() nelm.MaintenanceState {
 // GetVersion is the version the image declares.
 func (p *Package) GetVersion() *semver.Version { return p.version }
 
+// GetDisableConfirmation allows test packages to be disabled without confirmation.
+func (p *Package) GetDisableConfirmation() (string, bool) { return "", false }
+
 // GetConstraints returns the spec's constraints.
 func (p *Package) GetConstraints() schedule.Constraints { return p.spec.Constraints }
 

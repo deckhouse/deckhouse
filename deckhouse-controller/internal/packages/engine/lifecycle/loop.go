@@ -27,7 +27,7 @@ import (
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/retry"
 )
 
-// loop wakes on an input, the end of a preparation attempt or its timer, loads the inbox once and
+// loop wakes on an input, operation completion or its timer, reads the latest inbox state and
 // pushes the latest configuration and event to Current (which ignores repeats, so the package
 // Reconciler keeps no record of them), then reconciles. It blocks only in the gates' checks, the
 // activation, remove and shutdown.
@@ -41,6 +41,8 @@ func (r *Reconciler) loop(ctx context.Context) {
 			r.shutdown(ctx)
 			return
 		case <-r.in.Ready():
+		case res := <-r.resolver.Done():
+			r.resolver.Finish(res)
 		case res := <-r.preparationDone():
 			r.preparationFinished(res)
 		case res := <-r.notificationDone():
@@ -56,6 +58,7 @@ func (r *Reconciler) loop(ctx context.Context) {
 		}
 
 		if in.removing {
+			r.resolver.Stop()
 			// An event of Current's revision only signals that the boot gate is open (Global
 			// synchronized, or addon-operator converged): the uninstall may start the hooks, which
 			// read the global values. Wait for it before RemoveNode, after which none arrives.
@@ -69,10 +72,8 @@ func (r *Reconciler) loop(ctx context.Context) {
 			return
 		}
 
-		// The same Desired is loaded on every wake (inbox fields are levels); only a new one is hashed.
-		if in.desired != nil && r.config != &in.desired.Configuration {
-			r.config = &in.desired.Configuration
-			r.configChecksum = configstate.Key(r.config)
+		if !r.syncDesired(ctx, in) {
+			continue
 		}
 
 		if r.current != nil {
@@ -85,13 +86,95 @@ func (r *Reconciler) loop(ctx context.Context) {
 	}
 }
 
+// syncDesired handles the latest desired state once. It returns false if the input became
+// obsolete while the loop was stopping work for the previous source.
+func (r *Reconciler) syncDesired(ctx context.Context, in reconcilerInput) bool {
+	if in.sourceGeneration != r.appliedSourceGeneration {
+		if !r.resetSource(ctx, in) {
+			return false
+		}
+	}
+
+	// Each Apply supplies a new Desired. Other wakes reuse the same configuration.
+	desired := in.desired
+	if desired == nil || r.config == &desired.Configuration {
+		return true
+	}
+
+	r.config = &desired.Configuration
+	r.configChecksum = configstate.Key(r.config)
+	if desired.DevTag != "" {
+		r.resolver.Resolve(ctx, r.deps.Registry, desired.Source, desired.DevTag)
+	}
+
+	return true
+}
+
+// resetSource discards pending work for the old source while keeping Current running.
+func (r *Reconciler) resetSource(ctx context.Context, in reconcilerInput) bool {
+	r.resolver.Stop()
+	r.dropNotification()
+	r.stopCandidate(ctx)
+	if !r.sourceCurrent(ctx, in) {
+		return false
+	}
+
+	r.appliedSourceGeneration = in.sourceGeneration
+	r.clearNotified()
+	r.reporter.SetCandidate(model.CandidateReport{})
+	r.wake.Stop()
+
+	return true
+}
+
+// sourceCurrent checks for superseding input after a blocking operation.
+func (r *Reconciler) sourceCurrent(ctx context.Context, in reconcilerInput) bool {
+	latest := r.in.Load()
+	return ctx.Err() == nil && !latest.removing && latest.sourceGeneration == in.sourceGeneration
+}
+
+// resolvedDesired returns a copy with a concrete version for the gates.
+// A pending first lookup or a failed lookup leaves Current running.
+func (r *Reconciler) resolvedDesired(ctx context.Context, in reconcilerInput) (model.Desired, bool) {
+	desired := *in.desired
+	if desired.DevTag == "" {
+		return desired, true
+	}
+
+	result := r.resolver.Result()
+	if result.Err != nil {
+		r.stopCandidate(ctx)
+		r.wake.Stop()
+		if r.sourceCurrent(ctx, in) {
+			r.reporter.SetCandidate(model.CandidateReport{
+				DevTag:     desired.DevTag,
+				Repository: desired.Source.Repository.Name,
+				Step:       "resolve",
+				Reason:     model.ReasonResolveFailed,
+				Message:    result.Err.Error(),
+			})
+		}
+		return model.Desired{}, false
+	}
+	if result.Version == "" {
+		return model.Desired{}, false
+	}
+
+	desired.Version = result.Version
+	return desired, true
+}
+
 // reconcile decides over one input (gate.Decide) and acts. A blocked decision keeps the
 // preparation of the desired revision: it stays valid, and a failed attempt is still retried. A
 // package that turns from embedded to external, or back, is not handled: Boot looks for the
 // recorded version where the new kind is served from, and fails.
 func (r *Reconciler) reconcile(ctx context.Context, in reconcilerInput) {
-	desired := *in.desired
-	gi := r.gateInput(in)
+	desired, ok := r.resolvedDesired(ctx, in)
+	if !ok {
+		return
+	}
+
+	gi := r.gateInput(desired)
 
 	// The gate checks settings only for a prepared candidate, so only with one; the memo goes with it.
 	deps := gate.Deps{Scheduler: r.deps.Scheduler}
@@ -104,6 +187,11 @@ func (r *Reconciler) reconcile(ctx context.Context, in reconcilerInput) {
 	// Only the notification gate asks for a send; any other decision makes it moot.
 	if !d.Notify {
 		r.stopNotification()
+	}
+
+	// Both the gate and stopping a notification can block while Apply changes the source.
+	if !r.sourceCurrent(ctx, in) {
+		return
 	}
 
 	var windowAt time.Time
@@ -177,10 +265,10 @@ func (r *Reconciler) resetWake(windowAt, now time.Time) {
 
 // gateInput copies what the decision reads; the preparation counts only when it is of the desired
 // revision.
-func (r *Reconciler) gateInput(in reconcilerInput) gate.Input {
+func (r *Reconciler) gateInput(desired model.Desired) gate.Input {
 	gi := gate.Input{
 		Name:     r.name,
-		Desired:  *in.desired,
+		Desired:  desired,
 		Settings: r.config.Settings,
 		Notified: r.notified,
 		Now:      r.clock.Now(),

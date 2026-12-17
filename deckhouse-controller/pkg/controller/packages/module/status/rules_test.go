@@ -15,6 +15,7 @@
 package status
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/model"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/observed"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1beta1"
 )
 
@@ -835,4 +837,50 @@ func TestUnknownKeepsEachExternalCondition(t *testing.T) {
 			assert.Equal(t, previous.Message, got.Message)
 		})
 	}
+}
+
+// TestResolveFailure projects a failed lookup before and after the first activation.
+func TestResolveFailure(t *testing.T) {
+	m := new(v1beta1.Module)
+	m.Name = moduleName
+	m.Annotations = map[string]string{v1alpha1.PackageAnnotationDevMode: "true"}
+	m.Spec.PackageVersion = "pr-1"
+	m.Spec.PackageRepositoryName = "repo"
+	failure := model.CandidateReport{Step: "resolve", Reason: model.ReasonResolveFailed, Message: "registry unavailable", DevTag: "pr-1", Repository: "repo"}
+	source := &fakeSource{known: true, obs: ready}
+	s := &Service{source: source}
+	source.report.Candidate = failure
+	s.computeAndApplyConditions(moduleName, m)
+	installed := meta.FindStatusCondition(m.Status.Conditions, ConditionInstalled)
+	require.NotNil(t, installed)
+	assert.Equal(t, metav1.ConditionFalse, installed.Status)
+	assert.Equal(t, failure.Message, installed.Message)
+	assert.Equal(t, stateFailed, m.Status.Summary.State)
+	require.Empty(t, m.InstalledVersion())
+
+	// Registry errors can echo an arbitrary tag. Condition messages have a CRD limit.
+	source.report.Candidate.Message = strings.Repeat("ø", 32769)
+	s.computeAndApplyConditions(moduleName, m)
+	require.Equal(t, 32768, len([]rune(meta.FindStatusCondition(m.Status.Conditions, ConditionInstalled).Message)))
+
+	source.report = running(v1)
+	m.Status.Conditions = installedConditions()
+	source.report.Candidate = failure
+	s.computeAndApplyConditions(moduleName, m)
+	require.True(t, meta.IsStatusConditionTrue(m.Status.Conditions, ConditionInstalled))
+	update := meta.FindStatusCondition(m.Status.Conditions, ConditionUpdateInstalled)
+	require.NotNil(t, update)
+	assert.Equal(t, metav1.ConditionFalse, update.Status)
+	assert.Equal(t, failure.Reason, update.Reason)
+	assert.Equal(t, stateUpdating, m.Status.Summary.State)
+
+	source.report.Candidate = model.CandidateReport{}
+	s.computeAndApplyConditions(moduleName, m)
+	assert.True(t, meta.IsStatusConditionTrue(m.Status.Conditions, ConditionUpdateInstalled))
+	assert.Equal(t, v1, m.InstalledVersion())
+
+	source.report.Candidate = failure
+	m.Spec.PackageVersion = "pr-2"
+	s.computeAndApplyConditions(moduleName, m)
+	assert.True(t, meta.IsStatusConditionTrue(m.Status.Conditions, ConditionUpdateInstalled))
 }

@@ -55,7 +55,6 @@ import (
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/packages/module"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/helpers"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/releaseupdater"
-	"github.com/deckhouse/deckhouse/go_lib/dependency"
 	"github.com/deckhouse/deckhouse/go_lib/project"
 	"github.com/deckhouse/deckhouse/pkg/log"
 	metricsstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
@@ -142,10 +141,9 @@ func registerController(
 ) reconcile.Reconciler {
 	t.Helper()
 
-	dc := dependency.NewMockedContainer()
 	mgr := &managerStub{scheme: testScheme(t), client: cl}
 	settings := helpers.NewDeckhouseSettingsContainer(helpers.DefaultDeckhouseSettings(), nil)
-	require.NoError(t, module.RegisterController(init, mgr, manager, dc, settings, metricsstorage.NewMetricStorage(metricsstorage.WithNewRegistry()), log.NewNop()))
+	require.NoError(t, module.RegisterController(init, mgr, manager, settings, metricsstorage.NewMetricStorage(metricsstorage.WithNewRegistry()), log.NewNop()))
 
 	require.Len(t, mgr.runnables, 2, "the controller and the status runnable must be registered")
 
@@ -864,6 +862,7 @@ func newPackageManagerStub(t *testing.T) *packageManagerStub {
 
 func (*packageManagerStub) ModuleSettingsMetadata(string, string) (int, bool) { return 0, false }
 
+// ApplyModule records the desired state submitted to the engine.
 func (s *packageManagerStub) ApplyModule(mod engine.Module) {
 	s.updated = append(s.updated, mod)
 }

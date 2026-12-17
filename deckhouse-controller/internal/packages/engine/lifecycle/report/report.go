@@ -85,7 +85,7 @@ func (r *Reporter) SetCandidate(ur model.CandidateReport) {
 // in one write, so no reader sees the activated version as a pending candidate or still announced.
 func (r *Reporter) SetActivated(version string) {
 	r.write(func(rep *model.Report) bool {
-		changed := rep.CurrentVersion != version || rep.Candidate != model.CandidateReport{} || !rep.Notified.IsZero()
+		changed := rep.CurrentVersion != version || !rep.Candidate.IsZero() || !rep.Notified.IsZero()
 		rep.CurrentVersion = version
 		rep.Candidate = model.CandidateReport{}
 		rep.Notified = model.Notified{}

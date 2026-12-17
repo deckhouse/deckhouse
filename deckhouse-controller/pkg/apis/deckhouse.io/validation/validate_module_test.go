@@ -343,18 +343,18 @@ func (s *moduleValidationHandlerV2Suite) TestInstalledAndDevSettings() {
 	resp = s.submit("CREATE", req, nil, mgr, false, newMPV(nil, v2SettingsSchema()))
 	assertResponse(s.T(), resp, false, "replicas out of range")
 
-	// Dev: only dev build validates, package schema and chain are ignored.
+	// Dev settings are checked by the engine once the image is available.
 	devMod := newModuleV2(true)
 	devMod.Status.CurrentVersion = &v1beta1.ModuleStatusVersion{
 		Version: "dev-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 	}
-	req = s.moduleWith(devMod, nil, map[string]any{"storageClass": "fast"}, nil)
+	req = s.moduleWith(devMod, nil, map[string]any{"storageClass": "fast"}, map[string]string{v1alpha1.PackageAnnotationDevMode: "true"})
+	req.Spec.PackageVersion = "pr-123"
 	req.Spec.SettingsVersion = 3
-	mgr = &fakeModulePackageManager{validateResult: settingscheck.Result{Valid: true}}
-	resp = s.submit("CREATE", req, nil, mgr, false, mpvWithConv)
+	mgr = &fakeModulePackageManager{}
+	resp = s.submit("UPDATE", req, devMod, mgr, false, &v1alpha1.PackageRepository{ObjectMeta: metav1.ObjectMeta{Name: v2Repository}})
 	assertResponse(s.T(), resp, true, "")
-	s.True(mgr.validateCalled)
-	s.Equal(3, mgr.validateVersion)
+	s.False(mgr.validateCalled)
 }
 
 func (s *moduleValidationHandlerV2Suite) TestCELTransitionAndImmutable() {
@@ -462,7 +462,7 @@ func (s *moduleValidationHandlerV2Suite) TestDisableAndDeleteConfirmation() {
 	}
 	allowDisable := map[string]string{v1alpha1.PackageAnnotationAllowDisabling: "true"}
 	mgr := func() *fakeModulePackageManager {
-		return &fakeModulePackageManager{
+		return &fakeModulePackageManager{disableRequired: true, disableMessage: confirmationMessage,
 			enabled:        map[string]bool{v2ModuleName: true},
 			validateResult: settingscheck.Result{Valid: true},
 		}
@@ -566,6 +566,8 @@ func (s *moduleValidationHandlerV2Suite) TestRestoring() {
 			t := s.T()
 			old := s.moduleWith(newModuleV2(true), nil, map[string]any{"replicas": "1"}, nil)
 			if tt.dev {
+				old.Annotations = map[string]string{v1alpha1.PackageAnnotationDevMode: "true"}
+				old.Spec.PackageVersion = "pr-123"
 				old.Status.CurrentVersion.Version = "dev-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 			}
 			module := old.DeepCopy()
@@ -573,17 +575,17 @@ func (s *moduleValidationHandlerV2Suite) TestRestoring() {
 				module.Spec.Settings = v1alpha1.MakeMappedFields(map[string]any{"replicas": "2"})
 			}
 			if tt.force {
-				module.Annotations = map[string]string{v1alpha1.PackageAnnotationForceRemove: "true"}
+				metav1.SetMetaDataAnnotation(&module.ObjectMeta, v1alpha1.PackageAnnotationForceRemove, "true")
 			}
 
 			manager := &fakeModulePackageManager{validateErr: engine.ErrPackageRestoring}
 			resp := s.submit("UPDATE", module, old, manager, false, newMPV(nil, v2SettingsSchema()))
-			if tt.changeSettings {
+			if tt.changeSettings && !tt.dev {
 				assertResponse(t, resp, false, "package is still being restored")
 			} else {
 				assertResponse(t, resp, true, "")
 			}
-			s.Equal(tt.changeSettings, manager.validateCalled)
+			s.Equal(tt.changeSettings && !tt.dev, manager.validateCalled)
 		})
 	}
 }
@@ -600,7 +602,7 @@ func (s *moduleValidationHandlerV2Suite) TestDisabledSettings() {
 		{name: "disabled module uses its published schema", settings: map[string]any{"replicas": "2"}},
 		{name: "disabled module rejects invalid settings", settings: map[string]any{"storageClass": "fast"}, message: "spec.settings are not valid"},
 		{name: "disable still in progress", enabledInStatus: true, settings: map[string]any{"replicas": "2"}, message: "package is still being restored", runtime: true},
-		{name: "disabled dev revision is unavailable", dev: true, settings: map[string]any{"replicas": "2"}, message: "settings cannot be validated while the dev module is disabled", runtime: true},
+		{name: "disabled dev settings wait for the image", dev: true, settings: map[string]any{"replicas": "2"}},
 	} {
 		s.Run(tt.name, func() {
 			t := s.T()
@@ -608,6 +610,8 @@ func (s *moduleValidationHandlerV2Suite) TestDisabledSettings() {
 			old.Spec.Enabled = boolPtr(false)
 			old.Status.Enabled = boolPtr(tt.enabledInStatus)
 			if tt.dev {
+				old.Annotations = map[string]string{v1alpha1.PackageAnnotationDevMode: "true"}
+				old.Spec.PackageVersion = "pr-123"
 				old.Status.CurrentVersion.Version = "dev-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 			}
 			module := old.DeepCopy()
@@ -617,5 +621,163 @@ func (s *moduleValidationHandlerV2Suite) TestDisabledSettings() {
 			assertResponse(t, resp, tt.message == "", tt.message)
 			s.Equal(tt.runtime, manager.validateCalled)
 		})
+	}
+}
+
+// TestDevExitPendingUpdate warns only about a retained update that has yet to run.
+func (s *moduleValidationHandlerV2Suite) TestDevExitPendingUpdate() {
+	const automatic = "v1.2.1"
+	for _, tc := range []struct {
+		running string
+		warn    bool
+	}{
+		{v2Version, true},
+		{automatic, false},
+		{"dev-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", false},
+	} {
+		old := newModuleV2(true)
+		old.Status.CurrentVersion.Version = tc.running
+		old.Status.Update = &v1beta1.ModuleStatusUpdate{AutomaticVersion: automatic}
+		old.Annotations = map[string]string{v1alpha1.PackageAnnotationDevMode: "true"}
+		old.Spec.PackageVersion = "pr-123"
+		req := s.moduleWith(old, nil, map[string]any{"storageClass": "fast"}, nil)
+		req.Spec.PackageVersion = v2Version
+		mpv := newMPV(nil, v2SettingsSchema())
+		mpv.Name = v1alpha1.MakeModulePackageVersionName(v2Repository, v2ModuleName, automatic)
+		mgr := &fakeModulePackageManager{validateResult: settingscheck.Result{Valid: true}}
+		resp := s.submit("UPDATE", req, old, mgr, false, newMPV(nil, nil), mpv)
+		assertResponse(s.T(), resp, true, "")
+		if tc.warn {
+			s.Require().Len(resp.Warnings, 1)
+			s.Contains(resp.Warnings[0], "spec.settings will block the update to "+automatic)
+		} else {
+			s.Empty(resp.Warnings, tc.running)
+		}
+	}
+}
+
+// TestForceRemoveOnDevExit checks release admission when only annotations change.
+func (s *moduleValidationHandlerV2Suite) TestForceRemoveOnDevExit() {
+	for _, tc := range []struct {
+		tag     string
+		message string
+	}{
+		{"pr-123", "semantic version"},
+		{v2Version, "not found"},
+	} {
+		s.Run(tc.tag, func() {
+			old := newModuleV2(false)
+			old.Spec.PackageVersion = tc.tag
+			old.Annotations = map[string]string{v1alpha1.PackageAnnotationDevMode: "true"}
+			module := old.DeepCopy()
+			module.Annotations = map[string]string{v1alpha1.PackageAnnotationForceRemove: "true"}
+
+			resp := s.submit("UPDATE", module, old, &fakeModulePackageManager{}, false)
+			assertResponse(s.T(), resp, false, tc.message)
+		})
+	}
+}
+
+// TestModuleDevRepository checks the repository only when a request selects it for dev mode.
+func (s *moduleValidationHandlerV2Suite) TestModuleDevRepository() {
+	t := s.T()
+	release := newModuleV2(true)
+	dev := release.DeepCopy()
+	dev.Annotations = map[string]string{v1alpha1.PackageAnnotationDevMode: "true"}
+	dev.Spec.PackageVersion = "pr-123"
+	assertResponse(t, s.submit("CREATE", dev, nil, new(fakeModulePackageManager), false), false, "not found")
+	assertResponse(t, s.submit("UPDATE", dev, release, new(fakeModulePackageManager), false), false, "not found")
+
+	next := dev.DeepCopy()
+	next.Spec.PackageVersion = "pr-456"
+	assertResponse(t, s.submit("UPDATE", next, dev, new(fakeModulePackageManager), false), true, "")
+	next.Spec.PackageRepositoryName = "missing"
+	assertResponse(t, s.submit("UPDATE", next, dev, new(fakeModulePackageManager), false), false, "missing")
+	next.Spec.PackageRepositoryName = ""
+	assertResponse(t, s.submit("UPDATE", next, dev, new(fakeModulePackageManager), false), false, "spec.packageRepositoryName")
+}
+
+// TestModuleDevMode validates the requested mode even while the previous revision is running.
+func (s *moduleValidationHandlerV2Suite) TestModuleDevMode() {
+	t := s.T()
+	for _, tc := range []struct {
+		mode, version string
+		allowed       bool
+		message       string
+	}{
+		{"true", "pr-123", true, ""},
+		{"true", "", false, "image tag"},
+		{"false", "pr-123", false, "semantic version"},
+		{"TRUE", "pr-123", false, "semantic version"},
+		{"anything", v2Version, false, "not found"},
+	} {
+		t.Run(tc.mode+"-"+tc.version, func(t *testing.T) {
+			m := newModuleV2(false)
+			m.Spec.PackageVersion = tc.version
+			m.Annotations = map[string]string{v1alpha1.PackageAnnotationDevMode: tc.mode}
+			assertResponse(t, s.submit("CREATE", m, nil, new(fakeModulePackageManager), false, &v1alpha1.PackageRepository{ObjectMeta: metav1.ObjectMeta{Name: v2Repository}}), tc.allowed, tc.message)
+		})
+	}
+
+	old := newModuleV2(false)
+	old.Annotations = map[string]string{v1alpha1.PackageAnnotationDevMode: "true"}
+	old.Status.CurrentVersion = &v1beta1.ModuleStatusVersion{Version: "dev-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+	old.Status.Update = &v1beta1.ModuleStatusUpdate{AutomaticVersion: "v9.0.0"}
+	m := old.DeepCopy()
+	m.Annotations[v1alpha1.PackageAnnotationDevMode] = "other"
+	m = s.moduleWith(m, nil, map[string]any{"replicas": "2"}, m.Annotations)
+	manager := new(fakeModulePackageManager)
+	invalid := s.moduleWith(m, nil, map[string]any{"storageClass": "fast"}, m.Annotations)
+	assertResponse(t, s.submit("UPDATE", invalid, old, manager, false, newMPV(nil, v2SettingsSchema())), false, "spec.settings are not valid")
+	assertResponse(t, s.submit("UPDATE", m, old, manager, false, newMPV(nil, v2SettingsSchema())), true, "")
+	s.False(manager.validateCalled)
+}
+
+// TestDevDisableConfirmation protects the active image even before a new dev tag resolves.
+func (s *moduleValidationHandlerV2Suite) TestDevDisableConfirmation() {
+	t := s.T()
+	manager := &fakeModulePackageManager{
+		enabled:         map[string]bool{v2ModuleName: true},
+		disableRequired: true,
+		disableMessage:  confirmationMessage,
+	}
+	old := s.moduleWith(newModuleV2(true), boolPtr(true), nil, nil)
+	m := s.moduleWith(old, boolPtr(false), nil, nil)
+	m.Spec.PackageVersion = "pr-123"
+	m.Annotations = map[string]string{v1alpha1.PackageAnnotationDevMode: "true"}
+	assertResponse(t, s.submit("UPDATE", m, old, manager, false, &v1alpha1.PackageRepository{ObjectMeta: metav1.ObjectMeta{Name: v2Repository}}), false, confirmationMessage)
+	assertResponse(t, s.submit("DELETE", nil, m, manager, false, &v1alpha1.PackageRepository{ObjectMeta: metav1.ObjectMeta{Name: v2Repository}}), false, confirmationMessage)
+	m.Annotations[v1alpha1.PackageAnnotationAllowDisabling] = "true"
+	assertResponse(t, s.submit("UPDATE", m, old, manager, false, &v1alpha1.PackageRepository{ObjectMeta: metav1.ObjectMeta{Name: v2Repository}}), true, "")
+
+	delete(m.Annotations, v1alpha1.PackageAnnotationAllowDisabling)
+	m.Status.CurrentVersion.Version = "dev-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	old = s.moduleWith(m, boolPtr(true), nil, m.Annotations)
+	delete(m.Annotations, v1alpha1.PackageAnnotationDevMode)
+	m.Spec.PackageVersion = v2Version
+	assertResponse(t, s.submit("UPDATE", m, old, manager, false, newMPV(nil, nil)), false, confirmationMessage)
+	assertResponse(t, s.submit("DELETE", nil, m, manager, false, newMPV(nil, nil)), false, confirmationMessage)
+}
+
+// TestReleaseDisableConfirmation checks that the active release takes precedence over the MPV.
+func (s *moduleValidationHandlerV2Suite) TestReleaseDisableConfirmation() {
+	t := s.T()
+	old := s.moduleWith(newModuleV2(true), boolPtr(true), nil, nil)
+	m := s.moduleWith(old, boolPtr(false), nil, nil)
+	for _, required := range []bool{true, false} {
+		manager := &fakeModulePackageManager{
+			enabled:         map[string]bool{v2ModuleName: true},
+			validateResult:  settingscheck.Result{Valid: true},
+			disableRequired: required,
+		}
+		mpv := newMPV(&v1alpha1.ModulePackageVersionStatusMetadata{
+			DisableOptions: &v1alpha1.PackageDisableOptions{Confirmation: !required},
+		}, nil)
+		message := ""
+		if required {
+			message = "requires confirmation"
+		}
+		assertResponse(t, s.submit("UPDATE", m, old, manager, false, mpv), !required, message)
+		assertResponse(t, s.submit("DELETE", nil, old, manager, false, mpv), !required, message)
 	}
 }

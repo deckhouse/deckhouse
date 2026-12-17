@@ -84,6 +84,17 @@ func (e *Engine) ValidatePackageSettings(ctx context.Context, name string, setti
 	return rev.Package.ValidateSettings(ctx, settingsVersion, settings)
 }
 
+// GetPackageDisableConfirmation returns the active revision's message and whether
+// disabling requires confirmation. Without an active revision there is nothing to confirm.
+func (e *Engine) GetPackageDisableConfirmation(name string) (string, bool) {
+	rev, ok := e.core.Activated(name)
+	if !ok {
+		return "", false
+	}
+
+	return rev.Package.GetDisableConfirmation()
+}
+
 // ValidateModuleExclusiveGroup returns an error when an enabled module belongs to group.
 func (e *Engine) ValidateModuleExclusiveGroup(group string) error {
 	for _, name := range e.GetEnabledModuleNames() {

@@ -98,13 +98,8 @@ const (
 	// for confirmation; the Module controller removes it once the module is disabled.
 	PackageAnnotationAllowDisabling = "packages.deckhouse.io/allow-disabling"
 
-	// PackageAnnotationDevTag, set by a developer on a Module, runs the module from this tag of its
-	// repository instead of spec.packageVersion; removing it returns the module to spec.packageVersion.
-	PackageAnnotationDevTag = "packages.deckhouse.io/dev-tag"
-
-	// PackageAnnotationDevDigest is the digest PackageAnnotationDevTag was last resolved to; only
-	// the Module controller writes it, and runs the module from it while the registry is unreachable.
-	PackageAnnotationDevDigest = "packages.deckhouse.io/dev-digest"
+	// PackageAnnotationDevMode selects an image tag in spec.packageVersion when set to "true".
+	PackageAnnotationDevMode = "packages.deckhouse.io/dev-mode"
 
 	// PackageAnnotationApplyNow skips the update windows of an Application or a Module for one version: its value is
 	// the version to apply now, and it takes effect only while TargetVersion equals it exactly, as a string ("v1.2.3"

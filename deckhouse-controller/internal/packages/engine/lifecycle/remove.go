@@ -111,6 +111,7 @@ func (r *Reconciler) deleteRelease(ctx context.Context) bool {
 }
 
 func (r *Reconciler) shutdown(ctx context.Context) {
+	r.resolver.Stop()
 	r.stopCandidate(ctx)
 	r.dropNotification()
 	r.current.Stop()

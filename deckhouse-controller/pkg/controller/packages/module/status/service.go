@@ -140,6 +140,10 @@ func (s *Service) computeAndApplyConditions(name string, module *v1beta1.Module)
 	if report.Kind == model.KindApplication {
 		report, known = model.Report{}, false
 	}
+	if c := report.Candidate; c.DevTag != "" && (!module.IsDevMode() ||
+		module.Spec.PackageVersion != c.DevTag || module.Spec.PackageRepositoryName != c.Repository) {
+		report.Candidate = model.CandidateReport{}
+	}
 	obs := s.source.Observed(name)
 
 	if module.Status.CurrentVersion == nil {
@@ -161,11 +165,24 @@ func (s *Service) computeAndApplyConditions(name string, module *v1beta1.Module)
 	})
 
 	m := mapConditions(&f)
+	if known && report.Candidate.Step != "resolve" {
+		for _, kind := range []string{ConditionInstalled, ConditionUpdateInstalled} {
+			if old := meta.FindStatusCondition(module.Status.Conditions, kind); old != nil && old.Reason == model.ReasonResolveFailed {
+				meta.RemoveStatusCondition(&module.Status.Conditions, kind)
+			}
+		}
+	}
 	for _, cond := range m.set {
 		// Reason is required by metav1.Condition contract
 		reason := cond.Reason
 		if reason == "" {
 			reason = cond.Type
+		}
+
+		// The CRD limits condition messages to 32768 characters. Registry errors can echo the entire tag.
+		const maxMessageLength = 32768
+		if len(cond.Message) > maxMessageLength {
+			cond.Message = fmt.Sprintf("%.*s", maxMessageLength, cond.Message)
 		}
 
 		meta.SetStatusCondition(&module.Status.Conditions, metav1.Condition{
