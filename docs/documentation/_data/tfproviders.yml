@@ -1,0 +1,16 @@
+# Terraform providers whose documentation is published on the site.
+# The documentation is imported from the provider repository at build time (werf-git-section.inc.yaml),
+# converted into site pages by _tools/prepare_tfprovider_docs.sh and added to the sidebar
+# by _plugins/tfprovider_sidebar.rb (the sidebar entry with the tfProviders key), in the order of this file.
+#
+# title    name of the provider in the sidebar, in English and Russian;
+# repo     HTTPS URL of the provider repository, its docs/ directory is imported;
+# tag      tag to import, also shown on the overview page as the provider version;
+# urlPath  path of the section on the site without the language.
+commander:
+  title:
+    en: Terraform Provider Commander
+    ru: Terraform Provider Commander
+  repo: https://fox.flant.com/deckhouse/ui/terraform-provider-deckhouse-commander.git
+  tag: v0.3.0
+  urlPath: reference/providers/commander
