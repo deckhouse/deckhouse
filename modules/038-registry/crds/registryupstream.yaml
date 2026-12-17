@@ -34,6 +34,11 @@ spec:
           type: boolean
           description: "Whether the controller compiled this upstream into the per-node layout."
           jsonPath: .status.accepted
+        - name: Verified
+          type: string
+          description: "Whether the upstream host answered and accepted the credentials."
+          jsonPath: .status.conditions[?(@.type=="Verified")].status
+          priority: 1
         - name: Conflict
           type: string
           description: "Why the object was rejected."
@@ -54,6 +59,8 @@ spec:
             Traffic through these upstreams is **always transit**: the agent proxies the pull, substituting credentials and the certificate authority, and streams it through without writing to disk or to the cache. Cache space is finite and reserved for Deckhouse components, all the more so in an air-gapped cluster where the cache is the only source of images.
 
             A `match` already claimed by another object, or one that would shadow the primary path, is rejected rather than silently merged. See `status.conflict`.
+
+            An object is accepted only after `node-manager` checks the host in `upstream.host`: the host must answer as a container registry (`/v2/` returns `200` or `401`), and when `upstream.auth` is set, the registry must accept these credentials. Mirrors are not checked. The check runs once for each change of `spec`. An object that passed it stays accepted if the host becomes unavailable later. A failed check is repeated every minute, and the reason is shown in the `Verified` condition and in `status.conflict`. When the cluster proxy is set (`proxy` in `ClusterConfiguration`), the check goes through it.
 
             Objects are accepted in creation order, starting with the earliest created object. Settings from no more than 256 objects are applied at a time. The combined size of their `spec` fields in JSON format must not exceed 256 KiB. If adding the next object exceeds either limit, its settings are not applied. Creating a new object does not displace a previously accepted object from the node configuration.
 
@@ -94,8 +101,9 @@ spec:
                       type: string
                       minLength: 1
                       maxLength: 255
+                      pattern: '^([a-zA-Z0-9]([-a-zA-Z0-9]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([-a-zA-Z0-9]*[a-zA-Z0-9])?)*(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?|\[[0-9A-Fa-f:.]+\]:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))$'
                       description: |
-                        Registry URL, optionally with a port.
+                        Registry host: a DNS name or an IP address, optionally with a port. No scheme and no path: they are set in `scheme` and `path`.
 
                         An IPv6 address is written in brackets, followed by a port.
                       x-doc-example: 'registry-vendor.example.com'
@@ -175,8 +183,9 @@ spec:
                             type: string
                             minLength: 1
                             maxLength: 255
+                            pattern: '^([a-zA-Z0-9]([-a-zA-Z0-9]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([-a-zA-Z0-9]*[a-zA-Z0-9])?)*(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?|\[[0-9A-Fa-f:.]+\]:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))$'
                             description: |
-                              Mirror URL, optionally with a port.
+                              Mirror host: a DNS name or an IP address, optionally with a port. No scheme and no path: they are set in `scheme` and `path`.
 
                               An IPv6 address is written in brackets, followed by a port.
                           path:
@@ -233,7 +242,7 @@ spec:
                 conflict:
                   type: string
                   description: |
-                    Reason for rejecting the object: the `match` value is already used by another object, `match` intercepts requests to the primary image registry (Primary), a field in `spec` is invalid, or adding the object exceeds the limit on the number of accepted objects or the combined size of their `spec` fields.
+                    Reason for rejecting the object: the `match` value is already used by another object, `match` intercepts requests to the primary image registry (Primary), a field in `spec` is invalid, the host in `upstream.host` failed the check or is not checked yet, or adding the object exceeds the limit on the number of accepted objects or the combined size of their `spec` fields.
 
                     Empty when the object is accepted.
                 conditions:
@@ -242,6 +251,7 @@ spec:
                     The arbitration result with a machine-readable reason.
 
                     - `Accepted` — whether the upstream is part of the per-node layout.
+                    - `Verified` — whether the host in `upstream.host` answered and accepted the credentials for the `spec` generation in `observedGeneration`. Written by `node-manager`.
                   x-kubernetes-list-type: map
                   x-kubernetes-list-map-keys:
                     - type

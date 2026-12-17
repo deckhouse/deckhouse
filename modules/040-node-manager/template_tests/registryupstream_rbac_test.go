@@ -52,6 +52,23 @@ var _ = Describe("Module :: node-manager :: helm template :: RegistryUpstream ri
 		Expect(roleVerbs(controller, "deckhouse.io", "modulesources")).To(ContainElements("get", "list", "watch"))
 	})
 
+	It("hands node-controller the cluster proxy for the check of upstream hosts alone", func() {
+		Expect(f.RenderError).ShouldNot(HaveOccurred())
+
+		deployment := f.KubernetesResource("Deployment", "d8-cloud-instance-manager", "node-controller")
+		Expect(deployment.Exists()).To(BeTrue())
+		env := map[string]string{}
+		for _, variable := range deployment.Field(`spec.template.spec.containers.#(name=="node-controller").env`).Array() {
+			env[variable.Get("name").String()] = variable.Get("value").String()
+		}
+		Expect(env).To(HaveKeyWithValue("REGISTRY_PROBE_HTTP_PROXY", "https://example.com"))
+		Expect(env).To(HaveKeyWithValue("REGISTRY_PROBE_HTTPS_PROXY", "https://example.com"))
+		Expect(env).To(HaveKeyWithValue("REGISTRY_PROBE_NO_PROXY",
+			"127.0.0.1,169.254.169.254,registry.d8-system.svc,cluster.local,10.111.0.0/16,10.222.0.0/16,example.com"))
+		Expect(env).NotTo(HaveKey("HTTPS_PROXY"), "the controller's API traffic does not go through the proxy")
+		Expect(env).NotTo(HaveKey("https_proxy"))
+	})
+
 	It("gives a node no registry upstream at all", func() {
 		Expect(f.RenderError).ShouldNot(HaveOccurred())
 

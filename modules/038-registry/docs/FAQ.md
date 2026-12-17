@@ -464,7 +464,8 @@ a state that is easy to miss otherwise.
 `D8RegistryUpstreamRejected`
 : A RegistryUpstream resource was not accepted, so pulls for the registry it names are not
   intercepted. The `reason` label says whether it conflicts with the primary registry or with
-  another resource claiming the same name.
+  another resource claiming the same name, or whether its host did not answer as a registry
+  (`Unreachable`) or refused the credentials (`AuthFailed`).
 
 `D8RegistryStorageNotReclaimed`
 : No replica has run garbage collection for a week. Collection is the only thing that removes

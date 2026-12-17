@@ -38,11 +38,17 @@ import (
 
 var epoch = time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
 
+// upstreamObj is an object whose upstream host passed the probe for its generation: every
+// rule but the probe's is judged on such objects.
 func upstreamObj(name, match, host string, ageMinutes int) registryv1alpha1.RegistryUpstream {
 	return registryv1alpha1.RegistryUpstream{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:              name,
+			Generation:        1,
 			CreationTimestamp: metav1.NewTime(epoch.Add(time.Duration(ageMinutes) * time.Minute)),
+		},
+		Status: registryv1alpha1.RegistryUpstreamStatus{
+			Conditions: []metav1.Condition{verifiedCondition(metav1.ConditionTrue, registryv1alpha1.ReasonVerified, 1, "")},
 		},
 		Spec: registryv1alpha1.RegistryUpstreamSpec{
 			Match: match,
@@ -54,6 +60,16 @@ func upstreamObj(name, match, host string, ageMinutes int) registryv1alpha1.Regi
 				},
 			},
 		},
+	}
+}
+
+func verifiedCondition(status metav1.ConditionStatus, reason string, generation int64, message string) metav1.Condition {
+	return metav1.Condition{
+		Type:               registryv1alpha1.ConditionVerified,
+		Status:             status,
+		ObservedGeneration: generation,
+		Reason:             reason,
+		Message:            message,
 	}
 }
 
@@ -377,7 +393,7 @@ func TestArbitrateAcceptsAFullSpec(t *testing.T) {
 
 	got := Arbitrate(primaryUpstream(), []registryv1alpha1.RegistryUpstream{obj})
 
-	assert.Equal(t, Verdict{Accepted: true, Reason: registryv1alpha1.ReasonAccepted}, got.Verdicts["vendor"])
+	assert.Equal(t, Verdict{Accepted: true, Reason: registryv1alpha1.ReasonAccepted, Generation: 1}, got.Verdicts["vendor"])
 	assert.Equal(t, []string{"vendor"}, got.Accepted)
 	assert.Equal(t, SpecSize(&obj.Spec), got.SpecBytes)
 }
@@ -461,4 +477,86 @@ func TestArbitrateAnInvalidObjectClaimsNothing(t *testing.T) {
 
 	assert.Equal(t, []string{"fine"}, got.Accepted)
 	assert.Equal(t, registryv1alpha1.ReasonInvalidSpec, got.Verdicts["broken"].Reason)
+}
+
+// An object whose host has not passed the probe for its current generation is routed nowhere,
+// and claims nothing: a younger object with a verified host takes its match.
+func TestArbitrateRoutesOnlyVerifiedHosts(t *testing.T) {
+	unprobed := upstreamObj("unprobed", "a.example.com", "registry-a.example.com", 0)
+	unprobed.Status.Conditions = nil
+
+	stale := upstreamObj("stale", "b.example.com", "registry-b.example.com", 1)
+	stale.Generation = 2
+
+	unreachable := upstreamObj("unreachable", "c.example.com", "registry-c.example.com", 2)
+	unreachable.Status.Conditions = []metav1.Condition{verifiedCondition(
+		metav1.ConditionFalse, registryv1alpha1.ReasonUnreachable, 1, "https://registry-c.example.com/v2/ did not answer")}
+
+	refused := upstreamObj("refused", "d.example.com", "registry-d.example.com", 3)
+	refused.Status.Conditions = []metav1.Condition{verifiedCondition(
+		metav1.ConditionFalse, registryv1alpha1.ReasonAuthFailed, 1, "registry-d.example.com rejected the credentials")}
+
+	takesTheMatch := upstreamObj("takes-the-match", "a.example.com", "registry-e.example.com", 4)
+
+	got := Arbitrate(primaryUpstream(), []registryv1alpha1.RegistryUpstream{unprobed, stale, unreachable, refused, takesTheMatch})
+
+	for name, reason := range map[string]string{
+		"unprobed":    registryv1alpha1.ReasonVerificationPending,
+		"stale":       registryv1alpha1.ReasonVerificationPending,
+		"unreachable": registryv1alpha1.ReasonUnreachable,
+		"refused":     registryv1alpha1.ReasonAuthFailed,
+	} {
+		assert.False(t, got.Verdicts[name].Accepted, name)
+		assert.Equal(t, reason, got.Verdicts[name].Reason, name)
+	}
+	assert.Contains(t, got.Verdicts["unreachable"].Conflict, "did not answer")
+	assert.Contains(t, got.Verdicts["refused"].Conflict, "rejected the credentials")
+	assert.Equal(t, []string{"takes-the-match"}, got.Accepted)
+}
+
+// A generation accepted before the probe was introduced keeps its route: holding it back until
+// a probe answers would take a working route off every node on the upgrade. Its next
+// generation is probed.
+func TestArbitrateKeepsAGenerationAcceptedBeforeTheProbe(t *testing.T) {
+	accepted := upstreamObj("accepted", "a.example.com", "registry-a.example.com", 0)
+	accepted.Status = registryv1alpha1.RegistryUpstreamStatus{Accepted: true, ObservedGeneration: 1}
+
+	edited := upstreamObj("edited", "b.example.com", "registry-b.example.com", 1)
+	edited.Generation = 2
+	edited.Status = registryv1alpha1.RegistryUpstreamStatus{Accepted: true, ObservedGeneration: 1}
+
+	rejected := upstreamObj("rejected", "c.example.com", "registry-c.example.com", 2)
+	rejected.Status = registryv1alpha1.RegistryUpstreamStatus{ObservedGeneration: 1, Conflict: "anything"}
+
+	got := Arbitrate(primaryUpstream(), []registryv1alpha1.RegistryUpstream{accepted, edited, rejected})
+
+	assert.Equal(t, []string{"accepted"}, got.Accepted)
+	assert.Equal(t, registryv1alpha1.ReasonVerificationPending, got.Verdicts["edited"].Reason)
+	assert.Equal(t, registryv1alpha1.ReasonVerificationPending, got.Verdicts["rejected"].Reason)
+}
+
+// The shape of a spec is judged before the probe: a probe answering cannot fix it, and the
+// writer has to see what to fix.
+func TestArbitrateJudgesTheShapeBeforeTheProbe(t *testing.T) {
+	obj := upstreamObj("broken", "a.example.com", "registry-a.example.com", 0)
+	obj.Status.Conditions = nil
+	obj.Spec.Upstream.Path = "/Not Valid"
+
+	got := Arbitrate(primaryUpstream(), []registryv1alpha1.RegistryUpstream{obj})
+
+	assert.Equal(t, registryv1alpha1.ReasonInvalidSpec, got.Verdicts["broken"].Reason)
+}
+
+// A verdict names the object and the generation it was reached for, so that it is not written
+// onto an object created again under the same name, or edited, after the arbitration read it.
+func TestArbitrateTellsWhichObjectAVerdictIsFor(t *testing.T) {
+	obj := upstreamObj("vendor", "a.example.com", "registry-a.example.com", 0)
+	obj.UID = "first"
+
+	verdict := Arbitrate(primaryUpstream(), []registryv1alpha1.RegistryUpstream{obj}).Verdicts["vendor"]
+
+	assert.True(t, verdict.Accepted)
+	assert.True(t, verdict.IsFor("first", 1))
+	assert.False(t, verdict.IsFor("second", 1), "created again under the same name")
+	assert.False(t, verdict.IsFor("first", 2), "edited")
 }

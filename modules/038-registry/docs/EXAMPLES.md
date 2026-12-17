@@ -384,6 +384,7 @@ After creating the RegistryUpstream, check that it has been accepted. The object
 
 - It conflicts with the primary registry or another object claiming the same `match` value. The object is rejected rather than merged.
 - It contains an invalid field, such as a `ca` that is not a PEM certificate.
+- The host in `upstream.host` does not answer as a container registry, or refuses the credentials in `upstream.auth`. The `Verified` condition shows the result of the check.
 - Adding the object exceeds either of the following limits:
   - Settings from no more than 256 RegistryUpstream objects can be applied at a time.
   - The combined size of the accepted objects' `spec` fields in JSON format must not exceed 256 KiB.
@@ -391,8 +392,7 @@ After creating the RegistryUpstream, check that it has been accepted. The object
 To check whether the object has been accepted, run the following command:
 
 ```bash
-d8 k get registryupstreams -o custom-columns=\
-NAME:.metadata.name,MATCH:.spec.match,ACCEPTED:.status.conditions[0].status,REASON:.status.conditions[0].reason
+d8 k get registryupstreams -o wide
 ```
 
 ## Pulling from a mirror near the nodes

@@ -184,6 +184,30 @@ func listOptional(ctx context.Context, reader client.Reader, gvk schema.GroupVer
 	return list.Items, nil
 }
 
+// verificationChanged is whether an update moved what the arbitration reads of the check of a
+// RegistryUpstream's host (upstreams.Verification): whether it passed, and the reason and the
+// message a rejection repeats.
+func verificationChanged(before, after client.Object) bool {
+	read := func(obj client.Object) (string, bool) {
+		u, ok := obj.(*unstructured.Unstructured)
+		if !ok {
+			return "", false
+		}
+		upstream, err := toRegistryUpstream(u)
+		if err != nil {
+			return "", false
+		}
+		state, condition := upstreams.Verification(&upstream)
+		if condition == nil {
+			return fmt.Sprint(state), true
+		}
+		return fmt.Sprint(state, condition.Reason, condition.Message), true
+	}
+	oldKey, okOld := read(before)
+	newKey, okNew := read(after)
+	return !okOld || !okNew || oldKey != newKey
+}
+
 func toRegistryUpstream(obj *unstructured.Unstructured) (registryv1alpha1.RegistryUpstream, error) {
 	var upstream registryv1alpha1.RegistryUpstream
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(obj.Object, &upstream); err != nil {
@@ -635,6 +659,11 @@ func (r *Reconciler) patchRegistryUpstreamVerdict(ctx context.Context, name stri
 	if err != nil {
 		return err
 	}
+	if !verdict.IsFor(upstream.UID, upstream.Generation) {
+		// Created again or edited since the arbitration read it; its own event brings a
+		// verdict for what it is now.
+		return nil
+	}
 
 	condition := metav1.Condition{
 		Type:               registryv1alpha1.ConditionAccepted,
@@ -670,7 +699,9 @@ func (r *Reconciler) patchRegistryUpstreamVerdict(ctx context.Context, name stri
 	if status.Conflict != "" {
 		conflict = status.Conflict
 	}
-	patch, err := json.Marshal(map[string]any{"status": map[string]any{
+	// With the resourceVersion: the conditions go as a whole list, and the
+	// registry-upstream-verifier controller writes its Verified condition into the same list.
+	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"resourceVersion": obj.GetResourceVersion()}, "status": map[string]any{
 		"accepted":           status.Accepted,
 		"conflict":           conflict,
 		"observedGeneration": status.ObservedGeneration,

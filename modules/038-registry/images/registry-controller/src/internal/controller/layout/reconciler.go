@@ -688,6 +688,11 @@ func (r *Reconciler) patchUpstreamVerdicts(
 			}
 			return err
 		}
+		if !verdict.IsFor(upstream.UID, upstream.Generation) {
+			// Created again or edited since the arbitration listed it; its own event brings
+			// a verdict for what it is now.
+			continue
+		}
 
 		patch := client.MergeFromWithOptions(upstream.DeepCopy(), client.MergeFromWithOptimisticLock{})
 

@@ -32,7 +32,6 @@ import (
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -151,16 +150,22 @@ func (r *Reconciler) SetupWatches(w register.Watcher) {
 		},
 	)))
 	// The objects the nodes' registry routes come from. Only a spec change can move a
-	// route, and the predicate is what keeps this controller's own status writes on a
-	// RegistryUpstream from re-entering its queue. Unstructured, as ModuleConfig below:
-	// the kinds are not in this controller's scheme. Both CRDs are always there — the
-	// RegistryUpstream one by a global hook (global-hooks/ensure_registry_upstream_crd.go),
-	// ModuleSource with Deckhouse itself — which a watch needs, as said above.
-	for _, gvk := range []schema.GroupVersionKind{registryUpstreamGVK, moduleSourceGVK} {
-		watched := &unstructured.Unstructured{}
-		watched.SetGroupVersionKind(gvk)
-		w.Watches(watched, allMapper, builder.WithPredicates(predicate.GenerationChangedPredicate{}))
-	}
+	// route, or, for a RegistryUpstream, the check of its upstream host that the
+	// registry-upstream-verifier controller records in the status. The predicates are what
+	// keep this controller's own status writes on a RegistryUpstream from re-entering its
+	// queue. Unstructured, as ModuleConfig below: the kinds are not in this controller's
+	// scheme. Both CRDs are always there — the RegistryUpstream one by a global hook
+	// (global-hooks/ensure_registry_upstream_crd.go), ModuleSource with Deckhouse itself —
+	// which a watch needs, as said above.
+	watchedUpstream := &unstructured.Unstructured{}
+	watchedUpstream.SetGroupVersionKind(registryUpstreamGVK)
+	w.Watches(watchedUpstream, allMapper, builder.WithPredicates(predicate.Or[client.Object](
+		predicate.GenerationChangedPredicate{},
+		predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool { return verificationChanged(e.ObjectOld, e.ObjectNew) }},
+	)))
+	watchedSource := &unstructured.Unstructured{}
+	watchedSource.SetGroupVersionKind(moduleSourceGVK)
+	w.Watches(watchedSource, allMapper, builder.WithPredicates(predicate.GenerationChangedPredicate{}))
 	// Nothing else enqueues a pass for these inputs, and no resync period is set.
 	w.Watches(&corev1.ConfigMap{}, allMapper, builder.WithPredicates(predicate.NewPredicateFuncs(isRenderInputConfigMap)))
 	// Without this watch, an operator editing the network group has nothing enqueuing a pass: it

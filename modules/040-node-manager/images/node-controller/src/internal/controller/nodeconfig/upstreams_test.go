@@ -51,6 +51,8 @@ import (
 
 var upstreamsEpoch = time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 
+// registryUpstreamObject is an object whose upstream host passed the check for its generation,
+// as the registry-upstream-verifier controller records it.
 func registryUpstreamObject(name, match string, minutes int, upstream map[string]any) *unstructured.Unstructured {
 	obj := &unstructured.Unstructured{}
 	obj.SetGroupVersionKind(registryUpstreamGVK)
@@ -58,6 +60,14 @@ func registryUpstreamObject(name, match string, minutes int, upstream map[string
 	obj.SetGeneration(1)
 	obj.SetCreationTimestamp(metav1.NewTime(upstreamsEpoch.Add(time.Duration(minutes) * time.Minute)))
 	obj.Object["spec"] = map[string]any{"match": match, "upstream": upstream}
+	obj.Object["status"] = map[string]any{"conditions": []any{map[string]any{
+		"type":               registryv1alpha1.ConditionVerified,
+		"status":             "True",
+		"observedGeneration": int64(1),
+		"reason":             registryv1alpha1.ReasonVerified,
+		"lastTransitionTime": upstreamsEpoch.Format(time.RFC3339),
+		"message":            "",
+	}}}
 	return obj
 }
 
@@ -554,6 +564,8 @@ func TestTheStatusTellsWhereAModuleSourceKeepsItsRegistry(t *testing.T) {
 func TestAnUnreadableObjectIsLeftOut(t *testing.T) {
 	broken := registryUpstreamObject("broken", "images.example.com", 0, map[string]any{"host": "vendor.example.com"})
 	broken.Object["spec"].(map[string]any)["match"] = int64(42)
+	// A check of an object no reader can read is never written.
+	delete(broken.Object, "status")
 	sourceCA := testCertificate(t)
 	brokenSource := moduleSourceObject("broken-source", "other.example.com/modules", sourceCA, 0)
 	brokenSource.Object["spec"].(map[string]any)["registry"].(map[string]any)["ca"] = int64(42)
@@ -615,4 +627,53 @@ func TestTheNodeConfigLimitsAreTheArbitrations(t *testing.T) {
 			require.Equal(t, float64(limit), crdField(t, endpoint, "auth", field)["maxLength"], "%s.auth.%s", name, field)
 		}
 	}
+}
+
+// An object routes nowhere until the registry-upstream-verifier controller records that its
+// host passed the check, and the record re-enqueues the routes; the arbitrators' own status
+// writes do not.
+func TestAnUncheckedHostIsNotRouted(t *testing.T) {
+	checked := registryUpstreamObject("checked", "a.example.com", 0, map[string]any{"host": "vendor-a.example.com"})
+	unchecked := registryUpstreamObject("unchecked", "b.example.com", 1, map[string]any{"host": "vendor-b.example.com"})
+	delete(unchecked.Object, "status")
+	cluster := upstreamsCluster(t, checked, unchecked)
+
+	routes, err := sourceReaderOver(cluster).readRegistryRoutes(t.Context(), &internalv1alpha1.Registry{Address: testenv.TestRegistryAddress})
+	require.NoError(t, err)
+	require.Equal(t, []string{"RegistryUpstream/checked=a.example.com"}, matches(routes.Routes))
+	require.Equal(t, registryv1alpha1.ReasonVerificationPending, routes.Verdicts["unchecked"].Reason)
+
+	recorded := unchecked.DeepCopy()
+	recorded.Object["status"] = checked.DeepCopy().Object["status"]
+	require.True(t, verificationChanged(unchecked, recorded), "the check is recorded")
+
+	accepted := recorded.DeepCopy()
+	accepted.Object["status"].(map[string]any)["accepted"] = true
+	require.False(t, verificationChanged(recorded, accepted), "an arbitrator writes its verdict")
+}
+
+// A verdict goes onto the object it was reached for only. Written onto one created again under
+// the same name after the arbitration read the first, an Accepted verdict would pass the new
+// object as accepted before the host check, with no probe.
+func TestAVerdictIsWrittenOntoItsOwnObjectOnly(t *testing.T) {
+	recreated := registryUpstreamObject("vendor", "images.example.com", 0, map[string]any{"host": "vendor.example.com"})
+	recreated.SetUID("second")
+	delete(recreated.Object, "status")
+	cluster := upstreamsCluster(t, recreated)
+	r := &Reconciler{Base: register.Base{Client: cluster}}
+
+	accepted := upstreams.Verdict{Accepted: true, Reason: registryv1alpha1.ReasonAccepted, UID: "first", Generation: 1}
+	require.NoError(t, r.patchRegistryUpstreamVerdict(t.Context(), "vendor", accepted, ""))
+
+	obj := &unstructured.Unstructured{}
+	obj.SetGroupVersionKind(registryUpstreamGVK)
+	require.NoError(t, cluster.Get(t.Context(), types.NamespacedName{Name: "vendor"}, obj))
+	_, written, _ := unstructured.NestedFieldNoCopy(obj.Object, "status", "accepted")
+	require.False(t, written, "the verdict of the first object")
+
+	accepted.UID = "second"
+	require.NoError(t, r.patchRegistryUpstreamVerdict(t.Context(), "vendor", accepted, ""))
+	require.NoError(t, cluster.Get(t.Context(), types.NamespacedName{Name: "vendor"}, obj))
+	got, _, _ := unstructured.NestedBool(obj.Object, "status", "accepted")
+	require.True(t, got)
 }

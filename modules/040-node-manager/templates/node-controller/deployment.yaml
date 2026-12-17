@@ -145,6 +145,23 @@ spec:
         - name: DECKHOUSE_EDITION
           value: {{ .Values.global.deckhouseEdition | quote }}
   {{- end }}
+      # The cluster proxy, for the check of RegistryUpstream hosts alone (registry-upstream-verifier):
+      # the nodes pull through it. Not under the standard names, which would also send the
+      # controller's API traffic to an address on the host network through the proxy.
+  {{- $clusterConfiguration := .Values.global.clusterConfiguration | default dict }}
+  {{- $proxy := $clusterConfiguration.proxy | default dict }}
+  {{- if or $proxy.httpProxy $proxy.httpsProxy }}
+    {{- $noProxy := list "127.0.0.1" "169.254.169.254" "registry.d8-system.svc" $clusterConfiguration.clusterDomain $clusterConfiguration.podSubnetCIDR $clusterConfiguration.serviceSubnetCIDR }}
+    {{- if $proxy.noProxy }}
+      {{- $noProxy = concat $noProxy $proxy.noProxy }}
+    {{- end }}
+        - name: REGISTRY_PROBE_HTTP_PROXY
+          value: {{ $proxy.httpProxy | default "" | quote }}
+        - name: REGISTRY_PROBE_HTTPS_PROXY
+          value: {{ $proxy.httpsProxy | default "" | quote }}
+        - name: REGISTRY_PROBE_NO_PROXY
+          value: {{ $noProxy | join "," | quote }}
+  {{- end }}
         imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 4290

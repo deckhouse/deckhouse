@@ -40,6 +40,7 @@ import (
 	structuralcel "k8s.io/apiextensions-apiserver/pkg/apiserver/schema/cel"
 	structuraldefaulting "k8s.io/apiextensions-apiserver/pkg/apiserver/schema/defaulting"
 	structurallisttype "k8s.io/apiextensions-apiserver/pkg/apiserver/schema/listtype"
+	apiservervalidation "k8s.io/apiextensions-apiserver/pkg/apiserver/validation"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	"k8s.io/apimachinery/pkg/util/yaml"
 	celconfig "k8s.io/apiserver/pkg/apis/cel"
@@ -719,6 +720,85 @@ func TestRegistryUpstreamLimits(t *testing.T) {
 	}
 	require.NotNil(t, upstream.Properties["mirrors"].MaxItems)
 	assert.Equal(t, int64(8), *upstream.Properties["mirrors"].MaxItems)
+}
+
+// TestRegistryUpstreamHostPattern runs hosts through the API server's schema validation. The
+// pattern takes what the arbitration takes a host by (go_lib/registry/apis/upstreams,
+// hostPattern and validateHostParts: a port of 1-65535, and a bracketed IPv6 address with a
+// port): an object the API server stores with a host the arbitration refuses would only be
+// rejected later, in status, where the writer may never look.
+func TestRegistryUpstreamHostPattern(t *testing.T) {
+	crd := loadCRD(t, "registryupstream.yaml")
+	internal := &apiextensionsinternal.JSONSchemaProps{}
+	require.NoError(t, apiextensionsv1.Convert_v1_JSONSchemaProps_To_apiextensions_JSONSchemaProps(
+		crd.Spec.Versions[0].Schema.OpenAPIV3Schema, internal, nil))
+	validator, _, err := apiservervalidation.NewSchemaValidator(internal)
+	require.NoError(t, err)
+
+	validate := func(upstreamHost, mirrorHost string) field.ErrorList {
+		obj := map[string]any{
+			"apiVersion": "deckhouse.io/v1alpha1",
+			"kind":       "RegistryUpstream",
+			"metadata":   map[string]any{"name": "vendor"},
+			"spec": map[string]any{
+				"match": "images.example.com",
+				"upstream": map[string]any{
+					"host":    upstreamHost,
+					"mirrors": []any{map[string]any{"host": mirrorHost}},
+				},
+			},
+		}
+		return apiservervalidation.ValidateCustomResource(nil, obj, validator)
+	}
+
+	accepted := []string{
+		"registry.example.com",
+		"registry.example.com:5000",
+		"Registry-1.Example.com",
+		"localhost",
+		"10.0.0.1",
+		"10.0.0.1:5000",
+		"[fd00::1]:5000",
+		"[2001:db8::10]:443",
+		"registry.example.com:1",
+		"registry.example.com:65535",
+	}
+	for _, host := range accepted {
+		t.Run("accepts "+host, func(t *testing.T) {
+			assert.Empty(t, validate(host, "mirror.example.com"), "as spec.upstream.host")
+			assert.Empty(t, validate("registry.example.com", host), "as spec.upstream.mirrors[].host")
+		})
+	}
+
+	rejected := []string{
+		"https://registry.example.com",
+		"registry.example.com/virt",
+		"registry.example.com:",
+		"registry.example.com:123456",
+		"registry.example.com:0",
+		"registry.example.com:65536",
+		"registry.example.com:099",
+		"[fd00::1]",
+		"-registry.example.com",
+		"registry-.example.com",
+		"registry..example.com",
+		"registry.example.com.",
+		"registry example.com",
+		"user@registry.example.com",
+		"fd00::1",
+		" registry.example.com",
+	}
+	for _, host := range rejected {
+		t.Run("rejects "+host, func(t *testing.T) {
+			errs := validate(host, "mirror.example.com")
+			require.NotEmpty(t, errs, "as spec.upstream.host")
+			assert.Equal(t, "spec.upstream.host", errs[0].Field)
+
+			errs = validate("registry.example.com", host)
+			require.NotEmpty(t, errs, "as spec.upstream.mirrors[].host")
+			assert.Equal(t, "spec.upstream.mirrors[0].host", errs[0].Field)
+		})
+	}
 }
 
 // TestAVerifyAndARepairSayWhatTheyAreAbout: a Repair without digests is nothing to run, a digest list on

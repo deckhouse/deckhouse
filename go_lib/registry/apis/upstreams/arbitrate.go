@@ -20,8 +20,9 @@ limitations under the License.
 // Two arbitrators use it, never at once: registry-controller while the registry agent
 // owns the nodes' registry.d, node-controller otherwise. Both call Arbitrate with the
 // objects alone, and every rule that does not depend on a node — the shape of each
-// field, the reserved hosts, the contest for a match and the size budget — is decided
-// here and nowhere else. That is what makes an object's verdict the same whichever of
+// field, the reserved hosts, the contest for a match, the probe of the upstream host as
+// node-manager records it (Verification) and the size budget — is decided here and
+// nowhere else. That is what makes an object's verdict the same whichever of
 // the two arbitrates it. What a particular node can or cannot apply is the node's
 // business and never turns a verdict.
 //
@@ -38,6 +39,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"k8s.io/apimachinery/pkg/types"
 
 	registryv1alpha1 "github.com/deckhouse/deckhouse/go_lib/registry/apis/deckhouse.io/v1alpha1"
 )
@@ -70,6 +73,19 @@ type Verdict struct {
 
 	// Reason is the machine-readable counterpart of Conflict.
 	Reason string
+
+	// UID and Generation name the object the verdict was reached for. A writer of the status
+	// reads the object again and writes there only when both match: an object deleted and
+	// created again under the same name, or edited, after the arbitration read it gets its
+	// own verdict on the next pass. Written onto the new object, an Accepted verdict would
+	// pass it as accepted before the host check, and with no probe.
+	UID        types.UID
+	Generation int64
+}
+
+// IsFor reports whether the verdict was reached for this very object and spec generation.
+func (v Verdict) IsFor(uid types.UID, generation int64) bool {
+	return v.UID == uid && v.Generation == generation
 }
 
 // Result is the outcome of arbitrating a whole set.
@@ -128,6 +144,7 @@ func Arbitrate(primary *registryv1alpha1.Upstream, upstreams []registryv1alpha1.
 
 	for _, upstream := range ordered {
 		verdict := judge(upstream, reserved, claimed, &result)
+		verdict.UID, verdict.Generation = upstream.UID, upstream.Generation
 		result.Verdicts[upstream.Name] = verdict
 		if !verdict.Accepted {
 			continue
@@ -177,6 +194,11 @@ func judge(
 	}
 	if err := ValidateUpstream(&upstream.Spec.Upstream); err != nil {
 		return invalid("%v", err)
+	}
+	// Checked after the shape, which a probe cannot fix, and before the budget, which an
+	// object routed nowhere would take from the ones that work.
+	if rejected := verificationVerdict(upstream); rejected != nil {
+		return *rejected
 	}
 
 	if len(accepted.Routes) >= MaxRoutes {

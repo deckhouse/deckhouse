@@ -42,6 +42,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/event"
 
 	registryv1alpha1 "github.com/deckhouse/deckhouse/go_lib/registry/apis/deckhouse.io/v1alpha1"
+	"github.com/deckhouse/deckhouse/go_lib/registry/apis/upstreams"
 	constant "github.com/deckhouse/deckhouse/go_lib/registry/const"
 
 	"github.com/deckhouse/registry-controller/internal/probe"
@@ -205,9 +206,18 @@ func getUpstream(t *testing.T, c client.Client, name string) *registryv1alpha1.R
 	return upstreamObj
 }
 
+// additionalUpstream is an object whose upstream host passed the check for its generation, as
+// node-manager's registry-upstream-verifier controller records it.
 func additionalUpstream(name, match, host string) *registryv1alpha1.RegistryUpstream {
 	return &registryv1alpha1.RegistryUpstream{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Generation: 1},
+		Status: registryv1alpha1.RegistryUpstreamStatus{Conditions: []metav1.Condition{{
+			Type:               registryv1alpha1.ConditionVerified,
+			Status:             metav1.ConditionTrue,
+			ObservedGeneration: 1,
+			Reason:             registryv1alpha1.ReasonVerified,
+			LastTransitionTime: metav1.Now(),
+		}}},
 		Spec: registryv1alpha1.RegistryUpstreamSpec{
 			Match: match,
 			Upstream: registryv1alpha1.Upstream{
@@ -1459,4 +1469,22 @@ func TestTheControllerDoesNotConcludeFromASupersededReport(t *testing.T) {
 
 	require.Error(t, err, "the refused write is reported, which is what a requeue is for")
 	assert.True(t, apierrors.IsConflict(err), "and reported as the conflict it is: %v", err)
+}
+
+// A verdict goes onto the object it was reached for only. Written onto one created again under
+// the same name after the arbitration listed the first, an Accepted verdict would pass the new
+// object as accepted before the host check, with no probe.
+func TestAVerdictIsWrittenOntoItsOwnObjectOnly(t *testing.T) {
+	recreated := additionalUpstream("vendor", "images.example.com", "vendor.example.com")
+	recreated.UID = "second"
+	recreated.Status = registryv1alpha1.RegistryUpstreamStatus{}
+	r, c := newReconciler(t, recreated)
+
+	accepted := upstreams.Verdict{Accepted: true, Reason: registryv1alpha1.ReasonAccepted, UID: "first", Generation: 1}
+	require.NoError(t, r.patchUpstreamVerdicts(context.Background(), map[string]upstreams.Verdict{"vendor": accepted}))
+	assert.False(t, getUpstream(t, c, "vendor").Status.Accepted, "the verdict of the first object")
+
+	accepted.UID = "second"
+	require.NoError(t, r.patchUpstreamVerdicts(context.Background(), map[string]upstreams.Verdict{"vendor": accepted}))
+	assert.True(t, getUpstream(t, c, "vendor").Status.Accepted)
 }

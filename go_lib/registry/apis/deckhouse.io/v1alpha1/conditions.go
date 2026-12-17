@@ -43,6 +43,12 @@ const (
 	// ConditionAccepted reports whether the controller compiled this upstream
 	// into the per-node layout.
 	ConditionAccepted = "Accepted"
+
+	// ConditionVerified reports, on RegistryUpstream.status only, whether the upstream host
+	// answered and accepted the credentials of the spec generation the condition names.
+	// node-manager probes each generation once: a verified object stays verified while the
+	// host is down, so an outage of a registry never rewrites every node.
+	ConditionVerified = "Verified"
 )
 
 // Condition types on RegistryNode.status.
@@ -76,6 +82,13 @@ const (
 	ReasonAppliedFromCache = "AppliedFromCache"
 	ReasonStoreWritable    = "Writable"
 	ReasonStoreNotMeasured = "NotMeasured"
+	// ReasonVerified: the upstream host answered and accepted the credentials.
+	ReasonVerified = "Verified"
+	// ReasonVerificationPending: the upstream host is not probed yet for this generation.
+	ReasonVerificationPending = "VerificationPending"
+	// ReasonAcceptedBeforeVerification: the generation was accepted before the probe of the
+	// upstream host was introduced, and is not probed; its next generation is.
+	ReasonAcceptedBeforeVerification = "AcceptedBeforeVerification"
 )
 
 // StoragePhase is a coarse, human-facing summary of RegistryStorage.status.

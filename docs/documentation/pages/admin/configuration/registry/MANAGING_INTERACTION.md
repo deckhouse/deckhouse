@@ -380,6 +380,8 @@ After creating the RegistryUpstream, check that it has been accepted. The object
 
 - It conflicts with the primary registry or another object claiming the same `match` value. The object is rejected rather than merged.
 - It contains an invalid field, such as a `ca` that is not a PEM certificate.
+- Its `host` has a scheme, a path or a port out of range. Such an object is refused by the API server when it is created.
+- The host in `upstream.host` does not answer as a container registry, or refuses the credentials in `upstream.auth`. The host is checked once after each change of `spec`, and a failed check is repeated every minute. The `Verified` condition shows the result. An object that passed the check stays accepted if the host becomes unavailable later.
 - Adding the object exceeds either of the following limits:
   - Settings from no more than 256 RegistryUpstream objects can be applied at a time.
   - The combined size of the accepted objects' `spec` fields in JSON format must not exceed 256 KiB.
@@ -387,8 +389,7 @@ After creating the RegistryUpstream, check that it has been accepted. The object
 To check whether the object has been accepted, run the following command:
 
 ```bash
-d8 k get registryupstreams -o custom-columns=\
-NAME:.metadata.name,MATCH:.spec.match,ACCEPTED:.status.conditions[0].status,REASON:.status.conditions[0].reason
+d8 k get registryupstreams -o wide
 ```
 
 In the example above, after the additional registry is added, image pull requests for `images.virtualization.example.com` are routed by the agent on every node to `vendor.example.com/virtualization`, with the credentials and certificate authority held by the cluster rather than by each workload individually. Nothing on the nodes is reconfigured for this.

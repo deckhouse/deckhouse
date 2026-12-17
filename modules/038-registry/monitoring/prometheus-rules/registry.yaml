@@ -404,9 +404,11 @@
 
         Reason: `{{ $labels.reason }}`
 
+        `Unreachable` and `AuthFailed` mean that the host in `spec.upstream.host` did not answer as a
+        container registry or refused the credentials. The check is repeated every minute.
+
         ```
-        d8 k get registryupstreams -o custom-columns=\
-        NAME:.metadata.name,MATCH:.spec.match,ACCEPTED:.status.conditions[0].status,REASON:.status.conditions[0].reason
+        d8 k get registryupstreams -o wide
         ```
 
   - alert: D8RegistryMirrorRejected
