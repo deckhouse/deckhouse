@@ -4,14 +4,14 @@ description: "Container image vulnerability scanning in Deckhouse Platform using
 permalink: en/user/security/scanning.html
 ---
 
-Deckhouse Platform (DP) follows the [CIS Kubernetes Benchmark](https://www.cisecurity.org/benchmark/kubernetes) recommendations,
+Deckhouse Platform follows the [CIS Kubernetes Benchmark](https://www.cisecurity.org/benchmark/kubernetes) recommendations,
 ensuring security both at the component level and across the platform as a whole.
 
-To continuously monitor CIS compliance, DP automatically runs checks in every cluster.
+To continuously monitor CIS compliance, Deckhouse Platform automatically runs checks in every cluster.
 The results of these checks are presented in reports
 and available in Grafana on the `Security / CIS Kubernetes Benchmark` [dashboard](../../glossary.html#dashboard).
 
-DP provides a built-in tool for automated container image [vulnerability scanning](../../glossary.html#vulnerability-scanning) based on [Trivy](https://github.com/aquasecurity/trivy).
+Deckhouse Platform provides a built-in tool for automated container image [vulnerability scanning](../../glossary.html#vulnerability-scanning) based on [Trivy](https://github.com/aquasecurity/trivy).
 
 Below are commands for viewing and filtering reports from vulnerability scans
 and [CIS compliance checks](../../glossary.html#cis-compliance-check) performed in the cluster.
@@ -77,7 +77,7 @@ In the cluster:
   - [ConfigAuditReport](#configauditreport): Misconfigurations in Kubernetes objects.
   - [ExposedSecretReport](#exposedsecretreport): Exposed secrets in containers.
 
-DP uses a set of custom resources developed by the [Aqua Security Trivy Operator](https://aquasecurity.github.io/trivy-operator/) [project](../../glossary.html#project)
+Deckhouse Platform uses a set of custom resources developed by the [Aqua Security Trivy Operator](https://aquasecurity.github.io/trivy-operator/) [project](../../glossary.html#project)
 to represent vulnerability scan results, configuration analysis, and cluster compliance checks.
 
 Below is a description of the key CRDs created by [operator-trivy](/modules/operator-trivy/), with examples and links to official documentation.

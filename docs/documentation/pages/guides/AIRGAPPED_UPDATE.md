@@ -1,12 +1,12 @@
 ---
-title: Updating DP in air-gapped environment
+title: Updating Deckhouse Platform in air-gapped environment
 permalink: en/guides/airgapped-update.html
 description: A guide for updating Deckhouse Platform in an air-gapped environment.
 lang: en
 ---
 
 {% alert level="info" %}
-This guide is intended for DP [Enterprise Edition](../glossary.html#edition),
+This guide is intended for Deckhouse Platform [Enterprise Edition](../glossary.html#edition),
 but the mechanism is the same [for other editions](../reference/revision-comparison.html).
 
 To run the commands given in the guide, you need to authenticate in the container registry `registry.deckhouse.io`. Use `license-token` as the username and your license token as the password for authentication.
@@ -17,8 +17,8 @@ Install it first following the [official instructions](https://github.com/google
 
 ## Platform update mechanism using release channels
 
-Deckhouse Platform (DP) updates are based on [release channels](../architecture/updating.html#release-channels).
-You can check which [release channel](../glossary.html#release-channel) is configured for your DP installation
+Deckhouse Platform updates are based on [release channels](../architecture/updating.html#release-channels).
+You can check which [release channel](../glossary.html#release-channel) is configured for your Deckhouse Platform installation
 in the [`deckhouse`](/modules/deckhouse/configuration.html) ModuleConfig by running the following command:
 
 ```bash
@@ -31,12 +31,12 @@ Example output:
 Stable
 ```
 
-Technically, a DP update works as follows: the registry contains an image with the name `release-channel`
+Technically, a Deckhouse Platform update works as follows: the registry contains an image with the name `release-channel`
 and a tag corresponding to the release channel.
-This tag points to an image of a specific DP version (when a new version is released,
+This tag points to an image of a specific Deckhouse Platform version (when a new version is released,
 the tag is updated to point to the new image).
 
-The example below examines the contents of a DP Enterprise Edition image with the Alpha release channel.
+The example below examines the contents of a Deckhouse Platform Enterprise Edition image with the Alpha release channel.
 
 To do that, run the following command:
 
@@ -119,7 +119,7 @@ The image contains two key files:
   }
   ```
 
-When the `version` field changes in `version.json` in the registry, DP applies a new release in the cluster:
+When the `version` field changes in `version.json` in the registry, Deckhouse Platform applies a new release in the cluster:
 a `deckhouserelease` object is created and the update process begins.
 
 {% alert level="info" %}
@@ -128,10 +128,10 @@ you need to manually approve the new version before it is applied.
 {% endalert %}
 
 If there is a gap between the [minor version](../glossary.html#minor-version) running in the cluster and the one in the `release-channel` image,
-DP will automatically attempt to reconstruct intermediate `deckhouserelease` objects to perform a sequential update.
+Deckhouse Platform will automatically attempt to reconstruct intermediate `deckhouserelease` objects to perform a sequential update.
 
 {% alert level="warning" %}
-Note that DP can't be updated non-sequentially by skipping minor releases (patch releases are not affected).
+Note that Deckhouse Platform can't be updated non-sequentially by skipping minor releases (patch releases are not affected).
 Minor releases often include migrations that must be applied in order.
 These migrations may be removed over time.
 Skipping minor releases may result in:
@@ -144,7 +144,7 @@ Skipping minor releases may result in:
 
 [Modules from source](../glossary.html#module-from-source) have a similar update mechanism, but their release cycle is decoupled from the platform and fully independent.
 
-The cluster contains [ModuleSource](../reference/api/cr.html#modulesource) resources tracked by DP,
+The cluster contains [ModuleSource](../reference/api/cr.html#modulesource) resources tracked by Deckhouse Platform,
 which determine the list of available modules.
 
 To see from which repository modules will be installed, run the following command:
@@ -202,7 +202,7 @@ changelog.yaml
 version.json
 ```
 
-Similarly to the DP image, the module image contains the `changelog.yaml` and `version.json` files.
+Similarly to the Deckhouse Platform image, the module image contains the `changelog.yaml` and `version.json` files.
 
 To view the contents of `version.json`, run the following command:
 
@@ -219,7 +219,7 @@ Example contents of `version.json`:
 ```
 
 The `version` field contains the module version.
-When it changes, DP applies a new release (a `modulerelease` object is created and the update process begins).
+When it changes, Deckhouse Platform applies a new release (a `modulerelease` object is created and the update process begins).
 
 {% alert level="warning" %}
 Note that modules can't be updated non-sequentially by skipping minor releases (patch releases are not affected).
@@ -232,21 +232,21 @@ Skipping minor releases may result in:
 {% endalert %}
 
 If required [minor versions](../glossary.html#minor-version) are missing,
-DP will report an error that may look as follows: `minor version is greater than deployed $version by one`.
+Deckhouse Platform will report an error that may look as follows: `minor version is greater than deployed $version by one`.
 
 If there is a gap between the minor version running in the cluster and the one in the `release` image,
-DP will automatically attempt to reconstruct intermediate `modulerelease` objects to perform a sequential update.
+Deckhouse Platform will automatically attempt to reconstruct intermediate `modulerelease` objects to perform a sequential update.
 
 ## Vulnerability scanner database update mechanism
 
 {% alert level="warning" %}
-Available in DP EE and DP Ultimate.
+Available in Deckhouse Platform EE and Ultimate.
 {% endalert %}
 
 [Vulnerability databases](../glossary.html#vulnerability-database) are updated every 6 hours.
 The `operator-trivy` module in the cluster downloads them from the registry once during this period.
 
-Vulnerability database images in [DP EE](/modules/operator-trivy/) have fixed names and tags and are available at:
+Vulnerability database images in [Deckhouse Platform EE](/modules/operator-trivy/) have fixed names and tags and are available at:
 
 ```text
 registry.deckhouse.io/deckhouse/ee/security/trivy-db:2
@@ -263,13 +263,13 @@ d8 mirror pull --source='registry.deckhouse.io/deckhouse/ee' --license='<LICENSE
 
 Here:
 
-* `<LICENSE_TOKEN>`: DP license token.
+* `<LICENSE_TOKEN>`: Deckhouse Platform license token.
 * `<PRIVATE_REGISTRY_HOSTNAME>`: Address of the private container registry.
 * `<REGISTRY_LOGIN>` and `<REGISTRY_PASSWORD>`: Credentials for the private container registry.
 
 ## Example workflow for updating the platform, modules, and vulnerability databases
 
-To update DP, its modules, and vulnerability databases to the latest versions in an air-gapped environment,
+To update Deckhouse Platform, its modules, and vulnerability databases to the latest versions in an air-gapped environment,
 download the latest patch releases of all required platform minor versions and modules, then upload them to your registry.
 
 {% alert level="warning" %}
@@ -283,12 +283,12 @@ If the `D8RegistryStorageUpdateBlocked` alert fires, check its cause in the
 section of the `registry` module FAQ.
 
 Running `d8 mirror pull --source='registry.deckhouse.io/deckhouse/ee' --license='<LICENSE_TOKEN>' $(pwd)/d8-bundle`
-downloads all [release channel](../glossary.html#release-channel) images and all modules (over 30 in DP EE).
+downloads all [release channel](../glossary.html#release-channel) images and all modules (over 30 in Deckhouse Platform EE).
 This results in a very large `d8-bundle` (at the time of writing, the volume of the `d8-bundle` directory is more than 50 GB).
 
 To avoid this, download only the images relevant to your version following these guidelines:
 
-1. Get the DP version in your cluster using the following command:
+1. Get the Deckhouse Platform version in your cluster using the following command:
 
    ```bash
    d8 k -n d8-system get deployment deckhouse -o json | jq -r '.metadata.annotations | {"core.deckhouse.io/edition","core.deckhouse.io/version"}'

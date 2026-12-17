@@ -21,7 +21,7 @@ A package is an abstract unit that encompasses either an **Application** or a **
 
 ## Resource model
 
-Deckhouse Platform (DP) [Marketplace](../../glossary.html#marketplace) uses five custom resources:
+Deckhouse Platform [Marketplace](../../glossary.html#marketplace) uses five custom resources:
 
 <script src="/assets/js/mermaid.min.js"></script>
 <script>mermaid.initialize({ startOnLoad: true });</script>
@@ -50,7 +50,7 @@ flowchart TD
 | --- | --- |
 | Localized package description (`en`/`ru`) | `status.packageMetadata.description` |
 | Package [maturity stage](../../glossary.html#module-lifecycle-stage) (`Preview`, `General Availability`, and others) | `status.packageMetadata.stage` |
-| DP and Kubernetes version requirements and [module dependencies](../../glossary.html#module-dependencies) (`mandatory`, `conditional`, `anyOf`, `noneOf`) | `status.packageMetadata.requirements` |
+| Deckhouse Platform and Kubernetes version requirements and [module dependencies](../../glossary.html#module-dependencies) (`mandatory`, `conditional`, `anyOf`, `noneOf`) | `status.packageMetadata.requirements` |
 | Application removal confirmation settings. For details, refer to ["Deletion confirmation"](application-development.html#deletion-confirmation) | `status.packageMetadata.disableOptions` |
 | Package version changes from `changelog.yaml` | `status.packageMetadata.changelog` |
 | OpenAPI v3 schema for validating `Application.spec.settings` | `status.packageSchemas.settingsSchema` |
@@ -61,10 +61,10 @@ flowchart TD
 Installing an application from a package involves several stages, from connecting and scanning the package repository to creating an Application resource, deploying the application, and checking its status.
 
 1. Administrator creates a [PackageRepository](../../reference/api/cr.html#packagerepository).
-2. DP creates a [PackageRepositoryOperation](../../reference/api/cr.html#packagerepositoryoperation) automatically. The initial scanning is performed when the resource is created, and then repeated based on the [`scanInterval`](../../reference/api/cr.html#packagerepository-v1alpha1-spec-scaninterval) value.
+2. Deckhouse Platform creates a [PackageRepositoryOperation](../../reference/api/cr.html#packagerepositoryoperation) automatically. The initial scanning is performed when the resource is created, and then repeated based on the [`scanInterval`](../../reference/api/cr.html#packagerepository-v1alpha1-spec-scaninterval) value.
 3. The operation scans the repository and creates [ApplicationPackageVersion](../../reference/api/cr.html#applicationpackageversion) objects for each discovered version.
 4. User creates an [Application](../../reference/api/cr.html#application) in their namespace referencing package repository name ([`packageRepositoryName`](../../reference/api/cr.html#application-v1alpha1-spec-packagerepositoryname)), application package name ([`packageName`](../../reference/api/cr.html#application-v1alpha1-spec-packagename)), and version ([`packageVersion`](../../reference/api/cr.html#application-v1alpha1-spec-packageversion)).
-5. DP validates `spec.settings` against the `settingsSchema` from the corresponding ApplicationPackageVersion.
+5. Deckhouse Platform validates `spec.settings` against the `settingsSchema` from the corresponding ApplicationPackageVersion.
 6. Nelm deploys the Helm templates from the [package bundle](../../glossary.html#marketplace-package-bundle).
 7. The `Installed` condition on the Application reflects deployment progress and is the only condition reported until the installation completes. Once it becomes `True`, the other conditions (`ConfigurationApplied`, `Scaled`, `Ready`, and so on) appear.
 

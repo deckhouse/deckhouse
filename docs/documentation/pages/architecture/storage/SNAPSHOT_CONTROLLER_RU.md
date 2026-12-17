@@ -6,7 +6,7 @@ search: snapshot-controller, snapshot, снимок, снапшот, снапш�
 description: Архитектура модуля snapshot-controller в Deckhouse Platform.
 ---
 
-Модуль `snapshot-controller` включает поддержку снимков томов для совместимых [CSI-драйверов](../../glossary.html#csi-driver) в Deckhouse Platform (DP).
+Модуль `snapshot-controller` включает поддержку снимков томов для совместимых [CSI-драйверов](../../glossary.html#csi-driver) в Deckhouse Platform.
 
 Подробнее с описанием модуля можно ознакомиться в [соответствующем разделе документации](/modules/snapshot-controller/).
 
@@ -19,7 +19,7 @@ description: Архитектура модуля snapshot-controller в Deckhous
 * Поды могут быть запущены в нескольких репликах, однако на схеме все поды изображены в одной реплике.
 {% endalert %}
 
-Архитектура модуля [`snapshot-controller`](/modules/snapshot-controller/) на уровне 2 модели C4 и его взаимодействия с другими компонентами DP изображены на следующей диаграмме:
+Архитектура модуля [`snapshot-controller`](/modules/snapshot-controller/) на уровне 2 модели C4 и его взаимодействия с другими компонентами Deckhouse Platform изображены на следующей диаграмме:
 
 ![Архитектура модуля snapshot-controller](../../images/architecture/storage/c4-l2-snapshot-controller.ru.svg)
 

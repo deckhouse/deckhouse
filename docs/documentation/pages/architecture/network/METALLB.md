@@ -23,7 +23,7 @@ The following simplifications are made in the diagram:
 * Pods may run multiple replicas. However, each pod is shown as a single replica in the diagram.
 {% endalert %}
 
-The Level 2 C4 architecture of the [`metallb`](/modules/metallb/) module and its interactions with other components of Deckhouse Platform (DP) are shown in the following diagrams.
+The Level 2 C4 architecture of the [`metallb`](/modules/metallb/) module and its interactions with other components of Deckhouse Platform are shown in the following diagrams.
 
 MetalLB in Layer 2 mode:
 

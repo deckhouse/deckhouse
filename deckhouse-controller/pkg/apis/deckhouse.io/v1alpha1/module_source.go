@@ -73,7 +73,7 @@ var _ runtime.Object = (*ModuleSource)(nil)
 
 // Defines the configuration of a source of Deckhouse modules.
 //
-// For more information about installing the module from the source, see the section ["Running the module in the DKP cluster"](../../architecture/module-development/run/#running-the-module-in-the-dkp-cluster).
+// For more information about installing the module from the source, see the section ["Running the module in the Deckhouse Platform cluster"](../../architecture/module-development/run/#run-the-module-in-the-deckhouse-platform-cluster).
 type ModuleSource struct {
 	metav1.TypeMeta `json:",inline"`
 	// Standard object's metadata.

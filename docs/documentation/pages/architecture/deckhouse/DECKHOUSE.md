@@ -5,13 +5,13 @@ search: deckhouse, deckhouse-controller, modules
 description: Architecture of the deckhouse module in Deckhouse Platform.
 ---
 
-The [`deckhouse`](/modules/deckhouse/) module implements the core of Deckhouse Platform (DP), performing the following operations:
+The [`deckhouse`](/modules/deckhouse/) module implements the core of Deckhouse Platform, performing the following operations:
 
 - Platform updates
 - Module configuration management
 - Module installation and updates
 - Module documentation build triggering
-- Validation of custom resources managed by DP modules
+- Validation of custom resources managed by Deckhouse Platform modules
 
 The module manages the following custom resources in the `deckhouse.io` API group:
 
@@ -25,7 +25,7 @@ The module manages the following custom resources in the `deckhouse.io` API grou
   - [ModuleUpdatePolicy](../../reference/api/cr.html#moduleupdatepolicy): Rules for module updates and version transition automation.
 
 - Platform management:
-  - [DeckhouseRelease](../../reference/api/cr.html#deckhouserelease): An object that defines the [DP release](../../glossary.html#dp-release) (version) and platform update policy.
+  - [DeckhouseRelease](../../reference/api/cr.html#deckhouserelease): An object that defines the [Deckhouse Platform release](../../glossary.html#dp-release) (version) and platform update policy.
 
 - Package management ([Marketplace](../marketplace/)):
   - [Application](../../reference/api/cr.html#application): An installed [instance of an application](../../glossary.html#application-instance) package and its settings.
@@ -39,7 +39,7 @@ The module manages the following custom resources in the `deckhouse.io` API grou
   - [CNINodeMigration](../../reference/api/cr.html#cninodemigration): Status and management of CNI migration at the individual node level.
   - ObjectKeeper: A resource that links Kubernetes resources using `ownerReference`.
 
-- Management of custom resources controlled by DP modules:
+- Management of custom resources controlled by Deckhouse Platform modules:
   - [ConversionWebhook](/modules/deckhouse/latest/cr.html#conversionwebhook): Settings and handlers for resource conversion webhooks.
   - [ValidationWebhook](/modules/deckhouse/latest/cr.html#validationwebhook): Settings and handlers for resource validation webhooks.
 
@@ -52,7 +52,7 @@ The following simplifications are made in the diagram:
 * Pods may run multiple replicas. However, each pod is shown as a single replica in the diagram.
 {% endalert %}
 
-The Level 2 C4 architecture of the [`deckhouse`](/modules/deckhouse/) module and its interaction with other DP components are shown in the following diagram:
+The Level 2 C4 architecture of the [`deckhouse`](/modules/deckhouse/) module and its interaction with other Deckhouse Platform components are shown in the following diagram:
 
 ![Deckhouse module architecture](../../images/architecture/deckhouse/c4-l2-deckhouse-deckhouse.svg)
 
@@ -85,11 +85,11 @@ The module consists of the following components:
    * **init-downloaded-modules**: Init container that prepares the directory structure required for module operations.
    * **deckhouse**: Main container. It also serves port `4204` with authentication and authorization based on Kubernetes RBAC, which provides secure access to the main container component debug interface.
   
-1. **Webhook-handler** (Deployment): Consists of a single **handler** container and implements a generic webhook for conversion and validation of custom resources managed by DP.
+1. **Webhook-handler** (Deployment): Consists of a single **handler** container and implements a generic webhook for conversion and validation of custom resources managed by Deckhouse Platform.
 
    The component watches [ConversionWebhook](/modules/deckhouse/latest/cr.html#conversionwebhook) and [ValidationWebhook](/modules/deckhouse/latest/cr.html#validationwebhook) custom resources and, based on them, generates hook Python files for [shell-operator](https://github.com/flant/shell-operator) from templates. When `kube-apiserver` sends resource validation or conversion requests, shell-operator runs the required hook and returns the processing result.
 
-1. **Cni-migration-manager** (Deployment): An optional component running on control plane nodes, consisting of a single **manager** container. The component manages the network plugin (CNI) switching process in the DP cluster and records the current state in the CNIMigration custom resource. Migration to Flannel, Simple bridge, and Cilium is supported. For details on switching CNI in the cluster, refer to the [corresponding guide](../../guides/cni-migration.html).
+1. **Cni-migration-manager** (Deployment): An optional component running on control plane nodes, consisting of a single **manager** container. The component manages the network plugin (CNI) switching process in the Deckhouse Platform cluster and records the current state in the CNIMigration custom resource. Migration to Flannel, Simple bridge, and Cilium is supported. For details on switching CNI in the cluster, refer to the [corresponding guide](../../guides/cni-migration.html).
 
    {% alert level="info" %}
    The component is created by the `detect-cni-migration` global hook when the CNIMigration custom resource exists. The CNIMigration resource is created manually by an administrator or by running the `d8 network cni-migration switch --to-cni <target cni>` command.
@@ -110,10 +110,10 @@ The module interacts with the following components:
    - Watching Pod and DaemonSet resources, as well as restarting Pods when the network plugin is changed.
    - Watching resources described in the ObjectKeeper custom resource.
    - Creating and updating Lease resources.
-   - Creating, deleting, modifying, and watching resources described in DP modules.
+   - Creating, deleting, modifying, and watching resources described in Deckhouse Platform modules.
    - Authorizing requests.
 
-1. [**Documentation**](/modules/documentation/): Updating documentation when a DP module is added or updated.
+1. [**Documentation**](/modules/documentation/): Updating documentation when a Deckhouse Platform module is added or updated.
 
 1. **Container registry**: Retrieving module component images along with metadata when the [`registry`](/modules/registry/) module is installed in `Unmanaged` mode.
 
@@ -121,5 +121,5 @@ The module interacts with the following components:
 
 The module is interacted with by the following external components:
 
-* **Kube-apiserver**: Validation and conversion of DP custom resources.
+* **Kube-apiserver**: Validation and conversion of Deckhouse Platform custom resources.
 * **Prometheus-main**: Collecting metrics from the `deckhouse` and `webhook-handler` containers.

@@ -186,7 +186,7 @@ spec:
                     Name (username) of the target local User resource.
 
                     Used for operations on users that are managed
-                    by DP via the User CRD (the built-in local connector).
+                    by Deckhouse Platform via the User CRD (the built-in local connector).
                     
                     > Only one of the fields can be specified at the same time: `user` or `target`.
                   x-doc-examples: ['jane.doe']

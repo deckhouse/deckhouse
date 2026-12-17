@@ -61,11 +61,11 @@ Access levels form a hierarchy with a cumulative principle: each next level inhe
 A namespace role cannot be assigned through a ClusterRoleBinding. Use a RoleBinding in a namespace, or a ProjectRoleBinding or ClusterProjectRoleBinding for all namespaces of a project.
 {% endalert %}
 
-Namespace roles are intended to assign rights to a user **in a specific namespace**. Users refer to, for example, developers who use a cluster configured by an administrator to deploy their applications. Such users don't need to manage DP modules or a cluster, but they need to be able to, for example, create their Ingress resources, configure application authentication, and collect logs from applications.
+Namespace roles are intended to assign rights to a user **in a specific namespace**. Users refer to, for example, developers who use a cluster configured by an administrator to deploy their applications. Such users don't need to manage Deckhouse Platform modules or a cluster, but they need to be able to, for example, create their Ingress resources, configure application authentication, and collect logs from applications.
 
 A namespace role defines permissions for accessing namespaced resources of modules and standard namespaced resources of Kubernetes (Pod, Deployment, Secret, ConfigMap, etc.).
 
-DP creates the following namespace roles:
+Deckhouse Platform creates the following namespace roles:
 
 | Role | Allowed actions |
 |------|-----------------|
@@ -120,9 +120,9 @@ A system/subsystem role limits which modules and namespaces a subject can addres
 The system/subsystem role defines access rights:
 
 - to cluster-wide Kubernetes resources;
-- to manage DP modules (ModuleConfig resource) within the [subsystem](#role-model-subsystems) of the role, or to all DP modules for the role `d8:system:*`;
-- to manage cluster-wide resources of DP modules within the [subsystem](#role-model-subsystems) of the role, or to all resources of DP modules for the role `d8:system:*`;
-- to read the namespaces of the modules of the role's [subsystem](#role-model-subsystems), or of all DP modules for the role `d8:system:*`; writing there is reserved for the `superadmin` level (see [Access of system and subsystem roles to the namespaces of the modules](#access-of-system-and-subsystem-roles-to-the-namespaces-of-the-modules)).
+- to manage Deckhouse Platform modules (ModuleConfig resource) within the [subsystem](#role-model-subsystems) of the role, or to all Deckhouse Platform modules for the role `d8:system:*`;
+- to manage cluster-wide resources of Deckhouse Platform modules within the [subsystem](#role-model-subsystems) of the role, or to all resources of Deckhouse Platform modules for the role `d8:system:*`;
+- to read the namespaces of the modules of the role's [subsystem](#role-model-subsystems), or of all Deckhouse Platform modules for the role `d8:system:*`; writing there is reserved for the `superadmin` level (see [Access of system and subsystem roles to the namespaces of the modules](#access-of-system-and-subsystem-roles-to-the-namespaces-of-the-modules)).
 
 The role name format is `d8:system:<ACCESS_LEVEL>` for the system roles and `d8:subsystem:<SUBSYSTEM>:<ACCESS_LEVEL>` for the subsystem roles, where:
 
@@ -131,11 +131,11 @@ The role name format is `d8:system:<ACCESS_LEVEL>` for the system roles and `d8:
 
 Role examples:
 
-- `d8:system:viewer` — access to view the configuration of all DP modules (ModuleConfig resource), their cluster-wide resources, their namespaced resources, and standard Kubernetes objects (except Secrets and RBAC resources) in the namespaces of all DP modules;
-- `d8:system:manager` — similar to `d8:system:viewer`, but with the right to view/create/modify/delete the configuration of all DP modules (ModuleConfig resource) and their cluster-wide resources; in the namespaces of DP modules it keeps the read access of `d8:system:viewer`;
-- `d8:subsystem:observability:viewer` — access to view the configuration of DP modules (ModuleConfig resource) from the `observability` subsystem, their cluster-wide resources, their namespaced resources, and standard Kubernetes objects (except Secrets and RBAC resources) in the system namespaces `d8-log-shipper`, `d8-monitoring`, `d8-okmeter`, `d8-operator-prometheus`, `d8-upmeter`, `kube-prometheus-pushgateway`.
+- `d8:system:viewer` — access to view the configuration of all Deckhouse Platform modules (ModuleConfig resource), their cluster-wide resources, their namespaced resources, and standard Kubernetes objects (except Secrets and RBAC resources) in the namespaces of all Deckhouse Platform modules;
+- `d8:system:manager` — similar to `d8:system:viewer`, but with the right to view/create/modify/delete the configuration of all Deckhouse Platform modules (ModuleConfig resource) and their cluster-wide resources; in the namespaces of Deckhouse Platform modules it keeps the read access of `d8:system:viewer`;
+- `d8:subsystem:observability:viewer` — access to view the configuration of Deckhouse Platform modules (ModuleConfig resource) from the `observability` subsystem, their cluster-wide resources, their namespaced resources, and standard Kubernetes objects (except Secrets and RBAC resources) in the system namespaces `d8-log-shipper`, `d8-monitoring`, `d8-okmeter`, `d8-operator-prometheus`, `d8-upmeter`, `kube-prometheus-pushgateway`.
 
-DP has three access levels for system and subsystem roles:
+Deckhouse Platform has three access levels for system and subsystem roles:
 
 - `viewer` — allows viewing standard Kubernetes resources, the configuration of modules (ModuleConfig resources), cluster-wide resources of modules, and namespaced resources of modules in the module namespace;
 - `manager` — in addition to `viewer`, allows managing the configuration of modules (ModuleConfig resources) and the cluster-wide resources of modules; in the module namespaces it grants the same read access as `viewer`;
@@ -143,7 +143,7 @@ DP has three access levels for system and subsystem roles:
 
 ### Access of system and subsystem roles to the namespaces of the modules
 
-The holder of a system or subsystem role automatically gets a RoleBinding to a namespace role in every system namespace in which the modules of the role's subsystem run (a `d8:system:*` role covers the namespaces of all DP modules): the `viewer` and `manager` levels get `d8:namespace:viewer`, the `superadmin` level gets `d8:namespace:superadmin`. The platform creates and removes these RoleBindings itself (they carry the `rbac.deckhouse.io/automated: "true"` label), one per ClusterRoleBinding of the role.
+The holder of a system or subsystem role automatically gets a RoleBinding to a namespace role in every system namespace in which the modules of the role's subsystem run (a `d8:system:*` role covers the namespaces of all Deckhouse Platform modules): the `viewer` and `manager` levels get `d8:namespace:viewer`, the `superadmin` level gets `d8:namespace:superadmin`. The platform creates and removes these RoleBindings itself (they carry the `rbac.deckhouse.io/automated: "true"` label), one per ClusterRoleBinding of the role.
 
 The namespaces of the modules belong to the platform. They hold ServiceAccounts with cluster-wide rights (the [Deckhouse controller](../../../../glossary.html#deckhouse-controller) among them) and the credentials of the modules, so any write there, and any read of a Secret there, is in effect the right to act as those ServiceAccounts anywhere in the cluster. This is why a `manager` configures its subsystem through ModuleConfig objects and the cluster-wide resources of the modules, and in the module namespaces only views objects, logs, metrics, and events. A `manager` cannot read Secrets, run `kubectl exec`, `attach`, or `port-forward`, delete or scale pods, or create anything there. A `superadmin` can do all of that. Grant this level deliberately and to a named subject: it is the emergency path into the platform, and its actions are visible in the audit log. Do not use impersonation of system users (`--as`) as a substitute.
 
@@ -165,7 +165,7 @@ Connecting a DexProvider is measured the same way against the identities the pro
 
 The ClusterAuthorizationRule `spec.accessLevel` field is a [basic model](rbac-current.html) level: `User`, `PrivilegedUser`, `Editor`, `Admin`, `ClusterEditor`, `ClusterAdmin`, `SuperAdmin`. An `iam` subsystem manager and a holder of `d8:system:manager` assign the levels `ClusterEditor` includes: `User`, `PrivilegedUser`, `Editor`, and `ClusterEditor`, but not `Admin`, `ClusterAdmin`, or `SuperAdmin`, and neither the Kubernetes `cluster-admin` ClusterRole.
 
-A ClusterAuthorizationRule that opens the system namespaces counts as a `ClusterAdmin` assignment whatever its `accessLevel`, so these managers cannot write it. Such a rule is a rule with `allowAccessToSystemNamespaces: true`, with `namespaceSelector.matchAny`, with a `namespaceSelector.labelSelector` that does not name its namespaces by the `kubernetes.io/metadata.name` label, a rule for a subject that another rule already lets into them (the rules of a subject add up), or any rule while multitenancy mode is disabled. Without multitenancy mode, as in DP Open/CE, these managers therefore cannot write ClusterAuthorizationRule objects at all.
+A ClusterAuthorizationRule that opens the system namespaces counts as a `ClusterAdmin` assignment whatever its `accessLevel`, so these managers cannot write it. Such a rule is a rule with `allowAccessToSystemNamespaces: true`, with `namespaceSelector.matchAny`, with a `namespaceSelector.labelSelector` that does not name its namespaces by the `kubernetes.io/metadata.name` label, a rule for a subject that another rule already lets into them (the rules of a subject add up), or any rule while multitenancy mode is disabled. Without multitenancy mode, as in Deckhouse Platform Open/CE, these managers therefore cannot write ClusterAuthorizationRule objects at all.
 
 The rules of a request add up: those of its user, of every group in its token, and of its ServiceAccount. A rule therefore also opens the system namespaces when another rule already lets in one of the requests it applies to:
 
@@ -221,7 +221,7 @@ The `d8:dict` role is independent of the `multitenancy-manager` cluster-wide res
 
 ## Role model subsystems
 
-Each DP module belongs to a specific [subsystem](../../../../glossary.html#subsystem). For each subsystem, there is a set of roles with different levels of access. Roles are updated automatically when the module is enabled or disabled.
+Each Deckhouse Platform module belongs to a specific [subsystem](../../../../glossary.html#subsystem). For each subsystem, there is a set of roles with different levels of access. Roles are updated automatically when the module is enabled or disabled.
 
 The subsystems of the platform are `iam`, `security`, `cluster`, `delivery`, `network`, `storage`, `observability`, and `managed-services`.
 
@@ -233,7 +233,7 @@ For example, for the `network` subsystem, there are the following subsystem role
 
 The scope of a role depends on which subsystem it belongs to:
 
-- The scope of the `d8:system:*` roles is the namespaces of all enabled DP modules, that is, the namespaces that their capabilities name in the `rbac.deckhouse.io/namespace` label.
+- The scope of the `d8:system:*` roles is the namespaces of all enabled Deckhouse Platform modules, that is, the namespaces that their capabilities name in the `rbac.deckhouse.io/namespace` label.
 - The scope of subsystem roles includes the namespaces in which the subsystem's modules operate (see the subsystem composition table below), as well as all cluster-wide objects of the subsystem's modules.
 
 [Role model](../../../../glossary.html#rbac) subsystems composition table.
@@ -246,7 +246,7 @@ No built-in role contains a list of permissions directly. Permissions are descri
 
 This design has two practical consequences:
 
-- DP modules extend the roles automatically: when a module is enabled, its capabilities are added to the corresponding built-in roles; when it is disabled, they are removed. The permission list of a role always matches the set of enabled modules.
+- Deckhouse Platform modules extend the roles automatically: when a module is enabled, its capabilities are added to the corresponding built-in roles; when it is disabled, they are removed. The permission list of a role always matches the set of enabled modules.
 - You can assemble your own roles from ready-made capabilities without writing RBAC rules by hand, as shown below.
 
 The names of built-in roles and capabilities start with the `d8:` prefix. This prefix is reserved: you cannot create your own ClusterRole with a `d8:*` name — the only exception is the `d8:custom:*` prefix, which is dedicated to user-defined roles and capabilities.
@@ -333,7 +333,7 @@ This way, your role will combine the permissions of the `cluster` subsystem, `ne
 
 Specifics of using custom roles:
 
-- Custom roles and capabilities must be named with the `d8:custom:` prefix (all other names with the `d8:` prefix are reserved for DP built-in objects). The name must agree with the declared scope: a subsystem role is `d8:custom:<subsystem>:<name>` (the segment is the subsystem itself, as in the example above), a namespace or [project](../../../../glossary.html#project) role is `d8:custom:namespace:<name>` or `d8:custom:project:<name>`, and a capability is `d8:custom:<scope>-capability:<name>`. A name that disagrees with the `rbac.deckhouse.io/scope` label is rejected.
+- Custom roles and capabilities must be named with the `d8:custom:` prefix (all other names with the `d8:` prefix are reserved for Deckhouse Platform built-in objects). The name must agree with the declared scope: a subsystem role is `d8:custom:<subsystem>:<name>` (the segment is the subsystem itself, as in the example above), a namespace or [project](../../../../glossary.html#project) role is `d8:custom:namespace:<name>` or `d8:custom:project:<name>`, and a capability is `d8:custom:<scope>-capability:<name>`. A name that disagrees with the `rbac.deckhouse.io/scope` label is rejected.
 - RoleBindings with a namespace role (`d8:namespace:<level>`) will be created in the namespaces of the aggregated subsystems' modules; the level is specified by the `rbac.deckhouse.io/use-role` label, `viewer` at most for a custom role. Without the label, no such RoleBinding is created.
 - A custom role cannot be aggregated into `d8:system:<level>`, because only a custom capability may carry the `rbac.deckhouse.io/aggregate-to-system-as` label. To give the role to the holders of `d8:system:manager`, bind it to them with a ClusterRoleBinding.
 
@@ -580,7 +580,7 @@ The role model is protected by a set of checks at the API server level. They req
 - **Only a custom capability may carry an `rbac.deckhouse.io/aggregate-to-<scope>-as` label of a platform scope.**
 - **The `rbac.deckhouse.io/delegatable: "true"` label is accepted only on a role that aggregates only namespace and project capabilities.**
 - **Custom roles cannot contain direct RBAC rules** — they may only aggregate capabilities.
-- **The `rbac.deckhouse.io/kind: role` and `rbac.deckhouse.io/kind: capability` labels are reserved for DP built-in objects.** A ClusterRole with one of these labels is rejected. For your own objects, use `custom-role` and `custom-capability`.
+- **The `rbac.deckhouse.io/kind: role` and `rbac.deckhouse.io/kind: capability` labels are reserved for Deckhouse Platform built-in objects.** A ClusterRole with one of these labels is rejected. For your own objects, use `custom-role` and `custom-capability`.
 
 ## Display names of roles
 
@@ -673,7 +673,7 @@ Approximate level mapping:
 An example for `ClusterAdmin` (the `k8s-admins` group):
 
 ```yaml
-# Platform: DP module configuration, cluster-wide resources, viewing the namespaces of DP modules.
+# Platform: Deckhouse Platform module configuration, cluster-wide resources, viewing the namespaces of Deckhouse Platform modules.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
@@ -704,7 +704,7 @@ spec:
 For `SuperAdmin`, replace the roles with `d8:system:superadmin` and `d8:project:superadmin`.
 
 {% alert level="info" %}
-Every [user namespace](../../../../glossary.html#user-namespace) is a [project](../../../../glossary.html#project): a namespace created directly [becomes a project automatically](/modules/multitenancy-manager/#automatic-project-creation-for-namespaces). Therefore, the "system role + ClusterProjectRoleBinding" pair covers both the platform and all user namespaces. The pair does not cover the `default` namespace: it is a [system namespace](../../../../glossary.html#system-namespace) that belongs to the virtual project `default`, ClusterProjectRoleBinding does not extend to virtual projects, and no DP module runs in it.
+Every [user namespace](../../../../glossary.html#user-namespace) is a [project](../../../../glossary.html#project): a namespace created directly [becomes a project automatically](/modules/multitenancy-manager/#automatic-project-creation-for-namespaces). Therefore, the "system role + ClusterProjectRoleBinding" pair covers both the platform and all user namespaces. The pair does not cover the `default` namespace: it is a [system namespace](../../../../glossary.html#system-namespace) that belongs to the virtual project `default`, ClusterProjectRoleBinding does not extend to virtual projects, and no Deckhouse Platform module runs in it.
 
 You cannot create a custom "all permissions" role (`apiGroups: ["*"], resources: ["*"], verbs: ["*"]`) — it is rejected by the [built-in protection mechanisms](#built-in-protection-mechanisms-of-the-role-model). If you need unrestricted access outside the platform [role model](../../../../glossary.html#rbac), use a ClusterRoleBinding to the built-in Kubernetes `cluster-admin` role — only someone who already has such permissions can assign it.
 {% endalert %}

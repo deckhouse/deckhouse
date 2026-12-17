@@ -1,12 +1,12 @@
 ---
-title: Обновление DP в закрытом окружении
+title: Обновление Deckhouse Platform в закрытом окружении
 permalink: ru/guides/airgapped-update.html
 description: Руководство по обновлению Deckhouse Platform в закрытом окружении.
 lang: ru
 ---
 
 {% alert level="info" %}
-В руководстве рассматривается DP Enterprise Edition, но механизмы аналогичны и для [других редакций](../reference/revision-comparison.html).
+В руководстве рассматривается Deckhouse Platform Enterprise Edition, но механизмы аналогичны и для [других редакций](../reference/revision-comparison.html).
 
 Для выполнения приведённых в руководстве команд потребуется аутентификация в хранилище образов контейнеров `registry.deckhouse.ru`. Для аутентификации используйте `license-token` в качестве имени и ваш [лицензионный ключ](../glossary.html#license-key) в качестве пароля.
 
@@ -15,7 +15,7 @@ lang: ru
 
 ## Механика обновления платформы с помощью релизных каналов
 
-Обновления Deckhouse Platform (DP) основаны [на каналах обновлений](../architecture/updating.html#каналы-обновлений). [Канал обновлений](../glossary.html#release-channel), заданный для установленной у вас копии DP, можно посмотреть [в ModuleConfig `deckhouse`](/modules/deckhouse/configuration.html), выполнив команду:
+Обновления Deckhouse Platform основаны [на каналах обновлений](../architecture/updating.html#каналы-обновлений). [Канал обновлений](../glossary.html#release-channel), заданный для установленной у вас копии Deckhouse Platform, можно посмотреть [в ModuleConfig `deckhouse`](/modules/deckhouse/configuration.html), выполнив команду:
 
 ```bash
 d8 k get mc deckhouse -o jsonpath='{.spec.settings.releaseChannel}'
@@ -27,9 +27,9 @@ d8 k get mc deckhouse -o jsonpath='{.spec.settings.releaseChannel}'
 Stable
 ```
 
-Технически обновление DP выглядит следующим образом: в хранилище образов находится образ с именем `release-channel` и тегом по названию канала обновлений, который указывает на образ уже конкретной версии DP (при выпуске новой версии этот образ заменяется на новый).
+Технически обновление Deckhouse Platform выглядит следующим образом: в хранилище образов находится образ с именем `release-channel` и тегом по названию канала обновлений, который указывает на образ уже конкретной версии Deckhouse Platform (при выпуске новой версии этот образ заменяется на новый).
 
-Пример ниже показывает содержимое образа DP Enterprise Edition с каналом обновлений Alpha.
+Пример ниже показывает содержимое образа Deckhouse Platform Enterprise Edition с каналом обновлений Alpha.
 
 Выполните следующую команду:
 
@@ -112,16 +112,16 @@ version.json
   }
   ```
 
-При изменении значения в поле версии (`version`) в файле `version.json` в хранилище образов DP в кластере применяет новый релиз: создаётся `deckhouserelease` и начинается процесс обновления.
+При изменении значения в поле версии (`version`) в файле `version.json` в хранилище образов Deckhouse Platform в кластере применяет новый релиз: создаётся `deckhouserelease` и начинается процесс обновления.
 
 {% alert level="info" %}
 Если для модуля `deckhouse` задан ручной [режим обновления](../glossary.html#update-mode) (поле [`settings.update.mode`](/modules/deckhouse/configuration.html#parameters-update-mode)), обновление версии требуется подтвердить вручную.
 {% endalert %}
 
-При разрыве [минорных версий](../glossary.html#minor-version) между версией в кластере и версией в образе `release-channel` DP автоматически попробует восстановить промежуточные `deckhouserelease` для выполнения последовательного обновления.
+При разрыве [минорных версий](../glossary.html#minor-version) между версией в кластере и версией в образе `release-channel` Deckhouse Platform автоматически попробует восстановить промежуточные `deckhouserelease` для выполнения последовательного обновления.
 
 {% alert level="warning" %}
-Обратите внимание, что DP нельзя обновлять непоследовательно, пропуская минорные релизы (это не относится к патч-релизам). В минорных релизах зачастую присутствуют миграции, которые должны применяться последовательно. Эти миграции время от времени удаляются. Пропуск минорных релизов может привести к следующим последствиям:
+Обратите внимание, что Deckhouse Platform нельзя обновлять непоследовательно, пропуская минорные релизы (это не относится к патч-релизам). В минорных релизах зачастую присутствуют миграции, которые должны применяться последовательно. Эти миграции время от времени удаляются. Пропуск минорных релизов может привести к следующим последствиям:
 
 - образование «мусора»;
 - некорректная работа кластера из-за невыполненных миграций.
@@ -131,7 +131,7 @@ version.json
 
 [Модули из источника](../glossary.html#module-from-source) имеют схожую механику обновления, но их релизный цикл отвязан от релизов платформы и полностью самостоятелен.
 
-В кластере есть ресурсы [ModuleSource](../reference/api/cr.html#modulesource), которые отслеживаются DP, и на основе которых обнаруживается список доступных модулей.
+В кластере есть ресурсы [ModuleSource](../reference/api/cr.html#modulesource), которые отслеживаются Deckhouse Platform, и на основе которых обнаруживается список доступных модулей.
 
 Чтобы посмотреть, из какого репозитория будут устанавливаться модули, используйте команду:
 
@@ -186,7 +186,7 @@ changelog.yaml
 version.json
 ```
 
-Образ модуля, аналогично образу самой платформы DP, содержит файлы `changelog.yaml` и `version.json`.
+Образ модуля, аналогично образу самой платформы Deckhouse Platform, содержит файлы `changelog.yaml` и `version.json`.
 
 Для просмотра содержимого файла `version.json` используйте команду:
 
@@ -202,7 +202,7 @@ crane export registry.deckhouse.ru/deckhouse/ee/modules/console/release:alpha | 
 }
 ```
 
-В поле `version` содержится версия модуля. При её изменении DP применяет новый релиз (создаётся `modulerelease` и начинается процесс обновления).
+В поле `version` содержится версия модуля. При её изменении Deckhouse Platform применяет новый релиз (создаётся `modulerelease` и начинается процесс обновления).
 
 {% alert level="warning" %}
 Обратите внимание, что модули нельзя обновлять непоследовательно, пропуская через минорные релизы (это не относится к патч-релизам). В минорных релизах зачастую присутствуют миграции, которые должны применяться последовательно. Эти миграции время от времени удаляются. Пропуск минорных релизов может привести к следующим последствиям:
@@ -211,19 +211,19 @@ crane export registry.deckhouse.ru/deckhouse/ee/modules/console/release:alpha | 
 - некорректная работа кластера из-за невыполненных миграций.
 {% endalert %}
 
-При отсутствии необходимых [минорных версий](../glossary.html#minor-version) DP выведет ошибку вида `minor version is greater than deployed $version by one`.
+При отсутствии необходимых [минорных версий](../glossary.html#minor-version) Deckhouse Platform выведет ошибку вида `minor version is greater than deployed $version by one`.
 
-При разрыве минорных версий между версией в кластере и версией в образе `release` DP автоматически попробует восстановить промежуточные `modulerelease` для выполнения последовательного обновления.
+При разрыве минорных версий между версией в кластере и версией в образе `release` Deckhouse Platform автоматически попробует восстановить промежуточные `modulerelease` для выполнения последовательного обновления.
 
 ## Механика обновления баз данных сканера уязвимостей
 
 {% alert level="warning" %}
-Доступно в DP EE, DP Ultimate, DP CSE Lite, DP CSE Pro, DP Certified Pro и DP Certified Core.
+Доступно в Deckhouse Platform EE, Ultimate, CSE Lite, CSE Pro,  Certified Pro, Certified Core.
 {% endalert %}
 
 [Базы уязвимостей](../glossary.html#vulnerability-database) обновляются раз в 6 часов. Модуль `operator-trivy` в кластере самостоятельно скачивает их из хранилища образов контейнеров один раз за этот промежуток.
 
-Образы баз уязвимостей на примере [DP EE](/modules/operator-trivy/) имеют постоянные имена и теги и находятся по путям:
+Образы баз уязвимостей на примере [Deckhouse Platform EE](/modules/operator-trivy/) имеют постоянные имена и теги и находятся по путям:
 
 ```text
 registry.deckhouse.ru/deckhouse/ee/security/trivy-db:2
@@ -240,13 +240,13 @@ d8 mirror pull --source='registry.deckhouse.ru/deckhouse/ee' --license='<LICENSE
 
 Здесь:
 
-* `<LICENSE_TOKEN>` — [лицензионный ключ](../glossary.html#license-key) DP;
+* `<LICENSE_TOKEN>` — [лицензионный ключ](../glossary.html#license-key) Deckhouse Platform;
 * `<PRIVATE_REGISTRY_HOSTNAME>` — адрес приватного хранилища образов контейнеров;
 * `<REGISTRY_LOGIN>` и `<REGISTRY_PASSWORD>` — учётные данные для доступа к приватному хранилищу образов контейнеров.
 
 ## Пример сценария обновления платформы, модулей и баз данных уязвимостей
 
-Чтобы выполнить в [закрытом окружении](../glossary.html#private-environment) обновление DP, используемых модулей и баз данных уязвимостей до актуальных версий, скачайте последние патч-релизы всех минорных версий платформы и указанных модулей и загрузите их в ваше хранилище образов.
+Чтобы выполнить в [закрытом окружении](../glossary.html#private-environment) обновление Deckhouse Platform, используемых модулей и баз данных уязвимостей до актуальных версий, скачайте последние патч-релизы всех минорных версий платформы и указанных модулей и загрузите их в ваше хранилище образов.
 
 {% alert level="warning" %}
 Если [кластер с одним master-узлом](../glossary.html#single-master) изолирован, при обновлении Deckhouse Platform до нового релиза, который меняет образы самого [внутрикластерного кеша](../glossary.html#in-cluster-cache), перезапускается единственная реплика кеша. Пока она перезапускается, узлы не могут загружать образы из кеша, поэтому запуск подов может задержаться.
@@ -256,11 +256,11 @@ d8 mirror pull --source='registry.deckhouse.ru/deckhouse/ee' --license='<LICENSE
 
 Если сработал алерт `D8RegistryStorageUpdateBlocked`, проверьте его причину в разделе [«Как обновляется кеш»](/modules/registry/latest/faq.html#как-обновляется-кеш) FAQ модуля `registry`.
 
-Если запустить конструкцию `d8 mirror pull --source='registry.deckhouse.ru/deckhouse/ee' --license='<LICENSE_TOKEN>' $(pwd)/d8-bundle` для скачивания всех образов, находящихся на релизных каналах, и всех модулей (которых уже более 30 для DP EE), то в результате получится объёмный `d8-bundle` (на момент написания руководства объём директории `d8-bundle` составил более 50 ГБ).
+Если запустить конструкцию `d8 mirror pull --source='registry.deckhouse.ru/deckhouse/ee' --license='<LICENSE_TOKEN>' $(pwd)/d8-bundle` для скачивания всех образов, находящихся на релизных каналах, и всех модулей (которых уже более 30 для Deckhouse Platform EE), то в результате получится объёмный `d8-bundle` (на момент написания руководства объём директории `d8-bundle` составил более 50 ГБ).
 
 Чтобы этого не происходило, выкачивать следует только соответствующие вашей версии образы по следующей инструкции:
 
-1. Получите версию DP в кластере с помощью команды:
+1. Получите версию Deckhouse Platform в кластере с помощью команды:
 
    ```bash
    d8 k -n d8-system get deployment deckhouse -o json | jq -r '.metadata.annotations | {"core.deckhouse.io/edition","core.deckhouse.io/version"}'
@@ -366,8 +366,8 @@ Sep 16 12:56:27.087 INFO  ║║ [1 / 1] Pulling registry.deckhouse.ru/deckhouse
 
 ## Особенности при работе с сертифицированной редакцией платформы
 
-При обновлении DP CSE учитывайте следующие особенности:
+При обновлении Deckhouse Platform CSE учитывайте следующие особенности:
 
-* Адрес хранилища образов для DP CSE: `registry-cse.deckhouse.ru/deckhouse/cse`.
-* Начиная с DP CSE 1.73, платформа поддерживает канал обновлений LTS. После загрузки образов в [локальное хранилище](../glossary.html#local-storage) образов обновление выполняется согласно настройкам [в блоке `spec.settings.update`](/modules/deckhouse/configuration.html#parameters-update) в ModuleConfig `deckhouse`.
-* При обновлении с версии, предшествующей DP CSE 1.73, канал обновлений не используется. Выполните обновление, следуя [«Руководству по обновлению DP CSE»](https://deckhouse.ru/products/kubernetes-platform/documentation/v1.73-cse/update.html).
+* Адрес хранилища образов для Deckhouse Platform CSE: `registry-cse.deckhouse.ru/deckhouse/cse`.
+* Начиная с Deckhouse Platform CSE 1.73, платформа поддерживает канал обновлений LTS. После загрузки образов в [локальное хранилище](../glossary.html#local-storage) образов обновление выполняется согласно настройкам [в блоке `spec.settings.update`](/modules/deckhouse/configuration.html#parameters-update) в ModuleConfig `deckhouse`.
+* При обновлении с версии, предшествующей Deckhouse Platform CSE 1.73, канал обновлений не используется. Выполните обновление, следуя [«Руководству по обновлению Deckhouse Platform CSE»](https://deckhouse.ru/products/kubernetes-platform/documentation/v1.73-cse/update.html).

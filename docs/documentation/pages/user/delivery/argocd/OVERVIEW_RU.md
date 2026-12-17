@@ -11,13 +11,13 @@ relatedLinks:
     url: "https://argocd-operator.readthedocs.io"
 ---
 
-В этом разделе описано, как организовать доставку приложений с помощью Argo CD в Deckhouse Platform (DP).
+В этом разделе описано, как организовать доставку приложений с помощью Argo CD в Deckhouse Platform.
 
 Argo CD позволяет описывать приложения декларативно и синхронизировать их состояние с содержимым Git-репозитория.
 Пользователь задаёт источник манифестов, целевой кластер, неймспейс и параметры синхронизации,
 после чего Argo CD развёртывает приложение и поддерживает его в целевом состоянии.
 
-В DP экземпляры Argo CD разворачиваются с помощью модуля [operator-argo](/modules/operator-argo/).
+В Deckhouse Platform экземпляры Argo CD разворачиваются с помощью модуля [operator-argo](/modules/operator-argo/).
 Работа с Argo CD обычно включает:
 
 - создание или использование существующего объекта [AppProject](/modules/operator-argo/cr.html#appproject);

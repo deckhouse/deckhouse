@@ -459,8 +459,8 @@ features:
     en: This feature is available in Enterprise Edition only.
     ru: Доступно только в Enterprise Edition.
   requiresSeparateLicense:
-    en: Licensed separately, not included in the DP license cost.
-    ru: Лицензируется на отдельных условиях, не включён в стоимость лицензии DP. Подробнее — <a href="https://deckhouse.ru/products/kubernetes-platform/features/">на странице «Условия и цены»</a>.
+    en: Licensed separately, not included in the Deckhouse Platform license cost.
+    ru: Лицензируется на отдельных условиях, не включён в стоимость лицензии Deckhouse Platform. Подробнее — <a href="https://deckhouse.ru/products/kubernetes-platform/features/">на странице «Условия и цены»</a>.
   requiresSeparateLicenseObservability:
-    en: Licensed separately, not included in the DP license cost.
-    ru: Лицензируется на отдельных условиях, не включён в стоимость лицензии DP. Подробнее — <a href="https://deckhouse.ru/products/observability-platform/">на странице продукта</a>.
+    en: Licensed separately, not included in the Deckhouse Platform license cost.
+    ru: Лицензируется на отдельных условиях, не включён в стоимость лицензии Deckhouse Platform. Подробнее — <a href="https://deckhouse.ru/products/observability-platform/">на странице продукта</a>.

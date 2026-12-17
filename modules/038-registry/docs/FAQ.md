@@ -5,16 +5,16 @@ description: "Frequently asked questions about the Deckhouse Platform registry m
 
 ## How does the migration to the registry module work?
 
-There are two ways a Deckhouse Platform (DP) cluster's image pull path can be managed:
+There are two ways a Deckhouse Platform cluster's image pull path can be managed:
 
-- **the v1 implementation** (DP up to and including 1.77) — the `registry` section of the
+- **the v1 implementation** (Deckhouse Platform up to and including 1.77) — the `registry` section of the
   [`deckhouse` ModuleConfig](/modules/deckhouse/configuration.html#parameters-registry), with the
   modes `Unmanaged`, `Direct`, `Proxy`, and `Local`;
 - **the current implementation** — this module, configured through the `registry` ModuleConfig.
 
 The migration is the handover of the pull path from the v1 implementation to the module.
 It is not started by hand and has no command of its own: the module takes over automatically
-after the cluster is upgraded to DP 1.78. The only condition is that by then
+after the cluster is upgraded to Deckhouse Platform 1.78. The only condition is that by then
 the v1 implementation must have released the pull path. Both implementations configure
 the same thing on every node — which registry the container runtime pulls from and with which
 credentials — so they never manage a cluster at the same time.
@@ -39,14 +39,14 @@ migration: the handover happens on its own.
 | `Local` | [Follow the procedure for air-gapped clusters](#how-do-i-migrate-an-air-gapped-cluster-from-local-mode) | Before the upgrade |
 
 {% alert level="danger" %}
-Prepare the cluster **before** the upgrade: upgrading to DP 1.78 is blocked
+Prepare the cluster **before** the upgrade: upgrading to Deckhouse Platform 1.78 is blocked
 while the cluster is running in `Proxy` or `Local` mode, or in `Direct` mode without a
-configured `registry` ModuleConfig. DP 1.78 contains neither the components of the
+configured `registry` ModuleConfig. Deckhouse Platform 1.78 contains neither the components of the
 v1 implementation nor the code that switches its modes, so all preparation happens on
-DP 1.77.
+Deckhouse Platform 1.77.
 {% endalert %}
 
-`Direct` mode needs no mode switch. The module's settings are deliberately accepted already in DP
+`Direct` mode needs no mode switch. The module's settings are deliberately accepted already in Deckhouse Platform
 1.77: written before the upgrade, they are stored without effect and take effect on the
 module's first reconciliation after it.
 
@@ -55,7 +55,7 @@ On nodes with containerd v1, a migration from or through `Unmanaged` restarts co
 
 The cluster records which implementation is actually running (see
 [the next question](#which-implementation-is-my-cluster-running)). While the handover is
-impossible, the upgrade to DP 1.78 is blocked, and the error message says
+impossible, the upgrade to Deckhouse Platform 1.78 is blocked, and the error message says
 what to do.
 
 ## Which implementation is my cluster running?
@@ -77,7 +77,7 @@ waiting for:
 d8 k -n d8-system get secret registry-state -o jsonpath='{.data.state}' | base64 -d | head
 ```
 
-On DP 1.78 the update deletes the `registry-state` secret. The mode is then still shown by the
+On Deckhouse Platform 1.78 the update deletes the `registry-state` secret. The mode is then still shown by the
 node configuration the v1 implementation left in the `registry-bashible-config` secret. This
 command prints only the mode and the proxy endpoints, without credentials:
 
@@ -88,7 +88,7 @@ d8 k -n d8-system get secret registry-bashible-config -o jsonpath='{.data.config
 
 An `agent:` line in the output, or the `registry.deckhouse.io/installer-config-sha256`
 annotation on the secret, means the configuration was written by the current implementation
-or by the installer of DP 1.78 or later, not by the v1 implementation. The annotation counts
+or by the installer of Deckhouse Platform 1.78 or later, not by the v1 implementation. The annotation counts
 only while the configuration is unchanged since the installer wrote it.
 
 ## How do I migrate from Unmanaged mode?
@@ -103,7 +103,7 @@ nothing to prepare: the handover happens on its own.
    d8 k -n d8-system get secret registry-state -o jsonpath='{.data.state}' | base64 -d | head
    ```
 
-1. Upgrade the cluster to DP 1.78 (or, if it is already on it, just wait
+1. Upgrade the cluster to Deckhouse Platform 1.78 (or, if it is already on it, just wait
    for the next reconciliation). The module takes over automatically, and the pull source does
    not change: the module's default mode is also `Unmanaged`, so the cluster keeps pulling from
    the same registry as before. On containerd v1 nodes, however, the takeover restarts containerd
@@ -177,7 +177,7 @@ handover of that address: no switch through `Unmanaged` is needed, and no compon
              license: <LICENSE_KEY>
    ```
 
-   DP 1.77 stores these settings without acting on them, so nothing changes in the
+   Deckhouse Platform 1.77 stores these settings without acting on them, so nothing changes in the
    cluster until the upgrade.
 
 1. Upgrade the cluster. The handover happens on the module's next reconciliation, and pulls
@@ -236,7 +236,7 @@ external one. The standard procedure does not apply here: it goes through `Unman
 every node pulls directly from an external registry — and this cluster has none.
 
 The way through is to give the cluster an external registry temporarily: run it in the same
-cluster, but outside the DP namespaces; switch the cluster to it; upgrade; let the
+cluster, but outside the Deckhouse Platform namespaces; switch the cluster to it; upgrade; let the
 module's storage fill up; then remove it. The procedure has been verified end to end on a test
 cluster.
 
@@ -266,11 +266,11 @@ ran and the one the new cluster runs, which is where the peak size comes from.
 
 ### Procedure
 
-Steps 1–4 are performed before the upgrade, on DP 1.77, which still contains the v1
+Steps 1–4 are performed before the upgrade, on Deckhouse Platform 1.77, which still contains the v1
 implementation.
 
 1. Run a temporary OCI registry in a namespace of your own. Any registry implementation will
-   do, but it must serve TLS with a certificate the cluster can verify. DP must not
+   do, but it must serve TLS with a certificate the cluster can verify. Deckhouse Platform must not
    manage it: whatever happens to the module's own objects, the temporary registry must keep
    working.
 
@@ -290,7 +290,7 @@ implementation.
    runtime on a node does not resolve cluster DNS.
 
 1. Load the image set into the temporary registry: run `d8 mirror pull` on a machine with
-   access to the DP registry, then `d8 mirror push` into the temporary one. This is the
+   access to the Deckhouse Platform registry, then `d8 mirror push` into the temporary one. This is the
    copy the disk budget above accounts for.
 
 1. Point the v1 implementation at the temporary registry and switch it to `Unmanaged`:
@@ -307,7 +307,7 @@ implementation.
    d8 k -n d8-system get secret registry-state -o jsonpath='{.data.state}' | base64 -d | head
    ```
 
-1. Upgrade the cluster to DP 1.78. The handover happens on the module's
+1. Upgrade the cluster to Deckhouse Platform 1.78. The handover happens on the module's
    next reconciliation; the cluster keeps pulling from the temporary registry throughout. On
    containerd v1 nodes the takeover restarts containerd node by node, and enabling
    `mode: Managed` in the next step restarts it again (see
@@ -392,13 +392,13 @@ images. Most of them report a state where everything works, but not the way the 
 a state that is easy to miss otherwise.
 
 `D8RegistryMigrationPending`
-: The module has not taken over from the v1 implementation, used up to and including DP 1.77,
+: The module has not taken over from the v1 implementation, used up to and including Deckhouse Platform 1.77,
   and the alert's reason says why. If the reason names the `Direct` mode, configure the module as
   described in [migrating from Direct mode](#how-do-i-migrate-from-direct-mode): the module then
   takes over on its own. Any other reason (the `Proxy` or `Local` mode, a transition, no recorded
   mode, or a state that cannot be read) means a state that is not supported. A cluster gets there
   only through an update that bypassed the `registryImplementation` release requirement: a forced
-  release, an edited image, or a jump from a release older than DP 1.77.1. DP 1.78 does not
+  release, an edited image, or a jump from a release older than Deckhouse Platform 1.77.1. Deckhouse Platform 1.78 does not
   deploy the v1 implementation, and the update removed the components that managed its node
   services on the masters, so those services were stopped or keep running with nothing to manage
   them. Images already on a node keep working; pulling any other image may fail. Do not change
@@ -457,7 +457,7 @@ a state that is easy to miss otherwise.
 : A change to the primary upstream was rejected, and the cluster keeps using the last working
   one. The `outcome` label tells the problems apart: `unreachable` — network or the registry
   itself; `auth` — usually an expired license key; `sentinel` — the registry responded and
-  accepted the credentials, but does not contain the DP images (usually a wrong
+  accepted the credentials, but does not contain the Deckhouse Platform images (usually a wrong
   repository path). On the first switch to `mode: Managed` there is no previous upstream:
   image references stay on the registry the cluster was installed with until the check passes.
 
@@ -568,7 +568,7 @@ Garbage collection, which every storage replica runs on its own store. The modul
 schedule, once the cache holds a new image set, and when the store refuses writes; it can also be
 started by hand.
 
-It is the only mechanism that removes anything from the store. Every DP release adds new
+It is the only mechanism that removes anything from the store. Every Deckhouse Platform release adds new
 images, so without collection the store of a long-lived cluster eventually fills up and stops
 accepting writes — and an air-gapped cluster with a full store cannot be updated.
 
@@ -1038,7 +1038,7 @@ d8 mirror pull --source='registry.deckhouse.io/deckhouse/<EDITION>' --license='<
   --no-platform --include-module='<MODULE>@<VERSION>' ./d8-bundle
 ```
 
-The [Updating DP in air-gapped environment](/products/kubernetes-platform/documentation/v1/guides/airgapped-update.html)
+The [Updating Deckhouse Platform in air-gapped environment](/products/kubernetes-platform/documentation/v1/guides/airgapped-update.html)
 guide explains how to make the bundle smaller and how to build the list of modules.
 
 Move the bundle to the machine you will run `d8 mirror push` from. Make sure the cache's store has
@@ -1513,14 +1513,14 @@ Push to the platform's path, `<publication endpoint>/system/deckhouse`, as in th
 
 ## The v1 implementation
 
-The information below applies to a cluster still running the v1 implementation of the module (DP up to and including 1.77), configured through the
+The information below applies to a cluster still running the v1 implementation of the module (Deckhouse Platform up to and including 1.77), configured through the
 `deckhouse` ModuleConfig.
 
 ### How to Migrate to the registry module?
 
 This procedure moves a cluster from the deprecated format (without the `registry` module) to the
 v1 implementation. It is not a step of the migration to the current implementation: a cluster in
-the deprecated format needs no preparation for the upgrade to DP 1.78. See
+the deprecated format needs no preparation for the upgrade to Deckhouse Platform 1.78. See
 [how the migration works](#how-does-the-migration-to-the-registry-module-work).
 
 During the migration, Containerd v1 will switch to the new registry configuration format.

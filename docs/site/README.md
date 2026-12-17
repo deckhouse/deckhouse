@@ -38,7 +38,7 @@ To start the documentation site follow these steps:
 
    If you want to work with uncommitted files, use `make dev` instead of `make up`.
 
-1. Open the DP documentation in your browser at <http://localhost/products/kubernetes-platform/documentation/v1/>.
+1. Open the Deckhouse Platform documentation in your browser at <http://localhost/products/kubernetes-platform/documentation/v1/>.
 
 #### Stopping the documentation site
 
@@ -188,9 +188,9 @@ The Deckhouse website consists of the following parts:
   - `/products/kubernetes-platform/documentation/`
 
   The content is generated using Jekyll from the `docs/documentation` directory.
-  Contains documentation for Deckhouse Platform (DP) and built-in modules.
+  Contains documentation for Deckhouse Platform and built-in modules.
 
-- **Documentation for DP modules**. Includes the following sections:
+- **Documentation for Deckhouse Platform modules**. Includes the following sections:
 
   - `/modules/`
 
@@ -686,7 +686,7 @@ Additional behavior:
 
 ## Glossary
 
-The glossary is a single page of the DP documentation (`/products/kubernetes-platform/documentation/v1/glossary.html`) with one section per term. Any documentation page can link to a term; the link gets a tooltip with the short definition, and a click leads to the term on the glossary page. The same mechanism works for the DP documentation, embedded modules and external modules (Hugo), because all of them share `docs/site/_includes/head-site.html`.
+The glossary is a single page of the Deckhouse Platform documentation (`/products/kubernetes-platform/documentation/v1/glossary.html`) with one section per term. Any documentation page can link to a term; the link gets a tooltip with the short definition, and a click leads to the term on the glossary page. The same mechanism works for the Deckhouse Platform documentation, embedded modules and external modules (Hugo), because all of them share `docs/site/_includes/head-site.html`.
 
 ### Term files
 
@@ -703,7 +703,7 @@ Projects provide isolation and are compatible with Kubernetes [namespaces](gloss
 ```
 
 - `description` is the short definition shown in the tooltip: one or two sentences of inline Markdown. Inline code, emphasis and links are allowed, block elements (lists, headings, code blocks) are not. Links inside it must be `glossary.html#<id>` or a path from the documentation root (the tooltip script resolves them against the glossary page), never a path relative to another page.
-- The body is rendered on the glossary page after the short definition. Link to other terms as `glossary.html#<id>`, to other pages of the DP documentation by their path from the documentation root (`admin/multitenancy.html`).
+- The body is rendered on the glossary page after the short definition. Link to other terms as `glossary.html#<id>`, to other pages of the Deckhouse Platform documentation by their path from the documentation root (`admin/multitenancy.html`).
 - Keep the English and Russian files of a term in the same change.
 
 ### How to link to a term
@@ -712,7 +712,7 @@ Use an ordinary Markdown link to the glossary page with the term id as the ancho
 
 | From | Link |
 | --- | --- |
-| A DP documentation page (`docs/documentation/pages/**`) | relative path to the documentation root, for example `[projects](../../../glossary.html#project)` from `pages/admin/configuration/access/` |
+| A Deckhouse Platform documentation page (`docs/documentation/pages/**`) | relative path to the documentation root, for example `[projects](../../../glossary.html#project)` from `pages/admin/configuration/access/` |
 | An embedded module (`modules/*/docs`, `ee/**/docs`) or an external module | `[projects](/products/kubernetes-platform/documentation/v1/glossary.html#project)` |
 | A CRD or OpenAPI description (`crds/*.yaml`, `openapi/*.yaml`, `doc-ru-*.yaml`) | the same absolute link inside the Markdown of `description` |
 | The body of another term (`_glossary/*.md`) | `[namespace](glossary.html#namespace)` |
@@ -747,7 +747,7 @@ python3 tools/docs/glossary/link_terms.py --context project,edition             
 
 ### Term patterns (`term-patterns.yaml`)
 
-The script cannot find terms by their titles alone: Russian words change their endings («канал обновлений», «каналу обновлений», «каналов обновлений»), some terms have several spellings, and some words mean the DP concept only in part of the documentation. `tools/docs/glossary/term-patterns.yaml` describes, for every term id from `_glossary/`, what to look for and where:
+The script cannot find terms by their titles alone: Russian words change their endings («канал обновлений», «каналу обновлений», «каналов обновлений»), some terms have several spellings, and some words mean the Deckhouse Platform concept only in part of the documentation. `tools/docs/glossary/term-patterns.yaml` describes, for every term id from `_glossary/`, what to look for and where:
 
 ```yaml
 skip:          # terms that exist in the glossary but are too generic to link automatically
@@ -1005,7 +1005,7 @@ The "Expand all" / "Collapse all" buttons are optional and exist only on FAQ pag
 
 The documentation of version `vX.Y` is built from the `release-X.Y` branch on every push, so a merged changelog MR updates the page without manual steps.
 
-To check the page locally, run `make dev` (see [Running the documentation site locally](#running-the-documentation-site-locally)) and open `release-notes.html` in the English and Russian versions of the DP documentation, for example <http://localhost/products/kubernetes-platform/documentation/v1/release-notes.html>.
+To check the page locally, run `make dev` (see [Running the documentation site locally](#running-the-documentation-site-locally)) and open `release-notes.html` in the English and Russian versions of the Deckhouse Platform documentation, for example <http://localhost/products/kubernetes-platform/documentation/v1/release-notes.html>.
 
 ## OpenAPI specifications rendering
 
@@ -1043,7 +1043,7 @@ Each `.md` is made to stand on its own, so it can be read — or split into chun
 
 | Content | Generator | Files |
 | --- | --- | --- |
-| DP documentation and built-in modules | Jekyll, `docs/documentation` | `/products/kubernetes-platform/documentation/v1/{llms.txt,corpus.json}` |
+| Deckhouse Platform documentation and built-in modules | Jekyll, `docs/documentation` | `/products/kubernetes-platform/documentation/v1/{llms.txt,corpus.json}` |
 | Embedded modules library | Jekyll, the `modules-embedded` build of the same sources | `/modules/{embedded-llms.txt,embedded-corpus.json}` |
 | External modules library | Hugo + docs-builder | `/modules/{external-llms.txt,external-corpus.json}` |
 

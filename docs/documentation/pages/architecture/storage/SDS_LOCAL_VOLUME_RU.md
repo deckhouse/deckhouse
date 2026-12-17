@@ -19,7 +19,7 @@ description: Архитектура модуля sds-local-volume в Deckhouse P
 * Поды могут быть запущены в нескольких репликах, однако на схеме все поды изображены в одной реплике.
 {% endalert %}
 
-Архитектура модуля [`sds-local-volume`](/modules/sds-local-volume/) на уровне 2 модели C4 и его взаимодействия с другими компонентами Deckhouse Platform (DP) изображены на следующей диаграмме:
+Архитектура модуля [`sds-local-volume`](/modules/sds-local-volume/) на уровне 2 модели C4 и его взаимодействия с другими компонентами Deckhouse Platform изображены на следующей диаграмме:
 
 ![Архитектура модуля sds-local-volume](../../images/architecture/storage/c4-l2-sds-local-volume.ru.svg)
 
@@ -36,7 +36,7 @@ description: Архитектура модуля sds-local-volume в Deckhouse P
 
 1. **Sds-local-volume-scheduler-extender** — состоит из одного контейнера, представляет собой расширение (extender) для kube-scheduler, реализует специфичную для подов, использующих локальные тома логику размещения. При планировании учитывается свободное место на узлах, используемых для размещения на них локальных томов, а также размер дискового пространства, которое надо зарезервировать под эти тома.
 
-1. **CSI-драйвер (`sds-local-volume`)** — реализация CSI-драйвера для `local.csi.storage.deckhouse.io` provisioner. С типовой архитектурой CSI-драйвера, используемого в DP, можно ознакомиться [в разделе документации архитектуры CSI-драйвера](../storage/csi-drivers/csi-driver.html). CSI-драйвер (`sds-local-volume`) — разработка компании Флант.
+1. **CSI-драйвер (`sds-local-volume`)** — реализация CSI-драйвера для `local.csi.storage.deckhouse.io` provisioner. С типовой архитектурой CSI-драйвера, используемого в Deckhouse Platform, можно ознакомиться [в разделе документации архитектуры CSI-драйвера](../storage/csi-drivers/csi-driver.html). CSI-драйвер (`sds-local-volume`) — разработка компании Флант.
 
 ## Взаимодействия модуля
 

@@ -23,7 +23,7 @@ CNI-плагин `cni-simple-bridge` использовался по умолч�
 * Поды могут быть запущены в нескольких репликах, однако на схеме все поды изображены в одной реплике.
 {% endalert %}
 
-Архитектура модуля [`cni-simple-bridge`](/modules/cni-simple-bridge/) на уровне 2 модели C4 и его взаимодействия с другими компонентами DP изображена на следующей диаграмме:
+Архитектура модуля [`cni-simple-bridge`](/modules/cni-simple-bridge/) на уровне 2 модели C4 и его взаимодействия с другими компонентами Deckhouse Platform изображена на следующей диаграмме:
 
 ![Архитектура модуля cni-simple-bridge](../../images/architecture/network/c4-l2-cni-simple-bridge.ru.svg)
 

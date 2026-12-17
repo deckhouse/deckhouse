@@ -48,7 +48,7 @@ properties:
         Asking for `Unmanaged` on a cluster the module was managing does not take effect instantly: image references all over the cluster name the in-cluster registry, and they move to the upstream one only as each module's release is rendered again. So the module keeps serving its address until nothing names it any more, which normally takes a few minutes. The references move to the `primary.upstream` the module was managing with, which is also written into `d8-system/deckhouse-registry`, but only once the module's check has accepted that upstream and every node pulls from it. Until then they stay on the in-cluster address, and `D8RegistryDrainWaitsForUpstream` tells what the module is waiting for. Meanwhile its components keep running, and `D8RegistryDrainStuck` reports a withdrawal that cannot finish.
       - `Managed` — the module owns the pull path: it configures the container runtime on every node through its node agent, and optionally runs an in-cluster cache.
 
-      There is no choice of implementation. A cluster that has never run the v1 implementation of this module (DP up to and including 1.77) always uses the current one; a cluster that has runs the v1 implementation until it is brought to its `Unmanaged` state, after which the migration completes on its own.
+      There is no choice of implementation. A cluster that has never run the v1 implementation of this module (Deckhouse Platform up to and including 1.77) always uses the current one; a cluster that has runs the v1 implementation until it is brought to its `Unmanaged` state, after which the migration completes on its own.
     x-doc-default: 'Unmanaged'
   primary:
     type: object

@@ -200,7 +200,7 @@ d8 k --server=$KUBE_SERVER --token=$KUBE_TOKEN get ns
 Authentication via username and password through IdP (LDAP, OIDC).
 
 {% alert level="warning" %}
-The password is sent to DP and validated through basic-auth-proxy/Dex.
+The password is sent to Deckhouse Platform and validated through basic-auth-proxy/Dex.
 {% endalert %}
 
 {% alert level="warning" %}
@@ -294,7 +294,7 @@ The pipeline gets a token from its CI system, exchanges it at Dex for a token wi
 Recommended for GitLab CI and GitHub Actions.
 {% endalert %}
 
-DP/Dex receives no password. Dex trusts the CI system as a [TokenExchangeProvider](/modules/user-authn/cr.html#tokenexchangeprovider). It checks the signature, the issuer, the expiry and the audience of the token and the required claims, and names the pipeline in the cluster by a claim of the token.
+Deckhouse Platform/Dex receives no password. Dex trusts the CI system as a [TokenExchangeProvider](/modules/user-authn/cr.html#tokenexchangeprovider). It checks the signature, the issuer, the expiry and the audience of the token and the required claims, and names the pipeline in the cluster by a claim of the token.
 
 ### Prerequisites
 
@@ -325,7 +325,7 @@ The annotation `dexclient.deckhouse.io/allow-access-to-kubernetes` allows the cl
 {% alert level="warning" %}
 This grants cluster-wide access to the Kubernetes API. For this reason, adding the annotation or changing it to `"true"` requires the `create` permission on the `dexclients/allow-access-to-kubernetes` subresource of the `deckhouse.io` API group in the DexClient namespace. In the basic role model, this permission is granted at the `ClusterAdmin` level and above. In the granular model, it is granted by the `d8:subsystem:iam:manager` role and the roles that include it, such as `d8:system:manager`. A namespace-level role that permits creating a DexClient is not enough: the admission policy rejects the request with a message naming the annotation.
 
-The addition of the annotation is restricted regardless of the specified value, including `"false"`. This is required to ensure compatibility with previous DP versions where access has been granted when the annotation was present, regardless of its value.
+The addition of the annotation is restricted regardless of the specified value, including `"false"`. This is required to ensure compatibility with previous Deckhouse Platform versions where access has been granted when the annotation was present, regardless of its value.
 
 This restriction is not applicable to an object, which already has the annotation assigned. Deletion and recreation of DexClient is treated as another addition of the annotation, so a GitOps controller that recreates the object instead of patching it requires the same `create` permission on the `dexclients/allow-access-to-kubernetes` subresource.
 {% endalert %}
@@ -396,7 +396,7 @@ API_HOST=$(d8 k -n d8-user-authn get ingress kubernetes-api -o jsonpath='{.spec.
 
 ### Grant RBAC
 
-DP configures kube-apiserver to validate Dex tokens. The user name is the one TokenExchangeProvider sets in `identity.email` if it is set, and in `identity.username` otherwise; groups are taken from `identity.groups`.
+Deckhouse Platform configures kube-apiserver to validate Dex tokens. The user name is the one TokenExchangeProvider sets in `identity.email` if it is set, and in `identity.username` otherwise; groups are taken from `identity.groups`.
 
 For details on granting permissions, see [Granting permissions to users and service accounts](granting.html).
 

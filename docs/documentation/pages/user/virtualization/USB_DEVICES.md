@@ -6,10 +6,10 @@ search: USB in a VM, USB passthrough, USBDevice, attaching a device
 ---
 
 {% alert level="info" %}
-USB [device passthrough](../../glossary.html#device-passthrough) is available in commercial Deckhouse Platform (DP) [editions](../../glossary.html#edition).
+USB [device passthrough](../../glossary.html#device-passthrough) is available in commercial Deckhouse Platform [editions](../../glossary.html#edition).
 {% endalert %}
 
-DP supports USB device passthrough to virtual machines (VMs) using DRA (Dynamic Resource Allocation). The physical device is connected to a cluster node, and the virtual machine works with it as if the device were plugged into the machine itself.
+Deckhouse Platform supports USB device passthrough to virtual machines (VMs) using DRA (Dynamic Resource Allocation). The physical device is connected to a cluster node, and the virtual machine works with it as if the device were plugged into the machine itself.
 
 An administrator connects the device to a node and makes it available to your namespace. After that, a [USBDevice](/modules/virtualization/cr.html#usbdevice) resource appears in the namespace, and you attach it to a virtual machine. If the device you need isn't in the list, contact the administrator.
 

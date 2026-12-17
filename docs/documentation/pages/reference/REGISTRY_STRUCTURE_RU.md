@@ -6,28 +6,28 @@ lang: ru
 search: хранилище контейнеров, container registry
 ---
 
-На странице представлено общее описание хранилищ образов контейнеров, из которых производится установка Deckhouse Platform (DP).
+На странице представлено общее описание хранилищ образов контейнеров, из которых производится установка Deckhouse Platform.
 
 ## Хранилище образов сертифицированной версии
 
-Хранилище образов Deckhouse Platform Certified Security Edition (DP CSE, сертифицированная ФСТЭК России [редакция](../glossary.html#edition) DP) расположено по адресу `registry-cse.deckhouse.ru/deckhouse/cse`. Оно одержит все [модули и компоненты](/products/kubernetes-platform/features/), включенные в комплект поставки.
+Хранилище образов Deckhouse Platform Certified Security Edition (Deckhouse Platform CSE, сертифицированная ФСТЭК России [редакция](../glossary.html#edition) Deckhouse Platform) расположено по адресу `registry-cse.deckhouse.ru/deckhouse/cse`. Оно одержит все [модули и компоненты](/products/kubernetes-platform/features/), включенные в комплект поставки.
 
 Ключевые особенности:
 
 * проходит сертификационные испытания;
-* входит в комплект поставки DP CSE;
+* входит в комплект поставки Deckhouse Platform CSE;
 * реализует все заявленные функциональные возможности и функции безопасности.
 
 К образам предоставляется [техническая поддержка](https://deckhouse.ru/tech-support/), включающая консультации по вопросам эксплуатации.
 
 Особенности сборки и обновления образов:
 
-* сборка производится из исходных кодов открытого ПО, [входящего в состав DP](./oss_info.html):
+* сборка производится из исходных кодов открытого ПО, [входящего в состав Deckhouse Platform](./oss_info.html):
   * из upstream («как есть»);
-  * с доработками к применению в DP CSE, Certified Pro и Certified Core;
+  * с доработками к применению в Deckhouse Platform CSE, Certified Pro и Certified Core;
   * с глубокой модернизацией (fork).
 * в состав входят собственные разработки компании;
-* устранение уязвимостей, разработка компенсирующих мер и обновление пакетов осуществляется в сроки, установленные в Формуляре на DP CSE, Certified Pro и Certified Core;
+* устранение уязвимостей, разработка компенсирующих мер и обновление пакетов осуществляется в сроки, установленные в Формуляре на Deckhouse Platform CSE, Certified Pro и Certified Core;
 * предоставляется доступ к обновлениям:
   * c новой функциональностью;
   * с исправлениями ошибок и уязвимостей;
@@ -37,9 +37,9 @@ search: хранилище контейнеров, container registry
 
 ## Хранилище образов коммерческих версий
 
-Хранилище содержит [модули и компоненты](/products/kubernetes-platform/features/), доступные в коммерческих редакциях DP:
+Хранилище содержит [модули и компоненты](/products/kubernetes-platform/features/), доступные в коммерческих редакциях Deckhouse Platform:
 
-- EE (адрес `registry.deckhouse.ru/deckhouse/ee`);
+- Ultimate/EE (адрес `registry.deckhouse.ru/deckhouse/ee`);
 - SE (адрес `registry.deckhouse.ru/deckhouse/se`);
 - SE+ (адрес `registry.deckhouse.io/deckhouse/se-plus`);
 - BE (адрес `registry.deckhouse.ru/deckhouse/be`).
@@ -47,16 +47,16 @@ search: хранилище контейнеров, container registry
 Ключевые особенности:
 
 * реализует функциональные возможности согласно редакции;
-* для модулей, входящих в состав DP CSE, Certified Pro, Certified Core, проводится тестирование безопасности в рамках цикла безопасной разработки ПО;
+* для модулей, входящих в состав Deckhouse Platform CSE, Certified Pro, Certified Core, проводится тестирование безопасности в рамках цикла безопасной разработки ПО;
 * поставляется в электронном виде.
 
 К образам предоставляется [техническая поддержка](https://deckhouse.ru/tech-support/), включающая консультации по вопросам эксплуатации.
 
 Особенности сборки и обновления образов:
 
-* сборка производится из исходных кодов открытого ПО, [входящего в состав DP](./oss_info.html):
+* сборка производится из исходных кодов открытого ПО, [входящего в состав Deckhouse Platform](./oss_info.html):
   * из upstream («как есть»);
-  * с доработками к применению в DP CSE, Certified Pro и Certified Core;
+  * с доработками к применению в Deckhouse Platform CSE, Certified Pro и Certified Core;
   * с глубокой модернизацией (fork).
 * в состав входят собственные разработки компании;
 * устранение уязвимостей и обновление пакетов выполняется только по мере обновления исходных пакетов открытого ПО;

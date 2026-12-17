@@ -1,4 +1,4 @@
-# Public DNS names of Deckhouse Platform (DP) components, modules and products.
+# Public DNS names of Deckhouse Platform components, modules and products.
 #
 # Consumers:
 #   - the reference page docs/documentation/pages/reference/PUBLIC_DOMAINS*.md (table and /etc/hosts generator);
@@ -197,12 +197,12 @@
     created_by: 'The [`user-authn`](/modules/user-authn/) module'
     purpose: 'kubeconfig generation web interface for Kubernetes API access'
     note: |
-      **Deprecated**. Starting from DP version 1.78, the web interface is no longer published
+      **Deprecated**. Starting from Deckhouse Platform version 1.78, the web interface is no longer published
   ru:
     created_by: 'Модуль [`user-authn`](/modules/user-authn/)'
     purpose: 'Веб-интерфейс генерации kubeconfig для доступа к Kubernetes API'
     note: |
-      **Устарел**. Начиная с версии DP 1.78 веб-интерфейс не публикуется
+      **Устарел**. Начиная с версии Deckhouse Platform 1.78 веб-интерфейс не публикуется
 
 - name: neuvector
   gs: false
@@ -325,8 +325,8 @@
 - name: virtualization
   gs: false
   en:
-    created_by: 'DP built-in virtualization'
+    created_by: 'Deckhouse Platform built-in virtualization'
     purpose: 'Address for uploading images and disks'
   ru:
-    created_by: 'Встроенная виртуализация DP'
+    created_by: 'Встроенная виртуализация Deckhouse Platform'
     purpose: 'Адрес загрузки образов и дисков'

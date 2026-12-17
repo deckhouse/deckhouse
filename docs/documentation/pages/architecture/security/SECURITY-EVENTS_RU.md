@@ -6,7 +6,7 @@ search: события безопасности, security events, security-event
 description: Архитектура сбора, обработки и доставки событий безопасности в Deckhouse Platform.
 ---
 
-Модуль [`security-events-manager`](/modules/security-events-manager/) в составе в Deckhouse Platform (DP) выполняет декларативный сбор, обработку,
+Модуль [`security-events-manager`](/modules/security-events-manager/) в составе в Deckhouse Platform выполняет декларативный сбор, обработку,
 нормализацию и доставку [событий безопасности](../../glossary.html#security-event), извлекаемых из логов приложений
 и инфраструктурных компонентов Kubernetes.
 

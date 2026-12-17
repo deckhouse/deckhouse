@@ -205,7 +205,7 @@ spec:
 
 ## Как передать приложению логин и группы пользователя?
 
-По умолчанию DexAuthenticator передаёт приложению только два заголовка: `X-Auth-Request-User` (значение основано на непрозрачном claim'е `sub`) и `X-Auth-Request-Email`. Заголовок с группами пользователя не передаётся. Он неограниченно растёт при большом количестве групп, поэтому в DP отключён, и включить его нельзя.
+По умолчанию DexAuthenticator передаёт приложению только два заголовка: `X-Auth-Request-User` (значение основано на непрозрачном claim'е `sub`) и `X-Auth-Request-Email`. Заголовок с группами пользователя не передаётся. Он неограниченно растёт при большом количестве групп, поэтому в Deckhouse Platform отключён, и включить его нельзя.
 
 Чтобы приложение получило полную информацию о пользователе, включая группы, включите параметр [`sendAuthorizationHeader`](cr.html#dexauthenticator-v1-spec-sendauthorizationheader):
 
@@ -359,7 +359,7 @@ window.location.assign("/dex-authenticator/sign_out");
 
 ### Настройка kube-apiserver
 
-С помощью модуля [`control-plane-manager`](/modules/control-plane-manager/) DP передаёт `kube-apiserver` конфигурацию AuthenticationConfiguration с JWT-аутентификатором для Dex: издатель `https://<DEX_DOMAIN>/` (где `<DEX_DOMAIN>` — значение `publicDomainTemplate`, в котором `%s` заменено на `dex`), аудитория `kubernetes`, имя пользователя из claim `email`, группы из claim `groups`. Если CA задан через [`controlPlaneConfigurator.dexCAMode`](configuration.html#parameters-controlplaneconfigurator-dexcamode), он встраивается в конфигурацию. Имена пользователей и групп с префиксом `system:` отклоняются.
+С помощью модуля [`control-plane-manager`](/modules/control-plane-manager/) Deckhouse Platform передаёт `kube-apiserver` конфигурацию AuthenticationConfiguration с JWT-аутентификатором для Dex: издатель `https://<DEX_DOMAIN>/` (где `<DEX_DOMAIN>` — значение `publicDomainTemplate`, в котором `%s` заменено на `dex`), аудитория `kubernetes`, имя пользователя из claim `email`, группы из claim `groups`. Если CA задан через [`controlPlaneConfigurator.dexCAMode`](configuration.html#parameters-controlplaneconfigurator-dexcamode), он встраивается в конфигурацию. Имена пользователей и групп с префиксом `system:` отклоняются.
 
 ### Как работает подключение к Kubernetes API с помощью сгенерированного kubeconfig
 
@@ -387,7 +387,7 @@ window.location.assign("/dex-authenticator/sign_out");
    d8 k -n d8-user-authn patch secret kubernetes-dex-client-app-secret --type merge -p '{"data":{"secret":""}}'
    ```
 
-1. Перезапустите DP, чтобы хук зарегистрировал пустое поле и сгенерировал новый секрет:
+1. Перезапустите Deckhouse Platform, чтобы хук зарегистрировал пустое поле и сгенерировал новый секрет:
 
    ```shell
    d8 k -n d8-system rollout restart deployment/deckhouse
@@ -399,7 +399,7 @@ window.location.assign("/dex-authenticator/sign_out");
    d8 k -n d8-user-authn get secret kubernetes-dex-client-app-secret -o jsonpath='{.data.secret}'
    ```
 
-   Если значение не изменилось, повторите шаги 2 и 3. Модуль мог восстановить прежнее значение до перезапуска DP.
+   Если значение не изменилось, повторите шаги 2 и 3. Модуль мог восстановить прежнее значение до перезапуска Deckhouse Platform.
 
 После смены секрета конфигурация использующих его компонентов в кластере обновится автоматически, а их поды будут перезапущены.
 

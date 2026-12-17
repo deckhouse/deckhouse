@@ -3,11 +3,11 @@ title: Disaster resilience
 permalink: en/architecture/disaster-resilience/
 ---
 
-**[Disaster resilience](../../glossary.html#disaster-resilience)** is the ability of infrastructure based on Deckhouse Platform (DP)
+**[Disaster resilience](../../glossary.html#disaster-resilience)** is the ability of infrastructure based on Deckhouse Platform
 to remain operational in the event of large-scale failures.
 It is achieved through distributed deployment, automatic traffic switching, and replication of critical components.
 
-DP implements two approaches to disaster resilience:
+Deckhouse Platform implements two approaches to disaster resilience:
 
 - [Geo-distribution](../../glossary.html#geo-distribution), which is a distribution of infrastructure components
   across different [availability zones](../../glossary.html#availability-zone) (Multi-AZ) or [regions](../../glossary.html#region) (Multi-Region).

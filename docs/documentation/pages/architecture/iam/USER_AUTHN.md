@@ -5,7 +5,7 @@ search: authentication, user-authn
 description: Architecture of the user-authn module in Deckhouse Platform.
 ---
 
-The `user-authn` module implements a unified authentication system integrated with Kubernetes and the web interfaces used by modules of Deckhouse Platform (DP), such as the [`console`](/modules/console/) module.
+The `user-authn` module implements a unified authentication system integrated with Kubernetes and the web interfaces used by modules of Deckhouse Platform, such as the [`console`](/modules/console/) module.
 
 For more details about module configuration and usage examples, refer to the [corresponding documentation section](/modules/user-authn/).
 
@@ -18,12 +18,12 @@ The following simplifications are made in the diagram:
 * Pods may run multiple replicas. However, each pod is shown as a single replica in the diagram.
 {% endalert %}
 
-In DP, two authentication schemes are used for platform services and user applications:
+In Deckhouse Platform, two authentication schemes are used for platform services and user applications:
 
 * Using dex-authenticator
 * Using the Dex client
 
-The architecture of the [`user-authn`](/modules/user-authn/) module at Level 2 of the C4 model and its interactions with other DP components are shown in the following diagrams.
+The architecture of the [`user-authn`](/modules/user-authn/) module at Level 2 of the C4 model and its interactions with other Deckhouse Platform components are shown in the following diagrams.
 
 Using dex-authenticator:
 
@@ -69,7 +69,7 @@ The module consists of the following components:
    * **dex**: Main container implementing Dex functions.
    * **kube-rbac-proxy**: Sidecar container with an authorization proxy based on Kubernetes RBAC that provides secure access to provider metrics. It is an [open source project](https://github.com/brancz/kube-rbac-proxy).
 
-1. **Dex-authenticator**: [Middleware](https://github.com/oauth2-proxy/oauth2-proxy/blob/master/docs/static/img/simplified-architecture.svg) service used to authenticate requests to applications through the DP cluster authentication service.
+1. **Dex-authenticator**: [Middleware](https://github.com/oauth2-proxy/oauth2-proxy/blob/master/docs/static/img/simplified-architecture.svg) service used to authenticate requests to applications through the Deckhouse Platform cluster authentication service.
 
    When the [Ingress controller](../../glossary.html#ingress-controller) is configured accordingly (using the NGINX `auth_request` module), requests are first forwarded to dex-authenticator for authentication.
 
@@ -100,7 +100,7 @@ The module consists of the following components:
 
 1. **Dexclient-controller**: A controller that consists of a single **dexclient-controller** container (the image of user-authn-controller) and keeps the credentials of every [DexClient](/modules/user-authn/cr.html#dexclient): the `dex-client-<name>` Secret in the namespace of the DexClient and its Dex clients (OAuth2Client). It is the only component of the module that can write Secrets in other namespaces, and it serves nothing on the network but health and metrics.
 
-1. **User-api**: A component that implements self-service operations for the user who is signed in to the DKP web interface: signing out on all devices and changing the password of a local account. It accepts only the ID tokens of the DKP web interface and does not require platform administrator rights. For each operation, the component creates a UserOperation custom resource of the `Logout` or `RequirePasswordChange` type, which is processed by the user-authn-controller component. A ValidatingAdmissionPolicy allows user-api to create only these operations.
+1. **User-api**: A component that implements self-service operations for the user who is signed in to the Deckhouse Platform web interface: signing out on all devices and changing the password of a local account. It accepts only the ID tokens of the Deckhouse Platform web interface and does not require platform administrator rights. For each operation, the component creates a UserOperation custom resource of the `Logout` or `RequirePasswordChange` type, which is processed by the user-authn-controller component. A ValidatingAdmissionPolicy allows user-api to create only these operations.
 
    It consists of the following containers:
 
@@ -120,7 +120,7 @@ The module interacts with the following components:
 
 The following external components interact with the module:
 
-1. **Ingress controller**: Forwards authentication requests to dex-authenticator for DP platform services and user applications.
+1. **Ingress controller**: Forwards authentication requests to dex-authenticator for Deckhouse Platform platform services and user applications.
 
 1. **User applications**: Can authenticate directly with dex (without dex-authenticator) if an OAuth2 client is configured in Dex for the application. For more details about configuring a Dex client, refer to the [`user-authn` module documentation](/modules/user-authn/usage.html#configuring-the-oauth2-client-in-dex-for-connecting-an-application).
 

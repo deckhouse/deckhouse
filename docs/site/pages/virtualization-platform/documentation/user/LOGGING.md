@@ -6,7 +6,7 @@ permalink: en/virtualization-platform/documentation/user/logging.html
 Deckhouse Virtualization Platform (DVP) provides log collection and delivery from cluster nodes and pods
 to internal or external storage systems.
 
-DKP allows you to:
+Deckhouse Platform allows you to:
 
 - Collect logs from all or specific pods and namespaces;
 - Filter logs by labels, message content, and other criteria;
@@ -17,11 +17,11 @@ DKP allows you to:
 
 The general mechanism for log collection, delivery, and filtering is described in detail [in the "Architecture" section](/products/virtualization-platform/documentation/architecture/logging/delivery.html).
 
-DVP users can configure log collection parameters from applications using the [PodLoggingConfig](/modules/log-shipper/cr.html#podloggingconfig) resource, which describes the log source within a given namespace, including collection, filtering, and parsing rules.
+Deckhouse Virtualization Platform users can configure log collection parameters from applications using the [PodLoggingConfig](/modules/log-shipper/cr.html#podloggingconfig) resource, which describes the log source within a given namespace, including collection, filtering, and parsing rules.
 
 ## Configuring Log Collection from Applications
 
-1. Check with the DKP administrator whether log collection and storage are configured in your cluster.
+1. Check with the Deckhouse Platform administrator whether log collection and storage are configured in your cluster.
    Also ask them to provide you with the storage name that you will specify in the [`clusterDestinationRefs`](/modules/log-shipper/cr.html#podloggingconfig-v1alpha1-spec-clusterdestinationrefs) parameter.
 
 1. Create a [PodLoggingConfig](/modules/log-shipper/cr.html#podloggingconfig) resource in your namespace.

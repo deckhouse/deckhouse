@@ -6,7 +6,7 @@ search: мультитенантность, ProjectTemplate, Project, изоля
 description: Как устроена мультитенантность в Deckhouse Platform.
 ---
 
-Модуль [`multitenancy-manager`](/modules/multitenancy-manager/) позволяет создавать изолированные [проекты](../../glossary.html#project) в Deckhouse Platform (DP). Проекты обеспечивают квоты ресурсов, сетевую изоляцию и функции безопасности, выходящие за рамки стандартных неймспейсов.
+Модуль [`multitenancy-manager`](/modules/multitenancy-manager/) позволяет создавать изолированные [проекты](../../glossary.html#project) в Deckhouse Platform. Проекты обеспечивают квоты ресурсов, сетевую изоляцию и функции безопасности, выходящие за рамки стандартных неймспейсов.
 
 Подробнее с настройками модуля и примерами его использования можно ознакомиться в [соответствующем разделе документации](/modules/multitenancy-manager/).
 
@@ -51,7 +51,7 @@ Certificate — ClusterIssuer, RoleBinding — ClusterRole. Модуль поз�
 
 Механизм использует четыре кастомных ресурса:
 
-* [GrantableClusterResourceDefinition](/modules/multitenancy-manager/cr.html#grantableclusterresourcedefinition) — регистрирует тип cluster-wide-ресурсов, доступом к которому можно управлять. Такие ресурсы поставляются DP или разработчиками модулей;
+* [GrantableClusterResourceDefinition](/modules/multitenancy-manager/cr.html#grantableclusterresourcedefinition) — регистрирует тип cluster-wide-ресурсов, доступом к которому можно управлять. Такие ресурсы поставляются Deckhouse Platform или разработчиками модулей;
 * [GrantableClusterResourceReference](/modules/multitenancy-manager/cr.html#grantableclusterresourcereference) — определяет, где используется зарегистрированный cluster-wide-ресурс. Например, какое поле ресурса содержит ссылку на него. Такие ресурсы поставляются модулями;
 * [ClusterResourceGrantPolicy](/modules/multitenancy-manager/cr.html#clusterresourcegrantpolicy) — задаёт правила доступа. В версии `v1alpha2` администратор кластера выбирает проекты, на которые распространяется политика, по лейблам объектов Project (`projectSelector`) и сужает выбор по лейблам неймспейсов проектов (`namespaceSelector`). Политика также определяет разрешённые и запрещённые ресурсы, а также ресурс, используемый по умолчанию;
 * В каждом неймспейсе каждого проекта контроллер поддерживает [AvailableClusterResource](/modules/multitenancy-manager/cr.html#availableclusterresource) для каждого GrantableClusterResourceDefinition. Он содержит список cluster-wide-ресурсов, доступных проекту по применимым политикам, и предназначен только для чтения.
@@ -72,7 +72,7 @@ Certificate — ClusterIssuer, RoleBinding — ClusterRole. Модуль поз�
 * Поды могут быть запущены в нескольких репликах, однако на схеме все поды изображены в одной реплике.
 {% endalert %}
 
-Архитектура модуля [`multitenancy-manager`](/modules/multitenancy-manager/) на уровне 2 модели C4 и его взаимодействия с другими компонентами DP изображены на следующей диаграмме.
+Архитектура модуля [`multitenancy-manager`](/modules/multitenancy-manager/) на уровне 2 модели C4 и его взаимодействия с другими компонентами Deckhouse Platform изображены на следующей диаграмме.
 
 ![Архитектура модуля multitenancy-manager](../../images/architecture/iam/c4-l2-multitenancy-manager.ru.svg)
 

@@ -6,7 +6,7 @@ search: sdn, программно-определяемые сети, cni
 description: Архитектура модуля sdn в Deckhouse Platform.
 ---
 
-Модуль [`sdn`](/modules/sdn/) предоставляет функции [программно-определяемых сетей](../../glossary.html#sdn) (SDN, Software Defined Networking) в Deckhouse Platform (DP):
+Модуль [`sdn`](/modules/sdn/) предоставляет функции [программно-определяемых сетей](../../glossary.html#sdn) (SDN, Software Defined Networking) в Deckhouse Platform:
 
 - настройку сетевых интерфейсов на узлах;
 - [дополнительные сети](../../glossary.html#additional-network) для подов и виртуальных машин;
@@ -39,7 +39,7 @@ description: Архитектура модуля sdn в Deckhouse Platform.
 * Поды могут быть запущены в нескольких репликах, однако на схеме все поды изображены в одной реплике.
 {% endalert %}
 
-Архитектура модуля [`sdn`](/modules/sdn/) на уровне 2 модели C4 и его взаимодействие с другими компонентами DP изображены на следующей диаграмме:
+Архитектура модуля [`sdn`](/modules/sdn/) на уровне 2 модели C4 и его взаимодействие с другими компонентами Deckhouse Platform изображены на следующей диаграмме:
 
 ![Архитектура модуля sdn](../../images/architecture/network/c4-l2-sdn.ru.svg)
 
@@ -47,7 +47,7 @@ description: Архитектура модуля sdn в Deckhouse Platform.
 
 Модуль состоит из следующих компонентов:
 
-1. **Controller** (Deployment) — контроллер управляет программно-определяемыми сетями в DP, выполняя следующие действия:
+1. **Controller** (Deployment) — контроллер управляет программно-определяемыми сетями в Deckhouse Platform, выполняя следующие действия:
 
    - управляет кастомными ресурсами API-группы `network.deckhouse.io`;
    - выполняет валидацию кастомных ресурсов API-группы `network.deckhouse.io` через механику [Validating Admission Controllers](https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/);
@@ -61,7 +61,7 @@ description: Архитектура модуля sdn в Deckhouse Platform.
    - настраивает сетевые интерфейсы узла (агрегация портов, объединение в бридж, настройка VLAN-интерфейсов);
    - поднимает дополнительные, underlay- и системные сети;
    - реализует CNI-сервер, к которому по Unix-сокету обращается компонент d8-sdn;
-   - реализует драйвер Dynamic Resource Allocation (DRA) для API-группы `network.deckhouse.io`, регистрируясь в качестве DRA-плагина в kubelet для проброса физических и виртуальных сетевых устройств в под. Функционал доступен в [редакции](../../glossary.html#edition) DP Ultimate/EE.
+   - реализует драйвер Dynamic Resource Allocation (DRA) для API-группы `network.deckhouse.io`, регистрируясь в качестве DRA-плагина в kubelet для проброса физических и виртуальных сетевых устройств в под. Функционал доступен в [редакции](../../glossary.html#edition) Deckhouse Platform Ultimate/EE.
 
    Agent отвечает за перевод конфигураций узлов кластера и запущенных на них подов в низкоуровневые настройки для сетевых интерфейсов и eBPF-программ, которые реально обрабатывают трафик.
 

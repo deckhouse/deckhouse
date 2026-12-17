@@ -83,7 +83,7 @@ Or from the disk page itself:
 
 ## Migrating disks to other storage
 
-In commercial Deckhouse Platform (DP) [editions](../../glossary.html#edition), you can move a disk to another storage by changing its storage class. The move works both for disks defined in the VM specification and for disks attached as a separate resource.
+In commercial Deckhouse Platform [editions](../../glossary.html#edition), you can move a disk to another storage by changing its storage class. The move works both for disks defined in the VM specification and for disks attached as a separate resource.
 
 {% alert level="warning" %}
 The virtual machine must be in the `Running` phase, and the source and target storage must be of the same type. You can't move a disk from a file system volume to a block device or the other way around.
@@ -107,4 +107,4 @@ d8 k patch vd disk1 --type=merge --patch '{"spec":{"persistentVolumeClaim":{"sto
 d8 k patch vd disk2 --type=merge --patch '{"spec":{"persistentVolumeClaim":{"storageClassName":"new-storage-class-name"}}}'
 ```
 
-DP retries a failed migration with a growing delay. The first attempt runs immediately, the next ones after 5 and 10 seconds, then the delay doubles and from the seventh attempt stays at 300 seconds. To cancel the migration, restore the previous storage class in the specification.
+Deckhouse Platform retries a failed migration with a growing delay. The first attempt runs immediately, the next ones after 5 and 10 seconds, then the delay doubles and from the seventh attempt stays at 300 seconds. To cancel the migration, restore the previous storage class in the specification.

@@ -4,12 +4,12 @@ description: "Overview of the monitoring system in Deckhouse Platform. Ready-mad
 permalink: en/user/monitoring/
 ---
 
-This section is intended for [project](../../glossary.html#project) users of the Deckhouse Platform (DP).
+This section is intended for [project](../../glossary.html#project) users of the Deckhouse Platform.
 
-DP includes a built-in monitoring system
+Deckhouse Platform includes a built-in monitoring system
 that provides convenient tools for observing the state of the infrastructure and applications.
 
-By default, DP provides a predefined set of [dashboards](../../glossary.html#dashboard) and alerts that help track key application health metrics.
+By default, Deckhouse Platform provides a predefined set of [dashboards](../../glossary.html#dashboard) and alerts that help track key application health metrics.
 They are available through the "Monitoring" section of the [Deckhouse web interface](/modules/console/).
 
 In addition, users can:
@@ -23,7 +23,7 @@ refer to the documentation for the [`observability`](/modules/observability/) mo
 
 ## Available by default
 
-After installing DP, users have access to a basic set of tools for monitoring the cluster out of the box.
+After installing Deckhouse Platform, users have access to a basic set of tools for monitoring the cluster out of the box.
 
 ### Dashboards
 
@@ -45,7 +45,7 @@ Alerts are automated notifications that report events requiring attention,
 such as metric threshold violations or component availability issues.
 For most alerts, trigger thresholds can be overridden if necessary.
 
-By default, a DP cluster includes alerts for the following types of events:
+By default, a Deckhouse Platform cluster includes alerts for the following types of events:
 
 - Certificate expiration, as well as errors during certificate issuing or renewal
   (`cert-manager`, `extended-monitoring`, and `ingress-nginx` modules).
@@ -61,7 +61,7 @@ By default, a DP cluster includes alerts for the following types of events:
 
 ## Monitoring configuration
 
-The following monitoring configuration options are available to DP users:
+The following monitoring configuration options are available to Deckhouse Platform users:
 
 - **Monitoring user applications**: You can configure metrics collection from your application
   by following the [instructions](app.html).

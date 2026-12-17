@@ -8,9 +8,9 @@ lang: ru
 {% alert level="warning" %}
 Информация на этой странице относится только к Managed Kubernetes-кластерам. В таких кластерах управление хранилищем образов через модуль `registry` недоступно.
 
-Для [кластеров, полностью управляемых Deckhouse Platform](../../../glossary.html#dp-managed-cluster) (DP), настройка хранилища образов выполняется с помощью модуля [`registry`](/modules/registry/) (или, для кластеров, ещё работающих на его предыдущей реализации, — в секции [`registry`](/modules/deckhouse/configuration.html#parameters-registry) конфигурации модуля `deckhouse`). Примеры настроек и описания реализаций приведены в разделе [«Управление хранилищем образов в кластерах, полностью управляемых DP»](managing-interaction.html).
+Для [кластеров, полностью управляемых Deckhouse Platform](../../../glossary.html#dp-managed-cluster) (Deckhouse Platform), настройка хранилища образов выполняется с помощью модуля [`registry`](/modules/registry/) (или, для кластеров, ещё работающих на его предыдущей реализации, — в секции [`registry`](/modules/deckhouse/configuration.html#parameters-registry) конфигурации модуля `deckhouse`). Примеры настроек и описания реализаций приведены в разделе [«Управление хранилищем образов в кластерах, полностью управляемых Deckhouse Platform»](managing-interaction.html).
 
-Эта страница актуальна для кластеров, в которых в качестве основного container runtime используется containerd v1 или containerd v2. При этом для DP актуальной версией является containerd v2. Если вам нужно мигрировать на containerd v2, воспользуйтесь разделом [«Миграция container runtime на containerd v2»](../platform-scaling/node/migrating.html) для проверки возможности и выполнения миграции.
+Эта страница актуальна для кластеров, в которых в качестве основного container runtime используется containerd v1 или containerd v2. При этом для Deckhouse Platform актуальной версией является containerd v2. Если вам нужно мигрировать на containerd v2, воспользуйтесь разделом [«Миграция container runtime на containerd v2»](../platform-scaling/node/migrating.html) для проверки возможности и выполнения миграции.
 {% endalert %}
 
 {% alert level="warning" %}
@@ -23,14 +23,14 @@ lang: ru
 
 Для переключения кластера на использование стороннего хранилища образов контейнеров выполните следующие действия:
 
-1. Выполните команду `deckhouse-controller helper change-registry` из пода DP с параметрами нового хранилища образов.
+1. Выполните команду `deckhouse-controller helper change-registry` из пода Deckhouse Platform с параметрами нового хранилища образов.
    Пример запуска:
 
    ```shell
    d8 k -n d8-system exec -ti svc/deckhouse-leader -c deckhouse -- deckhouse-controller helper change-registry --user MY-USER --password MY-PASSWORD registry.example.com/deckhouse/ee
    ```
 
-1. Если хранилище образов контейнеров использует самоподписанные сертификаты, положите корневой сертификат соответствующего CA (центра сертификатов) в файл `/tmp/ca.crt` в поде DP и добавьте к вызову опцию `--ca-file /tmp/ca.crt` или вставьте содержимое сертификата CA в переменную, как в примере ниже:
+1. Если хранилище образов контейнеров использует самоподписанные сертификаты, положите корневой сертификат соответствующего CA (центра сертификатов) в файл `/tmp/ca.crt` в поде Deckhouse Platform и добавьте к вызову опцию `--ca-file /tmp/ca.crt` или вставьте содержимое сертификата CA в переменную, как в примере ниже:
 
    ```shell
    CA_CONTENT=$(cat <<EOF
@@ -95,8 +95,8 @@ lang: ru
    Aug 13 05:03:10 kube-master-0 systemd[1]: bashible.service: Consumed 1.075s CPU time.
    ```
 
-1. Если необходимо отключить автоматическое обновление DP до новых версий через стороннее хранилище образов, удалите параметр `releaseChannel` из конфигурации модуля `deckhouse`.
-   После этого автоматическое обновление платформы будет отключено, и управлять версией DP потребуется вручную.
+1. Если необходимо отключить автоматическое обновление Deckhouse Platform до новых версий через стороннее хранилище образов, удалите параметр `releaseChannel` из конфигурации модуля `deckhouse`.
+   После этого автоматическое обновление платформы будет отключено, и управлять версией Deckhouse Platform потребуется вручную.
 
 1. Проверьте, не осталось ли в кластере подов с оригинальным адресом хранилища образов контейнеров:
 

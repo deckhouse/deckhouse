@@ -18,7 +18,7 @@ The resource where the image is specified depends on the node type and the cloud
 | `CloudPermanent` and master nodes | Through `<PROVIDER>ClusterConfiguration` | In the `instanceClass` section of the required node group in that resource |
 
 {% alert level="info" %}
-Migration from `<PROVIDER>ClusterConfiguration` to the new ModuleConfig-based configuration model is supported only for built-in virtualization (DVP), Yandex Cloud, and zVirt.
+Migration from `<PROVIDER>ClusterConfiguration` to the new ModuleConfig-based configuration model is supported only for built-in virtualization, Yandex Cloud, and zVirt.
 {% endalert %}
 
 The image parameters depend on the resource whose configuration you edit. Select the appropriate tab.
@@ -123,7 +123,7 @@ In Yandex Cloud, `CloudEphemeral` groups whose instance classes do not specify `
 To keep the previous group image, explicitly set its `imageID` in YandexInstanceClass. To recreate the entire group from the new image, explicitly set the new `imageID`.
 {% endalert %}
 
-For DVP, Yandex Cloud, and zVirt, check the master node group configuration before selecting a tab:
+For built-in virtualization, Yandex Cloud, and zVirt, check the master node group configuration before selecting a tab:
 
 ```shell
 d8 k get nodegroup master -o yaml

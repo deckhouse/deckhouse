@@ -3,7 +3,7 @@ title: "Inter-cluster cooperation (cluster alliance)"
 permalink: en/admin/configuration/network/alliance/
 ---
 
-Deckhouse Platform (DP) supports two inter-cluster communication models:
+Deckhouse Platform supports two inter-cluster communication models:
 
 - [Multicluster](../alliance/multicluster.html)
 - [Federation](../alliance/federation.html)
@@ -11,7 +11,7 @@ Deckhouse Platform (DP) supports two inter-cluster communication models:
 Both models can be implemented using Istio (via the [`istio`](/modules/istio/) module).
 Istio provides deployment of a [service mesh](../../../../glossary.html#service-mesh) for managing and configuring network interactions between applications within a cluster.
 
-## Service mesh usage specifics in DP
+## Service mesh usage specifics in Deckhouse Platform
 
 Available scenarios depend on the platform [edition](../../../../glossary.html#edition).
 

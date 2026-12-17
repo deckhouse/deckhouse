@@ -16,7 +16,7 @@ The following simplifications are made in the diagram:
 - Pods may run multiple replicas. However, each pod is shown as a single replica in the diagram.
 {% endalert %}
 
-The Level 2 C4 architecture of the [`cert-manager`](/modules/cert-manager/) module and its interactions with other DP components are shown in the following diagram:
+The Level 2 C4 architecture of the [`cert-manager`](/modules/cert-manager/) module and its interactions with other Deckhouse Platform components are shown in the following diagram:
 
 ![Cert-manager module architecture](../../images/architecture/security/c4-l2-cert-manager.svg)
 
@@ -24,7 +24,7 @@ The Level 2 C4 architecture of the [`cert-manager`](/modules/cert-manager/) modu
 
 The `cert-manager` module consists of the following components:
 
-1. **Cert-manager**: A controller that provides the full certificate management lifecycle in Deckhouse Platform (DP). `Cert-manager` manages the following custom resources:
+1. **Cert-manager**: A controller that provides the full certificate management lifecycle in Deckhouse Platform. `Cert-manager` manages the following custom resources:
 
    - Issuer: Describes settings and parameters for obtaining certificates from a specific source, such as a CA or an external service. It is used within a selected namespace.
    - ClusterIssuer: Similar to Issuer, but applies to the entire cluster and is available in all namespaces.
@@ -47,11 +47,11 @@ The `cert-manager` module consists of the following components:
    - validates the Issuer, ClusterIssuer, Certificate, CertificateRequest, Challenge, and Order custom resources
    - mutates CertificateRequest custom resources by adding the user identity created the certificate request
 
-    In DP, validation is disabled for resources in the `d8-cert-manager` namespace and for namespaces with the `cert-manager.io/disable-validation=true` label.
+    In Deckhouse Platform, validation is disabled for resources in the `d8-cert-manager` namespace and for namespaces with the `cert-manager.io/disable-validation=true` label.
 
 1. **Cainjector**: An additional component consisting of a single [cainjector](https://cert-manager.io/docs/concepts/ca-injector/) container. Cainjector automatically injects or updates root certificate authority (CA) certificates in all relevant Kubernetes resources: ValidatingWebhookConfiguration, MutatingWebhookConfiguration, CustomResourceDefinition, and APIService. This keeps trusted root certificates up to date for services that use webhooks and API extensions.
 
-   Cainjector is enabled using the [`.spec.settings.enableCAInjector`](/modules/cert-manager/configuration.html#parameters-enablecainjector) parameter in the [`cert-manager`](/modules/cert-manager/configuration.html) module settings. DP does not use cainjector, so enable it only if your services use custom CA injections.
+   Cainjector is enabled using the [`.spec.settings.enableCAInjector`](/modules/cert-manager/configuration.html#parameters-enablecainjector) parameter in the [`cert-manager`](/modules/cert-manager/configuration.html) module settings. Deckhouse Platform does not use cainjector, so enable it only if your services use custom CA injections.
 
    Cainjector processes only resources with the `cert-manager.io/inject-ca-from`, `cert-manager.io/inject-ca-from-secret`, or `cert-manager.io/inject-apiserver-ca` annotations, depending on the resource type.
 

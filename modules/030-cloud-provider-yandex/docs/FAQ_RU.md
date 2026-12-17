@@ -123,7 +123,7 @@ reserved: true
 
 В кластерах, использующих Machine Controller Manager (MCM), изменение параметра [`networkType`](cr.html#yandexinstanceclass-v1-spec-networktype) в ресурсе YandexInstanceClass не приводит к автоматическому пересозданию существующих CloudEphemeral-узлов. Хотя MachineClass обновляется, тип сетевого ускорения у уже созданных виртуальных машин в Yandex Cloud не изменяется.
 
-DP намеренно не учитывает параметр `networkType` при определении необходимости пересоздания CloudEphemeral-узлов в MCM. Если бы он учитывался, обновление DP привело бы к пересозданию CloudEphemeral-узлов во всех кластерах, где `networkType` уже указан, даже если его значение не изменялось.
+Deckhouse Platform намеренно не учитывает параметр `networkType` при определении необходимости пересоздания CloudEphemeral-узлов в MCM. Если бы он учитывался, обновление Deckhouse Platform привело бы к пересозданию CloudEphemeral-узлов во всех кластерах, где `networkType` уже указан, даже если его значение не изменялось.
 
 В Cluster API параметр `networkType` учитывается при определении необходимости пересоздания узлов, поэтому его изменение запускает их обновление автоматически. Новые CloudEphemeral NodeGroup в Yandex по умолчанию используют CAPI.
 
@@ -132,7 +132,7 @@ DP намеренно не учитывает параметр `networkType` п�
 ## Назначение произвольного StorageClass используемого по умолчанию
 
 Чтобы назначить произвольный StorageClass используемым по умолчанию для ваших PVC, укажите его имя в глобальном параметре [`defaultClusterStorageClass`](/products/kubernetes-platform/documentation/v1/reference/api/global.html#parameters-defaultclusterstorageclass).
-После этого DP снимает аннотацию `storageclass.kubernetes.io/is-default-class='true'` со StorageClass, который был указан как используемый по умолчанию раньше.
+После этого Deckhouse Platform снимает аннотацию `storageclass.kubernetes.io/is-default-class='true'` со StorageClass, который был указан как используемый по умолчанию раньше.
 
 ```shell
 d8 k edit mc global

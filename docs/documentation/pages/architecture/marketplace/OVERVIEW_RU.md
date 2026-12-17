@@ -6,15 +6,15 @@ lang: ru
 search: marketplace architecture, package abstraction, application module, архитектура marketplace, абстракция package
 ---
 
-[Marketplace](../../glossary.html#marketplace) — это система управления [пакетами](../../glossary.html#marketplace-package) (packages) в Deckhouse Platform (DP). Пакеты могут быть двух типов:
+[Marketplace](../../glossary.html#marketplace) — это система управления [пакетами](../../glossary.html#marketplace-package) (packages) в Deckhouse Platform. Пакеты могут быть двух типов:
 
 - **Application** — пользовательская нагрузка, развёртываемая в неймспейсе;
 - **Module** — расширение возможностей кластера.
 
-В настоящее время поддерживаются только пакеты Application. Поддержка пакетов Module запланирована в следующих версиях DP.
+В настоящее время поддерживаются только пакеты Application. Поддержка пакетов Module запланирована в следующих версиях Deckhouse Platform.
 
 {% alert level="info" %}
-Marketplace доступен в DP, начиная с версии 1.76.
+Marketplace доступен в Deckhouse Platform, начиная с версии 1.76.
 {% endalert %}
 
 Подключение репозиториев пакетов и управление их сканированием описаны [в разделе «Администрирование»](../../admin/configuration/marketplace/).
@@ -37,4 +37,4 @@ Marketplace доступен в DP, начиная с версии 1.76.
 
 - в разделе [«Хуки»](hooks.html) описано, как писать Go-хуки для приложений с помощью типа `ApplicationHookInput` из module-sdk;
 
-- в разделе [«Жизненный цикл и отладка»](lifecycle.html) описано, как DP устанавливает, обновляет и удаляет Application, и какие инструменты помогают отлаживать пакет.
+- в разделе [«Жизненный цикл и отладка»](lifecycle.html) описано, как Deckhouse Platform устанавливает, обновляет и удаляет Application, и какие инструменты помогают отлаживать пакет.

@@ -8,7 +8,7 @@ search: virtualization audit, security events, virtualization-audit, VM audit
 The audit records actions on virtual machines (VMs) and on the module itself, so that you can investigate an incident and reconstruct the sequence of events.
 
 {% alert level="info" %}
-Available in commercial Deckhouse Platform (DP) [editions](../../../../glossary.html#edition).
+Available in commercial Deckhouse Platform [editions](../../../../glossary.html#edition).
 {% endalert %}
 
 ## Enabling the audit

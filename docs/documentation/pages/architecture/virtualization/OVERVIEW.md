@@ -5,7 +5,7 @@ search: virtualization, virtualization subsystem, dvp
 description: Architecture of the Virtualization subsystem in Deckhouse Platform
 ---
 
-This subsection describes the architecture of the Virtualization subsystem of Deckhouse Platform (DP).
+This subsection describes the architecture of the Virtualization subsystem of Deckhouse Platform.
 
 The Virtualization subsystem is represented by the [`virtualization`](/modules/virtualization/) module, which allows you to declaratively create, run, and manage virtual machines (VM) and their resources.
 

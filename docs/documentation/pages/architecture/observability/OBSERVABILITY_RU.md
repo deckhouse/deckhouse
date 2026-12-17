@@ -28,7 +28,7 @@ description: Архитектура модуля observability в Deckhouse Plat
 * Поды могут быть запущены в нескольких репликах, однако на схеме каждый под показан в единственном экземпляре.
 {% endalert %}
 
-Архитектура модуля [`observability`](/modules/observability/) на уровне 2 модели C4 и его взаимодействия с другими компонентами Deckhouse Platform (DP) изображены на следующей диаграмме:
+Архитектура модуля [`observability`](/modules/observability/) на уровне 2 модели C4 и его взаимодействия с другими компонентами Deckhouse Platform изображены на следующей диаграмме:
 
 ![Архитектура модуля observability](../../images/architecture/observability/c4-l2-observability.ru.svg)
 
@@ -42,7 +42,7 @@ description: Архитектура модуля observability в Deckhouse Plat
 
 1. **Alert-kube-api** — состоит из одного контейнера **alert-kube-api**, реализует [Kubernetes Extension API Server](https://kubernetes.io/docs/tasks/extend-kubernetes/setup-extension-api-server/), который расширяет Kubernetes API кастомными ресурсами ObservabilityAlert и ClusterObservabilityAlert. Alert-kube-api позволяет запрашивать алерты как кастомные ресурсы, используя в качестве бэкенда компонент Alertmanager модуля, и кеширует их в памяти для быстрого доступа.
 
-1. **Alertmanager** — принимает алерты от компонента prometheus-main модуля [`prometheus`](/modules/prometheus/), обрабатывает и отправляет их конечным получателям. DP поддерживает отправку алертов через следующие каналы доставки:
+1. **Alertmanager** — принимает алерты от компонента prometheus-main модуля [`prometheus`](/modules/prometheus/), обрабатывает и отправляет их конечным получателям. Deckhouse Platform поддерживает отправку алертов через следующие каналы доставки:
 
    * `Email`;
    * `Telegram`;
@@ -67,14 +67,14 @@ description: Архитектура модуля observability в Deckhouse Plat
 
    Состоит из единственного контейнера **enforcer**.
 
-1. **Opagent** (DaemonSet) — агент, предназначенный для сбора метрик с операционной системы и прикладного программного обеспечения, установленного на серверы. Разработан компанией «Флант» для [Deckhouse Observability Platform (DOP)](/products/observability-platform/) на основе [Okagent (агента Okmeter)](https://okmeter.ru/docs/features/), входящего в состав системы мониторинга [Okmeter](https://okmeter.ru/docs/overview/).
+1. **Opagent** (DaemonSet) — агент, предназначенный для сбора метрик с операционной системы и прикладного программного обеспечения, установленного на серверы. Разработан компанией «Флант» для [Deckhouse Optics](/products/observability-platform/) на основе [Okagent (агента Okmeter)](https://okmeter.ru/docs/features/), входящего в состав системы мониторинга [Okmeter](https://okmeter.ru/docs/overview/).
 
-   В модуле [`observability`](/modules/observability/) opAgent подключается к [managed-сервисам](../../glossary.html#managed-service), таким как [`managed-postgres`](/modules/managed-postgres/), [`managed-memcached`](/modules/managed-memcached/), [`managed-kafka`](/modules/managed-kafka/) и другим (список поддерживаемых сервисов постоянно расширяется), собирает с них метрики, после чего отправляет их в компонент prometheus-main модуля [`prometheus`](/modules/prometheus/). Если включен модуль [`observability-platform`](/modules/observability-platform/), opAgent собирает метрики с узлов кластера и отправляет их в [DOP](/products/observability-platform/).
+   В модуле [`observability`](/modules/observability/) opAgent подключается к [managed-сервисам](../../glossary.html#managed-service), таким как [`managed-postgres`](/modules/managed-postgres/), [`managed-memcached`](/modules/managed-memcached/), [`managed-kafka`](/modules/managed-kafka/) и другим (список поддерживаемых сервисов постоянно расширяется), собирает с них метрики, после чего отправляет их в компонент prometheus-main модуля [`prometheus`](/modules/prometheus/). Если включен модуль [`observability-platform`](/modules/observability-platform/), opAgent собирает метрики с узлов кластера и отправляет их в [Deckhouse Optics](/products/observability-platform/).
 
    OpAgent отправляет собранные данные по протоколу [Prometheus Remote Write](https://prometheus.io/docs/specs/prw/remote_write_spec/):
 
    * метрики managed-сервисов — в Prometheus через label-enforcer;
-   * метрики с узлов кластера — в [DOP](/products/observability-platform/).
+   * метрики с узлов кластера — в [Deckhouse Optics](/products/observability-platform/).
 
    Состоит из единственного контейнера **opagent**.
 

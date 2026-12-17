@@ -5,7 +5,7 @@ description: "Настройка RBAC для пользователей и се�
 lang: ru
 ---
 
-Для выдачи прав в Deckhouse Platform (DP) указывается блок `subjects`. Его формат и состав зависят от типа ресурса:
+Для выдачи прав в Deckhouse Platform указывается блок `subjects`. Его формат и состав зависят от типа ресурса:
 
 - в ресурсах [AuthorizationRule и ClusterAuthorizationRule](#предоставление-прав-с-помощью-authorizationrule-и-clusterauthorizationrule-упрощённая-ролевая-модель) (упрощённая модель), а также [ProjectRoleBinding и ClusterProjectRoleBinding](#предоставление-прав-с-помощью-clusterrolebinding-и-rolebinding-гранулярная-ролевая-модель) модуля `multitenancy-manager` (гранулярная модель, уровень [проекта](../../../../glossary.html#project)) — используется [блок `subjects`](/modules/user-authz/cr.html#authorizationrule-v1alpha1-spec-subjects), показанный ниже;
 - в стандартных ресурсах Kubernetes [RoleBinding и ClusterRoleBinding](https://kubernetes.io/docs/reference/kubernetes-api/authorization-resources/role-binding-v1/) (гранулярная модель, уровень неймспейса, [подсистемы](../../../../glossary.html#subsystem) или всей платформы) формат отличается: для `kind: User` и `kind: Group` в элементе `subjects` дополнительно обязательно поле `apiGroup: rbac.authorization.k8s.io` (для `kind: ServiceAccount` оно не требуется). Подробнее — в примерах в разделе [«Предоставление прав с помощью ClusterRoleBinding и RoleBinding»](#предоставление-прав-с-помощью-clusterrolebinding-и-rolebinding-гранулярная-ролевая-модель) ниже.
@@ -139,15 +139,15 @@ roleRef:
 ```
 
 {% offtopic title="Права, которые получит пользователь" %}
-Пользователь получит доступ к cluster-wide-ресурсам, к конфигурации модулей DP и к неймспейсам включённых модулей DP. Доступа к неймспейсам пользовательских приложений у него не будет.
+Пользователь получит доступ к cluster-wide-ресурсам, к конфигурации модулей Deckhouse Platform и к неймспейсам включённых модулей Deckhouse Platform. Доступа к неймспейсам пользовательских приложений у него не будет.
 
 Пользователю будут доступны следующие права:
 
-- Просмотр, изменение, удаление и создание cluster-wide-ресурсов Kubernetes и cluster-wide-ресурсов модулей DP.
+- Просмотр, изменение, удаление и создание cluster-wide-ресурсов Kubernetes и cluster-wide-ресурсов модулей Deckhouse Platform.
 - Изменение конфигурации модулей (просмотр, изменение, удаление и создание ресурсов ModuleConfig).
-- Просмотр объектов, логов, метрик и событий в неймспейсах модулей DP без доступа к секретам.
+- Просмотр объектов, логов, метрик и событий в неймспейсах модулей Deckhouse Platform без доступа к секретам.
 
-Роль `d8:system:manager` не позволяет изменять объекты в неймспейсах модулей DP, читать там секреты и выполнять `kubectl exec`, `kubectl attach` и `kubectl port-forward` к их подам. Для этих операций нужна роль `d8:system:superadmin`. Подробнее — в разделе [«Доступ системных и подсистемных ролей в неймспейсы модулей»](rbac-experimental.html#доступ-системных-и-подсистемных-ролей-в-неймспейсы-модулей).
+Роль `d8:system:manager` не позволяет изменять объекты в неймспейсах модулей Deckhouse Platform, читать там секреты и выполнять `kubectl exec`, `kubectl attach` и `kubectl port-forward` к их подам. Для этих операций нужна роль `d8:system:superadmin`. Подробнее — в разделе [«Доступ системных и подсистемных ролей в неймспейсы модулей»](rbac-experimental.html#доступ-системных-и-подсистемных-ролей-в-неймспейсы-модулей).
 
 {% endofftopic %}
 
@@ -173,7 +173,7 @@ roleRef:
 ```
 
 {% offtopic title="Список прав, которые получит пользователь" %}
-Права, которые получит пользователь, будут ограничены следующим списком неймспейсов модулей DP из подсистемы `network` (фактический список зависит от списка включённых в кластере модулей):
+Права, которые получит пользователь, будут ограничены следующим списком неймспейсов модулей Deckhouse Platform из подсистемы `network` (фактический список зависит от списка включённых в кластере модулей):
 
 - `d8-cni-cilium`;
 - `d8-cni-flannel`;
@@ -240,7 +240,7 @@ roleRef:
 
 Чтобы назначить/ограничить права пользователя конкретными неймспейсами, используйте в [RoleBinding](https://kubernetes.io/docs/reference/kubernetes-api/authorization-resources/role-binding-v1/) [namespace-роль](../authorization/rbac-experimental.html#namespace-роли) с соответствующим уровнем доступа.
 
-Например, для назначения прав на управление ресурсами приложений в рамках неймспейса, но без возможности настройки модулей DP, используйте роль `d8:namespace:admin` в [RoleBinding](https://kubernetes.io/docs/reference/kubernetes-api/authorization-resources/role-binding-v1/) в соответствующем неймспейсе. Чтобы выдать такой же доступ сразу во всех неймспейсах проекта, вместо этого используйте [ProjectRoleBinding](/modules/multitenancy-manager/cr.html#projectrolebinding) с аналогичной ролью `d8:project:admin`.
+Например, для назначения прав на управление ресурсами приложений в рамках неймспейса, но без возможности настройки модулей Deckhouse Platform, используйте роль `d8:namespace:admin` в [RoleBinding](https://kubernetes.io/docs/reference/kubernetes-api/authorization-resources/role-binding-v1/) в соответствующем неймспейсе. Чтобы выдать такой же доступ сразу во всех неймспейсах проекта, вместо этого используйте [ProjectRoleBinding](/modules/multitenancy-manager/cr.html#projectrolebinding) с аналогичной ролью `d8:project:admin`.
 
 Пример назначения прав разработчику приложений (User `app-developer`) в неймспейсе `myapp`:
 
@@ -293,7 +293,7 @@ roleRef:
   - StatefulSet;
   - VerticalPodAutoscaler;
   - VolumeSnapshot.
-- Просмотр, изменение, удаление и создание следующих ресурсов модулей DP:
+- Просмотр, изменение, удаление и создание следующих ресурсов модулей Deckhouse Platform:
   - DexAuthenticator;
   - DexClient;
   - PodLoggingConfig.

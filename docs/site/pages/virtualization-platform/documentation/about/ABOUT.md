@@ -16,9 +16,9 @@ DVP is powered by [Deckhouse Platform](/products/kubernetes-platform/). The [d8]
 
   ![Launching VMs and applications](/../../images/virtualization-platform/cases-pods-and-vms.png)
 
-- Creation of DKP clusters.
+- Creation of Deckhouse Platform clusters.
 
-  ![Creation of DKP clusters](/../../images/virtualization-platform/cases.dkp.png)
+  ![Creation of Deckhouse Platform clusters](/../../images/virtualization-platform/cases.dkp.png)
 
 > **Warning.** If you intend to use Deckhouse Virtualization Platform in a production environment, we recommend deploying it on physical (bare-metal) servers. Deploying Deckhouse Virtualization Platform on virtual machines is also possible, but in this case you must enable nested virtualization.
 

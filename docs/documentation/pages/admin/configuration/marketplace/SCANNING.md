@@ -4,7 +4,7 @@ permalink: en/admin/configuration/marketplace/scanning.html
 description: "Monitor and manage package repository scanning operations in Deckhouse Platform Marketplace. View scan history, check progress, and trigger manual scans with PackageRepositoryOperation."
 ---
 
-Deckhouse Platform (DP) uses [PackageRepositoryOperation](../../../reference/api/cr.html#packagerepositoryoperation) objects to configure [package](../../../glossary.html#marketplace-package) repository scanning. Each scan operation discovers new package versions and creates [ApplicationPackageVersion](../../../reference/api/cr.html#applicationpackageversion) objects for them. DP creates operations automatically, but you can also create them manually.
+Deckhouse Platform uses [PackageRepositoryOperation](../../../reference/api/cr.html#packagerepositoryoperation) objects to configure [package](../../../glossary.html#marketplace-package) repository scanning. Each scan operation discovers new package versions and creates [ApplicationPackageVersion](../../../reference/api/cr.html#applicationpackageversion) objects for them. Deckhouse Platform creates operations automatically, but you can also create them manually.
 
 ## Viewing scan operations
 
@@ -14,7 +14,7 @@ To view a list of scan operations, use the following command (you can use `pro` 
 d8 k get pro
 ```
 
-DP keeps the 10 most recent operations of each repository and deletes operations if that threshold is exceeded, starting from the oldest ones.
+Deckhouse Platform keeps the 10 most recent operations of each repository and deletes operations if that threshold is exceeded, starting from the oldest ones.
 
 Example output:
 
@@ -61,7 +61,7 @@ d8 k get pro <OPERATION_NAME> \
 
 ## Triggering a manual scan
 
-DP starts a scan of a [PackageRepository](../../../reference/api/cr.html#packagerepository) when the resource is created, when its specification is modified, when DP restarts, and then every [`spec.scanInterval`](../../../reference/api/cr.html#packagerepository-v1alpha1-spec-scaninterval) (6 hours by default, at least 3 minutes). A scan is skipped if the previous operation of the repository hasn't completed yet.
+Deckhouse Platform starts a scan of a [PackageRepository](../../../reference/api/cr.html#packagerepository) when the resource is created, when its specification is modified, when Deckhouse Platform restarts, and then every [`spec.scanInterval`](../../../reference/api/cr.html#packagerepository-v1alpha1-spec-scaninterval) (6 hours by default, at least 3 minutes). A scan is skipped if the previous operation of the repository hasn't completed yet.
 
 To start the scanning immediately, create a PackageRepositoryOperation manually, for example:
 

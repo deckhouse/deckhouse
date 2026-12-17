@@ -6,4 +6,4 @@ lang: en
 
 The edition is selected when the cluster is installed. A running cluster can be switched to another edition.
 
-For details, see [Switching between DP editions](admin/configuration/update/switching-editions.html).
+For details, see [Switching between Deckhouse Platform editions](admin/configuration/update/switching-editions.html).

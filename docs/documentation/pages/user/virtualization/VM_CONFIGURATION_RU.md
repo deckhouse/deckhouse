@@ -6,7 +6,7 @@ search: изменение конфигурации ВМ, перезапуск �
 lang: ru
 ---
 
-Конфигурацию виртуальной машины (ВМ) можно менять в любой момент после создания. У выключенной машины изменения применяются сразу, а у работающей Deckhouse Platform (DP) применяет их по-разному, в зависимости от того, что именно вы изменили.
+Конфигурацию виртуальной машины (ВМ) можно менять в любой момент после создания. У выключенной машины изменения применяются сразу, а у работающей Deckhouse Platform применяет их по-разному, в зависимости от того, что именно вы изменили.
 
 | Блок конфигурации                                                                                               | Как применяется у работающей ВМ                                                                                                                                  |
 |-----------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -15,9 +15,9 @@ lang: ru
 | [`.spec.liveMigrationPolicy`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-livemigrationpolicy)                         | Сразу                                                                                                                                                            |
 | [`.spec.runPolicy`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-runpolicy)                                             | Сразу                                                                                                                                                            |
 | [`.spec.disruptions.restartApprovalMode`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-disruptions-restartapprovalmode) | Сразу                                                                                                                                                            |
-| [`.spec.affinity`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-affinity)                                               | Сразу в коммерческих [редакциях](../../glossary.html#edition) DP, в DP Open нужен перезапуск                                                                                                    |
-| [`.spec.nodeSelector`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-nodeselector)                                       | Сразу в коммерческих редакциях DP, в DP Open нужен перезапуск                                                                                                    |
-| [`.spec.cpu.cores`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-cpu-cores)                                             | Без перезапуска, если включено [изменение числа ядер без перезапуска](#изменение-числа-ядер-без-перезапуска) в коммерческих редакциях DP, иначе нужен перезапуск |
+| [`.spec.affinity`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-affinity)                                               | Сразу в коммерческих [редакциях](../../glossary.html#edition) Deckhouse Platform, в Deckhouse Platform Open нужен перезапуск                                                                                                    |
+| [`.spec.nodeSelector`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-nodeselector)                                       | Сразу в коммерческих редакциях Deckhouse Platform, в Deckhouse Platform Open нужен перезапуск                                                                                                    |
+| [`.spec.cpu.cores`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-cpu-cores)                                             | Без перезапуска, если включено [изменение числа ядер без перезапуска](#изменение-числа-ядер-без-перезапуска) в коммерческих редакциях Deckhouse Platform, иначе нужен перезапуск |
 | [`.spec.networks`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-networks)                                               | Добавление и удаление сетей применяется на работающей ВМ, если гостевая ОС поддерживает подключение интерфейсов на ходу                                          |
 | Остальные поля `.spec`                                                                                          | Нужен перезапуск                                                                                                                                                 |
 
@@ -103,7 +103,7 @@ lang: ru
    2
    ```
 
-По умолчанию перезапуск подтверждаете вы. Чтобы DP применял изменения сам, задайте в параметре [`.spec.disruptions.restartApprovalMode`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-disruptions-restartapprovalmode) значение `Automatic`:
+По умолчанию перезапуск подтверждаете вы. Чтобы Deckhouse Platform применял изменения сам, задайте в параметре [`.spec.disruptions.restartApprovalMode`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-disruptions-restartapprovalmode) значение `Automatic`:
 
 ```yaml
 spec:
@@ -118,7 +118,7 @@ spec:
 1. Перейдите на вкладку «Проекты» и выберите нужный [проект](../../glossary.html#project).
 1. Перейдите в раздел «Виртуализация» → «Виртуальные машины».
 1. Из списка выберите нужную ВМ и нажмите на её имя.
-1. Внесите изменения на вкладке «Конфигурация». Если машину требуется перезапустить, DP покажет предупреждение и список ожидающих изменений.
+1. Внесите изменения на вкладке «Конфигурация». Если машину требуется перезапустить, Deckhouse Platform покажет предупреждение и список ожидающих изменений.
 1. Чтобы изменения применялись без вашего подтверждения, прокрутите страницу до раздела «Жизненный цикл», включите переключатель «Автоприменение изменений» и нажмите кнопку «Сохранить».
 
 {% endtab %}
@@ -141,9 +141,9 @@ spec:
       - HotplugCPUWithLiveMigration
 ```
 
-В веб-интерфейсе тот же переключатель называется «Изменение CPU без перезагрузки» и находится в блоке «Экспериментальные возможности» на вкладке «Система» → «Deckhouse» → «Модули» → `virtualization` → «Конфигурация». Права на это есть только у администратора DP.
+В веб-интерфейсе тот же переключатель называется «Изменение CPU без перезагрузки» и находится в блоке «Экспериментальные возможности» на вкладке «Система» → «Deckhouse» → «Модули» → `virtualization` → «Конфигурация». Права на это есть только у администратора Deckhouse Platform.
 
-Когда возможность включена, а новое значение [`.spec.cpu.cores`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-cpu-cores) остаётся в пределах текущей топологии, DP применяет изменение живой миграцией. Если изменение требует смены топологии, машину придётся перезагрузить. Правила расчёта топологии описаны в разделе [«Топологии CPU»](vm-resources.html#топологии-cpu).
+Когда возможность включена, а новое значение [`.spec.cpu.cores`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-cpu-cores) остаётся в пределах текущей топологии, Deckhouse Platform применяет изменение живой миграцией. Если изменение требует смены топологии, машину придётся перезагрузить. Правила расчёта топологии описаны в разделе [«Топологии CPU»](vm-resources.html#топологии-cpu).
 
 {% tabs vm-cpu-change %}
 
@@ -208,7 +208,7 @@ spec:
 
 В веб-интерфейсе переключатель называется «Изменение памяти без перезагрузки» и лежит там же, в блоке «Экспериментальные возможности» настроек модуля.
 
-Когда возможность включена, новое значение [`.spec.memory.size`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-memory-size) больше текущего и машина допускает миграцию, DP применяет изменение [живой миграцией](../../glossary.html#live-migration). Перезапуск понадобится, если память уменьшают, если исходный размер меньше 1 ГиБ или если машину нельзя мигрировать. Без перезапуска память растёт до 256 ГиБ, это предел, заложенный в конфигурацию машины при первом запуске.
+Когда возможность включена, новое значение [`.spec.memory.size`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-memory-size) больше текущего и машина допускает миграцию, Deckhouse Platform применяет изменение [живой миграцией](../../glossary.html#live-migration). Перезапуск понадобится, если память уменьшают, если исходный размер меньше 1 ГиБ или если машину нельзя мигрировать. Без перезапуска память растёт до 256 ГиБ, это предел, заложенный в конфигурацию машины при первом запуске.
 
 {% tabs vm-memory-change %}
 

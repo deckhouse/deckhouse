@@ -15,9 +15,9 @@ relatedLinks:
     url: https://docs.cilium.io/en/v1.17/security/host-firewall/
 ---
 
-[Network policies](../../../../glossary.html#network-policy) restrict how pods communicate with each other, with external systems, and with cluster nodes. In Deckhouse Platform (DP), the implementation depends on the enabled CNI module.
+[Network policies](../../../../glossary.html#network-policy) restrict how pods communicate with each other, with external systems, and with cluster nodes. In Deckhouse Platform, the implementation depends on the enabled CNI module.
 
-## Network policy implementation in DP
+## Network policy implementation in Deckhouse Platform
 
 The available policy formats and the engine that processes them depend on the enabled CNI module:
 

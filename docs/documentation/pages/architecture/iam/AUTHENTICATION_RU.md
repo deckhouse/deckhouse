@@ -12,7 +12,7 @@ description: Особенности аутентификации в Deckhouse Pl
 
 1. **Инициализация**. kube-apiserver получает конфигурацию OIDC-провайдера (в данном случае — Dex): `issuer` и JWKS-эндпоинт для валидации токенов. В Kubernetes 1.30 и новее он получает её через сервис Dex внутри кластера.
 
-1. **Генерация kubeconfig**. [Веб-интерфейс Deckhouse](../../glossary.html#web-ui) Platform (DP) формирует kubeconfig, в котором сохраняются `ID token` и `refresh token`. Этот файл используется утилитой `kubectl` или другими клиентами Kubernetes.
+1. **Генерация kubeconfig**. [Веб-интерфейс Deckhouse](../../glossary.html#web-ui) формирует kubeconfig, в котором сохраняются `ID token` и `refresh token`. Этот файл используется утилитой `kubectl` или другими клиентами Kubernetes.
 
 1. **Аутентификация при обращении к API**. При получении запроса с `ID token`, kube-apiserver проверяет его подпись, используя ключи, полученные с JWKS-эндпоинта. Затем проверяются значения claim'ов `iss` (issuer) и `aud` (audience) токена на соответствие конфигурации сервера.
 
@@ -36,9 +36,9 @@ Dex ограничивает частоту неудачных попыток в
    Это поведение может быть необязательным для некоторых приложений, таких как Upmeter, где механизмы авторизации реализованы иначе.
    Однако для приложений вроде Kubernetes Dashboard это обязательное поведение, так как Dashboard использует `ID token` для доступа к Kubernetes API от имени пользователя.
 
-## Расширения Dex в DP
+## Расширения Dex в Deckhouse Platform
 
-В DP используется Dex с дополнительными возможностями:
+В Deckhouse Platform используется Dex с дополнительными возможностями:
 
 * группы [статических пользователей](../../glossary.html#static-user) (объект [Group](/modules/user-authn/cr.html#group));
 * двухфакторная аутентификация (2FA) локальных пользователей и пользователей провайдеров LDAP и Atlassian Crowd с кодами TOTP и ключами WebAuthn (параметр [`twoFactor`](/modules/user-authn/configuration.html#parameters-twofactor));

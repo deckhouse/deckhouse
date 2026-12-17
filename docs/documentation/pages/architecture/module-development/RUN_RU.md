@@ -5,9 +5,9 @@ lang: ru
 description: Запуск модуля в кластере Deckhouse Platform с помощью ModuleSource, ModuleUpdatePolicy и ModuleConfig, а также проверка его работоспособности.
 ---
 
-В этом разделе рассмотрен процесс запуска модуля в кластере Deckhouse Platform (DP), а также подключение Deckhouse Module Tools для проверки модуля и сбора метрик.
+В этом разделе рассмотрен процесс запуска модуля в кластере Deckhouse Platform, а также подключение Deckhouse Module Tools для проверки модуля и сбора метрик.
 
-## Запуск модуля в кластере DP
+## Запуск модуля в кластере Deckhouse Platform
 
 Чтобы запустить модуль в кластере, необходимо выполнить следующие шаги:
 
@@ -17,12 +17,12 @@ description: Запуск модуля в кластере Deckhouse Platform с
 
 ### Источник модулей
 
-Deckhouse Platform (DP) может работать со следующими видами модулей:
+Deckhouse Platform может работать со следующими видами модулей:
 
-- [Встроенные модули](../../../glossary.html#built-in-module). Входят в состав DP. Релизный цикл привязан к релизному циклу DP.
-- Модули из [источника модулей](/products/kubernetes-platform/documentation/v1/architecture/module-development/run/#источник-модулей). Релизный цикл таких модулей не привязан к релизному циклу DP.
+- [Встроенные модули](../../../glossary.html#built-in-module). Входят в состав Deckhouse Platform. Релизный цикл привязан к релизному циклу Deckhouse Platform.
+- Модули из [источника модулей](/products/kubernetes-platform/documentation/v1/architecture/module-development/run/#источник-модулей). Релизный цикл таких модулей не привязан к релизному циклу Deckhouse Platform.
 
-Чтобы указать, откуда кластеру получать информацию о модулях, создайте ресурс [ModuleSource](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#modulesource). В нем задаются адрес хранилища образов контейнеров, из которого DP будет загружать модули, параметры аутентификации и другие настройки доступа.
+Чтобы указать, откуда кластеру получать информацию о модулях, создайте ресурс [ModuleSource](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#modulesource). В нем задаются адрес хранилища образов контейнеров, из которого Deckhouse Platform будет загружать модули, параметры аутентификации и другие настройки доступа.
 
 Пример ресурса ModuleSource:
 
@@ -37,7 +37,7 @@ spec:
     dockerCfg: <base64 encoded credentials>
 ```
 
-После создания ресурса ModuleSource DP начнет выполнять периодическую синхронизацию данных с [источником модулей](../../../glossary.html#module-source) (загружать информацию о модулях, доступных в источнике). По умолчанию синхронизация выполняется раз в 30 минут. Изменить интервал можно в [параметре `scanInterval`](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#modulesource-v1alpha1-spec-scaninterval).
+После создания ресурса ModuleSource Deckhouse Platform начнет выполнять периодическую синхронизацию данных с [источником модулей](../../../glossary.html#module-source) (загружать информацию о модулях, доступных в источнике). По умолчанию синхронизация выполняется раз в 30 минут. Изменить интервал можно в [параметре `scanInterval`](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#modulesource-v1alpha1-spec-scaninterval).
 
 Проверить состояние синхронизации можно с помощью следующей команды:
 
@@ -91,7 +91,7 @@ module-1 module-2
 d8 k get ms  -o jsonpath='{.items[*].status.modules[*].name}'
 ```
 
-После создания ресурса ModuleSource и успешной синхронизации, в кластере должны начать появляться _модули_ — ресурсы [Module](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#module) (DP создает их автоматически, создавать их не нужно).
+После создания ресурса ModuleSource и успешной синхронизации, в кластере должны начать появляться _модули_ — ресурсы [Module](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#module) (Deckhouse Platform создает их автоматически, создавать их не нужно).
 Посмотреть список модулей можно с помощью следующей команды:
 
 ```shell
@@ -338,12 +338,12 @@ d8 system module approve <module-name> <version>
 
 ### Политика обновления модуля
 
-[Политика обновления модуля](../../../glossary.html#module-update-policy) — это правила, по которым DP обновляет модули в кластере. Она определяется ресурсом [ModuleUpdatePolicy](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#moduleupdatepolicy), в котором можно настроить:
+[Политика обновления модуля](../../../glossary.html#module-update-policy) — это правила, по которым Deckhouse Platform обновляет модули в кластере. Она определяется ресурсом [ModuleUpdatePolicy](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#moduleupdatepolicy), в котором можно настроить:
 - [режим обновления](../../../glossary.html#update-mode) модуля (автоматический, ручной, обновления отключены);
 - канал стабильности, используемый при обновлении;
 - окна автоматического обновления, в пределах которых разрешено обновление модуля.
 
-Создавать ресурс ModuleUpdatePolicy не обязательно. Если политика обновления для модуля не определена (отсутствует соответствующий ресурс ModuleUpdatePolicy), то настройки обновления соответствуют настройкам обновления самого DP (параметр [update](/modules/deckhouse/configuration.html#parameters-update) модуля `deckhouse`).
+Создавать ресурс ModuleUpdatePolicy не обязательно. Если политика обновления для модуля не определена (отсутствует соответствующий ресурс ModuleUpdatePolicy), то настройки обновления соответствуют настройкам обновления самого Deckhouse Platform (параметр [update](/modules/deckhouse/configuration.html#parameters-update) модуля `deckhouse`).
 
 Пример ресурса ModuleUpdatePolicy, политика обновления которого разрешает автоматическое обновление модуля по понедельникам и средам с 13:30 до 14:00 UTC:
 
@@ -368,7 +368,7 @@ spec:
 
 ### Включение модуля в кластере
 
-Прежде чем включить модуль, проверьте что он доступен для включения. Выполните следующую команду, чтобы вывести список всех доступных модулей DP:
+Прежде чем включить модуль, проверьте что он доступен для включения. Выполните следующую команду, чтобы вывести список всех доступных модулей Deckhouse Platform:
 
 ```shell
 d8 k get modules
@@ -392,9 +392,10 @@ module-two                   Available   False     False
 
 Вывод показывает, что модуль `module-one` доступен для включения.
 
-Если модуля нет в списке, то проверьте что определен [источник модулей](#источник-модулей) и модуль есть в списке в источнике модулей. Также проверьте [политику обновления](#политика-обновления-модуля) модуля (если она определена). Если политика обновления модуля не определена, то она соответствует политике обновления DP (параметр [releaseChannel](/modules/deckhouse/configuration.html#parameters-releasechannel) и секция [update](/modules/deckhouse/configuration.html#parameters-update) параметров модуля `deckhouse`).
+Если модуля нет в списке, то проверьте что определен [источник модулей](#источник-модулей) и модуль есть в списке в источнике модулей. Также проверьте [политику обновления](#политика-обновления-модуля) модуля (если она определена). Если политика обновления модуля не определена, то она соответствует политике обновления Deckhouse Platform (параметр [releaseChannel](/modules/deckhouse/configuration.html#parameters-releasechannel) и секция [update](/modules/deckhouse/configuration.html#parameters-update) параметров модуля `deckhouse`).
 
-Включить модуль можно аналогично встроенному модулю DP любым из следующих способов:
+Включить модуль можно аналогично встроенному модулю Deckhouse Platform любым из следующих способов:
+
 - Выполнить следующую команду (укажите имя модуля):
 
   ```shell
@@ -458,7 +459,7 @@ module-two                   Available   False     False
   {: .nowrap-default }
   <!-- markdownlint-enable MD031 -->
 
-По аналогии [с DeckhouseRelease](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#deckhouserelease) (ресурсом [релиза DP](../../../glossary.html#dp-release)) у модулей есть аналогичный ресурс — [ModuleRelease](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#modulerelease). DP создает ModuleRelease исходя из того, что хранится в хранилище образов.
+По аналогии [с DeckhouseRelease](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#deckhouserelease) (ресурсом [релиза Deckhouse Platform](../../../glossary.html#dp-release)) у модулей есть аналогичный ресурс — [ModuleRelease](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#modulerelease). Deckhouse Platform создает ModuleRelease исходя из того, что хранится в хранилище образов.
 При поиске проблем с модулем проверьте также доступные в кластере ModuleRelease:
 
 ```shell

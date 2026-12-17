@@ -6,21 +6,21 @@ description: "Configure and manage Kubernetes control plane in Deckhouse Platfor
 
 ## Main features
 
-Deckhouse Platform (DP) manages control plane components using the [`control-plane-manager`](/modules/control-plane-manager/) module, which runs on all [master nodes](../../../../glossary.html#master-node) (nodes with the label `node-role.kubernetes.io/control-plane: ""`).
+Deckhouse Platform manages control plane components using the [`control-plane-manager`](/modules/control-plane-manager/) module, which runs on all [master nodes](../../../../glossary.html#master-node) (nodes with the label `node-role.kubernetes.io/control-plane: ""`).
 
 The control plane management functionality includes:
 
 - Managing certificates required for the control plane to function, including their renewal and issuance when the configuration changes. Secure configuration is maintained automatically, with the ability to quickly add additional SANs for secure access to the Kubernetes API.
 
-- Component configuration. DP generates all necessary configurations and manifests (kube-apiserver, etcd, etc.), reducing the risk of human error.
+- Component configuration. Deckhouse Platform generates all necessary configurations and manifests (kube-apiserver, etcd, etc.), reducing the risk of human error.
 
-- Upgrade/downgrade of components. DP supports consistent version upgrades or downgrades of the control plane, helping maintain version uniformity across the cluster.
+- Upgrade/downgrade of components. Deckhouse Platform supports consistent version upgrades or downgrades of the control plane, helping maintain version uniformity across the cluster.
 
-- Managing the etcd cluster configuration and its members. DP scales master nodes and performs migrations between [single-master](../../../../glossary.html#single-master) and [multi-master](../../../../glossary.html#multi-master) modes.
+- Managing the etcd cluster configuration and its members. Deckhouse Platform scales master nodes and performs migrations between [single-master](../../../../glossary.html#single-master) and [multi-master](../../../../glossary.html#multi-master) modes.
 
 - Periodic defragmentation of etcd. In clusters with three or more etcd members, this feature is enabled by default.
 
-- Configuring kubeconfig. DP generates an up-to-date configuration file (with `cluster-admin` permissions), creates, renews, and updates the kubeconfig for control-plane components and the admin kubeconfig (`admin.conf`), and creates a symlink for the `root` user (`/root/.kube/config` → `admin.conf`). When the [`user-authz`](/modules/user-authz/) module is enabled, the symlink can be disabled using the [`rootKubeconfigSymlink`](/modules/control-plane-manager/configuration.html#parameters-rootkubeconfigsymlink) parameter in the `control-plane-manager` module (for more details, see the [FAQ](/modules/control-plane-manager/faq.html#cluster-admin-access-model) of the `control-plane-manager` module). DP also tightens access permissions for the `admin.conf` and `super-admin.conf` files to enhance security.
+- Configuring kubeconfig. Deckhouse Platform generates an up-to-date configuration file (with `cluster-admin` permissions), creates, renews, and updates the kubeconfig for control-plane components and the admin kubeconfig (`admin.conf`), and creates a symlink for the `root` user (`/root/.kube/config` → `admin.conf`). When the [`user-authz`](/modules/user-authz/) module is enabled, the symlink can be disabled using the [`rootKubeconfigSymlink`](/modules/control-plane-manager/configuration.html#parameters-rootkubeconfigsymlink) parameter in the `control-plane-manager` module (for more details, see the [FAQ](/modules/control-plane-manager/faq.html#cluster-admin-access-model) of the `control-plane-manager` module). Deckhouse Platform also tightens access permissions for the `admin.conf` and `super-admin.conf` files to enhance security.
 
 > Some parameters affecting control plane behavior are taken from the [ClusterConfiguration](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#clusterconfiguration) resource.
 
@@ -82,9 +82,9 @@ spec:
       publishAPI: {}
 ```
 
-### Checking DP status and queues
+### Checking Deckhouse Platform status and queues
 
-How to verify that [`control-plane-manager`](/modules/control-plane-manager/) is running correctly and is not in a pending state, and how to check active DP tasks (queues):
+How to verify that [`control-plane-manager`](/modules/control-plane-manager/) is running correctly and is not in a pending state, and how to check active Deckhouse Platform tasks (queues):
 
 1. Make sure the module is enabled:
 
@@ -133,7 +133,7 @@ Before performing heavy operations (e.g., transitioning from [single-master](../
 
 ## Certificate management
 
-In DP, the [`control-plane-manager`](/modules/control-plane-manager/) module is responsible for issuing and renewing all SSL certificates for control plane components. It manages:
+In Deckhouse Platform, the [`control-plane-manager`](/modules/control-plane-manager/) module is responsible for issuing and renewing all SSL certificates for control plane components. It manages:
 
 1. **Server certificates** for kube-apiserver and etcd, stored in the `d8-pki` secret (namespace: `kube-system`):
    - Kubernetes root CA (`ca.crt`, `ca.key`).
@@ -145,12 +145,12 @@ In DP, the [`control-plane-manager`](/modules/control-plane-manager/) module is 
 
 ### PKI management
 
-DP also manages the Public Key Infrastructure (PKI) used for encryption and authentication throughout the Kubernetes cluster:
+Deckhouse Platform also manages the Public Key Infrastructure (PKI) used for encryption and authentication throughout the Kubernetes cluster:
 
 - PKI for control plane components (kube-apiserver, kube-controller-manager, kube-scheduler, etc.).
 - PKI for the etcd cluster (etcd certificates and inter-node communication).
 
-DP assumes control of this PKI after the initial cluster installation and once its pods are running. As a result, all key issuance, renewal, and rotation operations (both for control plane and etcd) are performed automatically and centrally, without requiring manual intervention.
+Deckhouse Platform assumes control of this PKI after the initial cluster installation and once its pods are running. As a result, all key issuance, renewal, and rotation operations (both for control plane and etcd) are performed automatically and centrally, without requiring manual intervention.
 
 ### Additional SANs and auto-update
 
@@ -158,7 +158,7 @@ Deckhouse simplifies the addition of new Subject Alternative Names (SANs) for th
 
 To add additional SANs (extra DNS names or IP addresses) for the Kubernetes API, specify the new SANs in the [`spec.settings.apiserver.certSANs`](/modules/control-plane-manager/configuration.html#parameters-apiserver-certsans) field of your ModuleConfig/control-plane-manager resource.
 
-DP will automatically generate new certificates and update all required configuration files (including kubeconfig).
+Deckhouse Platform will automatically generate new certificates and update all required configuration files (including kubeconfig).
 
 ### Kubelet certificate rotation
 

@@ -9,7 +9,7 @@ relatedLinks:
     url: /products/kubernetes-platform/documentation/v1/admin/configuration/app-scaling/vpa.html
 ---
 
-Модуль [`vertical-pod-autoscaler`](/modules/vertical-pod-autoscaler/) обеспечивает работу [Vertical Pod Autoscaler (VPA)](https://github.com/kubernetes/autoscaler/tree/master/vertical-pod-autoscaler) в Deckhouse Platform (DP).
+Модуль [`vertical-pod-autoscaler`](/modules/vertical-pod-autoscaler/) обеспечивает работу [Vertical Pod Autoscaler (VPA)](https://github.com/kubernetes/autoscaler/tree/master/vertical-pod-autoscaler) в Deckhouse Platform.
 
 Подробнее о настройках модуля и примерах его использования можно узнать [в соответствующем разделе документации](/modules/vertical-pod-autoscaler/configuration.html).
 
@@ -27,7 +27,7 @@ VPA может работать в двух режимах:
 
   - **Recreate** — VPA может изменять ресурсы у работающих подов, перезапуская их. В случае одного пода (`replicas: 1`) это приведет к недоступности сервиса на время перезапуска. VPA не пересоздает поды, если они были созданы без контроллера.
 
-  - **Auto** — устаревший режим. Его поддержка будет прекращена в будущих версиях DP. Рекомендуется перейти на один из поддерживаемых режимов работы.
+  - **Auto** — устаревший режим. Его поддержка будет прекращена в будущих версиях Deckhouse Platform. Рекомендуется перейти на один из поддерживаемых режимов работы.
 
 - Только рекомендации, без изменения ресурсов:
 
@@ -70,7 +70,7 @@ VPA может работать в двух режимах:
 * Поды могут быть запущены в нескольких репликах, однако на схеме все поды изображены в одной реплике.
 {% endalert %}
 
-Архитектура модуля [`vertical-pod-autoscaler`](/modules/vertical-pod-autoscaler/) на уровне 2 модели C4 и его взаимодействие с другими компонентами DP показаны на следующей диаграмме:
+Архитектура модуля [`vertical-pod-autoscaler`](/modules/vertical-pod-autoscaler/) на уровне 2 модели C4 и его взаимодействие с другими компонентами Deckhouse Platform показаны на следующей диаграмме:
 
 ![Архитектура модуля vertical-pod-autoscaler](../../images/architecture/kubernetes-and-scheduling/c4-l2-vertical-pod-autoscaler.ru.svg)
 

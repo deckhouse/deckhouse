@@ -8,7 +8,7 @@ lang: ru
 
 ### Режимы работы control plane
 
-Deckhouse Platform (DP) поддерживает два режима работы control plane:
+Deckhouse Platform поддерживает два режима работы control plane:
 
 1. **Single-master**:
    - `kube-apiserver` использует только локальный экземпляр etcd;
@@ -23,7 +23,7 @@ Deckhouse Platform (DP) поддерживает два режима работ�
 
 ### Автоматическое масштабирование master-узлов
 
-Deckhouse Platform (DP) позволяет автоматически добавлять и удалять master-узлы, используя лейбл `node-role.kubernetes.io/control-plane=""`.
+Deckhouse Platform позволяет автоматически добавлять и удалять master-узлы, используя лейбл `node-role.kubernetes.io/control-plane=""`.
 
 Автоматическое управление master-узлами:
 
@@ -51,13 +51,13 @@ Deckhouse Platform (DP) позволяет автоматически добав
 Если на master-узлах хранятся данные томов `sds-local-volume`, `sds-replicated-volume` или `local-path-provisioner`, перенесите данные с master-узла до его удаления, как описано в разделе [«Как вывести из кластера узел с данными томов?»](/modules/node-manager/faq.html#как-вывести-из-кластера-узел-с-данными-томов).
 {% endalert %}
 
-Deckhouse Platform (DP) поддерживает автоматическое и ручное масштабирование master-узлов как в облачных, так и в bare-metal кластерах:
+Deckhouse Platform поддерживает автоматическое и ручное масштабирование master-узлов как в облачных, так и в bare-metal кластерах:
 
 1. **Миграция single-master → multi-master**:
 
    - добавьте один или несколько новых master-узлов;
    - установите им лейбл `node-role.kubernetes.io/control-plane=""`;
-   - DP автоматически:
+   - Deckhouse Platform автоматически:
      - развернёт все компоненты control plane;
      - настроит узлы для работы с etcd-кластером;
      - синхронизирует сертификаты и конфигурационные файлы.
@@ -170,7 +170,7 @@ Deckhouse Platform (DP) поддерживает автоматическое и
 
    > При авторизации в хранилище `registry.deckhouse.ru` поле `Username` должно иметь значение `license-token`, а `Password` — содержать ключ лицензии Deckhouse Platform.
 
-1. **На локальной машине** запустите контейнер [установщика](../../../../glossary.html#installer) DP соответствующей [редакции](../../../../glossary.html#edition) и версии (измените адрес хранилища образов при необходимости):
+1. **На локальной машине** запустите контейнер [установщика](../../../../glossary.html#installer) Deckhouse Platform соответствующей [редакции](../../../../glossary.html#edition) и версии (измените адрес хранилища образов при необходимости):
 
    ```bash
    DH_VERSION=$(d8 k -n d8-system get deployment deckhouse -o jsonpath='{.metadata.annotations.core\.deckhouse\.io\/version}') 
@@ -311,7 +311,7 @@ Deckhouse Platform (DP) поддерживает автоматическое и
    d8 k delete node <MASTER_NODE_NAME>
    ```
 
-1. На удаляемом master-узле очистите данные DP. Команда необратимо удаляет данные Kubernetes и DP с узла. Перед выполнением убедитесь, что выбран правильный узел и созданы необходимые резервные копии:
+1. На удаляемом master-узле очистите данные Deckhouse Platform. Команда необратимо удаляет данные Kubernetes и Deckhouse Platform с узла. Перед выполнением убедитесь, что выбран правильный узел и созданы необходимые резервные копии:
 
    ```shell
    bash /var/lib/bashible/cleanup_static_node.sh --yes-i-am-sane-and-i-understand-what-i-am-doing
@@ -400,7 +400,7 @@ Deckhouse Platform (DP) поддерживает автоматическое и
 {% endalert %}
 
 В процессе установки Deckhouse Platform с настройками по умолчанию в NodeGroup `master` отсутствует секция [`spec.staticInstances.labelSelector`](/modules/node-manager/cr.html#nodegroup-v1-spec-staticinstances-labelselector) с настройками фильтра лейблов по ресурсам `staticInstances`. Из-за этого после изменения количества узлов `staticInstances` в NodeGroup `master` (параметр [`spec.staticInstances.count`](/modules/node-manager/cr.html#nodegroup-v1-spec-staticinstances-count)) при добавлении обычного узла с помощью [Cluster API Provider Static](../../../../glossary.html#caps) (CAPS) он может быть «перехвачен» и добавлен в NodeGroup `master`, даже если в соответствующем ему `StaticInstance` (в `metadata`) указан лейбл с `role`, отличающейся от `master`.
-Чтобы избежать этого «перехвата», после установки DP измените NodeGroup `master` — добавьте в нее секцию [`spec.staticInstances.labelSelector`](/modules/node-manager/cr.html#nodegroup-v1-spec-staticinstances-labelselector) с настройками фильтра лейблов по ресурсам `staticInstances`. Пример NodeGroup `master` с `spec.staticInstances.labelSelector`:
+Чтобы избежать этого «перехвата», после установки Deckhouse Platform измените NodeGroup `master` — добавьте в нее секцию [`spec.staticInstances.labelSelector`](/modules/node-manager/cr.html#nodegroup-v1-spec-staticinstances-labelselector) с настройками фильтра лейблов по ресурсам `staticInstances`. Пример NodeGroup `master` с `spec.staticInstances.labelSelector`:
 
 ```yaml
 apiVersion: deckhouse.io/v1
@@ -478,7 +478,7 @@ spec:
 
    > При авторизации в хранилище `registry.deckhouse.ru` поле `Username` должно иметь значение `license-token`, а `Password` — содержать ключ лицензии Deckhouse Platform.
 
-1. **На локальной машине** запустите контейнер [установщика](../../../../glossary.html#installer) DP соответствующей [редакции](../../../../glossary.html#edition) и версии (измените адрес хранилища образов при необходимости):
+1. **На локальной машине** запустите контейнер [установщика](../../../../glossary.html#installer) Deckhouse Platform соответствующей [редакции](../../../../glossary.html#edition) и версии (измените адрес хранилища образов при необходимости):
 
    ```bash
    DH_VERSION=$(d8 k -n d8-system get deployment deckhouse -o jsonpath='{.metadata.annotations.core\.deckhouse\.io\/version}') 
@@ -541,7 +541,7 @@ spec:
 1. Скопируйте полученный архив за пределы кластера (например, на локальную машину).
 1. Убедитесь, что в кластере нет алертов, которые могут помешать обновлению master-узлов.
 1. Если на master-узлах хранятся данные томов `sds-local-volume`, `sds-replicated-volume` или `local-path-provisioner`, перенесите данные с удаляемых master-узлов, как описано в разделе [«Как вывести из кластера узел с данными томов?»](/modules/node-manager/faq.html#как-вывести-из-кластера-узел-с-данными-томов).
-1. Убедитесь, что очередь DP пуста:
+1. Убедитесь, что очередь Deckhouse Platform пуста:
 
    ```shell
    d8 system queue list
@@ -557,7 +557,7 @@ spec:
 
    > При авторизации в хранилище `registry.deckhouse.ru` поле `Username` должно иметь значение `license-token`, а `Password` — содержать ключ лицензии Deckhouse Platform.
 
-1. **На локальной машине** запустите контейнер [установщика](../../../../glossary.html#installer) DP соответствующей [редакции](../../../../glossary.html#edition) и версии (измените адрес хранилища образов при необходимости):
+1. **На локальной машине** запустите контейнер [установщика](../../../../glossary.html#installer) Deckhouse Platform соответствующей [редакции](../../../../glossary.html#edition) и версии (измените адрес хранилища образов при необходимости):
 
    ```bash
    DH_VERSION=$(d8 k -n d8-system get deployment deckhouse -o jsonpath='{.metadata.annotations.core\.deckhouse\.io\/version}') 
@@ -600,9 +600,9 @@ spec:
    d8 system queue list
    ```
 
-### Доступ к контроллеру DP в мультимастерном кластере
+### Доступ к контроллеру Deckhouse Platform в мультимастерном кластере
 
-В кластерах с несколькими master-узлами DP запускается в [режиме высокой доступности](../../../../glossary.html#ha-mode) (в нескольких экземплярах). Для доступа к активному контроллеру DP можно использовать следующую команду (на примере команды `deckhouse-controller queue list`):
+В кластерах с несколькими master-узлами Deckhouse Platform запускается в [режиме высокой доступности](../../../../glossary.html#ha-mode) (в нескольких экземплярах). Для доступа к активному контроллеру Deckhouse Platform можно использовать следующую команду (на примере команды `deckhouse-controller queue list`):
 
 ```shell
 d8 system queue list

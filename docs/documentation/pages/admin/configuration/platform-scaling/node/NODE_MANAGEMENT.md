@@ -4,7 +4,7 @@ permalink: en/admin/configuration/platform-scaling/node/node-management.html
 description: "Manage Kubernetes nodes in Deckhouse Platform with automatic scaling, updates, and maintenance. NodeGroup CRD configuration and node lifecycle management."
 ---
 
-Deckhouse Platform (DP) supports the full lifecycle of node management:
+Deckhouse Platform supports the full lifecycle of node management:
 
 - Automatic node scaling based on workload.
 - Node updates and maintenance to keep them up to date.
@@ -12,10 +12,10 @@ Deckhouse Platform (DP) supports the full lifecycle of node management:
 - Support for various types of nodes: permanent, ephemeral, cloud-based, or bare-metal.
 
 {% alert level="info" %}
-DP can operate on both bare-metal and cloud-based clusters, providing flexibility and scalability.
+Deckhouse Platform can operate on both bare-metal and cloud-based clusters, providing flexibility and scalability.
 {% endalert %}
 
-Node groups allow logical segmentation of the cluster infrastructure. In DP, the following [NodeGroup](/modules/node-manager/cr.html#nodegroup) roles are commonly used:
+Node groups allow logical segmentation of the cluster infrastructure. In Deckhouse Platform, the following [NodeGroup](/modules/node-manager/cr.html#nodegroup) roles are commonly used:
 
 - `master`: Control plane nodes.
 - `front`: Nodes for routing HTTP(S) traffic.
@@ -26,12 +26,12 @@ Node groups allow logical segmentation of the cluster infrastructure. In DP, the
 Each group can have centralized configuration settings, including the Kubernetes version, resources, taints, labels, kubelet parameters, and more.
 
 {% alert level="info" %}
-Node management is only available for [clusters fully managed by DP](../../../../glossary.html#dp-managed-cluster). This feature is not supported for Managed Kubernetes clusters.
+Node management is only available for [clusters fully managed by Deckhouse Platform](../../../../glossary.html#dp-managed-cluster). This feature is not supported for Managed Kubernetes clusters.
 {% endalert %}
 
 ## Automatic deployment and updates
 
-Deckhouse Platform (DP) provides an automated mechanism for managing the lifecycle of nodes based on [NodeGroup](/modules/node-manager/cr.html#nodegroup) resources. DP supports both initial node provisioning and updates when configuration changes, for both cloud and bare-metal clusters (if the `node-manager` module is enabled).
+Deckhouse Platform provides an automated mechanism for managing the lifecycle of nodes based on [NodeGroup](/modules/node-manager/cr.html#nodegroup) resources. Deckhouse Platform supports both initial node provisioning and updates when configuration changes, for both cloud and bare-metal clusters (if the `node-manager` module is enabled).
 
 How it works:
 
@@ -42,7 +42,7 @@ How it works:
 Let's take a look at automatic updates using the example of a kubelet version upgrade.
 
 1. The user updates the `kubelet` section in the NodeGroup specification.
-1. DP detects that current nodes do not match the new configuration.
+1. Deckhouse Platform detects that current nodes do not match the new configuration.
 1. New nodes with the updated settings are created sequentially.
 1. Old nodes are gradually removed from the cluster.
 
@@ -61,7 +61,7 @@ Let's take a look at automatic updates using the example of a kubelet version up
 
 ## Basic node and OS configuration
 
-When nodes are created and joined to the cluster, DP automatically performs a series of actions required for proper cluster operation:
+When nodes are created and joined to the cluster, Deckhouse Platform automatically performs a series of actions required for proper cluster operation:
 
 - Installing and configuring a supported operating system.
 - Disabling automatic package updates.
@@ -203,11 +203,11 @@ metadata:
 
 ## Settings for Static and CloudStatic NodeGroups
 
-[Node groups](../../../../glossary.html#node-group) with types Static and [CloudStatic](../../../../glossary.html#cloud-static-node) are intended for managing manually created nodes — either physical (bare-metal) or virtual (in the cloud, but outside DP automation). These nodes are connected manually or via [StaticInstance](/modules/node-manager/cr.html#staticinstance) and do not support automatic updates or scaling.
+[Node groups](../../../../glossary.html#node-group) with types Static and [CloudStatic](../../../../glossary.html#cloud-static-node) are intended for managing manually created nodes — either physical (bare-metal) or virtual (in the cloud, but outside Deckhouse Platform automation). These nodes are connected manually or via [StaticInstance](/modules/node-manager/cr.html#staticinstance) and do not support automatic updates or scaling.
 
 Configuration specifics:
 
-- All update operations (e.g., kubelet updates, node restarts, replacements) must be performed manually or through external automation tools outside of DP.
+- All update operations (e.g., kubelet updates, node restarts, replacements) must be performed manually or through external automation tools outside of Deckhouse Platform.
 
 - It is recommended to explicitly set the desired kubelet version to ensure consistency across nodes, especially if they are added with different versions manually:
 
@@ -219,19 +219,19 @@ Configuration specifics:
 
 - Node registration to the cluster can be performed either manually or automatically, depending on the configuration:
   - **Manual**: The user downloads the [bootstrap script](../../../../glossary.html#bootstrap-script), configures the server, and runs the script manually.
-  - **Automatic ([CAPS](../../../../glossary.html#caps))**: When using [StaticInstance](/modules/node-manager/cr.html#staticinstance) and [SSHCredentials](/modules/node-manager/cr.html#sshcredentials), DP automatically connects and configures the nodes.
+  - **Automatic ([CAPS](../../../../glossary.html#caps))**: When using [StaticInstance](/modules/node-manager/cr.html#staticinstance) and [SSHCredentials](/modules/node-manager/cr.html#sshcredentials), Deckhouse Platform automatically connects and configures the nodes.
   - **Hybrid approach**: A manually added node can be handed over to CAPS by using the annotation `static.node.deckhouse.io/skip-bootstrap-phase: ""`.
 
-If the Cluster API Provider Static (CAPS) is enabled, the NodeGroup resource can use the `staticInstances` section. This allows DP to automatically connect, configure, and, if necessary, clean up [static nodes](../../../../glossary.html#static-node) based on StaticInstance and SSHCredentials resources.
+If the Cluster API Provider Static (CAPS) is enabled, the NodeGroup resource can use the `staticInstances` section. This allows Deckhouse Platform to automatically connect, configure, and, if necessary, clean up [static nodes](../../../../glossary.html#static-node) based on StaticInstance and SSHCredentials resources.
 
-> In a [NodeGroup](/modules/node-manager/cr.html#nodegroup) of type Static or CloudStatic, you can explicitly specify the number of nodes using the `spec.staticInstances.count` parameter. This allows you to define the expected number of nodes — DP uses this value for state monitoring and automation.
+> In a [NodeGroup](/modules/node-manager/cr.html#nodegroup) of type Static or CloudStatic, you can explicitly specify the number of nodes using the `spec.staticInstances.count` parameter. This allows you to define the expected number of nodes — Deckhouse Platform uses this value for state monitoring and automation.
 
-## Running DP on an arbitrary node
+## Running Deckhouse Platform on an arbitrary node
 
-To run DP on an arbitrary node, configure the `deckhouse` module with the appropriate [`nodeSelector`](/modules/deckhouse/configuration.html) parameter and **do not** specify `tolerations`. The required `tolerations` will be set automatically in this case.
+To run Deckhouse Platform on an arbitrary node, configure the `deckhouse` module with the appropriate [`nodeSelector`](/modules/deckhouse/configuration.html) parameter and **do not** specify `tolerations`. The required `tolerations` will be set automatically in this case.
 
 {% alert level="warning" %}
-Only use nodes of type **CloudStatic** or **Static** to run DP. Avoid using a `NodeGroup` that contains only a single node for running DP.
+Only use nodes of type **CloudStatic** or **Static** to run Deckhouse Platform. Avoid using a `NodeGroup` that contains only a single node for running Deckhouse Platform.
 {% endalert %}
 
 Example module configuration:

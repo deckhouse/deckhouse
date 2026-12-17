@@ -186,7 +186,7 @@ The parameter values are described in the [IP sysctl documentation](https://docs
 
 ## IPAM for additional network interfaces
 
-Deckhouse Platform (DP) can hand out addresses in an [additional network](../../../glossary.html#additional-network) itself, if an administrator has configured an address pool for that network ([`spec.ipam.ipAddressPoolRef`](/modules/sdn/cr.html#clusternetwork-v1alpha1-spec-ipam-ipaddresspoolref) in the [`sdn`](/modules/sdn/) module). DP then allocates addresses for the additional VM interfaces and delivers them to the guest OS over DHCP.
+Deckhouse Platform can hand out addresses in an [additional network](../../../glossary.html#additional-network) itself, if an administrator has configured an address pool for that network ([`spec.ipam.ipAddressPoolRef`](/modules/sdn/cr.html#clusternetwork-v1alpha1-spec-ipam-ipaddresspoolref) in the [`sdn`](/modules/sdn/) module). Deckhouse Platform then allocates addresses for the additional VM interfaces and delivers them to the guest OS over DHCP.
 
 Two modes are supported:
 

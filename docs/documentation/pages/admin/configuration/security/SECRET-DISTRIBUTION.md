@@ -4,7 +4,7 @@ permalink: en/admin/configuration/security/secret-distribution.html
 description: "Configure automatic secret distribution across namespaces in Deckhouse Platform. Secret replication, CI/CD integration, and secure secret management automation."
 ---
 
-Deckhouse Platform (DP) lets you automatically distribute secrets across all namespaces in the cluster.
+Deckhouse Platform lets you automatically distribute secrets across all namespaces in the cluster.
 This helps eliminate the need to manually copy secrets in CI/CD pipelines — for example,
 when pulling container images or working with Ceph RBD storage.
 

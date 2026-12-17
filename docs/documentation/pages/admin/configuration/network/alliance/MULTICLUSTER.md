@@ -6,7 +6,7 @@ permalink: en/admin/configuration/network/alliance/multicluster.html
 ## Multicluster of Istio funds
 
 {% alert level="info" %}
-Available only in DP [Enterprise Edition](../../../../glossary.html#edition) (EE) and DP Ultimate.
+Available only in Deckhouse Platform Deckhouse Platform Ultimate/[EE](../../../../glossary.html#edition), CSE Pro, Certified Pro.
 {% endalert %}
 
 ### Requirements for clusters

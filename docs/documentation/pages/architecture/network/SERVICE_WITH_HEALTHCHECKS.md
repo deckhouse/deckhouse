@@ -26,7 +26,7 @@ The following simplifications are made in the diagram:
 * Pods may run multiple replicas. However, each pod is shown as a single replica in the diagram.
 {% endalert %}
 
-The Level 2 C4 architecture of the [`service-with-healthchecks`](/modules/service-with-healthchecks/) module and its interactions with other components of DP are shown in the following diagram:
+The Level 2 C4 architecture of the [`service-with-healthchecks`](/modules/service-with-healthchecks/) module and its interactions with other components of Deckhouse Platform are shown in the following diagram:
 
 ![Service-with-healthchecks module architecture](../../images/architecture/network/c4-l2-service-with-healthchecks.svg)
 
@@ -63,7 +63,7 @@ The module interacts with the following components:
    - Manages Service, EndpointSlice, and Lease resources.
    - Authorizes requests for metrics.
 
-1. **User services deployed in DP**: Sends active TCP, HTTP, or PostgreSQL health checks to the ports of pods on its node specified in the ServiceWithHealthchecks resource.
+1. **User services deployed in Deckhouse Platform**: Sends active TCP, HTTP, or PostgreSQL health checks to the ports of pods on its node specified in the ServiceWithHealthchecks resource.
 
 The following external components interact with the module:
 

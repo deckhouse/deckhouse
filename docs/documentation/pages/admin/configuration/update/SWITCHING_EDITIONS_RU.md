@@ -1,5 +1,5 @@
 ---
-title: "Переключение между редакциями DP"
+title: "Переключение между редакциями Deckhouse Platform"
 permalink: ru/admin/configuration/update/switching-editions.html
 description: "Переключение между редакциями Deckhouse Platform."
 lang: ru
@@ -24,7 +24,7 @@ Summary:
 {% endcapture %}
 
 {% capture take_care_of_the_internal_modules %}
-1. Определите список внутренних модулей, которые используются в кластере и не поддерживаются в DP новой [редакции](../../../glossary.html#edition). Для этого выполните следующие шаги:
+1. Определите список внутренних модулей, которые используются в кластере и не поддерживаются в Deckhouse Platform новой [редакции](../../../glossary.html#edition). Для этого выполните следующие шаги:
 
    <!REMOVE_FOR_CE>
 
@@ -36,7 +36,7 @@ Summary:
 
    <!/REMOVE_FOR_CE>
 
-   1. Получите список внутренних модулей, которые не поддерживаются в DP $NEW_EDITION:
+   1. Получите список внутренних модулей, которые не поддерживаются в Deckhouse Platform $NEW_EDITION:
 
       ```shell
       (set -e
@@ -75,7 +75,7 @@ Summary:
 
    1. Отключите модули из полученного списка, если это допустимо (функциональность модулей не используется, или вы готовы от нее отказаться). Иначе, **прервите процесс переключения.**
 
-      Отключить модули из полученного списка можно в [веб-интерфейсе DP](../../../glossary.html#web-ui) в разделе «Система» → «Управление системой» → «Deckhouse» → «Модули», либо выполнив следующую команду:
+      Отключить модули из полученного списка можно в [веб-интерфейсе Deckhouse](../../../glossary.html#web-ui) в разделе «Система» → «Управление системой» → «Deckhouse» → «Модули», либо выполнив следующую команду:
 
       ```shell
       echo $MODULES_TO_DISABLE | tr ' ' '\n' | awk {'print "d8 platform module disable",$1'} | bash
@@ -84,7 +84,7 @@ Summary:
 {% endcapture %}
 
 {% capture take_care_of_the_external_modules %}
-1. Определите список внешних модулей, запущенных из `moduleSource/deckhouse`, которые не поддерживаются в DP новой редакции. Для этого выполните следующие шаги:
+1. Определите список внешних модулей, запущенных из `moduleSource/deckhouse`, которые не поддерживаются в Deckhouse Platform новой редакции. Для этого выполните следующие шаги:
 
    <!REMOVE_FOR_CE>
 
@@ -96,7 +96,7 @@ Summary:
 
    <!/REMOVE_FOR_CE>
 
-   1. Получите список внешних модулей запущенных из `moduleSource/deckhouse` с результатом проверки их наличия в DP новой редакции:
+   1. Получите список внешних модулей запущенных из `moduleSource/deckhouse` с результатом проверки их наличия в Deckhouse Platform новой редакции:
 
       ```shell
       (set -e
@@ -190,7 +190,7 @@ Summary:
 {% endcapture %}
 
 {% capture take_care_of_the_queue %}
-1. Убедитесь в выполнении всех задач в очередях DP, прежде чем продолжить процесс переключения:
+1. Убедитесь в выполнении всех задач в очередях Deckhouse Platform, прежде чем продолжить процесс переключения:
 
    {{ wait_queue | regex_replace: "^", "   " }}
 {% endcapture %}
@@ -223,13 +223,13 @@ d8 k get pods -A -o json | jq -r '.items[] | select(.spec.containers[] | select(
 
 Подтверждайте узлы по одному, дожидаясь возвращения каждого в состояние `Ready`.
 
-В ручном режиме подтверждения простоя DP не вытесняет поды с узла — аннотация подтверждения сразу разрешает очистку состояния containerd. Вытесните нагрузку самостоятельно:
+В ручном режиме подтверждения простоя Deckhouse Platform не вытесняет поды с узла — аннотация подтверждения сразу разрешает очистку состояния containerd. Вытесните нагрузку самостоятельно:
 
 ```shell
 d8 k drain <ИМЯ_УЗЛА> --ignore-daemonsets --delete-emptydir-data
 ```
 
-Не подтверждайте узел, пока манифесты control plane на [master-узлах](../../../glossary.html#master-node) не начнут ссылаться на образы DP CSE: команда `grep image: /etc/kubernetes/manifests/*` не должна возвращать строк с `deckhouse/ee`. Если такие строки ещё есть, дождитесь, пока control-plane-manager перепишет манифесты. До подтверждения узел работает штатно, но не переходит в состояние `UPTODATE`.
+Не подтверждайте узел, пока манифесты control plane на [master-узлах](../../../glossary.html#master-node) не начнут ссылаться на образы Deckhouse Platform CSE: команда `grep image: /etc/kubernetes/manifests/*` не должна возвращать строк с `deckhouse/ee`. Если такие строки ещё есть, дождитесь, пока control-plane-manager перепишет манифесты. До подтверждения узел работает штатно, но не переходит в состояние `UPTODATE`.
 
 Подтвердите обновление узла:
 
@@ -615,12 +615,12 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
 
 В зависимости от способа работы с хранилищем образов процесс переключения отличается. Выбираете подходящий для вашего кластера способ и следуйте инструкциям.
 
-При переключении на DP BE/SE/SE+/EE/CSE необходим действующий лицензионный ключ. При переключении на DP CE он не требуется.
+При переключении на Deckhouse Platform BE/SE/SE+/EE/CSE необходим действующий лицензионный ключ. При переключении на Deckhouse Platform CE он не требуется.
 
 {% alert level="warning" %}
-Инструкция не подходит для переключения **с** DP CSE на другие редакции, но подходит для переключения **на** DP CSE с DP EE.
+Инструкция не подходит для переключения **с** Deckhouse Platform CSE на другие редакции, но подходит для переключения **на** Deckhouse Platform CSE с Deckhouse Platform EE.
 
-Инструкция подразумевает использование публичного хранилища образов контейнеров (`registry-cse.deckhouse.ru` для DP CSE, и `registry.deckhouse.ru` в остальных случаях). При использовании другого адреса хранилища образов измените команды или воспользуйтесь [инструкцией по переключению Deckhouse на использование стороннего хранилища образов контейнеров](../registry/third-party.html).
+Инструкция подразумевает использование публичного хранилища образов контейнеров (`registry-cse.deckhouse.ru` для Deckhouse Platform CSE, и `registry.deckhouse.ru` в остальных случаях). При использовании другого адреса хранилища образов измените команды или воспользуйтесь [инструкцией по переключению Deckhouse на использование стороннего хранилища образов контейнеров](../registry/third-party.html).
 
 Выполняйте все команды на master-узле существующего кластера под пользователем `root`.
 {% endalert %}
@@ -629,29 +629,29 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
 
 Перед переключением между редакциями выполните следующие действия:
 
-1. Убедитесь, что [очереди DP пусты](#проверка-очереди).
-1. Определите [текущую редакцию и версию DP](#определение-текущей-редакции-и-версии).
+1. Убедитесь, что [очереди Deckhouse Platform пусты](#проверка-очереди).
+1. Определите [текущую редакцию и версию Deckhouse Platform](#определение-текущей-редакции-и-версии).
 1. Убедитесь в возможности переключения [с текущей редакции на желаемую](#определение-возможности-переключения-на-желаемую-редакцию).
 
 ### Проверка очереди
 
-Убедитесь, что очереди DP пусты, и в них нет выполняющихся задач, которые могут помешать переключению:
+Убедитесь, что очереди Deckhouse Platform пусты, и в них нет выполняющихся задач, которые могут помешать переключению:
 
 {{ wait_queue }}
 
 ### Определение текущей редакции и версии
 
-Чтобы быть уверенным в корректности дальнейших действий, определите текущую [редакцию](../../../glossary.html#edition) DP, используемую в кластере. Это поможет избежать ошибок при переключении и убедиться в поддержке необходимых модулей и функциональных возможностей в новой редакции.
+Чтобы быть уверенным в корректности дальнейших действий, определите текущую [редакцию](../../../glossary.html#edition) Deckhouse Platform, используемую в кластере. Это поможет избежать ошибок при переключении и убедиться в поддержке необходимых модулей и функциональных возможностей в новой редакции.
 
-Узнать используемые в кластере редакцию и версию DP можно на главной странице [веб-интерфейса DP](../../../glossary.html#web-ui), либо с помощью CLI-команд:
+Узнать используемые в кластере редакцию и версию Deckhouse Platform можно на главной странице [веб-интерфейса Deckhouse](../../../glossary.html#web-ui), либо с помощью CLI-команд:
 
-- получение текущей редакции DP:
+- получение текущей редакции Deckhouse Platform:
 
   ```bash
   d8 k -n d8-system exec -it svc/deckhouse-leader -c deckhouse -- deckhouse-controller global values -o yaml | yq '.deckhouseEdition'
   ```
 
-- получение текущей версии DP:
+- получение текущей версии Deckhouse Platform:
 
   ```bash
   d8 k -n d8-system get deploy deckhouse -ojson | jq -r '.spec.template.spec.containers[] | select(.name == "deckhouse") | .image' | awk -F: '{print $NF}'
@@ -659,14 +659,14 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
 
 ### Определение возможности переключения на желаемую редакцию
 
-Редакции DP различаются [набором модулей](../../../glossary.html#module-bundle), поддерживаемых версий Kubernetes и функциональными возможностями. Важно понимать, какие изменения в функциональности произойдут при переключении, какие возможности станут недоступными. Это поможет вам подготовиться к процессу переключения.
+Редакции Deckhouse Platform различаются [набором модулей](../../../glossary.html#module-bundle), поддерживаемых версий Kubernetes и функциональными возможностями. Важно понимать, какие изменения в функциональности произойдут при переключении, какие возможности станут недоступными. Это поможет вам подготовиться к процессу переключения.
 
-Сравнение редакций DP по составу модулей представлено странице [«Сравнение редакций»](../../../reference/revision-comparison.html).
+Сравнение редакций Deckhouse Platform по составу модулей представлено странице [«Сравнение редакций»](../../../reference/revision-comparison.html).
 
 Что необходимо учесть перед переключением:
 
 {% tabs step1 %}
-{% tab "На DP CE" %}
+{% tab "На Deckhouse Platform CE" %}
 
 {{
    take_care_of_the_internal_modules
@@ -683,7 +683,7 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
 {{ take_care_of_the_queue }}
 {% endtab %}
 
-{% tab "На DP BE" %}
+{% tab "На Deckhouse Platform BE" %}
 {{
    take_care_of_the_internal_modules
    | regex_replace: "(?m)^[ \t]*<!/?REMOVE_FOR_CE>\n?", ""
@@ -699,7 +699,7 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
 {{ take_care_of_the_queue }}
 {% endtab %}
 
-{% tab "На DP SE" %}
+{% tab "На Deckhouse Platform SE" %}
 {{
    take_care_of_the_internal_modules
    | regex_replace: "(?m)^[ \t]*<!/?REMOVE_FOR_CE>\n?", ""
@@ -715,7 +715,7 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
 {{ take_care_of_the_queue }}
 {% endtab %}
 
-{% tab "На DP SE+" %}
+{% tab "На Deckhouse Platform SE+" %}
 {{
    take_care_of_the_internal_modules
    | regex_replace: "(?m)^[ \t]*<!/?REMOVE_FOR_CE>\n?", ""
@@ -731,7 +731,7 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
 {{ take_care_of_the_queue }}
 {% endtab %}
 
-{% tab "На DP EE" %}
+{% tab "На Deckhouse Platform EE" %}
 {{
    take_care_of_the_internal_modules
    | regex_replace: "(?m)^[ \t]*<!/?REMOVE_FOR_CE>\n?", ""
@@ -747,8 +747,8 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
 {{ take_care_of_the_queue }}
 {% endtab %}
 
-{% tab "На DP CSE" %}
-1. При переключении на DP CSE возможна временная недоступность компонентов кластера.
+{% tab "На Deckhouse Platform CSE" %}
+1. При переключении на Deckhouse Platform CSE возможна временная недоступность компонентов кластера.
 1. Каждый узел кластера будет поочерёдно перезагружен с очисткой кеша образов containerd. Чтобы управлять моментом перезагрузки, заранее переведите все NodeGroup, включая `master`, в ручной режим подтверждения простоя:
 
    1. Сохраните текущий режим подтверждения простоя всех NodeGroup, чтобы вернуть исходные значения после переключения:
@@ -771,15 +771,15 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
    d8 k patch ng <ИМЯ_NODEGROUP> --type=json -p='[{"op":"remove","path":"/spec/disruptions/approvalMode"}]'
    ```
 
-1. Переключение на DP CSE возможно только с DP EE (Enterprise Edition). Переключение поддерживается только **между одинаковыми [минорными версиями](../../../glossary.html#minor-version)** DP. Например, с DP EE 1.67.x на DP CSE 1.67.x.```
+1. Переключение на Deckhouse Platform CSE возможно только с Deckhouse Platform EE (Enterprise Edition). Переключение поддерживается только **между одинаковыми [минорными версиями](../../../glossary.html#minor-version)** Deckhouse Platform. Например, с Deckhouse Platform EE 1.67.x на Deckhouse Platform CSE 1.67.x.```
 
-   При необходимости, выполните обновление DP EE до соответствующей минорной версии и последней [патч-версии](../../../glossary.html#patch-version).
+   При необходимости, выполните обновление Deckhouse Platform EE до соответствующей минорной версии и последней [патч-версии](../../../glossary.html#patch-version).
 
-   Актуальные патч-версии DP CSE: `v1.58.2`, `v1.64.1`, `v1.67.4`, `v1.73.0`. Также, информацию о доступных версиях DP CSE можно получить в разделе [Обновления DP Certified Security Edition](https://deckhouse.ru/products/kubernetes-platform/certified-security-edition/updates/) на официальном сайте.
+   Актуальные патч-версии Deckhouse Platform CSE: `v1.58.2`, `v1.64.1`, `v1.67.4`, `v1.73.0`. Также, информацию о доступных версиях Deckhouse Platform CSE можно получить в разделе [Обновления Deckhouse Platform Certified Security Edition](https://deckhouse.ru/products/kubernetes-platform/certified-security-edition/updates/) на официальном сайте.
 
-1. Убедитесь, что версия Kubernetes, используемая в кластере, поддерживается в желаемой версии DP CSE:
-   - DP CSE 1.58 и 1.64 поддерживает Kubernetes версии 1.27;
-   - DP CSE 1.67 поддерживает Kubernetes версий 1.27 и 1.29.
+1. Убедитесь, что версия Kubernetes, используемая в кластере, поддерживается в желаемой версии Deckhouse Platform CSE:
+   - Deckhouse Platform CSE 1.58 и 1.64 поддерживает Kubernetes версии 1.27;
+   - Deckhouse Platform CSE 1.67 поддерживает Kubernetes версий 1.27 и 1.29.
 
    При необходимости, обновите версию Kubernetes в кластере до поддерживаемой:
    - Выполните команду:
@@ -792,7 +792,7 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
    - Сохраните изменения. Узлы кластера начнут последовательно обновляться.
    - Дождитесь окончания обновления. Отслеживать ход обновления можно с помощью команды `d8 k get no`. Обновление считается завершенным, когда в выводе команды у каждого узла кластера в колонке `VERSION` появится обновленная версия.
 
-1. Начиная с DP CSE 1.77, поддерживается только containerd v2 — containerd v1 в редакции отсутствует. Убедитесь, что в кластере не используется containerd v1: параметр `defaultCRI` в [ClusterConfiguration](../../../glossary.html#cluster-configuration) не равен `Containerd` и ни в одной [группе узлов](../../../glossary.html#node-group) не задан `spec.cri.type: Containerd`. Иначе переключение будет заблокировано.
+1. Начиная с Deckhouse Platform CSE 1.77, поддерживается только containerd v2 — containerd v1 в редакции отсутствует. Убедитесь, что в кластере не используется containerd v1: параметр `defaultCRI` в [ClusterConfiguration](../../../glossary.html#cluster-configuration) не равен `Containerd` и ни в одной [группе узлов](../../../glossary.html#node-group) не задан `spec.cri.type: Containerd`. Иначе переключение будет заблокировано.
 
    При необходимости [мигрируйте узлы на containerd v2](../platform-scaling/node/migrating.html) до переключения редакции.
 
@@ -818,48 +818,48 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
 
 ### Выбор способа переключения
 
-При выборе способа переключения [редакции](../../../glossary.html#edition) учитывайте то, каким образом в кластере организована работа с хранилищем образов контейнеров DP.
+При выборе способа переключения [редакции](../../../glossary.html#edition) учитывайте то, каким образом в кластере организована работа с хранилищем образов контейнеров Deckhouse Platform.
 
-Существует два способа работы с хранилищем образов контейнеров DP:
+Существует два способа работы с хранилищем образов контейнеров Deckhouse Platform:
 
-- С использованием модуля [`registry`](/modules/registry/) — конфигурация работы с хранилищем образов DP задана в секции [`registry`](/modules/deckhouse/configuration.html#parameters-registry) параметров модуля `deckhouse` (ModuleConfig `deckhouse`). Это обеспечивает более плавный процесс перехода и автоматическую проверку наличия необходимых образов. Если в кластере используется этот способ работы с хранилищем образов контейнеров DP, для переключения редакции воспользуйтесь разделом [«Переключение с помощью модуля registry»](#переключение-с-помощью-модуля-registry).
+- С использованием модуля [`registry`](/modules/registry/) — конфигурация работы с хранилищем образов Deckhouse Platform задана в секции [`registry`](/modules/deckhouse/configuration.html#parameters-registry) параметров модуля `deckhouse` (ModuleConfig `deckhouse`). Это обеспечивает более плавный процесс перехода и автоматическую проверку наличия необходимых образов. Если в кластере используется этот способ работы с хранилищем образов контейнеров Deckhouse Platform, для переключения редакции воспользуйтесь разделом [«Переключение с помощью модуля registry»](#переключение-с-помощью-модуля-registry).
 
-- Без использования модуля `registry` — конфигурация работы с хранилищем образов DP задаётся при установке кластера [в `InitConfiguration`](../../../reference/api/cr.html#initconfiguration-deckhouse-imagesrepo), параметр [`registry.mode`](/modules/deckhouse/configuration.html#parameters-registry-mode) модуля `deckhouse` (ModuleConfig `deckhouse`) установлен в `Unmanaged`, параметр [`registry.unmanaged`](/modules/deckhouse/configuration.html#parameters-registry-unmanaged) модуля `deckhouse` не задан.
+- Без использования модуля `registry` — конфигурация работы с хранилищем образов Deckhouse Platform задаётся при установке кластера [в `InitConfiguration`](../../../reference/api/cr.html#initconfiguration-deckhouse-imagesrepo), параметр [`registry.mode`](/modules/deckhouse/configuration.html#parameters-registry-mode) модуля `deckhouse` (ModuleConfig `deckhouse`) установлен в `Unmanaged`, параметр [`registry.unmanaged`](/modules/deckhouse/configuration.html#parameters-registry-unmanaged) модуля `deckhouse` не задан.
 
-  Этот способ — единственный доступный для managed Kubernetes-кластеров, где control plane управляется провайдером облачных услуг, а не DP (например, Amazon EKS, Azure AKS, Google GKE и др.).
+  Этот способ — единственный доступный для managed Kubernetes-кластеров, где control plane управляется провайдером облачных услуг, а не Deckhouse Platform (например, Amazon EKS, Azure AKS, Google GKE и др.).
 
-  Если в кластере используется этот способ работы с хранилищем образов контейнеров DP, для переключения редакции воспользуйтесь разделом [«Переключение без использования модуля registry»](#переключение-без-использования-модуля-registry).
+  Если в кластере используется этот способ работы с хранилищем образов контейнеров Deckhouse Platform, для переключения редакции воспользуйтесь разделом [«Переключение без использования модуля registry»](#переключение-без-использования-модуля-registry).
 
 ### Переключение с помощью модуля registry
 
 {% alert level="warning" %}
 - Перед выполнением дальнейших шагов выполните подготовительные действия, описанные в разделе [«Подготовка к переключению»](#подготовка-к-переключению).
-- Данное переключение необходимо выполнять только в режиме `Unmanaged`. Убедитесь, что в кластере используется модуль `registry`. В moduleConfig `deckhouse` должны быть указаны параметры хранилища образов предыдущей редакции DP в `Unmanaged` режиме работы. Если это не так, воспользуйтесь разделом [«Переключение без использования модуля registry»](#переключение-без-использования-модуля-registry): в DP 1.78 и более поздних версиях реализации v1 модуля `registry` нет, поэтому перевести на неё кластер нельзя.
-- Данный способ не подходит для managed Kubernetes (EKS, AKS, GKE) и для DP CSE **ниже** 1.73.
+- Данное переключение необходимо выполнять только в режиме `Unmanaged`. Убедитесь, что в кластере используется модуль `registry`. В moduleConfig `deckhouse` должны быть указаны параметры хранилища образов предыдущей редакции Deckhouse Platform в `Unmanaged` режиме работы. Если это не так, воспользуйтесь разделом [«Переключение без использования модуля registry»](#переключение-без-использования-модуля-registry): в Deckhouse Platform 1.78 и более поздних версиях реализации v1 модуля `registry` нет, поэтому перевести на неё кластер нельзя.
+- Данный способ не подходит для managed Kubernetes (EKS, AKS, GKE) и для Deckhouse Platform CSE **ниже** 1.73.
 - Переключние в CSE выполнятеся только из EE редакции.
 {% endalert %}
 
-1. **Только для DP CSE** — удалите поле `releaseChannel` в moduleConfig `deckhouse`:
+1. **Только для Deckhouse Platform CSE** — удалите поле `releaseChannel` в moduleConfig `deckhouse`:
 
    {{ disable_release_channel_cse | regex_replace: "^", "   " }}
 
-1. **Только для DP CSE** — примените конфигурацию миграции состояния containerd:
+1. **Только для Deckhouse Platform CSE** — примените конфигурацию миграции состояния containerd:
 
    {% tabs switch-registry-cse-containerd-ngc %}
-   {% tab "DP CSE 1.73" %}
+   {% tab "Deckhouse Platform CSE 1.73" %}
 
    **Только для узлов на ContainerdV2.**
 
    {{ cse_1_73_containerd_integrity_ngc | regex_replace: "^", "   " }}
 
-   Сборка containerd в DP CSE проверяет целостность образов и распаковывает каждый слой вместе с файлом `.verity`. Слои, оставшиеся от предыдущей редакции, такого файла не имеют и переиспользуются по совпадающему дайджесту, из-за чего поды не запускаются с ошибкой `checking hash image: no such file or directory`. Конфигурация обнаруживает такие слои и очищает состояние containerd на узле.
+   Сборка containerd в Deckhouse Platform CSE проверяет целостность образов и распаковывает каждый слой вместе с файлом `.verity`. Слои, оставшиеся от предыдущей редакции, такого файла не имеют и переиспользуются по совпадающему дайджесту, из-за чего поды не запускаются с ошибкой `checking hash image: no such file or directory`. Конфигурация обнаруживает такие слои и очищает состояние containerd на узле.
 
    Применяйте её **до** переключения редакции: узел не должен получить сборку с проверками целостности раньше, чем будет готов к очистке.
 
    {% endtab %}
-   {% tab "DP CSE 1.77 и выше" %}
+   {% tab "Deckhouse Platform CSE 1.77 и выше" %}
 
-   Для DP CSE 1.77 и выше данный шаг не требуется.
+   Для Deckhouse Platform CSE 1.77 и выше данный шаг не требуется.
 
    {% endtab %}
    {% endtabs %}
@@ -875,7 +875,7 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
    Выберите пример для вашей целевой редакции:
 
    {% tabs switch-registry-edition-2 %}
-   {% tab "DP CE" %}
+   {% tab "Deckhouse Platform CE" %}
       {{
          change_registry_mc_deckhouse_unmanaged
          | regex_replace: "<КОД_РЕДАКЦИИ>", "ce"
@@ -885,7 +885,7 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
       }}
    {% endtab %}
 
-   {% tab "DP BE" %}
+   {% tab "Deckhouse Platform BE" %}
       {{
          change_registry_mc_deckhouse_unmanaged
          | regex_replace: "<КОД_РЕДАКЦИИ>", "be"
@@ -895,7 +895,7 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
       }}
    {% endtab %}
 
-   {% tab "DP SE" %}
+   {% tab "Deckhouse Platform SE" %}
       {{
          change_registry_mc_deckhouse_unmanaged
          | regex_replace: "<КОД_РЕДАКЦИИ>", "se"
@@ -905,7 +905,7 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
       }}
    {% endtab %}
 
-   {% tab "DP SE+" %}
+   {% tab "Deckhouse Platform SE+" %}
       {{
          change_registry_mc_deckhouse_unmanaged
          | regex_replace: "<КОД_РЕДАКЦИИ>", "se-plus"
@@ -915,7 +915,7 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
       }}
    {% endtab %}
 
-   {% tab "DP EE" %}
+   {% tab "Deckhouse Platform EE" %}
       {{
          change_registry_mc_deckhouse_unmanaged
          | regex_replace: "<КОД_РЕДАКЦИИ>", "ee"
@@ -925,7 +925,7 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
       }}
    {% endtab %}
 
-   {% tab "DP CSE" %}
+   {% tab "Deckhouse Platform CSE" %}
       {{
          change_registry_mc_deckhouse_unmanaged
          | regex_replace: "<КОД_РЕДАКЦИИ>", "cse"
@@ -1012,14 +1012,14 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
 
    {{ check_old_pods | regex_replace: "^", "   " }}
 
-1. **Только для DP CSE** — подтвердите перезагрузку узлов:
+1. **Только для Deckhouse Platform CSE** — подтвердите перезагрузку узлов:
 
    {{ cse_containerd_migration | regex_replace: "^", "   " }}
 
-1. **Только для DP CSE** — удалите ресурс NodeGroupConfiguration, который использовался для миграции состояния containerd:
+1. **Только для Deckhouse Platform CSE** — удалите ресурс NodeGroupConfiguration, который использовался для миграции состояния containerd:
 
    {% tabs switch-registry-cse-containerd-ngc-cleanup %}
-   {% tab "DP CSE 1.73" %}
+   {% tab "Deckhouse Platform CSE 1.73" %}
 
    **Только для узлов на ContainerdV2.**
 
@@ -1030,18 +1030,18 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
    Удаляйте его сразу после завершения миграции всех узлов. Оставленный в кластере ресурс продолжает проверять состояние containerd при каждом запуске [bashible](../../../glossary.html#bashible) и может повторно запросить [disruptive-обновление](../../../glossary.html#disruptive-update) узла (аннотация `update.node.deckhouse.io/disruption-required`), то есть очистку состояния containerd с перезагрузкой.
 
    {% endtab %}
-   {% tab "DP CSE 1.77 и выше" %}
+   {% tab "Deckhouse Platform CSE 1.77 и выше" %}
 
-   Для DP CSE 1.77 и выше данный шаг не требуется.
+   Для Deckhouse Platform CSE 1.77 и выше данный шаг не требуется.
 
    {% endtab %}
    {% endtabs %}
 
-1. **Только для DP CSE** — установите `releaseChannel` в moduleConfig `deckhouse`:
+1. **Только для Deckhouse Platform CSE** — установите `releaseChannel` в moduleConfig `deckhouse`:
 
    {{ enable_release_channel_cse | regex_replace: "^", "   " }}
 
-1. **Только для DP CSE** — включите модуль `chrony`:
+1. **Только для Deckhouse Platform CSE** — включите модуль `chrony`:
 
    {{ enable_chrony_cse | regex_replace: "^", "   " }}
 
@@ -1049,22 +1049,22 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
 
 {% alert level="warning" %}
 - Перед выполнением дальнейших шагов выполните подготовительные действия, описанные в разделе [«Подготовка к переключению»](#подготовка-к-переключению).
-- Перед применением, убедитесь, что модуль `registry` не используется в кластере. В ModuleConfig `deckhouse` должны отсутствовать параметры `registry`. Модуль `registry` должен быть выключен. Если это не так, выполните [миграцию на устаревший формат управления настройками хранилища образов компонентов DP](../registry/managing-interaction.html#миграция-на-устаревший-формат-управления-настройками-хранилища-образов-компонентов-dp-без-модуля-registry).
+- Перед применением, убедитесь, что модуль `registry` не используется в кластере. В ModuleConfig `deckhouse` должны отсутствовать параметры `registry`. Модуль `registry` должен быть выключен. Если это не так, выполните [миграцию на устаревший формат управления настройками хранилища образов компонентов Deckhouse Platform](../registry/managing-interaction.html#миграция-на-устаревший-формат-управления-настройками-хранилища-образов-компонентов-dp-без-модуля-registry).
 - Переключние в CSE выполнятеся только из EE редакции.
 {% endalert %}
 
 Выберите целевую редакцию:
 
 {% tabs switch-without-registry %}
-{% tab "DP CE/BE/SE/SE+/EE" %}
+{% tab "Deckhouse Platform CE/BE/SE/SE+/EE" %}
 1. Выполните команду для указания данных аутентификации в хранилище образов:
 
    {% tabs without-registry-auth %}
-   {% tab "DP CE" %}
-      Для DP CE данный шаг не требуется.
+   {% tab "Deckhouse Platform CE" %}
+      Для Deckhouse Platform CE данный шаг не требуется.
    {% endtab %}
 
-   {% tab "DP BE" %}
+   {% tab "Deckhouse Platform BE" %}
       {{
          ngc_auth_registry
          | regex_replace: "\$NEW_EDITION", "be"
@@ -1077,7 +1077,7 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
       }}
    {% endtab %}
 
-   {% tab "DP SE" %}
+   {% tab "Deckhouse Platform SE" %}
       {{
          ngc_auth_registry
          | regex_replace: "\$NEW_EDITION", "se"
@@ -1090,7 +1090,7 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
       }}
    {% endtab %}
 
-   {% tab "DP SE+" %}
+   {% tab "Deckhouse Platform SE+" %}
       {{
          ngc_auth_registry
          | regex_replace: "\$NEW_EDITION", "se-plus"
@@ -1103,7 +1103,7 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
       }}
    {% endtab %}
 
-   {% tab "DP EE" %}
+   {% tab "Deckhouse Platform EE" %}
       {{
          ngc_auth_registry
          | regex_replace: "\$NEW_EDITION", "ee"
@@ -1120,14 +1120,14 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
 1. Переключите хранилище образов контейнеров:
 
    {% tabs without-registry-switch %}
-   {% tab "DP CE" %}
+   {% tab "Deckhouse Platform CE" %}
       {{
          change_registry_helper_ce
          | regex_replace: "^", "   "
       }}
    {% endtab %}
 
-   {% tab "DP BE" %}
+   {% tab "Deckhouse Platform BE" %}
       {{
          change_registry_helper
          | regex_replace: "\$NEW_EDITION", "be"
@@ -1135,7 +1135,7 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
       }}
    {% endtab %}
 
-   {% tab "DP SE" %}
+   {% tab "Deckhouse Platform SE" %}
       {{
          change_registry_helper
          | regex_replace: "\$NEW_EDITION", "se"
@@ -1143,7 +1143,7 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
       }}
    {% endtab %}
 
-   {% tab "DP SE+" %}
+   {% tab "Deckhouse Platform SE+" %}
       {{
          change_registry_helper
          | regex_replace: "\$NEW_EDITION", "se-plus"
@@ -1151,7 +1151,7 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
       }}
    {% endtab %}
 
-   {% tab "DP EE" %}
+   {% tab "Deckhouse Platform EE" %}
       {{
          change_registry_helper
          | regex_replace: "\$NEW_EDITION", "ee"
@@ -1162,7 +1162,7 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
 
 {{ take_care_deckhuse_imagepullbackoff }}
 
-1. Дождитесь готовности DP:
+1. Дождитесь готовности Deckhouse Platform:
 
    {{ wait_queue | regex_replace: "^", "   " }}
 
@@ -1186,11 +1186,11 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
 1. Выполните очистку:
 
    {% tabs without-registry-cleanup %}
-   {% tab "DP CE" %}
-      Для DP CE данный шаг не требуется.
+   {% tab "Deckhouse Platform CE" %}
+      Для Deckhouse Platform CE данный шаг не требуется.
    {% endtab %}
 
-   {% tab "DP BE" %}
+   {% tab "Deckhouse Platform BE" %}
       {{
          ngc_cleanup_registry
          | regex_replace: "\$NEW_EDITION", "be"
@@ -1203,7 +1203,7 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
       }}
    {% endtab %}
 
-   {% tab "DP SE" %}
+   {% tab "Deckhouse Platform SE" %}
       {{
          ngc_cleanup_registry
          | regex_replace: "\$NEW_EDITION", "se"
@@ -1216,7 +1216,7 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
       }}
    {% endtab %}
 
-   {% tab "DP SE+" %}
+   {% tab "Deckhouse Platform SE+" %}
       {{
          ngc_cleanup_registry
          | regex_replace: "\$NEW_EDITION", "se-plus"
@@ -1229,7 +1229,7 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
       }}
    {% endtab %}
 
-   {% tab "DP EE" %}
+   {% tab "Deckhouse Platform EE" %}
       {{
          ngc_cleanup_registry
          | regex_replace: "\$NEW_EDITION", "ee"
@@ -1244,8 +1244,8 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
    {% endtabs %}
 {% endtab %}
 
-{% tab "DP CSE v1.73" %}
-1. Укажите версию DP CSE, которую вы хотите использовать:
+{% tab "Deckhouse Platform CSE v1.73" %}
+1. Укажите версию Deckhouse Platform CSE, которую вы хотите использовать:
 
    ```shell
    DECKHOUSE_VERSION=v1.73.3
@@ -1281,7 +1281,7 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
 
    {{ cse_1_73_containerd_integrity_ngc | regex_replace: "^", "   " }}
 
-   Сборка containerd в DP CSE проверяет целостность образов и распаковывает каждый слой вместе с файлом `.verity`. Слои, оставшиеся от предыдущей редакции, такого файла не имеют и переиспользуются по совпадающему дайджесту, из-за чего поды не запускаются с ошибкой `checking hash image: no such file or directory`. Конфигурация обнаруживает такие слои и очищает состояние containerd на узле.
+   Сборка containerd в Deckhouse Platform CSE проверяет целостность образов и распаковывает каждый слой вместе с файлом `.verity`. Слои, оставшиеся от предыдущей редакции, такого файла не имеют и переиспользуются по совпадающему дайджесту, из-за чего поды не запускаются с ошибкой `checking hash image: no such file or directory`. Конфигурация обнаруживает такие слои и очищает состояние containerd на узле.
 
    Применяйте её **до** смены образа Deckhouse: узел не должен получить сборку с проверками целостности раньше, чем будет готов к очистке.
 
@@ -1289,7 +1289,7 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
 
    {{ change_registry_helper_cse | regex_replace: "^", "   " }}
 
-1. Смените образ DP CSE:
+1. Смените образ Deckhouse Platform CSE:
 
    {{
       cse_set_deckhouse_images
@@ -1301,7 +1301,7 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
 
    {{ cse_containerd_migration | regex_replace: "^", "   " }}
 
-1. Дождитесь готовности DP:
+1. Дождитесь готовности Deckhouse Platform:
 
    {{ wait_queue | regex_replace: "^", "   " }}
 
@@ -1350,8 +1350,8 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
 
 {% endtab %}
 
-{% tab "DP CSE v1.58/v1.64/v1.67" %}
-1. Укажите версию DP CSE, которую вы хотите использовать:
+{% tab "Deckhouse Platform CSE v1.58/v1.64/v1.67" %}
+1. Укажите версию Deckhouse Platform CSE, которую вы хотите использовать:
 
    {% tabs cse-switch-deckhouse-version %}
    {% tab "CSE 1.58" %}
@@ -1476,7 +1476,7 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
 
    {{ change_registry_helper_cse | regex_replace: "^", "   " }}
 
-1. Смените образ DP CSE:
+1. Смените образ Deckhouse Platform CSE:
 
    {% tabs cse-set-deckhouse-image %}
    {% tab "CSE 1.58" %}
@@ -1500,7 +1500,7 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
    {% endtab %}
    {% endtabs %}
 
-1. Дождитесь готовности DP:
+1. Дождитесь готовности Deckhouse Platform:
 
    {{ wait_queue | regex_replace: "^", "   " }}
 

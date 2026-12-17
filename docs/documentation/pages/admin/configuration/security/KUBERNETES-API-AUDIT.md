@@ -14,7 +14,7 @@ By default, audit results are written to the `/var/log/kube-audit/audit.log` fil
 
 ## Built-in audit policies
 
-Deckhouse Platform (DP) configures a basic audit policy by default, which can be supplemented with custom rules.
+Deckhouse Platform configures a basic audit policy by default, which can be supplemented with custom rules.
 
 This policy implements the following rules:
 
@@ -268,7 +268,7 @@ rules:
 
 ## Working with the audit log file
 
-On DP [master nodes](../../../../glossary.html#master-node), it is assumed that a log collection tool (`log-shipper`, `promtail`, or `filebeat`) is installed
+On Deckhouse Platform [master nodes](../../../../glossary.html#master-node), it is assumed that a log collection tool (`log-shipper`, `promtail`, or `filebeat`) is installed
 to monitor the `/var/log/kube-audit/audit.log` file.
 
 The log rotation settings for this file are predefined and cannot be changed:
@@ -324,5 +324,5 @@ spec:
 
 In this case, the log will be available in the `kube-apiserver` container stdout.
 
-Then, using the [built-in DP logging mechanism](../../../configuration/logging/delivery.html),
+Then, using the [built-in Deckhouse Platform logging mechanism](../../../configuration/logging/delivery.html),
 you can configure log collection and forwarding to your own security system.

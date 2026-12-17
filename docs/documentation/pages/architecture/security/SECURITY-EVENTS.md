@@ -5,7 +5,7 @@ search: security events, security-events-manager, event collection, event delive
 description: Architecture for collecting, processing, and delivering security events in Deckhouse Platform.
 ---
 
-The [`security-events-manager`](/modules/security-events-manager/) module within Deckhouse Platform (DP) performs declarative collection, processing,
+The [`security-events-manager`](/modules/security-events-manager/) module within Deckhouse Platform performs declarative collection, processing,
 normalization, and delivery of [security events](../../glossary.html#security-event) extracted from logs of applications
 and Kubernetes infrastructure components.
 

@@ -213,7 +213,7 @@ After the update, the users of every DexAuthenticator sign in once more. A DexAu
 
 ## How to pass the user's login and groups to an application?
 
-By default DexAuthenticator passes only two headers to the application: `X-Auth-Request-User` (based on the opaque `sub` claim) and `X-Auth-Request-Email`. The user's groups are not passed as a header. It grows unboundedly with the number of groups, so it is disabled in DP, and it cannot be enabled.
+By default DexAuthenticator passes only two headers to the application: `X-Auth-Request-User` (based on the opaque `sub` claim) and `X-Auth-Request-Email`. The user's groups are not passed as a header. It grows unboundedly with the number of groups, so it is disabled in Deckhouse Platform, and it cannot be enabled.
 
 To give the application full information about the user, including groups, enable [`sendAuthorizationHeader`](cr.html#dexauthenticator-v1-spec-sendauthorizationheader):
 
@@ -367,7 +367,7 @@ To generate a kubeconfig, refer to the [«How to generate a kubeconfig to access
 
 ### Configuring kube-apiserver
 
-Using the [`control-plane-manager`](/modules/control-plane-manager/) module, DP passes `kube-apiserver` an AuthenticationConfiguration with a JWT authenticator for Dex: issuer `https://<DEX_DOMAIN>/` (where `<DEX_DOMAIN>` is the `publicDomainTemplate` value with `%s` replaced by `dex`), audience `kubernetes`, the username from the `email` claim and the groups from the `groups` claim. If [`controlPlaneConfigurator.dexCAMode`](configuration.html#parameters-controlplaneconfigurator-dexcamode) provides a CA, it is embedded in the configuration. Usernames and groups that start with `system:` are rejected.
+Using the [`control-plane-manager`](/modules/control-plane-manager/) module, Deckhouse Platform passes `kube-apiserver` an AuthenticationConfiguration with a JWT authenticator for Dex: issuer `https://<DEX_DOMAIN>/` (where `<DEX_DOMAIN>` is the `publicDomainTemplate` value with `%s` replaced by `dex`), audience `kubernetes`, the username from the `email` claim and the groups from the `groups` claim. If [`controlPlaneConfigurator.dexCAMode`](configuration.html#parameters-controlplaneconfigurator-dexcamode) provides a CA, it is embedded in the configuration. Usernames and groups that start with `system:` are rejected.
 
 ### The flow of accessing Kubernetes API with generated kubeconfig
 
@@ -395,7 +395,7 @@ To rotate the secret, do the following:
    d8 k -n d8-user-authn patch secret kubernetes-dex-client-app-secret --type merge -p '{"data":{"secret":""}}'
    ```
 
-1. Restart DP so that the hook picks the empty field up and generates a new value:
+1. Restart Deckhouse Platform so that the hook picks the empty field up and generates a new value:
 
    ```shell
    d8 k -n d8-system rollout restart deployment/deckhouse
@@ -407,7 +407,7 @@ To rotate the secret, do the following:
    d8 k -n d8-user-authn get secret kubernetes-dex-client-app-secret -o jsonpath='{.data.secret}'
    ```
 
-   If it did not, repeat the steps 2 and 3. The module may have restored the previous value before DP was restarted.
+   If it did not, repeat the steps 2 and 3. The module may have restored the previous value before Deckhouse Platform was restarted.
 
 Once the secret has been rotated, the configuration of components that use it will be updated automatically and the corresponding pods will be restarted.
 

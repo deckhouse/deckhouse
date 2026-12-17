@@ -5,14 +5,14 @@ description: "Configure MetalLB load balancing in Deckhouse Platform for bare-me
 ---
 
 The [`metallb`](/modules/metallb/) module implements support for
-LoadBalancer-type services in Deckhouse Platform (DP) clusters.
+LoadBalancer-type services in Deckhouse Platform clusters.
 It is suitable for both bare-metal clusters and cloud environments
 where built-in load balancers by providers are unavailable.
 
 Two operating modes are supported:
 
 - **Layer 2**: An enhanced version of the standard L2 mode in MetalLB, allowing multiple public addresses to be used for services.
-- **BGP**: Fully based on the [MetalLB](https://metallb.io/) solution and available only in DP [Enterprise Edition](../../../../../glossary.html#edition).
+- **BGP**: Fully based on the [MetalLB](https://metallb.io/) solution and available only in Deckhouse Platform Ultimate/[EE](../../../../../glossary.html#edition).
 
 ## Layer 2 mode
 
@@ -200,7 +200,7 @@ Example output:
 ## BGP mode
 
 {% alert level="info" %}
-Available in DP [Enterprise Edition](../../../../../glossary.html#edition) and DP Ultimate only.
+Available in Deckhouse Platform Ultimate/[Enterprise Edition](../../../../../glossary.html#edition) only.
 {% endalert %}
 
 In BGP mode, [`metallb`](/modules/metallb/) provides LoadBalancer-type services in Kubernetes clusters deployed on physical infrastructure.
@@ -308,7 +308,7 @@ Service IP addresses are announced directly to routers (or top-of-rack switches)
 The `speaker` pods announce Service IP addresses and run as a DaemonSet on the nodes selected by the `nodeSelector` parameter:
 of [MetalLoadBalancerClass](/modules/metallb/cr.html#metalloadbalancerclass-v1alpha1-spec-nodeselector) in Layer 2 mode
 and of [MetalLoadBalancerConfiguration](/modules/metallb/cr.html#metalloadbalancerconfiguration-v1alpha1-spec-nodeselector) in BGP mode.
-The `speaker` pods tolerate only the following taints known to DP:
+The `speaker` pods tolerate only the following taints known to Deckhouse Platform:
 
 - `node-role.kubernetes.io/master`
 - `node-role.kubernetes.io/control-plane`

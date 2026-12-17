@@ -2,14 +2,14 @@
 title: "Dependencies of the Deckhouse Platform modules"
 permalink: en/architecture/module-development/dependencies/
 lang: en
-description: Module dependency types in Deckhouse Platform — DP version, Kubernetes version, and inter-module dependencies with required and optional modes.
+description: Module dependency types in Deckhouse Platform — Deckhouse Platform version, Kubernetes version, and inter-module dependencies with required and optional modes.
 ---
 
 This section covers the dependencies you can set for the module.
 
 Dependencies are a set of conditions (requirements) that must be met in order for Deckhouse Platform to be able to run a module.
 
-Deckhouse Platform (DP) supports the following [module dependencies](../../../glossary.html#module-dependencies):
+Deckhouse Platform supports the following [module dependencies](../../../glossary.html#module-dependencies):
 
 - [Deckhouse Platform version](#deckhouse-kubernetes-platform-version-dependency);
 - [Kubernetes version](#kubernetes-version-dependency);
@@ -17,7 +17,7 @@ Deckhouse Platform (DP) supports the following [module dependencies](../../../gl
 
 ## Deckhouse Platform version dependency
 
-This dependency defines the minimum or maximum DP version with which the module is compatible.
+This dependency defines the minimum or maximum Deckhouse Platform version with which the module is compatible.
 
 An example of setting up a dependency for Kubernetes 1.27 and higher in the `module.yaml` file:
 
@@ -35,9 +35,9 @@ For testing, you can set the `TEST_EXTENDER_DECKHOUSE_VERSION` environment varia
 Deckhouse checks whether the dependency is met in the following cases:
 
 1. **When installing or upgrading a module**
-   If the DP version does not meet the requirements specified in the release module dependencies, the latter will not be installed or upgraded.
+   If the Deckhouse Platform version does not meet the requirements specified in the release module dependencies, the latter will not be installed or upgraded.
 
-   Below is an example of the ModuleRelease resource for which the DP version does not meet the module requirements:
+   Below is an example of the ModuleRelease resource for which the Deckhouse Platform version does not meet the module requirements:
 
    ```console
    root@dev-master-0:~# d8 k get mr
@@ -51,9 +51,9 @@ Deckhouse checks whether the dependency is met in the following cases:
    ```
 
 1. **When upgrading Deckhouse Platform**
-   Deckhouse checks if the new DP version matches the dependencies of the installed and active modules. If at least one module is not compatible with the new version, the DP upgrade will not be performed.
+   Deckhouse checks if the new Deckhouse Platform version matches the dependencies of the installed and active modules. If at least one module is not compatible with the new version, the Deckhouse Platform upgrade will not be performed.
 
-   Below is an example of the DeckhouseRelease resource for which the DP version does not meet the module requirements:
+   Below is an example of the DeckhouseRelease resource for which the Deckhouse Platform version does not meet the module requirements:
 
    ```console
    root@dev-master-0:~# d8 k get deckhousereleases.deckhouse.io
@@ -68,7 +68,7 @@ Deckhouse checks whether the dependency is met in the following cases:
    ```
 
 1. **When conducting initial module analyses**
-   Deckhouse checks the current version of DP and the dependencies of the installed modules. If a mismatch is discovered, the module will be disabled.
+   Deckhouse checks the current version of Deckhouse Platform and the dependencies of the installed modules. If a mismatch is discovered, the module will be disabled.
 
 ## Kubernetes version dependency
 
@@ -126,10 +126,10 @@ Deckhouse checks whether the dependency is met in the following cases:
    ```
 
 1. **When conducting initial module analyses**
-   If the Kubernetes version does not conform to the dependencies of the modules that are already installed, DP will disable those modules.
+   If the Kubernetes version does not conform to the dependencies of the modules that are already installed, Deckhouse Platform will disable those modules.
 
 1. **When upgrading Deckhouse Platform**
-   Deckhouse checks the default Kubernetes version value for DP and if it is not compatible with the active modules, the DP update will not be carried out.
+   Deckhouse checks the default Kubernetes version value for Deckhouse Platform and if it is not compatible with the active modules, the Deckhouse Platform update will not be carried out.
 
    Below is an example of the DeckhouseRelease resource for which the Kubernetes version does not meet the module requirements:
 
@@ -154,7 +154,7 @@ A module in the Deckhouse Platform may have required and [conditional dependenci
 This dependency defines the list of **enabled** modules and their versions that are required for the module to work.
 
 {% alert level="info" %}
-The built-in DP module version is considered equal to the DP version.
+The built-in Deckhouse Platform module version is considered equal to the Deckhouse Platform version.
 {% endalert %}
 
 If you need to specify that some module is simply enabled, no matter what version, then you can use the following syntax (using the `user-authn` module as an example):

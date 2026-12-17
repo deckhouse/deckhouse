@@ -10,7 +10,7 @@ description: Принцип работы листинга ресурсов из 
 прав на операцию `list`. Если кластерных прав нет, kube-apiserver возвращает ошибку `403 Forbidden`,
 даже если пользователю по отдельности доступны десятки неймспейсов.
 
-Deckhouse Platform (DP) расширяет возможности kube-apiserver: пользователь без кластерных прав может явно
+Deckhouse Platform расширяет возможности kube-apiserver: пользователь без кластерных прав может явно
 запросить ответ, отфильтрованный в соответствии с его фактическими правами доступа, вместо получения отказа в доступе.
 
 Механизм является полностью опциональным.
@@ -18,7 +18,7 @@ Deckhouse Platform (DP) расширяет возможности kube-apiserver
 
 ## Использование через ⁠Deckhouse CLI
 
-В DP для работы с механизмом листинга с фильтрацией используется  [утилита ⁠Deckhouse CLI](../../../../cli/d8/).
+В Deckhouse Platform для работы с механизмом листинга с фильтрацией используется  [утилита ⁠Deckhouse CLI](../../../../cli/d8/).
 
 ### Области фильтрации ресурсов
 
@@ -355,7 +355,7 @@ kube-apiserver экспортирует метрики механизма:
 | Компонент | Роль |
 |---|---|
 | [Deckhouse CLI](../../../../cli/d8/) | Поддержка флага `--scope` и преобразование его значений в заголовки |
-| kube-apiserver (патч DP) | Перехват `403 Forbidden` и фильтрация на слое хранилища |
+| kube-apiserver (патч Deckhouse Platform) | Перехват `403 Forbidden` и фильтрация на слое хранилища |
 | Модуль [`user-authz`](/modules/user-authz/) (`permission-browser`) | Определение границы доступа через `SelfScopedAccessReview` |
 | Модуль [`multitenancy-manager`](/modules/multitenancy-manager/) | Классификация неймспейсов по лейблу `projects.deckhouse.io/project` |
 | Модуль [`user-authz`](/modules/user-authz/) (ConfigMap `d8-user-authz-multitenancy-state`) | Сообщает kube-apiserver, включён ли модуль `multitenancy-manager`, во всех [редакциях](../../../../glossary.html#edition) |

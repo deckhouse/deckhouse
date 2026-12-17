@@ -15,7 +15,7 @@ Features of the `cloud-provider-yandex` module:
 - Provisioning base infrastructure and CloudPermanent nodes using the [Terraform/OpenTofu provider](/products/kubernetes-platform/documentation/v1/architecture/cluster-and-infrastructure/cloud-providers/cloud-provider-yandex.html#module-interactions) `terraform-provider-yandex`.
 - Provisioning CloudEphemeral nodes via Machine Controller Manager (MCM) or Cluster API (CAPI). Virtual machine parameters are set in the [YandexInstanceClass](/modules/cloud-provider-yandex/cr.html#yandexinstanceclass) resource.
 - Registering with [`node-manager`](/modules/node-manager/) so that [YandexInstanceClass](/modules/cloud-provider-yandex/cr.html#yandexinstanceclass) can be used when describing a [NodeGroup](/modules/node-manager/cr.html#nodegroup).
-- Enabling CNI for new clusters automatically. Starting with DP 1.76, [`cni-cilium`](/modules/cni-cilium/) is used by default.
+- Enabling CNI for new clusters automatically. Starting with Deckhouse Platform 1.76, [`cni-cilium`](/modules/cni-cilium/) is used by default.
 
 {% alert level="warning" %}
 If the cluster was installed with the [YandexClusterConfiguration](/modules/cloud-provider-yandex/cluster_configuration.html#yandexclusterconfiguration) schema, it must be migrated to the ModuleConfig-based configuration.

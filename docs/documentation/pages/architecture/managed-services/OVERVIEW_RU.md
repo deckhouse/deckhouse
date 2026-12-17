@@ -6,7 +6,7 @@ search: managed services
 description: Архитектура подсистемы Managed Services в Deckhouse Platform.
 ---
 
-В данном подразделе описывается архитектура подсистемы Managed Services в Deckhouse Platform (DP). Подсистема Managed Services автоматизирует развёртывание, масштабирование, резервное копирование и обновление управляемых сервисов в DP.
+В данном подразделе описывается архитектура подсистемы Managed Services в Deckhouse Platform. Подсистема Managed Services автоматизирует развёртывание, масштабирование, резервное копирование и обновление управляемых сервисов в Deckhouse Platform.
 
 В подсистему Managed Services входят следующие модули:
 

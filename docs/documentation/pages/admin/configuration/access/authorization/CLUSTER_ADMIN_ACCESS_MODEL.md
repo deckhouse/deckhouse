@@ -4,7 +4,7 @@ permalink: en/admin/configuration/access/authorization/cluster-admin-access-mode
 description: "Admin access model for the Deckhouse Platform cluster"
 ---
 
-Deckhouse Platform (DP) supports the presence of multiple kubeconfig files on [master nodes](../../../../glossary.html#master-node) (this feature is implemented by the [`control-plane-manager`](/modules/control-plane-manager/) module). Understanding their purpose is important for secure cluster administration.
+Deckhouse Platform supports the presence of multiple kubeconfig files on [master nodes](../../../../glossary.html#master-node) (this feature is implemented by the [`control-plane-manager`](/modules/control-plane-manager/) module). Understanding their purpose is important for secure cluster administration.
 
 ## Kubeconfig files on master nodes
 
@@ -12,7 +12,7 @@ The following kubeconfig files are located on the master nodes:
 
 | File | Identity | Purpose |
 | --- | --- | --- |
-| `/etc/kubernetes/admin.conf` | `kubernetes-admin` (`kubeadm:cluster-admins` group) | Machine kubeconfig for kubeadm internals (join, renewal). The group is bound to the built-in `cluster-admin` role. With the [`user-authz`](/modules/user-authz/) module enabled, the group is additionally bound to two DP ClusterRoles |
+| `/etc/kubernetes/admin.conf` | `kubernetes-admin` (`kubeadm:cluster-admins` group) | Machine kubeconfig for kubeadm internals (join, renewal). The group is bound to the built-in `cluster-admin` role. With the [`user-authz`](/modules/user-authz/) module enabled, the group is additionally bound to two Deckhouse Platform ClusterRoles |
 | `/etc/kubernetes/super-admin.conf` | `kubernetes-super-admin` (`system:masters` group) | Break-glass emergency credential. Bypasses RBAC entirely. Restrict access to this file to trusted recovery scenarios |
 | `/etc/kubernetes/controller-manager.conf` | `system:kube-controller-manager` | Used by kube-controller-manager |
 | `/etc/kubernetes/scheduler.conf` | `system:kube-scheduler` | Used by kube-scheduler |
@@ -21,7 +21,7 @@ The following kubeconfig files are located on the master nodes:
 
 Starting from Kubernetes 1.29, kubeadm generates `admin.conf` with the `kubeadm:cluster-admins` group instead of `system:masters`. This provides RBAC-controlled admin access that can be revoked by removing the `kubeadm:cluster-admins` ClusterRoleBinding(s).
 
-DP binds the `kubeadm:cluster-admins` group to the built-in wildcard ClusterRole `cluster-admin`, regardless of whether the [`user-authz`](/modules/user-authz/) module is enabled. This is the same effective model as in a plain kubeadm cluster without extra RBAC.
+Deckhouse Platform binds the `kubeadm:cluster-admins` group to the built-in wildcard ClusterRole `cluster-admin`, regardless of whether the [`user-authz`](/modules/user-authz/) module is enabled. This is the same effective model as in a plain kubeadm cluster without extra RBAC.
 
 If `user-authz` is **enabled**, two more ClusterRoleBindings bind the group to the following ClusterRoles:
 
@@ -30,7 +30,7 @@ If `user-authz` is **enabled**, two more ClusterRoleBindings bind the group to t
 
 ## Recommended admin access
 
-If the [`user-authn`](/modules/user-authn/) module is enabled, use a personalized OIDC-based kubeconfig obtained through the [DP web interface](../../../../user/web/ui.html). This provides individual accountability and audit trail.
+If the [`user-authn`](/modules/user-authn/) module is enabled, use a personalized OIDC-based kubeconfig obtained through the [Deckhouse Platform web interface](../../../../user/web/ui.html). This provides individual accountability and audit trail.
 
 If `user-authn` is disabled, administrators can explicitly use the admin kubeconfig on a master node:
 

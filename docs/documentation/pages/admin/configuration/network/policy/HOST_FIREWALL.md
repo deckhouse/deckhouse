@@ -14,7 +14,7 @@ relatedLinks:
     url: troubleshooting.html
 ---
 
-A [host firewall](../../../../glossary.html#host-firewall) is a Cilium mode where [network policies](../../../../glossary.html#network-policy) apply to cluster nodes themselves rather than to pods. In DP, you configure it through [CiliumClusterwideNetworkPolicy](cilium_networkpolicy.html) with the `nodeSelector` field. Available only in clusters with the [`cni-cilium`](/modules/cni-cilium/) module.
+A [host firewall](../../../../glossary.html#host-firewall) is a Cilium mode where [network policies](../../../../glossary.html#network-policy) apply to cluster nodes themselves rather than to pods. In Deckhouse Platform, you configure it through [CiliumClusterwideNetworkPolicy](cilium_networkpolicy.html) with the `nodeSelector` field. Available only in clusters with the [`cni-cilium`](/modules/cni-cilium/) module.
 
 {% alert level="danger" %}
 A bug in host policies can break SSH access, control plane operation, kubelet, or etcd. Always roll out host firewall through [`policyAuditMode`](/modules/cni-cilium/configuration.html#parameters-policyauditmode) and verify verdicts in Hubble before enforcing.

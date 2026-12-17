@@ -24,7 +24,7 @@
   </li>
   <li>
     <p>In the "Add infrastructure" drop-down list at the top of the page, select the required cloud platform.<br>
-    In this list, available cloud providers depend on the selected DP edition.</p>
+    In this list, available cloud providers depend on the selected Deckhouse Platform edition.</p>
 <div class="gs-installer__image">
 <img src="/images/gs/installer/select-cloud-provider.png" alt="What this drop-down list looks like" style="width: 100%;">
 </div>

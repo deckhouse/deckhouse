@@ -5,7 +5,7 @@ subsystems:
 lang: ru
 ---
 
-Переход на новую модель конфигурации через ModuleConfig поддерживается только для встроенной виртуализации (DVP), Yandex Cloud и zVirt. Если кластер использует DVPClusterConfiguration, YandexClusterConfiguration или ZvirtClusterConfiguration, перенесите конфигурацию по инструкции ниже.
+Переход на новую модель конфигурации через ModuleConfig поддерживается только для встроенной виртуализации, Yandex Cloud и zVirt. Если кластер использует DVPClusterConfiguration, YandexClusterConfiguration или ZvirtClusterConfiguration, перенесите конфигурацию по инструкции ниже.
 
 Deckhouse Platform переходит от единого ресурса `<PROVIDER>ClusterConfiguration` к модели, в которой конфигурация облачного провайдера разделена между четырьмя отдельными ресурсами:
 

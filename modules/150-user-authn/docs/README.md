@@ -9,7 +9,7 @@ The module sets up a unified authentication system integrated with Kubernetes an
 
 The module provides the following features:
 
-- Single sign-on to the web interfaces of Deckhouse Platform (DP) modules and to the Kubernetes API through Dex
+- Single sign-on to the web interfaces of Deckhouse Platform modules and to the Kubernetes API through Dex
 - Sign-in through external providers: GitHub, GitLab, Bitbucket Cloud, Atlassian Crowd, LDAP (with Kerberos SSO), OIDC and SAML 2.0
 - Static users and groups with a password policy, account lockout and two-factor authentication
 - Authentication for any web application in the cluster with DexAuthenticator, and OAuth2 clients for applications that support OIDC (DexClient)
@@ -47,7 +47,7 @@ You can use several external authentication providers simultaneously.
 OIDC authentication in `kube-apiserver` is configured automatically by the [`control-plane-manager`](/modules/control-plane-manager/) module. For details, see [Configuring kube-apiserver](faq.html#configuring-kube-apiserver).
 
 {% alert level="warning" %}
-When the module is enabled, the web interfaces of DP modules authenticate users through Dex instead of HTTP Basic Auth.
+When the module is enabled, the web interfaces of Deckhouse Platform modules authenticate users through Dex instead of HTTP Basic Auth.
 {% endalert %}
 
 ### Basic authentication for the Kubernetes API requests

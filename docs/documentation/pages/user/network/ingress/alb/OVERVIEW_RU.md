@@ -21,7 +21,7 @@ relatedLinks:
     url: /modules/istio/
 ---
 
-Публикация приложений и балансировка трафика на прикладном уровне в Deckhouse Platform (DP) могут выполняться средствами:
+Публикация приложений и балансировка трафика на прикладном уровне в Deckhouse Platform могут выполняться средствами:
 
 - [Ingress NGINX Controller](alb/nginx.html) (модуль `ingress-nginx`);
 - [Kubernetes Gateway API](alb/gateway-api.html) (модуль `alb`);

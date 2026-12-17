@@ -5,9 +5,9 @@ permalink: en/admin/configuration/platform-scaling/control-plane/updating-and-ve
 
 ## Updating and version management
 
-The control plane update process in DP is fully automated.
+The control plane update process in Deckhouse Platform is fully automated.
 
-- DP supports the latest five Kubernetes versions.
+- Deckhouse Platform supports the latest five Kubernetes versions.
 - You can roll back the control plane one [minor version](../../../../glossary.html#minor-version) and upgrade forward several minor versions — one at a time.
 - [Patch versions](../../../../glossary.html#patch-version) (e.g., `1.35.3` → `1.35.5`) are updated automatically with Deckhouse and cannot be managed manually.
 - Minor versions are set manually using the [`kubernetesVersion`](/modules/control-plane-manager/configuration.html#parameters-kubernetesversion) parameter in the `control-plane-manager` ModuleConfig.
@@ -61,7 +61,7 @@ The `d8-cluster-kubernetes` ConfigMap displays:
 - **Target and current version**: The desired version from configuration and the actual state during the update.
 - **Version mismatch**: If any components are running a version different from the target (including newer than desired).
 - **Version lists**:
-  - `supportedVersions`: Lists minor Kubernetes versions supported in the current [DP release](../../../../glossary.html#dp-release).
+  - `supportedVersions`: Lists minor Kubernetes versions supported in the current [Deckhouse Platform release](../../../../glossary.html#dp-release).
   - `availableVersions`: Lists versions that can be selected for upgrade or downgrade in the *current* cluster. The set is limited by the highest minor version ever installed on the cluster and by the rule that downgrade proceeds one minor at a time.
 - **`maxUsedKubernetesVersion`**: The highest minor version the cluster has ever converged onto. It only ever rises, and it is what limits how far the version can be rolled back.
 - **`automaticVersion`**: Minor Kubernetes version used when the version selection mode is `Automatic`. It is determined by the installed Deckhouse Platform version and does not depend on the current cluster state.

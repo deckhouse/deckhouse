@@ -27,7 +27,7 @@ spec:
           description: |
             Defines the configuration of a source of Deckhouse modules.
 
-            For more information about installing the module from the source, see the section ["Running the module in the DP cluster"](../../architecture/module-development/run/#running-the-module-in-the-dp-cluster).
+            For more information about installing the module from the source, see the section ["Running the module in the Deckhouse Platform cluster"](../../architecture/module-development/run/#run-the-module-in-the-deckhouse-platform-cluster).
           x-doc-examples:
             - apiVersion: deckhouse.io/v1alpha1
               kind: ModuleSource

@@ -4,17 +4,17 @@ permalink: ru/admin/configuration/platform-scaling/node/cloud-node.html
 lang: ru
 ---
 
-В Deckhouse Platform (DP) облачные узлы могут быть следующих типов:
+В Deckhouse Platform облачные узлы могут быть следующих типов:
 
 - **[CloudEphemeral](../../../../glossary.html#cloud-ephemeral-node)** — временные, автоматически создаваемые и удаляемые узлы;
 - **[CloudPermanent](../../../../glossary.html#cloud-permanent-node)** — постоянные узлы, управляемые вручную через `replicas`;
-- **[CloudStatic](../../../../glossary.html#cloud-static-node)** — статические облачные узлы. Машины создаются вручную или внешними средствами, а DP подключает их к кластеру и управляет ими как обычными узлами.
+- **[CloudStatic](../../../../glossary.html#cloud-static-node)** — статические облачные узлы. Машины создаются вручную или внешними средствами, а Deckhouse Platform подключает их к кластеру и управляет ими как обычными узлами.
 
 Ниже приведены инструкции по добавлению и настройке каждого типа.
 
 ## Добавление CloudEphemeral-узлов в облачном кластере
 
-CloudEphemeral-узлы автоматически создаются и управляются в кластере с помощью Machine Controller Manager (MCM) или Cluster API (в зависимости от конфигурации) — оба компонента входят в состав модуля [`node-manager`](/modules/node-manager/) в DP.
+CloudEphemeral-узлы автоматически создаются и управляются в кластере с помощью Machine Controller Manager (MCM) или Cluster API (в зависимости от конфигурации) — оба компонента входят в состав модуля [`node-manager`](/modules/node-manager/) в Deckhouse Platform.
 
 Для добавления узлов:
 
@@ -70,7 +70,7 @@ CloudEphemeral-узлы автоматически создаются и упр�
 
 ## Настройки для групп с узлами CloudEphemeral
 
-[Группы узлов](../../../../glossary.html#node-group) с типом [CloudEphemeral](../../../../glossary.html#cloud-ephemeral-node) предназначены для автоматического масштабирования за счёт создания и удаления виртуальных машин в облаке с помощью Machine Controller Manager (MCM). Этот тип групп широко применяется в [облачных кластерах](../../../../glossary.html#cloud-cluster) DP.
+[Группы узлов](../../../../glossary.html#node-group) с типом [CloudEphemeral](../../../../glossary.html#cloud-ephemeral-node) предназначены для автоматического масштабирования за счёт создания и удаления виртуальных машин в облаке с помощью Machine Controller Manager (MCM). Этот тип групп широко применяется в [облачных кластерах](../../../../glossary.html#cloud-cluster) Deckhouse Platform.
 
 Конфигурация узлов задаётся в секции `cloudInstances` и включает параметры для масштабирования, зонирования, резервирования и приоритизации.
 
@@ -102,7 +102,7 @@ d8 system edit provider-cluster-configuration
 
 ## Автомасштабирование группы узлов
 
-В Deckhouse Platform (DP) [автомасштабирование группы узлов](../../../../glossary.html#node-group-autoscaling) происходит на основе потребностей в ресурсах (CPU и память) и выполняется компонентом `Cluster Autoscaler`, входящим в модуль [`node-manager`](/modules/node-manager/).
+В Deckhouse Platform [автомасштабирование группы узлов](../../../../glossary.html#node-group-autoscaling) происходит на основе потребностей в ресурсах (CPU и память) и выполняется компонентом `Cluster Autoscaler`, входящим в модуль [`node-manager`](/modules/node-manager/).
 
 Автоматическое масштабирование происходит только при наличии Pending-подов, которые не могут быть запущены на существующих узлах из-за нехватки ресурсов (например, CPU или памяти). В этом случае `Cluster Autoscaler` пытается добавить узлы, основываясь на конфигурации NodeGroup.
 
@@ -180,7 +180,7 @@ spec:
 ### Выделение узлов под специфические нагрузки
 
 {% alert level="warning" %}
-Запрещено использование домена `deckhouse.io` в ключах `labels` и `taints` у [NodeGroup](/modules/node-manager/cr.html#nodegroup). Он зарезервирован для компонентов DP. Следует отдавать предпочтение в пользу ключей `dedicated` или `dedicated.client.com`.
+Запрещено использование домена `deckhouse.io` в ключах `labels` и `taints` у [NodeGroup](/modules/node-manager/cr.html#nodegroup). Он зарезервирован для компонентов Deckhouse Platform. Следует отдавать предпочтение в пользу ключей `dedicated` или `dedicated.client.com`.
 {% endalert %}
 
 Для решений данной задачи существуют два механизма:
@@ -189,7 +189,7 @@ spec:
 1. Установка ограничений в NodeGroup `spec.nodeTemplate.taints` с дальнейшим снятием их в `Pod` [`spec.tolerations`](https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/). Запрещает исполнение не разрешенных явно приложений на этих узлах.
 
 {% alert level="info" %}
-DP по умолчанию поддерживает использование taint с ключом `dedicated`, поэтому рекомендуется применять этот ключ с любым значением для taints на ваших выделенных узлах.
+Deckhouse Platform по умолчанию поддерживает использование taint с ключом `dedicated`, поэтому рекомендуется применять этот ключ с любым значением для taints на ваших выделенных узлах.
 
 Если требуется использовать другие ключи для taints (например, `dedicated.client.com`), необходимо добавить соответствующее значение ключа в параметр `modules.placement.customTolerationKeys`. Это обеспечит разрешение [системным компонентам](../../../../glossary.html#system-component), таким как `cni-flannel`, использовать эти узлы.
 
@@ -509,7 +509,7 @@ spec:
 
 ## Добавление CloudPermanent-узлов в облачном кластере
 
-Чтобы добавить [узлы типа CloudPermanent](../../../../glossary.html#cloud-permanent-node) в [облачный кластер](../../../../glossary.html#cloud-cluster) DP:
+Чтобы добавить [узлы типа CloudPermanent](../../../../glossary.html#cloud-permanent-node) в [облачный кластер](../../../../glossary.html#cloud-cluster) Deckhouse Platform:
 
 1. Убедитесь, что включён модуль соответствующего [облачного провайдера](../../../../glossary.html#cloud-provider), например [`cloud-provider-yandex`](/modules/cloud-provider-yandex/), [`cloud-provider-openstack`](/modules/cloud-provider-openstack/) или [`cloud-provider-aws`](/modules/cloud-provider-aws/).
 
@@ -525,7 +525,7 @@ spec:
    d8 k -n d8-system get module cloud-provider-yandex
    ```
 
-1. Добавьте [группу узлов](../../../../glossary.html#node-group) типа `CloudPermanent` в секцию `nodeGroups` объекта (Provider)[ClusterConfiguration](../../../../glossary.html#cluster-configuration). Узлы типа `CloudPermanent` управляются через Terraform, встроенный в DP.
+1. Добавьте [группу узлов](../../../../glossary.html#node-group) типа `CloudPermanent` в секцию `nodeGroups` объекта (Provider)[ClusterConfiguration](../../../../glossary.html#cluster-configuration). Узлы типа `CloudPermanent` управляются через Terraform, встроенный в Deckhouse Platform.
 
    Отредактировать конфигурацию работающего кластера можно с помощью команды:
 
@@ -558,7 +558,7 @@ spec:
 
    Для других облачных провайдеров названия и структура параметров могут отличаться. Актуальные поля можно посмотреть в описании (Provider)ClusterConfiguration или в документации по соответствующему облачному провайдеру, например [YandexClusterConfiguration](/modules/cloud-provider-yandex/cluster_configuration.html#yandexclusterconfiguration).
 
-1. На локальном компьютере или административном узле запустите установочный контейнер DP. Используйте образ той же [редакции](../../../../glossary.html#edition) и версии, что и в кластере:
+1. На локальном компьютере или административном узле запустите установочный контейнер Deckhouse Platform. Используйте образ той же [редакции](../../../../glossary.html#edition) и версии, что и в кластере:
 
    ```shell
    docker run --pull=always --rm -it \

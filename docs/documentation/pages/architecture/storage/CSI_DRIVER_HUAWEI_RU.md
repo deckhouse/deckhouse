@@ -6,7 +6,7 @@ search: csi-huawei, csi driver
 description: Архитектура CSI-драйвера csi-huawei в Deckhouse Platform.
 ---
 
-[CSI-драйвер](../../../glossary.html#csi-driver) `csi-huawei` — это реализация стандарта [Container Storage Interface (CSI)](https://github.com/container-storage-interface/spec/blob/master/spec.md) для работы с томами на СХД Huawei в Deckhouse Platform (DP).
+[CSI-драйвер](../../../glossary.html#csi-driver) `csi-huawei` — это реализация стандарта [Container Storage Interface (CSI)](https://github.com/container-storage-interface/spec/blob/master/spec.md) для работы с томами на СХД Huawei в Deckhouse Platform.
 
 ## Архитектура драйвера
 
@@ -17,7 +17,7 @@ description: Архитектура CSI-драйвера csi-huawei в Deckhouse
 * Поды могут быть запущены в нескольких репликах, однако на схеме все поды изображены в одной реплике.
 {% endalert %}
 
-Архитектура CSI-драйвера `csi-huawei` на уровне 2 модели C4 и его взаимодействия с другими компонентами DP изображены на следующей диаграмме:
+Архитектура CSI-драйвера `csi-huawei` на уровне 2 модели C4 и его взаимодействия с другими компонентами Deckhouse Platform изображены на следующей диаграмме:
 
 ![Архитектура CSI-драйвера `csi-huawei`](../../../images/architecture/storage/c4-l2-csi-driver-huawei.ru.svg)
 
@@ -33,7 +33,7 @@ CSI-драйвер `csi-huawei` состоит из следующих комп�
 
    * **сайдкар-контейнеры контроллера** — поддерживаемые сообществом Kubernetes внешние контроллеры (external controllers).
 
-     Они необходимы, поскольку persistent volume controller, запущенный в kube-controller-manager (компонент [control plane кластера DP](../../kubernetes-and-scheduling/control-plane.html)), не имеет интерфейса взаимодействия с CSI-драйверами. Внешние контроллеры следят за ресурсами PersistentVolumeClaim и вызывают соответствующие функции CSI-драйвера в контейнере controller. Они также выполняют служебные функции, такие как получение информации о плагине и его capabilities или проверка состояния драйвера (liveness probe).
+     Они необходимы, поскольку persistent volume controller, запущенный в kube-controller-manager (компонент [control plane кластера Deckhouse Platform](../../kubernetes-and-scheduling/control-plane.html)), не имеет интерфейса взаимодействия с CSI-драйверами. Внешние контроллеры следят за ресурсами PersistentVolumeClaim и вызывают соответствующие функции CSI-драйвера в контейнере controller. Они также выполняют служебные функции, такие как получение информации о плагине и его capabilities или проверка состояния драйвера (liveness probe).
 
      Внешние контроллеры взаимодействуют c контейнером controller по gRPC через Unix-сокеты.
 

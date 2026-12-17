@@ -4,7 +4,7 @@ permalink: en/admin/configuration/marketplace/package-repository.html
 description: "Connect a package repository to Deckhouse Platform Marketplace using PackageRepository. Configure authentication, scan intervals, and monitor repository status."
 ---
 
-To connect Deckhouse Platform (DP) to an [application package](../../../glossary.html#marketplace-package) repository, use the [PackageRepository](../../../reference/api/cr.html#packagerepository) resource. Once the resource is created, DP scans the repository and creates an [ApplicationPackageVersion](../../../reference/api/cr.html#applicationpackageversion) object for each discovered package version.
+To connect Deckhouse Platform to an [application package](../../../glossary.html#marketplace-package) repository, use the [PackageRepository](../../../reference/api/cr.html#packagerepository) resource. Once the resource is created, Deckhouse Platform scans the repository and creates an [ApplicationPackageVersion](../../../reference/api/cr.html#applicationpackageversion) object for each discovered package version.
 
 Example of a PackageRepository manifest:
 
@@ -26,7 +26,7 @@ spec:
 
 To authenticate to the package repository, use one of the following methods:
 
-- [`dockerCfg`](../../../reference/api/cr.html#packagerepository-v1alpha1-spec-registry-dockercfg): Docker configuration in the `~/.docker/config.json` format, Base64-encoded. It must contain an `auths` entry for the repository host. DP uses the username and password from this entry.
+- [`dockerCfg`](../../../reference/api/cr.html#packagerepository-v1alpha1-spec-registry-dockercfg): Docker configuration in the `~/.docker/config.json` format, Base64-encoded. It must contain an `auths` entry for the repository host. Deckhouse Platform uses the username and password from this entry.
 - [`login`](../../../reference/api/cr.html#packagerepository-v1alpha1-spec-registry-login) and [`password`](../../../reference/api/cr.html#packagerepository-v1alpha1-spec-registry-password): Explicit credentials. If both methods are specified, `login` and `password` take precedence.
 
   ```yaml
@@ -54,7 +54,7 @@ spec:
 
 ### Scan interval
 
-By default, DP scans the repository **every 6 hours**. To change the interval, set the [`scanInterval`](../../../reference/api/cr.html#packagerepository-v1alpha1-spec-scaninterval) parameter. The minimum interval is 3 minutes:
+By default, Deckhouse Platform scans the repository **every 6 hours**. To change the interval, set the [`scanInterval`](../../../reference/api/cr.html#packagerepository-v1alpha1-spec-scaninterval) parameter. The minimum interval is 3 minutes:
 
 ```yaml
 spec:

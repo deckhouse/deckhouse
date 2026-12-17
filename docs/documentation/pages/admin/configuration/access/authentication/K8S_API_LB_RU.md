@@ -5,7 +5,7 @@ description: "Настройка аутентифицированного дос
 lang: ru
 ---
 
-С DP можно использовать аутентификацию при доступе к Kubernetes API. В этом случае пользователь в [веб-интерфейсе DP](../../../../glossary.html#web-ui) может сгенерировать конфигурацию для `kubectl` для безопасного доступа к Kubernetes API через балансировщик трафика ([Ingress-контроллер](../../../../glossary.html#ingress-controller)).
+С Deckhouse Platform можно использовать аутентификацию при доступе к Kubernetes API. В этом случае пользователь в [веб-интерфейсе Deckhouse](../../../../glossary.html#web-ui) может сгенерировать конфигурацию для `kubectl` для безопасного доступа к Kubernetes API через балансировщик трафика ([Ingress-контроллер](../../../../glossary.html#ingress-controller)).
 
 Чтобы настроить доступ, выполните следующие шаги:
 
@@ -28,7 +28,7 @@ lang: ru
              enabled: true
    ```
 
-1. Откройте [веб-интерфейс DP](../../../../user/web/ui.html). Опубликованный API становится доступен для генерации kubeconfig автоматически после включения публикации API (параметр [`apiserver.publishAPI.ingress.enabled`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-enabled)) в модуле `control-plane-manager`.
+1. Откройте [веб-интерфейс Deckhouse](../../../../user/web/ui.html). Опубликованный API становится доступен для генерации kubeconfig автоматически после включения публикации API (параметр [`apiserver.publishAPI.ingress.enabled`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-enabled)) в модуле `control-plane-manager`.
 
 1. Сгенерируйте конфигурацию `kubectl`. В веб-интерфейсе пользователь получит набор команд для настройки `kubectl`. Эти команды можно скопировать и вставить в консоль. Аутентификация будет производиться по OIDC-токену, выданному Dex. При поддержке провайдером функции продления сессии конфигурация будет включать `refresh token`, что позволит продлевать доступ без повторной аутентификации.
 
@@ -58,14 +58,14 @@ lang: ru
 1. Настройте ограничения доступа. В [конфигурации модуля `control-plane-manager`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress) можно указать:
    - список сетевых адресов, которым разрешён доступ ([`apiserver.publishAPI.ingress.whitelistSourceRanges`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-whitelistsourceranges));
    - выбор Ingress-контроллера, через который будет работать публикация ([`apiserver.publishAPI.ingress.ingressClass`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-ingressclass)).
-1. Используйте [веб-интерфейс DP](../../../../user/web/ui.html). Пользователи смогут получить безопасный доступ к API через сгенерированный в нём kubeconfig. Этот kubeconfig будет содержать OIDC-токен и настройки подключения через Ingress.
+1. Используйте [веб-интерфейс Deckhouse](../../../../user/web/ui.html). Пользователи смогут получить безопасный доступ к API через сгенерированный в нём kubeconfig. Этот kubeconfig будет содержать OIDC-токен и настройки подключения через Ingress.
 
 Что будет настроено автоматически при включении публикации API:
 
 - будет сгенерирован сертификат CA и добавлен в kubeconfig;
 - будет настроен вход через Dex с поддержкой OIDC.
 
-JWT-аутентификатор для Dex не зависит от публикации API. Он включается вместе с модулем [`user-authn`](/modules/user-authn/): DP с помощью модуля [`control-plane-manager`](/modules/control-plane-manager/) передаёт kube-apiserver конфигурацию AuthenticationConfiguration с JWT-аутентификатором для Dex.
+JWT-аутентификатор для Dex не зависит от публикации API. Он включается вместе с модулем [`user-authn`](/modules/user-authn/): Deckhouse Platform с помощью модуля [`control-plane-manager`](/modules/control-plane-manager/) передаёт kube-apiserver конфигурацию AuthenticationConfiguration с JWT-аутентификатором для Dex.
 
 ## Доступ с использованием базовой аутентификации (LDAP)
 

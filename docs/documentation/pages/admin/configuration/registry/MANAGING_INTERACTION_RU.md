@@ -44,7 +44,7 @@ lang: ru
 - `Unmanaged` (режим по умолчанию). Модуль `registry` не управляет путями загрузки образов компонентов Deckhouse Platform: кластер загружает образы из того хранилища, с которым был установлен (хранилище указывается при бутстрапе кластера в параметре [`deckhouse`](../../../reference/api/cr.html#initconfiguration-deckhouse) в InitConfiguration).
 - `Managed`. В этом режиме модуль `registry` управляет путями загрузки образов контейнеров. При работе в этом режиме используются следующие независящие друг от друга настройки:
 
-  - [`primary.upstream`](/modules/registry/latest/configuration.html#parameters-primary-upstream) — хранилище образов контейнеров, откуда загружаются образы компонентов DP. Если параметр не задан, кластер считается изолированным (air-gapped). В [изолированном кластере](../../../glossary.html#air-gapped-cluster) единственным источником образов контейнеров становится [внутрикластерный кеш](../../../glossary.html#in-cluster-cache), который наполняется командой [`d8 mirror push`](../../../cli/d8/reference/#d8-mirror-push).
+  - [`primary.upstream`](/modules/registry/latest/configuration.html#parameters-primary-upstream) — хранилище образов контейнеров, откуда загружаются образы компонентов Deckhouse Platform. Если параметр не задан, кластер считается изолированным (air-gapped). В [изолированном кластере](../../../glossary.html#air-gapped-cluster) единственным источником образов контейнеров становится [внутрикластерный кеш](../../../glossary.html#in-cluster-cache), который наполняется командой [`d8 mirror push`](../../../cli/d8/reference/#d8-mirror-push).
   - [`storage.cache`](/modules/registry/latest/configuration.html#parameters-storage-cache) — управление внутрикластерным кешем на [master-узлах](../../../glossary.html#master-node). Если параметр включён, на master-узлах разворачивается хранилище образов контейнеров, и все узлы получают образы из него, а upstream-хранилище остаётся резервным путём, пока кеш наполняется.
 
 Параметры [`primary.upstream`](/modules/registry/latest/configuration.html#parameters-primary-upstream) и [`storage.cache`](/modules/registry/latest/configuration.html#parameters-storage-cache) вместе покрывают все поддерживаемые конфигурации:
@@ -197,7 +197,7 @@ d8 k delete registryoperation <NAME>
 
 ### Дополнительные хранилища образов контейнеров
 
-[`primary.upstream`](/modules/registry/latest/configuration.html#parameters-primary-upstream) — единственное хранилище образов, настраиваемое в самом ModuleConfig `registry`. Оно используется для получения образов компонентов DP. Если нужны дополнительные хранилища (от вендора, нужные какому-то модулю, или ваши собственные), используйте для их добавления кастомный ресурс [RegistryUpstream](/modules/registry/latest/cr.html#registryupstream).
+[`primary.upstream`](/modules/registry/latest/configuration.html#parameters-primary-upstream) — единственное хранилище образов, настраиваемое в самом ModuleConfig `registry`. Оно используется для получения образов компонентов Deckhouse Platform. Если нужны дополнительные хранилища (от вендора, нужные какому-то модулю, или ваши собственные), используйте для их добавления кастомный ресурс [RegistryUpstream](/modules/registry/latest/cr.html#registryupstream).
 
 Пример добавления дополнительного хранилища описан в разделе [«Добавление дополнительного хранилища образов контейнеров»](#добавление-дополнительного-хранилища-образов-контейнеров).
 
@@ -216,7 +216,7 @@ d8 k delete registryoperation <NAME>
 
 #### Настройка управления путями загрузки образов компонентов Deckhouse Platform
 
-Чтобы включить управление путями загрузки образов контейнеров компонентов DP с помощью модуля `registry`, включите модуль в режиме `Managed` и укажите данные хранилища образов в [`primary.upstream`](/modules/registry/latest/configuration.html#parameters-primary-upstream). Пример ModuleConfig `registry`:
+Чтобы включить управление путями загрузки образов контейнеров компонентов Deckhouse Platform с помощью модуля `registry`, включите модуль в режиме `Managed` и укажите данные хранилища образов в [`primary.upstream`](/modules/registry/latest/configuration.html#parameters-primary-upstream). Пример ModuleConfig `registry`:
 
 ```yaml
 apiVersion: deckhouse.io/v1alpha1
@@ -367,7 +367,7 @@ d8 k get registryconfig registry -o jsonpath='{.status.effectiveUpstream}' | jq
 Запросы к дополнительным хранилищам всегда маршрутизируются через агент на узле (учётные данные и удостоверяющий центр хранятся в одном месте) и образы из них не кешируются.
 {% endalert %}
 
-Чтобы добавить дополнительное хранилище образов (не для [системных компонентов](../../../glossary.html#system-component) DP), используйте ресурс [RegistryUpstream](/modules/registry/latest/cr.html#registryupstream). Пример:
+Чтобы добавить дополнительное хранилище образов (не для [системных компонентов](../../../glossary.html#system-component) Deckhouse Platform), используйте ресурс [RegistryUpstream](/modules/registry/latest/cr.html#registryupstream). Пример:
 
 ```yaml
 apiVersion: deckhouse.io/v1alpha1

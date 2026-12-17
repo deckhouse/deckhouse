@@ -7,7 +7,7 @@ extractedLinksOnlyMax: 0
 extractedLinksMax: 0
 ---
 
-This subsection describes the architecture of the Network subsystem of Deckhouse Platform (DP).
+This subsection describes the architecture of the Network subsystem of Deckhouse Platform.
 
 The Network subsystem includes the following modules:
 

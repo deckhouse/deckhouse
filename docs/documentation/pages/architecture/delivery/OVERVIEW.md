@@ -7,8 +7,8 @@ extractedLinksOnlyMax: 0
 extractedLinksMax: 0
 ---
 
-This section describes the architecture of the Delivery subsystem in Deckhouse Platform (DP).
+This section describes the architecture of the Delivery subsystem in Deckhouse Platform.
 
 The Delivery subsystem includes the following modules:
-- [`operator-argo`](/modules/operator-argo/): Manages Argo CD installations in DP.
+- [`operator-argo`](/modules/operator-argo/): Manages Argo CD installations in Deckhouse Platform.
 - [`operator-helm`](/modules/operator-helm/): Declaratively manages Helm chart deployments.

@@ -692,7 +692,7 @@ cluster-wide-ресурсы (например, StorageClass, ClusterIssuer, Clus
 
 В механизме участвуют четыре кастомных ресурса:
 
-- [GrantableClusterResourceDefinition](/modules/multitenancy-manager/cr.html#grantableclusterresourcedefinition) — регистрирует тип cluster-wide-ресурсов, доступом к которому можно управлять. Такие ресурсы поставляются DP или разработчиками модулей;
+- [GrantableClusterResourceDefinition](/modules/multitenancy-manager/cr.html#grantableclusterresourcedefinition) — регистрирует тип cluster-wide-ресурсов, доступом к которому можно управлять. Такие ресурсы поставляются Deckhouse Platform или разработчиками модулей;
 - [GrantableClusterResourceReference](/modules/multitenancy-manager/cr.html#grantableclusterresourcereference) — определяет, где используется зарегистрированный cluster-wide-ресурс. Например, какое поле ресурса содержит ссылку на него. Такие ресурсы поставляются модулями;
 - [ClusterResourceGrantPolicy](/modules/multitenancy-manager/cr.html#clusterresourcegrantpolicy) — задаёт правила доступа: разрешённые и запрещённые ресурсы, а также ресурс, используемый по умолчанию. Неймспейсы, к которым применяется политика, администратор кластера выбирает двумя селекторами: `projectSelector` сопоставляется с лейблами объекта Project, а `namespaceSelector` — с лейблами объекта Namespace. Политика без селекторов — библиотечная: она применяется к проекту только через `grantPolicies` его ProjectTemplate;
 - [AvailableClusterResource](/modules/multitenancy-manager/cr.html#availableclusterresource) — список cluster-wide-ресурсов, доступных проекту по применимым политикам, который предназначен только для чтения. Контроллер поддерживает его в каждом неймспейсе каждого проекта для каждого GrantableClusterResourceDefinition.

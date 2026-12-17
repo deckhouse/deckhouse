@@ -1,11 +1,11 @@
 ---
-title: Migrating VMs from VMware to DP
+title: Migrating VMs from VMware to Deckhouse Platform
 permalink: en/guides/virt-migrating-from-vmware.html
 description: A short guide for migrating virtual machines from VMware (OVA/VMDK) to Deckhouse Platform.
 lang: en
 ---
 
-This guide describes how to migrate an existing virtual machine from VMware to Deckhouse Platform (DP).
+This guide describes how to migrate an existing virtual machine from VMware to Deckhouse Platform.
 
 The migration source can be:
 
@@ -16,7 +16,7 @@ The migration source can be:
 
 ### Direct VMDK import
 
-DP supports importing disks in `vmdk` format.
+Deckhouse Platform supports importing disks in `vmdk` format.
 You can upload a `VMDK` file from an OVA or vSphere export to a [`VirtualImage`](/modules/virtualization/cr.html#virtualimage) or [`ClusterVirtualImage`](/modules/virtualization/cr.html#clustervirtualimage), create a disk from the image, and then a virtual machine.
 See [Images](../user/virtualization/images.html#uploading-an-image-from-the-command-line) for the upload procedure.
 
@@ -36,7 +36,7 @@ The step-by-step instructions below cover this scenario.
 
 ## Migration stages
 
-Migrating a VM from VMware to DP includes the following stages:
+Migrating a VM from VMware to Deckhouse Platform includes the following stages:
 
 1. [Install the required tools](#install-tools).
 1. [Convert the disk](#convert-the-disk).
@@ -47,7 +47,7 @@ Migrating a VM from VMware to DP includes the following stages:
 
 Before you start the migration, make sure you have:
 
-- access to the DP cluster with the [Deckhouse CLI](../glossary.html#deckhouse-cli) utility (`d8`) installed and permissions to create virtualization resources in the target namespace;
+- access to the Deckhouse Platform cluster with the [Deckhouse CLI](../glossary.html#deckhouse-cli) utility (`d8`) installed and permissions to create virtualization resources in the target namespace;
 - a Linux host with `virt-v2v` and `libguestfs` installed and enough disk space to unpack the `OVA` (or standalone `VMDK` files) and store the conversion output;
 - the VMware export files (`OVA` or `VMDK`).
 
@@ -56,7 +56,7 @@ For more details on uploading disks to the cluster, see [Disks](../user/virtuali
 ## Install tools
 
 On this step you prepare a conversion workstation.
-It does not have to be a DP cluster node: any Linux host with internet access or a local package repository is sufficient.
+It does not have to be a Deckhouse Platform cluster node: any Linux host with internet access or a local package repository is sufficient.
 
 The packages you need depend on the guest OS in the VM you are migrating:
 
@@ -86,7 +86,7 @@ If the VM being migrated runs Windows:
    ```
 
 {% alert level="warning" %}
-Without a valid `virtio-win` ISO for a Windows guest, conversion may fail, or the guest OS may not see disks or networking after the VM starts in DP.
+Without a valid `virtio-win` ISO for a Windows guest, conversion may fail, or the guest OS may not see disks or networking after the VM starts in Deckhouse Platform.
 {% endalert %}
 
 {% endtab %}
@@ -110,7 +110,7 @@ Then proceed to converting the disk.
 
 ## Convert the disk
 
-On this step you convert VMware data into one or more `qcow2` files that DP can use as virtual machine volumes.
+On this step you convert VMware data into one or more `qcow2` files that Deckhouse Platform can use as virtual machine volumes.
 If you already have a ready `VMDK`, go straight to [Convert VMDK to qcow2 via virt-v2v](#convert-vmdk-to-qcow2-via-virt-v2v).
 If you are using a virtual machine `OVA` distribution, [unpack it first](#extract-an-ova).
 
@@ -142,7 +142,7 @@ tar -xvf machine.ova machine-disk1.vmdk
 ```
 
 {% alert level="info" %}
-Virtual machines with multiple disks contain several `*.vmdk` files. Convert each disk with the `virt-v2v` utility, create a matching `VirtualDisk` in DP, then reference them from `VirtualMachine` in the desired boot order.
+Virtual machines with multiple disks contain several `*.vmdk` files. Convert each disk with the `virt-v2v` utility, create a matching `VirtualDisk` in Deckhouse Platform, then reference them from `VirtualMachine` in the desired boot order.
 {% endalert %}
 
 ### Convert VMDK to qcow2 via virt-v2v
@@ -175,7 +175,7 @@ After the conversion, a file such as `./out/machine.qcow2` will appear under `./
 
 ## Upload the disk to the cluster
 
-This section describes how to transfer the prepared `qcow2` image to DP through the Kubernetes API.
+This section describes how to transfer the prepared `qcow2` image to Deckhouse Platform through the Kubernetes API.
 At this stage the file becomes a persistent volume in the cluster: create a VirtualDisk with `type: Upload` and transfer the `qcow2` over HTTP.
 The disk is provisioned in the chosen StorageClass, bypassing [DVCR](../glossary.html#dvcr).
 
@@ -240,7 +240,7 @@ Internal URL (use when uploading from a cluster node or from a pod):
 d8 k get vd uploaded-disk -o jsonpath="{.status.imageUploadURLs.inCluster}"
 ```
 
-External URL (use from an administrator workstation when access to DP is configured):
+External URL (use from an administrator workstation when access to Deckhouse Platform is configured):
 
 ```bash
 d8 k get vd uploaded-disk -o jsonpath="{.status.imageUploadURLs.external}"
@@ -292,11 +292,11 @@ The final step is to describe the VM that will boot from the migrated disk.
 Specify how much CPU and memory to allocate, which network to attach, and which disk is bootable.
 VMware configuration (`OVF`/`VMX`) is not imported directly: carry over parameters manually using the `OVF` file and the mapping table below.
 
-### VMware vs DP terminology
+### VMware vs Deckhouse Platform terminology
 
-If you know vSphere, the following table maps familiar VMware objects to Kubernetes and DP virtualization resources.
+If you know vSphere, the following table maps familiar VMware objects to Kubernetes and Deckhouse Platform virtualization resources.
 
-| VMware                  | DP                                                                                                                                                            | Description                      |
+| VMware                  | Deckhouse Platform                                                                                                                                                            | Description                      |
 |-------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------|
 | Datastore               | StorageClass                                                                                                                                                  | Disk backing storage             |
 | VMX                     | [VirtualMachine](/modules/virtualization/cr.html#virtualmachine).spec                                                                                         | VM specification                 |
@@ -397,4 +397,4 @@ Choose an access method depending on whether the guest OS accepts SSH, you need 
 | VNC            | Graphical console without SSH          | `d8 v vnc my-vm`                   |
 | SSH            | Remote shell access to the guest       | `d8 v ssh cloud@my-vm --local-ssh` |
 
-The SSH username is defined in the guest OS; examples in the DP virtualization documentation often create a `cloud` user via cloud-init.
+The SSH username is defined in the guest OS; examples in the Deckhouse Platform virtualization documentation often create a `cloud` user via cloud-init.

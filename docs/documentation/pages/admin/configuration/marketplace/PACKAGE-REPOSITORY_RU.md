@@ -6,7 +6,7 @@ lang: ru
 search: PackageRepository, package repository, container registry, репозиторий пакетов, хранилище образов, сканирование
 ---
 
-Чтобы подключить Deckhouse Platform (DP) к репозиторию [пакетов приложений](../../../glossary.html#marketplace-package), используйте ресурс [PackageRepository](../../../reference/api/cr.html#packagerepository). После создания ресурса DP сканирует репозиторий и создаёт объект [ApplicationPackageVersion](../../../reference/api/cr.html#applicationpackageversion) для каждой обнаруженной версии пакета.
+Чтобы подключить Deckhouse Platform к репозиторию [пакетов приложений](../../../glossary.html#marketplace-package), используйте ресурс [PackageRepository](../../../reference/api/cr.html#packagerepository). После создания ресурса Deckhouse Platform сканирует репозиторий и создаёт объект [ApplicationPackageVersion](../../../reference/api/cr.html#applicationpackageversion) для каждой обнаруженной версии пакета.
 
 Пример манифеста PackageRepository:
 
@@ -28,7 +28,7 @@ spec:
 
 Для аутентификации в репозитории используйте один из следующих способов:
 
-- [`dockerCfg`](../../../reference/api/cr.html#packagerepository-v1alpha1-spec-registry-dockercfg) — конфигурация Docker в формате `~/.docker/config.json` в кодировке Base64. Она должна содержать запись `auths` для хоста репозитория. DP использует имя пользователя и пароль из этой записи;
+- [`dockerCfg`](../../../reference/api/cr.html#packagerepository-v1alpha1-spec-registry-dockercfg) — конфигурация Docker в формате `~/.docker/config.json` в кодировке Base64. Она должна содержать запись `auths` для хоста репозитория. Deckhouse Platform использует имя пользователя и пароль из этой записи;
 - [`login`](../../../reference/api/cr.html#packagerepository-v1alpha1-spec-registry-login) и [`password`](../../../reference/api/cr.html#packagerepository-v1alpha1-spec-registry-password) — явно заданные учётные данные. Если указаны оба способа, используются `login` и `password`.
 
   ```yaml
@@ -56,7 +56,7 @@ spec:
 
 ### Интервал сканирования
 
-По умолчанию DP сканирует репозиторий **каждые 6 часов**. Чтобы изменить интервал, задайте [параметр `scanInterval`](../../../reference/api/cr.html#packagerepository-v1alpha1-spec-scaninterval). Минимальный интервал — 3 минуты. Пример настройки:
+По умолчанию Deckhouse Platform сканирует репозиторий **каждые 6 часов**. Чтобы изменить интервал, задайте [параметр `scanInterval`](../../../reference/api/cr.html#packagerepository-v1alpha1-spec-scaninterval). Минимальный интервал — 3 минуты. Пример настройки:
 
 ```yaml
 spec:

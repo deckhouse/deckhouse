@@ -7,21 +7,21 @@ lang: ru
 
 ## Основные возможности
 
-Deckhouse Platform (DP) управляет компонентами управляющего слоя кластера (control plane) с помощью модуля [`control-plane-manager`](/modules/control-plane-manager/). Этот модуль запускается на всех управляющих узлах ([master-узлах](../../../../glossary.html#master-node)) с лейблом `node-role.kubernetes.io/control-plane: ""`.
+Deckhouse Platform управляет компонентами управляющего слоя кластера (control plane) с помощью модуля [`control-plane-manager`](/modules/control-plane-manager/). Этот модуль запускается на всех управляющих узлах ([master-узлах](../../../../glossary.html#master-node)) с лейблом `node-role.kubernetes.io/control-plane: ""`.
 
 Функционал управления control plane включает:
 
 - Управление сертификатами необходимых для работы control plane, в том числе их продление и выпуск при изменении конфигурации. Автоматически поддерживается безопасная конфигурация и возможность быстрого добавления дополнительных SAN для организации защищённого доступа к API Kubernetes.
 
-- Настройка компонентов. DP генерирует все необходимые конфигурации и манифесты (kube-apiserver, etcd и др.), снижая вероятность ручных ошибок.
+- Настройка компонентов. Deckhouse Platform генерирует все необходимые конфигурации и манифесты (kube-apiserver, etcd и др.), снижая вероятность ручных ошибок.
 
-- Upgrade/downgrade компонентов. DP поддерживает согласованное обновление или понижение версии control plane, что позволяет поддерживать единообразие версий в кластере. В [редакциях](../../../../glossary.html#edition) CSE поддерживается только upgrade.
+- Upgrade/downgrade компонентов. Deckhouse Platform поддерживает согласованное обновление или понижение версии control plane, что позволяет поддерживать единообразие версий в кластере. В [редакциях](../../../../glossary.html#edition) CSE поддерживается только upgrade.
 
-- Управление конфигурацией etcd-кластера и его членов. DP масштабирует master-узлы, выполняет миграцию из single-master в multi-master и обратно.
+- Управление конфигурацией etcd-кластера и его членов. Deckhouse Platform масштабирует master-узлы, выполняет миграцию из single-master в multi-master и обратно.
   
 - Периодическая дефрагментация etcd. В кластерах с тремя и более членами etcd эта функция включена по умолчанию.
 
-- Настройка kubeconfig. DP формирует актуальный конфигурационный файл (с правами `cluster-admin`), генерирует, продлевает и обновляет kubeconfig для компонентов control plane и административный kubeconfig (`admin.conf`), а также создает символическую ссылку для пользователя `root` (`/root/.kube/config` → `admin.conf`). При включённом модуле [`user-authz`](/modules/user-authz/) символическую ссылку можно отключить параметром [`rootKubeconfigSymlink`](/modules/control-plane-manager/configuration.html#parameters-rootkubeconfigsymlink) в модуле `control-plane-manager` (подробнее — в [«FAQ»](/modules/control-plane-manager/faq.html#модель-административного-доступа-к-кластеру) модуля `control-plane-manager`). Также DP ужесточает права доступа к файлам `admin.conf` и `super-admin.conf` для усиления безопасности.
+- Настройка kubeconfig. Deckhouse Platform формирует актуальный конфигурационный файл (с правами `cluster-admin`), генерирует, продлевает и обновляет kubeconfig для компонентов control plane и административный kubeconfig (`admin.conf`), а также создает символическую ссылку для пользователя `root` (`/root/.kube/config` → `admin.conf`). При включённом модуле [`user-authz`](/modules/user-authz/) символическую ссылку можно отключить параметром [`rootKubeconfigSymlink`](/modules/control-plane-manager/configuration.html#parameters-rootkubeconfigsymlink) в модуле `control-plane-manager` (подробнее — в [«FAQ»](/modules/control-plane-manager/faq.html#модель-административного-доступа-к-кластеру) модуля `control-plane-manager`). Также Deckhouse Platform ужесточает права доступа к файлам `admin.conf` и `super-admin.conf` для усиления безопасности.
 
 > Некоторые параметры, влияющие на работу control plane, берутся из ресурса [ClusterConfiguration](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#clusterconfiguration).
 
@@ -83,9 +83,9 @@ spec:
       publishAPI: {}
 ```
 
-### Проверка состояния и очередей DP
+### Проверка состояния и очередей Deckhouse Platform
 
-Как проверить, что [`control-plane-manager`](/modules/control-plane-manager/) корректно запущен и не находится в состоянии ожидания, а также как проверить активные задачи (очереди) в DP:
+Как проверить, что [`control-plane-manager`](/modules/control-plane-manager/) корректно запущен и не находится в состоянии ожидания, а также как проверить активные задачи (очереди) в Deckhouse Platform:
 
 1. Убедитесь, что модуль включён:
 
@@ -134,7 +134,7 @@ spec:
 
 ## Управление сертификатами
 
-В DP за выпуск и продление всех SSL-сертификатов компонентов control plane отвечает модуль [`control-plane-manager`](/modules/control-plane-manager/). Он контролирует:
+В Deckhouse Platform за выпуск и продление всех SSL-сертификатов компонентов control plane отвечает модуль [`control-plane-manager`](/modules/control-plane-manager/). Он контролирует:
 
 1. **Серверные сертификаты** для kube-apiserver и etcd, хранящиеся в секрете `d8-pki` (пространство имён `kube-system`):
    - Корневой CA Kubernetes (`ca.crt`, `ca.key`);
@@ -146,12 +146,12 @@ spec:
 
 ### Управление PKI
 
-DP также управляет инфраструктурой приватных ключей (PKI), которая необходима для шифрования и аутентификации во всём кластере Kubernetes:
+Deckhouse Platform также управляет инфраструктурой приватных ключей (PKI), которая необходима для шифрования и аутентификации во всём кластере Kubernetes:
 
 - PKI для компонентов control plane (kube-apiserver, kube-controller-manager, kube-scheduler и т. д.).
 - PKI для кластера etcd (сертификаты etcd и межузлового взаимодействия).
 
-DP «забирает» управление этими PKI после завершения первоначальной установки кластера и запуска своих подов. Таким образом, все операции по выпуску, продлению и обновлению ключей (как для control plane, так и для etcd) выполняются автоматически и централизованно, без необходимости ручного вмешательства.
+Deckhouse Platform «забирает» управление этими PKI после завершения первоначальной установки кластера и запуска своих подов. Таким образом, все операции по выпуску, продлению и обновлению ключей (как для control plane, так и для etcd) выполняются автоматически и централизованно, без необходимости ручного вмешательства.
 
 ### Дополнительные SAN и автоматическое обновление
 
@@ -159,7 +159,7 @@ Deckhouse упрощает добавление новых точек входа
 
 Чтобы добавить дополнительные SAN (дополнительные DNS-имена или IP-адреса) для API Kubernetes пропишите новые SAN в [параметре `spec.settings.apiserver.certSANs`](/modules/control-plane-manager/configuration.html#parameters-apiserver-certsans) вашего ресурса ModuleConfig/control-plane-manager.
 
-DP автоматически сгенерирует новые сертификаты и обновит все необходимые конфигурационные файлы (включая kubeconfig).
+Deckhouse Platform автоматически сгенерирует новые сертификаты и обновит все необходимые конфигурационные файлы (включая kubeconfig).
 
 ### Ротация сертификатов kubelet
 
@@ -224,9 +224,9 @@ spec:
 
 ## Принудительное отключение IPv6 на узлах кластера
 
-Внутреннее взаимодействие между компонентами кластера DP осуществляется по протоколу IPv4. Однако, на уровне операционной системы узлов кластера, как правило, по умолчанию активен IPv6. Это приводит к автоматическому присвоению IPv6-адресов всем сетевым интерфейсам, включая интерфейсы подов. В результате возникает нежелательный сетевой трафик — например, избыточные DNS-запросы типа `AAAA`, которые могут повлиять на производительность и усложнить отладку сетевых взаимодействий.
+Внутреннее взаимодействие между компонентами кластера Deckhouse Platform осуществляется по протоколу IPv4. Однако, на уровне операционной системы узлов кластера, как правило, по умолчанию активен IPv6. Это приводит к автоматическому присвоению IPv6-адресов всем сетевым интерфейсам, включая интерфейсы подов. В результате возникает нежелательный сетевой трафик — например, избыточные DNS-запросы типа `AAAA`, которые могут повлиять на производительность и усложнить отладку сетевых взаимодействий.
 
-Для корректного отключения IPv6 на уровне узлов в кластере, управляемом DP, достаточно задать необходимые параметры через ресурс [NodeGroupConfiguration](/modules/node-manager/cr.html#nodegroupconfiguration):
+Для корректного отключения IPv6 на уровне узлов в кластере, управляемом Deckhouse Platform, достаточно задать необходимые параметры через ресурс [NodeGroupConfiguration](/modules/node-manager/cr.html#nodegroupconfiguration):
 
 ```yaml
 apiVersion: deckhouse.io/v1alpha1

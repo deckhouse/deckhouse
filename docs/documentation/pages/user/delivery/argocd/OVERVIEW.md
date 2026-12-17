@@ -11,13 +11,13 @@ relatedLinks:
     url: "https://argocd-operator.readthedocs.io"
 ---
 
-This section describes how to organize application delivery with Argo CD in Deckhouse Platform (DP).
+This section describes how to organize application delivery with Argo CD in Deckhouse Platform.
 
 Argo CD lets you describe applications declaratively and synchronize their state with the contents of a Git repository.
 The user specifies the manifest source, target cluster, namespace, and synchronization parameters,
 after which Argo CD deploys the application and keeps it in the target state.
 
-In DP, Argo CD instances are deployed with the [operator-argo](/modules/operator-argo/) module.
+In Deckhouse Platform, Argo CD instances are deployed with the [operator-argo](/modules/operator-argo/) module.
 Typical work with Argo CD includes:
 
 - creating or using an existing [AppProject](/modules/operator-argo/cr.html#appproject) object;

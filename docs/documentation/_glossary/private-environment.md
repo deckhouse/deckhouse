@@ -6,4 +6,4 @@ lang: en
 
 Proxy server parameters set in the cluster configuration during installation are propagated to the environment variables of cluster nodes and Deckhouse Platform components. User applications do not receive them automatically. Cluster nodes are usually reached through a [bastion host](glossary.html#bastion-host), and the private registry runs on a separate machine in the internal network. When access to external resources is disabled completely, no proxy is used, the required artefacts are brought into the perimeter by other means, and the cluster is an [air-gapped cluster](glossary.html#air-gapped-cluster).
 
-For details, see [Installing DP in a private environment](guides/private-environment.html).
+For details, see [Installing Deckhouse Platform in a private environment](guides/private-environment.html).

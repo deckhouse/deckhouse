@@ -7,7 +7,7 @@ lang: ru
 search: network interaction, network policies, CNI configuration, Cilium, Flannel, network tunneling, network latency, RTT, jitter, etcd, сетевое взаимодействие, сетевые политики, конфигурация CNI, туннелирование сети, сетевая задержка, задержка между master-узлами, джиттер
 ---
 
-Если на площадке, где работает Deckhouse Platform (DP), есть требования для ограничения сетевого взаимодействия между серверами на уровне инфраструктуры, то необходимо соблюсти следующие условия:
+Если на площадке, где работает Deckhouse Platform, есть требования для ограничения сетевого взаимодействия между серверами на уровне инфраструктуры, то необходимо соблюсти следующие условия:
 
 * Включен режим туннелирования трафика между подами ([настройки](/modules/cni-cilium/configuration.html#parameters-tunnelmode) для CNI Cilium, [настройки](/modules/cni-flannel/configuration.html#parameters-podnetworkmode) для CNI Flannel).
 * Разрешена передача трафика между [`podSubnetCIDR`](/modules/control-plane-manager/configuration.html#parameters-network-podsubnetcidr), инкапсулированного внутри VXLAN (если выполняется инспектирование и фильтрация трафика внутри VXLAN-туннеля).
@@ -33,13 +33,13 @@ tunnel-protocol: vxlan
 
 {% alert level="info" %}
 Изменения, связанные с добавлением, удалением или переопределением портов в таблицах,
-перечислены в подразделе «Сеть» соответствующей версии DP [на странице «История изменений»](../release-notes.html).
+перечислены в подразделе «Сеть» соответствующей версии Deckhouse Platform [на странице «История изменений»](../release-notes.html).
 {% endalert %}
 
 ## Требования к сетевым задержкам между master-узлами
 
 {% alert level="info" %}
-В DP поддерживается [режим HA](../glossary.html#ha-mode) с использованием [arbiter-узлов](../../admin/configuration/high-reliability-and-availability/enable.html#настройка-режима-ha-c-двумя-master-узлами-и-arbiter-узлом). Приведенные ниже требования к сетевым задержкам также применимы и к [arbiter-узлам](../glossary.html#arbiter-node).
+В Deckhouse Platform поддерживается [режим HA](../glossary.html#ha-mode) с использованием [arbiter-узлов](../../admin/configuration/high-reliability-and-availability/enable.html#настройка-режима-ha-c-двумя-master-узлами-и-arbiter-узлом). Приведенные ниже требования к сетевым задержкам также применимы и к [arbiter-узлам](../glossary.html#arbiter-node).
 {% endalert %}
 
 Etcd подтверждает запись только после того, как изменение реплицировано на большинство [master-узлов](../glossary.html#master-node). Поэтому круговая задержка сети (RTT, round-trip time) между master-узлами напрямую определяет скорость работы кластера.
@@ -60,7 +60,7 @@ Etcd подтверждает запись только после того, к�
 
 {% offtopic title="Откуда взято значение 100 мс..." %}
 
-DP использует стандартные значения etcd:
+Deckhouse Platform использует стандартные значения etcd:
 
 * `ETCD_HEARTBEAT_INTERVAL` — 100 мс, частота отправки heartbeat-сообщений от лидера остальным членам кластера.
 * `ETCD_ELECTION_TIMEOUT` — 1000 мс, время ожидания heartbeat-сообщений, после которого член кластера начинает перевыборы лидера.
@@ -109,7 +109,7 @@ rtt min/avg/max/mdev = 25.085/25.502/35.933/1.185 ms
 
 Для работы control plane требований к сетевым задержкам на узлах, не являющихся [master-узлами](../glossary.html#master-node), нет: величина задержки на них не влияет на устойчивость кластера. Значение имеет только длительность потери связи с master-узлами — по умолчанию через 40 секунд узел переходит в состояние `Unreachable`, а через 5 минут его поды переносятся на другие узлы. Оба порога настраиваются параметрами [nodeMonitorGracePeriodSeconds](/modules/control-plane-manager/configuration.html#parameters-nodemonitorgraceperiodseconds) и [failedNodePodEvictionTimeoutSeconds](/modules/control-plane-manager/configuration.html#parameters-failednodepodevictiontimeoutseconds).
 
-При этом задержки влияют на скорость работы всего, что запущено на узлах, — в том числе компонентов самой платформы. Для компонентов, обращающихся к Kubernetes API (операторы DP, Prometheus, [Ingress-контроллеры](../glossary.html#ingress-controller)), задержка до master-узлов добавляется к каждому запросу. Задержка между узлами добавляется к каждому сетевому запросу между подами и к разрешению DNS-имён, а при использовании [реплицируемого хранилища](../glossary.html#replicated-storage) — ко времени записи на диск.
+При этом задержки влияют на скорость работы всего, что запущено на узлах, — в том числе компонентов самой платформы. Для компонентов, обращающихся к Kubernetes API (операторы Deckhouse Platform, Prometheus, [Ingress-контроллеры](../glossary.html#ingress-controller)), задержка до master-узлов добавляется к каждому запросу. Задержка между узлами добавляется к каждому сетевому запросу между подами и к разрешению DNS-имён, а при использовании [реплицируемого хранилища](../glossary.html#replicated-storage) — ко времени записи на диск.
 
 Таким образом допустимое значение определяется требованиями запускаемой нагрузки. Для кластеров, распределённых между удалёнными площадками, это означает, что платформа продолжит работать, но задержки приложений будут отражать географию размещения узлов.
 

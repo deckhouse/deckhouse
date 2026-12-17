@@ -13,9 +13,9 @@ properties:
     type: string
     default: null
     description: |-
-      Имя StorageClass, который DP определит как StorageClass используемый в кластере по умолчанию.
+      Имя StorageClass, который Deckhouse Platform определит как StorageClass используемый в кластере по умолчанию.
 
-      DP запрещает вручную добавлять или изменять default-аннотацию (`storageclass.kubernetes.io/is-default-class='true'`) у StorageClass. Используйте параметр, чтобы определять или изменять StorageClass используемый в кластере по умолчанию.
+      Deckhouse Platform запрещает вручную добавлять или изменять default-аннотацию (`storageclass.kubernetes.io/is-default-class='true'`) у StorageClass. Используйте параметр, чтобы определять или изменять StorageClass используемый в кластере по умолчанию.
 
       Если значение не указано, фактический StorageClass используемый в кластере по умолчанию будет определяться в следующем порядке:
 
@@ -61,11 +61,11 @@ properties:
     properties:
       gatewayAPI:
         description: |
-          Общие параметры использования Gateway API модулями DP.
+          Общие параметры использования Gateway API модулями Deckhouse Platform.
         properties:
           enabled:
             description: |
-              Включает использование ресурсов Gateway API (Gateway, HTTPRoute и т. д.) модулями DP, которые его поддерживают.
+              Включает использование ресурсов Gateway API (Gateway, HTTPRoute и т. д.) модулями Deckhouse Platform, которые его поддерживают.
 
               В отличие от [ingressClass](#parameters-modules-ingress-ingressclass), встроенного Gateway по умолчанию не существует, поэтому Gateway API фактически используется модулем только если этот флаг включён **и** для него удалось определить Gateway — либо из параметра [gateway](#parameters-modules-gatewayAPI-gateway), либо из переопределения на уровне модуля, либо из Gateway, автоматически обнаруженного в кластере.
 
@@ -100,7 +100,7 @@ properties:
               Неймспейс объекта Gateway.
       ingress:
         description: |
-          Общие параметры использования Ingress модулями DP.
+          Общие параметры использования Ingress модулями Deckhouse Platform.
         properties:
           ingressClass:
             description: |
@@ -111,7 +111,7 @@ properties:
               Если параметр не задан, он наследует значение `modules.ingressClass`. Если оба глобальных параметра не заданы, используется `nginx`.
           enabled:
             description: |
-              Включает создание Ingress-ресурсов модулями DP, которые это поддерживают.
+              Включает создание Ingress-ресурсов модулями Deckhouse Platform, которые это поддерживают.
 
               Модули, поддерживающие Ingress, могут переопределить этот параметр собственным параметром `ingress.enabled`.
       ingressClass:

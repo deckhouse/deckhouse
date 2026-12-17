@@ -78,8 +78,8 @@ featureSections:
       dkp-ee: supported
       dkp-cse-pro: supported
   - title:
-      ru: Провайдер для развёртывания DP на DP в режиме полной интеграции
-      en: Provider for deploying DP on DP in full integration mode
+      ru: Провайдер для развёртывания Deckhouse Platform на Deckhouse Platform в режиме полной интеграции
+      en: Provider for deploying Deckhouse Platform on Deckhouse Platform in full integration mode
     editions:
       dvp-ee: supported
       dvp-cse: supported
@@ -233,7 +233,7 @@ featureSections:
         ru: |
           Некоторые функции доступны только в коммерческих редакциях
   - title:
-      ru: Возможность запуска контейнеров (<a target='_blank' href='/products/virtualization-platform/licensing-dvp/'>полный список возможностей DP</a>)
+      ru: Возможность запуска контейнеров (<a target='_blank' href='/products/virtualization-platform/licensing-dvp/'>полный список возможностей Deckhouse Platform</a>)
       en: Ability to run containers
     editions:
       dvp-ee: partly

@@ -61,7 +61,7 @@ The following assumptions are made to simplify the diagram:
 - Pods can run with multiple replicas, but all pods are shown as a single replica in the diagram.
 {% endalert %}
 
-The level 2 C4 architecture of the [`operator-trivy`](/modules/operator-trivy/) module and its interactions with other Deckhouse Platform (DP) components are shown in the following diagram:
+The level 2 C4 architecture of the [`operator-trivy`](/modules/operator-trivy/) module and its interactions with other Deckhouse Platform components are shown in the following diagram:
 
 ![Operator-trivy module architecture](../../images/architecture/security/c4-l2-operator-trivy.svg)
 

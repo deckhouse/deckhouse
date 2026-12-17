@@ -7,7 +7,7 @@ lang: ru
 
 Подключение внешнего провайдера аутентификации позволяет использовать единые учетные данные для входа в несколько кластеров и одновременно работать с несколькими провайдерами.
 
-DP поддерживает подключение следующих внешних провайдеров и протоколов аутентификации:
+Deckhouse Platform поддерживает подключение следующих внешних провайдеров и протоколов аутентификации:
 
 - [LDAP (например, Active Directory)](#интеграция-по-ldap);
 - [OIDC (например, Okta, Keycloak, Gluu, Blitz Identity Provider)](#интеграция-по-oidc-openid-connect);
@@ -336,7 +336,7 @@ spec:
     * «Claim value»: `true`;
     * «Claim JSON Type»: `boolean`.
   
-  После этого в клиенте, зарегистрированном для кластера DP, в разделе «Clients» для `Client scopes` замените значение `email` на `email_dkp`.
+  После этого в клиенте, зарегистрированном для кластера Deckhouse Platform, в разделе «Clients» для `Client scopes` замените значение `email` на `email_dkp`.
 
   В [ресурсе DexProvider](/modules/user-authn/cr.html#dexprovider) укажите параметр `insecureSkipEmailVerified: true` и в поле `.spec.oidc.scopes` замените название Client Scope на `email_dkp`, следуя примеру:
 
@@ -633,7 +633,7 @@ spec:
 
 1. Перейдите в «Applications» → «Add application».
 1. Полученные «Application Name» и «Password» укажите в [ресурсе DexProvider](/modules/user-authn/cr.html#dexprovider).
-1. При указании групп в ресурсе DexProvider убедитесь, что их названия приведены к нижнему регистру (lowercase). Это необходимо для корректного сопоставления групп между Crowd и DP.
+1. При указании групп в ресурсе DexProvider убедитесь, что их названия приведены к нижнему регистру (lowercase). Это необходимо для корректного сопоставления групп между Crowd и Deckhouse Platform.
 
 Пример настройки провайдера для интеграции с Atlassian Crowd:
 
