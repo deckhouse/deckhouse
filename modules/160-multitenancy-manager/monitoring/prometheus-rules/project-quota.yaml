@@ -76,18 +76,27 @@
     annotations:
       plk_protocol_version: "1"
       plk_markup_format: "markdown"
-      summary: kube-controller-manager does not calculate d8-project-quota in project namespaces.
+      summary: kube-controller-manager does not calculate `d8-project-quota` in project namespaces.
       description: |-
-        kube-controller-manager has not calculated the `d8-project-quota` ResourceQuota of some project namespaces for 5 minutes. These namespaces accept objects without the project quota until it is calculated. The usage of other ResourceQuota objects of the cluster is not updated either. The namespaces are listed in the `Enforced` condition (reason `NotCalculated`) of ProjectQuotaStatus.
+        The `d8-project-quota` ResourceQuota in some project namespaces remains uncalculated. The `multitenancy-manager` controller marks the quota as uncalculated if it has nonempty limits but its `status.hard` remains empty for 5 minutes after the limits were last set. If the time of the last limit change is not recorded, the timeout starts when the ResourceQuota was created.
 
-        This happens after a restart or a leader change of kube-controller-manager while the cluster has an APIService whose API does not send the `initial-events-end` bookmark on a watch with `sendInitialEvents=true`. The resource quota controller then waits for this API and does not calculate any quota.
+        Where project quota admission policies are active, they stop blocking object creation solely because the quota is uncalculated. Until the quota is calculated, its limits do not restrict object creation, while other admission checks continue to apply. Changing the limits after the block is lifted does not restore it while `status.hard` remains empty.
+
+        The alert fires if the number of project namespaces with quotas marked as uncalculated remains above zero for 5 minutes.
+
+        If the `Enforced` condition of a ProjectQuotaStatus has the `NotCalculated` reason, its message lists up to 10 affected namespaces and the number of additional affected namespaces, if any. The message can also list them when the reason is `KeyRollout`; other reasons take precedence.
+
+        One possible cause is a restart or leader change of kube-controller-manager while the cluster has an APIService whose API does not send the `initial-events-end` bookmark on a watch with `sendInitialEvents=true`. In this case, the resource quota controller waits for this API and does not calculate quotas.
 
         Steps to investigate:
 
         1. Find when the resource quota controller of kube-controller-manager started last (`Starting resource quota controller`):
 
            ```bash
-           d8 k -n kube-system logs -l component=kube-controller-manager --tail=500 | grep -i quota
+           d8 k logs \
+             -n kube-system \
+             -l component=kube-controller-manager \
+             --tail=500 | grep -i quota
            ```
 
         1. Find the aggregated APIs, and fix or remove the one that does not send the bookmark:

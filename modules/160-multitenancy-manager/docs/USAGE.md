@@ -605,7 +605,13 @@ What the response says:
 | `403 ... ValidatingAdmissionPolicy 'd8-multitenancy-manager-quota-guard' ...` | The `d8-project-quota` of the namespace is missing, has scopes or is not calculated at all yet. Retry in a few seconds; otherwise check the controller and kube-controller-manager. |
 | `500 ... resource quota evaluation timed out` | The quota admission of the API server is overloaded. |
 
-A new additional namespace refuses the objects of users for the few seconds until its `d8-project-quota` is calculated. A namespace where the quota applies and whose `d8-project-quota` is gone does the same until the controller makes it anew, and refuses the objects of `system:sudouser` too. Of the users, only `system:sudouser` can delete `d8-project-quota`. A namespace whose `d8-project-quota` kube-controller-manager has not calculated for 5 minutes accepts objects without the quota until it is calculated, and the `D8ProjectQuotaNotCalculated` alert fires.
+The project quota admission policies reject requests to create objects in a new additional namespace until its `d8-project-quota` is calculated. This usually takes a few seconds. If `d8-project-quota` is missing, the policies can also reject requests from `system:sudouser` until the controller restores the quota. Of the users, only `system:sudouser` can delete this object.
+
+If `d8-project-quota` has limits but its `status.hard` field remains empty for 5 minutes after the limits were last set, the project quota admission policies stop blocking object creation because the quota is uncalculated. Until the quota is calculated, its limits do not restrict objects, while other admission checks continue to apply.
+
+If the time of the last change to the limits is not recorded, the wait starts when the ResourceQuota was created. After the block is lifted, changing the limits does not restore it while the `status.hard` field remains empty.
+
+The [`D8ProjectQuotaNotCalculated`](/products/kubernetes-platform/documentation/v1/reference/alerts.html#multitenancy-manager-d8projectquotanotcalculated) alert fires if the controller reports at least one uncalculated `d8-project-quota` in the cluster for 5 minutes. The namespaces with such quotas can change during this time.
 
 If the ledger keeps the objects of projects from being created and the cause cannot be removed quickly, take these steps in order until the creates work again:
 
