@@ -800,7 +800,7 @@ New versions of Deckhouse Platform components:
 - Google Cloud Platform CSI driver: v1.15.4, v1.27.0
 - Istio: 1.29.6
 - Kiali: 2.21.0
-- Kubernetes: 1.33.13, 1.34.13, 1.35.10, 1.36.6, 1.37.2
+- Kubernetes: 1.33.13, 1.34.13, 1.35.12, 1.36.8, 1.37.4
 - Kubernetes Autoscaler: 1.8.1
 - Microsoft Azure Cloud provider: v1.33.6, v1.34.3, v1.36.1, v1.37.0
 - Microsoft Azure CSI driver: v1.33.8, v1.34.2, v1.36.0
