@@ -15,6 +15,12 @@ Kubelet starts control plane components from [static pod](../../glossary.html#st
 
 Files with other extensions, such as `kube-apiserver.backup`, `kube-apiserver.yaml.bak`, editor swap files, or other temporary files, are ignored. This prevents accidental processing of backup or non-manifest files as static pod manifests.
 
+## PID limit per pod
+
+Deckhouse Platform sets `podPidsLimit: 32768` in the kubelet configuration on all nodes. All containers in a pod share this limit, and each thread counts toward it. The limit also applies to static control plane pods. Lower per-container limits still apply. When a pod reaches the limit, the Linux kernel rejects attempts to create a process or thread with the error `EAGAIN`.
+
+Kubelet sets the limit when it creates the pod's cgroup. After a cluster upgrade, running pods keep their previous limit until they are recreated. Restarting kubelet alone does not change the limit for running pods.
+
 ## Kubelet interactions
 
 {% alert level="info" %}

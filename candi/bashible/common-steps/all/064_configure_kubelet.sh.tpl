@@ -548,7 +548,7 @@ maxPods: {{ $max_pods }}
 nodeStatusReportFrequency: 1m
 nodeStatusUpdateFrequency: {{ .nodeStatusUpdateFrequency | default "10" }}s
 podsPerCore: 0
-podPidsLimit: -1
+podPidsLimit: 32768
 readOnlyPort: 0
 registryPullQPS: 10
 registryBurst: 20

@@ -119,6 +119,7 @@ func TestKubeletBootstrapWithoutKubelet(t *testing.T) {
 			}
 			require.Equal(t, "50Mi", config["containerLogMaxSize"])
 			require.EqualValues(t, 4, config["containerLogMaxFiles"])
+			require.EqualValues(t, 32768, config["podPidsLimit"])
 			require.Equal(t, true, config["failSwapOn"])
 		})
 	}
