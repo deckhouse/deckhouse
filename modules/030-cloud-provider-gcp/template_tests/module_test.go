@@ -578,7 +578,7 @@ flannel: %s
 				"admission-policy-engine-crd",
 				"cloud-provider-gcp",
 			})
-			f.HelmRender()
+			f.HelmRender(WithAPIVersions("deckhouse.io/v1alpha1/SecurityPolicyException"))
 		})
 
 		It("must render core workloads with admission-policy-engine enabled", func() {

@@ -9,6 +9,10 @@ memory: 25Mi
 {{- end }}
 
 {{- /* Usage: {{ include "helm_lib_csi_node_manifests" (list . $config) }} */ -}}
+{{- /* renders the CSI node DaemonSet with its VerticalPodAutoscaler and SecurityPolicyException */ -}}
+{{- /* node-driver-registrar listens on no TCP port. With storage-foundation enabled, which then supplies the registrar image, it gets exec startup and liveness probes that run it with `--mode=kubelet-registration-probe` and `REGISTRATION_PROBE_DRIVER_NAME` set to `$config.driverFQDN`, which must be the name the driver reports; `$config.additionalNodeLivenessProbesCmd` replaces them with an exec liveness probe of its own */ -}}
+{{- /* the registrar image of storage-foundation with its registration probe patch fails these probes when the registration socket of the driver is gone from the kubelet plugin registry or does not answer; an earlier storage-foundation image passes them, as the mode has been a no-op upstream since v2.9.0. The common module image gets no probe: upstream will drop the mode in its next major release */ -}}
+{{- /* `$config.livenessProbePort` and `$config.startupProbeFailureThreshold` are no longer used: a caller that still sets them renders without error, and no port, `--http-endpoint` or `httpGet` probe is added */ -}}
 {{- define "helm_lib_csi_node_manifests" }}
   {{- $context := index . 0 }}
 
@@ -22,9 +26,11 @@ memory: 25Mi
   {{- $additionalNodeArgs := $config.additionalNodeArgs }}
   {{- $additionalNodeVolumes := $config.additionalNodeVolumes }}
   {{- $additionalNodeVolumeMounts := $config.additionalNodeVolumeMounts }}
+  {{- $additionalNodePorts := $config.additionalNodePorts }}
   {{- $additionalNodeLivenessProbesCmd := $config.additionalNodeLivenessProbesCmd }}
-  {{- $livenessProbePort := $config.livenessProbePort }}
+  {{- $registrationProbe := and (not $additionalNodeLivenessProbesCmd) ($context.Values.global.enabledModules | default list | has "storage-foundation") }}
   {{- $additionalNodeSelectorTerms := $config.additionalNodeSelectorTerms }}
+  {{- $additionalNodeSelectorTermsOr := $config.additionalNodeSelectorTermsOr }}
   {{- $customNodeSelector := $config.customNodeSelector }}
   {{- $forceCsiNodeAndStaticNodesDepoloy := $config.forceCsiNodeAndStaticNodesDepoloy | default false }}
   {{- $setSysAdminCapability := $config.setSysAdminCapability | default false }}
@@ -35,11 +41,18 @@ memory: 25Mi
   {{- $csiNodeDriverRegistrarLifecycle := $config.csiNodeDriverRegistrarLifecycle | default false }}
   {{- $additionalCsiNodePodAnnotations := $config.additionalCsiNodePodAnnotations | default false }}
   {{- $csiNodeHostNetwork := $config.csiNodeHostNetwork | default "true" }}
+  {{- if kindIs "bool" $config.csiNodeHostNetwork }}
+    {{- $csiNodeHostNetwork = toString $config.csiNodeHostNetwork }}
+  {{- end }}
   {{- $csiNodeHostPID := $config.csiNodeHostPID | default "false" }}
-  {{- $startupProbeFailureThreshold := $config.startupProbeFailureThreshold | default 0 }}
+  {{- if kindIs "bool" $config.csiNodeHostPID }}
+    {{- $csiNodeHostPID = toString $config.csiNodeHostPID }}
+  {{- end }}
   {{- $dnsPolicy := $config.dnsPolicy | default "ClusterFirstWithHostNet" }}
   {{- $securityPolicyExceptionEnabled := $config.securityPolicyExceptionEnabled | default false }}
   {{- $kubernetesSemVer := semver $context.Values.global.discovery.kubernetesVersion }}
+  {{- $sfRegistryDockercfg := include "helm_lib_internal_csi_storage_foundation_registry_dockercfg" $context }}
+  {{- $sfRegistrySecretName := printf "%s-storage-foundation-registry" $fullname }}
   {{- $driverRegistrarImage := include "helm_lib_csi_image_with_common_fallback" (list $context "csiNodeDriverRegistrar" $kubernetesSemVer) }}
   {{- if $driverRegistrarImage }}
     {{- if or $forceCsiNodeAndStaticNodesDepoloy (include "_helm_lib_cloud_or_hybrid_cluster" $context) }}
@@ -78,6 +91,9 @@ spec:
         cpu: 100m
         memory: 128Mi
     {{- end }}
+{{- if $sfRegistryDockercfg }}
+{{- include "helm_lib_internal_csi_storage_foundation_registry_secret" (list $context $sfRegistrySecretName "csi-node" $sfRegistryDockercfg) }}
+{{- end }}
 ---
 kind: DaemonSet
 apiVersion: apps/v1
@@ -95,7 +111,7 @@ spec:
     metadata:
       labels:
         app: {{ $fullname }}
-        {{- if and $securityPolicyExceptionEnabled ($context.Values.global.enabledModules | has "admission-policy-engine-crd") }}
+        {{- if and $securityPolicyExceptionEnabled (include "helm_lib_api_version_exists" (list $context "deckhouse.io/v1alpha1/SecurityPolicyException")) }}
         security.deckhouse.io/security-policy-exception: {{ $fullname }}
         {{- end }}
       {{- if or (hasPrefix "cloud-provider-" $context.Chart.Name) ($additionalCsiNodePodAnnotations) }}
@@ -116,22 +132,21 @@ spec:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
             nodeSelectorTerms:
+            {{- $nodeTypes := list "CloudEphemeral" "CloudPermanent" "CloudStatic" }}
+            {{- if $forceCsiNodeAndStaticNodesDepoloy }}
+            {{- $nodeTypes = append $nodeTypes "Static" }}
+            {{- end }}
+            {{- $nodeTypeExpression := dict "operator" "In" "key" "node.deckhouse.io/type" "values" $nodeTypes }}
+            {{- range $term := prepend (default (list) $additionalNodeSelectorTermsOr) (default (list) $additionalNodeSelectorTerms) }}
             - matchExpressions:
-              - operator: In
-                key: node.deckhouse.io/type
-                values:
-                - CloudEphemeral
-                - CloudPermanent
-                - CloudStatic
-                {{- if $forceCsiNodeAndStaticNodesDepoloy }}
-                - Static
-                {{- end }}
-              {{- if $additionalNodeSelectorTerms }}
-              {{- $additionalNodeSelectorTerms | toYaml | nindent 14 }}
-              {{- end }}
+              {{- prepend (default (list) $term) $nodeTypeExpression | toYaml | nindent 14 }}
+            {{- end }}
       {{- end }}
       imagePullSecrets:
       - name: deckhouse-registry
+      {{- if $sfRegistryDockercfg }}
+      - name: {{ $sfRegistrySecretName }}
+      {{- end }}
       {{- if $additionalPullSecrets }}
       {{- $additionalPullSecrets | toYaml | nindent 6 }}
       {{- end }}
@@ -151,14 +166,15 @@ spec:
         - "--v={{ include "helm_lib_module_klog_verbosity" $context }}"
         - "--csi-address=$(CSI_ENDPOINT)"
         - "--kubelet-registration-path=$(DRIVER_REG_SOCK_PATH)"
-        {{- if $livenessProbePort }}
-        - "--http-endpoint=:{{ $livenessProbePort }}"
-        {{- end }}
         env:
         - name: CSI_ENDPOINT
           value: "/csi/csi.sock"
         - name: DRIVER_REG_SOCK_PATH
           value: "/var/lib/kubelet/csi-plugins/{{ $driverFQDN }}/csi.sock"
+        {{- if $registrationProbe }}
+        - name: REGISTRATION_PROBE_DRIVER_NAME
+          value: {{ $driverFQDN | quote }}
+        {{- end }}
         - name: KUBE_NODE_NAME
           valueFrom:
             fieldRef:
@@ -173,28 +189,22 @@ spec:
           exec:
             command:
         {{- $additionalNodeLivenessProbesCmd | toYaml | nindent 12 }}
-      {{- else if $livenessProbePort }}
-        {{- /*
-          The probe belongs to the container that serves the port: it is
-          node-driver-registrar that listens on --http-endpoint above, and
-          /healthz there reports whether registration succeeded. Restarting the
-          registrar is exactly the remedy for a failed registration.
-        */}}
-        livenessProbe:
-          httpGet:
-            path: /healthz
-            port: {{ $livenessProbePort }}
-          initialDelaySeconds: 5
-          timeoutSeconds: 5
-      {{- end }}
-      {{- if and $livenessProbePort $startupProbeFailureThreshold }}
+      {{- else if $registrationProbe }}
+        {{- $registrationProbeCmd := list "/csi-node-driver-registrar" (printf "--kubelet-registration-path=/var/lib/kubelet/csi-plugins/%s/csi.sock" $driverFQDN) "--mode=kubelet-registration-probe" }}
         startupProbe:
-          httpGet:
-            path: /healthz
-            port: {{ $livenessProbePort }}
+          exec:
+            command:
+            {{- $registrationProbeCmd | toYaml | nindent 12 }}
           periodSeconds: 10
-          failureThreshold: {{ $startupProbeFailureThreshold }}
           timeoutSeconds: 5
+          failureThreshold: 30
+        livenessProbe:
+          exec:
+            command:
+            {{- $registrationProbeCmd | toYaml | nindent 12 }}
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
       {{- end }}
         volumeMounts:
         - name: plugin-dir
@@ -204,9 +214,7 @@ spec:
         resources:
           requests:
             {{- include "helm_lib_module_ephemeral_storage_only_logs" 10 | nindent 12 }}
-  {{- if not ($context.Values.global.enabledModules | has "vertical-pod-autoscaler-crd") }}
             {{- include "node_driver_registrar_resources" $context | nindent 12 }}
-  {{- end }}
       - name: node
         securityContext:
           allowPrivilegeEscalation: true
@@ -230,24 +238,14 @@ spec:
         env:
         {{- $additionalNodeEnvs | toYaml | nindent 8 }}
       {{- end }}
+      {{- if $additionalNodePorts }}
+        ports:
+        {{- $additionalNodePorts | toYaml | nindent 8 }}
+      {{- end }}
       {{- if $csiNodeLifecycle }}
         lifecycle:
           {{- $csiNodeLifecycle | toYaml | nindent 10 }}
       {{- end }}
-        {{- /*
-          No httpGet probe here on purpose. livenessProbePort is served by
-          node-driver-registrar, not by the driver, so a probe on it made this
-          container's life depend on a sibling's - and the registrar exits by
-          design when registration fails ("restarting registration container").
-          The two then deadlocked: the registrar exited, its port went with it,
-          the probe killed the driver, the CSI socket went away, and the
-          restarted registrar could no longer connect to it ("Still
-          connecting" -> "context deadline exceeded"). Observed on a csi-hpe
-          node with 17 restarts and no csi.hpe.com in its CSINode while five
-          sibling nodes were fine. The probe never reported on this container
-          anyway: once registration succeeded it stayed green regardless of the
-          driver's own state.
-        */}}
         volumeMounts:
         - name: kubelet-dir
           mountPath: /var/lib/kubelet
@@ -262,9 +260,7 @@ spec:
         resources:
           requests:
             {{- include "helm_lib_module_ephemeral_storage_logs_with_extra" 10 | nindent 12 }}
-  {{- if not ($context.Values.global.enabledModules | has "vertical-pod-autoscaler-crd") }}
             {{- include "node_resources" $context | nindent 12 }}
-  {{- end }}
 
       {{- if $additionalContainers }}
         {{- $additionalContainers | toYaml | nindent 6 }}
@@ -305,7 +301,13 @@ spec:
         {{- $additionalNodeVolumes | toYaml | nindent 6 }}
       {{- end }}
 
-{{- if and $securityPolicyExceptionEnabled ($context.Values.global.enabledModules | has "admission-policy-engine-crd") }}
+{{- if and $securityPolicyExceptionEnabled (include "helm_lib_api_version_exists" (list $context "deckhouse.io/v1alpha1/SecurityPolicyException")) }}
+{{- $nodeContainer := dict "name" "node" "securityContext" (dict "allowPrivilegeEscalation" true) "ports" ($additionalNodePorts | default list) }}
+{{- $relaxations := include "helm_lib_csi_spe_container_relaxations" (list (concat (list $nodeContainer) ($additionalContainers | default list) ($initContainers | default list)) (eq $csiNodeHostNetwork "true")) | fromYaml }}
+{{- $capabilityValues := $relaxations.capabilityValues }}
+{{- if $setSysAdminCapability }}
+  {{- $capabilityValues = prepend $capabilityValues "SYS_ADMIN" | uniq }}
+{{- end }}
 ---
 apiVersion: deckhouse.io/v1alpha1
 kind: SecurityPolicyException
@@ -340,15 +342,23 @@ spec:
         description: |
           Allow running as root user (UID 0) for CSI Node Driver.
           The CSI Node Driver and node-driver-registrar require root privileges to perform storage operations, interact with host devices, and manage volume mounts.
-  {{- if $setSysAdminCapability }}
+  {{- if $capabilityValues }}
     capabilities:
       allowedValues:
         add:
-          - SYS_ADMIN
+          {{- $capabilityValues | toYaml | nindent 10 }}
       metadata:
         description: |
+        {{- if $setSysAdminCapability }}
           Allow SYS_ADMIN capability for CSI Node Driver.
           The CSI Node Driver requires SYS_ADMIN capability to perform privileged filesystem operations such as mounting, unmounting, and managing block devices on the host.
+        {{- end }}
+        {{- if $relaxations.capabilities }}
+          Allow the capabilities added by the {{ $relaxations.capabilities | join ", " }} container(s) of the CSI Node: {{ $relaxations.capabilityValues | join ", " }}.
+        {{- end }}
+  {{- end }}
+  {{- if $relaxations.seLinux }}
+    {{- include "helm_lib_csi_spe_selinux_options" (list $relaxations "CSI Node") | trim | nindent 4 }}
   {{- end }}
 
   {{- if or (eq $csiNodeHostNetwork "true") (ne $csiNodeHostPID "false") }}
@@ -360,6 +370,9 @@ spec:
         description: |
           Allow host network access for CSI Node Driver.
           The CSI Node Driver requires host network access to communicate with the CSI Controller, coordinate volume attachment operations, and synchronize storage metadata across the cluster.
+    {{- if $relaxations.hostPorts }}
+    {{- include "helm_lib_csi_spe_host_ports" (list $relaxations.hostPorts "CSI Node") | trim | nindent 4 }}
+    {{- end }}
   {{- end }}
   {{- if ne $csiNodeHostPID "false" }}
     hostPID:

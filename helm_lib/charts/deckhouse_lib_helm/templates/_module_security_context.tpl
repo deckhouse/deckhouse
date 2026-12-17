@@ -167,6 +167,9 @@ securityContext:
 {{- define "helm_lib_module_container_security_context_privileged" -}}
 securityContext:
   privileged: true
+  capabilities:
+    drop:
+    - ALL
 {{- end }}
 
 {{- /* Usage: {{ include "helm_lib_module_container_security_context_escalated_sys_admin_privileged" . }} */ -}}
@@ -178,6 +181,8 @@ securityContext:
   capabilities:
     add:
     - SYS_ADMIN
+    drop:
+    - ALL
   privileged: true
 {{- end }}
 
@@ -188,6 +193,9 @@ securityContext:
 securityContext:
   privileged: true
   readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+    - ALL
 {{- end }}
 
 {{- /* Usage: {{ include "helm_lib_module_container_security_context_read_only_root_filesystem_capabilities_drop_all" . }} */ -}}
@@ -214,6 +222,22 @@ securityContext:
     drop:
     - ALL
     add: {{ index . 1 | toJson }}
+{{- end }}
+
+{{- /* Usage: {{ include "helm_lib_module_container_security_context_read_only_root_filesystem_capabilities_drop_all_and_add_runtime_default"  (list . (list "KILL" "SYS_PTRACE")) }} */ -}}
+{{- /* returns SecurityContext parameters for Container with read only root filesystem, all dropped and some added capabilities, and the RuntimeDefault seccomp profile */ -}}
+{{- define "helm_lib_module_container_security_context_read_only_root_filesystem_capabilities_drop_all_and_add_runtime_default" -}}
+{{- /* Template context with .Values, .Chart, etc */ -}}
+{{- /* List of capabilities */ -}}
+securityContext:
+  readOnlyRootFilesystem: true
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+    - ALL
+    add: {{ index . 1 | toJson }}
+  seccompProfile:
+    type: RuntimeDefault
 {{- end }}
 
 {{- /* Usage: {{ include "helm_lib_module_container_security_context_capabilities_drop_all_and_add"  (list . (list "KILL" "SYS_PTRACE")) }} */ -}}

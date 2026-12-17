@@ -46,6 +46,15 @@
 | [helm_lib_cluster_prefix](#helm_lib_cluster_prefix) |
 | **Csi Controller** |
 | [helm_lib_csi_image_with_common_fallback](#helm_lib_csi_image_with_common_fallback) |
+| [helm_lib_internal_csi_storage_foundation_source](#helm_lib_internal_csi_storage_foundation_source) |
+| [helm_lib_internal_csi_storage_foundation_registry_dockercfg](#helm_lib_internal_csi_storage_foundation_registry_dockercfg) |
+| [helm_lib_internal_csi_storage_foundation_registry_secret](#helm_lib_internal_csi_storage_foundation_registry_secret) |
+| **Csi Node** |
+| [helm_lib_csi_node_manifests](#helm_lib_csi_node_manifests) |
+| **Csi Security Policy Exception** |
+| [helm_lib_csi_spe_container_relaxations](#helm_lib_csi_spe_container_relaxations) |
+| [helm_lib_csi_spe_host_ports](#helm_lib_csi_spe_host_ports) |
+| [helm_lib_csi_spe_selinux_options](#helm_lib_csi_spe_selinux_options) |
 | **Dns Policy** |
 | [helm_lib_dns_policy_bootstraping_state](#helm_lib_dns_policy_bootstraping_state) |
 | **Enable Ds Eviction** |
@@ -60,6 +69,7 @@
 | **Module Controller** |
 | [helm_lib_module_controller_resources](#helm_lib_module_controller_resources) |
 | [helm_lib_module_webhooks_resources](#helm_lib_module_webhooks_resources) |
+| [helm_lib_module_controller_on_master_strategy_and_replicas_for_ha](#helm_lib_module_controller_on_master_strategy_and_replicas_for_ha) |
 | [helm_lib_module_controller_log_level](#helm_lib_module_controller_log_level) |
 | [helm_lib_module_klog_verbosity](#helm_lib_module_klog_verbosity) |
 | **Module Documentation Uri** |
@@ -124,6 +134,7 @@
 | [helm_lib_module_container_security_context_privileged_read_only_root_filesystem](#helm_lib_module_container_security_context_privileged_read_only_root_filesystem) |
 | [helm_lib_module_container_security_context_read_only_root_filesystem_capabilities_drop_all](#helm_lib_module_container_security_context_read_only_root_filesystem_capabilities_drop_all) |
 | [helm_lib_module_container_security_context_read_only_root_filesystem_capabilities_drop_all_and_add](#helm_lib_module_container_security_context_read_only_root_filesystem_capabilities_drop_all_and_add) |
+| [helm_lib_module_container_security_context_read_only_root_filesystem_capabilities_drop_all_and_add_runtime_default](#helm_lib_module_container_security_context_read_only_root_filesystem_capabilities_drop_all_and_add_runtime_default) |
 | [helm_lib_module_container_security_context_capabilities_drop_all_and_add](#helm_lib_module_container_security_context_capabilities_drop_all_and_add) |
 | [helm_lib_module_container_security_context_capabilities_drop_all_and_run_as_user_custom](#helm_lib_module_container_security_context_capabilities_drop_all_and_run_as_user_custom) |
 | [helm_lib_module_container_security_context_read_only_root_filesystem_capabilities_drop_all_pss_restricted](#helm_lib_module_container_security_context_read_only_root_filesystem_capabilities_drop_all_pss_restricted) |
@@ -137,6 +148,8 @@
 | [helm_lib_prometheus_rules_recursion](#helm_lib_prometheus_rules_recursion) |
 | [helm_lib_prometheus_rules](#helm_lib_prometheus_rules) |
 | [helm_lib_prometheus_target_scrape_timeout_seconds](#helm_lib_prometheus_target_scrape_timeout_seconds) |
+| **Monitoring Resource Not Ready** |
+| [helm_lib_prometheus_rules_resource_not_ready](#helm_lib_prometheus_rules_resource_not_ready) |
 | **Node Affinity** |
 | [helm_lib_internal_check_node_selector_strategy](#helm_lib_internal_check_node_selector_strategy) |
 | [helm_lib_node_selector](#helm_lib_node_selector) |
@@ -171,6 +184,9 @@
 | [helm_lib_deployment_on_master_strategy_and_replicas_for_ha](#helm_lib_deployment_on_master_strategy_and_replicas_for_ha) |
 | [helm_lib_deployment_on_master_custom_strategy_and_replicas_for_ha](#helm_lib_deployment_on_master_custom_strategy_and_replicas_for_ha) |
 | [helm_lib_deployment_strategy_and_replicas_for_ha](#helm_lib_deployment_strategy_and_replicas_for_ha) |
+| **Storage Class Guard** |
+| [helm_lib_storage_class_guard_policy](#helm_lib_storage_class_guard_policy) |
+| [helm_lib_storage_class_name_conflict_policy](#helm_lib_storage_class_name_conflict_policy) |
 
 ## Admission Client Ca
 
@@ -708,6 +724,78 @@ list:
 -  Container raw name 
 -  Kubernetes semantic version 
 
+
+### helm_lib_internal_csi_storage_foundation_source
+
+ Resolve the registry of the ModuleSource storage-foundation was downloaded from. 
+ Returns JSON with the repository (no trailing slash) and the dockerCfg of the ModuleSource, an empty object when the cluster cannot be read or the module has no downloaded source. 
+
+
+
+### helm_lib_internal_csi_storage_foundation_registry_dockercfg
+
+ Resolve the credentials the CSI pods need for the storage-foundation images on top of deckhouse-registry. 
+ Returns the dockerCfg of the storage-foundation ModuleSource when its repository is not the platform one and the dockerCfg holds auths, empty otherwise. 
+
+
+
+### helm_lib_internal_csi_storage_foundation_registry_secret
+
+ Render the pull secret with the credentials of the storage-foundation ModuleSource. 
+
+#### Arguments
+
+list:
+-  Template context with .Values, .Chart, etc 
+-  Secret name 
+-  Value of the app label 
+-  Base64-encoded docker config 
+
+## Csi Node
+
+### helm_lib_csi_node_manifests
+
+ renders the CSI node DaemonSet with its VerticalPodAutoscaler and SecurityPolicyException 
+ node-driver-registrar listens on no TCP port. With storage-foundation enabled, which then supplies the registrar image, it gets exec startup and liveness probes that run it with `--mode=kubelet-registration-probe` and `REGISTRATION_PROBE_DRIVER_NAME` set to `$config.driverFQDN`, which must be the name the driver reports; `$config.additionalNodeLivenessProbesCmd` replaces them with an exec liveness probe of its own 
+ the registrar image of storage-foundation with its registration probe patch fails these probes when the registration socket of the driver is gone from the kubelet plugin registry or does not answer; an earlier storage-foundation image passes them, as the mode has been a no-op upstream since v2.9.0. The common module image gets no probe: upstream will drop the mode in its next major release 
+ `$config.livenessProbePort` and `$config.startupProbeFailureThreshold` are no longer used: a caller that still sets them renders without error, and no port, `--http-endpoint` or `httpGet` probe is added 
+
+#### Usage
+
+`{{ include "helm_lib_csi_node_manifests" (list . $config) }} `
+
+
+## Csi Security Policy Exception
+
+### helm_lib_csi_spe_container_relaxations
+
+ returns the Pod Security Standards relaxations the given containers need, with the names of the containers needing each one 
+
+#### Usage
+
+`{{ $relaxations := include "helm_lib_csi_spe_container_relaxations" (list $containers $hostNetwork) | fromYaml }} `
+
+
+
+### helm_lib_csi_spe_host_ports
+
+ returns spec.network.hostPorts of a CSI SecurityPolicyException with a description for each port 
+
+#### Usage
+
+`{{ include "helm_lib_csi_spe_host_ports" (list $hostPorts $component) | trim | nindent 4 }} `
+
+
+
+### helm_lib_csi_spe_selinux_options
+
+ returns spec.securityContext.seLinuxOptions of a CSI SecurityPolicyException 
+
+#### Usage
+
+`{{ include "helm_lib_csi_spe_selinux_options" (list $relaxations $component) | trim | nindent 4 }} `
+
+
 ## Dns Policy
 
 ### helm_lib_dns_policy_bootstraping_state
@@ -814,6 +902,19 @@ list:
 
 `{{ include "helm_lib_module_webhooks_resources" . }} `
 
+
+
+### helm_lib_module_controller_on_master_strategy_and_replicas_for_ha
+
+ returns deployment strategy and replicas for a controller on master nodes: two replicas in HA mode, one when the cluster has a single master 
+
+#### Usage
+
+`{{ include "helm_lib_module_controller_on_master_strategy_and_replicas_for_ha" . }} `
+
+#### Arguments
+
+-  Template context with .Values, .Chart, etc 
 
 
 ### helm_lib_module_controller_log_level
@@ -1523,6 +1624,21 @@ list:
 -  List of capabilities 
 
 
+### helm_lib_module_container_security_context_read_only_root_filesystem_capabilities_drop_all_and_add_runtime_default
+
+ returns SecurityContext parameters for Container with read only root filesystem, all dropped and some added capabilities, and the RuntimeDefault seccomp profile 
+
+#### Usage
+
+`{{ include "helm_lib_module_container_security_context_read_only_root_filesystem_capabilities_drop_all_and_add_runtime_default"  (list . (list "KILL" "SYS_PTRACE")) }} `
+
+#### Arguments
+
+list:
+-  Template context with .Values, .Chart, etc 
+-  List of capabilities 
+
+
 ### helm_lib_module_container_security_context_capabilities_drop_all_and_add
 
  returns SecurityContext parameters for Container with all dropped and some added capabilities 
@@ -1681,6 +1797,26 @@ list:
 list:
 -  Template context with .Values, .Chart, etc 
 -  Target timeout in seconds 
+
+## Monitoring Resource Not Ready
+
+### helm_lib_prometheus_rules_resource_not_ready
+
+ returns the rule group of the D8<Module><Kind>NotReady alerts on <metricPrefix>_resource_ready, for a monitoring/prometheus-rules/*.tpl file 
+ config keys: module (default: Chart.Name in PascalCase), metricPrefix (default: Chart.Name with "_"), for (default "15m"), severity (default "5"), excludeReasons (default Deleting, InUse), faqAnchor, hasBackendProbe (default false), hasConnection (default false), kinds 
+ kinds[] keys: kind (required), role ("connection", "class" or empty), alert (default: StorageConnection, StorageClass or kind), resource (default: kind in lower case), for, severity, faqAnchor, hasBackendProbe, hasConnection, reasons (list of dicts with reason and text) 
+ hasBackendProbe: a connection probes its storage system (BackendReady), so the runbook lists Unreachable, AuthenticationFailed, CertificateInvalid and InvalidCredentials 
+ hasConnection: a class refers to a connection, so the runbook lists WaitingForDependency 
+
+#### Usage
+
+`{{ include "helm_lib_prometheus_rules_resource_not_ready" (list . (dict "kinds" (list (dict "kind" "HPEStorageConnection" "role" "connection") (dict "kind" "HPEStorageClass" "role" "class")))) }} `
+
+#### Arguments
+
+list:
+-  Template context with .Values, .Chart, etc 
+-  Config dict 
 
 ## Node Affinity
 
@@ -2026,3 +2162,38 @@ list:
 #### Arguments
 
 -  Template context with .Values, .Chart, etc 
+
+## Storage Class Guard
+
+### helm_lib_storage_class_guard_policy
+
+ Generates a ValidatingAdmissionPolicy and binding protecting module StorageClasses from direct modifications except annotations and managedFields. Requires Kubernetes 1.30 or newer (admissionregistration.k8s.io/v1); the module must declare it in module.yaml requirements.
+ $config: provisioners (required non-empty list), classKind (required string), serviceAccounts (list, default ["controller"]), namespace (string, default "d8-<chart>"), additionalUsernames (list, default []). The Deckhouse SA system:serviceaccount:d8-system:deckhouse is always exempt; an empty serviceAccounts list disables only module SA exemptions.
+ message: optional non-empty plain string with {name}, {provisioner}, {classKind}, and {module} placeholders. Defaults to the HPE-style denial text. The module is .Chart.Name; name and provisioner come from object (oldObject on DELETE). Literal text is escaped for CEL; unknown placeholders stay literal.
+
+#### Usage
+
+`{{ include "helm_lib_storage_class_guard_policy" (list . $config) }}`
+
+#### Arguments
+
+list:
+-  Template context with .Values, .Chart, etc
+-  Policy configuration
+
+
+### helm_lib_storage_class_name_conflict_policy
+
+ Generates a ValidatingAdmissionPolicy and binding rejecting class CR creation when a same-name StorageClass is owned by another module. Requires Kubernetes 1.30 or newer (admissionregistration.k8s.io/v1); the module must declare it in module.yaml requirements.
+ $config: group (required string), version (string, default "*"), resource (required plural, lowercase DNS label, at most 63 characters), classKind (required string). Set exactly one non-empty ownership list: provisioners or managedByLabelValues (values of storage.deckhouse.io/managed-by).
+ The binding selects every StorageClass as a parameter; all evaluations must allow the request. When no StorageClasses exist, creation is allowed.
+
+#### Usage
+
+`{{ include "helm_lib_storage_class_name_conflict_policy" (list . $config) }}`
+
+#### Arguments
+
+list:
+-  Template context with .Values, .Chart, etc
+-  Policy configuration

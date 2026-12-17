@@ -12,6 +12,26 @@ cpu: 10m
 memory: 50Mi
 {{- end }}
 
+{{- /* Usage: {{ include "helm_lib_module_controller_on_master_strategy_and_replicas_for_ha" . }} */ -}}
+{{- /* returns deployment strategy and replicas for a controller on master nodes: two replicas in HA mode, one when the cluster has a single master */ -}}
+{{- define "helm_lib_module_controller_on_master_strategy_and_replicas_for_ha" }}
+{{- /* Template context with .Values, .Chart, etc */ -}}
+  {{- if (include "helm_lib_ha_enabled" .) }}
+    {{- $masterCount := dig "clusterMasterCount" 0 .Values.global.discovery | int }}
+    {{- if le $masterCount 0 }}
+      {{- $masterCount = dig "d8SpecificNodeCountByRole" "master" 0 .Values.global.discovery | int }}
+    {{- end }}
+replicas: {{ if eq $masterCount 1 }}1{{ else }}2{{ end }}
+strategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 0
+    maxUnavailable: 1
+  {{- else }}
+{{- include "helm_lib_deployment_on_master_strategy_and_replicas_for_ha" . }}
+  {{- end }}
+{{- end }}
+
 {{- /* Usage: {{ include "helm_lib_module_controller_manifests" (list . $config) }} */ -}}
 {{- /*
   Generates controller Deployment, VPA and PDB manifests.
@@ -25,6 +45,9 @@ memory: 50Mi
   - priorityClass: priority class name (default: "system-cluster-critical")
   - podSecurityContext: "deckhouse" or "nobody" (default: "nobody")
   - additionalLabels: additional labels for VPA
+  - additionalDeploymentLabels: additional labels for the metadata of the controller Deployment,
+    e.g. storage-status.storage.deckhouse.io/availabilityCheck (default: none). They do not reach
+    the pod template or the selector; app, heritage and module cannot be overridden.
   - controllerMaxCpu: max CPU for controller VPA (default: "200m")
   - controllerMaxMemory: max memory for controller VPA (default: "256Mi")
   - webhooksMaxCpu: max CPU for webhooks VPA (default: "25m")
@@ -33,6 +56,20 @@ memory: 50Mi
   - additionalVolumes: additional volumes to add to the pod
   - additionalControllerVolumeMounts: additional volume mounts for controller
   - additionalControllerEnvs: additional environment variables for controller
+  - controllerArgs: arguments for the controller container (default: none)
+  - additionalControllerPorts: additional container ports for the controller, rendered after
+    the metrics port (default: none)
+  - additionalPodAnnotations: additional annotations for the pod template, e.g. checksums of
+    mounted certificates (default: none)
+  - webhooksInController: with webhookEnabled, serve the admission webhooks from the controller
+    process instead of a separate "webhooks" container (default: false). The webhooks container
+    and its VPA policy are not rendered; the controller container gets the "https" port
+    (webhooksPort), the webhook certificate Secret mounted at webhooksCertMountPath, and
+    WEBHOOKS_BIND_ADDRESS=:<webhooksPort> and WEBHOOKS_CERT_DIR=<webhooksCertMountPath>. The
+    controller must serve the webhook handlers there over TLS with tls.crt and tls.key from that
+    directory, and must not report ready before the listener is up: the readiness of the pod is
+    what puts it behind the webhook Service. webhooksImageName and webhooksCommand are not used
+    in this mode.
   - controllerImage: custom controller image (default: uses helm_lib_module_image)
   - controllerImageName: image name for helm_lib_module_image (default: "controller")
   - webhooksImageName: image name for webhooks (default: "webhooks")
@@ -49,6 +86,15 @@ memory: 50Mi
     "get" on <resource>/prometheus-metrics, which the module grants to the Prometheus
     scraper with a Role of its own.
 
+  - controllerMetricsInProcessAuthorization: with controllerMetricsProxyPort, serve the
+    metrics from the controller process itself instead of a kube-rbac-proxy sidecar
+    (default: false). The controller container carries the "https-metrics" port, and the
+    template emits METRICS_BIND_ADDRESS=:<controllerMetricsProxyPort>,
+    METRICS_AUTHORIZATION_NAMESPACE and METRICS_AUTHORIZATION_DEPLOYMENT. The controller
+    must serve HTTPS there and authorize each request the way the proxy did: TokenReview,
+    then SubjectAccessReview for get on deployments/prometheus-metrics of that Deployment.
+    controllerMetricsPort is not used in this mode.
+
     Do NOT pass METRICS_BIND_ADDRESS through additionalControllerEnvs: it is emitted
     here, and a second entry of the same name is what the env-variables-duplicates
     lint rule reports. Omitting a containerPort does not keep a process off the pod IP
@@ -62,11 +108,14 @@ memory: 50Mi
   {{- $fullname := $config.fullname | default "controller" }}
   {{- $valuesKey := $config.valuesKey | required "$config.valuesKey is required" }}
   {{- $webhookEnabled := dig "webhookEnabled" false $config }}
+  {{- $webhooksInController := and $webhookEnabled (dig "webhooksInController" false $config) }}
+  {{- $webhooksContainer := and $webhookEnabled (not $webhooksInController) }}
   {{- $webhookCertPath := $config.webhookCertPath | default "internal.customWebhookCert" }}
   {{- $onMasterNode := dig "onMasterNode" true $config }}
   {{- $priorityClass := $config.priorityClass | default "system-cluster-critical" }}
   {{- $podSecurityContext := $config.podSecurityContext | default "nobody" }}
   {{- $additionalLabels := $config.additionalLabels | default dict }}
+  {{- $deploymentLabels := merge (dict "app" $fullname) (omit ($config.additionalDeploymentLabels | default dict) "heritage" "module") }}
   {{- $controllerMaxCpu := $config.controllerMaxCpu | default "200m" }}
   {{- $controllerMaxMemory := $config.controllerMaxMemory | default "256Mi" }}
   {{- $webhooksMaxCpu := $config.webhooksMaxCpu | default "25m" }}
@@ -75,6 +124,9 @@ memory: 50Mi
   {{- $additionalVolumes := $config.additionalVolumes }}
   {{- $additionalControllerVolumeMounts := $config.additionalControllerVolumeMounts }}
   {{- $additionalControllerEnvs := $config.additionalControllerEnvs }}
+  {{- $controllerArgs := $config.controllerArgs }}
+  {{- $additionalControllerPorts := $config.additionalControllerPorts }}
+  {{- $additionalPodAnnotations := $config.additionalPodAnnotations }}
   {{- $controllerImage := $config.controllerImage }}
   {{- $controllerImageName := $config.controllerImageName | default "controller" }}
   {{- $webhooksImageName := $config.webhooksImageName | default "webhooks" }}
@@ -85,6 +137,8 @@ memory: 50Mi
   {{- $controllerPort := $config.controllerPort | default 8081 }}
   {{- $controllerMetricsPort := $config.controllerMetricsPort }}
   {{- $controllerMetricsProxyPort := $config.controllerMetricsProxyPort }}
+  {{- $controllerMetricsInProcessAuthorization := and $controllerMetricsProxyPort (dig "controllerMetricsInProcessAuthorization" false $config) }}
+  {{- $kubeRbacProxyEnabled := and $controllerMetricsProxyPort (not $controllerMetricsInProcessAuthorization) }}
 
   {{- /* Get module values */ -}}
   {{- $moduleValues := index $context.Values $valuesKey }}
@@ -119,7 +173,7 @@ spec:
       maxAllowed:
         cpu: {{ $controllerMaxCpu }}
         memory: {{ $controllerMaxMemory }}
-    {{- if $webhookEnabled }}
+    {{- if $webhooksContainer }}
     - containerName: "webhooks"
       minAllowed:
         {{- include "helm_lib_module_webhooks_resources" $context | nindent 8 }}
@@ -127,7 +181,7 @@ spec:
         cpu: {{ $webhooksMaxCpu }}
         memory: {{ $webhooksMaxMemory }}
     {{- end }}
-    {{- if $controllerMetricsProxyPort }}
+    {{- if $kubeRbacProxyEnabled }}
     {{- include "helm_lib_vpa_kube_rbac_proxy_resources" $context | nindent 4 }}
     {{- end }}
   {{- end }}
@@ -149,11 +203,11 @@ kind: Deployment
 metadata:
   name: {{ $fullname }}
   namespace: d8-{{ $context.Chart.Name }}
-  {{- include "helm_lib_module_labels" (list $context (dict "app" $fullname)) | nindent 2 }}
+  {{- include "helm_lib_module_labels" (list $context $deploymentLabels) | nindent 2 }}
 spec:
   revisionHistoryLimit: 2
   {{- if $onMasterNode }}
-  {{- include "helm_lib_deployment_on_master_strategy_and_replicas_for_ha" $context | nindent 2 }}
+  {{- include "helm_lib_module_controller_on_master_strategy_and_replicas_for_ha" $context | nindent 2 }}
   {{- else }}
   {{- include "helm_lib_deployment_strategy_and_replicas_for_ha" $context | nindent 2 }}
   {{- end }}
@@ -162,14 +216,19 @@ spec:
       app: {{ $fullname }}
   template:
     metadata:
-      {{- if $webhookEnabled }}
-      {{- $certPath := printf "%s.ca" $webhookCertPath }}
-      {{- $certValue := $moduleValues }}
-      {{- range $part := (split "." $certPath) }}
-        {{- $certValue = index $certValue $part }}
-      {{- end }}
+      {{- if or $webhookEnabled $additionalPodAnnotations }}
       annotations:
+        {{- if $webhookEnabled }}
+        {{- $certPath := printf "%s.ca" $webhookCertPath }}
+        {{- $certValue := $moduleValues }}
+        {{- range $part := (split "." $certPath) }}
+          {{- $certValue = index $certValue $part }}
+        {{- end }}
         checksum/ca: {{ $certValue | sha256sum | quote }}
+        {{- end }}
+        {{- if $additionalPodAnnotations }}
+        {{- $additionalPodAnnotations | toYaml | nindent 8 }}
+        {{- end }}
       {{- end }}
       labels:
         app: {{ $fullname }}
@@ -200,6 +259,10 @@ spec:
           image: {{ include "helm_lib_module_image" (list $context $controllerImageName) }}
           {{- end }}
           imagePullPolicy: IfNotPresent
+          {{- if $controllerArgs }}
+          args:
+            {{- $controllerArgs | toYaml | nindent 12 }}
+          {{- end }}
           readinessProbe:
             httpGet:
               path: /readyz
@@ -215,18 +278,31 @@ spec:
               scheme: HTTP
             periodSeconds: 1
             failureThreshold: 3
-          {{- if and $controllerMetricsPort (not $controllerMetricsProxyPort) }}
+          {{- $plainMetricsPort := and $controllerMetricsPort (not $controllerMetricsProxyPort) }}
+          {{- if or $controllerMetricsInProcessAuthorization $plainMetricsPort $webhooksInController $additionalControllerPorts }}
           ports:
+            {{- if $controllerMetricsInProcessAuthorization }}
+            - name: https-metrics
+              containerPort: {{ $controllerMetricsProxyPort }}
+              protocol: TCP
+            {{- else if $plainMetricsPort }}
             - name: metrics
               containerPort: {{ $controllerMetricsPort }}
               protocol: TCP
+            {{- end }}
+            {{- if $webhooksInController }}
+            - name: https
+              containerPort: {{ $webhooksPort }}
+              protocol: TCP
+            {{- end }}
+            {{- if $additionalControllerPorts }}
+            {{- $additionalControllerPorts | toYaml | nindent 12 }}
+            {{- end }}
           {{- end }}
           resources:
             requests:
               {{- include "helm_lib_module_ephemeral_storage_only_logs" $context | nindent 14 }}
-{{- if not ($context.Values.global.enabledModules | has "vertical-pod-autoscaler-crd") }}
               {{- include "helm_lib_module_controller_resources" $context | nindent 14 }}
-{{- end }}
           env:
             - name: LOG_LEVEL
               value: {{ include "helm_lib_module_controller_log_level" (list $context $valuesKey) | quote }}
@@ -234,7 +310,14 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
-            {{- if $controllerMetricsPort }}
+            {{- if $controllerMetricsInProcessAuthorization }}
+            - name: METRICS_BIND_ADDRESS
+              value: ":{{ $controllerMetricsProxyPort }}"
+            - name: METRICS_AUTHORIZATION_NAMESPACE
+              value: d8-{{ $context.Chart.Name }}
+            - name: METRICS_AUTHORIZATION_DEPLOYMENT
+              value: {{ $fullname }}
+            {{- else if $controllerMetricsPort }}
             {{- /* Loopback when a proxy fronts the endpoint, the pod IP otherwise. This is
                    what the contract rests on: dropping the containerPort below does not stop
                    a process from binding the wildcard, and every module repeating this env
@@ -248,14 +331,27 @@ spec:
               value: ":{{ $controllerMetricsPort }}"
               {{- end }}
             {{- end }}
+            {{- if $webhooksInController }}
+            - name: WEBHOOKS_BIND_ADDRESS
+              value: ":{{ $webhooksPort }}"
+            - name: WEBHOOKS_CERT_DIR
+              value: {{ $webhooksCertMountPath | quote }}
+            {{- end }}
             {{- if $additionalControllerEnvs }}
             {{- $additionalControllerEnvs | toYaml | nindent 12 }}
             {{- end }}
-          {{- if $additionalControllerVolumeMounts }}
+          {{- if or $webhooksInController $additionalControllerVolumeMounts }}
           volumeMounts:
+            {{- if $webhooksInController }}
+            - name: webhook-certs
+              mountPath: {{ $webhooksCertMountPath }}
+              readOnly: true
+            {{- end }}
+            {{- if $additionalControllerVolumeMounts }}
             {{- $additionalControllerVolumeMounts | toYaml | nindent 12 }}
+            {{- end }}
           {{- end }}
-        {{- if $webhookEnabled }}
+        {{- if $webhooksContainer }}
         - name: webhooks
           {{- include "helm_lib_module_container_security_context_pss_restricted_flexible" (dict "ro" true "seccompProfile" true) | nindent 10 }}
           {{- if $webhooksCommand }}
@@ -301,11 +397,9 @@ spec:
           resources:
             requests:
               {{- include "helm_lib_module_ephemeral_storage_only_logs" $context | nindent 14 }}
-{{- if not ($context.Values.global.enabledModules | has "vertical-pod-autoscaler-crd") }}
               {{- include "helm_lib_module_webhooks_resources" $context | nindent 14 }}
-{{- end }}
         {{- end }}
-        {{- if $controllerMetricsProxyPort }}
+        {{- if $kubeRbacProxyEnabled }}
         {{- /* The metrics endpoint of a controller is unauthenticated, and a
                containerPort is reachable from every pod in the cluster. This proxy
                is what turns "reachable by anyone on the pod network" into "reachable
@@ -364,9 +458,7 @@ spec:
           resources:
             requests:
               {{- include "helm_lib_module_ephemeral_storage_only_logs" $context | nindent 14 }}
-{{- if not ($context.Values.global.enabledModules | has "vertical-pod-autoscaler-crd") }}
               {{- include "helm_lib_container_kube_rbac_proxy_resources" $context | nindent 14 }}
-{{- end }}
         {{- end }}
         {{- if $additionalContainers }}
         {{- $additionalContainers | toYaml | nindent 8 }}

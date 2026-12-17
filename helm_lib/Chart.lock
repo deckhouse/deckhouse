@@ -1,6 +1,6 @@
 dependencies:
 - name: deckhouse_lib_helm
   repository: https://deckhouse.github.io/lib-helm
-  version: 1.72.31
-digest: sha256:6d0bdc8e7bf1d9b2f1d063288806ea4b5ea7b6bdf67419660eff34b92ffb6b36
-generated: "2026-10-19T18:35:52.017515731+07:00"
+  version: 1.72.49
+digest: sha256:23b7ff49a593ee9b894f54c55f8038ae101f025203bd81e40c3fdd9e991eb194
+generated: "2026-12-14T20:46:54.825827+07:00"

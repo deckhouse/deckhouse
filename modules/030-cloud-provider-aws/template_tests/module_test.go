@@ -465,7 +465,7 @@ storageclass.kubernetes.io/is-default-class: "true"
 			f.ValuesSet("global.modulesImages", GetModulesImages())
 			f.ValuesSetFromYaml("global.enabledModules", `["vertical-pod-autoscaler", "vertical-pod-autoscaler-crd", "admission-policy-engine-crd"]`)
 			f.ValuesSetFromYaml("cloudProviderAws", moduleValues)
-			f.HelmRender()
+			f.HelmRender(WithAPIVersions("deckhouse.io/v1alpha1/SecurityPolicyException"))
 		})
 
 		It("Should render SecurityPolicyException for CCM", func() {

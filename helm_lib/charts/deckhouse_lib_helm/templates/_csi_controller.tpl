@@ -12,7 +12,12 @@
     {{- if $sfRegistryHost }}
     {{- $registryBase = join "/" (list $sfRegistryHost "modules" "storage-foundation" ) }}
     {{- else }}
+    {{- $sfSourceRepo := (include "helm_lib_internal_csi_storage_foundation_source" $context | fromJson).repo | default "" }}
+    {{- if $sfSourceRepo }}
+    {{- $registryBase = join "/" (list $sfSourceRepo "storage-foundation" ) }}
+    {{- else }}
     {{- $registryBase = join "/" (list $registryBase "modules" "storage-foundation" ) }}
+    {{- end }}
     {{- end }}
     {{- $storageFoundationDigests := index $context.Values.global.modulesImages.digests "storageFoundation" | default dict }}
     {{- $currentMinor := int $kubernetesSemVer.Minor }}
@@ -40,6 +45,58 @@
   {{- if $imageDigest }}
     {{- printf "%s@%s" $registryBase $imageDigest }}
   {{- end }}
+{{- end }}
+
+{{- /* Resolve the registry of the ModuleSource storage-foundation was downloaded from. */ -}}
+{{- /* Returns JSON with the repository (no trailing slash) and the dockerCfg of the ModuleSource, an empty object when the cluster cannot be read or the module has no downloaded source. */ -}}
+{{- define "helm_lib_internal_csi_storage_foundation_source" }}
+  {{- $result := dict }}
+  {{- $module := lookup "deckhouse.io/v1alpha1" "Module" "" "storage-foundation" | default dict }}
+  {{- $sourceName := dig "properties" "source" "" $module }}
+  {{- if and $sourceName (ne $sourceName "Embedded") }}
+    {{- $source := lookup "deckhouse.io/v1alpha1" "ModuleSource" "" $sourceName | default dict }}
+    {{- $repo := dig "spec" "registry" "repo" "" $source | trimSuffix "/" }}
+    {{- if $repo }}
+      {{- $_ := set $result "repo" $repo }}
+      {{- $_ := set $result "dockerCfg" (dig "spec" "registry" "dockerCfg" "" $source) }}
+    {{- end }}
+  {{- end }}
+  {{- $result | toJson }}
+{{- end }}
+
+{{- /* Resolve the credentials the CSI pods need for the storage-foundation images on top of deckhouse-registry. */ -}}
+{{- /* Returns the dockerCfg of the storage-foundation ModuleSource when its repository is not the platform one and the dockerCfg holds auths, empty otherwise. */ -}}
+{{- define "helm_lib_internal_csi_storage_foundation_registry_dockercfg" }}
+  {{- $context := . }}
+  {{- if and ($context.Values.global.enabledModules | has "storage-foundation") (not (dig "registry" "base" "" (default dict $context.Values.storageFoundation))) }}
+    {{- $source := include "helm_lib_internal_csi_storage_foundation_source" $context | fromJson }}
+    {{- $repo := $source.repo | default "" }}
+    {{- $dockercfg := $source.dockerCfg | default "" }}
+    {{- $platformRepo := printf "%s/modules" ($context.Values.global.modulesImages.registry.base | trimSuffix "/") }}
+    {{- if and $repo $dockercfg (ne $repo $platformRepo) }}
+      {{- if ($dockercfg | b64dec | fromJson).auths }}
+        {{- $dockercfg }}
+      {{- end }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+
+{{- /* Render the pull secret with the credentials of the storage-foundation ModuleSource. */ -}}
+{{- define "helm_lib_internal_csi_storage_foundation_registry_secret" }}
+  {{- $context := index . 0 }} {{- /* Template context with .Values, .Chart, etc */ -}}
+  {{- $name := index . 1 }} {{- /* Secret name */ -}}
+  {{- $app := index . 2 }} {{- /* Value of the app label */ -}}
+  {{- $dockercfg := index . 3 }} {{- /* Base64-encoded docker config */}}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}
+  namespace: d8-{{ $context.Chart.Name }}
+  {{- include "helm_lib_module_labels" (list $context (dict "app" $app)) | nindent 2 }}
+type: kubernetes.io/dockerconfigjson
+data:
+  .dockerconfigjson: {{ $dockercfg | quote }}
 {{- end }}
 
 
@@ -87,6 +144,8 @@ memory: 50Mi
   {{- $snapshotterEnabled := dig "snapshotterEnabled" true $config }}
   {{- $snapshotterSnapshotNamePrefix := dig "snapshotterSnapshotNamePrefix" false $config }}
   {{- $resizerEnabled := dig "resizerEnabled" true $config }}
+  {{- $resizerHandleVolumeInUseError := dig "resizerHandleVolumeInUseError" true $config }}
+  {{- $attacherEnabled := dig "attacherEnabled" true $config }}
   {{- $syncerEnabled := dig "syncerEnabled" false $config }}
   {{- $topologyEnabled := dig "topologyEnabled" true $config }}
   {{- $capacityEnabled := dig "capacityEnabled" true $config }}
@@ -114,7 +173,13 @@ memory: 50Mi
   {{- $additionalControllerPorts := $config.additionalControllerPorts }}
   {{- $additionalContainers := $config.additionalContainers }}
   {{- $csiControllerHostNetwork := $config.csiControllerHostNetwork | default "true" }}
+  {{- if kindIs "bool" $config.csiControllerHostNetwork }}
+    {{- $csiControllerHostNetwork = toString $config.csiControllerHostNetwork }}
+  {{- end }}
   {{- $csiControllerHostPID := $config.csiControllerHostPID | default "false" }}
+  {{- if kindIs "bool" $config.csiControllerHostPID }}
+    {{- $csiControllerHostPID = toString $config.csiControllerHostPID }}
+  {{- end }}
   {{- $livenessProbePort := $config.livenessProbePort | default 9808 }}
   {{- $livenessProbeTimeoutSeconds := $config.livenessProbeTimeoutSeconds | default 5 }}
   {{- $livenessProbeInitialDelaySeconds := $config.livenessProbeInitialDelaySeconds | default 5 }}
@@ -126,6 +191,8 @@ memory: 50Mi
   {{- $securityPolicyExceptionEnabled := $config.securityPolicyExceptionEnabled | default false }}
 
   {{- $kubernetesSemVer := semver $context.Values.global.discovery.kubernetesVersion }}
+  {{- $sfRegistryDockercfg := include "helm_lib_internal_csi_storage_foundation_registry_dockercfg" $context }}
+  {{- $sfRegistrySecretName := printf "%s-storage-foundation-registry" $fullname }}
 
   {{- $provisionerImage := include "helm_lib_csi_image_with_common_fallback" (list $context "csiExternalProvisioner" $kubernetesSemVer) }}
 
@@ -171,12 +238,14 @@ spec:
       maxAllowed:
         cpu: 50m
         memory: 128Mi
+    {{- if $attacherEnabled }}
     - containerName: "attacher"
       minAllowed:
         {{- include "attacher_resources" $context | nindent 8 }}
       maxAllowed:
         cpu: 50m
         memory: 128Mi
+    {{- end }}
     {{- if $resizerEnabled }}
     - containerName: "resizer"
       minAllowed:
@@ -229,6 +298,9 @@ spec:
   selector:
     matchLabels:
       app: {{ $fullname }}
+{{- if $sfRegistryDockercfg }}
+{{- include "helm_lib_internal_csi_storage_foundation_registry_secret" (list $context $sfRegistrySecretName "csi-controller" $sfRegistryDockercfg) }}
+{{- end }}
 ---
 kind: Deployment
 apiVersion: apps/v1
@@ -239,7 +311,7 @@ metadata:
 
 spec:
   {{- if $csiControllerHaMode }}
-  {{- include "helm_lib_deployment_on_master_strategy_and_replicas_for_ha" $context | nindent 2 }}
+  {{- include "helm_lib_module_controller_on_master_strategy_and_replicas_for_ha" $context | nindent 2 }}
   {{- else }}
   replicas: 1
   strategy:
@@ -253,7 +325,7 @@ spec:
     metadata:
       labels:
         app: {{ $fullname }}
-        {{- if and $securityPolicyExceptionEnabled ($context.Values.global.enabledModules | has "admission-policy-engine-crd") }}
+        {{- if and $securityPolicyExceptionEnabled (include "helm_lib_api_version_exists" (list $context "deckhouse.io/v1alpha1/SecurityPolicyException")) }}
         security.deckhouse.io/security-policy-exception: {{ $fullname }}
         {{- end }}
       {{- if or (hasPrefix "cloud-provider-" $context.Chart.Name) ($additionalCsiControllerPodAnnotations) }}
@@ -276,6 +348,9 @@ spec:
       {{- end }}
       imagePullSecrets:
       - name: deckhouse-registry
+      {{- if $sfRegistryDockercfg }}
+      - name: {{ $sfRegistrySecretName }}
+      {{- end }}
       {{- if $additionalPullSecrets }}
       {{- $additionalPullSecrets | toYaml | nindent 6 }}
       {{- end }}
@@ -347,9 +422,8 @@ spec:
         resources:
           requests:
             {{- include "helm_lib_module_ephemeral_storage_logs_with_extra" 10 | nindent 12 }}
-  {{- if not ( $context.Values.global.enabledModules | has "vertical-pod-autoscaler-crd") }}
             {{- include "provisioner_resources" $context | nindent 12 }}
-  {{- end }}
+            {{- if $attacherEnabled }}
       - name: attacher
         {{- include "helm_lib_module_container_security_context_pss_restricted_flexible" (dict "ro" true "seccompProfile" true) | nindent 8 }}
         image: {{ $attacherImage | quote }}
@@ -377,9 +451,8 @@ spec:
         resources:
           requests:
             {{- include "helm_lib_module_ephemeral_storage_logs_with_extra" 10 | nindent 12 }}
-  {{- if not ( $context.Values.global.enabledModules | has "vertical-pod-autoscaler-crd") }}
             {{- include "attacher_resources" $context | nindent 12 }}
-  {{- end }}
+            {{- end }}
             {{- if $resizerEnabled }}
       - name: resizer
         {{- include "helm_lib_module_container_security_context_pss_restricted_flexible" (dict "ro" true "seccompProfile" true) | nindent 8 }}
@@ -394,6 +467,9 @@ spec:
         - "--leader-election-renew-deadline=20s"
         - "--leader-election-retry-period=5s"
         - "--workers={{ $resizerWorkers }}"
+        {{- if not $resizerHandleVolumeInUseError }}
+        - "--handle-volume-inuse-error=false"
+        {{- end }}
         env:
         - name: ADDRESS
           value: /csi/csi.sock
@@ -408,9 +484,7 @@ spec:
         resources:
           requests:
             {{- include "helm_lib_module_ephemeral_storage_logs_with_extra" 10 | nindent 12 }}
-  {{- if not ( $context.Values.global.enabledModules | has "vertical-pod-autoscaler-crd") }}
             {{- include "resizer_resources" $context | nindent 12 }}
-  {{- end }}
             {{- end }}
             {{- if and $syncerEnabled $syncerImage }}
       - name: syncer
@@ -435,9 +509,7 @@ spec:
         resources:
           requests:
             {{- include "helm_lib_module_ephemeral_storage_logs_with_extra" 10 | nindent 12 }}
-  {{- if not ( $context.Values.global.enabledModules | has "vertical-pod-autoscaler-crd") }}
             {{- include "syncer_resources" $context | nindent 12 }}
-  {{- end }}
             {{- end }}
     {{- if $snapshotterEnabled }}
       - name: snapshotter
@@ -470,9 +542,7 @@ spec:
         resources:
           requests:
               {{- include "helm_lib_module_ephemeral_storage_logs_with_extra" 10 | nindent 12 }}
-  {{- if not ( $context.Values.global.enabledModules | has "vertical-pod-autoscaler-crd") }}
             {{- include "snapshotter_resources" $context | nindent 12 }}
-  {{- end }}
             {{- end }}
       - name: livenessprobe
         {{- include "helm_lib_module_container_security_context_pss_restricted_flexible" (dict "ro" true "seccompProfile" true) | nindent 8 }}
@@ -505,9 +575,7 @@ spec:
         resources:
           requests:
             {{- include "helm_lib_module_ephemeral_storage_logs_with_extra" 10 | nindent 12 }}
-  {{- if not ( $context.Values.global.enabledModules | has "vertical-pod-autoscaler-crd") }}
             {{- include "livenessprobe_resources" $context | nindent 12 }}
-  {{- end }}
       - name: controller
 {{- if $forceCsiControllerPrivilegedContainer }}
         {{- include "helm_lib_module_container_security_context_escalated_sys_admin_privileged" . | nindent 8 }}
@@ -548,9 +616,7 @@ spec:
         resources:
           requests:
             {{- include "helm_lib_module_ephemeral_storage_logs_with_extra" 10 | nindent 12 }}
-  {{- if not ( $context.Values.global.enabledModules | has "vertical-pod-autoscaler-crd") }}
             {{- include "controller_resources" $context | nindent 12 }}
-  {{- end }}
     {{- if $additionalContainers }}
       {{- $additionalContainers | toYaml | nindent 6 }}
     {{- end }}
@@ -578,7 +644,23 @@ spec:
         {{- $additionalControllerVolumes | toYaml | nindent 6 }}
       {{- end }}
 
-{{- if and $securityPolicyExceptionEnabled ($context.Values.global.enabledModules | has "admission-policy-engine-crd") }}
+{{- if and $securityPolicyExceptionEnabled (include "helm_lib_api_version_exists" (list $context "deckhouse.io/v1alpha1/SecurityPolicyException")) }}
+{{- $controllerContainer := dict "name" "controller" "securityContext" (dict "allowPrivilegeEscalation" false) "ports" ($additionalControllerPorts | default list) }}
+{{- $relaxations := include "helm_lib_csi_spe_container_relaxations" (list (concat (list $controllerContainer) ($additionalContainers | default list) ($initContainers | default list)) (eq $csiControllerHostNetwork "true")) | fromYaml }}
+{{- $privileged := or $forceCsiControllerPrivilegedContainer (gt (len $relaxations.privileged) 0) }}
+{{- $escalation := or $forceCsiControllerPrivilegedContainer (gt (len $relaxations.escalation) 0) }}
+{{- $root := or $runAsRootUser (gt (len $relaxations.root) 0) }}
+{{- $capabilityValues := $relaxations.capabilityValues }}
+{{- if $forceCsiControllerPrivilegedContainer }}
+  {{- $capabilityValues = prepend $capabilityValues "SYS_ADMIN" | uniq }}
+{{- end }}
+{{- $hostPathVolumes := list }}
+{{- range $volume := $additionalControllerVolumes | default list }}
+  {{- if $volume.hostPath }}
+    {{- $hostPathVolumes = append $hostPathVolumes $volume }}
+  {{- end }}
+{{- end }}
+{{- if or $privileged $escalation $root $capabilityValues $relaxations.seLinux (eq $csiControllerHostNetwork "true") (ne $csiControllerHostPID "false") $hostPathVolumes }}
 ---
 apiVersion: deckhouse.io/v1alpha1
 kind: SecurityPolicyException
@@ -587,39 +669,76 @@ metadata:
   namespace: d8-{{ $context.Chart.Name }}
   {{- include "helm_lib_module_labels" (list $context (dict "app" "csi-controller")) | nindent 2 }}
 spec:
-{{- if or $forceCsiControllerPrivilegedContainer $runAsRootUser (eq $csiControllerHostNetwork "true") (ne $csiControllerHostPID "false") }}
-  {{- if or $forceCsiControllerPrivilegedContainer $runAsRootUser }}
+  {{- if or $privileged $escalation $root $capabilityValues $relaxations.seLinux }}
   securityContext:
-    {{- if $forceCsiControllerPrivilegedContainer }}
+    {{- if $privileged }}
     privileged:
       allowedValue: true
       metadata:
         description: |
+        {{- if $forceCsiControllerPrivilegedContainer }}
           Allow privileged mode for CSI Controller.
           The CSI Controller requires privileged access to perform storage management operations that need direct access to host resources, including device management and volume lifecycle control.
+        {{- end }}
+        {{- if $relaxations.privileged }}
+          Allow privileged mode for the {{ $relaxations.privileged | join ", " }} container(s) of the CSI Controller.
+        {{- end }}
+    {{- end }}
+    {{- if $escalation }}
+    allowPrivilegeEscalation:
+      allowedValue: true
+      metadata:
+        description: |
+        {{- if $forceCsiControllerPrivilegedContainer }}
+          Allow privilege escalation for CSI Controller.
+          A privileged container always runs with privilege escalation allowed.
+        {{- end }}
+        {{- if $relaxations.escalation }}
+          Allow privilege escalation for the {{ $relaxations.escalation | join ", " }} container(s) of the CSI Controller.
+        {{- end }}
+    {{- end }}
+    {{- if $capabilityValues }}
     capabilities:
       allowedValues:
         add:
-          - SYS_ADMIN
+          {{- $capabilityValues | toYaml | nindent 10 }}
       metadata:
         description: |
+        {{- if $forceCsiControllerPrivilegedContainer }}
           Allow SYS_ADMIN capability for CSI Controller.
           The CSI Controller requires SYS_ADMIN capability to perform privileged storage management operations such as volume provisioning, snapshotting, and direct interaction with the storage backend.
+        {{- end }}
+        {{- if $relaxations.capabilities }}
+          Allow the capabilities added by the {{ $relaxations.capabilities | join ", " }} container(s) of the CSI Controller: {{ $relaxations.capabilityValues | join ", " }}.
+        {{- end }}
     {{- end }}
-    {{- if $runAsRootUser }}
+    {{- if $root }}
     runAsUser:
       allowedValues:
         - 0
       metadata:
         description: |
+        {{- if $runAsRootUser }}
           Allow running as root user (UID 0) for CSI Controller.
           The CSI Controller requires root privileges to interact with storage backends, manage volume lifecycle operations, and access cloud provider APIs.
+        {{- end }}
+        {{- if $relaxations.root }}
+          Allow running as root user (UID 0) for the {{ $relaxations.root | join ", " }} container(s) of the CSI Controller.
+        {{- end }}
     runAsNonRoot:
       allowedValue: false
       metadata:
         description: |
+        {{- if $runAsRootUser }}
           Allow running as root for CSI Controller.
           The CSI Controller requires root access for storage management operations that need elevated privileges to interact with the underlying infrastructure.
+        {{- end }}
+        {{- if $relaxations.root }}
+          Allow running as root for the {{ $relaxations.root | join ", " }} container(s) of the CSI Controller.
+        {{- end }}
+    {{- end }}
+    {{- if $relaxations.seLinux }}
+    {{- include "helm_lib_csi_spe_selinux_options" (list $relaxations "CSI Controller") | trim | nindent 4 }}
     {{- end }}
   {{- end }}
   {{- if or (eq $csiControllerHostNetwork "true") (ne $csiControllerHostPID "false") }}
@@ -631,6 +750,9 @@ spec:
         description: |
           Allow host network access for CSI Controller.
           The CSI Controller requires host network access to communicate with cloud provider API endpoints for volume provisioning, attachment, snapshot, and lifecycle management operations.
+    {{- if $relaxations.hostPorts }}
+    {{- include "helm_lib_csi_spe_host_ports" (list $relaxations.hostPorts "CSI Controller") | trim | nindent 4 }}
+    {{- end }}
     {{- end }}
     {{- if ne $csiControllerHostPID "false" }}
     hostPID:
@@ -641,15 +763,7 @@ spec:
           The CSI Controller requires host PID namespace access to interact with host processes for storage operations and coordinate with system-level services.
     {{- end }}
   {{- end }}
-  {{- $hasHostPathVolumes := false }}
-  {{- if $additionalControllerVolumes }}
-    {{- range $vol := $additionalControllerVolumes }}
-      {{- if $vol.hostPath }}
-        {{- $hasHostPathVolumes = true }}
-      {{- end }}
-    {{- end }}
-  {{- end }}
-  {{- if $hasHostPathVolumes }}
+  {{- if $hostPathVolumes }}
   volumes:
     types:
       allowedValues:
@@ -660,8 +774,7 @@ spec:
           The CSI Controller requires hostPath volumes for accessing host-level resources needed for storage management operations specific to the cloud provider implementation.
     hostPath:
       allowedValues:
-    {{- range $volume := $additionalControllerVolumes }}
-      {{- if $volume.hostPath }}
+    {{- range $volume := $hostPathVolumes }}
       {{- $readOnly := false }}
         {{- range $volumeMount := $additionalControllerVolumeMounts }}
           {{- if eq $volumeMount.name $volume.name }}
@@ -674,7 +787,6 @@ spec:
             description: |
               Allow access to additional hostPath volume at {{ $volume.hostPath.path }}.
               This hostPath volume is required by the CSI Controller for storage management operations specific to the cloud provider implementation.
-      {{- end }}
     {{- end }}
   {{- end }}
 {{- end }}
