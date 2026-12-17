@@ -141,6 +141,26 @@ const moduleNamespace = "d8-cloud-provider-aws"
 var _ = Describe("Module :: cloud-provider-aws :: helm template ::", func() {
 	f := SetupHelmConfig(``)
 
+	It("renders the snapshot class when its API is available", func() {
+		f.ValuesSetFromYaml("global", globalValues)
+		f.ValuesSet("global.modulesImages", GetModulesImages())
+		f.ValuesSetFromYaml("cloudProviderAws", moduleValues)
+		const snapshotClassAPI = "snapshot.storage.k8s.io/v1/VolumeSnapshotClass"
+
+		f.HelmRender()
+		Expect(f.RenderError).ShouldNot(HaveOccurred())
+		Expect(f.KubernetesGlobalResource("VolumeSnapshotClass", "aws").Exists()).To(BeFalse())
+
+		f.HelmRender(WithAPIVersions(snapshotClassAPI))
+		Expect(f.RenderError).ShouldNot(HaveOccurred())
+		Expect(f.KubernetesGlobalResource("VolumeSnapshotClass", "aws").Exists()).To(BeTrue())
+
+		f.ValuesSet("global.discovery.apiVersions", []string{snapshotClassAPI})
+		f.HelmRender()
+		Expect(f.RenderError).ShouldNot(HaveOccurred())
+		Expect(f.KubernetesGlobalResource("VolumeSnapshotClass", "aws").Exists()).To(BeTrue())
+	})
+
 	Context("AWS", func() {
 		BeforeEach(func() {
 			f.ValuesSetFromYaml("global", globalValues)
