@@ -144,6 +144,8 @@ lang: ru
 
 Порядок настройки описан на странице [«Использование»](/modules/infra-provider-baremetal/usage.html) модуля `infra-provider-baremetal`.
 
+Требования к образу и проверка `softdog` при включённом fencing описаны в разделе [«Fencing узлов на физических серверах»](/modules/infra-provider-baremetal/usage.html#fencing-узлов-на-физических-серверах).
+
 ## Изменение конфигурации статического кластера
 
 Настройки [статического кластера](../../../../glossary.html#static-cluster) хранятся в структуре [StaticClusterConfiguration](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#staticclusterconfiguration).

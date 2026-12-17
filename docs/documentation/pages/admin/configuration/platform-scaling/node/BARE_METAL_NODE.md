@@ -143,6 +143,8 @@ If servers have baseboard management controllers (BMCs) with Redfish or IPMI sup
 
 The setup procedure is described on the [Usage](/modules/infra-provider-baremetal/usage.html) page of the `infra-provider-baremetal` module.
 
+For image requirements and the `softdog` check when fencing is enabled, see ["Fencing of nodes on physical servers"](/modules/infra-provider-baremetal/usage.html#fencing-of-nodes-on-physical-servers).
+
 ## Modifying a static cluster configuration
 
 The [static cluster](../../../../glossary.html#static-cluster) settings are stored in the [StaticClusterConfiguration](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#staticclusterconfiguration) structure.
