@@ -123,17 +123,22 @@ func updateInputChanged() predicate.Funcs {
 				return false
 			}
 
-			return oldModule.InstalledVersion() != newModule.InstalledVersion() ||
+			return !equality.Semantic.DeepEqual(oldModule.Status.Enabled, newModule.Status.Enabled) ||
+				oldModule.InstalledVersion() != newModule.InstalledVersion() ||
 				conditionFlipped(oldModule, newModule, status.ConditionUpdateInstalled) ||
 				conditionFlipped(oldModule, newModule, status.ConditionReady)
 		},
 	}
 }
 
-// conditionFlipped reports whether the condition became True or stopped being True.
-func conditionFlipped(oldModule, newModule *v1beta1.Module, condType string) bool {
-	return apimeta.IsStatusConditionTrue(oldModule.Status.Conditions, condType) !=
-		apimeta.IsStatusConditionTrue(newModule.Status.Conditions, condType)
+// conditionFlipped reports whether a condition became True or stopped being True.
+func conditionFlipped(oldModule, newModule *v1beta1.Module, kind string) bool {
+	return apimeta.IsStatusConditionTrue(oldModule.Status.Conditions, kind) != apimeta.IsStatusConditionTrue(newModule.Status.Conditions, kind)
+}
+
+// metadataFailed reports an explicit failure to load version metadata.
+func metadataFailed(v *v1alpha1.ModulePackageVersion) bool {
+	return apimeta.IsStatusConditionFalse(v.Status.Conditions, v1alpha1.ModulePackageVersionConditionTypeMetadataLoaded)
 }
 
 // planInputChanged passes an update of a package version that changes the update plan; the used flag the controller
@@ -151,8 +156,9 @@ func planInputChanged() predicate.Funcs {
 				return false
 			}
 
-			return oldMpv.IsDraft() != newMpv.IsDraft() ||
+			return metadataFailed(oldMpv) != metadataFailed(newMpv) || oldMpv.IsDraft() != newMpv.IsDraft() ||
 				oldMpv.IsMissingFromRegistry() != newMpv.IsMissingFromRegistry() ||
+				!equality.Semantic.DeepEqual(schemaConversions(oldMpv), schemaConversions(newMpv)) ||
 				!equality.Semantic.DeepEqual(oldMpv.Status.PackageMetadata, newMpv.Status.PackageMetadata)
 		},
 	}

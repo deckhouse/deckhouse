@@ -475,6 +475,12 @@ func (m *Module) GetConstraints() schedule.Constraints {
 	return m.definition.Constraints()
 }
 
+// IsCritical reports the critical flag declared in the module image.
+func (m *Module) IsCritical() bool { return m.definition.Critical }
+
+// IsDeprecated reports the stage declared by the loaded module image.
+func (m *Module) IsDeprecated() bool { return m.definition.Stage == "Deprecated" }
+
 // GetExclusiveGroup returns the module's exclusive group, if any.
 func (m *Module) GetExclusiveGroup() string {
 	return m.definition.ExclusiveGroup

@@ -22,15 +22,18 @@ import (
 	"github.com/stretchr/testify/suite"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/metrics"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha2"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1beta1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/packages/module/status"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/packages/module/update"
 	"github.com/deckhouse/deckhouse/go_lib/project"
+	metricsstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
 )
 
 const (
@@ -217,7 +220,7 @@ func (s *UpdaterSuite) update(cli client.Client, mode v1alpha2.UpdateMode, chann
 
 	module := new(v1beta1.Module)
 	s.Require().NoError(cli.Get(ctx, client.ObjectKey{Name: moduleName}, module))
-	s.Require().NoError(update.NewUpdater(cli).Update(ctx, module, mode, channel))
+	s.Require().NoError(update.NewUpdater(cli, metricsstorage.NewMetricStorage(metricsstorage.WithNewRegistry()).Grouped()).Update(ctx, module, mode, channel))
 
 	got := new(v1beta1.Module)
 	s.Require().NoError(cli.Get(ctx, client.ObjectKey{Name: moduleName}, got))
@@ -287,4 +290,46 @@ func mpvList(versions ...string) []v1alpha1.ModulePackageVersion {
 	}
 
 	return mpvs
+}
+
+func (s *UpdaterSuite) TestUpdateMetrics() {
+	module := installedModule("v1.0.0")
+	module.Status.Enabled = ptr.To(true)
+	versions := mpvList("v1.1.0", "v1.2.0", "v2.0.0")
+	versions[2].Status.PackageMetadata = &v1alpha1.ModulePackageVersionStatusMetadata{
+		Compatibility: &v1alpha1.PackageVersionCompatibilityRules{Upgrade: &v1alpha1.PackageVersionUpgradeRule{From: "1.2.x"}},
+	}
+	cli := s.client(module, channels(repositoryName, "stable", "v2.2.0"), versions...)
+	storage := metricsstorage.NewMetricStorage(metricsstorage.WithNewRegistry())
+	s.Require().NoError(metrics.RegisterDeckhouseControllerMetrics(storage))
+	updater := update.NewUpdater(cli, storage.Grouped())
+	ctx := context.Background()
+	s.Require().NoError(cli.Get(ctx, client.ObjectKey{Name: moduleName}, module))
+	s.Require().NoError(updater.Update(ctx, module, v1alpha2.UpdateModeManual, "Stable"))
+	read := func() map[string]float64 {
+		families, err := storage.Gather()
+		s.Require().NoError(err)
+		values := map[string]float64{}
+		for _, family := range families {
+			for _, sample := range family.Metric {
+				for _, label := range sample.Label {
+					if (label.GetName() == metrics.LabelModule || label.GetName() == metrics.LabelPackage) && label.GetValue() == moduleName {
+						values[family.GetName()] = sample.GetGauge().GetValue()
+					}
+				}
+			}
+		}
+		return values
+	}
+	expected := map[string]float64{
+		metrics.PackageManualUpdateDepth: 3, metrics.PackageUpdateMajorGap: 1, metrics.D8ModuleUpdateChannelUnreachable: 1,
+	}
+	s.Equal(expected, read())
+	s.Require().NoError(updater.Update(ctx, module, v1alpha2.UpdateModeAutoPatch, "Stable"))
+	s.Equal(expected, read())
+	s.Require().NoError(updater.Update(ctx, module, v1alpha2.UpdateModeAuto, "Stable"))
+	expected[metrics.PackageManualUpdateDepth] = 0
+	s.Equal(expected, read())
+	updater.Clear(moduleName)
+	s.Empty(read())
 }

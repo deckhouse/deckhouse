@@ -35,6 +35,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/app"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/metrics"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/apps"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/disk"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/model"
@@ -47,6 +49,7 @@ import (
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/packages/application/status"
 	appupdate "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/packages/application/update"
 	"github.com/deckhouse/deckhouse/pkg/log"
+	metricsstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
 )
 
 const (
@@ -69,16 +72,18 @@ func RegisterController(
 	manager packageManager,
 	moduleManager moduleManager,
 	deckhouseSettings deckhouseSettings,
+	ms metricsstorage.Storage,
 	logger *log.Logger,
 ) error {
 	r := &reconciler{
+		gauges:            ms.Grouped(),
 		init:              synced,
 		client:            runtime.GetClient(),
 		manager:           manager,
 		moduleManager:     moduleManager,
 		deckhouseSettings: deckhouseSettings,
-		status:            status.NewService(runtime.GetClient(), manager, logger),
-		updater:           appupdate.NewUpdater(runtime.GetClient()),
+		status:            status.NewService(runtime.GetClient(), manager, ms.Grouped(), logger),
+		updater:           appupdate.NewUpdater(runtime.GetClient(), ms.Grouped()),
 		logger:            logger.Named(controllerName),
 	}
 
@@ -114,6 +119,7 @@ func RegisterController(
 
 // reconciler reconciles Application objects.
 type reconciler struct {
+	gauges            metrics.PackageGauges
 	init              *sync.WaitGroup
 	client            client.Client
 	manager           packageManager
@@ -208,6 +214,9 @@ func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	app := new(v1alpha1.Application)
 	if err := r.client.Get(ctx, req.NamespacedName, app); err != nil {
 		if apierrors.IsNotFound(err) {
+			name := apps.BuildName(req.Namespace, req.Name)
+			r.gauges.ExpireGroupMetrics(metrics.PackageUpdateGroup(name))
+			r.manager.GetAppStatusQueue().Add(name)
 			logger.Debug("application not found")
 			return ctrl.Result{}, nil
 		}
@@ -219,7 +228,10 @@ func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 
 	// handle delete event
 	if !app.DeletionTimestamp.IsZero() {
+		name := apps.BuildName(app.Namespace, app.Name)
+		r.gauges.ExpireGroupMetrics(metrics.PackageUpdateGroup(name))
 		res, err := r.handleDelete(ctx, app)
+		r.manager.GetAppStatusQueue().Add(name)
 		if err != nil {
 			logger.Warn("failed to delete application", log.Err(err))
 			return ctrl.Result{}, fmt.Errorf("delete: %w", err)

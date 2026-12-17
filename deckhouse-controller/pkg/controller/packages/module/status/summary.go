@@ -148,6 +148,11 @@ var summaryTable = map[phase]map[string]advice{
 			"Check the required module's state and version. The scheduler will retry automatically.",
 		},
 
+		model.ReasonImageDownloadInterrupted: {
+			stateFailed,
+			"Installation failed while downloading the module image layers",
+			"Check registry connectivity. Deckhouse will retry the download.",
+		},
 		model.ReasonAttachFailed: {
 			stateFailed,
 			"Installation failed: module package could not be downloaded or mounted",
@@ -191,6 +196,11 @@ var summaryTable = map[phase]map[string]advice{
 	// run do not (Failed). A scheduler reason outside this table is a blocked
 	// update too (advise).
 	phaseUpdate: {
+		model.ReasonWaitingNotification: {
+			stateUpdating,
+			"The previous version is running while the update waits for notification",
+			"The update starts after the notification is sent and the minimum notification period has elapsed. If delivery fails, check the webhook in the deckhouse module's update.notification settings.",
+		},
 		model.ReasonWaitingWindow: {
 			stateUpdating,
 			"Update is waiting for the update window; previous version is still running",
@@ -210,6 +220,11 @@ var summaryTable = map[phase]map[string]advice{
 			stateUpdating,
 			"Update is blocked: the new version's dependencies would form a cycle; previous version is still running",
 			"Remove the circular dependency between the modules listed in the condition message. The update will continue automatically.",
+		},
+		model.ReasonImageDownloadInterrupted: {
+			stateUpdating,
+			"Update is stalled while downloading the new image layers; previous version is still running",
+			"Check registry connectivity. Deckhouse will retry the download.",
 		},
 		model.ReasonAttachFailed: {
 			stateUpdating,

@@ -274,7 +274,9 @@ func (e *Engine) Report(name string) (model.Report, bool) {
 			return model.Report{}, false
 		}
 
-		return e.global.Report(), true
+		report := e.global.Report()
+		report.Kind = model.KindGlobal
+		return report, true
 	}
 
 	ent, ok := e.packages[name]
@@ -282,7 +284,9 @@ func (e *Engine) Report(name string) (model.Report, bool) {
 		return model.Report{}, false
 	}
 
-	return ent.reconciler.Report(), true
+	report := ent.reconciler.Report()
+	report.Kind = ent.kind
+	return report, true
 }
 
 // Activated returns the revision name's Current runs, for the admission webhooks and the debug

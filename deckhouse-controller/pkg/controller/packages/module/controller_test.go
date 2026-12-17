@@ -58,6 +58,7 @@ import (
 	"github.com/deckhouse/deckhouse/go_lib/dependency"
 	"github.com/deckhouse/deckhouse/go_lib/project"
 	"github.com/deckhouse/deckhouse/pkg/log"
+	metricsstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
 	"github.com/deckhouse/deckhouse/testing/controller/reconcilertest"
 )
 
@@ -144,7 +145,7 @@ func registerController(
 	dc := dependency.NewMockedContainer()
 	mgr := &managerStub{scheme: testScheme(t), client: cl}
 	settings := helpers.NewDeckhouseSettingsContainer(helpers.DefaultDeckhouseSettings(), nil)
-	require.NoError(t, module.RegisterController(init, mgr, manager, dc, settings, log.NewNop()))
+	require.NoError(t, module.RegisterController(init, mgr, manager, dc, settings, metricsstorage.NewMetricStorage(metricsstorage.WithNewRegistry()), log.NewNop()))
 
 	require.Len(t, mgr.runnables, 2, "the controller and the status runnable must be registered")
 
@@ -860,6 +861,8 @@ func newPackageManagerStub(t *testing.T) *packageManagerStub {
 		removalDone: true,
 	}
 }
+
+func (*packageManagerStub) ModuleSettingsMetadata(string, string) (int, bool) { return 0, false }
 
 func (s *packageManagerStub) ApplyModule(mod engine.Module) {
 	s.updated = append(s.updated, mod)

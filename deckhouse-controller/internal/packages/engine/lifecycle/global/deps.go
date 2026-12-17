@@ -64,7 +64,7 @@ type publisher interface {
 // hookLanes starts the global hooks in their lanes (hooklane.Router.Start). The global hooks live
 // as long as Global: the stop Start returns is called when Global exits.
 type hookLanes interface {
-	Start(ctx, parent context.Context, pkg hooklane.Object, changed func()) (func(), error)
+	Start(ctx, parent context.Context, kind model.Kind, pkg hooklane.Object, changed func()) (func(), error)
 }
 
 // crdService applies the CRDs shipped in a module's image (internal/crd.Service).

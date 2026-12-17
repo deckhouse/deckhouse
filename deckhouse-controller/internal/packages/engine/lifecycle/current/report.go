@@ -34,6 +34,7 @@ func (r *Reconciler) reportSuccess(kind operation.Kind, steps []operation.Step, 
 
 	r.reporter.UpdateCurrent(func(cr *model.CurrentReport) {
 		*cr = operationConditions(*cr, r.state.version, steps, nil, model.Condition{})
+		cr.DeleteFailed = false
 		cr.Installed = installed
 
 		if cp != nil && r.hasRun(cr) {
@@ -60,6 +61,7 @@ func (r *Reconciler) reportApplying() {
 	r.reporter.UpdateCurrent(func(cr *model.CurrentReport) {
 		if cr.Version != r.state.version {
 			cr.HooksProcessed = model.Condition{}
+			cr.DeleteFailed = false
 		}
 
 		cr.Version = r.state.version
@@ -88,6 +90,7 @@ func (r *Reconciler) reportFailure(res operation.Result, steps []operation.Step)
 
 	r.reporter.UpdateCurrent(func(cr *model.CurrentReport) {
 		*cr = operationConditions(*cr, r.state.version, steps, res.Failed, failure)
+		cr.DeleteFailed = res.Kind == operation.Uninstall || res.Kind == operation.Disable
 	})
 }
 

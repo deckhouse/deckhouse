@@ -31,11 +31,13 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/metrics"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/enginetest"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/model"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/observed"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1beta1"
 	"github.com/deckhouse/deckhouse/pkg/log"
+	metricsstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
 )
 
 // liveSource is a source whose Report the test changes while the service runs.
@@ -137,7 +139,7 @@ func startService(t *testing.T, cl client.Client, src source) workqueue.TypedRat
 	queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
 	t.Cleanup(queue.ShutDown)
 
-	NewService(cl, src, log.NewNop()).Start(context.Background(), queue)
+	NewService(cl, src, metricsstorage.NewMetricStorage(metricsstorage.WithNewRegistry()).Grouped(), log.NewNop()).Start(context.Background(), queue)
 
 	return queue
 }
@@ -178,10 +180,33 @@ func TestServiceRetriesAFailedPatch(t *testing.T) {
 // patched again.
 func TestServiceSkipsAnUnchangedStatus(t *testing.T) {
 	cl := newStatusClient(t, false)
-	svc := NewService(cl, &liveSource{report: running(v1)}, log.NewNop())
-
-	require.NoError(t, svc.handleEvent(context.Background(), moduleName))
-	require.NoError(t, svc.handleEvent(context.Background(), moduleName))
+	storage := metricsstorage.NewMetricStorage(metricsstorage.WithNewRegistry())
+	require.NoError(t, metrics.RegisterDeckhouseControllerMetrics(storage))
+	svc := NewService(cl, &liveSource{report: running(v1)}, storage.Grouped(), log.NewNop())
+	ctx := t.Context()
+	require.NoError(t, svc.handleEvent(ctx, moduleName))
+	storage.Grouped().ExpireGroupMetrics(metrics.PackageStateGroup(moduleName))
+	require.NoError(t, svc.handleEvent(ctx, moduleName))
+	families, err := storage.Gather()
+	require.NoError(t, err)
+	labels := map[string]string{}
+	for _, family := range families {
+		if family.GetName() == metrics.PackageRunFailed {
+			require.Len(t, family.Metric, 1)
+			for _, label := range family.Metric[0].Label {
+				labels[label.GetName()] = label.GetValue()
+			}
+		}
+	}
+	require.Equal(t, map[string]string{"kind": "Module", "package": moduleName, "package_namespace": ""}, labels)
+	require.NoError(t, cl.Delete(ctx, cl.module(t)))
+	require.NoError(t, svc.handleEvent(ctx, moduleName))
+	families, err = storage.Gather()
+	require.NoError(t, err)
+	for _, family := range families {
+		require.NotEqual(t, metrics.PackageRunFailed, family.GetName())
+		require.NotEqual(t, metrics.PackageDeleteFailed, family.GetName())
+	}
 
 	cl.mu.Lock()
 	defer cl.mu.Unlock()
@@ -309,4 +334,53 @@ func waitCollected(k *enginetest.Kit, desc string, pred func(model.Report) bool)
 func ptrFalse() *bool {
 	f := false
 	return &f
+}
+
+// TestModuleMetricTransitions checks that a new report replaces stale failures on the same Module.
+func TestModuleMetricTransitions(t *testing.T) {
+	cl := newStatusClient(t, false)
+	storage := metricsstorage.NewMetricStorage(metricsstorage.WithNewRegistry())
+	require.NoError(t, metrics.RegisterDeckhouseControllerMetrics(storage))
+	src := &fakeSource{report: running(v1), known: true, obs: ready}
+	svc := NewService(cl, src, storage.Grouped(), log.NewNop())
+	check := func(metric string, want float64) {
+		t.Helper()
+		require.NoError(t, svc.handleEvent(t.Context(), moduleName))
+		families, err := storage.Gather()
+		require.NoError(t, err)
+		for _, family := range families {
+			if family.GetName() != metric {
+				continue
+			}
+			require.Len(t, family.Metric, 1)
+			sample := family.Metric[0]
+			labels := map[string]string{}
+			for _, label := range sample.Label {
+				labels[label.GetName()] = label.GetValue()
+			}
+			require.Equal(t, map[string]string{"kind": "Module", "package": moduleName, "package_namespace": ""}, labels)
+			assert.Equal(t, want, sample.GetGauge().GetValue(), metric)
+			return
+		}
+		t.Fatal("missing gauge", metric)
+	}
+
+	check(metrics.PackageDownloadInterrupted, 0)
+	waiting := model.CandidateReport{Version: v2, Blocked: model.ReasonWaitingNotification}
+	src.report.Candidate = model.CandidateReport{Version: v2, Step: "attach", Reason: model.ReasonImageDownloadInterrupted}
+	check(metrics.PackageDownloadInterrupted, 1)
+	src.report.Candidate = waiting
+	check(metrics.PackageDownloadInterrupted, 0)
+	src.report.Candidate = model.CandidateReport{Version: v2, Blocked: model.ReasonRequirementsNotMet, Reason: "KubernetesRequirementsUnmet"}
+	check(metrics.PackageUpdateRequirementsUnmet, 1)
+	src.report.Candidate = waiting
+	check(metrics.PackageUpdateRequirementsUnmet, 0)
+
+	src.report = running(v1)
+	src.report.Current.Maintenance = "NoResourceReconciliation"
+	check(metrics.PackageMaintenanceMode, 1)
+	src.obs.HookFailure = &observed.HookFailure{Hook: "h", Reason: observed.HookReasonSync, Message: "boom"}
+	check(metrics.PackageMaintenanceMode, 1)
+	src.report.Current.Maintenance = ""
+	check(metrics.PackageMaintenanceMode, 0)
 }

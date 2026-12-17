@@ -43,7 +43,7 @@ const (
 	ConditionInstalled = "Installed"
 
 	// ConditionUpdateInstalled reflects installing a new version over a
-	// running module: False while the update is blocked (WaitingWindow, the
+	// running module: False while the update is blocked (WaitingNotification, WaitingWindow, the
 	// scheduler's requirements reason, SettingsInvalid), its preparation failed
 	// (AttachFailed, LoadFromFilesystemFailed), it is being applied
 	// (ApplyingManifests) or the new version's first run failed

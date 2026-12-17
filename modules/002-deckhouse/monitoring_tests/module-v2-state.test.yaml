@@ -1,0 +1,48 @@
+rule_files:
+  - alerting.yaml
+evaluation_interval: 30s
+
+tests:
+  - name: Module v2 state alerts respect the grace periods and resolve
+    interval: 30s
+    input_series:
+      - series: 'd8_package_maintenance_mode{kind="Module", package="echo"}'
+        values: '1x6 0'
+      - series: 'd8_package_maintenance_mode{kind="Application", package="ns.app", package_namespace="ns"}'
+        values: '1x6 0'
+      - series: 'd8_module_allowed_to_disable{module="echo"}'
+        values: '1x6 0'
+      - series: 'd8_module_settings_version_obsolete{module="echo"}'
+        values: '1x6 0'
+      - series: 'd8_module_deprecated{module="echo"}'
+        values: '1x6 0'
+      - series: 'd8_package_settings_invalid{kind="Module", package="echo"}'
+        values: '1x6 0'
+      - series: 'd8_package_settings_invalid{kind="Application", package="ns.app", package_namespace="ns"}'
+        values: '1x6 0'
+    promql_expr_test:
+      - eval_time: 2m30s
+        expr: count by (alertname, severity_level) (ALERTS{alertstate="firing"})
+        exp_samples:
+          - labels: '{alertname="D8ModuleIsInMaintenanceMode", severity_level="6"}'
+            value: 1
+          - labels: '{alertname="D8ModuleSettingsVersionIsObsolete", severity_level="4"}'
+            value: 1
+          - labels: '{alertname="D8ModuleIsDeprecated", severity_level="9"}'
+            value: 1
+      - eval_time: 3m
+        expr: count by (alertname, severity_level) (ALERTS{alertstate="firing"})
+        exp_samples:
+          - labels: '{alertname="D8ModuleIsInMaintenanceMode", severity_level="6"}'
+            value: 1
+          - labels: '{alertname="D8ModuleDisableApprovalGranted", severity_level="4"}'
+            value: 1
+          - labels: '{alertname="D8ModuleSettingsVersionIsObsolete", severity_level="4"}'
+            value: 1
+          - labels: '{alertname="D8ModuleIsDeprecated", severity_level="9"}'
+            value: 1
+          - labels: '{alertname="D8ModuleHasInvalidSettings", severity_level="5"}'
+            value: 1
+      - eval_time: 3m30s
+        expr: count by (alertname, severity_level) (ALERTS{alertstate="firing"})
+        exp_samples: []

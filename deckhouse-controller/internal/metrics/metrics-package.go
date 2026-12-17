@@ -16,6 +16,7 @@ package metrics
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	metricsstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
@@ -51,9 +52,32 @@ const (
 // GlobalPackage is the package label of Global's hooks.
 const GlobalPackage = "global"
 
+// PackageLabels keeps the full engine key and exposes the namespace for application queries.
+func PackageLabels(kind, name string) map[string]string {
+	var namespace string
+	if kind == "Application" {
+		namespace, _, _ = strings.Cut(name, ".")
+	}
+	return map[string]string{LabelPackage: name, LabelKind: kind, LabelPackageNamespace: namespace}
+}
+
+// Separate group keys let each publisher expire its own series even when a
+// module and a repository have the same name. The keys are not exported labels.
+// PackageStateGroup owns the conditions of a single package.
+func PackageStateGroup(name string) string { return "package-state/" + name }
+
+// ModuleStateGroup owns the metrics derived from module metadata.
+func ModuleStateGroup(name string) string { return "module-state/" + name }
+
+// PackageUpdateGroup owns the metrics of an update plan.
+func PackageUpdateGroup(name string) string { return "package-update/" + name }
+
+// RepositoryGroup owns the metrics of a repository scan.
+func RepositoryGroup(name string) string { return "repository/" + name }
+
 // Gauges grouped by package, so a removed package drops them all.
 var (
-	hooklaneMetrics     = []string{HooklaneLength, HooklaneState}
+	hooklaneMetrics     = []string{HooklaneLength, HooklaneState, PackageQueueHeadAge}
 	packageGroupMetrics = append([]string{HookLastRunSeconds, PackageRunLastSeconds, PackageStartupLastSeconds}, hooklaneMetrics...)
 )
 
@@ -61,6 +85,7 @@ var (
 type PackageGauges interface {
 	GaugeSet(group, metric string, value float64, labels map[string]string)
 	ExpireGroupMetricByName(group, name string)
+	ExpireGroupMetrics(group string)
 }
 
 // SetHookLastRun records the duration of a hook's last run; Global's hooks use GlobalPackage.
@@ -111,6 +136,7 @@ func ExpirePackage(g PackageGauges, pkg string) {
 
 // registerPackageMetrics registers the gauges of the package runtime with their help.
 func registerPackageMetrics(metricStorage metricsstorage.Storage) error {
+	packageLabels := []string{LabelPackage, LabelKind, LabelPackageNamespace}
 	gauges := []struct {
 		name   string
 		labels []string
@@ -120,6 +146,22 @@ func registerPackageMetrics(metricStorage metricsstorage.Storage) error {
 		{PackageRunLastSeconds, []string{LabelPackage, LabelPhase}, "Duration of the last successful phase (before_helm, helm, after_helm) of a package's run in seconds"},
 		{PackageStartupLastSeconds, []string{LabelPackage, LabelPhase}, "Duration of the last successful phase (init_hooks, on_startup) of a package's startup in seconds"},
 		{ConvergenceLastSeconds, nil, "Duration of the last convergence in seconds, a startup one included"},
+		{PackageReadinessProbeFailed, packageLabels, "Whether the installed package readiness probe reports failure"},
+		{PackageWorkloadsDegraded, packageLabels, "Whether the workload monitor reports the enabled package degraded"},
+		{PackageSettingsApplyPending, packageLabels, "Whether accepted package settings are waiting to be applied"},
+		{PackageMaintenanceMode, packageLabels, "Whether resource reconciliation is suspended for the installed package"},
+		{PackageSettingsInvalid, packageLabels, "Whether invalid settings block package installation, update or configuration"},
+		{PackageRunFailed, packageLabels, "Whether loading the package, running hooks or applying manifests failed"},
+		{PackageDeleteFailed, packageLabels, "Whether the package release could not be removed"},
+		{PackageDownloadInterrupted, packageLabels, "Whether downloading the package candidate image layers failed"},
+		{PackageManualUpdateDepth, packageLabels, "Number of reachable update steps awaiting manual approval"},
+		{PackageUpdateMajorGap, packageLabels, "Major versions between the installed and newest reachable package version"},
+		{PackageUpdateRequirementsUnmet, packageLabels, "Whether requirements block installation of the package candidate"},
+		{PackageQueueHeadAge, append(packageLabels, LabelLane, LabelCritical), "Time in seconds the same package hook queue head has been executing or retrying"},
+		{PackageUpdateNotificationFailed, append(packageLabels, LabelVersion), "Whether the last attempt to send the pending package update notification failed"},
+		{PackageRepositoryScanReferenceTimestamp, []string{LabelRepository, LabelScope}, "Unix timestamp of the last scan or repository creation before the first scan"},
+		{PackageRepositoryScanInterval, []string{LabelRepository, LabelScope}, "Effective interval between automatic repository scans in seconds"},
+		{PackageRepositoryScanFailed, []string{LabelRepository, LabelScope}, "Whether the latest package repository scan failed"},
 		{HooklaneLength, []string{LabelPackage, LabelLane}, "Number of items in a hook lane, the one in flight included"},
 		{HooklaneState, []string{LabelPackage, LabelLane, LabelState}, "State of a hook lane: 1 for the state it is in, 0 for the others"},
 	}

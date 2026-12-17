@@ -56,6 +56,7 @@ type item struct {
 	// allowFailure: a failure is logged and counted in the lane's stats, and the item leaves the
 	// lane as if it had succeeded.
 	allowFailure bool
+	firstRun     time.Time // First execution, preserved across retries and rate limiting.
 	delivered    time.Time
 	seq          uint64 // seq is the lane's number of the item.
 

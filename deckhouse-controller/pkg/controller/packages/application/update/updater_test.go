@@ -26,11 +26,13 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/metrics"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha2"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/packages/application/status"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/packages/application/update"
 	"github.com/deckhouse/deckhouse/go_lib/project"
+	metricsstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
 )
 
 // UpdaterSuite covers what the updater reads and writes; the plan rules are covered in updateplan.
@@ -200,6 +202,24 @@ func (s *UpdaterSuite) TestUpdateShowsWholePlanOnAutoPatch() {
 	cli := s.client(app, apvList("v1.2.4", "v1.3.0")...)
 
 	s.update(cli, app)
+
+	// A restart must restore the metrics even when the plan has not changed.
+	storage := metricsstorage.NewMetricStorage(metricsstorage.WithNewRegistry())
+	s.Require().NoError(metrics.RegisterDeckhouseControllerMetrics(storage))
+	s.Require().NoError(update.NewUpdater(cli, storage.Grouped()).Update(s.T().Context(), s.get(cli, app)))
+	families, err := storage.Gather()
+	s.Require().NoError(err)
+	labels := map[string]string{}
+	for _, family := range families {
+		if family.GetName() == metrics.PackageManualUpdateDepth {
+			s.Require().Len(family.Metric, 1)
+			s.Equal(1.0, family.Metric[0].GetGauge().GetValue())
+			for _, label := range family.Metric[0].Label {
+				labels[label.GetName()] = label.GetValue()
+			}
+		}
+	}
+	s.Equal(map[string]string{"kind": "Application", "package": app.Namespace + "." + app.Name, "package_namespace": app.Namespace}, labels)
 
 	// The automatic update stays within v1.2, the plan goes on to the next minor.
 	s.Equal(&v1alpha1.ApplicationStatusUpdate{Plan: []string{"v1.3.0"}, AutomaticVersion: "v1.2.4"},
@@ -425,7 +445,7 @@ func (s *UpdaterSuite) client(app *v1alpha1.Application, apvs ...v1alpha1.Applic
 
 // update runs Update on the application as stored in the client.
 func (s *UpdaterSuite) update(cli client.Client, app *v1alpha1.Application) {
-	s.Require().NoError(update.NewUpdater(cli).Update(context.Background(), s.get(cli, app)))
+	s.Require().NoError(update.NewUpdater(cli, metricsstorage.NewMetricStorage(metricsstorage.WithNewRegistry()).Grouped()).Update(context.Background(), s.get(cli, app)))
 }
 
 // get reads the application back from the client.

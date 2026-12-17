@@ -216,14 +216,14 @@ func buildUpdateFacts(rep model.Report, activated bool, f *facts) {
 		} else {
 			f.requirements = falseSignal(reason, u.Message)
 		}
-	case u.Blocked == model.ReasonWaitingWindow:
-		f.updateGate = falseSignal(model.ReasonWaitingWindow, u.Message)
+	case u.Blocked == model.ReasonWaitingWindow || u.Blocked == model.ReasonWaitingNotification:
+		f.updateGate = falseSignal(u.Blocked, u.Message)
 	case u.Blocked == model.ReasonSettingsInvalid:
 		f.configured = falseSignal(model.ReasonSettingsInvalid, u.Message)
 		f.candidateConfigured = f.configured
 		f.settingsChanged = false
 	case u.Step == "attach":
-		f.readyOnFilesystem = falseSignal(model.ReasonAttachFailed, u.Message)
+		f.readyOnFilesystem = falseSignal(orDefault(u.Reason, model.ReasonAttachFailed), u.Message)
 	case u.Step == "load":
 		f.loaded = falseSignal(model.ReasonLoadFromFilesystemFailed, u.Message)
 	}

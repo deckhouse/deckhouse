@@ -33,6 +33,7 @@ import (
 	ctrlmanager "sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/metrics"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/model"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/schedule"
@@ -46,6 +47,7 @@ import (
 	modupdate "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/packages/module/update"
 	"github.com/deckhouse/deckhouse/go_lib/dependency"
 	"github.com/deckhouse/deckhouse/pkg/log"
+	metricsstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
 )
 
 const (
@@ -78,15 +80,17 @@ func RegisterController(
 	manager packageManager,
 	dc dependency.Container,
 	deckhouseSettings deckhouseSettings,
+	ms metricsstorage.Storage,
 	logger *log.Logger,
 ) error {
 	r := &reconciler{
 		init:              sync,
+		gauges:            ms.Grouped(),
 		client:            runtime.GetClient(),
 		manager:           manager,
 		registry:          registry.NewService(dc, logger),
-		status:            status.NewService(runtime.GetClient(), manager, logger),
-		updater:           modupdate.NewUpdater(runtime.GetClient()),
+		status:            status.NewService(runtime.GetClient(), manager, ms.Grouped(), logger),
+		updater:           modupdate.NewUpdater(runtime.GetClient(), ms.Grouped()),
 		deckhouseSettings: deckhouseSettings,
 		logger:            logger.Named(controllerName),
 	}
@@ -125,6 +129,7 @@ func RegisterController(
 
 // reconciler reconciles Module objects.
 type reconciler struct {
+	gauges            metrics.PackageGauges
 	init              *sync.WaitGroup
 	client            client.Client
 	manager           packageManager
@@ -137,6 +142,7 @@ type reconciler struct {
 
 // packageManager hands modules and Global's settings to the package engine (engine.Engine).
 type packageManager interface {
+	ModuleSettingsMetadata(name, version string) (int, bool)
 	ApplyModule(module engine.Module)
 	ApplyGlobal(settings addonutils.Values, settingsVersion int)
 	// RemoveModule removes the module and reports whether the removal has finished; true at once
@@ -157,6 +163,10 @@ func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	module := new(v1beta1.Module)
 	if err := r.client.Get(ctx, client.ObjectKey{Name: req.Name}, module); err != nil {
 		if apierrors.IsNotFound(err) {
+			r.gauges.ExpireGroupMetricByName(req.Name, metrics.D8ModuleDevTagResolutionFailed)
+			r.gauges.ExpireGroupMetrics(metrics.ModuleStateGroup(req.Name))
+			r.manager.GetModuleStatusQueue().Add(req.Name)
+			r.updater.Clear(req.Name)
 			r.logger.Warn("module not found", slog.String("name", req.Name))
 			return ctrl.Result{}, nil
 		}
@@ -165,9 +175,19 @@ func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{RequeueAfter: 1 * time.Second}, nil
 	}
 
+	if !module.DeletionTimestamp.IsZero() || !isReleased(module) {
+		r.updater.Clear(module.Name)
+	}
+
+	if !isDev(module) || !module.DeletionTimestamp.IsZero() {
+		r.gauges.ExpireGroupMetricByName(module.Name, metrics.D8ModuleDevTagResolutionFailed)
+	}
+
 	// handle delete event
 	if !module.DeletionTimestamp.IsZero() {
+		r.gauges.ExpireGroupMetrics(metrics.ModuleStateGroup(module.Name))
 		res, err := r.handleDelete(ctx, module)
+		r.manager.GetModuleStatusQueue().Add(module.Name)
 		if err != nil {
 			return ctrl.Result{}, fmt.Errorf("delete: %w", err)
 		}
@@ -175,9 +195,14 @@ func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return res, nil
 	}
 
-	// handle create/update events
-	if err := r.handleCreateOrUpdate(ctx, module); err != nil {
-		r.logger.Warn("failed to handle module", slog.String("name", req.Name), log.Err(err))
+	// Updating the plan can change the target version. Publish its status even if resolution failed.
+	handleErr := r.handleCreateOrUpdate(ctx, module)
+	if err := r.publishStateMetrics(ctx, module); err != nil {
+		return ctrl.Result{}, fmt.Errorf("publish module state metrics: %w", err)
+	}
+
+	if handleErr != nil {
+		r.logger.Warn("failed to handle module", slog.String("name", req.Name), log.Err(handleErr))
 
 		return ctrl.Result{RequeueAfter: defaultRequeueAfter}, nil
 	}
@@ -356,9 +381,11 @@ func (r *reconciler) resolveDevDigest(ctx context.Context, module *v1beta1.Modul
 
 	digest, err := r.registry.GetImageDigest(ctx, remote, module.Name, tag)
 	if err == nil {
+		r.gauges.ExpireGroupMetricByName(module.Name, metrics.D8ModuleDevTagResolutionFailed)
 		return digest, nil
 	}
 
+	r.gauges.GaugeSet(module.Name, metrics.D8ModuleDevTagResolutionFailed, 1, map[string]string{metrics.LabelModule: module.Name})
 	pinned := module.Annotations[v1alpha1.PackageAnnotationDevDigest]
 	if pinned == "" {
 		r.logger.Error("resolve the dev tag", slog.String("name", module.Name), slog.String("tag", tag), log.Err(err))
@@ -451,17 +478,7 @@ func (r *reconciler) handleGlobal(ctx context.Context, module, original *v1beta1
 func (r *reconciler) resolvePackage(ctx context.Context, module *v1beta1.Module, version string) (*v1alpha1.ModulePackage, *v1alpha1.ModulePackageVersion, error) {
 	logger := r.logger.With(slog.String("name", module.Name))
 
-	mp := new(v1alpha1.ModulePackage)
-	if err := r.client.Get(ctx, client.ObjectKey{Name: module.Name}, mp); err != nil {
-		logger.Debug("module package not found", slog.String("package", module.Name), log.Err(err))
-
-		return nil, nil, fmt.Errorf("get module package '%s': %w", module.Name, err)
-	}
-
-	versionName := fmt.Sprintf("%s-%s", module.Spec.PackageRepositoryName, module.Name)
-	if !module.IsEmbedded() {
-		versionName = fmt.Sprintf("%s-%s", versionName, version)
-	}
+	versionName := packageVersionName(module, version)
 
 	mpv := new(v1alpha1.ModulePackageVersion)
 	if err := r.client.Get(ctx, client.ObjectKey{Name: versionName}, mpv); err != nil {
@@ -472,6 +489,13 @@ func (r *reconciler) resolvePackage(ctx context.Context, module *v1beta1.Module,
 	if mpv.IsDraft() {
 		logger.Debug("module package version is in draft", slog.String("mpv", versionName))
 		return nil, nil, fmt.Errorf("module package version '%s' is draft", versionName)
+	}
+
+	mp := new(v1alpha1.ModulePackage)
+	if err := r.client.Get(ctx, client.ObjectKey{Name: module.Name}, mp); err != nil {
+		logger.Debug("module package not found", slog.String("package", module.Name), log.Err(err))
+
+		return nil, nil, fmt.Errorf("get module package '%s': %w", module.Name, err)
 	}
 
 	return mp, mpv, nil
@@ -665,4 +689,13 @@ func (r *reconciler) detachVersion(ctx context.Context, name string) error {
 	}
 
 	return nil
+}
+
+func packageVersionName(module *v1beta1.Module, version string) string {
+	versionName := fmt.Sprintf("%s-%s", module.Spec.PackageRepositoryName, module.Name)
+	if !module.IsEmbedded() {
+		versionName = fmt.Sprintf("%s-%s", versionName, version)
+	}
+
+	return versionName
 }

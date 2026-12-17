@@ -179,7 +179,7 @@ func Build(ctx context.Context, client *klient.Client, ms metricsstorage.Storage
 		return nil, fmt.Errorf("register module package version controller: %w", err)
 	}
 
-	err = module.RegisterController(synced, runtime, pkgengine, dc, deckhouseSettings, logger)
+	err = module.RegisterController(synced, runtime, pkgengine, dc, deckhouseSettings, ms, logger)
 	if err != nil {
 		return nil, fmt.Errorf("register module controller: %w", err)
 	}
@@ -189,12 +189,12 @@ func Build(ctx context.Context, client *klient.Client, ms metricsstorage.Storage
 		return nil, fmt.Errorf("register module config controller: %w", err)
 	}
 
-	err = application.RegisterController(synced, runtime, pkgengine, nil, deckhouseSettings, logger)
+	err = application.RegisterController(synced, runtime, pkgengine, nil, deckhouseSettings, ms, logger)
 	if err != nil {
 		return nil, fmt.Errorf("register application controller: %w", err)
 	}
 
-	err = packagerepository.RegisterController(runtime, dc, logger)
+	err = packagerepository.RegisterController(runtime, dc, ms.Grouped(), logger)
 	if err != nil {
 		return nil, fmt.Errorf("register package repository controller: %w", err)
 	}

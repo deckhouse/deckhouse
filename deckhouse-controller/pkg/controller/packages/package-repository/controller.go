@@ -27,13 +27,17 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
-	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/source"
 
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/metrics"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1beta1"
 	"github.com/deckhouse/deckhouse/go_lib/dependency"
@@ -58,9 +62,11 @@ type reconciler struct {
 	logger *log.Logger
 }
 
+// RegisterController watches repositories and optionally exports scan metrics for Module v2.
 func RegisterController(
 	runtimeManager manager.Manager,
 	dc dependency.Container,
+	gauges metrics.PackageGauges,
 	logger *log.Logger,
 ) error {
 	r := &reconciler{
@@ -71,10 +77,33 @@ func RegisterController(
 
 	return ctrl.NewControllerManagedBy(runtimeManager).
 		Named(controllerName).
-		For(&v1alpha1.PackageRepository{}).
-		WithEventFilter(predicate.GenerationChangedPredicate{}).
+		WatchesRawSource(source.Kind(runtimeManager.GetCache(), &v1alpha1.PackageRepository{}, repositoryEvents(gauges))).
 		WithOptions(controller.Options{MaxConcurrentReconciles: maxConcurrentReconciles}).
 		Complete(r)
+}
+
+// repositoryEvents updates scan metrics on status changes without scheduling another scan.
+func repositoryEvents(g metrics.PackageGauges) handler.TypedEventHandler[*v1alpha1.PackageRepository, ctrl.Request] {
+	enqueue := &handler.TypedEnqueueRequestForObject[*v1alpha1.PackageRepository]{}
+	return handler.TypedFuncs[*v1alpha1.PackageRepository, ctrl.Request]{
+		CreateFunc: func(ctx context.Context, e event.TypedCreateEvent[*v1alpha1.PackageRepository], q workqueue.TypedRateLimitingInterface[ctrl.Request]) {
+			publishScan(g, nil, e.Object)
+			enqueue.Create(ctx, e, q)
+		},
+		UpdateFunc: func(ctx context.Context, e event.TypedUpdateEvent[*v1alpha1.PackageRepository], q workqueue.TypedRateLimitingInterface[ctrl.Request]) {
+			publishScan(g, e.ObjectOld, e.ObjectNew)
+			if e.ObjectOld.Generation != e.ObjectNew.Generation {
+				enqueue.Update(ctx, e, q)
+			}
+		},
+		DeleteFunc: func(ctx context.Context, e event.TypedDeleteEvent[*v1alpha1.PackageRepository], q workqueue.TypedRateLimitingInterface[ctrl.Request]) {
+			if g != nil {
+				g.ExpireGroupMetrics(metrics.RepositoryGroup(e.Object.Name))
+			}
+			enqueue.Delete(ctx, e, q)
+		},
+		GenericFunc: enqueue.Generic,
+	}
 }
 
 func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -120,6 +149,14 @@ func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	return res, nil
 }
 
+// effectiveScanInterval is shared by the scan timer and the overdue alert.
+func effectiveScanInterval(repo *v1alpha1.PackageRepository) time.Duration {
+	if repo.Spec.ScanInterval == nil {
+		return defaultScanInterval
+	}
+	return max(minScanInterval, repo.Spec.ScanInterval.Duration)
+}
+
 func (r *reconciler) handleCreateOrUpdate(ctx context.Context, repo *v1alpha1.PackageRepository) (ctrl.Result, error) {
 	logger := r.logger.With(slog.String("name", repo.Name))
 
@@ -147,7 +184,7 @@ func (r *reconciler) handleCreateOrUpdate(ctx context.Context, repo *v1alpha1.Pa
 		}
 	}
 
-	scanInterval := max(repo.Spec.ScanInterval.Duration, minScanInterval)
+	scanInterval := effectiveScanInterval(repo)
 
 	// Check if there are any existing PackageRepositoryOperations for this repository
 	operations := new(v1alpha1.PackageRepositoryOperationList)

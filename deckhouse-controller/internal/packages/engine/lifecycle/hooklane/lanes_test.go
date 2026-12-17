@@ -31,6 +31,7 @@ import (
 	"github.com/stretchr/testify/suite"
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/hooklane"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/model"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/hooks"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/observed"
 	"github.com/deckhouse/deckhouse/pkg/log"
@@ -62,7 +63,7 @@ func (s *lanesSuite) start(ctx context.Context, o *object, changed func()) <-cha
 	done := make(chan started, 1)
 
 	go func() {
-		stop, err := s.router.Start(ctx, context.Background(), o, changed)
+		stop, err := s.router.Start(ctx, context.Background(), model.KindApplication, o, changed)
 		done <- started{stop: stop, err: err}
 	}()
 
@@ -314,6 +315,11 @@ func (s *lanesSuite) TestFailingHeadBlocksItsLaneAndIsRetried() {
 	mark := slices.Index(s.calls.list(), failed) + 1
 	mark += slices.Index(s.calls.list()[mark:], failed) + 1
 	s.Equal(10*time.Second, s.armedRetry(mark), "the delay doubles while the same head keeps failing")
+	for _, sample := range s.router.Samples() {
+		if sample.Lane == "a" {
+			s.Equal(5*time.Second, sample.HeadAge, "retrying must keep the original head age")
+		}
+	}
 
 	s.clock.Advance(10 * time.Second)
 
@@ -491,6 +497,39 @@ func (s *lanesSuite) TestDumpDuringARun() {
 
 // The samples show the lane the way the metrics publish it: the length counts the run in
 // flight with what waits.
+type criticalObject struct{ *object }
+
+func (*criticalObject) IsCritical() bool { return true }
+
+// TestSamplesIdentifyPackageKind keeps criticality independent of package identity.
+func (s *lanesSuite) TestSamplesIdentifyPackageKind() {
+	for _, tc := range []struct {
+		kind     model.Kind
+		name     string
+		critical bool
+		want     bool
+	}{
+		{model.KindApplication, "global", true, false},
+		{model.KindApplication, "echo", true, false},
+		{model.KindModule, "echo", false, false},
+		{model.KindModule, "echo", true, true},
+		{model.KindGlobal, "global", false, false},
+	} {
+		o := &object{name: tc.name, calls: s.calls, queues: []string{"main"}}
+		var pkg hooklane.Object = o
+		if tc.critical {
+			pkg = &criticalObject{o}
+		}
+		stop, err := s.router.Start(s.T().Context(), s.T().Context(), tc.kind, pkg, func() {})
+		s.Require().NoError(err)
+		samples := s.router.Samples()
+		stop()
+		s.Require().Len(samples, 1)
+		s.Equal(tc.kind, samples[0].Kind)
+		s.Equal(tc.want, samples[0].Critical, tc.kind)
+	}
+}
+
 func (s *lanesSuite) TestSamplesDuringARun() {
 	block := newBlocker()
 	o := &object{name: "app", calls: s.calls, queues: []string{"main"},
@@ -772,4 +811,19 @@ func (s *lanesSuite) TestRateLimitedHookRunsAtItsIntervalWithEverything() {
 	s.clock.Advance(time.Minute)
 
 	s.True(s.calls.waitFor("run:h:e2,e3"))
+}
+
+// TestThrottledRetryKeepsHeadAge counts from the first execution until the item leaves.
+func (s *lanesSuite) TestThrottledRetryKeepsHeadAge() {
+	limited := kubeHook(s.calls, "h", binding{queue: "main", noSync: true})
+	limited.settings = &shtypes.Settings{ExecutionMinInterval: 3 * time.Minute, ExecutionBurst: 1}
+	o := &object{
+		name: "app", calls: s.calls, queues: []string{"main"}, kube: []hooks.ControllableHook{limited},
+		run: func(context.Context, string, []bctx.BindingContext) error { return errors.New("retry") },
+	}
+	s.mustStart(o)
+	s.router.RouteKubeEvent(context.Background(), event("h-0", "e1"))
+	s.clock.Advance(s.armedRetry(0))
+	s.Require().True(s.calls.waitFor("armed:2m55s"))
+	s.Equal(5*time.Second, s.router.Samples()[0].HeadAge)
 }

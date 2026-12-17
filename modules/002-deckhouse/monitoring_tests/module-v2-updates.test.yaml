@@ -1,0 +1,42 @@
+rule_files:
+  - alerting.yaml
+evaluation_interval: 30s
+
+tests:
+  - name: Module v2 update alerts escalate and resolve
+    interval: 30s
+    input_series:
+      - series: 'd8_package_manual_update_depth{kind="Module", package="echo"}'
+        values: '2 3 0'
+      - series: 'd8_package_manual_update_depth{kind="Application", package="ns.app", package_namespace="ns"}'
+        values: '2 3 0'
+      - series: 'd8_package_update_major_gap{kind="Module", package="echo"}'
+        values: '0 1 0'
+      - series: 'd8_package_update_major_gap{kind="Application", package="ns.app", package_namespace="ns"}'
+        values: '0 1 0'
+      - series: 'd8_module_update_channel_unreachable{module="echo"}'
+        values: '0 1 0'
+      - series: 'd8_package_update_requirements_unmet{kind="Module", package="echo"}'
+        values: '0 1 0'
+      - series: 'd8_package_update_requirements_unmet{kind="Application", package="ns.app", package_namespace="ns"}'
+        values: '0 1 0'
+    promql_expr_test:
+      - eval_time: 0s
+        expr: count by (alertname, severity_level) (ALERTS{alertstate="firing"})
+        exp_samples:
+          - labels: '{alertname="D8ModuleUpdateAwaitingApproval", severity_level="6"}'
+            value: 1
+      - eval_time: 30s
+        expr: count by (alertname, severity_level) (ALERTS{alertstate="firing"})
+        exp_samples:
+          - labels: '{alertname="D8ModuleUpdateAwaitingApproval", severity_level="5"}'
+            value: 1
+          - labels: '{alertname="D8ModuleMajorUpdateAvailable", severity_level="9"}'
+            value: 1
+          - labels: '{alertname="D8ModuleUpdatePathIncomplete", severity_level="4"}'
+            value: 1
+          - labels: '{alertname="D8ModuleInstallationBlockedByRequirements", severity_level="6"}'
+            value: 1
+      - eval_time: 1m
+        expr: count by (alertname, severity_level) (ALERTS{alertstate="firing"})
+        exp_samples: []

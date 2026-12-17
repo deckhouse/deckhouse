@@ -59,6 +59,7 @@ import (
 	"github.com/deckhouse/deckhouse/go_lib/libapi"
 	"github.com/deckhouse/deckhouse/go_lib/project"
 	"github.com/deckhouse/deckhouse/pkg/log"
+	metricsstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
 	"github.com/deckhouse/deckhouse/testing/controller/reconcilertest"
 )
 
@@ -158,7 +159,7 @@ func registerController(t *testing.T, cl client.Client, manager *packageManagerS
 
 	mgr := &managerStub{scheme: testScheme(t), client: cl}
 	require.NoError(t, application.RegisterController(new(sync.WaitGroup), mgr, manager, modules,
-		helpers.NewDeckhouseSettingsContainer(deckhouse, nil), log.NewNop()))
+		helpers.NewDeckhouseSettingsContainer(deckhouse, nil), metricsstorage.NewMetricStorage(metricsstorage.WithNewRegistry()), log.NewNop()))
 
 	h := new(harness)
 

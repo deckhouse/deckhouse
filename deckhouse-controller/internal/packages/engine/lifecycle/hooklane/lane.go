@@ -209,6 +209,9 @@ func (ln *lane) take() (*item, time.Time) {
 	}
 
 	ln.state = StateRunning
+	if head.firstRun.IsZero() {
+		head.firstRun = now
+	}
 	ln.startedAt = now
 
 	return head, time.Time{}

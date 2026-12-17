@@ -71,6 +71,18 @@ func installed(t *testing.T) *et.Kit {
 	return k
 }
 
+// TestReportKind identifies the owner of each lifecycle snapshot.
+func (s *removalSuite) TestReportKind() {
+	k := installed(s.T())
+	app := et.App("ns", mod, v1)
+	k.Engine.Apply(app)
+	for name, kind := range map[string]model.Kind{app.Name: model.KindApplication, mod: model.KindModule, schedule.GlobalNode: model.KindGlobal} {
+		report, ok := k.Engine.Report(name)
+		s.True(ok)
+		s.Equal(kind, report.Kind)
+	}
+}
+
 func disabled(r model.Report) bool {
 	return r.Current.Decision != nil && !r.Current.Decision.Enabled
 }
@@ -478,6 +490,7 @@ func (s *removalSuite) TestE6UninstallDeleteFails() {
 	r := k.WaitReport(mod, "uninstall failed", func(r model.Report) bool {
 		return et.False(r.Current.ManifestsApplied, model.ReasonReleaseDeleteFailed)
 	})
+	s.True(r.Current.DeleteFailed)
 	s.False(r.Removed, "the finalizer is held")
 	s.True(et.True(r.Current.Installed), "the release is still there")
 
@@ -503,6 +516,7 @@ func (s *removalSuite) TestE6UninstallHookFails() {
 	r := k.WaitReport(mod, "uninstall hook failed", func(r model.Report) bool {
 		return et.False(r.Current.HooksProcessed, model.ReasonHookFailed)
 	})
+	s.True(r.Current.DeleteFailed)
 	s.False(r.Removed)
 	s.Equal(-1, k.Index(0, "delete:"+mod), "the release stays while BeforeDeleteHelm fails")
 

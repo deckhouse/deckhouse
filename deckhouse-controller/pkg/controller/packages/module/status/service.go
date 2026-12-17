@@ -29,14 +29,17 @@ import (
 	"k8s.io/client-go/util/workqueue"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/metrics"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/model"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/observed"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1beta1"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/packages/packagemetrics"
 	"github.com/deckhouse/deckhouse/pkg/log"
 )
 
 // Service processes status events and updates Module conditions.
 type Service struct {
+	gauges metrics.PackageGauges
 	client client.Client
 	source source
 	logger *log.Logger
@@ -49,8 +52,9 @@ type source interface {
 }
 
 // NewService creates the status service of the kind.
-func NewService(client client.Client, source source, logger *log.Logger) *Service {
+func NewService(client client.Client, source source, g metrics.PackageGauges, logger *log.Logger) *Service {
 	return &Service{
+		gauges: g,
 		client: client,
 		source: source,
 		logger: logger.Named("status-service"),
@@ -94,6 +98,7 @@ func (s *Service) handleEvent(ctx context.Context, name string) error {
 	module := new(v1beta1.Module)
 	if err := s.client.Get(ctx, client.ObjectKey{Name: name}, module); err != nil {
 		if apierrors.IsNotFound(err) {
+			packagemetrics.Forget(s.gauges, name)
 			return nil
 		}
 		return fmt.Errorf("get module: %w", err)
@@ -102,28 +107,39 @@ func (s *Service) handleEvent(ctx context.Context, name string) error {
 	original := module.DeepCopy()
 
 	// Get the package status from the operator and compute conditions
-	s.computeAndApplyConditions(name, module)
+	report, suspended := s.computeAndApplyConditions(name, module)
 
 	// The resync republishes every package on a timer, so most events compute a
 	// status identical to the published one. Patching it anyway would bump
 	// resourceVersion on every tick and wake every watcher for nothing.
-	if apiequality.Semantic.DeepEqual(original.Status, module.Status) {
-		return nil
+	if !apiequality.Semantic.DeepEqual(original.Status, module.Status) {
+		// The projection reads the conditions already on the resource (Installed is sticky), so a patch
+		// computed from a stale cached copy must fail rather than replace the conditions: the optimistic
+		// lock turns it into a conflict, and the name is requeued.
+		patch := client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{})
+		if err := s.client.Status().Patch(ctx, module, patch); err != nil {
+			return fmt.Errorf("patch module status: %w", err)
+		}
 	}
-
-	// The projection reads the conditions already on the resource (Installed is sticky), so a patch
-	// computed from a stale cached copy must fail rather than replace the conditions: the optimistic
-	// lock turns it into a conflict, and the name is requeued.
-	patch := client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{})
-	if err := s.client.Status().Patch(ctx, module, patch); err != nil {
-		return fmt.Errorf("patch module status: %w", err)
+	kind := model.KindModule
+	if name == globalModuleName {
+		kind = model.KindGlobal
+	}
+	if !module.DeletionTimestamp.IsZero() {
+		packagemetrics.Removing(s.gauges, kind, name, report)
+	} else {
+		enabled := module.Status.Enabled != nil && *module.Status.Enabled
+		packagemetrics.State(s.gauges, kind, name, report, module.Status.Conditions, enabled, module.Spec.Maintenance, suspended)
 	}
 
 	return nil
 }
 
-func (s *Service) computeAndApplyConditions(name string, module *v1beta1.Module) {
+func (s *Service) computeAndApplyConditions(name string, module *v1beta1.Module) (model.Report, bool) {
 	report, known := s.source.Report(name)
+	if report.Kind == model.KindApplication {
+		report, known = model.Report{}, false
+	}
 	obs := s.source.Observed(name)
 
 	if module.Status.CurrentVersion == nil {
@@ -203,6 +219,7 @@ func (s *Service) computeAndApplyConditions(name string, module *v1beta1.Module)
 		Message: summary.message,
 		Tip:     summary.tip,
 	}
+	return report, f.maintenance.isTrue()
 }
 
 // setNotified writes status.update.notified from the engine's notified mark; a status.update left empty is removed.

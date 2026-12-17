@@ -92,6 +92,12 @@
 - case: install/complete
   message: ""
   state: Ready
+- case: update/WaitingNotification
+  message: The previous version is running while the update waits for notification
+  state: Updating
+  tip: The update starts after the notification is sent and the minimum notification
+    period has elapsed. If delivery fails, check the webhook in the deckhouse module's
+    update.notification settings.
 - case: update/WaitingWindow
   message: Update is waiting for the update window; previous version is still running
   state: Updating

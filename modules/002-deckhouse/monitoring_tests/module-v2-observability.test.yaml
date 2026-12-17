@@ -1,0 +1,94 @@
+rule_files:
+  - alerting.yaml
+evaluation_interval: 1m
+
+tests:
+  - name: Persistent module failures escalate at their own thresholds and recover
+    interval: 1m
+    input_series:
+      - series: 'd8_package_readiness_probe_failed{kind="Module", package="echo"}'
+        values: '1x30 0'
+      - series: 'd8_package_readiness_probe_failed{kind="Application", package="ns.app", package_namespace="ns"}'
+        values: '1x30 0'
+      - series: 'd8_package_update_notification_failed{kind="Module", package="echo", version="echo"}'
+        values: '1x30 0'
+      - series: 'd8_package_update_notification_failed{kind="Application", package="ns.app", package_namespace="ns", version="echo"}'
+        values: '1x30 0'
+      - series: 'd8_package_workloads_degraded{kind="Module", package="echo"}'
+        values: '1x30 0'
+      - series: 'd8_package_workloads_degraded{kind="Application", package="ns.app", package_namespace="ns"}'
+        values: '1x30 0'
+      - series: 'd8_package_settings_apply_pending{kind="Module", package="echo"}'
+        values: '1x30 0'
+      - series: 'd8_package_settings_apply_pending{kind="Application", package="ns.app", package_namespace="ns"}'
+        values: '1x30 0'
+      - series: 'd8_module_dev_tag_resolution_failed{module="echo"}'
+        values: '1x30 0'
+    promql_expr_test:
+      - eval_time: 9m
+        expr: count by (alertname, severity_level) (ALERTS{alertstate="firing"})
+        exp_samples: []
+      - eval_time: 10m
+        expr: count by (alertname, severity_level) (ALERTS{alertstate="firing"})
+        exp_samples:
+          - labels: '{alertname="D8ModuleIsNotReady", severity_level="4"}'
+            value: 1
+          - labels: '{alertname="D8ModuleUpdateNotificationFailed", severity_level="5"}'
+            value: 1
+      - eval_time: 15m
+        expr: count by (alertname, severity_level) (ALERTS{alertstate="firing"})
+        exp_samples:
+          - labels: '{alertname="D8ModuleIsNotReady", severity_level="4"}'
+            value: 1
+          - labels: '{alertname="D8ModuleUpdateNotificationFailed", severity_level="5"}'
+            value: 1
+          - labels: '{alertname="D8ModuleWorkloadsDegraded", severity_level="5"}'
+            value: 1
+          - labels: '{alertname="D8ModuleDevImageTagResolutionFailed", severity_level="6"}'
+            value: 1
+      - eval_time: 30m
+        expr: count by (alertname, severity_level) (ALERTS{alertstate="firing"})
+        exp_samples:
+          - labels: '{alertname="D8ModuleIsNotReady", severity_level="4"}'
+            value: 1
+          - labels: '{alertname="D8ModuleUpdateNotificationFailed", severity_level="5"}'
+            value: 1
+          - labels: '{alertname="D8ModuleWorkloadsDegraded", severity_level="5"}'
+            value: 1
+          - labels: '{alertname="D8ModuleSettingsNotApplied", severity_level="5"}'
+            value: 1
+          - labels: '{alertname="D8ModuleDevImageTagResolutionFailed", severity_level="6"}'
+            value: 1
+      - eval_time: 31m
+        expr: count by (alertname, severity_level) (ALERTS{alertstate="firing"})
+        exp_samples: []
+  - name: Scan overdue yields to a reported scan failure and clears after a scan
+    interval: 1m
+    input_series:
+      - series: 'd8_package_repository_scan_reference_timestamp_seconds{repository="echo", scope="Module"}'
+        values: '0x13 840'
+      - series: 'd8_package_repository_scan_reference_timestamp_seconds{repository="mixed", scope="Mixed"}'
+        values: '0x13 840'
+      - series: 'd8_package_repository_scan_interval_seconds{repository="echo", scope="Module"}'
+        values: '180x14'
+      - series: 'd8_package_repository_scan_interval_seconds{repository="mixed", scope="Mixed"}'
+        values: '180x14'
+      - series: 'd8_package_repository_scan_failed{repository="echo", scope="Module"}'
+        values: '0x12 1 0'
+      - series: 'd8_package_repository_scan_failed{repository="mixed", scope="Mixed"}'
+        values: '0x12 1 0'
+    promql_expr_test:
+      - eval_time: 11m
+        expr: count by (repository) (ALERTS{alertname="D8ModulePackageRepositoryScanOverdue", alertstate="firing"})
+        exp_samples: []
+      - eval_time: 12m
+        expr: count by (repository) (ALERTS{alertname="D8ModulePackageRepositoryScanOverdue", alertstate="firing"})
+        exp_samples:
+          - labels: '{repository="echo"}'
+            value: 1
+      - eval_time: 13m
+        expr: count by (repository) (ALERTS{alertname="D8ModulePackageRepositoryScanOverdue", alertstate="firing"})
+        exp_samples: []
+      - eval_time: 14m
+        expr: count by (repository) (ALERTS{alertname="D8ModulePackageRepositoryScanOverdue", alertstate="firing"})
+        exp_samples: []

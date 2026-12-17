@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -418,6 +419,10 @@ func publishLaneSamples(gauges metrics.PackageGauges, samples []hooklane.Sample,
 	}
 
 	for _, s := range samples {
+		labels := metrics.PackageLabels(string(s.Kind), s.Package)
+		labels[metrics.LabelLane] = s.Lane
+		labels[metrics.LabelCritical] = strconv.FormatBool(s.Critical)
+		gauges.GaugeSet(s.Package, metrics.PackageQueueHeadAge, s.HeadAge.Seconds(), labels)
 		metrics.SetHooklaneLength(gauges, s.Package, s.Lane, s.Length)
 
 		for _, state := range hooklane.States() {
@@ -428,11 +433,11 @@ func publishLaneSamples(gauges metrics.PackageGauges, samples []hooklane.Sample,
 	return current
 }
 
-// publishedLanes maps each package of samples to its sorted lane names, joined.
+// publishedLanes maps each package of samples to its sorted lane labels, joined.
 func publishedLanes(samples []hooklane.Sample) map[string]string {
 	byPackage := make(map[string][]string)
 	for _, s := range samples {
-		byPackage[s.Package] = append(byPackage[s.Package], s.Lane)
+		byPackage[s.Package] = append(byPackage[s.Package], s.Lane+"\x00"+string(s.Kind)+"\x00"+strconv.FormatBool(s.Critical))
 	}
 
 	res := make(map[string]string, len(byPackage))

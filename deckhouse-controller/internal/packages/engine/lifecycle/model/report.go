@@ -24,6 +24,8 @@ import (
 // Each section has exactly one writer, and the blocking Stop keeps a stopped writer from writing
 // again.
 type Report struct {
+	// Kind identifies the owner of the snapshot returned by Engine.Report.
+	Kind Kind `json:"-" yaml:"-"`
 	// CurrentVersion is the activated version (status.currentVersion), written at activation, the
 	// point of no return, and once when a restored package Reconciler starts. A value lagging
 	// behind activation would make a restart restore the old version over a partly applied new one.
@@ -86,6 +88,7 @@ const (
 	// time has not passed.
 	ReasonWaitingNotification = "WaitingNotification"
 	// ReasonAttachFailed: the attach step failed (download, verification and mount are one call).
+	ReasonImageDownloadInterrupted = "ImageDownloadInterrupted"
 	ReasonAttachFailed             = "AttachFailed"
 	ReasonLoadFromFilesystemFailed = "LoadFromFilesystemFailed"
 	// ReasonHookInitializationFailed: enabling or synchronizing the hook bindings failed.
@@ -113,6 +116,9 @@ const (
 // only when it changes. A condition no operation has decided since the start is ConditionUnknown
 // (see Condition).
 type CurrentReport struct {
+	// DeleteFailed marks a failed disable or finalizer uninstall.
+	DeleteFailed bool `json:"deleteFailed,omitempty" yaml:"deleteFailed,omitempty"`
+
 	// Version is the revision (Image.Version) of the Current whose operation last wrote
 	// HooksProcessed, ManifestsApplied and Installed; "" until one did. The section outlives a
 	// Current, so after an activation these conditions are the previous revision's until Version

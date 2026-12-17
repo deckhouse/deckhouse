@@ -34,7 +34,7 @@ func (r *Reconciler) startHooks(ctx context.Context, st *operationState) error {
 
 	started := r.clock.Now()
 
-	stop, err := r.deps.Hooks.Start(ctx, r.ctx, r.pkg, r.changed)
+	stop, err := r.deps.Hooks.Start(ctx, r.ctx, r.kind, r.pkg, r.changed)
 	if err != nil {
 		return fmt.Errorf("start hooks: %w", err)
 	}

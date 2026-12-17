@@ -213,6 +213,7 @@ func TestSummaryRows(t *testing.T) {
 		scenario{"install/ScalingForbidden", installRun(manifests(model.ReasonScalingForbidden))},
 		scenario{"install/fallback", installRun(manifests(model.ReasonReleaseDeleteFailed))},
 		scenario{"install/complete", projection{source: fakeSource{known: true, report: running(v1), obs: ready}}},
+		scenario{"update/WaitingNotification", candidate(model.CandidateReport{Blocked: model.ReasonWaitingNotification})},
 		scenario{"update/WaitingWindow", candidate(model.CandidateReport{Blocked: model.ReasonWaitingWindow})},
 		scenario{"update/RequirementsNotMet", candidate(model.CandidateReport{Blocked: model.ReasonRequirementsNotMet})},
 		scenario{"update/scheduler fallback", candidate(model.CandidateReport{Blocked: model.ReasonRequirementsNotMet, Reason: "DependencyNotEnabled"})},

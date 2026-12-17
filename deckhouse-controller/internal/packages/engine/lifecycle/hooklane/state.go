@@ -20,6 +20,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/model"
 )
 
 // dumpItems bounds the waiting items a dump lists; the count and the per-hook breakdown are whole.
@@ -180,10 +182,13 @@ func States() []State {
 
 // Sample is one lane in the numbers the lane metrics publish.
 type Sample struct {
-	Package string
-	Lane    string
-	State   State
-	Length  int // Length is the items in the lane, the one in flight included.
+	Kind     model.Kind
+	Critical bool
+	HeadAge  time.Duration
+	Package  string
+	Lane     string
+	State    State
+	Length   int // Length is the items in the lane, the one in flight included.
 }
 
 // Samples returns one sample per lane of every package.
@@ -206,5 +211,11 @@ func (ln *lane) sample(owner, queue string) Sample {
 	ln.mu.Lock()
 	defer ln.mu.Unlock()
 
-	return Sample{Package: owner, Lane: queue, State: ln.state, Length: len(ln.items)}
+	sample := Sample{Package: owner, Lane: queue, State: ln.state, Length: len(ln.items)}
+	sample.Kind = ln.lanes.kind
+	sample.Critical = ln.lanes.critical
+	if len(ln.items) > 0 && !ln.items[0].firstRun.IsZero() {
+		sample.HeadAge = ln.lanes.router.clock.Now().Sub(ln.items[0].firstRun)
+	}
+	return sample
 }

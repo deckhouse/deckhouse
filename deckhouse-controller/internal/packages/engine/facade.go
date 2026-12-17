@@ -501,3 +501,17 @@ func valuesOrEmpty(values addonutils.Values) addonutils.Values {
 func withVersion(packages []disk.PreservePackage) []disk.PreservePackage {
 	return slices.DeleteFunc(slices.Clone(packages), func(p disk.PreservePackage) bool { return p.Version == "" })
 }
+
+// ModuleSettingsMetadata reads the settings schema and stage from the activated image.
+// Dev revisions publish these only in the image.
+func (e *Engine) ModuleSettingsMetadata(name, version string) (int, bool) {
+	rev, ok := e.core.Activated(name)
+	if !ok || rev.Image.Kind != model.KindModule || rev.Image.Version != version {
+		return 0, false
+	}
+	module, ok := rev.Package.(interface{ IsDeprecated() bool })
+	if !ok {
+		return 0, false
+	}
+	return rev.Package.LatestSettingsVersion(), module.IsDeprecated()
+}

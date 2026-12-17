@@ -4460,6 +4460,133 @@ alerts:
         The metallb ModuleConfig settings are outdated.
       severity: "5"
       markupFormat: markdown
+    - name: D8ModuleDeleteFailed
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/alerting.yaml
+      moduleUrl: 002-deckhouse
+      module: deckhouse
+      edition: ce
+      description: |
+        Inspect status.summary and status.conditions with `d8 k get module {{ $labels.module }} -o yaml` and check the Deckhouse controller logs for uninstall errors.
+      summary: |
+        Deckhouse could not remove the release of module {{ $labels.module }}.
+      severity: "4"
+      markupFormat: markdown
+    - name: D8ModuleDevImageTagResolutionFailed
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/alerting.yaml
+      moduleUrl: 002-deckhouse
+      module: deckhouse
+      edition: ce
+      description: |
+        Check the tag and registry access. A previously resolved digest may still be running.
+      summary: |
+        The registry lookup of the dev tag for module {{ $labels.module }} failed.
+      severity: "6"
+      markupFormat: markdown
+    - name: D8ModuleDisableApprovalGranted
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/alerting.yaml
+      moduleUrl: 002-deckhouse
+      module: deckhouse
+      edition: ce
+      description: |
+        To withdraw the permission, run `d8 k annotate module {{ $labels.module }} packages.deckhouse.io/allow-disabling-`.
+        Inspect the module with `d8 k get module {{ $labels.module }} -o yaml`.
+      summary: |
+        Module {{ $labels.module }} has an outstanding disable confirmation.
+      severity: "4"
+      markupFormat: markdown
+    - name: D8ModuleHasInvalidSettings
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/alerting.yaml
+      moduleUrl: 002-deckhouse
+      module: deckhouse
+      edition: ce
+      description: |
+        Inspect the Installed, UpdateInstalled and ConfigurationApplied conditions for the validation error and correct spec.settings.
+        Inspect the module with `d8 k get module {{ $labels.module }} -o yaml`.
+      summary: |
+        Module {{ $labels.module }} has invalid settings.
+      severity: "5"
+      markupFormat: markdown
+    - name: D8ModuleHookQueueStalled
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/alerting.yaml
+      moduleUrl: 002-deckhouse
+      module: deckhouse
+      edition: ce
+      description: |
+        The same hook queue item has been running or retrying for at least ten minutes. Inspect the Deckhouse controller logs for the hook and its retry errors.
+      summary: |
+        Hook queue {{ $labels.lane }} of {{ $labels.module }} has stalled.
+      severity: undefined
+      markupFormat: markdown
+    - name: D8ModuleImageDownloadFailed
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/alerting.yaml
+      moduleUrl: 002-deckhouse
+      module: deckhouse
+      edition: ce
+      description: |
+        Inspect the module conditions with `d8 k get module {{ $labels.module }} -o yaml` and check connectivity to its package repository. Deckhouse will retry the download.
+      summary: |
+        Failed to download image layers for module {{ $labels.module }}.
+      severity: "4"
+      markupFormat: markdown
+    - name: D8ModuleInstallationBlockedByRequirements
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/alerting.yaml
+      moduleUrl: 002-deckhouse
+      module: deckhouse
+      edition: ce
+      description: |
+        Inspect the Installed and UpdateInstalled conditions for the unmet requirement.
+        Inspect the module with `d8 k get module {{ $labels.module }} -o yaml`.
+      summary: |
+        Module {{ $labels.module }} is blocked by requirements.
+      severity: "6"
+      markupFormat: markdown
+    - name: D8ModuleIsDeprecated
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/alerting.yaml
+      moduleUrl: 002-deckhouse
+      module: deckhouse
+      edition: ce
+      description: |
+        Review the module documentation for a supported replacement.
+        Inspect the module with `d8 k get module {{ $labels.module }} -o yaml`.
+      summary: |
+        Module {{ $labels.module }} is deprecated.
+      severity: "9"
+      markupFormat: markdown
+    - name: D8ModuleIsInMaintenanceMode
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/alerting.yaml
+      moduleUrl: 002-deckhouse
+      module: deckhouse
+      edition: ce
+      description: |
+        Resource reconciliation is suspended. Inspect the Managed condition and spec.maintenance before resuming reconciliation.
+        Inspect the module with `d8 k get module {{ $labels.module }} -o yaml`.
+      summary: |
+        Module {{ $labels.module }} is in maintenance mode.
+      severity: "6"
+      markupFormat: markdown
+    - name: D8ModuleIsNotReady
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/alerting.yaml
+      moduleUrl: 002-deckhouse
+      module: deckhouse
+      edition: ce
+      description: |
+        The readiness probe has been failing for at least 10 minutes. Check the Ready condition for the reported error.
+      summary: |
+        Module {{ $labels.module }} is not ready.
+      severity: "4"
+      markupFormat: markdown
+    - name: D8ModuleMajorUpdateAvailable
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/alerting.yaml
+      moduleUrl: 002-deckhouse
+      module: deckhouse
+      edition: ce
+      description: |
+        The newest reachable version is {{ $value }} major versions ahead. Review status.update and the compatibility rules.
+        Inspect the module with `d8 k get module {{ $labels.module }} -o yaml`.
+      summary: |
+        Module {{ $labels.module }} has a newer major version available.
+      severity: "9"
+      markupFormat: markdown
     - name: D8ModuleOutdatedByMajorVersion
       sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/alerting.yaml
       moduleUrl: 002-deckhouse
@@ -4492,6 +4619,112 @@ alerts:
       summary: |
         Module {{ $labels.module }} is running {{ $labels.majorReleaseDepth }} major versions behind.
       severity: "9"
+      markupFormat: markdown
+    - name: D8ModulePackageRepositoryScanFailed
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/alerting.yaml
+      moduleUrl: 002-deckhouse
+      module: deckhouse
+      edition: ce
+      description: |
+        The last reported inventory contains only modules.
+        Inspect LastScanSucceeded with `d8 k get packagerepository {{ $labels.repository }} -o yaml`.
+      summary: |
+        Package repository {{ $labels.repository }} failed its latest scan.
+      severity: "4"
+      markupFormat: markdown
+    - name: D8ModulePackageRepositoryScanOverdue
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/alerting.yaml
+      moduleUrl: 002-deckhouse
+      module: deckhouse
+      edition: ce
+      description: |
+        The last reported inventory contains only modules.
+        Inspect the latest PackageRepositoryOperation. Two effective scan intervals and five minutes have elapsed since the last scan or repository creation.
+      summary: |
+        The scan of package repository {{ $labels.repository }} is overdue.
+      severity: "5"
+      markupFormat: markdown
+    - name: D8ModuleRunFailed
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/alerting.yaml
+      moduleUrl: 002-deckhouse
+      module: deckhouse
+      edition: ce
+      description: |
+        Check Installed, UpdateInstalled and Ready for package loading, hook or manifest errors with `d8 k get module {{ $labels.module }} -o yaml`.
+        Verify that the target version exists in the configured repository, is not marked as draft and has no MetadataLoaded error.
+        Run `d8 k get modulepackageversions -l packages.deckhouse.io/package={{ $labels.module }} --show-labels` and inspect the matching version with `d8 k describe modulepackageversion <name>`.
+      summary: |
+        Module {{ $labels.module }} failed to run.
+      severity: "4"
+      markupFormat: markdown
+    - name: D8ModuleSettingsNotApplied
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/alerting.yaml
+      moduleUrl: 002-deckhouse
+      module: deckhouse
+      edition: ce
+      description: |
+        Inspect ConfigurationApplied, status.lastAppliedConfiguration and the latest module run.
+      summary: |
+        Accepted settings of module {{ $labels.module }} are still pending.
+      severity: "5"
+      markupFormat: markdown
+    - name: D8ModuleSettingsVersionIsObsolete
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/alerting.yaml
+      moduleUrl: 002-deckhouse
+      module: deckhouse
+      edition: ce
+      description: |
+        Migrate spec.settings to schema version {{ $value }} and set spec.settingsVersion to that version.
+        Inspect the module with `d8 k get module {{ $labels.module }} -o yaml`.
+      summary: |
+        Module {{ $labels.module }} uses an obsolete settings schema.
+      severity: "4"
+      markupFormat: markdown
+    - name: D8ModuleUpdateAwaitingApproval
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/alerting.yaml
+      moduleUrl: 002-deckhouse
+      module: deckhouse
+      edition: ce
+      description: |
+        Review the {{ $value }} steps in status.update.plan before changing spec.packageVersion.
+        Inspect the module with `d8 k get module {{ $labels.module }} -o yaml`.
+      summary: |
+        Module {{ $labels.module }} has updates awaiting manual approval.
+      severity: undefined
+      markupFormat: markdown
+    - name: D8ModuleUpdateNotificationFailed
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/alerting.yaml
+      moduleUrl: 002-deckhouse
+      module: deckhouse
+      edition: ce
+      description: |
+        Inspect controller logs for the webhook response and check connectivity before updating to {{ $labels.version }}.
+      summary: |
+        The update notification for module {{ $labels.module }} could not be delivered.
+      severity: "5"
+      markupFormat: markdown
+    - name: D8ModuleUpdatePathIncomplete
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/alerting.yaml
+      moduleUrl: 002-deckhouse
+      module: deckhouse
+      edition: ce
+      description: |
+        Check the repository for missing intermediate versions and review their upgrade constraints.
+        Inspect the module with `d8 k get module {{ $labels.module }} -o yaml`.
+      summary: |
+        Module {{ $labels.module }} cannot reach the release channel version.
+      severity: "4"
+      markupFormat: markdown
+    - name: D8ModuleWorkloadsDegraded
+      sourceFile: modules/002-deckhouse/monitoring/prometheus-rules/alerting.yaml
+      moduleUrl: 002-deckhouse
+      module: deckhouse
+      edition: ce
+      description: |
+        Inspect the Scaled condition, workload events and pod readiness.
+      summary: |
+        Workloads of module {{ $labels.module }} are degraded.
+      severity: "5"
       markupFormat: markdown
     - name: D8NamespaceNotAdopted
       sourceFile: modules/160-multitenancy-manager/monitoring/prometheus-rules/namespace-adoption.yaml

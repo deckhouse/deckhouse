@@ -382,7 +382,7 @@ func NewDeckhouseController(
 
 		pkgEngine.Start()
 
-		err = packagerepository.RegisterController(runtimeManager, dc, logger.Named("package-repository-controller"))
+		err = packagerepository.RegisterController(runtimeManager, dc, nil, logger.Named("package-repository-controller"))
 		if err != nil {
 			return nil, fmt.Errorf("register package repository controller: %w", err)
 		}
@@ -397,7 +397,7 @@ func NewDeckhouseController(
 			return nil, fmt.Errorf("register application package version controller: %w", err)
 		}
 
-		err = application.RegisterController(new(sync.WaitGroup), runtimeManager, pkgEngine, operator.ModuleManager, settingsContainer, logger)
+		err = application.RegisterController(new(sync.WaitGroup), runtimeManager, pkgEngine, operator.ModuleManager, settingsContainer, operator.MetricStorage, logger)
 		if err != nil {
 			return nil, fmt.Errorf("register application controller: %w", err)
 		}

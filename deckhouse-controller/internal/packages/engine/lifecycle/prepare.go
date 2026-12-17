@@ -30,6 +30,7 @@ import (
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/operation"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/retry"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/registry"
+	"github.com/deckhouse/deckhouse/go_lib/dependency/cr"
 	"github.com/deckhouse/deckhouse/pkg/log"
 )
 
@@ -281,6 +282,9 @@ func (r *Reconciler) preparationFinished(res operation.Result) {
 
 	c.failure = gate.Prepared{Step: res.Failed.Name, Reason: res.Failed.Reason, Message: res.Err.Error()}
 
+	if res.Failed.Name == stepAttach && errors.Is(res.Err, cr.ErrImageDownload) {
+		c.failure.Reason = model.ReasonImageDownloadInterrupted
+	}
 	now := r.clock.Now()
 	until := c.backoff.Failed(c.target.Version, now)
 

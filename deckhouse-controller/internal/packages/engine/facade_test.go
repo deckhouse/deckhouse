@@ -16,6 +16,7 @@ package engine
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -86,6 +87,10 @@ func (g *gaugesRecorder) GaugeSet(group, metric string, _ float64, labels map[st
 	}
 }
 
+func (g *gaugesRecorder) ExpireGroupMetrics(group string) {
+	g.calls = append(g.calls, "expire:"+group)
+}
+
 func (g *gaugesRecorder) ExpireGroupMetricByName(group, name string) {
 	if name == metrics.HooklaneLength {
 		g.calls = append(g.calls, "expire:"+group)
@@ -110,4 +115,43 @@ func TestLaneGaugesOfAGoneLaneAreDropped(t *testing.T) {
 	g.calls = nil
 	publishLaneSamples(g, []hooklane.Sample{{Package: "m", Lane: "main"}}, published)
 	require.Equal(t, []string{"expire:n", "set:m/main"}, g.calls, "a package without lanes loses its gauges")
+}
+
+func TestModuleQueueGauge(t *testing.T) {
+	storage := metricsstorage.NewMetricStorage(metricsstorage.WithNewRegistry())
+	require.NoError(t, metrics.RegisterDeckhouseControllerMetrics(storage))
+	samples := []hooklane.Sample{{Package: "console", Lane: "main", Kind: "Module", Critical: true, HeadAge: 10 * time.Minute}, {Package: "ns.app", Lane: "main", Kind: "Application"}}
+	published := publishLaneSamples(storage.Grouped(), samples, nil)
+	read := func() map[string]float64 {
+		families, err := storage.Gather()
+		require.NoError(t, err)
+		values := map[string]float64{}
+		for _, f := range families {
+			if f.GetName() != metrics.PackageQueueHeadAge {
+				continue
+			}
+			for _, m := range f.Metric {
+				labels := map[string]string{}
+				for _, l := range m.Label {
+					labels[l.GetName()] = l.GetValue()
+				}
+
+				require.Equal(t, "main", labels[metrics.LabelLane])
+				if labels[metrics.LabelKind] == "Application" {
+					require.Equal(t, "ns", labels[metrics.LabelPackageNamespace])
+				} else {
+					require.Empty(t, labels[metrics.LabelPackageNamespace])
+				}
+				values[labels[metrics.LabelKind]+"/"+labels[metrics.LabelPackage]+"/"+labels[metrics.LabelCritical]] = m.GetGauge().GetValue()
+			}
+		}
+		return values
+	}
+	require.Equal(t, map[string]float64{"Module/console/true": 600, "Application/ns.app/false": 0}, read())
+	samples[0].Critical = false
+	samples[0].HeadAge = 0
+	published = publishLaneSamples(storage.Grouped(), samples, published)
+	require.Equal(t, map[string]float64{"Module/console/false": 0, "Application/ns.app/false": 0}, read())
+	publishLaneSamples(storage.Grouped(), nil, published)
+	require.Empty(t, read())
 }

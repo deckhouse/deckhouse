@@ -30,14 +30,17 @@ import (
 	"k8s.io/client-go/util/workqueue"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/metrics"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/model"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/observed"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/packages/packagemetrics"
 	"github.com/deckhouse/deckhouse/pkg/log"
 )
 
 // Service processes status events and updates Application conditions.
 type Service struct {
+	gauges metrics.PackageGauges
 	client client.Client
 	source source
 	logger *log.Logger
@@ -50,8 +53,9 @@ type source interface {
 }
 
 // NewService creates the status service of the kind.
-func NewService(client client.Client, source source, logger *log.Logger) *Service {
+func NewService(client client.Client, source source, g metrics.PackageGauges, logger *log.Logger) *Service {
 	return &Service{
+		gauges: g,
 		client: client,
 		source: source,
 		logger: logger.Named("status-service"),
@@ -106,6 +110,7 @@ func (s *Service) handleEvent(ctx context.Context, ev string) error {
 	app := new(v1alpha1.Application)
 	if err := s.client.Get(ctx, client.ObjectKey{Namespace: splits[0], Name: splits[1]}, app); err != nil {
 		if apierrors.IsNotFound(err) {
+			packagemetrics.Forget(s.gauges, ev)
 			return nil
 		}
 		return fmt.Errorf("get application: %w", err)
@@ -114,27 +119,31 @@ func (s *Service) handleEvent(ctx context.Context, ev string) error {
 	original := app.DeepCopy()
 
 	// Get the package status from the operator and compute conditions
-	s.computeAndApplyConditions(ev, app)
+	report, suspended := s.computeAndApplyConditions(ev, app)
 
 	// The resync republishes every package on a timer, so most events compute a
 	// status identical to the published one. Patching it anyway would bump
 	// resourceVersion on every tick and wake every watcher for nothing.
-	if apiequality.Semantic.DeepEqual(original.Status, app.Status) {
-		return nil
+	if !apiequality.Semantic.DeepEqual(original.Status, app.Status) {
+		// The projection reads the conditions already on the resource (Installed is sticky), so a patch
+		// computed from a stale cached copy must fail rather than replace the conditions: the optimistic
+		// lock turns it into a conflict, and the name is requeued.
+		patch := client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{})
+		if err := s.client.Status().Patch(ctx, app, patch); err != nil {
+			return fmt.Errorf("patch application status: %w", err)
+		}
 	}
-
-	// The projection reads the conditions already on the resource (Installed is sticky), so a patch
-	// computed from a stale cached copy must fail rather than replace the conditions: the optimistic
-	// lock turns it into a conflict, and the name is requeued.
-	patch := client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{})
-	if err := s.client.Status().Patch(ctx, app, patch); err != nil {
-		return fmt.Errorf("patch application status: %w", err)
+	if !app.DeletionTimestamp.IsZero() {
+		packagemetrics.Removing(s.gauges, model.KindApplication, ev, report)
+	} else {
+		enabled := report.Current.Decision != nil && report.Current.Decision.Enabled
+		packagemetrics.State(s.gauges, model.KindApplication, ev, report, app.Status.Conditions, enabled, app.Spec.Maintenance, suspended)
 	}
 
 	return nil
 }
 
-func (s *Service) computeAndApplyConditions(ev string, app *v1alpha1.Application) {
+func (s *Service) computeAndApplyConditions(ev string, app *v1alpha1.Application) (model.Report, bool) {
 	report, known := s.source.Report(ev)
 	obs := s.source.Observed(ev)
 
@@ -221,6 +230,7 @@ func (s *Service) computeAndApplyConditions(ev string, app *v1alpha1.Application
 		Message: summary.message,
 		Tip:     summary.tip,
 	}
+	return report, f.maintenance.isTrue()
 }
 
 // setNotified writes status.update.notified from the engine's notified mark; a status.update left empty is removed.

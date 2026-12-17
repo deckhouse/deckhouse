@@ -1,0 +1,82 @@
+rule_files:
+  - alerting.yaml
+evaluation_interval: 30s
+
+tests:
+  - name: Runtime alerts fire and recover
+    interval: 30s
+    input_series:
+      - series: 'd8_package_queue_head_age_seconds{kind="Module", package="echo", lane="main", critical="false"}'
+        values: '599x5 600 0'
+      - series: 'd8_package_queue_head_age_seconds{kind="Module", package="core", lane="main", critical="true"}'
+        values: '599x5 600 0'
+      - series: 'd8_package_queue_head_age_seconds{kind="Global", package="global", lane="main", critical="false"}'
+        values: '599x5 600 0'
+      - series: 'd8_package_queue_head_age_seconds{kind="Application", package="ns.app", package_namespace="ns", lane="main", critical="false"}'
+        values: '900x7'
+      - series: 'd8_package_repository_scan_failed{repository="echo", scope="Module"}'
+        values: '1x6 0'
+      - series: 'd8_package_repository_scan_failed{repository="mixed", scope="Mixed"}'
+        values: '1x6 0'
+      - series: 'd8_package_run_failed{kind="Module", package="echo"}'
+        values: '1x6 0'
+      - series: 'd8_package_run_failed{kind="Application", package="ns.app", package_namespace="ns"}'
+        values: '1x6 0'
+      - series: 'd8_package_delete_failed{kind="Module", package="echo"}'
+        values: '1x6 0'
+      - series: 'd8_package_delete_failed{kind="Application", package="ns.app", package_namespace="ns"}'
+        values: '1x6 0'
+      - series: 'd8_package_download_interrupted{kind="Module", package="echo"}'
+        values: '0x5 1 0'
+      - series: 'd8_package_download_interrupted{kind="Application", package="ns.app", package_namespace="ns"}'
+        values: '0x5 1 0'
+    promql_expr_test:
+      - eval_time: 2m30s
+        expr: count by (alertname, severity_level) (ALERTS{alertstate="firing"})
+        exp_samples: []
+      - eval_time: 3m
+        expr: count by (alertname, severity_level) (ALERTS{alertstate="firing"})
+        exp_samples:
+          - labels: '{alertname="D8ModuleHookQueueStalled", severity_level="6"}'
+            value: 1
+          - labels: '{alertname="D8ModuleHookQueueStalled", severity_level="4"}'
+            value: 2
+          - labels: '{alertname="D8ModulePackageRepositoryScanFailed", severity_level="4"}'
+            value: 1
+          - labels: '{alertname="D8ModuleRunFailed", severity_level="4"}'
+            value: 1
+          - labels: '{alertname="D8ModuleImageDownloadFailed", severity_level="4"}'
+            value: 1
+          - labels: '{alertname="D8ModuleDeleteFailed", severity_level="4"}'
+            value: 1
+      - eval_time: 3m
+        expr: count by (module, lane, critical, severity_level) (ALERTS{alertname="D8ModuleHookQueueStalled", alertstate="firing"})
+        exp_samples:
+          - labels: '{module="echo", lane="main", critical="false", severity_level="6"}'
+            value: 1
+          - labels: '{module="core", lane="main", critical="true", severity_level="4"}'
+            value: 1
+          - labels: '{module="global", lane="main", critical="false", severity_level="4"}'
+            value: 1
+      - eval_time: 3m30s
+        expr: count by (alertname, severity_level) (ALERTS{alertstate="firing"})
+        exp_samples: []
+
+  - name: Missing module target fires independently of runtime and global errors
+    interval: 1m
+    input_series:
+      - series: 'd8_package_run_failed{kind="Global", package="global"}'
+        values: '1x4'
+      - series: 'd8_package_run_failed{kind="Module", package="echo"}'
+        values: '0x4'
+      - series: 'd8_module_target_unavailable{module="echo"}'
+        values: '1x3 0'
+    promql_expr_test:
+      - eval_time: 3m
+        expr: count by (module) (ALERTS{alertname="D8ModuleRunFailed", alertstate="firing"})
+        exp_samples:
+          - labels: '{module="echo"}'
+            value: 1
+      - eval_time: 4m
+        expr: count(ALERTS{alertname="D8ModuleRunFailed", alertstate="firing"})
+        exp_samples: []

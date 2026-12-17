@@ -17,12 +17,14 @@ package lifecycle
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/model"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/retry"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/registry"
+	"github.com/deckhouse/deckhouse/go_lib/dependency/cr"
 )
 
 // fakeDisk counts attaches and records detaches; attachErr fails attaches while set.
@@ -141,5 +143,22 @@ func TestPreparationNewTargetResetsBackoff(t *testing.T) {
 
 	if r.candidate.target.Version != "v2" || !r.candidate.outcome().Ready {
 		t.Errorf("candidate = %+v, want v2 prepared at once", r.candidate.outcome())
+	}
+}
+
+// TestInterruptedPackageDownload distinguishes layer errors from other attach failures.
+func TestInterruptedPackageDownload(t *testing.T) {
+	for _, kind := range []model.Kind{model.KindModule, model.KindApplication} {
+		disk := &fakeDisk{attachErr: fmt.Errorf("read layers: %w", cr.ErrImageDownload)}
+		r := NewReconciler(Config{Name: "echo", Kind: kind}, Deps{Disks: Disks{Apps: Disk{Backend: disk, Dir: t.TempDir()}, Modules: Disk{Backend: disk, Dir: t.TempDir()}}})
+		attempt(r, "v1")
+		if got := r.candidate.outcome().Reason; got != model.ReasonImageDownloadInterrupted {
+			t.Fatalf("interrupted download: got %s", got)
+		}
+		disk.attachErr = errors.New("mount failed")
+		attempt(r, "v2")
+		if got := r.candidate.outcome().Reason; got != model.ReasonAttachFailed {
+			t.Fatalf("mount failure: got %s", got)
+		}
 	}
 }

@@ -115,7 +115,7 @@ type ModuleSpec struct {
 	//   - Configuration or hook changes are not reconciled, which prevents resources from being updated automatically.
 	//   - Resource monitoring is disabled, which prevents deleted resources from being restored.
 	//   - All the module's resources are labeled with `maintenance.deckhouse.io/no-resource-reconciliation`.
-	//   - The `ModuleIsInMaintenanceMode` alert is triggered.
+	//   - The `D8ModuleIsInMaintenanceMode` alert is triggered.
 	// +kubebuilder:validation:Enum=NoResourceReconciliation
 	// +optional
 	Maintenance string `json:"maintenance,omitempty"`

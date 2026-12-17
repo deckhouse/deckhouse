@@ -117,7 +117,7 @@ func (g *Global) publish(st *operationState) error {
 // Global does. A failed attempt has stopped what it started (hooklane Start), so the retry starts
 // from fresh hook controllers after its backoff.
 func (g *Global) startHooks(ctx context.Context, st *operationState) error {
-	stop, err := g.deps.Hooks.Start(ctx, g.ctx, g.module, g.changed)
+	stop, err := g.deps.Hooks.Start(ctx, g.ctx, model.KindGlobal, g.module, g.changed)
 	if err != nil {
 		return err
 	}

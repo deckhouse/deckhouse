@@ -22,6 +22,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/metrics"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/model"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/operation"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/retry"
@@ -87,6 +88,7 @@ func (r *Reconciler) notificationFinished(res operation.Result) {
 	n.op = nil
 
 	if res.Failed == nil {
+		r.clearNotificationFailure(n)
 		r.notification = nil
 		r.sent(n.version)
 
@@ -98,6 +100,11 @@ func (r *Reconciler) notificationFinished(res operation.Result) {
 	}
 
 	n.failure = res.Err
+	if r.deps.Current.Metrics != nil {
+		labels := metrics.PackageLabels(string(r.kind), r.name)
+		labels[metrics.LabelVersion] = n.version
+		r.deps.Current.Metrics.GaugeSet(string(r.kind)+"/"+r.name, metrics.PackageUpdateNotificationFailed, 1, labels)
+	}
 
 	now := r.clock.Now()
 	until := n.backoff.Failed(n.version, now)
@@ -140,6 +147,7 @@ func (r *Reconciler) dropNotification() (string, bool) {
 		return "", false
 	}
 
+	r.clearNotificationFailure(n)
 	r.notification = nil
 
 	if n.op == nil {
@@ -150,6 +158,12 @@ func (r *Reconciler) dropNotification() (string, bool) {
 	res := <-n.op.Done()
 
 	return n.version, res.Failed == nil
+}
+
+func (r *Reconciler) clearNotificationFailure(n *notification) {
+	if n.failure != nil && r.deps.Current.Metrics != nil {
+		r.deps.Current.Metrics.ExpireGroupMetricByName(string(r.kind)+"/"+r.name, metrics.PackageUpdateNotificationFailed)
+	}
 }
 
 // notificationRetry is when a failed send is retried; zero when none waits.

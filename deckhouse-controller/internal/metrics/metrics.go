@@ -66,6 +66,30 @@ const (
 	D8ModuleUpdatingModuleIsNotValid = "d8_module_updating_module_is_not_valid"
 	D8ModuleUpdatingBrokenSequence   = "d8_module_updating_broken_sequence"
 
+	// Package and Module v2 alert metrics
+	PackageReadinessProbeFailed             = "d8_package_readiness_probe_failed"
+	PackageUpdateNotificationFailed         = "d8_package_update_notification_failed"
+	PackageWorkloadsDegraded                = "d8_package_workloads_degraded"
+	PackageSettingsApplyPending             = "d8_package_settings_apply_pending"
+	D8ModuleDevTagResolutionFailed          = "d8_module_dev_tag_resolution_failed"
+	PackageRepositoryScanReferenceTimestamp = "d8_package_repository_scan_reference_timestamp_seconds"
+	PackageRepositoryScanInterval           = "d8_package_repository_scan_interval_seconds"
+	PackageQueueHeadAge                     = "d8_package_queue_head_age_seconds"
+	PackageDownloadInterrupted              = "d8_package_download_interrupted"
+	PackageRunFailed                        = "d8_package_run_failed"
+	PackageDeleteFailed                     = "d8_package_delete_failed"
+	PackageRepositoryScanFailed             = "d8_package_repository_scan_failed"
+	PackageMaintenanceMode                  = "d8_package_maintenance_mode"
+	D8ModuleAllowedToDisable                = "d8_module_allowed_to_disable"
+	D8ModuleSettingsVersionObsolete         = "d8_module_settings_version_obsolete"
+	D8ModuleTargetUnavailable               = "d8_module_target_unavailable"
+	D8ModuleDeprecated                      = "d8_module_deprecated"
+	PackageSettingsInvalid                  = "d8_package_settings_invalid"
+	PackageManualUpdateDepth                = "d8_package_manual_update_depth"
+	PackageUpdateMajorGap                   = "d8_package_update_major_gap"
+	D8ModuleUpdateChannelUnreachable        = "d8_module_update_channel_unreachable"
+	PackageUpdateRequirementsUnmet          = "d8_package_update_requirements_unmet"
+
 	// ============================================================================
 	// Module Release Controller Metrics
 	// ============================================================================
@@ -361,6 +385,18 @@ func registerDeckhouseReleaseMetrics(metricStorage metricsstorage.Storage) error
 // registerModuleControllerMetrics registers metrics for module controllers,
 // including config, source, and release controller metrics.
 func registerModuleControllerMetrics(metricStorage metricsstorage.Storage) error {
+	for _, g := range []struct{ name, help string }{
+		{D8ModuleDevTagResolutionFailed, "Whether the last registry lookup of the module dev tag failed"},
+		{D8ModuleAllowedToDisable, "Whether the module carries the disable confirmation annotation"},
+		{D8ModuleSettingsVersionObsolete, "Latest settings schema version when the stored module settings are obsolete, otherwise zero"},
+		{D8ModuleTargetUnavailable, "Whether the selected module version is missing, draft or has a metadata error"},
+		{D8ModuleDeprecated, "Whether the enabled module is deprecated"},
+		{D8ModuleUpdateChannelUnreachable, "Whether the module update path falls short of its release channel"},
+	} {
+		if _, err := metricStorage.RegisterGauge(g.name, []string{LabelModule}, options.WithHelp(g.help)); err != nil {
+			return fmt.Errorf("register %s: %w", g.name, err)
+		}
+	}
 	// Define common labels for module controller metrics
 	moduleLabels := []string{LabelModule, LabelSource}
 	configLabels := []string{LabelModule}

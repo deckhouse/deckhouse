@@ -23,24 +23,31 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/controller/updateplan"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/metrics"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/apps"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/model"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/packages/application/status"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/packages/packagemetrics"
 )
 
 // Updater keeps status.update of an application: the update plan and the version the automatic update installs next.
 type Updater struct {
 	client client.Client
+	gauges metrics.PackageGauges
 }
 
 // NewUpdater returns an Updater; the application controller runs it first on every reconcile.
-func NewUpdater(cli client.Client) *Updater {
-	return &Updater{client: cli}
+func NewUpdater(cli client.Client, g metrics.PackageGauges) *Updater {
+	return &Updater{client: cli, gauges: g}
 }
 
 // Update patches status.update of the application; a not yet installed application clears it, except the notified
 // mark, which only the status service writes. The plan is the whole path after automaticVersion in every mode, so it
 // shows where the application may go next; automaticVersion is empty in Manual mode.
 func (u *Updater) Update(ctx context.Context, app *v1alpha1.Application) error {
+	var plan []string
+	var automatic string
 	var desired *v1alpha1.ApplicationStatusUpdate
 
 	if app.Status.CurrentVersion != nil {
@@ -52,7 +59,7 @@ func (u *Updater) Update(ctx context.Context, app *v1alpha1.Application) error {
 			return fmt.Errorf("list application package versions: %w", err)
 		}
 
-		plan, automatic := updateplan.Next(app.UpdateMode(), "", progressOf(app), planVersions(apvs.Items))
+		plan, automatic = updateplan.Next(app.UpdateMode(), "", progressOf(app), planVersions(apvs.Items))
 		if len(plan) > 0 || automatic != "" {
 			desired = &v1alpha1.ApplicationStatusUpdate{Plan: plan, AutomaticVersion: automatic}
 		}
@@ -67,16 +74,16 @@ func (u *Updater) Update(ctx context.Context, app *v1alpha1.Application) error {
 		desired.Notified = app.Status.Update.Notified
 	}
 
-	if equality.Semantic.DeepEqual(app.Status.Update, desired) {
-		return nil
+	if !equality.Semantic.DeepEqual(app.Status.Update, desired) {
+		patch := client.MergeFrom(app.DeepCopy())
+		app.Status.Update = desired
+		if err := u.client.Status().Patch(ctx, app, patch); err != nil {
+			return fmt.Errorf("patch status: %w", err)
+		}
 	}
 
-	patch := client.MergeFrom(app.DeepCopy())
-	app.Status.Update = desired
-	if err := u.client.Status().Patch(ctx, app, patch); err != nil {
-		return fmt.Errorf("patch status: %w", err)
-	}
-
+	summary := updateplan.Summarize(app.UpdateMode(), app.InstalledVersion(), app.TargetVersion(), automatic, plan)
+	packagemetrics.Update(u.gauges, model.KindApplication, apps.BuildName(app.Namespace, app.Name), summary)
 	return nil
 }
 

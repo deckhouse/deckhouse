@@ -36,6 +36,7 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/model"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/hooks"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/observed"
 	"github.com/deckhouse/deckhouse/pkg/log"
@@ -80,11 +81,13 @@ type failureRecorder interface {
 
 // Lanes are the started lanes of one package, by queue.
 type Lanes struct {
-	name    string
-	object  Object
-	changed func()
-	router  *Router
-	logger  *log.Logger
+	name     string
+	object   Object
+	kind     model.Kind
+	critical bool
+	changed  func()
+	router   *Router
+	logger   *log.Logger
 
 	cancel context.CancelFunc
 	lanes  map[string]*lane // lanes is fixed by Start.
@@ -105,7 +108,7 @@ type Lanes struct {
 // The lanes live under a child of parent, not of ctx: a binding that does not wait is synchronized
 // after Start returned. changed is called whenever a hook changed the values checksum; it must not
 // block. On an error Start stops what it started; the caller gets no stop.
-func (r *Router) Start(ctx, parent context.Context, pkg Object, changed func()) (func(), error) {
+func (r *Router) Start(ctx, parent context.Context, kind model.Kind, pkg Object, changed func()) (func(), error) {
 	lifetime, cancel := context.WithCancel(parent)
 
 	l := &Lanes{
@@ -117,6 +120,11 @@ func (r *Router) Start(ctx, parent context.Context, pkg Object, changed func()) 
 		cancel:   cancel,
 		lanes:    make(map[string]*lane),
 		limiters: make(map[string]*limiter),
+		kind:     kind,
+	}
+
+	if module, ok := pkg.(interface{ IsCritical() bool }); ok && kind == model.KindModule {
+		l.critical = module.IsCritical()
 	}
 
 	if err := l.start(ctx, lifetime); err != nil {

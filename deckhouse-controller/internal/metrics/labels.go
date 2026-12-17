@@ -96,11 +96,14 @@ const (
 	// LabelBinding is the label key for the hook binding name.
 	LabelBinding = "binding"
 
-	// LabelKind is the Kubernetes kind a hook's binding watches.
+	// LabelKind is the kind of a package or a resource watched by a hook.
 	LabelKind = "kind"
 
 	// LabelPackage is the label key for the package (module, application or global) a metric describes.
 	LabelPackage = "package"
+
+	// LabelPackageNamespace identifies an application's namespace and is empty for Module and Global.
+	LabelPackageNamespace = "package_namespace"
 
 	// LabelPhase is the label key for the phase of a package's run or startup.
 	LabelPhase = "phase"
@@ -153,7 +156,12 @@ const (
 
 	LabelLicense = "license"
 
-	LabelType = "type"
+	LabelType       = "type"
+	LabelRepository = "repository"
+	// LabelCritical indicates a critical module queue.
+	LabelCritical = "critical"
+	// LabelScope describes the last known repository inventory.
+	LabelScope = "scope"
 
 	LabelStatus = "status"
 

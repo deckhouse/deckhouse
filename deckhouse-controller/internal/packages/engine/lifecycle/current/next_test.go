@@ -660,10 +660,11 @@ func TestOperationConditions(t *testing.T) {
 }
 
 func TestApplyingOnANewRevisionResetsHooks(t *testing.T) {
-	// v1's run failed at a hook; v2 reaches its apply.
+	// v1 failed at a delete hook; v2 reaches its apply.
 	w := &sectionWriter{section: model.CurrentReport{
 		Version:          "v1",
-		HooksProcessed:   model.FalseCondition(model.ReasonHookFailed, "beforeHelm: boom"),
+		DeleteFailed:     true,
+		HooksProcessed:   model.FalseCondition(model.ReasonHookFailed, "beforeDeleteHelm: boom"),
 		ManifestsApplied: model.TrueCondition(),
 		Installed:        model.TrueCondition(),
 	}}
@@ -759,5 +760,19 @@ func TestNewInputsRunAfterTheRunInFlight(t *testing.T) {
 	done := newState(acceptedK1, hooksStarted, func(s *state) { s.applied = "x" })
 	if got := next(done, in, ownInputs, t0); got.kind != actionRun || got.inputs != "y" {
 		t.Errorf("next() after the run = %+v, want a run on y", got)
+	}
+}
+
+// TestDeleteHookFailure distinguishes a failed disable from a failed run.
+func TestDeleteHookFailure(t *testing.T) {
+	w := &sectionWriter{}
+	c := &Reconciler{reporter: w, state: state{version: "v1"}}
+	c.reportFailure(operation.Result{Kind: operation.Disable, Failed: stepOf(testDisableSteps, stepBeforeDeleteHelm), Err: errors.New("hook")}, testDisableSteps)
+	if !w.section.DeleteFailed {
+		t.Fatal("disable hook failure was classified as a run failure")
+	}
+	c.reportSuccess(operation.Disable, testDisableSteps, nil)
+	if w.section.DeleteFailed {
+		t.Fatal("successful retry retained the delete failure")
 	}
 }

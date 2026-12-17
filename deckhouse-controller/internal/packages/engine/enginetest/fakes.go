@@ -405,7 +405,7 @@ type Hooks struct {
 // Start records "enable-hooks:<name>" (fault key) and keeps changed for RuntimeChange. A failed
 // enable stops what it started, as the real one does; the stop it returns is idempotent. The
 // synchronizations' writes (SyncWrite) land and report the change, as a hook lane does.
-func (h *Hooks) Start(ctx, _ context.Context, pkg hooklane.Object, changed func()) (func(), error) {
+func (h *Hooks) Start(ctx, _ context.Context, _ model.Kind, pkg hooklane.Object, changed func()) (func(), error) {
 	pkg.InitializeHooks()
 
 	if err := h.kit.Faults.hit(ctx, "enable-hooks:"+pkg.GetName()); err != nil {
