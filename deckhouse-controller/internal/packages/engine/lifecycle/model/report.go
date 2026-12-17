@@ -30,7 +30,7 @@ type Report struct {
 	// point of no return, and once when a restored package Reconciler starts. A value lagging
 	// behind activation would make a restart restore the old version over a partly applied new one.
 	CurrentVersion string          `json:"currentVersion" yaml:"currentVersion"`
-	Current        CurrentReport   `json:"current" yaml:"current"`     // Current is written only by the Current goroutine.
+	Current        CurrentReport   `json:"current" yaml:"current"`     // Current is owned by the Current goroutine after activation.
 	Candidate      CandidateReport `json:"candidate" yaml:"candidate"` // Candidate is written only by the package Reconciler.
 	Removed        bool            `json:"removed" yaml:"removed"`     // Removed: the package Reconciler's remove has finished.
 	// RemoveError is the last failure of the by-name release delete of a remove without a Current;
@@ -142,7 +142,7 @@ type CurrentReport struct {
 	// publishes the maintenance metric from it.
 	Maintenance nelm.MaintenanceState `json:"maintenance" yaml:"maintenance"`
 
-	// Decision is the scheduler's decision about Current's node; nil until one arrived. The
+	// Decision is the scheduler's verdict or an explicit disable before activation. The
 	// projection derives RequirementsMet and status.enabled from it.
 	Decision *Decision `json:"decision" yaml:"decision"`
 

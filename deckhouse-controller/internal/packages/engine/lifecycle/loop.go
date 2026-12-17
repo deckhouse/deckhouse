@@ -109,9 +109,13 @@ func (r *Reconciler) reconcile(ctx context.Context, in reconcilerInput) {
 	var windowAt time.Time
 
 	switch d.Kind {
-	case gate.UpToDate:
+	case gate.Disabled, gate.UpToDate:
 		r.stopCandidate(ctx)
-		r.reporter.SetCandidate(model.CandidateReport{})
+		if r.current == nil {
+			r.reporter.SetDisabled()
+		} else {
+			r.reporter.SetCandidate(model.CandidateReport{})
+		}
 		r.clearNotified()
 	case gate.Prepare:
 		r.prepare(ctx, desired)

@@ -111,7 +111,7 @@ func (s *gateSuite) TestFirstInstallIsNotStoppedBySettings() {
 		return errors.New("licenseKey is required")
 	}})
 
-	k.ApplyModule(et.Module("mod", "v1.0.0"), false)
+	k.Engine.Apply(et.Module("mod", "v1.0.0"))
 
 	r := k.WaitReport("mod", "activated and disabled", func(r model.Report) bool {
 		return r.CurrentVersion == "v1.0.0" && r.Current.Decision != nil && !r.Current.Decision.Enabled &&

@@ -609,3 +609,26 @@ func (w *closingWindow) IsAllowed(time.Time) bool {
 }
 
 func (w *closingWindow) NextAllowedTime(t time.Time) time.Time { return t }
+
+// TestDisableCancelsCandidate keeps the installed revision until the module is enabled again.
+func (s *updateSuite) TestDisableCancelsCandidate() {
+	k := s.k
+	release := k.Faults.Block("load:" + mod + "@" + v2)
+	defer release()
+
+	k.ApplyModule(et.Module(mod, v2), true)
+	k.WaitLog(0, "blocked:load:"+mod+"@"+v2)
+
+	k.ApplyModule(et.Module(mod, v3), false)
+	k.WaitLog(0, "detach:"+mod+"@"+v2)
+	r := k.WaitReport(mod, "disabled on v1", func(r model.Report) bool {
+		return et.False(r.Current.Installed, model.ReasonDisabled) && r.Candidate == (model.CandidateReport{})
+	})
+	s.Equal(v1, r.CurrentVersion)
+	s.False(k.Nelm.Installed(mod))
+	s.Equal([]string{mod + "@" + v1}, k.Disk.Attached())
+	s.Zero(k.Count(0, "attach:"+mod+"@"+v3))
+
+	k.ApplyModule(et.Module(mod, v3), true)
+	s.waitRunning(v3)
+}

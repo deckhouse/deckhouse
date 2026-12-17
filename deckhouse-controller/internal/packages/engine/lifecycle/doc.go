@@ -22,6 +22,7 @@
 // preparation attempt or its one timer; it pushes the latest configuration and event to Current,
 // which interprets them itself, and decides with gate.Decide, a pure function over one snapshot:
 //
+//	Disabled  explicit module disable drops the Candidate and keeps any Current.
 //	UpToDate  the desired version is Current's; a Candidate is dropped.
 //	Prepare   attach and load the desired revision; a failed attempt is retried with backoff.
 //	Blocked   a requirement, the settings, the update notification or the update window stop it.

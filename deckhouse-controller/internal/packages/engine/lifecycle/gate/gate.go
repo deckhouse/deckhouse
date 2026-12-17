@@ -94,6 +94,8 @@ const (
 	// Re-evaluated on every wake, never retried with backoff: retrying cannot change the answer.
 	Blocked
 	Activate // Activate: every gate passed; the prepared revision may become Current.
+	// Disabled skips the candidate while a module is explicitly disabled.
+	Disabled
 )
 
 // Decision is Decide's answer.
@@ -123,7 +125,7 @@ type packageObject interface {
 	GetVersion() *semver.Version
 }
 
-// Decide runs the gates in their contract order, current → requirements → prepared → final
+// Decide runs the gates in their contract order, intent → current → requirements → prepared → final
 // (settings of an update, constraints, dependents) → notification → window, and returns the first
 // that stops; Activate when none does. Every wake decides from the start. The gates before prepared
 // check requirements only, before anything is downloaded: settings can be checked only once the
@@ -132,6 +134,10 @@ type packageObject interface {
 // activation happens at the window start; meanwhile the package Reconciler keeps the prepared
 // candidate, and every wake (a settings change among them) runs the final gate again.
 func Decide(ctx context.Context, in Input, deps Deps) Decision {
+	if d := in.Desired; d.Kind == model.KindModule && d.Intent != nil && !*d.Intent {
+		return Decision{Kind: Disabled}
+	}
+
 	// Current: the same version. A version names one image (versions are immutable), so no
 	// preparation ever attaches Current's own instance.
 	if c := in.Current; c != nil && in.Desired.Version == c.Version {

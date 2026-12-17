@@ -447,3 +447,38 @@ func (s *schedulerSuite) TestH1UpdateBlockedByADependentActivatesOnceItIsDisable
 		return r.CurrentVersion == "v2.0.0" && r.Candidate == model.CandidateReport{}
 	})
 }
+
+// TestDisabledModuleSkipsCandidate checks that only enabling exposes an incompatible dependent.
+func (s *schedulerSuite) TestDisabledModuleSkipsCandidate() {
+	k := et.New(s.T(), et.WithGlobal())
+	k.MustBoot()
+
+	k.Loader.Set("b", "", et.Spec{Constraints: schedule.Constraints{
+		Dependencies: map[string]schedule.Dependency{"a": {Optional: true, Constraint: mustConstraint(">= 2.0.0")}},
+	}})
+	k.ApplyModule(et.Module("b", v1), true)
+	s.installed(k, "b", v1)
+
+	k.ApplyModule(et.Module("a", v1), false)
+	r := k.WaitReport("a", "disabled without activation", func(r model.Report) bool {
+		return et.False(r.Current.Installed, model.ReasonDisabled)
+	})
+	s.Empty(r.Candidate)
+	s.Empty(r.CurrentVersion)
+	s.Require().NotNil(r.Current.Decision)
+	s.Equal(model.ReasonDisabled, r.Current.Decision.Reason)
+	s.False(r.Current.Decision.Enabled)
+	s.Zero(k.Count(0, "attach:a@"+v1))
+
+	k.ApplyModule(et.Module("a", v1), true)
+	r = k.WaitReport("a", "blocked on enable", blocked(model.ReasonRequirementsNotMet, schedule.ReasonDependentRequirementsUnmet))
+	s.Nil(r.Current.Decision)
+
+	k.ApplyModule(et.Module("a", v1), false)
+	k.WaitReport("a", "blocker cleared", func(r model.Report) bool {
+		return r.Candidate == (model.CandidateReport{}) && et.False(r.Current.Installed, model.ReasonDisabled)
+	})
+
+	k.ApplyModule(et.Module("a", "v2.0.0"), true)
+	s.installed(k, "a", "v2.0.0")
+}

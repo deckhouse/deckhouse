@@ -22,11 +22,9 @@ import (
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/model"
 )
 
-// Reporter stores one Report and calls notify after every change, outside the lock. Each section
-// has one writer: Current or Global writes the Current section (UpdateCurrent), the package
-// Reconciler the rest. The writers reach it through their own narrow interfaces, so the compiler
-// keeps them out of each other's sections. The reader is Engine.Report (Snapshot). Safe for
-// concurrent use.
+// Reporter stores one Report and calls notify after every change, outside the lock. Before
+// activation the package Reconciler owns the whole report. After activation Current or Global
+// owns the Current section (UpdateCurrent), the package Reconciler the rest. Safe for concurrent use.
 type Reporter struct {
 	mu     sync.Mutex
 	report model.Report
@@ -52,10 +50,31 @@ func (r *Reporter) UpdateCurrent(f func(*model.CurrentReport)) {
 	})
 }
 
+// SetDisabled reports an explicit disable before activation, when no scheduler node can report it.
+func (r *Reporter) SetDisabled() {
+	r.write(func(rep *model.Report) bool {
+		if rep.Current.Decision != nil {
+			return false
+		}
+
+		rep.Candidate = model.CandidateReport{}
+		rep.Current.Decision = &model.Decision{Reason: model.ReasonDisabled}
+		rep.Current.Installed = model.FalseCondition(model.ReasonDisabled, "")
+
+		return true
+	})
+}
+
 // SetCandidate replaces the Candidate section; a repeated blocker or failure changes nothing.
 func (r *Reporter) SetCandidate(ur model.CandidateReport) {
 	r.write(func(rep *model.Report) bool {
 		changed := rep.Candidate != ur
+		if rep.CurrentVersion == "" && rep.Current.Decision != nil {
+			// A new candidate supersedes the disable reported before activation.
+			rep.Current = model.CurrentReport{}
+			changed = true
+		}
+
 		rep.Candidate = ur
 
 		return changed

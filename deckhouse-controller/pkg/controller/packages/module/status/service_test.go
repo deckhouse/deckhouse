@@ -384,3 +384,30 @@ func TestModuleMetricTransitions(t *testing.T) {
 	src.report.Current.Maintenance = ""
 	check(metrics.PackageMaintenanceMode, 0)
 }
+
+// TestDisabledModuleAfterBoot preserves the last activated version and replaces a stale blocker.
+func TestDisabledModuleAfterBoot(t *testing.T) {
+	k := enginetest.New(t, enginetest.WithGlobal())
+	k.MustBoot()
+	k.ApplyModule(enginetest.Module(moduleName, v1), false)
+	r := k.WaitReport(moduleName, "disabled", func(r model.Report) bool {
+		return enginetest.False(r.Current.Installed, model.ReasonDisabled)
+	})
+
+	m := &v1beta1.Module{}
+	m.Spec.Enabled = new(false)
+	m.Status.CurrentVersion = &v1beta1.ModuleStatusVersion{Version: v1}
+	m.Status.Conditions = []metav1.Condition{{
+		Type: ConditionInstalled, Status: metav1.ConditionFalse, Reason: "DependentRequirementsUnmet",
+	}}
+	svc := &Service{source: fakeSource{report: r, known: true}}
+	svc.computeAndApplyConditions(moduleName, m)
+
+	require.Len(t, m.Status.Conditions, 1)
+	assert.Equal(t, ConditionInstalled, m.Status.Conditions[0].Type)
+	assert.Equal(t, metav1.ConditionFalse, m.Status.Conditions[0].Status)
+	assert.Equal(t, model.ReasonDisabled, m.Status.Conditions[0].Reason)
+	assert.Equal(t, stateDisabled, m.Status.Summary.State)
+	assert.Equal(t, v1, m.Status.CurrentVersion.Version)
+	assert.Equal(t, new(false), m.Status.Enabled)
+}
