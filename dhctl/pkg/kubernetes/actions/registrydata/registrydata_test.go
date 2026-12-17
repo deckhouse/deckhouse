@@ -18,15 +18,23 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"io"
+	"net/http"
 	"strings"
+	"syscall"
 	"testing"
+	"testing/synctest"
 
 	libcon "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/kubernetes/client"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/util/image"
@@ -291,6 +299,42 @@ func TestAManagedClusterIsReadFromTheResourceEverywhere(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, found)
 	require.Equal(t, upstream, conf.GetRegistry())
+}
+
+func TestRegistryConfigReadErrorsAfterRetries(t *testing.T) {
+	proxyError := func(message string) error {
+		return apierrors.NewGenericServerResponse(http.StatusInternalServerError, http.MethodGet,
+			schema.GroupResource{}, "", message, 0, true)
+	}
+	for _, tt := range []struct {
+		name      string
+		err       error
+		transient bool
+	}{
+		{"EOF", io.EOF, true},
+		{"unexpected EOF", io.ErrUnexpectedEOF, true},
+		{"reset", syscall.ECONNRESET, true},
+		{"proxied EOF", proxyError("EOF"), true},
+		{"proxied reset", proxyError("read tcp 127.0.0.1:59120->127.0.0.1:6445: read: connection reset by peer"), true},
+		{"other proxy error", proxyError("invalid upstream response"), false},
+		{"unauthorized", apierrors.NewUnauthorized("invalid credentials"), false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				kubeCl := client.NewFakeKubernetesClient()
+				kubeCl.Dynamic().(*dynamicfake.FakeDynamicClient).PrependReactor("get", "registryconfigs",
+					func(k8stesting.Action) (bool, runtime.Object, error) { return true, nil, tt.err })
+
+				_, err := ResolveRegistryData(t.Context(), kubeCl, false)
+				require.ErrorIs(t, err, tt.err)
+				if tt.transient {
+					require.ErrorIs(t, err, ErrRegistryDataTransient)
+				} else {
+					require.NotErrorIs(t, err, ErrRegistryDataTransient)
+				}
+			})
+		})
+	}
 }
 
 func TestMaskedRegistryConfigCredentialsExplainTheMissingPermission(t *testing.T) {

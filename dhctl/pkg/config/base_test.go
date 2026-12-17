@@ -16,6 +16,7 @@ package config
 
 import (
 	"context"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -28,7 +29,10 @@ import (
 	apiv1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/utils/pointer"
 	"sigs.k8s.io/yaml"
 
@@ -1008,6 +1012,26 @@ provider:
 			metaConfig, err := parseConfigFromCluster(t.Context(), tst.kubeCl, tst.validatorProvider, opts, "")
 			require.NoError(t, err)
 			require.Equal(t, providerdir.DigestDir(opts.DownloadDir, "yandex", "sha256:test-yandex-digest"), metaConfig.ProviderBundleDir)
+		})
+
+		t.Run("destroy recovers when the first registry config read exhausts its retries", func(t *testing.T) {
+			tst := createTestParseConfigFromCluster(t, testParams)
+			testCreateCloudProviderModuleConfig(t, tst.kubeCl, "yandex")
+
+			reads := 0
+			tst.kubeCl.Dynamic().(*dynamicfake.FakeDynamicClient).PrependReactor("get", "registryconfigs",
+				func(k8stesting.Action) (bool, runtime.Object, error) {
+					reads++
+					if reads <= 5 {
+						return true, nil, io.EOF
+					}
+					return false, nil, nil
+				})
+
+			cfg, err := ParseConfigFromCluster(t.Context(), tst.kubeCl, tst.validatorProvider, globalOptions(), "destroy")
+			require.NoError(t, err)
+			require.NotEmpty(t, cfg.DeckhouseConfig.ImagesRepo)
+			require.Greater(t, reads, 5)
 		})
 
 		t.Run("a registry secret that cannot be read fails every operation, destroy included", func(t *testing.T) {
