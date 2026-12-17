@@ -183,7 +183,7 @@
       d8_doc_description: |
         One or more enabled modules have releases awaiting manual approval. The alert is S5 when any of these releases has an update queue depth of at least 3. Otherwise it is S6.
 
-        The notification lists up to ten releases, with S5 releases first. Review the release status and message before approving it:
+        The approval command includes all pending releases, with S5 releases first. Review their status and remove any releases you want to postpone before running it:
 
         ```bash
         d8 k get mr -o custom-columns='NAME:.metadata.name,PHASE:.status.phase,MESSAGE:.status.message'
@@ -195,17 +195,9 @@
         d8 k patch mr RELEASE_NAME --type=merge -p='{"metadata":{"annotations":{"modules.deckhouse.io/approved":"true"}}}'
         ```
       description: |
-        One or more enabled modules have releases awaiting manual approval. The alert is S5 when any of these releases has an update queue depth of at least 3. Otherwise it is S6.
         {{- $releases := query `count_values by (name, module, releaseQueueDepth) ("severity", d8:module_release:manual_approval_severity)` | sortByLabel "name" | sortByLabel "severity" }}
-        {{- if $releases }}
-
-        Showing up to 10 of {{ len $releases }} pending releases, with S5 releases first:
-        {{- range $index, $release := $releases }}
-          {{- if lt $index 10 }}
-        - `{{ label "name" $release }}` (module `{{ label "module" $release }}`{{ with label "releaseQueueDepth" $release }}{{ if ne . "nil" }}, queue depth {{ . }}{{ end }}{{ end }})
-          {{- end }}
-        {{- end }}
-        {{- end }}
+        {{- $count := len $releases -}}
+        {{ $count }} module {{ if eq $count 1 }}release is{{ else }}releases are{{ end }} awaiting manual approval. The alert is S5 when any of these releases has an update queue depth of at least 3. Otherwise it is S6.
 
         Review the release status and message before approving it:
 
@@ -213,11 +205,38 @@
         d8 k get mr -o custom-columns='NAME:.metadata.name,PHASE:.status.phase,MESSAGE:.status.message'
         ```
 
-        To approve a selected release, replace RELEASE_NAME with its name:
+        {{ $patch := `--type=merge -p='{"metadata":{"annotations":{"modules.deckhouse.io/approved":"true"}}}'` -}}
+        {{- if eq $count 1 -}}
+        To approve this release, run the following command:
 
         ```bash
-        d8 k patch mr RELEASE_NAME --type=merge -p='{"metadata":{"annotations":{"modules.deckhouse.io/approved":"true"}}}'
+        d8 k patch mr {{ printf "%q" (label "name" (index $releases 0)) }} {{ $patch }}
         ```
+        {{- else if gt $count 15 -}}
+        Run the command below to approve all {{ $count }} listed releases. To approve a subset, remove the unwanted release names from the command before running it.
+
+        ```bash
+        for release in{{ range $releases }} {{ printf "%q" (label "name" .) }}{{ end }}; do d8 k patch mr "$release" {{ $patch }}; done
+        ```
+
+        To approve a single release, replace RELEASE_NAME with its name:
+
+        ```bash
+        d8 k patch mr RELEASE_NAME {{ $patch }}
+        ```
+        {{- else -}}
+        The module releases listed below require manual approval. To approve only some of them, remove the lines for releases you want to postpone, then run the command.
+
+        ```bash
+        for release in \
+        {{- range $releases }}
+          {{ printf "%q" (label "name" .) }} \
+        {{- end }}
+        ; do
+          d8 k patch mr "$release" {{ $patch }}
+        done
+        ```
+        {{- end }}
 
   - alert: ModuleIsInMaintenanceMode
     expr: sum(deckhouse_mm_module_maintenance{state="NoResourceReconciliation"}) by (module) > 0

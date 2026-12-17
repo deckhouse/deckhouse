@@ -163,7 +163,7 @@ tests:
           - labels: 'ALERTS{alertname="ModuleReleaseIsWaitingManualApproval", alertstate="firing", d8_module="deckhouse", d8_component="module-releases", tier="cluster", severity_level="6"}'
             value: 1
 
-  - name: Manual approval describes up to ten distinct releases and shows S5 releases first
+  - name: The approval command lists each release once and puts S5 releases first
     interval: 30s
     input_series:
       - series: 'deckhouse_mm_module_info{module="echo", enabled="true"}'
@@ -211,10 +211,10 @@ tests:
               plk_markup_format: "markdown"
               plk_protocol_version: "1"
               summary: "Module releases are awaiting manual approval.\n"
-              d8_doc_description: |
+              d8_doc_description: &manualApprovalDoc |
                 One or more enabled modules have releases awaiting manual approval. The alert is S5 when any of these releases has an update queue depth of at least 3. Otherwise it is S6.
 
-                The notification lists up to ten releases, with S5 releases first. Review the release status and message before approving it:
+                The approval command includes all pending releases, with S5 releases first. Review their status and remove any releases you want to postpone before running it:
 
                 ```bash
                 d8 k get mr -o custom-columns='NAME:.metadata.name,PHASE:.status.phase,MESSAGE:.status.message'
@@ -226,19 +226,7 @@ tests:
                 d8 k patch mr RELEASE_NAME --type=merge -p='{"metadata":{"annotations":{"modules.deckhouse.io/approved":"true"}}}'
                 ```
               description: |
-                One or more enabled modules have releases awaiting manual approval. The alert is S5 when any of these releases has an update queue depth of at least 3. Otherwise it is S6.
-
-                Showing up to 10 of 11 pending releases, with S5 releases first:
-                - `echo-v1.99.0` (module `echo`, queue depth 4)
-                - `echo-v1.10.0` (module `echo`, queue depth 1)
-                - `echo-v1.11.0` (module `echo`, queue depth 1)
-                - `echo-v1.12.0` (module `echo`, queue depth 1)
-                - `echo-v1.13.0` (module `echo`, queue depth 1)
-                - `echo-v1.14.0` (module `echo`, queue depth 1)
-                - `echo-v1.15.0` (module `echo`, queue depth 1)
-                - `echo-v1.16.0` (module `echo`, queue depth 1)
-                - `echo-v1.17.0` (module `echo`, queue depth 1)
-                - `echo-v1.18.0` (module `echo`, queue depth 1)
+                11 module releases are awaiting manual approval. The alert is S5 when any of these releases has an update queue depth of at least 3. Otherwise it is S6.
 
                 Review the release status and message before approving it:
 
@@ -246,11 +234,220 @@ tests:
                 d8 k get mr -o custom-columns='NAME:.metadata.name,PHASE:.status.phase,MESSAGE:.status.message'
                 ```
 
-                To approve a selected release, replace RELEASE_NAME with its name:
+                The module releases listed below require manual approval. To approve only some of them, remove the lines for releases you want to postpone, then run the command.
 
                 ```bash
-                d8 k patch mr RELEASE_NAME --type=merge -p='{"metadata":{"annotations":{"modules.deckhouse.io/approved":"true"}}}'
+                for release in \
+                  "echo-v1.99.0" \
+                  "echo-v1.10.0" \
+                  "echo-v1.11.0" \
+                  "echo-v1.12.0" \
+                  "echo-v1.13.0" \
+                  "echo-v1.14.0" \
+                  "echo-v1.15.0" \
+                  "echo-v1.16.0" \
+                  "echo-v1.17.0" \
+                  "echo-v1.18.0" \
+                  "echo-v1.19.0" \
+                ; do
+                  d8 k patch mr "$release" --type=merge -p='{"metadata":{"annotations":{"modules.deckhouse.io/approved":"true"}}}'
+                done
                 ```
       - eval_time: 3m
         alertname: ModuleReleaseIsWaitingManualApproval
         exp_alerts: []
+
+  - name: Manual approval lists distinct releases of enabled modules in one alert
+    interval: 30s
+    input_series:
+      - series: 'd8_module_release_info{pod="deckhouse-a", name="nginx-v1.3.0", module="nginx", manualApproval="true"}'
+        values: '1 1 stale'
+      - series: 'd8_module_release_info{pod="deckhouse-b", name="nginx-v1.3.0", module="nginx", manualApproval="true"}'
+        values: '1 1 stale'
+      - series: 'd8_module_release_info{name="echo-v1.1.0", module="echo", manualApproval="true"}'
+        values: '1 1 1 1 1 stale'
+      - series: 'd8_module_release_info{name="parca-v1.5.0", module="parca", manualApproval="true"}'
+        values: '1x8'
+      - series: 'd8_module_release_info{name="echo-v1.0.0", module="echo", manualApproval="false"}'
+        values: '1x8'
+      - series: 'deckhouse_mm_module_info{module="echo", enabled="true"}'
+        values: '1x8'
+      - series: 'deckhouse_mm_module_info{module="nginx", enabled="true"}'
+        values: '1x8'
+      - series: 'deckhouse_mm_module_info{module="parca", enabled="false"}'
+        values: '1x8'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: ModuleReleaseIsWaitingManualApproval
+        exp_alerts:
+          - exp_labels: &manualApprovalS6
+              d8_module: deckhouse
+              d8_component: module-releases
+              tier: cluster
+              severity_level: "6"
+            exp_annotations:
+              plk_markup_format: "markdown"
+              plk_protocol_version: "1"
+              summary: "Module releases are awaiting manual approval.\n"
+              d8_doc_description: *manualApprovalDoc
+              description: |
+                2 module releases are awaiting manual approval. The alert is S5 when any of these releases has an update queue depth of at least 3. Otherwise it is S6.
+
+                Review the release status and message before approving it:
+
+                ```bash
+                d8 k get mr -o custom-columns='NAME:.metadata.name,PHASE:.status.phase,MESSAGE:.status.message'
+                ```
+
+                The module releases listed below require manual approval. To approve only some of them, remove the lines for releases you want to postpone, then run the command.
+
+                ```bash
+                for release in \
+                  "echo-v1.1.0" \
+                  "nginx-v1.3.0" \
+                ; do
+                  d8 k patch mr "$release" --type=merge -p='{"metadata":{"annotations":{"modules.deckhouse.io/approved":"true"}}}'
+                done
+                ```
+      - eval_time: 3m
+        alertname: ModuleReleaseIsWaitingManualApproval
+        exp_alerts:
+          - exp_labels: *manualApprovalS6
+            exp_annotations:
+              plk_markup_format: "markdown"
+              plk_protocol_version: "1"
+              summary: "Module releases are awaiting manual approval.\n"
+              d8_doc_description: *manualApprovalDoc
+              description: |
+                1 module release is awaiting manual approval. The alert is S5 when any of these releases has an update queue depth of at least 3. Otherwise it is S6.
+
+                Review the release status and message before approving it:
+
+                ```bash
+                d8 k get mr -o custom-columns='NAME:.metadata.name,PHASE:.status.phase,MESSAGE:.status.message'
+                ```
+
+                To approve this release, run the following command:
+
+                ```bash
+                d8 k patch mr "echo-v1.1.0" --type=merge -p='{"metadata":{"annotations":{"modules.deckhouse.io/approved":"true"}}}'
+                ```
+      - eval_time: 4m30s
+        alertname: ModuleReleaseIsWaitingManualApproval
+        exp_alerts: []
+    promql_expr_test:
+      # Once nginx ages out of the scrape window, the same alert remains active for echo.
+      - eval_time: 3m
+        expr: ALERTS_FOR_STATE{alertname="ModuleReleaseIsWaitingManualApproval"}
+        exp_samples:
+          - labels: 'ALERTS_FOR_STATE{alertname="ModuleReleaseIsWaitingManualApproval", d8_module="deckhouse", d8_component="module-releases", tier="cluster", severity_level="6"}'
+            value: 0
+
+  - name: The manual approval alert switches to a one-line loop at 16 releases
+    interval: 30s
+    input_series:
+      - series: 'deckhouse_mm_module_info{module="echo", enabled="true"}'
+        values: '1x2'
+      - series: 'd8_module_release_info{name="echo-v1.10.0", module="echo", manualApproval="true"}'
+        values: '1x2'
+      - series: 'd8_module_release_info{name="echo-v1.11.0", module="echo", manualApproval="true"}'
+        values: '1x2'
+      - series: 'd8_module_release_info{name="echo-v1.12.0", module="echo", manualApproval="true"}'
+        values: '1x2'
+      - series: 'd8_module_release_info{name="echo-v1.13.0", module="echo", manualApproval="true"}'
+        values: '1x2'
+      - series: 'd8_module_release_info{name="echo-v1.14.0", module="echo", manualApproval="true"}'
+        values: '1x2'
+      - series: 'd8_module_release_info{name="echo-v1.15.0", module="echo", manualApproval="true"}'
+        values: '1x2'
+      - series: 'd8_module_release_info{name="echo-v1.16.0", module="echo", manualApproval="true"}'
+        values: '1x2'
+      - series: 'd8_module_release_info{name="echo-v1.17.0", module="echo", manualApproval="true"}'
+        values: '1x2'
+      - series: 'd8_module_release_info{name="echo-v1.18.0", module="echo", manualApproval="true"}'
+        values: '1x2'
+      - series: 'd8_module_release_info{name="echo-v1.19.0", module="echo", manualApproval="true"}'
+        values: '1x2'
+      - series: 'd8_module_release_info{name="echo-v1.20.0", module="echo", manualApproval="true"}'
+        values: '1x2'
+      - series: 'd8_module_release_info{name="echo-v1.21.0", module="echo", manualApproval="true"}'
+        values: '1x2'
+      - series: 'd8_module_release_info{name="echo-v1.22.0", module="echo", manualApproval="true"}'
+        values: '1x2'
+      - series: 'd8_module_release_info{name="echo-v1.23.0", module="echo", manualApproval="true"}'
+        values: '1x2'
+      - series: 'd8_module_release_info{name="echo-v1.24.0", module="echo", manualApproval="true"}'
+        values: '1x2'
+      - series: 'd8_module_release_info{name="echo-v1.25.0", module="echo", manualApproval="true"}'
+        values: '_ _ 1'
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: ModuleReleaseIsWaitingManualApproval
+        exp_alerts:
+          - exp_labels: *manualApprovalS6
+            exp_annotations:
+              plk_markup_format: "markdown"
+              plk_protocol_version: "1"
+              summary: "Module releases are awaiting manual approval.\n"
+              d8_doc_description: *manualApprovalDoc
+              description: |
+                15 module releases are awaiting manual approval. The alert is S5 when any of these releases has an update queue depth of at least 3. Otherwise it is S6.
+
+                Review the release status and message before approving it:
+
+                ```bash
+                d8 k get mr -o custom-columns='NAME:.metadata.name,PHASE:.status.phase,MESSAGE:.status.message'
+                ```
+
+                The module releases listed below require manual approval. To approve only some of them, remove the lines for releases you want to postpone, then run the command.
+
+                ```bash
+                for release in \
+                  "echo-v1.10.0" \
+                  "echo-v1.11.0" \
+                  "echo-v1.12.0" \
+                  "echo-v1.13.0" \
+                  "echo-v1.14.0" \
+                  "echo-v1.15.0" \
+                  "echo-v1.16.0" \
+                  "echo-v1.17.0" \
+                  "echo-v1.18.0" \
+                  "echo-v1.19.0" \
+                  "echo-v1.20.0" \
+                  "echo-v1.21.0" \
+                  "echo-v1.22.0" \
+                  "echo-v1.23.0" \
+                  "echo-v1.24.0" \
+                ; do
+                  d8 k patch mr "$release" --type=merge -p='{"metadata":{"annotations":{"modules.deckhouse.io/approved":"true"}}}'
+                done
+                ```
+      - eval_time: 1m
+        alertname: ModuleReleaseIsWaitingManualApproval
+        exp_alerts:
+          - exp_labels: *manualApprovalS6
+            exp_annotations:
+              plk_markup_format: "markdown"
+              plk_protocol_version: "1"
+              summary: "Module releases are awaiting manual approval.\n"
+              d8_doc_description: *manualApprovalDoc
+              description: |
+                16 module releases are awaiting manual approval. The alert is S5 when any of these releases has an update queue depth of at least 3. Otherwise it is S6.
+
+                Review the release status and message before approving it:
+
+                ```bash
+                d8 k get mr -o custom-columns='NAME:.metadata.name,PHASE:.status.phase,MESSAGE:.status.message'
+                ```
+
+                Run the command below to approve all 16 listed releases. To approve a subset, remove the unwanted release names from the command before running it.
+
+                ```bash
+                for release in "echo-v1.10.0" "echo-v1.11.0" "echo-v1.12.0" "echo-v1.13.0" "echo-v1.14.0" "echo-v1.15.0" "echo-v1.16.0" "echo-v1.17.0" "echo-v1.18.0" "echo-v1.19.0" "echo-v1.20.0" "echo-v1.21.0" "echo-v1.22.0" "echo-v1.23.0" "echo-v1.24.0" "echo-v1.25.0"; do d8 k patch mr "$release" --type=merge -p='{"metadata":{"annotations":{"modules.deckhouse.io/approved":"true"}}}'; done
+                ```
+
+                To approve a single release, replace RELEASE_NAME with its name:
+
+                ```bash
+                d8 k patch mr RELEASE_NAME --type=merge -p='{"metadata":{"annotations":{"modules.deckhouse.io/approved":"true"}}}'
+                ```

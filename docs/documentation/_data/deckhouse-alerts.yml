@@ -8885,7 +8885,7 @@ alerts:
       description: |
         One or more enabled modules have releases awaiting manual approval. The alert is S5 when any of these releases has an update queue depth of at least 3. Otherwise it is S6.
 
-        The notification lists up to ten releases, with S5 releases first. Review the release status and message before approving it:
+        The approval command includes all pending releases, with S5 releases first. Review their status and remove any releases you want to postpone before running it:
 
         ```bash
         d8 k get mr -o custom-columns='NAME:.metadata.name,PHASE:.status.phase,MESSAGE:.status.message'
