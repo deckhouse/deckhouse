@@ -15,6 +15,7 @@
 package entity
 
 import (
+	"encoding/json"
 	"maps"
 	"testing"
 	"time"
@@ -22,7 +23,16 @@ import (
 	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/retry"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	k8errors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	k8stesting "k8s.io/client-go/testing"
+
+	sdk "github.com/deckhouse/module-sdk/pkg/utils"
 
 	v1 "github.com/deckhouse/deckhouse/dhctl/pkg/apis/deckhouse/v1"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/global"
@@ -490,4 +500,133 @@ func testCreateLabelsWithAdditionalUser() map[string]string {
 		"some-label":  "label",
 		"another":     "true",
 	}
+}
+
+func TestCreateOrUpdateNodeUser(t *testing.T) {
+	t.Run("patches existing NodeUser without requiring resourceVersion and preserves metadata", func(t *testing.T) {
+		kubeCl := client.NewFakeKubernetesClientWithListGVR(map[schema.GroupVersionResource]string{
+			v1.NodeUserGVR: v1.NodeUserList,
+		})
+
+		existingUser, _, err := v1.GenerateNodeUser(v1.ConvergerNodeUser())
+		require.NoError(t, err)
+
+		existingUser.ResourceVersion = "42"
+		existingUser.Labels = map[string]string{"existing-label": "keep"}
+		existingUser.Annotations = map[string]string{"existing-annotation": "keep"}
+
+		existingUnstructured, err := sdk.ToUnstructured(existingUser)
+		require.NoError(t, err)
+
+		_, err = kubeCl.Dynamic().Resource(v1.NodeUserGVR).Create(t.Context(), existingUnstructured, metav1.CreateOptions{})
+		require.NoError(t, err)
+
+		fakeDynamic := kubeCl.Dynamic().(*dynamicfake.FakeDynamicClient)
+
+		fakeDynamic.PrependReactor("update", "nodeusers", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			obj := action.(k8stesting.UpdateAction).GetObject().(*unstructured.Unstructured)
+
+			if obj.GetResourceVersion() == "" {
+				return true, nil, k8errors.NewInvalid(
+					schema.GroupKind{Group: v1.NodeUserGVR.Group, Kind: "NodeUser"},
+					obj.GetName(),
+					nil,
+				)
+			}
+
+			return false, nil, nil
+		})
+
+		var patchType types.PatchType
+
+		fakeDynamic.PrependReactor("patch", "nodeusers", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			patchType = action.(k8stesting.PatchAction).GetPatchType()
+
+			return false, nil, nil
+		})
+
+		updatedUser, _, err := v1.GenerateNodeUser(v1.ConvergerNodeUser())
+		require.NoError(t, err)
+
+		loopParams := retry.NewEmptyParams(
+			retry.WithAttempts(1),
+			retry.WithWait(1*time.Millisecond),
+		)
+
+		err = CreateOrUpdateNodeUser(t.Context(), kubernetes.NewSimpleKubeClientGetter(kubeCl), updatedUser, loopParams)
+		require.NoError(t, err)
+		require.Equal(t, types.MergePatchType, patchType)
+		require.Empty(t, updatedUser.ResourceVersion, "caller's NodeUser must not be mutated")
+
+		stored, err := kubeCl.Dynamic().Resource(v1.NodeUserGVR).Get(t.Context(), updatedUser.GetName(), metav1.GetOptions{})
+		require.NoError(t, err)
+		require.Equal(t, "42", stored.GetResourceVersion())
+		require.Equal(t, map[string]string{"existing-label": "keep"}, stored.GetLabels())
+		require.Equal(t, map[string]string{"existing-annotation": "keep"}, stored.GetAnnotations())
+
+		gotSpec, found, err := unstructured.NestedMap(stored.Object, "spec")
+		require.NoError(t, err)
+		require.True(t, found)
+		require.Equal(t, updatedUser.Spec.PasswordHash, gotSpec["passwordHash"])
+		require.Equal(t, []any{updatedUser.Spec.SSHPublicKeys[0]}, gotSpec["sshPublicKeys"])
+	})
+
+	t.Run("removes legacy sshPublicKey when rotating an existing NodeUser", func(t *testing.T) {
+		kubeCl := client.NewFakeKubernetesClientWithListGVR(map[schema.GroupVersionResource]string{
+			v1.NodeUserGVR: v1.NodeUserList,
+		})
+
+		existingUser, _, err := v1.GenerateNodeUser(v1.ConvergerNodeUser())
+		require.NoError(t, err)
+
+		existingUnstructured, err := sdk.ToUnstructured(existingUser)
+		require.NoError(t, err)
+
+		existingSpec, found, err := unstructured.NestedMap(existingUnstructured.Object, "spec")
+		require.NoError(t, err)
+		require.True(t, found)
+		delete(existingSpec, "sshPublicKeys")
+		existingSpec["sshPublicKey"] = "legacy-key"
+		require.NoError(t, unstructured.SetNestedMap(existingUnstructured.Object, existingSpec, "spec"))
+
+		_, err = kubeCl.Dynamic().Resource(v1.NodeUserGVR).Create(t.Context(), existingUnstructured, metav1.CreateOptions{})
+		require.NoError(t, err)
+
+		fakeDynamic := kubeCl.Dynamic().(*dynamicfake.FakeDynamicClient)
+
+		var patchPayload struct {
+			Spec map[string]any `json:"spec"`
+		}
+
+		fakeDynamic.PrependReactor("patch", "nodeusers", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			patch := action.(k8stesting.PatchAction).GetPatch()
+			require.NoError(t, json.Unmarshal(patch, &patchPayload))
+
+			return false, nil, nil
+		})
+
+		updatedUser, updatedCredentials, err := v1.GenerateNodeUser(v1.ConvergerNodeUser())
+		require.NoError(t, err)
+
+		loopParams := retry.NewEmptyParams(
+			retry.WithAttempts(1),
+			retry.WithWait(1*time.Millisecond),
+		)
+
+		err = CreateOrUpdateNodeUser(t.Context(), kubernetes.NewSimpleKubeClientGetter(kubeCl), updatedUser, loopParams)
+		require.NoError(t, err)
+		require.Contains(t, patchPayload.Spec, "sshPublicKey")
+		require.Nil(t, patchPayload.Spec["sshPublicKey"])
+
+		stored, err := kubeCl.Dynamic().Resource(v1.NodeUserGVR).Get(t.Context(), updatedUser.GetName(), metav1.GetOptions{})
+		require.NoError(t, err)
+		_, found, err = unstructured.NestedString(stored.Object, "spec", "sshPublicKey")
+		require.NoError(t, err)
+		require.False(t, found)
+
+		storedKeys, found, err := unstructured.NestedStringSlice(stored.Object, "spec", "sshPublicKeys")
+		require.NoError(t, err)
+		require.True(t, found)
+		require.Equal(t, []string{updatedCredentials.PublicKey}, storedKeys)
+	})
 }

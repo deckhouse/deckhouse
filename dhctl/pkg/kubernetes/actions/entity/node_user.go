@@ -26,6 +26,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/selection"
+	"k8s.io/apimachinery/pkg/types"
 
 	sdk "github.com/deckhouse/module-sdk/pkg/utils"
 
@@ -264,7 +265,25 @@ func updateNodeUser(ctx context.Context, kubeCl client.KubeClient, nodeUserResou
 	timeoutCtx, cancel := defaultTimeoutCtx(ctx)
 	defer cancel()
 
-	_, err := kubeCl.Dynamic().Resource(v1.NodeUserGVR).Update(timeoutCtx, nodeUserResource, metav1.UpdateOptions{})
+	patchObj := nodeUserResource.DeepCopy()
+	if spec, ok := patchObj.Object["spec"].(map[string]any); ok {
+		if _, hasKeys := spec["sshPublicKeys"]; hasKeys {
+			spec["sshPublicKey"] = nil
+		}
+	}
+
+	content, err := patchObj.MarshalJSON()
+	if err != nil {
+		return err
+	}
+
+	_, err = kubeCl.Dynamic().Resource(v1.NodeUserGVR).Patch(
+		timeoutCtx,
+		patchObj.GetName(),
+		types.MergePatchType,
+		content,
+		metav1.PatchOptions{},
+	)
 
 	return err
 }

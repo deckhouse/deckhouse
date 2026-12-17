@@ -28,8 +28,17 @@ import (
 	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg/ssh/session"
 	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg/ssh/testssh"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	fakecorev1 "k8s.io/client-go/kubernetes/typed/core/v1/fake"
+	k8stesting "k8s.io/client-go/testing"
 
+	v1 "github.com/deckhouse/deckhouse/dhctl/pkg/apis/deckhouse/v1"
+	"github.com/deckhouse/deckhouse/dhctl/pkg/global"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/infrastructure"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/kubernetes/client"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/operations/commander"
@@ -579,4 +588,128 @@ func TestRefreshMasterHostsFromStatesInCommanderKeepsCacheOnFailure(t *testing.T
 			require.Equal(t, []session.Host{staleHost}, cachedHosts)
 		})
 	}
+}
+
+type fakeKubeClient struct {
+	client.KubeClient
+}
+
+func (fakeKubeClient) Exec(contextpkg.Context, *libcon.PodExecParams) error { return nil }
+
+type fakeKubeProvider struct {
+	libcon.KubeProvider
+	client libcon.KubeClient
+}
+
+func (p fakeKubeProvider) Client(contextpkg.Context) (libcon.KubeClient, error) {
+	return p.client, nil
+}
+
+func TestCreateNodeUserPersistsCredentialsBeforeWait(t *testing.T) {
+	kubeClient := client.NewFakeKubernetesClientWithListGVR(map[schema.GroupVersionResource]string{
+		v1.NodeUserGVR: v1.NodeUserList,
+	})
+
+	masterNode := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "cluster-master-0",
+			Labels: map[string]string{
+				global.NodeGroupLabel: global.MasterNodeGroupName,
+			},
+		},
+	}
+	_, err := kubeClient.CoreV1().Nodes().Create(t.Context(), masterNode, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	var cancelWait contextpkg.CancelFunc
+
+	fakeCoreV1, ok := kubeClient.CoreV1().(*fakecorev1.FakeCoreV1)
+	require.True(t, ok)
+	fakeCoreV1.PrependReactor("list", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if cancelWait != nil {
+			cancelWait()
+		}
+
+		return false, nil, nil
+	})
+
+	fakeDynamic, ok := kubeClient.Dynamic().(*dynamicfake.FakeDynamicClient)
+	require.True(t, ok)
+
+	var nodeUserWrites int
+
+	fakeDynamic.PrependReactor("create", "nodeusers", func(k8stesting.Action) (bool, runtime.Object, error) {
+		nodeUserWrites++
+		return false, nil, nil
+	})
+	fakeDynamic.PrependReactor("update", "nodeusers", func(k8stesting.Action) (bool, runtime.Object, error) {
+		nodeUserWrites++
+		return false, nil, nil
+	})
+	fakeDynamic.PrependReactor("patch", "nodeusers", func(k8stesting.Action) (bool, runtime.Object, error) {
+		nodeUserWrites++
+		return false, nil, nil
+	})
+
+	ctx := NewContext(t.Context(), Params{KubeProvider: fakeKubeProvider{client: fakeKubeClient{KubeClient: kubeClient.KubeClient}}})
+	switcher := NewKubeClientSwitcher(ctx, nil, KubeClientSwitcherParams{})
+
+	var (
+		sshCalls int
+		sshErr   error
+	)
+
+	checkSSH := func(contextpkg.Context) error {
+		sshCalls++
+
+		return sshErr
+	}
+
+	sshErr = errors.New("ssh client unavailable")
+	_, err = switcher.createNodeUser(t.Context(), checkSSH)
+	require.ErrorIs(t, err, sshErr)
+	require.Equal(t, 1, sshCalls)
+	require.Equal(t, 1, nodeUserWrites)
+
+	savedState, err := ctx.ConvergeState()
+	require.NoError(t, err)
+	require.NotNil(t, savedState.NodeUserCredentials, "credentials must be persisted before SSH check and node wait")
+
+	firstCreds := *savedState.NodeUserCredentials
+
+	storedNU, err := kubeClient.Dynamic().Resource(v1.NodeUserGVR).Get(t.Context(), firstCreds.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+
+	storedKeys, found, err := unstructured.NestedStringSlice(storedNU.Object, "spec", "sshPublicKeys")
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, []string{firstCreds.PublicKey}, storedKeys)
+
+	sshErr = nil
+	waitCtx, cancel := contextpkg.WithCancel(t.Context())
+	cancelWait = cancel
+	_, err = switcher.createNodeUser(waitCtx, checkSSH)
+	require.Error(t, err)
+	require.Equal(t, 2, sshCalls)
+	require.Equal(t, 1, nodeUserWrites, "retry must reuse existing NodeUser without rotating credentials")
+
+	storedNU, err = kubeClient.Dynamic().Resource(v1.NodeUserGVR).Get(t.Context(), firstCreds.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	storedKeys, found, err = unstructured.NestedStringSlice(storedNU.Object, "spec", "sshPublicKeys")
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, []string{firstCreds.PublicKey}, storedKeys)
+
+	cancelWait = nil
+	masterNode.Annotations = map[string]string{
+		global.ConvergerNodeUserAnnotation: "true",
+	}
+	_, err = kubeClient.CoreV1().Nodes().Update(t.Context(), masterNode, metav1.UpdateOptions{})
+	require.NoError(t, err)
+
+	gotState, err := switcher.createNodeUser(t.Context(), checkSSH)
+	require.NoError(t, err)
+	require.Equal(t, 3, sshCalls)
+	require.Equal(t, firstCreds, *gotState.NodeUserCredentials)
+	require.Equal(t, 1, nodeUserWrites)
 }

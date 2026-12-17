@@ -93,7 +93,7 @@ func (s *KubeClientSwitcher) SwitchToNodeUser(ctx context.Context, nodesState ma
 	}
 
 	return dhlog.RunProcess(ctx, s.slogger, action, func(ctx context.Context) error {
-		convergeState, err := s.createNodeUser(ctx)
+		convergeState, err := s.createNodeUser(ctx, s.checkSSHClient)
 		if err != nil {
 			return err
 		}
@@ -718,7 +718,7 @@ func (s *KubeClientSwitcher) tmpDirForConverger() (string, error) {
 	return tmpDir, nil
 }
 
-func (s *KubeClientSwitcher) createNodeUser(ctx context.Context) (*State, error) {
+func (s *KubeClientSwitcher) createNodeUser(ctx context.Context, checkSSH func(context.Context) error) (*State, error) {
 	convergeState, err := s.ctx.ConvergeState()
 	if err != nil {
 		return nil, err
@@ -730,51 +730,49 @@ func (s *KubeClientSwitcher) createNodeUser(ctx context.Context) (*State, error)
 			return nil, err
 		}
 
-		if exists {
-			return convergeState, nil
-		}
+		if !exists {
+			s.warn(
+				"NodeUser %q is missing while converge state exists; recreating NodeUser",
+				convergeState.NodeUserCredentials.Name,
+			)
 
-		s.warn(
-			"NodeUser %q is missing while converge state exists; recreating NodeUser",
-			convergeState.NodeUserCredentials.Name,
-		)
+			convergeState.NodeUserCredentials = nil
 
-		convergeState.NodeUserCredentials = nil
-
-		if err := s.ctx.SetConvergeState(convergeState); err != nil {
-			return nil, fmt.Errorf("Failed to reset stale node user credentials: %w", err)
+			if err := s.ctx.SetConvergeState(convergeState); err != nil {
+				return nil, fmt.Errorf("Failed to reset stale node user credentials: %w", err)
+			}
 		}
 	}
 
-	s.debugStartOperation("create node user")
-	s.debug("Generate node user")
+	if convergeState.NodeUserCredentials == nil {
+		s.debugStartOperation("create node user")
+		s.debug("Generate node user")
 
-	nodeUser, nodeUserCredentials, err := v1.GenerateNodeUser(v1.ConvergerNodeUser())
-	if err != nil {
-		return nil, fmt.Errorf("Failed to generate NodeUser: %w", err)
+		nodeUser, nodeUserCredentials, err := v1.GenerateNodeUser(v1.ConvergerNodeUser())
+		if err != nil {
+			return nil, fmt.Errorf("Failed to generate NodeUser: %w", err)
+		}
+
+		err = entity.CreateOrUpdateNodeUser(s.ctx.Ctx(), s.ctx, nodeUser, nil)
+		if err != nil {
+			return nil, fmt.Errorf("Failed to create or update NodeUser: %w", err)
+		}
+
+		convergeState.NodeUserCredentials = nodeUserCredentials
+
+		err = s.ctx.SetConvergeState(convergeState)
+		if err != nil {
+			return nil, fmt.Errorf("Failed to set converge state: %w", err)
+		}
 	}
 
-	err = entity.CreateOrUpdateNodeUser(s.ctx.Ctx(), s.ctx, nodeUser, nil)
-	if err != nil {
-		return nil, fmt.Errorf("Failed to create or update NodeUser: %w", err)
-	}
-
-	// check ssh client
-	_, err = s.extractSSHClient(ctx)
-	if err != nil {
+	if err := checkSSH(ctx); err != nil {
 		return nil, err
 	}
 
-	err = entity.NewConvergerNodeUserExistsWaiter(s.ctx).WaitPresentOnNodes(ctx, nodeUserCredentials)
+	err = entity.NewConvergerNodeUserExistsWaiter(s.ctx).WaitPresentOnNodes(ctx, convergeState.NodeUserCredentials)
 	if err != nil {
 		return nil, fmt.Errorf("Could not ensure converger user is present on control plane hosts: %w", err)
-	}
-
-	convergeState.NodeUserCredentials = nodeUserCredentials
-
-	err = s.ctx.SetConvergeState(convergeState)
-	if err != nil {
-		return nil, fmt.Errorf("Failed to set converge state: %w", err)
 	}
 
 	return convergeState, nil
@@ -898,6 +896,11 @@ func (s *KubeClientSwitcher) isSkipOrLogStart(action string, strict bool) (bool,
 	s.debugStartOperation(action)
 
 	return false, nil
+}
+
+func (s *KubeClientSwitcher) checkSSHClient(ctx context.Context) error {
+	_, err := s.extractSSHClient(ctx)
+	return err
 }
 
 func (s *KubeClientSwitcher) extractSSHClient(ctx context.Context) (libcon.SSHClient, error) {
