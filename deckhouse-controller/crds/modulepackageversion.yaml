@@ -179,19 +179,10 @@ spec:
                     description: The category this package belongs to.
                     type: string
                   changelog:
-                    description: Information about changes in this version.
-                    properties:
-                      features:
-                        description: List of new features in this version.
-                        items:
-                          type: string
-                        type: array
-                      fixes:
-                        description: List of bug fixes in this version.
-                        items:
-                          type: string
-                        type: array
+                    description: Release notes from `changelog.yaml`, including nested
+                      groups and custom sections.
                     type: object
+                    x-kubernetes-preserve-unknown-fields: true
                   critical:
                     description: Critical indicates whether the package is critical
                       for the cluster.

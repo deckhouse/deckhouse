@@ -24,9 +24,12 @@ status:
   packageMetadata:
     changelog:
       features:
-      - Added new feature
+        Storage:
+        - Added volume snapshots
       fixes:
       - Fixed a bug
+      security:
+      - description: Updated dependencies
     description:
       en: Test package
       ru: Ru Test package

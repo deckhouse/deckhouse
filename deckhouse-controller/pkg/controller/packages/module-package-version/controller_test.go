@@ -189,7 +189,7 @@ disable:
     ru: "RU disable message"
 `,
 			"version.json":               `{"version": "1.0.0"}`,
-			"changelog.yaml":             "features:\n- Legacy feature\n",
+			"changelog.yml":              "features:\n  General:\n    - Legacy feature\n",
 			"openapi/config-values.yaml": "type: object\nproperties:\n  legacyOption:\n    type: boolean\n",
 		}), nil)
 		dc.CRClient.DigestMock.Return("sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", nil)

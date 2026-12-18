@@ -290,10 +290,7 @@ func (r *reconciler) setPackageMetadata(apv *v1alpha1.ApplicationPackageVersion,
 	}
 
 	apv.Status.PackageMetadata = meta.definition.ConvertToStatusMetadata()
-	apv.Status.PackageMetadata.Changelog = &v1alpha1.PackageChangelog{
-		Features: meta.changelog.Features,
-		Fixes:    meta.changelog.Fixes,
-	}
+	apv.Status.PackageMetadata.Changelog = v1alpha1.MakeMappedFields(meta.changelog)
 
 	apv.Status.PackageSchemas = meta.schemas
 }

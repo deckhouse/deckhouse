@@ -499,10 +499,7 @@ func setPackageMetadata(mpv *v1alpha1.ModulePackageVersion, meta *moduleMetadata
 		return false
 	}
 
-	mpv.Status.PackageMetadata.Changelog = &v1alpha1.PackageChangelog{
-		Features: meta.changelog.Features,
-		Fixes:    meta.changelog.Fixes,
-	}
+	mpv.Status.PackageMetadata.Changelog = v1alpha1.MakeMappedFields(meta.changelog)
 
 	mpv.Status.PackageSchemas = meta.schemas
 

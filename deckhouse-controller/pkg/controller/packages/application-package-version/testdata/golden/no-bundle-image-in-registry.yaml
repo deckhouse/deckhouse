@@ -20,7 +20,6 @@ status:
     status: "True"
     type: MetadataLoaded
   packageMetadata:
-    changelog: {}
     description:
       en: Test package
       ru: Ru Test package

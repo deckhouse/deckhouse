@@ -25,7 +25,21 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
+	"github.com/deckhouse/deckhouse/pkg/log"
 )
+
+func TestParseVersionMetadataIgnoresInvalidChangelog(t *testing.T) {
+	img := metadataTar(t, map[string]string{
+		"version.json":   `{"version": "1.0.0"}`,
+		"changelog.yaml": "features: [broken",
+	})
+
+	meta, err := (&reconciler{logger: log.NewNop()}).parseVersionMetadataByImage(t.Context(), img)
+
+	require.NoError(t, err)
+	require.Equal(t, "1.0.0", meta.version)
+	require.Nil(t, meta.changelog)
+}
 
 func TestParseVersionMetadataConversions(t *testing.T) {
 	for _, extension := range []string{".yaml", ".yml"} {

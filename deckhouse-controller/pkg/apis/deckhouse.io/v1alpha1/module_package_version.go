@@ -184,9 +184,9 @@ type ModulePackageVersionStatusMetadata struct {
 	// +optional
 	Licensing *PackageLicensing `json:"licensing,omitempty"`
 
-	// Information about changes in this version.
+	// Release notes from `changelog.yaml`, including nested groups and custom sections.
 	// +optional
-	Changelog *PackageChangelog `json:"changelog,omitempty"`
+	Changelog *MappedFields `json:"changelog,omitempty"`
 
 	// Version compatibility rules for upgrades and downgrades.
 	// +kubebuilder:default={}

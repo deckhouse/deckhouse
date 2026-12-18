@@ -357,17 +357,6 @@ type PackageEditionLicense struct {
 	EnabledInBundles []string `json:"enabledInBundles,omitempty"`
 }
 
-// PackageChangelog lists what changed in a package version.
-type PackageChangelog struct {
-	// List of new features in this version.
-	// +optional
-	Features []string `json:"features,omitempty"`
-
-	// List of bug fixes in this version.
-	// +optional
-	Fixes []string `json:"fixes,omitempty"`
-}
-
 // Default compatibility limits, applied to every unset limit; -1 is unlimited, 0 forbids the change.
 const (
 	// DefaultUpgradePatches allows an upgrade across any number of patches.

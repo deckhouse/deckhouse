@@ -32,7 +32,8 @@ status:
   packageMetadata:
     changelog:
       features:
-      - Legacy feature
+        General:
+        - Legacy feature
     description:
       en: Legacy test module
     disableOptions:

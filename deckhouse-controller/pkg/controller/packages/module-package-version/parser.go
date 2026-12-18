@@ -30,6 +30,7 @@ import (
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/dto"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
 	moduletypes "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/moduleloader/types"
+	"github.com/deckhouse/deckhouse/pkg/deckhouse-registry/release"
 	"github.com/deckhouse/deckhouse/pkg/log"
 )
 
@@ -40,12 +41,6 @@ const (
 	// moduleDefinitionFile is the legacy module manifest still emitted by older packages.
 	// dto.DefinitionFile is the v2 manifest emitted by the new packaging pipeline.
 	moduleDefinitionFile = "module.yaml"
-
-	// changelogFile is the YAML release-notes file optionally shipped with a package.
-	changelogFile = "changelog.yaml"
-
-	// changelogFileYML is the alternate extension used by some packages.
-	changelogFileYML = "changelog.yml"
 
 	// settingsSchemaFile is the OpenAPI schema of the user-facing package settings;
 	// legacySettingsSchemaFile is its older name, used when the preferred one is absent.
@@ -64,16 +59,10 @@ const (
 // Either packageDefinition (v2) or moduleDefinition (legacy fallback) is populated, not both.
 type moduleMetadata struct {
 	version           string
-	changelog         packageChangelog
+	changelog         map[string]any
 	packageDefinition *dto.ModuleDefinition
 	moduleDefinition  *moduletypes.Definition
 	schemas           *v1alpha1.PackageVersionStatusSchemas
-}
-
-// packageChangelog represents user-facing release notes for a package version.
-type packageChangelog struct {
-	Features []string `yaml:"features,omitempty" json:"features,omitempty"`
-	Fixes    []string `yaml:"fixes,omitempty" json:"fixes,omitempty"`
 }
 
 // metadataReader buffers the raw content of each metadata file extracted from the tar.
@@ -144,8 +133,11 @@ func (r *reconciler) parseVersionMetadataByImage(_ context.Context, img io.Reade
 	}
 
 	if mr.changelogReader.Len() > 0 {
-		if err := yaml.Unmarshal(mr.changelogReader.Bytes(), &meta.changelog); err != nil {
+		changelog, err := release.ParseChangelog(mr.changelogReader.Bytes())
+		if err != nil {
 			r.logger.Warn("unmarshal package changelog", log.Err(err))
+		} else {
+			meta.changelog = changelog
 		}
 	}
 
@@ -195,7 +187,7 @@ func (r *metadataReader) untarMetadata(rc io.Reader) error {
 			if _, err = io.Copy(r.moduleReader, io.LimitReader(tr, maxMetadataFileSize)); err != nil {
 				return err
 			}
-		case changelogFile, changelogFileYML:
+		case release.ChangelogFile, release.ChangelogFileAlt:
 			if _, err = io.Copy(r.changelogReader, io.LimitReader(tr, maxMetadataFileSize)); err != nil {
 				return err
 			}

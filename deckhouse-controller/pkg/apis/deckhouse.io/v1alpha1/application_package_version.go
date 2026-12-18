@@ -227,11 +227,9 @@ type ApplicationPackageVersionStatusMetadata struct {
 	// +crd-enricher:raw:properties.editions.additionalProperties.properties.enabledInBundles.description="Bundles in which the package is enabled by default in this edition.\n\nNot used for application packages."
 	Licensing *PackageLicensing `json:"licensing,omitempty"`
 
-	// Information about changes in this package version.
+	// Release notes from `changelog.yaml`, including nested groups and custom sections.
 	// +optional
-	// +crd-enricher:raw:properties.features.description="List of new features in this package version."
-	// +crd-enricher:raw:properties.fixes.description="List of bugs fixed in this package version."
-	Changelog *PackageChangelog `json:"changelog,omitempty"`
+	Changelog *MappedFields `json:"changelog,omitempty"`
 
 	// Version compatibility rules for upgrades and downgrades.
 	// +kubebuilder:default={}

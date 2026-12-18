@@ -22,7 +22,6 @@ status:
     status: "True"
     type: MetadataLoaded
   packageMetadata:
-    changelog: {}
     versionCompatibilityRules:
       downgrade:
         step:

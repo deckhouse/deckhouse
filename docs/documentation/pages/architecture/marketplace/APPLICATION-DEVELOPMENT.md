@@ -198,16 +198,18 @@ Deckhouse Platform publishes the section in the [`status.packageMetadata.disable
 
 ### File changelog.yaml
 
-The `changelog.yaml` file describes the changes in the [package](../../glossary.html#marketplace-package) version:
+The `changelog.yaml` file describes the changes in a [package](../../glossary.html#marketplace-package) version.
+You can list changes directly in a section or group them by component.
 
 ```yaml
 features:
-  - "Added support for Redis 7.4."
+  Redis:
+    - "Added support for Redis 7.4."
 fixes:
   - "Fixed the readiness probe of the replica."
 ```
 
-Deckhouse Platform publishes the contents of the file in the [`status.packageMetadata.changelog`](../../reference/api/cr.html#applicationpackageversion-v1alpha1-status-packagemetadata-changelog) field of the ApplicationPackageVersion.
+Deckhouse Platform preserves nested groups and custom sections when it publishes the contents of the file in the [`status.packageMetadata.changelog`](../../reference/api/cr.html#applicationpackageversion-v1alpha1-status-packagemetadata-changelog) field of the ApplicationPackageVersion.
 
 ## OpenAPI schemas
 

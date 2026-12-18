@@ -200,16 +200,18 @@ Deckhouse Platform публикует раздел [в поле `status.packageM
 
 ### Файл changelog.yaml
 
-Файл `changelog.yaml` описывает изменения в версии [пакета](../../glossary.html#marketplace-package):
+Файл `changelog.yaml` описывает изменения в версии [пакета](../../glossary.html#marketplace-package).
+В каждом разделе можно перечислить изменения одним списком или сгруппировать их по компонентам.
 
 ```yaml
 features:
-  - "Added support for Redis 7.4."
+  Redis:
+    - "Added support for Redis 7.4."
 fixes:
   - "Fixed the readiness probe of the replica."
 ```
 
-Deckhouse Platform публикует содержимое файла [в поле `status.packageMetadata.changelog`](../../reference/api/cr.html#applicationpackageversion-v1alpha1-status-packagemetadata-changelog) ресурса ApplicationPackageVersion.
+Deckhouse Platform публикует содержимое файла [в поле `status.packageMetadata.changelog`](../../reference/api/cr.html#applicationpackageversion-v1alpha1-status-packagemetadata-changelog) ресурса ApplicationPackageVersion, сохраняя вложенные группы и дополнительные разделы.
 
 ## OpenAPI-схемы
 

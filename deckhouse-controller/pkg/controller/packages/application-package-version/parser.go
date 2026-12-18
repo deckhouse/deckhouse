@@ -26,6 +26,7 @@ import (
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/dto"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
+	"github.com/deckhouse/deckhouse/pkg/deckhouse-registry/release"
 	"github.com/deckhouse/deckhouse/pkg/log"
 )
 
@@ -52,15 +53,9 @@ const (
 // packageMetadata holds all metadata extracted from a package image tar archive.
 type packageMetadata struct {
 	version    string
-	changelog  packageChangelog
+	changelog  map[string]any
 	definition dto.ApplicationDefinition
 	schemas    *v1alpha1.PackageVersionStatusSchemas
-}
-
-// packageChangelog represents user-facing release notes for a package version.
-type packageChangelog struct {
-	Features []string `yaml:"features,omitempty" json:"features,omitempty"`
-	Fixes    []string `yaml:"fixes,omitempty" json:"fixes,omitempty"`
 }
 
 // metadataReader buffers the raw content of each metadata file extracted from the tar.
@@ -116,8 +111,11 @@ func (r *reconciler) parseVersionMetadataByImage(_ context.Context, img io.Reade
 	}
 
 	if mr.changelogReader.Len() > 0 {
-		if err := yaml.Unmarshal(mr.changelogReader.Bytes(), &meta.changelog); err != nil {
+		changelog, err := release.ParseChangelog(mr.changelogReader.Bytes())
+		if err != nil {
 			r.logger.Warn("unmarshal package changelog", log.Err(err))
+		} else {
+			meta.changelog = changelog
 		}
 	}
 
@@ -169,7 +167,7 @@ func (r *metadataReader) untarMetadata(rc io.Reader) error {
 			if _, err = io.Copy(r.legacySettingsSchemaReader, io.LimitReader(tr, maxMetadataFileSize)); err != nil {
 				return err
 			}
-		case "changelog.yaml", "changelog.yml":
+		case release.ChangelogFile, release.ChangelogFileAlt:
 			if _, err = io.Copy(r.changelogReader, io.LimitReader(tr, maxMetadataFileSize)); err != nil {
 				return err
 			}

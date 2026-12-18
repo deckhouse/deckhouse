@@ -178,19 +178,10 @@ spec:
                     description: Application package category.
                     type: string
                   changelog:
-                    description: Information about changes in this package version.
-                    properties:
-                      features:
-                        description: List of new features in this package version.
-                        items:
-                          type: string
-                        type: array
-                      fixes:
-                        description: List of bugs fixed in this package version.
-                        items:
-                          type: string
-                        type: array
+                    description: Release notes from `changelog.yaml`, including nested
+                      groups and custom sections.
                     type: object
+                    x-kubernetes-preserve-unknown-fields: true
                   description:
                     description: Localized descriptions of the application package.
                     properties:

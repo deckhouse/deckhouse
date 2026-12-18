@@ -124,9 +124,16 @@ func (suite *ControllerTestSuite) TestReconcile() {
 	suite.Run("successful reconcile with golden file", func() {
 		dc := dependency.NewMockedContainer()
 		dc.CRClient.ImageMock.Return(reconcilertest.Image(map[string]string{
-			"package.yaml":   testPackageYAML,
-			"version.json":   `{"version": "1.0.0"}`,
-			"changelog.yaml": "features:\n- Added new feature\nfixes:\n- Fixed a bug\n",
+			"package.yaml": testPackageYAML,
+			"version.json": `{"version": "1.0.0"}`,
+			"changelog.yaml": `features:
+  Storage:
+    - Added volume snapshots
+fixes:
+  - Fixed a bug
+security:
+  - description: Updated dependencies
+`,
 		}), nil)
 		dc.CRClient.DigestMock.Return("sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", nil)
 
