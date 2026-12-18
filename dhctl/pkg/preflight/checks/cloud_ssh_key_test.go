@@ -344,11 +344,12 @@ func TestCloudSSHKeyThroughACertificate(t *testing.T) {
 	require.NoError(t, err)
 
 	certificate := &ssh.Certificate{
-		Key:         publicKey,
-		Serial:      1,
-		CertType:    ssh.UserCert,
-		KeyId:       "vault-issued",
-		ValidBefore: ssh.CertTimeInfinity,
+		Key:             publicKey,
+		Serial:          1,
+		CertType:        ssh.UserCert,
+		KeyId:           "vault-issued",
+		ValidPrincipals: []string{"user"},
+		ValidBefore:     ssh.CertTimeInfinity,
 	}
 	require.NoError(t, certificate.SignCert(rand.Reader, caSigner))
 

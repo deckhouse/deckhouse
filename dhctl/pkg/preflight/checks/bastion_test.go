@@ -286,7 +286,13 @@ func testCA(t *testing.T) ssh.Signer {
 func signedCertificate(t *testing.T, ca ssh.Signer, key ssh.PublicKey, after, before uint64) *ssh.Certificate {
 	t.Helper()
 
-	cert := &ssh.Certificate{Key: key, CertType: ssh.UserCert, ValidAfter: after, ValidBefore: before}
+	cert := &ssh.Certificate{
+		Key:             key,
+		CertType:        ssh.UserCert,
+		ValidPrincipals: []string{"user"},
+		ValidAfter:      after,
+		ValidBefore:     before,
+	}
 	require.NoError(t, cert.SignCert(rand.Reader, ca))
 	return cert
 }
