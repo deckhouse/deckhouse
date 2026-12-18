@@ -21,3 +21,33 @@ spec:
   storageProfile: SSD-dc1-pub1-cl1
   template: MyOrg/Linux/ubuntu2204-cloud-ova
 ```
+
+## Connecting nodes to additional networks
+
+To connect nodes in a `CloudEphemeral` node group to additional networks, set the [`spec.additionalNetworks`](/modules/cloud-provider-vcd/cr.html#vcdinstanceclass-v1-spec-additionalnetworks) parameter in the [VCDInstanceClass](/modules/cloud-provider-vcd/cr.html#vcdinstanceclass) referenced by the group's [`cloudInstances.classReference`](/modules/node-manager/cr.html#nodegroup-v1-spec-cloudinstances-classreference) parameter.
+
+For example, you can connect a separate network for [MetalLB](/modules/metallb/) IP address pools to [frontend nodes](/products/kubernetes-platform/documentation/v1/glossary.html#frontend-node).
+
+The networks must already exist in the organization's virtual data center. Deckhouse Platform uses DHCP to obtain IP addresses for new network interfaces, so DHCP must be available on the additional networks. If the [`additionalNetworks`](/modules/cloud-provider-vcd/cr.html#vcdinstanceclass-v1-spec-additionalnetworks) parameter is omitted, Deckhouse Platform connects node virtual machines (VMs) only to the primary network.
+
+Example [VCDInstanceClass](/modules/cloud-provider-vcd/cr.html#vcdinstanceclass) for connecting node VMs to the `additional-network` network in addition to the primary network:
+
+{% offtopic title="Example VCDInstanceClass with an additional network" %}
+
+```yaml
+apiVersion: deckhouse.io/v1
+kind: VCDInstanceClass
+metadata:
+  name: additional-networks
+spec:
+  storageProfile: SSD-dc1-pub1-cl1
+  template: MyOrg/Linux/ubuntu2204-cloud-ova
+  additionalNetworks:
+    - additional-network
+```
+
+{% endofftopic %}
+
+{% alert level="warning" %}
+Changing the [`additionalNetworks`](/modules/cloud-provider-vcd/cr.html#vcdinstanceclass-v1-spec-additionalnetworks) parameter causes nodes to be recreated in all `CloudEphemeral` [node groups](/modules/node-manager/cr.html#nodegroup) that use this [VCDInstanceClass](/modules/cloud-provider-vcd/cr.html#vcdinstanceclass).
+{% endalert %}
