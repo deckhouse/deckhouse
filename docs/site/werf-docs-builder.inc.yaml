@@ -20,6 +20,9 @@ import:
     - embedded_modules.json
     - editions.json
   before: setup
+{{ if eq .ModuleName "documentation" }}
+{{- include "image mount points" . }}
+{{ end }}
 imageSpec:
   config:
     workingDir: "/app"
