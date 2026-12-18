@@ -1056,6 +1056,117 @@ status:
 	})
 }
 
+// TestReuseReleaseMetadataOfUnchangedChannel verifies that a module the probe cannot skip,
+// because it has no release, is processed on every scan but pulls its release image only
+// when the release channel moves.
+func (suite *ControllerTestSuite) TestReuseReleaseMetadataOfUnchangedChannel() {
+	suite.Run("disabled module pulls the release image only when its channel moves", func() {
+		const (
+			moduleName = "disabledmodule"
+			repo       = "dev-registry.deckhouse.io/deckhouse/modules"
+		)
+		firstDigest := "sha256:" + strings.Repeat("a", 64)
+		secondDigest := "sha256:" + strings.Repeat("b", 64)
+
+		channelDigest := firstDigest
+		var releaseImagePulls int
+
+		releaseMock := cr.NewClientMock(suite.T())
+		releaseMock.DigestMock.Optional().Set(func(_ context.Context, _ string) (string, error) {
+			return channelDigest, nil
+		})
+		releaseMock.ImageMock.Optional().Set(func(_ context.Context, _ string) (crv1.Image, error) {
+			releaseImagePulls++
+			digest := channelDigest
+			return &crfake.FakeImage{
+				ManifestStub: manifestStub,
+				LayersStub: func() ([]crv1.Layer, error) {
+					return []crv1.Layer{
+						&utils.FakeLayer{FilesContent: map[string]string{
+							"module.yaml":  "name: " + moduleName + "\nweight: 900\n",
+							"version.json": `{"version": "v1.2.3"}`,
+						}},
+					}, nil
+				},
+				DigestStub: func() (crv1.Hash, error) { return crv1.NewHash(digest) },
+			}, nil
+		})
+
+		dc := dependency.NewMockedContainer()
+		dc.CRClientMap = map[string]cr.Client{
+			repo:                                 cr.NewClientMock(suite.T()).ListTagsMock.Optional().Return([]string{moduleName}, nil),
+			repo + "/" + moduleName + "/release": releaseMock,
+		}
+
+		manifest := `
+apiVersion: deckhouse.io/v1alpha1
+kind: ModuleSource
+metadata:
+  annotations:
+    modules.deckhouse.io/registry-spec-checksum: 316ae2312e45260e97e228f11ca89afb
+    modules.deckhouse.io/default-source: "true"
+  name: test-source
+spec:
+  registry:
+    repo: dev-registry.deckhouse.io/deckhouse/modules
+    scheme: HTTPS
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: Module
+metadata:
+  name: disabledmodule
+properties:
+  availableSources:
+    - test-source
+status:
+  phase: Available
+  conditions:
+    - type: EnabledByModuleConfig
+      status: "False"
+`
+		suite.setupTestControllerRaw(manifest, withDependencyContainer(dc))
+
+		scan := func() v1alpha1.AvailableModule {
+			_, err := suite.r.handleModuleSource(context.TODO(), suite.moduleSource("test-source"))
+			require.NoError(suite.T(), err)
+
+			source := suite.moduleSource("test-source")
+			require.Len(suite.T(), source.Status.AvailableModules, 1)
+
+			return source.Status.AvailableModules[0]
+		}
+
+		// First scan: nothing is recorded for the module yet, so its release image is pulled.
+		available := scan()
+		require.Equal(suite.T(), 1, releaseImagePulls)
+		require.Equal(suite.T(), firstDigest, available.Checksum)
+		require.Equal(suite.T(), "v1.2.3", available.Version)
+
+		// A disabled module never gets a release, so the probe cannot skip it. Drop a property
+		// the scan sets from the module definition to see that the module is still processed.
+		module := suite.module(moduleName)
+		module.Properties.Weight = 0
+		require.NoError(suite.T(), suite.Client().Update(context.TODO(), module))
+
+		// Second scan: the channel has not moved, so the metadata of the first scan is reused.
+		available = scan()
+		assert.Equal(suite.T(), 1, releaseImagePulls, "an unchanged release channel must not pull the release image again")
+		assert.Equal(suite.T(), firstDigest, available.Checksum)
+		assert.Equal(suite.T(), "v1.2.3", available.Version)
+		assert.Equal(suite.T(), uint32(900), suite.module(moduleName).Properties.Weight, "the module must be processed with the reused metadata")
+
+		// Third scan: the channel has moved, so the release image is pulled again.
+		channelDigest = secondDigest
+		available = scan()
+		assert.Equal(suite.T(), 2, releaseImagePulls, "a moved release channel must pull the release image")
+		assert.Equal(suite.T(), secondDigest, available.Checksum)
+
+		releases := new(v1alpha1.ModuleReleaseList)
+		require.NoError(suite.T(), suite.Client().List(context.TODO(), releases))
+		assert.Empty(suite.T(), releases.Items, "a disabled module must not get a release")
+	})
+}
+
 // moduleDefinitionConfig holds configuration for mocking module definition.
 // All fields correspond to properties updated in updateModulePropertiesFromDefinition.
 type moduleDefinitionConfig struct {

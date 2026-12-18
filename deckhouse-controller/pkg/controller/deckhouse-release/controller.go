@@ -117,9 +117,9 @@ type deckhouseReleaseReconciler struct {
 	updateSettings *helpers.DeckhouseSettingsContainer
 	metricStorage  metricsstorage.Storage
 
-	preflightCountDown      *sync.WaitGroup
-	clusterUUID             string
-	releaseVersionImageHash string
+	preflightCountDown *sync.WaitGroup
+	clusterUUID        string
+	cachedChannel      cachedChannelMetadata
 
 	registrySecret *utils.DeckhouseRegistrySecret
 	metricsUpdater MetricsUpdater

@@ -165,6 +165,19 @@ func (c *DeckhouseSettingsContainer) GetUpdateSettings() releaseUpdater.Settings
 	}
 }
 
+// GetReleaseChannel reads the channel under the settings lock after initialization.
+func (c *DeckhouseSettingsContainer) GetReleaseChannel() string {
+	c.lock.Lock()
+	if c.settings == nil {
+		c.lock.Unlock()
+		<-c.inited
+		c.lock.Lock()
+	}
+	defer c.lock.Unlock()
+
+	return c.settings.ReleaseChannel
+}
+
 func (c *DeckhouseSettingsContainer) Get() *DeckhouseSettings {
 	c.lock.Lock()
 	defer c.lock.Unlock()

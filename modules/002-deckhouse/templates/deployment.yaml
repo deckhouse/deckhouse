@@ -268,6 +268,8 @@ spec:
               value: "3"
             - name: MODULES_DIR
               value: "/deckhouse/modules:/deckhouse/downloaded/modules"
+            - name: DECKHOUSE_IMAGE_TMPDIR
+              value: /deckhouse/image-tmp
             - name: DOWNLOADED_MODULES_DIR
               value: "/deckhouse/downloaded/"
             # For backward compatibility with current modules' hooks - remove after 1.69
@@ -330,6 +332,8 @@ spec:
           volumeMounts:
           - mountPath: /dev
             name: dev-dir
+          - mountPath: /deckhouse/image-tmp
+            name: image-tmp
           - mountPath: /tmp
             name: tmp
           - mountPath: /run
@@ -406,6 +410,9 @@ spec:
         hostPath:
           path: /dev
           type: Directory
+      # Compressed images must stay off the memory-backed /tmp.
+      - name: image-tmp
+        emptyDir: {}
       - emptyDir:
           medium: Memory
         name: tmp

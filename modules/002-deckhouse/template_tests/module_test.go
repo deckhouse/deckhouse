@@ -137,6 +137,18 @@ var _ = Describe("Module :: deckhouse :: helm template ::", func() {
 		nsName := "d8-system"
 		chartName := "deckhouse"
 
+		It("stores compressed images on a disk-backed emptyDir", func() {
+			Expect(f.RenderError).ShouldNot(HaveOccurred())
+			dp := f.KubernetesResource("Deployment", nsName, chartName)
+			const container = `spec.template.spec.containers.#(name=="deckhouse").`
+			dir := dp.Field(container + `env.#(name=="DECKHOUSE_IMAGE_TMPDIR").value`).String()
+			Expect(dir).To(Equal("/deckhouse/image-tmp"))
+			Expect(dp.Field(container + `volumeMounts.#(name=="image-tmp").mountPath`).String()).To(Equal(dir))
+			volume := dp.Field(`spec.template.spec.volumes.#(name=="image-tmp").emptyDir`)
+			Expect(volume.Exists()).To(BeTrue())
+			Expect(volume.Get("medium").String()).To(BeEmpty())
+		})
+
 		It("Everything must render properly", func() {
 			Expect(f.RenderError).ShouldNot(HaveOccurred())
 			sa := f.KubernetesResource("ServiceAccount", nsName, chartName)

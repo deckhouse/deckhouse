@@ -22,6 +22,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -34,6 +35,9 @@ import (
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	crv1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/empty"
+	crmutate "github.com/google/go-containerregistry/pkg/v1/mutate"
+	"github.com/google/go-containerregistry/pkg/v1/partial"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	ocitools "github.com/sylabs/oci-tools/pkg/mutate"
 	"github.com/tidwall/gjson"
@@ -47,6 +51,9 @@ const (
 
 	tracerName = "container-registry-client"
 )
+
+// ErrImageDownload marks a failed download of the image layers by Extract
+var ErrImageDownload = errors.New("download image layers")
 
 type Client interface {
 	Image(ctx context.Context, tag string) (crv1.Image, error)
@@ -417,9 +424,36 @@ func parse(rawURL string) (*url.URL, error) {
 	return result, nil
 }
 
-// Extract flattens the image to a single layer and returns ReadCloser for fetching the content
+// Extract flattens the image to a single layer and returns ReadCloser for fetching the content.
+// Close the reader to release the temporary file holding the compressed layers.
 func Extract(image crv1.Image) (io.ReadCloser, error) {
-	flattenedImage, err := ocitools.Squash(image)
+	// Squash reads every layer three times: twice to compute the digest and the diff ID of the
+	// flattened layer, and once more for its content. Over a remote image each read is a download,
+	// all of them bound by the single deadline of the registry client, so the content got only what
+	// the first two downloads left of it. The copy makes the registry serve each layer once, and the
+	// content is read from the disk at the pace of its reader.
+	// The controller mounts a disk-backed emptyDir here because its /tmp is tmpfs.
+	// Unlink before writing so even a killed controller leaves no blobs behind.
+	file, err := os.CreateTemp(os.Getenv("DECKHOUSE_IMAGE_TMPDIR"), "extract-image-*")
+	if err != nil {
+		return nil, fmt.Errorf("create image copy: %w", err)
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = file.Close()
+		}
+	}()
+	if err := os.Remove(file.Name()); err != nil {
+		return nil, fmt.Errorf("unlink image copy: %w", err)
+	}
+
+	local, err := copyImage(image, file)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrImageDownload, err)
+	}
+
+	flattenedImage, err := ocitools.Squash(local)
 	if err != nil {
 		return nil, fmt.Errorf("flattening image to a single layer: %w", err)
 	}
@@ -430,7 +464,7 @@ func Extract(image crv1.Image) (io.ReadCloser, error) {
 	}
 
 	if len(imageLayers) != 1 {
-		return nil, fmt.Errorf("unexpected number of layers: %w", err)
+		return nil, fmt.Errorf("unexpected number of layers: %d", len(imageLayers))
 	}
 
 	rc, err := imageLayers[0].Uncompressed()
@@ -438,7 +472,69 @@ func Extract(image crv1.Image) (io.ReadCloser, error) {
 		return nil, fmt.Errorf("uncompress the layer: %w", err)
 	}
 
-	return &completeReader{rc: rc}, nil
+	cleanup = false
+
+	return &completeReader{rc: rc, file: file}, nil
+}
+
+// Keep independent cursors for each pass Squash makes over the same file.
+type storedLayer struct {
+	crv1.Layer
+	file         *os.File
+	offset, size int64
+}
+
+func (l storedLayer) Compressed() (io.ReadCloser, error) {
+	return io.NopCloser(io.NewSectionReader(l.file, l.offset, l.size)), nil
+}
+
+// Download one layer at a time per image and bound concurrent transfers across
+// controllers. Never hold a slot while the caller consumes the flattened image.
+var layerDownloads = make(chan struct{}, 4)
+
+func storeLayer(file *os.File, layer crv1.Layer) (int64, error) {
+	layerDownloads <- struct{}{}
+	defer func() { <-layerDownloads }()
+
+	size, err := layer.Size()
+	if err != nil {
+		return 0, err
+	}
+	rc, err := layer.Compressed()
+	if err != nil {
+		return 0, err
+	}
+	n, err := io.Copy(file, rc)
+	if err := errors.Join(err, rc.Close()); err != nil {
+		return 0, err
+	}
+	if n != size {
+		return 0, fmt.Errorf("expected layer size %d, got %d", size, n)
+	}
+	return n, nil
+}
+
+func copyImage(image crv1.Image, file *os.File) (crv1.Image, error) {
+	layers, err := image.Layers()
+	if err != nil {
+		return nil, fmt.Errorf("get layers: %w", err)
+	}
+
+	local := make([]crv1.Layer, len(layers))
+	var offset int64
+	for i, layer := range layers {
+		n, err := storeLayer(file, layer)
+		if err != nil {
+			return nil, fmt.Errorf("store layer %d: %w", i, err)
+		}
+		// Use the registry library's compression detection for the stored bytes.
+		local[i], err = partial.CompressedToLayer(storedLayer{Layer: layer, file: file, offset: offset, size: n})
+		if err != nil {
+			return nil, fmt.Errorf("open layer %d: %w", i, err)
+		}
+		offset += n
+	}
+	return crmutate.AppendLayers(empty.Image, local...)
 }
 
 // completeReader withholds the final byte of a flattened image stream until the
@@ -459,6 +555,8 @@ type completeReader struct {
 	tail    byte  // last byte read from rc, released only on a clean end of stream
 	hasTail bool  // whether tail holds a byte
 	err     error // terminal state of rc, once reached
+
+	file *os.File // backing store for all layers
 }
 
 func (r *completeReader) Read(p []byte) (int, error) {
@@ -511,5 +609,5 @@ func (r *completeReader) Read(p []byte) (int, error) {
 }
 
 func (r *completeReader) Close() error {
-	return r.rc.Close()
+	return errors.Join(r.rc.Close(), r.file.Close())
 }
