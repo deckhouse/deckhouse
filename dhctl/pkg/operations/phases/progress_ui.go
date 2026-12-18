@@ -86,14 +86,13 @@ func InitProgress(ctx context.Context, l *slog.Logger, name string) (chan Progre
 	return progressCh, finish, nil
 }
 
-// consumeProgress reads Progress events and advances the new progress bar. The
-// increment math is ported verbatim from the legacy updateProgress loop: the
-// legacy bar operated on an integer scale of 0..100, here we keep the same
-// integer math and report the resulting fraction (current/100) to
-// dhlog.Progress.
+// consumeProgress reads Progress events and advances the progress bar on the
+// legacy integer scale of 0..100. Subphase progress uses the measured fraction
+// even when completing the parent phase adds no further progress.
 func consumeProgress(ctx context.Context, l *slog.Logger, titles *Titles, progressCh chan Progress, stop <-chan struct{}) {
 	inc := 0
 	lastCompleted := ""
+	lastWasSubPhase := false
 	current := 0 // 0..100, mirrors the legacy pterm bar's Current.
 
 	for {
@@ -104,6 +103,7 @@ func consumeProgress(ctx context.Context, l *slog.Logger, titles *Titles, progre
 		case msg = <-progressCh:
 		}
 
+		completedSubPhase := msg.CompletedSubPhase != ""
 		if inc == 0 || lastCompleted == "" {
 			// calculate increment: the bar steps once per node of the whole walk, phases and
 			// sub-phases alike, so unlike the fractions in progress.go it counts them all.
@@ -112,12 +112,12 @@ func consumeProgress(ctx context.Context, l *slog.Logger, titles *Titles, progre
 			}
 
 			text := phaseToString(titles, msg, false)
-			if text != "" {
+			if text != "" && msg.CompletedPhase == "" && !completedSubPhase {
 				dhlog.Progress(ctx, l, float64(current)/100, text)
 			}
 		}
 
-		if msg.CompletedPhase != "" {
+		if msg.CompletedPhase != "" || completedSubPhase {
 			completed := phaseToString(titles, msg, true)
 
 			// A repeated title still moves the bar when the record carries more progress: the
@@ -130,7 +130,7 @@ func consumeProgress(ctx context.Context, l *slog.Logger, titles *Titles, progre
 
 			increment := int(math.Round(msg.Progress*100) - float64(current))
 
-			if increment == 0 {
+			if increment == 0 && !completedSubPhase && !lastWasSubPhase {
 				increment = inc
 			}
 
@@ -140,6 +140,7 @@ func consumeProgress(ctx context.Context, l *slog.Logger, titles *Titles, progre
 
 			current += increment
 			lastCompleted = completed
+			lastWasSubPhase = completedSubPhase
 
 			// The successful phase transition is THE only thing tagged for the compact view. A
 			// repeated title reaches here only to carry the bar the rest of the way, and the

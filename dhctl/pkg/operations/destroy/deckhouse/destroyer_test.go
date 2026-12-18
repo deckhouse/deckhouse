@@ -35,7 +35,10 @@ import (
 	"github.com/deckhouse/deckhouse/dhctl/pkg/apis/capi"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/apis/deckhouse/v1alpha1"
 	sapcloud "github.com/deckhouse/deckhouse/dhctl/pkg/apis/sapcloudio/v1alpha1"
+	"github.com/deckhouse/deckhouse/dhctl/pkg/kubernetes"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/kubernetes/client"
+	"github.com/deckhouse/deckhouse/dhctl/pkg/operations/phases"
+	"github.com/deckhouse/deckhouse/dhctl/pkg/util/cache"
 )
 
 func TestDeleteEntitiesDeletesALBResourcesBeforeServices(t *testing.T) {
@@ -88,11 +91,16 @@ func TestDeleteEntitiesDeletesALBResourcesBeforeServices(t *testing.T) {
 
 	keepServiceAliveWhileALBExists(t, kubeCl, lbSvc.Namespace, lbSvc.Name, albInstance.GetName())
 
+	stateCache := cache.NewTestCache()
+	pec := phases.NewDefaultPhasedExecutionContext(phases.OperationDestroy, nil, nil)
 	d := NewDestroyer(DestroyerParams{
-		Logger: dhlog.Discard(),
+		State:                NewState(stateCache),
+		Logger:               dhlog.Discard(),
+		KubeProvider:         kubernetes.NewSimpleKubeClientGetter(kubeCl),
+		PhasedActionProvider: phases.NewDefaultPhaseActionProviderWithStateCache(pec, stateCache),
 	})
 
-	err = d.deleteEntities(ctx, kubeCl)
+	err = d.CheckAndDeleteResources(ctx)
 	require.NoError(t, err)
 
 	_, err = kubeCl.Dynamic().Resource(v1alpha1.ClusterALBInstanceGVR).Get(ctx, albInstance.GetName(), metav1.GetOptions{})

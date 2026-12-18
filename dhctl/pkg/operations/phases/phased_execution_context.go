@@ -159,6 +159,12 @@ func (pec *phasedExecutionContext[OperationPhaseDataT]) Finalize(ctx context.Con
 		return nil
 	}
 
+	// Finalize also runs when cleanup fails. Keep the last DeleteResources
+	// snapshot so the caller can see the interrupted step.
+	if pec.currentPhase == DeleteResourcesPhase && pec.pipelineCompletionCounter > 0 {
+		return pec.setLastState(ctx, stateCache)
+	}
+
 	err := pec.progressTracker.Complete(pec.completedPhase)
 	if err != nil {
 		dhlog.FromContext(ctx).ErrorContext(ctx, strings.TrimRight(fmt.Sprintf("Failed to complete progress: %v", err), "\n"))

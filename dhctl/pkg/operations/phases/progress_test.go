@@ -162,6 +162,7 @@ func TestProgressTracker(t *testing.T) {
 			CurrentPhase:    nth(list, 0).Phase,
 			NextPhase:       nth(list, 1).Phase,
 			CurrentSubPhase: nth(nth(list, 0).SubPhases, 0),
+			NextSubPhase:    nth(nth(list, 0).SubPhases, 1),
 		},
 		{
 			Operation:       phases.OperationBootstrap,
@@ -307,6 +308,7 @@ func TestProgressTracker_Complete(t *testing.T) {
 			CurrentPhase:    nth(list, 0).Phase,
 			NextPhase:       nth(list, 1).Phase,
 			CurrentSubPhase: nth(nth(list, 0).SubPhases, 0),
+			NextSubPhase:    nth(nth(list, 0).SubPhases, 1),
 		},
 		{
 			Operation:       phases.OperationBootstrap,
@@ -378,14 +380,20 @@ func TestProgressTracker_Skip(t *testing.T) {
 	require.NoError(t, progressTracker.Progress(phases.BaseInfraPhase, "", "", opts))
 
 	// Cloud destroy: the three static-only phases are gated out.
+	resourceSubPhases := []phases.OperationSubPhase{
+		phases.DeleteResourcesSubPhaseDeckhouseController,
+		phases.DeleteResourcesSubPhaseServices,
+		phases.DeleteResourcesSubPhaseStorage,
+		phases.DeleteResourcesSubPhaseMachineManagement,
+	}
 	destroyPhases := []phases.PhaseWithSubPhases{
-		{Phase: phases.DeleteResourcesPhase},
+		{Phase: phases.DeleteResourcesPhase, SubPhases: resourceSubPhases},
 		{Phase: phases.SetDeckhouseResourcesDeletedPhase},
 		{Phase: phases.AllNodesPhase},
 		{Phase: phases.BaseInfraPhase},
 	}
 	skippedDestroyPhases := []phases.PhaseWithSubPhases{
-		{Phase: phases.DeleteResourcesPhase, Action: &skipOpts.Action},
+		{Phase: phases.DeleteResourcesPhase, SubPhases: resourceSubPhases, Action: &skipOpts.Action},
 		{Phase: phases.SetDeckhouseResourcesDeletedPhase, Action: &skipOpts.Action},
 		{Phase: phases.AllNodesPhase, Action: &skipOpts.Action},
 		{Phase: phases.BaseInfraPhase},
@@ -396,11 +404,13 @@ func TestProgressTracker_Skip(t *testing.T) {
 
 	expected := []phases.Progress{
 		{
-			Operation:    phases.OperationDestroy,
-			Progress:     0,
-			CurrentPhase: nth(destroyPhases, 0).Phase,
-			NextPhase:    nth(destroyPhases, 1).Phase,
-			Phases:       destroyPhases,
+			Operation:       phases.OperationDestroy,
+			Progress:        0,
+			CurrentPhase:    nth(destroyPhases, 0).Phase,
+			NextPhase:       nth(destroyPhases, 1).Phase,
+			CurrentSubPhase: phases.DeleteResourcesSubPhaseDeckhouseController,
+			NextSubPhase:    phases.DeleteResourcesSubPhaseServices,
+			Phases:          destroyPhases,
 		},
 		{
 			Operation:      phases.OperationDestroy,
@@ -490,6 +500,7 @@ func TestProgressTracker_WriteProgress(t *testing.T) {
 			CurrentPhase:    nth(list, 0).Phase,
 			NextPhase:       nth(list, 1).Phase,
 			CurrentSubPhase: nth(nth(list, 0).SubPhases, 0),
+			NextSubPhase:    nth(nth(list, 0).SubPhases, 1),
 		},
 		{
 			Operation:      phases.OperationBootstrap,

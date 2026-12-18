@@ -254,6 +254,7 @@ func calculatePhaseProgress(p Progress, completedPhase, currentPhase OperationPh
 		progress.CurrentPhase = firstPhase.Phase
 		progress.NextPhase = nOrEmpty(p.Phases, 1).Phase
 		progress.CurrentSubPhase = nOrEmpty(firstPhase.SubPhases, 0)
+		progress.NextSubPhase = nOrEmpty(firstPhase.SubPhases, 1)
 		return progress
 	}
 

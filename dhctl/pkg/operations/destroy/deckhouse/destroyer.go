@@ -157,6 +157,8 @@ func (d *Destroyer) deleteResources(ctx context.Context, logger *slog.Logger) er
 }
 
 func (d *Destroyer) deleteEntities(ctx context.Context, kubeCl *client.KubernetesClient) error {
+	action := d.PhasedActionProvider()
+
 	err := deckhouse.DeleteValidatingWebhookConfigurations(ctx, kubeCl)
 	if err != nil {
 		return err
@@ -169,6 +171,10 @@ func (d *Destroyer) deleteEntities(ctx context.Context, kubeCl *client.Kubernete
 
 	err = deckhouse.WaitForDeckhouseDeploymentDeletion(ctx, kubeCl)
 	if err != nil {
+		return err
+	}
+
+	if err := action.CompleteSub(ctx, phases.DeleteResourcesSubPhaseDeckhouseController); err != nil {
 		return err
 	}
 
@@ -190,6 +196,10 @@ func (d *Destroyer) deleteEntities(ctx context.Context, kubeCl *client.Kubernete
 
 	err = deckhouse.WaitForServicesDeletion(ctx, kubeCl)
 	if err != nil {
+		return err
+	}
+
+	if err := action.CompleteSub(ctx, phases.DeleteResourcesSubPhaseServices); err != nil {
 		return err
 	}
 
@@ -223,6 +233,10 @@ func (d *Destroyer) deleteEntities(ctx context.Context, kubeCl *client.Kubernete
 		return err
 	}
 
+	if err := action.CompleteSub(ctx, phases.DeleteResourcesSubPhaseStorage); err != nil {
+		return err
+	}
+
 	err = deckhouse.DeleteNodeControllerDeployment(ctx, kubeCl)
 	if err != nil {
 		return err
@@ -253,7 +267,7 @@ func (d *Destroyer) deleteEntities(ctx context.Context, kubeCl *client.Kubernete
 		return err
 	}
 
-	return nil
+	return action.CompleteSub(ctx, phases.DeleteResourcesSubPhaseMachineManagement)
 }
 
 func (d *Destroyer) isSkipResources(ctx context.Context, phase string) bool {

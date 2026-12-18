@@ -83,12 +83,12 @@ func TestProjection(t *testing.T) {
 		{
 			operation:   OperationDestroy,
 			clusterType: "Cloud",
-			expected:    `[{"phase":"DeleteResources"},{"phase":"SetDeckhouseResourcesDelete"},{"phase":"AllNodes"},{"phase":"BaseInfra"}]`,
+			expected:    `[{"phase":"DeleteResources","subPhases":["DeleteDeckhouseController","DeleteServices","DeleteStorageResources","DeleteMachineManagementResources"]},{"phase":"SetDeckhouseResourcesDelete"},{"phase":"AllNodes"},{"phase":"BaseInfra"}]`,
 		},
 		{
 			operation:   OperationDestroy,
 			clusterType: "Static",
-			expected:    `[{"phase":"CreateStaticDestroyerNodeUser"},{"phase":"WaitStaticDestroyerNodeUser"},{"phase":"DeleteResources"},{"phase":"SetDeckhouseResourcesDelete"},{"phase":"UpdateStaticDestroyerIPs"},{"phase":"AllNodes"}]`,
+			expected:    `[{"phase":"CreateStaticDestroyerNodeUser"},{"phase":"WaitStaticDestroyerNodeUser"},{"phase":"DeleteResources","subPhases":["DeleteDeckhouseController","DeleteServices","DeleteStorageResources","DeleteMachineManagementResources"]},{"phase":"SetDeckhouseResourcesDelete"},{"phase":"UpdateStaticDestroyerIPs"},{"phase":"AllNodes"}]`,
 		},
 		{
 			operation:   OperationCommanderAttach,

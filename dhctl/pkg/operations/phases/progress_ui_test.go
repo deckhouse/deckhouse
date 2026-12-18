@@ -93,6 +93,46 @@ func TestConsumeProgress_BarIsFullWhenTheDeclaredTailDidNotRun(t *testing.T) {
 	assert.Equal(t, []string{"Check cluster configuration", "Install Deckhouse", "Process all nodes"}, recorder.titles)
 }
 
+func TestConsumeProgress_DeleteResourcesUsesTrackerFractions(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		clusterType string
+		expected    []float64
+	}{
+		{clusterType: "Cloud", expected: []float64{0, 0.06, 0.13, 0.19, 0.25, 0.25}},
+		{clusterType: "Static", expected: []float64{0, 0.17, 0.33, 0.38, 0.42, 0.46, 0.5, 0.5}},
+	} {
+		t.Run(tt.clusterType, func(t *testing.T) {
+			var events []Progress
+			tracker := NewProgressTracker(OperationDestroy, func(progress Progress) error {
+				events = append(events, progress)
+				return nil
+			})
+			tracker.SetClusterConfig(ClusterConfig{ClusterType: tt.clusterType, HasClusterConfiguration: true})
+			var completed OperationPhase
+			if tt.clusterType == "Static" {
+				require.NoError(t, tracker.Progress("", CreateStaticDestroyerNodeUserPhase, "", ProgressOpts{}))
+				require.NoError(t, tracker.Progress(CreateStaticDestroyerNodeUserPhase, WaitStaticDestroyerNodeUserPhase, "", ProgressOpts{}))
+				completed = WaitStaticDestroyerNodeUserPhase
+			}
+			require.NoError(t, tracker.Progress(completed, DeleteResourcesPhase, "", ProgressOpts{}))
+			for _, step := range []OperationSubPhase{
+				DeleteResourcesSubPhaseDeckhouseController,
+				DeleteResourcesSubPhaseServices,
+				DeleteResourcesSubPhaseStorage,
+				DeleteResourcesSubPhaseMachineManagement,
+			} {
+				require.NoError(t, tracker.Progress("", "", step, ProgressOpts{}))
+			}
+			require.NoError(t, tracker.Progress(DeleteResourcesPhase, SetDeckhouseResourcesDeletedPhase, "", ProgressOpts{}))
+
+			recorder := replay(t, events)
+			assert.Equal(t, tt.expected, recorder.values)
+		})
+	}
+}
+
 // replay drives consumeProgress with the recorded events and returns what it logged.
 func replay(t *testing.T, events []Progress) *progressRecorder {
 	t.Helper()

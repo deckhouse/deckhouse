@@ -173,6 +173,14 @@ func allPhases() []OperationPhase {
 
 var ErrStopOperationCondition = errors.New("StopOperationCondition")
 
+// destroy sub phases
+const (
+	DeleteResourcesSubPhaseDeckhouseController OperationSubPhase = "DeleteDeckhouseController"
+	DeleteResourcesSubPhaseServices            OperationSubPhase = "DeleteServices"
+	DeleteResourcesSubPhaseStorage             OperationSubPhase = "DeleteStorageResources"
+	DeleteResourcesSubPhaseMachineManagement   OperationSubPhase = "DeleteMachineManagementResources"
+)
+
 // bootstrap sub phases
 const (
 	InstallDeckhouseSubPhaseConnect OperationSubPhase = "ConnectToMaster"
@@ -423,7 +431,15 @@ func destroyNodes() []node {
 	return []node{
 		{Name: CreateStaticDestroyerNodeUserPhase, includeIf: ifStatic},
 		{Name: WaitStaticDestroyerNodeUserPhase, includeIf: ifStatic},
-		{Name: DeleteResourcesPhase},
+		{
+			Name: DeleteResourcesPhase,
+			Children: []node{
+				{Name: DeleteResourcesSubPhaseDeckhouseController},
+				{Name: DeleteResourcesSubPhaseServices},
+				{Name: DeleteResourcesSubPhaseStorage},
+				{Name: DeleteResourcesSubPhaseMachineManagement},
+			},
+		},
 		{Name: SetDeckhouseResourcesDeletedPhase},
 		{Name: UpdateStaticDestroyerIPs, includeIf: ifStatic},
 		{Name: AllNodesPhase},

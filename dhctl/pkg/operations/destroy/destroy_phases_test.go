@@ -16,6 +16,7 @@ package destroy
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg/ssh/session"
@@ -23,6 +24,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/runtime"
+	fakecorev1 "k8s.io/client-go/kubernetes/typed/core/v1/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
@@ -128,6 +132,168 @@ func TestDestroy_CommanderModeAnnouncesStaticPhases(t *testing.T) {
 		phases.UpdateStaticDestroyerIPs,
 		phases.AllNodesPhase,
 	}, announced)
+}
+
+func TestDestroy_DeleteResourcesProgress(t *testing.T) {
+	for _, tt := range []struct {
+		clusterType      string
+		beforeResources  []phases.OperationPhase
+		resourceProgress []float64
+		finalPhase       phases.OperationPhase
+	}{
+		{
+			clusterType: "Static",
+			beforeResources: []phases.OperationPhase{
+				phases.CreateStaticDestroyerNodeUserPhase,
+				phases.WaitStaticDestroyerNodeUserPhase,
+			},
+			resourceProgress: []float64{2.0 / 6, 9.0 / 24, 10.0 / 24, 11.0 / 24, 0.5},
+			finalPhase:       phases.AllNodesPhase,
+		},
+		{
+			clusterType:      "Cloud",
+			resourceProgress: []float64{0, 1.0 / 16, 2.0 / 16, 3.0 / 16, 0.25},
+			finalPhase:       phases.BaseInfraPhase,
+		},
+	} {
+		t.Run(tt.clusterType, func(t *testing.T) {
+			ctx := t.Context()
+			stateCache := cache.NewTestCache()
+			var frames []phases.Progress
+			pec := phases.NewDefaultPhasedExecutionContext(phases.OperationDestroy, nil, func(progress phases.Progress) error {
+				frames = append(frames, progress)
+				return nil
+			})
+			pec.SetClusterConfig(phases.ClusterConfig{ClusterType: tt.clusterType, HasClusterConfiguration: true})
+			pipeline := phases.NewDefaultPipelineWithStateCache(pec, stateCache)
+			actionProvider := phases.NewDefaultPhaseActionProviderFromPipeline(pipeline)
+			destroyer := deckhouse.NewDestroyer(deckhouse.DestroyerParams{
+				State:                deckhouse.NewState(stateCache),
+				Logger:               dhlog.Discard(),
+				KubeProvider:         newFakeKubeClientProvider(testCreateFakeKubeClient()),
+				PhasedActionProvider: actionProvider,
+			})
+			run := func(phase phases.OperationPhase, body func() error) error {
+				return actionProvider().Run(ctx, phase, false, func() (phases.DefaultContextType, error) {
+					return nil, body()
+				})
+			}
+			noop := func() error { return nil }
+			require.NoError(t, pipeline.Run(ctx, func(phases.DefaultPipelinePhaseSwitcher) error {
+				for _, phase := range tt.beforeResources {
+					require.NoError(t, run(phase, noop))
+				}
+				require.NoError(t, destroyer.CheckAndDeleteResources(ctx))
+				require.NoError(t, destroyer.Finalize(ctx))
+				require.NoError(t, run(phases.AllNodesPhase, func() error {
+					if tt.clusterType == "Static" {
+						return run(phases.UpdateStaticDestroyerIPs, noop)
+					}
+					return nil
+				}))
+				if tt.clusterType == "Cloud" {
+					return run(phases.BaseInfraPhase, noop)
+				}
+				return nil
+			}))
+
+			require.NotEmpty(t, frames)
+			last := frames[len(frames)-1]
+			assert.Equal(t, 1.0, last.Progress)
+			assert.Equal(t, tt.finalPhase, last.CompletedPhase)
+			assert.Empty(t, last.CurrentPhase)
+			assert.Empty(t, last.CurrentSubPhase)
+
+			var completed []phases.OperationSubPhase
+			var progress []float64
+			for i, frame := range frames {
+				if i > 0 {
+					assert.GreaterOrEqual(t, frame.Progress, frames[i-1].Progress)
+				}
+				if frame.CurrentPhase == phases.DeleteResourcesPhase {
+					completed = append(completed, frame.CompletedSubPhase)
+					progress = append(progress, frame.Progress)
+				}
+			}
+			require.Equal(t, []phases.OperationSubPhase{
+				"", "DeleteDeckhouseController", "DeleteServices", "DeleteStorageResources", "DeleteMachineManagementResources",
+			}, completed, "DeleteResources must report each completed subphase once")
+			assert.InDeltaSlice(t, tt.resourceProgress, progress, 1e-9)
+		})
+	}
+}
+
+func TestDestroy_InterruptedDeleteResourcesKeepsProgress(t *testing.T) {
+	for _, tt := range []struct {
+		name          string
+		failServices  bool
+		wantErr       error
+		frames        int
+		progress      float64
+		completedStep phases.OperationSubPhase
+		currentStep   phases.OperationSubPhase
+	}{
+		{
+			name:          "during resource deletion",
+			failServices:  true,
+			wantErr:       context.Canceled,
+			frames:        2,
+			progress:      1.0 / 16,
+			completedStep: phases.DeleteResourcesSubPhaseDeckhouseController,
+			currentStep:   phases.DeleteResourcesSubPhaseServices,
+		},
+		{
+			name:          "after resource deletion",
+			wantErr:       errors.New("could not load cloud infrastructure state"),
+			frames:        5,
+			progress:      0.25,
+			completedStep: phases.DeleteResourcesSubPhaseMachineManagement,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			stateCache := cache.NewTestCache()
+			var frames []phases.Progress
+			pec := phases.NewDefaultPhasedExecutionContext(phases.OperationDestroy, nil, func(progress phases.Progress) error {
+				frames = append(frames, progress)
+				return nil
+			})
+			pec.SetClusterConfig(phases.ClusterConfig{ClusterType: "Cloud", HasClusterConfiguration: true})
+			pipeline := phases.NewDefaultPipelineWithStateCache(pec, stateCache)
+			kubeCl := testCreateFakeKubeClient()
+			if tt.failServices {
+				coreClient := kubeCl.CoreV1().(*fakecorev1.FakeCoreV1)
+				coreClient.PrependReactor("list", "services", func(k8stesting.Action) (bool, runtime.Object, error) {
+					cancel()
+					return true, nil, ctx.Err()
+				})
+			}
+			destroyer := deckhouse.NewDestroyer(deckhouse.DestroyerParams{
+				State:                deckhouse.NewState(stateCache),
+				Logger:               dhlog.Discard(),
+				KubeProvider:         newFakeKubeClientProvider(kubeCl),
+				PhasedActionProvider: phases.NewDefaultPhaseActionProviderFromPipeline(pipeline),
+			})
+
+			require.ErrorIs(t, pipeline.Run(ctx, func(phases.DefaultPipelinePhaseSwitcher) error {
+				if err := destroyer.CheckAndDeleteResources(ctx); err != nil {
+					return err
+				}
+				// Cloud still has to load infrastructure state before starting the next phase.
+				require.False(t, tt.failServices, "deleting services should have failed")
+				return tt.wantErr
+			}), tt.wantErr)
+
+			require.Len(t, frames, tt.frames)
+			last := frames[len(frames)-1]
+			assert.Equal(t, tt.progress, last.Progress)
+			assert.Equal(t, phases.DeleteResourcesPhase, last.CurrentPhase)
+			assert.Equal(t, tt.completedStep, last.CompletedSubPhase)
+			assert.Equal(t, tt.currentStep, last.CurrentSubPhase)
+		})
+	}
 }
 
 // DestroyCluster runs the node access preflights first. A loader that dialled the cluster while the
