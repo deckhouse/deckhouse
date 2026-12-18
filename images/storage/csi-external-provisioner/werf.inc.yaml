@@ -61,13 +61,15 @@ import:
 secrets:
 - id: GOPROXY
   env: GOPROXY
+- id: GOSUMDB
+  env: GOSUMDB
 shell:
   beforeInstall:
   - pm install git
   install:
   - export GO_VERSION=${GOLANG_VERSION} CGO_ENABLED=0 GOOS=linux GOARCH=amd64
   - cd /src
-  - GOPROXY=$(cat /run/secrets/GOPROXY) go mod download
+  - GOPROXY="$(cat /run/secrets/GOPROXY)" GOSUMDB="$(cat /run/secrets/GOSUMDB)" go mod download
   - make build
   - cp bin/csi-provisioner /csi-provisioner
   - chown 64535:64535 /csi-provisioner

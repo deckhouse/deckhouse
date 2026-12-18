@@ -89,11 +89,13 @@ import:
 secrets:
 - id: GOPROXY
   env: GOPROXY
+- id: GOSUMDB
+  env: GOSUMDB
 shell:
   beforeInstall:
   - pm install make bash
   setup:
-    - export GOPROXY=$(cat /run/secrets/GOPROXY)
+    - export GOPROXY="$(cat /run/secrets/GOPROXY)" GOSUMDB="$(cat /run/secrets/GOSUMDB)"
     - cd /src/plugins
     - go mod vendor
     - CGO_ENABLED=0 ./build_linux.sh -ldflags '-extldflags -static -X github.com/containernetworking/plugins/pkg/utils/buildversion.BuildVersion={{ $cni_version }}'

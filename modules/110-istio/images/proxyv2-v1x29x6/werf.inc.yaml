@@ -82,6 +82,8 @@ mount:
 secrets:
 - id: GOPROXY
   env: GOPROXY
+- id: GOSUMDB
+  env: GOSUMDB
 shell:
   beforeInstall:
   - pm install git binutils
@@ -100,7 +102,7 @@ shell:
     istio.io/istio/pkg/version.buildOS=linux
     istio.io/istio/pkg/version.buildArch=amd64
     EOF
-  - export GOPROXY=$(cat /run/secrets/GOPROXY) GOOS=linux GOARCH=amd64
+  - export GOPROXY="$(cat /run/secrets/GOPROXY)" GOSUMDB="$(cat /run/secrets/GOSUMDB)" GOOS=linux GOARCH=amd64
   - export LDFLAGS='-extldflags -static -s -w'
   - go mod vendor
   - |
@@ -137,6 +139,8 @@ mount:
 secrets:
 - id: GOPROXY
   env: GOPROXY
+- id: GOSUMDB
+  env: GOSUMDB
 - id: DECKHOUSE_PRIVATE_REPO
   value: {{ .DECKHOUSE_PRIVATE_REPO }}
 - id: CI_JOB_TOKEN
@@ -146,7 +150,7 @@ shell:
   #envs
   - export GOROOT=/usr/local/go GOPATH=/go
   - export PATH=${PATH}:${GOROOT}/bin:${GOPATH}/bin
-  - export GO_VERSION=${GOLANG_VERSION} GOPROXY=$(cat /run/secrets/GOPROXY)
+  - export GO_VERSION=${GOLANG_VERSION} GOPROXY="$(cat /run/secrets/GOPROXY)" GOSUMDB="$(cat /run/secrets/GOSUMDB)"
   - export GOOS=linux GOARCH=amd64 CGO_ENABLED=0
   - export TARGETARCH=amd64 ARCH="x86_64"
   - cd /src/proxy && export BAZEL_OUTPUT_BASE=$(bazel info output_base)
@@ -230,6 +234,8 @@ import:
 secrets:
 - id: GOPROXY
   env: GOPROXY
+- id: GOSUMDB
+  env: GOSUMDB
 - id: SOURCE_REPO
   value: {{ .SOURCE_REPO }}
 - id: DECKHOUSE_PRIVATE_REPO
@@ -298,7 +304,7 @@ shell:
   - export GOROOT=/usr/local/go GOPATH=/go
   - export PATH=${PATH}:${GOROOT}/bin:${GOPATH}/bin
   - export GOOS=linux GOARCH=amd64 CGO_ENABLED=0
-  - export GO_VERSION=${GOLANG_VERSION} GOPROXY=$(cat /run/secrets/GOPROXY)
+  - export GO_VERSION=${GOLANG_VERSION} GOPROXY="$(cat /run/secrets/GOPROXY)" GOSUMDB="$(cat /run/secrets/GOSUMDB)"
   - go version
   # Install protoc and plugins
   - |

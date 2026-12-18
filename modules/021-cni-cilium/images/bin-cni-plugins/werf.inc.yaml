@@ -40,11 +40,13 @@ mount:
 secrets:
 - id: GOPROXY
   env: GOPROXY
+- id: GOSUMDB
+  env: GOSUMDB
 shell:
   beforeInstall:
   - pm install bash git binutils tar
   install:
-  - export GO_VERSION=${GOLANG_VERSION} GOPROXY=$(cat /run/secrets/GOPROXY)
+  - export GO_VERSION=${GOLANG_VERSION} GOPROXY="$(cat /run/secrets/GOPROXY)" GOSUMDB="$(cat /run/secrets/GOSUMDB)"
   - export GOOS=linux GOARCH=amd64 CGO_ENABLED=0
   - cd /src/plugins
   - go mod download -x

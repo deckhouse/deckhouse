@@ -8,3 +8,4 @@ config:
   secrets:
     allowEnvVariables:
     - GOPROXY
+    - GOSUMDB

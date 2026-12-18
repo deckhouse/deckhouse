@@ -67,9 +67,11 @@ mount:
 secrets:
 - id: GOPROXY
   env: GOPROXY
+- id: GOSUMDB
+  env: GOSUMDB
 shell:
   install:
-    - export GOPROXY=$(cat /run/secrets/GOPROXY) CGO_ENABLED=0 GOOS=linux GOARCH=amd64
+    - export GOPROXY="$(cat /run/secrets/GOPROXY)" GOSUMDB="$(cat /run/secrets/GOSUMDB)" CGO_ENABLED=0 GOOS=linux GOARCH=amd64
     - export LDFLAGS='-s -w -extldflags=-static -X main.version={{ $dexVersion }}'
     - cd /src
     - |
@@ -95,10 +97,12 @@ git:
 secrets:
   - id: GOPROXY
     env: GOPROXY
+  - id: GOSUMDB
+    env: GOSUMDB
 shell:
   install:
     - cd /src
-    - GOPROXY=$(cat /run/secrets/GOPROXY) go mod download
+    - GOPROXY="$(cat /run/secrets/GOPROXY)" GOSUMDB="$(cat /run/secrets/GOSUMDB)" go mod download
     - rm -rf test/e2e tests/e2e tests/ginkgo
     - chmod -R a+rwX /src /fuzz/gomod
 imageSpec:

@@ -74,6 +74,8 @@ secrets:
   env: CI_JOB_TOKEN
 - id: GOPROXY
   env: GOPROXY
+- id: GOSUMDB
+  env: GOSUMDB
 shell:
   beforeInstall:
   {{- include "alt packages proxy" . | nindent 2 }}
@@ -115,7 +117,7 @@ shell:
   - export GOROOT=/usr/local/go GOPATH=/go
   - export PATH=${PATH}:${GOROOT}/bin:${GOPATH}/bin
   - export GOOS=linux GOARCH=amd64 CGO_ENABLED=0
-  - export GO_VERSION=${GOLANG_VERSION} GOPROXY=$(cat /run/secrets/GOPROXY)
+  - export GO_VERSION=${GOLANG_VERSION} GOPROXY="$(cat /run/secrets/GOPROXY)" GOSUMDB="$(cat /run/secrets/GOSUMDB)"
   - go version
   # Get deps
   - git clone --depth 1 --branch main https://gitlab-ci-token:$(cat /run/secrets/CI_JOB_TOKEN)@$(cat /run/secrets/DECKHOUSE_PRIVATE_REPO)/deckhouse/network/deps/envoyproxy_deps.git /tmp/envoyproxy_deps

@@ -32,10 +32,12 @@ mount:
 secrets:
 - id: GOPROXY
   env: GOPROXY
+- id: GOSUMDB
+  env: GOSUMDB
 shell:
   install:
     - cd /src
-    - GOPROXY=$(cat /run/secrets/GOPROXY) GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-s -w" -o registry-proxy-reloader cmd/main.go
+    - GOPROXY="$(cat /run/secrets/GOPROXY)" GOSUMDB="$(cat /run/secrets/GOSUMDB)" GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-s -w" -o registry-proxy-reloader cmd/main.go
     - chown 64535:64535 registry-proxy-reloader
     - chmod 0700 registry-proxy-reloader
 ---
@@ -64,10 +66,12 @@ git:
 secrets:
   - id: GOPROXY
     env: GOPROXY
+  - id: GOSUMDB
+    env: GOSUMDB
 shell:
   install:
     - cd /src
-    - GOPROXY=$(cat /run/secrets/GOPROXY) go mod download
+    - GOPROXY="$(cat /run/secrets/GOPROXY)" GOSUMDB="$(cat /run/secrets/GOSUMDB)" go mod download
     - rm -rf test/e2e tests/e2e tests/ginkgo
     - chmod -R a+rwX /src /fuzz/gomod
 imageSpec:
