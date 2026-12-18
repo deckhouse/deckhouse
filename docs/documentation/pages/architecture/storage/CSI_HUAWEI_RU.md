@@ -19,7 +19,7 @@ description: Архитектура модуля csi-huawei в Deckhouse Platfor
 * Поды могут быть запущены в нескольких репликах, однако на схеме все поды изображены в одной реплике.
 {% endalert %}
 
-Архитектура модуля [`csi-huawei`](/modules/csi-huawei/) на уровне 2 модели C4 и его взаимодействия с другими компонентами Deckhouse Platform (DP) изображены на следующей диаграмме:
+Архитектура модуля [`csi-huawei`](/modules/csi-huawei/) на уровне 2 модели C4 и его взаимодействия с другими компонентами Deckhouse Platform изображены на следующей диаграмме:
 
 ![Архитектура модуля csi-huawei](../../../images/architecture/storage/c4-l2-csi-huawei.ru.svg)
 

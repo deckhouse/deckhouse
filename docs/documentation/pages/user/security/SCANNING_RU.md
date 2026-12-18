@@ -5,16 +5,16 @@ permalink: ru/user/security/scanning.html
 lang: ru
 ---
 
-Deckhouse Platform (DP) соответствует рекомендациям [CIS Kubernetes Benchmark](https://www.cisecurity.org/benchmark/kubernetes), обеспечивая безопасность как на уровне отдельных компонентов, так и всей платформы в целом.
+Deckhouse Platform соответствует рекомендациям [CIS Kubernetes Benchmark](https://www.cisecurity.org/benchmark/kubernetes), обеспечивая безопасность как на уровне отдельных компонентов, так и всей платформы в целом.
 
 {% alert level="info" %}
 Подробнее инструменты безопасности платформы рассматриваются в курсе [«Инструменты безопасности в Deckhouse Platform»](https://deckhouse.ru/courses/security-tools-in-dkp/) в [Deckhouse Академии](https://deckhouse.ru/academy/).
 {% endalert %}
 
-Для постоянного мониторинга соответствия требованиям CIS в каждом кластере DP автоматически выполняются проверки.
+Для постоянного мониторинга соответствия требованиям CIS в каждом кластере Deckhouse Platform автоматически выполняются проверки.
 Результаты этих проверок представлены в виде отчётов и доступны в Grafana на [дашборде](../../glossary.html#dashboard) `Security / CIS Kubernetes Benchmark`.
 
-DP предоставляет встроенное средство для автоматического поиска уязвимостей в контейнерных образах на основе [проекта](../../glossary.html#project) [Trivy](https://github.com/aquasecurity/trivy).
+Deckhouse Platform предоставляет встроенное средство для автоматического поиска уязвимостей в контейнерных образах на основе [проекта](../../glossary.html#project) [Trivy](https://github.com/aquasecurity/trivy).
 
 Ниже приведены команды для просмотра и фильтрации отчётов о результатах сканирования уязвимостей и CIS compliance-проверок, выполненных в кластере.
 
@@ -79,7 +79,7 @@ DP предоставляет встроенное средство для ав�
   - [ConfigAuditReport](scanning.html#configauditreport) — ошибки конфигурации Kubernetes-объектов;
   - [ExposedSecretReport](scanning.html#exposedsecretreport) — утечки секретов в контейнерах.
 
-DP использует набор кастомных ресурсов, разработанных [проектом](../../glossary.html#project) [Trivy Operator от Aqua Security](https://aquasecurity.github.io/trivy-operator/), для представления результатов сканирования уязвимостей, анализа конфигурации и проверки соответствия кластера требованиям безопасности.
+Deckhouse Platform использует набор кастомных ресурсов, разработанных [проектом](../../glossary.html#project) [Trivy Operator от Aqua Security](https://aquasecurity.github.io/trivy-operator/), для представления результатов сканирования уязвимостей, анализа конфигурации и проверки соответствия кластера требованиям безопасности.
 
 Ниже приведено описание ключевых CRD, создаваемых [operator-trivy](/modules/operator-trivy/), с примерами и ссылками на официальную документацию.
 

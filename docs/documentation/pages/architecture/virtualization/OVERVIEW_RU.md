@@ -6,7 +6,7 @@ search: virtualization, virtualization subsystem, подсистема вирт�
 description: Архитектура подсистемы Virtualization в Deckhouse Platform.
 ---
 
-В данном подразделе описана архитектура подсистемы Virtualization (подсистемы виртуализации) Deckhouse Platform (DP).
+В данном подразделе описана архитектура подсистемы Virtualization (подсистемы виртуализации) Deckhouse Platform.
 
 Подсистема Virtualization представлена модулем [`virtualization`](/modules/virtualization/), который позволяет декларативно создавать, запускать и управлять виртуальными машинами (ВМ) и их ресурсами.
 

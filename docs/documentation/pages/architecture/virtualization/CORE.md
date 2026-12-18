@@ -44,7 +44,7 @@ The following simplifications are made in the diagram:
 - Pods may run multiple replicas. However, each pod is shown as a single replica in the diagram.
 {% endalert %}
 
-The Level 2 C4 architecture of the [`virtualization`](/modules/virtualization/) module core and its interactions with other components of DP are shown in the following diagrams:
+The Level 2 C4 architecture of the [`virtualization`](/modules/virtualization/) module core and its interactions with other components of Deckhouse Platform are shown in the following diagrams:
 
 ![Architecture of the virtualization module core](../../images/architecture/virtualization/c4-l2-virtualization-core.svg)
 

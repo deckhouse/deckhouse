@@ -6,7 +6,7 @@ search: user-authz, RBAC, ролевая модель, авторизация, �
 description: Архитектура модуля user-authz в Deckhouse Platform.
 ---
 
-Модуль [`user-authz`](/modules/user-authz/) реализует [ролевую модель](../../glossary.html#rbac) управления доступом (RBAC) в Deckhouse Platform (DP). Модуль создаёт кластерные роли для управления доступом пользователей и групп пользователей к ресурсам кластера, а в [редакциях](../../glossary.html#edition) DP Ultimate, CSE Core и CSE Pro дополнительно поддерживает авторизацию в режиме [мультитенантности](./multitenancy.html).
+Модуль [`user-authz`](/modules/user-authz/) реализует [ролевую модель](../../glossary.html#rbac) управления доступом (RBAC) в Deckhouse Platform. Модуль создаёт кластерные роли для управления доступом пользователей и групп пользователей к ресурсам кластера, а в [редакциях](../../glossary.html#edition) Deckhouse Platform Ultimate, CSE Core и CSE Pro дополнительно поддерживает авторизацию в режиме [мультитенантности](./multitenancy.html).
 
 Подробнее с ролевой моделью управления доступа можно ознакомиться [в соответствующем разделе описания модуля](/modules/user-authz/#гранулярная-ролевая-модель).
 
@@ -15,7 +15,7 @@ description: Архитектура модуля user-authz в Deckhouse Platfor
 - [ClusterAuthorizationRule](/modules/user-authz/cr.html#clusterauthorizationrule) — задаёт правила доступа на уровне кластера;
 - [AuthorizationRule](/modules/user-authz/cr.html#authorizationrule) — задаёт правила доступа в границах одного неймспейса.
 
-В редакциях DP Ultimate, CSE Core и CSE Pro дополнительно работает со следующими кастомными ресурсами API-группы `authorization.deckhouse.io`:
+В редакциях Deckhouse Platform Ultimate, CSE Core и CSE Pro дополнительно работает со следующими кастомными ресурсами API-группы `authorization.deckhouse.io`:
 
 - BulkSubjectAccessReview — ресурс для массовой проверки прав доступа пользователя сразу по нескольким объектам или действиям;
 - AccessibleNamespace — ресурс для получения списка неймспейсов, доступных конкретному пользователю;
@@ -34,7 +34,7 @@ description: Архитектура модуля user-authz в Deckhouse Platfor
 * Поды могут быть запущены в нескольких репликах, однако на схеме все поды изображены в одной реплике.
 {% endalert %}
 
-Архитектура модуля [`user-authz`](/modules/user-authz/) на уровне 2 модели C4 и его взаимодействие с другими компонентами DP изображены на следующей диаграмме:
+Архитектура модуля [`user-authz`](/modules/user-authz/) на уровне 2 модели C4 и его взаимодействие с другими компонентами Deckhouse Platform изображены на следующей диаграмме:
 
 ![Архитектура модуля user-authz](../../images/architecture/iam/c4-l2-user-authz.ru.svg)
 
@@ -44,7 +44,7 @@ description: Архитектура модуля user-authz в Deckhouse Platfor
 
 1. **User-authz-controller** (Deployment) — компонент состоит из одного контейнера **user-authz-controller** и следит за кастомными ресурсами ClusterAuthorizationRule и AuthorizationRule, создавая, обновляя и удаляя соответствующие им ClusterRoleBinding и RoleBinding.
 
-Редакции DP Ultimate, CSE Core и CSE Pro дополнительно включают следующие компоненты:
+Редакции Deckhouse Platform Ultimate, CSE Core и CSE Pro дополнительно включают следующие компоненты:
 
 1. **User-authz-webhook** (DaemonSet) — опциональный компонент, реализующий для kube-apiserver [вебхук-режим авторизации](https://kubernetes.io/docs/reference/access-authn-authz/webhook/), включённый в цепочку авторизации между встроенными авторайзерами Node и RBAC. Компонент запускается на всех мастер-узлах в режиме `hostNetwork`.
 

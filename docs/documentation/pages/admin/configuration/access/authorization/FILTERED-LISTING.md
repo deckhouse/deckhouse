@@ -11,7 +11,7 @@ permissions for the `list` operation. Otherwise, kube-apiserver returns
 the `403 Forbidden` error, even if the user has access to dozens of namespaces
 individually.
 
-Deckhouse Platform (DP) extends kube-apiserver so that a user without cluster-wide permissions can
+Deckhouse Platform extends kube-apiserver so that a user without cluster-wide permissions can
 explicitly request a response filtered down to what they can actually access,
 instead of a refusal.
 
@@ -20,7 +20,7 @@ For a client who does not request filtering, the behavior remains identical to t
 
 ## Using via Deckhouse CLI
 
-In DP, you can use the [Deckhouse CLI tool](../../../../cli/d8/) to work with the filtered listing mechanism.
+In Deckhouse Platform, you can use the [Deckhouse CLI tool](../../../../cli/d8/) to work with the filtered listing mechanism.
 
 ### Resource filtering scopes
 
@@ -358,7 +358,7 @@ kube-apiserver exports the following metrics of the mechanism:
 | Component | Role |
 |---|---|
 | [Deckhouse CLI](../../../../cli/d8/)| Supports the `--scope` flag and transforms its values into headers |
-| kube-apiserver (DP patch) | Bypasses `403 Forbidden` and provides filtering at the storage layer |
+| kube-apiserver (Deckhouse Platform patch) | Bypasses `403 Forbidden` and provides filtering at the storage layer |
 | [`user-authz`](/modules/user-authz/) (`permission-browser`) | Defines the access boundary via `SelfScopedAccessReview` |
 | [`multitenancy-manager`](/modules/multitenancy-manager/) | Provides namespace classification based on the `projects.deckhouse.io/project` label |
 | [`user-authz`](/modules/user-authz/) (the `d8-user-authz-multitenancy-state` ConfigMap) | Tells kube-apiserver whether the `multitenancy-manager` module is enabled, in every [edition](../../../../glossary.html#edition) |

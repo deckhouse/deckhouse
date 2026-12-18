@@ -6,4 +6,4 @@ lang: ru
 
 Редакция выбирается при установке кластера. Работающий кластер можно переключить на другую редакцию.
 
-Подробнее в разделе [«Переключение между редакциями DP»](admin/configuration/update/switching-editions.html).
+Подробнее в разделе [«Переключение между редакциями Deckhouse Platform»](admin/configuration/update/switching-editions.html).

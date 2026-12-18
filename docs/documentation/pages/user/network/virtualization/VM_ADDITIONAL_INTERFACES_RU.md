@@ -187,7 +187,7 @@ write_files:
 
 ## IPAM для дополнительных сетевых интерфейсов
 
-Адреса в [дополнительной сети](../../../glossary.html#additional-network) Deckhouse Platform (DP) может выдавать сам, если администратор настроил для этой сети пул адресов ([`spec.ipam.ipAddressPoolRef`](/modules/sdn/cr.html#clusternetwork-v1alpha1-spec-ipam-ipaddresspoolref) в модуле [`sdn`](/modules/sdn/)). Тогда DP выделяет адреса дополнительным интерфейсам ВМ и доставляет их в гостевую ОС через DHCP.
+Адреса в [дополнительной сети](../../../glossary.html#additional-network) Deckhouse Platform может выдавать сам, если администратор настроил для этой сети пул адресов ([`spec.ipam.ipAddressPoolRef`](/modules/sdn/cr.html#clusternetwork-v1alpha1-spec-ipam-ipaddresspoolref) в модуле [`sdn`](/modules/sdn/)). Тогда Deckhouse Platform выделяет адреса дополнительным интерфейсам ВМ и доставляет их в гостевую ОС через DHCP.
 
 Поддерживаются два режима:
 

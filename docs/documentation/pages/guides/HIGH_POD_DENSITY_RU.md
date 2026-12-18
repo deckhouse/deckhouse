@@ -16,12 +16,12 @@ lang: ru
 - используйте лёгкие образы приложений с минимальным количеством слоёв (например, `distroless`).
 {% endalert %}
 
-Компоненты control plane для подобных сценариев Deckhouse Platform (DP) настраивает автоматически — дополнительная ручная настройка не требуется.
+Компоненты control plane для подобных сценариев Deckhouse Platform настраивает автоматически — дополнительная ручная настройка не требуется.
 
 ## Лимит подов на узел
 
 {% alert %}
-Лимит подов на узел в DP вычисляется на основе размера подсети узла, задаваемого параметром [`podSubnetNodeCIDRPrefix`](/modules/control-plane-manager/configuration.html#parameters-network-podsubnetnodecidrprefix). Чтобы узел вмещал до 1000 подов, при развёртывании кластера задайте значение ≤ `21`.
+Лимит подов на узел в Deckhouse Platform вычисляется на основе размера подсети узла, задаваемого параметром [`podSubnetNodeCIDRPrefix`](/modules/control-plane-manager/configuration.html#parameters-network-podsubnetnodecidrprefix). Чтобы узел вмещал до 1000 подов, при развёртывании кластера задайте значение ≤ `21`.
 {% endalert %}
 
 Размер подсети, выделяемой узлу, определяет максимальное количество подов, которые могут быть на нём размещены:

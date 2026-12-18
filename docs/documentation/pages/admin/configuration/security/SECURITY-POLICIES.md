@@ -4,10 +4,10 @@ permalink: en/admin/configuration/security/policies.html
 description: "Configure security policies in Deckhouse Platform using Gatekeeper and Pod Security Standards. Policy enforcement, compliance, and cluster security management."
 ---
 
-Deckhouse Platform (DP) lets you manage application security in the cluster using a set of [admission policies](../../../glossary.html#admission-policy).
-These are rules that apply to objects (such as Pods and Services) at the time of their creation and modification in the cluster (but not during their operation), based on the information provided in their manifests. These policies are designed to formalize the parameters that are permitted or prohibited in object manifests. Support for admission policies in the DP cluster is implemented using the [`admission-policy-engine`](/modules/admission-policy-engine/) module.
+Deckhouse Platform lets you manage application security in the cluster using a set of [admission policies](../../../glossary.html#admission-policy).
+These are rules that apply to objects (such as Pods and Services) at the time of their creation and modification in the cluster (but not during their operation), based on the information provided in their manifests. These policies are designed to formalize the parameters that are permitted or prohibited in object manifests. Support for admission policies in the Deckhouse Platform cluster is implemented using the [`admission-policy-engine`](/modules/admission-policy-engine/) module.
 
-In the DP policies are divided into three categories:
+In the Deckhouse Platform policies are divided into three categories:
 
 - [Pod Security Standards](#applying-pod-security-standards): Policies that comply with the relevant [Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/).
 - [Operational policies](#operational-policies): Policies for creating additional requirements for objects by validating the values of parameters that are **not directly related** to security (for example, a list of allowed prefixes for container images, an image download policy, a list of required container images, etc.).
@@ -17,7 +17,7 @@ In the DP policies are divided into three categories:
 These policies complement each other. If multiple policies are applied to a single namespace, objects are validated against each of them. If even one policy is violated, the object will not be created.
 {% endalert %}
 
-In addition to policies that prohibit using parameters different from the set requirements, DP supports the [SecurityPolicyException](#security-policy-exceptions) resource, which allows creating fine-grained exceptions from security policy checks. With this resource, you can allow using specific parameters for individual pods or containers without changing security policies applied to the entire namespace.
+In addition to policies that prohibit using parameters different from the set requirements, Deckhouse Platform supports the [SecurityPolicyException](#security-policy-exceptions) resource, which allows creating fine-grained exceptions from security policy checks. With this resource, you can allow using specific parameters for individual pods or containers without changing security policies applied to the entire namespace.
 
 ## How validation failure messages are displayed
 
@@ -30,7 +30,7 @@ Depending on how pods are created, there are differences in how the API generate
 
 For all three policy categories ([Pod Security Standards](../../../glossary.html#pod-security-standards), operational, and security policies), there is no provision for automatically recreating existing pods when changing existing policies or adding new ones. Pods that existed prior to changes being made to the policy in use or prior to a new policy being added will continue to run until they are restarted. Upon restart, they will be validated against the new rules.
 
-DP provides alerts for such cases.
+Deckhouse Platform provides alerts for such cases.
 Each alert fires once for each policy and namespace with violating objects:
 
 | Alert | What it reports |
@@ -81,7 +81,7 @@ The description of the alert contains a Prometheus query that lists the violatin
 
 ## Applying Pod Security Standards
 
-DP supports three security policy levels:
+Deckhouse Platform supports three security policy levels:
 
 - `privileged`: An unrestricted policy with the broadest possible permissions.
 - `baseline`: A minimally restrictive policy that prevents the most well-known and common privilege escalation techniques.
@@ -98,13 +98,13 @@ The default policy is `baseline`.
 It applies to non-system namespaces without the `security.deckhouse.io/pod-policy` label.
 
 {% alert level="warning" %}
-In DP versions prior to v1.78, the `privileged` policy was applied by default in clusters bootstrapped with DP prior to v1.55
+In Deckhouse Platform versions prior to v1.78, the `privileged` policy was applied by default in clusters bootstrapped with Deckhouse Platform prior to v1.55
 or when the bootstrap version could not be determined.
-Starting from DP v1.78, the default policy is `baseline` regardless of the cluster bootstrap version.
+Starting from Deckhouse Platform v1.78, the default policy is `baseline` regardless of the cluster bootstrap version.
 
 If the [`enforcementAction`](/modules/admission-policy-engine/configuration.html#parameters-podsecuritystandards-enforcementaction) parameter is set to `Deny`,
 pods that do not comply with the `baseline` policy are denied when recreated.
-Updates of such clusters to DP v1.78 are blocked until the default policy is set explicitly.
+Updates of such clusters to Deckhouse Platform v1.78 are blocked until the default policy is set explicitly.
 
 If the `admission-policy-engine` module is disabled, the update is not blocked.
 After the module is enabled, the `baseline` policy is applied.
@@ -134,7 +134,7 @@ Allowed policy enforcement modes:
   Event information can be viewed in the [Deckhouse web UI](../../../glossary.html#web-ui) or with `d8 k`.
 - `warn`: Works like `dryrun` but also displays a warning with the reason the action would have been denied in `deny` mode.
 
-By default, [Pod Security Standards](../../../glossary.html#pod-security-standards) policies in DP are enforced in `deny` mode.
+By default, [Pod Security Standards](../../../glossary.html#pod-security-standards) policies in Deckhouse Platform are enforced in `deny` mode.
 In this mode, application Pods that do not comply with the policies cannot be run in the cluster.
 
 As with policy assignment, enforcement mode can be set:
@@ -275,10 +275,10 @@ Helpful resources for creating extended policies:
 
 ## Operational policies
 
-DP provides a mechanism for creating operational policies using the [OperationPolicy](/modules/admission-policy-engine/cr.html#operationpolicy).
+Deckhouse Platform provides a mechanism for creating operational policies using the [OperationPolicy](/modules/admission-policy-engine/cr.html#operationpolicy).
 Operational policies define requirements for cluster objects. These include allowed container registries, required resources, probes, and more.
 
-The DP development team recommends applying the following minimal operational policy:
+The Deckhouse Platform development team recommends applying the following minimal operational policy:
 
 ```yaml
 apiVersion: deckhouse.io/v1alpha1
@@ -823,12 +823,12 @@ Key data and checks for `CONNECT` validation:
 ## Image signature verification
 
 {% alert level="warning" %}
-Available in the following DP [editions](../../../glossary.html#edition): EE, Ultimate.
+Available in the following Deckhouse Platform [editions](../../../glossary.html#edition): EE, Ultimate.
 
 Cosign versions up to v2 are supported. Versions v3 and above are not supported.
 {% endalert %}
 
-DP supports container [image signature verification](../../../glossary.html#image-signature-verification) using [Cosign](https://docs.sigstore.dev/cosign/key_management/signing_with_self-managed_keys/).  
+Deckhouse Platform supports container [image signature verification](../../../glossary.html#image-signature-verification) using [Cosign](https://docs.sigstore.dev/cosign/key_management/signing_with_self-managed_keys/).  
 Container image signature verification allows you to ensure their integrity (that the image has not been modified since its creation) and authenticity (that the image was created by a trusted source). You can enable container image signature verification in the cluster using the [policies.verifyImageSignatures](/modules/admission-policy-engine/cr.html#securitypolicy-v1alpha1-spec-policies-verifyimagesignatures) parameter of the SecurityPolicy.  
 
 Images are signed by creating a special tag in the container registry that contains the image signature.  
@@ -863,7 +863,7 @@ To sign an image with Cosign, do the following:
    Here:
    - `<REGISTRY_IMAGE_PATH>` is the path to the image that needs to be specified at startup, for example, `registry.private.io/labs/application/image:latest`.
 
-To enable container image signature verification in a DP cluster:
+To enable container image signature verification in a Deckhouse Platform cluster:
 
 1. Use the [`policies.verifyImageSignatures`](/modules/admission-policy-engine/cr.html#securitypolicy-v1alpha1-spec-policies-verifyimagesignatures)
    parameter in SecurityPolicy and specify the generated public key.
@@ -955,7 +955,7 @@ Example error output when creating a pod with an image that fails signature veri
 
 ## Using alternative security policy management tools
 
-If you use an alternative solution for security policy management in a DP cluster
+If you use an alternative solution for security policy management in a Deckhouse Platform cluster
 (for example, [Kyverno](https://kyverno.io/docs/introduction/)), configure exceptions for the following namespaces:
 
 - `kube-system`

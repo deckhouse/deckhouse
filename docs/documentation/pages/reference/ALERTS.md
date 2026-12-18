@@ -9,7 +9,7 @@ The page displays a list of all alerts of monitoring in the Deckhouse Platform.
 The list does not contain alerts of [modules from a source](../glossary.html#module-from-source).
 {% endalert %}
 
-Alerts are grouped by modules. To the right of the alert name, there are icons indicating the minimum DP [edition](../glossary.html#edition) in which the alert is available, and the [alert severity](../glossary.html#alert-severity).
+Alerts are grouped by modules. To the right of the alert name, there are icons indicating the minimum Deckhouse Platform [edition](../glossary.html#edition) in which the alert is available, and the [alert severity](../glossary.html#alert-severity).
 
 For each alert, a summary is provided, and if available, the detailed alert description can be viewed by expanding it.
 

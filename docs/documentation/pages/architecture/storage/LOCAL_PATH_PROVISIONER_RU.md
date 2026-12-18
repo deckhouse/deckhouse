@@ -19,7 +19,7 @@ description: Архитектура модуля local-path-provisioner в Deckh
 * Поды могут быть запущены в нескольких репликах, однако на схеме все поды изображены в одной реплике.
 {% endalert %}
 
-Архитектура модуля [`local-path-provisioner`](/modules/local-path-provisioner/) на уровне 2 модели C4 и его взаимодействия с другими компонентами Deckhouse Platform (DP) изображены на следующей диаграмме:
+Архитектура модуля [`local-path-provisioner`](/modules/local-path-provisioner/) на уровне 2 модели C4 и его взаимодействия с другими компонентами Deckhouse Platform изображены на следующей диаграмме:
 
 ![Архитектура модуля local-path-provisioner](../../images/architecture/storage/c4-l2-local-path-provisioner.ru.svg)
 

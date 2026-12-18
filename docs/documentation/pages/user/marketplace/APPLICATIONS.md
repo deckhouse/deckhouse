@@ -156,7 +156,7 @@ The application state is described in detail through a set of conditions:
 | `UpdateInstalled` | The new version is installed: it is downloaded, the hooks have run, and the manifests are applied. The condition appears after the package version is changed for the first time |
 | `ConfigurationApplied` | The current configuration is applied: the settings, the hooks, and the manifests |
 | `Scaled` | All Deployments and StatefulSets of the application have rolled out and have the desired number of ready replicas |
-| `Managed` | DP manages the application. `False` in [maintenance mode](../../architecture/marketplace/lifecycle.html#maintenance-mode) or if DP can't keep the application in the managed state, for example, because of hook or manifest errors |
+| `Managed` | Deckhouse Platform manages the application. `False` in [maintenance mode](../../architecture/marketplace/lifecycle.html#maintenance-mode) or if Deckhouse Platform can't keep the application in the managed state, for example, because of hook or manifest errors |
 | `Ready` | The application is ready to work. During an update, the condition can stay `True` while the previous version keeps working |
 
 Until the initial installation completes, `Installed` is the only condition reported. The other conditions appear once it becomes `True` and are removed again while it is `False`, for example, when a module the application depends on is disabled. While the application is being deleted, all conditions are `False` with the `Deleting` reason.
@@ -319,7 +319,7 @@ d8 k patch applications -n <NAMESPACE> <APPLICATION_NAME> --type=merge -p '{"spe
 
 While the update is in progress, the `UpdateInstalled` condition is `False` with the `Pending` reason, and then with the `ApplyingManifests` reason while the manifests of the new version are applied. Once the update succeeds, the condition becomes `True`. The previous version keeps working until the update completes.
 
-If the specified version doesn't exist in the repository, the change is rejected, and the current version keeps running. If Deckhouse Platform (DP) fails to download the new version, `UpdateInstalled` becomes `False` with the `DownloadFailed` reason, and the current version keeps running.
+If the specified version doesn't exist in the repository, the change is rejected, and the current version keeps running. If Deckhouse Platform fails to download the new version, `UpdateInstalled` becomes `False` with the `DownloadFailed` reason, and the current version keeps running.
 
 If the version compatibility rules don't allow moving from the current version to the specified one in a single step, the change is also rejected, with the `incompatible version` error. In this case, update the application step by step, through intermediate versions.
 
@@ -442,7 +442,7 @@ To delete an application, delete the Application object. For example:
 d8 k delete applications -n <NAMESPACE> <APPLICATION_NAME>
 ```
 
-When an Application is deleted, DP deletes the Kubernetes objects of the application, except for the objects that the [package](../../glossary.html#marketplace-package) templates protect with the `helm.sh/resource-policy: keep` annotation. The objects that the application creates at runtime and the objects that stay after the Helm release is uninstalled (for example, Helm hooks), are deleted if the package declares them as [orphan resources](../../architecture/marketplace/lifecycle.html#orphan-resources). The Application stays in the cluster until DP completes the deletion.
+When an Application is deleted, Deckhouse Platform deletes the Kubernetes objects of the application, except for the objects that the [package](../../glossary.html#marketplace-package) templates protect with the `helm.sh/resource-policy: keep` annotation. The objects that the application creates at runtime and the objects that stay after the Helm release is uninstalled (for example, Helm hooks), are deleted if the package declares them as [orphan resources](../../architecture/marketplace/lifecycle.html#orphan-resources). The Application stays in the cluster until Deckhouse Platform completes the deletion.
 
 ## FAQ
 

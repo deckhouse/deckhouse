@@ -30,7 +30,7 @@ lang: ru
 
 ## Предотвращение перегрузки Kubernetes API (FlowSchema)
 
-В [кластере под управлением DP](../../../glossary.html#dp-managed-cluster) по умолчанию включен компонент, реализующий [FlowSchema](https://kubernetes.io/docs/concepts/cluster-administration/flow-control/#flowschema) и [PriorityLevelConfiguration](https://kubernetes.io/docs/concepts/cluster-administration/flow-control/#prioritylevelconfiguration) для предотвращения перегрузки Kubernetes API.
+В [кластере под управлением Deckhouse Platform](../../../glossary.html#dp-managed-cluster) по умолчанию включен компонент, реализующий [FlowSchema](https://kubernetes.io/docs/concepts/cluster-administration/flow-control/#flowschema) и [PriorityLevelConfiguration](https://kubernetes.io/docs/concepts/cluster-administration/flow-control/#prioritylevelconfiguration) для предотвращения перегрузки Kubernetes API.
 
 `FlowSchema` устанавливает `PriorityLevel` для `list`-запросов от всех сервис-аккаунтов в пространствах имен Deckhouse (у которых установлен label `heritage: deckhouse`) к следующим apiGroup:
 
@@ -68,14 +68,14 @@ lang: ru
 Доступно в [редакции](../../../glossary.html#edition) EE, Ultimate.
 {% endalert %}
 
-В DP поддерживается механизм включения задержки выключения или перезагрузки узла (далее просто «выключение узла»), если на нем запущены stateful-приложения или виртуальные машины (ВМ). Механизм реализуется сервисом `d8-shutdown-inhibitor` модуля [`node-manager`](/modules/node-manager/).
+В Deckhouse Platform поддерживается механизм включения задержки выключения или перезагрузки узла (далее просто «выключение узла»), если на нем запущены stateful-приложения или виртуальные машины (ВМ). Механизм реализуется сервисом `d8-shutdown-inhibitor` модуля [`node-manager`](/modules/node-manager/).
 
-Задержка срабатывает, если на узле запущены поды с лейблом `pod.deckhouse.io/inhibit-node-shutdown`. DP откладывает выключение узла, чтобы пользователь смог перенести критичные поды на другой узел или завершить их работу штатным образом. Это полезно, например, для stateful-нагрузок и других случаев, когда необходимо избежать потери данных. Подробная информация о принципах работы и особенностях механизма представлена в [документации модуля `node-manager`](/modules/node-manager/#задержка-перезагрузки-или-выключения-узла-пока-на-нём-работают-критичные-поды).
+Задержка срабатывает, если на узле запущены поды с лейблом `pod.deckhouse.io/inhibit-node-shutdown`. Deckhouse Platform откладывает выключение узла, чтобы пользователь смог перенести критичные поды на другой узел или завершить их работу штатным образом. Это полезно, например, для stateful-нагрузок и других случаев, когда необходимо избежать потери данных. Подробная информация о принципах работы и особенностях механизма представлена в [документации модуля `node-manager`](/modules/node-manager/#задержка-перезагрузки-или-выключения-узла-пока-на-нём-работают-критичные-поды).
 
 ### Включение задержки выключения узла
 
 {% alert level="warning" %}
-Для принятия решения о блокировке выключения DP дополнительно опрашивает NodeGroup. Если текущий узел принадлежит к группе `master` и является единственным [master-узлом](../../../glossary.html#master-node) в кластере, блокировка выключения для него применена не будет.
+Для принятия решения о блокировке выключения Deckhouse Platform дополнительно опрашивает NodeGroup. Если текущий узел принадлежит к группе `master` и является единственным [master-узлом](../../../glossary.html#master-node) в кластере, блокировка выключения для него применена не будет.
 {% endalert %}
 
 Чтобы включить механизм задержки выключения узла, добавьте на под лейбл `pod.deckhouse.io/inhibit-node-shutdown` (для Deployment укажите лейбл в шаблоне пода).

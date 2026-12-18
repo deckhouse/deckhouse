@@ -13,7 +13,7 @@ If your cluster uses the [`stronghold`](/modules/stronghold/) module, make sure 
 {% endalert %}
 
 When installing Deckhouse Platform with default settings, the NodeGroup `master` lacks the section [`spec.staticInstances.labelSelector`](/modules/node-manager/cr.html#nodegroup-v1-spec-staticinstances-labelselector) with label filter settings for `staticInstances` resources. Because of this, after changing the number of `staticInstances` nodes in the NodeGroup `master` (parameter [`spec.staticInstances.count`](/modules/node-manager/cr.html#nodegroup-v1-spec-staticinstances-count)), when adding a regular node using Cluster API Provider Static (CAPS), it can be "intercepted" and added to the NodeGroup `master`, even if the corresponding `StaticInstance` (in `metadata`) specifies a label with a `role` different from `master`.
-To avoid this "interception", after installing DP, edit the NodeGroup `master` — add the section [`spec.staticInstances.labelSelector`](/modules/node-manager/cr.html#nodegroup-v1-spec-staticinstances-labelselector) with label filter settings for `staticInstances` resources. Example of NodeGroup `master` with `spec.staticInstances.labelSelector`:
+To avoid this "interception", after installing Deckhouse Platform, edit the NodeGroup `master` — add the section [`spec.staticInstances.labelSelector`](/modules/node-manager/cr.html#nodegroup-v1-spec-staticinstances-labelselector) with label filter settings for `staticInstances` resources. Example of NodeGroup `master` with `spec.staticInstances.labelSelector`:
 
 ```yaml
 apiVersion: deckhouse.io/v1
@@ -155,7 +155,7 @@ If your cluster uses the [`stronghold`](/modules/stronghold/) module, make sure 
 1. Create a [backup of etcd](/products/kubernetes-platform/documentation/v1/admin/configuration/backup/backup-and-restore.html#backing-up-etcd) and the `/etc/kubernetes` directory.
 1. Copy the resulting archive outside the cluster (e.g., to a local machine).
 1. Ensure there are no alerts in the cluster that may interfere with the master node update process.
-1. Make sure the DP queue is empty:
+1. Make sure the Deckhouse Platform queue is empty:
 
    ```shell
    d8 system queue list
@@ -171,7 +171,7 @@ If your cluster uses the [`stronghold`](/modules/stronghold/) module, make sure 
 
    > When logging in to the `registry.deckhouse.io` registry, the `Username` field must be set to `license-token`, and the `Password` field must contain the Deckhouse Platform license key.
 
-1. On the **local machine**, run the DP installer container for the corresponding edition and version (change the container registry address if needed):
+1. On the **local machine**, run the Deckhouse Platform installer container for the corresponding edition and version (change the container registry address if needed):
 
    ```bash
    DH_VERSION=$(d8 k -n d8-system get deployment deckhouse -o jsonpath='{.metadata.annotations.core\.deckhouse\.io\/version}') 
@@ -423,7 +423,7 @@ To change the OS of a manually added master node, follow these steps:
    d8 k delete node <MASTER_NODE_NAME>
    ```
 
-1. Clean up the DP data on the removed master node. This command irreversibly removes Kubernetes and DP data from the node. Before running it, make sure you have selected the correct node and created the required backups:
+1. Clean up the Deckhouse Platform data on the removed master node. This command irreversibly removes Kubernetes and Deckhouse Platform data from the node. Before running it, make sure you have selected the correct node and created the required backups:
 
    ```shell
    bash /var/lib/bashible/cleanup_static_node.sh --yes-i-am-sane-and-i-understand-what-i-am-doing
@@ -535,7 +535,7 @@ If your cluster uses the [`stronghold`](/modules/stronghold/) module, make sure 
 1. Create a [backup of etcd](/products/kubernetes-platform/documentation/v1/admin/configuration/backup/backup-and-restore.html#backing-up-etcd) and the `/etc/kubernetes` directory.
 1. Copy the resulting archive outside the cluster (for example, to a local machine).
 1. Ensure there are no alerts in the cluster that may interfere with the master node update process.
-1. Make sure the DP queue is empty:
+1. Make sure the Deckhouse Platform queue is empty:
 
    ```shell
    d8 system queue list
@@ -551,7 +551,7 @@ If your cluster uses the [`stronghold`](/modules/stronghold/) module, make sure 
 
    > When logging in to the `registry.deckhouse.io` registry, the `Username` field must be set to `license-token`, and the `Password` field must contain the Deckhouse Platform license key.
 
-1. On the **local machine**, run the DP installer container for the corresponding edition and version (change the container registry address if needed):
+1. On the **local machine**, run the Deckhouse Platform installer container for the corresponding edition and version (change the container registry address if needed):
 
    ```bash
    DH_VERSION=$(d8 k -n d8-system get deployment deckhouse -o jsonpath='{.metadata.annotations.core\.deckhouse\.io\/version}') 
@@ -931,7 +931,7 @@ Deckhouse binds the `kubeadm:cluster-admins` group to the built-in wildcard Clus
 
 The following options are available for administrative access:
 
-* Personalized OIDC-based kubeconfig obtained through the [DP web interface](/products/kubernetes-platform/documentation/v1/user/web/ui.html). This provides individual accountability and audit trail.
+* Personalized OIDC-based kubeconfig obtained through the [Deckhouse web UI](/products/kubernetes-platform/documentation/v1/user/web/ui.html). This provides individual accountability and audit trail.
 * Administrators can explicitly use the admin kubeconfig on a master node:
 
   ```bash
@@ -940,7 +940,7 @@ The following options are available for administrative access:
 
 ### How to generate a kubeconfig to access the Kubernetes API?
 
-`kubeconfig` for remote cluster access via `d8` (`kubectl`) can be generated in the [DP web interface](../../../../user/web/ui.html).
+`kubeconfig` for remote cluster access via `d8` (`kubectl`) can be generated in the [Deckhouse Platform web interface](../../../../user/web/ui.html).
 
 To publish the Kubernetes API and generate `kubeconfig`, configure the [`apiserver.publishAPI`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi) parameter of the `control-plane-manager` module:
 

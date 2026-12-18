@@ -167,20 +167,20 @@ type NodesParameters struct {
 	ExistingNetworkID string `json:"existingNetworkID,omitempty"`
 	// One or more pre-existing subnets mapped to respective zone.
 	//
-	// **Warning.** With the [`cni-simple-bridge`](/modules/cni-simple-bridge/) module, DP creates a route table that has to be associated with the listed subnets manually. A subnet accepts only one route table, so two clusters using `cni-simple-bridge` cannot share subnets. Starting with DP 1.76, new clusters in Yandex Cloud use the [`cni-cilium`](/modules/cni-cilium/) module in [VXLAN](/modules/cni-cilium/configuration.html#parameters-tunnelmode) mode, where pod traffic routing does not depend on Yandex Cloud route tables.
+	// **Warning.** With the [`cni-simple-bridge`](/modules/cni-simple-bridge/) module, Deckhouse Platform creates a route table that has to be associated with the listed subnets manually. A subnet accepts only one route table, so two clusters using `cni-simple-bridge` cannot share subnets. Starting with Deckhouse Platform 1.76, new clusters in Yandex Cloud use the [`cni-cilium`](/modules/cni-cilium/) module in [VXLAN](/modules/cni-cilium/configuration.html#parameters-tunnelmode) mode, where pod traffic routing does not depend on Yandex Cloud route tables.
 	// +deckhouse:ru:description:value="Одна или несколько ранее существовавших подсетей, сопоставленных с соответствующей зоной."
 	// +deckhouse:ru:description:value=
-	// +deckhouse:ru:description:value="**Внимание.** С модулем [`cni-simple-bridge`](/modules/cni-simple-bridge/) DP создаёт таблицу маршрутизации, которую нужно вручную привязать к перечисленным подсетям. К подсети привязывается только одна таблица маршрутизации, поэтому два кластера с `cni-simple-bridge` не могут использовать одни и те же подсети. Начиная с DP 1.76 новые кластеры в Yandex Cloud используют модуль [`cni-cilium`](/modules/cni-cilium/) в режиме [VXLAN](/modules/cni-cilium/configuration.html#parameters-tunnelmode), в котором маршрутизация трафика подов не зависит от таблиц маршрутизации Yandex Cloud."
+	// +deckhouse:ru:description:value="**Внимание.** С модулем [`cni-simple-bridge`](/modules/cni-simple-bridge/) Deckhouse Platform создаёт таблицу маршрутизации, которую нужно вручную привязать к перечисленным подсетям. К подсети привязывается только одна таблица маршрутизации, поэтому два кластера с `cni-simple-bridge` не могут использовать одни и те же подсети. Начиная с Deckhouse Platform 1.76 новые кластеры в Yandex Cloud используют модуль [`cni-cilium`](/modules/cni-cilium/) в режиме [VXLAN](/modules/cni-cilium/configuration.html#parameters-tunnelmode), в котором маршрутизация трафика подов не зависит от таблиц маршрутизации Yandex Cloud."
 	// +optional
 	ExistingZoneToSubnetIDMap map[string]string `json:"existingZoneToSubnetIDMap,omitempty"`
 	// The ID of the existing route table associated with the subnets.
 	//
-	// Normally the value is produced when DP creates the infrastructure. Set the parameter explicitly
-	// in a cluster where DP does not create the infrastructure, for example in a cluster with static
+	// Normally the value is produced when Deckhouse Platform creates the infrastructure. Set the parameter explicitly
+	// in a cluster where Deckhouse Platform does not create the infrastructure, for example in a cluster with static
 	// master nodes that adds ephemeral nodes in Yandex Cloud.
 	// +deckhouse:ru:description:value="ID существующей таблицы маршрутизации, привязанной к подсетям."
 	// +deckhouse:ru:description:value=
-	// +deckhouse:ru:description:value="Обычно значение формируется, когда DP создаёт инфраструктуру. Задайте параметр явно в кластере, где DP инфраструктуру не создаёт, например в кластере со статичными master-узлами, в который добавляются эфемерные узлы в Yandex Cloud."
+	// +deckhouse:ru:description:value="Обычно значение формируется, когда Deckhouse Platform создаёт инфраструктуру. Задайте параметр явно в кластере, где Deckhouse Platform инфраструктуру не создаёт, например в кластере со статичными master-узлами, в который добавляются эфемерные узлы в Yandex Cloud."
 	// +optional
 	ExistingRouteTableID string `json:"existingRouteTableID,omitempty"`
 	// A list of DHCP parameters to use for all subnets.

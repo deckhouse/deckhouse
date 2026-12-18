@@ -8,7 +8,7 @@ extractedLinksOnlyMax: 0
 extractedLinksMax: 0
 ---
 
-В данном подразделе описана архитектура подсистемы Network (сетевой подсистемы) Deckhouse Platform (DP).
+В данном подразделе описана архитектура подсистемы Network (сетевой подсистемы) Deckhouse Platform.
 
 В подсистему Network входят следующие модули:
 

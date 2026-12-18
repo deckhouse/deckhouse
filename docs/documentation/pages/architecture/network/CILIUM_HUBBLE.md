@@ -18,7 +18,7 @@ The following simplifications are made in the diagram:
 * Pods may run multiple replicas. However, each pod is shown as a single replica in the diagram.
 {% endalert %}
 
-The Level 2 C4 architecture of the [`cilium-hubble`](/modules/cilium-hubble/) module and its interactions with other components of Deckhouse Platform (DP) are shown in the following diagram:
+The Level 2 C4 architecture of the [`cilium-hubble`](/modules/cilium-hubble/) module and its interactions with other components of Deckhouse Platform are shown in the following diagram:
 
 ![Cilium-hubble module architecture](../../images/architecture/network/c4-l2-cilium-hubble.svg)
 

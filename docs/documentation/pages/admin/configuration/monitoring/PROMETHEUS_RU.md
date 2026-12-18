@@ -20,7 +20,8 @@ Prometheus собирает метрики и выполняет правила:
 
 ## Принцип работы Prometheus
 
-Prometheus устанавливается [модулем `prometheus`](/modules/prometheus/) DP, который выполняет следующие функции:
+Prometheus устанавливается [модулем `prometheus`](/modules/prometheus/) Deckhouse Platform, который выполняет следующие функции:
+
 - определяет следующие кастомные ресурсы:
   - `Prometheus` — определяет инсталляцию (кластер) *Prometheus*.
   - `ServiceMonitor` — определяет, как собирать метрики с сервисов.

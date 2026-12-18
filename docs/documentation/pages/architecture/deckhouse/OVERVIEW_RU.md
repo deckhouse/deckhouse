@@ -15,5 +15,5 @@ extractedLinksMax: 0
 * [`deckhouse`](/modules/deckhouse/) — [контроллер Deckhouse](../../glossary.html#deckhouse-controller);
 * [`console`](/modules/console/stable/) — [веб-интерфейс Deckhouse](../../glossary.html#web-ui);
 * [`deckhouse-tools`](/modules/deckhouse-tools/) — создает веб-интерфейс для скачивания CLI-утилиты [`d8`](/products/kubernetes-platform/documentation/v1/cli/d8/);
-* [`documentation`](/modules/documentation/) — создает веб-интерфейс с документацией, соответствующей запущенной версии DP;
-* [`registry`](/modules/registry/) — управляет конфигурацией компонентов DP, отвечающих за работу с хранилищем образов контейнеров, и предоставляет внутреннее хранилище образов.
+* [`documentation`](/modules/documentation/) — создает веб-интерфейс с документацией, соответствующей запущенной версии Deckhouse Platform;
+* [`registry`](/modules/registry/) — управляет конфигурацией компонентов Deckhouse Platform, отвечающих за работу с хранилищем образов контейнеров, и предоставляет внутреннее хранилище образов.

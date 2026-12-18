@@ -21,10 +21,10 @@ In a cluster with the shared IPAM, the [VirtualMachineIPAddress](/modules/virtua
 
 The cluster-wide [VirtualMachineIPAddressLease](/modules/virtualization/cr.html#virtualmachineipaddresslease) (`vmipl`) resource manages leases of IP addresses from the shared pool specified in `virtualMachineCIDRs`, while the project [VirtualMachineIPAddress](/modules/virtualization/cr.html#virtualmachineipaddress) (`vmip`) resource reserves leased addresses and binds them to machines. An address is assigned to a machine when the resource moves to the `Attached` phase. The other phases are described in the [`.status.phase`](/modules/virtualization/cr.html#virtualmachineipaddress-v1alpha2-status-phase) field.
 
-By default, Deckhouse Platform (DP) assigns an address to the machine itself and keeps it assigned until the machine is deleted. This works as follows:
+By default, Deckhouse Platform assigns an address to the machine itself and keeps it assigned until the machine is deleted. This works as follows:
 
 - You create a virtual machine named `<VM_NAME>`.
-- DP creates a [VirtualMachineIPAddress](/modules/virtualization/cr.html#virtualmachineipaddress) resource named `<VM_NAME>-<HASH>` to request an IP address and bind it to the virtual machine.
+- Deckhouse Platform creates a [VirtualMachineIPAddress](/modules/virtualization/cr.html#virtualmachineipaddress) resource named `<VM_NAME>-<HASH>` to request an IP address and bind it to the virtual machine.
 - For that resource, a [VirtualMachineIPAddressLease](/modules/virtualization/cr.html#virtualmachineipaddresslease) lease is created, which picks a random IP address from the shared pool.
 - As soon as the [VirtualMachineIPAddress](/modules/virtualization/cr.html#virtualmachineipaddress) resource is created, the virtual machine gets the assigned IP address.
 
@@ -232,7 +232,7 @@ Machines that don't reference a [VirtualMachineIPAddress](/modules/virtualizatio
 
 A machine with the [`.spec.virtualMachineIPAddressName`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-virtualmachineipaddressname) parameter set keeps working through the deprecated mechanism, because the reference to the resource is set in its specification explicitly.
 
-For the [VirtualMachineIPAddress](/modules/virtualization/cr.html#virtualmachineipaddress) resource listed in the machine specification, DP maintains an IPAddress resource with the same name and the same address. To switch the machine and keep its address, replace one parameter with the other:
+For the [VirtualMachineIPAddress](/modules/virtualization/cr.html#virtualmachineipaddress) resource listed in the machine specification, Deckhouse Platform maintains an IPAddress resource with the same name and the same address. To switch the machine and keep its address, replace one parameter with the other:
 
 ```yaml
 spec:

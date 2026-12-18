@@ -43,7 +43,7 @@ To add a Deckhouse Engine node, follow the [worker node addition procedure](../.
 If you have previously increased the number of [master nodes](../../../../glossary.html#master-node) in the cluster in the NodeGroup `master` (parameter [`spec.staticInstances.count`](/modules/node-manager/cr.html#nodegroup-v1-spec-staticinstances-count)), before adding nodes using automatic method, [make sure](../control-plane/scaling-and-changing-master-nodes.html#adding-master-nodes-to-a-static-or-hybrid-cluster) that they will not be "captured".
 {% endalert %}
 
-DP supports automatic addition of physical (bare-metal) servers to the cluster without the need to manually run an installation script on each node. To enable this:
+Deckhouse Platform supports automatic addition of physical (bare-metal) servers to the cluster without the need to manually run an installation script on each node. To enable this:
 
 1. Prepare the server (OS, networking):
    - Install a supported operating system.
@@ -51,7 +51,7 @@ DP supports automatic addition of physical (bare-metal) servers to the cluster w
    - Create a system user (e.g., `ubuntu`) for SSH access.
    - Ensure the user can execute commands using `sudo`.
 
-1. Create an [SSHCredentials](/modules/node-manager/cr.html#sshcredentials) object to define access to the server. DP uses this object to connect to the server over SSH. It specifies:
+1. Create an [SSHCredentials](/modules/node-manager/cr.html#sshcredentials) object to define access to the server. Deckhouse Platform uses this object to connect to the server over SSH. It specifies:
    - A private SSH key encoded in Base64 format.
    - The OS user.
    - The SSH port.
@@ -104,7 +104,7 @@ DP supports automatic addition of physical (bare-metal) servers to the cluster w
 
    These states reflect the current stage of node management. [CAPS](../../../../glossary.html#caps) automatically transitions a StaticInstance between these states depending on whether a node needs to be added or removed from a group.
 
-1. Create a [NodeGroup](/modules/node-manager/cr.html#nodegroup) resource describing how DP should use these servers:
+1. Create a [NodeGroup](/modules/node-manager/cr.html#nodegroup) resource describing how Deckhouse Platform should use these servers:
 
    ```yaml
    apiVersion: deckhouse.io/v1
@@ -135,7 +135,7 @@ DP supports automatic addition of physical (bare-metal) servers to the cluster w
    - CAPS automatically maintains the number of nodes in the group according to the `count` parameter.
    - When a node is removed, CAPS performs cleanup and disconnection, and the corresponding StaticInstance transitions to the `Pending` status, allowing it to be reused.
 
-After the node group is created, a script for adding servers to the group will become available. DP will wait for the required number of StaticInstance objects that match the specified labels. As soon as such an object appears, DP will use the provided IP address and SSH connection parameters to run the `bootstrap.sh` script and add the server to the group.
+After the node group is created, a script for adding servers to the group will become available. Deckhouse Platform will wait for the required number of StaticInstance objects that match the specified labels. As soon as such an object appears, Deckhouse Platform will use the provided IP address and SSH connection parameters to run the `bootstrap.sh` script and add the server to the group.
 
 ### Creating nodes through BMC
 

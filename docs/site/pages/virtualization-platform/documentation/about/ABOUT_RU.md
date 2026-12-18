@@ -17,9 +17,9 @@ DVP работает на основе [Deckhouse Platform](/products/deckhouse-
 
   ![Запуск ВМ и приложений](../../../images/virtualization-platform/cases-pods-and-vms.ru.png)
 
-- Создание кластеров DKP.
+- Создание кластеров Deckhouse Platform.
 
-  ![ Создание кластеров DKP](../../../images/virtualization-platform/cases.dkp.ru.png)
+  ![ Создание кластеров Deckhouse Platform](../../../images/virtualization-platform/cases.dkp.ru.png)
 
 > **Внимание** Если вы планируете использовать Deckhouse Virtualization Platform в production-среде, рекомендуется разворачивать её на физических (bare-metal) серверах. Развертывание Deckhouse Virtualization Platform на виртуальных машинах также возможно, но в этом случае необходимо включить вложенную виртуализацию (nested virtualization).
 

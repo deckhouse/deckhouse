@@ -6,4 +6,4 @@ lang: en
 
 The bundle is downloaded from the public Deckhouse Platform registry with a [license key](glossary.html#license-key), usually on the [bastion host](glossary.html#bastion-host), and brought into the perimeter by any permitted means, for example on removable media. Its size after `d8 mirror push` guides the disk capacity of the private registry.
 
-For details, see [Installing DP in a private environment](guides/private-environment.html).
+For details, see [Installing Deckhouse Platform in a private environment](guides/private-environment.html).

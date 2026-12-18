@@ -16,14 +16,14 @@ relatedLinks:
 
 This guide applies to an existing, operational Kubernetes cluster based on [Talos Linux](https://www.siderolabs.com/talos-linux): the control plane is running, [worker nodes](../glossary.html#worker-node) have joined the cluster, a CNI is installed, and the Kubernetes API is accessible with `d8 k`.
 
-Deckhouse Platform (DP) is installed on top of the existing Kubernetes cluster in [existing-cluster mode](../glossary.html#existing-cluster-mode). This example uses Deckhouse Platform Open, the [`EarlyAccess` release channel](/modules/deckhouse/configuration.html#parameters-releasechannel), and the [`Managed` bundle](/modules/deckhouse/configuration.html#parameters-bundle).
+Deckhouse Platform is installed on top of the existing Kubernetes cluster in [existing-cluster mode](../glossary.html#existing-cluster-mode). This example uses Deckhouse Platform Open, the [`EarlyAccess` release channel](/modules/deckhouse/configuration.html#parameters-releasechannel), and the [`Managed` bundle](/modules/deckhouse/configuration.html#parameters-bundle).
 
 In this setup:
 
 - Talos continues to manage the operating system, MachineConfig, kubelet, containerd, etcd, the control plane, Kubernetes PKI, and Kubernetes updates.
 - The existing CNI continues to provide Pod networking.
 - The external provisioner or the user continues to create and delete machines.
-- DP installs and updates platform modules but does not manage Talos or the node lifecycle.
+- Deckhouse Platform installs and updates platform modules but does not manage Talos or the node lifecycle.
 
 {% alert level="warning" %}
 The `bundle` value is selected during installation and cannot be changed afterwards. You cannot install `Managed` and then switch it to `Minimal` or `Default` with a regular patch.
@@ -129,7 +129,7 @@ Check how Kubernetes identifies the user:
 d8 k --kubeconfig="$ADMIN_KUBECONFIG" auth whoami
 ```
 
-Installation requires stable administrative access. A Talos administrative kubeconfig usually uses the `system:masters` group. Using an OIDC user kubeconfig for the installation is not recommended: after the DP `user-authz` module is enabled, that user's access to [system namespaces](../glossary.html#system-namespace) may change.
+Installation requires stable administrative access. A Talos administrative kubeconfig usually uses the `system:masters` group. Using an OIDC user kubeconfig for the installation is not recommended: after the Deckhouse Platform `user-authz` module is enabled, that user's access to [system namespaces](../glossary.html#system-namespace) may change.
 
 Verify the required permissions:
 
@@ -165,18 +165,18 @@ Check the system Pods:
 d8 k --kubeconfig="$ADMIN_KUBECONFIG" -n kube-system get pods -o wide
 ```
 
-Before installing DP, the following components must already be running:
+Before installing Deckhouse Platform, the following components must already be running:
 
 - CNI
 - CoreDNS
 - kube-proxy, if it is used by the selected network setup
 - Control-plane components
 
-Also make sure that the Kubernetes version is [supported](../reference/supported_versions.html#kubernetes) by the selected DP version.
+Also make sure that the Kubernetes version is [supported](../reference/supported_versions.html#kubernetes) by the selected Deckhouse Platform version.
 
 ## Verifying component ownership
 
-DP must not manage the same components as Talos or an external provisioner.
+Deckhouse Platform must not manage the same components as Talos or an external provisioner.
 
 The table below lists the components and their owners after installation:
 
@@ -189,9 +189,9 @@ The table below lists the components and their owners after installation:
 | CNI | The existing external CNI |
 | CoreDNS and kube-proxy, if used | The existing cluster |
 | Machine creation and deletion | The external provisioner or the user |
-| Platform modules | DP |
+| Platform modules | Deckhouse Platform |
 
-The following DP modules must remain disabled:
+The following Deckhouse Platform modules must remain disabled:
 
 - `control-plane-manager`
 - `node-manager`
@@ -203,7 +203,7 @@ The following DP modules must remain disabled:
 - `registry-packages-proxy`
 
 {% alert level="warning" %}
-If Cilium is already installed in the Talos cluster, do not enable the DP `cni-cilium` module: two operators must not manage the same CNI at the same time.
+If Cilium is already installed in the Talos cluster, do not enable the Deckhouse Platform `cni-cilium` module: two operators must not manage the same CNI at the same time.
 {% endalert %}
 
 The `Managed` bundle includes `ingress-nginx`, `cert-manager`, `local-path-provisioner`, VPA, monitoring, and the `user-authz` module. Before installation, check whether external equivalents are already present in the cluster:
@@ -216,7 +216,7 @@ d8 k --kubeconfig="$ADMIN_KUBECONFIG" get crd
 ```
 
 If a component is already installed, choose a single owner before proceeding. Do not run two [ingress controllers](../glossary.html#ingress-controller), two `cert-manager` installations, or two VPA installations at the same time.
-If an external solution remains responsible for the component, explicitly disable the corresponding DP module using a ModuleConfig with `spec.enabled: false`. If DP is to manage the component, disable or remove the external counterpart before installation.
+If an external solution remains responsible for the component, explicitly disable the corresponding Deckhouse Platform module using a ModuleConfig with `spec.enabled: false`. If Deckhouse Platform is to manage the component, disable or remove the external counterpart before installation.
 
 ## Preparing a kubeconfig for the installer container
 
@@ -280,7 +280,7 @@ spec:
 
 The domain in [`publicDomainTemplate`](../reference/api/global.html#parameters-modules-publicdomaintemplate) must not match or be a subdomain of the domain specified in [`clusterDomain`](/modules/control-plane-manager/configuration.html#parameters-network-clusterdomain). Before using the template, configure DNS services in both the networks where cluster nodes are located and the networks from which clients access the platform service web interfaces.
 
-If the nodes have custom taints and DP components must run on them, add the corresponding values to [`global.spec.settings.modules.placement.customTolerationKeys`](../reference/api/global.html#parameters-modules-placement-customtolerationkeys). Do not add an example taint unless it exists in the cluster.
+If the nodes have custom taints and Deckhouse Platform components must run on them, add the corresponding values to [`global.spec.settings.modules.placement.customTolerationKeys`](../reference/api/global.html#parameters-modules-placement-customtolerationkeys). Do not add an example taint unless it exists in the cluster.
 
 Validate the file:
 
@@ -378,9 +378,9 @@ d8 k --kubeconfig="$ADMIN_KUBECONFIG" get events -A --field-selector=type=Warnin
 
 An old warning does not necessarily indicate a current problem. Consider the event timestamp, repetition count, and the current state of the related resource.
 
-### Verifying that DP does not manage Talos components
+### Verifying that Deckhouse Platform does not manage Talos components
 
-Verify that DP modules that can manage Talos components remain disabled.
+Verify that Deckhouse Platform modules that can manage Talos components remain disabled.
 
 ```bash
 d8 k --kubeconfig="$ADMIN_KUBECONFIG" get modules control-plane-manager node-manager terraform-manager cni-cilium kube-dns kube-proxy registry-packages-proxy -o wide
@@ -403,16 +403,16 @@ d8 k --kubeconfig="$ADMIN_KUBECONFIG" -n kube-system get pods -o wide
 d8 k --kubeconfig="$ADMIN_KUBECONFIG" get nodes -o wide
 ```
 
-All Talos nodes must remain `Ready`. The original CNI, CoreDNS, and control-plane components must continue to run; kube-proxy must also continue to run if it was used before the DP installation.
+All Talos nodes must remain `Ready`. The original CNI, CoreDNS, and control-plane components must continue to run; kube-proxy must also continue to run if it was used before the Deckhouse Platform installation.
 
 ## Successful installation criteria
 
 The installation is considered successful when all of the following conditions are met:
 
 - All Talos nodes remain `Ready`.
-- The original CNI and CoreDNS continue to run; kube-proxy also continues to run if it was used before the DP installation.
+- The original CNI and CoreDNS continue to run; kube-proxy also continues to run if it was used before the Deckhouse Platform installation.
 - Deployment `deckhouse` is ready.
 - Enabled modules have `READY: True`.
 - The actual module Deployments, StatefulSets, and DaemonSets are ready.
-- DP modules that can manage Talos components remain disabled.
+- Deckhouse Platform modules that can manage Talos components remain disabled.
 - Administrative access through the Talos administrative kubeconfig is preserved.

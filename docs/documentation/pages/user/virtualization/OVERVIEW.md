@@ -5,7 +5,7 @@ description: "Virtual machines in a Deckhouse Platform project: images, disks, w
 search: virtual machines, VM, virtualization, images, disks
 ---
 
-In a Deckhouse Platform (DP) [project](../../glossary.html#project), virtual machines (VMs) run next to container workloads. A machine, its disks, and its images are described by Kubernetes resources, so you create, change, and delete them the same way as the other objects of the project.
+In a Deckhouse Platform [project](../../glossary.html#project), virtual machines (VMs) run next to container workloads. A machine, its disks, and its images are described by Kubernetes resources, so you create, change, and delete them the same way as the other objects of the project.
 
 Cluster-wide resources are prepared by an administrator: virtual machine classes, cluster images, and the storage and subnets available to the project. If the project lacks the class or image you need, contact the administrator.
 
@@ -41,4 +41,4 @@ A machine gets an address in the [main cluster network](../../glossary.html#main
 
 If an administrator has prepared devices on the nodes, you can give them to a machine: [GPU devices](gpu-devices.html), [USB devices](usb-devices.html), and [PCI devices](pci-devices.html).
 
-The full list of resources and their parameters is provided in the [reference](/modules/virtualization/cr.html). DP configuration for virtualization is covered in the [Virtualization](../../admin/configuration/virtualization/) section.
+The full list of resources and their parameters is provided in the [reference](/modules/virtualization/cr.html). Deckhouse Platform configuration for virtualization is covered in the [Virtualization](../../admin/configuration/virtualization/) section.

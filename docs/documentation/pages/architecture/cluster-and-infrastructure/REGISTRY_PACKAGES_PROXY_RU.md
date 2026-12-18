@@ -7,7 +7,7 @@ description: Архитектура модуля registry-packages-proxy в Deck
 ---
 
 Модуль [`registry-packages-proxy`](/modules/registry-packages-proxy/) предоставляет сервис HTTP-прокси внутри кластера
-Deckhouse Platform (DP) для доступа к [пакетам](../../marketplace/concepts.html) из хранилищ образов контейнеров.
+Deckhouse Platform для доступа к [пакетам](../../marketplace/concepts.html) из хранилищ образов контейнеров.
 Он выступает в качестве посредника между компонентами кластера и внешними или внутренними хранилищами образов
 контейнеров с функциями кеширования для оптимизации использования пропускной способности сети и повышения
 производительности при загрузке пакетов.
@@ -40,7 +40,7 @@ Deckhouse Platform (DP) для доступа к [пакетам](../../marketpl
 * Поды могут быть запущены в нескольких репликах, однако на схеме все поды изображены в одной реплике.
 {% endalert %}
 
-Архитектура модуля [`registry-packages-proxy`](/modules/registry-packages-proxy/) на уровне 2 модели C4 и его взаимодействия с другими компонентами DP изображены на следующей диаграмме:
+Архитектура модуля [`registry-packages-proxy`](/modules/registry-packages-proxy/) на уровне 2 модели C4 и его взаимодействия с другими компонентами Deckhouse Platform изображены на следующей диаграмме:
 
 ![Архитектура модуля registry-packages-proxy](../../../images/architecture/cluster-and-infrastructure/c4-l2-registry-packages-proxy.ru.svg)
 

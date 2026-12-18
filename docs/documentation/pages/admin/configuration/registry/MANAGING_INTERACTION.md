@@ -43,7 +43,7 @@ In the current implementation, Deckhouse Platform supports the following contain
 - `Unmanaged` (the default mode). The `registry` module does not manage the pull paths of Deckhouse Platform component images: the cluster pulls images from the registry it was installed with (the registry is specified during cluster bootstrap in the [`deckhouse`](../../../reference/api/cr.html#initconfiguration-deckhouse) parameter in InitConfiguration).
 - `Managed`. In this mode, the `registry` module manages the pull paths for container images. The following independent settings are used in this mode:
 
-  - [`primary.upstream`](/modules/registry/latest/configuration.html#parameters-primary-upstream) — the container image registry DP component images are pulled from. If the parameter is not set, the cluster is considered isolated (air-gapped). In an isolated cluster, the only source of container images is the [in-cluster cache](../../../glossary.html#in-cluster-cache), which is filled with the [`d8 mirror push`](../../../cli/d8/reference/#d8-mirror-push) command.
+  - [`primary.upstream`](/modules/registry/latest/configuration.html#parameters-primary-upstream) — the container image registry Deckhouse Platform component images are pulled from. If the parameter is not set, the cluster is considered isolated (air-gapped). In an isolated cluster, the only source of container images is the [in-cluster cache](../../../glossary.html#in-cluster-cache), which is filled with the [`d8 mirror push`](../../../cli/d8/reference/#d8-mirror-push) command.
   - [`storage.cache`](/modules/registry/latest/configuration.html#parameters-storage-cache) — controls the in-cluster cache on the [master nodes](../../../glossary.html#master-node). If the parameter is enabled, a container image registry is deployed on the master nodes, and all nodes pull images from it, with the upstream registry staying a fallback path while the cache is being filled.
 
 The [`primary.upstream`](/modules/registry/latest/configuration.html#parameters-primary-upstream) and [`storage.cache`](/modules/registry/latest/configuration.html#parameters-storage-cache) parameters together cover every supported configuration:
@@ -189,7 +189,7 @@ d8 k delete registryoperation <NAME>
 
 ### Additional container image registries
 
-[`primary.upstream`](/modules/registry/latest/configuration.html#parameters-primary-upstream) is the only image registry configured in the `registry` ModuleConfig itself. It is used to pull DP component images. If you need additional registries (a vendor's, one needed by some module, or your own), add them using the [RegistryUpstream](/modules/registry/latest/cr.html#registryupstream) custom resource.
+[`primary.upstream`](/modules/registry/latest/configuration.html#parameters-primary-upstream) is the only image registry configured in the `registry` ModuleConfig itself. It is used to pull Deckhouse Platform component images. If you need additional registries (a vendor's, one needed by some module, or your own), add them using the [RegistryUpstream](/modules/registry/latest/cr.html#registryupstream) custom resource.
 
 An example of adding an additional registry is given in the ["Adding an additional container image registry"](#adding-an-additional-container-image-registry) section.
 
@@ -208,7 +208,7 @@ If a module's image wasn't pulled again and the module wasn't reinstalled while 
 
 #### Configuring pull path management for Deckhouse Platform component images
 
-To enable pull path management for DP component container images with the `registry` module, enable the module in `Managed` mode and specify the image registry details in [`primary.upstream`](/modules/registry/latest/configuration.html#parameters-primary-upstream). Example of the `registry` ModuleConfig:
+To enable pull path management for Deckhouse Platform component container images with the `registry` module, enable the module in `Managed` mode and specify the image registry details in [`primary.upstream`](/modules/registry/latest/configuration.html#parameters-primary-upstream). Example of the `registry` ModuleConfig:
 
 ```yaml
 apiVersion: deckhouse.io/v1alpha1
@@ -359,7 +359,7 @@ d8 k get registryconfig registry -o jsonpath='{.status.effectiveUpstream}' | jq
 Requests to additional registries are always routed through the node agent (credentials and the certificate authority are kept in one place), and images from them are not cached.
 {% endalert %}
 
-To add an additional image registry (not for DP [system components](../../../glossary.html#system-component)), use the [RegistryUpstream](/modules/registry/latest/cr.html#registryupstream) resource. Example:
+To add an additional image registry (not for Deckhouse Platform [system components](../../../glossary.html#system-component)), use the [RegistryUpstream](/modules/registry/latest/cr.html#registryupstream) resource. Example:
 
 ```yaml
 apiVersion: deckhouse.io/v1alpha1

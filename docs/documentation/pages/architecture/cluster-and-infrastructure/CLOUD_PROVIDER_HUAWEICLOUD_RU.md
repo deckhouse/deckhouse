@@ -19,7 +19,7 @@ description: Архитектура модуля cloud-provider-huaweicloud в D
 * Поды могут быть запущены в нескольких репликах, однако на схеме все поды изображены в одной реплике.
 {% endalert %}
 
-Архитектура модуля [`cloud-provider-huaweicloud`](/modules/cloud-provider-huaweicloud/) на уровне 2 модели C4 и его взаимодействия с другими компонентами Deckhouse Platform (DP) изображены на следующей диаграмме:
+Архитектура модуля [`cloud-provider-huaweicloud`](/modules/cloud-provider-huaweicloud/) на уровне 2 модели C4 и его взаимодействия с другими компонентами Deckhouse Platform изображены на следующей диаграмме:
 
 ![Архитектура модуля cloud-provider-huaweicloud](../../../images/architecture/cluster-and-infrastructure/c4-l2-cloud-provider-huaweicloud.ru.svg)
 
@@ -59,7 +59,7 @@ description: Архитектура модуля cloud-provider-huaweicloud в D
    * **cloud-data-discoverer** — основной контейнер;
    * **kube-rbac-proxy** — сайдкар-контейнер с авторизующим прокси на основе Kubernetes RBAC для организации защищенного доступа к метрикам контейнера cloud-data-discoverer.
 
-4. **[CSI-драйвер](../../../glossary.html#csi-driver) (huaweicloud)** — реализация CSI-драйвера для Huawei Cloud. С типовой архитектурой CSI-драйвера, используемого в модулях `cloud-provider-*` DP, можно ознакомиться на [соответствующей странице документации](../../storage/csi-drivers/csi-driver.html).
+4. **[CSI-драйвер](../../../glossary.html#csi-driver) (huaweicloud)** — реализация CSI-драйвера для Huawei Cloud. С типовой архитектурой CSI-драйвера, используемого в модулях `cloud-provider-*` Deckhouse Platform, можно ознакомиться на [соответствующей странице документации](../../storage/csi-drivers/csi-driver.html).
 
    CSI-драйвер (huaweicloud) не поддерживает работу со снимками. По этой причине в поде `csi-controller` отсутствует сайдкар-контейнер snapshotter ([external-snapshotter](https://github.com/kubernetes-csi/external-snapshotter)).
 

@@ -11,7 +11,7 @@ relatedLinks:
 ---
 
 Argo CD supports local authentication and is also integrated with the Deckhouse Platform identity and access subsystem.
-You can learn more about configuring [authentication](../../../access/authentication/) and [authorization](../../../access/authorization/) in the DP documentation.
+You can learn more about configuring [authentication](../../../access/authentication/) and [authorization](../../../access/authorization/) in the Deckhouse Platform documentation.
 
 {% alert level="warning" %}
 If no additional settings are defined in the ArgoCD object, the local `admin` account with the `admin` role is active by default.

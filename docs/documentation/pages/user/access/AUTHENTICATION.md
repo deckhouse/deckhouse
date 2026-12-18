@@ -6,27 +6,27 @@ permalink: en/user/access/authentication.html
 
 ## Overview
 
-Authentication is the process of verifying a user's identity. In Deckhouse Platform (DP), [end-to-end authentication](../../glossary.html#end-to-end-authentication) is implemented, allowing user verification when accessing any DP interface or cluster resources. Cluster users can also use DP to enable authentication for their applications.
+Authentication is the process of verifying a user's identity. In Deckhouse Platform, [end-to-end authentication](../../glossary.html#end-to-end-authentication) is implemented, allowing user verification when accessing any Deckhouse Platform interface or cluster resources. Cluster users can also use Deckhouse Platform to enable authentication for their applications.
 
-Depending on the DP configuration, authentication can use either an internal user database or external authentication providers. Connecting an external provider allows the use of existing credentials (e.g., LDAP, GitLab, GitHub, etc.) for access. It also enables using the same credentials to authenticate in multiple DP clusters.
+Depending on the Deckhouse Platform configuration, authentication can use either an internal user database or external authentication providers. Connecting an external provider allows the use of existing credentials (e.g., LDAP, GitLab, GitHub, etc.) for access. It also enables using the same credentials to authenticate in multiple Deckhouse Platform clusters.
 
-From the perspective of a cluster user or an application developer, it does not matter how the DP administrator configured authentication — the user interface and authentication methods for applications will be the same.
+From the perspective of a cluster user or an application developer, it does not matter how the Deckhouse Platform administrator configured authentication — the user interface and authentication methods for applications will be the same.
 
 {% alert level="info" %}
-To use authentication in DP, [configuration is required](../../admin/configuration/access/authentication/).
+To use authentication in Deckhouse Platform, [configuration is required](../../admin/configuration/access/authentication/).
 {% endalert %}
 
 ## Interface
 
-The authentication interface appears upon the first request to a resource for which authentication is enabled — DP redirects the user to the authentication page. If the user is already authenticated (e.g., via an external identity provider), DP will redirect the request back to the original resource, enriched with authentication data. If authentication has not yet occurred, the user will see the authentication interface.
+The authentication interface appears upon the first request to a resource for which authentication is enabled — Deckhouse Platform redirects the user to the authentication page. If the user is already authenticated (e.g., via an external identity provider), Deckhouse Platform will redirect the request back to the original resource, enriched with authentication data. If authentication has not yet occurred, the user will see the authentication interface.
 
-Example of DP authentication interface:
+Example of Deckhouse Platform authentication interface:
 
 ![Example authentication interface](../../images/user/access/authentication/web-auth-example.png)
 
-The authentication interface allows users to choose an authentication method if multiple methods are configured. If only one external provider is configured, the user is redirected directly to that provider's login page. If [local users](../../admin/configuration/access/authentication/local.html) are defined in DP, the user will be prompted to enter a username and password.
+The authentication interface allows users to choose an authentication method if multiple methods are configured. If only one external provider is configured, the user is redirected directly to that provider's login page. If [local users](../../admin/configuration/access/authentication/local.html) are defined in Deckhouse Platform, the user will be prompted to enter a username and password.
 
-Example of DP authentication interface with username and password input:
+Example of Deckhouse Platform authentication interface with username and password input:
 
 ![Example login/password interface](../../images/user/access/authentication/web-auth-example2.png)
 
@@ -55,7 +55,7 @@ If [local authentication](../../admin/configuration/access/authentication/local.
 
 ### Password change required by policy or administrator
 
-During login, DP may redirect a local user to the password change form if:
+During login, Deckhouse Platform may redirect a local user to the password change form if:
 
 - The password complexity does not meet the [configured policy](../../admin/configuration/access/authentication/local.html#configuring-password-policy).
 - The password has expired according to the [configured policy](../../admin/configuration/access/authentication/local.html#configuring-password-policy).
@@ -65,35 +65,35 @@ The form asks for a new password and its confirmation, and states why the passwo
 
 ### Changing the password in the web interface
 
-A local user can change their password in the DP web interface. At the next sign-in, enter the current password in the sign-in form. Then the password change form opens. Enter a new password and its confirmation. The new password must comply with the cluster password policy. Changing the password does not end your sessions.
+A local user can change their password in the Deckhouse Platform web interface. At the next sign-in, enter the current password in the sign-in form. Then the password change form opens. Enter a new password and its confirmation. The new password must comply with the cluster password policy. Changing the password does not end your sessions.
 
 The password change is available only for local accounts. If you sign in through LDAP, GitHub, or another external provider, change the password in that system.
 
 ### Signing out on all devices
 
-In the DP web interface, you can sign out on all devices. This ends every session of your account, including the sessions in other applications and the kubeconfig files issued to you. Sign in again to continue working.
+In the Deckhouse Platform web interface, you can sign out on all devices. This ends every session of your account, including the sessions in other applications and the kubeconfig files issued to you. Sign in again to continue working.
 
 ## Enabling Authentication in a Web Application
 
 > To enable authentication in an application, authentication must first be configured at the Deckhouse Platform level.
 
-DP supports two ways of enabling authentication for an application, depending on whether the application is capable of handling authentication requests (i.e., acting as an OIDC client) or not. Both approaches are described below.
+Deckhouse Platform supports two ways of enabling authentication for an application, depending on whether the application is capable of handling authentication requests (i.e., acting as an OIDC client) or not. Both approaches are described below.
 
 ### Authentication via proxy (for applications without OIDC support)
 
 Authentication for applications that cannot independently handle authentication requests is implemented via a special proxy server. This proxy handles both authentication and authorization, hiding the details of these processes from the application.
 
-To enable authentication for an application deployed in DP, follow these steps:
+To enable authentication for an application deployed in Deckhouse Platform, follow these steps:
 
 1. Create a [DexAuthenticator](/modules/user-authn/cr.html#dexauthenticator) object in the application's namespace.
 
-   After the DexAuthenticator object is created, DP will automatically deploy a set of components required for authentication:
+   After the DexAuthenticator object is created, Deckhouse Platform will automatically deploy a set of components required for authentication:
 
    - A Deployment with containers running the authentication/authorization proxy and a Redis data store;
    - A Service pointing to the authentication/authorization proxy;
    - If `applicationIngressClassName` is set, an Ingress resource that handles requests at `https://<applicationDomain>/dex-authenticator` and forwards them to the proxy Service;
    - If `gatewayAPI` is set, an HTTPRoute;
-   - Secrets required for integration with the DP authentication system.
+   - Secrets required for integration with the Deckhouse Platform authentication system.
 
    The DexAuthenticator name must be a DNS-1035 label of at most 63 characters: it starts with a lowercase letter and contains only lowercase letters, digits and hyphens. The name is a part of the name of its Service, so a DexAuthenticator with another name cannot be created.
 
@@ -169,7 +169,7 @@ nginx.ingress.kubernetes.io/auth-response-headers: X-Auth-Request-User,X-Auth-Re
 
 ### Authentication for applications with OIDC support
 
-Applications that can handle authentication requests on their own and act as OIDC clients can directly integrate with the DP authentication system. In this case, the application independently redirects the user to the login page and processes the received OIDC tokens.
+Applications that can handle authentication requests on their own and act as OIDC clients can directly integrate with the Deckhouse Platform authentication system. In this case, the application independently redirects the user to the login page and processes the received OIDC tokens.
 
 To enable authentication for such an application, follow these steps:
 
@@ -177,7 +177,7 @@ To enable authentication for such an application, follow these steps:
 
    After the DexClient object is created, Deckhouse will perform the following:
 
-   - An OIDC client will be registered in the DP authentication system with an identifier (`clientID`) in the format:  
+   - An OIDC client will be registered in the Deckhouse Platform authentication system with an identifier (`clientID`) in the format:  
      `dex-client-<NAME>@<NAMESPACE>`  
      where `<NAME>` and `<NAMESPACE>` are `metadata.name` and `metadata.namespace` from the DexClient resource;
    - A `clientSecret` will be automatically generated and saved in a Kubernetes Secret named `dex-client-<NAME>` in the same namespace;

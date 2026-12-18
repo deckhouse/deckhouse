@@ -6,7 +6,7 @@ search: архитектура control plane
 description: Архитектура control plane кластера в Deckhouse Platform.
 ---
 
-В Deckhouse Platform (DP) используется стандартный («vanilla») кластер Kubernetes. Control plane кластера включает в себя следующие базовые компоненты:
+В Deckhouse Platform используется стандартный («vanilla») кластер Kubernetes. Control plane кластера включает в себя следующие базовые компоненты:
 
 1. **kube-apiserver** — API-сервер Kubernetes. Обрабатывает REST-запросы, предоставляет интерфейс доступа к общему состоянию кластера, через который взаимодействуют все остальные компоненты, валидирует ресурсы Kubernetes API и сохраняет их в хранилище **etcd**. Включает следующие контейнеры:
 

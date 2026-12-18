@@ -4,7 +4,7 @@ permalink: en/admin/configuration/access/authentication/local.html
 description: "Configure local authentication for Deckhouse Platform with password policies, 2FA support, and group management."
 ---
 
-In addition to external authentication providers, DP also supports local authentication.
+In addition to external authentication providers, Deckhouse Platform also supports local authentication.
 
 Local authentication provides user verification and access management with support for configurable password policies, two-factor authentication (2FA), and group management.
 In the module parameters, you can configure password complexity, password history, password rotation, lockout after failed sign-in attempts and per-IP rate limiting of failed attempts. No external authentication system is required.

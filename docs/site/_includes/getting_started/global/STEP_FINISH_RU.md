@@ -51,7 +51,7 @@
 <img src="/images/gs/installer/zvirt-open-console.png" alt="Как выглядит кнопка «Подключиться и открыть»..." style="width: 100%;">
 {%- endif %}
 
-В этом же окне откроется веб-интерфейс управления установленным кластером DP.
+В этом же окне откроется веб-интерфейс управления установленным кластером Deckhouse Platform.
 
 <img src="/images/gs/installer/console.png" alt="Как выглядит веб-интерфейс..." style="width: 100%;">
 

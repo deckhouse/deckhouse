@@ -6,14 +6,14 @@ lang: ru
 search: application settings, settings.yaml, x-deckhouse-validations, x-deckhouse-immutable, x-deckhouse-ui, настройки приложения, схема настроек, валидация настроек
 ---
 
-Пользователь настраивает [экземпляр приложения](../../glossary.html#application-instance) [в поле `spec.settings`](../../reference/api/cr.html#application-v1alpha1-spec-settings) ресурса Application. [Пакет](../../glossary.html#marketplace-package) описывает допустимые настройки OpenAPI-схемой. Deckhouse Platform (DP) проверяет настройки по этой схеме, подставляет значения по умолчанию и передаёт результат в шаблоны и [хуки](../../glossary.html#module-hook). [Веб-интерфейс DP](../../glossary.html#web-ui) строит по этой же схеме форму настроек приложения.
+Пользователь настраивает [экземпляр приложения](../../glossary.html#application-instance) [в поле `spec.settings`](../../reference/api/cr.html#application-v1alpha1-spec-settings) ресурса Application. [Пакет](../../glossary.html#marketplace-package) описывает допустимые настройки OpenAPI-схемой. Deckhouse Platform проверяет настройки по этой схеме, подставляет значения по умолчанию и передаёт результат в шаблоны и [хуки](../../glossary.html#module-hook). [Веб-интерфейс Deckhouse](../../glossary.html#web-ui) строит по этой же схеме форму настроек приложения.
 
 ## Файлы схем
 
 Каталог `openapi/` пакета содержит две схемы:
 
-- `settings.yaml` — схема `Application.spec.settings`, то есть настроек, которые может менять пользователь. Для обратной совместимости поддерживается прежнее имя файла `config-values.yaml`: DP читает его, только если файла `settings.yaml` нет.
-- `values.yaml` — схема полного набора значений, доступных шаблонам как `.Values`, включая внутренние значения, которые задают хуки. В этой схеме пакет также перечисляет типы [orphan-ресурсов](lifecycle.html#orphan-ресурсы), которые DP удаляет вместе с приложением.
+- `settings.yaml` — схема `Application.spec.settings`, то есть настроек, которые может менять пользователь. Для обратной совместимости поддерживается прежнее имя файла `config-values.yaml`: Deckhouse Platform читает его, только если файла `settings.yaml` нет.
+- `values.yaml` — схема полного набора значений, доступных шаблонам как `.Values`, включая внутренние значения, которые задают хуки. В этой схеме пакет также перечисляет типы [orphan-ресурсов](lifecycle.html#orphan-ресурсы), которые Deckhouse Platform удаляет вместе с приложением.
 - `doc-ru-settings.yaml` — описания настроек на русском языке. Команда `d8 package verify` требует файл `doc-ru-<NAME>.yaml` для каждого файла схемы, кроме `values.yaml`.
 
 Настройки находятся в корне values, поэтому схема values тоже должна их описывать. Чтобы включить все настройки в схему values без дублирования, добавьте в `openapi/values.yaml` расширение `x-extend`. Без него values не проходят валидацию, когда их меняет хук.
@@ -33,11 +33,11 @@ properties:
         type: string
 ```
 
-При сканировании репозитория DP публикует обе схемы [в поле `status.packageSchemas`](../../reference/api/cr.html#applicationpackageversion-v1alpha1-status-packageschemas) ресурса ApplicationPackageVersion. Опубликованные схемы используют веб-интерфейс и validating-вебхук Application. Публикуются только стандартные ключевые слова OpenAPI и расширения `x-deckhouse-*`, описанные на этой странице. Остальные расширения `x-*` удаляются из опубликованной схемы.
+При сканировании репозитория Deckhouse Platform публикует обе схемы [в поле `status.packageSchemas`](../../reference/api/cr.html#applicationpackageversion-v1alpha1-status-packageschemas) ресурса ApplicationPackageVersion. Опубликованные схемы используют веб-интерфейс и validating-вебхук Application. Публикуются только стандартные ключевые слова OpenAPI и расширения `x-deckhouse-*`, описанные на этой странице. Остальные расширения `x-*` удаляются из опубликованной схемы.
 
-## Как DP формирует values
+## Как Deckhouse Platform формирует values
 
-DP формирует values из следующих источников в указанном порядке:
+Deckhouse Platform формирует values из следующих источников в указанном порядке:
 
 1. Значения по умолчанию из `openapi/settings.yaml`.
 2. Значения по умолчанию проекта для полей с расширением [`x-deckhouse-grantable-resource`](#подстановка-значения-ресурса-кластера-доступного-по-гранту).
@@ -45,13 +45,13 @@ DP формирует values из следующих источников в у�
 4. Значения по умолчанию из `openapi/values.yaml` для полей, которые всё ещё не заданы.
 5. Значения, заданные хуками.
 
-Шаблоны получают результат как `.Values`. Итоговые настройки (источники 1–3) также доступны шаблонам как `.Application.Settings`. После успешного применения настроек DP сохраняет итоговые настройки [в поле `status.lastAppliedConfiguration`](../../reference/api/cr.html#application-v1alpha1-status-lastappliedconfiguration) ресурса Application.
+Шаблоны получают результат как `.Values`. Итоговые настройки (источники 1–3) также доступны шаблонам как `.Application.Settings`. После успешного применения настроек Deckhouse Platform сохраняет итоговые настройки [в поле `status.lastAppliedConfiguration`](../../reference/api/cr.html#application-v1alpha1-status-lastappliedconfiguration) ресурса Application.
 
 ## Валидация
 
 ### Поля, не описанные в схеме
 
-DP добавляет `additionalProperties: false` к каждому объекту обеих схем, в котором `additionalProperties` не задано явно. Поэтому настройка или значение, не описанные в схеме, отклоняются.
+Deckhouse Platform добавляет `additionalProperties: false` к каждому объекту обеих схем, в котором `additionalProperties` не задано явно. Поэтому настройка или значение, не описанные в схеме, отклоняются.
 
 Чтобы разрешить произвольные ключи в объекте, например, в словаре лейблов, задайте `additionalProperties` явно:
 
@@ -70,11 +70,11 @@ properties:
 
 ### Когда проверяются настройки
 
-| Когда | Что проверяет DP | Результат при ошибке |
+| Когда | Что проверяет Deckhouse Platform | Результат при ошибке |
 |---|---|---|
 | Application создаётся или изменяется | Схема настроек, опубликованная в ApplicationPackageVersion, включая правила CEL без `oldSelf`, и поля с `x-deckhouse-immutable` | Запрос отклоняется |
 | Изменяются настройки установленного приложения (`spec.packageVersion` совпадает с установленной версией) | Дополнительно: правила CEL с `oldSelf`, доступность ресурсов по грантам и [хук валидации настроек](hooks.html#хук-валидации-настроек) | Запрос отклоняется |
-| DP применяет настройки | То же, что в предыдущей строке | Настройки не применяются, ошибка отражается в условиях Application |
+| Deckhouse Platform применяет настройки | То же, что в предыдущей строке | Настройки не применяются, ошибка отражается в условиях Application |
 | [Хук](../../glossary.html#module-hook) меняет values | Схема `openapi/values.yaml`, включая правила CEL | Хук завершается с ошибкой |
 
 ### Правила CEL

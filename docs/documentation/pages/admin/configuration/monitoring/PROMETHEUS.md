@@ -19,7 +19,8 @@ Prometheus collects metrics and executes rules:
 
 ## Prometheus operation
 
-Prometheus is installed by the [`prometheus`](/modules/prometheus/) module of DP, which performs the following functions:
+Prometheus is installed by the [`prometheus`](/modules/prometheus/) module of Deckhouse Platform, which performs the following functions:
+
 - Defines the following custom resources:
   - `Prometheus`: Defines the *Prometheus* installation (cluster).
   - `ServiceMonitor`: Defines how to collect metrics from services.

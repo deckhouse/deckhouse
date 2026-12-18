@@ -84,7 +84,7 @@ myapp/
     └── vpa.yaml
 ```
 
-Don't add `Chart.yaml` or `values.yaml` to the [package](../../glossary.html#marketplace-package) root. The `d8 package build` command doesn't include these files in the [package bundle](../../glossary.html#marketplace-package-bundle). Deckhouse Platform (DP) renders the templates as a chart without metadata, and default values are described in the [OpenAPI schemas](settings.html).
+Don't add `Chart.yaml` or `values.yaml` to the [package](../../glossary.html#marketplace-package) root. The `d8 package build` command doesn't include these files in the [package bundle](../../glossary.html#marketplace-package-bundle). Deckhouse Platform renders the templates as a chart without metadata, and default values are described in the [OpenAPI schemas](settings.html).
 
 ## File package.yaml
 
@@ -125,12 +125,12 @@ Field reference:
 | `type` | Yes | `Application` or `Module` |
 | `stage` | Yes | [Maturity stage](../../glossary.html#module-lifecycle-stage) (`Preview`, `General Availability`, etc.) |
 | `category` | Yes | Category for catalog classification |
-| `requirements.deckhouse` | No | Minimum DP version constraint |
+| `requirements.deckhouse` | No | Minimum Deckhouse Platform version constraint |
 | `requirements.kubernetes` | No | Minimum Kubernetes version constraint |
 | `requirements.modules` | No | [Module dependencies](../../glossary.html#module-dependencies) (SemVer constraints). For details, refer to ["Requirements"](#requirements) |
 | `disable` | No | Confirmation before the application is deleted. For details, refer to ["Deletion confirmation"](#deletion-confirmation) |
 
-When DP scans a repository, it publishes the description, stage, requirements, [deletion confirmation](../../glossary.html#deletion-confirmation), and the contents of `changelog.yaml` in the [`status.packageMetadata`](../../reference/api/cr.html#applicationpackageversion-v1alpha1-status-packagemetadata) field of the ApplicationPackageVersion resource.
+When Deckhouse Platform scans a repository, it publishes the description, stage, requirements, [deletion confirmation](../../glossary.html#deletion-confirmation), and the contents of `changelog.yaml` in the [`status.packageMetadata`](../../reference/api/cr.html#applicationpackageversion-v1alpha1-status-packagemetadata) field of the ApplicationPackageVersion resource.
 
 ### Requirements
 
@@ -138,7 +138,7 @@ The `requirements` section defines the conditions under which the application ca
 
 | Requirement | Field |
 | --- | --- |
-| Supported DP version | `requirements.deckhouse.constraint` |
+| Supported Deckhouse Platform version | `requirements.deckhouse.constraint` |
 | Supported Kubernetes version | `requirements.kubernetes.constraint` |
 | Modules that must be enabled. A version constraint (`constraint`) can be specified for each module | `requirements.modules.mandatory` |
 | Optional modules. If such a module is enabled, its version must match the specified constraint (`constraint`) | `requirements.modules.conditional` |
@@ -174,11 +174,11 @@ requirements:
           - name: local-path-provisioner
 ```
 
-DP checks the requirements:
+Deckhouse Platform checks the requirements:
 
 - **When an Application is created or changed**. If the requirements are not met, the request is rejected, and the message names the unmet requirement.
-- **Before the installation**. DP installs the application only after the modules from `requirements.modules.mandatory` are enabled.
-- **While the application is installed**. If the requirements stop being met, for example, a mandatory module is disabled, DP uninstalls the application (for details, refer to ["Lifecycle and debugging"](lifecycle.html#suspension)).
+- **Before the installation**. Deckhouse Platform installs the application only after the modules from `requirements.modules.mandatory` are enabled.
+- **While the application is installed**. If the requirements stop being met, for example, a mandatory module is disabled, Deckhouse Platform uninstalls the application (for details, refer to ["Lifecycle and debugging"](lifecycle.html#suspension)).
 
 Module versions are compared with constraints without the pre-release and build metadata parts.
 
@@ -194,7 +194,7 @@ disable:
     ru: "<RU_MESSAGE>"
 ```
 
-DP publishes the section in the [`status.packageMetadata.disableOptions`](../../reference/api/cr.html#applicationpackageversion-v1alpha1-status-packagemetadata-disableoptions) field of the ApplicationPackageVersion, and the web interface shows the message in the language of the user. DP doesn't check the confirmation when an Application is deleted through the Kubernetes API.
+Deckhouse Platform publishes the section in the [`status.packageMetadata.disableOptions`](../../reference/api/cr.html#applicationpackageversion-v1alpha1-status-packagemetadata-disableoptions) field of the ApplicationPackageVersion, and the web interface shows the message in the language of the user. Deckhouse Platform doesn't check the confirmation when an Application is deleted through the Kubernetes API.
 
 ### File changelog.yaml
 
@@ -207,7 +207,7 @@ fixes:
   - "Fixed the readiness probe of the replica."
 ```
 
-DP publishes the contents of the file in the [`status.packageMetadata.changelog`](../../reference/api/cr.html#applicationpackageversion-v1alpha1-status-packagemetadata-changelog) field of the ApplicationPackageVersion.
+Deckhouse Platform publishes the contents of the file in the [`status.packageMetadata.changelog`](../../reference/api/cr.html#applicationpackageversion-v1alpha1-status-packagemetadata-changelog) field of the ApplicationPackageVersion.
 
 ## OpenAPI schemas
 
@@ -222,7 +222,7 @@ The schemas, validation rules, and the extensions that control defaulting, immut
 
 - The values available to templates and the rules for templates are described in ["Templates"](templates.html).
 - Go [hooks](../../glossary.html#module-hook) and the settings validation hook are described in ["Hooks"](hooks.html).
-- How DP installs, updates, and deletes an application and how to debug it is described in ["Lifecycle and debugging"](lifecycle.html).
+- How Deckhouse Platform installs, updates, and deletes an application and how to debug it is described in ["Lifecycle and debugging"](lifecycle.html).
 
 ## Local rendering
 
@@ -243,7 +243,7 @@ Available options:
 | `-r, --remote <REPOSITORY>/<PACKAGE_NAME>:<PACKAGE_VERSION>` | Render a published [package bundle](../../glossary.html#marketplace-package-bundle) instead of the local directory. A tag or a digest is required |
 | `--remote-user`, `--remote-password` | Container registry credentials. They can also be set in the `PACKAGE_REMOTE_USER` and `PACKAGE_REMOTE_PASSWORD` environment variables |
 
-The command uses stub values instead of the values from a cluster: the `test` instance in the `default` namespace, the `dev` package version, and settings generated from `openapi/settings.yaml` (from `x-example`, `x-examples`, `enum`, or `default`). Image references are stubs keyed by the names of the image directories. To render the templates of an installed application with its actual values, use `deckhouse-controller packages render` (for details, refer to ["Lifecycle and debugging"](lifecycle.html#state-in-dp)).
+The command uses stub values instead of the values from a cluster: the `test` instance in the `default` namespace, the `dev` package version, and settings generated from `openapi/settings.yaml` (from `x-example`, `x-examples`, `enum`, or `default`). Image references are stubs keyed by the names of the image directories. To render the templates of an installed application with its actual values, use `deckhouse-controller packages render` (for details, refer to ["Lifecycle and debugging"](lifecycle.html#state-in-deckhouse-platform)).
 
 ## Linting
 
@@ -319,7 +319,7 @@ For local development, use the [`payload-registry`](/modules/payload-registry/) 
 When using the command, consider the following:
 
 - Specify the root path of the packages in `-r`, the same as the `spec.registry.repo` field of the PackageRepository resource. The command appends the package name to the path itself.
-- Specify the version in the `vMAJOR.MINOR.PATCH` format. DP finds only the versions in this format when it scans the repository.
+- Specify the version in the `vMAJOR.MINOR.PATCH` format. Deckhouse Platform finds only the versions in this format when it scans the repository.
 - The images are built with werf (`d8 delivery-kit`) for the `linux/amd64` platform, so the package directory must be a Git repository. Uncommitted changes are also included in the build.
 - The `images/` directory must contain at least one image.
 - If the version already exists in the registry, the command exits without building. To rebuild the version, use `-f`.
@@ -402,13 +402,13 @@ The metadata image (`<PACKAGE_NAME>/version:<PACKAGE_VERSION>`) contains:
 └── docs/              # Documentation and icon.
 ```
 
-DP reads the version metadata when it scans the repository and creates ApplicationPackageVersion objects from it.
+Deckhouse Platform reads the version metadata when it scans the repository and creates ApplicationPackageVersion objects from it.
 
 ### Release channels
 
-A release channel is a tag of the `<PACKAGE_NAME>/release-channel` path that points to a copy of the version metadata image of the recommended version. DP recognizes the `alpha`, `beta`, `early-access`, `stable`, `rock-solid`, and `lts` channels. The `d8 package build` command doesn't create release channel tags; they are published by the CI/CD pipeline.
+A release channel is a tag of the `<PACKAGE_NAME>/release-channel` path that points to a copy of the version metadata image of the recommended version. Deckhouse Platform recognizes the `alpha`, `beta`, `early-access`, `stable`, `rock-solid`, and `lts` channels. The `d8 package build` command doesn't create release channel tags; they are published by the CI/CD pipeline.
 
-When DP scans a repository, it records the versions the channels point to in the [`status.releaseChannels`](../../reference/api/cr.html#applicationpackage-v1alpha1-status-releasechannels) field of the ApplicationPackage resource:
+When Deckhouse Platform scans a repository, it records the versions the channels point to in the [`status.releaseChannels`](../../reference/api/cr.html#applicationpackage-v1alpha1-status-releasechannels) field of the ApplicationPackage resource:
 
 ```yaml
 status:

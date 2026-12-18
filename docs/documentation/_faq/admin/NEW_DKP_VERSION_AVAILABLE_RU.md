@@ -1,12 +1,12 @@
 ---
-title: Как узнать, что для кластера доступна новая версия DP?
+title: Как узнать, что для кластера доступна новая версия Deckhouse Platform?
 subsystems:
   - deckhouse
 lang: ru
 editionsNotAvailable: [cse]
 ---
 
-Как только на установленном в кластере канале обновления появляется новая версия DP:
+Как только на установленном в кластере канале обновления появляется новая версия Deckhouse Platform:
 
 - Загорается [алерт `DeckhouseReleaseIsWaitingManualApproval`](../reference/alerts.html#deckhouse-deckhousereleaseiswaitingmanualapproval), если кластер использует [ручной режим обновлений](../admin/configuration/update/configuration.html#ручное-подтверждение-обновлений).
 - Появляется новый кастомный ресурс [DeckhouseRelease](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#deckhouserelease). Используйте команду `d8 k get deckhousereleases`, чтобы посмотреть список релизов. Если `DeckhouseRelease` новой версии находится в состоянии `Pending`, указанная версия еще не установлена. Возможные причины, при которых `DeckhouseRelease` может находиться в `Pending`:

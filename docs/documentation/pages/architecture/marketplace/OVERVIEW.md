@@ -4,15 +4,15 @@ permalink: en/architecture/marketplace/
 description: "Architecture of the Deckhouse Platform Marketplace system. Package abstraction, delivery unit types, resource model, and subsystem overview."
 ---
 
-[Marketplace](../../glossary.html#marketplace) is a [package](../../glossary.html#marketplace-package) management system in Deckhouse Platform (DP). There are two types of packages:
+[Marketplace](../../glossary.html#marketplace) is a [package](../../glossary.html#marketplace-package) management system in Deckhouse Platform. There are two types of packages:
 
 - **Application**: A user workload deployed into a namespace.
 - **Module**: A cluster capability extension.
 
-Currently, only Application packages are supported. Module support is planned for a future DP version.
+Currently, only Application packages are supported. Module support is planned for a future Deckhouse Platform version.
 
 {% alert level="info" %}
-Marketplace is available in DP starting from version 1.76.
+Marketplace is available in Deckhouse Platform starting from version 1.76.
 {% endalert %}
 
 To learn about connecting package repositories and managing repository scanning, refer to ["Administration"](../../admin/configuration/marketplace/).
@@ -35,4 +35,4 @@ The Marketplace documentation is divided into the following sections:
 
 - The ["Hooks"](hooks.html) section describes how to write Go [hooks](../../glossary.html#module-hook) for Applications using the `ApplicationHookInput` type from module-sdk.
 
-- The ["Lifecycle and debugging"](lifecycle.html) section describes how DP installs, updates, and deletes an Application, and which tools help to debug a package.
+- The ["Lifecycle and debugging"](lifecycle.html) section describes how Deckhouse Platform installs, updates, and deletes an Application, and which tools help to debug a package.

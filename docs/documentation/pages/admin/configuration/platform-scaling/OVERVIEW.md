@@ -4,7 +4,7 @@ permalink: en/admin/configuration/platform-scaling/overview.html
 description: "Scale and manage Deckhouse Platform infrastructure with control plane and node management. High availability, auto-scaling, and cluster architecture optimization."
 ---
 
-Deckhouse Platform (DP) provides built-in mechanisms for comprehensive management of cluster architecture — both at the control plane level and at the node level.
+Deckhouse Platform provides built-in mechanisms for comprehensive management of cluster architecture — both at the control plane level and at the node level.
 
 Management capabilities include:
 

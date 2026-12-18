@@ -6,7 +6,7 @@ search: upmeter, доступность, состояние компоненто
 description: Архитектура модуля upmeter в Deckhouse Platform.
 ---
 
-Модуль [`upmeter`](/modules/upmeter/) проверяет доступность Deckhouse Platform (DP) и состояние компонентов кластера в реальном времени. Результаты проверок отображаются на [дашбордах](../../glossary.html#dashboard).
+Модуль [`upmeter`](/modules/upmeter/) проверяет доступность Deckhouse Platform и состояние компонентов кластера в реальном времени. Результаты проверок отображаются на [дашбордах](../../glossary.html#dashboard).
 
 Подробнее с настройками модуля и примерами его использования можно ознакомиться в [соответствующем разделе документации](/modules/upmeter/configuration.html).
 
@@ -19,7 +19,7 @@ description: Архитектура модуля upmeter в Deckhouse Platform.
 * Поды могут быть запущены в нескольких репликах, однако на схеме все поды изображены в одной реплике.
 {% endalert %}
 
-Архитектура модуля [`upmeter`](/modules/upmeter/) на уровне 2 модели C4 и его взаимодействия с другими компонентами DP изображены на следующей диаграмме:
+Архитектура модуля [`upmeter`](/modules/upmeter/) на уровне 2 модели C4 и его взаимодействия с другими компонентами Deckhouse Platform изображены на следующей диаграмме:
 
 ![Архитектура модуля upmeter](../../images/architecture/observability/c4-l2-upmeter.ru.svg)
 
@@ -32,9 +32,9 @@ description: Архитектура модуля upmeter в Deckhouse Platform.
 
 1. **Upmeter** (StatefulSet) — контроллер, выполняющий следующие операции:
 
-   - отслеживает кастомный ресурс [Downtime](/modules/upmeter/cr.html#downtime) и рассчитывает доступность компонентов DP на основе интервалов простоя в этом ресурсе;
-   - хранит метрики доступности компонентов DP в локальной базе SQLite;
-   - принимает и обрабатывает данные проверок компонентов DP;
+   - отслеживает кастомный ресурс [Downtime](/modules/upmeter/cr.html#downtime) и рассчитывает доступность компонентов Deckhouse Platform на основе интервалов простоя в этом ресурсе;
+   - хранит метрики доступности компонентов Deckhouse Platform в локальной базе SQLite;
+   - принимает и обрабатывает данные проверок компонентов Deckhouse Platform;
    - обрабатывает API-запросы на получение информации о доступности платформы;
    - отслеживает кастомный ресурс [UpmeterRemoteWrite](/modules/upmeter/cr.html#upmeterremotewrite) и отправляет результаты проб на эндпоинт, указанный в этом ресурсе, по протоколу [Prometheus Remote Write](https://prometheus.io/docs/specs/prw/remote_write_spec/).
 
@@ -47,7 +47,7 @@ description: Архитектура модуля upmeter в Deckhouse Platform.
 1. **Upmeter-agent** (DaemonSet) — компонент, работающий на [master-узлах](../../glossary.html#master-node) кластера и выполняющий на регулярной основе следующие группы проверок:
 
    - control-plane — проверка доступности Kubernetes API, а также проверки работы контроллеров control plane кластера;
-   - deckhouse — проверка состояния кластера DP, а также проверка работоспособности deckhouse-контроллера [модуля `deckhouse`](/modules/deckhouse);
+   - deckhouse — проверка состояния кластера Deckhouse Platform, а также проверка работоспособности deckhouse-контроллера [модуля `deckhouse`](/modules/deckhouse);
    - extensions — проверки, что у всех расширений есть хотя бы один под в состоянии `Ready`;
    - load-balancing — проверки доступности сервисов, обеспечивающих сетевую балансировку;
    - monitoring-and-autoscaling — проверки того, что подсистема Observability исправно работает и собирает метрики с [системных компонентов](../../glossary.html#system-component);
@@ -84,9 +84,9 @@ description: Архитектура модуля upmeter в Deckhouse Platform.
 
    При установке модуля [`upmeter`](/modules/upmeter), deckhouse-контроллер модуля [`deckhouse`](/modules/deckhouse) регистрирует хук, который распределяет экземпляры StatefulSet по разным узлам кластера (при такой возможности) и после этого каждую минуту перераспределяет по одной реплике StatefulSet на другой узел.
 
-1. **Status** (Deployment) — компонент, состоящий из одного контейнера **status** и реализующий веб-страницу с текущим статусом доступности всех компонентов DP.
+1. **Status** (Deployment) — компонент, состоящий из одного контейнера **status** и реализующий веб-страницу с текущим статусом доступности всех компонентов Deckhouse Platform.
 
-1. **Webui** (Deployment) — компонент, состоящий из одного контейнера **webui** и реализующий [дашборд](../../glossary.html#dashboard) для просмотра истории доступности каждого компонента DP.
+1. **Webui** (Deployment) — компонент, состоящий из одного контейнера **webui** и реализующий [дашборд](../../glossary.html#dashboard) для просмотра истории доступности каждого компонента Deckhouse Platform.
 
 ## Взаимодействия модуля
 

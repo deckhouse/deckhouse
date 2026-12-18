@@ -6,7 +6,7 @@ search: service-with-healthchecks, проверка работоспособно
 description: Архитектура модуля service-with-healthchecks в Deckhouse Platform.
 ---
 
-Модуль [`service-with-healthchecks`](/modules/service-with-healthchecks/) предоставляет в Deckhouse Platform (DP) внутренний балансировщик нагрузки (LoadBalancer) с проверками работоспособности для каждого порта.
+Модуль [`service-with-healthchecks`](/modules/service-with-healthchecks/) предоставляет в Deckhouse Platform внутренний балансировщик нагрузки (LoadBalancer) с проверками работоспособности для каждого порта.
 
 Модуль работает с кастомным ресурсом [ServiceWithHealthchecks](/modules/service-with-healthchecks/cr.html#servicewithhealthchecks), который определяет балансировщик нагрузки типа Service с независимой проверкой работоспособности (TCP, HTTP или PostgreSQL) для каждого порта.
 
@@ -27,7 +27,7 @@ description: Архитектура модуля service-with-healthchecks в De
 * Поды могут быть запущены в нескольких репликах, однако на схеме все поды изображены в одной реплике.
 {% endalert %}
 
-Архитектура модуля [`service-with-healthchecks`](/modules/service-with-healthchecks/) на уровне 2 модели C4 и его взаимодействие с другими компонентами DP изображены на следующей диаграмме:
+Архитектура модуля [`service-with-healthchecks`](/modules/service-with-healthchecks/) на уровне 2 модели C4 и его взаимодействие с другими компонентами Deckhouse Platform изображены на следующей диаграмме:
 
 ![Архитектура модуля service-with-healthchecks](../../images/architecture/network/c4-l2-service-with-healthchecks.ru.svg)
 
@@ -64,7 +64,7 @@ description: Архитектура модуля service-with-healthchecks в De
    - управляет ресурсами Service, EndpointSlice и Lease;
    - авторизует запросы на получение метрик.
 
-1. **Пользовательские сервисы, развёрнутые в DP** — отправляет активные проверки работоспособности (TCP, HTTP или PostgreSQL) на порты подов своего узла, указанные в ресурсе ServiceWithHealthchecks.
+1. **Пользовательские сервисы, развёрнутые в Deckhouse Platform** — отправляет активные проверки работоспособности (TCP, HTTP или PostgreSQL) на порты подов своего узла, указанные в ресурсе ServiceWithHealthchecks.
 
 С модулем взаимодействуют следующие внешние компоненты:
 

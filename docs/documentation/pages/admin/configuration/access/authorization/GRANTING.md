@@ -4,7 +4,7 @@ permalink: en/admin/configuration/access/authorization/granting.html
 description: "Grant RBAC permissions to users and service accounts in Deckhouse Platform. Role and ClusterRole binding configuration for secure access control."
 ---
 
-To grant permissions in Deckhouse Platform (DP), you need to define a `subjects` block. Its format and contents depend on the resource type:
+To grant permissions in Deckhouse Platform, you need to define a `subjects` block. Its format and contents depend on the resource type:
 
 - In [AuthorizationRule and ClusterAuthorizationRule](#granting-permissions-using-authorizationrule-and-clusterauthorizationrule-basic-role-model) resources (basic [role model](../../../../glossary.html#rbac)), as well as [ProjectRoleBinding and ClusterProjectRoleBinding](#granting-permissions-using-clusterrolebinding-and-rolebinding-granular-role-model) of the `multitenancy-manager` module (granular role model, [project](../../../../glossary.html#project) scope) — use the [`subjects`](/modules/user-authz/cr.html#authorizationrule-v1alpha1-spec-subjects) block shown below.
 - In standard Kubernetes [RoleBinding and ClusterRoleBinding](https://kubernetes.io/docs/reference/kubernetes-api/authorization-resources/role-binding-v1/) resources (granular role model, namespace/[subsystem](../../../../glossary.html#subsystem)/whole-platform scope), the format differs: for `kind: User` and `kind: Group`, a `subjects` item additionally requires the `apiGroup: rbac.authorization.k8s.io` field (not needed for `kind: ServiceAccount`). For details, see the examples in [Granting permissions using ClusterRoleBinding and RoleBinding](#granting-permissions-using-clusterrolebinding-and-rolebinding-granular-role-model) below.
@@ -41,7 +41,7 @@ subjects:
 
 ## Granting permissions using AuthorizationRule and ClusterAuthorizationRule (basic role model)
 
-When using the basic role model in DP,
+When using the basic role model in Deckhouse Platform,
 you can grant permissions to users via the [AuthorizationRule](/modules/user-authz/cr.html#authorizationrule) and [ClusterAuthorizationRule](/modules/user-authz/cr.html#clusterauthorizationrule) resources.
 
 {% alert level="warning" %}
@@ -118,7 +118,7 @@ The `namespaceSelector` and `limitNamespaces` parameters only restrict access to
 
 ## Granting permissions using ClusterRoleBinding and RoleBinding (granular role model)
 
-When using the granular [role model](../../../../glossary.html#rbac) in DP,
+When using the granular [role model](../../../../glossary.html#rbac) in Deckhouse Platform,
 you can grant permissions to users via the [ClusterRoleBinding](https://kubernetes.io/docs/reference/kubernetes-api/authorization-resources/cluster-role-binding-v1/) and [RoleBinding](https://kubernetes.io/docs/reference/kubernetes-api/authorization-resources/role-binding-v1/) resources — or, to grant access across all namespaces of a [project](../../../../glossary.html#project) at once, the [ProjectRoleBinding](/modules/multitenancy-manager/cr.html#projectrolebinding) and [ClusterProjectRoleBinding](/modules/multitenancy-manager/cr.html#clusterprojectrolebinding) resources of the `multitenancy-manager` module.
 
 Roles of the granular model operate in one of four scopes — namespace, project, [subsystem](../../../../glossary.html#subsystem), or the whole platform — each with its own role name format and access levels. For details, see [Role scopes](rbac-experimental.html#role-scopes) in the granular role model documentation.
@@ -149,15 +149,15 @@ roleRef:
 ```
 
 {% offtopic title="Permissions the user will obtain" %}
-The user gets access to cluster-wide resources, to the configuration of DP modules, and to the namespaces of the enabled DP modules. The user gets no access to the namespaces of user applications.
+The user gets access to cluster-wide resources, to the configuration of Deckhouse Platform modules, and to the namespaces of the enabled Deckhouse Platform modules. The user gets no access to the namespaces of user applications.
 
 The user will have the following permissions:
 
-- View, modify, delete, and create cluster-wide Kubernetes resources and the cluster-wide resources of DP modules.
+- View, modify, delete, and create cluster-wide Kubernetes resources and the cluster-wide resources of Deckhouse Platform modules.
 - Modify module configurations (view, edit, delete, and create ModuleConfig resources).
-- View objects, logs, metrics, and events in the namespaces of DP modules, without access to Secrets.
+- View objects, logs, metrics, and events in the namespaces of Deckhouse Platform modules, without access to Secrets.
 
-The `d8:system:manager` role does not allow writing to the namespaces of DP modules, reading Secrets there, or running `kubectl exec`, `kubectl attach`, and `kubectl port-forward` on their Pods. These operations require the `d8:system:superadmin` role. For details, see [Access of system and subsystem roles to the namespaces of the modules](rbac-experimental.html#access-of-system-and-subsystem-roles-to-the-namespaces-of-the-modules).
+The `d8:system:manager` role does not allow writing to the namespaces of Deckhouse Platform modules, reading Secrets there, or running `kubectl exec`, `kubectl attach`, and `kubectl port-forward` on their Pods. These operations require the `d8:system:superadmin` role. For details, see [Access of system and subsystem roles to the namespaces of the modules](rbac-experimental.html#access-of-system-and-subsystem-roles-to-the-namespaces-of-the-modules).
 
 {% endofftopic %}
 
@@ -184,7 +184,7 @@ roleRef:
 ```
 
 {% offtopic title="Permissions the user will obtain" %}
-The user’s permissions will be limited to the following DP module namespaces from the `network` subsystem
+The user’s permissions will be limited to the following Deckhouse Platform module namespaces from the `network` subsystem
 (the actual list depends on the modules enabled in the cluster):
 
 - `d8-cni-cilium`
@@ -252,7 +252,7 @@ The `d8:subsystem:network:manager` role does not allow writing to the module nam
 To assign or restrict user permissions to specific namespaces,
 apply a [namespace role](rbac-experimental.html#namespace-roles) with the corresponding access level in a [RoleBinding](https://kubernetes.io/docs/reference/kubernetes-api/authorization-resources/role-binding-v1/) resource.
 
-For example, to allow a user to manage application resources in a namespace (without giving them access to DP module configurations), use the `d8:namespace:admin` role in a [RoleBinding](https://kubernetes.io/docs/reference/kubernetes-api/authorization-resources/role-binding-v1/) resource for the corresponding namespace. To grant the same access across all namespaces of a project at once, use a [ProjectRoleBinding](/modules/multitenancy-manager/cr.html#projectrolebinding) with the equivalent `d8:project:admin` role instead.
+For example, to allow a user to manage application resources in a namespace (without giving them access to Deckhouse Platform module configurations), use the `d8:namespace:admin` role in a [RoleBinding](https://kubernetes.io/docs/reference/kubernetes-api/authorization-resources/role-binding-v1/) resource for the corresponding namespace. To grant the same access across all namespaces of a project at once, use a [ProjectRoleBinding](/modules/multitenancy-manager/cr.html#projectrolebinding) with the equivalent `d8:project:admin` role instead.
 
 Example of granting application developer `app-developer` permissions within the `myapp` namespace:
 
@@ -308,7 +308,7 @@ The user’s permissions will be limited to the following within the `myapp` nam
   - VerticalPodAutoscaler
   - VolumeSnapshot
 
-- View, modify, create, and delete the following DP module resources:
+- View, modify, create, and delete the following Deckhouse Platform module resources:
 
   - DexAuthenticator
   - DexClient

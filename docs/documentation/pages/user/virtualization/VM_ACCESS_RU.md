@@ -117,10 +117,10 @@ SPICE резервирует память независимо от того, п
 
 ## Политика запуска и управление состоянием ВМ
 
-[Политика запуска](../../glossary.html#vm-run-policy) определяет, как Deckhouse Platform (DP) поддерживает состояние машины. Её задаёт параметр [`.spec.runPolicy`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-runpolicy):
+[Политика запуска](../../glossary.html#vm-run-policy) определяет, как Deckhouse Platform поддерживает состояние машины. Её задаёт параметр [`.spec.runPolicy`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-runpolicy):
 
 - `AlwaysOnUnlessStoppedManually` — вариант по умолчанию. Машина всегда работает, а остановить её можно только вручную;
-- `AlwaysOn` — машина всегда работает, и даже после выключения из гостевой ОС DP запускает её снова;
+- `AlwaysOn` — машина всегда работает, и даже после выключения из гостевой ОС Deckhouse Platform запускает её снова;
 - `Manual` — состоянием машины вы управляете сами;
 - `AlwaysOff` — машина всегда выключена, и запустить её нельзя.
 

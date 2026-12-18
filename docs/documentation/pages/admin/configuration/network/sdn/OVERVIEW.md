@@ -6,11 +6,11 @@ description: |
 search: additional networks, DPDK
 ---
 
-Deckhouse Platform (DP) supports adding additional [software-defined networks](../../../../glossary.html#sdn) (SDN) to the cluster. The functions of additional software-defined networking (hereinafter referred to as [additional networks](../../../../glossary.html#additional-network)) within DP are implemented using the [`sdn`](/modules/sdn/) module.
+Deckhouse Platform supports adding additional [software-defined networks](../../../../glossary.html#sdn) (SDN) to the cluster. The functions of additional software-defined networking (hereinafter referred to as [additional networks](../../../../glossary.html#additional-network)) within Deckhouse Platform are implemented using the [`sdn`](/modules/sdn/) module.
 
-Software-defined networking in DP allow declarative management of additional network segments for application workloads (pods, virtual machines). Instead of manually configuring network interfaces on each cluster node, the administrator describes the desired network state through custom Kubernetes resources, and the [`sdn`](/modules/sdn/) module automatically configures the necessary network equipment.
+Software-defined networking in Deckhouse Platform allow declarative management of additional network segments for application workloads (pods, virtual machines). Instead of manually configuring network interfaces on each cluster node, the administrator describes the desired network state through custom Kubernetes resources, and the [`sdn`](/modules/sdn/) module automatically configures the necessary network equipment.
 
-DP supports the following features for working with software-defined networks:
+Deckhouse Platform supports the following features for working with software-defined networks:
 
 * Configuration of network interfaces on nodes. Features such as port aggregation, bridging network interfaces, and configuring VLAN interfaces are supported.
 * Additional networks for application workloads. Supports adding additional software-defined networks to the cluster: publicly available in each [project](../../../../glossary.html#project) (cluster) and available within a single namespace ([project network](../../../../glossary.html#project-network)).

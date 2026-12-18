@@ -31,7 +31,7 @@ packagerepositoryoperations.deckhouse.io             2026-02-10T14:54:41Z
 {: .nowrap-default }
 <!-- markdownlint-enable MD031 -->
 
-Если каких-то ресурсов нет, обратитесь к администратору кластера. Для Marketplace нужна Deckhouse Platform (DP) версии 1.76 или выше.
+Если каких-то ресурсов нет, обратитесь к администратору кластера. Для Marketplace нужна Deckhouse Platform версии 1.76 или выше.
 
 ## Быстрая диагностика приложения
 
@@ -74,9 +74,9 @@ Ready: True (Ready) -
 
 В этом примере `Installed: True` означает, что работает ранее установленная версия приложения, а `UpdateInstalled: False` с причиной `Pending` — что обновление ожидает выполнения, например, пока не будут готовы модули, от которых зависит приложение. Установленная версия указана [в поле `status.currentVersion.version`](../../reference/api/cr.html#application-v1alpha1-status-currentversion-version).
 
-## Просмотр логов DP
+## Просмотр логов Deckhouse Platform
 
-Если условий недостаточно для диагностики, попросите администратора кластера проверить лог DP. Лог доступен только в неймспейсе `d8-system`:
+Если условий недостаточно для диагностики, попросите администратора кластера проверить лог Deckhouse Platform. Лог доступен только в неймспейсе `d8-system`:
 
 ```bash
 d8 k -n d8-system logs svc/deckhouse-leader -c deckhouse | grep '<NAMESPACE>.<APPLICATION_NAME>'
@@ -114,14 +114,14 @@ d8 k logs -n <NAMESPACE> deployments/d8a-<APPLICATION_NAME>-<SUFFIX>
 
 | Причина | Условия | Значение и что проверить |
 |---|---|---|
-| `Pending` | `Installed`, `UpdateInstalled` | DP ждёт возможности установить версию, например, пока не будут включены модули из `requirements.modules` [пакета](../../glossary.html#marketplace-package). Попросите администратора проверить эти модули |
+| `Pending` | `Installed`, `UpdateInstalled` | Deckhouse Platform ждёт возможности установить версию, например, пока не будут включены модули из `requirements.modules` [пакета](../../glossary.html#marketplace-package). Попросите администратора проверить эти модули |
 | `RequirementsUnmet` | `Installed` | Кластер не удовлетворяет требованиям пакета. В сообщении указано невыполненное требование |
-| `DownloadFailed` | `Installed`, `UpdateInstalled`, `ConfigurationApplied`, `Managed`, `Ready` | DP не удаётся загрузить версию пакета. Попросите администратора проверить PackageRepository и доступ к репозиторию |
-| `LoadFromFilesystemFailed` | `Installed`, `UpdateInstalled`, `Ready` | DP не удаётся прочитать загруженный пакет. Обратитесь к разработчику пакета |
+| `DownloadFailed` | `Installed`, `UpdateInstalled`, `ConfigurationApplied`, `Managed`, `Ready` | Deckhouse Platform не удаётся загрузить версию пакета. Попросите администратора проверить PackageRepository и доступ к репозиторию |
+| `LoadFromFilesystemFailed` | `Installed`, `UpdateInstalled`, `Ready` | Deckhouse Platform не удаётся прочитать загруженный пакет. Обратитесь к разработчику пакета |
 | `SettingsInvalid` | `Installed`, `UpdateInstalled`, `ConfigurationApplied` | Настройки не прошли проверку. Сверьте `spec.settings` со схемой настроек в [ApplicationPackageVersion](../../reference/api/cr.html#applicationpackageversion) |
 | `HookInitializationFailed`, `HookFailed` | `Installed`, `UpdateInstalled`, `ConfigurationApplied`, `Managed`, `Ready` | Хук пакета завершился с ошибкой. Текст ошибки указан в сообщении |
-| `ManifestsApplyFailed` | `Installed`, `UpdateInstalled`, `ConfigurationApplied`, `Managed`, `Ready` | DP не удаётся применить манифесты пакета. Проверьте сообщение и события в неймспейсе |
-| `ApplyingManifests`, `SettingsChanged` | `UpdateInstalled`, `ConfigurationApplied`, `Managed`, `Ready` | Не является ошибкой. DP применяет манифесты или изменённые настройки |
+| `ManifestsApplyFailed` | `Installed`, `UpdateInstalled`, `ConfigurationApplied`, `Managed`, `Ready` | Deckhouse Platform не удаётся применить манифесты пакета. Проверьте сообщение и события в неймспейсе |
+| `ApplyingManifests`, `SettingsChanged` | `UpdateInstalled`, `ConfigurationApplied`, `Managed`, `Ready` | Не является ошибкой. Deckhouse Platform применяет манифесты или изменённые настройки |
 | `Reconciling` | `Scaled` | Идёт развёртывание рабочей нагрузки. Имя нагрузки указано в сообщении |
 | `Degraded` | `Scaled` | Рабочую нагрузку не удалось развернуть. Проверьте события и поды рабочей нагрузки с помощью команды `d8 k describe` |
 | `NoResourceReconciliation` | `Managed` | Приложение находится в [режиме обслуживания](../../glossary.html#no-resource-reconciliation) (поле `spec.maintenance`) |

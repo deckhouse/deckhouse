@@ -364,7 +364,7 @@ spec:
         memory: 128Mi
   ```
 
-- `VPA` — [Vertical Pod Autoscaler](https://github.com/kubernetes/design-proposals-archive/blob/main/autoscaling/vertical-pod-autoscaler.md) изменяет запросы в заданных пределах `min`/`max`. Начиная с версии DP 1.75, рекомендуемым режимом VPA является `InPlaceOrRecreate`: он изменяет ресурсы пода «на месте» (in-place), если это поддерживается кластером, и пересоздаёт под в противном случае (устаревший режим `Auto` всегда пересоздаёт под):
+- `VPA` — [Vertical Pod Autoscaler](https://github.com/kubernetes/design-proposals-archive/blob/main/autoscaling/vertical-pod-autoscaler.md) изменяет запросы в заданных пределах `min`/`max`. Начиная с версии Deckhouse Platform 1.75, рекомендуемым режимом VPA является `InPlaceOrRecreate`: он изменяет ресурсы пода «на месте» (in-place), если это поддерживается кластером, и пересоздаёт под в противном случае (устаревший режим `Auto` всегда пересоздаёт под):
 
   ```yaml
   apiVersion: deckhouse.io/v1alpha1
@@ -677,7 +677,7 @@ spec:
 
 ## Устройство федерации из двух кластеров с помощью кастомного ресурса IstioFederation
 
-{% alert level="warning" %}Доступно в редакциях Enterprise Edition, Ultimate, Certified Security Edition Pro, DP Certified Pro.{% endalert %}
+{% alert level="warning" %}Доступно в редакциях Enterprise Edition, Ultimate, Certified Security Edition Pro, Certified Pro.{% endalert %}
 
 {% alert level="warning" %}Федерация работает только с рабочими нагрузками в режиме сайдкаров. Подробнее — в разделе [Ограничения ambient mesh](./#ограничения-ambient-mesh).{% endalert %}
 
@@ -707,7 +707,7 @@ spec:
 
 ## Устройство мультикластера из двух кластеров с помощью ресурса IstioMulticluster
 
-{% alert level="warning" %}Доступно в редакциях Enterprise Edition, Ultimate, Certified Security Edition Pro, DP Certified Pro.{% endalert %}
+{% alert level="warning" %}Доступно в редакциях Enterprise Edition, Ultimate, Certified Security Edition Pro, Deckhouse Platform Certified Pro.{% endalert %}
 
 {% alert level="warning" %}Мультикластер работает только с рабочими нагрузками в режиме сайдкаров. Подробнее — в разделе [Ограничения ambient mesh](./#ограничения-ambient-mesh).{% endalert %}
 
@@ -821,7 +821,7 @@ d8 k -n myns label service myservice istio.io/use-waypoint=main
 ### Отключение ambient mesh
 
 {% alert level="warning" %}
-Перед отключением режима ambient удалите все ресурсы WaypointInstance. При отключенном режиме ambient контроллер waypoint не запускается и не может согласовывать или удалять ресурсы waypoint. Это приводит к появлению orphan-ресурсов, о чём Deckhouse Platform (DP) сигнализирует алертом [`D8IstioActiveWaypointsWithAmbientDisabled`](/products/kubernetes-platform/documentation/v1/reference/alerts.html#istio-d8istioactivewaypointswithambientdisabled).
+Перед отключением режима ambient удалите все ресурсы WaypointInstance. При отключенном режиме ambient контроллер waypoint не запускается и не может согласовывать или удалять ресурсы waypoint. Это приводит к появлению orphan-ресурсов, о чём Deckhouse Platform сигнализирует алертом [`D8IstioActiveWaypointsWithAmbientDisabled`](/products/kubernetes-platform/documentation/v1/reference/alerts.html#istio-d8istioactivewaypointswithambientdisabled).
 {% endalert %}
 
 Чтобы отключить режим ambient, выполните следующие шаги:
@@ -1059,7 +1059,7 @@ spec:
 
 #### Пример — отключить отправку спанов (например, у ingress)
 
-В DP при включённом модуле `ingress-nginx` модуль Istio дополнительно создаёт `Telemetry` `ingress-nginx-disable-span-reporting` в неймспейсе `d8-ingress-nginx` и выставляет `tracing.disableSpanReporting`, чтобы контроллер с `istio-proxy` не отправлял спаны в бэкенд трассировки. Другие случаи — своим объектом:
+В Deckhouse Platform при включённом модуле `ingress-nginx` модуль Istio дополнительно создаёт `Telemetry` `ingress-nginx-disable-span-reporting` в неймспейсе `d8-ingress-nginx` и выставляет `tracing.disableSpanReporting`, чтобы контроллер с `istio-proxy` не отправлял спаны в бэкенд трассировки. Другие случаи — своим объектом:
 
 ```yaml
 apiVersion: telemetry.istio.io/v1alpha1
@@ -1189,7 +1189,7 @@ UID `1337` зарезервирован Istio для сайдкар-контей
 
 ### Обновление control plane Istio
 
-* DP позволяет установить несколько версий control plane одновременно:
+* Deckhouse Platform позволяет установить несколько версий control plane одновременно:
   * Одна глобальная, обслуживает неймспейсы или поды без явного указания версии (лейбл у неймспейсов `istio-injection: enabled`). Настраивается параметром [`globalVersion`](configuration.html#parameters-globalversion).
   * Остальные — дополнительные, обслуживают неймспейсы или поды с явным указанием версии (лейбл у неймспейса или пода `istio.io/rev: v1x27`). Настраиваются параметром [`additionalVersions`](configuration.html#parameters-additionalversions). Лейбл `istio.io/rev` на поде учитывается, только если на его неймспейсе нет ни лейбла `istio-injection`, ни лейбла `istio.io/rev`.
 * Istio заявляет обратную совместимость между data plane и control plane в диапазоне двух минорных версий:
@@ -1216,7 +1216,7 @@ d8 k get pods -A -o json | jq --arg revision "v1x25" \
 
 ### Автоматическое обновление data plane Istio
 
-{% alert level="warning" %}Доступно в редакциях Enterprise Edition, Ultimate, Certified Security Edition Pro, DP Certified Pro.{% endalert %}
+{% alert level="warning" %}Доступно в редакциях Enterprise Edition, Ultimate, Certified Security Edition Pro, Certified Pro.{% endalert %}
 
 Для автоматизации обновления istio-сайдкаров установите лейбл `istio.deckhouse.io/auto-upgrade="true"` на `Namespace` либо на отдельный ресурс — `Deployment`, `DaemonSet` или `StatefulSet`.
 

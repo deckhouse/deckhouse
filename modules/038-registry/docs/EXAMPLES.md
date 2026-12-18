@@ -357,7 +357,7 @@ cluster has been using it all along and keeps doing so.
 
 ## Adding another registry
 
-A registry that is not the source of DP component images is declared as its own
+A registry that is not the source of Deckhouse Platform component images is declared as its own
 resource — [RegistryUpstream](cr.html#registryupstream) — rather than another field in the ModuleConfig. Example:
 
 ```yaml
@@ -457,7 +457,7 @@ not plan to use the cache again, see
 ## Examples for the v1 implementation
 
 Everything below applies to a cluster still running the v1 implementation
-(DP up to and including 1.77), configured through the `deckhouse` ModuleConfig.
+(Deckhouse Platform up to and including 1.77), configured through the `deckhouse` ModuleConfig.
 See [how the migration works](faq.html#how-does-the-migration-to-the-registry-module-work).
 
 ### Switching to the `Unmanaged` Mode
@@ -465,7 +465,7 @@ See [how the migration works](faq.html#how-does-the-migration-to-the-registry-mo
 To switch an already running cluster to `Unmanaged` mode, follow these steps:
 
 {% alert level="danger" %}
-Changing the registry in `Unmanaged` mode will result in a full restart of all DP components.
+Changing the registry in `Unmanaged` mode will result in a full restart of all Deckhouse Platform components.
 {% endalert %}
 
 1. Make sure the `registry` module is enabled and running. To do this, execute the following command:

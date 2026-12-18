@@ -248,13 +248,13 @@ The following is the sequence of steps to enable the `helloworld` in a cluster m
 
    After a while, the module objects will be available in the cluster.
 
-   If you run into errors while starting the module, check the DP log:
+   If you run into errors while starting the module, check the Deckhouse Platform log:
 
    ```shell
    d8 k -n d8-system logs deploy/deckhouse -f | jq -rc '.msg'
    ```
 
-  or check the status of the DP queue:
+  or check the status of the Deckhouse Platform queue:
 
    ```shell
    d8 system queue list

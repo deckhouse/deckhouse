@@ -8,7 +8,7 @@ extractedLinksOnlyMax: 0
 extractedLinksMax: 0
 ---
 
-В данном подразделе описывается архитектура модулей, входящих в подсистему Kubernetes & Scheduling платформы Deckhouse Platform (DP).
+В данном подразделе описывается архитектура модулей, входящих в подсистему Kubernetes & Scheduling платформы Deckhouse Platform.
 
 В подсистему Kubernetes & Scheduling входят следующие модули:
 

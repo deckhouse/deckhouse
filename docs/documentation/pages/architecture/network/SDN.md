@@ -5,7 +5,7 @@ search: sdn, software-defined networking, cni
 description: Architecture of the sdn module in Deckhouse Platform.
 ---
 
-The [`sdn`](/modules/sdn/) module provides software-defined networking ([SDN](../../glossary.html#sdn)) functions in Deckhouse Platform (DP):
+The [`sdn`](/modules/sdn/) module provides software-defined networking ([SDN](../../glossary.html#sdn)) functions in Deckhouse Platform:
 
 - Configuring network interfaces on nodes.
 - [Additional networks](../../glossary.html#additional-network) for pods and virtual machines.
@@ -38,7 +38,7 @@ The following simplifications are made in the diagram:
 * Pods may run multiple replicas. However, each pod is shown as a single replica in the diagram.
 {% endalert %}
 
-The Level 2 C4 architecture of the [`sdn`](/modules/sdn/) module and its interactions with other components of DP are shown in the following diagram:
+The Level 2 C4 architecture of the [`sdn`](/modules/sdn/) module and its interactions with other components of Deckhouse Platform are shown in the following diagram:
 
 ![Sdn module architecture](../../images/architecture/network/c4-l2-sdn.svg)
 
@@ -46,7 +46,7 @@ The Level 2 C4 architecture of the [`sdn`](/modules/sdn/) module and its interac
 
 The module consists of the following components:
 
-1. **Controller** (Deployment): the controller manages software-defined networks in DP, performing the following actions:
+1. **Controller** (Deployment): the controller manages software-defined networks in Deckhouse Platform, performing the following actions:
 
    * Manages custom resources of the `network.deckhouse.io` API group.
    * Validates custom resources of the `network.deckhouse.io` API group using the [Validating Admission Controllers](https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/) mechanism.
@@ -60,7 +60,7 @@ The module consists of the following components:
    * Configures node network interfaces (port bonding, bridging, VLAN interface configuration).
    * Brings up additional, underlay, and system networks.
    * Implements a CNI server that the d8-sdn component connects to over a Unix socket.
-   * Implements a Dynamic Resource Allocation (DRA) driver for the `network.deckhouse.io` API group, registering itself as a DRA plugin with kubelet, for passing physical and virtual network devices through to a pod. This functionality is available in the DP Ultimate/EE [edition](../../glossary.html#edition).
+   * Implements a Dynamic Resource Allocation (DRA) driver for the `network.deckhouse.io` API group, registering itself as a DRA plugin with kubelet, for passing physical and virtual network devices through to a pod. This functionality is available in the Deckhouse Platform Ultimate/EE [edition](../../glossary.html#edition).
 
    The agent translates cluster node and pod configurations into low-level network interface and eBPF program settings that actually process traffic.
 

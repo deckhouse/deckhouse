@@ -19,7 +19,7 @@ description: Архитектура модуля cloud-provider-azure в Deckhou
 * Поды могут быть запущены в нескольких репликах, однако на схеме все поды изображены в одной реплике.
 {% endalert %}
 
-Архитектура модуля [`cloud-provider-azure`](/modules/cloud-provider-azure/) на уровне 2 модели C4 и его взаимодействия с другими компонентами Deckhouse Platform (DP) изображены на следующей диаграмме:
+Архитектура модуля [`cloud-provider-azure`](/modules/cloud-provider-azure/) на уровне 2 модели C4 и его взаимодействия с другими компонентами Deckhouse Platform изображены на следующей диаграмме:
 
 ![Архитектура модуля cloud-provider-azure](../../../images/architecture/cluster-and-infrastructure/c4-l2-cloud-provider-azure.ru.svg)
 
@@ -50,7 +50,7 @@ description: Архитектура модуля cloud-provider-azure в Deckhou
    * **cloud-data-discoverer** — основной контейнер;
    * **kube-rbac-proxy** — сайдкар-контейнер с авторизующим прокси на основе Kubernetes RBAC для организации защищенного доступа к метрикам контейнера cloud-data-discoverer.
 
-1. **[CSI-драйвер](../../../glossary.html#csi-driver) (azure)** — реализация CSI-драйвера для Microsoft Azure. С типовой архитектурой CSI-драйвера, используемого в модулях `cloud-provider-*` DP, можно ознакомиться в [соответствующем разделе документации](../../storage/csi-drivers/csi-driver.html).
+1. **[CSI-драйвер](../../../glossary.html#csi-driver) (azure)** — реализация CSI-драйвера для Microsoft Azure. С типовой архитектурой CSI-драйвера, используемого в модулях `cloud-provider-*` Deckhouse Platform, можно ознакомиться в [соответствующем разделе документации](../../storage/csi-drivers/csi-driver.html).
 
 ## Взаимодействия модуля
 

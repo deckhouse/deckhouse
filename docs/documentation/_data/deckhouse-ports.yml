@@ -546,27 +546,27 @@ groups:
     protocol: UDP
     description:
       en: |
-        Used by the `cni-cilium` module for VXLAN encapsulation of inter-pod traffic in multiple nested virtualization — when DP with the `virtualization` module enabled is deployed inside virtual machines that are also created in DP with the `virtualization` module enabled
+        Used by the `cni-cilium` module for VXLAN encapsulation of inter-pod traffic in multiple nested virtualization — when Deckhouse Platform with the `virtualization` module enabled is deployed inside virtual machines that are also created in Deckhouse Platform with the `virtualization` module enabled
       ru: |
-        Используется модулем `cni-cilium` для VXLAN-инкапсуляции трафика между подами при множественной вложенной виртуализации — когда DP с включенным модулем `virtualization` развернут внутри виртуальных машин, также созданных в DP с включенным модулем `virtualization`
+        Используется модулем `cni-cilium` для VXLAN-инкапсуляции трафика между подами при множественной вложенной виртуализации — когда Deckhouse Platform с включенным модулем `virtualization` развернут внутри виртуальных машин, также созданных в Deckhouse Platform с включенным модулем `virtualization`
   - ports: "4298"
     protocol: UDP
     description:
       en: |
-        Used by the `cni-cilium` module for VXLAN encapsulation of traffic between pods if the cluster was deployed on DP version starting from **1.71** (for clusters deployed on DP versions up to **1.71**, see the note for ports `4299/UDP`, `8469/UDP`, and `8472/UDP`)
+        Used by the `cni-cilium` module for VXLAN encapsulation of traffic between pods if the cluster was deployed on Deckhouse Platform version starting from **1.71** (for clusters deployed on Deckhouse Platform versions up to **1.71**, see the note for ports `4299/UDP`, `8469/UDP`, and `8472/UDP`)
       ru: |
-        Используется модулем `cni-cilium` для VXLAN-инкапсуляции трафика между подами, если кластер был развернут на DP, начиная с версии **1.71** (для кластеров, развернутых на DP до версии **1.71**, см. примечание для портов `4299/UDP`, `8469/UDP` и `8472/UDP`)
+        Используется модулем `cni-cilium` для VXLAN-инкапсуляции трафика между подами, если кластер был развернут на Deckhouse Platform, начиная с версии **1.71** (для кластеров, развернутых на Deckhouse Platform до версии **1.71**, см. примечание для портов `4299/UDP`, `8469/UDP` и `8472/UDP`)
   - ports: "4299"
     protocol: UDP
     description:
       en: |
-        **For clusters deployed on DP versions 1.64–1.70.** Used by the `cni-cilium` module for VXLAN encapsulation of traffic between pods. Updating DP to newer versions will not change the port used unless the `virtualization` module is enabled.
+        **For clusters deployed on Deckhouse Platform versions 1.64–1.70.** Used by the `cni-cilium` module for VXLAN encapsulation of traffic between pods. Updating Deckhouse Platform to newer versions will not change the port used unless the `virtualization` module is enabled.
 
-        **Note** that in such clusters, enabling the `virtualization` module on DP up to version 1.70 changes the port to `4298/UDP`
+        **Note** that in such clusters, enabling the `virtualization` module on Deckhouse Platform up to version 1.70 changes the port to `4298/UDP`
       ru: |
-        **Для кластеров, развернутых на DP версий 1.64–1.70.** Используется модулем `cni-cilium` для VXLAN-инкапсуляции трафика между подами. Обновление DP до более новых версий не изменит занимаемый порт, если не включается модуль `virtualization`.
+        **Для кластеров, развернутых на Deckhouse Platform версий 1.64–1.70.** Используется модулем `cni-cilium` для VXLAN-инкапсуляции трафика между подами. Обновление Deckhouse Platform до более новых версий не изменит занимаемый порт, если не включается модуль `virtualization`.
 
-        **Обратите внимание,** что в таких кластерах включение модуля `virtualization` на DP до версии 1.70 меняет порт на `4298/UDP`
+        **Обратите внимание,** что в таких кластерах включение модуля `virtualization` на Deckhouse Platform до версии 1.70 меняет порт на `4298/UDP`
   - ports: "5001"
     protocol: TCP
     description:
@@ -581,24 +581,24 @@ groups:
     protocol: UDP
     description:
       en: |
-        **For clusters deployed on DP version 1.63 and below with the `virtualization` module enabled prior to DP version 1.63.** Used by the `cni-cilium` module for VXLAN encapsulation of traffic between pods. Updating DP to newer versions will not change the occupied port
+        **For clusters deployed on Deckhouse Platform version 1.63 and below with the `virtualization` module enabled prior to Deckhouse Platform version 1.63.** Used by the `cni-cilium` module for VXLAN encapsulation of traffic between pods. Updating Deckhouse Platform to newer versions will not change the occupied port
       ru: |
-        **Для кластеров, развернутых на DP версии 1.63 и ниже с модулем `virtualization`, включенным до DP версии 1.63.** Используется модулем `cni-cilium` для VXLAN-инкапсуляции трафика между подами. Обновление DP до более новых версий не изменит занимаемый порт
+        **Для кластеров, развернутых на Deckhouse Platform версии 1.63 и ниже с модулем `virtualization`, включенным до Deckhouse Platform версии 1.63.** Используется модулем `cni-cilium` для VXLAN-инкапсуляции трафика между подами. Обновление Deckhouse Platform до более новых версий не изменит занимаемый порт
   - ports: "8472"
     protocol: UDP
     description:
       en: |
-        **For clusters deployed on DP version 1.63 and below.** Used by the `cni-cilium` module for VXLAN encapsulation of traffic between pods. Updating DP to newer versions will not change the occupied port if the `virtualization` module is not enabled.
+        **For clusters deployed on Deckhouse Platform version 1.63 and below.** Used by the `cni-cilium` module for VXLAN encapsulation of traffic between pods. Updating Deckhouse Platform to newer versions will not change the occupied port if the `virtualization` module is not enabled.
 
-        **Note** that in such clusters, enabling the `virtualization` module on DP before version 1.70 changes the port:
-        - Enabling the `virtualization` module on DP version 1.63 and below will change it to `8469/UDP` and will not change with subsequent DP updates
-        - Enabling the `virtualization` module on DP starting from version 1.64 will change it to `4298/UDP` and will not change with subsequent DP updates
+        **Note** that in such clusters, enabling the `virtualization` module on Deckhouse Platform before version 1.70 changes the port:
+        - Enabling the `virtualization` module on Deckhouse Platform version 1.63 and below will change it to `8469/UDP` and will not change with subsequent Deckhouse Platform updates
+        - Enabling the `virtualization` module on Deckhouse Platform starting from version 1.64 will change it to `4298/UDP` and will not change with subsequent Deckhouse Platform updates
       ru: |
-        **Для кластеров, развернутых на DP версии 1.63 и ниже.** Используется модулем `cni-cilium` для VXLAN-инкапсуляции трафика между подами. Обновление DP до более новых версий не изменит занимаемый порт, если не включается модуль `virtualization`.
+        **Для кластеров, развернутых на Deckhouse Platform версии 1.63 и ниже.** Используется модулем `cni-cilium` для VXLAN-инкапсуляции трафика между подами. Обновление Deckhouse Platform до более новых версий не изменит занимаемый порт, если не включается модуль `virtualization`.
 
-        **Обратите внимание,** что в таких кластерах включение модуля `virtualization` на DP до версии 1.70 меняет порт:
-        - включение модуля `virtualization` на DP версии 1.63 и ниже изменит его на `8469/UDP` и не изменит при последующих обновлениях DP
-        - включение модуля `virtualization` на DP, начиная с версии 1.64, изменит его на `4298/UDP` и не изменит при последующих обновлениях DP
+        **Обратите внимание,** что в таких кластерах включение модуля `virtualization` на Deckhouse Platform до версии 1.70 меняет порт:
+        - включение модуля `virtualization` на Deckhouse Platform версии 1.63 и ниже изменит его на `8469/UDP` и не изменит при последующих обновлениях Deckhouse Platform
+        - включение модуля `virtualization` на Deckhouse Platform, начиная с версии 1.64, изменит его на `4298/UDP` и не изменит при последующих обновлениях Deckhouse Platform
   - ports: "8500"
     protocol: TCP/UDP
     description:

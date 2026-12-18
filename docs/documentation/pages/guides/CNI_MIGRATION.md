@@ -5,10 +5,10 @@ description: Guide on switching (migrating) CNI in a Deckhouse Platform cluster.
 lang: en
 ---
 
-This document describes the procedure for changing the network plugin (CNI) in a Deckhouse Platform (DP) cluster. The tool used in DP allows performing the automated migration (e.g., from Flannel to Cilium) with minimal application downtime and without a full restart of the cluster nodes.
+This document describes the procedure for changing the network plugin (CNI) in a Deckhouse Platform cluster. The tool used in Deckhouse Platform allows performing the automated migration (e.g., from Flannel to Cilium) with minimal application downtime and without a full restart of the cluster nodes.
 
 {% alert level="danger" %}
-* This guide is applicable for DP version 1.76 and above. For DP version 1.75 and earlier, use the [Switching CNI from Flannel or Simple bridge to Cilium](../admin/configuration/network/internal/flannel-simple-to-cilium.html) guide.
+* This guide is applicable for Deckhouse Platform version 1.76 and above. For Deckhouse Platform version 1.75 and earlier, use the [Switching CNI from Flannel or Simple bridge to Cilium](../admin/configuration/network/internal/flannel-simple-to-cilium.html) guide.
 * The tool is not intended for switching to any (third-party) CNI.
 * During the migration process, the target CNI module (`ModuleConfig.spec.enabled: true`) will be automatically enabled, which must be pre-configured by the cluster administrator.
 {% endalert %}
@@ -43,7 +43,7 @@ To start the process, execute the `switch` command, specifying the target CNI (e
 d8 network cni-migration switch --to-cni cilium
 ```
 
-This command will create the necessary resource in the cluster and start the migration controller. DP will automatically deploy the necessary components: Manager and Agents in the `d8-system` namespace.
+This command will create the necessary resource in the cluster and start the migration controller. Deckhouse Platform will automatically deploy the necessary components: Manager and Agents in the `d8-system` namespace.
 
 ### Monitoring progress
 
@@ -63,7 +63,7 @@ Main phases of the process:
 
 1. **Preparing**: Validating the request and waiting for the environment to be ready (e.g., webhooks disabled).
 1. **WaitingForAgents**: Waiting for migration agents to start on all nodes.
-1. **EnablingTargetCNI**: Enabling the target CNI module in the DP configuration.
+1. **EnablingTargetCNI**: Enabling the target CNI module in the Deckhouse Platform configuration.
 1. **DisablingCurrentCNI**: Disabling the current CNI module.
 1. **CleaningNodes**: Agents clean up the network settings of the current CNI on the nodes.
 1. **WaitingTargetCNI**: Waiting for the new CNI pods (DaemonSet) to be ready.
@@ -141,7 +141,7 @@ After successful completion (the `CNIMigration` status shows condition `Type: Su
 d8 k delete cnimigration migration-to-cilium
 ```
 
-This action signals DP to remove all previously created resources in the cluster.
+This action signals Deckhouse Platform to remove all previously created resources in the cluster.
 
 ## Troubleshooting
 

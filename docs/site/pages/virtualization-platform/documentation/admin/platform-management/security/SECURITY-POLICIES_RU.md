@@ -5,14 +5,14 @@ description: "Настройка политик безопасности в Deck
 lang: ru
 ---
 
-Deckhouse Platform (DP) позволяет управлять безопасностью приложений в кластере с помощью набора политик,
-соответствующих модели [Kubernetes Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/) и дополнительно расширяемых через встроенные механизмы DP.
+Deckhouse Platform позволяет управлять безопасностью приложений в кластере с помощью набора политик,
+соответствующих модели [Kubernetes Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/) и дополнительно расширяемых через встроенные механизмы Deckhouse Platform.
 
-Для реализации политик безопасности в DP используется [Gatekeeper](https://open-policy-agent.github.io/gatekeeper/website/docs/).
+Для реализации политик безопасности в Deckhouse Platform используется [Gatekeeper](https://open-policy-agent.github.io/gatekeeper/website/docs/).
 
 ## Применение Pod Security Standards
 
-В DP поддерживаются три уровня политики безопасности:
+В Deckhouse Platform поддерживаются три уровня политики безопасности:
 
 - `privileged` — неограничивающая политика с максимально широким уровнем разрешений;
 - `baseline` — минимально ограничивающая политика,
@@ -26,13 +26,13 @@ Deckhouse Platform (DP) позволяет управлять безопасно
 Она применяется к несистемным неймспейсам без лейбла `security.deckhouse.io/pod-policy`.
 
 {% alert level="warning" %}
-В версиях DP до v1.78 политика `privileged` применялась по умолчанию в кластерах, установленных с версией DP ниже v1.55,
+В версиях Deckhouse Platform до v1.78 политика `privileged` применялась по умолчанию в кластерах, установленных с версией Deckhouse Platform ниже v1.55,
 или если версию установки не удалось определить.
-Начиная с DP v1.78 политика по умолчанию — `baseline` независимо от версии установки кластера.
+Начиная с Deckhouse Platform v1.78 политика по умолчанию — `baseline` независимо от версии установки кластера.
 
 Если [параметр `enforcementAction`](/modules/admission-policy-engine/configuration.html#parameters-podsecuritystandards-enforcementaction) имеет значение `Deny`,
 поды, не соответствующие политике `baseline`, отклоняются при пересоздании.
-Обновление таких кластеров до DP v1.78 блокируется, пока политика по умолчанию не задана явно.
+Обновление таких кластеров до Deckhouse Platform v1.78 блокируется, пока политика по умолчанию не задана явно.
 
 Если модуль `admission-policy-engine` выключен, обновление не блокируется.
 После включения модуля применяется политика `baseline`.
@@ -62,7 +62,7 @@ Deckhouse Platform (DP) позволяет управлять безопасно
 - `warn` — работает как `dryrun`, но дополнительно выводит предупреждение с указанием причины,
   по которой бы произошёл запрет действия в режиме `deny`.
 
-По умолчанию политики Pod Security Standards в DP применяются в режиме `deny`.
+По умолчанию политики Pod Security Standards в Deckhouse Platform применяются в режиме `deny`.
 В этом режиме поды приложений, не удовлетворяющие политикам, не могут быть запущены в кластере.
 
 Как и в случае с назначением политик, режим их применения можно задать:
@@ -200,10 +200,10 @@ spec:
 
 ## Операционные политики
 
-DP предоставляет механизм создания операционных политик с помощью [OperationPolicy](/modules/admission-policy-engine/cr.html#operationpolicy).
+Deckhouse Platform предоставляет механизм создания операционных политик с помощью [OperationPolicy](/modules/admission-policy-engine/cr.html#operationpolicy).
 В операционных политиках задаются требования к объектам в кластере. Допустимые хранилища образов, требуемые ресурсы, наличие проб и т. д.
 
-Команда разработки DP рекомендует установить следующую политику с минимально необходимым набором требований:
+Команда разработки Deckhouse Platform рекомендует установить следующую политику с минимально необходимым набором требований:
 
 ```yaml
 apiVersion: deckhouse.io/v1alpha1
@@ -487,12 +487,12 @@ Gatekeeper предоставляет расширенные возможнос�
 ## Проверка подписи образов
 
 {% alert level="warning" %}
-Доступно в следующих редакциях DP: SE+, EE, Ultimate, Certified Core, Certified Pro.
+Доступно в следующих редакциях Deckhouse Platform: SE+, Ultimate/EE, Ultimate, Certified Core, Certified Pro.
 
 Поддерживается Cosign не выше v2. Версии v3 и выше не поддерживаются.
 {% endalert %}
 
-DP поддерживает проверку подписей образов контейнеров с помощью инструмента [Cosign](https://docs.sigstore.dev/cosign/key_management/signing_with_self-managed_keys/).  
+Deckhouse Platform поддерживает проверку подписей образов контейнеров с помощью инструмента [Cosign](https://docs.sigstore.dev/cosign/key_management/signing_with_self-managed_keys/).  
 Проверка подписи образов контейнеров позволяет убедиться в их целостности (что образ не был изменен после его создания) и подлинности (что образ был создан доверенным источником). Включить проверку подписи образов контейнеров в кластере можно с помощью параметра [policies.verifyImageSignatures](/modules/admission-policy-engine/cr.html#securitypolicy-v1alpha1-spec-policies-verifyimagesignatures) SecurityPolicy.  
 
 При подписании образа в хранилище образов контейнеров создается специальный тег, который содержит подпись образа.  
@@ -525,7 +525,7 @@ DP поддерживает проверку подписей образов к�
    Здесь:
    - `<REGISTRY_IMAGE_PATH>` — путь к образу, который нужно указать при запуске, например, `registry.private.ru/labs/application/image:latest`.
 
-Чтобы включить проверку подписи образов контейнеров в кластере DP:
+Чтобы включить проверку подписи образов контейнеров в кластере Deckhouse Platform:
 
 1. Используйте [параметр `policies.verifyImageSignatures`](/modules/admission-policy-engine/cr.html#securitypolicy-v1alpha1-spec-policies-verifyimagesignatures) SecurityPolicy, указав сгенерированный публичный ключ.
 
@@ -616,7 +616,7 @@ DP поддерживает проверку подписей образов к�
 ## Использование альтернатив для управления политиками безопасности
 
 Если вместо встроенного механизма управления политиками безопасности
-в кластере DP используется альтернативное решение (например, [Kyverno](https://kyverno.io/docs/introduction/)),
+в кластере Deckhouse Platform используется альтернативное решение (например, [Kyverno](https://kyverno.io/docs/introduction/)),
 настройте исключения для следующих неймспейсов:
 
 - `kube-system`;

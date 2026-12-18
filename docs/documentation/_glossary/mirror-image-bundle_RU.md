@@ -6,4 +6,4 @@ lang: ru
 
 Архив скачивается из публичного хранилища Deckhouse Platform с [лицензионным ключом](glossary.html#license-key), обычно на [bastion-хосте](glossary.html#bastion-host), и переносится в контур любым разрешённым способом, например на съёмном носителе. По его размеру после `d8 mirror push` оценивают объём диска приватного хранилища.
 
-Подробнее в разделе [«Установка DP в закрытом окружении»](guides/private-environment.html).
+Подробнее в разделе [«Установка Deckhouse Platform в закрытом окружении»](guides/private-environment.html).

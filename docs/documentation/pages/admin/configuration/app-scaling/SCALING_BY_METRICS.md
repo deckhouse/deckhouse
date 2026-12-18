@@ -18,7 +18,7 @@ Scaling can be based on both standard and custom monitoring metrics. For example
 
 ### Configuration
 
-To simplify metric-based scaling configuration, DP offers special resources (`Cluster*Metric` and `*Metric`). You can also configure scaling [based on custom metric calculation rules](#configuring-metrics-using-observability-module-resources).
+To simplify metric-based scaling configuration, Deckhouse Platform offers special resources (`Cluster*Metric` and `*Metric`). You can also configure scaling [based on custom metric calculation rules](#configuring-metrics-using-observability-module-resources).
 
 To configure scaling based on metrics, follow these steps:
 

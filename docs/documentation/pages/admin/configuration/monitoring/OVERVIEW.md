@@ -15,8 +15,8 @@ relatedLinks:
   - url: /modules/prometheus/
 ---
 
-Deckhouse Platform (DP) provides a Kubernetes monitoring solution based on **Prometheus** and **Grafana**.
-DP automatically configures metrics collection in the cluster from nodes, pods, and key cluster components (etcd, kube-apiserver, CoreDNS), which enables preset [dashboards](../../../glossary.html#dashboard) for analyzing CPU, memory, disk, and network usage.
+Deckhouse Platform provides a Kubernetes monitoring solution based on **Prometheus** and **Grafana**.
+Deckhouse Platform automatically configures metrics collection in the cluster from nodes, pods, and key cluster components (etcd, kube-apiserver, CoreDNS), which enables preset [dashboards](../../../glossary.html#dashboard) for analyzing CPU, memory, disk, and network usage.
 
 Cluster monitoring is enabled by default in the `Default` and `Managed` [module bundles](../#module-bundles).
 
@@ -24,7 +24,7 @@ All components, including Prometheus and Alertmanager, operate in a fault-tolera
 
 The principles of Prometheus operation is covered in [Configuring a system for collecting and storing metrics](./prometheus.html).
 
-Several types of monitoring are implemented in DP:
+Several types of monitoring are implemented in Deckhouse Platform:
 
 - [Hardware resource monitoring](#hardware-resource-monitoring)
 - [Kubernetes monitoring](#kubernetes-monitoring)
@@ -34,7 +34,7 @@ Several types of monitoring are implemented in DP:
 - [Extended monitoring](#extended-monitoring-mode)
 - [Cluster SLA monitoring](#cluster-sla-monitoring)
 
-DP includes an [alerting system](#alerts) that supports sending event notifications, including to [external systems](#sending-alerts-to-external-systems).
+Deckhouse Platform includes an [alerting system](#alerts) that supports sending event notifications, including to [external systems](#sending-alerts-to-external-systems).
 
 ## Hardware resource monitoring
 
@@ -77,7 +77,7 @@ The module is enabled by default in the `Default` and `Managed` [module bundles]
 
 ### Disabling collection of detailed statistics from Ingress resources
 
-By default, DP collects detailed statistics from all Ingress resources in the cluster, which generates a high load on the monitoring system.
+By default, Deckhouse Platform collects detailed statistics from all Ingress resources in the cluster, which generates a high load on the monitoring system.
 
 To disable statistics collection, add the label `ingress.deckhouse.io/discard-metrics: "true"` to the corresponding namespace or Ingress resource.
 
@@ -104,11 +104,11 @@ Control plane monitoring is provided by the [`control-plane-manager`](/modules/c
 
 ## Cluster monitoring
 
-DP securely collects monitoring metrics and configures rules.
+Deckhouse Platform securely collects monitoring metrics and configures rules.
 
-DP monitoring capabilities:
+Deckhouse Platform monitoring capabilities:
 
-- Monitoring current container runtime version (containerd) on the node and its compliance with versions allowed for use in DP.
+- Monitoring current container runtime version (containerd) on the node and its compliance with versions allowed for use in Deckhouse Platform.
 - Monitoring cluster monitoring subsystem health ("Dead man's switch").
 - Monitoring available file descriptors, sockets, free space, and inodes.
 - Monitoring cluster node state (NotReady, drain, cordon).
@@ -121,7 +121,7 @@ DP monitoring capabilities:
 
 ## Extended monitoring mode
 
-DP supports an [extended monitoring](../../../glossary.html#extended-monitoring) mode via the [`extended-monitoring`](/modules/extended-monitoring/) module, allowing you to configure:
+Deckhouse Platform supports an [extended monitoring](../../../glossary.html#extended-monitoring) mode via the [`extended-monitoring`](/modules/extended-monitoring/) module, allowing you to configure:
 
 - Monitoring secrets in the cluster (Secret objects) and TLS certificate expiration in them.
 - Collecting Kubernetes cluster events as metrics.
@@ -138,13 +138,13 @@ The module can send alerts based on the following metrics:
 
 ## Alerts
 
-Monitoring in DP includes event notifications. The standard delivery includes a set of basic warnings covering cluster state and its components. There is also the ability to add custom alerts.
+Monitoring in Deckhouse Platform includes event notifications. The standard delivery includes a set of basic warnings covering cluster state and its components. There is also the ability to add custom alerts.
 
-For the list of all available alerts in the DP monitoring system, refer to the [corresponding documentation page](../../../reference/alerts.html).
+For the list of all available alerts in the Deckhouse Platform monitoring system, refer to the [corresponding documentation page](../../../reference/alerts.html).
 
 ### Sending alerts to external systems
 
-DP supports sending alerts using Alertmanager:
+Deckhouse Platform supports sending alerts using Alertmanager:
 
 - Via SMTP protocol
 - To PagerDuty
@@ -153,11 +153,11 @@ DP supports sending alerts using Alertmanager:
 - Via Webhook
 - Through any other channels supported in Alertmanager
 
-Examples of DP monitoring integration with external systems are available in [Configuring integrations](alerts-integrations.html).
+Examples of Deckhouse Platform monitoring integration with external systems are available in [Configuring integrations](alerts-integrations.html).
 
 ## Cluster SLA monitoring
 
-Availability assessment in DP is performed by the [`upmeter`](/modules/upmeter/) module.
+Availability assessment in Deckhouse Platform is performed by the [`upmeter`](/modules/upmeter/) module.
 
 Composition of the `upmeter` module:
 

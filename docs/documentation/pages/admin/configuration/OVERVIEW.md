@@ -82,7 +82,7 @@ Changes are applied automatically once the resource configuration is saved.
 ### Modifying cluster configuration
 
 {% alert level="warning" %}
-To apply changes related to node configuration, you must run the `dhctl converge` command using the DP [installer](../../glossary.html#installer).  
+To apply changes related to node configuration, you must run the `dhctl converge` command using the Deckhouse Platform [installer](../../glossary.html#installer).  
 This command synchronizes the actual node state with the specified configuration.
 {% endalert %}
 
@@ -94,7 +94,7 @@ To modify these parameters, run the following command:
 d8 system edit cluster-configuration
 ```
 
-After saving the changes, DP will automatically reconcile the cluster state with the new configuration.
+After saving the changes, Deckhouse Platform will automatically reconcile the cluster state with the new configuration.
 Depending on the cluster size, this process may take some time.
 
 #### Modifying protected parameters
@@ -126,7 +126,7 @@ Even with the protection mechanism bypassed, there is **no guarantee** that the 
 
 ##### Modifying protected parameters using dhctl
 
-Use the `dhctl` tool from the DP installer container with the `--yes-i-am-sane-and-i-understand-what-i-am-doing` flag.
+Use the `dhctl` tool from the Deckhouse Platform installer container with the `--yes-i-am-sane-and-i-understand-what-i-am-doing` flag.
 
 It will automatically:
 
@@ -136,14 +136,14 @@ It will automatically:
 
  To change protected settings using `dhctl`, follow these steps:
 
-1. Get the current DP version and [edition](../../glossary.html#edition) from your cluster. To do this, run the DP installer container of the appropriate edition and version **on your local machine**:
+1. Get the current Deckhouse Platform version and [edition](../../glossary.html#edition) from your cluster. To do this, run the Deckhouse Platform installer container of the appropriate edition and version **on your local machine**:
 
    ```shell
    DH_VERSION=$(d8 k -n d8-system get deployment deckhouse -o jsonpath='{.metadata.annotations.core\.deckhouse\.io\/version}')
    DH_EDITION=$(d8 k -n d8-system get deployment deckhouse -o jsonpath='{.metadata.annotations.core\.deckhouse\.io\/edition}' | tr '[:upper:]' '[:lower:]')
    ```
 
-1. Run the DP installer container (adjust the registry address if needed):
+1. Run the Deckhouse Platform installer container (adjust the registry address if needed):
 
    ```shell
    docker run --pull=always -it [<MOUNT_OPTIONS>] \
@@ -220,7 +220,7 @@ If you forget to remove the `deckhouse.io/allow-unsafe` annotation, this protect
 
 ### Viewing current configuration
 
-DP is managed through global settings, module configurations, and various custom resources.
+Deckhouse Platform is managed through global settings, module configurations, and various custom resources.
 
 1. To view global settings, run:
 
@@ -338,7 +338,7 @@ Modules from sources are not included in this table.
 Deckhouse Platform with the `Minimal` module set and no basic modules included will only be able to operate in an already deployed cluster.
 {% endalert %}
 
-To install DP with the `Minimal` module set, enable at least the following modules by specifying them in the [installer](../../glossary.html#installer) configuration file:
+To install Deckhouse Platform with the `Minimal` module set, enable at least the following modules by specifying them in the [installer](../../glossary.html#installer) configuration file:
 
 * [cloud provider](../../glossary.html#cloud-provider) module (for example, [`cloud-provider-aws`](/modules/cloud-provider-aws/) for AWS), in a case of deploying a [cloud cluster](../../glossary.html#cloud-cluster);
 * [`cni-cilium`](/modules/cni-cilium/) or another CNI control module (if necessary);

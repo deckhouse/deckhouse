@@ -6,17 +6,17 @@ description: "Helm templates of an Application package: template values, object 
 
 {% raw %}
 
-The `templates/` directory of the package contains Helm templates. Deckhouse Platform (DP) renders them and applies the result with Nelm, so the templates can use [Nelm annotations](nelm-annotations.html) to control the deployment order, resource lifecycle, and readiness tracking. This page describes the data DP passes to the templates and the rules the templates must follow.
+The `templates/` directory of the package contains Helm templates. Deckhouse Platform renders them and applies the result with Nelm, so the templates can use [Nelm annotations](nelm-annotations.html) to control the deployment order, resource lifecycle, and readiness tracking. This page describes the data Deckhouse Platform passes to the templates and the rules the templates must follow.
 
 ## Template values
 
-DP renders the templates with three value roots:
+Deckhouse Platform renders the templates with three value roots:
 
 | Root | Contents |
 |---|---|
-| `.Values` | Application values: settings with default values, internal values, and values set by hooks (for details, refer to ["How DP builds values"](settings.html#how-dp-builds-values)). The values are not nested under the package name: a setting is available as `.Values.<SETTING_NAME>` |
+| `.Values` | Application values: settings with default values, internal values, and values set by hooks (for details, refer to ["How Deckhouse Platform builds values"](settings.html#how-deckhouse-platform-builds-values)). The values are not nested under the package name: a setting is available as `.Values.<SETTING_NAME>` |
 | `.Application` | Instance and package parameters |
-| `.Platform` | DP global parameters (read-only) |
+| `.Platform` | Deckhouse Platform global parameters (read-only) |
 
 ### Root .Application
 
@@ -34,7 +34,7 @@ The `.Application` root contains instance and package parameters.
 
 ### Root .Platform
 
-`.Platform` contains the DP global parameters. The following parameters are useful in application templates:
+`.Platform` contains the Deckhouse Platform global parameters. The following parameters are useful in application templates:
 
 | Path | Description |
 |---|---|
@@ -44,8 +44,8 @@ The `.Application` root contains instance and package parameters.
 | `.Platform.applications.https.certManager.clusterIssuerName` | The ClusterIssuer of the [`cert-manager`](/modules/cert-manager/) module for application certificates. Default: `letsencrypt` |
 | `.Platform.discovery.clusterDomain` | Cluster domain, for example, `cluster.local` |
 | `.Platform.discovery.kubernetesVersion` | Kubernetes version of the cluster |
-| `.Platform.deckhouseVersion` | DP version |
-| `.Platform.deckhouseEdition` | DP edition |
+| `.Platform.deckhouseVersion` | Deckhouse Platform version |
+| `.Platform.deckhouseEdition` | Deckhouse Platform edition |
 
 The administrator configures the `.Platform.applications` parameters for all applications of the cluster in the [`applications`](../../reference/api/global.html#parameters-applications) section of the global settings.
 
@@ -64,7 +64,7 @@ The prefix serves the following purposes:
 
 - Several instances of the package can be installed into the same namespace without name conflicts.
 - The `d8a-` prefix is reserved for applications: the `d8a-prefix.deckhouse.io` admission policy forbids users to create, change, and delete objects whose names start with `d8a-`. Deleting Pods and changing Secrets with the `packages.deckhouse.io/initial-secret` label are allowed (for details, refer to ["Credentials in the web interface"](#credentials-in-the-web-interface)).
-- DP adds the same prefix to the names of objects that hooks create, patch, or delete. Therefore, a hook can address an object rendered by the templates by its suffix only (for details, refer to ["Hooks"](hooks.html#object-names)).
+- Deckhouse Platform adds the same prefix to the names of objects that hooks create, patch, or delete. Therefore, a hook can address an object rendered by the templates by its suffix only (for details, refer to ["Hooks"](hooks.html#object-names)).
 
 Don't use `.Release.Name` in object names: the Helm release of an application is named `<NAMESPACE>.<INSTANCE_NAME>`, and the dot is not allowed in the names of many resource kinds.
 
@@ -72,7 +72,7 @@ Keep suffixes short: the instance name can be up to 24 characters long, and the 
 
 ## Labels and object protection
 
-DP adds the following labels to the metadata of every rendered object:
+Deckhouse Platform adds the following labels to the metadata of every rendered object:
 
 | Label | Value |
 |---|---|
@@ -83,7 +83,7 @@ DP adds the following labels to the metadata of every rendered object:
 
 The labels are added only to the metadata of the rendered objects, not to Pod templates. Define the labels used in Pod selectors in the templates yourself.
 
-When the Application is deleted, DP finds the objects that the instance has left in the namespace by the `packages.deckhouse.io/instance` label (for details, refer to ["Orphan resources"](lifecycle.html#orphan-resources)).
+When the Application is deleted, Deckhouse Platform finds the objects that the instance has left in the namespace by the `packages.deckhouse.io/instance` label (for details, refer to ["Orphan resources"](lifecycle.html#orphan-resources)).
 
 Objects with the `heritage: deckhouse` label are protected by the `label-objects.deckhouse.io` admission policy, and objects with the `d8a-` name prefix are protected by the `d8a-prefix.deckhouse.io` policy. As a result:
 
@@ -121,8 +121,8 @@ The section `.Application.Package.Registry` contains the following fields:
 |---|---|
 | `name` | Name of the PackageRepository resource |
 | `repository` | Repository address from the PackageRepository resource |
-| `dockercfg` | Base64-encoded Docker configuration for accessing the repository. If the PackageRepository uses `login` and `password`, DP builds the configuration from them |
-| `scheme` | Protocol for accessing the repository as specified in the PackageRepository resource, for example, `HTTPS`. DP passes the value as is: it can be in any case or empty, which means HTTPS |
+| `dockercfg` | Base64-encoded Docker configuration for accessing the repository. If the PackageRepository uses `login` and `password`, Deckhouse Platform builds the configuration from them |
+| `scheme` | Protocol for accessing the repository as specified in the PackageRepository resource, for example, `HTTPS`. Deckhouse Platform passes the value as is: it can be in any case or empty, which means HTTPS |
 | `ca` | CA certificate of the repository, if specified |
 
 ## Ingress and HTTPS
@@ -337,8 +337,8 @@ Kubernetes fills in the `ca.crt`, `namespace`, and `token` keys of this Secret: 
 
 Templates must follow the [Application constraints](concepts.html#application-constraints):
 
-- Create only namespaced objects. Don't set `metadata.namespace`: DP creates the objects in the namespace of the Application, and `d8 package verify` reports an error for objects with this field (the `instance-namespace` rule).
-- Don't create CustomResourceDefinition objects. DP doesn't install CRDs from the `crds/` directory of the chart.
+- Create only namespaced objects. Don't set `metadata.namespace`: Deckhouse Platform creates the objects in the namespace of the Application, and `d8 package verify` reports an error for objects with this field (the `instance-namespace` rule).
+- Don't create CustomResourceDefinition objects. Deckhouse Platform doesn't install CRDs from the `crds/` directory of the chart.
 
 By default, `d8 package verify` also requires that:
 
@@ -395,7 +395,7 @@ If `spec.resourceRequests` requests a forbidden number of replicas, Deckhouse Pl
 
 ## Workload health
 
-DP determines whether the application is running from its Deployments and StatefulSets only:
+Deckhouse Platform determines whether the application is running from its Deployments and StatefulSets only:
 
 - The `Scaled` condition of the Application becomes `True` when all Deployments and StatefulSets rendered by the templates have rolled out and have the desired number of ready replicas. DaemonSets, Jobs, CronJobs, and Pods are not taken into account.
 - A Deployment whose rollout exceeds `spec.progressDeadlineSeconds` sets `Scaled` to `False` with the `Degraded` reason.

@@ -20,7 +20,7 @@ relatedLinks:
     url: /modules/istio/
 ---
 
-Application deployment and application-level traffic balancing in Deckhouse Platform (DP) can be performed using the following tools:
+Application deployment and application-level traffic balancing in Deckhouse Platform can be performed using the following tools:
 
 - [Ingress NGINX Controller](alb/nginx.html) (`ingress-nginx` module).
 - [Kubernetes Gateway API](alb/gateway-api.html) (`alb` module).

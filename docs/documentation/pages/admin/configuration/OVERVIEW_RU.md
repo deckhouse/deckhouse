@@ -1,7 +1,7 @@
 ---
 title: "Как настроить?"
 permalink: ru/admin/configuration/
-description: "Узнайте, как настроить платформу Deckhouse Platform с помощью глобальных настроек, конфигураций модулей и пользовательских ресурсов. Руководство по настройке DP."
+description: "Узнайте, как настроить платформу Deckhouse Platform с помощью глобальных настроек, конфигураций модулей и пользовательских ресурсов. Руководство по настройке Deckhouse Platform."
 lang: ru
 ---
 
@@ -83,7 +83,7 @@ d8 k edit moduleconfig/upmeter
 ### Изменение конфигурации кластера
 
 {% alert level="warning" %}
-Для применения изменений конфигурации узлов необходимо выполнить команду `dhctl converge`, запустив инсталлятор DP. Эта команда синхронизирует состояние узлов с указанным в конфигурации.
+Для применения изменений конфигурации узлов необходимо выполнить команду `dhctl converge`, запустив инсталлятор Deckhouse Platform. Эта команда синхронизирует состояние узлов с указанным в конфигурации.
 {% endalert %}
 
 Общие параметры кластера хранятся в структуре [ClusterConfiguration](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#clusterconfiguration).
@@ -94,7 +94,7 @@ d8 k edit moduleconfig/upmeter
 d8 system edit cluster-configuration
 ```
 
-После сохранения изменений DP автоматически приведёт кластер в соответствие с новой конфигурацией. В зависимости от размеров кластера это может занять некоторое время.
+После сохранения изменений Deckhouse Platform автоматически приведёт кластер в соответствие с новой конфигурацией. В зависимости от размеров кластера это может занять некоторое время.
 
 #### Изменение защищённых параметров
 
@@ -121,7 +121,7 @@ d8 system edit cluster-configuration
 
 ##### Изменение защищённых параметров с использованием dhctl
 
-Используйте утилиту `dhctl` из контейнера инсталлятора DP с флагом `--yes-i-am-sane-and-i-understand-what-i-am-doing`.
+Используйте утилиту `dhctl` из контейнера инсталлятора Deckhouse Platform с флагом `--yes-i-am-sane-and-i-understand-what-i-am-doing`.
 
 Она автоматически:
 
@@ -131,14 +131,14 @@ d8 system edit cluster-configuration
 
 Для изменения [защищённых параметров](../../glossary.html#protected-parameters) с помощью `dhctl` выполните следующие шаги:
 
-1. Получите текущую версию и [редакцию](../../glossary.html#edition) DP из вашего кластера. Для этого **на локальной машине** запустите контейнер [установщика](../../glossary.html#installer) DP соответствующей редакции и версии:
+1. Получите текущую версию и [редакцию](../../glossary.html#edition) Deckhouse Platform из вашего кластера. Для этого **на локальной машине** запустите контейнер [установщика](../../glossary.html#installer) Deckhouse Platform соответствующей редакции и версии:
 
    ```shell
    DH_VERSION=$(d8 k -n d8-system get deployment deckhouse -o jsonpath='{.metadata.annotations.core\.deckhouse\.io\/version}')
    DH_EDITION=$(d8 k -n d8-system get deployment deckhouse -o jsonpath='{.metadata.annotations.core\.deckhouse\.io\/edition}' | tr '[:upper:]' '[:lower:]')
    ```
 
-1. Запустите контейнер инсталлятора DP (при необходимости измените адрес registry):
+1. Запустите контейнер инсталлятора Deckhouse Platform (при необходимости измените адрес хранилища образов контейнеров):
 
    ```shell
    docker run --pull=always -it [<MOUNT_OPTIONS>] \
@@ -219,7 +219,7 @@ d8 system edit cluster-configuration
 
 ### Просмотр текущих настроек
 
-DP управляется с помощью глобальных настроек, настроек модулей и различных кастомных ресурсов.
+Deckhouse Platform управляется с помощью глобальных настроек, настроек модулей и различных кастомных ресурсов.
 
 1. Для просмотра глобальных настроек выполните:
 
@@ -337,7 +337,7 @@ user-authn   false     1         12h
 Deckhouse Platform с набором модулей `Minimal` без включения базовых модулей сможет работать только в уже развернутом кластере.
 {% endalert %}
 
-Для установки DP с набором модулей `Minimal` включите как минимум следующие модули, указав их в конфигурационном файле [установщика](../../glossary.html#installer):
+Для установки Deckhouse Platform с набором модулей `Minimal` включите как минимум следующие модули, указав их в конфигурационном файле [установщика](../../glossary.html#installer):
 
 * [`cni-cilium`](/modules/cni-cilium/) или другой модуль управления CNI (при необходимости);
 * [`control-plane-manager`](/modules/control-plane-manager/);

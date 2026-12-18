@@ -109,7 +109,7 @@ Example module folder structure containing build and publish rules using GitHub 
 
 The `/charts` directory contains Helm helper charts used when rendering templates.
 
-Deckhouse Platform (DP) has its own library for working with templates called [lib-helm](https://github.com/deckhouse/lib-helm). You can read about the library's features [in the lib-helm repository](https://github.com/deckhouse/lib-helm/blob/main/charts/helm_lib/README.md). To add the library to the module, download the [tgz-archive](https://github.com/deckhouse/lib-helm/releases/) with the appropriate release and move it to the `/charts` directory of the module.
+Deckhouse Platform has its own library for working with templates called [lib-helm](https://github.com/deckhouse/lib-helm). You can read about the library's features [in the lib-helm repository](https://github.com/deckhouse/lib-helm/blob/main/charts/helm_lib/README.md). To add the library to the module, download the [tgz-archive](https://github.com/deckhouse/lib-helm/releases/) with the appropriate release and move it to the `/charts` directory of the module.
 
 ## crds
 
@@ -537,7 +537,7 @@ You can find an example of an OpenAPI schema in [module template](https://github
 
 ## .helmignore
 
-`.helmignore` allows you to exclude files from the Helm release. In case of DP modules, directories `/crds`, `/images`, `/hooks`, `/openapi` must be added to `.helmignore` to avoid exceeding 1 Mb limit of Helm release size.
+`.helmignore` allows you to exclude files from the Helm release. In case of Deckhouse Platform modules, directories `/crds`, `/images`, `/hooks`, `/openapi` must be added to `.helmignore` to avoid exceeding 1 Mb limit of Helm release size.
 
 ## Chart.yaml
 
@@ -568,8 +568,8 @@ Parameters that can be used in `module.yaml`:
 | `namespace` | String | Namespace where the module components will be deployed |
 | `subsystems` | Array of strings | List of subsystems the module belongs to |
 | `accessibility` | Object | Module accessibility settings |
-| `accessibility.editions` | Object | Module operation settings in DP editions |
-| `accessibility.editions.available` | Boolean | Defines whether the module is available in a DP edition |
+| `accessibility.editions` | Object | Module operation settings in Deckhouse Platform editions |
+| `accessibility.editions.available` | Boolean | Defines whether the module is available in a Deckhouse Platform edition |
 | `accessibility.editions.enabledInBundles` | Array of strings | List of module bundles in which the module should be enabled by default |
 | `descriptions` | Object | Arbitrary text description of the module's purpose |
 | `descriptions.en` | String | Description in English |
@@ -586,7 +586,7 @@ Other `module.yaml` parameters:
 |---|---|---|
 | `name` | String, mandatory parameter | Name of the module in Kebab Case. For example, `echo-server` |
 | `exclusiveGroup` | String | If several modules share the same value of this parameter, only one of them can be active in the system at any given time. This prevents conflicts between modules performing similar or incompatible functions |
-| `requirements` | Object | [Module dependencies](../dependencies/) — a set of conditions that must be met for Deckhouse Platform (DP) to run the module |
+| `requirements` | Object | [Module dependencies](../dependencies/) — a set of conditions that must be met for Deckhouse Platform to run the module |
 | `requirements.deckhouse` | String | Dependency on the [Deckhouse Platform version](../dependencies/#deckhouse-kubernetes-platform-version-dependency) that the module is compatible with |
 | `requirements.kubernetes` | String | Dependency on the [Kubernetes version](../dependencies/#kubernetes-version-dependency) that the module is compatible with |
 | `requirements.modules` | Object | Dependency on the [version of other modules](../dependencies/#dependency-on-the-version-of-other-modules) |
@@ -624,9 +624,9 @@ disable:
   message: "Disabling this module will delete all resources created by the module."
 ```
 
-### Configuring module accessibility in DP editions
+### Configuring module accessibility in Deckhouse Platform editions
 
-The `accessibility` parameter lets you define the DP editions and module bundles in which a module is available,
+The `accessibility` parameter lets you define the Deckhouse Platform editions and module bundles in which a module is available,
 and whether it should be enabled by default.
 
 ```yaml
@@ -663,7 +663,7 @@ Parameter description:
 
     {% alert level="warning" %}
     Note that basic modules (such as the CNI module) are not included in this set.
-    Without basic modules, DP can only operate in an already deployed cluster.
+    Without basic modules, Deckhouse Platform can only operate in an already deployed cluster.
     The list of modules that must be enabled manually during installation is given in ["Things to keep in mind when working with the Minimal module set"](../../../admin/configuration/#things-to-keep-in-mind-when-working-with-the-minimal-module-set).
     {% endalert %}
 - Sections containing edition names. Define module behavior in specified editions.
@@ -679,8 +679,8 @@ The following diagram illustrates the logic for determining module accessibility
 
 #### Configuration examples
 
-In the following example, the module will be unavailable in all editions except DP Enterprise Edition.
-In DP Enterprise Edition, the module will be enabled by default in the `Managed` bundle.
+In the following example, the module will be unavailable in all editions except Deckhouse Platform Enterprise Edition.
+In Deckhouse Platform Enterprise Edition, the module will be enabled by default in the `Managed` bundle.
 
 ```yaml
 accessibility:
@@ -693,7 +693,7 @@ accessibility:
         - Managed
 ```
 
-In the next example, the module will be available in all DP editions.
+In the next example, the module will be available in all Deckhouse Platform editions.
 In the `Managed` and `Default` bundles, the module will be enabled by default.
 
 ```yaml
@@ -706,9 +706,9 @@ accessibility:
         - Default
 ```
 
-In the following example, the module will be available in all DP editions.
+In the following example, the module will be available in all Deckhouse Platform editions.
 It will be enabled in the `Default` and `Managed` bundles for all editions,
-except for DP Basic Edition and DP Community Edition.
+except for Deckhouse Platform Basic Edition and Deckhouse Platform Community Edition.
 
 ```yaml
 accessibility:

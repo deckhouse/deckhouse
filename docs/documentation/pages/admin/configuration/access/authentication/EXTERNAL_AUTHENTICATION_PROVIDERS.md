@@ -6,7 +6,7 @@ description: "Integrate Deckhouse Platform with external authentication provider
 
 Connecting an external authentication provider allows you to use a single set of credentials to access multiple clusters and simultaneously work with multiple providers.
 
-DP supports integration with the following external authentication providers and protocols:
+Deckhouse Platform supports integration with the following external authentication providers and protocols:
 
 - [LDAP (for example, Active Directory)](#ldap-integration);
 - [OIDC (for example, Okta, Keycloak, Gluu, Blitz Identity Provider)](#oidc-openid-connect-integration);
@@ -314,7 +314,7 @@ If email verification is not enabled in Keycloak, to properly use it as an ident
     - "Claim value": `true`
     - "Claim JSON Type": `boolean`
 
-  After that, in the client registered for the DP cluster in "Clients", change `Client scopes` from `email` to `email_dkp`.
+  After that, in the client registered for the Deckhouse Platform cluster in "Clients", change `Client scopes` from `email` to `email_dkp`.
 
   In the [DexProvider](/modules/user-authn/cr.html#dexprovider) resource, specify `insecureSkipEmailVerified: true` and in the `.spec.oidc.scopes` field, change the Client Scope name to `email_dkp` following the example:
   
@@ -617,7 +617,7 @@ To do this, follow these steps:
 1. Go to "Applications → Add application".
 1. Specify the obtained "Application Name" and "Password" in the [DexProvider](/modules/user-authn/cr.html#dexprovider) resource.
 1. When specifying groups in the DexProvider resource, make sure their names are written in lowercase.  
-   This is necessary for correct group matching between Crowd and DP.
+   This is necessary for correct group matching between Crowd and Deckhouse Platform.
 
 Example configuration for integrating with Atlassian Crowd:
 

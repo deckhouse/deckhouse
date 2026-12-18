@@ -5,13 +5,13 @@ toc: false
 search: container registry, image registry
 ---
 
-This page provides a general overview of the container image registries used to install the Deckhouse Platform (DP).
+This page provides a general overview of the container image registries used to install the Deckhouse Platform.
 
 ## Commercial editions container registry
 
-The registry contains modules and components available in the commercial DP [editions](../glossary.html#edition):
+The registry contains modules and components available in the commercial Deckhouse Platform [editions](../glossary.html#edition):
 
-- EE (address `registry.deckhouse.io/deckhouse/ee`).
+- Ultimate/EE (address `registry.deckhouse.io/deckhouse/ee`).
 - SE (address `registry.deckhouse.io/deckhouse/se`).
 - SE+ (address `registry.deckhouse.io/deckhouse/se-plus`).
 - BE (address `registry.deckhouse.io/deckhouse/be`).
@@ -26,7 +26,7 @@ Images are provided with [technical support](https://deckhouse.io/tech-support/)
 
 Image build and update specifics:
 
-* built from open-source software [included in DP](./oss_info.html):
+* built from open-source software [included in Deckhouse Platform](./oss_info.html):
   * from upstream (as-is);
   * with deep modernization (fork).
 * includes proprietary company developments;

@@ -11,9 +11,9 @@ Supplied as a standalone product:
 
 Supplied as a virtualization module:
 
-- DKP CE: Open Source edition under the Apache 2.0 license.
-- DKP SE+: Extended version of the virtualization module.
-- DKP EE: Extended version of the virtualization module.
+- Deckhouse Platform Open/CE: Open Source edition under the Apache 2.0 license.
+- Deckhouse Platform SE+: Extended version of the virtualization module.
+- Deckhouse Platform Ultimate/EE: Extended version of the virtualization module.
 
 The table below provides a brief comparison of editions, listing their main features and functions:
 

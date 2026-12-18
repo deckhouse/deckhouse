@@ -15,7 +15,7 @@ relatedLinks:
     url: troubleshooting.html
 ---
 
-Стандартный ресурс [NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/) (`networking.k8s.io/v1`) описывает правила фильтрации трафика подов на уровнях L3 и L4 (TCP, UDP, опционально SCTP). В DP такие политики обрабатываются модулем [`cni-cilium`](/modules/cni-cilium/) или модулем [`network-policy-engine`](/modules/network-policy-engine/) — в зависимости от [выбранного CNI](configuration.html#реализация-сетевых-политик-в-dp).
+Стандартный ресурс [NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/) (`networking.k8s.io/v1`) описывает правила фильтрации трафика подов на уровнях L3 и L4 (TCP, UDP, опционально SCTP). В Deckhouse Platform такие политики обрабатываются модулем [`cni-cilium`](/modules/cni-cilium/) или модулем [`network-policy-engine`](/modules/network-policy-engine/) — в зависимости от [выбранного CNI](configuration.html#реализация-сетевых-политик-в-deckhouse-platform).
 
 ## Модель изоляции
 

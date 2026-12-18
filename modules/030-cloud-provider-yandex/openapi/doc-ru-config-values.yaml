@@ -71,7 +71,7 @@ properties:
             description: |
               ID существующей таблицы маршрутизации, привязанной к подсетям.
 
-              Обычно значение формируется, когда DP создаёт инфраструктуру. Задайте параметр явно в кластере, где DP инфраструктуру не создаёт, например в кластере со статичными master-узлами, в который добавляются эфемерные узлы в Yandex Cloud.
+              Обычно значение формируется, когда Deckhouse Platform создаёт инфраструктуру. Задайте параметр явно в кластере, где Deckhouse Platform инфраструктуру не создаёт, например в кластере со статичными master-узлами, в который добавляются эфемерные узлы в Yandex Cloud.
             type: string
           existingZoneToSubnetIDMap:
             additionalProperties:
@@ -79,7 +79,7 @@ properties:
             description: |
               Одна или несколько ранее существовавших подсетей, сопоставленных с соответствующей зоной.
 
-              **Внимание.** С модулем [`cni-simple-bridge`](/modules/cni-simple-bridge/) DP создаёт таблицу маршрутизации, которую нужно вручную привязать к перечисленным подсетям. К подсети привязывается только одна таблица маршрутизации, поэтому два кластера с `cni-simple-bridge` не могут использовать одни и те же подсети. Начиная с DP 1.76 новые кластеры в Yandex Cloud используют модуль [`cni-cilium`](/modules/cni-cilium/) в режиме [VXLAN](/modules/cni-cilium/configuration.html#parameters-tunnelmode), в котором маршрутизация трафика подов не зависит от таблиц маршрутизации Yandex Cloud.
+              **Внимание.** С модулем [`cni-simple-bridge`](/modules/cni-simple-bridge/) Deckhouse Platform создаёт таблицу маршрутизации, которую нужно вручную привязать к перечисленным подсетям. К подсети привязывается только одна таблица маршрутизации, поэтому два кластера с `cni-simple-bridge` не могут использовать одни и те же подсети. Начиная с Deckhouse Platform 1.76 новые кластеры в Yandex Cloud используют модуль [`cni-cilium`](/modules/cni-cilium/) в режиме [VXLAN](/modules/cni-cilium/configuration.html#parameters-tunnelmode), в котором маршрутизация трафика подов не зависит от таблиц маршрутизации Yandex Cloud.
             type: object
           externalIPAddresses:
             additionalProperties:

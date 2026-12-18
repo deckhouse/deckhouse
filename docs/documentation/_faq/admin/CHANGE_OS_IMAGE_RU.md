@@ -18,7 +18,7 @@ Deckhouse Platform создаёт узлы типов `CloudEphemeral` и `Cloud
 | `CloudPermanent` и master-узлы | Через `<PROVIDER>ClusterConfiguration` | В секции `instanceClass` нужной группы узлов этого ресурса |
 
 {% alert level="info" %}
-Переход с `<PROVIDER>ClusterConfiguration` на новую модель конфигурации через ModuleConfig поддерживается только для встроенной виртуализации (DVP), Yandex Cloud и zVirt.
+Переход с `<PROVIDER>ClusterConfiguration` на новую модель конфигурации через ModuleConfig поддерживается только для встроенной виртуализации, Yandex Cloud и zVirt.
 {% endalert %}
 
 Параметры образа зависят от ресурса, в котором вы меняете конфигурацию. Выберите нужную вкладку.
@@ -123,7 +123,7 @@ Deckhouse Platform сравнивает значения параметров в
 Чтобы сохранить прежний образ группы, явно укажите его `imageID` в YandexInstanceClass. Чтобы пересоздать всю группу из нового образа, явно укажите новый `imageID`.
 {% endalert %}
 
-Для DVP, Yandex Cloud и zVirt перед выбором вкладки проверьте конфигурацию группы узлов `master`:
+Для встроенной виртуализации, Yandex Cloud и zVirt перед выбором вкладки проверьте конфигурацию группы узлов `master`:
 
 ```shell
 d8 k get nodegroup master -o yaml

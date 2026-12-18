@@ -4,7 +4,7 @@ permalink: en/admin/configuration/access/authentication/k8s-api-lb.html
 description: "Configure authenticated access to Kubernetes API through load balancer in Deckhouse Platform. Secure kubectl access via Ingress controller with authentication."
 ---
 
-DP allows using authentication when accessing the Kubernetes API. In this case, a user can generate a `kubectl` configuration via the [DP web UI](../../../../glossary.html#web-ui) to securely access the Kubernetes API through a traffic balancer ([Ingress controller](../../../../glossary.html#ingress-controller)).
+Deckhouse Platform allows using authentication when accessing the Kubernetes API. In this case, a user can generate a `kubectl` configuration via the [Deckhouse web UI](../../../../glossary.html#web-ui) to securely access the Kubernetes API through a traffic balancer ([Ingress controller](../../../../glossary.html#ingress-controller)).
 
 To configure access, follow these steps:
 
@@ -27,7 +27,7 @@ To configure access, follow these steps:
              enabled: true
    ```
 
-1. Open the [DP web UI](../../../../user/web/ui.html).  
+1. Open the [Deckhouse web UI](../../../../user/web/ui.html).  
    The published API becomes available for kubeconfig generation automatically after enabling API publishing (the [`apiserver.publishAPI.ingress.enabled`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-enabled) parameter) in the `control-plane-manager` module.  
 
 1. Generate the `kubectl` configuration.  
@@ -65,7 +65,7 @@ To configure:
 1. Configure access restrictions. In the [`control-plane-manager` module configuration](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress), you can specify:
    - A list of IP addresses or networks allowed to access ([`apiserver.publishAPI.ingress.whitelistSourceRanges`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-whitelistsourceranges)).
    - The Ingress controller to be used for publishing ([`apiserver.publishAPI.ingress.ingressClass`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-ingressclass)).
-1. Use the [DP web UI](../../../../user/web/ui.html).  
+1. Use the [Deckhouse web UI](../../../../user/web/ui.html).  
    Users will be able to securely access the API using the kubeconfig generated there.  
    This kubeconfig will include the OIDC token and the Ingress connection settings.
 
@@ -74,7 +74,7 @@ The following will be automatically configured when API publishing is enabled:
 - A CA certificate will be generated and added to the kubeconfig.
 - Login via Dex with OIDC support will be configured.
 
-The JWT authenticator for Dex does not depend on API publishing. It is enabled together with the [`user-authn`](/modules/user-authn/) module: using the [`control-plane-manager`](/modules/control-plane-manager/) module, DP passes kube-apiserver an AuthenticationConfiguration with a JWT authenticator for Dex.
+The JWT authenticator for Dex does not depend on API publishing. It is enabled together with the [`user-authn`](/modules/user-authn/) module: using the [`control-plane-manager`](/modules/control-plane-manager/) module, Deckhouse Platform passes kube-apiserver an AuthenticationConfiguration with a JWT authenticator for Dex.
 
 ## Access using Basic Authentication (LDAP)
 

@@ -5,7 +5,7 @@ description: "Changing the configuration of a running virtual machine: which par
 search: changing VM configuration, VM restart, CPU hotplug, memory hotplug
 ---
 
-You can change the configuration of a virtual machine (VM) at any time after creation. On a powered-off machine, the changes apply right away, and on a running one Deckhouse Platform (DP) applies them differently depending on what exactly you changed.
+You can change the configuration of a virtual machine (VM) at any time after creation. On a powered-off machine, the changes apply right away, and on a running one Deckhouse Platform applies them differently depending on what exactly you changed.
 
 | Configuration block                                                                                             | How it applies on a running VM                                                                                                                                                               |
 |-----------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -14,9 +14,9 @@ You can change the configuration of a virtual machine (VM) at any time after cre
 | [`.spec.liveMigrationPolicy`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-livemigrationpolicy)                         | Right away                                                                                                                                                                                   |
 | [`.spec.runPolicy`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-runpolicy)                                             | Right away                                                                                                                                                                                   |
 | [`.spec.disruptions.restartApprovalMode`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-disruptions-restartapprovalmode) | Right away                                                                                                                                                                                   |
-| [`.spec.affinity`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-affinity)                                               | Right away in commercial DP [editions](../../glossary.html#edition), a restart is required in DP Open                                                                                                                       |
-| [`.spec.nodeSelector`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-nodeselector)                                       | Right away in commercial DP editions, a restart is required in DP Open                                                                                                                       |
-| [`.spec.cpu.cores`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-cpu-cores)                                             | Without a restart if [changing the number of cores without a restart](#changing-the-number-of-cores-without-a-restart) is enabled in commercial DP editions, otherwise a restart is required |
+| [`.spec.affinity`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-affinity)                                               | Right away in commercial Deckhouse Platform [editions](../../glossary.html#edition), a restart is required in Deckhouse Platform Open                                                                                                                       |
+| [`.spec.nodeSelector`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-nodeselector)                                       | Right away in commercial Deckhouse Platform editions, a restart is required in Deckhouse Platform Open                                                                                                                       |
+| [`.spec.cpu.cores`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-cpu-cores)                                             | Without a restart if [changing the number of cores without a restart](#changing-the-number-of-cores-without-a-restart) is enabled in commercial Deckhouse Platform editions, otherwise a restart is required |
 | [`.spec.networks`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-networks)                                               | Adding and removing networks applies on a running VM if the guest OS supports attaching interfaces on the fly                                                                                |
 | Other `.spec` fields                                                                                            | A restart is required                                                                                                                                                                        |
 
@@ -102,7 +102,7 @@ The following example changes the number of cores.
    2
    ```
 
-By default, you confirm the restart. To make DP apply the changes itself, set the [`.spec.disruptions.restartApprovalMode`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-disruptions-restartapprovalmode) parameter to `Automatic`:
+By default, you confirm the restart. To make Deckhouse Platform apply the changes itself, set the [`.spec.disruptions.restartApprovalMode`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-disruptions-restartapprovalmode) parameter to `Automatic`:
 
 ```yaml
 spec:
@@ -117,7 +117,7 @@ spec:
 1. Go to the **[Projects](../../glossary.html#project)** tab and select the project you need.
 1. Go to **Virtualization** → **Virtual machines**.
 1. Select the VM you need from the list and click its name.
-1. Make the changes on the **Configuration** tab. If the machine has to be restarted, DP shows a warning and the list of pending changes.
+1. Make the changes on the **Configuration** tab. If the machine has to be restarted, Deckhouse Platform shows a warning and the list of pending changes.
 1. To make the changes apply without your confirmation, scroll down to the **Life cycle** section, enable the **Auto-apply changes** toggle, and click **Save**.
 
 {% endtab %}
@@ -140,9 +140,9 @@ spec:
       - HotplugCPUWithLiveMigration
 ```
 
-In the web interface, the same toggle is called **Change CPU without reboot** and is located in the **Experimental features** block on the **System** tab, in **Deckhouse** → **Modules** → `virtualization` → **Configuration**. Only a DP administrator has the rights for this.
+In the web interface, the same toggle is called **Change CPU without reboot** and is located in the **Experimental features** block on the **System** tab, in **Deckhouse** → **Modules** → `virtualization` → **Configuration**. Only a Deckhouse Platform administrator has the rights for this.
 
-When the feature is enabled and the new [`.spec.cpu.cores`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-cpu-cores) value stays within the current topology, DP applies the change by live migration. If the change requires a different topology, the machine has to be rebooted. The topology calculation rules are described in [CPU topologies](vm-resources.html#cpu-topologies).
+When the feature is enabled and the new [`.spec.cpu.cores`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-cpu-cores) value stays within the current topology, Deckhouse Platform applies the change by live migration. If the change requires a different topology, the machine has to be rebooted. The topology calculation rules are described in [CPU topologies](vm-resources.html#cpu-topologies).
 
 {% tabs vm-cpu-change %}
 
@@ -207,7 +207,7 @@ spec:
 
 In the web interface, the toggle is called **Change memory without reboot** and is located in the same place, in the **Experimental features** block of the module settings.
 
-When the feature is enabled, the new [`.spec.memory.size`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-memory-size) value is greater than the current one, and the machine allows migration, DP applies the change by [live migration](../../glossary.html#live-migration). A restart is required if the memory is reduced, if the original size is less than 1 GiB, or if the machine can't be migrated. Without a restart, memory grows up to 256 GiB, the ceiling built into the machine configuration at first start.
+When the feature is enabled, the new [`.spec.memory.size`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-memory-size) value is greater than the current one, and the machine allows migration, Deckhouse Platform applies the change by [live migration](../../glossary.html#live-migration). A restart is required if the memory is reduced, if the original size is less than 1 GiB, or if the machine can't be migrated. Without a restart, memory grows up to 256 GiB, the ceiling built into the machine configuration at first start.
 
 {% tabs vm-memory-change %}
 

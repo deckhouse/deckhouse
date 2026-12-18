@@ -9,7 +9,7 @@ description: "Единая система аутентификации Deckhouse
 
 Модуль предоставляет следующие возможности:
 
-- единый вход в веб-интерфейсы модулей Deckhouse Platform (DP) и в API Kubernetes через Dex;
+- единый вход в веб-интерфейсы модулей Deckhouse Platform и в API Kubernetes через Dex;
 - вход через внешние провайдеры: GitHub, GitLab, Bitbucket Cloud, Atlassian Crowd, LDAP (с SSO по Kerberos), OIDC и SAML 2.0;
 - статические пользователи и группы с парольной политикой, блокировкой учётных записей и двухфакторной аутентификацией;
 - аутентификация для любого веб-приложения в кластере с помощью DexAuthenticator и OAuth2-клиенты для приложений с поддержкой OIDC (DexClient);
@@ -47,7 +47,7 @@ description: "Единая система аутентификации Deckhouse
 OIDC-аутентификацию в `kube-apiserver` автоматически настраивает модуль [`control-plane-manager`](/modules/control-plane-manager/). Подробнее — [в разделе «Настройка kube-apiserver»](faq.html#настройка-kube-apiserver).
 
 {% alert level="warning" %}
-При включении модуля веб-интерфейсы модулей DP выполняют аутентификацию пользователей через Dex вместо HTTP Basic Auth.
+При включении модуля веб-интерфейсы модулей Deckhouse Platform выполняют аутентификацию пользователей через Dex вместо HTTP Basic Auth.
 {% endalert %}
 
 ### Базовая аутентификация в API Kubernetes

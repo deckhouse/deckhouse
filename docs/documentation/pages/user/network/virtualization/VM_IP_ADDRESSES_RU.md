@@ -22,10 +22,10 @@ lang: ru
 
 Кластерный ресурс [VirtualMachineIPAddressLease](/modules/virtualization/cr.html#virtualmachineipaddresslease) (`vmipl`) управляет арендой IP-адресов из общего пула, указанного в `virtualMachineCIDRs`, а проектный ресурс [VirtualMachineIPAddress](/modules/virtualization/cr.html#virtualmachineipaddress) (`vmip`) отвечает за резервирование арендованных адресов и их привязку к машинам. Адрес закреплён за машиной, когда ресурс переходит в фазу `Attached`. Остальные фазы описаны в поле [`.status.phase`](/modules/virtualization/cr.html#virtualmachineipaddress-v1alpha2-status-phase).
 
-По умолчанию Deckhouse Platform (DP) назначает машине адрес сам и держит его закреплённым до удаления машины. Происходит это так:
+По умолчанию Deckhouse Platform назначает машине адрес сам и держит его закреплённым до удаления машины. Происходит это так:
 
 - Вы создаёте виртуальную машину с именем `<VM_NAME>`.
-- DP создаёт ресурс [VirtualMachineIPAddress](/modules/virtualization/cr.html#virtualmachineipaddress) с именем `<VM_NAME>-<HASH>`, чтобы запросить IP-адрес и связать его с виртуальной машиной.
+- Deckhouse Platform создаёт ресурс [VirtualMachineIPAddress](/modules/virtualization/cr.html#virtualmachineipaddress) с именем `<VM_NAME>-<HASH>`, чтобы запросить IP-адрес и связать его с виртуальной машиной.
 - Для этого ресурса создаётся аренда [VirtualMachineIPAddressLease](/modules/virtualization/cr.html#virtualmachineipaddresslease), которая выбирает случайный IP-адрес из общего пула.
 - Как только ресурс [VirtualMachineIPAddress](/modules/virtualization/cr.html#virtualmachineipaddress) создан, виртуальная машина получает назначенный IP-адрес.
 
@@ -233,7 +233,7 @@ d8 k get vm linux-vm -o jsonpath='{.status.networks[?(@.type=="Main")]}'
 
 Машина с заданным параметром [`.spec.virtualMachineIPAddressName`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-virtualmachineipaddressname) продолжает работать по устаревшему механизму, поскольку ссылка на ресурс задана в её спецификации явно.
 
-Для ресурса [VirtualMachineIPAddress](/modules/virtualization/cr.html#virtualmachineipaddress), указанного в спецификации машины, DP поддерживает ресурс IPAddress с тем же именем и тем же адресом. Чтобы перевести машину и сохранить её адрес, замените один параметр другим:
+Для ресурса [VirtualMachineIPAddress](/modules/virtualization/cr.html#virtualmachineipaddress), указанного в спецификации машины, Deckhouse Platform поддерживает ресурс IPAddress с тем же именем и тем же адресом. Чтобы перевести машину и сохранить её адрес, замените один параметр другим:
 
 ```yaml
 spec:

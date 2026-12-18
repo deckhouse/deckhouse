@@ -4,14 +4,14 @@ permalink: en/admin/configuration/security/certificates.html
 description: "Manage TLS certificates in Deckhouse Platform with Let's Encrypt, HashiCorp Vault, Venafi integration. Automatic renewal, monitoring, and certificate lifecycle management."
 ---
 
-Deckhouse Platform (DP) provides built-in tools for managing TLS certificates in the cluster and supports:
+Deckhouse Platform provides built-in tools for managing TLS certificates in the cluster and supports:
 
 - Requesting certificates from all supported sources, such as [Let's Encrypt](https://letsencrypt.org/), [HashiCorp Vault](https://developer.hashicorp.com/vault), [Venafi](https://docs.venafi.com/).
 - Issuing self-signed certificates.
 - Automatic renewal and expiration monitoring.
 - Deploying `cm-acme-http-solver` on [master nodes](../../../glossary.html#master-node) and dedicated nodes.
 
-This page describes the available certificate management features in DP
+This page describes the available certificate management features in Deckhouse Platform
 and the procedure for working with certificate issuers.
 
 {% alert level="info" %}
@@ -21,14 +21,14 @@ and secure handling of credentials are described in [Using TLS certificates](../
 
 ## Monitoring
 
-DP exports metrics to Prometheus, allowing you to monitor:
+Deckhouse Platform exports metrics to Prometheus, allowing you to monitor:
 
 - Certificate expiration dates
 - Certificate renewal status
 
 ## Access roles
 
-DP provides several predefined roles for accessing resources:
+Deckhouse Platform provides several predefined roles for accessing resources:
 
 | Role           | Permissions |
 |----------------|---------------|
@@ -40,7 +40,7 @@ DP provides several predefined roles for accessing resources:
 
 ## Working with certificate issuers
 
-DP supports the following default certificate issuers (ClusterIssuer):
+Deckhouse Platform supports the following default certificate issuers (ClusterIssuer):
 
 - `letsencrypt`: Issues TLS certificates using the public CA Let's Encrypt and ACME HTTP validation.
   Suitable for automatically obtaining trusted certificates for most public services.
@@ -120,9 +120,9 @@ and deploy a custom ACME handler in the cluster that performs the necessary DNS 
        secretName: internal-ca-key-pair    # Name of the created secret.
    ```
 
-You can now use the created ClusterIssuer to issue certificates for all DP components or for a specific component.
+You can now use the created ClusterIssuer to issue certificates for all Deckhouse Platform components or for a specific component.
 
-For example, to use this ClusterIssuer for issuing certificates for all DP components,
+For example, to use this ClusterIssuer for issuing certificates for all Deckhouse Platform components,
 set its name in the global parameter [`clusterIssuerName`](../../../reference/api/global.html#parameters-modules-https-certmanager-clusterissuername):
 
 ```yaml

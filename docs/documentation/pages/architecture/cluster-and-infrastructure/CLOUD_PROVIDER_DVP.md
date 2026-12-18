@@ -5,7 +5,7 @@ search: cloud-provider-dvp, cloud provider dvp, deckhouse virtualization platfor
 description: Architecture of the cloud-provider-dvp module in Deckhouse Platform.
 ---
 
-The `cloud-provider-dvp` module is responsible for interacting with the [Deckhouse Virtualization Platform (DVP)](/products/virtualization-platform/) cloud resources. It allows the [`node-manager`](/modules/node-manager/) module to use DVP resources for provisioning nodes for the specified [node group](/modules/node-manager/cr.html#nodegroup).
+The `cloud-provider-dvp` module is responsible for interacting with the [Deckhouse Virtualization Platform](/products/virtualization-platform/) cloud resources. It allows the [`node-manager`](/modules/node-manager/) module to use Deckhouse Virtualization Platform resources for provisioning nodes for the specified [node group](/modules/node-manager/cr.html#nodegroup).
 
 For more details about the module configuration, refer to the [corresponding documentation section](/modules/cloud-provider-dvp/).
 
@@ -18,7 +18,7 @@ The following simplifications are made in the diagram:
 * Pods may run multiple replicas. However, each pod is shown as a single replica in the diagram.
 {% endalert %}
 
-The Level 2 C4 architecture of the [`cloud-provider-dvp`](/modules/cloud-provider-dvp/) module and its interactions with other components of Deckhouse Platform (DP) are shown in the following diagram:
+The Level 2 C4 architecture of the [`cloud-provider-dvp`](/modules/cloud-provider-dvp/) module and its interactions with other components of Deckhouse Platform are shown in the following diagram:
 
 ![Cloud-provider-dvp architecture](../../../images/architecture/cluster-and-infrastructure/c4-l2-cloud-provider-dvp.svg)
 
@@ -26,9 +26,9 @@ The Level 2 C4 architecture of the [`cloud-provider-dvp`](/modules/cloud-provide
 
 The module consists of the following components:
 
-1. **Capdvp-controller-manager**: Kubernetes Cluster API Provider for DVP. [Cluster API](https://github.com/kubernetes-sigs/cluster-api) is an extension for Kubernetes that allows you to manage Kubernetes clusters as custom resources inside another Kubernetes cluster. Cluster API Provider allows clusters running the Cluster API to order virtual machines in the [cloud provider](../../../glossary.html#cloud-provider)'s infrastructure, DVP in this case.  Capdvp-controller-manager works with the following custom resources:
+1. **Capdvp-controller-manager**: Kubernetes Cluster API Provider for Deckhouse Virtualization Platform. [Cluster API](https://github.com/kubernetes-sigs/cluster-api) is an extension for Kubernetes that allows you to manage Kubernetes clusters as custom resources inside another Kubernetes cluster. Cluster API Provider allows clusters running the Cluster API to order virtual machines in the [cloud provider](../../../glossary.html#cloud-provider)'s infrastructure, Deckhouse Virtualization Platform in this case.  Capdvp-controller-manager works with the following custom resources:
 
-   * DeckhouseCluster: Description of a DVP-based cluster.
+   * DeckhouseCluster: Description of a Deckhouse Virtualization Platform-based cluster.
    * DeckhouseMachineTemplate: Template describing the characteristics of the machines created in the cloud.
    * DeckhouseMachine: Description of the characteristics of a machine created based on DeckhouseMachineTemplate.
 
@@ -36,7 +36,7 @@ The module consists of the following components:
 
    * **capdvp-controller-manager**.
 
-2. **Cloud-controller-manager**: It is an implementation of [Cloud controller manager](https://kubernetes.io/ru/docs/concepts/architecture/cloud-controller/) for DVP. It provides interaction with the DVP cloud and performs the following functions:
+2. **Cloud-controller-manager**: It is an implementation of [Cloud controller manager](https://kubernetes.io/ru/docs/concepts/architecture/cloud-controller/) for Deckhouse Virtualization Platform. It provides interaction with the Deckhouse Virtualization Platform cloud and performs the following functions:
 
    * Implements a 1:1 relationship between a Node resource in Kubernetes and a VM in a cloud provider. To do this:
 
@@ -51,16 +51,16 @@ The module consists of the following components:
 
    * **dvp-cloud-controller-manager**.
 
-3. **Cloud-data-discoverer**: It is responsible for collecting data from the cloud provider's API and providing it as a `kube-system/d8-cloud-provider-discovery-data` Secret. This secret contains the parameters of a specific cloud used by other components of the `cloud-provider-dvp` module. For example, for DVP, these are parameters such as a list of [availability zones](../../../glossary.html#availability-zone), StorageClass resources, etc.
+3. **Cloud-data-discoverer**: It is responsible for collecting data from the cloud provider's API and providing it as a `kube-system/d8-cloud-provider-discovery-data` Secret. This secret contains the parameters of a specific cloud used by other components of the `cloud-provider-dvp` module. For example, for Deckhouse Virtualization Platform, these are parameters such as a list of [availability zones](../../../glossary.html#availability-zone), StorageClass resources, etc.
 
    It consists of the following containers:
 
    * **cloud-data-discoverer**: Main container.
    * **kube-rbac-proxy**: Sidecar container providing an RBAC-based authorization proxy for secure access to the cloud-data-discoverer metrics.
 
-4. **[CSI driver](../../../glossary.html#csi-driver) (DVP)**: It is an implementation of the CSI driver for DVP. To study the `cloud-provider-*` CSI driver typical architecture, refer to the [corresponding documentation page](../../storage/csi-drivers/csi-driver.html).
+4. **[CSI driver](../../../glossary.html#csi-driver) (Deckhouse Virtualization Platform)**: It is an implementation of the CSI driver for Deckhouse Virtualization Platform. To study the `cloud-provider-*` CSI driver typical architecture, refer to the [corresponding documentation page](../../storage/csi-drivers/csi-driver.html).
 
-   CSI driver (DVP) does not support snapshots. For this reason, the `csi-controller` Pod does not include the snapshotter ([external-snapshotter](https://github.com/kubernetes-csi/external-snapshotter )) sidecar container.
+   CSI driver (Deckhouse Virtualization Platform) does not support snapshots. For this reason, the `csi-controller` Pod does not include the snapshotter ([external-snapshotter](https://github.com/kubernetes-csi/external-snapshotter )) sidecar container.
 
 ## Module interactions
 
@@ -75,7 +75,7 @@ The module interacts with the following components:
     * Watches for LoadBalancer services.
     * Authorizes the requests for metrics.
 
-2. **DVP cloud**:
+2. **Deckhouse Virtualization Platform cloud**:
 
     * Collects cloud parameters.
     * Manages virtual machines.
@@ -94,7 +94,7 @@ Indirect interactions:
    * Provider-specific Cluster API custom resource templates to be used by `cloud-provider-dvp` to create VMs in the cloud.
    * The `kube-system/d8-node-manager-cloud-provider` Secret, which contains all the necessary settings to connect to the cloud and to create [CloudEphemeral nodes](../../../glossary.html#cloud-ephemeral-node). These settings are registered in the provider-specific Cluster API custom resources created based on the templates mentioned above.
 
-2. The `cloud-provider-dvp` module provides Terraform/OpenTofu components for DVP cloud used when building the [dhctl](https://github.com/deckhouse/deckhouse/tree/main/dhctl) executable file for the [`terraform-manager`](/modules/terraform-manager/) module, such as:
+2. The `cloud-provider-dvp` module provides Terraform/OpenTofu components for Deckhouse Virtualization Platform cloud used when building the [dhctl](https://github.com/deckhouse/deckhouse/tree/main/dhctl) executable file for the [`terraform-manager`](/modules/terraform-manager/) module, such as:
 
    * Terraform/OpenTofu provider.
    * Terraform modules.

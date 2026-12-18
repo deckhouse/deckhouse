@@ -141,10 +141,10 @@ spec:
             - Auto
     provider:
       parameters:
-        # [<en>] Namespace in which DP cluster resources will be created.
+        # [<en>] Namespace in which Deckhouse Platform cluster resources will be created.
         # [<en>] Specify the namespace where you created the ServiceAccount at the "Preparing environment" step.
         # [<en>] https://deckhouse.io/products/kubernetes-platform/gs/dvp-provider/step3.html
-        # [<ru>] Неймспейс, в котором будут созданы ресурсы кластера DP.
+        # [<ru>] Неймспейс, в котором будут созданы ресурсы кластера Deckhouse Platform.
         # [<ru>] Укажите неймспейс, в котором вы создали ServiceAccount на шаге «Подготовка окружения».
         # [<ru>] https://deckhouse.ru/products/kubernetes-platform/gs/dvp-provider/step3.html
         namespace: *!CHANGE_NAMESPACE*

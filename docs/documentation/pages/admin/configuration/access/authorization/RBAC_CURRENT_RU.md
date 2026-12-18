@@ -21,7 +21,7 @@ lang: ru
 - Управление доступом к инструментам масштабирования (параметр `allowScale` ресурса [ClusterAuthorizationRule](/modules/user-authz/cr.html#clusterauthorizationrule-v1-spec-allowscale) или [AuthorizationRule](/modules/user-authz/cr.html#authorizationrule-v1alpha1-spec-allowscale)).
 - Управление доступом к форвардингу портов (параметр `portForwarding` ресурса [ClusterAuthorizationRule](/modules/user-authz/cr.html#clusterauthorizationrule-v1-spec-portforwarding) или [AuthorizationRule](/modules/user-authz/cr.html#authorizationrule-v1alpha1-spec-portforwarding)).
 - Управление списком разрешённых неймспейсов в формате labelSelector (параметр `namespaceSelector` ресурса [ClusterAuthorizationRule](/modules/user-authz/cr.html#clusterauthorizationrule-v1-spec-namespaceselector)).
-- Ограничение по неймспейсам (режим мультитенантности, `namespaceSelector`, `limitNamespaces`) доступно в [редакциях](../../../../glossary.html#edition) DP Ultimate/EE, Certified Lite, Certified Pro, BE, SE, SE+ и CSE.
+- Ограничение по неймспейсам (режим мультитенантности, `namespaceSelector`, `limitNamespaces`) доступно в [редакциях](../../../../glossary.html#edition) Deckhouse Platform Ultimate/EE, Certified Lite, Certified Pro, BE, SE, SE+ и CSE.
 
 ## Высокоуровневые роли, используемые для реализации модели
 
@@ -50,7 +50,7 @@ lang: ru
 ## Список доступа для каждой высокоуровневой роли по умолчанию
 
 {% alert level="info" %}
-Этот список — статический снимок: фактический набор правил зависит от включённых в кластере модулей DP.
+Этот список — статический снимок: фактический набор правил зависит от включённых в кластере модулей Deckhouse Platform.
 {% endalert %}
 
 Сокращения для `verbs`:

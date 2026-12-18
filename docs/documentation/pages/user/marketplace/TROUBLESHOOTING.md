@@ -31,7 +31,7 @@ packagerepositoryoperations.deckhouse.io             2026-02-10T14:54:41Z
 {: .nowrap-default }
 <!-- markdownlint-enable MD031 -->
 
-If any resources are missing, contact your cluster administrator. Marketplace requires Deckhouse Platform (DP) version 1.76 or later.
+If any resources are missing, contact your cluster administrator. Marketplace requires Deckhouse Platform version 1.76 or later.
 
 ## Quick application diagnostics
 
@@ -74,9 +74,9 @@ Ready: True (Ready) -
 
 In this example, `Installed: True` means that the application is running the previously installed version, and `UpdateInstalled: False` with the `Pending` reason means that the update is waiting, for example, for the modules the application depends on. The installed version is shown in the [`status.currentVersion.version`](../../reference/api/cr.html#application-v1alpha1-status-currentversion-version) field.
 
-## Viewing DP logs
+## Viewing Deckhouse Platform logs
 
-If the conditions don't provide enough detail, ask the cluster administrator to check the DP log. The log is available only in the `d8-system` namespace:
+If the conditions don't provide enough detail, ask the cluster administrator to check the Deckhouse Platform log. The log is available only in the `d8-system` namespace:
 
 ```bash
 d8 k -n d8-system logs svc/deckhouse-leader -c deckhouse | grep '<NAMESPACE>.<APPLICATION_NAME>'
@@ -114,14 +114,14 @@ The following table specifies the most common reasons for listed [conditions](..
 
 | Reason | Conditions | Meaning and what to check |
 |---|---|---|
-| `Pending` | `Installed`, `UpdateInstalled` | DP is waiting to install the version, for example, until the modules from `requirements.modules` of the [package](../../glossary.html#marketplace-package) are enabled. Ask the administrator to check these modules |
+| `Pending` | `Installed`, `UpdateInstalled` | Deckhouse Platform is waiting to install the version, for example, until the modules from `requirements.modules` of the [package](../../glossary.html#marketplace-package) are enabled. Ask the administrator to check these modules |
 | `RequirementsUnmet` | `Installed` | The cluster doesn't meet the package requirements. The message names the unmet requirement |
-| `DownloadFailed` | `Installed`, `UpdateInstalled`, `ConfigurationApplied`, `Managed`, `Ready` | DP can't download the package version. Ask the administrator to check the PackageRepository and access to the repository |
-| `LoadFromFilesystemFailed` | `Installed`, `UpdateInstalled`, `Ready` | DP can't read the downloaded package. Contact the package developer |
+| `DownloadFailed` | `Installed`, `UpdateInstalled`, `ConfigurationApplied`, `Managed`, `Ready` | Deckhouse Platform can't download the package version. Ask the administrator to check the PackageRepository and access to the repository |
+| `LoadFromFilesystemFailed` | `Installed`, `UpdateInstalled`, `Ready` | Deckhouse Platform can't read the downloaded package. Contact the package developer |
 | `SettingsInvalid` | `Installed`, `UpdateInstalled`, `ConfigurationApplied` | The settings didn't pass validation. Check `spec.settings` against the settings schema of the [ApplicationPackageVersion](../../reference/api/cr.html#applicationpackageversion) |
 | `HookInitializationFailed`, `HookFailed` | `Installed`, `UpdateInstalled`, `ConfigurationApplied`, `Managed`, `Ready` | A hook of the package failed. The message contains the error |
-| `ManifestsApplyFailed` | `Installed`, `UpdateInstalled`, `ConfigurationApplied`, `Managed`, `Ready` | DP can't apply the manifests of the package. Check the message and the events in the namespace |
-| `ApplyingManifests`, `SettingsChanged` | `UpdateInstalled`, `ConfigurationApplied`, `Managed`, `Ready` | Not an error. DP is applying the manifests or the changed settings |
+| `ManifestsApplyFailed` | `Installed`, `UpdateInstalled`, `ConfigurationApplied`, `Managed`, `Ready` | Deckhouse Platform can't apply the manifests of the package. Check the message and the events in the namespace |
+| `ApplyingManifests`, `SettingsChanged` | `UpdateInstalled`, `ConfigurationApplied`, `Managed`, `Ready` | Not an error. Deckhouse Platform is applying the manifests or the changed settings |
 | `Reconciling` | `Scaled` | A workload is rolling out. The message names the workload |
 | `Degraded` | `Scaled` | A workload failed to roll out. Check the events and the pods of the workload with `d8 k describe` |
 | `NoResourceReconciliation` | `Managed` | The application is in [maintenance mode](../../glossary.html#no-resource-reconciliation) (the `spec.maintenance` field) |

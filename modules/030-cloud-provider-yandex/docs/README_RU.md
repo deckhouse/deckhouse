@@ -15,7 +15,7 @@ description: "Управление облачными ресурсами в Deck
 - Заказ базовой инфраструктуры и CloudPermanent-узлов с помощью [Terraform/OpenTofu-провайдера](/products/kubernetes-platform/documentation/v1/architecture/cluster-and-infrastructure/cloud-providers/cloud-provider-yandex.html#взаимодействия-модуля) `terraform-provider-yandex`.
 - Заказ CloudEphemeral-узлов через Machine Controller Manager (MCM) или Cluster API (CAPI). Параметры виртуальных машин задаются в ресурсе [YandexInstanceClass](/modules/cloud-provider-yandex/cr.html#yandexinstanceclass).
 - Регистрация в модуле [`node-manager`](/modules/node-manager/), чтобы [YandexInstanceClass](/modules/cloud-provider-yandex/cr.html#yandexinstanceclass) можно было указывать при описании [NodeGroup](/modules/node-manager/cr.html#nodegroup).
-- Автоматическое включение CNI для новых кластеров. Начиная с DP 1.76 по умолчанию используется [`cni-cilium`](/modules/cni-cilium/).
+- Автоматическое включение CNI для новых кластеров. Начиная с Deckhouse Platform 1.76 по умолчанию используется [`cni-cilium`](/modules/cni-cilium/).
 
 {% alert level="warning" %}
 Если кластер был установлен со схемой [YandexClusterConfiguration](/modules/cloud-provider-yandex/cluster_configuration.html#yandexclusterconfiguration), необходима миграция на конфигурацию через ModuleConfig.

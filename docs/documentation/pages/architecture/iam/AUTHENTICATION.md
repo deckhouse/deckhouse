@@ -11,7 +11,7 @@ description: Authentication features in Deckhouse Platform.
 
 1. **Initialization**. kube-apiserver reads the configuration of the OIDC provider (in this case — Dex): the `issuer` and the JWKS endpoint for token validation. In Kubernetes 1.30 and later, it reads it through the Dex Service inside the cluster.
 
-1. **Kubeconfig generation**. The Deckhouse Platform (DP) web UI generates a kubeconfig file that includes an `ID token` and a `refresh token`. This file is used by `kubectl` or other Kubernetes clients.
+1. **Kubeconfig generation**. The Deckhouse web UI generates a kubeconfig file that includes an `ID token` and a `refresh token`. This file is used by `kubectl` or other Kubernetes clients.
 
 1. **Authentication when accessing the API**. Upon receiving a request with an `ID token`, the `kube-apiserver` verifies the token's signature using keys from the JWKS endpoint. It then compares the `iss` (issuer) and `aud` (audience) claims in the token against the server configuration.
 
@@ -36,9 +36,9 @@ Dex also locks an account after failed sign-in attempts. Configure the lockout w
    This may be optional for some applications, such as Upmeter, where other authorization mechanisms are used.  
    However, for applications like the Kubernetes [Dashboard](../../glossary.html#dashboard), this behavior is critical, as the Dashboard forwards the `ID token` to access the Kubernetes API on behalf of the user.
 
-## DP-specific Dex extensions
+## Deckhouse Platform-specific Dex extensions
 
-DP ships Dex with additional capabilities:
+Deckhouse Platform ships Dex with additional capabilities:
 
 * Groups for [static users](../../glossary.html#static-user) (the [Group](/modules/user-authn/cr.html#group) object).
 * Two-factor authentication (2FA) for local users and for the users of LDAP and Atlassian Crowd providers with TOTP codes and WebAuthn keys (the [`twoFactor`](/modules/user-authn/configuration.html#parameters-twofactor) parameter).

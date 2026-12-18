@@ -7,7 +7,7 @@ spec:
           description: |
             Определяет конфигурацию источника модулей Deckhouse.
 
-            Подробнее об установке модуля из источника — в разделе [«Запуск модуля в кластере DP»](../../architecture/module-development/run/#запуск-модуля-в-кластере-dp)
+            Подробнее об установке модуля из источника — в разделе [«Запуск модуля в кластере Deckhouse Platform»](../../architecture/module-development/run/#запуск-модуля-в-кластере-deckhouse-platform)
           properties:
             spec:
               properties:

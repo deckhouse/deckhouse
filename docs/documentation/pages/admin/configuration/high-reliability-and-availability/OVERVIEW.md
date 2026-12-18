@@ -6,7 +6,7 @@ description: High reliability and availability
 
 The reliability and resilience of a Kubernetes cluster are key characteristics
 that define the stability of the infrastructure.
-Deckhouse Platform (DP) ensures high availability (HA) and fault tolerance
+Deckhouse Platform ensures high availability (HA) and fault tolerance
 through built-in mechanisms and modules.
 
 When [HA mode](../../../glossary.html#ha-mode) is enabled, critical cluster components are launched with the necessary redundancy
@@ -18,7 +18,7 @@ If the cluster has more than one [master node](../../../glossary.html#master-nod
 both during the initial deployment and when additional nodes are added later.
 Recommended roles and number of nodes can be found in [Recommendations for configuring cluster nodes and preventing overload](recommendations.html).
 
-DP provides [chaos engineering](../../../glossary.html#chaos-engineering) tools to test cluster resilience.
+Deckhouse Platform provides [chaos engineering](../../../glossary.html#chaos-engineering) tools to test cluster resilience.
 These tools let you deliberately or randomly disrupt individual components and observe the infrastructure's response.
 For information on configuring these tools, refer to [Chaos engineering](chaos-engineering.html).
 

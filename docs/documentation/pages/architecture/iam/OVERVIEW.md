@@ -7,9 +7,9 @@ extractedLinksOnlyMax: 0
 extractedLinksMax: 0
 ---
 
-This subsection describes the architecture of the IAM [subsystem](../../glossary.html#subsystem) (Identity and Access Management) of Deckhouse Platform (DP).
+This subsection describes the architecture of the IAM [subsystem](../../glossary.html#subsystem) (Identity and Access Management) of Deckhouse Platform.
 
-The IAM subsystem provides the following features in DP:
+The IAM subsystem provides the following features in Deckhouse Platform:
 
 * [User authentication](authentication.html)
 * Role-based access control (RBAC)

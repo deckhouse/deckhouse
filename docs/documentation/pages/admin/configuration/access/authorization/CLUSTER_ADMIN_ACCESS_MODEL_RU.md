@@ -5,7 +5,7 @@ description: "Модель административного доступа к 
 lang: ru
 ---
 
-Deckhouse Platform (DP) поддерживает размещение нескольких файлов kubeconfig на [master-узлах](../../../../glossary.html#master-node) (поддержка реализуется модулем [`control-plane-manager`](/modules/control-plane-manager/)). Понимание их назначения важно для безопасного администрирования кластера.
+Deckhouse Platform поддерживает размещение нескольких файлов kubeconfig на [master-узлах](../../../../glossary.html#master-node) (поддержка реализуется модулем [`control-plane-manager`](/modules/control-plane-manager/)). Понимание их назначения важно для безопасного администрирования кластера.
 
 ## Файлы kubeconfig на master-узлах
 
@@ -13,7 +13,7 @@ Deckhouse Platform (DP) поддерживает размещение неско
 
 | Файл | Идентичность | Назначение |
 | --- | --- | --- |
-| `/etc/kubernetes/admin.conf` | `kubernetes-admin` (группа `kubeadm:cluster-admins`) | Машинный kubeconfig для внутренних операций kubeadm (join, обновление). Группа привязана к встроенной роли `cluster-admin`. При включённом модуле [`user-authz`](/modules/user-authz/) группа дополнительно привязана к двум ClusterRole DP |
+| `/etc/kubernetes/admin.conf` | `kubernetes-admin` (группа `kubeadm:cluster-admins`) | Машинный kubeconfig для внутренних операций kubeadm (join, обновление). Группа привязана к встроенной роли `cluster-admin`. При включённом модуле [`user-authz`](/modules/user-authz/) группа дополнительно привязана к двум ClusterRole Deckhouse Platform |
 | `/etc/kubernetes/super-admin.conf` | `kubernetes-super-admin` (группа `system:masters`) | Аварийный доступ (break-glass). Обходит RBAC полностью. Ограничьте доступ к файлу сценариями восстановления |
 | `/etc/kubernetes/controller-manager.conf` | `system:kube-controller-manager` | Используется kube-controller-manager |
 | `/etc/kubernetes/scheduler.conf` | `system:kube-scheduler` | Используется kube-scheduler |
@@ -22,7 +22,7 @@ Deckhouse Platform (DP) поддерживает размещение неско
 
 Начиная с Kubernetes 1.29, kubeadm генерирует `admin.conf` с группой `kubeadm:cluster-admins` вместо `system:masters`. Это обеспечивает управляемый через RBAC административный доступ, который может быть отозван путём удаления ClusterRoleBinding `kubeadm:cluster-admins` (или нескольких привязок).
 
-DP привязывает группу `kubeadm:cluster-admins` к встроенной роли `cluster-admin` с wildcard-правами независимо от того, включён ли модуль [`user-authz`](/modules/user-authz/). Это та же модель, что и в обычном кластере kubeadm без дополнительной настройки RBAC.
+Deckhouse Platform привязывает группу `kubeadm:cluster-admins` к встроенной роли `cluster-admin` с wildcard-правами независимо от того, включён ли модуль [`user-authz`](/modules/user-authz/). Это та же модель, что и в обычном кластере kubeadm без дополнительной настройки RBAC.
 
 Если модуль `user-authz` **включён**, ещё две ClusterRoleBinding привязывают группу к следующим ClusterRole:
 
@@ -31,7 +31,7 @@ DP привязывает группу `kubeadm:cluster-admins` к встрое�
 
 ## Рекомендуемый административный доступ
 
-Если модуль [`user-authn`](/modules/user-authn/) включён, используйте персонализированный kubeconfig на основе OIDC, получаемый через [веб-интерфейс DP](../../../../user/web/ui.html). Это обеспечивает индивидуальную ответственность и журнал аудита.
+Если модуль [`user-authn`](/modules/user-authn/) включён, используйте персонализированный kubeconfig на основе OIDC, получаемый через [веб-интерфейс Deckhouse Platform](../../../../user/web/ui.html). Это обеспечивает индивидуальную ответственность и журнал аудита.
 
 Если `user-authn` отключён, вы можете явно использовать административный kubeconfig на master-узле:
 

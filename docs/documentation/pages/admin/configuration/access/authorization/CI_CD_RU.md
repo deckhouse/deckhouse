@@ -201,7 +201,7 @@ d8 k --server=$KUBE_SERVER --token=$KUBE_TOKEN get ns
 Аутентификация по логину и паролю через IdP (LDAP, OIDC).
 
 {% alert level="warning" %}
-Пароль передаётся в DP и проверяется через basic-auth-proxy/Dex.
+Пароль передаётся в Deckhouse Platform и проверяется через basic-auth-proxy/Dex.
 {% endalert %}
 
 {% alert level="warning" %}
@@ -295,7 +295,7 @@ deploy:
 Рекомендуется для GitLab CI и GitHub Actions.
 {% endalert %}
 
-DP/Dex не получает пароль. Dex доверяет CI-системе как [TokenExchangeProvider](/modules/user-authn/cr.html#tokenexchangeprovider). Dex проверяет подпись, издателя, срок действия и аудиторию токена, а также обязательные claims, и называет пайплайн в кластере по claim токена.
+Deckhouse Platform/Dex не получает пароль. Dex доверяет CI-системе как [TokenExchangeProvider](/modules/user-authn/cr.html#tokenexchangeprovider). Dex проверяет подпись, издателя, срок действия и аудиторию токена, а также обязательные claims, и называет пайплайн в кластере по claim токена.
 
 ### Предварительные требования
 
@@ -326,7 +326,7 @@ EOF
 {% alert level="warning" %}
 Это даёт доступ к API Kubernetes на уровне всего кластера. Поэтому для добавления аннотации или изменения её значения на `"true"` необходимо право `create` на подресурс `dexclients/allow-access-to-kubernetes` группы API `deckhouse.io` в неймспейсе DexClient. В упрощённой ролевой модели это право выдаётся на уровне `ClusterAdmin` и выше. В гранулярной модели его выдаёт роль `d8:subsystem:iam:manager` и включающие её роли, например `d8:system:manager`. Роли уровня неймспейса, разрешающей создавать DexClient, недостаточно: политика admission отклонит запрос с сообщением, в котором названа аннотация.
 
-Добавление аннотации ограничено независимо от указанного значения, включая `"false"`. Это нужно для совместимости с предыдущими версиями DP, в которых доступ выдавался при наличии аннотации, независимо от её значения.
+Добавление аннотации ограничено независимо от указанного значения, включая `"false"`. Это нужно для совместимости с предыдущими версиями Deckhouse Platform, в которых доступ выдавался при наличии аннотации, независимо от её значения.
 
 Ограничение не действует для объекта, у которого аннотация уже есть. Удаление и повторное создание DexClient считается новым добавлением аннотации, поэтому GitOps-контроллеру, который пересоздаёт объект, а не изменяет его, нужно то же право `create` на подресурс `dexclients/allow-access-to-kubernetes`.
 {% endalert %}
@@ -397,7 +397,7 @@ API_HOST=$(d8 k -n d8-user-authn get ingress kubernetes-api -o jsonpath='{.spec.
 
 ### Выдача RBAC
 
-DP настраивает kube-apiserver на проверку токенов Dex. Имя пользователя — то, что задаёт в TokenExchangeProvider `identity.email`, если он указан, а иначе `identity.username`; группы берутся из `identity.groups`.
+Deckhouse Platform настраивает kube-apiserver на проверку токенов Dex. Имя пользователя — то, что задаёт в TokenExchangeProvider `identity.email`, если он указан, а иначе `identity.username`; группы берутся из `identity.groups`.
 
 Подробнее о выдаче прав — в разделе [«Выдача прав пользователям и сервисным аккаунтам»](granting.html).
 

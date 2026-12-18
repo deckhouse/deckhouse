@@ -51,7 +51,7 @@ Open the cluster web interface by clicking the "Connect and open" button in the 
 <img src="/images/gs/installer/zvirt-open-console.png" alt="What the Connect and open button looks like..." style="width: 100%;">
 {%- endif %}
 
-The web interface for managing the installed DP cluster will open in the same window.
+The web interface for managing the installed Deckhouse Platform cluster will open in the same window.
 
 <img src="/images/gs/installer/console.png" alt="What the web interface looks like..." style="width: 100%;">
 

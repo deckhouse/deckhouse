@@ -230,7 +230,7 @@ You need to configure two separate load balancers for these services — a web l
 
 ### Creating the virtual machine
 
-Create a `my-vm` virtual machine based on the examples in the [DVP documentation](/products/virtualization-platform/documentation/user/resource-management/virtual-machines.html).
+Create a `my-vm` virtual machine based on the examples in the [Deckhouse Virtualization Platform documentation](/products/virtualization-platform/documentation/user/resource-management/virtual-machines.html).
 
 In the following manifest example, the label `vm: my-vm` is added for further identification in the load balancers.
 

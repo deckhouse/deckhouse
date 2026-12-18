@@ -6,14 +6,14 @@ lang: ru
 
 <!-- перенесено с небольшими изменениями из https://deckhouse.ru/products/kubernetes-platform/documentation/latest/modules/istio/#%D1%84%D0%B5%D0%B4%D0%B5%D1%80%D0%B0%D1%86%D0%B8%D1%8F-%D0%B8-%D0%BC%D1%83%D0%BB%D1%8C%D1%82%D0%B8%D0%BA%D0%BB%D0%B0%D1%81%D1%82%D0%B5%D1%80 -->
 
-В Deckhouse Platform (DP) поддерживаются две схемы межкластерного взаимодействия:
+В Deckhouse Platform поддерживаются две схемы межкластерного взаимодействия:
 
 - [Мультикластер](../alliance/multicluster.html);
 - [Федерация](../alliance/federation.html).
 
 Обе схемы могут быть реализованы средствами Istio (модуль [`istio`](/modules/istio/)). Istio обеспечивает развёртывание service mesh (далее — [сервис-меш](../../../../glossary.html#service-mesh)) для контроля и настройки сетевых взаимодействий между приложениями внутри кластера.
 
-## Особенности использования service mesh DP
+## Особенности использования service mesh Deckhouse Platform
 
 Доступные сценарии зависят от [редакции](../../../../glossary.html#edition) платформы.
 

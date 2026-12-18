@@ -3,9 +3,9 @@ title: "Registry Module"
 description: "How a Deckhouse Platform cluster pulls container images: through an in-cluster cache, from an upstream registry, or fully air-gapped."
 ---
 
-The module is used to manage the pull paths for container images of Deckhouse Platform (DP) components, and for images from additional registries (vendor or your own).
+The module is used to manage the pull paths for container images of Deckhouse Platform components, and for images from additional registries (vendor or your own).
 
-The current implementation of the module and the v1 implementation, used in DP up to and including 1.77, are described below.
+The current implementation of the module and the v1 implementation, used in Deckhouse Platform up to and including 1.77, are described below.
 
 {% alert level="info" %}
 A cluster where the v1 implementation of this module has never run uses the current one right away. A cluster where the v1 implementation has run keeps using it until it is switched to the `Unmanaged` state, after which the migration completes on its own. The process is described in [How does the migration to the registry module work](faq.html#how-does-the-migration-to-the-registry-module-work).
@@ -57,7 +57,7 @@ The installer also refuses a `registry` ModuleConfig that specifies `primary` or
 
 ### Additional registries
 
-`primary.upstream` is deliberately the only registry configurable through the module. It is used for the images of DP components. Additional registries (a vendor's, needed by some module, or your own) are declared as a separate [RegistryUpstream](cr.html#registryupstream) resource. Example:
+`primary.upstream` is deliberately the only registry configurable through the module. It is used for the images of Deckhouse Platform components. Additional registries (a vendor's, needed by some module, or your own) are declared as a separate [RegistryUpstream](cr.html#registryupstream) resource. Example:
 
 ```yaml
 apiVersion: deckhouse.io/v1alpha1
@@ -207,7 +207,7 @@ disk degrades etcd while the cache is being filled.
 
 ##### The expected image set
 
-The cache holds the expected image set: the images of the deployed DP release and of the previous one (for a rollback), the images of the modules the cluster runs, and the catalog of modules the module sources offer. Updates the cluster lists as pending — of DP and of modules — are copied too, ahead of time: the replicas receive an update before it is deployed, in an air-gapped cluster as soon as `d8 mirror push` has put it into the store. An update the source does not hold yet does not hold the cache back; it is copied when it is deployed at the latest. The replicas copy only while one of them is short of the set or a pending update has appeared; after that, nothing is copied until the set changes again.
+The cache holds the expected image set: the images of the deployed Deckhouse Platform release and of the previous one (for a rollback), the images of the modules the cluster runs, and the catalog of modules the module sources offer. Updates the cluster lists as pending — of Deckhouse Platform and of modules — are copied too, ahead of time: the replicas receive an update before it is deployed, in an air-gapped cluster as soon as `d8 mirror push` has put it into the store. An update the source does not hold yet does not hold the cache back; it is copied when it is deployed at the latest. The replicas copy only while one of them is short of the set or a pending update has appeared; after that, nothing is copied until the set changes again.
 
 ##### Replication
 
@@ -325,7 +325,7 @@ Before enabling the `registry` module to manage the pull paths for container ima
 - Nodes use containerd or containerd v2, set with the
   [`defaultCRI`](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#clusterconfiguration-defaultcri)
   parameter in ClusterConfiguration.
-- The cluster is fully managed by DP. The module does not work in Managed Kubernetes.
+- The cluster is fully managed by Deckhouse Platform. The module does not work in Managed Kubernetes.
 - The in-cluster cache uses disks on the control-plane nodes, in static and cloud clusters alike. In a cloud
   cluster that is the control-plane node's root disk unless another one is mounted at the cache directory
   (`/var/lib/deckhouse/registry` when the master NodeGroup has `systemType: DeckhouseEngine`, `/opt/deckhouse/registry`
@@ -336,25 +336,25 @@ Before enabling the `registry` module to manage the pull paths for container ima
 
 ## The v1 implementation
 
-The v1 implementation of the module, used in DP up to and including 1.77, is described below. DP 1.78 no longer contains it; the description is kept
+The v1 implementation of the module, used in Deckhouse Platform up to and including 1.77, is described below. Deckhouse Platform 1.78 no longer contains it; the description is kept
 because clusters are still running on it, and moving to the new configuration is work for the administrator that has to be
 done before the cluster is upgraded, not after.
 
 {% alert level="danger" %}
-Prepare the cluster BEFORE upgrading to DP 1.78: the upgrade is blocked while the cluster uses the v1
+Prepare the cluster BEFORE upgrading to Deckhouse Platform 1.78: the upgrade is blocked while the cluster uses the v1
 implementation and the module is running in `Proxy` or `Local` mode, or in `Direct` mode without a configured
 `registry` ModuleConfig.
 {% endalert %}
 
-Installing DP 1.78 or later, or upgrading to it, does not create any objects of the v1 implementation. A new
+Installing Deckhouse Platform 1.78 or later, or upgrading to it, does not create any objects of the v1 implementation. A new
 installation with `Proxy` or `Local` in the `deckhouse` ModuleConfig is refused by the installer: configure this module
-instead. The v1 implementation's modes are switched only by the code of DP 1.77 and earlier — so all preparation happens before upgrading to DP 1.78. Preparation has the following specifics:
+instead. The v1 implementation's modes are switched only by the code of Deckhouse Platform 1.77 and earlier — so all preparation happens before upgrading to Deckhouse Platform 1.78. Preparation has the following specifics:
 
 - If the cluster uses the v1 implementation of the `registry` module running in `Proxy` mode, it must be switched to `Unmanaged` mode.
 - If a cluster with the v1 implementation of the `registry` module is air-gapped (the module runs in `Local` mode), switching straight to `Unmanaged` mode does not work. Air-gapped clusters have a separate procedure, described in
 [How do I migrate an air-gapped cluster from Local mode](faq.html#how-do-i-migrate-an-air-gapped-cluster-from-local-mode).
 - If the cluster uses the v1 implementation of the `registry` module running in `Direct` mode, no mode switch is needed — only this module's configuration, written
-before the upgrade. Its objects are kept deliberately — DP 1.77 marks them to survive
+before the upgrade. Its objects are kept deliberately — Deckhouse Platform 1.77 marks them to survive
 the removal of the v1 implementation — and they keep serving the in-cluster address nodes pull through, until this module's agent has taken that address over. The procedure is described in
 [migrating from Direct mode](faq.html#how-do-i-migrate-from-direct-mode).
 
@@ -372,17 +372,17 @@ In the v1 implementation of the module, working with the registry is configured 
   non-configurable form, set at
   [installation](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#initconfiguration-deckhouse-imagesrepo).
 
-Of the four v1 modes listed above, two survive an upgrade to DP 1.78, for different reasons. `Unmanaged` is the
+Of the four v1 modes listed above, two survive an upgrade to Deckhouse Platform 1.78, for different reasons. `Unmanaged` is the
 mode whose objects served nothing to begin with, so removing them takes nothing away, and the
 handover happens on its own. `Direct` survives because the address its nodes pull images
-through is also served by the `registry` module: DP 1.77 marks the objects behind that address
+through is also served by the `registry` module: Deckhouse Platform 1.77 marks the objects behind that address
 so that they outlive the removal of the v1 implementation, and they keep serving it until the
 agent takes it over — meaning such a cluster needs this module's configuration rather than a mode
 switch. Both paths are described in [how does the migration to the `registry` module work](faq.html#how-does-the-migration-to-the-registry-module-work). The two
 implementations never manage a cluster at the same time: whichever one is active decides what gets
 created at all, so there is no state where both configure the same node.
 
-`Proxy` and `Local` modes leave nodes in a state that DP 1.78 and later cannot correctly account for or carry over. So the v1 implementation running in these modes is switched to `Unmanaged` first. That switch is only possible on DP 1.77 or earlier — that is, before upgrading to DP 1.78, which no longer contains the v1 implementation.
+`Proxy` and `Local` modes leave nodes in a state that Deckhouse Platform 1.78 and later cannot correctly account for or carry over. So the v1 implementation running in these modes is switched to `Unmanaged` first. That switch is only possible on Deckhouse Platform 1.77 or earlier — that is, before upgrading to Deckhouse Platform 1.78, which no longer contains the v1 implementation.
 
 ### Mode switching restrictions
 

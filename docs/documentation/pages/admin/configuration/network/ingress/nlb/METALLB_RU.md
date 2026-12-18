@@ -5,7 +5,7 @@ description: "Настройка балансировки нагрузки Metal
 lang: ru
 ---
 
-Модуль [`metallb`](/modules/metallb/) реализует поддержку сервисов типа LoadBalancer в кластерах Deckhouse Platform (DP).
+Модуль [`metallb`](/modules/metallb/) реализует поддержку сервисов типа LoadBalancer в кластерах Deckhouse Platform.
 Он подходит как для bare-metal-кластеров, так и для облачных, в которых недоступны встроенные балансировщики от провайдера.
 
 <!-- перенесено с минимальными изменениями из https://deckhouse.ru/products/kubernetes-platform/documentation/latest/modules/metallb/ -->
@@ -13,7 +13,7 @@ lang: ru
 Поддерживаются два режима работы:
 
 - **Layer 2** — усовершенствованный (относительно стандартного режима L2 в MetalLB) механизм балансировки, который позволяет использовать несколько публичных адресов для сервисов.
-- **BGP** — полностью основан на решении [MetalLB](https://metallb.io/) и доступен только в DP Enterprise Edition.
+- **BGP** — полностью основан на решении [MetalLB](https://metallb.io/) и доступен только в Deckhouse Platform Ultimate/EE.
 
 ## Режим Layer 2
 
@@ -199,7 +199,7 @@ curl -s -o /dev/null -w "%{http_code}" 192.168.2.102:8000
 ## Режим BGP
 
 {% alert level="info" %}
-Доступен только в DP Enterprise Edition, DP Ultimate и DP Certified Pro.
+Доступен только в Deckhouse Platform Ultimate/EE, Certified Pro.
 {% endalert %}
 
 [`metallb`](/modules/metallb/) в режиме BGP используется для предоставления сервисов типа LoadBalancer в кластерах Kubernetes, развёрнутых на физической инфраструктуре.
@@ -305,7 +305,7 @@ IP-адреса сервисов анонсируются напрямую в м
 Поды компонента `speaker` анонсируют IP-адреса Service и работают как DaemonSet на узлах, выбранных параметром `nodeSelector`:
 в режиме Layer 2 — в [MetalLoadBalancerClass](/modules/metallb/cr.html#metalloadbalancerclass-v1alpha1-spec-nodeselector),
 в режиме BGP — в [MetalLoadBalancerConfiguration](/modules/metallb/cr.html#metalloadbalancerconfiguration-v1alpha1-spec-nodeselector).
-У подов `speaker` есть tolerations только для следующих taints, известных DP:
+У подов `speaker` есть tolerations только для следующих taints, известных Deckhouse Platform:
 
 - `node-role.kubernetes.io/master`;
 - `node-role.kubernetes.io/control-plane`;

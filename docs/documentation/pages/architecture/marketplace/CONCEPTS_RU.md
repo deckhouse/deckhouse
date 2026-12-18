@@ -23,7 +23,7 @@ search: package types, application constraints, CRD model, типы пакето
 
 ## Модель ресурсов
 
-[Marketplace](../../glossary.html#marketplace) Deckhouse Platform (DP) использует пять кастомных ресурсов:
+[Marketplace](../../glossary.html#marketplace) Deckhouse Platform использует пять кастомных ресурсов:
 
 <script src="/assets/js/mermaid.min.js"></script>
 <script>mermaid.initialize({ startOnLoad: true });</script>
@@ -52,7 +52,7 @@ flowchart TD
 | --- | --- |
 | Локализованное описание пакета (`en`/`ru`) | `status.packageMetadata.description` |
 | [Стадия зрелости](../../glossary.html#module-lifecycle-stage) пакета (`Preview`, `General Availability` и другие) | `status.packageMetadata.stage` |
-| Ограничения на версии DP и Kubernetes, а также зависимости от модулей (`mandatory`, `conditional`, `anyOf`, `noneOf`) | `status.packageMetadata.requirements` |
+| Ограничения на версии Deckhouse Platform и Kubernetes, а также зависимости от модулей (`mandatory`, `conditional`, `anyOf`, `noneOf`) | `status.packageMetadata.requirements` |
 | Параметры [подтверждения удаления](../../glossary.html#deletion-confirmation) приложения. Подробнее — [в подразделе «Подтверждение удаления»](application-development.html#подтверждение-удаления) | `status.packageMetadata.disableOptions` |
 | Изменения в версии пакета из `changelog.yaml` | `status.packageMetadata.changelog` |
 | Схема OpenAPI v3 для проверки `Application.spec.settings` | `status.packageSchemas.settingsSchema` |
@@ -63,10 +63,10 @@ flowchart TD
 Установка приложения из пакета включает несколько этапов: от подключения и сканирования репозитория пакетов до создания ресурса Application, развёртывания приложения и проверки его состояния.
 
 1. Администратор создаёт [PackageRepository](../../reference/api/cr.html#packagerepository).
-2. DP автоматически создаёт [PackageRepositoryOperation](../../reference/api/cr.html#packagerepositoryoperation). При создании ресурса выполняется первое сканирование репозитория, затем сканирование повторяется с интервалом, указанным [в параметре `scanInterval`](../../reference/api/cr.html#packagerepository-v1alpha1-spec-scaninterval).
-3. В ходе операции DP сканирует репозиторий и создаёт объекты [ApplicationPackageVersion](../../reference/api/cr.html#applicationpackageversion) для каждой обнаруженной версии.
+2. Deckhouse Platform автоматически создаёт [PackageRepositoryOperation](../../reference/api/cr.html#packagerepositoryoperation). При создании ресурса выполняется первое сканирование репозитория, затем сканирование повторяется с интервалом, указанным [в параметре `scanInterval`](../../reference/api/cr.html#packagerepository-v1alpha1-spec-scaninterval).
+3. В ходе операции Deckhouse Platform сканирует репозиторий и создаёт объекты [ApplicationPackageVersion](../../reference/api/cr.html#applicationpackageversion) для каждой обнаруженной версии.
 4. Пользователь создаёт [Application](../../reference/api/cr.html#application) в своём неймспейсе, указывая имя репозитория пакетов ([`packageRepositoryName`](../../reference/api/cr.html#application-v1alpha1-spec-packagerepositoryname)), имя пакета приложения ([`packageName`](../../reference/api/cr.html#application-v1alpha1-spec-packagename)) и версию ([`packageVersion`](../../reference/api/cr.html#application-v1alpha1-spec-packageversion)).
-5. DP проверяет `spec.settings` по `settingsSchema` из соответствующего ApplicationPackageVersion.
+5. Deckhouse Platform проверяет `spec.settings` по `settingsSchema` из соответствующего ApplicationPackageVersion.
 6. Nelm разворачивает Helm-шаблоны из [bundle пакета](../../glossary.html#marketplace-package-bundle).
 7. Ход развёртывания отражает условие (condition) `Installed` ресурса Application — до завершения установки это единственное условие ресурса. Когда оно становится `True`, появляются остальные условия (`ConfigurationApplied`, `Scaled`, `Ready` и другие).
 

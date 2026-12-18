@@ -15,7 +15,7 @@ relatedLinks:
     url: troubleshooting.html
 ---
 
-[Host firewall](../../../../glossary.html#host-firewall) — это режим работы Cilium, в котором [сетевые политики](../../../../glossary.html#network-policy) применяются не к подам, а к самим узлам кластера. В DP host firewall настраивается ресурсами [CiliumClusterwideNetworkPolicy](cilium_networkpolicy.html) с полем `nodeSelector`. Доступен только в кластерах с модулем [`cni-cilium`](/modules/cni-cilium/).
+[Host firewall](../../../../glossary.html#host-firewall) — это режим работы Cilium, в котором [сетевые политики](../../../../glossary.html#network-policy) применяются не к подам, а к самим узлам кластера. В Deckhouse Platform host firewall настраивается ресурсами [CiliumClusterwideNetworkPolicy](cilium_networkpolicy.html) с полем `nodeSelector`. Доступен только в кластерах с модулем [`cni-cilium`](/modules/cni-cilium/).
 
 {% alert level="danger" %}
 Ошибка в host-политиках может привести к потере SSH-доступа к узлам, нарушению работы control plane и недоступности kubelet или etcd. Включайте host firewall только через режим [`policyAuditMode`](/modules/cni-cilium/configuration.html#parameters-policyauditmode) и после проверки вердиктов в Hubble.

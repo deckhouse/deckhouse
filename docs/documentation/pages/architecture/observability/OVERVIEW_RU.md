@@ -8,11 +8,11 @@ extractedLinksOnlyMax: 0
 extractedLinksMax: 0
 ---
 
-В данном подразделе описывается архитектура подсистемы Observability (подсистемы наблюдаемости) Deckhouse Platform (DP).
+В данном подразделе описывается архитектура подсистемы Observability (подсистемы наблюдаемости) Deckhouse Platform.
 
 В подсистему Observability входят следующие модули:
 
-* [`prometheus`](/modules/prometheus/) — разворачивает стек мониторинга с предустановленными параметрами для DP и приложений, что упрощает начальную настройку;
+* [`prometheus`](/modules/prometheus/) — разворачивает стек мониторинга с предустановленными параметрами для Deckhouse Platform и приложений, что упрощает начальную настройку;
 * [`operator-prometheus`](/modules/operator-prometheus/) — устанавливает [Prometheus Operator](https://github.com/coreos/prometheus-operator), который автоматизирует развёртывание и управление инстансами [Prometheus](https://prometheus.io/);
 * [`prometheus-metrics-adapter`](/modules/prometheus-metrics-adapter/) — позволяет автоскейлерам HPA и VPA  использовать метрики мониторинга для принятия решений о масштабировании;
 * [`log-shipper`](/modules/log-shipper/) — упрощает настройку сбора логов в Kubernetes-кластере;

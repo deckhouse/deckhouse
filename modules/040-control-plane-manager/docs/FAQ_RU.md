@@ -13,7 +13,7 @@ title: "Управление control plane: FAQ"
 {% endalert %}
 
 В процессе установки Deckhouse Platform с настройками по умолчанию в NodeGroup `master` отсутствует секция [`spec.staticInstances.labelSelector`](/modules/node-manager/cr.html#nodegroup-v1-spec-staticinstances-labelselector) с настройками фильтра лейблов по ресурсам `staticInstances`. Из-за этого после изменения количества узлов `staticInstances` в NodeGroup `master` (параметр [`spec.staticInstances.count`](/modules/node-manager/cr.html#nodegroup-v1-spec-staticinstances-count)) при добавлении обычного узла с помощью Cluster API Provider Static (CAPS) он может быть «перехвачен» и добавлен в NodeGroup `master`, даже если в соответствующем ему `StaticInstance` (в `metadata`) указан лейбл с `role`, отличающейся от `master`.
-Чтобы избежать этого «перехвата», после установки DP измените NodeGroup `master` — добавьте в нее секцию [`spec.staticInstances.labelSelector`](/modules/node-manager/cr.html#nodegroup-v1-spec-staticinstances-labelselector) с настройками фильтра лейблов по ресурсам `staticInstances`. Пример NodeGroup `master` с `spec.staticInstances.labelSelector`:
+Чтобы избежать этого «перехвата», после установки Deckhouse Platform измените NodeGroup `master` — добавьте в нее секцию [`spec.staticInstances.labelSelector`](/modules/node-manager/cr.html#nodegroup-v1-spec-staticinstances-labelselector) с настройками фильтра лейблов по ресурсам `staticInstances`. Пример NodeGroup `master` с `spec.staticInstances.labelSelector`:
 
 ```yaml
 apiVersion: deckhouse.io/v1
@@ -156,7 +156,7 @@ spec:
 1. Сделайте [резервную копию etcd](/products/kubernetes-platform/documentation/v1/admin/configuration/backup/backup-and-restore.html#резервное-копирование-etcd) и директории `/etc/kubernetes`.
 1. Скопируйте полученный архив за пределы кластера (например, на локальную машину).
 1. Убедитесь, что в кластере нет алертов, которые могут помешать обновлению master-узлов.
-1. Убедитесь, что очередь DP пуста:
+1. Убедитесь, что очередь Deckhouse Platform пуста:
 
    ```shell
    d8 system queue list
@@ -172,7 +172,7 @@ spec:
 
    > При авторизации в хранилище `registry.deckhouse.ru` поле `Username` должно иметь значение `license-token`, а `Password` — содержать ключ лицензии Deckhouse Platform.
 
-1. **На локальной машине** запустите контейнер установщика DP соответствующей редакции и версии (измените адрес хранилища образов при необходимости):
+1. **На локальной машине** запустите контейнер установщика Deckhouse Platform соответствующей редакции и версии (измените адрес хранилища образов при необходимости):
 
    ```bash
    DH_VERSION=$(d8 k -n d8-system get deployment deckhouse -o jsonpath='{.metadata.annotations.core\.deckhouse\.io\/version}') 
@@ -426,7 +426,7 @@ spec:
    d8 k delete node <MASTER_NODE_NAME>
    ```
 
-1. На удаляемом master-узле очистите данные DP. Команда необратимо удаляет данные Kubernetes и DP с узла. Перед выполнением убедитесь, что выбран правильный узел и созданы необходимые резервные копии:
+1. На удаляемом master-узле очистите данные Deckhouse Platform. Команда необратимо удаляет данные Kubernetes и Deckhouse Platform с узла. Перед выполнением убедитесь, что выбран правильный узел и созданы необходимые резервные копии:
 
    ```shell
    bash /var/lib/bashible/cleanup_static_node.sh --yes-i-am-sane-and-i-understand-what-i-am-doing
@@ -539,7 +539,7 @@ spec:
 1. Сделайте [резервную копию etcd](/products/kubernetes-platform/documentation/v1/admin/configuration/backup/backup-and-restore.html#резервное-копирование-etcd) и директории `/etc/kubernetes`.
 1. Скопируйте полученный архив за пределы кластера (например, на локальную машину).
 1. Убедитесь, что в кластере нет алертов, которые могут помешать обновлению master-узлов.
-1. Убедитесь, что очередь DP пуста:
+1. Убедитесь, что очередь Deckhouse Platform пуста:
 
    ```shell
    d8 system queue list
@@ -555,7 +555,7 @@ spec:
 
    > При авторизации в хранилище `registry.deckhouse.ru` поле `Username` должно иметь значение `license-token`, а `Password` — содержать ключ лицензии Deckhouse Platform.
 
-1. **На локальной машине** запустите контейнер установщика DP соответствующей редакции и версии (измените адрес хранилища образов при необходимости):
+1. **На локальной машине** запустите контейнер установщика Deckhouse Platform соответствующей редакции и версии (измените адрес хранилища образов при необходимости):
 
    ```bash
    DH_VERSION=$(d8 k -n d8-system get deployment deckhouse -o jsonpath='{.metadata.annotations.core\.deckhouse\.io\/version}') 
@@ -937,7 +937,7 @@ Deckhouse привязывает группу `kubeadm:cluster-admins` к вст
 
 Для административного доступа можно использовать следующие варианты:
 
-* Персонализированный kubeconfig на основе OIDC, получаемый через [веб-интерфейс DP](/products/kubernetes-platform/documentation/v1/user/web/ui.html). Это обеспечивает индивидуальную ответственность и журнал аудита.
+* Персонализированный kubeconfig на основе OIDC, получаемый через [веб-интерфейс Deckhouse](/products/kubernetes-platform/documentation/v1/user/web/ui.html). Это обеспечивает индивидуальную ответственность и журнал аудита.
 * Явное использование адимнистраторами admin kubeconfig на master-узле:
 
   ```bash
@@ -946,7 +946,7 @@ Deckhouse привязывает группу `kubeadm:cluster-admins` к вст
 
 ### Как сгенерировать kubeconfig для доступа к Kubernetes API?
 
-`kubeconfig` для удалённого доступа к кластеру через `d8` (`kubectl`) можно сгенерировать в [веб-интерфейсе DP](../../../../user/web/ui.html).
+`kubeconfig` для удалённого доступа к кластеру через `d8` (`kubectl`) можно сгенерировать в [веб-интерфейсе Deckhouse Platform](../../../../user/web/ui.html).
 
 Для публикации Kubernetes API и генерации `kubeconfig` настройте параметр [`apiserver.publishAPI`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi) модуля `control-plane-manager`:
 

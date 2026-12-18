@@ -4,14 +4,14 @@ permalink: en/architecture/marketplace/settings.html
 description: "Settings and values schemas of an Application package: validation, defaults, CEL rules, grantable resources, immutable fields, and web interface form extensions."
 ---
 
-The user configures an [application instance](../../glossary.html#application-instance) in the [`spec.settings`](../../reference/api/cr.html#application-v1alpha1-spec-settings) field of the Application resource. The [package](../../glossary.html#marketplace-package) describes the allowed settings with an OpenAPI schema. Deckhouse Platform (DP) validates the settings against this schema, applies default values, and passes the result to templates and [hooks](../../glossary.html#module-hook). The DP web interface builds the application settings form from the same schema.
+The user configures an [application instance](../../glossary.html#application-instance) in the [`spec.settings`](../../reference/api/cr.html#application-v1alpha1-spec-settings) field of the Application resource. The [package](../../glossary.html#marketplace-package) describes the allowed settings with an OpenAPI schema. Deckhouse Platform validates the settings against this schema, applies default values, and passes the result to templates and [hooks](../../glossary.html#module-hook). The Deckhouse web UI builds the application settings form from the same schema.
 
 ## Schema files
 
 The `openapi/` directory of the package contains two schemas:
 
-- `settings.yaml`: Schema of `Application.spec.settings`, that is, of the settings the user can change. The legacy file name `config-values.yaml` is supported for backward compatibility: DP reads it only if `settings.yaml` is absent.
-- `values.yaml`: Schema of the full set of values available to templates as `.Values`, including internal values set by hooks. In this schema, the package also lists the kinds of [orphan resources](lifecycle.html#orphan-resources) that DP deletes together with the application.
+- `settings.yaml`: Schema of `Application.spec.settings`, that is, of the settings the user can change. The legacy file name `config-values.yaml` is supported for backward compatibility: Deckhouse Platform reads it only if `settings.yaml` is absent.
+- `values.yaml`: Schema of the full set of values available to templates as `.Values`, including internal values set by hooks. In this schema, the package also lists the kinds of [orphan resources](lifecycle.html#orphan-resources) that Deckhouse Platform deletes together with the application.
 - `doc-ru-settings.yaml`: Russian descriptions of the settings. The `d8 package verify` command requires a `doc-ru-<NAME>.yaml` file for every schema file except `values.yaml`.
 
 The settings are located at the root of the values, so the values schema must declare them too. To include all settings in the values schema without duplicating them, add the `x-extend` extension to `openapi/values.yaml`. Without it, the values fail the validation when a hook changes them.
@@ -31,11 +31,11 @@ properties:
         type: string
 ```
 
-When DP scans a repository, it publishes both schemas in the [`status.packageSchemas`](../../reference/api/cr.html#applicationpackageversion-v1alpha1-status-packageschemas) field of the ApplicationPackageVersion resource. The web interface and the Application validating webhook use the published schemas. Only standard OpenAPI keywords and the `x-deckhouse-*` extensions described on this page are published. Other `x-*` extensions are removed from the published schema.
+When Deckhouse Platform scans a repository, it publishes both schemas in the [`status.packageSchemas`](../../reference/api/cr.html#applicationpackageversion-v1alpha1-status-packageschemas) field of the ApplicationPackageVersion resource. The web interface and the Application validating webhook use the published schemas. Only standard OpenAPI keywords and the `x-deckhouse-*` extensions described on this page are published. Other `x-*` extensions are removed from the published schema.
 
-## How DP builds values
+## How Deckhouse Platform builds values
 
-DP builds values from the following sources, in the order listed:
+Deckhouse Platform builds values from the following sources, in the order listed:
 
 1. Default values from `openapi/settings.yaml`.
 2. Project defaults for fields with the [`x-deckhouse-grantable-resource`](#defaulting-a-grantable-cluster-wide-resource-value) extension.
@@ -43,13 +43,13 @@ DP builds values from the following sources, in the order listed:
 4. Default values from `openapi/values.yaml` for the fields that are still not set.
 5. Values set by hooks.
 
-Templates get the result as `.Values`. The effective settings (sources 1–3) are also available to templates as `.Application.Settings`. After the settings are applied successfully, DP saves the effective settings in the [`status.lastAppliedConfiguration`](../../reference/api/cr.html#application-v1alpha1-status-lastappliedconfiguration) field of the Application.
+Templates get the result as `.Values`. The effective settings (sources 1–3) are also available to templates as `.Application.Settings`. After the settings are applied successfully, Deckhouse Platform saves the effective settings in the [`status.lastAppliedConfiguration`](../../reference/api/cr.html#application-v1alpha1-status-lastappliedconfiguration) field of the Application.
 
 ## Validation
 
 ### Undeclared fields
 
-DP adds `additionalProperties: false` to every object of both schemas that doesn't define `additionalProperties` explicitly. As a result, a setting or a value that is not declared in the schema is rejected.
+Deckhouse Platform adds `additionalProperties: false` to every object of both schemas that doesn't define `additionalProperties` explicitly. As a result, a setting or a value that is not declared in the schema is rejected.
 
 To allow arbitrary keys in an object, for example, in a map of labels, define `additionalProperties` explicitly:
 
@@ -68,11 +68,11 @@ Fields declared only inside `oneOf`, `anyOf`, or `allOf` branches are also rejec
 
 ### When settings are validated
 
-| When | What DP checks | Result of a failed check |
+| When | What Deckhouse Platform checks | Result of a failed check |
 |---|---|---|
 | An Application is created or changed | The settings schema published in ApplicationPackageVersion, including CEL rules that don't reference `oldSelf`, and fields with `x-deckhouse-immutable` | The request is rejected |
 | The settings of an installed application are changed (`spec.packageVersion` matches the installed version) | Additionally: CEL rules that reference `oldSelf`, availability of [grantable resources](../../glossary.html#grantable-resource), and the [settings validation hook](hooks.html#settings-validation-hook) | The request is rejected |
-| DP applies the settings | The same as in the previous row | The settings are not applied, the error is reported in the Application conditions |
+| Deckhouse Platform applies the settings | The same as in the previous row | The settings are not applied, the error is reported in the Application conditions |
 | A [hook](../../glossary.html#module-hook) changes values | The `openapi/values.yaml` schema, including CEL rules | The hook fails |
 
 ### CEL rules

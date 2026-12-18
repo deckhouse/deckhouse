@@ -27,7 +27,7 @@ The following simplifications are made in the diagram:
 * Pods may run multiple replicas. However, each pod is shown as a single replica in the diagram.
 {% endalert %}
 
-The Level 2 C4 architecture of the [`observability`](/modules/observability/) module and its interactions with other components of Deckhouse Platform (DP) are shown in the following diagram:
+The Level 2 C4 architecture of the [`observability`](/modules/observability/) module and its interactions with other components of Deckhouse Platform are shown in the following diagram:
 
 ![Observability module architecture](../../images/architecture/observability/c4-l2-observability.svg)
 
@@ -41,7 +41,7 @@ The module consists of the following components:
 
 1. **Alert-kube-api**: Consists of a single **alert-kube-api** container and implements [Kubernetes Extension API Server](https://kubernetes.io/docs/tasks/extend-kubernetes/setup-extension-api-server/) that extends Kubernetes API with ObservabilityAlert и ClusterObservabilityAlert custom resources. Alert-kube-api allows you to request alerts as custom resources using the Alertmanager component as a backend and caches them in memory for quick access.
 
-1. **Alertmanager**: Receives alerts from prometheus-main component of the [`prometheus`](/modules/prometheus/) module, processes and sends them to the end recipients. DP supports sending alerts through the following delivery channels:
+1. **Alertmanager**: Receives alerts from prometheus-main component of the [`prometheus`](/modules/prometheus/) module, processes and sends them to the end recipients. Deckhouse Platform supports sending alerts through the following delivery channels:
 
    * `Email`
    * `Telegram`
@@ -67,14 +67,14 @@ The module consists of the following components:
 
    It consists of a single container named **enforcer**.
 
-1. **Opagent** (DaemonSet): An agent designed to collect metrics from both the operating system and the application software installed on the servers. OpAgent is developed by Flant for the [Deckhouse Observability Platform (DOP)](/products/observability-platform/) based on Okagent (Okmeter agent), that is also a part of the [Okmeter](https://okmeter.io/) monitoring system.
+1. **Opagent** (DaemonSet): An agent designed to collect metrics from both the operating system and the application software installed on the servers. OpAgent is developed by Flant for the [Deckhouse Optics](/products/observability-platform/) based on Okagent (Okmeter agent), that is also a part of the [Okmeter](https://okmeter.io/) monitoring system.
 
-   In the [`observability`](/modules/observability/) module, opAgent connects to [managed services](../../glossary.html#managed-service), such as [`managed-postgres`](/modules/managed-postgres/), [`managed-memcached`](/modules/managed-memcached/), [`managed-kafka`](/modules/managed-kafka/), and others (the list of supported managed services is constantly expanding), collects metrics from them, and sends them to prometheus-main component of the [`prometheus`](/modules/prometheus/) module. If the [`observability-platform`](/modules/observability-platform/) module is enabled, opAgent collects metrics from the cluster nodes and sends them to [DOP](/products/observability-platform/).
+   In the [`observability`](/modules/observability/) module, opAgent connects to [managed services](../../glossary.html#managed-service), such as [`managed-postgres`](/modules/managed-postgres/), [`managed-memcached`](/modules/managed-memcached/), [`managed-kafka`](/modules/managed-kafka/), and others (the list of supported managed services is constantly expanding), collects metrics from them, and sends them to prometheus-main component of the [`prometheus`](/modules/prometheus/) module. If the [`observability-platform`](/modules/observability-platform/) module is enabled, opAgent collects metrics from the cluster nodes and sends them to [Deckhouse Optics](/products/observability-platform/).
 
    OpAgent sends the collected data using the [Prometheus Remote Write](https://prometheus.io/docs/specs/prw/remote_write_spec/) protocol:
 
    * Metrics from managed services: To Prometheus via label-enforcer.
-   * Metrics from cluster nodes: To [DOP](/products/observability-platform/).
+   * Metrics from cluster nodes: To [Deckhouse Optics](/products/observability-platform/).
 
    It consists of a single container named **opagent**.
 
@@ -90,7 +90,7 @@ The module interacts with the following components:
 1. **Prometheus**: Uses it as a data source and destination.
 1. **Loki**: Uses it as a data source.
 1. **Alerts receivers**: Sends alerts.
-1. [DOP](/products/observability-platform/): Uses it as a data destination (metrics from cluster nodes).
+1. [Deckhouse Optics](/products/observability-platform/): Uses it as a data destination (metrics from cluster nodes).
 
 The following external components interact with the module:
 

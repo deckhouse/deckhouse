@@ -77,8 +77,8 @@ properties:
             description: |-
               The ID of the existing route table associated with the subnets.
 
-              Normally the value is produced when DP creates the infrastructure. Set the parameter explicitly
-              in a cluster where DP does not create the infrastructure, for example in a cluster with static
+              Normally the value is produced when Deckhouse Platform creates the infrastructure. Set the parameter explicitly
+              in a cluster where Deckhouse Platform does not create the infrastructure, for example in a cluster with static
               master nodes that adds ephemeral nodes in Yandex Cloud.
             type: string
           existingZoneToSubnetIDMap:
@@ -87,7 +87,7 @@ properties:
             description: |-
               One or more pre-existing subnets mapped to respective zone.
 
-              **Warning.** With the [`cni-simple-bridge`](/modules/cni-simple-bridge/) module, DP creates a route table that has to be associated with the listed subnets manually. A subnet accepts only one route table, so two clusters using `cni-simple-bridge` cannot share subnets. Starting with DP 1.76, new clusters in Yandex Cloud use the [`cni-cilium`](/modules/cni-cilium/) module in [VXLAN](/modules/cni-cilium/configuration.html#parameters-tunnelmode) mode, where pod traffic routing does not depend on Yandex Cloud route tables.
+              **Warning.** With the [`cni-simple-bridge`](/modules/cni-simple-bridge/) module, Deckhouse Platform creates a route table that has to be associated with the listed subnets manually. A subnet accepts only one route table, so two clusters using `cni-simple-bridge` cannot share subnets. Starting with Deckhouse Platform 1.76, new clusters in Yandex Cloud use the [`cni-cilium`](/modules/cni-cilium/) module in [VXLAN](/modules/cni-cilium/configuration.html#parameters-tunnelmode) mode, where pod traffic routing does not depend on Yandex Cloud route tables.
             type: object
           externalIPAddresses:
             additionalProperties:

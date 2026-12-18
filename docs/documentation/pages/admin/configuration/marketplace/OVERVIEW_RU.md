@@ -9,10 +9,10 @@ relatedLinks:
     url: ../../../user/marketplace/
 ---
 
-[Marketplace](../../../glossary.html#marketplace) — это система управления [пакетами](../../../glossary.html#marketplace-package) (packages) в Deckhouse Platform (DP). Она позволяет администраторам подключать репозитории пакетов, обнаруживать доступные пакеты и предоставлять пользователям [проектов](../../../glossary.html#project) возможность установки приложений из этих пакетов.
+[Marketplace](../../../glossary.html#marketplace) — это система управления [пакетами](../../../glossary.html#marketplace-package) (packages) в Deckhouse Platform. Она позволяет администраторам подключать репозитории пакетов, обнаруживать доступные пакеты и предоставлять пользователям [проектов](../../../glossary.html#project) возможность установки приложений из этих пакетов.
 
 {% alert level="info" %}
-Marketplace доступен в DP, начиная с версии 1.76.
+Marketplace доступен в Deckhouse Platform, начиная с версии 1.76.
 {% endalert %}
 
 Архитектура Marketplace, включая основные концепции, разработку и настройку приложений, шаблоны, аннотации Nelm, хуки и жизненный цикл приложений, описана [в разделе «Архитектура»](../../../architecture/marketplace/).

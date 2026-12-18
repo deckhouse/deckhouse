@@ -5,7 +5,7 @@ description: "Answers to frequently asked questions about the admission-policy-e
 
 ## How do I configure alternative security policy management solutions?
 
-For DP to work correctly, extended privileges are required to run and operate system component payloads. If you are using some alternative security policy management solution (e.g., Kyverno) instead of the admission-policy-engine module, you have to configure exceptions for the following namespaces:
+For Deckhouse Platform to work correctly, extended privileges are required to run and operate system component payloads. If you are using some alternative security policy management solution (e.g., Kyverno) instead of the admission-policy-engine module, you have to configure exceptions for the following namespaces:
 
 - `kube-system`;
 - all namespaces with the `d8-*` prefix (e.g., `d8-system`).
@@ -514,12 +514,12 @@ A resource is sent to Gatekeeper only for the operations that at least one of it
 ## Verification of image signatures
 
 {% alert level="warning" %}
-Available in the following DP editions: SE+, EE, Ultimate.
+Available in the following Deckhouse Platform editions: SE+, EE, Ultimate.
 
 Cosign versions up to v2 are supported. Versions v3 and above are not supported.
 {% endalert %}
 
-The module implements a function for verifying signatures of container images signed using [Cosign](https://docs.sigstore.dev/cosign/key_management/signing_with_self-managed_keys/#:~:text=To%20generate%20a%20key%20pair,prompted%20to%20provide%20a%20password.&text=Alternatively%2C%20you%20can%20use%20the,%2C%20ECDSA%2C%20and%20ED25519%20keys). For more details on signing and verifying container images, see the [DP documentation](/products/kubernetes-platform/documentation/v1/admin/configuration/security/policies.html#image-signature-verification).
+The module implements a function for verifying signatures of container images signed using [Cosign](https://docs.sigstore.dev/cosign/key_management/signing_with_self-managed_keys/#:~:text=To%20generate%20a%20key%20pair,prompted%20to%20provide%20a%20password.&text=Alternatively%2C%20you%20can%20use%20the,%2C%20ECDSA%2C%20and%20ED25519%20keys). For more details on signing and verifying container images, see the [Deckhouse Platform documentation](/products/kubernetes-platform/documentation/v1/admin/configuration/security/policies.html#image-signature-verification).
 
 Signature verification caches the credentials of a private registry read from the `dockerCfg` field of a SecurityPolicy.
 After you change `dockerCfg`, the new credentials take effect once the cache entry expires.
@@ -607,7 +607,7 @@ For details, refer to the [FAQ](/modules/deckhouse/faq.html#who-can-run-exec-int
 
 ### Built-in policy for finalizers
 
-To protect objects managed by DP controllers, the `admission-policy-engine` module includes a built-in ValidatingAdmissionPolicy `deny-deckhouse-finalizers.deckhouse.io` that forbids removing finalizers containing the `deckhouse.io` substring on any cluster objects.
+To protect objects managed by Deckhouse Platform controllers, the `admission-policy-engine` module includes a built-in ValidatingAdmissionPolicy `deny-deckhouse-finalizers.deckhouse.io` that forbids removing finalizers containing the `deckhouse.io` substring on any cluster objects.
 
 This policy doesn't apply to the following users who are allowed to remove such finalizers:
 

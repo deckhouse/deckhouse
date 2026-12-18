@@ -13,7 +13,7 @@ Nelm processes a deployment in three stages. Different annotation groups affect 
 
 ### Render
 
-Templates are evaluated with the current values. Deckhouse Platform (DP) renders the templates with access to the cluster: `.Capabilities` reflects the API server, and `lookup` returns live objects. At this stage:
+Templates are evaluated with the current values. Deckhouse Platform renders the templates with access to the cluster: `.Capabilities` reflects the API server, and `lookup` returns live objects. At this stage:
 
 - Template functions (`include`, `tpl`, `lookup`, and others) are executed.
 - All resources are rendered and stored in the release, regardless of `werf.io/deploy-on`.
@@ -101,7 +101,7 @@ type: kubernetes.io/tls
 data: ...
 ```
 
-The annotation `werf.io/ownership: anyone` tells Nelm it is not the sole owner, so it skips deletion on uninstall. DP still deletes the Secret together with the Application if its kind is listed in [`orphanResources`](lifecycle.html#orphan-resources). To keep the Secret, add `helm.sh/resource-policy: keep`.
+The annotation `werf.io/ownership: anyone` tells Nelm it is not the sole owner, so it skips deletion on uninstall. Deckhouse Platform still deletes the Secret together with the Application if its kind is listed in [`orphanResources`](lifecycle.html#orphan-resources). To keep the Secret, add `helm.sh/resource-policy: keep`.
 
 ### Wait for a resource created by an operator
 
@@ -151,7 +151,7 @@ metadata:
 spec: ...
 ```
 
-Without `werf.io/ownership: anyone`, on upgrade the resource renders as absent and the owning release removes it. `anyone` prevents that. Nelm doesn't delete such a Job on uninstall either. To make DP delete it together with the Application, list `Job` in [`orphanResources`](lifecycle.html#orphan-resources).
+Without `werf.io/ownership: anyone`, on upgrade the resource renders as absent and the owning release removes it. `anyone` prevents that. Nelm doesn't delete such a Job on uninstall either. To make Deckhouse Platform delete it together with the Application, list `Job` in [`orphanResources`](lifecycle.html#orphan-resources).
 
 ### Slow-starting resource with a large image
 
@@ -247,7 +247,7 @@ metadata:
 
 ### helm.sh/resource-policy
 
-The `keep` value instructs Nelm not to delete the resource on uninstall or when removed from the chart. The resource continues to be updated on install/upgrade as long as it renders. If `werf.io/resource-policy` is set, Nelm ignores `helm.sh/resource-policy`. DP doesn't delete a resource with `helm.sh/resource-policy: keep` as an [orphan resource](lifecycle.html#orphan-resources), even if `werf.io/resource-policy` is set: only this annotation protects a resource from such deletion.
+The `keep` value instructs Nelm not to delete the resource on uninstall or when removed from the chart. The resource continues to be updated on install/upgrade as long as it renders. If `werf.io/resource-policy` is set, Nelm ignores `helm.sh/resource-policy`. Deckhouse Platform doesn't delete a resource with `helm.sh/resource-policy: keep` as an [orphan resource](lifecycle.html#orphan-resources), even if `werf.io/resource-policy` is set: only this annotation protects a resource from such deletion.
 
 ### werf.io/resource-policy
 
@@ -258,7 +258,7 @@ A list of policies:
 - `skip-recreate`: Do not recreate the resource when a recreation would otherwise be required.
 - `skip-delete` (alias: `keep`): Do not delete the resource.
 
-DP deletes a resource with `skip-delete` or `keep` together with the Application if its kind is listed in [`orphanResources`](lifecycle.html#orphan-resources). To keep the resource, also set `helm.sh/resource-policy: keep`.
+Deckhouse Platform deletes a resource with `skip-delete` or `keep` together with the Application if its kind is listed in [`orphanResources`](lifecycle.html#orphan-resources). To keep the resource, also set `helm.sh/resource-policy: keep`.
 
 ### werf.io/ownership
 
@@ -269,7 +269,7 @@ Allowed values:
 
 Use `anyone` for resources shared between releases or for resources that should survive their release (init Jobs with `werf.io/deploy-on: install`).
 
-Resources that stay after uninstall, that is, hooks and resources with `werf.io/ownership: anyone`, are deleted by DP together with the Application if their kind is listed in [`orphanResources`](lifecycle.html#orphan-resources). To keep such a resource, set `helm.sh/resource-policy: keep`.
+Resources that stay after uninstall, that is, hooks and resources with `werf.io/ownership: anyone`, are deleted by Deckhouse Platform together with the Application if their kind is listed in [`orphanResources`](lifecycle.html#orphan-resources). To keep such a resource, set `helm.sh/resource-policy: keep`.
 
 ### werf.io/deploy-on
 
@@ -339,7 +339,7 @@ Kubernetes deletion propagation strategy.
 
 {% endraw %}
 {% alert level="info" %}
-DP doesn't collect pod logs when it deploys Applications, so these annotations don't affect the deployment.
+Deckhouse Platform doesn't collect pod logs when it deploys Applications, so these annotations don't affect the deployment.
 {% endalert %}
 {% raw %}
 
@@ -367,13 +367,13 @@ data:
 
 {% endraw %}
 {% alert level="warning" %}
-DP doesn't provide a decryption key for Nelm secrets, so [Application packages](../../glossary.html#marketplace-package) can't use `werf_secret_file`, the `secret/` directory, or `secret-values.yaml`.
+Deckhouse Platform doesn't provide a decryption key for Nelm secrets, so [Application packages](../../glossary.html#marketplace-package) can't use `werf_secret_file`, the `secret/` directory, or `secret-values.yaml`.
 {% endalert %}
 {% raw %}
 
 ### dump_debug, printf_debug, include_debug, tpl_debug
 
-The functions `dump_debug` and `printf_debug` render nothing, and `include_debug` and `tpl_debug` render the same output as `include` and `tpl`. The functions write to the log only when Nelm debug logging is enabled. DP doesn't enable it, so in Application packages these functions log nothing.
+The functions `dump_debug` and `printf_debug` render nothing, and `include_debug` and `tpl_debug` render the same output as `include` and `tpl`. The functions write to the log only when Nelm debug logging is enabled. Deckhouse Platform doesn't enable it, so in Application packages these functions log nothing.
 
 ```yaml
 {{ dump_debug $ }}
@@ -388,9 +388,9 @@ The functions `dump_debug` and `printf_debug` render nothing, and `include_debug
 
 - **`lookup` timing.** If cluster resources change between the Plan and Apply stages, the rendered plan may be stale. Avoid `lookup` for critical logic; pass data through values instead.
 
-- **Non-deterministic functions.** `now`, `randAlphaNum`, `uuidv4`, and the unsorted output of `keys` produce different results on every render. DP applies the templates when the rendered manifests change, so such functions cause a redeployment in every reconciliation run.
+- **Non-deterministic functions.** `now`, `randAlphaNum`, `uuidv4`, and the unsorted output of `keys` produce different results on every render. Deckhouse Platform applies the templates when the rendered manifests change, so such functions cause a redeployment in every reconciliation run.
 
 - **`werf.io/deploy-dependency-*` and stages.** The annotation has no effect across deploy stages (pre/main/post). Cross-stage ordering is implicit in the stage sequence.
 
-- **Resources that disappear after deployment.** DP checks every 4–5 minutes that all regular (non-hook) resources of the release exist and applies the templates again if one is missing (for details, refer to ["Resource restoration"](lifecycle.html#resource-restoration)). Therefore, a regular Job that is deleted after it completes, for example, because of `werf.io/delete-policy: succeeded` or `ttlSecondsAfterFinished`, runs again after every check, and a deleted resource that is rendered only on install causes a redeployment after every check. Make such Jobs Helm hooks: DP doesn't check hooks.
+- **Resources that disappear after deployment.** Deckhouse Platform checks every 4–5 minutes that all regular (non-hook) resources of the release exist and applies the templates again if one is missing (for details, refer to ["Resource restoration"](lifecycle.html#resource-restoration)). Therefore, a regular Job that is deleted after it completes, for example, because of `werf.io/delete-policy: succeeded` or `ttlSecondsAfterFinished`, runs again after every check, and a deleted resource that is rendered only on install causes a redeployment after every check. Make such Jobs Helm hooks: Deckhouse Platform doesn't check hooks.
 {% endraw %}

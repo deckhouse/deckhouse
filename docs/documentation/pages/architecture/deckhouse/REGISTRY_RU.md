@@ -6,7 +6,7 @@ search: registry, container registry, хранилище образов, direct 
 description: Архитектура модуля registry в Deckhouse Platform.
 ---
 
-Модуль `registry` отвечает за управление настройками [хранилища образов компонентов Deckhouse Platform](../../glossary.html#component-registry) (DP).
+Модуль `registry` отвечает за управление настройками [хранилища образов компонентов Deckhouse Platform](../../glossary.html#component-registry).
 
 Модуль работает в следующих режимах:
 
@@ -29,7 +29,7 @@ description: Архитектура модуля registry в Deckhouse Platform.
 * Поды могут быть запущены в нескольких репликах, однако на схеме все поды изображены в одной реплике.
 {% endalert %}
 
-Архитектура модуля [`registry`](/modules/registry/) на уровне 2 модели C4 и его взаимодействия с другими компонентами Deckhouse Platform (DP) изображены на следующих диаграммах:
+Архитектура модуля [`registry`](/modules/registry/) на уровне 2 модели C4 и его взаимодействия с другими компонентами Deckhouse Platform изображены на следующих диаграммах:
 
 Модуль [`registry`](/modules/registry/) в режиме `Direct`:
 

@@ -4,12 +4,12 @@ permalink: en/admin/configuration/access/authorization/
 description: "Configure authorization and access control for Deckhouse Platform using RBAC. Manage user permissions, roles, and service accounts for secure cluster access."
 ---
 
-In Deckhouse Platform (DP),
+In Deckhouse Platform,
 authorization is based on the standard Kubernetes Role-Based Access Control (RBAC) mechanism.
 This allows for flexible access control for different users, groups, and service accounts,
 ensuring security and operational control in the cluster.
 
-DP supports two role models:
+Deckhouse Platform supports two role models:
 
 - [Granular](../authorization/rbac-experimental.html) (recommended). Access permissions are configured the standard Kubernetes RBAC way:
   by creating [RoleBinding](https://kubernetes.io/docs/reference/kubernetes-api/authorization-resources/role-binding-v1/) or [ClusterRoleBinding](https://kubernetes.io/docs/reference/kubernetes-api/authorization-resources/cluster-role-binding-v1/) resources — or, for project-wide access, the [ProjectRoleBinding](/modules/multitenancy-manager/cr.html#projectrolebinding) and [ClusterProjectRoleBinding](/modules/multitenancy-manager/cr.html#clusterprojectrolebinding) resources of the `multitenancy-manager` module.
@@ -36,7 +36,7 @@ For example, if a user has a ClusterAuthorizationRule with `accessLevel: Editor`
 
 ## Who gets access and when
 
-There are two scenarios for granting access in DP:
+There are two scenarios for granting access in Deckhouse Platform:
 
 - Granting access to users for working via command-line clients, web UI,
   and other tools used for administration, development, and cluster management.
@@ -49,7 +49,7 @@ based on the configured authorization settings.
 
 ### User authentication
 
-DP supports multiple user authentication methods.
+Deckhouse Platform supports multiple user authentication methods.
 For details, refer to [User authentication](../authentication/).
 
 ### Service account authentication

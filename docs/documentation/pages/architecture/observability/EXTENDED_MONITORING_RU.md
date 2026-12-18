@@ -26,7 +26,7 @@ description: Архитектура модуля extended-monitoring в Deckhous
 * Поды могут быть запущены в нескольких репликах, однако на схеме каждый под показан в единственном экземпляре.
 {% endalert %}
 
-Архитектура модуля [`extended-monitoring`](/modules/extended-monitoring/) на уровне 2 модели C4 и его взаимодействия с другими компонентами Deckhouse Platform (DP) изображены на следующей диаграмме:
+Архитектура модуля [`extended-monitoring`](/modules/extended-monitoring/) на уровне 2 модели C4 и его взаимодействия с другими компонентами Deckhouse Platform изображены на следующей диаграмме:
 
 ![Архитектура модуля extended-monitoring](../../images/architecture/observability/c4-l2-extended-monitoring.ru.svg)
 

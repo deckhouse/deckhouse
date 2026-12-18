@@ -6,7 +6,7 @@ lang: ru
 search: PackageRepositoryOperation, scanning, scan operation, сканирование, операция сканирования, репозиторий пакетов
 ---
 
-В Deckhouse Platform (DP) сканирование репозиториев [пакетов](../../../glossary.html#marketplace-package) настраивается с помощью объектов [PackageRepositoryOperation](../../../reference/api/cr.html#packagerepositoryoperation). Каждая операция сканирования обнаруживает новые версии пакетов и создаёт для них объекты [ApplicationPackageVersion](../../../reference/api/cr.html#applicationpackageversion). DP создаёт операции автоматически, но их также можно создавать вручную.
+В Deckhouse Platform сканирование репозиториев [пакетов](../../../glossary.html#marketplace-package) настраивается с помощью объектов [PackageRepositoryOperation](../../../reference/api/cr.html#packagerepositoryoperation). Каждая операция сканирования обнаруживает новые версии пакетов и создаёт для них объекты [ApplicationPackageVersion](../../../reference/api/cr.html#applicationpackageversion). Deckhouse Platform создаёт операции автоматически, но их также можно создавать вручную.
 
 ## Просмотр операций сканирования
 
@@ -16,7 +16,7 @@ search: PackageRepositoryOperation, scanning, scan operation, сканирова
 d8 k get pro
 ```
 
-DP хранит 10 последних операций для каждого репозитория и при превышении этого количества удаляет операции, начиная с наиболее старых.
+Deckhouse Platform хранит 10 последних операций для каждого репозитория и при превышении этого количества удаляет операции, начиная с наиболее старых.
 
 Пример вывода:
 
@@ -63,7 +63,7 @@ d8 k get pro <OPERATION_NAME> \
 
 ## Запуск сканирования вручную
 
-DP запускает сканирование репозитория пакетов при создании [ресурса PackageRepository](../../../reference/api/cr.html#packagerepository), изменении его спецификации, перезапуске DP, а затем с интервалом [`spec.scanInterval`](../../../reference/api/cr.html#packagerepository-v1alpha1-spec-scaninterval) (по умолчанию — 6 часов, не меньше 3 минут). Сканирование пропускается, если предыдущая операция репозитория ещё не завершилась.
+Deckhouse Platform запускает сканирование репозитория пакетов при создании [ресурса PackageRepository](../../../reference/api/cr.html#packagerepository), изменении его спецификации, перезапуске Deckhouse Platform, а затем с интервалом [`spec.scanInterval`](../../../reference/api/cr.html#packagerepository-v1alpha1-spec-scaninterval) (по умолчанию — 6 часов, не меньше 3 минут). Сканирование пропускается, если предыдущая операция репозитория ещё не завершилась.
 
 Чтобы запустить сканирование немедленно, создайте PackageRepositoryOperation вручную, например:
 

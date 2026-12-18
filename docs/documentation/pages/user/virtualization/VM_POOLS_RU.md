@@ -7,7 +7,7 @@ lang: ru
 ---
 
 {% alert level="info" %}
-Доступно в коммерческих [редакциях](../../glossary.html#edition) Deckhouse Platform (DP).
+Доступно в коммерческих [редакциях](../../glossary.html#edition) Deckhouse Platform.
 {% endalert %}
 
 Ресурс [VirtualMachinePool](/modules/virtualization/cr.html#virtualmachinepool) поддерживает заданное число одинаковых виртуальных машин (ВМ) и позволяет масштабировать их через субресурс `scale`, HorizontalPodAutoscaler (HPA) или KEDA. Поле `virtualMachineTemplate.spec` совпадает с обычным `VirtualMachineSpec`, поэтому реплика ничем не отличается от вручную созданной виртуальной машины.
@@ -27,7 +27,7 @@ lang: ru
 - `virtualDiskTemplates` описывает каждый диск реплики один раз, задавая политику `reclaim`, размер и источник данных;
 - `blockDeviceRefs` шаблона ссылается на эти диски по имени с `kind: VirtualDisk` и задаёт порядок устройств, то есть порядок загрузки, ровно как в обычной [VirtualMachine](/modules/virtualization/cr.html#virtualmachine).
 
-Каждая запись `virtualDiskTemplates` должна встречаться в `blockDeviceRefs` ровно один раз, иначе DP отклонит пул. Имена шаблонов дисков при этом уникальны.
+Каждая запись `virtualDiskTemplates` должна встречаться в `blockDeviceRefs` ровно один раз, иначе Deckhouse Platform отклонит пул. Имена шаблонов дисков при этом уникальны.
 
 Помимо дисков реплики в `blockDeviceRefs` можно перечислить общие образы [VirtualImage](/modules/virtualization/cr.html#virtualimage) и [ClusterVirtualImage](/modules/virtualization/cr.html#clustervirtualimage), например единый ISO или CD-ROM для всех реплик. Такие образы подключаются только на чтение, они одни на весь пул, и записи в `virtualDiskTemplates` им не нужны.
 

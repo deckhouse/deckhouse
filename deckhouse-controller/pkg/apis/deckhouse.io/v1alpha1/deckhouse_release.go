@@ -62,7 +62,7 @@ var DeckhouseReleaseGVK = schema.GroupVersionKind{
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Cluster
-// +kubebuilder:printcolumn:name="phase",type="string",JSONPath=".status.phase",description="Current release status.\n\nTypical values:\n\n- `Pending`: The release has been created but not applied yet (waiting for manual approval, update windows, canary release, or the minimal notification time).\n- `Deployed`: DKP has switched to the release version (module and component updates may continue asynchronously).\n- `Superseded`: The release is outdated and no longer used.\n- `Suspended`: The release has been canceled (typically before it was applied).\n- `Skipped`: The release was skipped because the requirements were not satisfied.\n\nFor more information about DKP and modules release statuses, refer to the [`deckhouse` module documentation](/modules/deckhouse/#deckhouse-releases-update)."
+// +kubebuilder:printcolumn:name="phase",type="string",JSONPath=".status.phase",description="Current release status.\n\nTypical values:\n\n- `Pending`: The release has been created but not applied yet (waiting for manual approval, update windows, canary release, or the minimal notification time).\n- `Deployed`: Deckhouse Platform has switched to the release version (module and component updates may continue asynchronously).\n- `Superseded`: The release is outdated and no longer used.\n- `Suspended`: The release has been canceled (typically before it was applied).\n- `Skipped`: The release was skipped because the requirements were not satisfied.\n\nFor more information about Deckhouse Platform and modules release statuses, refer to the [`deckhouse` module documentation](/modules/deckhouse/#deckhouse-releases-update)."
 // +kubebuilder:printcolumn:name="transitionTime",type="date",format="date-time",JSONPath=".status.transitionTime",description="When the release status was changed."
 // +kubebuilder:printcolumn:name="message",type="string",JSONPath=".status.message",description="Release status details."
 // +kubebuilder:metadata:labels="heritage=deckhouse"
@@ -71,11 +71,11 @@ var DeckhouseReleaseGVK = schema.GroupVersionKind{
 // +crd-enricher:crd:minimal=true
 // +crd-enricher:crd:stripFormat=true
 
-// Determines the state and parameters for applying a specific release (version) of the Deckhouse Kubernetes Platform (DKP) in the cluster.
+// Determines the state and parameters for applying a specific release (version) of the Deckhouse Platform in the cluster.
 //
-// DeckhouseRelease objects are automatically created by DKP upon the discovery of new DKP versions on the selected [release channel](/products/kubernetes-platform/documentation/latest/reference/release-channels.html). Modifying DeckhouseRelease enables the management of the process for applying the corresponding DKP version. More details about configuring DKP updates can be found in the [documentation](../../admin/configuration/update/configuration.html).
+// DeckhouseRelease objects are automatically created by Deckhouse Platform upon the discovery of new Deckhouse Platform versions on the selected [release channel](/products/kubernetes-platform/documentation/latest/reference/release-channels.html). Modifying DeckhouseRelease enables the management of the process for applying the corresponding Deckhouse Platform version. More details about configuring Deckhouse Platform updates can be found in the [documentation](../../admin/configuration/update/configuration.html).
 //
-// The current versions of DKP and modules by release channels can be found at [releases.deckhouse.ru](https://releases.deckhouse.ru).
+// The current versions of Deckhouse Platform and modules by release channels can be found at [releases.deckhouse.ru](https://releases.deckhouse.ru).
 type DeckhouseRelease struct {
 	metav1.TypeMeta `json:",inline"`
 	// Standard object's metadata.
@@ -221,21 +221,21 @@ func (in *DeckhouseRelease) GetMigratedModules() []string {
 }
 
 type DeckhouseReleaseSpec struct {
-	// DKP version.
+	// Deckhouse Platform version.
 	// +crd-enricher:deckhouse:documentation:examples=v1.73.2
 	Version string `json:"version"`
 	// Marks release as a part of [canary-release](../../user/network/canary-deployment.html). This release will be delayed until the specified time. If the release is waiting to be applied, check [`.status.message`](../../admin/configuration/update/notifications.html#notification-format) for the reason.
 	ApplyAfter *metav1.Time `json:"applyAfter,omitempty"`
-	// A structure containing a list of requirements for installing the release. It is used by the DKP core. If the requirements are not met, the release may be skipped or blocked from installation.
+	// A structure containing a list of requirements for installing the release. It is used by the Deckhouse Platform core. If the requirements are not met, the release may be skipped or blocked from installation.
 	//
 	// Reports on unmet requirements can be found in the field [`.status.message`](../../admin/configuration/update/notifications.html#notification-format) of the DeckhouseRelease object.
 	Requirements map[string]string `json:"requirements,omitempty"`
 	// Disruptive changes in the release.
 	// +crd-enricher:deckhouse:documentation:deprecated=true
 	Disruptions []string `json:"disruptions,omitempty"`
-	// A structure containing a list of DKP changes (and modules included in the DKP) of the release.
+	// A structure containing a list of Deckhouse Platform changes (and modules included in the Deckhouse Platform) of the release.
 	//
-	// For more information about DKP release changelogs, refer to [Updating](../../architecture/updating.html#retrieving-the-changelog).
+	// For more information about Deckhouse Platform release changelogs, refer to [Updating](../../architecture/updating.html#retrieving-the-changelog).
 	// +kubebuilder:pruning:PreserveUnknownFields
 	Changelog *MappedFields `json:"changelog,omitempty"`
 	// Link to site with full changelog for this release.

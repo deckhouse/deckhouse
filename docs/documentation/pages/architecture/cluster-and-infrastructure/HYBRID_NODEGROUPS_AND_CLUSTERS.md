@@ -11,7 +11,7 @@ It is important to distinguish between hybrid [node groups](../../../glossary.ht
 
   For example, the primary workload may run on bare-metal servers, while cloud instances are used as a scalable addition during peak loads. Since nodes of the same type (Static) are used both in the customer's data center and in the cloud, the architecture of the [`node-manager`](/modules/node-manager/) module in this case corresponds to the [Static node variant](static-nodes.html). The only mandatory requirement is the presence of L3 connectivity between the on-premises data center and the cloud. For example, [Yandex Cloud](https://yandex.cloud/) provides a [Cloud Interconnect](https://yandex.cloud/en/docs/interconnect/concepts/) mechanism.
 
-- **Hybrid clusters** are DP clusters that simultaneously include:
+- **Hybrid clusters** are Deckhouse Platform clusters that simultaneously include:
 
   - NodeGroup with Static nodes deployed in the customer's on-premises data center (bare metal or virtual machines).
   - NodeGroup with [CloudEphemeral nodes](../../../glossary.html#cloud-ephemeral-node) deployed in the cloud.

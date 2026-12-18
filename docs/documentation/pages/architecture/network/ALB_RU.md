@@ -6,7 +6,7 @@ search: alb, application load balancer, gateway api
 description: Архитектура модуля alb в Deckhouse Platform.
 ---
 
-Модуль [`alb`](/modules/alb/) реализует прикладной балансировщик нагрузки (ALB, Application Load Balancer) в Deckhouse Platform (DP) и позволяет публиковать приложения с помощью [Kubernetes Gateway API](https://gateway-api.sigs.k8s.io/). Он разворачивает и настраивает инфраструктуру для приёма и маршрутизации внешних запросов, а также проверяет пользовательскую конфигурацию Gateway API. ALB реализован на основе Open Source-проекта [Envoy](https://github.com/envoyproxy/envoy).
+Модуль [`alb`](/modules/alb/) реализует прикладной балансировщик нагрузки (ALB, Application Load Balancer) в Deckhouse Platform и позволяет публиковать приложения с помощью [Kubernetes Gateway API](https://gateway-api.sigs.k8s.io/). Он разворачивает и настраивает инфраструктуру для приёма и маршрутизации внешних запросов, а также проверяет пользовательскую конфигурацию Gateway API. ALB реализован на основе Open Source-проекта [Envoy](https://github.com/envoyproxy/envoy).
 
 Модуль работает со следующими кастомными ресурсами API-группы `network.deckhouse.io`:
 
@@ -24,7 +24,7 @@ description: Архитектура модуля alb в Deckhouse Platform.
 * Поды могут быть запущены в нескольких репликах, однако на схеме все поды изображены в одной реплике.
 {% endalert %}
 
-Архитектура модуля [`alb`](/modules/alb/) на уровне 2 модели C4 и его взаимодействие с другими компонентами DP изображены на следующей диаграмме:
+Архитектура модуля [`alb`](/modules/alb/) на уровне 2 модели C4 и его взаимодействие с другими компонентами Deckhouse Platform изображены на следующей диаграмме:
 
 ![Архитектура модуля alb](../../images/architecture/network/c4-l2-alb.ru.svg)
 

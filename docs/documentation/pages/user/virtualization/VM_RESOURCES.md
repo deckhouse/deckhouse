@@ -32,13 +32,13 @@ The guaranteed share is taken into account when selecting a node, so a machine d
 
 ### Automatic coreFraction (Auto)
 
-Deckhouse Platform (DP) can pick the CPU time share on its own, following how much the machine consumes.
+Deckhouse Platform can pick the CPU time share on its own, following how much the machine consumes.
 
 {% alert level="info" %}
-The feature is available in commercial DP [editions](../../glossary.html#edition) and is in the Alpha stage. It requires the enabled [`vertical-pod-autoscaler`](/modules/vertical-pod-autoscaler/) module, which picks the core fraction, and the `HotplugCPUAndMemoryWithInPlaceResize` feature in the module settings. The feature works with Kubernetes 1.33 or later, both on the control plane and on every node running VMs.
+The feature is available in commercial Deckhouse Platform [editions](../../glossary.html#edition) and is in the Alpha stage. It requires the enabled [`vertical-pod-autoscaler`](/modules/vertical-pod-autoscaler/) module, which picks the core fraction, and the `HotplugCPUAndMemoryWithInPlaceResize` feature in the module settings. The feature works with Kubernetes 1.33 or later, both on the control plane and on every node running VMs.
 {% endalert %}
 
-Instead of a fixed percentage, you can set `coreFraction: Auto`. Then DP picks the fraction, raising it when the machine lacks CPU and lowering it when the machine is idle. The number of cores and the amount of memory stay unchanged, and the new fraction applies without a restart.
+Instead of a fixed percentage, you can set `coreFraction: Auto`. Then Deckhouse Platform picks the fraction, raising it when the machine lacks CPU and lowering it when the machine is idle. The number of cores and the amount of memory stay unchanged, and the new fraction applies without a restart.
 
 ```yaml
 spec:
@@ -121,7 +121,7 @@ When there are several violations, all the reasons are listed in one message und
 
 ## CPU topologies
 
-The topology determines how the CPU cores of a machine are distributed across sockets, and compatibility with applications sensitive to the CPU configuration depends on it. You set only the total number of cores in the [`.spec.cpu.cores`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-cpu-cores) parameter, and DP calculates the number of sockets itself:
+The topology determines how the CPU cores of a machine are distributed across sockets, and compatibility with applications sensitive to the CPU configuration depends on it. You set only the total number of cores in the [`.spec.cpu.cores`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-cpu-cores) parameter, and Deckhouse Platform calculates the number of sockets itself:
 
 ```yaml
 spec:
@@ -140,7 +140,7 @@ The more cores there are, the more sockets they're split across, and the larger 
 
 For example, 20 cores give two sockets of 10 cores, and 80 cores give eight sockets of 10. The maximum for one machine is 248 cores and 1024 GB of memory.
 
-DP publishes the calculated topology in the status:
+Deckhouse Platform publishes the calculated topology in the status:
 
 ```yaml
 status:

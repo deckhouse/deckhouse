@@ -86,7 +86,7 @@ myapp/
     └── vpa.yaml
 ```
 
-Не добавляйте `Chart.yaml` и `values.yaml` в корень [пакета](../../glossary.html#marketplace-package). Команда `d8 package build` не включает эти файлы в [bundle пакета](../../glossary.html#marketplace-package-bundle). Deckhouse Platform (DP) обрабатывает шаблоны как чарт без метаданных, а значения по умолчанию описываются в [OpenAPI-схемах](settings.html).
+Не добавляйте `Chart.yaml` и `values.yaml` в корень [пакета](../../glossary.html#marketplace-package). Команда `d8 package build` не включает эти файлы в [bundle пакета](../../glossary.html#marketplace-package-bundle). Deckhouse Platform обрабатывает шаблоны как чарт без метаданных, а значения по умолчанию описываются в [OpenAPI-схемах](settings.html).
 
 ## Файл package.yaml
 
@@ -127,12 +127,12 @@ requirements:
 | `type` | Да | `Application` или `Module` |
 | `stage` | Да | [Стадия зрелости](../../glossary.html#module-lifecycle-stage) (`Preview`, `General Availability` и т. д.) |
 | `category` | Да | Категория для классификации в каталоге |
-| `requirements.deckhouse` | Нет | Ограничение на минимальную версию DP |
+| `requirements.deckhouse` | Нет | Ограничение на минимальную версию Deckhouse Platform |
 | `requirements.kubernetes` | Нет | Ограничение на минимальную версию Kubernetes |
 | `requirements.modules` | Нет | Зависимости от модулей (ограничения версий в формате SemVer). Подробнее — [в подразделе «Требования»](#требования) |
 | `disable` | Нет | Подтверждение перед удалением приложения. Подробнее — [в подразделе «Подтверждение удаления»](#подтверждение-удаления) |
 
-При сканировании репозитория DP публикует описание, стадию, требования, [подтверждение удаления](../../glossary.html#deletion-confirmation) и содержимое `changelog.yaml` [в поле `status.packageMetadata`](../../reference/api/cr.html#applicationpackageversion-v1alpha1-status-packagemetadata) ресурса ApplicationPackageVersion.
+При сканировании репозитория Deckhouse Platform публикует описание, стадию, требования, [подтверждение удаления](../../glossary.html#deletion-confirmation) и содержимое `changelog.yaml` [в поле `status.packageMetadata`](../../reference/api/cr.html#applicationpackageversion-v1alpha1-status-packagemetadata) ресурса ApplicationPackageVersion.
 
 ### Требования
 
@@ -140,7 +140,7 @@ requirements:
 
 | Требование | Поле |
 | --- | --- |
-| Ограничение на версию DP | `requirements.deckhouse.constraint` |
+| Ограничение на версию Deckhouse Platform | `requirements.deckhouse.constraint` |
 | Ограничение на версию Kubernetes | `requirements.kubernetes.constraint` |
 | Модули, которые должны быть включены. Для каждого модуля можно указать ограничение версии (`constraint`) | `requirements.modules.mandatory` |
 | Необязательные модули. Если такой модуль включён, его версия должна соответствовать указанному ограничению (`constraint`) | `requirements.modules.conditional` |
@@ -176,11 +176,11 @@ requirements:
           - name: local-path-provisioner
 ```
 
-DP проверяет требования:
+Deckhouse Platform проверяет требования:
 
 - **При создании или изменении Application**. Если требования не выполнены, запрос отклоняется, а в сообщении указывается невыполненное требование.
-- **Перед установкой**. DP устанавливает приложение только после того, как включены модули из `requirements.modules.mandatory`.
-- **Пока приложение установлено**. Если требования перестают выполняться, например, отключается обязательный модуль, DP удаляет приложение (подробнее — [в разделе «Жизненный цикл и отладка»](lifecycle.html#приостановка)).
+- **Перед установкой**. Deckhouse Platform устанавливает приложение только после того, как включены модули из `requirements.modules.mandatory`.
+- **Пока приложение установлено**. Если требования перестают выполняться, например, отключается обязательный модуль, Deckhouse Platform удаляет приложение (подробнее — [в разделе «Жизненный цикл и отладка»](lifecycle.html#приостановка)).
 
 Версии модулей сравниваются с ограничениями без частей pre-release и build metadata.
 
@@ -196,7 +196,7 @@ disable:
     ru: "Удаление приложения удалит все данные, хранящиеся в его томах."
 ```
 
-DP публикует раздел [в поле `status.packageMetadata.disableOptions`](../../reference/api/cr.html#applicationpackageversion-v1alpha1-status-packagemetadata-disableoptions) ресурса ApplicationPackageVersion, а веб-интерфейс показывает сообщение на языке пользователя. При удалении Application через API Kubernetes DP подтверждение не проверяет.
+Deckhouse Platform публикует раздел [в поле `status.packageMetadata.disableOptions`](../../reference/api/cr.html#applicationpackageversion-v1alpha1-status-packagemetadata-disableoptions) ресурса ApplicationPackageVersion, а веб-интерфейс показывает сообщение на языке пользователя. При удалении Application через API Kubernetes Deckhouse Platform подтверждение не проверяет.
 
 ### Файл changelog.yaml
 
@@ -209,7 +209,7 @@ fixes:
   - "Fixed the readiness probe of the replica."
 ```
 
-DP публикует содержимое файла [в поле `status.packageMetadata.changelog`](../../reference/api/cr.html#applicationpackageversion-v1alpha1-status-packagemetadata-changelog) ресурса ApplicationPackageVersion.
+Deckhouse Platform публикует содержимое файла [в поле `status.packageMetadata.changelog`](../../reference/api/cr.html#applicationpackageversion-v1alpha1-status-packagemetadata-changelog) ресурса ApplicationPackageVersion.
 
 ## OpenAPI-схемы
 
@@ -224,7 +224,7 @@ DP публикует содержимое файла [в поле `status.packa
 
 - Значения, доступные шаблонам, и правила для шаблонов описаны в разделе [«Шаблоны»](templates.html).
 - Go-хуки и [хук](../../glossary.html#module-hook) валидации настроек описаны в разделе [«Хуки»](hooks.html).
-- Как DP устанавливает, обновляет и удаляет приложение и как его отлаживать, описано в разделе [«Жизненный цикл и отладка»](lifecycle.html).
+- Как Deckhouse Platform устанавливает, обновляет и удаляет приложение и как его отлаживать, описано в разделе [«Жизненный цикл и отладка»](lifecycle.html).
 
 ## Локальный рендеринг
 
@@ -245,7 +245,7 @@ d8 package render
 | `-r, --remote <REPOSITORY>/<PACKAGE_NAME>:<PACKAGE_VERSION>` | Отрендерить опубликованный [bundle пакета](../../glossary.html#marketplace-package-bundle) вместо локальной директории. Обязательно указание тега или дайджеста |
 | `--remote-user`, `--remote-password` | Учётные данные для доступа к хранилищу образов. Их также можно задать в переменных окружения `PACKAGE_REMOTE_USER` и `PACKAGE_REMOTE_PASSWORD` |
 
-Команда использует значения-заглушки вместо значений из кластера: экземпляр `test` в неймспейсе `default`, версию пакета `dev` и настройки, сгенерированные по `openapi/settings.yaml` (из `x-example`, `x-examples`, `enum` или `default`). Ссылки на образы — заглушки с ключами по именам каталогов образов. Чтобы отрендерить шаблоны установленного приложения с его фактическими значениями, используйте `deckhouse-controller packages render` (подробнее — [в разделе «Жизненный цикл и отладка»](lifecycle.html#состояние-в-dp)).
+Команда использует значения-заглушки вместо значений из кластера: экземпляр `test` в неймспейсе `default`, версию пакета `dev` и настройки, сгенерированные по `openapi/settings.yaml` (из `x-example`, `x-examples`, `enum` или `default`). Ссылки на образы — заглушки с ключами по именам каталогов образов. Чтобы отрендерить шаблоны установленного приложения с его фактическими значениями, используйте `deckhouse-controller packages render` (подробнее — [в разделе «Жизненный цикл и отладка»](lifecycle.html#состояние-в-deckhouse-platform)).
 
 ## Проверка пакета
 
@@ -321,7 +321,7 @@ d8 package build -v v0.0.1 -r dev-registry.deckhouse.io/deckhouse/packages
 Особенности команды:
 
 - В `-r` указывайте корневой путь пакетов — тот же, что в поле `spec.registry.repo` ресурса PackageRepository. Имя пакета команда добавляет к пути сама.
-- Указывайте версию в формате `vMAJOR.MINOR.PATCH`. При сканировании репозитория DP находит только версии в этом формате.
+- Указывайте версию в формате `vMAJOR.MINOR.PATCH`. При сканировании репозитория Deckhouse Platform находит только версии в этом формате.
 - Образы собираются с помощью werf (`d8 delivery-kit`) для платформы `linux/amd64`, поэтому директория пакета должна быть Git-репозиторием. Изменения, не зафиксированные в Git, тоже попадают в сборку.
 - Каталог `images/` должен содержать хотя бы один образ.
 - Если версия уже есть в хранилище образов, команда завершается без сборки. Чтобы пересобрать версию, используйте `-f`.
@@ -404,13 +404,13 @@ git push origin v0.1.0
 └── docs/              # Документация и иконка.
 ```
 
-DP читает метаданные версии при сканировании репозитория и создаёт по ним объекты ApplicationPackageVersion.
+Deckhouse Platform читает метаданные версии при сканировании репозитория и создаёт по ним объекты ApplicationPackageVersion.
 
 ### Каналы обновлений
 
-Канал обновлений — это тег пути `<PACKAGE_NAME>/release-channel`, указывающий на копию образа метаданных рекомендуемой версии. DP распознаёт каналы `alpha`, `beta`, `early-access`, `stable`, `rock-solid` и `lts`. Команда `d8 package build` не создаёт теги каналов обновлений — их публикует пайплайн CI/CD.
+Канал обновлений — это тег пути `<PACKAGE_NAME>/release-channel`, указывающий на копию образа метаданных рекомендуемой версии. Deckhouse Platform распознаёт каналы `alpha`, `beta`, `early-access`, `stable`, `rock-solid` и `lts`. Команда `d8 package build` не создаёт теги каналов обновлений — их публикует пайплайн CI/CD.
 
-При сканировании репозитория DP записывает версии, на которые указывают каналы, [в поле `status.releaseChannels`](../../reference/api/cr.html#applicationpackage-v1alpha1-status-releasechannels) ресурса ApplicationPackage:
+При сканировании репозитория Deckhouse Platform записывает версии, на которые указывают каналы, [в поле `status.releaseChannels`](../../reference/api/cr.html#applicationpackage-v1alpha1-status-releasechannels) ресурса ApplicationPackage:
 
 ```yaml
 status:

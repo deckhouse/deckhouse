@@ -8,7 +8,7 @@ extractedLinksOnlyMax: 0
 extractedLinksMax: 0
 ---
 
-В данном подразделе описана архитектура подсистемы Storage (подсистемы хранения) Deckhouse Platform (DP).
+В данном подразделе описана архитектура подсистемы Storage (подсистемы хранения) Deckhouse Platform.
 
 В подсистему Storage входят следующие модули:
 
