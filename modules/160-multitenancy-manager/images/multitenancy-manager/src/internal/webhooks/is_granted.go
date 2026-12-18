@@ -68,10 +68,12 @@ var _ http.Handler = &IsGrantedValidator{}
 // IsGrantedValidator is the /is-granted validating webhook: it allows or denies the use of a granted
 // object by availability (which cluster-scoped resources the project may reference).
 type IsGrantedValidator struct {
-	log     logr.Logger
-	cl      client.Reader
-	mapper  meta.RESTMapper
-	factory jsonpath.Factory
+	// ProjectReader verifies the live owner of project-specific grants.
+	ProjectReader client.Reader
+	log           logr.Logger
+	cl            client.Reader
+	mapper        meta.RESTMapper
+	factory       jsonpath.Factory
 }
 
 // NewIsGrantedValidator builds the /is-granted validating webhook. cl must never wait for an informer
@@ -242,7 +244,7 @@ func (v *IsGrantedValidator) decide(ctx context.Context, req *admissionv1.Admiss
 	}
 	project := resolve.ProjectName(ns)
 
-	grants, err := resolve.GrantsForNamespace(ctx, v.cl, ns)
+	grants, err := resolve.GrantsForNamespaceWithLiveOwner(ctx, v.cl, v.ProjectReader, ns)
 	if err != nil {
 		return nil, fmt.Errorf("applicable grants: %w", err)
 	}

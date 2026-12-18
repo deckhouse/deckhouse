@@ -323,9 +323,9 @@ func (r *PolicyReconciler) coveredProjects(ctx context.Context, policy *grantsv1
 	if err := r.List(ctx, projects); err != nil {
 		return nil, fmt.Errorf("list projects: %w", err)
 	}
-	projectLabels := make(map[string]map[string]string, len(projects.Items))
+	byName := make(map[string]*v1alpha3.Project, len(projects.Items))
 	for i := range projects.Items {
-		projectLabels[projects.Items[i].Name] = projects.Items[i].Labels
+		byName[projects.Items[i].Name] = &projects.Items[i]
 	}
 
 	namespaces := &corev1.NamespaceList{}
@@ -343,7 +343,7 @@ func (r *PolicyReconciler) coveredProjects(ctx context.Context, policy *grantsv1
 		if ns.Name == project {
 			mains[project] = ns
 		}
-		if resolve.PolicyMatches(policy, projectLabels[project], ns.Labels) {
+		if resolve.PolicyMatches(policy, byName[project], ns) {
 			covered[project] = true
 		}
 	}

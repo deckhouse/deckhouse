@@ -90,7 +90,8 @@ func (m *MapperReset) NeedLeaderElection() bool { return false }
 // recounts the grant-violation metric of each namespace it reconciles.
 type ProjectReconciler struct {
 	client.Client
-	Mapper meta.RESTMapper
+	projectReader client.Reader
+	Mapper        meta.RESTMapper
 	// Usage reads the objects a GrantableClusterResourceReference governs. It is the uncached API
 	// reader in the controller; when nil (tests of the catalog alone) violations are not scanned.
 	Usage client.Reader
@@ -236,7 +237,7 @@ func (r *ProjectReconciler) deleteCatalog(ctx context.Context, ar *v1alpha1.Avai
 // controller's back-off instead of the ResyncInterval requeue, slowing down the catalogs of all the
 // other registrations there for as long as the broken one exists.
 func (r *ProjectReconciler) reconcileCatalog(ctx context.Context, ns *corev1.Namespace, project string) error {
-	grants, err := resolve.GrantsForNamespace(ctx, r.Client, ns)
+	grants, err := resolve.GrantsForNamespaceWithLiveOwner(ctx, r.Client, r.projectReader, ns)
 	if err != nil {
 		return err
 	}
@@ -458,6 +459,7 @@ func (r *ProjectReconciler) upsertAvailable(ctx context.Context, ns, project, na
 
 // SetupWithManager wires the reconciler and its watches.
 func (r *ProjectReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	r.projectReader = mgr.GetAPIReader()
 	enqueueProjectNamespaces := handler.EnqueueRequestsFromMapFunc(
 		func(ctx context.Context, _ client.Object) []reconcile.Request {
 			nsList := &corev1.NamespaceList{}

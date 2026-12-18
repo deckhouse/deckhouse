@@ -252,3 +252,40 @@ func TestManagedNames(t *testing.T) {
 	assert.Equal(t, []string{"project-team-inline", "project-team-web"},
 		ManagedNames(project("team", &v1alpha3.ProjectGrants{Resources: []grantsv1alpha1.GrantResource{{ResourceName: "x"}}, GrantPolicies: []string{"web"}})))
 }
+
+func TestReleaseMarkerPreservesProjectPolicies(t *testing.T) {
+	p := project("team", nil)
+	p.Annotations = map[string]string{v1alpha3.ProjectAnnotationReleasedFromTemplate: "v1/returning/team-uid/ns"}
+	existing := libraryPolicy("project-team-inline", grantsv1alpha1.GrantResource{ResourceName: "storageclasses", Allowed: []string{"fast"}})
+	existing.Labels = map[string]string{LabelManagedByProject: p.Name}
+	r, c := newReconciler(t, project("team", nil), existing)
+	_, r.reader = newReconciler(t, p)
+	before := policy(t, c, existing.Name)
+	reconcileProject(t, r, p.Name)
+	require.Equal(t, before, policy(t, c, existing.Name))
+}
+
+func TestPrunePreservesReplacedPolicy(t *testing.T) {
+	current := libraryPolicy(InlineName("team"))
+	current.Labels = map[string]string{LabelManagedByProject: "team"}
+	current.UID, current.ResourceVersion = "new", "12"
+	r, c := newReconciler(t, project("team", nil), current)
+	r.Client = interceptor.NewClient(c.(client.WithWatch), interceptor.Funcs{
+		List: func(_ context.Context, _ client.WithWatch, list client.ObjectList, _ ...client.ListOption) error {
+			stale := current.DeepCopy()
+			stale.UID, stale.ResourceVersion = "old", "11"
+			list.(*grantsv1alpha2.ClusterResourceGrantPolicyList).Items = []grantsv1alpha2.ClusterResourceGrantPolicy{*stale}
+			return nil
+		},
+		Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+			options := (&client.DeleteOptions{}).ApplyOptions(opts)
+			// The fake client checks only resourceVersion.
+			uid, rv := obj.GetUID(), obj.GetResourceVersion()
+			assert.Equal(t, &metav1.Preconditions{UID: &uid, ResourceVersion: &rv}, options.Preconditions)
+			return c.Delete(ctx, obj, opts...)
+		},
+	})
+	_, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKey{Name: "team"}})
+	assert.True(t, apierrors.IsConflict(err))
+	assert.Equal(t, current.UID, policy(t, c, current.Name).UID)
+}

@@ -507,3 +507,11 @@ func TestHandle_OwnerReferencesAreNotAdded(t *testing.T) {
 	resp = v.Handle(ctx, ownerUpdate(rolebinding.ControllerServiceAccount, plain.DeepCopy(), owned.DeepCopy()))
 	assert.True(t, resp.Allowed, "the controller is not refused")
 }
+
+func TestReleaseMarkerBlocksFirstNamespace(t *testing.T) {
+	p := projectObj("team-a", false)
+	p.Annotations = map[string]string{v1alpha3.ProjectAnnotationReleasedFromTemplate: ""}
+	response := newValidator(t, p).Handle(t.Context(), createRequest(t, p.Name, pns("backend")))
+	require.False(t, response.Allowed)
+	require.Contains(t, response.Result.Message, "released-from-template")
+}

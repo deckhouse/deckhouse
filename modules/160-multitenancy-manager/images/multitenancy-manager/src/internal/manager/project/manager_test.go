@@ -833,7 +833,8 @@ func TestUpgradeResources_DoesNotForgetTheNamespaceWithoutAConfirmedKeep(t *test
 // already up to date (apply short-circuits without post-rendering, Applied=false), upgradeResources
 // must analyze the manifests to recover the role refs.
 func TestUpgradeResourcesRecomputesOnUpToDate(t *testing.T) {
-	m, _ := newManager(t)
+	project := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "proj"}}
+	m, _ := newManager(t, project)
 	fh := &fakeHelmClient{
 		applyResult: helm.ReleaseOutcome{Applied: false},
 		analyzeResult: helm.ReleaseOutcome{
@@ -842,7 +843,7 @@ func TestUpgradeResourcesRecomputesOnUpToDate(t *testing.T) {
 	}
 	m.helmClient = fh
 
-	refs, err := m.upgradeResources(context.Background(), &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "proj"}}, structuredTemplate())
+	refs, err := m.upgradeResources(context.Background(), project, structuredTemplate())
 	require.NoError(t, err)
 	assert.Len(t, refs, 1, "the role refs must be recomputed from the manifests on an up-to-date release")
 	assert.Equal(t, 1, fh.analyzeCalls, "an up-to-date release must trigger exactly one manifest analysis")
@@ -884,7 +885,7 @@ func TestUpgradeResourcesReappliesWithoutTheNamespace(t *testing.T) {
 			ctx := context.Background()
 			project := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "proj"}}
 
-			m, c := newManager(t)
+			m, c := newManager(t, project)
 			fh := &fakeHelmClient{}
 			m.helmClient = fh
 

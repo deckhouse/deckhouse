@@ -711,3 +711,25 @@ func TestMigrate_DeletesLeftoverWrapWhenNamespaceTerminating(t *testing.T) {
 		assert.Empty(t, got.Spec.ProjectTemplateName)
 	}
 }
+
+func TestReleaseMarkerPreventsMigrationAndAdoption(t *testing.T) {
+	p := project("foo", nil, "")
+	p.Annotations = map[string]string{v1alpha3.ProjectAnnotationReleasedFromTemplate: ""}
+	ns := namespace("foo", nil, map[string]string{helm.ResourceAnnotationReleaseName: "outside"})
+	m, c := newManager(t, p, ns)
+	stale := p.DeepCopy()
+	stale.Annotations = nil
+	_, cache := newManager(t, stale, ns.DeepCopy())
+	m.client = cache
+	m.WithAPIReader(c)
+	require.NoError(t, m.Migrate(t.Context()))
+	_, err := m.Adopt(t.Context(), ns.DeepCopy())
+	require.NoError(t, err)
+	cached := new(v1alpha3.Project)
+	require.NoError(t, cache.Get(t.Context(), client.ObjectKey{Name: p.Name}, cached))
+	require.Empty(t, cached.Spec.ProjectTemplateName)
+	got := new(corev1.Namespace)
+	require.NoError(t, cache.Get(t.Context(), client.ObjectKey{Name: p.Name}, got))
+	require.Equal(t, ns.ResourceVersion, got.ResourceVersion)
+	require.Equal(t, ns.Annotations, got.Annotations)
+}

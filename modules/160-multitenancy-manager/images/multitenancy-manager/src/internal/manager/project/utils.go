@@ -185,13 +185,9 @@ func (m *Manager) projectTemplateByName(ctx context.Context, name string) (*v1al
 func (m *Manager) updateProjectStatus(ctx context.Context, project *v1alpha3.Project) error {
 	return retry.OnError(retry.DefaultRetry, apierrors.IsServiceUnavailable, func() error {
 		return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-			existingProject := new(v1alpha3.Project)
-			if err := m.client.Get(ctx, client.ObjectKey{Name: project.Name}, existingProject); err != nil {
-				return fmt.Errorf("get the '%s' project: %w", project.Name, err)
-			}
-
-			if existingProject.UID != project.UID {
-				return errProjectEnded
+			existingProject, err := m.legacyProject(ctx, project)
+			if err != nil {
+				return err
 			}
 			keepConditionTimes(project.Status.Conditions, existingProject.Status.Conditions)
 			if equality.Semantic.DeepEqual(existingProject.Status, project.Status) {
@@ -233,9 +229,11 @@ func keepConditionTimes(conditions, stored []v1alpha3.Condition) {
 func (m *Manager) prepareProject(ctx context.Context, project *v1alpha3.Project) error {
 	return retry.OnError(retry.DefaultRetry, apierrors.IsServiceUnavailable, func() error {
 		return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-			if err := m.client.Get(ctx, client.ObjectKey{Name: project.Name}, project); err != nil {
-				return fmt.Errorf("get the '%s' project: %w", project.Name, err)
+			current, err := m.legacyProject(ctx, project)
+			if err != nil {
+				return err
 			}
+			*project = *current
 			stored := project.ObjectMeta.DeepCopy()
 
 			if len(project.Labels) == 0 {
@@ -271,9 +269,11 @@ func (m *Manager) prepareProject(ctx context.Context, project *v1alpha3.Project)
 func (m *Manager) removeFinalizer(ctx context.Context, project *v1alpha3.Project) error {
 	return retry.OnError(retry.DefaultRetry, apierrors.IsServiceUnavailable, func() error {
 		return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-			if err := m.client.Get(ctx, client.ObjectKey{Name: project.Name}, project); err != nil {
-				return fmt.Errorf("get the '%s' project: %w", project.Name, err)
+			current, err := m.legacyProject(ctx, project)
+			if err != nil {
+				return err
 			}
+			*project = *current
 			if !controllerutil.ContainsFinalizer(project, v1alpha3.ProjectFinalizer) {
 				return nil
 			}

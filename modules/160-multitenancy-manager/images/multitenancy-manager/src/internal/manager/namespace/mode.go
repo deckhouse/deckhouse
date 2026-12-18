@@ -34,7 +34,18 @@ import (
 // must not lose its namespace that way. A failure in between leaves the namespace without the label and
 // the Project with it, which the next reconcile reads as a mode that is ending and finishes. reader
 // reads the objects before each write; a write is made on the resourceVersion read.
-func LeaveManagedThroughNamespace(ctx context.Context, c client.Client, reader client.Reader, projectName string) error {
+func LeaveManagedThroughNamespace(ctx context.Context, c client.Client, reader client.Reader, expected *v1alpha3.Project) error {
+	projectName := expected.Name
+	readProject := func() (*v1alpha3.Project, error) {
+		p := new(v1alpha3.Project)
+		if err := reader.Get(ctx, client.ObjectKey{Name: projectName}, p); err != nil {
+			return nil, err
+		}
+		if p.UID != expected.UID || p.HasReleaseMarker() {
+			return nil, fmt.Errorf("project %q was replaced or reserved for a newer controller", projectName)
+		}
+		return p, nil
+	}
 	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		namespace := new(corev1.Namespace)
 		if err := reader.Get(ctx, client.ObjectKey{Name: projectName}, namespace); err != nil {
@@ -43,6 +54,13 @@ func LeaveManagedThroughNamespace(ctx context.Context, c client.Client, reader c
 		if _, ok := namespace.Labels[v1alpha3.LabelManagedThroughNamespace]; !ok {
 			return nil
 		}
+		p, err := readProject()
+		if err != nil {
+			return err
+		}
+		if MadeForAnotherNamespace(p, namespace) {
+			return fmt.Errorf("the namespace of project %q was replaced", projectName)
+		}
 		delete(namespace.Labels, v1alpha3.LabelManagedThroughNamespace)
 		return c.Update(ctx, namespace)
 	}); err != nil {
@@ -50,9 +68,9 @@ func LeaveManagedThroughNamespace(ctx context.Context, c client.Client, reader c
 	}
 
 	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		project := new(v1alpha3.Project)
-		if err := reader.Get(ctx, client.ObjectKey{Name: projectName}, project); err != nil {
-			return client.IgnoreNotFound(err)
+		project, err := readProject()
+		if err != nil {
+			return err
 		}
 		_, labelled := project.Labels[v1alpha3.LabelManagedThroughNamespace]
 		_, recorded := project.Annotations[v1alpha3.ProjectAnnotationAdoptedGeneration]

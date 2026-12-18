@@ -23,6 +23,7 @@ import (
 	"net/http"
 
 	admissionv1 "k8s.io/api/admission/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
@@ -46,6 +47,7 @@ func RegisterAdoptedNamespace(runtimeManager manager.Manager) {
 // controller alone writes.
 var (
 	projectModuleAnnotations = []string{
+		v1alpha3.ProjectAnnotationReleasedFromTemplate,
 		v1alpha3.ProjectAnnotationAdoptedNamespaceUID,
 		v1alpha3.ProjectAnnotationNamespaceOutsideRelease,
 		v1alpha3.ProjectAnnotationAdoptedGeneration,
@@ -94,6 +96,13 @@ func (adoptedNamespaceMutator) Handle(_ context.Context, req admission.Request) 
 	reverted = append(reverted, revertedLabels...)
 	if len(reverted) == 0 {
 		return admission.Allowed("")
+	}
+	// Do not turn a combined edit into an apparently valid finalizer removal
+	// by silently restoring the marker before validation.
+	stored := &unstructured.Unstructured{Object: old}
+	_, marked := stored.GetAnnotations()[v1alpha3.ProjectAnnotationReleasedFromTemplate]
+	if marked && !stored.GetDeletionTimestamp().IsZero() {
+		return admission.Denied("cannot change protected keys on a terminating project marked with released-from-template")
 	}
 
 	patched, err := json.Marshal(updated)

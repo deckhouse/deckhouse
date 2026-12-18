@@ -38,6 +38,7 @@ import (
 	"controller/apis/deckhouse.io/v1alpha3"
 	"controller/internal/controllers/projectgrants"
 	"controller/internal/controllers/templategrants"
+	rolebindingwebhook "controller/internal/webhook/rolebinding"
 )
 
 // grantPolicyResource is what spec.grants turns into, and so what changing it needs the right to create.
@@ -87,7 +88,7 @@ func (v *validator) v1alpha2GrantsErasure(ctx context.Context, req admission.Req
 // statusValidator checks a write of the projects/status subresource. Such a write replaces the status
 // only, but through deckhouse.io/v1alpha2 the API server applies it to the stored project converted to
 // v1alpha2 and converts the result back, which drops spec.grants as well. So it gets the same erasure
-// check as a write of the project itself, and nothing else: the status is the controller's.
+// check as a write of the project itself. Transfer evidence is reserved for the controller.
 type statusValidator struct {
 	validator *validator
 }
@@ -96,6 +97,13 @@ func (s *statusValidator) Handle(ctx context.Context, req admission.Request) adm
 	project := new(v1alpha3.Project)
 	if err := json.Unmarshal(req.Object.Raw, project); err != nil {
 		return admission.Errored(http.StatusBadRequest, err)
+	}
+	// A status writer cannot attest a transfer on behalf of the controller.
+	if req.UserInfo.Username != rolebindingwebhook.ControllerServiceAccount && req.UserInfo.Username != rolebindingwebhook.DeckhouseServiceAccount {
+		old := storedProject(req)
+		if project.HasReleaseMarker() || (old != nil && old.HasReleaseMarker()) {
+			return admission.Denied("only the controller can update the status of a project marked with released-from-template")
+		}
 	}
 	return s.validator.v1alpha2GrantsErasure(ctx, req, project)
 }

@@ -26,6 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 	admissionv1 "k8s.io/api/admission/v1"
 	authnv1 "k8s.io/api/authentication/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
@@ -205,4 +206,140 @@ func TestAdoptedNamespaceMutator(t *testing.T) {
 		require.NoError(t, json.Unmarshal(mutated(t, req, resp), &got))
 		assert.Equal(t, "x", got["spec"].(map[string]any)["futureField"])
 	})
+}
+
+func TestReleaseMarkerAdmission(t *testing.T) {
+	plain := projectWithParameters(nil)
+	marked := plain.DeepCopy()
+	marked.Annotations = map[string]string{v1alpha3.ProjectAnnotationReleasedFromTemplate: ""}
+	v := newValidator(t)
+	create := updateRequest(t, "editor", plain, marked)
+	create.Operation = admissionv1.Create
+	create.OldObject = runtime.RawExtension{}
+	for _, req := range []admission.Request{create, updateRequest(t, "editor", plain, marked), updateRequest(t, "editor", marked, plain), updateRequest(t, "editor", marked, marked)} {
+		response := v.Handle(t.Context(), req)
+		require.False(t, response.Allowed)
+		require.Contains(t, response.Result.Message, "released-from-template")
+	}
+	req := replaceRequest(t, "editor", marked, plain)
+	response := adoptedNamespaceMutator{}.Handle(t.Context(), req)
+	var restored v1alpha3.Project
+	require.NoError(t, json.Unmarshal(mutated(t, req, response), &restored))
+	require.True(t, restored.HasReleaseMarker())
+	del := deleteRequest(t, authnv1.UserInfo{Username: "editor"}, plain.Name)
+	del.OldObject = req.OldObject
+	denied := newDeleteValidator(t, &namespaceReviewer{}).Handle(t.Context(), del)
+	require.False(t, denied.Allowed)
+	require.Contains(t, denied.Result.Message, "released-from-template")
+}
+
+func TestReleasedProjectStatusEvidence(t *testing.T) {
+	plain := projectWithParameters(nil)
+	marked := plain.DeepCopy()
+	marked.Annotations = map[string]string{v1alpha3.ProjectAnnotationReleasedFromTemplate: "v1/namespace/p/n"}
+	ready := marked.DeepCopy()
+	ready.SetConditionTrue("ManagementModeReady")
+	status := statusValidator{validator: newValidator(t)}
+	for _, tc := range []struct {
+		name, user   string
+		old, updated *v1alpha3.Project
+		allowed      bool
+	}{
+		{"status writer", "external-writer", marked, ready, false},
+		{"marker omitted", "external-writer", marked, plain, false},
+		{"unmarked", "external-writer", plain, plain, true},
+		{"controller", rolebindingwebhook.ControllerServiceAccount, marked, ready, true},
+		{"deckhouse", rolebindingwebhook.DeckhouseServiceAccount, marked, ready, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := updateRequest(t, tc.user, tc.old, tc.updated)
+			req.SubResource = "status"
+			resp := status.Handle(t.Context(), req)
+			require.Equal(t, tc.allowed, resp.Allowed)
+		})
+	}
+}
+
+func TestMarkedProjectExternalFinalizer(t *testing.T) {
+	const external = "example.com/owner"
+	now := metav1.Now()
+	const user = "system:serviceaccount:example:owner"
+	for _, tc := range []struct {
+		name    string
+		change  func(old, updated *v1alpha3.Project)
+		allowed bool
+	}{
+		{"external first", nil, true},
+		{"external last", func(old, updated *v1alpha3.Project) {
+			old.Finalizers = []string{external}
+			updated.Finalizers = nil
+		}, true},
+		{"still active", func(old, updated *v1alpha3.Project) {
+			old.DeletionTimestamp, updated.DeletionTimestamp = nil, nil
+		}, false},
+		{"removes MTM", func(_, updated *v1alpha3.Project) { updated.Finalizers = nil }, false},
+		{"replaces external", func(_, updated *v1alpha3.Project) { updated.Finalizers = append(updated.Finalizers, "example.com/new") }, false},
+		{"changes spec", func(_, updated *v1alpha3.Project) { updated.Spec.ProjectTemplateName = "other" }, false},
+		{"drops marker", func(_, updated *v1alpha3.Project) { updated.Annotations = nil }, false},
+		{"rewrites marker", func(_, updated *v1alpha3.Project) {
+			updated.Annotations[v1alpha3.ProjectAnnotationReleasedFromTemplate] = ""
+		}, false},
+		{"changes labels", func(_, updated *v1alpha3.Project) { updated.Labels = map[string]string{"env": "other"} }, false},
+		{"changes owner", func(_, updated *v1alpha3.Project) { updated.OwnerReferences = []metav1.OwnerReference{{Name: "new"}} }, false},
+		{"changes status", func(_, updated *v1alpha3.Project) { updated.Status.State = "Error" }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			old := projectWithParameters(nil)
+			old.DeletionTimestamp = &now
+			old.Finalizers = []string{v1alpha3.ProjectFinalizer, external}
+			old.Annotations = map[string]string{v1alpha3.ProjectAnnotationReleasedFromTemplate: "v1/namespace/p/n"}
+			updated := old.DeepCopy()
+			updated.Finalizers = []string{v1alpha3.ProjectFinalizer}
+			if tc.change != nil {
+				tc.change(old, updated)
+			}
+			req := updateRequest(t, user, old, updated)
+			v := newValidator(t)
+			require.Equal(t, tc.allowed, v.Handle(t.Context(), req).Allowed, "validation alone")
+			mutation := adoptedNamespaceMutator{}.Handle(t.Context(), req)
+			if !mutation.Allowed {
+				require.False(t, tc.allowed)
+				return
+			}
+			req.Object.Raw = mutated(t, req, mutation)
+			require.Equal(t, tc.allowed, v.Handle(t.Context(), req).Allowed, "validation after mutation")
+		})
+	}
+}
+
+func TestMarkedProjectFinalizerPreservesFields(t *testing.T) {
+	now := metav1.Now()
+	stored := projectWithParameters(nil)
+	stored.DeletionTimestamp = &now
+	stored.Finalizers = []string{v1alpha3.ProjectFinalizer, "example.com/owner"}
+	stored.Annotations = map[string]string{v1alpha3.ProjectAnnotationReleasedFromTemplate: "v1/namespace/p/n"}
+	stored.ResourceVersion = "5"
+	stored.Spec.Grants = &v1alpha3.ProjectGrants{GrantPolicies: []string{"web"}}
+	v := newValidator(t, stored)
+
+	// Conversion through v1alpha2 loses grants from both admission objects.
+	old := stored.DeepCopy()
+	old.Spec.Grants = nil
+	updated := old.DeepCopy()
+	updated.Finalizers = []string{v1alpha3.ProjectFinalizer}
+	req := updateRequest(t, "editor", old, updated)
+	req.RequestKind = &metav1.GroupVersionKind{Group: "deckhouse.io", Version: "v1alpha2", Kind: "Project"}
+	resp := v.Handle(t.Context(), req)
+	require.False(t, resp.Allowed)
+	require.Contains(t, resp.Result.Message, "spec.grants")
+
+	// A field outside this version's typed schema is still a change.
+	req = updateRequest(t, "editor", old, updated)
+	var obj map[string]any
+	require.NoError(t, json.Unmarshal(req.Object.Raw, &obj))
+	obj["spec"] = map[string]any{"future": "changed"}
+	raw, err := json.Marshal(obj)
+	require.NoError(t, err)
+	req.Object.Raw = raw
+	require.False(t, v.Handle(t.Context(), req).Allowed)
 }

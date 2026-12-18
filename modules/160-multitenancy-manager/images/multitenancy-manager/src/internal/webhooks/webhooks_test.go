@@ -761,3 +761,78 @@ func TestProtect(t *testing.T) {
 		t.Fatal("system controller must bypass AvailableClusterResource protection")
 	}
 }
+
+func TestManagedGrantsAfterProjectRecreation(t *testing.T) {
+	owner := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{
+		Name: "proj", UID: "first", Labels: map[string]string{naming.ProjectLabel: "proj"},
+	}}
+	policy := lbGrant()
+	policy.Name = "project-proj-inline"
+	policy.Labels = map[string]string{naming.ManagedByProjectLabel: owner.Name}
+	policy.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(owner, v1alpha3.ProjectGVK)}
+	policy.Spec.NamespaceSelector = nil
+	policy.Spec.ProjectSelector = &metav1.LabelSelector{MatchLabels: owner.Labels}
+	for _, tc := range []struct {
+		name string
+		want bool
+	}{
+		{"manual", true},
+		{"manual with replaced namespace", true},
+		{"adopted", true},
+		{"additional", true},
+		{"replaced project", false},
+		{"missing project", false},
+		{"deleting project", false},
+		{"replaced namespace", false},
+		{"stale namespace cache", false},
+		{"unlabelled namespace", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ns := projectNS(owner.Name, nil)
+			ns.UID = "original"
+			current := owner.DeepCopy()
+			current.Annotations = map[string]string{v1alpha3.ProjectAnnotationAdoptedNamespaceUID: string(ns.UID)}
+			switch tc.name {
+			case "manual", "manual with replaced namespace":
+				current.Annotations = nil
+				if tc.name == "manual with replaced namespace" {
+					ns.UID = "next"
+				}
+			case "additional":
+				ns.Name, ns.UID = "proj-backend", "backend"
+				ns.Labels[v1alpha3.ResourceLabelProjectNamespace] = "backend"
+			case "replaced project":
+				current.UID = "next"
+			case "deleting project":
+				now := metav1.Now()
+				current.DeletionTimestamp = &now
+				current.Finalizers = []string{"example.com/keep"}
+			case "replaced namespace":
+				ns.UID = "next"
+			case "unlabelled namespace":
+				ns.Labels = nil
+			}
+			liveNS := ns.DeepCopy()
+			if tc.name == "stale namespace cache" {
+				liveNS.UID = "next"
+			}
+			// Both cached objects still agree on the old Project UID.
+			objects := []client.Object{ns, owner, policy, lbDef(v1alpha1.AvailabilityNone), lbRef(v1alpha1.DefaultingFillEmpty)}
+			v, m := isGranted(t, objects...), defaults(t, objects...)
+			live := []client.Object{liveNS}
+			if tc.name != "missing project" {
+				live = append(live, current)
+			}
+			v.ProjectReader = newClient(t, live...)
+			m.ProjectReader = v.ProjectReader
+			create := review(admissionv1.Create, svcGVR, svcGVK, ns.Name, "s", lbService("external", "LoadBalancer"), nil)
+			empty := review(admissionv1.Create, svcGVR, svcGVK, ns.Name, "s", lbService("", "LoadBalancer"), nil)
+			if res := serve(t, v, "/is-granted", create); res.Allowed != tc.want {
+				t.Errorf("allowed=%v, result=%v", res.Allowed, res.Result)
+			}
+			if res := serve(t, m, "/defaults", empty); !res.Allowed || (len(res.Patch) > 0) != tc.want {
+				t.Errorf("default patch=%s, result=%v", res.Patch, res.Result)
+			}
+		})
+	}
+}

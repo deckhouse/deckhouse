@@ -92,7 +92,7 @@ func (m *Manager) handleNamespaceMode(ctx context.Context, project *v1alpha3.Pro
 	if namespace == nil || !namespace.DeletionTimestamp.IsZero() || replaced {
 		m.logger.Info("the namespace of the project managed through it was deleted, delete the project", "project", project.Name, "replaced", replaced)
 		uid := project.UID
-		switch err := m.client.Delete(ctx, project, client.Preconditions{UID: &uid}); {
+		switch err := m.client.Delete(ctx, project, client.Preconditions{UID: &uid, ResourceVersion: &project.ResourceVersion}); {
 		case err == nil:
 			directNamespaceChanges.WithLabelValues(directChangeDelete).Inc()
 			m.logger.Info("the namespace of the project managed through it was changed directly: deleted, the project is deleted", "project", project.Name, "namespace", project.Name)
@@ -114,7 +114,7 @@ func (m *Manager) handleNamespaceMode(ctx context.Context, project *v1alpha3.Pro
 	}
 	if reason != "" {
 		m.logger.Info("the project is no longer managed through its namespace", "project", project.Name, "reason", reason)
-		if err := namespacemanager.LeaveManagedThroughNamespace(ctx, m.client, m.apiReader, project.Name); err != nil {
+		if err := namespacemanager.LeaveManagedThroughNamespace(ctx, m.client, m.apiReader, project); err != nil {
 			return true, err
 		}
 		delete(project.Labels, v1alpha3.LabelManagedThroughNamespace)
@@ -142,7 +142,7 @@ func (m *Manager) endNamespaceModeOfTheNamespace(ctx context.Context, project *v
 		return nil
 	}
 	m.logger.Info("the namespace of a project managed through the Project carries the mode label, take it off", "project", project.Name)
-	return namespacemanager.LeaveManagedThroughNamespace(ctx, m.client, m.apiReader, project.Name)
+	return namespacemanager.LeaveManagedThroughNamespace(ctx, m.client, m.apiReader, project)
 }
 
 // recordTheNamespaceTakenOver records the UID of the namespace a project made for an existing namespace,

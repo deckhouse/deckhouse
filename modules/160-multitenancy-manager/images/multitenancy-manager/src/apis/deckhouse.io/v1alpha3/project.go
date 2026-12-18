@@ -107,6 +107,9 @@ const (
 	// else sets or removes it. The mode is gone in the next minor release.
 	LabelManagedThroughNamespace = "projects.deckhouse.io/managed-through-namespace"
 
+	// ProjectAnnotationReleasedFromTemplate reserves the project for a newer controller.
+	ProjectAnnotationReleasedFromTemplate = "projects.deckhouse.io/released-from-template"
+
 	// ProjectAnnotationAdoptedGeneration holds the metadata.generation of a project managed through its
 	// namespace after the last write of its spec by the controller. A larger generation means that
 	// somebody else changed the spec, and the project leaves the mode.
@@ -468,6 +471,13 @@ func (p *Project) NamespaceOutsideRelease() bool {
 func (p *Project) Adopted() bool {
 	_, ok := p.Annotations[ProjectAnnotationAdoptedNamespaceUID]
 	return ok
+}
+
+// HasReleaseMarker also matches an empty or unrecognized value. Only a controller that
+// understands the transfer may resume managing the project.
+func (p *Project) HasReleaseMarker() bool {
+	_, present := p.Annotations[ProjectAnnotationReleasedFromTemplate]
+	return present
 }
 
 // ManagedThroughNamespace reports whether the project is managed through its namespace.

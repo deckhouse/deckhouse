@@ -132,6 +132,35 @@ The project name is also the name of its main namespace, so the following rules 
 
 A project can be named after another project with a dash and a suffix (`foo-bar` beside `foo`). It is a separate project with a namespace of its own, not an additional namespace of `foo`, and the template, administrators, quota and bindings of `foo` do not apply to it. The webhook allows such a project with a warning, and the controller sends the `NamedLikeAdditionalNamespace` Warning event on the new project. To add a namespace to a project, create a [ProjectNamespace](#additional-project-namespaces).
 
+## Checking projects before an upgrade
+
+Starting with Deckhouse Platform 1.78.11, the `projects.deckhouse.io/released-from-template` annotation is reserved for the controller.
+If the annotation is present, even with an empty value, the module stops applying the project template and restricts changes to the Project.
+
+Before upgrading, list the affected projects. The command requires `jq` and prints the project name, UID, and resource version.
+
+```shell
+d8 k get projects.deckhouse.io -o json | jq -r '
+  .items[].metadata | select(.annotations | has("projects.deckhouse.io/released-from-template")) |
+  [.name, .uid, .resourceVersion] | @tsv'
+```
+
+For each project, check the audit log and the manifests that created or updated the Project with that UID.
+If the controller added the annotation during a transfer of project management, or you cannot verify its origin, leave it in place and contact support.
+The value alone cannot establish who added the annotation.
+
+If you confirm that the annotation was added by mistake, you can remove it yourself only before the first upgrade to a version that protects it, including Deckhouse Platform 1.78.11.
+Remove it from the source manifest and then from the Project.
+Use the resource version from the list. If the Project has changed, repeat the check.
+
+```shell
+d8 k annotate projects.deckhouse.io <PROJECT_NAME> projects.deckhouse.io/released-from-template- --resource-version=<RESOURCE_VERSION>
+```
+
+After the upgrade, the webhook blocks ordinary edits to this annotation.
+If you discover a conflicting annotation at that point, contact support with the project name, UID, and audit record.
+After correction, run the list command again and check that the project has returned to the `Deployed` state.
+
 ## Project status and diagnostics
 
 The `.status.state` field of a project is either `Deployed` (all project resources are in sync, or the objects of `manifests` wait for their binding) or `Error`. The cause of an error is described in the conditions (`.status.conditions`):

@@ -34,6 +34,7 @@ import (
 
 	"controller/api/v1alpha1"
 	grantsv1alpha2 "controller/api/v1alpha2"
+	"controller/apis/deckhouse.io/v1alpha3"
 	"controller/internal/jsonpath"
 	"controller/internal/naming"
 )
@@ -273,4 +274,47 @@ func TestViolations_UnresolvableDefinitionIsSkipped(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCatalogAndViolationsAfterProjectRecreation(t *testing.T) {
+	grantViolations.Reset()
+	t.Cleanup(grantViolations.Reset)
+	r, c := violationsFixture(t)
+	project := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{
+		Name: "team-a", UID: "old", Labels: map[string]string{naming.ProjectLabel: "team-a"},
+	}}
+	if err := c.Create(t.Context(), project); err != nil {
+		t.Fatal(err)
+	}
+	b := new(grantsv1alpha2.ClusterResourceGrantPolicy)
+	if err := c.Get(t.Context(), client.ObjectKey{Name: "grant-b"}, b); err != nil {
+		t.Fatal(err)
+	}
+	b.Labels = map[string]string{naming.ManagedByProjectLabel: project.Name}
+	b.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(project, v1alpha3.ProjectGVK)}
+	b.Spec.NamespaceSelector = nil
+	b.Spec.ProjectSelector = &metav1.LabelSelector{MatchLabels: project.Labels}
+	if err := c.Update(t.Context(), b); err != nil {
+		t.Fatal(err)
+	}
+	check := func(current *v1alpha3.Project, wantClasses int, wantViolations float64) {
+		t.Helper()
+		r.projectReader = buildClient(t, current)
+		reconcileNamespace(t, r, project.Name)
+		ar := &v1alpha1.AvailableClusterResource{}
+		if err := c.Get(t.Context(), client.ObjectKey{Namespace: project.Name, Name: "storageclasses"}, ar); err != nil {
+			t.Fatal(err)
+		}
+		if got := ar.Status.Available; len(got) != wantClasses || got[0].Name != "fast" || (wantClasses == 2 && got[1].Name != "slow") {
+			t.Errorf("catalog=%v, want shared fast and individual slow=%t", got, wantClasses == 2)
+		}
+		if got := violationSeries(project.Name, "uses-slow"); got != wantViolations {
+			t.Errorf("uses-slow violations=%v, want %v", got, wantViolations)
+		}
+	}
+	check(project, 2, 0)
+	// The informer still holds the project and policy that granted slow.
+	current := project.DeepCopy()
+	current.UID = "new"
+	check(current, 1, 1)
 }

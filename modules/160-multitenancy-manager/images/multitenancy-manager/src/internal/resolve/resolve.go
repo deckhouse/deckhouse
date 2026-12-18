@@ -76,30 +76,72 @@ func ApplicableGrants(ctx context.Context, cl client.Reader, namespace string) (
 // This is the one place the rule lives: /is-granted, /defaults, the catalog reconciler and the
 // violation recount all come through here, so they cannot disagree about which policies apply.
 func GrantsForNamespace(ctx context.Context, cl client.Reader, ns *corev1.Namespace) ([]*grantsv1alpha2.ClusterResourceGrantPolicy, error) {
-	var projectLabels map[string]string
-	if name := ProjectName(ns); name != "" {
-		project := &v1alpha3.Project{}
-		switch err := cl.Get(ctx, client.ObjectKey{Name: name}, project); {
-		case err == nil:
-			projectLabels = project.Labels
-		case !k8serrors.IsNotFound(err):
-			return nil, fmt.Errorf("get project %s: %w", name, err)
-		}
-	}
-	// A namespace no Project owns yet (adoption pending) has no project labels: only a policy whose
-	// projectSelector accepts an empty label set, or that sets none, can apply to it.
+	return GrantsForNamespaceWithLiveOwner(ctx, cl, nil, ns)
+}
 
-	grantList := &grantsv1alpha2.ClusterResourceGrantPolicyList{}
-	if err := cl.List(ctx, grantList); err != nil {
+// GrantsForNamespaceWithLiveOwner checks the owner of individual grants directly.
+// The cached policy and Project can still agree on the previous Project UID.
+func GrantsForNamespaceWithLiveOwner(ctx context.Context, cl, live client.Reader, ns *corev1.Namespace) ([]*grantsv1alpha2.ClusterResourceGrantPolicy, error) {
+	policies := &grantsv1alpha2.ClusterResourceGrantPolicyList{}
+	if err := cl.List(ctx, policies); err != nil {
 		return nil, fmt.Errorf("list ClusterResourceGrantPolicies: %w", err)
 	}
-	out := make([]*grantsv1alpha2.ClusterResourceGrantPolicy, 0, len(grantList.Items))
-	for i := range grantList.Items {
-		if PolicyMatches(&grantList.Items[i], projectLabels, ns.Labels) {
-			out = append(out, &grantList.Items[i])
+	project, err := grantProject(ctx, cl, live, ProjectName(ns), policies.Items)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]*grantsv1alpha2.ClusterResourceGrantPolicy, 0, len(policies.Items))
+	hasIndividual := false
+	for i := range policies.Items {
+		policy := &policies.Items[i]
+		if PolicyMatches(policy, project, ns) {
+			out = append(out, policy)
+			hasIndividual = hasIndividual || individualPolicy(policy)
+		}
+	}
+
+	// Even the namespace informer can still hold the adopted main namespace.
+	// Check it once, and only if an individual policy would actually apply.
+	if hasIndividual && live != nil && ns.Name == project.Name && project.Adopted() {
+		current := &corev1.Namespace{}
+		err := live.Get(ctx, client.ObjectKey{Name: ns.Name}, current)
+		if err != nil && !k8serrors.IsNotFound(err) {
+			return nil, fmt.Errorf("get adopted namespace %s: %w", ns.Name, err)
+		}
+		if err != nil || current.UID != ns.UID || ProjectName(current) != project.Name {
+			out = slices.DeleteFunc(out, individualPolicy)
 		}
 	}
 	return out, nil
+}
+
+func individualPolicy(policy *grantsv1alpha2.ClusterResourceGrantPolicy) bool {
+	_, managed := policy.Labels[naming.ManagedByProjectLabel]
+	return managed
+}
+
+func grantProject(ctx context.Context, cached, live client.Reader, name string, policies []grantsv1alpha2.ClusterResourceGrantPolicy) (*v1alpha3.Project, error) {
+	if name == "" {
+		return nil, nil
+	}
+	reader := cached
+	if live != nil {
+		for i := range policies {
+			if policies[i].Labels[naming.ManagedByProjectLabel] == name {
+				reader = live
+				break
+			}
+		}
+	}
+	project := &v1alpha3.Project{}
+	if err := reader.Get(ctx, client.ObjectKey{Name: name}, project); err != nil {
+		if k8serrors.IsNotFound(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("get project %s: %w", name, err)
+	}
+	return project, nil
 }
 
 // PolicyMatches reports whether the policy applies to a namespace with the given namespace labels,
@@ -108,12 +150,38 @@ func GrantsForNamespace(ctx context.Context, cl client.Reader, ns *corev1.Namesp
 // policy that sets neither is a library policy and matches nothing on its own; an explicit empty
 // selector matches everything. A selector that does not parse matches nothing (the policy reconciler
 // reports it in the SelectorsValid condition).
-func PolicyMatches(policy *grantsv1alpha2.ClusterResourceGrantPolicy, projectLabels, namespaceLabels map[string]string) bool {
+func PolicyMatches(policy *grantsv1alpha2.ClusterResourceGrantPolicy, project *v1alpha3.Project, ns *corev1.Namespace) bool {
 	if policy.Spec.IsLibrary() {
 		return false
 	}
+	// Garbage collection can lag behind project recreation. A policy generated
+	// from spec.grants belongs to one Project UID, even if its selector also
+	// matches the replacement. Shared and template policies still use selectors.
+	if name, managed := policy.Labels[naming.ManagedByProjectLabel]; managed {
+		if project == nil || project.Name != name || project.UID == "" ||
+			!project.DeletionTimestamp.IsZero() || !policy.DeletionTimestamp.IsZero() {
+			return false
+		}
+		// The adopted UID identifies only the main namespace. A ProjectNamespace
+		// creates a separate namespace with its own UID.
+		if uid, adopted := project.Annotations[v1alpha3.ProjectAnnotationAdoptedNamespaceUID]; adopted && ns.Name == name && (uid == "" || uid != string(ns.UID)) {
+			return false
+		}
+		owner := metav1.GetControllerOfNoCopy(policy)
+		if owner == nil || owner.Name != name || owner.UID != project.UID || owner.Kind != v1alpha3.ProjectKind {
+			return false
+		}
+		gv, err := schema.ParseGroupVersion(owner.APIVersion)
+		if err != nil || gv.Group != v1alpha3.SchemeGroupVersion.Group || gv.Version == "" {
+			return false
+		}
+	}
+	var projectLabels map[string]string
+	if project != nil {
+		projectLabels = project.Labels
+	}
 	return selectorMatches(policy.Spec.ProjectSelector, projectLabels) &&
-		selectorMatches(policy.Spec.NamespaceSelector, namespaceLabels)
+		selectorMatches(policy.Spec.NamespaceSelector, ns.Labels)
 }
 
 // selectorMatches reports whether an optional selector matches the labels; an unset selector does not

@@ -643,3 +643,21 @@ func TestReconcile_LabelsANewNamespaceOfAProjectWithAQuota(t *testing.T) {
 		})
 	}
 }
+
+func TestReconcileReadsReleaseMarkerBeforeFirstNamespace(t *testing.T) {
+	p := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "team-a"}}
+	pn := projectNamespace("backend", p.Name, "backend")
+	ns := mainNamespace(p.Name, "{}", map[string]string{v1alpha3.LabelManagedThroughNamespace: "true"})
+	r, c := newReconciler(t, p, pn, ns)
+	marked := p.DeepCopy()
+	marked.Annotations = map[string]string{v1alpha3.ProjectAnnotationReleasedFromTemplate: "unknown"}
+	_, r.reader = newReconciler(t, marked)
+	runReconcile(t, r, p.Name, pn.Name)
+	require.True(t, k8serrors.IsNotFound(c.Get(t.Context(), client.ObjectKey{Name: "team-a-backend"}, new(corev1.Namespace))))
+	got := new(corev1.Namespace)
+	require.NoError(t, c.Get(t.Context(), client.ObjectKeyFromObject(ns), got))
+	require.Equal(t, "true", got.Labels[v1alpha3.LabelManagedThroughNamespace])
+	claim := new(v1alpha3.ProjectNamespace)
+	require.NoError(t, c.Get(t.Context(), client.ObjectKeyFromObject(pn), claim))
+	require.Empty(t, claim.Finalizers)
+}

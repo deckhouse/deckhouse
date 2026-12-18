@@ -18,12 +18,15 @@ package resolve
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"controller/api/v1alpha1"
 	grantsv1alpha2 "controller/api/v1alpha2"
@@ -59,8 +62,8 @@ func labelsSelector(key, value string) *metav1.LabelSelector {
 func TestPolicyMatches(t *testing.T) {
 	t.Parallel()
 
-	project := map[string]string{"team": "a"}
-	namespace := map[string]string{"env": "prod", "projects.deckhouse.io/project-namespace": "cache"}
+	project := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"team": "a"}}}
+	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"env": "prod", "projects.deckhouse.io/project-namespace": "cache"}}}
 
 	tests := []struct {
 		name              string
@@ -230,5 +233,126 @@ func TestDefaultFrom_OnlyTrueCounts(t *testing.T) {
 	}
 	if got := resolvedDefault(t, annotatedClass("a", "true"), annotatedClass("b", "true")); got != "" {
 		t.Fatalf(`two defaults mean no default, got %q`, got)
+	}
+}
+
+// A Project name can be reused while garbage collection of the old grant policy is pending.
+// The new project can still match a shared policy through the same labels.
+func TestProjectGrantFollowsOwnerUID(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*grantsv1alpha2.ClusterResourceGrantPolicy)
+		want   bool
+	}{
+		{"current", func(*grantsv1alpha2.ClusterResourceGrantPolicy) {}, true},
+		{"older API", func(p *grantsv1alpha2.ClusterResourceGrantPolicy) {
+			p.OwnerReferences[0].APIVersion = "deckhouse.io/v1alpha2"
+		}, true},
+		{"previous UID", func(p *grantsv1alpha2.ClusterResourceGrantPolicy) { p.OwnerReferences[0].UID = "former" }, false},
+		{"missing owner", func(p *grantsv1alpha2.ClusterResourceGrantPolicy) { p.OwnerReferences = nil }, false},
+		{"not controller", func(p *grantsv1alpha2.ClusterResourceGrantPolicy) { p.OwnerReferences[0].Controller = nil }, false},
+		{"other kind", func(p *grantsv1alpha2.ClusterResourceGrantPolicy) { p.OwnerReferences[0].Kind = "ProjectTemplate" }, false},
+		{"other group", func(p *grantsv1alpha2.ClusterResourceGrantPolicy) { p.OwnerReferences[0].APIVersion = "example.com/v1" }, false},
+		{"other owner", func(p *grantsv1alpha2.ClusterResourceGrantPolicy) { p.OwnerReferences[0].Name = "different" }, false},
+		{"other label", func(p *grantsv1alpha2.ClusterResourceGrantPolicy) {
+			p.Labels[naming.ManagedByProjectLabel] = "other"
+		}, false},
+		{"deleting policy", func(p *grantsv1alpha2.ClusterResourceGrantPolicy) {
+			now := metav1.Now()
+			p.DeletionTimestamp = &now
+			p.Finalizers = []string{"example.com/pending"}
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			project := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "team", UID: "current", Labels: map[string]string{naming.ProjectLabel: "team"}}}
+			ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "team-backend", Labels: map[string]string{naming.ProjectLabel: "team"}}}
+			common := policyWith(labelsSelector(naming.ProjectLabel, "team"), nil)
+			common.Name = "common"
+			personal := common.DeepCopy()
+			personal.Name = "project-team-inline"
+			personal.Labels = map[string]string{naming.ManagedByProjectLabel: project.Name}
+			personal.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(project, v1alpha3.ProjectGVK)}
+			tc.change(personal)
+			cl := newClient(t, project, ns, common, personal)
+			grants, err := GrantsForNamespace(t.Context(), cl, ns)
+			if err != nil {
+				t.Fatal(err)
+			}
+			names := grantNames(grants)
+			if !slices.Contains(names, common.Name) || slices.Contains(names, personal.Name) != tc.want {
+				t.Fatalf("matched %v, want common and individual=%v", names, tc.want)
+			}
+		})
+	}
+}
+
+func TestLiveGrantOwnerReads(t *testing.T) {
+	project := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "team", UID: "p", Labels: map[string]string{naming.ProjectLabel: "team"}}}
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "team", UID: "main", Labels: project.Labels}}
+	common := policyWith(labelsSelector(naming.ProjectLabel, project.Name), nil)
+	common.Name = "common"
+	other := common.DeepCopy()
+	other.Name = "project-other-inline"
+	other.Labels = map[string]string{naming.ManagedByProjectLabel: "other"}
+	cached := newClient(t, project, common, other)
+	var reads []string
+	var readErr error
+	current := project.DeepCopy()
+	live := func(namespace *corev1.Namespace) client.Reader {
+		cl := newClient(t, current, namespace)
+		return interceptor.NewClient(cl.(client.WithWatch), interceptor.Funcs{
+			Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+				if key.Name != "team" {
+					t.Fatalf("unexpected GET %v", key)
+				}
+				switch obj.(type) {
+				case *v1alpha3.Project:
+					reads = append(reads, "project")
+				case *corev1.Namespace:
+					reads = append(reads, "namespace")
+				default:
+					t.Fatalf("unexpected GET %T", obj)
+				}
+				if readErr != nil {
+					return readErr
+				}
+				return c.Get(ctx, key, obj, opts...)
+			},
+			List: func(_ context.Context, _ client.WithWatch, list client.ObjectList, _ ...client.ListOption) error {
+				t.Fatalf("unexpected live LIST %T", list)
+				return nil
+			},
+		})
+	}
+	check := func(namespace *corev1.Namespace, count int, wantReads ...string) {
+		t.Helper()
+		reads = nil
+		matched, err := GrantsForNamespaceWithLiveOwner(t.Context(), cached, live(namespace), ns)
+		if err != nil || len(matched) != count || !slices.Contains(grantNames(matched), common.Name) || !slices.Equal(reads, wantReads) {
+			t.Fatalf("grants=%v reads=%v err=%v, want %d grants including common and reads=%v", grantNames(matched), reads, err, count, wantReads)
+		}
+	}
+	check(ns, 1)
+	for _, name := range []string{"project-team-inline", "project-team-backend"} {
+		policy := policyWith(labelsSelector(naming.ProjectLabel, project.Name), nil)
+		policy.Name = name
+		policy.Labels = map[string]string{naming.ManagedByProjectLabel: project.Name}
+		policy.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(project, v1alpha3.ProjectGVK)}
+		if err := cached.Create(t.Context(), policy); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(ns, 3, "project")
+	current.Annotations = map[string]string{v1alpha3.ProjectAnnotationAdoptedNamespaceUID: string(ns.UID)}
+	check(ns, 3, "project", "namespace")
+	replacement := ns.DeepCopy()
+	replacement.UID = "replacement"
+	check(replacement, 1, "project", "namespace")
+	unlabelled := ns.DeepCopy()
+	unlabelled.Labels = nil
+	check(unlabelled, 1, "project", "namespace")
+	readErr = errors.New("unavailable")
+	if grants, err := GrantsForNamespaceWithLiveOwner(t.Context(), cached, live(ns), ns); !errors.Is(err, readErr) || grants != nil {
+		t.Fatalf("live read failed, got %v, %v", grantNames(grants), err)
 	}
 }

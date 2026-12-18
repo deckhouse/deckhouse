@@ -131,6 +131,15 @@ func (m *Manager) Adopt(ctx context.Context, namespace *corev1.Namespace) (ctrl.
 		m.logger.Info("the project of the namespace name is being deleted, adopt the namespace once it is gone", "namespace", namespace.Name)
 		return ctrl.Result{RequeueAfter: deletedProjectPoll}, nil
 	}
+	if existing != nil && existing.HasReleaseMarker() {
+		// A replacement namespace may arrive before the previous Project
+		// starts terminating. Wait without writing to the new namespace.
+		if MadeForAnotherNamespace(existing, namespace) {
+			return ctrl.Result{RequeueAfter: deletedProjectPoll}, nil
+		}
+		m.logger.Info("skip namespace adoption during a project transfer", "namespace", namespace.Name)
+		return ctrl.Result{}, nil
+	}
 	// A Project of the name that this adoption did not make (created by a privileged writer, or by an
 	// earlier version) takes the namespace into its Helm release, and Helm needs the ownership metadata
 	// on it for that. The namespace of a project this adoption made stays out of the release, and its
@@ -246,7 +255,7 @@ func (m *Manager) Adopt(ctx context.Context, namespace *corev1.Namespace) (ctrl.
 // projectOf returns the Project of the name, or nil when there is none.
 func (m *Manager) projectOf(ctx context.Context, name string) (*v1alpha3.Project, error) {
 	project := new(v1alpha3.Project)
-	switch err := m.client.Get(ctx, client.ObjectKey{Name: name}, project); {
+	switch err := m.reader.Get(ctx, client.ObjectKey{Name: name}, project); {
 	case apierrors.IsNotFound(err):
 		return nil, nil
 	case err != nil:
@@ -294,7 +303,7 @@ func (m *Manager) Migrate(ctx context.Context) error {
 // auto-created around its namespace, or it has no template at all. Virtual projects are excluded —
 // they are platform-owned and carry the virtual template.
 func needsTemplate(project *v1alpha3.Project) bool {
-	if project.IsVirtual() {
+	if project.IsVirtual() || project.HasReleaseMarker() {
 		return false
 	}
 	if project.Labels[v1alpha3.ProjectLabelManagedByNamespace] == v1alpha3.ManagedByNamespace {
@@ -304,13 +313,21 @@ func needsTemplate(project *v1alpha3.Project) bool {
 }
 
 func (m *Manager) migrateProject(ctx context.Context, project *v1alpha3.Project) error {
+	current, err := m.projectOf(ctx, project.Name)
+	if err != nil {
+		return err
+	}
+	if current == nil || current.UID != project.UID || !needsTemplate(current) {
+		return nil
+	}
+	project = current
 	if IsLeftoverWrap(project) {
 		_, err := m.CompleteLeftover(ctx, project)
 		return err
 	}
 
 	namespace := new(corev1.Namespace)
-	err := m.client.Get(ctx, client.ObjectKey{Name: project.Name}, namespace)
+	err = m.client.Get(ctx, client.ObjectKey{Name: project.Name}, namespace)
 	switch {
 	case apierrors.IsNotFound(err):
 		// Handmade project, namespace not created yet: no state to preserve.
@@ -381,6 +398,19 @@ func (m *Manager) ClearRetiredMarkers(ctx context.Context, ns *corev1.Namespace)
 // not be adopted, and the leftover Project of it must be deleted rather than given a template.
 var errNamespaceGone = errors.New("the namespace is gone")
 
+// updateNamespace checks the Project again after conflicts and during the startup sweep,
+// which also runs on namespaces whose Project needs no migration.
+func (m *Manager) updateNamespace(ctx context.Context, ns *corev1.Namespace) error {
+	p, err := m.projectOf(ctx, ns.Name)
+	if err != nil {
+		return err
+	}
+	if p != nil && p.HasReleaseMarker() {
+		return fmt.Errorf("project %q is reserved for a newer controller", p.Name)
+	}
+	return m.client.Update(ctx, ns)
+}
+
 // persistNamespace applies mutate to an already-fetched namespace and writes once.
 // On conflict it re-gets and retries; a no-op mutate does not touch the API. A namespace that is gone
 // is reported with errNamespaceGone.
@@ -390,7 +420,7 @@ func (m *Manager) persistNamespace(ctx context.Context, ns *corev1.Namespace, mu
 	}
 	name := ns.Name
 	if mutate(ns) {
-		if err := m.client.Update(ctx, ns); err == nil {
+		if err := m.updateNamespace(ctx, ns); err == nil {
 			return nil
 		} else if apierrors.IsNotFound(err) {
 			return errNamespaceGone
@@ -409,10 +439,13 @@ func (m *Manager) persistNamespace(ctx context.Context, ns *corev1.Namespace, mu
 			}
 			return fmt.Errorf("get the '%s' namespace: %w", name, err)
 		}
+		if fresh.UID != ns.UID {
+			return errNamespaceGone
+		}
 		if !mutate(fresh) {
 			return nil
 		}
-		if err := m.client.Update(ctx, fresh); apierrors.IsNotFound(err) {
+		if err := m.updateNamespace(ctx, fresh); apierrors.IsNotFound(err) {
 			return errNamespaceGone
 		} else if err != nil {
 			return fmt.Errorf("update the '%s' namespace: %w", name, err)

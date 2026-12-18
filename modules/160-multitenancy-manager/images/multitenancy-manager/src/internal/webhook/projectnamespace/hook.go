@@ -133,6 +133,9 @@ func (v *validator) Handle(ctx context.Context, req admission.Request) admission
 			}
 			return admission.Errored(http.StatusInternalServerError, err)
 		}
+		if project.HasReleaseMarker() {
+			return admission.Denied("a project marked with released-from-template cannot accept additional namespaces")
+		}
 		if project.IsVirtual() {
 			return admission.Denied("ProjectNamespace cannot be created in a virtual project namespace")
 		}

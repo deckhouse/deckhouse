@@ -25,6 +25,9 @@ import (
 )
 
 const (
+	// ManagedByProjectLabel links a grant policy to the project whose spec produced it.
+	ManagedByProjectLabel = "multitenancy.deckhouse.io/managed-by-project"
+
 	// ProjectLabel marks a namespace (and every controller-managed object) with its project.
 	ProjectLabel = "projects.deckhouse.io/project"
 	// NamespaceRoleLabel distinguishes the control namespace from workload namespaces.

@@ -108,7 +108,7 @@ func (m *Manager) deleteLeftoverProject(ctx context.Context, project *v1alpha3.P
 	if project == nil || !project.DeletionTimestamp.IsZero() {
 		return nil
 	}
-	if err := m.client.Delete(ctx, project); err != nil && !apierrors.IsNotFound(err) {
+	if err := m.client.Delete(ctx, project, client.Preconditions{UID: &project.UID, ResourceVersion: &project.ResourceVersion}); err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("delete the leftover '%s' project: %w", project.Name, err)
 	}
 	return nil
@@ -121,10 +121,10 @@ func (m *Manager) applyInferredTemplate(ctx context.Context, project *v1alpha3.P
 	m.logger.Info("migrate the project to a template", "project", project.Name, "template", template)
 	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		current := new(v1alpha3.Project)
-		if err := m.client.Get(ctx, client.ObjectKey{Name: project.Name}, current); err != nil {
+		if err := m.reader.Get(ctx, client.ObjectKey{Name: project.Name}, current); err != nil {
 			return fmt.Errorf("get the '%s' project: %w", project.Name, err)
 		}
-		if !needsTemplate(current) {
+		if current.UID != project.UID || !needsTemplate(current) {
 			return nil
 		}
 		current.Spec.ProjectTemplateName = template

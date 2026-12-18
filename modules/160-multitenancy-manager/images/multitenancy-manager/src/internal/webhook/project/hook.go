@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -34,6 +35,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	kubejson "k8s.io/apimachinery/pkg/util/json"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
@@ -222,6 +224,40 @@ func (v *validator) apiReader() client.Reader {
 	return v.client
 }
 
+// externalFinalizerRemoval lets another controller finish its work on a
+// terminating Project, including after MTM has already removed its finalizer.
+func externalFinalizerRemoval(req admission.Request, old, updated *v1alpha3.Project) bool {
+	if req.SubResource != "" || old.DeletionTimestamp.IsZero() || len(updated.Finalizers) >= len(old.Finalizers) {
+		return false
+	}
+	remaining := updated.Finalizers
+	for _, finalizer := range old.Finalizers {
+		if len(remaining) > 0 && remaining[0] == finalizer {
+			remaining = remaining[1:]
+		} else if finalizer == v1alpha3.ProjectFinalizer {
+			return false
+		}
+	}
+	if len(remaining) != 0 {
+		return false
+	}
+
+	// Compare the complete objects, including fields unknown to this version.
+	// The API server updates managedFields when a different writer patches the list.
+	var before, after unstructured.Unstructured
+	if err := kubejson.Unmarshal(req.OldObject.Raw, &before.Object); err != nil {
+		return false
+	}
+	if err := kubejson.Unmarshal(req.Object.Raw, &after.Object); err != nil {
+		return false
+	}
+	for _, obj := range []*unstructured.Unstructured{&before, &after} {
+		obj.SetFinalizers(nil)
+		obj.SetManagedFields(nil)
+	}
+	return reflect.DeepEqual(before.Object, after.Object)
+}
+
 func (v *validator) Handle(ctx context.Context, req admission.Request) admission.Response {
 	// The request carries JSON, and it is read as JSON. A YAML decoder reads a JSON document too,
 	// but the one sigs.k8s.io/yaml uses folds an unescaped U+0085 in a string into a space, and the
@@ -296,6 +332,12 @@ func (v *validator) Handle(ctx context.Context, req admission.Request) admission
 		warnings = append(warnings, labelWarnings...)
 	}
 	if !privileged {
+		if project.HasReleaseMarker() || (old != nil && old.HasReleaseMarker()) {
+			if old != nil && old.HasReleaseMarker() && externalFinalizerRemoval(req, old, project) {
+				return v.v1alpha2GrantsErasure(ctx, req, project)
+			}
+			return admission.Denied("the released-from-template annotation is reserved for the controller; a marked project cannot be changed by this version")
+		}
 		if reason := adoptedNamespaceUIDChange(old, project); reason != "" {
 			return admission.Denied(reason)
 		}

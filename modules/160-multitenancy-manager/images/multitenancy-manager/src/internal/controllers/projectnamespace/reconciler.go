@@ -58,6 +58,7 @@ import (
 // Reconciler owns the additional namespace of a ProjectNamespace.
 type Reconciler struct {
 	client.Client
+	reader client.Reader
 
 	// Recorder reports a restored template label on the ProjectNamespace. Optional.
 	Recorder record.EventRecorder
@@ -86,11 +87,19 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	// The project's main namespace equals the project name, which equals the object's namespace.
 	project := &v1alpha3.Project{}
 	projectFound := true
-	if err := r.Get(ctx, types.NamespacedName{Name: req.Namespace}, project); err != nil {
+	reader := r.reader
+	if reader == nil {
+		reader = r.Client
+	}
+	if err := reader.Get(ctx, types.NamespacedName{Name: req.Namespace}, project); err != nil {
 		if !k8serrors.IsNotFound(err) {
 			return ctrl.Result{}, fmt.Errorf("get project: %w", err)
 		}
 		projectFound = false
+	}
+	if project.HasReleaseMarker() {
+		log.Info("skip additional namespace reconciliation during a project transfer")
+		return ctrl.Result{}, nil
 	}
 
 	resulting := r.namespaceName(pns)
@@ -145,7 +154,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		}
 	}
 
-	if err := r.ensureNamespace(ctx, pns, req.Namespace); err != nil {
+	if err := r.ensureNamespace(ctx, pns, project, reader); err != nil {
 		if v1alpha3.SetCondition(&pns.Status.Conditions, v1alpha3.ProjectNamespaceConditionReady, corev1.ConditionFalse, err.Error()) {
 			if statusErr := r.Status().Update(ctx, pns); statusErr != nil {
 				return ctrl.Result{}, fmt.Errorf("update status: %w", statusErr)
@@ -260,7 +269,8 @@ func NewNamespaceLabels(main *corev1.Namespace, project string) (map[string]stri
 // records what it took in its own template-labels annotation; labels outside that record belong to
 // whoever set them and are left alone. It refuses to adopt a pre-existing namespace that belongs to a
 // different project.
-func (r *Reconciler) ensureNamespace(ctx context.Context, pns *v1alpha3.ProjectNamespace, project string) error {
+func (r *Reconciler) ensureNamespace(ctx context.Context, pns *v1alpha3.ProjectNamespace, parent *v1alpha3.Project, reader client.Reader) error {
+	project := parent.Name
 	name := r.namespaceName(pns)
 
 	existing := &corev1.Namespace{}
@@ -311,7 +321,7 @@ func (r *Reconciler) ensureNamespace(ctx context.Context, pns *v1alpha3.ProjectN
 	// namespaces with it. The first additional namespace takes the project out of the mode before it is
 	// created, the main namespace first, so that deleting the main namespace no longer deletes them.
 	if creating {
-		if err := namespacemanager.LeaveManagedThroughNamespace(ctx, r.Client, r.Client, project); err != nil {
+		if err := namespacemanager.LeaveManagedThroughNamespace(ctx, r.Client, reader, parent); err != nil {
 			return err
 		}
 	}
@@ -463,6 +473,7 @@ func (r *Reconciler) deleteNamespace(ctx context.Context, name, project string) 
 
 // SetupWithManager wires the reconciler and its watches.
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
+	r.reader = mgr.GetAPIReader()
 	enqueueByProject := handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, obj client.Object) []reconcile.Request {
 		// a project change enqueues all ProjectNamespaces in its main namespace
 		list := &v1alpha3.ProjectNamespaceList{}

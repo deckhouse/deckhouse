@@ -189,6 +189,10 @@ func (m *Manager) Init(ctx context.Context, checker healthz.Checker, init *sync.
 
 // Handle ensures project`s resources
 func (m *Manager) Handle(ctx context.Context, project *v1alpha3.Project) (ctrl.Result, error) {
+	if stop, err := m.checkTransfer(ctx, project); stop {
+		return ctrl.Result{}, err
+	}
+
 	// The series of a handover and of the objects left from a Helm text release follow the status as
 	// read, before any step that can stop the reconcile, so they outlive a restart.
 	m.publishSeries(ctx, project)
@@ -200,7 +204,7 @@ func (m *Manager) Handle(ctx context.Context, project *v1alpha3.Project) (ctrl.R
 	}
 
 	if namespacemanager.IsLeftoverWrap(project) {
-		deleted, err := namespacemanager.New(m.client, m.logger).CompleteLeftover(ctx, project)
+		deleted, err := namespacemanager.New(m.client, m.logger).WithAPIReader(m.apiReader).CompleteLeftover(ctx, project)
 		if err != nil {
 			return ctrl.Result{}, err
 		}
@@ -244,6 +248,9 @@ func (m *Manager) Handle(ctx context.Context, project *v1alpha3.Project) (ctrl.R
 	// stamps it, but a Project that already existed (or whose Adopt raced) can still reach an upgrade
 	// without it. A project whose namespace stays out of the release is refused only a namespace that
 	// another Helm release owns and the project has not taken yet.
+	if _, err := m.legacyProject(ctx, project); err != nil {
+		return ctrl.Result{}, err
+	}
 	if err := m.stampReleaseOwnership(ctx, project); err != nil {
 		var holdoff helm.StampHoldoffError
 		if errors.As(err, &holdoff) {
@@ -456,6 +463,9 @@ func (m *Manager) upgradeResources(ctx context.Context, project *v1alpha3.Projec
 			return nil, err
 		}
 	case errors.Is(err, helm.ErrNamespaceInRelease):
+		if _, err := m.legacyProject(ctx, project); err != nil {
+			return nil, err
+		}
 		if err := m.takeNamespaceOutOfRelease(ctx, project); err != nil {
 			return nil, err
 		}
@@ -467,6 +477,9 @@ func (m *Manager) upgradeResources(ctx context.Context, project *v1alpha3.Projec
 
 // upgradeResourcesOnce is one attempt of upgradeResources.
 func (m *Manager) upgradeResourcesOnce(ctx context.Context, project *v1alpha3.Project, template *v1alpha2.ProjectTemplate) ([]helm.BindingRoleRef, error) {
+	if _, err := m.legacyProject(ctx, project); err != nil {
+		return nil, err
+	}
 	liveLabels := map[string]string{}
 	reapply := false
 	// uid is the UID of the main namespace the apply of a project whose namespace stays out of the
@@ -573,7 +586,7 @@ func (m *Manager) finishRelease(ctx context.Context, project *v1alpha3.Project, 
 			return errProjectEnded
 		case err != nil:
 			return fmt.Errorf("read project %q after applying its release: %w", project.Name, err)
-		case live.UID != project.UID || !live.DeletionTimestamp.IsZero():
+		case live.UID != project.UID || live.HasReleaseMarker() || !live.DeletionTimestamp.IsZero():
 			return errProjectEnded
 		}
 	}
@@ -881,9 +894,9 @@ func (m *Manager) createMainNamespace(ctx context.Context, project *v1alpha3.Pro
 		return namespace.UID, nil
 	}
 	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		current := new(v1alpha3.Project)
-		if err := m.client.Get(ctx, client.ObjectKey{Name: project.Name}, current); err != nil {
-			return fmt.Errorf("get the '%s' project: %w", project.Name, err)
+		current, err := m.legacyProject(ctx, project)
+		if err != nil {
+			return err
 		}
 		if current.Annotations == nil {
 			current.Annotations = make(map[string]string, 1)
@@ -1018,6 +1031,10 @@ func (m *Manager) refreshVirtualProjects(ctx context.Context) error {
 
 // Delete deletes project`s resources
 func (m *Manager) Delete(ctx context.Context, project *v1alpha3.Project) (ctrl.Result, error) {
+	if stop, err := m.checkTransfer(ctx, project); stop {
+		return ctrl.Result{}, err
+	}
+
 	m.Forget(project.Name)
 
 	// delete the auto-managed cluster-scoped standard-field objects (administrators binding)
@@ -1066,6 +1083,9 @@ func (m *Manager) Delete(ctx context.Context, project *v1alpha3.Project) (ctrl.R
 		forget = func(ctx context.Context, project *v1alpha3.Project) error {
 			return m.helmClient.ForgetMainNamespaceObjects(ctx, project.Name)
 		}
+	}
+	if _, err := m.legacyProject(ctx, project); err != nil {
+		return ctrl.Result{}, err
 	}
 	if err := forget(ctx, project); err != nil {
 		m.logger.Error(err, "failed to keep the objects of the namespace out of the uninstall", "project", project.Name)
@@ -1303,9 +1323,9 @@ func (m *Manager) ensureTemplateName(ctx context.Context, project *v1alpha3.Proj
 		"project", project.Name, "template", MinimalTemplate)
 
 	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		current := new(v1alpha3.Project)
-		if err := m.client.Get(ctx, client.ObjectKey{Name: project.Name}, current); err != nil {
-			return fmt.Errorf("get the '%s' project: %w", project.Name, err)
+		current, err := m.legacyProject(ctx, project)
+		if err != nil {
+			return err
 		}
 		if current.Spec.ProjectTemplateName != "" {
 			return nil

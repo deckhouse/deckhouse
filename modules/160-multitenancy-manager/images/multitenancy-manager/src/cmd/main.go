@@ -343,8 +343,12 @@ func main() {
 		fatal(logger, err, "set up grant policy reconciler")
 	}
 	grantWebhookReader := grantObjects.Reader(grantModel)
-	grantwebhooks.NewIsGrantedValidator(logger, grantWebhookReader, grantsMapper, jsonpathFactory).InstallInto(runtimeManager.GetWebhookServer())
-	grantwebhooks.NewDefaultsMutator(logger, grantWebhookReader, grantsMapper, jsonpathFactory).InstallInto(runtimeManager.GetWebhookServer())
+	grantValidator := grantwebhooks.NewIsGrantedValidator(logger, grantWebhookReader, grantsMapper, jsonpathFactory)
+	grantValidator.ProjectReader = runtimeManager.GetAPIReader()
+	grantValidator.InstallInto(runtimeManager.GetWebhookServer())
+	grantDefaults := grantwebhooks.NewDefaultsMutator(logger, grantWebhookReader, grantsMapper, jsonpathFactory)
+	grantDefaults.ProjectReader = runtimeManager.GetAPIReader()
+	grantDefaults.InstallInto(runtimeManager.GetWebhookServer())
 	grantwebhooks.NewProtectValidator(logger, serviceAccount).InstallInto(runtimeManager.GetWebhookServer())
 	// Reject a GrantableClusterResourceReference whose paths /is-granted cannot compile, whose
 	// defaulting path the /defaults mutator cannot write to, or whose fieldPaths scopes stray outside

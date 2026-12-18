@@ -192,6 +192,7 @@ func TestUpdateProjectStatus_RechecksUIDOnRetry(t *testing.T) {
 					return tc.err
 				},
 			})
+			m.apiReader = m.client
 			require.Error(t, m.updateProjectStatus(ctx, old))
 			require.Equal(t, []types.UID{old.UID, successor.UID}, reads)
 			require.Equal(t, []types.UID{old.UID}, writes)
