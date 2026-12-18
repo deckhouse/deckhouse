@@ -187,6 +187,8 @@ type reconciler struct {
 	edition              *d8edition.Edition
 	downloadedModulesDir string
 	clusterUUID          string
+
+	releaseMetadata releaseMetadataCache
 }
 
 type moduleManager interface {
@@ -434,11 +436,15 @@ func (r *reconciler) processModules(ctx context.Context, source *v1alpha1.Module
 		// has not moved, the version and the module definition inside the image are identical
 		// to what we already have, so there is nothing to download or process for the module.
 		//
-		// An unchanged checksum alone is not enough to skip: the target ModuleRelease may have
-		// been removed, or intermediate minor releases may have been mirrored into the registry
-		// after the target was first created (releaseUpToDate verifies both from the cache). On
-		// any probe/verify error we do not skip - we fall through to the full download below,
-		// which handles the module and its errors exactly as before.
+		// An unchanged checksum alone is not enough to skip: the module may have no release at
+		// all (a disabled module never gets one), the target ModuleRelease may have been removed,
+		// or intermediate minor releases may have been mirrored into the registry after the
+		// target was first created (releaseUpToDate verifies these from the cache). Such a
+		// module, like one whose release cannot be verified, is processed as before, but with
+		// the metadata downloaded for the same checksum earlier instead of a new pull. On a
+		// probe error we fall through to the full download below, which handles the module and
+		// its errors exactly as before.
+		var unchangedChecksum string
 		if availableModule.Checksum != "" && availableModule.Version != "" && availableModule.Version != "unknown" {
 			channelChecksum, err := md.GetReleaseChannelChecksum(ctx, moduleName, policy.Spec.ReleaseChannel)
 			switch {
@@ -450,10 +456,12 @@ func (r *reconciler) processModules(ctx context.Context, source *v1alpha1.Module
 					slog.String("old_checksum", availableModule.Checksum), slog.String("new_checksum", channelChecksum))
 
 			default:
+				unchangedChecksum = channelChecksum
+
 				upToDate, err := r.releaseUpToDate(ctx, source.Name, moduleName, availableModule.Checksum, availableModule.Version)
 				switch {
 				case err != nil:
-					logger.Debug("failed to verify release is up to date, downloading metadata", log.Err(err))
+					logger.Debug("failed to verify release is up to date", log.Err(err))
 
 				case upToDate:
 					logger.Debug("release channel unchanged and release up to date, skip module",
@@ -462,14 +470,12 @@ func (r *reconciler) processModules(ctx context.Context, source *v1alpha1.Module
 					continue
 
 				default:
-					logger.Debug("release channel unchanged but release chain is incomplete, downloading metadata")
+					logger.Debug("release channel unchanged but the release is missing or its chain is incomplete")
 				}
 			}
 		}
 
-		logger.Debug("download module meta from release channel")
-
-		meta, err := md.DownloadMetadataFromReleaseChannel(ctx, moduleName, policy.Spec.ReleaseChannel)
+		meta, err := r.releaseChannelMetadata(ctx, md, logger, source.Name, moduleName, policy.Spec.ReleaseChannel, unchangedChecksum)
 		if err != nil {
 			if module.IsCondition(v1alpha1.ModuleConditionEnabledByModuleConfig, corev1.ConditionTrue) && module.Properties.Source == source.Name {
 				r.logger.Warn("failed to download module", slog.String("name", moduleName), log.Err(err))
@@ -689,6 +695,9 @@ func (r *reconciler) processModules(ctx context.Context, source *v1alpha1.Module
 }
 
 func (r *reconciler) deleteModuleSource(ctx context.Context, source *v1alpha1.ModuleSource) (ctrl.Result, error) {
+	// a source being deleted is not scanned any more
+	r.releaseMetadata.forget(source.Name)
+
 	if source.Status.Phase != v1alpha1.ModuleSourcePhaseTerminating {
 		source.Status.Phase = v1alpha1.ModuleSourcePhaseTerminating
 		if err := r.client.Status().Update(ctx, source); err != nil {

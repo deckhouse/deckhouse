@@ -25,9 +25,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -70,28 +72,35 @@ func (r *deckhouseReleaseReconciler) checkDeckhouseReleaseLoop(ctx context.Conte
 	}, checkDeckhouseReleasePeriod)
 }
 
+// The release check loop owns one entry for the last successful check.
+// Store only metadata so the registry client and its context can be released.
+type cachedChannelMetadata struct {
+	ref      string
+	digest   string
+	metadata *ReleaseMetadata
+}
+
 type DeckhouseReleaseFetcherConfig struct {
 	k8sClient      client.Client
 	registryClient cr.Client
 	clock          clockwork.Clock
 	moduleManager  moduleManager
 
-	clusterUUID             string
-	deckhouseVersion        string
-	releaseChannel          string
-	releaseVersionImageHash string
+	clusterUUID      string
+	deckhouseVersion string
+	releaseChannel   string
 
 	metricStorage metricsstorage.Storage
 
 	logger *log.Logger
 }
 
-// checkDeckhouseRelease create fetcher and start
 func (r *deckhouseReleaseReconciler) checkDeckhouseRelease(ctx context.Context) error {
 	ctx, span := otel.Tracer(serviceName).Start(ctx, "checkDeckhouseRelease")
 	defer span.End()
 
-	if r.updateSettings.Get().ReleaseChannel == "" {
+	channel := r.updateSettings.GetReleaseChannel()
+	if channel == "" {
 		r.logger.Debug("Release channel isn't set.")
 		return nil
 	}
@@ -100,7 +109,7 @@ func (r *deckhouseReleaseReconciler) checkDeckhouseRelease(ctx context.Context) 
 	// Alpha -> alpha
 	// EarlyAccess -> early-access
 	// etc...
-	releaseChannelName := strcase.ToKebab(r.updateSettings.Get().ReleaseChannel)
+	releaseChannelName := strcase.ToKebab(channel)
 
 	registrySecret, err := r.getRegistrySecret(ctx)
 	if apierrors.IsNotFound(err) {
@@ -121,43 +130,49 @@ func (r *deckhouseReleaseReconciler) checkDeckhouseRelease(ctx context.Context) 
 		imagesRegistry = registrySecret.Fetch()
 	}
 
-	// client watch only one channel
-	// registry.deckhouse.io/deckhouse/ce/release-channel:$release-channel
-	registryClient, err := r.dc.GetRegistryClient(path.Join(imagesRegistry, "release-channel"), opts...)
+	repository := path.Join(imagesRegistry, "release-channel")
+	registryClient, err := r.dc.GetRegistryClient(repository, opts...)
 	if err != nil {
 		return fmt.Errorf("get registry client: %w", err)
 	}
 
 	cfg := &DeckhouseReleaseFetcherConfig{
-		k8sClient:               r.client,
-		registryClient:          registryClient,
-		clock:                   r.dc.GetClock(),
-		moduleManager:           r.moduleManager,
-		releaseChannel:          releaseChannelName,
-		releaseVersionImageHash: r.releaseVersionImageHash,
-		clusterUUID:             r.clusterUUID,
-		deckhouseVersion:        r.deckhouseVersion,
-		metricStorage:           r.metricStorage,
-		logger:                  r.logger.Named("release-fetcher"),
+		k8sClient:        r.client,
+		registryClient:   registryClient,
+		clock:            r.dc.GetClock(),
+		moduleManager:    r.moduleManager,
+		releaseChannel:   releaseChannelName,
+		clusterUUID:      r.clusterUUID,
+		deckhouseVersion: r.deckhouseVersion,
+		metricStorage:    r.metricStorage,
+		logger:           r.logger.Named("release-fetcher"),
 	}
 
-	releaseFetcher := NewDeckhouseReleaseFetcher(cfg)
+	ref := repository + ":" + releaseChannelName
+	cached := r.cachedChannel
+	if cached.ref != ref {
+		cached = cachedChannelMetadata{ref: ref}
+	}
 
-	return releaseFetcher.fetchDeckhouseRelease(ctx)
+	if err := NewDeckhouseReleaseFetcher(cfg).fetchDeckhouseRelease(ctx, &cached); err != nil {
+		return err
+	}
+
+	r.cachedChannel = cached
+	return nil
 }
 
 func NewDeckhouseReleaseFetcher(cfg *DeckhouseReleaseFetcherConfig) *DeckhouseReleaseFetcher {
 	return &DeckhouseReleaseFetcher{
-		k8sClient:               cfg.k8sClient,
-		registryClient:          cfg.registryClient,
-		clock:                   cfg.clock,
-		moduleManager:           cfg.moduleManager,
-		releaseChannel:          cfg.releaseChannel,
-		releaseVersionImageHash: cfg.releaseVersionImageHash,
-		clusterUUID:             cfg.clusterUUID,
-		deckhouseVersion:        cfg.deckhouseVersion,
-		metricStorage:           cfg.metricStorage,
-		logger:                  cfg.logger,
+		k8sClient:        cfg.k8sClient,
+		registryClient:   cfg.registryClient,
+		clock:            cfg.clock,
+		moduleManager:    cfg.moduleManager,
+		releaseChannel:   cfg.releaseChannel,
+		clusterUUID:      cfg.clusterUUID,
+		deckhouseVersion: cfg.deckhouseVersion,
+		metricStorage:    cfg.metricStorage,
+		logger:           cfg.logger,
 	}
 }
 
@@ -167,10 +182,9 @@ type DeckhouseReleaseFetcher struct {
 	clock          clockwork.Clock
 	moduleManager  moduleManager
 
-	clusterUUID             string
-	deckhouseVersion        string
-	releaseChannel          string
-	releaseVersionImageHash string
+	clusterUUID      string
+	deckhouseVersion string
+	releaseChannel   string
 
 	metricStorage metricsstorage.Storage
 
@@ -181,8 +195,7 @@ func (f *DeckhouseReleaseFetcher) GetReleaseChannel() string {
 	return f.releaseChannel
 }
 
-// fetchDeckhouseRelease is a complete flow for loop
-func (f *DeckhouseReleaseFetcher) fetchDeckhouseRelease(ctx context.Context) error {
+func (f *DeckhouseReleaseFetcher) fetchDeckhouseRelease(ctx context.Context, cached *cachedChannelMetadata) error {
 	ctx, span := otel.Tracer(serviceName).Start(ctx, "fetchDeckhouseRelease")
 	defer span.End()
 
@@ -229,15 +242,12 @@ func (f *DeckhouseReleaseFetcher) fetchDeckhouseRelease(ctx context.Context) err
 		}
 	}
 
-	// get image info from release channel
-	imageInfo, err := f.GetReleaseImageInfo(ctx, f.releaseVersionImageHash)
-	if err != nil && !errors.Is(err, ErrImageNotChanged) {
+	imageInfo, err := f.GetReleaseImageInfo(ctx, cached.digest)
+	if errors.Is(err, ErrImageNotChanged) {
+		// A release can be deleted or lose its suspend annotation while the channel stays the same.
+		imageInfo.Metadata = cached.metadata
+	} else if err != nil {
 		return fmt.Errorf("get new image: %w", err)
-	}
-
-	// no new image found
-	if err != nil {
-		return nil
 	}
 
 	newSemver, err := semver.NewVersion(imageInfo.Metadata.Version)
@@ -261,8 +271,8 @@ func (f *DeckhouseReleaseFetcher) fetchDeckhouseRelease(ctx context.Context) err
 		return fmt.Errorf("create releases: %w", err)
 	}
 
-	// update image hash only if create all releases
-	f.releaseVersionImageHash = imageInfo.Digest.String()
+	cached.digest = imageInfo.Digest.String()
+	cached.metadata = imageInfo.Metadata
 
 	sort.Sort(sort.Reverse(releaseUpdater.ByVersion[*v1alpha1.DeckhouseRelease](releasesInCluster)))
 
@@ -651,10 +661,11 @@ func (f *DeckhouseReleaseFetcher) createRelease(
 			},
 		},
 		Spec: v1alpha1.DeckhouseReleaseSpec{
-			Version:       releaseMetadata.Version,
-			ApplyAfter:    applyAfter,
-			Requirements:  releaseMetadata.Requirements,
-			Disruptions:   disruptions,
+			Version:    releaseMetadata.Version,
+			ApplyAfter: applyAfter,
+			// The API client can modify the release on creation. Keep the cached metadata immutable.
+			Requirements:  maps.Clone(releaseMetadata.Requirements),
+			Disruptions:   slices.Clone(disruptions),
 			Changelog:     v1alpha1.MakeMappedFields(enabledModulesChangelog),
 			ChangelogLink: fmt.Sprintf("https://github.com/deckhouse/deckhouse/releases/tag/%s", releaseMetadata.Version),
 		},

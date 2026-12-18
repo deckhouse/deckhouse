@@ -27,6 +27,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/Masterminds/semver/v3"
@@ -39,8 +40,10 @@ import (
 	"github.com/iancoleman/strcase"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/app"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/metrics"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha2"
@@ -71,11 +74,8 @@ func (suite *ControllerTestSuite) TestCheckDeckhouseRelease() {
 },
 "deckhouse":{
 	"bundle": "Default",
-	"releaseChannel": "Stable",
-	"internal":{
-		"releaseVersionImageHash":"zxczxczxc"
-		}
-	}
+	"releaseChannel": "Stable"
+}
 }`
 
 	var testDeckhouseVersionImage = &fake.FakeImage{
@@ -258,22 +258,19 @@ func (suite *ControllerTestSuite) TestCheckDeckhouseRelease() {
 	})
 
 	suite.Run("Image hash not changed", func() {
+		channel := releaseTestImage(`{"version":"v1.15.0"}`)
 		dependency.TestDC.CRClient.ImageMock.When(minimock.AnyContext, testDeckhouseVersion).Then(testDeckhouseVersionImage, nil)
-		dependency.TestDC.CRClient.ImageMock.When(minimock.AnyContext, "stable").Then(&fake.FakeImage{
-			ManifestStub: ManifestStub,
-			LayersStub: func() ([]v1.Layer, error) {
-				return []v1.Layer{&fakeLayer{}, &fakeLayer{
-					FilesContent: map[string]string{`version.json`: `{"version": "v1.16.0"}`}}}, nil
-			},
-			DigestStub: func() (v1.Hash, error) {
-				return v1.NewHash("sha256:e1752280e1115ac71ca734ed769f9a1af979aaee4013cdafb62d0f9090f66857")
-			},
-		}, nil)
+		dependency.TestDC.CRClient.ImageMock.When(minimock.AnyContext, "stable").Then(channel, nil)
+		dependency.TestDC.CRClient.ListTagsMock.Return([]string{testDeckhouseVersion}, nil)
 
 		suite.setupController("image-hash-not-changed.yaml", initValues, embeddedMUP)
-		suite.ctr.releaseVersionImageHash = "sha256:e1752280e1115ac71ca734ed769f9a1af979aaee4013cdafb62d0f9090f66857"
-		err := suite.ctr.checkDeckhouseRelease(ctx)
-		require.NoError(suite.T(), err)
+		require.NoError(suite.T(), suite.ctr.checkDeckhouseRelease(ctx))
+		reads := channel.LayersCallCount()
+		require.Positive(suite.T(), reads)
+
+		require.NoError(suite.T(), suite.ctr.checkDeckhouseRelease(ctx))
+		require.Equal(suite.T(), 2, channel.DigestCallCount())
+		require.Equal(suite.T(), reads, channel.LayersCallCount())
 	})
 
 	suite.Run("Release has requirements", func() {
@@ -892,6 +889,153 @@ disable:
 			})
 		})
 	})
+}
+
+func releaseTestImage(versionJSON string) *fake.FakeImage {
+	return &fake.FakeImage{
+		ManifestStub: ManifestStub,
+		DigestStub: func() (v1.Hash, error) {
+			digest, _, err := v1.SHA256(strings.NewReader(versionJSON))
+			return digest, err
+		},
+		LayersStub: func() ([]v1.Layer, error) {
+			return []v1.Layer{&fakeLayer{FilesContent: map[string]string{"version.json": versionJSON}}}, nil
+		},
+	}
+}
+
+func setupChannelCheck(t *testing.T) (*deckhouseReleaseReconciler, *cr.ClientMock) {
+	t.Helper()
+
+	dc := dependency.NewMockedContainer()
+	dc.CRClient = cr.NewClientMock(t)
+	dc.CRClient.ListTagsMock.Return([]string{"v1.16.0"}, nil)
+	r, cl := setupFakeController(t, "", initValues, embeddedMUP, withDependencyContainer(dc))
+
+	deployed := &v1alpha1.DeckhouseRelease{}
+	deployed.Name = testDeckhouseVersion
+	deployed.Spec.Version = deployed.Name
+	require.NoError(t, cl.Create(t.Context(), deployed))
+	deployed.Status.Phase = v1alpha1.DeckhouseReleasePhaseDeployed
+	require.NoError(t, cl.Status().Update(t.Context(), deployed))
+
+	return r, dc.CRClient
+}
+
+func TestChannelMetadataRetriesMissingVersionAndRestoresRelease(t *testing.T) {
+	ctx := t.Context()
+	r, registry := setupChannelCheck(t)
+	channel := releaseTestImage(`{"version":"v1.16.0"}`)
+	version := releaseTestImage(`{"version":"v1.16.0"}`)
+	registry.ImageMock.When(minimock.AnyContext, "stable").Then(channel, nil)
+	registry.ImageMock.When(minimock.AnyContext, "v1.16.0").Then(version, nil)
+
+	// A mirror can publish the channel before the target version.
+	ready := false
+	registry.DigestMock.Set(func(_ context.Context, tag string) (string, error) {
+		require.Equal(t, "v1.16.0", tag)
+		if !ready {
+			return "", &transport.Error{StatusCode: http.StatusNotFound}
+		}
+		return "sha256:test", nil
+	})
+	require.ErrorContains(t, r.checkDeckhouseRelease(ctx), "not found in registry")
+	failedReads := channel.LayersCallCount()
+
+	ready = true
+	require.NoError(t, r.checkDeckhouseRelease(ctx))
+	reads := channel.LayersCallCount()
+	require.Greater(t, reads, failedReads)
+
+	key := types.NamespacedName{Name: "v1.16.0"}
+	target := &v1alpha1.DeckhouseRelease{}
+	require.NoError(t, r.client.Get(ctx, key, target))
+	require.NoError(t, r.client.Delete(ctx, target))
+	require.NoError(t, r.checkDeckhouseRelease(ctx))
+	require.NoError(t, r.client.Get(ctx, key, &v1alpha1.DeckhouseRelease{}))
+	require.Equal(t, reads, channel.LayersCallCount())
+}
+
+func TestChannelMetadataTracksSuspendForSameVersion(t *testing.T) {
+	ctx := t.Context()
+	r, registry := setupChannelCheck(t)
+	registry.DigestMock.Return("sha256:test", nil)
+	version := releaseTestImage(`{"version":"v1.16.0"}`)
+	channel := releaseTestImage(`{"version":"v1.16.0"}`)
+	var channelErr error
+	registry.ImageMock.Set(func(_ context.Context, tag string) (v1.Image, error) {
+		if tag == "stable" {
+			return channel, channelErr
+		}
+		require.Equal(t, "v1.16.0", tag)
+		return version, nil
+	})
+	getRelease := func() *v1alpha1.DeckhouseRelease {
+		t.Helper()
+		target := &v1alpha1.DeckhouseRelease{}
+		require.NoError(t, r.client.Get(ctx, types.NamespacedName{Name: "v1.16.0"}, target))
+		return target
+	}
+
+	require.NoError(t, r.checkDeckhouseRelease(ctx))
+	target := getRelease()
+	target.Status.Phase = v1alpha1.DeckhouseReleasePhasePending
+	require.NoError(t, r.client.Status().Update(ctx, target))
+
+	channel = releaseTestImage(`{"version":"v1.16.0","suspend":true}`)
+	require.NoError(t, r.checkDeckhouseRelease(ctx))
+	reads := channel.LayersCallCount()
+	target = getRelease()
+	require.Equal(t, "true", target.Annotations[v1alpha1.DeckhouseReleaseAnnotationSuspended])
+
+	delete(target.Annotations, v1alpha1.DeckhouseReleaseAnnotationSuspended)
+	require.NoError(t, r.client.Update(ctx, target))
+
+	// A cached suspend flag is valid only after the registry confirms the digest.
+	channelErr = &transport.Error{StatusCode: http.StatusUnauthorized}
+	require.ErrorIs(t, r.checkDeckhouseRelease(ctx), channelErr)
+	require.NotContains(t, getRelease().Annotations, v1alpha1.DeckhouseReleaseAnnotationSuspended)
+
+	channelErr = nil
+	require.NoError(t, r.checkDeckhouseRelease(ctx))
+	target = getRelease()
+	require.Equal(t, "true", target.Annotations[v1alpha1.DeckhouseReleaseAnnotationSuspended])
+	require.Equal(t, reads, channel.LayersCallCount())
+
+	target.Status.Phase = v1alpha1.DeckhouseReleasePhaseSuspended
+	require.NoError(t, r.client.Status().Update(ctx, target))
+	channel = releaseTestImage(`{"version":"v1.16.0"}`)
+	require.NoError(t, r.checkDeckhouseRelease(ctx))
+	target = getRelease()
+	require.Empty(t, target.Annotations[v1alpha1.DeckhouseReleaseAnnotationSuspended])
+	require.Equal(t, v1alpha1.DeckhouseReleasePhasePending, target.Status.Phase)
+}
+
+func TestChannelMetadataIsScopedToRegistryAndChannel(t *testing.T) {
+	ctx := t.Context()
+	r, registry := setupChannelCheck(t)
+	channel := releaseTestImage(`{"version":"v1.16.0"}`)
+	registry.DigestMock.Return("sha256:test", nil)
+	registry.ImageMock.When(minimock.AnyContext, "stable").Then(channel, nil)
+	registry.ImageMock.When(minimock.AnyContext, "beta").Then(channel, nil)
+	registry.ImageMock.When(minimock.AnyContext, "v1.16.0").Then(releaseTestImage(`{"version":"v1.16.0"}`), nil)
+	require.NoError(t, r.checkDeckhouseRelease(ctx))
+	reads := channel.LayersCallCount()
+
+	settings := *r.updateSettings.Get()
+	settings.ReleaseChannel = "Beta"
+	r.updateSettings.Set(&settings)
+	require.NoError(t, r.checkDeckhouseRelease(ctx))
+	require.Greater(t, channel.LayersCallCount(), reads)
+	reads = channel.LayersCallCount()
+
+	secret := &corev1.Secret{}
+	key := types.NamespacedName{Namespace: app.NamespaceDeckhouse, Name: app.SecretRegistry}
+	require.NoError(t, r.client.Get(ctx, key, secret))
+	secret.Data["imagesRegistry"] = []byte("mirror.example.com/deckhouse")
+	require.NoError(t, r.client.Update(ctx, secret))
+	require.NoError(t, r.checkDeckhouseRelease(ctx))
+	require.Greater(t, channel.LayersCallCount(), reads)
 }
 
 func (suite *ControllerTestSuite) setupRegistryMocks(tags []string, channelVersion string) {
