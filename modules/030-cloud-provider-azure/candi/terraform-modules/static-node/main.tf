@@ -94,7 +94,8 @@ resource "azurerm_linux_virtual_machine" "node" {
 
   lifecycle {
     ignore_changes = [
-      custom_data
+      custom_data,
+      vm_agent_platform_updates_enabled
     ]
   }
 
