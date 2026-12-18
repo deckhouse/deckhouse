@@ -39,8 +39,7 @@ type Module interface {
 	GetVersion() *semver.Version
 	ValidateSettings(ctx context.Context, settingsVersion int, settings addonutils.Values) (settingscheck.Result, error)
 	ApplySettings(settingsVersion int, settings addonutils.Values) error
-	// LatestSettingsVersion is the latest settings-schema version, the one a restored checkpoint
-	// is applied at (the core sets it at Boot); 0 without versioned settings.
+	// LatestSettingsVersion identifies the schema of the effective settings.
 	LatestSettingsVersion() int
 	GetSettings() addonutils.Values
 	RunHooksByBinding(ctx context.Context, binding shtypes.BindingType) error

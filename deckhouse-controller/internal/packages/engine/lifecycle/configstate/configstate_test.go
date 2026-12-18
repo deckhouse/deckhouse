@@ -36,8 +36,10 @@ func (clock) Now() time.Time                     { return t0 }
 func (clock) NewTimer(time.Duration) retry.Timer { return nil }
 
 // configured returns a configure that yields values with checksum sum.
-func configured(sum string) func() (addonutils.Values, string, error) {
-	return func() (addonutils.Values, string, error) { return addonutils.Values{"sum": sum}, sum, nil }
+func configured(sum string) func() (*configstate.Accepted, error) {
+	return func() (*configstate.Accepted, error) {
+		return &configstate.Accepted{Values: addonutils.Values{"sum": sum}, Checksum: sum}, nil
+	}
 }
 
 type configstateSuite struct {
@@ -77,8 +79,8 @@ func (s *configstateSuite) TestSameValuesAreNotAChange() {
 func (s *configstateSuite) TestFailureKeepsTheLastAcceptedInForceAndHoldsTheRetry() {
 	s.state.Accept("k1", &s.backoff, clock{}, configured("c1"))
 
-	out := s.state.Accept("k2", &s.backoff, clock{}, func() (addonutils.Values, string, error) {
-		return nil, "", errors.New("invalid")
+	out := s.state.Accept("k2", &s.backoff, clock{}, func() (*configstate.Accepted, error) {
+		return nil, errors.New("invalid")
 	})
 
 	s.EqualError(out.Err, "invalid")
@@ -91,8 +93,8 @@ func (s *configstateSuite) TestFailureKeepsTheLastAcceptedInForceAndHoldsTheRetr
 
 func (s *configstateSuite) TestPushingTheAcceptedAgainIsInForce() {
 	s.state.Accept("k1", &s.backoff, clock{}, configured("c1"))
-	s.state.Accept("k2", &s.backoff, clock{}, func() (addonutils.Values, string, error) {
-		return nil, "", errors.New("invalid")
+	s.state.Accept("k2", &s.backoff, clock{}, func() (*configstate.Accepted, error) {
+		return nil, errors.New("invalid")
 	})
 
 	out := s.state.Accept("k1", &s.backoff, clock{}, configured("c1"))
@@ -107,6 +109,7 @@ func (s *configstateSuite) TestCheckpointWritesTheAcceptedValues() {
 
 	configstate.Accepted{Values: addonutils.Values{"a": 1}, Checksum: "c1"}.Checkpoint(&cr)
 
+	s.Equal(1, cr.AppliedSettingsVersion)
 	s.Equal(1, cr.AppliedValues["a"])
 	s.Equal("c1", cr.AppliedChecksum)
 }

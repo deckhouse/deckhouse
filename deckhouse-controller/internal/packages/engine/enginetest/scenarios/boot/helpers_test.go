@@ -44,7 +44,7 @@ func checkpoint(k *et.Kit, desired model.Desired) model.BootPackage {
 	}
 
 	if r.Current.AppliedValues != nil {
-		bp.Settings = &model.Settings{Values: r.Current.AppliedValues}
+		bp.Settings = &model.Settings{Values: r.Current.AppliedValues, SchemaVersion: r.Current.AppliedSettingsVersion}
 	}
 
 	return bp

@@ -379,10 +379,12 @@ func (v *applicationValidator) checkImmutableSettings(
 	return reject(strings.Join(msgs, "; "))
 }
 
-// appliedSettingsVersion is the settings version status.lastAppliedConfiguration is in: the latest
-// version of the package version that applied it, status.currentVersion. targetLatest stands for
-// the target package version itself and for a current version whose package version is gone.
+// appliedSettingsVersion reads the checkpoint schema and falls back to the package version for legacy status.
 func (v *applicationValidator) appliedSettingsVersion(ctx context.Context, app, oldApp *v1alpha1.Application, targetLatest int) (int, error) {
+	if version := oldApp.Status.LastAppliedConfigurationVersion; version != 0 {
+		return version, nil
+	}
+
 	current := oldApp.Status.CurrentVersion
 	if current == nil || current.Version == "" || current.Version == app.Spec.PackageVersion {
 		return targetLatest, nil

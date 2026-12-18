@@ -715,6 +715,7 @@ func TestPreflightBootsTheCheckpointAndDeletedApplications(t *testing.T) {
 	installed := newApplication(appName, appNamespace, packageName, "v1.0.2")
 	installed.Spec.Maintenance = "NoResourceReconciliation"
 	installed.Status.CurrentVersion = &v1alpha1.ApplicationStatusVersion{Version: "v1.0.1"}
+	installed.Status.LastAppliedConfigurationVersion = 2
 	installed.Status.LastAppliedConfiguration = runtime.RawExtension{Raw: []byte(`{"replicas":2}`)}
 
 	deleting := newApplication("gone", appNamespace, packageName, "v1.0.1")
@@ -750,7 +751,8 @@ func TestPreflightBootsTheCheckpointAndDeletedApplications(t *testing.T) {
 	boot := boots[appName]
 	assert.False(t, boot.Removing)
 	assert.Equal(t, "v1.0.1", boot.CurrentVersion, "restored at status.currentVersion, not spec")
-	assert.JSONEq(t, `{"replicas":2}`, string(boot.LastApplied))
+	assert.JSONEq(t, `{"replicas":2}`, string(boot.LastApplied.Raw))
+	assert.Equal(t, 2, boot.LastApplied.SchemaVersion)
 	assert.Equal(t, "NoResourceReconciliation", boot.Maintenance)
 }
 

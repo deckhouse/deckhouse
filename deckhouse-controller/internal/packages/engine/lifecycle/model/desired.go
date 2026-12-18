@@ -16,6 +16,7 @@ package model
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/schedule"
@@ -30,9 +31,8 @@ import (
 type Settings struct {
 	Values addonutils.Values `json:"values"`
 	// SchemaVersion is the settings-schema version Values are validated and applied at; the object
-	// converts them from it to its own schema. Desired settings carry spec.version; a restored
-	// checkpoint, already effective values, carries the restored object's latest version, so it is
-	// never converted a second time (set by the core at Boot).
+	// converts from this version to its own schema. A checkpoint records the effective
+	// schema at the last successful apply, which can differ from the desired settings version.
 	SchemaVersion int `json:"schemaVersion"`
 }
 
@@ -142,9 +142,7 @@ type BootPackage struct {
 	// embedded package it is the version the image ships, the only one after a Deckhouse upgrade.
 	Version string
 	// Settings is the settings checkpoint, possibly of the previous version: the effective values
-	// of status.lastAppliedConfiguration, whose SchemaVersion the core sets to the restored
-	// object's latest at Boot. nil means absent
-	// (resources installed before the field existed): Current waits for the first Apply rather
+	// of status.lastAppliedConfiguration. A missing checkpoint means Current waits for Apply rather
 	// than run with schema defaults instead of the user's settings. Empty Values mean the package
 	// ran without user settings.
 	Settings *Settings
@@ -179,4 +177,24 @@ type Restored struct {
 	// Removing starts the package Reconciler removing, before any run (BootPackage.Removing).
 	Removing bool
 	Notified Notified // Notified is BootPackage.Notified.
+}
+
+// AtVersion checks that the package can read the checkpoint. Legacy checkpoints
+// without a version are assumed to use the current schema.
+func (settings *Settings) AtVersion(latest int) (*Settings, error) {
+	if settings == nil {
+		return nil, nil
+	}
+
+	latest = max(1, latest)
+	if settings.SchemaVersion > latest {
+		return nil, fmt.Errorf("checkpoint settings version %d is newer than supported version %d", settings.SchemaVersion, latest)
+	}
+	if settings.SchemaVersion != 0 {
+		return settings, nil
+	}
+
+	at := *settings
+	at.SchemaVersion = latest
+	return &at, nil
 }

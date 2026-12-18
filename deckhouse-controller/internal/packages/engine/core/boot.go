@@ -74,6 +74,11 @@ var ErrPackagePreparation = errors.New("package preparation failed")
 
 // StartGlobal starts the global hooks while the package scheduler is paused.
 func (e *Engine) StartGlobal(bootGlobal *BootGlobal) error {
+	settings, err := bootGlobal.Settings.AtVersion(bootGlobal.Module.LatestSettingsVersion())
+	if err != nil {
+		return fmt.Errorf("restore global: %w", err)
+	}
+
 	// Global's facts and its node carry one version value.
 	version := bootGlobal.Module.GetVersion().Original()
 
@@ -84,7 +89,7 @@ func (e *Engine) StartGlobal(bootGlobal *BootGlobal) error {
 	g := global.New(global.Config{
 		Module:   bootGlobal.Module,
 		Version:  version,
-		Settings: checkpointAt(bootGlobal.Settings, bootGlobal.Module.LatestSettingsVersion()),
+		Settings: settings,
 		Notify:   e.notifier(schedule.GlobalNode),
 	}, e.deps.Global)
 
@@ -242,9 +247,14 @@ func (e *Engine) restore(ctx context.Context, packages []model.BootPackage) ([]*
 				return fmt.Errorf("restore package %q: %w", pkg.Name, err)
 			}
 
+			cfg, err := checkpointConfiguration(pkg, rev.Package.LatestSettingsVersion())
+			if err != nil {
+				return fmt.Errorf("restore package %q: %w", pkg.Name, err)
+			}
+
 			restored[i] = &model.Restored{
 				Revision:      *rev,
-				Configuration: checkpointConfiguration(pkg, rev.Package.LatestSettingsVersion()),
+				Configuration: cfg,
 				Removing:      pkg.Removing,
 				Notified:      pkg.Notified,
 			}
@@ -260,31 +270,20 @@ func (e *Engine) restore(ctx context.Context, packages []model.BootPackage) ([]*
 	return restored, nil
 }
 
-// checkpointConfiguration is the configuration a restored Current starts with, its settings at the
-// restored object's latest settings version; nil when the settings checkpoint is absent.
-func checkpointConfiguration(pkg model.BootPackage, latest int) *model.Configuration {
-	settings := checkpointAt(pkg.Settings, latest)
-	if settings == nil {
-		return nil
+// checkpointConfiguration builds the initial configuration from a usable settings checkpoint.
+func checkpointConfiguration(pkg model.BootPackage, latest int) (*model.Configuration, error) {
+	if pkg.Removing {
+		return nil, nil
+	}
+
+	settings, err := pkg.Settings.AtVersion(latest)
+	if err != nil || settings == nil {
+		return nil, err
 	}
 
 	return &model.Configuration{
 		Settings:         *settings,
 		Maintenance:      pkg.Maintenance,
 		ResourceRequests: pkg.ResourceRequests,
-	}
-}
-
-// checkpointAt is a copy of a settings checkpoint at version latest: the checkpoint holds effective
-// values, already in the restored object's latest schema, so they are never converted again.
-// nil stays nil.
-func checkpointAt(settings *model.Settings, latest int) *model.Settings {
-	if settings == nil {
-		return nil
-	}
-
-	at := *settings
-	at.SchemaVersion = latest
-
-	return &at
+	}, nil
 }

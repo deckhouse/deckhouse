@@ -100,15 +100,20 @@ type Module struct {
 	Requirements schedule.Constraints
 }
 
+// Checkpoint pairs the raw status.lastAppliedConfiguration with its settings schema version.
+type Checkpoint struct {
+	Raw           []byte
+	SchemaVersion int
+}
+
 // BootApplication is what Boot needs of an installed Application (see model.BootPackage).
 type BootApplication struct {
-	Namespace      string
-	Name           string
-	PackageName    string
-	Repository     registry.Remote // Repository is the one in spec.
-	CurrentVersion string          // CurrentVersion is status.currentVersion; empty restores nothing.
-	// LastApplied is the raw status.lastAppliedConfiguration (checkpointSettings).
-	LastApplied      []byte
+	Namespace        string
+	Name             string
+	PackageName      string
+	Repository       registry.Remote // Repository is the one in spec.
+	CurrentVersion   string          // CurrentVersion is status.currentVersion; empty restores nothing.
+	LastApplied      Checkpoint
 	Maintenance      string
 	ResourceRequests []resourcesize.Request
 	// Removing: the Application is being deleted and has a CurrentVersion; Boot restores it to
@@ -126,7 +131,7 @@ type BootModule struct {
 	// CurrentVersion is status.currentVersion; for an embedded module only whether it is set
 	// matters (it is restored with the version the image ships).
 	CurrentVersion string
-	LastApplied    []byte // LastApplied is the raw status.lastAppliedConfiguration.
+	LastApplied    Checkpoint
 	Maintenance    string
 	// Enabled must be passed: an unknown intent falls to the module floor (Disable).
 	Enabled *bool
@@ -166,7 +171,7 @@ func (e *Engine) DiskCleanup(ctx context.Context, apps, modules []disk.PreserveP
 var ErrPackagePreparation = core.ErrPackagePreparation
 
 // StartGlobal starts Global with the persisted settings checkpoint.
-func (e *Engine) StartGlobal(settings []byte) error {
+func (e *Engine) StartGlobal(settings Checkpoint) error {
 	return e.core.StartGlobal(&core.BootGlobal{Module: e.global, Settings: e.checkpointSettings(schedule.GlobalNode, settings)})
 }
 
@@ -242,17 +247,14 @@ func (e *Engine) globalSyncCause() string {
 	return ""
 }
 
-// checkpointSettings is the settings checkpoint of raw status.lastAppliedConfiguration: nil when
-// absent (empty raw), so Current waits for the first Apply; otherwise the effective values, already
-// in the latest schema. An unreadable one is treated as absent: refusing to boot over it would
-// crash-loop deckhouse until someone edits the status.
-func (e *Engine) checkpointSettings(name string, raw []byte) *model.Settings {
-	if len(raw) == 0 {
+// checkpointSettings decodes a checkpoint, leaving absent or unreadable settings for the first Apply.
+func (e *Engine) checkpointSettings(name string, cp Checkpoint) *model.Settings {
+	if len(cp.Raw) == 0 {
 		return nil
 	}
 
 	values := make(addonutils.Values)
-	if err := json.Unmarshal(raw, &values); err != nil {
+	if err := json.Unmarshal(cp.Raw, &values); err != nil {
 		e.logger.Warn("ignore unreadable lastAppliedConfiguration, wait for the first apply",
 			slog.String("name", name), log.Err(err))
 
@@ -264,8 +266,7 @@ func (e *Engine) checkpointSettings(name string, raw []byte) *model.Settings {
 		values = make(addonutils.Values)
 	}
 
-	// SchemaVersion is the restored object's latest; the core sets it once the object is loaded.
-	return &model.Settings{Values: values}
+	return &model.Settings{Values: values, SchemaVersion: cp.SchemaVersion}
 }
 
 // Resume is core.Engine.Resume.

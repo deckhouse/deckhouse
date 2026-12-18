@@ -265,6 +265,7 @@ func (s *reconcileSuite) TestNoCheckpointBeforeTheFirstRun() {
 	r := k.WaitReport("mod", "disabled", func(r model.Report) bool { return et.False(r.Current.Installed, model.ReasonDisabled) })
 	s.Zero(k.Count(0, "upgraded:mod@"+v1), "never ran")
 	s.Nil(r.Current.AppliedValues, "no checkpoint before the first run: %s", et.Dump(r))
+	s.Zero(r.Current.AppliedSettingsVersion)
 }
 
 // A package that ran, then was disabled, keeps its checkpoint current: every accept while disabled
@@ -279,6 +280,7 @@ func (s *reconcileSuite) TestDisabledPackageThatRanKeepsWritingItsCheckpoint() {
 
 	r := k.WaitReport("mod", "a=2 checkpointed", func(r model.Report) bool { return r.Current.AppliedValues["a"] == 2 })
 	s.Equal(r.Current.AcceptedChecksum, r.Current.AppliedChecksum)
+	s.Equal(1, r.Current.AppliedSettingsVersion)
 }
 
 // BOOT-14: readiness latches. A settings change makes the graph unconverged for the whole run, and

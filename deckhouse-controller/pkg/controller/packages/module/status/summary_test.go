@@ -45,11 +45,13 @@ func TestCurrentVersionIsTheActivatedVersion(t *testing.T) {
 
 func TestLastAppliedConfigurationIsTheCheckpoint(t *testing.T) {
 	report := running(v1)
+	report.Current.AppliedSettingsVersion = 2
 	report.Current.AcceptedChecksum = "b" // accepted later, not applied: not the checkpoint
 
 	module := project(t, projection{source: fakeSource{report: report, known: true, obs: ready}})
 
 	assert.JSONEq(t, `{"replicas":1}`, string(module.Status.LastAppliedConfiguration.Raw))
+	assert.Equal(t, 2, module.Status.LastAppliedConfigurationVersion)
 
 	// No checkpoint yet: the field is left as it is.
 	module = project(t, projection{source: fakeSource{report: model.Report{CurrentVersion: v1}, known: true}})

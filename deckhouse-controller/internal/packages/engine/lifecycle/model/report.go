@@ -149,10 +149,12 @@ type CurrentReport struct {
 	Decision *Decision `json:"decision" yaml:"decision"`
 
 	// The settings checkpoint, written after a successful run, and after the disable and every
-	// later accept while disabled. Boot restores AppliedValues at the restored object's latest settings version.
+	// later accept while disabled.
 	//
 	// AppliedValues are the effective settings of the checkpoint (status.lastAppliedConfiguration).
 	AppliedValues addonutils.Values `json:"appliedValues" yaml:"appliedValues"`
+	// AppliedSettingsVersion identifies the schema of AppliedValues even after a new revision activates.
+	AppliedSettingsVersion int `json:"appliedSettingsVersion" yaml:"appliedSettingsVersion"`
 	// AppliedChecksum is the checkpoint's effective values' checksum, as AcceptedChecksum.
 	AppliedChecksum string `json:"appliedChecksum" yaml:"appliedChecksum"`
 }

@@ -577,10 +577,13 @@ func Restorable(app *v1alpha1.Application) bool {
 // repository: it restores nothing.
 func BootOf(ctx context.Context, cli client.Reader, app *v1alpha1.Application) (engine.BootApplication, error) {
 	boot := engine.BootApplication{
-		Namespace:        app.Namespace,
-		Name:             app.Name,
-		PackageName:      app.Spec.PackageName,
-		LastApplied:      app.Status.LastAppliedConfiguration.Raw,
+		Namespace:   app.Namespace,
+		Name:        app.Name,
+		PackageName: app.Spec.PackageName,
+		LastApplied: engine.Checkpoint{
+			Raw:           app.Status.LastAppliedConfiguration.Raw,
+			SchemaVersion: app.Status.LastAppliedConfigurationVersion,
+		},
 		Maintenance:      app.Spec.Maintenance,
 		ResourceRequests: toResourceRequests(app.Spec.ResourceRequests),
 		Removing:         !app.DeletionTimestamp.IsZero(),

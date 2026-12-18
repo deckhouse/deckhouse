@@ -107,7 +107,8 @@ func (s *globalSuite) TestG2GlobalSettingsChangeRerunsEverySubscriberOnce() {
 	mark := k.Mark()
 	applyGlobal(k, addonutils.Values{"x": 1})
 
-	k.WaitReport("global", "applied", func(r model.Report) bool { return r.Current.AppliedValues["x"] == 1 })
+	r := k.WaitReport("global", "applied", func(r model.Report) bool { return r.Current.AppliedValues["x"] == 1 })
+	s.Equal(1, r.Current.AppliedSettingsVersion)
 
 	for _, name := range []string{"a", "b", "ns.app"} {
 		s.exactly(k, mark, name, v1, 1)

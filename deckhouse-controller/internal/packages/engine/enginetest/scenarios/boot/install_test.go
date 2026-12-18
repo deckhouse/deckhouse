@@ -174,8 +174,29 @@ func (s *installSuite) TestA5RestoredWithoutCheckpointWaitsForApply() {
 	s.Equal(addonutils.Values{"x": 1}, r.Current.AppliedValues)
 }
 
-// A5: a restored checkpoint holds effective values in the restored object's latest schema; it is
-// applied at that version, never at the version the settings were once written for (BOOT-03).
+// TestDowngradeStopsBeforeScheduling protects installed releases from decisions made without settings.
+func (s *installSuite) TestDowngradeStopsBeforeScheduling() {
+	k := et.New(s.T(), et.WithGlobal())
+	k.GlobalSettings = &model.Settings{SchemaVersion: 2, Values: addonutils.Values{"newField": true}}
+	err := k.Boot(enabled(et.Restored(et.Module("m", "v1.0.0"), addonutils.Values{})))
+	s.Require().ErrorContains(err, "checkpoint settings version 2 is newer than supported version 1")
+	s.NotErrorIs(err, core.ErrPackagePreparation)
+	s.False(k.Engine.Converged())
+}
+
+// TestDowngradeFailsPackagePreparation keeps the scheduler paused until the package can be restored.
+func (s *installSuite) TestDowngradeFailsPackagePreparation() {
+	k := et.New(s.T(), et.WithGlobal())
+	bp := et.Restored(et.App("ns", "app", "v1.0.0"), addonutils.Values{"newField": true})
+	bp.Settings.SchemaVersion = 2
+
+	err := k.Boot(bp)
+	s.Require().ErrorIs(err, core.ErrPackagePreparation)
+	s.ErrorContains(err, "checkpoint settings version 2 is newer than supported version 1")
+	s.False(k.Engine.Converged())
+}
+
+// TestA5RestoredCheckpointIsAppliedAtTheLatestSchema preserves the legacy unversioned format.
 func (s *installSuite) TestA5RestoredCheckpointIsAppliedAtTheLatestSchema() {
 	k := et.New(s.T(), et.WithGlobal())
 	k.Loader.Set("m", "v1.0.0", et.Spec{LatestSettingsVersion: 3})

@@ -542,6 +542,12 @@ spec:
                   Includes user-defined settings and default values defined in the configuration schema.
                 type: object
                 x-kubernetes-preserve-unknown-fields: true
+              lastAppliedConfigurationVersion:
+                description: |-
+                  Settings schema version of the values stored in lastAppliedConfiguration.
+                  Older checkpoints may omit this field.
+                minimum: 1
+                type: integer
               summary:
                 description: |-
                   Summary of the application state, including messages and recommendations for the user.

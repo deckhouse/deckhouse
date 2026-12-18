@@ -1054,6 +1054,23 @@ func (s *applicationValidationHandlerSuite) TestImmutableFieldIsComparedAcrossSe
 	}
 }
 
+// TestImmutableFieldAfterActivation uses the previous checkpoint until the new revision runs.
+func (s *applicationValidationHandlerSuite) TestImmutableFieldAfterActivation() {
+	oldApp := versionedApplication("1.1.0", 1, map[string]any{"a": "fast"})
+	s.applied(oldApp, "1.1.0", map[string]any{"a": "fast"})
+	oldApp.Status.LastAppliedConfigurationVersion = 1
+
+	app := versionedApplication("1.1.0", 2, map[string]any{"b": "fast"})
+	app.Status = oldApp.Status
+	manager := &fakePackageManager{validateResult: settingscheck.Result{Valid: true}}
+	response := s.submitVersions("UPDATE", app, oldApp, manager, renamedSettingsAPV(app, "1.1.0", true))
+	s.True(response.Allowed, "the renamed field retains its applied value")
+
+	app.Spec.Settings = v1alpha1.MakeMappedFields(map[string]any{"b": "slow"})
+	response = s.submitVersions("UPDATE", app, oldApp, manager, renamedSettingsAPV(app, "1.1.0", true))
+	s.False(response.Allowed, "renaming the field must preserve immutability")
+}
+
 func (s *applicationValidationHandlerSuite) TestImmutableFieldIsComparedAcrossPackageVersions() {
 	tests := []struct {
 		name        string

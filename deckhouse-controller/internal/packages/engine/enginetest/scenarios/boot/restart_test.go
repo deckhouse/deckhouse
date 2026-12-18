@@ -15,6 +15,7 @@
 package boot_test
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -22,9 +23,13 @@ import (
 
 	"github.com/stretchr/testify/suite"
 
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/core"
 	et "github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/enginetest"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/model"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/modules/global"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/addonutils"
+	"github.com/deckhouse/deckhouse/go_lib/configtools/conversion"
+	"github.com/deckhouse/deckhouse/pkg/log"
 )
 
 // restartSuite covers scenarios F1–F6: a restart is a Shutdown of one kit and a Boot of the next
@@ -217,10 +222,41 @@ func (s *restartSuite) TestF4RestartBeforeTheNewRevisionsFirstSuccess() {
 	})
 }
 
+// TestGlobalCheckpointConvertsOnce restores a renamed field across two starts with the real Global converter.
+func (s *restartSuite) TestGlobalCheckpointConvertsOnce() {
+	converter, err := conversion.NewConverter(map[int][]string{2: {".newName = .oldName", "del(.oldName)"}})
+	s.Require().NoError(err)
+
+	settings := &model.Settings{SchemaVersion: 1, Values: addonutils.Values{"oldName": "custom"}}
+	for range 2 {
+		k := et.New(s.T())
+		g, err := global.NewModuleByConfig(&global.Config{
+			Conversions:  converter,
+			ConfigSchema: []byte("type: object\nproperties:\n  newName:\n    type: string\n"),
+		}, log.NewNop())
+		s.Require().NoError(err)
+
+		s.Require().NoError(k.Engine.StartGlobal(&core.BootGlobal{Module: g, Settings: settings}))
+		ctx, cancel := context.WithTimeout(s.T().Context(), et.Timeout)
+		err = k.Engine.BootPackages(ctx, nil)
+		cancel()
+		s.Require().NoError(err)
+
+		r := k.WaitReport("global", "converted checkpoint", func(r model.Report) bool {
+			return r.Current.AppliedValues != nil
+		})
+		s.Require().Equal(addonutils.Values{"newName": "custom"}, r.Current.AppliedValues)
+		s.Require().Equal(2, r.Current.AppliedSettingsVersion)
+		settings = &model.Settings{SchemaVersion: r.Current.AppliedSettingsVersion, Values: r.Current.AppliedValues}
+		k.Shutdown()
+	}
+}
+
 // F5: a Deckhouse upgrade restores an embedded module at the version the new image ships, with the
 // old checkpoint; the first Apply needs no update.
 func (s *restartSuite) TestF5DeckhouseUpgradeWithAnEmbeddedModule() {
 	k1 := et.New(s.T(), et.WithGlobal())
+	k1.Loader.Set("emb", "", et.Spec{LatestSettingsVersion: 2})
 	k1.MustBoot()
 	k1.ApplyModule(et.WithSettings(et.Embedded("emb", "v1.0.0"), addonutils.Values{"x": 1}), true)
 	running(k1, "emb", "v1.0.0")
@@ -232,13 +268,15 @@ func (s *restartSuite) TestF5DeckhouseUpgradeWithAnEmbeddedModule() {
 	bp.Version = "v1.1.0"
 
 	k2 := et.New(s.T(), et.WithGlobal())
+	k2.Loader.Set("emb", "", et.Spec{LatestSettingsVersion: 3})
 	k2.MustBoot(bp)
 
 	r := running(k2, "emb", "v1.1.0")
+	s.Equal(2, k2.Loader.Latest("emb").AppliedSettingsVersion())
+	s.Equal(3, r.Current.AppliedSettingsVersion)
 	s.Equal(addonutils.Values{"x": 1}, r.Current.AppliedValues)
 
-	// The Apply carries the checkpoint's own configuration (same values, the object's latest
-	// settings version), so it is not accepted again; readiness latches once it arrived.
+	// The first desired configuration still targets the image version.
 	mark := k2.Mark()
 	k2.ApplyModule(et.WithSettings(et.Embedded("emb", "v1.1.0"), addonutils.Values{"x": 1}), true)
 	k2.Wait("ready", k2.Engine.Ready)

@@ -55,12 +55,15 @@ func Key(v any) string {
 
 // Accepted is the configuration in force in the object: its effective values and their checksum.
 type Accepted struct {
-	Values   addonutils.Values
-	Checksum string
+	Values        addonutils.Values
+	SchemaVersion int
+	Checksum      string
 }
 
 // Checkpoint writes a as the settings checkpoint (AppliedValues), what the next boot restores.
 func (a Accepted) Checkpoint(cr *model.CurrentReport) {
+	// Objects without conversions use schema 1. Zero is reserved for legacy checkpoints.
+	cr.AppliedSettingsVersion = max(1, a.SchemaVersion)
 	cr.AppliedValues = a.Values
 	cr.AppliedChecksum = a.Checksum
 }
@@ -95,10 +98,10 @@ type Outcome struct {
 // object and returns the effective values with their checksum. A failure keeps the last accepted
 // configuration in force and holds its retry in backoff, keyed by checksum and counted from the
 // failure (validation may take long).
-func (s *State) Accept(checksum string, backoff *retry.Backoff, clock retry.Clock, configure func() (addonutils.Values, string, error)) Outcome {
+func (s *State) Accept(checksum string, backoff *retry.Backoff, clock retry.Clock, configure func() (*Accepted, error)) Outcome {
 	s.Pushed = checksum
 
-	values, sum, err := configure()
+	next, err := configure()
 	if err != nil {
 		return Outcome{Err: err, Until: backoff.Failed(checksum, clock.Now())}
 	}
@@ -106,9 +109,9 @@ func (s *State) Accept(checksum string, backoff *retry.Backoff, clock retry.Cloc
 	backoff.Succeeded()
 	s.AcceptedChecksum = checksum
 
-	changed := s.Accepted == nil || s.Accepted.Checksum != sum
+	changed := s.Accepted == nil || s.Accepted.Checksum != next.Checksum
 	if changed {
-		s.Accepted = &Accepted{Values: values, Checksum: sum}
+		s.Accepted = next
 	}
 
 	return Outcome{Changed: changed}

@@ -212,6 +212,7 @@ func (s *Service) computeAndApplyConditions(ev string, app *v1alpha1.Application
 		if values := report.Current.AppliedValues; values != nil {
 			if raw, err := json.Marshal(values); err == nil {
 				app.Status.LastAppliedConfiguration = runtime.RawExtension{Raw: raw}
+				app.Status.LastAppliedConfigurationVersion = report.Current.AppliedSettingsVersion
 			}
 		}
 	}

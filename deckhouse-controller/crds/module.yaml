@@ -511,6 +511,12 @@ spec:
                   with config-schema defaults) that drove the most recent successful apply.
                 type: object
                 x-kubernetes-preserve-unknown-fields: true
+              lastAppliedConfigurationVersion:
+                description: |-
+                  Settings schema version of the values stored in lastAppliedConfiguration.
+                  Older checkpoints may omit this field.
+                minimum: 1
+                type: integer
               summary:
                 description: |-
                   Summary aggregates the high-level user-facing state, message and

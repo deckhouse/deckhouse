@@ -23,24 +23,24 @@ import (
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/configstate"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/model"
-	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/addonutils"
 	"github.com/deckhouse/deckhouse/pkg/log"
 )
 
 // accept is Current's accept (current/settings.go) for the global settings; their checksum
 // covers the effective values alone.
 func (g *Global) accept(ctx context.Context, settings *model.Settings, checksum string) {
-	var values addonutils.Values
-
-	out := g.state.settings.Accept(checksum, &g.state.accept, g.clock, func() (addonutils.Values, string, error) {
+	out := g.state.settings.Accept(checksum, &g.state.accept, g.clock, func() (*configstate.Accepted, error) {
 		if err := g.configure(ctx, settings); err != nil {
-			return nil, "", err
+			return nil, err
 		}
 
-		values = g.module.GetSettings()
+		values := g.module.GetSettings()
 		sum, err := configstate.Checksum(values)
+		if err != nil {
+			return nil, err
+		}
 
-		return values, sum, err
+		return &configstate.Accepted{Values: values, SchemaVersion: g.module.LatestSettingsVersion(), Checksum: sum}, nil
 	})
 
 	if out.Err != nil {
@@ -58,12 +58,12 @@ func (g *Global) accept(ctx context.Context, settings *model.Settings, checksum 
 		return
 	}
 
-	sum := g.state.settings.Accepted.Checksum
+	accepted := g.state.settings.Accepted
 
 	// Reported before any run succeeds (CurrentReport.AcceptedValues).
 	g.reporter.UpdateCurrent(func(r *model.CurrentReport) {
 		r.Configured = model.TrueCondition()
-		r.AcceptedValues, r.AcceptedChecksum = values, sum
+		r.AcceptedValues, r.AcceptedChecksum = accepted.Values, accepted.Checksum
 	})
 }
 

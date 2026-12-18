@@ -385,7 +385,10 @@ func (c *Controller) Start(ctx context.Context) error {
 	if err := c.ctrl.GetAPIReader().Get(ctx, client.ObjectKey{Name: "global"}, global); client.IgnoreNotFound(err) != nil {
 		return fmt.Errorf("get global module: %w", err)
 	}
-	if err := c.engine.StartGlobal(global.Status.LastAppliedConfiguration.Raw); err != nil {
+	if err := c.engine.StartGlobal(engine.Checkpoint{
+		Raw:           global.Status.LastAppliedConfiguration.Raw,
+		SchemaVersion: global.Status.LastAppliedConfigurationVersion,
+	}); err != nil {
 		return fmt.Errorf("start global: %w", err)
 	}
 
@@ -547,10 +550,13 @@ func (c *Controller) bootPackages(ctx context.Context, applications []v1alpha1.A
 			Name:           module.Name,
 			Embedded:       module.IsEmbedded(),
 			CurrentVersion: module.InstalledVersion(),
-			LastApplied:    module.Status.LastAppliedConfiguration.Raw,
-			Maintenance:    module.Spec.Maintenance,
-			Enabled:        module.Spec.Enabled,
-			Removing:       !module.DeletionTimestamp.IsZero(),
+			LastApplied: engine.Checkpoint{
+				Raw:           module.Status.LastAppliedConfiguration.Raw,
+				SchemaVersion: module.Status.LastAppliedConfigurationVersion,
+			},
+			Maintenance: module.Spec.Maintenance,
+			Enabled:     module.Spec.Enabled,
+			Removing:    !module.DeletionTimestamp.IsZero(),
 		}
 
 		// a disabled module is not restored: only its intent is set, so a lost image cannot fail Boot

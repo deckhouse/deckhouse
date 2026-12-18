@@ -33,17 +33,18 @@ import (
 func (r *Reconciler) accept(ctx context.Context, config *model.Configuration, checksum string) {
 	settings := &r.state.settings
 
-	var values addonutils.Values
-
-	out := settings.Accept(checksum, &r.state.accept, r.clock, func() (addonutils.Values, string, error) {
+	out := settings.Accept(checksum, &r.state.accept, r.clock, func() (*configstate.Accepted, error) {
 		if err := r.configure(ctx, config); err != nil {
-			return nil, "", err
+			return nil, err
 		}
 
-		values = r.pkg.GetSettings()
+		values := r.pkg.GetSettings()
 		sum, err := valuesChecksum(values, config.Maintenance, config.ResourceRequests)
+		if err != nil {
+			return nil, err
+		}
 
-		return values, sum, err
+		return &configstate.Accepted{Values: values, SchemaVersion: r.rev.Package.LatestSettingsVersion(), Checksum: sum}, nil
 	})
 
 	if out.Err != nil {
@@ -71,7 +72,7 @@ func (r *Reconciler) accept(ctx context.Context, config *model.Configuration, ch
 	// Reported on every successful accept, before and independently of a run (AcceptedValues).
 	r.reporter.UpdateCurrent(func(cr *model.CurrentReport) {
 		cr.Configured = model.TrueCondition()
-		cr.AcceptedValues, cr.AcceptedChecksum = values, accepted.Checksum
+		cr.AcceptedValues, cr.AcceptedChecksum = accepted.Values, accepted.Checksum
 		cr.Maintenance = config.Maintenance
 
 		if cp && r.hasRun(cr) {

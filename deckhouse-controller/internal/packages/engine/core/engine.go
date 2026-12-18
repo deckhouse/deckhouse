@@ -167,6 +167,11 @@ func (e *Engine) Recheck() {
 // Reconciler can take Global's node. A module's Intent reaches the scheduler first, also while the
 // package Reconciler removes. Non-blocking.
 func (e *Engine) Apply(desired model.Desired) {
+	// An omitted spec version and an explicit v1 must match the same checkpoint.
+	if desired.Configuration.Settings.SchemaVersion == 0 {
+		desired.Configuration.Settings.SchemaVersion = 1
+	}
+
 	if desired.Kind == model.KindModule && !isGlobal(desired.Name, desired.Kind) {
 		e.scheduler.SetIntent(desired.Name, desired.Intent)
 	}

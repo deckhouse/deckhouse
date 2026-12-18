@@ -371,6 +371,12 @@ type ApplicationStatus struct {
 	// +optional
 	LastAppliedConfiguration runtime.RawExtension `json:"lastAppliedConfiguration"`
 
+	// Settings schema version of the values stored in lastAppliedConfiguration.
+	// Older checkpoints may omit this field.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	LastAppliedConfigurationVersion int `json:"lastAppliedConfigurationVersion,omitempty"`
+
 	// Conditions reflecting the current state of the application.
 	// +optional
 	// +patchMergeKey=type
