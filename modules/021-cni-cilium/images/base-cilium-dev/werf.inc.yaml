@@ -52,6 +52,10 @@ secrets:
   value: {{ .GOPROXY }}
 - id: SOURCE_REPO
   value: {{ .SOURCE_REPO }}
+- id: DECKHOUSE_PRIVATE_REPO
+  value: {{ .DECKHOUSE_PRIVATE_REPO }}
+- id: CI_JOB_TOKEN
+  env: CI_JOB_TOKEN
 shell:
   beforeInstall:
   {{- include "alt packages proxy" . | nindent 2 }}
@@ -96,7 +100,7 @@ shell:
   - export GO_VERSION=${GOLANG_VERSION} GOPROXY=$(cat /run/secrets/GOPROXY)
   - go version
   # Get deps
-  - git clone --depth 1 --branch main $(cat /run/secrets/SOURCE_REPO)/envoyproxy/envoyproxy_deps.git /tmp/envoyproxy_deps
+  - git clone --depth 1 --branch main https://gitlab-ci-token:$(cat /run/secrets/CI_JOB_TOKEN)@$(cat /run/secrets/DECKHOUSE_PRIVATE_REPO)/deckhouse/network/deps/envoyproxy_deps.git /tmp/envoyproxy_deps
   # Install protoc
   - mv /tmp/envoyproxy_deps/protoc/v{{ $protocVersion }}/protoc-{{ $protocVersion }}-linux-x86_64.zip /tmp/protoc.zip
   - unzip /tmp/protoc.zip -x readme.txt -d /usr/local && rm /tmp/protoc.zip
