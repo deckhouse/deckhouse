@@ -104,9 +104,11 @@ mount:
 secrets:
 - id: GOPROXY
   env: GOPROXY
+- id: GOSUMDB
+  env: GOSUMDB
 shell:
   install:
-  - export GOPROXY=$(cat /run/secrets/GOPROXY)
+  - export GOPROXY="$(cat /run/secrets/GOPROXY)" GOSUMDB="$(cat /run/secrets/GOSUMDB)"
   - cd /src/provider-random
   - CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w -extldflags \"-static\""
   - cd /src/provider-tls

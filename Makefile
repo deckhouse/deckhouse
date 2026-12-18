@@ -509,6 +509,9 @@ set-build-envs:
   ifeq ($(GOPROXY),)
 		export GOPROXY=https://proxy.golang.org/
   endif
+  ifeq ($(GOSUMDB),)
+		export GOSUMDB=sum.golang.org
+  endif
   # NB: := (simple expansion), not = (recursive). These vars are `export`ed,
   # so a recursive definition makes `make` re-run the `$(shell git ...)` while
   # building the environment for *every* $(shell) call in the Makefile —

@@ -158,11 +158,13 @@ import:
 secrets:
 - id: GOPROXY
   env: GOPROXY
+- id: GOSUMDB
+  env: GOSUMDB
 shell:
   install:
   - cd /src
   - export CGO_ENABLED=0 GOOS=linux GOARCH=amd64
-  - GOPROXY=$(cat /run/secrets/GOPROXY) go mod download
+  - GOPROXY="$(cat /run/secrets/GOPROXY)" GOSUMDB="$(cat /run/secrets/GOSUMDB)" go mod download
   # Images built for a merge request or a branch carry pprof on
   # 127.0.0.1:6060 (modules/810-documentation/docs/internal/PROFILING.md);
   # release images and the public site have none.

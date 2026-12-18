@@ -19,10 +19,12 @@ mount:
 secrets:
 - id: GOPROXY
   env: GOPROXY
+- id: GOSUMDB
+  env: GOSUMDB
 shell:
   install:
   - cd /src
-  - export CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOPROXY=$(cat /run/secrets/GOPROXY)
+  - export CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOPROXY="$(cat /run/secrets/GOPROXY)" GOSUMDB="$(cat /run/secrets/GOSUMDB)"
   - go mod download -x
   - go build -ldflags="-s -w" -o kubernetes-api-proxy ./cmd/kubernetes-api-proxy/main.go
   - chown 64535:64535 /src/kubernetes-api-proxy

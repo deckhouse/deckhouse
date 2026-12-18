@@ -58,10 +58,12 @@ mount:
 secrets:
 - id: GOPROXY
   env: GOPROXY
+- id: GOSUMDB
+  env: GOSUMDB
 shell:
   install:
   - cd /src
-  - GOPROXY=$(cat /run/secrets/GOPROXY) go mod vendor
+  - GOPROXY="$(cat /run/secrets/GOPROXY)" GOSUMDB="$(cat /run/secrets/GOSUMDB)" go mod vendor
   - CGO_ENABLED=0 go test -mod=vendor ./pkg/audit
   - export GOOS=linux GOARCH=amd64 CGO_ENABLED=0
   - |

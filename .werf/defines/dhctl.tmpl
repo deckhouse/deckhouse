@@ -50,6 +50,8 @@ mount:
 secrets:
 - id: GOPROXY
   env: GOPROXY
+- id: GOSUMDB
+  env: GOSUMDB
 {{ include "secret for private go modules" . }}
 shell:
   install:
@@ -61,7 +63,7 @@ shell:
 {{- end }}
   - mkdir -p pkg/minget/embed
   - cp /usr/bin/minget pkg/minget/embed/minget
-  - GOPROXY=$(cat /run/secrets/GOPROXY) go mod download
+  - GOPROXY="$(cat /run/secrets/GOPROXY)" GOSUMDB="$(cat /run/secrets/GOSUMDB)" go mod download
   - export RPP_SIGN_CHECK={{ $rppSignCheck }}
   - export D8_VERSION={{ $context.CI_COMMIT_TAG }}
   - export DEFAULT_KUBERNETES_VERSION={{ $context.DEFAULT_KUBERNETES_VERSION }}

@@ -67,6 +67,8 @@ mount:
 secrets:
 - id: GOPROXY
   env: GOPROXY
+- id: GOSUMDB
+  env: GOSUMDB
 - id: DECKHOUSE_PRIVATE_REPO
   value: {{ .DECKHOUSE_PRIVATE_REPO }}
 - id: CI_JOB_TOKEN
@@ -75,7 +77,7 @@ shell:
   beforeInstall:
     - pm install git make coreutils findutils file jq pkgconf gnu-glibc-devel btrfs-progs-devel task
   install:
-    - export GOPROXY=$(cat /run/secrets/GOPROXY)
+    - export GOPROXY="$(cat /run/secrets/GOPROXY)" GOSUMDB="$(cat /run/secrets/GOSUMDB)"
     - export PRIVATE_REPO=$(cat /run/secrets/DECKHOUSE_PRIVATE_REPO)
     - export CI_JOB_TOKEN=$(cat /run/secrets/CI_JOB_TOKEN)
     - export GOPRIVATE="flant.internal"

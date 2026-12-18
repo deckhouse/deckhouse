@@ -38,6 +38,8 @@ mount:
 secrets:
 - id: GOPROXY
   env: GOPROXY
+- id: GOSUMDB
+  env: GOSUMDB
 - id: DECKHOUSE_PRIVATE_REPO
   value: {{ .DECKHOUSE_PRIVATE_REPO }}
 {{ include "secret for private go modules" . }}
@@ -80,7 +82,7 @@ shell:
       export CI_COMMIT_TAG
     fi
   - cd /deckhouse
-  - export GOPROXY=$(cat /run/secrets/GOPROXY)
+  - export GOPROXY="$(cat /run/secrets/GOPROXY)" GOSUMDB="$(cat /run/secrets/GOSUMDB)"
   # Generate hooks imports for particular edition
   - go generate ./tools/register.go
   # Go modules depend on `register-go-hooks.go` file, hence we cannot split downloading dependencies and building
@@ -125,12 +127,14 @@ mount:
 secrets:
 - id: GOPROXY
   env: GOPROXY
+- id: GOSUMDB
+  env: GOSUMDB
 {{ include "secret for private go modules" . }}
 shell:
   install:
   {{- include "auth for private go modules" . | nindent 2 }}
   - cd /deckhouse
-  - GOPROXY=$(cat /run/secrets/GOPROXY) go mod download
+  - GOPROXY="$(cat /run/secrets/GOPROXY)" GOSUMDB="$(cat /run/secrets/GOSUMDB)" go mod download
   - chmod -R a+rwX /deckhouse /fuzz/gomod
 imageSpec:
   config:

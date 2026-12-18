@@ -17,10 +17,12 @@ git:
 secrets:
   - id: GOPROXY
     env: GOPROXY
+  - id: GOSUMDB
+    env: GOSUMDB
 shell:
   install:
     - cd /src/go_lib/registry
-    - GOPROXY=$(cat /run/secrets/GOPROXY) go mod download
+    - GOPROXY="$(cat /run/secrets/GOPROXY)" GOSUMDB="$(cat /run/secrets/GOSUMDB)" go mod download
     - rm -rf test/e2e tests/e2e tests/ginkgo
     - chmod -R a+rwX /src /fuzz/gomod
 imageSpec:

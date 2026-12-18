@@ -38,12 +38,14 @@ import:
 secrets:
 - id: GOPROXY
   env: GOPROXY
+- id: GOSUMDB
+  env: GOSUMDB
 shell:
   beforeInstall:
   - pm install git binutils
   setup:
   - cd /src/kiali/
-  - export GOPROXY=$(cat /run/secrets/GOPROXY) GOOS=linux GOARCH=amd64 CGO_ENABLED=0
+  - export GOPROXY="$(cat /run/secrets/GOPROXY)" GOSUMDB="$(cat /run/secrets/GOSUMDB)" GOOS=linux GOARCH=amd64 CGO_ENABLED=0
   - echo {{ $kialiVersion }} > version
   - export LDFLAGS='-extldflags -static -s -w -X main.version=${kialiVersion}'
   - go mod download

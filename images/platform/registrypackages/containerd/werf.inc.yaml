@@ -59,13 +59,15 @@ mount:
 secrets:
 - id: GOPROXY
   env: GOPROXY
+- id: GOSUMDB
+  env: GOSUMDB
 shell:
   beforeInstall:
   - pm install libseccomp-static git pkgconf
   - mkdir -p /out
   install:
   - cd /src
-  - GOPROXY=$(cat /run/secrets/GOPROXY) go mod vendor
+  - GOPROXY="$(cat /run/secrets/GOPROXY)" GOSUMDB="$(cat /run/secrets/GOSUMDB)" go mod vendor
   - git config --global user.email "builder@deckhouse.io"
   - |
   {{- $buildContext := deepCopy $ -}}
@@ -173,6 +175,8 @@ mount:
 secrets:
 - id: GOPROXY
   env: GOPROXY
+- id: GOSUMDB
+  env: GOSUMDB
 {{- if $is_v2 }}
 {{ include "secret for private go modules" $ }}
 {{- end }}
@@ -186,7 +190,7 @@ shell:
   {{- end }}
   - cd /src/containerd
   - git config --global user.email "builder@deckhouse.io"
-  - GOPROXY=$(cat /run/secrets/GOPROXY) go mod vendor
+  - GOPROXY="$(cat /run/secrets/GOPROXY)" GOSUMDB="$(cat /run/secrets/GOSUMDB)" go mod vendor
   {{- if $is_cse }}
   - GOOS=linux GOARCH=amd64 make STATIC=1 INTEGRITY_IMAGE_SIGN_CHECK="false" INTEGRITY_DEV_MAPPER_CHECK="false" INTEGRITY_PERIODICAL_CHECK="false" INTEGRITY_STOP_CONTAINER_IF_FAIL="false" bin/containerd
   - mv bin/containerd /out/.containerd_fallback
@@ -235,9 +239,11 @@ import:
 secrets:
 - id: GOPROXY
   env: GOPROXY
+- id: GOSUMDB
+  env: GOSUMDB
 shell:
   install:
-  - export GOPROXY=$(cat /run/secrets/GOPROXY)
+  - export GOPROXY="$(cat /run/secrets/GOPROXY)" GOSUMDB="$(cat /run/secrets/GOSUMDB)"
   - export GOOS=linux GOARCH=amd64 CGO_ENABLED=1
   - cd /src
   - go mod download

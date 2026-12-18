@@ -1,10 +1,13 @@
 export WERF_PLATFORM=linux/amd64
 
-# The Go images take GOPROXY as a werf secret from the environment, and werf
-# fails when the variable is not set. A pipeline sets it; by hand the public
-# proxy is the default.
+# The Go images take GOPROXY and GOSUMDB as werf secrets from the environment,
+# and werf fails when either variable is not set. A pipeline sets them; by hand
+# the public Go proxy and checksum database are the defaults.
 ifeq ($(strip $(GOPROXY)),)
 export GOPROXY := https://proxy.golang.org/
+endif
+ifeq ($(strip $(GOSUMDB)),)
+export GOSUMDB := sum.golang.org
 endif
 
 .DEFAULT_GOAL := help

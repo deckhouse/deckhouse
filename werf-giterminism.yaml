@@ -35,6 +35,7 @@ config:
       - WERF_VAULT_AUTH_JWT
       - WERF_SIGN_KEY
       - GOPROXY
+      - GOSUMDB
     allowValueIds:
       - SOURCE_REPO
       - CLOUD_PROVIDERS_SOURCE_REPO

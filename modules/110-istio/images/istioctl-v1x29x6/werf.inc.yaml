@@ -23,6 +23,8 @@ import:
 secrets:
 - id: GOPROXY
   env: GOPROXY
+- id: GOSUMDB
+  env: GOSUMDB
 shell:
   beforeInstall:
   - pm install git binutils
@@ -45,7 +47,7 @@ shell:
     EOF
   - export GOOS=linux GOARCH=amd64
   - export LDFLAGS='-extldflags -static -s -w'
-  - GOPROXY=$(cat /run/secrets/GOPROXY) go mod download
+  - GOPROXY="$(cat /run/secrets/GOPROXY)" GOSUMDB="$(cat /run/secrets/GOSUMDB)" go mod download
   - common/scripts/gobuild.sh /src/istio/out/ -tags=disable_pgv /src/istio/istioctl/cmd/istioctl/
   - strip /src/istio/out/istioctl
   - chmod 0700 /src/istio/out/istioctl

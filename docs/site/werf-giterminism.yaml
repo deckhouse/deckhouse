@@ -11,3 +11,4 @@ config:
     allowEnvVariables:
     - CI_JOB_TOKEN
     - GOPROXY
+    - GOSUMDB
