@@ -17,18 +17,25 @@ package v1
 type DynamixCloudProviderDiscoveryData struct {
 	APIVersion      string                 `json:"apiVersion,omitempty"`
 	Kind            string                 `json:"kind,omitempty"`
+	Zones           []string               `json:"zones,omitempty"`
 	StoragePolicies []DynamixStoragePolicy `json:"storagePolicies,omitempty"`
 }
 
 // DynamixStoragePolicy is a storage policy available to the account the cluster
-// runs under. Deckhouse creates one StorageClass per policy; the platform picks
-// the actual storage endpoint and pool inside the policy on its own.
+// runs under. StorageEndpoints lists the endpoints and pools the policy allows.
+// A StorageClass that selects only the policy leaves placement to the platform.
 //
 // The cloud-data-discoverer publishes only policies in the ENABLED state, so
 // there is no isEnabled flag here. There is no isDefault flag either: the
 // default StorageClass is the user's choice (storageClass.default), not the
 // cloud's.
 type DynamixStoragePolicy struct {
-	Name      string `json:"name"`
-	LimitIOPS uint64 `json:"limitIOPS"`
+	Name             string                   `json:"name"`
+	LimitIOPS        uint64                   `json:"limitIOPS"`
+	StorageEndpoints []DynamixStorageEndpoint `json:"storageEndpoints,omitempty"`
+}
+
+type DynamixStorageEndpoint struct {
+	Name  string   `json:"name"`
+	Pools []string `json:"pools,omitempty"`
 }
