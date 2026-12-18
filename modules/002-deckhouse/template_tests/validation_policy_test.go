@@ -916,10 +916,55 @@ func celValue(o any) ref.Val {
 	return types.DefaultTypeAdapter.NativeToValue(o)
 }
 
+type policyExpression struct {
+	Name              string `yaml:"name"`
+	Key               string `yaml:"key"`
+	Expression        string `yaml:"expression"`
+	Message           string `yaml:"message"`
+	MessageExpression string `yaml:"messageExpression"`
+	ValueExpression   string `yaml:"valueExpression"`
+}
+
+type policyDocument struct {
+	Kind string `yaml:"kind"`
+	Spec struct {
+		MatchConditions  []policyExpression `yaml:"matchConditions"`
+		Validations      []policyExpression `yaml:"validations"`
+		AuditAnnotations []policyExpression `yaml:"auditAnnotations"`
+	} `yaml:"spec"`
+}
+
 // loadPolicy compiles the ValidatingAdmissionPolicy that owns the given match
-// condition out of a chart template. The policy is looked up by condition name
+// condition out of a chart template. The policy is looked up by its content
 // because its metadata.name comes from a Helm variable.
 func loadPolicy(t *testing.T, path, matchConditionName string) admissionPolicy {
+	t.Helper()
+	return loadPolicyWhere(t, path, "the "+matchConditionName+" match condition", func(doc policyDocument) bool {
+		for _, condition := range doc.Spec.MatchConditions {
+			if condition.Name == matchConditionName {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// loadPrefixPolicy compiles the policy whose validation guards names starting with
+// the given prefix, for the prefix policies that share all their match conditions.
+func loadPrefixPolicy(t *testing.T, path, prefix string) admissionPolicy {
+	t.Helper()
+	check := `startsWith("` + prefix + `")`
+	return loadPolicyWhere(t, path, "a validation checking "+check, func(doc policyDocument) bool {
+		for _, validation := range doc.Spec.Validations {
+			if strings.Contains(validation.Expression, check) {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func loadPolicyWhere(t *testing.T, path, description string, matches func(policyDocument) bool) admissionPolicy {
 	t.Helper()
 
 	content, err := os.ReadFile("../" + path)
@@ -927,38 +972,14 @@ func loadPolicy(t *testing.T, path, matchConditionName string) admissionPolicy {
 		t.Fatalf("reading %s: %v", path, err)
 	}
 
-	type expression struct {
-		Name              string `yaml:"name"`
-		Key               string `yaml:"key"`
-		Expression        string `yaml:"expression"`
-		Message           string `yaml:"message"`
-		MessageExpression string `yaml:"messageExpression"`
-		ValueExpression   string `yaml:"valueExpression"`
-	}
-	type document struct {
-		Kind string `yaml:"kind"`
-		Spec struct {
-			MatchConditions  []expression `yaml:"matchConditions"`
-			Validations      []expression `yaml:"validations"`
-			AuditAnnotations []expression `yaml:"auditAnnotations"`
-		} `yaml:"spec"`
-	}
-
 	template := helmComment.ReplaceAllString(string(content), "")
 	decoder := yaml.NewDecoder(strings.NewReader(withoutHelmActions(template)))
 	for {
-		var doc document
+		var doc policyDocument
 		if err := decoder.Decode(&doc); err != nil {
-			t.Fatalf("no ValidatingAdmissionPolicy with the %s match condition in %s (%v)", matchConditionName, path, err)
+			t.Fatalf("no ValidatingAdmissionPolicy with %s in %s (%v)", description, path, err)
 		}
-		if doc.Kind != "ValidatingAdmissionPolicy" {
-			continue
-		}
-		found := false
-		for _, condition := range doc.Spec.MatchConditions {
-			found = found || condition.Name == matchConditionName
-		}
-		if !found {
+		if doc.Kind != "ValidatingAdmissionPolicy" || !matches(doc) {
 			continue
 		}
 
