@@ -56,7 +56,7 @@ shell:
       {{- $buildContext := deepCopy $ -}}
       {{- $_ := set $buildContext "SvaceBuildOptions" "--enable-ptrace-all" -}}
       {{- /* The edition werf builds is written into the binary: in CE a project has only its main namespace (internal/edition). */ -}}
-      {{- $_ := set $buildContext "BuildCommand" (printf "go build -ldflags '-s -w -X controller/internal/edition.built=%s' -o multitenancy-manager ./cmd/main.go" $.Env) -}}
+      {{- $_ := set $buildContext "BuildCommand" (printf "go build -ldflags '-s -w -X controller/internal/edition.built=%s' -o multitenancy-manager ./cmd" $.Env) -}}
       {{- include "image-build.build" $buildContext | indent 6 }}
     - chown 64535:64535 multitenancy-manager
     - chmod 0700 multitenancy-manager

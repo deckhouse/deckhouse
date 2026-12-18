@@ -18,6 +18,7 @@ package template_tests
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/google/cel-go/cel"
 	. "github.com/onsi/ginkgo"
@@ -26,14 +27,16 @@ import (
 	. "github.com/deckhouse/deckhouse/testing/helm"
 )
 
-// grantWebhookJSON is the webhook the hooks used to create through the API, field for field, so the
-// first render after the upgrade adopts the live configurations without changing what they do.
+// Defaulting only runs on CREATE. Validation still covers CREATE and UPDATE.
 func grantWebhookJSON(name, path, rules string) string {
+	if path == "/defaults" {
+		rules = strings.ReplaceAll(rules, `["CREATE", "UPDATE"]`, `["CREATE"]`)
+	}
 	return fmt.Sprintf(`{
   "name": %q,
   "clientConfig": {
     "caBundle": "dGVzdC1jYQ==",
-    "service": {"name": "multitenancy-manager", "namespace": "d8-multitenancy-manager", "port": 9443, "path": %q}
+    "service": {"name": "multitenancy-manager-grant-admission", "namespace": "d8-multitenancy-manager", "port": 9443, "path": %q}
   },
   "namespaceSelector": {"matchLabels": {"heritage": "multitenancy-manager"}},
   "matchConditions": [
@@ -98,8 +101,11 @@ var _ = Describe("Module :: multitenancy-manager :: helm template :: grant webho
 	BeforeEach(func() {
 		f.ValuesSet("global.modulesImages", GetModulesImages())
 		f.ValuesSetFromYaml("global.discovery.d8SpecificNodeCountByRole", `{}`)
-		f.ValuesSetFromYaml("multitenancyManager.internal.admissionWebhookCert", `{"ca": "test-ca", "crt": "test", "key": "test"}`)
+		f.ValuesSetFromYaml("multitenancyManager.internal.admissionWebhookCert", `{"ca": "old-ca", "crt": "test", "key": "test"}`)
+		f.ValuesSetFromYaml("multitenancyManager.internal.grantAdmissionCert", `{"ca": "test-ca", "crt": "test", "key": "test"}`)
 		f.ValuesSetFromYaml("multitenancyManager.internal.quotaLedgerCert", `{"ca": "test-ca", "crt": "test", "key": "test"}`)
+		f.ValuesSet("multitenancyManager.internal.grantRoleUID", "role-uid")
+		f.ValuesSet("multitenancyManager.internal.grantNamespaceUID", "ns-uid")
 		f.ApplyOpenAPIDefaults()
 	})
 
@@ -117,7 +123,7 @@ var _ = Describe("Module :: multitenancy-manager :: helm template :: grant webho
 			f.HelmRender()
 		})
 
-		It("renders the defaulting webhook as the hook created it", func() {
+		It("renders the defaulting webhook on the grant admission Service", func() {
 			Expect(f.RenderError).ShouldNot(HaveOccurred())
 			wh := f.KubernetesGlobalResource("MutatingWebhookConfiguration", defaultingName)
 			Expect(wh.Exists()).To(BeTrue())
@@ -127,7 +133,7 @@ var _ = Describe("Module :: multitenancy-manager :: helm template :: grant webho
 			)))
 		})
 
-		It("renders the validating webhook as the hook created it", func() {
+		It("renders the validating webhook on the grant admission Service", func() {
 			Expect(f.RenderError).ShouldNot(HaveOccurred())
 			wh := f.KubernetesGlobalResource("ValidatingWebhookConfiguration", validatorName)
 			Expect(wh.Exists()).To(BeTrue())
@@ -135,6 +141,22 @@ var _ = Describe("Module :: multitenancy-manager :: helm template :: grant webho
 			Expect(wh.Field("webhooks.0").String()).To(MatchJSON(grantWebhookJSON(
 				validatorName+".multitenancy.deckhouse.io", "/is-granted", rules,
 			)))
+		})
+
+		It("routes only to grant replicas with a separate serving certificate", func() {
+			const name = "multitenancy-manager-grant-admission"
+			const ns = "d8-multitenancy-manager"
+			Expect(f.RenderError).NotTo(HaveOccurred())
+			deployment := f.KubernetesResource("Deployment", ns, name)
+			Expect(deployment.Field("spec.replicas").Int()).To(Equal(int64(2)))
+			Expect(deployment.Field("spec.template.metadata.labels.app").String()).To(Equal(name))
+			Expect(deployment.Field("spec.template.spec.containers.0.args.0").String()).To(Equal("grant-admission"))
+			Expect(deployment.Field("spec.template.spec.volumes.0.projected.sources.0.secret.optional").Bool()).To(BeTrue())
+			Expect(deployment.Field("spec.template.spec.volumes.1.secret.optional").Exists()).To(BeFalse())
+			Expect(deployment.Field("spec.template.spec.volumes.1.secret.secretName").String()).To(Equal("grant-admission-certs"))
+			Expect(f.KubernetesResource("Secret", ns, "grant-admission-certs").Field("data.ca\\.crt").String()).To(Equal("dGVzdC1jYQ=="))
+			Expect(f.KubernetesResource("Service", ns, name).Field("spec.selector.app").String()).To(Equal(name))
+			Expect(f.KubernetesResource("Service", ns, "multitenancy-manager").Field("spec.selector.app").String()).To(Equal("multitenancy-manager"))
 		})
 
 		It("makes both part of the module release, applied once the backend is ready", func() {
@@ -146,9 +168,10 @@ var _ = Describe("Module :: multitenancy-manager :: helm template :: grant webho
 				Expect(obj.Field("metadata.labels.heritage").String()).To(Equal("deckhouse"), wh.name)
 				Expect(obj.Field("metadata.labels.module").String()).To(Equal("multitenancy-manager"), wh.name)
 				Expect(obj.Field(`metadata.annotations.werf\.io/deploy-dependency-deployment`).String()).To(
-					Equal("state=ready,kind=Deployment,name=multitenancy-manager,namespace=d8-multitenancy-manager"), wh.name)
+					Equal("state=ready,kind=Deployment,name=multitenancy-manager-grant-admission,namespace=d8-multitenancy-manager"), wh.name)
+				Expect(obj.Field(`metadata.annotations.werf\.io/deploy-dependency-read-role`).String()).To(ContainSubstring("kind=ClusterRole,"))
 				Expect(obj.Field(`metadata.annotations.werf\.io/deploy-dependency-service`).String()).To(
-					Equal("state=present,kind=Service,name=multitenancy-manager,namespace=d8-multitenancy-manager"), wh.name)
+					Equal("state=present,kind=Service,name=multitenancy-manager-grant-admission,namespace=d8-multitenancy-manager"), wh.name)
 			}
 		})
 	})
@@ -216,6 +239,21 @@ var _ = Describe("Module :: multitenancy-manager :: helm template :: grant webho
 		})
 	})
 
+	It("skips only known non-LoadBalancer types of guarded core Services", func() {
+		f.ValuesSetFromYaml("multitenancyManager.internal.grantWebhookRules", `[{"apiGroup":"","resource":"services","loadBalancerOnly":true}]`)
+		f.HelmRender()
+		Expect(f.RenderError).NotTo(HaveOccurred())
+		for kind, name := range map[string]string{"MutatingWebhookConfiguration": defaultingName, "ValidatingWebhookConfiguration": validatorName} {
+			expr := f.KubernetesGlobalResource(kind, name).Field("webhooks.0.matchConditions.6.expression").String()
+			Expect(matchesObject(expr, "", "services", map[string]any{"spec": map[string]any{}})).To(BeFalse())
+			for typ, matches := range map[string]bool{"ClusterIP": false, "NodePort": false, "ExternalName": false, "LoadBalancer": true, "Unknown": true} {
+				obj := map[string]any{"spec": map[string]any{"type": typ}}
+				Expect(matchesObject(expr, "", "services", obj)).To(Equal(matches), typ)
+				Expect(matchesObject(expr, "other.io", "services", obj)).To(BeTrue())
+			}
+		}
+	})
+
 	Context("without grantable resources", func() {
 		BeforeEach(func() {
 			f.HelmRender()
@@ -234,9 +272,127 @@ var _ = Describe("Module :: multitenancy-manager :: helm template :: grant webho
 		})
 	})
 
+	It("protects the grant replicas and scrapes only their authenticated metrics endpoint", func() {
+		const name = "multitenancy-manager-grant-admission"
+		const ns = "d8-multitenancy-manager"
+		f.ValuesSetFromYaml("global.enabledModules", `["operator-prometheus","control-plane-manager"]`)
+		f.ValuesSetFromYaml("multitenancyManager.internal.grantAdmissionResources", `[{"apiGroup":"example.org","resource":"people"}]`)
+		f.HelmRender()
+		Expect(f.RenderError).NotTo(HaveOccurred())
+		pdb := f.KubernetesResource("PodDisruptionBudget", ns, name)
+		Expect(pdb.Field("spec.selector.matchLabels.app").String()).To(Equal(name))
+		Expect(pdb.Field("spec.minAvailable").Int()).To(Equal(int64(1)))
+		dep := f.KubernetesResource("Deployment", ns, name)
+		Expect(dep.Field("spec.template.spec.serviceAccountName").String()).To(Equal(name))
+		Expect(dep.Field("spec.template.spec.containers.1.name").String()).To(Equal("kube-rbac-proxy"))
+		config := dep.Field("spec.template.spec.containers.1.env.1.value").String()
+		Expect(config).To(ContainSubstring("name: " + name))
+		Expect(config).NotTo(ContainSubstring("quota-ledger"))
+		monitor := f.KubernetesResource("PodMonitor", "d8-monitoring", name)
+		Expect(monitor.Field("spec.selector.matchLabels.app").String()).To(Equal(name))
+		Expect(monitor.Field("spec.podMetricsEndpoints").Array()).To(HaveLen(1))
+		Expect(monitor.Field("spec.podMetricsEndpoints.0.port").String()).To(Equal("https-metrics"))
+		Expect(f.KubernetesResource("PodMonitor", "d8-monitoring", "multitenancy-manager").Field("spec.podMetricsEndpoints").Array()).To(HaveLen(2))
+		Expect(f.KubernetesResource("Role", ns, "access-to-multitenancy-manager-metrics").Field("rules.0.resourceNames").String()).To(ContainSubstring(name))
+		const role = "d8:multitenancy-manager:grant-admission"
+		for suffix, target := range map[string]string{"": role, "-proxy": "d8:rbac-proxy"} {
+			binding := f.KubernetesGlobalResource("ClusterRoleBinding", role+suffix)
+			Expect(binding.Field("subjects.0.name").String()).To(Equal(name))
+			Expect(binding.Field("roleRef.name").String()).To(Equal(target))
+		}
+		rules := f.KubernetesGlobalResource("ClusterRole", role).Field("rules").Array()
+		Expect(rules).To(HaveLen(9))
+		Expect(rules[4].String()).To(MatchJSON(`{"apiGroups":["example.org"],"resources":["people"],"verbs":["get","list","watch"]}`))
+	})
+
+	for _, tc := range []struct {
+		title        string
+		ha           bool
+		minAvailable string
+	}{{"in HA mode", true, "1"}, {"on a single unmanaged master", false, "0"}} {
+		It("keeps the existing disruption policy "+tc.title, func() {
+			f.ValuesSetFromYaml("global.enabledModules", `[]`)
+			f.ValuesSet("multitenancyManager.highAvailability", tc.ha)
+			f.HelmRender()
+			Expect(f.RenderError).NotTo(HaveOccurred())
+			for _, name := range []string{"multitenancy-manager", "multitenancy-manager-grant-admission"} {
+				Expect(f.KubernetesResource("PodDisruptionBudget", "d8-multitenancy-manager", name).Field("spec.minAvailable").String()).To(Equal(tc.minAvailable))
+			}
+		})
+	}
+
+	It("publishes both trust roots before changing serving certificates", func() {
+		f.ValuesSet("multitenancyManager.internal.grantAdmissionCABundle", "old+new")
+		f.ValuesSetFromYaml("global.enabledModules", `["vertical-pod-autoscaler"]`)
+		f.HelmRender()
+		Expect(f.RenderError).NotTo(HaveOccurred())
+		for kind, name := range map[string]string{"MutatingWebhookConfiguration": defaultingName, "ValidatingWebhookConfiguration": validatorName} {
+			obj := f.KubernetesGlobalResource(kind, name)
+			Expect(obj.Field("webhooks.0.clientConfig.caBundle").String()).To(Equal("b2xkK25ldw=="))
+			Expect(obj.Field(`metadata.annotations.werf\.io/deploy-dependency-deployment`).Exists()).To(BeFalse())
+		}
+		const ns = "d8-multitenancy-manager"
+		const app = "multitenancy-manager-grant-admission"
+		secret := f.KubernetesResource("Secret", ns, "grant-admission-certs")
+		Expect(secret.Field("metadata.annotations").String()).To(ContainSubstring(validatorName))
+		Expect(secret.Field("metadata.annotations").String()).To(ContainSubstring(defaultingName))
+		dep := f.KubernetesResource("Deployment", ns, app)
+		Expect(dep.Field("spec.template.spec.containers.0.lifecycle.preStop.sleep.seconds").Int()).To(Equal(int64(10)))
+		Expect(f.KubernetesResource("VerticalPodAutoscaler", ns, app).Field("spec.targetRef.name").String()).To(Equal(app))
+	})
+
+	It("boots through the controller before the grant role has a UID", func() {
+		f.ValuesSet("multitenancyManager.internal.grantRoleUID", "")
+		f.HelmRender()
+		Expect(f.RenderError).NotTo(HaveOccurred())
+		role := f.KubernetesGlobalResource("ClusterRole", "d8:multitenancy-manager:grant-admission")
+		Expect(role.Exists()).To(BeTrue())
+		Expect(role.Field("metadata.annotations").String()).NotTo(ContainSubstring("keep"))
+		Expect(f.KubernetesResource("Deployment", "d8-multitenancy-manager", "multitenancy-manager-grant-admission").Exists()).To(BeFalse())
+		for kind, name := range map[string]string{"MutatingWebhookConfiguration": defaultingName, "ValidatingWebhookConfiguration": validatorName} {
+			wh := f.KubernetesGlobalResource(kind, name)
+			Expect(wh.Field("webhooks.0.clientConfig.service.name").String()).To(Equal("multitenancy-manager"))
+			Expect(wh.Field("webhooks.0.failurePolicy").String()).To(Equal("Fail"))
+		}
+	})
+
+	It("retains the serving chain during old chart pruning and collects it with the role", func() {
+		f.HelmRender()
+		Expect(f.RenderError).NotTo(HaveOccurred())
+		const role = "d8:multitenancy-manager:grant-admission"
+		const app = "multitenancy-manager-grant-admission"
+		const ns = "d8-multitenancy-manager"
+		const keep = `metadata.annotations.helm\.sh/resource-policy`
+		r := f.KubernetesGlobalResource("ClusterRole", role)
+		Expect(r.Field(keep).String()).To(Equal("keep"))
+		Expect(r.Field("metadata.ownerReferences.0.uid").String()).To(Equal("ns-uid"))
+		for kind, name := range map[string]string{"Service": app, "Deployment": app, "Secret": "grant-admission-certs", "ServiceAccount": app} {
+			obj := f.KubernetesResource(kind, ns, name)
+			Expect(obj.Field(keep).String()).To(Equal("keep"), kind)
+			Expect(obj.Field("metadata.ownerReferences.0.uid").String()).To(Equal("role-uid"), kind)
+		}
+		binding := f.KubernetesGlobalResource("ClusterRoleBinding", role)
+		Expect(binding.Field(keep).String()).To(Equal("keep"))
+		Expect(binding.Field("metadata.ownerReferences.0.uid").String()).To(Equal("role-uid"))
+		Expect(f.KubernetesGlobalResource("ClusterRoleBinding", role+"-proxy").Field(keep).Exists()).To(BeFalse())
+	})
+
+	It("preserves enforcement until the grant certificate is ready", func() {
+		f.ValuesSetFromYaml("multitenancyManager.internal.grantAdmissionCert", `{}`)
+		f.HelmRender()
+		Expect(f.RenderError).ShouldNot(HaveOccurred())
+		for _, wh := range []struct{ kind, name string }{{"ValidatingWebhookConfiguration", validatorName}, {"MutatingWebhookConfiguration", defaultingName}} {
+			obj := f.KubernetesGlobalResource(wh.kind, wh.name)
+			Expect(obj.Field("webhooks.0.clientConfig.service.name").String()).To(Equal("multitenancy-manager"))
+			Expect(obj.Field("webhooks.0.clientConfig.caBundle").String()).To(Equal("b2xkLWNh"))
+			Expect(obj.Field("webhooks.0.failurePolicy").String()).To(Equal("Fail"))
+		}
+	})
+
 	Context("before the webhook certificate is issued", func() {
 		BeforeEach(func() {
 			f.ValuesSet("multitenancyManager.internal.admissionWebhookCert.ca", "")
+			f.ValuesSet("multitenancyManager.internal.grantAdmissionCert.ca", "")
 			f.HelmRender()
 		})
 

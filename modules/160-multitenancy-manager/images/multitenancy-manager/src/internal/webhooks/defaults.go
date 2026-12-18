@@ -45,11 +45,12 @@ var _ http.Handler = &DefaultsMutator{}
 // granted name into a referenced field, per the reference path's defaulting mode (FillEmpty/Coerce).
 type DefaultsMutator struct {
 	// ProjectReader verifies the live owner of project-specific grants.
-	ProjectReader client.Reader
-	log           logr.Logger
-	cl            client.Reader
-	mapper        meta.RESTMapper
-	factory       jsonpath.Factory
+	ProjectReader    client.Reader
+	TransitionReview TransitionReviewer
+	log              logr.Logger
+	cl               client.Reader
+	mapper           meta.RESTMapper
+	factory          jsonpath.Factory
 }
 
 // NewDefaultsMutator builds the /defaults mutating webhook. cl must never wait for an informer sync,
@@ -78,6 +79,9 @@ func (m *DefaultsMutator) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	resp, err := m.decide(ctx, req)
+	if k8serrors.IsForbidden(err) && m.TransitionReview != nil {
+		resp, err = m.TransitionReview(ctx, "/defaults", review)
+	}
 	if err != nil {
 		m.log.Error(err, "defaults decision failed")
 		http.Error(w, "defaults decision failed", http.StatusInternalServerError)

@@ -30,6 +30,7 @@ import (
 	"go.uber.org/zap/zapcore"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
+	authenticationv1 "k8s.io/api/authentication/v1"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -116,7 +117,7 @@ var (
 const (
 	controllerName = "multitenancy-manager"
 
-	// Leader election is always on: even a single-replica Deployment has two pods during a rolling
+	// Controllers always use leader election: even a single-replica Deployment has two pods during a rolling
 	// update, and two writers of the same Helm releases would each upgrade them (the 2026-09-14
 	// rollout left every project on the changed template with an extra, identical revision). The
 	// webhooks keep serving on every replica; only the controllers wait for the lease.
@@ -152,6 +153,8 @@ const (
 	defaultLogLevel = "info"
 )
 
+const grantAdmissionMode = "grant-admission"
+
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == quotaLedgerMode {
 		runQuotaLedger()
@@ -186,9 +189,35 @@ func main() {
 	grantModelWatch := grantwebhooks.NewModelWatch()
 
 	// initialize runtime manager
-	runtimeManager, err := setupRuntimeManager(logger, grantModelWatch.WatchError)
+	grantsOnly := len(os.Args) > 1 && os.Args[1] == grantAdmissionMode
+	runtimeManager, err := setupRuntimeManager(logger, grantModelWatch.WatchError, grantsOnly)
 	if err != nil {
 		fatal(logger, err, "set up runtime manager")
+	}
+
+	discoveryClient, err := discovery.NewDiscoveryClientForConfigAndClient(runtimeManager.GetConfig(), runtimeManager.GetHTTPClient())
+	if err != nil {
+		fatal(logger, err, "create discovery client")
+	}
+	jsonpathFactory := jsonpath.NewWithCache()
+	// During an upgrade or rollback the previous Service can still receive grant requests.
+	// Keep both handlers on the controller, but never start controllers in the dedicated replicas.
+	if grantsOnly {
+		grantsMapper, objects, err := registerGrantAdmission(logger, runtimeManager, grantModelWatch, discoveryClient, jsonpathFactory, grantsOnly)
+		if err != nil {
+			fatal(logger, err, "register grant admission")
+		}
+		objects.OnNotServed(grantsMapper.Reset)
+		// Read live state so a stale informer can never trigger cleanup.
+		retirementClient, err := client.New(runtimeManager.GetConfig(), client.Options{Scheme: runtimeManager.GetScheme(), HTTPClient: runtimeManager.GetHTTPClient()})
+		if err != nil {
+			fatal(logger, err, "create grant retirement client")
+		}
+		go watchGrantRetirement(ctx, retirementClient, types.UID(os.Getenv("GRANT_ROLE_UID")), logger)
+		if err = runtimeManager.Start(ctx); err != nil {
+			fatal(logger, err, "start grant admission")
+		}
+		return
 	}
 
 	// Keep publishing the module's events via core/v1 when upgrading controller-runtime.
@@ -266,10 +295,6 @@ func main() {
 	// of the API server; the cache of the webhooks is invalidated when a resource is not found, so a CRD
 	// installed a moment ago is seen. The controller has a cache of its own, invalidated at most once in
 	// a few seconds: a quota with a key of a group not served yet misses on every reconcile.
-	discoveryClient, err := discovery.NewDiscoveryClientForConfigAndClient(runtimeManager.GetConfig(), runtimeManager.GetHTTPClient())
-	if err != nil {
-		fatal(logger, err, "create discovery client")
-	}
 	quotaKeys := &quota.APIDiscovery{Client: memory.NewMemCacheClient(discoveryClient)}
 	reconcileQuotaKeys := &quota.APIDiscovery{Client: memory.NewMemCacheClient(discoveryClient), InvalidateEvery: quota.ReconcileInvalidateEvery}
 	quotaConfig := &quota.ConfigReader{Reader: runtimeManager.GetAPIReader()}
@@ -289,31 +314,9 @@ func main() {
 	// register template webhook
 	templatewebhook.Register(runtimeManager, serviceAccount)
 
-	// register cluster resource grants: catalog reconciler, binding-status reconcilers and webhooks.
-	// They get their own REST mapper, reset every ResyncInterval and on a list 404 of a granted
-	// kind, so a removed or re-scoped CRD is noticed; the manager's mapper never forgets a mapping.
-	grantsMapper := restmapper.NewDeferredDiscoveryRESTMapper(memory.NewMemCacheClient(discoveryClient))
-	if err = runtimeManager.Add(&grantcontrollers.MapperReset{Mapper: grantsMapper, Interval: grantcontrollers.ResyncInterval}); err != nil {
-		fatal(logger, err, "add grants REST mapper reset")
-	}
-	jsonpathFactory := jsonpath.NewWithCache()
-	// The admission webhooks read the grant model (namespaces, projects, policies, references and
-	// definitions) from informers of the manager's cache registered here, on every replica, and the
-	// granted objects from the granted objects cache. Neither waits for a sync inside a request: a read
-	// of the manager's cache would start an informer lazily and block on its sync, which can exceed the
-	// webhook deadline and pile up into a queue lock. Until an informer has synced, and while its list or
-	// watch fails (grantModelWatch), the kind is read from the API server. The granted objects cache
-	// lists the definitions through it too.
-	grantModel, err := grantwebhooks.NewModelReader(context.Background(), runtimeManager.GetCache(), runtimeManager.GetAPIReader(), grantModelWatch)
+	grantsMapper, grantObjects, err := registerGrantAdmission(logger, runtimeManager, grantModelWatch, discoveryClient, jsonpathFactory, grantsOnly)
 	if err != nil {
-		fatal(logger, err, "register the grant model informers of the webhooks")
-	}
-	// The granted objects are read from informers of a cache of their own, on every replica: the
-	// catalogs of all project namespaces and the webhooks would otherwise each list the whole granted
-	// kind from the API server. Until an informer has synced, the reads go to the API server.
-	grantObjects, err := newGrantObjectsCache(runtimeManager, grantsMapper, grantModel)
-	if err != nil {
-		fatal(logger, err, "set up the granted objects cache")
+		fatal(logger, err, "register grant admission")
 	}
 	grantChanges := &grantcache.Trigger{Delay: grantChangesDelay, MinInterval: grantChangesMinInterval}
 	grantObjects.OnChange(grantChanges.Kick)
@@ -349,13 +352,6 @@ func main() {
 	if err = (&grantcontrollers.PolicyReconciler{Client: runtimeManager.GetClient(), Granted: grantObjects.Reader(runtimeManager.GetClient()), Mapper: grantsMapper}).SetupWithManager(runtimeManager); err != nil {
 		fatal(logger, err, "set up grant policy reconciler")
 	}
-	grantWebhookReader := grantObjects.Reader(grantModel)
-	grantValidator := grantwebhooks.NewIsGrantedValidator(logger, grantWebhookReader, grantsMapper, jsonpathFactory)
-	grantValidator.ProjectReader = runtimeManager.GetAPIReader()
-	grantValidator.InstallInto(runtimeManager.GetWebhookServer())
-	grantDefaults := grantwebhooks.NewDefaultsMutator(logger, grantWebhookReader, grantsMapper, jsonpathFactory)
-	grantDefaults.ProjectReader = runtimeManager.GetAPIReader()
-	grantDefaults.InstallInto(runtimeManager.GetWebhookServer())
 	grantwebhooks.NewProtectValidator(logger, serviceAccount).InstallInto(runtimeManager.GetWebhookServer())
 	// Reject a GrantableClusterResourceReference whose paths /is-granted cannot compile, whose
 	// defaulting path the /defaults mutator cannot write to, or whose fieldPaths scopes stray outside
@@ -428,6 +424,63 @@ const (
 	grantChangesDelay       = 5 * time.Second
 	grantChangesMinInterval = 30 * time.Second
 )
+
+// registerGrantAdmission installs the same handlers on both Services during migration.
+func registerGrantAdmission(
+	logger logr.Logger, runtimeManager ctrl.Manager, grantModelWatch *grantwebhooks.ModelWatch,
+	discoveryClient discovery.DiscoveryInterface, jsonpathFactory jsonpath.Factory, grantsOnly bool,
+) (*restmapper.DeferredDiscoveryRESTMapper, *grantcache.Cache, error) {
+	// register cluster resource grants: shared grant readers for admission and the catalog.
+	// They get their own REST mapper, reset every ResyncInterval and on a list 404 of a granted
+	// kind, so a removed or re-scoped CRD is noticed; the manager's mapper never forgets a mapping.
+	grantsMapper := restmapper.NewDeferredDiscoveryRESTMapper(memory.NewMemCacheClient(discoveryClient))
+	if err := runtimeManager.Add(&grantcontrollers.MapperReset{Mapper: grantsMapper, Interval: grantcontrollers.ResyncInterval}); err != nil {
+		return nil, nil, fmt.Errorf("add grants REST mapper reset: %w", err)
+	}
+	// The admission webhooks read the grant model (namespaces, projects, policies, references and
+	// definitions) from informers of the manager's cache registered here, on every replica, and the
+	// granted objects from the granted objects cache. Neither waits for a sync inside a request: a read
+	// of the manager's cache would start an informer lazily and block on its sync, which can exceed the
+	// webhook deadline and pile up into a queue lock. Until an informer has synced, and while its list or
+	// watch fails (grantModelWatch), the kind is read from the API server. The granted objects cache
+	// lists the definitions through it too.
+	grantModel, err := grantwebhooks.NewModelReader(context.Background(), runtimeManager.GetCache(), runtimeManager.GetAPIReader(), grantModelWatch)
+	if err != nil {
+		return nil, nil, fmt.Errorf("register the grant model informers of the webhooks: %w", err)
+	}
+	// The granted objects are read from informers of a cache of their own, on every replica: the
+	// catalogs of all project namespaces and the webhooks would otherwise each list the whole granted
+	// kind from the API server. Until an informer has synced, the reads go to the API server.
+	grantObjects, err := newGrantObjectsCache(runtimeManager, grantsMapper, grantModel)
+	if err != nil {
+		return nil, nil, fmt.Errorf("set up the granted objects cache: %w", err)
+	}
+	grantWebhookReader := grantObjects.Reader(grantModel)
+	grantValidator := grantwebhooks.NewIsGrantedValidator(logger, grantWebhookReader, grantsMapper, jsonpathFactory)
+	grantValidator.ProjectReader = runtimeManager.GetAPIReader()
+
+	grantDefaults := grantwebhooks.NewDefaultsMutator(logger, grantWebhookReader, grantsMapper, jsonpathFactory)
+	grantDefaults.ProjectReader = runtimeManager.GetAPIReader()
+	server := runtimeManager.GetWebhookServer()
+	if grantsOnly {
+		grantValidator.TransitionReview = grantwebhooks.ReviewDuringRBACChange
+		grantDefaults.TransitionReview = grantwebhooks.ReviewDuringRBACChange
+	} else {
+		// The controller may not yet have observed the registration in its own caches.
+		// Never route a transition request back to the dedicated Service.
+		live := runtimeManager.GetAPIReader()
+		check := grantwebhooks.NewIsGrantedValidator(logger, live, grantsMapper, jsonpathFactory)
+		check.ProjectReader = live
+		defaults := grantwebhooks.NewDefaultsMutator(logger, live, grantsMapper, jsonpathFactory)
+		defaults.ProjectReader = live
+		server.Register("/transition/is-granted", grantwebhooks.AuthenticatedTransition(runtimeManager.GetClient(), check))
+		server.Register("/transition/defaults", grantwebhooks.AuthenticatedTransition(runtimeManager.GetClient(), defaults))
+	}
+	grantValidator.InstallInto(server)
+	grantDefaults.InstallInto(server)
+
+	return grantsMapper, grantObjects, nil
+}
 
 // newGrantObjectsCache makes the cache of the granted objects (see grantcache) and adds it, with the
 // sweep of the informers no definition needs, to the manager. The objects keep everything but their
@@ -504,6 +557,7 @@ func newScheme() (*runtime.Scheme, error) {
 		corev1.AddToScheme,
 		appsv1.AddToScheme,
 		rbacv1.AddToScheme,
+		authenticationv1.AddToScheme,
 		authorizationv1.AddToScheme,
 		// the controller checks the webhook and the lease of the quota ledger
 		admissionregistrationv1.AddToScheme,
@@ -519,14 +573,15 @@ func newScheme() (*runtime.Scheme, error) {
 	return scheme, nil
 }
 
-func setupRuntimeManager(logger logr.Logger, watchError toolscache.WatchErrorHandlerWithContext) (ctrl.Manager, error) {
+func setupRuntimeManager(logger logr.Logger, watchError toolscache.WatchErrorHandlerWithContext, grantsOnly bool) (ctrl.Manager, error) {
 	scheme, err := newScheme()
 	if err != nil {
 		logger.Error(err, "failed to add scheme to runtime manager")
 		return nil, err
 	}
 
-	runtimeManager, err := ctrl.NewManager(ctrl.GetConfigOrDie(), newManagerOptions(scheme, watchError))
+	opts := newManagerOptions(scheme, watchError, grantsOnly)
+	runtimeManager, err := ctrl.NewManager(ctrl.GetConfigOrDie(), opts)
 	if err != nil {
 		logger.Error(err, "unable to create runtime manager")
 		return nil, err
@@ -549,11 +604,12 @@ func setupRuntimeManager(logger logr.Logger, watchError toolscache.WatchErrorHan
 // of any type: nothing reads them from the cache, and the Helm takeover, which does read them, reads
 // objects as unstructured, which the client takes from the API server. A type with a transform of
 // its own drops them there.
-func newManagerOptions(scheme *runtime.Scheme, watchError toolscache.WatchErrorHandlerWithContext) manager.Options {
+func newManagerOptions(scheme *runtime.Scheme, watchError toolscache.WatchErrorHandlerWithContext, grantsOnly bool) manager.Options {
 	return manager.Options{
 		// Only the Project controller opts into priorities. Keep the other controllers' FIFO queues.
-		Controller:                    config.Controller{UsePriorityQueue: ptr.To(false)},
-		LeaderElection:                true,
+		Controller: config.Controller{UsePriorityQueue: ptr.To(false)},
+		// Admission replicas must never acquire the controller lease.
+		LeaderElection:                !grantsOnly,
 		LeaderElectionID:              controllerName,
 		LeaderElectionNamespace:       helmNamespace,
 		LeaderElectionReleaseOnCancel: true,

@@ -61,7 +61,7 @@ func TestNewManagerOptions_StripsManagedFieldsByDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build the scheme: %v", err)
 	}
-	opts := newManagerOptions(scheme, nil)
+	opts := newManagerOptions(scheme, nil, false)
 
 	if opts.Cache.DefaultTransform == nil {
 		t.Fatal("Cache.DefaultTransform is nil, want a transform that drops managedFields")
@@ -168,7 +168,7 @@ func TestSetupLogging(t *testing.T) {
 }
 
 func TestManagerKeepsFIFOForControllersWithoutExplicitPriorities(t *testing.T) {
-	opts := newManagerOptions(nil, nil)
+	opts := newManagerOptions(nil, nil, false)
 	if opts.Controller.UsePriorityQueue == nil || *opts.Controller.UsePriorityQueue {
 		t.Fatal("controllers without explicit priorities must retain their FIFO queues")
 	}

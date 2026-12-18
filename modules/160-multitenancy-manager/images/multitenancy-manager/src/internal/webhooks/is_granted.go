@@ -70,11 +70,12 @@ var _ http.Handler = &IsGrantedValidator{}
 // object by availability (which cluster-scoped resources the project may reference).
 type IsGrantedValidator struct {
 	// ProjectReader verifies the live owner of project-specific grants.
-	ProjectReader client.Reader
-	log           logr.Logger
-	cl            client.Reader
-	mapper        meta.RESTMapper
-	factory       jsonpath.Factory
+	ProjectReader    client.Reader
+	TransitionReview TransitionReviewer
+	log              logr.Logger
+	cl               client.Reader
+	mapper           meta.RESTMapper
+	factory          jsonpath.Factory
 }
 
 // NewIsGrantedValidator builds the /is-granted validating webhook. cl must never wait for an informer
@@ -110,6 +111,9 @@ func (v *IsGrantedValidator) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	resp, err := v.decide(ctx, req, log)
+	if k8serrors.IsForbidden(err) && v.TransitionReview != nil {
+		resp, err = v.TransitionReview(ctx, "/is-granted", review)
+	}
 	if err != nil {
 		log.Error(err, "is-granted decision failed")
 		http.Error(w, "is-granted decision failed", http.StatusInternalServerError)

@@ -1,3 +1,4 @@
 dirs:
 - /certs
 - /quota-ledger-certs
+- /controller-ca

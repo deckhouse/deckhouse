@@ -1,0 +1,160 @@
+{{- $cert := .Values.multitenancyManager.internal.grantAdmissionCert | default dict }}
+{{- if and $cert.ca $cert.crt $cert.key .Values.multitenancyManager.internal.grantRoleUID .Values.multitenancyManager.internal.grantNamespaceUID }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: grant-admission-certs
+  {{- include "multitenancy_manager_grant_owner" . | nindent 2 }}
+  annotations:
+    helm.sh/resource-policy: keep
+  {{- if .Values.multitenancyManager.internal.grantAdmissionCABundle }}
+    werf.io/deploy-dependency-defaults: state=present,kind=MutatingWebhookConfiguration,name=cluster-objects-grants-defaulting
+    werf.io/deploy-dependency-validator: state=present,kind=ValidatingWebhookConfiguration,name=cluster-objects-grants-validator
+  {{- end }}
+  namespace: d8-multitenancy-manager
+  {{- include "helm_lib_module_labels" (list . (dict "app" "multitenancy-manager-grant-admission")) | nindent 2 }}
+type: kubernetes.io/tls
+data:
+  tls.crt: {{ .Values.multitenancyManager.internal.grantAdmissionCert.crt | default "" | b64enc | quote }}
+  tls.key: {{ .Values.multitenancyManager.internal.grantAdmissionCert.key | default "" | b64enc | quote }}
+  ca.crt: {{ .Values.multitenancyManager.internal.grantAdmissionCert.ca  | default "" | b64enc | quote }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  {{- include "multitenancy_manager_grant_owner" . | nindent 2 }}
+  annotations:
+    helm.sh/resource-policy: keep
+  name: multitenancy-manager-grant-admission
+  namespace: d8-multitenancy-manager
+  {{- include "helm_lib_module_labels" (list . (dict "app" "multitenancy-manager-grant-admission")) | nindent 2 }}
+spec:
+  selector:
+    app: multitenancy-manager-grant-admission
+  ports:
+    - name: webhook
+      port: 9443
+      targetPort: webhook
+{{- if (.Values.global.enabledModules | has "vertical-pod-autoscaler") }}
+---
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: multitenancy-manager-grant-admission
+  namespace: d8-{{ .Chart.Name }}
+  {{- include "helm_lib_module_labels" (list . (dict "app" "multitenancy-manager-grant-admission")) | nindent 2 }}
+spec:
+  targetRef:
+    apiVersion: "apps/v1"
+    kind: Deployment
+    name: multitenancy-manager-grant-admission
+  updatePolicy:
+    updateMode: "InPlaceOrRecreate"
+  resourcePolicy:
+    containerPolicies:
+      - containerName: grant-admission
+        minAllowed:
+          {{- include "controller_resources" . | nindent 10 }}
+        maxAllowed:
+          cpu: 1000m
+          memory: 2000Mi
+      {{- include "helm_lib_vpa_kube_rbac_proxy_resources" . | nindent 6 }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: multitenancy-manager-grant-admission
+  namespace: d8-multitenancy-manager
+  {{- include "multitenancy_manager_grant_owner" . | nindent 2 }}
+  annotations:
+    helm.sh/resource-policy: keep
+    werf.io/deploy-dependency-tls: state=present,kind=Secret,name=grant-admission-certs,namespace=d8-multitenancy-manager
+    werf.io/deploy-dependency-rbac: state=present,kind=ClusterRoleBinding,name=d8:multitenancy-manager:grant-admission
+  {{- include "helm_lib_module_labels" (list . (dict "app" "multitenancy-manager-grant-admission")) | nindent 2 }}
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels:
+      app: multitenancy-manager-grant-admission
+  template:
+    metadata:
+      labels:
+        app: multitenancy-manager-grant-admission
+      annotations:
+        checksum/ca: {{ $cert.ca | sha256sum | quote }}
+        checksum/config: {{ include (print $.Template.BasePath "/registry-secret.yaml") . | sha256sum }}
+    spec:
+      {{- include "helm_lib_node_selector" (tuple . "master") | nindent 6 }}
+      {{- include "helm_lib_tolerations" (tuple . "any-node" "with-uninitialized") | nindent 6 }}
+      {{- include "helm_lib_priority_class" (tuple . "system-cluster-critical") | nindent 6 }}
+      {{- include "helm_lib_module_pod_security_context_run_as_user_deckhouse" . | nindent 6 }}
+      {{- include "helm_lib_pod_anti_affinity_for_ha" (list . (dict "app" "multitenancy-manager-grant-admission") (dict "revisionScoped" true)) | nindent 6 }}
+      automountServiceAccountToken: true
+      imagePullSecrets:
+        - name: deckhouse-registry
+      serviceAccountName: multitenancy-manager-grant-admission
+      volumes:
+        - name: controller-ca
+          projected:
+            sources:
+              - secret:
+                  name: admission-webhook-certs
+                  optional: true
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+              - serviceAccountToken:
+                  audience: grant-admission.multitenancy.deckhouse.io
+                  expirationSeconds: 600
+                  path: token
+        - name: certs
+          secret:
+            secretName: grant-admission-certs
+      containers:
+        - name: grant-admission
+          args: ["grant-admission"]
+          env:
+            - name: GRANT_ROLE_UID
+              value: {{ .Values.multitenancyManager.internal.grantRoleUID | quote }}
+          image: {{ include "helm_lib_module_image" (list . "multitenancyManager") }}
+          {{- include "helm_lib_module_container_security_context_pss_restricted_flexible" dict | nindent 10 }}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 9090
+              name: healthz
+            - containerPort: 9443
+              name: webhook
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 9090
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 9090
+          volumeMounts:
+            - mountPath: /controller-ca
+              name: controller-ca
+              readOnly: true
+            - mountPath: /certs
+              name: certs
+              readOnly: true
+          resources:
+            requests:
+              {{- include "helm_lib_module_ephemeral_storage_logs_with_extra" 10 | nindent 14 }}
+              {{- include "controller_resources" . | nindent 14 }}
+        {{- include "multitenancy_manager_metrics_proxy" (list . "multitenancy-manager-grant-admission") | nindent 8 }}
+{{ include "multitenancy_manager_pdb" (list . "multitenancy-manager-grant-admission") }}
+{{- end }}

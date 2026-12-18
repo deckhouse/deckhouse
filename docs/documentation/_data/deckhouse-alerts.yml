@@ -8941,6 +8941,32 @@ alerts:
         The multitenancy-manager controller has had no available pods for more than 10 minutes.
       severity: "4"
       markupFormat: markdown
+    - name: MultitenancyManagerGrantAdmissionUnavailable
+      sourceFile: modules/160-multitenancy-manager/monitoring/prometheus-rules/controller-availability.yaml
+      moduleUrl: 160-multitenancy-manager
+      module: multitenancy-manager
+      edition: ce
+      description: |-
+        The API server rejects writes in project namespaces that require grant defaulting or validation.
+        This can prevent Pods from starting even when the project controller is healthy.
+
+        Check scheduling, readiness and certificate errors on the grant admission pods:
+
+        ```shell
+        d8 k -n d8-multitenancy-manager describe pods -l app=multitenancy-manager-grant-admission
+        d8 k -n d8-multitenancy-manager logs -l app=multitenancy-manager-grant-admission -c grant-admission --tail=100 --prefix
+        ```
+
+        Admission waits for CRD conversion before starting. Check that the conversion strategy is `Webhook` on all three CRDs:
+
+        ```shell
+        d8 k get crd clusterresourcegrantpolicies.multitenancy.deckhouse.io projects.deckhouse.io projecttemplates.deckhouse.io -o custom-columns=NAME:.metadata.name,STRATEGY:.spec.conversion.strategy
+        d8 k -n d8-system logs deploy/webhook-handler -c handler --tail=100
+        ```
+      summary: |
+        Grant admission has had no available replicas for more than two minutes.
+      severity: "4"
+      markupFormat: markdown
     - name: MultitenancyManagerHelmProjectTemplate
       sourceFile: modules/160-multitenancy-manager/monitoring/prometheus-rules/project-templates.yaml
       moduleUrl: 160-multitenancy-manager

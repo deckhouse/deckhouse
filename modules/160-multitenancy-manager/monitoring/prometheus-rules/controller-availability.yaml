@@ -53,3 +53,35 @@
            ```
 
            Do not set the strategy by hand: the conversion has to be served by the `webhook-handler`, which registers it once it has loaded the ConversionWebhook resource.
+  - alert: MultitenancyManagerGrantAdmissionUnavailable
+    expr: |
+      kube_deployment_status_replicas_available{namespace="d8-multitenancy-manager", deployment="multitenancy-manager-grant-admission"} == 0
+      and on (namespace, deployment)
+      kube_deployment_spec_replicas{namespace="d8-multitenancy-manager", deployment="multitenancy-manager-grant-admission"} > 0
+    for: 2m
+    labels:
+      severity_level: "4"
+      tier: cluster
+      d8_module: multitenancy-manager
+      d8_component: multitenancy-manager-grant-admission
+    annotations:
+      plk_protocol_version: "1"
+      plk_markup_format: "markdown"
+      summary: Grant admission has had no available replicas for more than two minutes.
+      description: |-
+        The API server rejects writes in project namespaces that require grant defaulting or validation.
+        This can prevent Pods from starting even when the project controller is healthy.
+
+        Check scheduling, readiness and certificate errors on the grant admission pods:
+
+        ```shell
+        d8 k -n d8-multitenancy-manager describe pods -l app=multitenancy-manager-grant-admission
+        d8 k -n d8-multitenancy-manager logs -l app=multitenancy-manager-grant-admission -c grant-admission --tail=100 --prefix
+        ```
+
+        Admission waits for CRD conversion before starting. Check that the conversion strategy is `Webhook` on all three CRDs:
+
+        ```shell
+        d8 k get crd clusterresourcegrantpolicies.multitenancy.deckhouse.io projects.deckhouse.io projecttemplates.deckhouse.io -o custom-columns=NAME:.metadata.name,STRATEGY:.spec.conversion.strategy
+        d8 k -n d8-system logs deploy/webhook-handler -c handler --tail=100
+        ```

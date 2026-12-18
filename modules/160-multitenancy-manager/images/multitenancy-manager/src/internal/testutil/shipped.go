@@ -76,7 +76,12 @@ func shippedTemplates(t *testing.T) []string {
 // of it.
 func RenderShipped[T any](t *testing.T, kind string) []*T {
 	t.Helper()
-	paths := shippedTemplates(t)
+	return RenderTemplates[T](t, kind, shippedTemplates(t), map[string]any{"storageFoundationShipsStorageClassGrant": false})
+}
+
+// RenderTemplates decodes the requested kind from the module templates using the supplied internal values.
+func RenderTemplates[T any](t *testing.T, kind string, paths []string, internal map[string]any) []*T {
+	t.Helper()
 	templates := make([]*chart.File, 0, len(paths)+1)
 	templates = append(templates, &chart.File{
 		Name: "templates/_helm_lib_stub.tpl",
@@ -98,7 +103,7 @@ func RenderShipped[T any](t *testing.T, kind string) []*T {
 	}
 	values := chartutil.Values{"Values": map[string]any{
 		"global":              map[string]any{"enabledModules": []any{}},
-		"multitenancyManager": map[string]any{"internal": map[string]any{"storageFoundationShipsStorageClassGrant": false}},
+		"multitenancyManager": map[string]any{"internal": internal},
 	}}
 	rendered, err := helmengine.Render(ch, values)
 	if err != nil {

@@ -23,6 +23,29 @@ properties:
           ca:
             type: string
             x-examples: ["YjY0ZW5jX3N0cmluZwo="]
+      grantRoleUID:
+        type: string
+        x-examples: ["9d3ba963-a735-4924-83cb-7a165134c764"]
+      grantNamespaceUID:
+        type: string
+        x-examples: ["985e63d5-f845-4ca5-a15b-1d8970d9fa41"]
+      grantAdmissionCABundle:
+        type: string
+        description: Overlapping trust roots while replicas still serve the previous certificate.
+        x-examples: ["Y2E="]
+      grantAdmissionCert:
+        type: object
+        default: {}
+        properties:
+          crt:
+            type: string
+            x-examples: ["YjY0ZW5jX3N0cmluZwo="]
+          key:
+            type: string
+            x-examples: ["YjY0ZW5jX3N0cmluZwo="]
+          ca:
+            type: string
+            x-examples: ["YjY0ZW5jX3N0cmluZwo="]
       quotaLedgerCert:
         type: object
         default: {}
@@ -47,6 +70,22 @@ properties:
           Whether the storage-foundation module is enabled at a version that registers the StorageClass
           grant (v1.0.3 and later), set by hooks/storage_foundation_storageclass_grant.go. While it is
           false, the module renders its own copy of the grant.
+      grantAdmissionResources:
+        type: array
+        default: []
+        description: Cluster-scoped resources read by the grant admission replicas, resolved from API discovery.
+        x-examples:
+          - [{"apiGroup": "storage.k8s.io", "resource": "storageclasses"}]
+        items:
+          type: object
+          required: ["apiGroup", "resource"]
+          properties:
+            apiGroup:
+              type: string
+            resource:
+              type: string
+            kind:
+              type: string
       grantWebhookRules:
         type: array
         default: []
@@ -63,6 +102,9 @@ properties:
               type: string
             resource:
               type: string
+            loadBalancerOnly:
+              type: boolean
+              description: All managed paths for core Services require a LoadBalancer.
             volumeClaimTemplatesOnly:
               type: boolean
               description: |

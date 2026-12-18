@@ -44,15 +44,17 @@ has(object.spec) && (
 {{- define "multitenancy_manager_grant_webhook" }}
 {{- $internal := .context.Values.multitenancyManager.internal -}}
 {{- $templatesOnly := list -}}
+{{- $lbOnly := false -}}
 {{- range $internal.grantWebhookRules -}}
+  {{- if .loadBalancerOnly }}{{ $lbOnly = true }}{{ end -}}
   {{- if .volumeClaimTemplatesOnly -}}
     {{- $templatesOnly = append $templatesOnly (printf "%s/%s" .apiGroup .resource) -}}
   {{- end -}}
 {{- end -}}
 clientConfig:
-  caBundle: {{ $internal.admissionWebhookCert.ca | b64enc }}
+  caBundle: {{ .ca | b64enc }}
   service:
-    name: multitenancy-manager
+    name: {{ .service }}
     namespace: d8-multitenancy-manager
     port: 9443
     path: {{ .path }}
@@ -74,6 +76,10 @@ matchConditions:
     expression: '!request.userInfo.groups.exists(g, g == "system:serviceaccounts:d8-system" || g == "system:serviceaccounts:kube-system" || g == "system:serviceaccounts:d8-user-authz")'
   - name: exclude-cluster-admins-and-nodes
     expression: '!request.userInfo.groups.exists(g, g == "system:masters" || g == "system:nodes")'
+  {{- if $lbOnly }}
+  - name: skip-non-load-balancer-services
+    expression: 'request.resource.group != "" || request.resource.version != "v1" || request.resource.resource != "services" || !has(object.spec) || (has(object.spec.type) && !(object.spec.type in ["ClusterIP", "NodePort", "ExternalName"]))'
+  {{- end }}
   {{- with $templatesOnly }}
   - name: skip-objects-without-volume-claim-templates
     expression: {{ printf "!(request.resource.group + \"/\" + request.resource.resource in %s) || %s" (toJson .) (include "multitenancy_manager_grant_webhook_volume_claim_templates" $) | toJson }}
@@ -88,7 +94,7 @@ rules:
   - apiGroups: [{{ .apiGroup | quote }}]
     apiVersions: ["*"]
     resources: [{{ .resource | quote }}]
-    operations: ["CREATE", "UPDATE"]
+    operations: {{ if eq $.path "/defaults" }}["CREATE"]{{ else }}["CREATE", "UPDATE"]{{ end }}
     scope: Namespaced
   {{- end }}
 {{- else }}
@@ -96,29 +102,49 @@ rules: []
 {{- end }}
 {{- end }}
 
-{{- if .Values.multitenancyManager.internal.admissionWebhookCert.ca }}
+{{- $cert := .Values.multitenancyManager.internal.grantAdmissionCert | default dict }}
+{{- $service := "multitenancy-manager" }}
+{{- $ca := .Values.multitenancyManager.internal.admissionWebhookCert.ca }}
+{{- /* An old values snapshot must keep enforcing grants through the original Service. */}}
+{{- if and $cert.ca $cert.crt $cert.key .Values.multitenancyManager.internal.grantRoleUID .Values.multitenancyManager.internal.grantNamespaceUID }}
+  {{- $service = "multitenancy-manager-grant-admission" }}
+  {{- $ca = .Values.multitenancyManager.internal.grantAdmissionCABundle | default $cert.ca }}
+{{- end }}
+{{- if $ca }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingWebhookConfiguration
 metadata:
   name: cluster-objects-grants-defaulting
   annotations:
-    werf.io/deploy-dependency-deployment: state=ready,kind=Deployment,name=multitenancy-manager,namespace=d8-multitenancy-manager
-    werf.io/deploy-dependency-service: state=present,kind=Service,name=multitenancy-manager,namespace=d8-multitenancy-manager
+    {{- if eq $service "multitenancy-manager-grant-admission" }}
+    werf.io/deploy-dependency-read-role: state=present,kind=ClusterRole,name=d8:multitenancy-manager:grant-admission
+    werf.io/deploy-dependency-read-binding: state=present,kind=ClusterRoleBinding,name=d8:multitenancy-manager:grant-admission
+    {{- end }}
+    {{- if not .Values.multitenancyManager.internal.grantAdmissionCABundle }}
+    werf.io/deploy-dependency-deployment: state=ready,kind=Deployment,name={{ $service }},namespace=d8-multitenancy-manager
+    {{- end }}
+    werf.io/deploy-dependency-service: state=present,kind=Service,name={{ $service }},namespace=d8-multitenancy-manager
   {{- include "helm_lib_module_labels" (list . (dict "app" "cluster-objects-controller")) | nindent 2 }}
 webhooks:
   - name: cluster-objects-grants-defaulting.multitenancy.deckhouse.io
-    {{- include "multitenancy_manager_grant_webhook" (dict "context" . "path" "/defaults") | nindent 4 }}
+    {{- include "multitenancy_manager_grant_webhook" (dict "context" . "service" $service "ca" $ca "path" "/defaults") | nindent 4 }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingWebhookConfiguration
 metadata:
   name: cluster-objects-grants-validator
   annotations:
-    werf.io/deploy-dependency-deployment: state=ready,kind=Deployment,name=multitenancy-manager,namespace=d8-multitenancy-manager
-    werf.io/deploy-dependency-service: state=present,kind=Service,name=multitenancy-manager,namespace=d8-multitenancy-manager
+    {{- if eq $service "multitenancy-manager-grant-admission" }}
+    werf.io/deploy-dependency-read-role: state=present,kind=ClusterRole,name=d8:multitenancy-manager:grant-admission
+    werf.io/deploy-dependency-read-binding: state=present,kind=ClusterRoleBinding,name=d8:multitenancy-manager:grant-admission
+    {{- end }}
+    {{- if not .Values.multitenancyManager.internal.grantAdmissionCABundle }}
+    werf.io/deploy-dependency-deployment: state=ready,kind=Deployment,name={{ $service }},namespace=d8-multitenancy-manager
+    {{- end }}
+    werf.io/deploy-dependency-service: state=present,kind=Service,name={{ $service }},namespace=d8-multitenancy-manager
   {{- include "helm_lib_module_labels" (list . (dict "app" "cluster-objects-controller")) | nindent 2 }}
 webhooks:
   - name: cluster-objects-grants-validator.multitenancy.deckhouse.io
-    {{- include "multitenancy_manager_grant_webhook" (dict "context" . "path" "/is-granted") | nindent 4 }}
+    {{- include "multitenancy_manager_grant_webhook" (dict "context" . "service" $service "ca" $ca "path" "/is-granted") | nindent 4 }}
 {{- end }}
