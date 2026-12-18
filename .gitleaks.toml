@@ -57,3 +57,14 @@ paths = [
   # Secret manifests with real structure in the EKS e2e layout.
   '''(^|/)testing/cloud_layouts/EKS/WithoutNAT/configuration\.tpl\.yaml$'''
 ]
+
+[[rules]]
+id = "generic-api-key"
+
+# Added on 2026-12-18 in MR !2470 after a false positive in MR !2462.
+# scheduling.k8s.io is the public Kubernetes API group for PriorityClass. Only match it as the apiGroup value.
+[[rules.allowlists]]
+regexTarget = "match"
+regexes = [
+  '''^apiGroup["']?[ \t]*:[ \t]*["']?scheduling\.k8s\.io["']?[ \t]*$''',
+]
