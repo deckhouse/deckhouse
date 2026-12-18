@@ -912,3 +912,59 @@ func TestIsGranted_UpdateChecksNewlyApplicableMissingName(t *testing.T) {
 		t.Fatalf("keeping the existing implicit class must remain allowed: %v", resp.Result)
 	}
 }
+
+func TestManagedGrantsAfterProjectRecreation(t *testing.T) {
+	owner := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{
+		Name: "proj", UID: "first", Labels: map[string]string{naming.ProjectLabel: "proj"},
+	}}
+	policy := lbGrant()
+	policy.Name = "project-proj-inline"
+	policy.Labels = map[string]string{naming.ManagedByProjectLabel: owner.Name}
+	policy.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(owner, v1alpha3.SchemeGroupVersion.WithKind(v1alpha3.ProjectKind))}
+	policy.Spec.NamespaceSelector = nil
+	policy.Spec.ProjectSelector = &metav1.LabelSelector{MatchLabels: owner.Labels}
+	create := review(admissionv1.Create, svcGVR, svcGVK, "proj", "s", lbService("external", "LoadBalancer"), nil)
+	empty := review(admissionv1.Create, svcGVR, svcGVK, "proj", "s", lbService("", "LoadBalancer"), nil)
+	for _, scenario := range []string{"current", "different owner", "deleting policy", "deleting project", "recreated namespace", "stale namespace", "bound namespace", "unlabelled namespace"} {
+		t.Run(scenario, func(t *testing.T) {
+			current := owner.DeepCopy()
+			ns := projectNS(owner.Name, nil)
+			ns.UID = "ns-next"
+			liveNS := ns.DeepCopy()
+			grant := policy.DeepCopy()
+			now := metav1.Now()
+			switch scenario {
+			case "different owner":
+				current.UID = "next"
+			case "deleting policy":
+				grant.Finalizers = []string{"example.org/retain"}
+				grant.DeletionTimestamp = &now
+			case "deleting project":
+				current.Finalizers = []string{v1alpha3.ProjectFinalizer}
+				current.DeletionTimestamp = &now
+			case "recreated namespace":
+				current.Annotations = map[string]string{v1alpha3.ProjectAnnotationAdoptedNamespaceUID: "ns-first"}
+			case "stale namespace", "bound namespace":
+				ns.UID = "ns-first"
+				current.Annotations = map[string]string{v1alpha3.ProjectAnnotationAdoptedNamespaceUID: string(ns.UID)}
+				if scenario == "bound namespace" {
+					liveNS.UID = ns.UID
+				}
+			case "unlabelled namespace":
+				ns.Labels = nil
+			}
+			// The informer may still hold the original Project and its policy.
+			objects := []client.Object{ns, owner, grant, lbDef(v1alpha1.AvailabilityNone), lbRef(v1alpha1.DefaultingFillEmpty)}
+			v, m := isGranted(t, objects...), defaults(t, objects...)
+			v.ProjectReader = newClient(t, current, liveNS, grant)
+			m.ProjectReader = v.ProjectReader
+			want := scenario == "current" || scenario == "bound namespace"
+			if res := serve(t, v, "/is-granted", create); res.Allowed != want {
+				t.Errorf("project UID %s: allowed=%v, result=%v", current.UID, res.Allowed, res.Result)
+			}
+			if res := serve(t, m, "/defaults", empty); !res.Allowed || (len(res.Patch) > 0) != want {
+				t.Errorf("project UID %s: default patch=%s, result=%v", current.UID, res.Patch, res.Result)
+			}
+		})
+	}
+}

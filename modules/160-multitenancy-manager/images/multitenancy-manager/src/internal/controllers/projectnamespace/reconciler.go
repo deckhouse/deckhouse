@@ -49,6 +49,7 @@ import (
 	"controller/apis/deckhouse.io/v1alpha1"
 	"controller/apis/deckhouse.io/v1alpha3"
 	"controller/internal/edition"
+	namespacemanager "controller/internal/manager/namespace"
 	"controller/internal/naming"
 	"controller/internal/quota"
 	"controller/internal/rolebinding"
@@ -57,6 +58,8 @@ import (
 // Reconciler owns the additional namespace of a ProjectNamespace.
 type Reconciler struct {
 	client.Client
+
+	apiReader client.Reader
 
 	// Recorder reports a restored template label on the ProjectNamespace. Optional.
 	Recorder record.EventRecorder
@@ -85,13 +88,17 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	// The project's main namespace equals the project name, which equals the object's namespace.
 	project := &v1alpha3.Project{}
 	projectFound := true
-	if err := r.Get(ctx, types.NamespacedName{Name: req.Namespace}, project); err != nil {
+	if err := r.reader().Get(ctx, types.NamespacedName{Name: req.Namespace}, project); err != nil {
 		if !k8serrors.IsNotFound(err) {
 			return ctrl.Result{}, fmt.Errorf("get project: %w", err)
 		}
 		projectFound = false
 	}
 
+	if projectFound && project.HasReleaseMarker() {
+		log.Info("project template management is suspended", "project", project.Name)
+		return ctrl.Result{}, nil
+	}
 	resulting := r.namespaceName(pns)
 
 	// Cleanup path: the object is being deleted, or its project is gone/terminating.
@@ -135,6 +142,13 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 			log.Info("the namespace is not managed: the edition gives a project only its main namespace", "namespace", resulting)
 		}
 		return ctrl.Result{}, nil
+	}
+
+	if project.ManagedThroughNamespace() {
+		stopped, err := namespacemanager.LeaveMode(ctx, r.Client, r.reader(), project)
+		if err != nil || stopped {
+			return ctrl.Result{}, err
+		}
 	}
 
 	if !controllerutil.ContainsFinalizer(pns, v1alpha3.ProjectNamespaceFinalizer) {
@@ -295,11 +309,14 @@ func (r *Reconciler) ensureNamespace(ctx context.Context, pns *v1alpha3.ProjectN
 	// The main namespace of a project is named after the project. Without it, or before the renderer
 	// has written its template labels, nothing is created or changed (fail-static).
 	main := &corev1.Namespace{}
-	switch err := r.Get(ctx, types.NamespacedName{Name: project}, main); {
+	switch err := r.reader().Get(ctx, types.NamespacedName{Name: project}, main); {
 	case k8serrors.IsNotFound(err):
 		return fmt.Errorf("%w: namespace %q does not exist", errMainNamespaceNotRendered, project)
 	case err != nil:
 		return fmt.Errorf("get main namespace %q: %w", project, err)
+	}
+	if !main.DeletionTimestamp.IsZero() {
+		return fmt.Errorf("%w: namespace %q is terminating", errMainNamespaceNotRendered, project)
 	}
 	desired, err := templateLabelsOf(main)
 	if err != nil {
@@ -451,8 +468,16 @@ func (r *Reconciler) deleteNamespace(ctx context.Context, name, project string) 
 	return nil
 }
 
+func (r *Reconciler) reader() client.Reader {
+	if r.apiReader != nil {
+		return r.apiReader
+	}
+	return r.Client
+}
+
 // SetupWithManager wires the reconciler and its watches.
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
+	r.apiReader = mgr.GetAPIReader()
 	enqueueByProject := handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, obj client.Object) []reconcile.Request {
 		// a project change enqueues all ProjectNamespaces in its main namespace
 		list := &v1alpha3.ProjectNamespaceList{}

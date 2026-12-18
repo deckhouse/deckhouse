@@ -507,3 +507,11 @@ func TestHandle_OwnerReferencesAreNotAdded(t *testing.T) {
 	resp = v.Handle(ctx, ownerUpdate(rolebinding.ControllerServiceAccount, plain.DeepCopy(), owned.DeepCopy()))
 	assert.True(t, resp.Allowed, "the controller is not refused")
 }
+
+func TestReleasedProjectCannotAcquireAdditionalNamespace(t *testing.T) {
+	p := projectObj("foo", false)
+	p.Annotations = map[string]string{"projects.deckhouse.io/released-from-template": ""}
+	got := newValidator(t, p).Handle(t.Context(), createRequest(t, "foo", pns("extra")))
+	require.False(t, got.Allowed)
+	require.Contains(t, got.Result.Message, "released-from-template")
+}

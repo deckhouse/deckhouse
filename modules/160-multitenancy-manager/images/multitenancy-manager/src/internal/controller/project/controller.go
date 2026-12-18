@@ -50,6 +50,7 @@ import (
 	"controller/internal/helm"
 	"controller/internal/impersonate"
 	projectmanager "controller/internal/manager/project"
+	"controller/internal/naming"
 	"controller/internal/rolebinding"
 	"controller/internal/startup"
 )
@@ -369,7 +370,8 @@ func (namespaceWatchPredicate) Update(e event.UpdateEvent) bool {
 	if oldProject != newProject || oldHeritage != newHeritage {
 		return true
 	}
-	return helmOwnershipChanged(e.ObjectOld, e.ObjectNew) || outsideReleaseKeysChanged(e.ObjectOld, e.ObjectNew)
+	return helmOwnershipChanged(e.ObjectOld, e.ObjectNew) || outsideReleaseKeysChanged(e.ObjectOld, e.ObjectNew) ||
+		throughNamespaceChanged(e.ObjectOld, e.ObjectNew)
 }
 
 // outsideReleaseKeysChanged reports a change of the keys the project manager applies to the main namespace
@@ -379,6 +381,34 @@ func (namespaceWatchPredicate) Update(e event.UpdateEvent) bool {
 func outsideReleaseKeysChanged(oldObj, newObj client.Object) bool {
 	return oldObj.GetAnnotations()[helm.ResourcePolicy] != newObj.GetAnnotations()[helm.ResourcePolicy] ||
 		oldObj.GetLabels()[v1alpha3.NamespaceLabelOutsideRelease] != newObj.GetLabels()[v1alpha3.NamespaceLabelOutsideRelease]
+}
+
+// throughNamespaceChanged reports a change that a project managed through its namespace acts on: the mode
+// label of the namespace, and, while either side carries it, a template parameter of the namespace.
+func throughNamespaceChanged(oldObj, newObj client.Object) bool {
+	oldL, newL := oldObj.GetLabels(), newObj.GetLabels()
+	if oldL[v1alpha3.LabelManagedThroughNamespace] != newL[v1alpha3.LabelManagedThroughNamespace] {
+		return true
+	}
+	if newL[v1alpha3.LabelManagedThroughNamespace] != "true" {
+		return false
+	}
+	for _, key := range naming.TemplateParameterLabels {
+		oldV, oldOK := oldL[key]
+		newV, newOK := newL[key]
+		if oldOK != newOK || oldV != newV {
+			return true
+		}
+	}
+	oldA, newA := oldObj.GetAnnotations(), newObj.GetAnnotations()
+	for _, key := range naming.TemplateParameterAnnotations {
+		oldV, oldOK := oldA[key]
+		newV, newOK := newA[key]
+		if oldOK != newOK || oldV != newV {
+			return true
+		}
+	}
+	return false
 }
 
 func helmOwnershipChanged(oldObj, newObj client.Object) bool {

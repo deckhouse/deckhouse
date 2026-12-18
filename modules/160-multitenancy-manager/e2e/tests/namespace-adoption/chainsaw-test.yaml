@@ -4,11 +4,12 @@ metadata:
   name: namespace-adoption
 spec:
   description: >-
-    A namespace created directly becomes a Project of its own: the template is picked from the
-    labels of the namespace (simple without them, default for the extended monitoring label), the
-    parameters keep the namespace as it was (no network isolation), and the namespace can no longer
-    be deleted directly. With allowNamespacesWithoutProjects set to false, a user who may create
-    namespaces through RBAC is refused by the namespace-creation policy, while system:masters is not.
+    The controller adopts a namespace using the simple template for a plain namespace and default
+    for one with the extended monitoring label. Adoption adds no network isolation. When the controller
+    synchronizes the pod security profile, the project stays managed through its namespace. A user edit
+    to the Project spec ends this mode. Server-side dry runs of Namespace DELETE verify both cases.
+    With allowNamespacesWithoutProjects set to false, the namespace-creation policy denies a regular
+    user with RBAC permission to create namespaces and allows a member of system:masters.
   concurrent: false
   catch:
     - description: Show the adopted projects and namespaces on failure
@@ -35,8 +36,7 @@ spec:
 
     - name: adopt-namespaces
       description: >-
-        Create two namespaces directly. They are not Chainsaw resources: the namespace of a project
-        is deleted through its Project, which the cleanup of this step does.
+        Create three namespaces directly and clean them up through their Projects.
       try:
         - description: Create a plain namespace and one with the extended monitoring label
           script:
@@ -61,7 +61,7 @@ spec:
                   app.kubernetes.io/managed-by: pulumi
               YAML
         - description: >-
-            Assert both namespaces are adopted: simple for the plain one, default with the parameters
+            Assert the namespaces are adopted: simple for the plain one, default with the parameters
             of its current state for the labelled one
           assert:
             timeout: 3m
@@ -122,17 +122,60 @@ spec:
               # out of the release all the same.
               [ "$(jq -r '.metadata.annotations["projects.deckhouse.io/namespace-outside-release"] // ""' <<<"$project")" = "true" ] \
                 || { echo "the replace lost the namespace-outside-release annotation: $project"; exit 1; }
-        - description: Assert the namespace of the project cannot be deleted directly, even by system:masters
+        - description: >-
+            Check that the API allows a server-side dry run of Namespace DELETE and the controller
+            synchronizes the pod security profile without ending the mode
           script:
-            bindings:
-              - name: expected
-                value: This resource is managed by the e2e-mtm-adopt-plain Project. Manual modification is forbidden.
-            content: >-
-              kubectl delete namespace e2e-mtm-adopt-plain --dry-run=server
-              --as e2e-mtm-cluster-admin --as-group system:masters
-            check:
-              ($error != null): true
-              (contains($stderr, $expected)): true
+            shell: bash
+            shellArgs: ["-c"]
+            content: |
+              set -euo pipefail
+              [ "$(kubectl get project e2e-mtm-adopt-plain -o jsonpath='{.metadata.labels.projects\.deckhouse\.io/managed-through-namespace}')" = "true" ]
+              [ "$(kubectl get namespace e2e-mtm-adopt-plain -o jsonpath='{.metadata.labels.projects\.deckhouse\.io/managed-through-namespace}')" = "true" ]
+              kubectl delete namespace e2e-mtm-adopt-plain --dry-run=server --as e2e-mtm-cluster-admin --as-group system:masters
+              kubectl label namespace e2e-mtm-adopt-plain security.deckhouse.io/pod-policy=restricted --as e2e-mtm-cluster-admin --as-group system:masters
+              for _ in $(seq 1 60); do
+                if kubectl get project e2e-mtm-adopt-plain -o json | jq -e '
+                  .spec.parameters.podSecurityProfile == "Restricted" and
+                  .metadata.annotations["projects.deckhouse.io/adopted-generation"] == (.metadata.generation | tostring)
+                ' >/dev/null; then
+                  exit 0
+                fi
+                sleep 2
+              done
+              echo "the controller did not synchronize the pod security profile and record the generation"
+              kubectl get project e2e-mtm-adopt-plain -o yaml
+              exit 1
+        - description: >-
+            Check that both mode labels remain after synchronization, then verify that a user edit
+            to the Project spec ends the mode and the API denies a server-side dry run of Namespace DELETE
+          script:
+            shell: bash
+            shellArgs: ["-c"]
+            content: |
+              set -euo pipefail
+              [ "$(kubectl get namespace e2e-mtm-adopt-plain -o jsonpath='{.metadata.labels.projects\.deckhouse\.io/managed-through-namespace}')" = "true" ]
+              kubectl patch project e2e-mtm-adopt-plain --type json -p '[
+                {"op":"test","path":"/metadata/labels/projects.deckhouse.io~1managed-through-namespace","value":"true"},
+                {"op":"test","path":"/spec/parameters/podSecurityProfile","value":"Restricted"},
+                {"op":"test","path":"/spec/parameters/requiredRequests","value":false},
+                {"op":"replace","path":"/spec/parameters/requiredRequests","value":true}
+              ]' --as e2e-mtm-cluster-admin --as-group system:masters -o json \
+                | jq -e '.spec.parameters.requiredRequests == true' >/dev/null
+              for resource in project namespace; do
+                for _ in $(seq 1 60); do
+                  label=$(kubectl get "$resource" e2e-mtm-adopt-plain -o json | jq -r '.metadata.labels | has("projects.deckhouse.io/managed-through-namespace")')
+                  [ "$label" = false ] && break
+                  sleep 2
+                done
+                [ "$label" = false ] || { echo "the mode label remains on $resource"; exit 1; }
+              done
+              out="$(kubectl delete namespace e2e-mtm-adopt-plain --dry-run=server --as e2e-mtm-cluster-admin --as-group system:masters 2>&1)" \
+                && { echo "deleting the namespace of a project managed through the Project was admitted: $out"; exit 1; }
+              case "$out" in
+                *"This resource is managed by the e2e-mtm-adopt-plain Project. Manual modification is forbidden."*) ;;
+                *) echo "unexpected answer: $out"; exit 1 ;;
+              esac
       cleanup:
         - description: Delete the adopted projects, which deletes their namespaces
           script:

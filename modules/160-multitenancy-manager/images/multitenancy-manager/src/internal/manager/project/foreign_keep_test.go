@@ -43,6 +43,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/structured-merge-diff/v6/fieldpath"
 
+	"controller/apis/deckhouse.io/v1alpha3"
 	"controller/internal/adoption"
 	"controller/internal/helm"
 )
@@ -140,7 +141,7 @@ func TestForeignChartUpgradeReadsLiveKeepAfterNamespaceApply(t *testing.T) {
 			m := New(c, nil, logr.Discard())
 			desired := renderedAdoptedNamespace()
 			desired.SetAnnotations(map[string]string{helm.ResourcePolicy: helm.ResourcePolicyKeep})
-			require.NoError(t, m.applyMainNamespace(ctx, helm.ReleaseOutcome{Namespace: desired}, ns.UID, true))
+			require.NoError(t, m.applyMainNamespace(ctx, &v1alpha3.Project{}, helm.ReleaseOutcome{Namespace: desired}, ns.UID, true))
 			var live corev1.Namespace
 			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(ns), &live))
 			if keep {
@@ -200,7 +201,7 @@ func TestReleaseMigrationLeavesForeignKeepToItsOwner(t *testing.T) {
 			var before, after corev1.Namespace
 			require.NoError(t, c.Get(ctx, key, &before))
 			releases := &fakeHelmClient{namespaceInRelease: true}
-			require.NoError(t, adoption.TakeNamespaceOutOfRelease(ctx, c, c, releases, logr.Discard(), ns.Name))
+			require.NoError(t, adoption.TakeNamespaceOutOfRelease(ctx, c, c, releases, logr.Discard(), &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: ns.Name}}))
 			require.NoError(t, c.Get(ctx, key, &after))
 			require.Equal(t, before, after)
 			require.Empty(t, *applies)

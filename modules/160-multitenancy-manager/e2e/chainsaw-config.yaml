@@ -3,11 +3,8 @@ kind: Configuration
 metadata:
   name: multitenancy-manager-e2e
 spec:
-  # Every namespace that belongs to no project is adopted into a Project of its own, and the
-  # namespace of a project cannot be deleted directly (only through its Project). An ephemeral
-  # chainsaw-* namespace would therefore fail its own cleanup. The tests run in the existing
-  # `default` namespace, which is never adopted and which Chainsaw neither creates nor deletes,
-  # and every object they create names its namespace explicitly.
+  # Avoid creating another Project for an ephemeral chainsaw-* namespace.
+  # Each object names its namespace explicitly.
   namespace:
     name: default
   timeouts:

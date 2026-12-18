@@ -44,6 +44,7 @@ import (
 
 	"controller/apis/deckhouse.io/v1alpha3"
 	namespacemanager "controller/internal/manager/namespace"
+	projectmanager "controller/internal/manager/project"
 )
 
 func newReconciler(t *testing.T, objs ...client.Object) *reconciler {
@@ -120,7 +121,7 @@ func TestIsAdoptionCandidate(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, isAdoptionCandidate(tc.ns))
+			assert.Equal(t, tc.want, namespacemanager.IsAdoptionCandidate(tc.ns))
 		})
 	}
 }
@@ -345,4 +346,47 @@ func TestProjectGoneEventAdoptsTheReplacementNamespace(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, r.client.Get(ctx, key, &live))
 	require.Equal(t, string(ns.UID), live.Annotations[v1alpha3.ProjectAnnotationAdoptedNamespaceUID])
+}
+
+func TestProjectGoneAfterConfirmedReleaseAdoptsSuccessor(t *testing.T) {
+	ctx := t.Context()
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "team", UID: "next"}}
+	key := client.ObjectKeyFromObject(ns)
+	now := metav1.Now()
+	old := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: ns.Name, UID: "p", Generation: 3, DeletionTimestamp: &now, Finalizers: []string{v1alpha3.ProjectFinalizer}, Labels: map[string]string{v1alpha3.LabelManagedThroughNamespace: "true", v1alpha3.ResourceLabelProject: ns.Name}, Annotations: map[string]string{
+		v1alpha3.ProjectAnnotationReleased:                "v1/released/p/previous",
+		v1alpha3.ProjectAnnotationAdoptedNamespaceUID:     "previous",
+		v1alpha3.ProjectAnnotationAdoptedGeneration:       "2",
+		v1alpha3.ProjectAnnotationNamespaceOutsideRelease: "true",
+	}}}
+	old.Status.State = v1alpha3.ProjectStateDeployed
+	old.Status.ObservedGeneration = 2
+	old.Status.Namespaces = []v1alpha3.NamespaceStatus{{Name: ns.Name, Kind: v1alpha3.NamespaceKindMain}}
+	old.SetConditionTrue("ManagementModeReady")
+	r := newReconciler(t, ns, old)
+	var before, after corev1.Namespace
+	require.NoError(t, r.client.Get(ctx, key, &before))
+	_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+	require.NoError(t, err)
+	var current v1alpha3.Project
+	require.NoError(t, r.client.Get(ctx, key, &current))
+	require.Equal(t, old.UID, current.UID)
+	pm := projectmanager.New(r.client, nil, logr.Discard())
+	_, err = pm.Delete(ctx, &current)
+	require.NoError(t, err)
+	require.True(t, apierrors.IsNotFound(r.client.Get(ctx, key, new(v1alpha3.Project))))
+	require.NoError(t, r.client.Get(ctx, key, &after))
+	require.Equal(t, before, after)
+	q := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[reconcile.Request]())
+	defer q.ShutDown()
+	projectGoneHandler().Delete(ctx, event.DeleteEvent{Object: old}, q)
+	require.Equal(t, 1, q.Len())
+	req, _ := q.Get()
+	defer q.Done(req)
+	_, err = r.Reconcile(ctx, req)
+	require.NoError(t, err)
+	var registered v1alpha3.Project
+	require.NoError(t, r.client.Get(ctx, key, &registered))
+	require.Equal(t, string(ns.UID), registered.Annotations[v1alpha3.ProjectAnnotationAdoptedNamespaceUID])
+	require.False(t, registered.HasReleaseMarker())
 }

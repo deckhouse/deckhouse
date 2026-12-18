@@ -20,7 +20,6 @@ import (
 	"context"
 	"fmt"
 	"reflect"
-	"strings"
 	"sync"
 	"time"
 
@@ -43,7 +42,6 @@ import (
 
 	"controller/apis/deckhouse.io/v1alpha3"
 	namespacemanager "controller/internal/manager/namespace"
-	"controller/internal/namespaces"
 	"controller/internal/startup"
 )
 
@@ -54,10 +52,6 @@ const (
 	// backoff of a controller grows to minutes, and a namespace stays out of its project, raising
 	// D8NamespaceNotAdopted, that long after what refused the adoption is gone.
 	maxRetryDelay = 30 * time.Second
-
-	// upmeterNamespacePrefix covers canary / probe namespaces that are not all
-	// covered by namespaces.IsSystem (that helper only knows upmeter-probe-namespace-).
-	upmeterNamespacePrefix = "upmeter-"
 )
 
 func Register(runtimeManager manager.Manager, logger logr.Logger, migration *startup.Migration, startupWait time.Duration) error {
@@ -163,42 +157,15 @@ func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return reconcile.Result{}, nil
 	}
 
-	if !isAdoptionCandidate(namespace) {
+	if !namespacemanager.IsAdoptionCandidate(namespace) {
 		return reconcile.Result{}, nil
 	}
 
 	return r.manager.Adopt(ctx, namespace)
 }
 
-// isAdoptionCandidate reports whether a namespace has to be turned into a project of its own.
-func isAdoptionCandidate(obj metav1.Object) bool {
-	name := obj.GetName()
-	// The Project named like the namespace is the virtual one, which lists the namespaces of the
-	// platform: the namespace cannot become a project of its own, so it is not reported as waiting for
-	// adoption either. The namespace-adoption policy refuses to create one named deckhouse.
-	if v1alpha3.IsVirtualProjectName(name) {
-		return false
-	}
-	if len(name) > v1alpha3.ProjectNameMaxLength {
-		return false
-	}
-	if namespaces.IsSystem(name) || strings.HasPrefix(name, upmeterNamespacePrefix) {
-		return false
-	}
-	labels := obj.GetLabels()
-	switch labels[v1alpha3.ResourceLabelHeritage] {
-	case v1alpha3.ResourceHeritageDeckhouse, v1alpha3.ResourceHeritageUpmeter:
-		return false
-	}
-	// A namespace with the label is left alone even when the value is empty. The empty value names no
-	// project, but before the namespace-ownership policy refused it, it was the way to keep a namespace
-	// out of adoption, and such a namespace keeps that.
-	_, labeled := labels[v1alpha3.ResourceLabelProject]
-	return !labeled
-}
-
 func needsReconcile(obj metav1.Object) bool {
-	return namespacemanager.HasRetiredMarkers(obj) || isAdoptionCandidate(obj)
+	return namespacemanager.HasRetiredMarkers(obj) || namespacemanager.IsAdoptionCandidate(obj)
 }
 
 type customPredicate[T metav1.Object] struct {

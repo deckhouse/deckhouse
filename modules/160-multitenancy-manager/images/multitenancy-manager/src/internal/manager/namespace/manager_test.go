@@ -32,6 +32,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	"controller/apis/deckhouse.io/v1alpha3"
@@ -114,6 +115,45 @@ func TestAdopt_BuildsTheProjectFromTheLiveNamespace(t *testing.T) {
 	assert.Equal(t, TemplateFor(live), got.Spec.ProjectTemplateName)
 	assert.Equal(t, ParametersFor(live, TemplateFor(live)), got.Spec.Parameters)
 	assert.NotEqual(t, ParametersFor(stale, TemplateFor(stale)), got.Spec.Parameters, "the test must tell the two apart")
+}
+
+// A project made for a namespace is managed through the namespace: both get the mode label, the namespace
+// first, and the project records the generation of its spec the adoption wrote.
+func TestAdopt_ManagesTheProjectThroughTheNamespace(t *testing.T) {
+	ns := namespace("foo", map[string]string{"team": "a"}, nil)
+	scheme := runtime.NewScheme()
+	require.NoError(t, corev1.AddToScheme(scheme))
+	require.NoError(t, v1alpha3.AddToScheme(scheme))
+	var writes []string
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(ns).WithInterceptorFuncs(interceptor.Funcs{
+		Update: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+			if _, ok := obj.(*corev1.Namespace); ok && obj.GetLabels()[v1alpha3.LabelManagedThroughNamespace] == "true" {
+				writes = append(writes, "label the namespace")
+			}
+			return cl.Update(ctx, obj, opts...)
+		},
+		Create: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if _, ok := obj.(*v1alpha3.Project); ok {
+				writes = append(writes, "create the project")
+			}
+			return cl.Create(ctx, obj, opts...)
+		},
+	}).Build()
+	m := New(c, logr.Discard())
+
+	_, err := m.Adopt(context.Background(), ns)
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"label the namespace", "create the project"}, writes)
+	project := new(v1alpha3.Project)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "foo"}, project))
+	assert.Equal(t, "true", project.Labels[v1alpha3.LabelManagedThroughNamespace])
+	assert.Equal(t, "1", project.Annotations[v1alpha3.ProjectAnnotationAdoptedGeneration])
+	assert.Equal(t, "uid-foo", project.Annotations[v1alpha3.ProjectAnnotationAdoptedNamespaceUID])
+	live := new(corev1.Namespace)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "foo"}, live))
+	assert.Equal(t, "true", live.Labels[v1alpha3.LabelManagedThroughNamespace])
+	assert.Equal(t, "a", live.Labels["team"])
 }
 
 func TestAdopt_YoungForeignReleaseIsImmediate(t *testing.T) {
@@ -314,7 +354,6 @@ func TestAdopt_WaitsForTheDeletedProjectOfItsNameToGo(t *testing.T) {
 	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "bar"}, got))
 	assert.True(t, got.DeletionTimestamp.IsZero(), "a new project must be made for the namespace")
 }
-
 
 func TestAdopt_Idempotent(t *testing.T) {
 	ns := namespace("foo", nil, nil)
@@ -599,5 +638,69 @@ func TestMigrate_DeletesLeftoverWrapWhenNamespaceTerminating(t *testing.T) {
 	require.True(t, apierrors.IsNotFound(err) || !got.DeletionTimestamp.IsZero(), "leftover wrap must not be templated over a terminating namespace")
 	if err == nil {
 		assert.Empty(t, got.Spec.ProjectTemplateName)
+	}
+}
+
+func TestAdopt_RetryChecksBothLiveObjects(t *testing.T) {
+	for _, event := range []string{"retry", "replaced", "project created", "project terminating", "excluded"} {
+		t.Run(event, func(t *testing.T) {
+			ctx := t.Context()
+			ns := namespace("team", nil, nil)
+			m, c := newManager(t, ns)
+			calls := 0
+			m.client = interceptor.NewClient(c.(client.WithWatch), interceptor.Funcs{
+				Create: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+					calls++
+					if calls == 1 {
+						return apierrors.NewServiceUnavailable("temporary CREATE failure")
+					}
+					return cl.Create(ctx, obj, opts...)
+				},
+			})
+			_, err := m.Adopt(ctx, ns)
+			require.True(t, apierrors.IsServiceUnavailable(err))
+			current := new(corev1.Namespace)
+			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(ns), current))
+			require.Equal(t, "true", current.Labels[v1alpha3.LabelManagedThroughNamespace])
+			switch event {
+			case "replaced":
+				require.NoError(t, c.Delete(ctx, current))
+				next := namespace(ns.Name, nil, nil)
+				next.UID = "new"
+				require.NoError(t, c.Create(ctx, next))
+			case "excluded":
+				current.Labels[v1alpha3.ResourceLabelProject] = ""
+				require.NoError(t, c.Update(ctx, current))
+			case "project created", "project terminating":
+				manual := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: ns.Name, UID: "manual", Finalizers: []string{v1alpha3.ProjectFinalizer}}}
+				require.NoError(t, c.Create(ctx, manual))
+				if event == "project terminating" {
+					require.NoError(t, c.Delete(ctx, manual))
+				}
+			}
+			_, err = m.Adopt(ctx, ns)
+			require.NoError(t, err)
+			p := new(v1alpha3.Project)
+			err = c.Get(ctx, client.ObjectKeyFromObject(ns), p)
+			switch event {
+			case "retry":
+				require.NoError(t, err)
+				require.True(t, p.ManagedThroughNamespace())
+				require.Equal(t, 2, calls)
+			case "project created", "project terminating":
+				require.NoError(t, err)
+				require.False(t, p.ManagedThroughNamespace())
+				require.Equal(t, "manual", string(p.UID))
+				require.Equal(t, 1, calls)
+			default:
+				require.True(t, apierrors.IsNotFound(err))
+				require.Equal(t, 1, calls)
+				if event == "replaced" {
+					live := new(corev1.Namespace)
+					require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(ns), live))
+					require.NotContains(t, live.Labels, v1alpha3.LabelManagedThroughNamespace)
+				}
+			}
+		})
 	}
 }

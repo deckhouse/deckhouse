@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	admissionv1 "k8s.io/api/admission/v1"
@@ -120,18 +121,21 @@ func revertModuleKeys(old, updated map[string]any) ([]string, error) {
 		return nil, fmt.Errorf("read the annotations of the stored namespace: %w", err)
 	}
 
-	// On the main namespace of a project outside its release the Helm ownership metadata is its creator's.
+	// On the main namespace of a project outside its release the Helm ownership metadata is its creator's,
+	// and on the namespace of a project managed through it the template parameters are the namespace's
+	// own: an update may change or remove them.
 	outsideRelease := oldLabels[v1alpha3.NamespaceLabelOutsideRelease] == "true"
+	throughNamespace := oldLabels[v1alpha3.LabelManagedThroughNamespace] == "true"
 	var labelKeys, annotationKeys []string
 	if ofModule {
 		for _, key := range naming.ManagedNamespaceLabels {
-			if outsideRelease && key == helm.ResourceLabelManagedBy {
+			if outsideRelease && key == helm.ResourceLabelManagedBy || throughNamespace && slices.Contains(naming.TemplateParameterLabels, key) {
 				continue
 			}
 			labelKeys = append(labelKeys, key)
 		}
 		for _, key := range naming.ManagedNamespaceAnnotations {
-			if outsideRelease && strings.HasPrefix(key, "meta.helm.sh/") {
+			if outsideRelease && strings.HasPrefix(key, "meta.helm.sh/") || throughNamespace && slices.Contains(naming.TemplateParameterAnnotations, key) {
 				continue
 			}
 			annotationKeys = append(annotationKeys, key)
@@ -139,7 +143,7 @@ func revertModuleKeys(old, updated map[string]any) ([]string, error) {
 	}
 	if ofProject && outsideRelease {
 		if !ofModule {
-			labelKeys = append(labelKeys, v1alpha3.NamespaceLabelOutsideRelease, v1alpha3.NamespaceLabelAdopted)
+			labelKeys = append(labelKeys, v1alpha3.NamespaceLabelOutsideRelease, v1alpha3.NamespaceLabelAdopted, v1alpha3.LabelManagedThroughNamespace)
 		}
 		if oldLabels[naming.ProjectLabel] != "" && oldAnnotations[helm.ResourcePolicy] == helm.ResourcePolicyKeep {
 			annotationKeys = append(annotationKeys, helm.ResourcePolicy)

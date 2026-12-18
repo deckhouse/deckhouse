@@ -27,6 +27,8 @@ import (
 const (
 	// ProjectLabel marks a namespace (and every controller-managed object) with its project.
 	ProjectLabel = "projects.deckhouse.io/project"
+	// ManagedByProjectLabel identifies grant policies derived from a Project.
+	ManagedByProjectLabel = "multitenancy.deckhouse.io/managed-by-project"
 	// NamespaceRoleLabel distinguishes the control namespace from workload namespaces.
 	NamespaceRoleLabel = "projects.deckhouse.io/namespace-role"
 
@@ -84,6 +86,7 @@ var ManagedNamespaceLabels = []string{
 	// the main namespace of a project that stays out of its Helm release
 	"projects.deckhouse.io/namespace-outside-release",
 	// a namespace of a project that is gone
+	"projects.deckhouse.io/managed-through-namespace",
 	"projects.deckhouse.io/orphaned",
 	"quota.projects.deckhouse.io/vm",
 	"quota.projects.deckhouse.io/lb",
@@ -99,6 +102,19 @@ var ManagedNamespaceLabels = []string{
 const (
 	NodeSelectorAnnotation = "scheduler.alpha.kubernetes.io/node-selector"
 	TolerationsAnnotation  = "scheduler.alpha.kubernetes.io/defaultTolerations"
+)
+
+// TemplateParameterLabels and TemplateParameterAnnotations are the keys of the module that a template
+// renders on the main namespace from its parameters, and that adoption reads back from a namespace
+// (namespace.TemplateFor, namespace.ParametersFor). On the namespace of a project managed through it they
+// go from the namespace into the project.
+var (
+	TemplateParameterLabels = []string{
+		"security.deckhouse.io/pod-policy",
+		"extended-monitoring.deckhouse.io/enabled",
+		"security-scanning.deckhouse.io/enabled",
+	}
+	TemplateParameterAnnotations = []string{NodeSelectorAnnotation, TolerationsAnnotation}
 )
 
 // TemplateLabelsAnnotation lists, as a JSON object, the labels a project template puts on the

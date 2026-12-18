@@ -107,6 +107,57 @@ func TestReconcile_CreatesNamespaceAndStatus(t *testing.T) {
 	assert.Equal(t, corev1.ConditionTrue, got.Status.Conditions[0].Status)
 }
 
+// A project managed through its main namespace is deleted with that namespace, additional namespaces
+// included. The first ProjectNamespace takes the project out of the mode, the main namespace first,
+// before its namespace is created.
+func TestReconcile_TheFirstProjectNamespaceEndsTheModeBeforeItsNamespace(t *testing.T) {
+	proj := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{
+		Name:        "team-a",
+		Labels:      map[string]string{v1alpha3.LabelManagedThroughNamespace: "true"},
+		Annotations: map[string]string{v1alpha3.ProjectAnnotationAdoptedGeneration: "1", v1alpha3.ProjectAnnotationAdoptedNamespaceUID: "main-uid"},
+	}}
+	pn := projectNamespace("backend", "team-a", "backend")
+	main := mainNamespace("team-a", "{}", map[string]string{v1alpha3.LabelManagedThroughNamespace: "true"})
+	main.UID = "main-uid"
+	scheme := runtime.NewScheme()
+	for _, add := range []func(*runtime.Scheme) error{corev1.AddToScheme, coordinationv1.AddToScheme, admissionregistrationv1.AddToScheme, v1alpha1.AddToScheme, v1alpha3.AddToScheme} {
+		require.NoError(t, add(scheme))
+	}
+	var writes []string
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(proj, pn, main).
+		WithStatusSubresource(&v1alpha3.ProjectNamespace{}).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Update: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+				switch obj.(type) {
+				case *corev1.Namespace:
+					writes = append(writes, "update namespace "+obj.GetName())
+				case *v1alpha3.Project:
+					writes = append(writes, "update project "+obj.GetName())
+				}
+				return cl.Update(ctx, obj, opts...)
+			},
+			Create: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+				if _, ok := obj.(*corev1.Namespace); ok {
+					writes = append(writes, "create namespace "+obj.GetName())
+				}
+				return cl.Create(ctx, obj, opts...)
+			},
+		}).Build()
+	r := &Reconciler{Client: c, Recorder: record.NewFakeRecorder(20)}
+
+	runReconcile(t, r, "team-a", "backend")
+	runReconcile(t, r, "team-a", "backend")
+
+	require.GreaterOrEqual(t, len(writes), 3)
+	assert.Equal(t, []string{"update namespace team-a", "update project team-a", "create namespace team-a-backend"}, writes[:3])
+	got := new(v1alpha3.Project)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "team-a"}, got))
+	assert.NotContains(t, got.Labels, v1alpha3.LabelManagedThroughNamespace)
+	live := new(corev1.Namespace)
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "team-a"}, live))
+	assert.NotContains(t, live.Labels, v1alpha3.LabelManagedThroughNamespace)
+}
+
 // In an edition where a project has only its main namespace, a ProjectNamespace that gets past the
 // webhook gets no namespace and no finalizer, and says why, while the reconciler does not retry it.
 func TestReconcile_SingleNamespaceCreatesNoNamespace(t *testing.T) {

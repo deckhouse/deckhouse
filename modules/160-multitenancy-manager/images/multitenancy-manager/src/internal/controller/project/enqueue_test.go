@@ -147,6 +147,39 @@ func TestNamespaceWatchPredicate_OutsideReleaseKeysChange(t *testing.T) {
 	}
 }
 
+// A change of a template parameter on the namespace of a project managed through it wakes the project,
+// which takes it into its spec; the same change on the namespace of a project managed through the Project
+// does not, and the mode label itself always does.
+func TestNamespaceWatchPredicate_ManagedThroughNamespace(t *testing.T) {
+	p := namespaceWatchPredicate{}
+	ns := func(labels, annotations map[string]string) *corev1.Namespace {
+		all := map[string]string{v1alpha3.ResourceLabelProject: "foo"}
+		for k, v := range labels {
+			all[k] = v
+		}
+		return &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "foo", Labels: all, Annotations: annotations}}
+	}
+	through := map[string]string{v1alpha3.LabelManagedThroughNamespace: "true"}
+	withPolicy := map[string]string{v1alpha3.LabelManagedThroughNamespace: "true", "security.deckhouse.io/pod-policy": "restricted"}
+
+	tests := []struct {
+		name     string
+		old, new *corev1.Namespace
+		wakes    bool
+	}{
+		{name: "a pod policy in the mode", old: ns(through, nil), new: ns(withPolicy, nil), wakes: true},
+		{name: "a node selector in the mode", old: ns(through, nil), new: ns(through, map[string]string{"scheduler.alpha.kubernetes.io/node-selector": "role=app"}), wakes: true},
+		{name: "a pod policy outside the mode", old: ns(nil, nil), new: ns(map[string]string{"security.deckhouse.io/pod-policy": "restricted"}, nil)},
+		{name: "the mode label goes", old: ns(through, nil), new: ns(nil, nil), wakes: true},
+		{name: "an unrelated label in the mode", old: ns(through, nil), new: ns(map[string]string{v1alpha3.LabelManagedThroughNamespace: "true", "team": "a"}, nil)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.wakes, p.Update(event.UpdateEvent{ObjectOld: tt.old, ObjectNew: tt.new}))
+		})
+	}
+}
+
 func requestNames(reqs []reconcile.Request) []string {
 	out := make([]string, 0, len(reqs))
 	for _, req := range reqs {

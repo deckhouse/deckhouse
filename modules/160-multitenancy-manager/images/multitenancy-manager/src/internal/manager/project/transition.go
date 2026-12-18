@@ -176,6 +176,9 @@ func (m *Manager) Forget(project string) {
 // beforeUpgrade prepares an upgrade of the project release for what it drops (see helm.BeforeUpgrade).
 func (m *Manager) beforeUpgrade(project *v1alpha3.Project) helm.BeforeUpgrade {
 	return func(ctx context.Context, change helm.ReleaseChange) error {
+		if err := m.checkMode(ctx, project); err != nil {
+			return err
+		}
 		return m.prepareUpgrade(ctx, project, change)
 	}
 }

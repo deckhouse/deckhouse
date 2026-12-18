@@ -54,7 +54,7 @@ spec:
     # budget, and a fixed list is what a reader of the denial needs anyway. The Go side of the list is
     # naming.ManagedNamespaceLabels/ManagedNamespaceAnnotations; a test keeps the two identical.
     - name: managedLabels
-      expression: '["heritage", "app.kubernetes.io/managed-by", "kubernetes.io/metadata.name", "projects.deckhouse.io/project", "projects.deckhouse.io/project-template", "projects.deckhouse.io/project-namespace", "projects.deckhouse.io/namespace-role", "projects.deckhouse.io/quota", "projects.deckhouse.io/adopted", "projects.deckhouse.io/namespace-outside-release", "projects.deckhouse.io/orphaned", "quota.projects.deckhouse.io/vm", "quota.projects.deckhouse.io/lb", "multitenancy.deckhouse.io/project-managed-by-namespace", "security.deckhouse.io/pod-policy", "extended-monitoring.deckhouse.io/enabled", "security-scanning.deckhouse.io/enabled"]'
+      expression: '["heritage", "app.kubernetes.io/managed-by", "kubernetes.io/metadata.name", "projects.deckhouse.io/project", "projects.deckhouse.io/project-template", "projects.deckhouse.io/project-namespace", "projects.deckhouse.io/namespace-role", "projects.deckhouse.io/quota", "projects.deckhouse.io/adopted", "projects.deckhouse.io/namespace-outside-release", "projects.deckhouse.io/managed-through-namespace", "projects.deckhouse.io/orphaned", "quota.projects.deckhouse.io/vm", "quota.projects.deckhouse.io/lb", "multitenancy.deckhouse.io/project-managed-by-namespace", "security.deckhouse.io/pod-policy", "extended-monitoring.deckhouse.io/enabled", "security-scanning.deckhouse.io/enabled"]'
     - name: managedAnnotations
       expression: '["meta.helm.sh/release-name", "meta.helm.sh/release-namespace", "scheduler.alpha.kubernetes.io/node-selector", "scheduler.alpha.kubernetes.io/defaultTolerations", "projects.deckhouse.io/template-labels"]'
     - name: isNamespaceUpdate
@@ -90,6 +90,11 @@ spec:
       expression: 'request.kind.kind == "Namespace" && oldObject != null && variables.orphaned'
     - name: namespaceMetadataEdit
       expression: 'variables.isNamespaceUpdate && variables.namespaceBodyUntouched && variables.managedLabelsUntouched && variables.managedAnnotationsUntouched'
+    # The namespace of a project managed through it may be deleted directly, and the project goes with it.
+    # Whoever deletes it needs the right to delete the namespace, which the API server checks before this
+    # policy. The label is read on the namespace being deleted.
+    - name: throughNamespaceDelete
+      expression: 'request.operation == "DELETE" && request.kind.kind == "Namespace" && variables.throughNamespace'
     {{- include "mtm.rollout_restart_variables" . | nindent 4 }}
   validations:
     # Two doors: the controller, and -- on a project namespace only -- a metadata edit that leaves the
@@ -98,7 +103,7 @@ spec:
     # would be refused to cluster administrators for the life of the cluster.
     # An update that drops the heritage label itself is not seen here at all (the binding selects a
     # Namespace by the labels of the NEW object); the namespace-ownership policy below refuses it.
-    - expression: 'request.userInfo.username == "system:serviceaccount:d8-multitenancy-manager:multitenancy-manager" || variables.namespaceMetadataEdit || variables.rolloutRestart || variables.orphanedNamespace'
+    - expression: 'request.userInfo.username == "system:serviceaccount:d8-multitenancy-manager:multitenancy-manager" || variables.namespaceMetadataEdit || variables.rolloutRestart || variables.throughNamespaceDelete || variables.orphanedNamespace'
       reason: Forbidden
       message: 'This resource is managed by the multitenancy-manager module. Manual modification is forbidden.'
       # A cluster-scoped object has no namespace to name, and now that CREATE is matched it reaches
@@ -315,7 +320,7 @@ spec:
     # a namespace the module owned before the request. Same lists as above; the Go side is
     # naming.ManagedNamespaceLabels/ManagedNamespaceAnnotations and a test keeps every copy identical.
     - name: managedLabels
-      expression: '["heritage", "app.kubernetes.io/managed-by", "kubernetes.io/metadata.name", "projects.deckhouse.io/project", "projects.deckhouse.io/project-template", "projects.deckhouse.io/project-namespace", "projects.deckhouse.io/namespace-role", "projects.deckhouse.io/quota", "projects.deckhouse.io/adopted", "projects.deckhouse.io/namespace-outside-release", "projects.deckhouse.io/orphaned", "quota.projects.deckhouse.io/vm", "quota.projects.deckhouse.io/lb", "multitenancy.deckhouse.io/project-managed-by-namespace", "security.deckhouse.io/pod-policy", "extended-monitoring.deckhouse.io/enabled", "security-scanning.deckhouse.io/enabled"]'
+      expression: '["heritage", "app.kubernetes.io/managed-by", "kubernetes.io/metadata.name", "projects.deckhouse.io/project", "projects.deckhouse.io/project-template", "projects.deckhouse.io/project-namespace", "projects.deckhouse.io/namespace-role", "projects.deckhouse.io/quota", "projects.deckhouse.io/adopted", "projects.deckhouse.io/namespace-outside-release", "projects.deckhouse.io/managed-through-namespace", "projects.deckhouse.io/orphaned", "quota.projects.deckhouse.io/vm", "quota.projects.deckhouse.io/lb", "multitenancy.deckhouse.io/project-managed-by-namespace", "security.deckhouse.io/pod-policy", "extended-monitoring.deckhouse.io/enabled", "security-scanning.deckhouse.io/enabled"]'
     - name: managedAnnotations
       expression: '["meta.helm.sh/release-name", "meta.helm.sh/release-namespace", "scheduler.alpha.kubernetes.io/node-selector", "scheduler.alpha.kubernetes.io/defaultTolerations", "projects.deckhouse.io/template-labels"]'
     - name: oldLabels
@@ -333,6 +338,8 @@ spec:
       expression: 'variables.ownedLabels.all(k, (k in variables.oldLabels) == (k in variables.newLabels) && (!(k in variables.oldLabels) || variables.oldLabels[k] == variables.newLabels[k])) && variables.ownedAnnotations.all(k, (k in variables.oldAnnotations) == (k in variables.newAnnotations) && (!(k in variables.oldAnnotations) || variables.oldAnnotations[k] == variables.newAnnotations[k]))'
     - name: markLabelsUntouched
       expression: '["projects.deckhouse.io/adopted", "projects.deckhouse.io/namespace-outside-release"].all(k, (k in variables.oldLabels) == (k in variables.newLabels) && (!(k in variables.oldLabels) || variables.oldLabels[k] == variables.newLabels[k]))'
+    - name: throughNamespaceLabelUntouched
+      expression: '("projects.deckhouse.io/managed-through-namespace" in variables.oldLabels) == ("projects.deckhouse.io/managed-through-namespace" in variables.newLabels) && (!("projects.deckhouse.io/managed-through-namespace" in variables.oldLabels) || variables.oldLabels["projects.deckhouse.io/managed-through-namespace"] == variables.newLabels["projects.deckhouse.io/managed-through-namespace"])'
     # The controller keeps helm.sh/resource-policy: keep on the main namespace of a project that stays
     # out of its release: a Helm upgrade, rollback or uninstall of the release by an older controller,
     # during a rollout, would delete the namespace without it. Adding the annotation is anyone's
@@ -354,12 +361,13 @@ spec:
     - expression: '!("projects.deckhouse.io/orphaned" in variables.newLabels) || ("projects.deckhouse.io/orphaned" in variables.oldLabels && variables.oldLabels["projects.deckhouse.io/orphaned"] == variables.newLabels["projects.deckhouse.io/orphaned"])'
       reason: Forbidden
       message: 'The projects.deckhouse.io/orphaned label is set by the multitenancy-manager controller on a namespace of a project that is gone; it cannot be set or changed by hand, only removed.'
-    # An earlier version managed some projects through their namespaces by this label; the controller
-    # takes it off. Set by hand it would put the project back into that mode on a return to the earlier
-    # version, so only the controller sets it or changes its value, a CREATE included.
-    - expression: '!("projects.deckhouse.io/managed-through-namespace" in variables.newLabels) || ("projects.deckhouse.io/managed-through-namespace" in variables.oldLabels && variables.oldLabels["projects.deckhouse.io/managed-through-namespace"] == variables.newLabels["projects.deckhouse.io/managed-through-namespace"])'
+    # The mode label lets the namespace be deleted directly and its template parameters be changed on
+    # it, and the controller alone sets it, on adoption, and takes it off when the project leaves the
+    # mode; set by hand on any namespace, a namespace created with it included, it would open both.
+    # A former owner may remove the leftover mark from an orphan, but may never assign it.
+    - expression: 'variables.throughNamespaceLabelUntouched || (variables.orphaned && !("projects.deckhouse.io/managed-through-namespace" in variables.newLabels))'
       reason: Forbidden
-      message: 'The projects.deckhouse.io/managed-through-namespace label was set by an earlier version of multitenancy-manager and is removed by its controller; it cannot be set or changed by hand, only removed.'
+      message: 'The multitenancy-manager controller sets and removes the projects.deckhouse.io/managed-through-namespace label. You cannot set, change, or remove this label manually.'
     # The labels that name an additional namespace and its role, and the labels the quota of a project
     # selects namespaces by, are the controller's: set by hand on a namespace being created, or on one
     # the module does not own yet, they would make a namespace look like a namespace of a project, or

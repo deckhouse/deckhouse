@@ -52,7 +52,6 @@ import (
 	"controller/internal/adoption"
 	"controller/internal/helm"
 	namespacemanager "controller/internal/manager/namespace"
-	"controller/internal/migration"
 	"controller/internal/naming"
 	"controller/internal/render"
 	rolebinding "controller/internal/rolebinding"
@@ -201,9 +200,19 @@ func (m *Manager) Init(ctx context.Context, checker healthz.Checker, init *sync.
 
 // Handle ensures project`s resources
 func (m *Manager) Handle(ctx context.Context, project *v1alpha3.Project) (ctrl.Result, error) {
+	if stopped, err := m.protectReleasedProject(ctx, project); stopped || err != nil {
+		return ctrl.Result{}, err
+	}
 	result, err := m.handle(ctx, project)
 	if errors.Is(err, errProjectEnded) {
 		return ctrl.Result{}, nil
+	}
+	// A mutating webhook may keep undoing the controller's spec change.
+	// The admission policy prevents a write, so wait for the next event or
+	// retry slowly instead of repeatedly sending the same denied request.
+	if apierrors.IsForbidden(err) && strings.Contains(err.Error(), "ValidatingAdmissionPolicy 'd8-multitenancy-manager-project-generation'") {
+		m.logger.Error(err, "project generation did not advance", "project", project.Name)
+		return ctrl.Result{RequeueAfter: time.Minute}, nil
 	}
 	return result, err
 }
@@ -234,15 +243,15 @@ func (m *Manager) handle(ctx context.Context, project *v1alpha3.Project) (ctrl.R
 		*project = *current
 	}
 
-	// A project an earlier version left managed through its namespace takes the template parameters of
-	// the namespace into its spec once and leaves the mode, before anything below writes the namespace.
-	gone, err := migration.ExitNamespaceMode(ctx, m.client, m.apiReader, m.logger, project)
-	if err != nil {
-		m.logger.Error(err, "failed to take the project out of the management through its namespace", "project", project.Name)
+	managed := project.ManagedThroughNamespace()
+	stopped, err := namespacemanager.ReconcileMode(ctx, m.client, m.apiReader, m.logger, project)
+	if err != nil || stopped {
 		return ctrl.Result{}, err
 	}
-	if gone {
-		return ctrl.Result{}, nil
+	if managed && !project.ManagedThroughNamespace() {
+		// Start the ordinary path on a fresh Project, never in the pass
+		// that just released the original namespace.
+		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
 
 	// add finalizer and remove labels
@@ -482,26 +491,39 @@ func (m *Manager) upgradeResources(ctx context.Context, project *v1alpha3.Projec
 	}
 
 	refs, err := m.upgradeResourcesOnce(ctx, project, template)
+	err = m.checkUpgradeError(ctx, project, err)
 	switch {
 	case errors.Is(err, helm.ErrNoRelease):
 		if err := m.markNamespaceOutsideRelease(ctx, project); err != nil {
-			return nil, err
+			return nil, m.checkUpgradeError(ctx, project, err)
 		}
 	case errors.Is(err, helm.ErrNamespaceInRelease):
-		if err := adoption.TakeNamespaceOutOfRelease(ctx, m.client, m.apiReader, m.helmClient, m.logger, project.Name); err != nil {
-			return nil, err
+		if err := adoption.TakeNamespaceOutOfRelease(ctx, m.client, m.apiReader, m.helmClient, m.logger, project); err != nil {
+			return nil, m.checkUpgradeError(ctx, project, err)
 		}
 		// The mark comes last: a marked project is one whose namespace the release no longer holds, and a
 		// failure before it only repeats the steps above on the next reconcile.
 		if !project.NamespaceOutsideRelease() {
 			if err := m.markNamespaceOutsideRelease(ctx, project); err != nil {
-				return nil, err
+				return nil, m.checkUpgradeError(ctx, project, err)
 			}
 		}
 	default:
 		return refs, err
 	}
-	return m.upgradeResourcesOnce(ctx, project, template)
+	refs, err = m.upgradeResourcesOnce(ctx, project, template)
+	return refs, m.checkUpgradeError(ctx, project, err)
+}
+
+// A conflict in either apply or the handover between them can mean that
+// DELETE won. Never write a failure status for an ended pair.
+func (m *Manager) checkUpgradeError(ctx context.Context, project *v1alpha3.Project, err error) error {
+	if err != nil && project.ManagedThroughNamespace() && !errors.Is(err, errProjectEnded) {
+		if checkErr := m.checkMode(ctx, project); checkErr != nil {
+			return checkErr
+		}
+	}
+	return err
 }
 
 // finishRelease checks the Project directly after Helm writes a revision. A DELETE that
@@ -513,10 +535,39 @@ func (m *Manager) finishRelease(ctx context.Context, project *v1alpha3.Project, 
 			return err
 		}
 	}
+	if err := m.checkMode(ctx, project); err != nil {
+		return err
+	}
 	if err := m.finishManifestHandover(ctx, project); err != nil {
 		return err
 	}
 	return releaseErr
+}
+
+// mainNamespace reads a live, pinned pair in namespace mode. In particular,
+// never let a cache miss enter the ordinary namespace creation path.
+func (m *Manager) mainNamespace(ctx context.Context, project *v1alpha3.Project) (*corev1.Namespace, error) {
+	if !project.ManagedThroughNamespace() {
+		ns := new(corev1.Namespace)
+		err := m.client.Get(ctx, client.ObjectKey{Name: project.Name}, ns)
+		return ns, err
+	}
+	ns, err := namespacemanager.ReadManagedNamespace(ctx, m.client, m.apiReader, project)
+	if err != nil {
+		return nil, err
+	}
+	if ns == nil {
+		return nil, errProjectEnded
+	}
+	return ns, nil
+}
+
+func (m *Manager) checkMode(ctx context.Context, project *v1alpha3.Project) error {
+	if !project.ManagedThroughNamespace() {
+		return nil
+	}
+	_, err := m.mainNamespace(ctx, project)
+	return err
 }
 
 // upgradeResourcesOnce is one attempt of upgradeResources.
@@ -528,8 +579,8 @@ func (m *Manager) upgradeResourcesOnce(ctx context.Context, project *v1alpha3.Pr
 	var uid types.UID
 	// foreign is set for a namespace that names another Helm release (see applyMainNamespace).
 	foreign := false
-	namespace := new(corev1.Namespace)
-	switch err := m.client.Get(ctx, client.ObjectKey{Name: project.Name}, namespace); {
+	namespace, err := m.mainNamespace(ctx, project)
+	switch {
 	case err == nil:
 		liveLabels = namespace.Labels
 		uid = namespace.UID
@@ -548,7 +599,7 @@ func (m *Manager) upgradeResourcesOnce(ctx context.Context, project *v1alpha3.Pr
 				m.manifestsApplied.Delete(project.Name)
 			}
 		}
-	case apierrors.IsNotFound(err):
+	case apierrors.IsNotFound(err) && !project.ManagedThroughNamespace():
 		reapply = true
 		m.manifestsApplied.Delete(project.Name)
 		// The release does not hold the main namespace of such a project, so it cannot create it: the
@@ -569,7 +620,7 @@ func (m *Manager) upgradeResourcesOnce(ctx context.Context, project *v1alpha3.Pr
 	// apply after the record would be lost for good to a leader cut off in between, as the next reconcile
 	// finds the release up to date.
 	applyOnce := func(ctx context.Context, once *unstructured.Unstructured) error {
-		return m.applyNamespaceAs(ctx, withoutKeep(once), uid, mainNamespaceCreateFieldOwner)
+		return m.applyNamespaceAs(ctx, project, withoutKeep(once), uid, mainNamespaceCreateFieldOwner)
 	}
 
 	if isStructured(template) {
@@ -592,7 +643,7 @@ func (m *Manager) upgradeResourcesOnce(ctx context.Context, project *v1alpha3.Pr
 				return nil, nil
 			}
 		}
-		if err := m.applyMainNamespace(ctx, outcome, uid, foreign); err != nil {
+		if err := m.applyMainNamespace(ctx, project, outcome, uid, foreign); err != nil {
 			return nil, err
 		}
 		return outcome.RoleRefs, nil
@@ -610,7 +661,7 @@ func (m *Manager) upgradeResourcesOnce(ctx context.Context, project *v1alpha3.Pr
 			return nil, nil
 		}
 	}
-	if err := m.applyMainNamespace(ctx, outcome, uid, foreign); err != nil {
+	if err := m.applyMainNamespace(ctx, project, outcome, uid, foreign); err != nil {
 		return nil, err
 	}
 	return outcome.RoleRefs, nil
@@ -703,7 +754,7 @@ func (m *Manager) markNamespaceOutsideRelease(ctx context.Context, project *v1al
 // it: no release of the project, of this controller or of an older one, ever holds such a namespace -- an
 // older controller stops at HelmOwnership instead of taking it -- so there is no upgrade of ours to guard
 // it from, and keep would change what a helm upgrade of its own release does to it.
-func (m *Manager) applyMainNamespace(ctx context.Context, outcome helm.ReleaseOutcome, uid types.UID, foreign bool) error {
+func (m *Manager) applyMainNamespace(ctx context.Context, project *v1alpha3.Project, outcome helm.ReleaseOutcome, uid types.UID, foreign bool) error {
 	if outcome.Namespace == nil {
 		return nil
 	}
@@ -714,11 +765,11 @@ func (m *Manager) applyMainNamespace(ctx context.Context, outcome helm.ReleaseOu
 	}
 	if outcome.NamespaceOnce != nil {
 		once := withoutKeep(outcome.NamespaceOnce)
-		if err := m.applyNamespaceAs(ctx, once, uid, mainNamespaceCreateFieldOwner); err != nil {
+		if err := m.applyNamespaceAs(ctx, project, once, uid, mainNamespaceCreateFieldOwner); err != nil {
 			return err
 		}
 	}
-	return m.applyNamespaceAs(ctx, withoutKeep(outcome.Namespace), uid, mainNamespaceFieldOwner)
+	return m.applyNamespaceAs(ctx, project, withoutKeep(outcome.Namespace), uid, mainNamespaceFieldOwner)
 }
 
 // A foreign release may depend on its own keep during upgrade. Read all owners
@@ -739,7 +790,7 @@ func (m *Manager) applyKeep(ctx context.Context, name string, uid types.UID, for
 		}
 		return err
 	}
-	if uid == "" || live.UID != uid || live.ResourceVersion == "" {
+	if uid == "" || live.UID != uid || live.ResourceVersion == "" || !live.DeletionTimestamp.IsZero() {
 		return errNamespaceReplaced
 	}
 	if (helm.ForeignRelease(&live, helm.ReleaseName(name)) != "") != foreign {
@@ -799,16 +850,46 @@ func withoutKeep(namespace *unstructured.Unstructured) *unstructured.Unstructure
 	return stripped
 }
 
+// withoutTemplateParameters returns the namespace without the labels and annotations of the template
+// parameters when the project is managed through its namespace, and the namespace itself otherwise.
+func withoutTemplateParameters(namespace *unstructured.Unstructured, throughNamespace bool) *unstructured.Unstructured {
+	if !throughNamespace {
+		return namespace
+	}
+	stripped := namespace.DeepCopy()
+	labels, annotations := stripped.GetLabels(), stripped.GetAnnotations()
+	for _, key := range naming.TemplateParameterLabels {
+		delete(labels, key)
+	}
+	for _, key := range naming.TemplateParameterAnnotations {
+		delete(annotations, key)
+	}
+	stripped.SetLabels(labels)
+	stripped.SetAnnotations(annotations)
+	return stripped
+}
+
 // applyNamespaceAs applies the namespace of the UID under the field manager owner, unless the cache shows
 // that the apply would change nothing.
-func (m *Manager) applyNamespaceAs(ctx context.Context, namespace *unstructured.Unstructured, uid types.UID, owner string) error {
+func (m *Manager) applyNamespaceAs(ctx context.Context, project *v1alpha3.Project, namespace *unstructured.Unstructured, uid types.UID, owner string) error {
 	if uid == "" {
 		return fmt.Errorf("apply the '%s' namespace: %w", namespace.GetName(), errNamespaceReplaced)
 	}
+	namespace = withoutTemplateParameters(namespace, project.ManagedThroughNamespace())
 	if m.namespaceApplied(ctx, namespace, uid, owner) {
 		return nil
 	}
 	apply := namespace.DeepCopy()
+	if project.ManagedThroughNamespace() {
+		live, err := m.mainNamespace(ctx, project)
+		if err != nil {
+			return err
+		}
+		if live.UID != uid || live.Name != namespace.GetName() || live.ResourceVersion == "" {
+			return errNamespaceReplaced
+		}
+		apply.SetResourceVersion(live.ResourceVersion)
+	}
 	apply.SetUID(uid)
 	switch err := m.client.Apply(ctx, client.ApplyConfigurationFromUnstructured(apply), client.FieldOwner(owner), client.ForceOwnership); {
 	case apierrors.IsConflict(err), apierrors.IsNotFound(err):
@@ -988,6 +1069,9 @@ func (m *Manager) refreshVirtualProjects(ctx context.Context) error {
 
 // Delete removes the resources of a project.
 func (m *Manager) Delete(ctx context.Context, project *v1alpha3.Project) (ctrl.Result, error) {
+	if stopped, err := m.protectReleasedProject(ctx, project); stopped || err != nil {
+		return ctrl.Result{}, err
+	}
 	if _, issued := m.deletesIssued.Load(project.UID); !issued && !project.DeletionTimestamp.IsZero() {
 		// A stale event must not start cleanup of a replacement project with the same name.
 		current, err := readReconciledProject(ctx, m.apiReader, project)

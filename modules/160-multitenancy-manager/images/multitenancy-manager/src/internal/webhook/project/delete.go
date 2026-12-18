@@ -18,6 +18,7 @@ package project
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
@@ -68,6 +69,13 @@ func (v *deleteValidator) Handle(ctx context.Context, req admission.Request) adm
 		return admission.Allowed("")
 	}
 
+	var stored v1alpha3.Project
+	if err := json.Unmarshal(req.OldObject.Raw, &stored); err != nil {
+		return admission.Errored(http.StatusBadRequest, err)
+	}
+	if stored.HasReleaseMarker() {
+		return admission.Denied("The Project has a protected " + v1alpha3.ProjectAnnotationReleased + " annotation. Check the original namespace and the management operation before deleting the Project.")
+	}
 	namespaces, err := v.projectNamespaces(ctx, req.Name)
 	if err != nil {
 		return admission.Errored(http.StatusInternalServerError, err)

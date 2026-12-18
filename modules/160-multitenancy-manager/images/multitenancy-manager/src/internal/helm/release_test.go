@@ -18,6 +18,7 @@ package helm
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -631,6 +632,42 @@ func TestFrozenManifests(t *testing.T) {
 	frozen, err = frozenManifests(manifest, nil)
 	require.NoError(t, err)
 	assert.Empty(t, frozen)
+}
+
+func TestForgetNamespace_AllStoredRevisions(t *testing.T) {
+	c := newReleaseClient(t)
+	const namespace = "---\napiVersion: v1\nkind: Namespace\nmetadata:\n  name: proj\n"
+	expected := make(map[int]string)
+	for i := 1; i <= 3; i++ {
+		status := release.StatusSuperseded
+		if i == 3 {
+			status = release.StatusDeployed
+		}
+		expected[i] = fmt.Sprintf("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: control\n  namespace: proj\ndata:\n  revision: %q\n", fmt.Sprint(i))
+		manifest := expected[i]
+		if i != 2 {
+			manifest += namespace
+		}
+		r := &release.Release{Name: ReleaseName("proj"), Version: i, Manifest: manifest, Info: &release.Info{Status: status}}
+		require.NoError(t, c.conf.Releases.Create(r))
+		t.Logf("before revision=%d status=%s namespace=%t hash=%x", i, status, i != 2, sha256.Sum256([]byte(manifest)))
+	}
+	for pass := 1; pass <= 2; pass++ {
+		require.NoError(t, c.ForgetNamespace(t.Context(), "proj"))
+		history, err := c.conf.Releases.History(ReleaseName("proj"))
+		require.NoError(t, err)
+		require.Len(t, history, 3)
+		for _, r := range history {
+			want := release.StatusSuperseded
+			if r.Version == 3 {
+				want = release.StatusDeployed
+			}
+			require.Equal(t, want, r.Info.Status)
+			require.NotContains(t, r.Manifest, "kind: Namespace")
+			require.Equal(t, strings.TrimSpace(expected[r.Version]), strings.TrimPrefix(strings.TrimSpace(r.Manifest), "---\n"))
+			t.Logf("pass=%d revision=%d status=%s hash=%x", pass, r.Version, r.Info.Status, sha256.Sum256([]byte(r.Manifest)))
+		}
+	}
 }
 
 // addNamespaceToRevisions puts the main namespace of the project into every stored revision of its

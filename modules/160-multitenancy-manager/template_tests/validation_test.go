@@ -1151,41 +1151,154 @@ var _ = Describe("Module :: multitenancy-manager :: helm template :: the refusal
 	})
 })
 
-var _ = Describe("Module :: multitenancy-manager :: helm template :: the namespace mode of an earlier version", func() {
+var _ = Describe("Module :: multitenancy-manager :: helm template :: a project namespace managed through itself", func() {
 	hec := SetupHelmConfig("")
 
 	BeforeEach(func() {
 		renderPolicies(hec)
 	})
 
-	// An earlier version managed some projects through their namespaces by the
-	// projects.deckhouse.io/managed-through-namespace label. The controller takes it off; set by hand it
-	// would put the project back into that mode on a return to the earlier version, so only taking it off
-	// is let through.
-	It("lets nobody but the controller set the mode label of an earlier version", func() {
+	project := func(extra map[string]string) map[string]string {
+		labels := map[string]string{"heritage": "multitenancy-manager", "projects.deckhouse.io/project": "team",
+			"security.deckhouse.io/pod-policy": "baseline"}
+		for k, v := range extra {
+			labels[k] = v
+		}
+		return labels
+	}
+	through := map[string]string{"projects.deckhouse.io/managed-through-namespace": "true"}
+
+	// The namespace of a project managed through it may be deleted directly, which deletes the project;
+	// the namespace of any other project may not.
+	It("lets a user delete the namespace of a project managed through it", func() {
+		policy := compileRenderedPolicy(hec.KubernetesGlobalResource("ValidatingAdmissionPolicy", "d8-multitenancy-manager").ToYaml())
+		for _, tc := range []struct {
+			name    string
+			labels  map[string]string
+			allowed bool
+		}{
+			{name: "managed through the namespace", labels: project(through), allowed: true},
+			{name: "managed through the project", labels: project(nil)},
+			{name: "empty mode label", labels: project(map[string]string{"projects.deckhouse.io/managed-through-namespace": ""})},
+			{name: "outside the release alone", labels: project(map[string]string{"projects.deckhouse.io/namespace-outside-release": "true"})},
+			{name: "outside the release in mode", labels: project(map[string]string{"projects.deckhouse.io/namespace-outside-release": "true", "projects.deckhouse.io/managed-through-namespace": "true"}), allowed: true},
+			{name: "the mode label with another value", labels: project(map[string]string{"projects.deckhouse.io/managed-through-namespace": "false"})},
+		} {
+			allowed, _, err := policy.admit(namespaceDelete(projectAdministrator, tc.labels), nil)
+			Expect(err).ToNot(HaveOccurred(), tc.name)
+			Expect(allowed).To(Equal(tc.allowed), tc.name)
+		}
+	})
+
+	It("grants the mode exception only to the stored Namespace and keeps subject exclusions separate", func() {
+		policy := compileRenderedPolicy(hec.KubernetesGlobalResource("ValidatingAdmissionPolicy", "d8-multitenancy-manager").ToYaml())
+		for _, tc := range []struct {
+			user    string
+			kind    string
+			inMode  bool
+			allowed bool
+		}{
+			{projectAdministrator, "Namespace", false, false},
+			{projectAdministrator, "Namespace", true, true},
+			{projectAdministrator, "ConfigMap", true, false},
+			{controllerServiceAccount, "Namespace", false, true},
+			{garbageCollector, "Namespace", false, true},
+			{deckhouseServiceAccount, "Namespace", false, true},
+		} {
+			stored := new(unstructured.Unstructured)
+			gvk := schema.GroupVersionKind{Version: "v1", Kind: tc.kind}
+			stored.SetGroupVersionKind(gvk)
+			stored.SetName("team")
+			stored.SetLabels(project(nil))
+			if tc.inMode {
+				stored.SetLabels(project(through))
+			}
+			groups := groupsOf(tc.user)
+			if tc.user == projectAdministrator {
+				groups = append(groups, "system:masters")
+			}
+			gvr := schema.GroupVersionResource{Version: "v1", Resource: strings.ToLower(tc.kind) + "s"}
+			attrs := admission.NewAttributesRecord(nil, stored, gvk, "", "team", gvr, "", admission.Delete, nil, false, &user.DefaultInfo{Name: tc.user, Groups: groups})
+			allowed, _, err := policy.admit(attrs, nil)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(allowed).To(Equal(tc.allowed), tc.user+" "+tc.kind)
+		}
+	})
+
+	// The template parameters on the namespace of a project managed through it are the namespace's own:
+	// the controller takes them into the project. The other keys of the module stay the controller's.
+	It("lets a user change the template parameters on the namespace of a project managed through it", func() {
+		for _, name := range []string{namespaceOwnershipPolicyName, "d8-multitenancy-manager"} {
+			policy := compileRenderedPolicy(hec.KubernetesGlobalResource("ValidatingAdmissionPolicy", name).ToYaml())
+			for _, tc := range []struct {
+				name           string
+				old, new       map[string]string
+				oldAnn, newAnn map[string]string
+				allowed        bool
+			}{
+				{name: "a pod policy is changed in the mode", old: project(through),
+					new: project(map[string]string{"projects.deckhouse.io/managed-through-namespace": "true", "security.deckhouse.io/pod-policy": "restricted"}), allowed: true},
+				{name: "monitoring is turned on in the mode", old: project(through),
+					new: project(map[string]string{"projects.deckhouse.io/managed-through-namespace": "true", "extended-monitoring.deckhouse.io/enabled": ""}), allowed: true},
+				{name: "scanning is set in the mode", old: project(through),
+					new: project(map[string]string{"projects.deckhouse.io/managed-through-namespace": "true", "security-scanning.deckhouse.io/enabled": "false"}), allowed: true},
+				{name: "default tolerations are set in the mode", old: project(through), new: project(through),
+					newAnn: map[string]string{"scheduler.alpha.kubernetes.io/defaultTolerations": "[]"}, allowed: true},
+				{name: "a node selector is set in the mode", old: project(through), new: project(through),
+					newAnn: map[string]string{"scheduler.alpha.kubernetes.io/node-selector": "role=app"}, allowed: true},
+				{name: "a pod policy is changed outside the mode", old: project(nil),
+					new: project(map[string]string{"security.deckhouse.io/pod-policy": "restricted"})},
+				{name: "the project label is changed in the mode", old: project(through),
+					new: project(map[string]string{"projects.deckhouse.io/managed-through-namespace": "true", "projects.deckhouse.io/project": "other"})},
+				{name: "the mode label is removed", old: project(through), new: project(nil)},
+				{name: "the mode label is set", old: project(nil), new: project(through)},
+			} {
+				label := name + ": " + tc.name
+				allowed, _, err := policy.admit(namespaceWriteWithAnnotations(projectAdministrator, tc.old, tc.new, tc.oldAnn, tc.newAnn), nil)
+				Expect(err).ToNot(HaveOccurred(), label)
+				Expect(allowed).To(Equal(tc.allowed), label)
+			}
+		}
+	})
+
+	It("does not allow changing mode through a namespace subresource", func() {
+		for _, name := range []string{namespaceOwnershipPolicyName, "d8-multitenancy-manager"} {
+			policy := compileRenderedPolicy(hec.KubernetesGlobalResource("ValidatingAdmissionPolicy", name).ToYaml())
+			for _, subresource := range []string{"finalize", "status"} {
+				for _, value := range []string{"", "false", "true"} {
+					labels := project(map[string]string{"projects.deckhouse.io/managed-through-namespace": value})
+					attrs := namespaceSubresourceWrite(projectAdministrator, subresource, labels, project(nil), nil, nil)
+					allowed, _, err := policy.admit(attrs, nil)
+					Expect(err).ToNot(HaveOccurred())
+					Expect(allowed).To(BeFalse(), name+" "+subresource+" "+value)
+				}
+			}
+		}
+	})
+
+	// The mode label opens the namespace to direct deletes and changes, so nobody but the controller sets
+	// it, on a namespace being created as well.
+	It("leaves the mode label to the controller", func() {
 		policy := compileRenderedPolicy(hec.KubernetesGlobalResource("ValidatingAdmissionPolicy", namespaceOwnershipPolicyName).ToYaml())
-		const prefix = "The projects.deckhouse.io/managed-through-namespace label was set by an earlier version of multitenancy-manager and is removed by its controller; it cannot be set or changed by hand, only removed."
-		project := map[string]string{"heritage": "multitenancy-manager", "projects.deckhouse.io/project": "team"}
-		through := map[string]string{"heritage": "multitenancy-manager", "projects.deckhouse.io/project": "team",
-			"projects.deckhouse.io/managed-through-namespace": "true"}
+		const expectedMessage = "The multitenancy-manager controller sets and removes the projects.deckhouse.io/managed-through-namespace label. You cannot set, change, or remove this label manually."
 		for _, tc := range []struct {
 			name     string
 			username string
 			old, new map[string]string
 			allowed  bool
 		}{
-			{name: "a user creates a namespace with it", username: projectAdministrator, new: map[string]string{"projects.deckhouse.io/managed-through-namespace": "true"}},
-			{name: "a user sets it on a namespace", username: projectAdministrator, old: project, new: through},
-			{name: "a user changes it", username: projectAdministrator, old: through,
-				new: map[string]string{"heritage": "multitenancy-manager", "projects.deckhouse.io/project": "team", "projects.deckhouse.io/managed-through-namespace": "false"}},
-			{name: "a user takes it off", username: projectAdministrator, old: through, new: project, allowed: true},
-			{name: "the controller takes it off", username: controllerServiceAccount, old: through, new: project, allowed: true},
+			{name: "a user creates a namespace with it", username: projectAdministrator, new: through},
+			{name: "a user sets it on a namespace", username: projectAdministrator, old: map[string]string{"team": "a"}, new: through},
+			{name: "a user changes it", username: projectAdministrator, old: project(through), new: project(map[string]string{"projects.deckhouse.io/managed-through-namespace": "false"})},
+			{name: "a user removes it", username: projectAdministrator, old: project(through), new: project(nil)},
+			{name: "the controller sets it", username: controllerServiceAccount, old: map[string]string{"team": "a"}, new: through, allowed: true},
+			{name: "the controller removes it", username: controllerServiceAccount, old: project(through), new: project(nil), allowed: true},
 		} {
 			allowed, message, err := policy.admit(namespaceWriteWithAnnotations(tc.username, tc.old, tc.new, nil, nil), nil)
 			Expect(err).ToNot(HaveOccurred(), tc.name)
 			Expect(allowed).To(Equal(tc.allowed), tc.name)
 			if !allowed {
-				Expect(message).To(HavePrefix(prefix), tc.name)
+				Expect(message).To(Equal(expectedMessage), tc.name)
 			}
 		}
 	})
@@ -1285,6 +1398,20 @@ var _ = Describe("Module :: multitenancy-manager :: helm template :: a namespace
 			Expect(allowed).To(Equal(tc.allowed), "delete: "+tc.name)
 		}
 
+		const modeKey = "projects.deckhouse.io/managed-through-namespace"
+		for _, state := range []string{"lost", "kept"} {
+			marked := project(map[string]string{orphanedKey: state, modeKey: "true"})
+			clear := project(map[string]string{orphanedKey: state})
+			changed := project(map[string]string{orphanedKey: state, modeKey: "false"})
+			for _, test := range []struct {
+				before, after map[string]string
+				allowed       bool
+			}{{marked, clear, true}, {marked, released, true}, {clear, marked, false}, {marked, changed, false}} {
+				allowed, message, err := ownership.admit(namespaceWriteWithAnnotations(projectAdministrator, test.before, test.after, nil, nil), nil)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(allowed).To(Equal(test.allowed), state+": "+message)
+			}
+		}
 		for _, tc := range []struct {
 			name     string
 			username string

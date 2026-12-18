@@ -125,6 +125,24 @@ func TestAdoptedNamespaceMutator(t *testing.T) {
 		})
 	}
 
+	// A replace of a project managed through its namespace keeps the marks of the mode: a replace alone
+	// does not end it.
+	t.Run("the marks of the mode", func(t *testing.T) {
+		old := project("uid-a", map[string]string{v1alpha3.ProjectAnnotationAdoptedGeneration: "3"})
+		old.Labels = map[string]string{v1alpha3.LabelManagedThroughNamespace: "true"}
+		req := replaceRequest(t, "alice", old, project("", nil))
+		resp := adoptedNamespaceMutator{}.Handle(ctx, req)
+		require.True(t, resp.Allowed)
+		got := new(v1alpha3.Project)
+		require.NoError(t, json.Unmarshal(mutated(t, req, resp), got))
+		assert.Equal(t, "true", got.Labels[v1alpha3.LabelManagedThroughNamespace])
+		assert.Equal(t, "3", got.Annotations[v1alpha3.ProjectAnnotationAdoptedGeneration])
+		assert.Equal(t, "uid-a", got.Annotations[v1alpha3.ProjectAnnotationAdoptedNamespaceUID])
+
+		req.Object = runtime.RawExtension{Raw: mutated(t, req, resp)}
+		assert.True(t, newValidator(t).Handle(ctx, req).Allowed, "the project webhook lets the replace through")
+	})
+
 	t.Run("a create", func(t *testing.T) {
 		raw, err := json.Marshal(project("", nil))
 		require.NoError(t, err)

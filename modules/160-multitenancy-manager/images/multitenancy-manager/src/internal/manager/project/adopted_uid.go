@@ -35,7 +35,7 @@ import (
 // records no UID and is left alone.
 func (m *Manager) recordTheNamespaceTakenOver(ctx context.Context, project *v1alpha3.Project) error {
 	recorded, ok := project.Annotations[v1alpha3.ProjectAnnotationAdoptedNamespaceUID]
-	if !ok {
+	if !ok || project.ManagedThroughNamespace() {
 		return nil
 	}
 	namespace := new(corev1.Namespace)

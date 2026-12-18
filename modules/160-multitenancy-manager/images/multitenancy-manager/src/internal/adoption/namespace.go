@@ -21,6 +21,7 @@ package adoption
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
@@ -30,6 +31,7 @@ import (
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"controller/apis/deckhouse.io/v1alpha3"
 	"controller/internal/helm"
 	"controller/internal/naming"
 )
@@ -57,13 +59,18 @@ type Release interface {
 // revisions of the project release are updated.
 // Each step is idempotent, so a restart or a new leader in between only repeats it. A namespace that is
 // gone needs no annotation: the revisions let go of it, and the reconcile creates it.
-func TakeNamespaceOutOfRelease(ctx context.Context, c client.Client, reader client.Reader, release Release, logger logr.Logger, projectName string) error {
+func TakeNamespaceOutOfRelease(ctx context.Context, c client.Client, reader client.Reader, release Release, logger logr.Logger, project *v1alpha3.Project) error {
+	projectName := project.Name
 	namespace := new(corev1.Namespace)
 	switch err := reader.Get(ctx, client.ObjectKey{Name: projectName}, namespace); {
 	case apierrors.IsNotFound(err):
 		namespace = nil
 	case err != nil:
 		return fmt.Errorf("get the '%s' namespace: %w", projectName, err)
+	}
+	if project.ManagedThroughNamespace() && (namespace == nil || !namespace.DeletionTimestamp.IsZero() ||
+		string(namespace.UID) != project.Annotations[v1alpha3.ProjectAnnotationAdoptedNamespaceUID]) {
+		return fmt.Errorf("the original namespace of project %q is gone", projectName)
 	}
 	if namespace != nil && namespace.DeletionTimestamp.IsZero() && helm.ForeignRelease(namespace, helm.ReleaseName(projectName)) == "" {
 		if err := keepNamespace(ctx, c, reader, namespace); err != nil {
@@ -73,7 +80,24 @@ func TakeNamespaceOutOfRelease(ctx context.Context, c client.Client, reader clie
 		if err != nil {
 			return fmt.Errorf("read the '%s' namespace in its release: %w", projectName, err)
 		}
-		if err := releaseNamespaceMetadata(ctx, c, reader, logger, namespace, released); err != nil {
+		if project.ManagedThroughNamespace() && released != nil {
+			// These fields are inputs. Giving them to the namespace Apply would
+			// delete them on its next pass, which deliberately omits them.
+			owned := *released
+			owned.Labels = slices.DeleteFunc(slices.Clone(released.Labels), func(k string) bool {
+				return slices.Contains(naming.TemplateParameterLabels, k)
+			})
+			owned.Annotations = slices.DeleteFunc(slices.Clone(released.Annotations), func(k string) bool {
+				return slices.Contains(naming.TemplateParameterAnnotations, k)
+			})
+			released = &owned
+		}
+		if err := releaseNamespaceMetadata(ctx, c, reader, logger, namespace, released, project.ManagedThroughNamespace()); err != nil {
+			return err
+		}
+	}
+	if project.ManagedThroughNamespace() {
+		if err := confirmAdoptedPair(ctx, reader, project, namespace); err != nil {
 			return err
 		}
 	}
@@ -81,6 +105,28 @@ func TakeNamespaceOutOfRelease(ctx context.Context, c client.Client, reader clie
 		return fmt.Errorf("take the '%s' namespace out of its release: %w", projectName, err)
 	}
 	logger.Info("the project namespace left the release of the project", "project", projectName)
+	return nil
+}
+
+// Both the original project and its namespace must still be active before
+// changing a release addressed by name, even with foreign Helm ownership.
+func confirmAdoptedPair(ctx context.Context, reader client.Reader, project *v1alpha3.Project, ns *corev1.Namespace) error {
+	key := client.ObjectKeyFromObject(project)
+	current := new(v1alpha3.Project)
+	if err := reader.Get(ctx, key, current); err != nil {
+		return fmt.Errorf("confirm project %q during handover: %w", key.Name, err)
+	}
+	if current.UID != project.UID || !current.DeletionTimestamp.IsZero() || !current.ManagedThroughNamespace() ||
+		current.Annotations[v1alpha3.ProjectAnnotationAdoptedNamespaceUID] != string(ns.UID) {
+		return fmt.Errorf("project %q changed during release handover", key.Name)
+	}
+	live := new(corev1.Namespace)
+	if err := reader.Get(ctx, key, live); err != nil {
+		return fmt.Errorf("confirm namespace %q during handover: %w", key.Name, err)
+	}
+	if live.UID != ns.UID || !live.DeletionTimestamp.IsZero() {
+		return fmt.Errorf("namespace %q changed during release handover", key.Name)
+	}
 	return nil
 }
 
@@ -103,7 +149,7 @@ func keepNamespace(ctx context.Context, c client.Client, reader client.Reader, n
 	if err := reader.Get(ctx, client.ObjectKey{Name: namespace.Name}, confirmed); err != nil {
 		return fmt.Errorf("confirm the keep annotation of the '%s' namespace: %w", namespace.Name, err)
 	}
-	if confirmed.UID != namespace.UID || confirmed.Annotations[helm.ResourcePolicy] != helm.ResourcePolicyKeep {
+	if confirmed.UID != namespace.UID || !confirmed.DeletionTimestamp.IsZero() || confirmed.Annotations[helm.ResourcePolicy] != helm.ResourcePolicyKeep {
 		return fmt.Errorf("the '%s' namespace does not carry the keep annotation yet", namespace.Name)
 	}
 	return nil
@@ -117,13 +163,16 @@ func keepNamespace(ctx context.Context, c client.Client, reader client.Reader, n
 // rendering, as an upgrade of the release did. A managedFields entry that does not decode leaves the
 // ownership as it is: the namespace still leaves the release, and only such a removal is lost. The
 // namespace is read past the cache, with its managedFields, and written on its resourceVersion.
-func releaseNamespaceMetadata(ctx context.Context, c client.Client, reader client.Reader, logger logr.Logger, expected *corev1.Namespace, released *helm.ReleasedNamespace) error {
+func releaseNamespaceMetadata(ctx context.Context, c client.Client, reader client.Reader, logger logr.Logger, expected *corev1.Namespace, released *helm.ReleasedNamespace, inMode bool) error {
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		namespace := new(corev1.Namespace)
 		if err := reader.Get(ctx, client.ObjectKey{Name: expected.Name}, namespace); err != nil {
+			if inMode {
+				return err
+			}
 			return client.IgnoreNotFound(err)
 		}
-		if namespace.UID != expected.UID || helm.ForeignRelease(namespace, helm.ReleaseName(expected.Name)) != "" {
+		if namespace.UID != expected.UID || (inMode && !namespace.DeletionTimestamp.IsZero()) || helm.ForeignRelease(namespace, helm.ReleaseName(expected.Name)) != "" {
 			return fmt.Errorf("namespace %s changed during release handover", expected.Name)
 		}
 		changed := false

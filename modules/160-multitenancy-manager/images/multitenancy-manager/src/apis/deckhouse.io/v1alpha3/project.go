@@ -84,6 +84,10 @@ const (
 	// annotation; it is never removed.
 	ProjectAnnotationAdoptedNamespaceUID = "projects.deckhouse.io/adopted-namespace-uid"
 
+	// ProjectAnnotationReleased protects the original pair independently of
+	// the versioned spec. Even an unrecognized value prevents template writes.
+	ProjectAnnotationReleased = "projects.deckhouse.io/released-from-template"
+
 	// NamespaceLabelAdopted marks the main namespace of a project that has the
 	// ProjectAnnotationAdoptedNamespaceUID annotation.
 	NamespaceLabelAdopted = "projects.deckhouse.io/adopted"
@@ -111,12 +115,17 @@ const (
 	// on the namespace, where they cannot read the Project.
 	NamespaceLabelOutsideRelease = "projects.deckhouse.io/namespace-outside-release"
 
-	// LabelManagedThroughNamespace and ProjectAnnotationAdoptedGeneration are left by an earlier
-	// version on a project made for an existing namespace, and the label on that namespace, while the
-	// project was managed through the namespace. The mode is gone: the project reconcile takes the
-	// template parameters of the namespace into the project once and then takes both off
-	// (internal/migration). Nobody but the controller sets them.
-	LabelManagedThroughNamespace       = "projects.deckhouse.io/managed-through-namespace"
+	// LabelManagedThroughNamespace is on a project made for an existing namespace, and on that
+	// namespace, while the project is managed through the namespace: the namespace may be deleted
+	// directly, which deletes the project, and the template parameters it carries go into the project.
+	// The controller sets it on adoption and takes it off, from the namespace first, once the spec of the
+	// project is changed by anybody but the controller or the project gets a ProjectNamespace. Nobody
+	// else sets or removes it.
+	LabelManagedThroughNamespace = "projects.deckhouse.io/managed-through-namespace"
+
+	// ProjectAnnotationAdoptedGeneration holds the metadata.generation of a project managed through its
+	// namespace after the last write of its spec by the controller. A larger generation means that
+	// somebody else changed the spec, and the project leaves the mode.
 	ProjectAnnotationAdoptedGeneration = "projects.deckhouse.io/adopted-generation"
 
 	ProjectFinalizer = "projects.deckhouse.io/project-exists"
@@ -475,6 +484,17 @@ func (p *Project) NamespaceOutsideRelease() bool {
 func (p *Project) Adopted() bool {
 	_, ok := p.Annotations[ProjectAnnotationAdoptedNamespaceUID]
 	return ok
+}
+
+// HasReleaseMarker also recognizes empty or unsupported markers.
+func (p *Project) HasReleaseMarker() bool {
+	_, marked := p.Annotations[ProjectAnnotationReleased]
+	return marked
+}
+
+// ManagedThroughNamespace reports whether the project is managed through its namespace.
+func (p *Project) ManagedThroughNamespace() bool {
+	return p.Labels[LabelManagedThroughNamespace] == "true"
 }
 
 // IsVirtualProjectName reports whether the name is one of the platform's virtual projects. A namespace

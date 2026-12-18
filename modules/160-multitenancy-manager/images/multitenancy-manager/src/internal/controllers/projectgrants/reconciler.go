@@ -52,13 +52,14 @@ import (
 	grantsv1alpha2 "controller/api/v1alpha2"
 	"controller/apis/deckhouse.io/v1alpha3"
 	"controller/internal/controllers/templategrants"
+	"controller/internal/naming"
 )
 
 const (
 	// LabelManagedByProject links a managed ClusterResourceGrantPolicy to the Project that produced
 	// it; the reconciler lists by it to prune stale policies, and the admission policy of the module
 	// keeps such policies to the controller.
-	LabelManagedByProject = "multitenancy.deckhouse.io/managed-by-project"
+	LabelManagedByProject = naming.ManagedByProjectLabel
 
 	// ManagedPrefix starts the name of every managed policy of a project. The admission policy of the
 	// module keeps the names with it to the controller.
@@ -74,14 +75,16 @@ const (
 // Reconciler keeps the managed ClusterResourceGrantPolicy objects of every Project in sync with its
 // spec.grants.
 type Reconciler struct {
-	Client client.Client
-	Scheme *runtime.Scheme
+	Client    client.Client
+	apiReader client.Reader
+	Scheme    *runtime.Scheme
 	// Recorder reports on the Project a grant source that cannot be applied and a reference to a
 	// library policy that does not exist. Optional.
 	Recorder record.EventRecorder
 }
 
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
+	r.apiReader = mgr.GetAPIReader()
 	if r.Scheme == nil {
 		r.Scheme = mgr.GetScheme()
 	}
@@ -121,15 +124,21 @@ func (r *Reconciler) projectsReferencing(ctx context.Context, obj client.Object)
 }
 
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	// The marker can change without a generation change. Resolve the owner
+	// directly before interpreting an empty grants list as a revocation.
+	reader := r.apiReader
+	if reader == nil {
+		reader = r.Client
+	}
 	project := &v1alpha3.Project{}
-	if err := r.Client.Get(ctx, req.NamespacedName, project); err != nil {
+	if err := reader.Get(ctx, req.NamespacedName, project); err != nil {
 		if apierrors.IsNotFound(err) {
 			// owner references garbage-collect the managed policies
 			return reconcile.Result{}, nil
 		}
 		return reconcile.Result{}, fmt.Errorf("get project %s: %w", req.Name, err)
 	}
-	if !project.DeletionTimestamp.IsZero() {
+	if !project.DeletionTimestamp.IsZero() || project.HasReleaseMarker() {
 		return reconcile.Result{}, nil
 	}
 
@@ -252,7 +261,8 @@ func (r *Reconciler) pruneStale(ctx context.Context, project string, desired map
 		if _, wanted := desired[item.Name]; wanted || keep[item.Name] {
 			continue
 		}
-		if err := r.Client.Delete(ctx, item); err != nil && !apierrors.IsNotFound(err) {
+		preconditions := client.Preconditions{UID: &item.UID, ResourceVersion: &item.ResourceVersion}
+		if err := r.Client.Delete(ctx, item, preconditions); err != nil && !apierrors.IsNotFound(err) {
 			return fmt.Errorf("delete stale grant policy %s: %w", item.Name, err)
 		}
 	}

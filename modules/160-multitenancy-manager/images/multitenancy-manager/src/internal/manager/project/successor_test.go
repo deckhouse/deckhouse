@@ -36,11 +36,13 @@ import (
 
 func TestHandle_PreservesResourcesWhenAppliedProjectIsGone(t *testing.T) {
 	for _, tc := range []struct {
-		name                                string
-		install, missing, recreateAfterRead bool
+		name                                             string
+		install, missing, recreateAfterRead, terminating bool
 	}{
 		{name: "install/replaced", install: true},
 		{name: "install/not found", install: true, missing: true},
+		{name: "install/terminating", install: true, terminating: true},
+		{name: "upgrade/terminating", terminating: true},
 		{name: "upgrade/replaced"},
 		{name: "upgrade/not found", missing: true},
 		{name: "install/recreated after NotFound", install: true, missing: true, recreateAfterRead: true},
@@ -68,6 +70,12 @@ func TestHandle_PreservesResourcesWhenAppliedProjectIsGone(t *testing.T) {
 			successor.ResourceVersion = ""
 			successor.UID = "new-project"
 			successor.Status.ObservedGeneration = 7
+			if tc.terminating {
+				now := metav1.Now()
+				successor.UID = old.UID
+				successor.Finalizers = []string{v1alpha3.ProjectFinalizer}
+				successor.DeletionTimestamp = &now
+			}
 			one := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "sh.helm.release.v1.proj.v1", Namespace: helm.ReleaseStorageNamespace, UID: "revision-1"}, Data: map[string][]byte{"release": []byte("previous revision")}}
 			two := one.DeepCopy()
 			two.Name, two.UID = "sh.helm.release.v1.proj.v2", "revision-2"

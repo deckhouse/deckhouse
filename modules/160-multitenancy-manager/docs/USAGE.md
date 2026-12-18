@@ -132,6 +132,35 @@ The project name is also the name of its main namespace, so the following rules 
 
 A project can be named after another project with a dash and a suffix (`foo-bar` beside `foo`). It is a separate project with a namespace of its own, not an additional namespace of `foo`, and the template, administrators, quota and bindings of `foo` do not apply to it. The webhook allows such a project with a warning, and the controller sends the `NamedLikeAdditionalNamespace` Warning event on the new project. To add a namespace to a project, create a [ProjectNamespace](#additional-project-namespaces).
 
+## Checking projects before an upgrade
+
+Starting with Deckhouse Platform 1.78.11, the `projects.deckhouse.io/released-from-template` annotation is reserved for the controller.
+If the annotation is present, even with an empty value, the module stops applying the project template and restricts changes to the Project.
+
+Before upgrading, list the affected projects. The command requires `jq` and prints the project name, UID, and resource version.
+
+```shell
+d8 k get projects.deckhouse.io -o json | jq -r '
+  .items[].metadata | select(.annotations | has("projects.deckhouse.io/released-from-template")) |
+  [.name, .uid, .resourceVersion] | @tsv'
+```
+
+For each project, check the audit log and the manifests that created or updated the Project with that UID.
+If the controller added the annotation during a transfer of project management, or you cannot verify its origin, leave it in place and contact support.
+The value alone cannot establish who added the annotation.
+
+If you confirm that the annotation was added by mistake, you can remove it yourself only before the first upgrade to a version that protects it, including Deckhouse Platform 1.78.11.
+Remove it from the source manifest and then from the Project.
+Use the resource version from the list. If the Project has changed, repeat the check.
+
+```shell
+d8 k annotate projects.deckhouse.io <PROJECT_NAME> projects.deckhouse.io/released-from-template- --resource-version=<RESOURCE_VERSION>
+```
+
+After the upgrade, the webhook blocks ordinary edits to this annotation.
+If you discover a conflicting annotation at that point, contact support with the project name, UID, and audit record.
+After correction, run the list command again and check that the project has returned to the `Deployed` state.
+
 ## Project status and diagnostics
 
 The `.status.state` field shows the current project state. `Deployed` means that the project resources are in sync or that objects from `manifests` are waiting for their binding. `Error` indicates a reconciliation error. When the controller starts deleting the project, the state changes to `Deleting` and stays `Deleting` even if cleanup fails. The controller retries failed steps. To see what is delaying deletion, check `.status.conditions`.
@@ -281,7 +310,8 @@ The built-in templates of adopted projects are rewritten by the controller, so a
 | `projects.deckhouse.io/project: <PROJECT_NAME>` | ✓ | ✓ | Project ownership — the common label of all namespaces of the project |
 | `projects.deckhouse.io/project-namespace: <spec.name>` | — | ✓ | Marks an additional namespace (the name of the ProjectNamespace resource) |
 | `projects.deckhouse.io/project-template: <PROJECT_TEMPLATE_NAME>` | ✓ | ✓ | The project template; the cluster resource availability rules match by it |
-| `heritage: multitenancy-manager` | ✓ | ✓ | The namespace is managed by the project controller: its `spec`, finalizers and the labels listed in this table are changed through the Project; other labels and annotations may be changed directly |
+| `heritage: multitenancy-manager` | ✓ | ✓ | The project controller manages the namespace and protects its system fields |
+| `projects.deckhouse.io/managed-through-namespace: "true"` | ✓ | — | You can manage the project through its main namespace. The controller sets and removes this label |
 | `projects.deckhouse.io/quota: pending`, `projects.deckhouse.io/quota: enforced` | ✓ | ✓ | The namespace belongs to a project with a [quota](#project-quota); only the controller sets the label |
 | `quota.projects.deckhouse.io/vm: enforced`, `quota.projects.deckhouse.io/lb: enforced` | ✓ | ✓ | The quota of the project has keys of [virtual machines](#virtual-machines-in-a-project-quota) or of [load balancers](#load-balancers-in-a-project-quota) |
 | `security.deckhouse.io/pod-policy`, `extended-monitoring.deckhouse.io/enabled`, `security-scanning.deckhouse.io/enabled` | ✓ | ✓ (inherited) | Policies and features from the project template |
@@ -330,7 +360,17 @@ A namespace created directly (for example, `d8 k create ns my-app`) becomes a pr
 
 - the template is picked from what the namespace already carries: `secure` if it has the `security-scanning.deckhouse.io/enabled` label, `default` if it has `security.deckhouse.io/pod-policy` or `extended-monitoring.deckhouse.io/enabled`, and `simple` otherwise;
 - the project parameters are filled in from the current state of the namespace, so nothing inside it changes: the network policy stays unrestricted and the Pod Security Standard keeps the value the namespace already had;
-- from then on the project is the source of truth and is edited like any other project. The namespace of the project cannot be deleted directly: the request is refused with the `Manual modification is forbidden` message. To remove the environment, delete the Project: `d8 k delete project <NAME>` deletes the namespace with it and returns once the namespace is gone. Only a user allowed to delete the namespace can delete its Project (see [Additional project namespaces](#additional-project-namespaces)).
+- the controller sets the `projects.deckhouse.io/managed-through-namespace: "true"` label on both the Namespace and the Project.
+
+Projects managed through their namespaces stay in this mode when you upgrade Deckhouse Platform. The upgrade does not enable this mode for projects you created manually or already switched to management through the Project object.
+
+While the label on the Namespace is set to `"true"`, you can delete the namespace directly if you have permission to delete it. The controller also deletes the corresponding Project. If you recreate the namespace with the same name, the controller creates a new Project for it.
+
+On the main namespace, you can change the three labels listed above and the `scheduler.alpha.kubernetes.io/node-selector` and `scheduler.alpha.kubernetes.io/defaultTolerations` annotations. The controller updates the project template and parameters. The monitoring and scanning labels enable their respective features even if the value is empty or set to `"false"`. Remove the label to disable the feature.
+
+If you edit the Project spec or add the first ProjectNamespace, the controller removes the mode label from the Namespace and the Project. If the API accepted a request to delete the namespace before the controller removed the label from the Namespace, the controller still deletes the original Project.
+
+Once the project leaves this mode, you can no longer delete the main namespace directly. To remove the environment, run `d8 k delete project <NAME>`. You need permission to delete the Project and each of its namespaces (see [Additional project namespaces](#additional-project-namespaces)).
 
 Users can create a namespace directly only while the [`allowNamespacesWithoutProjects`](configuration.html#parameters-allownamespaceswithoutprojects) parameter is `true` (the default). With `false`, only cluster administrators (`system:masters`, `system:sudouser`), Deckhouse, the module controller and system components create namespaces directly (see [Who bypasses admission](#who-bypasses-admission)). Other users create a Project or a ProjectNamespace instead.
 
@@ -357,7 +397,7 @@ To bring a namespace under a project, remove the `heritage: upmeter` label from 
 
 On adoption, a namespace that gets the `default` or `secure` template because of its monitoring or scanning label, and has no `security.deckhouse.io/pod-policy` label, gets `podSecurityProfile: ""`. The project puts no such label on it, and the [default policy](/modules/admission-policy-engine/configuration.html#parameters-podsecuritystandards-defaultpolicy) of the `admission-policy-engine` module keeps applying to it. A namespace whose label has a value other than `baseline`, `restricted` or `privileged` gets `podSecurityProfile: ""` too, and the label stays on it as it is. A namespace with none of these labels gets the `simple` template, which sets no profile and has no `podSecurityProfile` parameter.
 
-To change the profile later, set `podSecurityProfile` in the project. For a project on `simple`, first move it to `default` with `networkPolicy: NotRestricted`, `requiredRequests: false` and `extendedMonitoringEnabled: false`, so that nothing else changes.
+While you manage the project through its namespace, change the security profile using the `security.deckhouse.io/pod-policy` label on the Namespace. When you manage the project through the Project object, set `podSecurityProfile` in the project. For a project on `simple`, first move it to `default` with `networkPolicy: NotRestricted`, `requiredRequests: false` and `extendedMonitoringEnabled: false`, so that nothing else changes.
 
 The main namespace of a project is not part of the Helm release of the project.
 The controller applies the labels and annotations of the project to it directly.
@@ -375,13 +415,16 @@ A value of `app.kubernetes.io/managed-by` that the earlier version had overwritt
 
 Existing RoleBinding and AuthorizationRule objects inside the namespace keep working after adoption. The namespace Admin is **not** copied into `.spec.administrators` and does **not** become `d8:project:admin`: that role additionally manages ProjectRoleBinding resources, which is a wider contract than in-namespace Admin. To make the team lead a project administrator, a platform operator adds them to `.spec.administrators` or creates a ProjectRoleBinding. The namespace Admin role allows only `get`, `list` and `watch` on the Namespace object.
 
-The labels and annotations the module sets — `heritage`, `projects.deckhouse.io/*`, `quota.projects.deckhouse.io/vm`, `quota.projects.deckhouse.io/lb`, `security.deckhouse.io/pod-policy`, `extended-monitoring.deckhouse.io/enabled`, `security-scanning.deckhouse.io/enabled`, the node-selector and tolerations annotations, and `helm.sh/resource-policy: keep` on the main namespace — are changed through the Project and its template.
-An update of the Namespace that leaves out or changes such a key (`d8 k replace`, Argo CD with server-side apply, `d8 k label`) is not refused.
-The key keeps its value, and the response warns about it.
+The module protects the `heritage`, `projects.deckhouse.io/*`, `quota.projects.deckhouse.io/vm`, and `quota.projects.deckhouse.io/lb` keys. It also protects the `helm.sh/resource-policy: keep` annotation on the main namespace.
+
+While you manage the project through its main namespace, you can change the security profile, monitoring, and scanning labels and the node-selector and tolerations annotations directly on that namespace. In all other cases, the module protects these five keys as well. Change them through the Project and its template.
+
+If the module restores the value of a protected key during a Namespace update, the API response includes a warning.
+
 Any other label or annotation (`istio-injection`, a Pod Security label, a GitOps tracking annotation) can still be set directly on the Namespace by anyone whose RBAC allows it, and the controller does not touch it.
 The `app.kubernetes.io/managed-by` label and the `meta.helm.sh/*` annotations of the main namespace are not keys of the module.
 They belong to whoever created the namespace and can be changed directly.
-The `spec` and finalizers of the Namespace, and its deletion, stay with the controller.
+The controller manages the `spec` and `finalizers` fields of the Namespace.
 
 This includes the labels and annotations the namespace had before it became a project.
 Adoption does not copy them into the project, so the project release does not own them,
@@ -389,8 +432,7 @@ and the controller neither reverts a change to one of them nor brings one back o
 They stay on the main namespace, and the [additional namespaces](#what-applies-to-the-additional-namespaces) of the project do not inherit them.
 Where such a label is needed on an additional namespace too, declare it in `spec.parameters.namespace.labels` of the Project or set it on that namespace directly.
 
-The node-selector and tolerations annotations are the exception.
-They belong to the module, so adoption copies them into the `namespace.annotations` parameter of the project, where they are changed or removed.
+When the controller creates a project automatically, it copies the node-selector and tolerations annotations to the project's `namespace.annotations` parameter. After switching to management through the Project object, edit or remove these annotations in that parameter.
 The pod security, monitoring and scanning labels are turned into parameters of the project, and the additional namespaces inherit them. The `extended-monitoring.deckhouse.io/enabled` and `security-scanning.deckhouse.io/enabled` labels keep the value `"true"` if the namespace had it. Any other value, `"false"` included, is replaced with an empty one, because adoption turns the feature on whenever the namespace carries the label, whatever its value.
 
 The `projects.deckhouse.io/project` label itself is set only by the controller: a namespace created by hand with that label is refused, an empty value included, so a namespace cannot be made to look owned by a project it does not belong to. A namespace belongs to the project its label names and to no other: one without the label, or with an empty value, is not counted towards the project of the same name.

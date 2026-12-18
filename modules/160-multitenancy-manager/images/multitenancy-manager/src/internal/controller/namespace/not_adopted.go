@@ -27,6 +27,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	"controller/apis/deckhouse.io/v1alpha3"
+	namespacemanager "controller/internal/manager/namespace"
 )
 
 // notAdoptedEvery is how often the namespaces waiting for adoption are reported.
@@ -151,7 +152,7 @@ func (r *notAdoptedReporter) report(ctx context.Context) error {
 	waiting := make(map[string]float64, len(r.reported))
 	for i := range list.Items {
 		ns := &list.Items[i]
-		if !ns.DeletionTimestamp.IsZero() || !isAdoptionCandidate(ns) {
+		if !ns.DeletionTimestamp.IsZero() || !namespacemanager.IsAdoptionCandidate(ns) {
 			continue
 		}
 		if uid, ok := skip[ns.Name]; ok && uid == string(ns.UID) {

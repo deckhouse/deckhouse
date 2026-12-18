@@ -2271,7 +2271,7 @@ func TestApplyMainNamespace_SkipsAnApplyThatChangesNothing(t *testing.T) {
 				ManagedFields: append(slices.Clone(tt.entries), keep)}}
 			m, _, applies := adoptedProjectManager(t, "", ns)
 
-			_ = m.applyMainNamespace(context.Background(), helm.ReleaseOutcome{Namespace: rendered()}, "uid-proj", false)
+			_ = m.applyMainNamespace(context.Background(), adoptedProject("uid-proj"), helm.ReleaseOutcome{Namespace: rendered()}, "uid-proj", false)
 
 			main := appliesOf(*applies, mainNamespaceFieldOwner)
 			if tt.applied {
@@ -2320,7 +2320,7 @@ func TestApplyMainNamespace_AppliesARenderOnce(t *testing.T) {
 			ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj", UID: "uid-proj"}}
 			m, _, applies := adoptedProjectManager(t, "", ns)
 			for range 2 {
-				require.NoError(t, m.applyMainNamespace(context.Background(), outcome, "uid-proj", false))
+				require.NoError(t, m.applyMainNamespace(context.Background(), adoptedProject("uid-proj"), outcome, "uid-proj", false))
 			}
 			assert.Len(t, appliesOf(*applies, mainNamespaceFieldOwner), 1, "the second pass sends no apply")
 			assert.Len(t, appliesOf(*applies, keepFieldOwner), 1, "nor of keep")
@@ -2352,19 +2352,15 @@ func TestApplyMainNamespace_AppliesWhenTheMetadataLags(t *testing.T) {
 	c := ownershipFixture(scheme).WithObjects(ns).WithInterceptorFuncs(withApplyAsPatch(funcs)).Build()
 	m := New(c, &fakeHelmClient{}, logr.Discard())
 
-	require.NoError(t, m.applyMainNamespace(context.Background(), helm.ReleaseOutcome{Namespace: rendered}, "uid-proj", false))
+	require.NoError(t, m.applyMainNamespace(context.Background(), adoptedProject("uid-proj"), helm.ReleaseOutcome{Namespace: rendered}, "uid-proj", false))
 	assert.Len(t, appliesOf(*applies, mainNamespaceFieldOwner), 1, "the metadata of another resourceVersion does not count")
 	assert.Len(t, appliesOf(*applies, keepFieldOwner), 1, "nor for keep")
 }
 
-// A project an earlier version left managed through its namespace takes the change made on the namespace
-// into its spec and leaves the mode before the reconcile applies the namespace: the render of the old
-// spec does not overwrite the change.
-func TestHandle_TakesAProjectOutOfTheNamespaceModeFirst(t *testing.T) {
-	ctx := context.Background()
+func modeObjects() (*v1alpha3.Project, *corev1.Namespace, *v1alpha2.ProjectTemplate) {
 	project := &v1alpha3.Project{
 		ObjectMeta: metav1.ObjectMeta{
-			Name: "proj", Generation: 2,
+			Name: "proj", UID: "proj-uid", Generation: 2,
 			Labels: map[string]string{v1alpha3.LabelManagedThroughNamespace: "true"},
 			Annotations: map[string]string{
 				v1alpha3.ProjectAnnotationAdoptedNamespaceUID:     "uid-proj",
@@ -2392,10 +2388,150 @@ func TestHandle_TakesAProjectOutOfTheNamespaceModeFirst(t *testing.T) {
 		"extendedMonitoringEnabled": map[string]any{"type": "boolean"},
 		"requiredRequests":          map[string]any{"type": "boolean"},
 	}}
+	return project, namespace, template
+}
+
+// The mode check at the start of Handle succeeded. The old namespace stays
+// in the informer even after the API server has accepted its replacement.
+func TestHandle_KeepsTheOriginalUIDPastTheFirstRead(t *testing.T) {
+	for _, stage := range []string{"after GET", "on apply conflict"} {
+		t.Run(stage, func(t *testing.T) {
+			ctx := t.Context()
+			p, ns, template := modeObjects()
+			p.Finalizers = []string{v1alpha3.ProjectFinalizer}
+			m, c, applies := adoptedProjectManager(t, "successor", p, ns, template)
+			m.helmClient = &fakeHelmClient{applyResult: helm.ReleaseOutcome{Applied: true, Namespace: renderedAdoptedNamespace()}}
+			var successor corev1.Namespace
+			replace := func() {
+				require.NoError(t, c.Delete(ctx, ns))
+				fresh := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns.Name, Labels: map[string]string{"owner": "next"}}}
+				require.NoError(t, c.Create(ctx, fresh))
+				require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(ns), &successor))
+				require.NotEqual(t, ns.UID, successor.UID)
+				require.Len(t, *applies, 1)
+				require.True(t, (*applies)[0].create)
+				*applies = nil
+			}
+			m.apiReader = interceptor.NewClient(c.(client.WithWatch), interceptor.Funcs{
+				Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+					err := cl.Get(ctx, key, obj, opts...)
+					if _, ok := obj.(*corev1.Namespace); ok && stage == "after GET" && successor.UID == "" {
+						require.NoError(t, err)
+						require.Equal(t, ns.UID, obj.GetUID())
+						replace()
+					}
+					return err
+				},
+			})
+			m.client = interceptor.NewClient(c.(client.WithWatch), interceptor.Funcs{
+				Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+					if cached, ok := obj.(*corev1.Namespace); ok {
+						ns.DeepCopyInto(cached)
+						return nil
+					}
+					return cl.Get(ctx, key, obj, opts...)
+				},
+				Apply: func(_ context.Context, _ client.WithWatch, _ runtime.ApplyConfiguration, _ ...client.ApplyOption) error {
+					require.Equal(t, "on apply conflict", stage)
+					require.Empty(t, successor.UID, "an apply was retried against the replacement")
+					replace()
+					return apierrors.NewConflict(corev1.Resource("namespaces"), ns.Name, errors.New("changed UID"))
+				},
+			})
+			_, err := m.Handle(ctx, storedProject(t, c))
+			require.NoError(t, err)
+			require.Empty(t, *applies)
+			got := storedProject(t, c)
+			require.NotNil(t, got.DeletionTimestamp)
+			require.Equal(t, string(ns.UID), got.Annotations[v1alpha3.ProjectAnnotationAdoptedNamespaceUID])
+			require.NotEmpty(t, successor.UID)
+			var after corev1.Namespace
+			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(ns), &after))
+			require.Equal(t, successor, after)
+		})
+	}
+}
+
+func TestHandle_ModeNamespaceReplacement(t *testing.T) {
+	for _, stage := range []string{"before Helm", "install", "upgrade", "cache miss"} {
+		t.Run(stage, func(t *testing.T) {
+			ctx := context.Background()
+			project, ns, template := modeObjects()
+			m, c, applies := adoptedProjectManager(t, "unexpected", project, ns, template)
+			replace := func(ctx context.Context) {
+				require.NoError(t, c.Delete(ctx, ns))
+				successor := ns.DeepCopy()
+				successor.ResourceVersion = ""
+				successor.UID = "successor"
+				successor.Labels = map[string]string{"user": "new"}
+				require.NoError(t, c.Create(ctx, successor))
+				require.Len(t, *applies, 1, "only the test created the successor")
+				*applies = nil
+			}
+			h := &fakeHelmClient{applyResult: helm.ReleaseOutcome{Applied: true, Namespace: renderedAdoptedNamespace()}}
+			m.helmClient = h
+			switch stage {
+			case "cache miss":
+				m.client = interceptor.NewClient(c.(client.WithWatch), interceptor.Funcs{
+					Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+						if _, ok := obj.(*corev1.Namespace); ok {
+							return apierrors.NewNotFound(corev1.Resource("namespaces"), key.Name)
+						}
+						return cl.Get(ctx, key, obj, opts...)
+					},
+				})
+			case "before Helm":
+				replace(ctx)
+			case "install":
+				h.noRelease = true
+				h.applyResult.NamespaceOnce = renderedAdoptedNamespace()
+				h.duringUpgrade = replace
+			case "upgrade":
+				h.duringUpgrade = replace
+			}
+			_, err := m.upgradeResources(ctx, storedProject(t, c), template)
+			if stage == "cache miss" {
+				require.NoError(t, err)
+				for _, apply := range *applies {
+					assert.False(t, apply.create)
+				}
+				require.Equal(t, string(ns.UID), storedProject(t, c).Annotations[v1alpha3.ProjectAnnotationAdoptedNamespaceUID])
+				return
+			}
+			require.ErrorIs(t, err, errProjectEnded)
+			assert.Empty(t, *applies)
+			assert.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(project), new(v1alpha3.Project))))
+			got := new(corev1.Namespace)
+			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(ns), got))
+			assert.Equal(t, map[string]string{"user": "new"}, got.Labels)
+			assert.Empty(t, got.ManagedFields)
+			assert.Empty(t, got.Annotations)
+		})
+	}
+}
+
+func TestHandle_KeepsNamespaceModeAfterTakingTheNamespaceParameters(t *testing.T) {
+	ctx := context.Background()
+	project, namespace, template := modeObjects()
 	m, c, applies := adoptedProjectManager(t, "", project, namespace, template)
+	// Model the generation returned by the API server for the spec write.
+	m.client = interceptor.NewClient(c.(client.WithWatch), interceptor.Funcs{
+		Update: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+			if p, ok := obj.(*v1alpha3.Project); ok && p.Generation == 2 && p.Spec.Parameters["podSecurityProfile"] == "Restricted" {
+				require.Equal(t, "3", p.Annotations[v1alpha3.ProjectAnnotationAdoptedGeneration])
+				p.Generation++
+			}
+			return cl.Update(ctx, obj, opts...)
+		},
+	})
 	var specAtUpgrade map[string]any
+	rendered := renderedAdoptedNamespace()
+	labels := rendered.GetLabels()
+	labels["security.deckhouse.io/pod-policy"] = "baseline"
+	rendered.SetLabels(labels)
+	rendered.SetAnnotations(map[string]string{"scheduler.alpha.kubernetes.io/node-selector": "stale"})
 	m.helmClient = &fakeHelmClient{
-		applyResult: helm.ReleaseOutcome{Applied: true, Namespace: renderedAdoptedNamespace()},
+		applyResult: helm.ReleaseOutcome{Applied: true, Namespace: rendered, NamespaceOnce: rendered},
 		duringUpgrade: func(context.Context) {
 			specAtUpgrade = storedProject(t, c).Spec.Parameters
 		},
@@ -2405,15 +2541,19 @@ func TestHandle_TakesAProjectOutOfTheNamespaceModeFirst(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NotEmpty(t, *applies, "the reconcile applies the namespace")
+	for _, apply := range *applies {
+		assert.NotContains(t, apply.labels, "security.deckhouse.io/pod-policy")
+		assert.NotContains(t, apply.annotations, "scheduler.alpha.kubernetes.io/node-selector")
+	}
 	require.NotNil(t, specAtUpgrade, "the reconcile renders the project")
 	assert.Equal(t, "Restricted", specAtUpgrade["podSecurityProfile"], "the render already has the change made on the namespace")
 	stored := storedProject(t, c)
 	assert.Equal(t, "Restricted", stored.Spec.Parameters["podSecurityProfile"], "the change made on the namespace goes into the project")
-	assert.NotContains(t, stored.Labels, v1alpha3.LabelManagedThroughNamespace)
-	assert.NotContains(t, stored.Annotations, v1alpha3.ProjectAnnotationAdoptedGeneration)
+	assert.Equal(t, "true", stored.Labels[v1alpha3.LabelManagedThroughNamespace])
+	assert.Equal(t, "3", stored.Annotations[v1alpha3.ProjectAnnotationAdoptedGeneration])
 	live := new(corev1.Namespace)
 	require.NoError(t, c.Get(ctx, client.ObjectKey{Name: "proj"}, live))
-	assert.NotContains(t, live.Labels, v1alpha3.LabelManagedThroughNamespace)
+	assert.Equal(t, "true", live.Labels[v1alpha3.LabelManagedThroughNamespace])
 	assert.Equal(t, "restricted", live.Labels["security.deckhouse.io/pod-policy"])
 }
 
@@ -2427,4 +2567,145 @@ func TestNamespaceTerminationSummary(t *testing.T) {
 			{Type: corev1.NamespaceContentRemaining, Status: corev1.ConditionTrue, Message: "Some resources are remaining: pods. has 1 resource instances"},
 			{Type: corev1.NamespaceDeletionDiscoveryFailure, Status: corev1.ConditionFalse, Message: "All resources successfully discovered"},
 		}}}))
+}
+
+func TestReleasedProjectCompatibility(t *testing.T) {
+	const key = "projects.deckhouse.io/released-from-template"
+	for _, variant := range []string{"namespace", "released", "aborted", "promoting", "returning", "empty", "future", "wrong project", "wrong namespace", "unconfirmed", "additional", "successor", "stale cache"} {
+		t.Run(variant, func(t *testing.T) {
+			p, ns, tpl := modeObjects()
+			p.Labels[v1alpha3.ResourceLabelProject] = p.Name
+			p.Finalizers = []string{v1alpha3.ProjectFinalizer}
+			p.Status.ObservedGeneration = p.Generation
+			p.Status.Namespaces = []v1alpha3.NamespaceStatus{{Name: p.Name, Kind: v1alpha3.NamespaceKindMain}}
+			p.Status.State = v1alpha3.ProjectStateDeployed
+			p.SetConditionTrue("ManagementModeReady")
+			marker := "v1/namespace/proj-uid/uid-proj"
+			switch variant {
+			case "released", "aborted", "promoting", "returning":
+				marker = "v1/" + variant + "/proj-uid/uid-proj"
+			case "empty":
+				marker = ""
+			case "future":
+				marker = "v2/namespace/proj-uid/uid-proj"
+			case "wrong project":
+				marker = "v1/namespace/replaced/uid-proj"
+			case "wrong namespace":
+				marker = "v1/namespace/proj-uid/other"
+			case "unconfirmed":
+				p.Status.Conditions = nil
+			}
+			p.Annotations[key] = marker
+			m, c, applies := adoptedProjectManager(t, "unexpected", p, ns, tpl)
+			if variant == "additional" {
+				require.NoError(t, c.Create(t.Context(), &v1alpha3.ProjectNamespace{ObjectMeta: metav1.ObjectMeta{Name: "extra", Namespace: p.Name}}))
+			}
+			before := storedProject(t, c)
+			cached := before.DeepCopy()
+			if variant == "stale cache" {
+				delete(cached.Annotations, key)
+			}
+			_, err := m.Handle(t.Context(), cached)
+			require.NoError(t, err)
+			require.Equal(t, before, storedProject(t, c))
+			require.Empty(t, *applies)
+			require.NoError(t, c.Delete(t.Context(), ns))
+			if variant == "successor" {
+				ns.UID = "other"
+				ns.ResourceVersion = ""
+				require.NoError(t, c.Create(t.Context(), ns))
+			}
+			_, err = m.Handle(t.Context(), before.DeepCopy())
+			require.NoError(t, err)
+			stored := storedProject(t, c)
+			if variant != "namespace" && variant != "aborted" && variant != "released" && variant != "stale cache" && variant != "successor" {
+				require.Equal(t, before, stored)
+				return
+			}
+			require.False(t, stored.DeletionTimestamp.IsZero())
+			// The fake client does not increment generation on DELETE as the
+			// API server does. With an unverified generation keep the finalizer.
+			_, err = m.Delete(t.Context(), stored)
+			require.NoError(t, err)
+			require.Equal(t, stored, storedProject(t, c))
+			stored.Generation++
+			if variant == "successor" {
+				m, c, applies = adoptedProjectManager(t, "unexpected", stored, ns)
+			} else {
+				m, c, applies = adoptedProjectManager(t, "unexpected", stored)
+			}
+			_, err = m.Delete(t.Context(), stored)
+			require.NoError(t, err)
+			require.True(t, apierrors.IsNotFound(c.Get(t.Context(), client.ObjectKeyFromObject(p), new(v1alpha3.Project))))
+			require.Empty(t, *applies)
+		})
+	}
+}
+
+func TestReleasedProjectFinalizerRequiresUniqueEvidence(t *testing.T) {
+	for _, tc := range []string{"confirmed", "missing adopted", "missing outside", "additional label", "duplicate", "contradiction", "stale generation", "conflict"} {
+		t.Run(tc, func(t *testing.T) {
+			p, ns, _ := modeObjects()
+			now := metav1.Now()
+			p.DeletionTimestamp = &now
+			p.Labels[v1alpha3.ResourceLabelProject] = p.Name
+			p.Annotations[v1alpha3.ProjectAnnotationReleased] = "v1/released/proj-uid/uid-proj"
+			p.Finalizers = []string{"example.org/retain", v1alpha3.ProjectFinalizer}
+			p.Status.ObservedGeneration = p.Generation
+			p.Generation++
+			p.Status.State = v1alpha3.ProjectStateDeployed
+			p.Status.Namespaces = []v1alpha3.NamespaceStatus{{Name: p.Name, Kind: v1alpha3.NamespaceKindMain}}
+			p.SetConditionTrue("ManagementModeReady")
+			ns.DeletionTimestamp = &now
+			ns.Labels[v1alpha3.NamespaceLabelAdopted] = "true"
+			ns.Finalizers = []string{"example.org/work"}
+			switch tc {
+			case "duplicate", "contradiction":
+				second := p.Status.Conditions[0]
+				if tc == "contradiction" {
+					second.Status = corev1.ConditionFalse
+				}
+				p.Status.Conditions = append(p.Status.Conditions, second)
+			case "missing adopted":
+				delete(ns.Labels, v1alpha3.NamespaceLabelAdopted)
+			case "missing outside":
+				delete(ns.Labels, v1alpha3.NamespaceLabelOutsideRelease)
+			case "additional label":
+				ns.Labels[v1alpha3.ResourceLabelProjectNamespace] = ""
+			case "stale generation":
+				p.Generation++
+			}
+			m, c, _ := adoptedProjectManager(t, "unexpected", p, ns)
+			before := storedProject(t, c)
+			count := 0
+			m.client = interceptor.NewClient(c.(client.WithWatch), interceptor.Funcs{Patch: func(ctx context.Context, cl client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+				count++
+				payload, err := patch.Data(obj)
+				require.NoError(t, err)
+				require.JSONEq(t, fmt.Sprintf(`{"metadata":{"resourceVersion":%q,"finalizers":["example.org/retain"]}}`, before.ResourceVersion), string(payload))
+				if tc == "conflict" {
+					other := before.DeepCopy()
+					other.Annotations[v1alpha3.ProjectAnnotationReleased] = "unsupported"
+					require.NoError(t, cl.Update(ctx, other))
+				}
+				return cl.Patch(ctx, obj, patch, opts...)
+			}})
+			_, err := m.Delete(t.Context(), before.DeepCopy())
+			if tc == "conflict" {
+				require.True(t, apierrors.IsConflict(err))
+				_, err = m.Delete(t.Context(), before.DeepCopy())
+				require.NoError(t, err)
+				require.Equal(t, 1, count)
+				require.Equal(t, before.Finalizers, storedProject(t, c).Finalizers)
+			} else if tc == "confirmed" {
+				require.NoError(t, err)
+				require.Equal(t, 1, count)
+				require.Equal(t, []string{"example.org/retain"}, storedProject(t, c).Finalizers)
+			} else {
+				require.NoError(t, err)
+				require.Zero(t, count)
+				require.Equal(t, before, storedProject(t, c))
+			}
+		})
+	}
 }

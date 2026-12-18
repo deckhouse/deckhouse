@@ -255,6 +255,17 @@ func TestMutator(t *testing.T) {
 		})
 	}
 
+	t.Run("protect the mode without module heritage", func(t *testing.T) {
+		const key = "projects.deckhouse.io/managed-through-namespace"
+		labels := map[string]string{"projects.deckhouse.io/project": "team", "projects.deckhouse.io/namespace-outside-release": "true", key: "true", "heritage": "external"}
+		req := update(t, "alice", namespaceObject(labels, nil), namespaceObject(map[string]string{"heritage": "changed"}, nil))
+		response := mutator{}.Handle(t.Context(), req)
+		require.True(t, response.Allowed)
+		require.Contains(t, response.Warnings, key+" is managed by multitenancy-manager; the change was dropped")
+		got := mutated(t, req, response)
+		require.Equal(t, "true", got.Labels[key])
+		require.Equal(t, "changed", got.Labels["heritage"])
+	})
 	// The API server hands a patch to a mutating webhook as the whole object, with UpdateOptions: a
 	// kubectl label that removes a key of the module goes through, the key stays, and the user is told.
 	t.Run("a patch that removes a key warns about it", func(t *testing.T) {
@@ -306,6 +317,22 @@ func TestMutator(t *testing.T) {
 		require.True(t, resp.Allowed)
 		assert.Empty(t, resp.Patches)
 		assert.Empty(t, resp.Warnings)
+	})
+
+	// On the namespace of a project managed through it the template parameters are the namespace's own: a
+	// replace that leaves one out removes it. The other keys of the module, the mode label among them,
+	// come back.
+	t.Run("a namespace managed through itself", func(t *testing.T) {
+		old := namespaceObject(with(outsideLabels, map[string]string{"projects.deckhouse.io/managed-through-namespace": "true"}), projectAnnotations)
+		req := update(t, "alice", old, namespaceObject(nil, nil))
+		resp := mutator{}.Handle(context.Background(), req)
+		require.True(t, resp.Allowed)
+		got := mutated(t, req, resp)
+		assert.Equal(t, "true", got.Labels["projects.deckhouse.io/managed-through-namespace"])
+		assert.Equal(t, "team", got.Labels["projects.deckhouse.io/project"])
+		assert.NotContains(t, got.Labels, "security.deckhouse.io/pod-policy", "the pod policy left out of the replace is removed")
+		assert.NotContains(t, got.Annotations, "scheduler.alpha.kubernetes.io/node-selector")
+		assert.Equal(t, "keep", got.Annotations["helm.sh/resource-policy"])
 	})
 
 	t.Run("a create", func(t *testing.T) {

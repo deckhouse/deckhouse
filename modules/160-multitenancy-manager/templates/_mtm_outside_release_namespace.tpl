@@ -10,11 +10,15 @@ needs it.
 A namespace of a project that is gone carries the projects.deckhouse.io/orphaned label on the old object
 (orphaned), which only the controller sets: the policies let whoever may update or delete it do so.
 
+On the namespace of a project managed through it (the projects.deckhouse.io/managed-through-namespace
+label of the stored namespace) the template parameters -- the pod policy, monitoring and scanning labels
+and the placement annotations -- are the namespace's own: the controller takes them into the project.
+
 ownedLabels and ownedAnnotations are the managed keys of the namespace under review: all of
-managedLabels and managedAnnotations, without the Helm ownership metadata on a namespace outside the
-release. Both labels are read on the old object: setting either is refused on its own, so a request
-cannot free the keys by adding it. The lists themselves keep them, as the templates may not set them on
-a namespace through namespaceMetadata either. The policies that include these variables define managedLabels,
+managedLabels and managedAnnotations, without the keys above where they apply. Both labels are read on
+the old object: setting either is refused on its own, so a request cannot free the keys by adding it.
+The lists themselves keep them, as the templates may not set them on a namespace through
+namespaceMetadata either. The policies that include these variables define managedLabels,
 managedAnnotations and oldLabels before them.
 */}}
 {{- define "mtm.outside_release_namespace_variables" }}
@@ -22,10 +26,12 @@ managedAnnotations and oldLabels before them.
   expression: '"projects.deckhouse.io/orphaned" in variables.oldLabels && variables.oldLabels["projects.deckhouse.io/orphaned"] != ""'
 - name: outsideRelease
   expression: '"projects.deckhouse.io/namespace-outside-release" in variables.oldLabels && variables.oldLabels["projects.deckhouse.io/namespace-outside-release"] == "true"'
+- name: throughNamespace
+  expression: '"projects.deckhouse.io/managed-through-namespace" in variables.oldLabels && variables.oldLabels["projects.deckhouse.io/managed-through-namespace"] == "true"'
 - name: ownedLabels
-  expression: 'variables.outsideRelease ? variables.managedLabels.filter(k, k != "app.kubernetes.io/managed-by") : variables.managedLabels'
+  expression: 'variables.managedLabels.filter(k, !(variables.outsideRelease && k == "app.kubernetes.io/managed-by") && !(variables.throughNamespace && k in ["security.deckhouse.io/pod-policy", "extended-monitoring.deckhouse.io/enabled", "security-scanning.deckhouse.io/enabled"]))'
 - name: ownedAnnotations
-  expression: 'variables.outsideRelease ? variables.managedAnnotations.filter(k, !k.startsWith("meta.helm.sh/")) : variables.managedAnnotations'
+  expression: 'variables.managedAnnotations.filter(k, !(variables.outsideRelease && k.startsWith("meta.helm.sh/")) && !(variables.throughNamespace && k in ["scheduler.alpha.kubernetes.io/node-selector", "scheduler.alpha.kubernetes.io/defaultTolerations"]))'
 - name: moduleKeysText
-  expression: '"heritage, projects.deckhouse.io/*, quota.projects.deckhouse.io/vm, quota.projects.deckhouse.io/lb, security.deckhouse.io/pod-policy, extended-monitoring.deckhouse.io/enabled, security-scanning.deckhouse.io/enabled, " + (variables.outsideRelease ? "" : "app.kubernetes.io/managed-by, meta.helm.sh/*, ") + "scheduler.alpha.kubernetes.io/node-selector, scheduler.alpha.kubernetes.io/defaultTolerations"'
+  expression: 'variables.throughNamespace ? "heritage, projects.deckhouse.io/*, quota.projects.deckhouse.io/vm, quota.projects.deckhouse.io/lb" + (variables.outsideRelease ? "" : ", app.kubernetes.io/managed-by, meta.helm.sh/*") : "heritage, projects.deckhouse.io/*, quota.projects.deckhouse.io/vm, quota.projects.deckhouse.io/lb, security.deckhouse.io/pod-policy, extended-monitoring.deckhouse.io/enabled, security-scanning.deckhouse.io/enabled, " + (variables.outsideRelease ? "" : "app.kubernetes.io/managed-by, meta.helm.sh/*, ") + "scheduler.alpha.kubernetes.io/node-selector, scheduler.alpha.kubernetes.io/defaultTolerations"'
 {{- end }}

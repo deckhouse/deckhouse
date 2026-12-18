@@ -87,7 +87,8 @@ func (v *validator) v1alpha2GrantsErasure(ctx context.Context, req admission.Req
 // statusValidator checks a write of the projects/status subresource. Such a write replaces the status
 // only, but through deckhouse.io/v1alpha2 the API server applies it to the stored project converted to
 // v1alpha2 and converts the result back, which drops spec.grants as well. So it gets the same erasure
-// check as a write of the project itself, and nothing else: the status is the controller's.
+// check as a write of the project itself. For released projects the status
+// also confirms the transfer, so a user must not be able to write it.
 type statusValidator struct {
 	validator *validator
 }
@@ -96,6 +97,9 @@ func (s *statusValidator) Handle(ctx context.Context, req admission.Request) adm
 	project := new(v1alpha3.Project)
 	if err := json.Unmarshal(req.Object.Raw, project); err != nil {
 		return admission.Errored(http.StatusBadRequest, err)
+	}
+	if !isPrivileged(req.UserInfo.Username) && project.HasReleaseMarker() {
+		return admission.Denied("Only the project controller may confirm namespace management in the Project status.")
 	}
 	return s.validator.v1alpha2GrantsErasure(ctx, req, project)
 }

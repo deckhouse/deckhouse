@@ -76,30 +76,91 @@ func ApplicableGrants(ctx context.Context, cl client.Reader, namespace string) (
 // This is the one place the rule lives: /is-granted, /defaults, the catalog reconciler and the
 // violation recount all come through here, so they cannot disagree about which policies apply.
 func GrantsForNamespace(ctx context.Context, cl client.Reader, ns *corev1.Namespace) ([]*grantsv1alpha2.ClusterResourceGrantPolicy, error) {
-	var projectLabels map[string]string
-	if name := ProjectName(ns); name != "" {
-		project := &v1alpha3.Project{}
-		switch err := cl.Get(ctx, client.ObjectKey{Name: name}, project); {
-		case err == nil:
-			projectLabels = project.Labels
-		case !k8serrors.IsNotFound(err):
-			return nil, fmt.Errorf("get project %s: %w", name, err)
-		}
-	}
-	// A namespace no Project owns yet (adoption pending) has no project labels: only a policy whose
-	// projectSelector accepts an empty label set, or that sets none, can apply to it.
+	return GrantsForNamespaceWithLiveOwner(ctx, cl, cl, ns)
+}
 
-	grantList := &grantsv1alpha2.ClusterResourceGrantPolicyList{}
-	if err := cl.List(ctx, grantList); err != nil {
+// GrantsForNamespaceWithLiveOwner uses an uncached project lookup only for
+// projects with individual policies. Otherwise both the policy and its owner
+// could come from before a same-name recreation, even after the new namespace
+// is visible. Selectors of shared policies and templates keep their semantics.
+func GrantsForNamespaceWithLiveOwner(ctx context.Context, cl, live client.Reader, ns *corev1.Namespace) ([]*grantsv1alpha2.ClusterResourceGrantPolicy, error) {
+	policies := &grantsv1alpha2.ClusterResourceGrantPolicyList{}
+	if err := cl.List(ctx, policies); err != nil {
 		return nil, fmt.Errorf("list ClusterResourceGrantPolicies: %w", err)
 	}
-	out := make([]*grantsv1alpha2.ClusterResourceGrantPolicy, 0, len(grantList.Items))
-	for i := range grantList.Items {
-		if PolicyMatches(&grantList.Items[i], projectLabels, ns.Labels) {
-			out = append(out, &grantList.Items[i])
+	project := &v1alpha3.Project{}
+	name := ProjectName(ns)
+	individual := false
+	if name != "" {
+		reader := cl
+		for i := range policies.Items {
+			if policies.Items[i].Labels[naming.ManagedByProjectLabel] == name {
+				individual = true
+				if live != nil {
+					reader = live
+				}
+				break
+			}
+		}
+		if err := reader.Get(ctx, client.ObjectKey{Name: name}, project); err != nil && !k8serrors.IsNotFound(err) {
+			return nil, fmt.Errorf("get project %s: %w", name, err)
+		}
+		if individual {
+			var err error
+			individual, err = currentGrantOwner(ctx, reader, project, ns)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	out := make([]*grantsv1alpha2.ClusterResourceGrantPolicy, 0, len(policies.Items))
+	for i := range policies.Items {
+		policy := &policies.Items[i]
+		if owner, managed := policy.Labels[naming.ManagedByProjectLabel]; managed {
+			// Garbage collection of the old policy may lag behind recreation.
+			if !individual || owner != name || !ownedByProject(policy, project) {
+				continue
+			}
+		}
+		if PolicyMatches(policy, project.Labels, ns.Labels) {
+			out = append(out, policy)
 		}
 	}
 	return out, nil
+}
+
+// Only adopted projects record the UID of their main namespace. Check it
+// against the live object once per resolution, not against an additional
+// namespace or the same stale cache that supplied the policy.
+func currentGrantOwner(ctx context.Context, reader client.Reader, project *v1alpha3.Project, ns *corev1.Namespace) (bool, error) {
+	if project.UID == "" || !project.DeletionTimestamp.IsZero() {
+		return false, nil
+	}
+	uid, adopted := project.Annotations[v1alpha3.ProjectAnnotationAdoptedNamespaceUID]
+	if !adopted || ns.Name != project.Name {
+		return true, nil
+	}
+	if uid == "" || string(ns.UID) != uid {
+		return false, nil
+	}
+	current := &corev1.Namespace{}
+	if err := reader.Get(ctx, client.ObjectKey{Name: ns.Name}, current); err != nil {
+		if k8serrors.IsNotFound(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("check adopted namespace %s for project grants: %w", ns.Name, err)
+	}
+	return current.UID == ns.UID && ProjectName(current) == project.Name, nil
+}
+
+func ownedByProject(policy *grantsv1alpha2.ClusterResourceGrantPolicy, project *v1alpha3.Project) bool {
+	owner := metav1.GetControllerOfNoCopy(policy)
+	if owner == nil || owner.UID != project.UID || owner.Name != project.Name || owner.Kind != v1alpha3.ProjectKind || !policy.DeletionTimestamp.IsZero() {
+		return false
+	}
+	version, err := schema.ParseGroupVersion(owner.APIVersion)
+	return err == nil && version.Group == v1alpha3.SchemeGroupVersion.Group && version.Version != ""
 }
 
 // PolicyMatches reports whether the policy applies to a namespace with the given namespace labels,

@@ -23,6 +23,7 @@ import (
 	"net/http"
 
 	admissionv1 "k8s.io/api/admission/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
@@ -42,17 +43,27 @@ func RegisterAdoptedNamespace(runtimeManager manager.Manager) {
 	runtimeManager.GetWebhookServer().Register(AdoptedNamespacePath, &webhook.Admission{Handler: adoptedNamespaceMutator{}})
 }
 
-// projectModuleAnnotations are the annotations of a Project the controller alone writes.
-var projectModuleAnnotations = []string{v1alpha3.ProjectAnnotationAdoptedNamespaceUID, v1alpha3.ProjectAnnotationNamespaceOutsideRelease}
+// projectModuleAnnotations and projectModuleLabels are the annotations and labels of a Project the
+// controller alone writes.
+var (
+	projectModuleAnnotations = []string{
+		v1alpha3.ProjectAnnotationAdoptedNamespaceUID,
+		v1alpha3.ProjectAnnotationNamespaceOutsideRelease,
+		v1alpha3.ProjectAnnotationAdoptedGeneration,
+	}
+	projectModuleLabels = []string{v1alpha3.LabelManagedThroughNamespace}
+)
 
-// adoptedNamespaceMutator keeps on every update of a Project, whatever its verb, the annotations the
-// controller alone writes, as the stored project has them: the
-// projects.deckhouse.io/adopted-namespace-uid annotation of a project made for an existing namespace.
-// A manifest that replaces the whole Project (kubectl replace, Argo CD with Replace=true) leaves it out,
-// and a change by hand (kubectl annotate, edit, apply) would point the project at another namespace or
-// take it off: either is dropped, and the response warns about each key, so that the user sees it. The
-// project webhook still refuses such a change when this webhook was not reached, as its failures are
-// ignored.
+// adoptedNamespaceMutator keeps on every update of a Project, whatever its verb, the keys the controller
+// alone writes, as the stored project has them: the projects.deckhouse.io/adopted-namespace-uid
+// annotation of a project made for an existing namespace, and the marks of a project managed through its
+// namespace (the projects.deckhouse.io/managed-through-namespace label and the
+// projects.deckhouse.io/adopted-generation annotation). A manifest that replaces the whole Project
+// (kubectl replace, Argo CD with Replace=true) leaves them out, and a change by hand (kubectl annotate,
+// label, edit, apply) would point the project at another namespace or end the mode on the project before
+// its namespace: either is dropped, and the response warns about each key, so that the user sees it. A
+// change of the spec ends the mode, through the controller. The project webhook still refuses such a
+// change when this webhook was not reached, as its failures are ignored.
 type adoptedNamespaceMutator struct{}
 
 func (adoptedNamespaceMutator) Handle(_ context.Context, req admission.Request) admission.Response {
@@ -77,10 +88,21 @@ func (adoptedNamespaceMutator) Handle(_ context.Context, req admission.Request) 
 	if err != nil {
 		return admission.Errored(http.StatusBadRequest, err)
 	}
+	revertedLabels, err := validate.RevertKeys(old, updated, "labels", projectModuleLabels)
+	if err != nil {
+		return admission.Errored(http.StatusBadRequest, err)
+	}
+	reverted = append(reverted, revertedLabels...)
 	if len(reverted) == 0 {
 		return admission.Allowed("")
 	}
 
+	// A terminating marked Project accepts finalizer removal alone. Do
+	// not disguise a simultaneous protected-field edit as such a removal.
+	stored := &unstructured.Unstructured{Object: old}
+	if _, marked := stored.GetAnnotations()[v1alpha3.ProjectAnnotationReleased]; marked && !stored.GetDeletionTimestamp().IsZero() {
+		return admission.Denied("Remove only the external finalizer. Keep the protected fields of the terminating Project.")
+	}
 	patched, err := json.Marshal(updated)
 	if err != nil {
 		return admission.Errored(http.StatusInternalServerError, fmt.Errorf("encode the project: %w", err))

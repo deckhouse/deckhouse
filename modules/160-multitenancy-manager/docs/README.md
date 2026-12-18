@@ -82,7 +82,7 @@ Users can still create namespaces directly (`d8 k create namespace`), unless the
 
 * the template is picked from what the namespace already carries — `secure` if it has vulnerability scanning enabled, `default` if it has a Pod Security Standard or extended monitoring, and `simple` (namespace only) otherwise;
 * the project parameters are filled in from the current state of the namespace, so adopting it changes nothing inside;
-* from then on the project is the source of truth and is edited like any other. The namespace cannot be deleted directly: to remove the environment, delete the Project, and its namespace is deleted with it.
+* you can [manage an automatically created project through its namespace](usage.html#creating-a-project-automatically-for-a-namespace) until you edit the Project spec or add the first ProjectNamespace.
 
 System namespaces (`d8-*`, `kube-*`, `upmeter-*`, `default`, and anything labeled `heritage: deckhouse` or `heritage: upmeter`) are never adopted: they are listed on the virtual `deckhouse` project (except `default`).
 No label leaves a new user namespace without a project: users cannot put the `heritage: upmeter` label on a namespace, and only the module sets the `projects.deckhouse.io/project` label.

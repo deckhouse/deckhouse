@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -34,6 +35,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	kubejson "k8s.io/apimachinery/pkg/util/json"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
@@ -49,6 +51,44 @@ import (
 	"controller/internal/validate"
 	projectnamespacewebhook "controller/internal/webhook/projectnamespace"
 )
+
+// A controller that holds a terminating Project must be able to release
+// it, even after MTM has finished. Compare the original JSON so an update
+// cannot also change a field unknown to this version of the controller.
+func removesExternalFinalizers(req admission.Request) bool {
+	if req.Operation != admissionv1.Update || req.SubResource != "" {
+		return false
+	}
+	var old, updated unstructured.Unstructured
+	if err := kubejson.Unmarshal(req.OldObject.Raw, &old.Object); err != nil {
+		return false
+	}
+	if err := kubejson.Unmarshal(req.Object.Raw, &updated.Object); err != nil {
+		return false
+	}
+	if old.GetDeletionTimestamp().IsZero() || !old.GetDeletionTimestamp().Equal(updated.GetDeletionTimestamp()) {
+		return false
+	}
+	previous, kept := old.GetFinalizers(), updated.GetFinalizers()
+	if len(kept) >= len(previous) {
+		return false
+	}
+	for _, entry := range previous {
+		if len(kept) > 0 && kept[0] == entry {
+			kept = kept[1:]
+		} else if entry == v1alpha3.ProjectFinalizer {
+			return false
+		}
+	}
+	if len(kept) != 0 {
+		return false
+	}
+	for _, obj := range []*unstructured.Unstructured{&old, &updated} {
+		obj.SetFinalizers(nil)
+		obj.SetManagedFields(nil)
+	}
+	return reflect.DeepEqual(old.Object, updated.Object)
+}
 
 // namespaceOwnersChange returns a denial message when an update sets the projects.deckhouse.io/namespace-owners
 // annotation, which records the ownerReferences the controller copied to the Project from its main
@@ -114,34 +154,35 @@ func namespaceOutsideReleaseChange(old, project *v1alpha3.Project) string {
 		v1alpha3.ProjectAnnotationNamespaceOutsideRelease, project.Name)
 }
 
-// namespaceModeMarkSet checks a write of a Project by anyone but the platform against the marks an earlier
-// version left on a project it managed through its namespace: the
-// projects.deckhouse.io/managed-through-namespace label and the projects.deckhouse.io/adopted-generation
-// annotation. The project reconcile takes them off; set or changed by hand they would put the project
-// back into that mode on a return to the earlier version, so only taking them off is let through. old is
-// nil on a create.
-func namespaceModeMarkSet(old, project *v1alpha3.Project) string {
+// throughNamespaceMarkChange checks a write of a Project by anyone but the platform against the marks of
+// the management of a project through its namespace: the projects.deckhouse.io/managed-through-namespace
+// label and the projects.deckhouse.io/adopted-generation annotation. The controller sets both on a
+// project it made for an existing namespace and takes them off when the project leaves the mode, the
+// namespace first; set by hand they would let the namespace delete a project that was never managed
+// through it, and removed by hand they would end the mode on the project before the namespace. A change
+// of the spec ends the mode, through the controller. old is nil on a create.
+func throughNamespaceMarkChange(old, project *v1alpha3.Project) string {
 	for _, mark := range []struct {
-		kind, key    string
-		values, olds map[string]string
+		kind, key string
+		values    map[string]string
 	}{
 		{kind: "label", key: v1alpha3.LabelManagedThroughNamespace, values: project.Labels},
 		{kind: "annotation", key: v1alpha3.ProjectAnnotationAdoptedGeneration, values: project.Annotations},
 	} {
 		value, ok := mark.values[mark.key]
-		if !ok {
+		var oldValue string
+		var oldOK bool
+		if old != nil {
+			oldValues := old.Labels
+			if mark.kind == "annotation" {
+				oldValues = old.Annotations
+			}
+			oldValue, oldOK = oldValues[mark.key]
+		}
+		if ok == oldOK && value == oldValue {
 			continue
 		}
-		if old != nil {
-			olds := old.Labels
-			if mark.kind == "annotation" {
-				olds = old.Annotations
-			}
-			if oldValue, oldOK := olds[mark.key]; oldOK && oldValue == value {
-				continue
-			}
-		}
-		return fmt.Sprintf("the %s %s of the %q project was set by an earlier version of multitenancy-manager and is removed by its controller; it cannot be set or changed by hand",
+		return fmt.Sprintf("The multitenancy-manager controller manages the %s %s of project %q. You cannot set, change, or remove this field manually. To manage the project through the Project object, edit its spec.",
 			mark.key, mark.kind, project.Name)
 	}
 	return ""
@@ -194,7 +235,7 @@ func Register(runtimeManager manager.Manager, helmClient *helm.Client, quotaKeys
 	server := runtimeManager.GetWebhookServer()
 	server.Register("/validate/v1alpha3/projects", &webhook.Admission{Handler: handler})
 	// The status subresource is a webhook of its own (see templates/admission/validation.yaml) that
-	// runs the erasure check of a write through deckhouse.io/v1alpha2 and nothing else.
+	// protects transfer evidence and checks for grant erasure through deckhouse.io/v1alpha2.
 	server.Register("/validate/v1alpha3/projects/status", &webhook.Admission{Handler: &statusValidator{validator: handler}})
 }
 
@@ -284,11 +325,21 @@ func (v *validator) Handle(ctx context.Context, req admission.Request) admission
 		}
 	}
 
+	if !privileged && project.HasReleaseMarker() {
+		if removesExternalFinalizers(req) {
+			// Conversion to v1alpha2 hides grants from both sides of the request.
+			return v.v1alpha2GrantsErasure(ctx, req, project).WithWarnings(warnings...)
+		}
+		return admission.Denied("The " + v1alpha3.ProjectAnnotationReleased + " annotation is protected. Do not set it or change a Project with suspended template management.")
+	}
 	var old *v1alpha3.Project
 	if req.Operation == admissionv1.Update && !privileged {
 		old = new(v1alpha3.Project)
 		if err := json.Unmarshal(req.OldObject.Raw, old); err != nil {
 			return admission.Errored(http.StatusBadRequest, err)
+		}
+		if old.HasReleaseMarker() {
+			return admission.Denied("Keep the protected " + v1alpha3.ProjectAnnotationReleased + " annotation on the Project.")
 		}
 		reason, labelWarnings := ownLabelChange(old, project)
 		if reason != "" {
@@ -311,7 +362,7 @@ func (v *validator) Handle(ctx context.Context, req admission.Request) admission
 		if reason := namespaceOutsideReleaseChange(old, project); reason != "" {
 			return admission.Denied(reason)
 		}
-		if reason := namespaceModeMarkSet(old, project); reason != "" {
+		if reason := throughNamespaceMarkChange(old, project); reason != "" {
 			return admission.Denied(reason)
 		}
 	}

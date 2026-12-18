@@ -44,10 +44,12 @@ var _ http.Handler = &DefaultsMutator{}
 // DefaultsMutator is the /defaults mutating webhook: on CREATE it injects the per-project default
 // granted name into a referenced field, per the reference path's defaulting mode (FillEmpty/Coerce).
 type DefaultsMutator struct {
-	log     logr.Logger
-	cl      client.Reader
-	mapper  meta.RESTMapper
-	factory jsonpath.Factory
+	// ProjectReader verifies the live owner of project-specific grants.
+	ProjectReader client.Reader
+	log           logr.Logger
+	cl            client.Reader
+	mapper        meta.RESTMapper
+	factory       jsonpath.Factory
 }
 
 // NewDefaultsMutator builds the /defaults mutating webhook. cl must never wait for an informer sync,
@@ -182,7 +184,7 @@ func (m *DefaultsMutator) decide(ctx context.Context, req *admissionv1.Admission
 		}
 		return nil, fmt.Errorf("get namespace: %w", err)
 	}
-	grants, err := resolve.GrantsForNamespace(ctx, m.cl, ns)
+	grants, err := resolve.GrantsForNamespaceWithLiveOwner(ctx, m.cl, m.ProjectReader, ns)
 	if err != nil {
 		return nil, fmt.Errorf("grants: %w", err)
 	}

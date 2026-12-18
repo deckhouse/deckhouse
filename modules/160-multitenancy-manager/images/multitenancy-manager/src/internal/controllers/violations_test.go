@@ -34,6 +34,7 @@ import (
 
 	"controller/api/v1alpha1"
 	grantsv1alpha2 "controller/api/v1alpha2"
+	"controller/apis/deckhouse.io/v1alpha3"
 	"controller/internal/jsonpath"
 	"controller/internal/naming"
 )
@@ -324,5 +325,40 @@ func TestViolations_ListsEachResourceOncePerPass(t *testing.T) {
 	reconcileNamespace(t, r, "team-a")
 	if got := usage.lists["PersistentVolumeClaimList"]; got != 2 {
 		t.Fatalf("a new pass must list again, got %d lists after two passes", got)
+	}
+}
+
+func TestViolationsIgnoreGrantsOfReplacedProject(t *testing.T) {
+	grantViolations.Reset()
+	t.Cleanup(grantViolations.Reset)
+	r, c := violationsFixture(t)
+	project := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{
+		Name: "team-a", UID: "old", Labels: map[string]string{naming.ProjectLabel: "team-a"},
+	}}
+	if err := c.Create(t.Context(), project); err != nil {
+		t.Fatal(err)
+	}
+	b := new(grantsv1alpha2.ClusterResourceGrantPolicy)
+	if err := c.Get(t.Context(), client.ObjectKey{Name: "grant-b"}, b); err != nil {
+		t.Fatal(err)
+	}
+	b.Labels = map[string]string{naming.ManagedByProjectLabel: project.Name}
+	b.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(project, v1alpha3.SchemeGroupVersion.WithKind(v1alpha3.ProjectKind))}
+	b.Spec.NamespaceSelector = nil
+	b.Spec.ProjectSelector = &metav1.LabelSelector{MatchLabels: project.Labels}
+	if err := c.Update(t.Context(), b); err != nil {
+		t.Fatal(err)
+	}
+	reconcileNamespace(t, r, project.Name)
+	if got := violationSeries(project.Name, "uses-slow"); got != 0 {
+		t.Fatalf("the current owner grants slow, got %v violations", got)
+	}
+	// The informer still holds the project that granted slow.
+	current := project.DeepCopy()
+	current.UID = "new"
+	r.projectReader = buildClient(t, current)
+	reconcileNamespace(t, r, project.Name)
+	if got := violationSeries(project.Name, "uses-slow"); got != 1 {
+		t.Fatalf("the old grant must no longer suppress the violation, got %v", got)
 	}
 }

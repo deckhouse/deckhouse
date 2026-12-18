@@ -284,3 +284,44 @@ func TestDefaultFrom_AdditionalAnnotationKeys(t *testing.T) {
 		t.Fatalf("no defaultFrom means no keys, got %v", got)
 	}
 }
+
+// The policy controller and garbage collector may both lag behind a same-name recreation.
+func TestGrantsForNamespaceChecksManagedProjectUID(t *testing.T) {
+	project := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{
+		Name: "team", UID: "current", Annotations: map[string]string{v1alpha3.ProjectAnnotationAdoptedNamespaceUID: "main-uid"}, Labels: map[string]string{naming.ProjectLabel: "team"},
+	}}
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "team-extra", UID: "extra-uid", Labels: map[string]string{naming.ProjectLabel: "team", v1alpha3.ResourceLabelProjectNamespace: "extra"}}}
+	general := policyWith(labelsSelector(naming.ProjectLabel, "team"), nil)
+	general.Name = "by-name"
+	previous := general.DeepCopy()
+	previous.Name = "project-team-inline"
+	previous.Labels = map[string]string{naming.ManagedByProjectLabel: project.Name}
+	previous.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(project, v1alpha3.SchemeGroupVersion.WithKind(v1alpha3.ProjectKind))}
+	previous.OwnerReferences[0].UID = "previous"
+	current := previous.DeepCopy()
+	current.Name = "project-team-web"
+	current.OwnerReferences[0].UID = project.UID
+	missing := current.DeepCopy()
+	missing.Name = "project-team-detached"
+	missing.OwnerReferences = nil
+	template := policyWith(nil, labelsSelector(v1alpha3.ResourceLabelTemplate, "retired"))
+	template.Name = "from-retired-template"
+	template.Labels = map[string]string{"multitenancy.deckhouse.io/managed-by-template": "retired"}
+	cl := newClient(t, project, ns, general, previous, current, missing, template)
+	grants, err := GrantsForNamespace(t.Context(), cl, ns)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := grantNames(grants)
+	slices.Sort(names)
+	if !slices.Equal(names, []string{general.Name, current.Name}) {
+		t.Fatalf("expected only the common selector and the current owner's grant, got %v", names)
+	}
+
+	// A template grant follows the template on the current namespace.
+	ns.Labels[v1alpha3.ResourceLabelTemplate] = "retired"
+	grants, err = GrantsForNamespace(t.Context(), cl, ns)
+	if err != nil || !slices.Contains(grantNames(grants), template.Name) {
+		t.Fatalf("the current template must still apply: %v, %v", grantNames(grants), err)
+	}
+}

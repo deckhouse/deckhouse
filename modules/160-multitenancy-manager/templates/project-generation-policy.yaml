@@ -1,0 +1,46 @@
+{{- /* A mutating webhook can undo a spec change while keeping its predicted
+generation annotation. Reject only the controller's new, premature marker.
+The previous controller records the current generation in a separate write. */ -}}
+{{- if and (include "helm_lib_kind_exists" (list . "ValidatingAdmissionPolicy")) (include "helm_lib_kind_exists" (list . "ValidatingAdmissionPolicyBinding")) }}
+{{- $policyName := "d8-multitenancy-manager-project-generation" }}
+---
+apiVersion: {{ include "helm_lib_get_api_version_by_kind" (list . "ValidatingAdmissionPolicy") }}
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $policyName }}
+  {{- include "helm_lib_module_labels" (list . (dict "app" "multitenancy-manager")) | nindent 2 }}
+spec:
+  failurePolicy: Ignore
+  matchConstraints:
+    matchPolicy: Exact
+    resourceRules:
+      - apiGroups: ["deckhouse.io"]
+        apiVersions: ["v1alpha2", "v1alpha3"]
+        operations: ["UPDATE"]
+        resources: ["projects"]
+  matchConditions:
+    - name: controller
+      expression: 'request.userInfo.username == "system:serviceaccount:d8-multitenancy-manager:multitenancy-manager"'
+    - name: marked
+      expression: >-
+        has(object.metadata.labels) && "projects.deckhouse.io/managed-through-namespace" in object.metadata.labels &&
+        object.metadata.labels["projects.deckhouse.io/managed-through-namespace"] == "true"
+  validations:
+    - expression: >-
+        object.metadata.generation != oldObject.metadata.generation ||
+        !has(object.metadata.annotations) || !("projects.deckhouse.io/adopted-generation" in object.metadata.annotations) ||
+        object.metadata.annotations["projects.deckhouse.io/adopted-generation"] != string(oldObject.metadata.generation + 1) ||
+        (has(oldObject.metadata.annotations) && "projects.deckhouse.io/adopted-generation" in oldObject.metadata.annotations &&
+        oldObject.metadata.annotations["projects.deckhouse.io/adopted-generation"] == object.metadata.annotations["projects.deckhouse.io/adopted-generation"])
+      reason: Forbidden
+      message: "The project spec did not change. Check the mutating webhooks before advancing the adopted generation."
+---
+apiVersion: {{ include "helm_lib_get_api_version_by_kind" (list . "ValidatingAdmissionPolicyBinding") }}
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $policyName }}
+  {{- include "helm_lib_module_labels" (list . (dict "app" "multitenancy-manager")) | nindent 2 }}
+spec:
+  policyName: {{ $policyName }}
+  validationActions: [Deny, Audit]
+{{- end }}

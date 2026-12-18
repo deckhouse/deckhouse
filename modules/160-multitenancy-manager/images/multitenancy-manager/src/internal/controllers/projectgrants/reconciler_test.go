@@ -252,3 +252,54 @@ func TestManagedNames(t *testing.T) {
 	assert.Equal(t, []string{"project-team-inline", "project-team-web"},
 		ManagedNames(project("team", &v1alpha3.ProjectGrants{Resources: []grantsv1alpha1.GrantResource{{ResourceName: "x"}}, GrantPolicies: []string{"web"}})))
 }
+
+func TestReleasedProjectPreservesManagedPolicies(t *testing.T) {
+	ctx := t.Context()
+	p := project("team", &v1alpha3.ProjectGrants{
+		Resources:     []grantsv1alpha1.GrantResource{{ResourceName: "storageclasses"}},
+		GrantPolicies: []string{"web"},
+	})
+	r, c := newReconciler(t, p, libraryPolicy("web"))
+	reconcileProject(t, r, p.Name)
+	inline := policy(t, c, InlineName(p.Name))
+	copied := policy(t, c, PolicyName(p.Name, "web"))
+	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(p), p))
+	p.Spec.Grants = nil
+	p.Annotations = map[string]string{v1alpha3.ProjectAnnotationReleased: "v1/released/team-uid/ns-uid"}
+	require.NoError(t, c.Update(ctx, p))
+	reconcileProject(t, r, p.Name)
+	require.Equal(t, inline, policy(t, c, inline.Name))
+	require.Equal(t, copied, policy(t, c, copied.Name))
+
+	// Even a malformed marker must not let this controller rewrite a policy.
+	p.Annotations[v1alpha3.ProjectAnnotationReleased] = ""
+	p.Spec.Grants = &v1alpha3.ProjectGrants{Resources: []grantsv1alpha1.GrantResource{{ResourceName: "ingressclasses"}}}
+	require.NoError(t, c.Update(ctx, p))
+	reconcileProject(t, r, p.Name)
+	require.Equal(t, inline, policy(t, c, inline.Name))
+	require.Equal(t, copied, policy(t, c, copied.Name))
+
+	// The marker belongs only to this UID. A new ordinary project with
+	// no grants must not retain grants selected by its predecessor's name.
+	require.NoError(t, c.Delete(ctx, p))
+	reconcileProject(t, r, p.Name)
+	require.Equal(t, p.UID, metav1.GetControllerOf(policy(t, c, inline.Name)).UID)
+	successor := project(p.Name, nil)
+	successor.UID = "another-uid"
+	require.NoError(t, c.Create(ctx, successor))
+	reconcileProject(t, r, p.Name)
+	for _, managed := range []*grantsv1alpha2.ClusterResourceGrantPolicy{inline, copied} {
+		require.True(t, apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(managed), managed)))
+	}
+}
+
+func TestReleasedProjectMarkerMissingFromCache(t *testing.T) {
+	p := project("team", nil)
+	managed := libraryPolicy(InlineName(p.Name))
+	managed.Labels = map[string]string{LabelManagedByProject: p.Name}
+	r, c := newReconciler(t, p.DeepCopy(), managed)
+	p.Annotations = map[string]string{v1alpha3.ProjectAnnotationReleased: "v1/returning/team-uid/ns-uid"}
+	_, r.apiReader = newReconciler(t, p)
+	reconcileProject(t, r, p.Name)
+	policy(t, c, managed.Name)
+}

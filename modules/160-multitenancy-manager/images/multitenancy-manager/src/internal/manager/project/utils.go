@@ -22,7 +22,6 @@ import (
 	"fmt"
 	"maps"
 
-	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -249,9 +248,17 @@ func keepConditionTimes(conditions, stored []v1alpha3.Condition) {
 func (m *Manager) prepareProject(ctx context.Context, project *v1alpha3.Project) error {
 	return retry.OnError(retry.DefaultRetry, apierrors.IsServiceUnavailable, func() error {
 		return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-			current, err := readReconciledProject(ctx, m.client, project)
+			reader := client.Reader(m.client)
+			if project.ManagedThroughNamespace() {
+				reader = m.apiReader
+			}
+			current, err := readReconciledProject(ctx, reader, project)
 			if err != nil {
 				return err
+			}
+			if project.ManagedThroughNamespace() && (!current.ManagedThroughNamespace() ||
+				current.Generation != project.Generation || current.Annotations[v1alpha3.ProjectAnnotationAdoptedNamespaceUID] != project.Annotations[v1alpha3.ProjectAnnotationAdoptedNamespaceUID]) {
+				return errProjectEnded
 			}
 			*project = *current
 			stored := project.ObjectMeta.DeepCopy()
@@ -266,8 +273,8 @@ func (m *Manager) prepareProject(ctx context.Context, project *v1alpha3.Project)
 
 			// The Project of an adopted namespace keeps the owners of the namespace, also when it was
 			// adopted before the copy was made or the owners changed since (see MirrorNamespaceOwners).
-			namespace := new(corev1.Namespace)
-			switch err := m.client.Get(ctx, client.ObjectKey{Name: project.Name}, namespace); {
+			namespace, err := m.mainNamespace(ctx, project)
+			switch {
 			case err == nil:
 				namespacemanager.MirrorNamespaceOwners(project, namespace)
 			case !apierrors.IsNotFound(err):

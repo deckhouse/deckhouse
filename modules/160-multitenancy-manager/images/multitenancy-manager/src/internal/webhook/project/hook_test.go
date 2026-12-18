@@ -1223,9 +1223,6 @@ func TestHandle_NamespaceOutsideReleaseIsTheControllers(t *testing.T) {
 	}
 }
 
-// TestHandle_NamespaceModeMarksAreTheControllers: the marks an earlier version put on a project managed
-// through its namespace are only ever taken off. Set by hand they would put the project back into that
-// mode on a return to the earlier version.
 func TestHandle_NamespaceModeMarksAreTheControllers(t *testing.T) {
 	ctx := context.Background()
 	project := func(label, generation string) *v1alpha3.Project {
@@ -1261,8 +1258,8 @@ func TestHandle_NamespaceModeMarksAreTheControllers(t *testing.T) {
 		{name: "a user may not change the label", user: "alice", old: project("false", ""), new: project("true", "")},
 		{name: "a user may not add the annotation", user: "alice", old: project("", ""), new: project("", "1")},
 		{name: "a user may not change the annotation", user: "alice", old: project("", "1"), new: project("", "2")},
-		{name: "a user may take the label off", user: "alice", old: project("true", "1"), new: project("", "1"), expected: true},
-		{name: "a user may take the annotation off", user: "alice", old: project("true", "1"), new: project("true", ""), expected: true},
+		{name: "a user may not take the label off", user: "alice", old: project("true", "1"), new: project("", "1")},
+		{name: "a user may not take the annotation off", user: "alice", old: project("true", "1"), new: project("true", "")},
 		{name: "a user keeps them", user: "alice", old: project("true", "1"), new: project("true", "1"), expected: true},
 	}
 	for _, tt := range tests {
@@ -1281,7 +1278,7 @@ func TestHandle_NamespaceModeMarksAreTheControllers(t *testing.T) {
 	} {
 		resp := newValidator(t).Handle(ctx, updateRequest(t, "alice", tc.old, tc.new))
 		require.False(t, resp.Allowed, kind)
-		assert.Equal(t, fmt.Sprintf("the %s %s of the %q project was set by an earlier version of multitenancy-manager and is removed by its controller; it cannot be set or changed by hand",
+		assert.Equal(t, fmt.Sprintf("The multitenancy-manager controller manages the %s %s of project %q. You cannot set, change, or remove this field manually. To manage the project through the Project object, edit its spec.",
 			tc.key, kind, tc.new.Name), resp.Result.Message, kind)
 	}
 }
@@ -2299,4 +2296,102 @@ func TestHandle_OwnerReferencesAreNotAdded(t *testing.T) {
 
 	resp = v.Handle(ctx, updateRequest(t, rolebindingwebhook.ControllerServiceAccount, plain, owned))
 	assert.True(t, resp.Allowed, "the controller copies the owners of the namespace")
+}
+
+func TestReleasedProjectAdmission(t *testing.T) {
+	const marker = "projects.deckhouse.io/released-from-template"
+	v := newValidator(t)
+	old := projectWithParameters(nil)
+	protected := old.DeepCopy()
+	protected.Annotations = map[string]string{marker: "v1/released/project/namespace"}
+	changed := protected.DeepCopy()
+	changed.Spec.Description = "user edit"
+	for _, pair := range [][2]*v1alpha3.Project{{old, protected}, {protected, old}, {protected, changed}} {
+		response := v.Handle(t.Context(), updateRequest(t, "alice", pair[0], pair[1]))
+		require.False(t, response.Allowed)
+		require.Contains(t, response.Result.Message, marker)
+	}
+}
+
+func TestReleasedProjectExternalFinalizer(t *testing.T) {
+	const marker = v1alpha3.ProjectAnnotationReleased
+	const mtm = v1alpha3.ProjectFinalizer
+	const external = "example.org/controller"
+	const other = "example.org/other"
+	v := newValidator(t)
+	for _, test := range []string{"remove", "last", "live", "remove MTM", "replace", "add", "marker", "spec", "label", "owner", "unknown field", "no change", "reorder"} {
+		t.Run(test, func(t *testing.T) {
+			p := projectWithParameters(nil)
+			now := metav1.Now()
+			p.DeletionTimestamp = &now
+			p.Finalizers = []string{external, mtm, other}
+			p.Annotations = map[string]string{marker: "v1/released/p/n"}
+			if test == "live" {
+				p.DeletionTimestamp = nil
+			}
+			if test == "last" {
+				p.Finalizers = []string{external}
+			}
+			next := p.DeepCopy()
+			next.Finalizers = next.Finalizers[1:]
+			switch test {
+			case "remove MTM":
+				next.Finalizers = []string{external, other}
+			case "replace":
+				next.Finalizers = []string{mtm, "example.org/replaced"}
+			case "add":
+				next.Finalizers = append(next.Finalizers, external)
+			case "marker":
+				delete(next.Annotations, marker)
+			case "spec":
+				next.Spec.Description = "changed"
+			case "label":
+				next.Labels = map[string]string{"changed": "yes"}
+			case "owner":
+				next.OwnerReferences = []metav1.OwnerReference{{UID: "other"}}
+			case "no change":
+				next.Finalizers = p.Finalizers
+			case "reorder":
+				next.Finalizers = []string{other, mtm}
+			}
+			req := updateRequest(t, "system:serviceaccount:other:controller", p, next)
+			if test == "unknown field" {
+				var obj map[string]any
+				require.NoError(t, json.Unmarshal(req.Object.Raw, &obj))
+				require.NoError(t, unstructured.SetNestedField(obj, "future", "spec", "unknown"))
+				var err error
+				req.Object.Raw, err = json.Marshal(obj)
+				require.NoError(t, err)
+			}
+			got := v.Handle(t.Context(), req)
+			require.Equal(t, test == "remove" || test == "last", got.Allowed, "%v", got.Result)
+		})
+	}
+}
+
+func TestReleasedProjectFinalizerPreservesGrantsAndProtectedFields(t *testing.T) {
+	old := grantsProject("team", nil)
+	now := metav1.Now()
+	old.DeletionTimestamp = &now
+	old.ResourceVersion = "5"
+	old.Annotations = map[string]string{v1alpha3.ProjectAnnotationReleased: "v1/released/p/n", v1alpha3.ProjectAnnotationAdoptedNamespaceUID: "n"}
+	old.Finalizers = []string{"other.example/controller", v1alpha3.ProjectFinalizer}
+	stored := old.DeepCopy()
+	stored.Spec.Grants = &v1alpha3.ProjectGrants{GrantPolicies: []string{"web"}}
+	v := newValidator(t, stored)
+	updated := old.DeepCopy()
+	updated.Finalizers = updated.Finalizers[1:]
+	t.Run("alpha2 omits grants", func(t *testing.T) {
+		req := updateRequest(t, "operator", old, updated)
+		req.RequestKind = grantRequest(admissionv1.Update, "v1alpha2").RequestKind
+		response := v.Handle(t.Context(), req)
+		require.False(t, response.Allowed)
+		require.Contains(t, response.Result.Message, "would erase")
+	})
+	t.Run("protected UID", func(t *testing.T) {
+		updated.Annotations[v1alpha3.ProjectAnnotationAdoptedNamespaceUID] = "other"
+		req := updateRequest(t, "operator", old, updated)
+		response := adoptedNamespaceMutator{}.Handle(t.Context(), req)
+		require.False(t, response.Allowed)
+	})
 }

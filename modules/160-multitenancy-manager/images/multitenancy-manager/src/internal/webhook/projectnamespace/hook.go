@@ -133,6 +133,9 @@ func (v *validator) Handle(ctx context.Context, req admission.Request) admission
 			}
 			return admission.Errored(http.StatusInternalServerError, err)
 		}
+		if project.HasReleaseMarker() {
+			return admission.Denied("Cannot create a ProjectNamespace while " + v1alpha3.ProjectAnnotationReleased + " is present. Wait for the project management operation to finish.")
+		}
 		if project.IsVirtual() {
 			return admission.Denied("ProjectNamespace cannot be created in a virtual project namespace")
 		}

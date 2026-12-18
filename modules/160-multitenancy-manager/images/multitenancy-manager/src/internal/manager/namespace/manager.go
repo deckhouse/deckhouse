@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -37,6 +38,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 
 	"controller/apis/deckhouse.io/v1alpha3"
+	"controller/internal/namespaces"
 	"controller/internal/startup"
 )
 
@@ -95,6 +97,33 @@ func (m *Manager) Init(ctx context.Context, checker healthz.Checker, init *sync.
 	return nil
 }
 
+// IsAdoptionCandidate reports whether a namespace has to be turned into a project of its own.
+func IsAdoptionCandidate(obj metav1.Object) bool {
+	name := obj.GetName()
+	// The Project named like the namespace is the virtual one, which lists the namespaces of the
+	// platform: the namespace cannot become a project of its own, so it is not reported as waiting for
+	// adoption either. The namespace-adoption policy refuses to create one named deckhouse.
+	if v1alpha3.IsVirtualProjectName(name) {
+		return false
+	}
+	if len(name) > v1alpha3.ProjectNameMaxLength {
+		return false
+	}
+	if namespaces.IsSystem(name) || strings.HasPrefix(name, "upmeter-") {
+		return false
+	}
+	labels := obj.GetLabels()
+	switch labels[v1alpha3.ResourceLabelHeritage] {
+	case v1alpha3.ResourceHeritageDeckhouse, v1alpha3.ResourceHeritageUpmeter:
+		return false
+	}
+	// A namespace with the label is left alone even when the value is empty. The empty value names no
+	// project, but before the namespace-ownership policy refused it, it was the way to keep a namespace
+	// out of adoption, and such a namespace keeps that.
+	_, labeled := labels[v1alpha3.ResourceLabelProject]
+	return !labeled
+}
+
 // Adopt turns a namespace that belongs to no project into a project of its own. The template is
 // picked from what the namespace already carries and the parameters reproduce its current state, so
 // the first render changes nothing inside the namespace.
@@ -118,6 +147,9 @@ func (m *Manager) Adopt(ctx context.Context, namespace *corev1.Namespace) (ctrl.
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	if existing != nil && existing.HasReleaseMarker() {
+		return ctrl.Result{}, nil
+	}
 	// The Project of that name is still being deleted: the namespace was created again before the old
 	// one and its Project were gone. The Project that goes wakes the namespace (the namespace controller
 	// watches Projects), and the adoption runs then.
@@ -125,38 +157,31 @@ func (m *Manager) Adopt(ctx context.Context, namespace *corev1.Namespace) (ctrl.
 		m.logger.Info("the project of the namespace name is being deleted, adopt the namespace once it is gone", "namespace", namespace.Name)
 		return ctrl.Result{}, nil
 	}
-	// One write: the leftover retired markers. Callers already hold the namespace; do not Get it again.
-	// The release of a project never holds its main namespace, so nothing stamps the Helm ownership
-	// metadata of the project on it.
-	terminating := false
-	if err := m.persistNamespace(ctx, namespace, func(ns *corev1.Namespace) bool {
-		if !ns.DeletionTimestamp.IsZero() {
-			terminating = true
-			return false
-		}
-		return applyClearRetiredMarkers(ns)
-	}); errors.Is(err, errNamespaceGone) {
-		m.logger.Info("the namespace is gone, do not adopt it", "namespace", namespace.Name)
-		return ctrl.Result{}, nil
-	} else if err != nil {
-		return ctrl.Result{}, err
-	}
-	if terminating {
-		m.logger.Info("the namespace is being deleted, do not adopt it", "namespace", namespace.Name)
-		return ctrl.Result{}, nil
-	}
+	// Mark the namespace first. A failed Project creation leaves an eligible
+	// namespace for the next reconcile. An Update on a stale RV retries the
+	// whole adoption, including the check for an existing Project.
 	live := new(corev1.Namespace)
 	switch err := m.reader.Get(ctx, client.ObjectKey{Name: namespace.Name}, live); {
 	case apierrors.IsNotFound(err):
-		m.logger.Info("the namespace is gone, do not adopt it", "namespace", namespace.Name)
 		return ctrl.Result{}, nil
 	case err != nil:
 		return ctrl.Result{}, fmt.Errorf("get the '%s' namespace: %w", namespace.Name, err)
-	case !live.DeletionTimestamp.IsZero():
-		m.logger.Info("the namespace is being deleted, do not adopt it", "namespace", namespace.Name)
+	case live.UID != namespace.UID || !live.DeletionTimestamp.IsZero() || !IsAdoptionCandidate(live):
 		return ctrl.Result{}, nil
 	}
-
+	changed := applyClearRetiredMarkers(live)
+	if existing == nil && live.Labels[v1alpha3.LabelManagedThroughNamespace] != "true" {
+		if live.Labels == nil {
+			live.Labels = make(map[string]string)
+		}
+		live.Labels[v1alpha3.LabelManagedThroughNamespace] = "true"
+		changed = true
+	}
+	if changed {
+		if err := m.client.Update(ctx, live); err != nil {
+			return ctrl.Result{}, client.IgnoreNotFound(err)
+		}
+	}
 	if existing != nil {
 		return ctrl.Result{}, nil
 	}
@@ -172,8 +197,10 @@ func (m *Manager) Adopt(ctx context.Context, namespace *corev1.Namespace) (ctrl.
 			Kind:       v1alpha3.ProjectKind,
 		},
 		ObjectMeta: metav1.ObjectMeta{
-			Name: namespace.Name,
+			Name:   namespace.Name,
+			Labels: map[string]string{v1alpha3.LabelManagedThroughNamespace: "true"},
 			Annotations: map[string]string{
+				v1alpha3.ProjectAnnotationAdoptedGeneration:       "1",
 				v1alpha3.ProjectAnnotationAdoptedNamespaceUID:     string(live.UID),
 				v1alpha3.ProjectAnnotationNamespaceOutsideRelease: "true",
 			},
@@ -198,7 +225,7 @@ func (m *Manager) Adopt(ctx context.Context, namespace *corev1.Namespace) (ctrl.
 // projectOf returns the Project of the name, or nil when there is none.
 func (m *Manager) projectOf(ctx context.Context, name string) (*v1alpha3.Project, error) {
 	project := new(v1alpha3.Project)
-	switch err := m.client.Get(ctx, client.ObjectKey{Name: name}, project); {
+	switch err := m.reader.Get(ctx, client.ObjectKey{Name: name}, project); {
 	case apierrors.IsNotFound(err):
 		return nil, nil
 	case err != nil:
@@ -246,7 +273,7 @@ func (m *Manager) Migrate(ctx context.Context) error {
 // auto-created around its namespace, or it has no template at all. Virtual projects are excluded —
 // they are platform-owned and carry the virtual template.
 func needsTemplate(project *v1alpha3.Project) bool {
-	if project.IsVirtual() {
+	if project.IsVirtual() || project.HasReleaseMarker() {
 		return false
 	}
 	if project.Labels[v1alpha3.ProjectLabelManagedByNamespace] == v1alpha3.ManagedByNamespace {
@@ -256,13 +283,18 @@ func needsTemplate(project *v1alpha3.Project) bool {
 }
 
 func (m *Manager) migrateProject(ctx context.Context, project *v1alpha3.Project) error {
+	live, err := m.projectOf(ctx, project.Name)
+	if err != nil || live == nil || live.UID != project.UID || !needsTemplate(live) {
+		return err
+	}
+	project = live
 	if IsLeftoverWrap(project) {
 		_, err := m.CompleteLeftover(ctx, project)
 		return err
 	}
 
 	namespace := new(corev1.Namespace)
-	err := m.client.Get(ctx, client.ObjectKey{Name: project.Name}, namespace)
+	err = m.client.Get(ctx, client.ObjectKey{Name: project.Name}, namespace)
 	switch {
 	case apierrors.IsNotFound(err):
 		// Handmade project, namespace not created yet: no state to preserve.
@@ -338,6 +370,10 @@ func (m *Manager) persistNamespace(ctx context.Context, ns *corev1.Namespace, mu
 	}
 	name := ns.Name
 	if mutate(ns) {
+		project, readErr := m.projectOf(ctx, name)
+		if readErr != nil || project != nil && project.HasReleaseMarker() {
+			return readErr
+		}
 		if err := m.client.Update(ctx, ns); err == nil {
 			return nil
 		} else if apierrors.IsNotFound(err) {
@@ -359,6 +395,10 @@ func (m *Manager) persistNamespace(ctx context.Context, ns *corev1.Namespace, mu
 		}
 		if !mutate(fresh) {
 			return nil
+		}
+		project, readErr := m.projectOf(ctx, name)
+		if readErr != nil || project != nil && project.HasReleaseMarker() {
+			return readErr
 		}
 		if err := m.client.Update(ctx, fresh); apierrors.IsNotFound(err) {
 			return errNamespaceGone

@@ -241,3 +241,20 @@ func TestStatusValidatorRefusesAV1alpha2WriteThatErasesGrants(t *testing.T) {
 	assert.False(t, resp.Allowed)
 	assert.Equal(t, int32(http.StatusBadRequest), resp.Result.Code)
 }
+
+func TestReleasedProjectStatusEvidence(t *testing.T) {
+	p := grantsProject("team", nil)
+	p.Annotations = map[string]string{v1alpha3.ProjectAnnotationReleased: "v1/namespace/p/n"}
+	p.SetConditionTrue("ManagementModeReady")
+	req := grantRequest(admissionv1.Update, "v1alpha3")
+	req.SubResource = "status"
+	req.UserInfo = authenticationv1.UserInfo{Username: "operator"}
+	var err error
+	req.Object.Raw, err = json.Marshal(p)
+	require.NoError(t, err)
+	req.OldObject.Raw = req.Object.Raw
+	s := &statusValidator{validator: &validator{client: newClientBuilder(t, p).Build()}}
+	require.False(t, s.Handle(t.Context(), req).Allowed)
+	req.UserInfo.Username = "system:serviceaccount:d8-multitenancy-manager:multitenancy-manager"
+	require.True(t, s.Handle(t.Context(), req).Allowed)
+}
