@@ -121,8 +121,8 @@ type deckhouseReleaseReconciler struct {
 	updateSettings *helpers.DeckhouseSettingsContainer
 	metricStorage  metricsstorage.Storage
 
-	clusterUUID             string
-	releaseVersionImageHash string
+	clusterUUID   string
+	cachedChannel cachedChannelMetadata
 
 	registrySecret *utils.DeckhouseRegistrySecret
 	metricsUpdater MetricsUpdater
