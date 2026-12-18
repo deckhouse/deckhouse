@@ -19,6 +19,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/api"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/api/handlers/root/v1/converge"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/api/handlers/root/v1/packages"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/api/handlers/root/v1/queues"
@@ -36,9 +37,10 @@ type Deps struct {
 }
 
 // NewPublicHandler mounts the subtrees whose responses carry no package values:
-// queues, scheduler, converge and requirements.
-func NewPublicHandler(deps Deps) http.Handler {
+// queues, scheduler, converge and requirements. Every subtree requires debug access.
+func NewPublicHandler(deps Deps, authorizer *api.Authorizer) http.Handler {
 	router := chi.NewRouter()
+	router.Use(authorizer.Require(api.AccessDebug))
 
 	router.Mount("/queues", queues.NewHandler(deps.Queues))
 	router.Mount("/scheduler", scheduler.NewHandler(deps.Scheduler))

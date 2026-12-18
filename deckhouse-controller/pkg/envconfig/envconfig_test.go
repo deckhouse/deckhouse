@@ -389,6 +389,15 @@ func TestLoad_ThenApplyConfig_SyncsDebugSocketGlobals(t *testing.T) {
 	}
 }
 
+func TestRBACProxyServerCAFile(t *testing.T) {
+	const path = "/custom/serving-ca.crt"
+	t.Setenv("DECKHOUSE_RBAC_PROXY_TLS_CA_FILE", path)
+
+	if got := envconfig.RBACProxyServerCAFile(); got != path {
+		t.Fatalf("RBACProxyServerCAFile: got %q, want %q", got, path)
+	}
+}
+
 func TestPodIP_IndependentOfListenAddress(t *testing.T) {
 	t.Setenv("DECKHOUSE_POD_IP", "10.12.2.148")
 	t.Setenv("ADDON_OPERATOR_LISTEN_ADDRESS", "127.0.0.1")

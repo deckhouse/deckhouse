@@ -75,15 +75,22 @@ spec:
       - port: 4222
         protocol: TCP
         metadata:
-          description: Controller API, metrics and probes. Loopback-only when the protected controller API is enabled.
+          description: Controller API, metrics and probes. Protected mode uses HTTPS.
       - port: 4223
         protocol: TCP
         metadata:
           description: Addon-operator admission (validating and conversion) webhook server.
+      {{- if not .Values.deckhouse.enableProtectedControllerAPI }}
       - port: 4204
         protocol: TCP
         metadata:
-          description: RBAC-protected HTTPS proxy for the debug server. Protected mode adds the controller API, with anonymous access only to /controller/readyz and /controller/healthz.
+          description: The kube-rbac-proxy sidecar serves the loopback debug API over HTTPS.
+      {{- else if not .Values.global.moduleV2Enabled }}
+      - port: 9652
+        protocol: TCP
+        metadata:
+          description: The addon-operator leader serves its debug API over HTTPS with Kubernetes RBAC.
+      {{- end }}
   volumes:
     types:
       allowedValues:

@@ -139,11 +139,13 @@ func startV2(logger *log.Logger) func(cmd *cobra.Command, args []string) error {
 			Requirements: d8requirements.DumpValues,
 		}
 
-		server := apiserver.New(ms, engine, deps, logger)
+		server, err := apiserver.New(ms, engine, deps, client.RestConfig(), logger)
+		if err != nil {
+			return err
+		}
 		if err := server.Start(); err != nil {
 			return fmt.Errorf("start server: %w", err)
 		}
-		startRBACProxy(ctx, client.RestConfig(), envconfig.ListenPort(), envconfig.DebugHTTPServerAddr(), ms, logger)
 
 		shutdown := func() {
 			stopV2(deckhouse, server, telemetryShutdown, logger)

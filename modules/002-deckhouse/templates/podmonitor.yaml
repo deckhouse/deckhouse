@@ -9,9 +9,9 @@ metadata:
 spec:
   jobLabel: app
   podMetricsEndpoints:
-  {{- if .Values.deckhouse.enableProtectedControllerAPI }}
-  - port: https
-    path: "/controller/metrics"
+  - port: self
+    path: "/metrics"
+    {{- if .Values.deckhouse.enableProtectedControllerAPI }}
     scheme: https
     bearerTokenSecret:
       name: prometheus-token
@@ -22,17 +22,10 @@ spec:
           name: kube-rbac-proxy-ca.crt
           key: ca.crt
       serverName: deckhouse-kube-rbac-proxy.d8-system.svc
-  {{- else }}
-  - port: self
-    path: "/metrics"
-  {{- end }}
+    {{- end }}
     relabelings:
     - sourceLabels: [__meta_kubernetes_pod_container_port_number]
-      {{- if .Values.deckhouse.enableProtectedControllerAPI }}
-      regex: "4204"
-      {{- else }}
       regex: "4222"
-      {{- end }}
       action: keep
     - regex: endpoint|container
       action: labeldrop
@@ -45,9 +38,10 @@ spec:
     - sourceLabels: [__name__]
       regex: 'deckhouse_module_hook_run_seconds_bucket|deckhouse_kube_jq_filter_duration_seconds_bucket|deckhouse_kube_event_duration_seconds_bucket|deckhouse_helm_operation_seconds_bucket|deckhouse_module_hook_run_sys_cpu_seconds_bucket|deckhouse_module_hook_run_user_cpu_seconds_bucket|deckhouse_tasks_queue_action_duration_seconds_bucket|deckhouse_module_helm_seconds_bucket|deckhouse_module_run_seconds_bucket'
       action: drop
-  {{- if .Values.deckhouse.enableProtectedControllerAPI }}
-  - port: https
-    path: "/controller/metrics/hooks"
+  {{- if not .Values.global.moduleV2Enabled }}
+  - port: self
+    path: "/metrics/hooks"
+    {{- if .Values.deckhouse.enableProtectedControllerAPI }}
     scheme: https
     bearerTokenSecret:
       name: prometheus-token
@@ -58,10 +52,7 @@ spec:
           name: kube-rbac-proxy-ca.crt
           key: ca.crt
       serverName: deckhouse-kube-rbac-proxy.d8-system.svc
-  {{- else }}
-  - port: self
-    path: "/metrics/hooks"
-  {{- end }}
+    {{- end }}
     honorLabels: true
     relabelings:
     - regex: endpoint|container
@@ -70,6 +61,7 @@ spec:
       replacement: cluster
     - targetLabel: scrape_source
       replacement: hooks
+  {{- end }}
   selector:
     matchLabels:
       app: deckhouse

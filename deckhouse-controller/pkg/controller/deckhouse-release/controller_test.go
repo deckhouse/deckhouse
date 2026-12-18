@@ -21,13 +21,16 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	addonapp "github.com/flant/addon-operator/pkg/app"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
@@ -42,9 +45,11 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/app"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/metrics"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha2"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/envconfig"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/helpers"
 	updater "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/releaseupdater"
 	"github.com/deckhouse/deckhouse/go_lib/dependency"
@@ -52,6 +57,7 @@ import (
 	"github.com/deckhouse/deckhouse/go_lib/dependency/requirements"
 	"github.com/deckhouse/deckhouse/go_lib/hooks/update"
 	"github.com/deckhouse/deckhouse/go_lib/libapi"
+	"github.com/deckhouse/deckhouse/pkg/log"
 	metricstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
 	"github.com/deckhouse/deckhouse/testing/controller/reconcilertest"
 )
@@ -1750,6 +1756,49 @@ func (suite *ControllerTestSuite) TestWebhookNotifications() {
 		require.Contains(suite.T(), httpBody, `"version":"1.25.1"`)
 		require.Contains(suite.T(), httpBody, `"subject":"Deckhouse"`)
 	})
+}
+
+// The readiness of the Deckhouse pod is asked over the scheme of the controller API.
+// The protected API presents a certificate that the check does not verify.
+func TestPodReadinessFollowsControllerAPIScheme(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		protected bool
+		tls       bool
+		want      bool
+	}{
+		{name: "plain API", want: true},
+		{name: "protected API with an untrusted certificate", protected: true, tls: true, want: true},
+		{name: "protected API expected, plain listener", protected: true, want: false},
+		{name: "plain API expected, TLS listener", tls: true, want: false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				assert.Equal(t, http.MethodGet, req.Method)
+				assert.Equal(t, "/readyz", req.URL.RequestURI())
+				assert.Empty(t, req.Header.Get("Authorization"))
+				w.WriteHeader(http.StatusOK)
+			}))
+			if tt.tls {
+				server.StartTLS()
+			} else {
+				server.Start()
+			}
+			t.Cleanup(server.Close)
+
+			host, port, err := net.SplitHostPort(server.Listener.Addr().String())
+			require.NoError(t, err)
+			previousAddress := addonapp.ListenAddress
+			addonapp.ListenAddress = host
+			t.Cleanup(func() { addonapp.ListenAddress = previousAddress })
+			t.Setenv(envconfig.EnvListenPort, port)
+			t.Setenv(app.EnvEnableProtectedControllerAPI, strconv.FormatBool(tt.protected))
+			t.Setenv("D8_IS_TESTS_ENVIRONMENT", "false")
+
+			r := &deckhouseReleaseReconciler{dc: dependency.NewDependencyContainer(), logger: log.NewNop()}
+			require.Equal(t, tt.want, r.isDeckhousePodReady(t.Context()))
+		})
+	}
 }
 
 // TestImageAtVersionKeepsTheRegistry is why a release bump composes from the running image

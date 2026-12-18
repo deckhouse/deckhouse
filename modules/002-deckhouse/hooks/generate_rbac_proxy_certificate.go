@@ -34,7 +34,8 @@ import (
 const (
 	deckhouseRBACProxySecretName = "deckhouse-rbac-proxy-tls"
 
-	// TLS identity expected by the controller's leader readiness client.
+	// Service DNS name in the controller's serving certificate.
+	// Clients reach replicas by pod names and addresses and verify the certificate against this name.
 	deckhouseRBACProxyDNSName = "deckhouse-kube-rbac-proxy.d8-system.svc"
 	deckhouseRBACProxyTLSPath = "deckhouse.internal.rbacProxyTLS"
 	deckhouseRBACProxyCAPath  = "global.internal.modules.kubeRBACProxyCA"

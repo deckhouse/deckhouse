@@ -54,6 +54,31 @@ func TestIsRestrictedIP(t *testing.T) {
 	}
 }
 
+func TestProxyFor(t *testing.T) {
+	tests := []struct {
+		name    string
+		options []Option
+		proxied bool
+	}{
+		{name: "default", proxied: true},
+		{name: "without proxy", options: []Option{WithoutProxy()}, proxied: false},
+		{name: "restricted network access", options: []Option{WithRestrictedNetworkAccess()}, proxied: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := &httpOptions{}
+			for _, option := range tt.options {
+				option(opts)
+			}
+
+			if got := proxyFor(opts) != nil; got != tt.proxied {
+				t.Fatalf("client uses a proxy = %t, want %t", got, tt.proxied)
+			}
+		})
+	}
+}
+
 func TestRestrictedClientDisablesRedirects(t *testing.T) {
 	client, ok := NewClient(WithRestrictedNetworkAccess()).(*http.Client)
 	if !ok {

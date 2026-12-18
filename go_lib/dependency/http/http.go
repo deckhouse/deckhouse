@@ -26,6 +26,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"time"
 
@@ -51,10 +52,8 @@ func NewClient(options ...Option) Client {
 		Timeout: opts.timeout,
 	}
 	dialContext := dialer.DialContext
-	proxy := http.ProxyFromEnvironment
 	if opts.restrictedNetworkAccess {
 		dialContext = restrictedDialContext(dialer)
-		proxy = nil
 	}
 
 	tlsConf := &tls.Config{
@@ -79,7 +78,7 @@ func NewClient(options ...Option) Client {
 	}
 
 	tr := &http.Transport{
-		Proxy:                 proxy,
+		Proxy:                 proxyFor(opts),
 		TLSClientConfig:       tlsConf,
 		IdleConnTimeout:       5 * time.Minute,
 		TLSHandshakeTimeout:   5 * time.Second,
@@ -111,12 +110,23 @@ func NewClient(options ...Option) Client {
 	return client
 }
 
+// proxyFor selects the proxy of the client: the one from the environment, or none
+// for clients that must dial their destination themselves.
+func proxyFor(opts *httpOptions) func(*http.Request) (*url.URL, error) {
+	if opts.withoutProxy || opts.restrictedNetworkAccess {
+		return nil
+	}
+
+	return http.ProxyFromEnvironment
+}
+
 type httpOptions struct {
 	timeout                 time.Duration
 	insecure                bool
 	additionalTLSCA         [][]byte
 	tlsServerName           string
 	restrictedNetworkAccess bool
+	withoutProxy            bool
 }
 
 type Option func(options *httpOptions)
@@ -144,6 +154,14 @@ func WithAdditionalCACerts(certs [][]byte) Option {
 func WithTLSServerName(name string) Option {
 	return func(options *httpOptions) {
 		options.tlsServerName = name
+	}
+}
+
+// WithoutProxy sends requests straight to the destination and ignores the proxy environment variables.
+// It suits cluster addresses that NO_PROXY does not cover, such as node addresses.
+func WithoutProxy() Option {
+	return func(options *httpOptions) {
+		options.withoutProxy = true
 	}
 }
 

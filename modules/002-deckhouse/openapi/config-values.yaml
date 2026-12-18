@@ -343,9 +343,9 @@ properties:
     x-examples: [false]
     default: false
     description: |
-      Closes direct network access to the Deckhouse Platform controller. Its API, metrics and profiles are served only on port `4204`, with authentication and authorization. The controller stops listening on the node address on port `4222`.
+      Serves the controller API, metrics and profiling over HTTPS with Kubernetes authentication and authorization on port `4222`. The classic addon-operator leader also serves its protected debug API on port `9652`. Only the readiness and health probes allow anonymous access.
 
-      Before enabling the option, update the clients of the controller to versions that support the protected mode: the `upmeter` and `flant-integration` modules and the `d8` utility.
+      Before enabling this setting or updating a protected cluster, update the `upmeter` and `flant-integration` modules and the `d8` utility to versions that support direct HTTPS connections to the controller on port `4222`.
 
   reservedPublicHosts:
     type: object

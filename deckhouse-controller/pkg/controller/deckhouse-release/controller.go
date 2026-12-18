@@ -22,7 +22,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -55,11 +57,13 @@ import (
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha2"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/ctrlutils"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/module-controllers/utils"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/envconfig"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/helpers"
 	releaseUpdater "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/releaseupdater"
 	"github.com/deckhouse/deckhouse/go_lib/dependency"
 	"github.com/deckhouse/deckhouse/go_lib/dependency/cr"
 	"github.com/deckhouse/deckhouse/go_lib/dependency/extenders"
+	dephttp "github.com/deckhouse/deckhouse/go_lib/dependency/http"
 	"github.com/deckhouse/deckhouse/pkg/log"
 	metricsstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
 )
@@ -1158,20 +1162,35 @@ func imageAtVersion(current, version string) (string, error) {
 }
 
 func (r *deckhouseReleaseReconciler) isDeckhousePodReady(ctx context.Context) bool {
-	deckhousePodIP := app.ListenAddress()
-
-	url := fmt.Sprintf("http://%s:4222/readyz", deckhousePodIP)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		r.logger.Error("error getting deckhouse pod readyz", log.Err(err))
+	port := envconfig.EnvOr(envconfig.EnvListenPort, "4222")
+	endpoint := url.URL{
+		Scheme: "http",
+		Host:   net.JoinHostPort(app.ListenAddress(), port),
+		Path:   "/readyz",
 	}
 
-	resp, err := r.dc.GetHTTPClient().Do(req)
-	if err != nil || resp.StatusCode != http.StatusOK {
+	// The pod has the address of its node, which NO_PROXY may not cover.
+	options := []dephttp.Option{dephttp.WithoutProxy()}
+	if app.ProtectedControllerAPIEnabled() {
+		endpoint.Scheme = "https"
+		// The public /readyz needs no proof of who serves it.
+		options = append(options, dephttp.WithInsecureSkipVerify(), dephttp.WithTimeout(3*time.Second))
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
+	if err != nil {
 		return false
 	}
 
-	return true
+	resp, err := r.dc.GetHTTPClient(options...).Do(req)
+	if err != nil {
+		return false
+	}
+	if resp.Body != nil {
+		defer resp.Body.Close()
+	}
+
+	return resp.StatusCode == http.StatusOK
 }
 
 // development mode, without release channel

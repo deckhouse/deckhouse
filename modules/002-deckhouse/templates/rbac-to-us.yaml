@@ -1,6 +1,6 @@
 ---
 # The controller's RBAC proxy uses Deployment subresources to check access to its HTTP endpoints.
-# This role allows GET requests to /controller/metrics and /controller/metrics/hooks.
+# This role allows GET requests to /metrics and /metrics/hooks.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -30,16 +30,17 @@ subjects:
   name: prometheus
   namespace: d8-monitoring
 ---
-# Upmeter reads /controller/converge to check whether Deckhouse has finished applying changes.
-# The upmeter module binds this role to its upmeter-agent ServiceAccount.
+# This role allows GET requests to the introspection endpoints of the controller:
+# the convergence status, queues, hooks, route listing and runtime profiles.
+# The upmeter module binds it to its upmeter-agent ServiceAccount to read the convergence status of the leader.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: access-to-deckhouse-converge
+  name: access-to-deckhouse-debug
   namespace: d8-system
   {{- include "helm_lib_module_labels" (list . (dict "app" "deckhouse")) | nindent 2 }}
 rules:
 - apiGroups: ["apps"]
-  resources: ["deployments/converge"]
-  resourceNames: ["deckhouse"]
+  resources: ["deployments/http"]
+  resourceNames: ["debugSrv"]
   verbs: ["get"]

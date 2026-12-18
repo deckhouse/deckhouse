@@ -16,7 +16,7 @@
 
 # Verify admission-policy-engine bootstrap through Deckhouse hook metrics.
 # Scrape the leader the way the cluster serves the controller:
-# - Protected controller API: HTTPS through the controller's built-in RBAC proxy on port 4204.
+# - Protected controller API: HTTPS on controller port 4222.
 #   Trust the public CA managed by Deckhouse.
 #   Authenticate as the test ServiceAccount with access to metrics.
 # - Otherwise: plain HTTP on the controller port 4222.
@@ -80,11 +80,11 @@ for attempt in {1..6}; do
   if [[ -n "${controller_api_port}" ]]; then
     # Connect to the leader IP while verifying the DNS name in its certificate.
     # The CA verifies the server; the bearer token identifies the test ServiceAccount.
-    metrics_url="https://${proxy_server_name}:4204/controller/metrics/hooks"
+    metrics_url="https://${proxy_server_name}:${controller_api_port}/metrics/hooks"
     if hook_metrics="$(curl "${curl_options[@]}" --proto '=https' \
         --config "${request_dir}/curlrc" \
         --cacert "${request_dir}/ca.crt" \
-        --resolve "${proxy_server_name}:4204:${resolve_ip}" \
+        --resolve "${proxy_server_name}:${controller_api_port}:${resolve_ip}" \
         "${metrics_url}")"; then
       break
     fi

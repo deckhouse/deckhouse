@@ -31,13 +31,13 @@ var _ = Describe("Module :: deckhouse :: rbac-proxy TLS ::", func() {
 
 	const caCertPath = "global.internal.modules.kubeRBACProxyCA.cert"
 	const tlsChecksumPath = `spec.template.metadata.annotations.checksum/rbac-proxy-tls`
-	const caChecksumPath = `spec.template.metadata.annotations.checksum/rbac-proxy-ca`
 
 	BeforeEach(func() {
 		f.ValuesSetFromYaml("global", globalValues)
 		f.ValuesSet("global.modulesImages", GetModulesImages())
 		f.ValuesSet(caCertPath, "dh-test-secret-012345678")
 		f.ValuesSetFromYaml("deckhouse", moduleValuesForMasterNode)
+		f.ValuesSet("deckhouse.enableProtectedControllerAPI", true)
 		f.HelmRender()
 		Expect(f.RenderError).NotTo(HaveOccurred())
 	})
@@ -64,7 +64,7 @@ var _ = Describe("Module :: deckhouse :: rbac-proxy TLS ::", func() {
 		Expect(ca.Field("data").Map()).To(HaveLen(1))
 	})
 
-	It("gives the controller the serving key pair and the public CA", func() {
+	It("gives the controller its serving key pair and the CA for checking leader readiness", func() {
 		deployment := f.KubernetesResource("Deployment", "d8-system", "deckhouse")
 		pod := deployment.Field("spec.template.spec")
 		controller := pod.Get("containers.#(name==deckhouse)")
@@ -73,6 +73,8 @@ var _ = Describe("Module :: deckhouse :: rbac-proxy TLS ::", func() {
 			To(Equal("/etc/deckhouse/rbac-proxy-tls/tls.crt"))
 		Expect(controller.Get("env.#(name==DECKHOUSE_RBAC_PROXY_TLS_KEY_FILE).value").String()).
 			To(Equal("/etc/deckhouse/rbac-proxy-tls/tls.key"))
+		Expect(controller.Get("env.#(name==DECKHOUSE_RBAC_PROXY_TLS_CA_FILE).value").String()).
+			To(Equal("/etc/deckhouse/rbac-proxy-tls/ca.crt"))
 
 		servingMount := controller.Get("volumeMounts.#(name==rbac-proxy-tls)")
 		Expect(servingMount.Get("mountPath").String()).To(Equal("/etc/deckhouse/rbac-proxy-tls"))
@@ -81,27 +83,24 @@ var _ = Describe("Module :: deckhouse :: rbac-proxy TLS ::", func() {
 		Expect(servingVolume.Get("secretName").String()).To(Equal("deckhouse-rbac-proxy-tls"))
 		Expect(servingVolume.Get("items").String()).To(MatchJSON(`[
             {"key":"tls.crt","path":"tls.crt"},
-            {"key":"tls.key","path":"tls.key"}
+            {"key":"tls.key","path":"tls.key"},
+            {"key":"ca.crt","path":"ca.crt"}
         ]`))
 
-		caMount := controller.Get("volumeMounts.#(name==rbac-proxy-ca)")
-		Expect(caMount.Get("mountPath").String()).To(Equal("/etc/deckhouse/kube-rbac-proxy"))
-		Expect(caMount.Get("readOnly").Bool()).To(BeTrue())
-		caVolume := pod.Get("volumes.#(name==rbac-proxy-ca).configMap")
-		Expect(caVolume.Get("name").String()).To(Equal("kube-rbac-proxy-ca.crt"))
-		Expect(caVolume.Get("items").String()).To(MatchJSON(`[{"key":"ca.crt","path":"ca.crt"}]`))
+		Expect(controller.Get("volumeMounts.#(name==rbac-proxy-ca)").Exists()).To(BeFalse())
+		Expect(pod.Get("volumes.#(name==rbac-proxy-ca)").Exists()).To(BeFalse())
 
 		for _, volume := range pod.Get("volumes").Array() {
 			Expect(volume.Get("secret.secretName").String()).NotTo(Equal("kube-rbac-proxy-ca-key-pair"))
 		}
 	})
 
-	for _, field := range []string{"crt", "key"} {
+	for _, field := range []string{"crt", "key", "ca"} {
 		It("changes the pod template when the serving "+field+" changes", func() {
 			before := f.KubernetesResource("Deployment", "d8-system", "deckhouse").Field(tlsChecksumPath).String()
 			Expect(before).NotTo(BeEmpty())
 
-			f.ValuesSet("deckhouse.internal.rbacProxyTLS."+field, "dh-test-secret-012345678")
+			f.ValuesSet("deckhouse.internal.rbacProxyTLS."+field, "dh-test-secret-0123456789")
 			f.HelmRender()
 			Expect(f.RenderError).NotTo(HaveOccurred())
 			after := f.KubernetesResource("Deployment", "d8-system", "deckhouse").Field(tlsChecksumPath).String()
@@ -109,15 +108,15 @@ var _ = Describe("Module :: deckhouse :: rbac-proxy TLS ::", func() {
 		})
 	}
 
-	It("changes the pod template when the public CA changes", func() {
-		before := f.KubernetesResource("Deployment", "d8-system", "deckhouse").Field(caChecksumPath).String()
+	It("publishes the rotated public CA without restarting the controller", func() {
+		before := f.KubernetesResource("Deployment", "d8-system", "deckhouse").Field("spec.template").String()
 		Expect(before).NotTo(BeEmpty())
 
 		f.ValuesSet(caCertPath, "dh-test-secret-0123456789abcdef")
 		f.HelmRender()
 		Expect(f.RenderError).NotTo(HaveOccurred())
-		after := f.KubernetesResource("Deployment", "d8-system", "deckhouse").Field(caChecksumPath).String()
-		Expect(after).NotTo(Equal(before))
+		after := f.KubernetesResource("Deployment", "d8-system", "deckhouse").Field("spec.template").String()
+		Expect(after).To(Equal(before))
 		ca := f.KubernetesResource("ConfigMap", "d8-system", "kube-rbac-proxy-ca.crt")
 		Expect(strings.TrimSpace(ca.Field("data").Map()["ca.crt"].String())).To(Equal("dh-test-secret-0123456789abcdef"))
 	})

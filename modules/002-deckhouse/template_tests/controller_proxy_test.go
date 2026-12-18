@@ -30,7 +30,7 @@ import (
 )
 
 // bootstrapDeployment holds the fields of the dhctl bootstrap Deployment that the module template overrides.
-// dhctl starts the controller on loopback: nothing serves port 4204 yet.
+// dhctl starts the controller on loopback: the TLS serving certificate is provisioned after bootstrap.
 const bootstrapDeployment = `{
 	"apiVersion": "apps/v1",
 	"kind": "Deployment",
@@ -63,7 +63,7 @@ func adoptBootstrapDeployment(desired any) gjson.Result {
 	return controller
 }
 
-var _ = Describe("Module :: deckhouse :: controller proxy ::", func() {
+var _ = Describe("Module :: deckhouse :: protected controller API ::", func() {
 	f := SetupHelmConfig(`{deckhouse: {internal: {currentReleaseImageName: test}}}`)
 
 	BeforeEach(func() {
@@ -79,7 +79,7 @@ var _ = Describe("Module :: deckhouse :: controller proxy ::", func() {
 		Expect(f.RenderError).NotTo(HaveOccurred())
 	}
 
-	It("uses loopback for the controller and serves port 4204 from the controller itself", func() {
+	It("serves the controller and debug API directly on the Pod IP", func() {
 		for _, bootstrapped := range []bool{false, true} {
 			render(bootstrapped)
 			pod := f.KubernetesResource("Deployment", "d8-system", "deckhouse").Field("spec.template.spec")
@@ -89,8 +89,8 @@ var _ = Describe("Module :: deckhouse :: controller proxy ::", func() {
 			controller := pod.Get("containers.#(name==deckhouse)")
 			Expect(controller.Exists()).To(BeTrue())
 			bind := controller.Get("env.#(name==ADDON_OPERATOR_LISTEN_ADDRESS)")
-			Expect(bind.Get("value").String()).To(Equal("127.0.0.1"))
-			Expect(bind.Get("valueFrom").Exists()).To(BeFalse())
+			Expect(bind.Get("value").String()).To(BeEmpty())
+			Expect(bind.Get("valueFrom.fieldRef.fieldPath").String()).To(Equal("status.podIP"))
 			Expect(controller.Get("env.#(name==ADDON_OPERATOR_LISTEN_PORT).value").String()).To(Equal("4222"))
 			podIP := controller.Get("env.#(name==DECKHOUSE_POD_IP)")
 			Expect(podIP.Get("valueFrom.fieldRef.fieldPath").String()).To(Equal("status.podIP"))
@@ -98,13 +98,14 @@ var _ = Describe("Module :: deckhouse :: controller proxy ::", func() {
 			Expect(controller.Get("env.#(name==DECKHOUSE_ENABLE_PROTECTED_CONTROLLER_API).value").String()).To(Equal("true"))
 			Expect(controller.Get("readinessProbe.httpGet").String()).To(MatchJSON(`{
 				"host": "",
-				"path": "/controller/readyz",
-				"port": 4204,
+				"path": "/readyz",
+				"port": 4222,
 				"scheme": "HTTPS"
 			}`))
 
-			Expect(controller.Get("ports.#(name==https)").String()).To(MatchJSON(`{"containerPort": 4204, "name": "https"}`))
-			Expect(controller.Get("env.#(name==DECKHOUSE_RBAC_PROXY_LISTEN_ADDRESS).valueFrom.fieldRef.fieldPath").String()).To(Equal("status.hostIP"))
+			Expect(controller.Get("ports.#(name==debug-https).containerPort").Int()).To(Equal(int64(9652)))
+			Expect(controller.Get("env.#(name==DEBUG_HTTP_SERVER_ADDR).value").String()).To(Equal("[$(DECKHOUSE_POD_IP)]:9652"))
+			Expect(controller.Get("ports.#(containerPort==4204)").Exists()).To(BeFalse())
 		}
 	})
 
@@ -125,18 +126,18 @@ var _ = Describe("Module :: deckhouse :: controller proxy ::", func() {
 		controller := adoptBootstrapDeployment(f.KubernetesResource("Deployment", "d8-system", "deckhouse"))
 
 		bind := controller.Get("env.#(name==ADDON_OPERATOR_LISTEN_ADDRESS)")
-		Expect(bind.Get("value").String()).To(Equal("127.0.0.1"))
-		Expect(bind.Get("valueFrom").Exists()).To(BeFalse())
+		Expect(bind.Get("value").String()).To(BeEmpty())
+		Expect(bind.Get("valueFrom.fieldRef.fieldPath").String()).To(Equal("status.podIP"))
 
 		probe := controller.Get("readinessProbe.httpGet")
 		Expect(probe.Exists()).To(BeTrue())
 		Expect(probe.Get("host").String()).To(BeEmpty())
-		Expect(probe.Get("path").String()).To(Equal("/controller/readyz"))
-		Expect(probe.Get("port").Int()).To(Equal(int64(4204)))
+		Expect(probe.Get("path").String()).To(Equal("/readyz"))
+		Expect(probe.Get("port").Int()).To(Equal(int64(4222)))
 		Expect(probe.Get("scheme").String()).To(Equal("HTTPS"))
 	})
 
-	It("exposes the leader proxy with a read-only convergence permission", func() {
+	It("exposes the leader API and grants debug access with a role", func() {
 		render(true)
 		service := f.KubernetesResource("Service", "d8-system", "deckhouse-leader")
 		Expect(service.Field("spec.selector").String()).To(MatchJSON(`{
@@ -144,15 +145,15 @@ var _ = Describe("Module :: deckhouse :: controller proxy ::", func() {
 		}`))
 		Expect(service.Field("spec.publishNotReadyAddresses").Bool()).To(BeTrue())
 		Expect(service.Field("spec.ports.#(name==controller-api)").String()).To(MatchJSON(`{
-			"name": "controller-api", "port": 4204, "targetPort": "https", "protocol": "TCP"
+			"name": "controller-api", "port": 4222, "targetPort": "self", "protocol": "TCP", "appProtocol": "https"
 		}`))
 
-		role := f.KubernetesResource("Role", "d8-system", "access-to-deckhouse-converge")
+		role := f.KubernetesResource("Role", "d8-system", "access-to-deckhouse-debug")
 		Expect(role.Exists()).To(BeTrue())
 		Expect(role.Field("rules").String()).To(MatchJSON(`[{
 			"apiGroups": ["apps"],
-			"resources": ["deployments/converge"],
-			"resourceNames": ["deckhouse"],
+			"resources": ["deployments/http"],
+			"resourceNames": ["debugSrv"],
 			"verbs": ["get"]
 		}]`))
 	})

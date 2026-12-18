@@ -64,7 +64,7 @@ var _ = Describe("Module :: deckhouse :: Services of the leader ::", func() {
 		}{
 			"self":           {8080, "self", "deckhouse", 4222},
 			"webhook":        {4223, "webhook", "deckhouse", 4223},
-			"controller-api": {4204, "https", "deckhouse", 4204},
+			"controller-api": {4222, "self", "deckhouse", 4222},
 		}
 
 		for _, name := range services {

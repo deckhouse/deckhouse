@@ -39,7 +39,7 @@ var _ = Describe("Module :: deckhouse :: controller metrics ::", func() {
 		Expect(f.RenderError).NotTo(HaveOccurred())
 	})
 
-	It("scrapes both controller endpoints through the proxy with verified TLS and a bearer token", func() {
+	It("scrapes both controller endpoints with verified TLS and a bearer token", func() {
 		monitor := f.KubernetesResource("PodMonitor", "d8-monitoring", "deckhouse")
 		Expect(monitor.Exists()).To(BeTrue())
 		Expect(monitor.Field("spec.jobLabel").String()).To(Equal("app"))
@@ -48,9 +48,9 @@ var _ = Describe("Module :: deckhouse :: controller metrics ::", func() {
 
 		endpoints := monitor.Field("spec.podMetricsEndpoints").Array()
 		Expect(endpoints).To(HaveLen(2))
-		for i, path := range []string{"/controller/metrics", "/controller/metrics/hooks"} {
+		for i, path := range []string{"/metrics", "/metrics/hooks"} {
 			endpoint := endpoints[i]
-			Expect(endpoint.Get("port").String()).To(Equal("https"))
+			Expect(endpoint.Get("port").String()).To(Equal("self"))
 			Expect(endpoint.Get("scheme").String()).To(Equal("https"))
 			Expect(endpoint.Get("path").String()).To(Equal(path))
 			Expect(endpoint.Get("bearerTokenSecret").String()).To(MatchJSON(`{
@@ -62,21 +62,40 @@ var _ = Describe("Module :: deckhouse :: controller metrics ::", func() {
 				"serverName": "deckhouse-kube-rbac-proxy.d8-system.svc"
 			}`))
 			Expect(endpoint.Get("tlsConfig.insecureSkipVerify").Exists()).To(BeFalse())
-			for _, relabeling := range endpoint.Get("relabelings").Array() {
-				Expect(relabeling.Get("regex").String()).NotTo(Equal("4222"))
-			}
 		}
 
 		controller := f.KubernetesResource("Deployment", "d8-system", "deckhouse").
 			Field("spec.template.spec.containers.#(name==deckhouse)")
-		Expect(controller.Get("ports.#(name==https).containerPort").Int()).To(Equal(int64(4204)))
+		Expect(controller.Get("ports.#(name==self).containerPort").Int()).To(Equal(int64(4222)))
+	})
+
+	It("only scrapes controller metrics and omits the addon-operator debug port in v2", func() {
+		f.ValuesSet("global.moduleV2Enabled", true)
+		for _, protected := range []bool{false, true} {
+			f.ValuesSet("deckhouse.enableProtectedControllerAPI", protected)
+			f.HelmRender(WithAPIVersions("monitoring.coreos.com/v1/PodMonitor"))
+			Expect(f.RenderError).NotTo(HaveOccurred())
+
+			endpoints := f.KubernetesResource("PodMonitor", "d8-monitoring", "deckhouse").
+				Field("spec.podMetricsEndpoints").Array()
+			Expect(endpoints).To(HaveLen(1))
+			Expect(endpoints[0].Get("path").String()).To(Equal("/metrics"))
+			Expect(endpoints[0].Get("port").String()).To(Equal("self"))
+			Expect(endpoints[0].Get("scheme").String() == "https").To(Equal(protected))
+			Expect(endpoints[0].Get("tlsConfig").Exists()).To(Equal(protected))
+			Expect(endpoints[0].Get("bearerTokenSecret").Exists()).To(Equal(protected))
+
+			controller := f.KubernetesResource("Deployment", "d8-system", "deckhouse").
+				Field("spec.template.spec.containers.#(name==deckhouse)")
+			Expect(controller.Get("ports.#(name==debug-https)").Exists()).To(BeFalse())
+		}
 	})
 
 	It("preserves metric labels, hook labels and bucket filtering", func() {
 		endpoints := f.KubernetesResource("PodMonitor", "d8-monitoring", "deckhouse").
 			Field("spec.podMetricsEndpoints").Array()
 		Expect(endpoints[0].Get("relabelings").String()).To(MatchJSON(`[
-			{"sourceLabels": ["__meta_kubernetes_pod_container_port_number"], "regex": "4204", "action": "keep"},
+			{"sourceLabels": ["__meta_kubernetes_pod_container_port_number"], "regex": "4222", "action": "keep"},
 			{"regex": "endpoint|container", "action": "labeldrop"},
 			{"targetLabel": "tier", "replacement": "cluster"},
 			{"targetLabel": "scrape_source", "replacement": "self"}

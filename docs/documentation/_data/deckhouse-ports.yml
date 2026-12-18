@@ -19,6 +19,11 @@ groups:
     description:
       en: Webhook handler for VMware Cloud Director cloud provider
       ru: Вебхук-обработчик для cloud-провайдера VMware Cloud Director
+  - ports: "4222"
+    protocol: TCP
+    description:
+      en: "Deckhouse standby replicas check the leader's readiness on this port, using HTTPS in protected mode"
+      ru: "Резервные реплики Deckhouse проверяют готовность лидера на этом порту, в защищённом режиме по HTTPS"
   - ports: "4223"
     protocol: TCP
     description:
@@ -99,8 +104,8 @@ groups:
   - ports: "4222"
     protocol: TCP
     description:
-      en: "Deckhouse Platform controller API, metrics, profiling and probes. With the `enableProtectedControllerAPI` parameter of the `deckhouse` module, the controller listens only on 127.0.0.1 and is reached through port 4204; the port then carries no traffic between nodes and needs no firewall rule"
-      ru: "API контроллера Deckhouse Platform, метрики, профилирование и пробы. С параметром `enableProtectedControllerAPI` модуля `deckhouse` контроллер слушает только 127.0.0.1, доступ к нему идёт через порт 4204; трафик между узлами через этот порт тогда не идёт, правило firewall для него не нужно"
+      en: "Deckhouse controller API and metrics. Protected mode serves HTTPS on the node IP, including the readiness endpoint used by standby replicas."
+      ru: "API и метрики контроллера Deckhouse. В защищённом режиме контроллер принимает HTTPS на IP узла. Резервные реплики обращаются к этому порту для проверки готовности лидера."
   - ports: "4281"
     protocol: TCP
     description:
@@ -131,6 +136,11 @@ groups:
     description:
       en: "`registry` storage on 127.0.0.1: registry metrics and debug (5002), the internal upstream of the registry (5004), the token service (5051). The ports carry no traffic between nodes and need no firewall rule; they are listed because the storage runs on the host network and occupies these ports on every master node"
       ru: "Хранилище модуля `registry` на 127.0.0.1: метрики и отладка хранилища (5002), внутренний upstream хранилища (5004), сервис токенов (5051). Трафик между узлами через эти порты не идёт, правило firewall для них не нужно; порты указаны, потому что хранилище работает в сетевом пространстве имён узла и занимает эти порты на каждом master-узле"
+  - ports: "9652"
+    protocol: TCP
+    description:
+      en: "Protected debug API on the addon-operator leader when the protected controller API is enabled"
+      ru: "Защищённый debug API на лидере addon-operator при включённой защите API контроллера"
 
 - group: NodesToNodes
   description:
@@ -150,8 +160,8 @@ groups:
   - ports: "4204"
     protocol: TCP
     description:
-      en: "HTTPS access to the Deckhouse Platform controller debug server, with authentication and authorization. With the `enableProtectedControllerAPI` parameter of the `deckhouse` module, also to the controller API, metrics and profiling; health and readiness probes are then available without authentication"
-      ru: "HTTPS-доступ к отладочному серверу контроллера Deckhouse Platform с аутентификацией и авторизацией. С параметром `enableProtectedControllerAPI` модуля `deckhouse` также к API контроллера, метрикам и профилированию; пробы работоспособности и готовности при этом доступны без аутентификации"
+      en: "HTTPS access to the debug API through the kube-rbac-proxy sidecar when the protected controller API is disabled."
+      ru: "HTTPS-доступ к debug API через sidecar kube-rbac-proxy при выключенной защите API контроллера."
   - ports: "4205"
     protocol: TCP
     description:

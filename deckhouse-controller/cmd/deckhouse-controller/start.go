@@ -31,6 +31,7 @@ import (
 
 	addonoperator "github.com/flant/addon-operator/pkg/addon-operator"
 	admetrics "github.com/flant/addon-operator/pkg/metrics"
+	shapi "github.com/flant/shell-operator/pkg/api"
 	"github.com/flant/shell-operator/pkg/executor"
 	shmetrics "github.com/flant/shell-operator/pkg/metrics"
 	"github.com/shirou/gopsutil/v3/process"
@@ -47,7 +48,7 @@ import (
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/app"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/hookcache"
-	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/leaderreadiness"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/api"
 	apiv1 "github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/api/handlers/root/v1"
 	apiserver "github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/api/server"
 	d8apis "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis"
@@ -114,33 +115,49 @@ func start(logger *log.Logger, cfg *app.Config) func(cmd *cobra.Command, args []
 		// Initialize addon-operator specific metrics
 		admetrics.InitMetrics(cfg.App.PrometheusMetricsPrefix)
 
-		leaderChecker := leaderreadiness.New(
-			app.ProtectedControllerAPIEnabled(),
-			cfg.App.ListenPort,
-			leaderreadiness.RBACProxyCAFile,
-		)
-
-		// Hand the fully-built *Config to addon-operator via WithConfig: it
-		// then calls addon-operator's ApplyConfig internally to populate its
-		// package globals and projects the relevant subset onto shell-operator's
-		// *Config (kube clients, listen addr, metric prefix), so no env vars
-		// are re-parsed downstream. See deckhouse-controller/pkg/envconfig.
 		operator := addonoperator.NewAddonOperator(ctx, metricsStorage, hookMetricStorage,
 			addonoperator.WithConfig(cfg),
 			addonoperator.WithLogger(logger.Named("addon-operator")),
 			addonoperator.WithObjectTransform(hookcache.StripUnusedFields),
-			addonoperator.WithLeaderReadinessCheck(leaderChecker.Check),
+			addonoperator.WithLeaderReadinessTLS(envconfig.RBACProxyServerCAFile(), envconfig.RBACProxyServerName),
 		)
+		haEnabled := enabledHA(logger)
+		if haEnabled {
+			logger.Info("deckhouse starts in HA mode")
+			if err := configureLeaderElection(operator, logger); err != nil {
+				return fmt.Errorf("configure leader election: %w", err)
+			}
+		}
 
-		operator.StartAPIServer()
-		startRBACProxy(ctx, operator.KubeClient().RestConfig(), cfg.App.ListenPort, cfg.Debug.HTTPServerAddr, metricsStorage, logger)
+		if app.ProtectedControllerAPIEnabled() {
+			err := operator.StartProtectedAPIServer(shapi.ProtectionConfig{
+				CertFile:     envconfig.RBACProxyTLSCertFile(),
+				KeyFile:      envconfig.RBACProxyTLSKeyFile(),
+				ClientCAFile: envconfig.RBACProxyClientCAFile(),
+				Debug:        api.AccessDebug.Attributes(),
+				Metrics:      api.AccessMetrics.Attributes(),
+			})
+			if err != nil {
+				return fmt.Errorf("start protected API server: %w", err)
+			}
+		} else {
+			operator.StartAPIServer()
+		}
 
-		if !enabledHA(logger) {
+		if !haEnabled {
 			return run(ctx, operator, logger)
 		}
 
-		logger.Info("deckhouse starts in HA mode")
-		return runWithLeaderElection(ctx, operator, logger)
+		go func() {
+			<-ctx.Done()
+			logger.Info("context canceled received")
+			if err := syscall.Kill(1, syscall.SIGUSR2); err != nil {
+				logger.Fatal("failed to shutdown deckhouse", log.Err(err))
+			}
+		}()
+
+		operator.LeaderElector.Run(ctx)
+		return nil
 	}
 }
 
@@ -194,14 +211,13 @@ func entrypoint(logger *log.Logger) error {
 	return nil
 }
 
-func runWithLeaderElection(ctx context.Context, operator *addonoperator.AddonOperator, logger *log.Logger) error {
+func configureLeaderElection(operator *addonoperator.AddonOperator, logger *log.Logger) error {
 	identity, err := buildIdentity(logger)
 	if err != nil {
 		return fmt.Errorf("build identity: %w", err)
 	}
 
-	elector, err := leaderelection.NewLeaderElector(leaderelection.LeaderElectionConfig{
-		// Create a leaderElectionConfig for leader election
+	return operator.WithLeaderElector(&leaderelection.LeaderElectionConfig{
 		Lock: &resourcelock.LeaseLock{
 			LeaseMeta: metav1.ObjectMeta{
 				Name:      leaseName,
@@ -230,25 +246,6 @@ func runWithLeaderElection(ctx context.Context, operator *addonoperator.AddonOpe
 		},
 		ReleaseOnCancel: true,
 	})
-	if err != nil {
-		return fmt.Errorf("create leader elector: %w", err)
-	}
-
-	// addon-operator does not run the election, it only reads the leader state in its
-	// /readyz handler: a non-leader replica reports readiness by proxying to the leader
-	// instead of to its own converge, which never runs there.
-	operator.LeaderElector = elector
-
-	go func() {
-		<-ctx.Done()
-		logger.Info("context canceled received")
-		if err := syscall.Kill(1, syscall.SIGUSR2); err != nil {
-			logger.Fatal("failed to shutdown deckhouse", log.Err(err))
-		}
-	}()
-
-	elector.Run(ctx)
-	return nil
 }
 
 func buildIdentity(logger *log.Logger) (string, error) {
@@ -339,13 +336,12 @@ func run(ctx context.Context, operator *addonoperator.AddonOperator, logger *log
 
 	apiServer.Store(server)
 
+	debugserver.RegisterRoutes(operator.DebugServer)
 	if err = operator.Start(ctx); err != nil {
 		return fmt.Errorf("start operator: %w", err)
 	}
 
 	operatorStarted = true
-
-	debugserver.RegisterRoutes(operator.DebugServer)
 
 	// block main thread by waiting signals from OS.
 	<-exitCh

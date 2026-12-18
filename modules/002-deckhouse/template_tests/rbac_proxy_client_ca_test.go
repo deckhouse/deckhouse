@@ -38,6 +38,7 @@ var _ = Describe("Module :: deckhouse :: rbac-proxy client CA ::", func() {
 		f.ValuesSet("global.modulesImages", GetModulesImages())
 		f.ValuesSet("global.internal.modules.kubeRBACProxyCA.cert", "dh-test-secret-012345678")
 		f.ValuesSetFromYaml("deckhouse", moduleValuesForMasterNode)
+		f.ValuesSet("deckhouse.enableProtectedControllerAPI", true)
 	})
 
 	render := func(bootstrapped bool, bundle string) {

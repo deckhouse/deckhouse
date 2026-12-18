@@ -16,7 +16,10 @@ package root_test
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -24,15 +27,23 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	authenticationv1 "k8s.io/api/authentication/v1"
+	authorizationv1 "k8s.io/api/authorization/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/leaderelection"
 	"k8s.io/client-go/tools/leaderelection/resourcelock"
+	certutil "k8s.io/client-go/util/cert"
 
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/app"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/api"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/api/handlers/root"
 	v1 "github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/api/handlers/root/v1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/nelm"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/envconfig"
 	"github.com/deckhouse/deckhouse/pkg/log"
 	metricsstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
 )
@@ -129,7 +140,7 @@ func TestPublicRouterHidesPackages(t *testing.T) {
 		{give: "/metrics", want: http.StatusOK},
 	}
 
-	router := root.NewHandler(v1.NewPublicHandler(newDeps(fakeProvider{})), rootDeps())
+	router := root.NewPublicHandler(newDeps(fakeProvider{}), rootDeps())
 
 	for _, tt := range tests {
 		t.Run(tt.give, func(t *testing.T) {
@@ -155,7 +166,7 @@ func TestPrivateRouterServesPackages(t *testing.T) {
 		{give: "/api/v1/packages/snapshots/missing", want: http.StatusNotFound, wantType: "text/plain; charset=utf-8", wantPayload: "package not found\n"},
 	}
 
-	router := root.NewHandler(v1.NewPrivateHandler(newDeps(fakeProvider{})), rootDeps())
+	router := root.NewPrivateHandler(newDeps(fakeProvider{}), rootDeps())
 
 	for _, tt := range tests {
 		t.Run(tt.give, func(t *testing.T) {
@@ -182,7 +193,7 @@ func TestOutputFormat(t *testing.T) {
 		{give: "/api/v1/requirements/dump?output=xml", want: http.StatusBadRequest, wantType: "text/plain; charset=utf-8"},
 	}
 
-	router := root.NewHandler(v1.NewPublicHandler(newDeps(fakeProvider{})), rootDeps())
+	router := root.NewPublicHandler(newDeps(fakeProvider{}), rootDeps())
 
 	for _, tt := range tests {
 		t.Run(tt.give, func(t *testing.T) {
@@ -209,7 +220,7 @@ func TestRenderErrors(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.give, func(t *testing.T) {
-			router := root.NewHandler(v1.NewPrivateHandler(newDeps(fakeProvider{renderErr: tt.giveErr})), rootDeps())
+			router := root.NewPrivateHandler(newDeps(fakeProvider{renderErr: tt.giveErr}), rootDeps())
 
 			recorder := get(t, router, "/api/v1/packages/render/known")
 
@@ -237,19 +248,10 @@ func TestReadyzReportsStartupConverge(t *testing.T) {
 					if mode == "leader" {
 						provider.elector = readinessElector(t, "self", "self")
 					}
-					called := false
-					deps := root.Deps{
-						Provider: provider,
-						CheckLeaderReadiness: func(context.Context, string) error {
-							called = true
-							return assert.AnError
-						},
-						Logger: log.NewNop(),
-					}
-					router := root.NewHandler(v1.NewPublicHandler(newDeps(fakeProvider{})), deps)
+					deps := root.Deps{Provider: provider, Logger: log.NewNop()}
+					router := root.NewPublicHandler(newDeps(fakeProvider{}), deps)
 
 					assert.Equal(t, tt.want, get(t, router, "/readyz").Code)
-					assert.False(t, called, "local readiness must use the startup converge state")
 				})
 			}
 		})
@@ -257,59 +259,82 @@ func TestReadyzReportsStartupConverge(t *testing.T) {
 }
 
 func TestReadyzChecksLeader(t *testing.T) {
+	leaderCert, leaderCAs := readinessCertificate(t, envconfig.RBACProxyServerName)
+	otherCert, otherCAs := readinessCertificate(t, "other.example")
+
 	for _, tt := range []struct {
 		name       string
-		err        error
+		serverCert *tls.Certificate
+		trustedCAs *x509.CertPool
 		cancel     bool
+		status     int
 		want       int
 		wantLogged string
 	}{
-		{name: "ready", want: http.StatusOK},
-		{
-			name: "not ready", err: assert.AnError,
-			want: http.StatusInternalServerError, wantLogged: assert.AnError.Error(),
-		},
-		{
-			name: "request canceled", cancel: true,
-			want: http.StatusInternalServerError, wantLogged: context.Canceled.Error(),
-		},
+		{name: "HTTP ready", status: http.StatusOK, want: http.StatusOK},
+		{name: "HTTPS ready with a trusted service certificate", serverCert: leaderCert, trustedCAs: leaderCAs, status: http.StatusOK, want: http.StatusOK},
+		{name: "HTTPS rejects private issuer without configured CA", serverCert: leaderCert, status: http.StatusOK, want: http.StatusInternalServerError, wantLogged: "certificate"},
+		{name: "HTTPS rejects unknown issuer", serverCert: leaderCert, trustedCAs: otherCAs, status: http.StatusOK, want: http.StatusInternalServerError, wantLogged: "certificate"},
+		{name: "HTTPS rejects another server name", serverCert: otherCert, trustedCAs: otherCAs, status: http.StatusOK, want: http.StatusInternalServerError, wantLogged: "certificate"},
+		{name: "not ready", status: http.StatusServiceUnavailable, want: http.StatusInternalServerError, wantLogged: "leader answered 503"},
+		{name: "HTTPS probe against HTTP listener", trustedCAs: leaderCAs, status: http.StatusOK, want: http.StatusInternalServerError, wantLogged: "send leader request"},
+		{name: "request canceled", cancel: true, want: http.StatusInternalServerError, wantLogged: "send leader request"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			const leader = "10.12.2.148"
-			type contextKey struct{}
-			ctx, cancel := context.WithCancel(context.WithValue(context.Background(), contextKey{}, "request value"))
+			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			var started time.Time
-			calls := 0
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, http.MethodGet, r.Method)
+				assert.Equal(t, "/readyz", r.URL.RequestURI())
+				assert.Empty(t, r.Header.Get("Authorization"))
+				if r.TLS != nil {
+					assert.Empty(t, r.TLS.PeerCertificates)
+				}
+				if tt.cancel {
+					cancel()
+					select {
+					case <-r.Context().Done():
+					case <-time.After(time.Second):
+						t.Error("standby did not cancel its request to the leader")
+					}
+					return
+				}
+				w.WriteHeader(tt.status)
+			})
+
+			var server *httptest.Server
+			if tt.serverCert != nil {
+				server = httptest.NewUnstartedServer(handler)
+				server.TLS = &tls.Config{
+					Certificates: []tls.Certificate{*tt.serverCert},
+					ClientAuth:   tls.RequestClientCert,
+					MinVersion:   tls.VersionTLS12,
+				}
+				server.StartTLS()
+			} else {
+				server = httptest.NewServer(handler)
+			}
+			defer server.Close()
+			leader, port, err := net.SplitHostPort(server.Listener.Addr().String())
+			require.NoError(t, err)
+			t.Setenv(envconfig.EnvListenPort, port)
+
 			var logs bytes.Buffer
 			deps := root.Deps{
 				Provider: rootProvider{elector: readinessElector(t, "standby", leader)},
 				Logger:   log.NewLogger(log.WithOutput(&logs), log.WithLevel(slog.LevelDebug)),
-				CheckLeaderReadiness: func(ctx context.Context, identity string) error {
-					calls++
-					assert.Equal(t, leader, identity)
-					assert.Equal(t, "request value", ctx.Value(contextKey{}))
-					deadline, ok := ctx.Deadline()
-					require.True(t, ok, "leader check needs a deadline")
-					assert.False(t, deadline.Before(started.Add(3*time.Second)))
-					assert.False(t, deadline.After(time.Now().Add(3*time.Second)))
-					if tt.cancel {
-						cancel()
-						require.ErrorIs(t, ctx.Err(), context.Canceled)
-						return ctx.Err()
-					}
-					return tt.err
-				},
 			}
-			router := root.NewHandler(v1.NewPublicHandler(newDeps(fakeProvider{})), deps)
+			if tt.serverCert != nil || tt.trustedCAs != nil {
+				deps.Authorizer = protectedAuthorizer(t, fake.NewClientset())
+				deps.LeaderServerCAs = tt.trustedCAs
+			}
+			router := root.NewPublicHandler(newDeps(fakeProvider{}), deps)
 			request := httptest.NewRequest(http.MethodGet, "/readyz", nil).WithContext(ctx)
+			request.Header.Set("Authorization", "Bearer dh-test-secret-0123456789abcdef")
 			recorder := httptest.NewRecorder()
-
-			started = time.Now()
 			router.ServeHTTP(recorder, request)
 
 			assert.Equal(t, tt.want, recorder.Code)
-			assert.Equal(t, 1, calls)
 			if tt.wantLogged == "" {
 				assert.Empty(t, logs.String())
 				return
@@ -323,20 +348,132 @@ func TestReadyzChecksLeader(t *testing.T) {
 	}
 }
 
+func readinessCertificate(t *testing.T, name string) (*tls.Certificate, *x509.CertPool) {
+	t.Helper()
+
+	certPEM, keyPEM, err := certutil.GenerateSelfSignedCertKey(name, nil, nil)
+	require.NoError(t, err)
+	pair, err := tls.X509KeyPair(certPEM, keyPEM)
+	require.NoError(t, err)
+	require.Len(t, pair.Certificate, 2)
+	issuer, err := x509.ParseCertificate(pair.Certificate[1])
+	require.NoError(t, err)
+
+	roots := x509.NewCertPool()
+	roots.AddCert(issuer)
+	return &pair, roots
+}
+
+func TestReadyzTimesOutWaitingForLeader(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	probeCanceled := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+			close(probeCanceled)
+		case <-ctx.Done():
+		}
+	}))
+	defer server.Close()
+	leader, port, err := net.SplitHostPort(server.Listener.Addr().String())
+	require.NoError(t, err)
+	t.Setenv(envconfig.EnvListenPort, port)
+	deps := root.Deps{
+		Provider: rootProvider{elector: readinessElector(t, "standby", leader)},
+		Logger:   log.NewNop(),
+	}
+	router := root.NewPublicHandler(newDeps(fakeProvider{}), deps)
+	request := httptest.NewRequest(http.MethodGet, "/readyz", nil).WithContext(ctx)
+	recorder := httptest.NewRecorder()
+	start := time.Now()
+	router.ServeHTTP(recorder, request)
+	elapsed := time.Since(start)
+
+	assert.Equal(t, http.StatusInternalServerError, recorder.Code)
+	assert.NoError(t, ctx.Err())
+	assert.GreaterOrEqual(t, elapsed, 3*time.Second)
+	assert.Less(t, elapsed, 5*time.Second)
+	select {
+	case <-probeCanceled:
+	case <-ctx.Done():
+		t.Error("leader did not observe probe cancellation")
+	}
+}
+
 func TestReadyzWithoutLeader(t *testing.T) {
-	called := false
 	deps := root.Deps{
 		Provider: rootProvider{elector: readinessElector(t, "standby", ""), converged: true},
-		CheckLeaderReadiness: func(context.Context, string) error {
-			called = true
-			return nil
-		},
-		Logger: log.NewNop(),
+		Logger:   log.NewNop(),
 	}
-	router := root.NewHandler(v1.NewPublicHandler(newDeps(fakeProvider{})), deps)
+	router := root.NewPublicHandler(newDeps(fakeProvider{}), deps)
 
-	assert.Equal(t, http.StatusInternalServerError, get(t, router, "/readyz").Code)
-	assert.False(t, called, "the leader identity is required before checking its readiness")
+	recorder := get(t, router, "/readyz")
+	assert.Equal(t, http.StatusInternalServerError, recorder.Code)
+	assert.Equal(t, "HA mode is enabled but no leader is elected\n", recorder.Body.String())
+}
+
+// TestProtectedRoutes: with protection, only the probes are public and every other route requires its access.
+func TestProtectedRoutes(t *testing.T) {
+	const token = "valid-token"
+	var seen authorizationv1.ResourceAttributes
+	client := fake.NewClientset()
+	client.PrependReactor("create", "tokenreviews", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		review := action.(k8stesting.CreateAction).GetObject().(*authenticationv1.TokenReview).DeepCopy()
+		review.Status.Authenticated = review.Spec.Token == token
+		review.Status.User.Username = "client"
+		return true, review, nil
+	})
+	client.PrependReactor("create", "subjectaccessreviews", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		review := action.(k8stesting.CreateAction).GetObject().(*authorizationv1.SubjectAccessReview).DeepCopy()
+		seen = *review.Spec.ResourceAttributes
+		review.Status.Allowed = true
+		return true, review, nil
+	})
+	deps := rootDeps()
+	deps.Authorizer = protectedAuthorizer(t, client)
+	router := root.NewPublicHandler(newDeps(fakeProvider{}), deps)
+
+	for _, path := range []string{"/healthz", "/readyz"} {
+		assert.Equal(t, http.StatusOK, get(t, router, path).Code, path)
+	}
+
+	for _, tt := range []struct {
+		path        string
+		subresource string
+		name        string
+	}{
+		{path: "/metrics", subresource: "prometheus-metrics", name: "deckhouse"},
+		{path: "/api/v1/converge", subresource: "http", name: "debugSrv"},
+		{path: "/api/v1/queues/dump", subresource: "http", name: "debugSrv"},
+		{path: "/api/v1/scheduler/dump", subresource: "http", name: "debugSrv"},
+		{path: "/api/v1/requirements/dump", subresource: "http", name: "debugSrv"},
+		{path: "/endpoints", subresource: "http", name: "debugSrv"},
+		{path: "/debug/pprof/", subresource: "http", name: "debugSrv"},
+	} {
+		assert.Equal(t, http.StatusUnauthorized, get(t, router, tt.path).Code, tt.path)
+
+		request := httptest.NewRequest(http.MethodGet, tt.path, nil)
+		request.Header.Set("Authorization", "Bearer "+token)
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, request)
+		assert.NotEqual(t, http.StatusUnauthorized, recorder.Code, tt.path)
+		assert.Equal(t, tt.subresource, seen.Subresource, tt.path)
+		assert.Equal(t, tt.name, seen.Name, tt.path)
+		assert.Equal(t, "d8-system", seen.Namespace, tt.path)
+	}
+}
+
+// protectedAuthorizer enables the protected controller API and reviews access with client.
+func protectedAuthorizer(t *testing.T, client *fake.Clientset) *api.Authorizer {
+	t.Helper()
+	t.Setenv(app.EnvEnableProtectedControllerAPI, "true")
+
+	authorizer, err := api.NewAuthorizer(client, metricsstorage.NewMetricStorage(metricsstorage.WithNewRegistry()), log.NewNop())
+	require.NoError(t, err)
+	require.True(t, authorizer.Enabled())
+
+	return authorizer
 }
 
 func readinessElector(t *testing.T, identity, leader string) *leaderelection.LeaderElector {
@@ -402,7 +539,7 @@ func readinessElector(t *testing.T, identity, leader string) *leaderelection.Lea
 // has no storage and answers 404 instead of panicking.
 func TestMetricsWithoutStorage(t *testing.T) {
 	deps := root.Deps{Provider: rootProvider{converged: true}}
-	router := root.NewHandler(v1.NewPrivateHandler(newDeps(fakeProvider{})), deps)
+	router := root.NewPrivateHandler(newDeps(fakeProvider{}), deps)
 
 	assert.Equal(t, http.StatusNotFound, get(t, router, "/metrics").Code)
 }

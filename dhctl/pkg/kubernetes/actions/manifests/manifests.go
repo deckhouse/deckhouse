@@ -295,7 +295,7 @@ func DeckhouseDeployment(params DeckhouseDeploymentParams) (*appsv1.Deployment, 
 			ProbeHandler: apiv1.ProbeHandler{
 				HTTPGet: &apiv1.HTTPGetAction{
 					// With hostNetwork, kubelet reaches the node loopback.
-					// Bootstrap readiness must work before port 4204 is served.
+					// Bootstrap readiness must work before the controller receives its serving certificate.
 					Host:   "127.0.0.1",
 					Path:   "/readyz",
 					Port:   intstr.FromInt(4222),

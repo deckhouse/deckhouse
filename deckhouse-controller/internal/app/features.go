@@ -45,11 +45,8 @@ func ResourceRequestsEnabled() bool { return os.Getenv(EnvEnableResourceRequests
 // ModuleV2Enabled reports whether the Module v2 controller is enabled.
 func ModuleV2Enabled() bool { return os.Getenv(EnvEnableModuleV2) == "true" }
 
-// ProtectedControllerAPIEnabled reports whether the controller API is served
-// only on port 4204, with authentication and authorization. It selects how a
-// standby replica checks the leader's readiness:
-//   - off: http://<leader>:4222/readyz, directly.
-//   - on: https://<leader>:4204/controller/readyz.
+// ProtectedControllerAPIEnabled reports whether the controller API uses TLS and Kubernetes authentication.
+// When protection is disabled, port 4222 accepts unauthenticated HTTP for compatibility with legacy clients.
 func ProtectedControllerAPIEnabled() bool {
 	return os.Getenv(EnvEnableProtectedControllerAPI) == "true"
 }

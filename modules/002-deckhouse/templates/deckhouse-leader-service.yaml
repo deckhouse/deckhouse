@@ -18,8 +18,9 @@ spec:
     {{- if .Values.deckhouse.enableProtectedControllerAPI }}
     # Clients take this port as the sign that the controller API is protected.
     - name: controller-api
-      port: 4204
-      targetPort: https
+      port: 4222
+      appProtocol: https
+      targetPort: self
       protocol: TCP
     {{- end }}
     - name: webhook

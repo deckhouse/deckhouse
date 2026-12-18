@@ -15,33 +15,42 @@
 package debug
 
 import (
-	"fmt"
-	"io"
-	"net/http"
-	"os"
-
 	"github.com/spf13/cobra"
 
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/app"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/envconfig"
 )
 
 func DefineRequirementsCommands(rootCmd *cobra.Command) {
-	rootCmd.AddCommand(&cobra.Command{
+	group := &cobra.Command{Use: "debug", Short: "Inspect the running controller."}
+	rootCmd.AddCommand(group)
+	group.AddCommand(requirementsCommand())
+	rootCmd.AddCommand(requirementsCommand())
+}
+
+func requirementsCommand() *cobra.Command {
+	socket, path := app.DebugUnixSocket(), "requirements"
+	if app.ModuleV2Enabled() {
+		socket = envconfig.EnvOr(envconfig.EnvPackagesDebugUnixSocket, packagesDebugSocket)
+		path = "api/v1/requirements/dump"
+	}
+	cmd := &cobra.Command{
 		Use:   "requirements",
 		Short: "Dump all requirements from memory storage.",
-		RunE: func(_ *cobra.Command, _ []string) error {
-			debugServerAddr := os.Getenv(envconfig.EnvDebugHTTPServerAddr)
-			resp, err := http.Get(fmt.Sprintf("http://%s/requirements", debugServerAddr))
-			if err != nil || resp.StatusCode != http.StatusOK {
-				return fmt.Errorf("error getting requirements")
-			}
-
-			defer resp.Body.Close()
-			_, err = io.Copy(os.Stdout, resp.Body)
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			client, err := newSocketClient(socket)
 			if err != nil {
-				return fmt.Errorf("copy: %w", err)
+				return err
 			}
-			return nil
+			defer client.Close()
+			data, err := client.Get(cmd.Context(), path)
+			if err != nil {
+				return err
+			}
+			_, err = cmd.OutOrStdout().Write(data)
+			return err
 		},
-	})
+	}
+	cmd.Flags().StringVar(&socket, "debug-unix-socket", socket, "Path to the debug Unix socket.")
+	return cmd
 }

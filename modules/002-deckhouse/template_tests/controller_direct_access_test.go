@@ -57,6 +57,7 @@ var _ = Describe("Module :: deckhouse :: direct controller access ::", func() {
 			Expect(bind.Get("value").String()).To(BeEmpty())
 			Expect(bind.Get("valueFrom.fieldRef.fieldPath").String()).To(Equal("status.podIP"))
 			Expect(controller.Get("env.#(name==DECKHOUSE_ENABLE_PROTECTED_CONTROLLER_API).value").String()).NotTo(Equal("true"))
+			Expect(controller.Get("env.#(name==DECKHOUSE_RBAC_PROXY_TLS_CA_FILE)").Exists()).To(BeFalse())
 			Expect(controller.Get("readinessProbe.httpGet").String()).To(MatchJSON(`{
 				"host": "",
 				"path": "/readyz",
@@ -96,16 +97,19 @@ var _ = Describe("Module :: deckhouse :: direct controller access ::", func() {
 		Expect(probe.Get("scheme").String()).To(Equal("HTTP"))
 	})
 
-	It("keeps port 4204 on the controller for the debug server", func() {
+	It("runs the legacy debug proxy with its own readiness and liveness probes", func() {
 		for _, bootstrapped := range []bool{false, true} {
 			render(bootstrapped)
 			pod := f.KubernetesResource("Deployment", "d8-system", "deckhouse").Field("spec.template.spec")
-			Expect(pod.Get("containers").Array()).To(HaveLen(1))
-
+			Expect(pod.Get("containers").Array()).To(HaveLen(2))
+			proxy := pod.Get("containers.#(name==kube-rbac-proxy)")
+			Expect(proxy.Get("ports.#(name==https).containerPort").Int()).To(Equal(int64(4204)))
+			for _, probe := range []string{"readinessProbe", "livenessProbe"} {
+				Expect(proxy.Get(probe + ".httpGet").String()).To(MatchJSON(`{"path":"/livez","scheme":"HTTPS","port":4204}`))
+			}
 			controller := pod.Get("containers.#(name==deckhouse)")
-			Expect(controller.Get("ports.#(name==https).containerPort").Int()).To(Equal(int64(4204)))
-			Expect(controller.Get("env.#(name==DECKHOUSE_RBAC_PROXY_LISTEN_ADDRESS).valueFrom.fieldRef.fieldPath").String()).
-				To(Equal("status.hostIP"))
+			Expect(controller.Get("env.#(name==DEBUG_HTTP_SERVER_ADDR).value").String()).To(Equal("127.0.0.1:9652"))
+			Expect(controller.Get("volumeMounts.#(name==rbac-proxy-tls)").Exists()).To(BeFalse())
 		}
 	})
 

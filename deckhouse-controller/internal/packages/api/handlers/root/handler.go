@@ -19,8 +19,11 @@ package root
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -30,6 +33,9 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"k8s.io/client-go/tools/leaderelection"
 
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/api"
+	v1 "github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/api/handlers/root/v1"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/envconfig"
 	"github.com/deckhouse/deckhouse/pkg/log"
 	metricsstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
 )
@@ -40,8 +46,10 @@ const apiPrefix = "/api/v1"
 // Deps holds the dependencies for root handler.
 type Deps struct {
 	Provider Provider
-	// CheckLeaderReadiness is required when Provider exposes a leader elector.
-	CheckLeaderReadiness func(context.Context, string) error
+	// Authorizer protects the public tree; when enabled, the leader's listener serves HTTPS.
+	Authorizer *api.Authorizer
+	// LeaderServerCAs holds the roots trusted by the standby's HTTPS probe.
+	LeaderServerCAs *x509.CertPool
 	// Logger is required when Provider exposes a leader elector.
 	Logger *log.Logger
 }
@@ -54,34 +62,66 @@ type Provider interface {
 }
 
 type handler struct {
-	provider    Provider
-	checkLeader func(context.Context, string) error
-	logger      *log.Logger
+	provider     Provider
+	leaderScheme string
+	leaderClient *http.Client
+	logger       *log.Logger
 }
 
-// NewHandler mounts the versioned tree next to the routes every transport
+// NewPublicHandler serves the public tree, every route but the probes protected by deps.Authorizer.
+func NewPublicHandler(apiDeps v1.Deps, deps Deps) http.Handler {
+	return newHandler(v1.NewPublicHandler(apiDeps, deps.Authorizer), deps, deps.Authorizer)
+}
+
+// NewPrivateHandler serves the private tree unprotected: only the pod reaches its socket.
+func NewPrivateHandler(apiDeps v1.Deps, deps Deps) http.Handler {
+	return newHandler(v1.NewPrivateHandler(apiDeps), deps, nil)
+}
+
+// newHandler mounts the versioned tree next to the routes every transport
 // serves. Discovery is registered last so that it walks the complete tree.
-func NewHandler(api http.Handler, deps Deps) http.Handler {
-	h := &handler{provider: deps.Provider, checkLeader: deps.CheckLeaderReadiness, logger: deps.Logger}
+func newHandler(apiHandler http.Handler, deps Deps, authorizer *api.Authorizer) http.Handler {
+	h := &handler{
+		provider:     deps.Provider,
+		leaderScheme: "http",
+		leaderClient: http.DefaultClient,
+		logger:       deps.Logger,
+	}
+	if deps.Authorizer.Enabled() {
+		h.leaderScheme = "https"
+		h.leaderClient = &http.Client{Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{
+				MinVersion: tls.VersionTLS12,
+				RootCAs:    deps.LeaderServerCAs,
+				ServerName: envconfig.RBACProxyServerName,
+			},
+		}}
+	}
 
 	router := chi.NewRouter()
 	router.Use(middleware.Recoverer)
 
-	// Both the network API and debug socket expose runtime profiles.
-	router.Mount("/debug", middleware.Profiler())
-	router.Get("/debug", redirectToProfilerIndex("debug/pprof/"))
-	router.Get("/debug/", redirectToProfilerIndex("pprof/"))
-	router.Get("/debug/pprof", redirectToProfilerIndex("pprof/"))
-	router.Head("/debug/pprof", redirectToProfilerIndex("pprof/"))
-
-	// Probes stay unversioned so a manifest can point at them directly.
+	// Probes stay unversioned and unprotected: kubelet sends no token.
 	router.Get("/healthz", alive)
 	router.Get("/readyz", h.ready)
 
-	router.Get("/endpoints", listRoutes(router))
-	router.Get("/metrics", h.metrics)
+	router.Group(func(r chi.Router) {
+		r.Use(authorizer.Require(api.AccessDebug))
 
-	router.Mount(apiPrefix, api)
+		// Both the network API and debug socket expose runtime profiles.
+		r.Mount("/debug", middleware.Profiler())
+		r.Get("/debug", redirectToProfilerIndex("debug/pprof/"))
+		r.Get("/debug/", redirectToProfilerIndex("pprof/"))
+		r.Get("/debug/pprof", redirectToProfilerIndex("pprof/"))
+		r.Head("/debug/pprof", redirectToProfilerIndex("pprof/"))
+
+		r.Get("/endpoints", listRoutes(router))
+	})
+
+	router.With(authorizer.Require(api.AccessMetrics)).Get("/metrics", h.metrics)
+
+	// The versioned tree protects its own subtrees.
+	router.Mount(apiPrefix, apiHandler)
 
 	return router
 }
@@ -146,7 +186,7 @@ func (h *handler) checkLeaderReadiness(ctx context.Context, w http.ResponseWrite
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	if err := h.checkLeader(ctx, leader); err != nil {
+	if err := h.probeLeader(ctx, leader); err != nil {
 		// The cause goes to the log only: /readyz is served without authentication.
 		h.logger.Debug(
 			"leader readiness check failed",
@@ -158,6 +198,27 @@ func (h *handler) checkLeaderReadiness(ctx context.Context, w http.ResponseWrite
 	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte("HA mode is enabled and waiting for acquiring the lock.\n"))
+}
+
+// probeLeader asks the leader's /readyz on the controller port.
+func (h *handler) probeLeader(ctx context.Context, leader string) error {
+	target := url.URL{Scheme: h.leaderScheme, Host: net.JoinHostPort(leader, envconfig.ListenPort()), Path: "/readyz"}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
+	if err != nil {
+		return fmt.Errorf("build leader request: %w", err)
+	}
+
+	resp, err := h.leaderClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("send leader request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("leader answered %d", resp.StatusCode)
+	}
+
+	return nil
 }
 
 // listRoutes lists every route of the given router as plain text.

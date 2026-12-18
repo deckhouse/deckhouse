@@ -83,7 +83,7 @@ The module consists of the following components:
    It consists of the following containers:
 
    * **init-downloaded-modules**: Init container that prepares the directory structure required for module operations.
-   * **deckhouse**: Main container. It also serves port `4204` with authentication and authorization based on Kubernetes RBAC, which provides secure access to the main container component debug interface.
+   * **deckhouse** - Main container. In protected mode, the controller serves HTTPS on port `4222`. The classic addon-operator leader serves its debug API on port `9652`. With protection disabled, the kube-rbac-proxy sidecar exposes the debug API on port `4204`.
   
 1. **Webhook-handler** (Deployment): Consists of a single **handler** container and implements a generic webhook for conversion and validation of custom resources managed by Deckhouse Platform.
 

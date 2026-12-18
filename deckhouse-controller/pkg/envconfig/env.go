@@ -15,10 +15,14 @@
 package envconfig
 
 import (
+	"errors"
 	"os"
 	"strconv"
 	"time"
 )
+
+// RBACProxyServerName is the DNS name in the serving certificate shared by controller replicas.
+const RBACProxyServerName = "deckhouse-kube-rbac-proxy.d8-system.svc"
 
 // Environment variable names the deckhouse controller reads directly, outside
 // the addon-operator *Config that Load builds. They are the same contract with
@@ -87,21 +91,14 @@ const (
 	EnvHelmDriver  = "HELM_DRIVER"
 	EnvKubeContext = "KUBE_CONTEXT"
 
-	// Endpoints the "deckhouse-controller debug" subcommands talk to.
-	// EnvDebugHTTPServerAddr is also Config.DebugHTTPServerAddr;
-	// EnvPackagesDebugUnixSocket is the packages-side socket and is the default of
-	// the --debug-unix-socket flag.
-	EnvDebugHTTPServerAddr     = "DEBUG_HTTP_SERVER_ADDR"
+	// EnvPackagesDebugUnixSocket sets the default socket for the packages CLI.
 	EnvPackagesDebugUnixSocket = "PACKAGES_DEBUG_UNIX_SOCKET"
 
-	// Settings of the built-in replacement for the kube-rbac-proxy sidecar.
-	// EnvRBACProxyListenAddress is the node IP to serve on. Only Pod templates
-	// without the sidecar set it, so its presence turns the built-in proxy on.
-	// EnvRBACProxyClientCAFile is optional: without it clients use tokens only.
-	EnvRBACProxyListenAddress = "DECKHOUSE_RBAC_PROXY_LISTEN_ADDRESS"
-	EnvRBACProxyTLSCertFile   = "DECKHOUSE_RBAC_PROXY_TLS_CERT_FILE"
-	EnvRBACProxyTLSKeyFile    = "DECKHOUSE_RBAC_PROXY_TLS_KEY_FILE"
-	EnvRBACProxyClientCAFile  = "DECKHOUSE_RBAC_PROXY_CLIENT_CA_FILE"
+	// TLS files for the protected controller API.
+	EnvRBACProxyTLSCertFile  = "DECKHOUSE_RBAC_PROXY_TLS_CERT_FILE"
+	EnvRBACProxyTLSKeyFile   = "DECKHOUSE_RBAC_PROXY_TLS_KEY_FILE"
+	EnvRBACProxyClientCAFile = "DECKHOUSE_RBAC_PROXY_CLIENT_CA_FILE"
+	EnvRBACProxyServerCAFile = "DECKHOUSE_RBAC_PROXY_TLS_CA_FILE"
 
 	// EnvIsTestsEnvironment holds "true" in test runs, where it pins values that
 	// would otherwise vary per run (e.g. measured durations).
@@ -174,22 +171,28 @@ func ListenAddress() string { return os.Getenv(EnvAddonOperatorListenAddress) }
 // ListenPort is the api server listen port.
 func ListenPort() string { return os.Getenv(EnvListenPort) }
 
-// DebugHTTPServerAddr is the loopback address of the debug server.
-func DebugHTTPServerAddr() string { return os.Getenv(EnvDebugHTTPServerAddr) }
-
-// RBACProxyListenAddress is the node IP the built-in RBAC proxy serves on.
-// Empty means the Pod template still runs the kube-rbac-proxy sidecar.
-func RBACProxyListenAddress() string { return os.Getenv(EnvRBACProxyListenAddress) }
-
-// RBACProxyTLSCertFile is the serving certificate of the built-in RBAC proxy.
+// RBACProxyTLSCertFile is the serving certificate of the protected controller API.
 func RBACProxyTLSCertFile() string { return os.Getenv(EnvRBACProxyTLSCertFile) }
 
-// RBACProxyTLSKeyFile is the serving key of the built-in RBAC proxy.
+// RBACProxyTLSKeyFile is the serving key of the protected controller API.
 func RBACProxyTLSKeyFile() string { return os.Getenv(EnvRBACProxyTLSKeyFile) }
 
-// RBACProxyClientCAFile is the CA bundle for client certificates of the built-in
-// RBAC proxy. Empty means clients authenticate by token only.
+// RBACProxyClientCAFile is the CA bundle for client certificates of the protected controller API. Empty means clients authenticate by token only.
 func RBACProxyClientCAFile() string { return os.Getenv(EnvRBACProxyClientCAFile) }
+
+// RBACProxyServerCAFile selects the serving CA for HTTPS probes of the leader.
+// During image-only upgrades, the Pod may still mount the CA from the previous ConfigMap.
+func RBACProxyServerCAFile() string {
+	if path := os.Getenv(EnvRBACProxyServerCAFile); path != "" {
+		return path
+	}
+
+	const legacyPath = "/etc/deckhouse/kube-rbac-proxy/ca.crt"
+	if _, err := os.Stat(legacyPath); errors.Is(err, os.ErrNotExist) {
+		return ""
+	}
+	return legacyPath
+}
 
 // ClusterDomain is the Kubernetes cluster domain.
 func ClusterDomain() string { return os.Getenv(EnvClusterDomain) }

@@ -20,6 +20,7 @@ package tcp
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -38,20 +39,22 @@ type Server struct {
 	address string
 	port    string
 	handler http.Handler
+	tls     *tls.Config // nil serves plain HTTP
 	srv     *http.Server
 	wait    func() error
 
 	logger *log.Logger
 }
 
-// NewServer creates a server for the given address and port. An empty address
-// binds every interface, which publishes the routes cluster-wide. Nothing is
-// bound until Start.
-func NewServer(address, port string, handler http.Handler, logger *log.Logger) *Server {
+// NewServer creates a server for the given address and port; with tlsConfig it
+// serves HTTPS. An empty address binds every interface, which publishes the
+// routes cluster-wide. Nothing is bound until Start.
+func NewServer(address, port string, handler http.Handler, tlsConfig *tls.Config, logger *log.Logger) *Server {
 	return &Server{
 		address: address,
 		port:    port,
 		handler: handler,
+		tls:     tlsConfig,
 		logger:  logger.Named("api-tcp-server"),
 	}
 }
@@ -69,7 +72,12 @@ func (s *Server) Start() error {
 
 	srv, wait, err := api.Serve(func() (net.Listener, error) {
 		// JoinHostPort, not concatenation: an IPv6 host needs its brackets.
-		return net.Listen("tcp", address)
+		listener, err := net.Listen("tcp", address)
+		if err != nil || s.tls == nil {
+			return listener, err
+		}
+
+		return tls.NewListener(listener, s.tls), nil
 	}, s.handler)
 	if err != nil {
 		return err

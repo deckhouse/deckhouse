@@ -74,7 +74,7 @@ properties:
         type: string
         default: ""
         description: |
-          Public Kubernetes client CA bundle the controller uses to authenticate user certificates on port 4204.
+          Public Kubernetes client CA bundle used to authenticate clients of the controller API on port 4222 and the classic leader's debug API on port 9652.
           Discovered from kube-system/extension-apiserver-authentication, key client-ca-file.
           An empty value disables certificate authentication; bearer tokens remain supported.
         x-examples: ["dh-test-secret-0123456789abcdef"]
@@ -82,7 +82,7 @@ properties:
         type: object
         default: {}
         description: |
-          Serving certificate of the Deckhouse Platform controller on port 4204, signed by the cluster kube-rbac-proxy CA.
+          HTTPS serving certificate for the controller API on port 4222 and the classic leader's debug API on port 9652. The cluster kube-rbac-proxy CA signs this certificate.
         x-required-for-helm:
         - crt
         - key

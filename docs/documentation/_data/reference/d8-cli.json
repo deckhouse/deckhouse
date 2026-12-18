@@ -1,7 +1,7 @@
 {
   "name": "d8",
   "description": "d8 controls the Deckhouse Kubernetes Platform",
-  "version": "v0.34.15",
+  "version": "v0.34.16",
   "aliases": null,
   "flags": {
     "help": {
@@ -51706,7 +51706,7 @@
                   "global": true
                 },
                 "http": {
-                  "description": "Query the Deckhouse debug server through a Kubernetes API port-forward instead of exec into the pod. Needs pods/portforward, not pods/exec.",
+                  "description": "Query the Deckhouse debug server through a Kubernetes API port-forward instead of exec into the pod. Needs pods/portforward, not pods/exec. Not available with a protected controller API.",
                   "shorthand": "",
                   "global": false
                 },
@@ -51745,7 +51745,7 @@
                   "global": true
                 },
                 "http": {
-                  "description": "Query the Deckhouse debug server through a Kubernetes API port-forward instead of exec into the pod. Needs pods/portforward, not pods/exec.",
+                  "description": "Query the Deckhouse debug server through a Kubernetes API port-forward instead of exec into the pod. Needs pods/portforward, not pods/exec. Not available with a protected controller API.",
                   "shorthand": "",
                   "global": false
                 },
