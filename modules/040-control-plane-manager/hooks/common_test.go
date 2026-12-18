@@ -17,10 +17,9 @@ limitations under the License.
 package hooks
 
 import (
-	"bytes"
 	"context"
+	"fmt"
 	"testing"
-	"text/template"
 
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
@@ -87,60 +86,29 @@ func testHelperRegisterEtcdMemberUpdate() {
 	dependency.TestDC.EtcdClient.CloseMock.Return(nil)
 }
 
-func etcdPodManifest(data map[string]interface{}) string {
-	podTpl := `
+func etcdPodManifest(nodeName string, maxDbSize int64) string {
+	quotaArg := ""
+	if maxDbSize > 0 {
+		quotaArg = fmt.Sprintf(", --quota-backend-bytes=%d", maxDbSize)
+	}
+	return fmt.Sprintf(`
 apiVersion: v1
 kind: Pod
 metadata:
   labels:
     component: etcd
     tier: control-plane
-  name: {{ .name }}
+  name: etcd-%[1]s
   namespace: kube-system
 spec:
-  {{- if .nodeName }}
-  nodeName: {{ .nodeName }}
-  {{- end }}
+  nodeName: %[1]s
   containers:
-  - command:
-    - etcd
-    {{- if .maxDbSize }}
-    - --quota-backend-bytes={{ .maxDbSize }}
-    {{- end }}
+  - command: [etcd%[2]s]
     image: registry.deckhouse.io/deckhouse/ce:etcd-image
     name: etcd
-  {{- if not .podIP }}
-  hostNetwork: true
-  {{- end }}
 status:
-  hostIP: {{ .hostIP }}
   phase: Running
-  {{- if .podIP }}
-  podIP: {{ .podIP }}
-  {{- else }}
-  podIP: {{ .hostIP }}
-  {{- end }}
-  podIPs:
-  {{- if .podIP }}
-  - ip: {{ .podIP }}
-  {{- else }}
-  - ip: {{ .hostIP }}
-  {{- end }}
-`
-	t := template.New("testetcd_pod_template")
-	t, err := t.Parse(podTpl)
-	if err != nil {
-		panic(err)
-	}
-
-	var tpl bytes.Buffer
-
-	err = t.Execute(&tpl, data)
-	if err != nil {
-		panic(err)
-	}
-
-	return tpl.String()
+`, nodeName, quotaArg)
 }
 
 const testETCDSecret = `

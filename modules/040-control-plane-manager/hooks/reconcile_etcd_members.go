@@ -72,11 +72,13 @@ var _ = sdk.RegisterFunc(&go_hook.HookConfig{
 	},
 }, dependency.WithExternalDependencies(handleRecicleEtcdMembers))
 
-func reconcicleEtcdFilterNode(unstructured *unstructured.Unstructured) (go_hook.FilterResult, error) {
-	var node corev1.Node
-
-	err := sdk.FromUnstructured(unstructured, &node)
-	if err != nil {
+func reconcicleEtcdFilterNode(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
+	var node struct {
+		Status struct {
+			Addresses []corev1.NodeAddress `json:"addresses"`
+		} `json:"status"`
+	}
+	if err := sdk.FromUnstructured(obj, &node); err != nil {
 		return nil, err
 	}
 
@@ -93,7 +95,7 @@ func reconcicleEtcdFilterNode(unstructured *unstructured.Unstructured) (go_hook.
 		}
 	}
 	etcdNode := recicleEtcdNode{
-		Name:      node.Name,
+		Name:      obj.GetName(),
 		Addresses: addresses,
 	}
 

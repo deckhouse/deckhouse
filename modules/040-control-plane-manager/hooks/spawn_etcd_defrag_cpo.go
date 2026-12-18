@@ -128,7 +128,17 @@ func filterDefragStateCM(obj *unstructured.Unstructured) (go_hook.FilterResult, 
 
 // filterDefragEtcdPod returns the node name of a Ready etcd pod, or "" otherwise.
 func filterDefragEtcdPod(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
-	var pod corev1.Pod
+	var pod struct {
+		Spec struct {
+			NodeName string `json:"nodeName"`
+		} `json:"spec"`
+		Status struct {
+			Conditions []struct {
+				Type   corev1.PodConditionType `json:"type"`
+				Status corev1.ConditionStatus  `json:"status"`
+			} `json:"conditions"`
+		} `json:"status"`
+	}
 	if err := sdk.FromUnstructured(obj, &pod); err != nil {
 		return nil, fmt.Errorf("parse etcd pod: %w", err)
 	}

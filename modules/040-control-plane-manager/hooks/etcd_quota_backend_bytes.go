@@ -29,13 +29,13 @@ import (
 	"github.com/flant/addon-operator/sdk"
 	"github.com/flant/shell-operator/pkg/kube_events_manager/types"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/deckhouse/module-sdk/pkg"
 	sdkobjectpatch "github.com/deckhouse/module-sdk/pkg/object-patch"
 
-	"github.com/deckhouse/deckhouse/go_lib/filter"
 	"github.com/deckhouse/deckhouse/pkg/log"
 )
 
@@ -103,15 +103,23 @@ var _ = sdk.RegisterFunc(&go_hook.HookConfig{
 	},
 }, etcdQuotaBackendBytesHandler)
 
-func etcdQuotaFilterNode(unstructured *unstructured.Unstructured) (go_hook.FilterResult, error) {
-	var node corev1.Node
-
-	err := sdk.FromUnstructured(unstructured, &node)
-	if err != nil {
+func etcdQuotaFilterNode(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
+	var node struct {
+		Status struct {
+			Capacity struct {
+				Memory resource.Quantity `json:"memory"`
+			} `json:"capacity"`
+		} `json:"status"`
+		Spec struct {
+			Taints []struct {
+				Key    string             `json:"key"`
+				Effect corev1.TaintEffect `json:"effect"`
+			} `json:"taints"`
+		} `json:"spec"`
+	}
+	if err := sdk.FromUnstructured(obj, &node); err != nil {
 		return nil, err
 	}
-
-	memory := node.Status.Capacity.Memory().Value()
 
 	isDedicated := false
 	for _, taint := range node.Spec.Taints {
@@ -122,41 +130,56 @@ func etcdQuotaFilterNode(unstructured *unstructured.Unstructured) (go_hook.Filte
 	}
 
 	return &etcdNode{
-		Memory:      memory,
+		Memory:      node.Status.Capacity.Memory.Value(),
 		IsDedicated: isDedicated,
 	}, nil
 }
 
-func maintenanceEtcdFilter(unstructured *unstructured.Unstructured) (go_hook.FilterResult, error) {
-	var pod corev1.Pod
-
-	err := sdk.FromUnstructured(unstructured, &pod)
-	if err != nil {
+func maintenanceEtcdFilter(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
+	var pod struct {
+		Spec struct {
+			NodeName   string `json:"nodeName"`
+			Containers []struct {
+				Command []string `json:"command"`
+				Args    []string `json:"args"`
+			} `json:"containers"`
+		} `json:"spec"`
+	}
+	if err := sdk.FromUnstructured(obj, &pod); err != nil {
 		return nil, err
 	}
 
-	var ip string
-	if pod.Spec.HostNetwork {
-		ip = pod.Status.HostIP
-	} else {
-		ip = pod.Status.PodIP
-	}
-
 	curMaxDbSize := defaultEtcdMaxSize
-	maxBytesStr := filter.GetArgPodWithRegexp(&pod, maxDbSizeRegExp, 1, "")
-	if maxBytesStr != "" {
-		curMaxDbSize, err = strconv.ParseInt(maxBytesStr, 10, 64)
+	if len(pod.Spec.Containers) > 0 {
+		container := pod.Spec.Containers[0]
+		quota, err := etcdQuotaFromArgs(container.Command, container.Args)
 		if err != nil {
-			return nil, fmt.Errorf("cannot get quota-backend-bytes from etcd argument, got %s: %v", maxBytesStr, err)
+			return nil, err
 		}
+		curMaxDbSize = quota
 	}
 
 	return &etcdInstance{
-		Endpoint:  fmt.Sprintf("https://%s:2379", ip),
 		MaxDbSize: curMaxDbSize,
-		PodName:   pod.GetName(),
 		Node:      pod.Spec.NodeName,
 	}, nil
+}
+
+func etcdQuotaFromArgs(command, args []string) (int64, error) {
+	for _, fields := range [][]string{command, args} {
+		for _, field := range fields {
+			match := maxDbSizeRegExp.FindStringSubmatch(field)
+			if match == nil {
+				continue
+			}
+			quota, err := strconv.ParseInt(match[2], 10, 64)
+			if err != nil {
+				return 0, fmt.Errorf("cannot get quota-backend-bytes from etcd argument, got %s: %w", match[2], err)
+			}
+			return quota, nil
+		}
+	}
+	return defaultEtcdMaxSize, nil
 }
 
 func getCurrentEtcdQuotaBytes(_ context.Context, input *go_hook.HookInput) (int64, string, error) {

@@ -40,9 +40,7 @@ const (
 )
 
 type etcdInstance struct {
-	Endpoint  string
 	MaxDbSize int64
-	PodName   string
 	Node      string
 }
 

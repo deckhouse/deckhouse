@@ -481,11 +481,7 @@ status:
 		nodeName := "control-plane-1"
 
 		BeforeEach(func() {
-			podManifest := etcdPodManifest(map[string]interface{}{
-				"maxDbSize": gb(2),
-				"nodeName":  nodeName,
-				"hostIP":    "192.162.1.1",
-			})
+			podManifest := etcdPodManifest(nodeName, gb(2))
 			nodeManifest := getNodeManifest(nodeName, gb(24), true)
 
 			JoinKubeResourcesAndSet(f, podManifest, nodeManifest)
@@ -545,11 +541,7 @@ status:
 
 		Context("etcd pod has greater quota than last applied", func() {
 			BeforeEach(func() {
-				podManifest := etcdPodManifest(map[string]interface{}{
-					"maxDbSize": gb(5),
-					"nodeName":  nodeName,
-					"hostIP":    "192.162.1.1",
-				})
+				podManifest := etcdPodManifest(nodeName, gb(5))
 				JoinKubeResourcesAndSet(f, podManifest, getNodeManifest(nodeName, gb(16), false))
 				f.ValuesSet(etcdQuotaBackendBytesPath, strconv.FormatInt(gb(4), 10))
 
@@ -567,14 +559,9 @@ status:
 	Context("Single master", func() {
 		Context("etcd does not have quota-backend-bytes parameter", func() {
 			nodeName := "control-plane-0"
-			ip := "192.162.0.1"
 			Context("node has less than 24 Gb", func() {
 				BeforeEach(func() {
-					podManifest := etcdPodManifest(map[string]interface{}{
-						"name":     "etcd-pod1",
-						"nodeName": nodeName,
-						"hostIP":   ip,
-					})
+					podManifest := etcdPodManifest(nodeName, 0)
 					nodeManifest := getNodeManifest(nodeName, gb(8), true)
 
 					JoinKubeResourcesAndSet(f, podManifest, nodeManifest)
@@ -597,11 +584,7 @@ status:
 
 			Context("node has great equal 24 Gb", func() {
 				BeforeEach(func() {
-					podManifest := etcdPodManifest(map[string]interface{}{
-						"name":     "etcd-pod1",
-						"nodeName": nodeName,
-						"hostIP":   ip,
-					})
+					podManifest := etcdPodManifest(nodeName, 0)
 					nodeManifest := getNodeManifest(nodeName, gb(24), true)
 
 					JoinKubeResourcesAndSet(f, podManifest, nodeManifest)
@@ -624,11 +607,7 @@ status:
 
 			Context("node has 64 Gb", func() {
 				BeforeEach(func() {
-					podManifest := etcdPodManifest(map[string]interface{}{
-						"name":     "etcd-pod1",
-						"nodeName": nodeName,
-						"hostIP":   ip,
-					})
+					podManifest := etcdPodManifest(nodeName, 0)
 					nodeManifest := getNodeManifest(nodeName, gb(64), true)
 
 					JoinKubeResourcesAndSet(f, podManifest, nodeManifest)
@@ -651,11 +630,7 @@ status:
 
 			Context("node has greater than 24 Gb and is not dedicated", func() {
 				BeforeEach(func() {
-					podManifest := etcdPodManifest(map[string]interface{}{
-						"name":     "etcd-pod1",
-						"nodeName": nodeName,
-						"hostIP":   ip,
-					})
+					podManifest := etcdPodManifest(nodeName, 0)
 					nodeManifest := getNodeManifest(nodeName, gb(32), false)
 
 					JoinKubeResourcesAndSet(f, podManifest, nodeManifest)
@@ -680,20 +655,10 @@ status:
 		Context("etcd has quota-backend-bytes parameter", func() {
 			nodeName := "control-plane-1"
 
-			etcdManifest := func(quotaBackendSize int64) string {
-				data := map[string]interface{}{
-					"maxDbSize": quotaBackendSize,
-					"nodeName":  nodeName,
-					"hostIP":    "192.162.1.1",
-				}
-
-				return etcdPodManifest(data)
-			}
-
 			Context("node has less than 24 Gb", func() {
 				quotaBackend := gb(2)
 				BeforeEach(func() {
-					podManifest := etcdManifest(quotaBackend)
+					podManifest := etcdPodManifest(nodeName, quotaBackend)
 					nodeManifest := getNodeManifest(nodeName, gb(16), true)
 
 					JoinKubeResourcesAndSet(f, podManifest, nodeManifest)
@@ -716,7 +681,7 @@ status:
 
 			Context("node has 24 Gb, quota backends is default", func() {
 				BeforeEach(func() {
-					podManifest := etcdManifest(2)
+					podManifest := etcdPodManifest(nodeName, 2)
 					nodeManifest := getNodeManifest(nodeName, gb(24), true)
 
 					JoinKubeResourcesAndSet(f, podManifest, nodeManifest)
@@ -739,7 +704,7 @@ status:
 
 			Context("node has 64 Gb, current backend size is 3 gb, increase node by 40 Gb", func() {
 				BeforeEach(func() {
-					podManifest := etcdManifest(gb(3))
+					podManifest := etcdPodManifest(nodeName, gb(3))
 					nodeManifest := getNodeManifest(nodeName, gb(64), true)
 
 					JoinKubeResourcesAndSet(f, podManifest, nodeManifest)
@@ -764,7 +729,7 @@ status:
 				quotaBackend := gb(3)
 
 				BeforeEach(func() {
-					podManifest := etcdManifest(quotaBackend)
+					podManifest := etcdPodManifest(nodeName, quotaBackend)
 					nodeManifest := getNodeManifest(nodeName, gb(32), false)
 
 					JoinKubeResourcesAndSet(f, podManifest, nodeManifest)
@@ -789,7 +754,7 @@ status:
 				quotaBackend := gb(3)
 
 				BeforeEach(func() {
-					podManifest := etcdManifest(quotaBackend)
+					podManifest := etcdPodManifest(nodeName, quotaBackend)
 					nodeManifest := getNodeManifest(nodeName, gb(8), true)
 
 					JoinKubeResourcesAndSet(f, podManifest, nodeManifest)
@@ -822,16 +787,7 @@ status:
 			res := make([]string, 0, len(nodes))
 			for i, n := range nodes {
 				node := fmt.Sprintf("%s-%d", nodePrefix, i)
-				data := map[string]interface{}{
-					"name":     fmt.Sprintf("%s-control-plane-%d", node, i),
-					"nodeName": node,
-					"hostIP":   fmt.Sprintf("192.162.0.%d", i),
-				}
-				if n.etcQuota > 0 {
-					data["maxDbSize"] = n.etcQuota
-				}
-
-				res = append(res, etcdPodManifest(data))
+				res = append(res, etcdPodManifest(node, n.etcQuota))
 				res = append(res, getNodeManifest(node, n.memory, n.setTaint))
 			}
 

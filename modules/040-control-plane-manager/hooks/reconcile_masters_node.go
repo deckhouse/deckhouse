@@ -22,7 +22,6 @@ import (
 
 	"github.com/flant/addon-operator/pkg/module_manager/go_hook"
 	"github.com/flant/addon-operator/sdk"
-	corev1 "k8s.io/api/core/v1"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
@@ -52,19 +51,8 @@ var _ = sdk.RegisterFunc(&go_hook.HookConfig{
 	},
 }, handleRecicleMastersNode)
 
-func reconcicleMastersFilterNode(unstructured *unstructured.Unstructured) (go_hook.FilterResult, error) {
-	var node corev1.Node
-
-	err := sdk.FromUnstructured(unstructured, &node)
-	if err != nil {
-		return nil, err
-	}
-
-	Node := recicleMastersNode{
-		Name: node.Name,
-	}
-
-	return Node, nil
+func reconcicleMastersFilterNode(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
+	return recicleMastersNode{Name: obj.GetName()}, nil
 }
 
 type recicleMastersNode struct {

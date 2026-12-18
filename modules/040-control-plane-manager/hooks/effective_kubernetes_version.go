@@ -169,34 +169,24 @@ type controlPlanePod struct {
 	K8sVersion string
 }
 
-func ekvFilterControlPlaneAnnotations(unstructured *unstructured.Unstructured) (go_hook.FilterResult, error) {
-	var pod corev1.Pod
-	err := sdk.FromUnstructured(unstructured, &pod)
+func ekvFilterControlPlaneAnnotations(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
+	version, found, err := unstructured.NestedString(obj.Object, "metadata", "annotations", "control-plane-manager.deckhouse.io/kubernetes-version")
+	if err != nil || !found {
+		return nil, err
+	}
+	component, _, err := unstructured.NestedString(obj.Object, "metadata", "labels", "component")
 	if err != nil {
 		return nil, err
 	}
-	annotations := pod.GetAnnotations()
-
-	k8sVersion, ok := annotations["control-plane-manager.deckhouse.io/kubernetes-version"]
-	if !ok {
-		return nil, nil
-	}
-
-	return controlPlanePod{Name: pod.Name, Component: pod.Labels["component"], K8sVersion: k8sVersion}, nil
+	return controlPlanePod{Name: obj.GetName(), Component: component, K8sVersion: version}, nil
 }
 
-func ekvFilterNode(unstructured *unstructured.Unstructured) (go_hook.FilterResult, error) {
-	var node corev1.Node
-
-	err := sdk.FromUnstructured(unstructured, &node)
+func ekvFilterNode(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
+	version, _, err := unstructured.NestedString(obj.Object, "status", "nodeInfo", "kubeletVersion")
 	if err != nil {
 		return nil, err
 	}
-
-	rawV := node.Status.NodeInfo.KubeletVersion
-	rawV = strings.TrimPrefix(rawV, "v")
-
-	return semver.NewVersion(rawV)
+	return semver.NewVersion(strings.TrimPrefix(version, "v"))
 }
 
 type kubernetesVersionsInSecret struct {

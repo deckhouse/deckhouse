@@ -28,6 +28,7 @@ import (
 	"github.com/flant/addon-operator/sdk"
 	"github.com/flant/shell-operator/pkg/kube_events_manager/types"
 	v1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/utils/ptr"
@@ -91,18 +92,26 @@ func autotuneStateBinding(onSync, onEvents bool) go_hook.KubernetesConfig {
 }
 
 func applyNodesResourcesFilter(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
-	node := &v1.Node{}
-	err := sdk.FromUnstructured(obj, node)
-	if err != nil {
+	type resources struct {
+		CPU    resource.Quantity `json:"cpu"`
+		Memory resource.Quantity `json:"memory"`
+	}
+	var node struct {
+		Status struct {
+			Capacity    resources `json:"capacity"`
+			Allocatable resources `json:"allocatable"`
+		} `json:"status"`
+	}
+	if err := sdk.FromUnstructured(obj, &node); err != nil {
 		return nil, fmt.Errorf("from unstructured: %w", err)
 	}
 
 	n := &Node{
-		Name:                node.GetName(),
-		AllocatableMilliCPU: node.Status.Allocatable.Cpu().MilliValue(),
-		AllocatableMemory:   node.Status.Allocatable.Memory().Value(),
-		CapacityMilliCPU:    node.Status.Capacity.Cpu().MilliValue(),
-		CapacityMemory:      node.Status.Capacity.Memory().Value(),
+		Name:                obj.GetName(),
+		AllocatableMilliCPU: node.Status.Allocatable.CPU.MilliValue(),
+		AllocatableMemory:   node.Status.Allocatable.Memory.Value(),
+		CapacityMilliCPU:    node.Status.Capacity.CPU.MilliValue(),
+		CapacityMemory:      node.Status.Capacity.Memory.Value(),
 	}
 	// A very early node object may not report Capacity yet. Downstream,
 	// Capacity == Allocatable reads as "the kubelet reservation is not in yet".

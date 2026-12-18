@@ -21,7 +21,9 @@ import (
 
 	"github.com/flant/addon-operator/pkg/module_manager/go_hook"
 	"github.com/flant/addon-operator/sdk"
-	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/metadata"
 
 	"github.com/deckhouse/deckhouse/go_lib/dependency"
 )
@@ -32,19 +34,40 @@ var _ = sdk.RegisterFunc(&go_hook.HookConfig{
 }, dependency.WithExternalDependencies(handleSetNodesCount))
 
 func handleSetNodesCount(ctx context.Context, input *go_hook.HookInput, dc dependency.Container) error {
-	k8sClient, err := dc.GetK8sClient()
+	config, err := dc.GetClientConfig()
+	if err != nil {
+		return err
+	}
+	client, err := metadata.NewForConfig(config)
 	if err != nil {
 		return err
 	}
 
-	nodes, err := k8sClient.CoreV1().Nodes().List(ctx, v1.ListOptions{})
+	count, err := countNodes(ctx, client.Resource(corev1.SchemeGroupVersion.WithResource("nodes")))
 	if err != nil {
 		return err
 	}
-
-	nodesCount := len(nodes.Items)
-
-	input.Values.Set("controlPlaneManager.internal.nodesCount", nodesCount)
-
+	input.Values.Set("controlPlaneManager.internal.nodesCount", count)
 	return nil
+}
+
+func countNodes(ctx context.Context, nodes metadata.ResourceInterface) (int, error) {
+	// An unfiltered list normally reports the remaining count on the first page.
+	opts := metav1.ListOptions{Limit: 1}
+	count := 0
+	for {
+		page, err := nodes.List(ctx, opts)
+		if err != nil {
+			return 0, err
+		}
+		count += len(page.Items)
+		if page.RemainingItemCount != nil {
+			return count + int(*page.RemainingItemCount), nil
+		}
+		if page.Continue == "" {
+			return count, nil
+		}
+		// If the server omits the count, page through the same snapshot in batches.
+		opts = metav1.ListOptions{Limit: 500, Continue: page.Continue}
+	}
 }
