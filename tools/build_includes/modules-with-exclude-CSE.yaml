@@ -1199,6 +1199,11 @@
   stageDependencies:
     setup:
         - '**/*'
+- add: /ee/modules/380-metallb/templates/pool-grants.yaml
+  to: /deckhouse/modules/380-metallb/templates/pool-grants.yaml
+  stageDependencies:
+    install:
+        - '**/*'
 - add: /ee/modules/380-metallb/templates/speaker
   to: /deckhouse/modules/380-metallb/templates/speaker
   excludePaths:
