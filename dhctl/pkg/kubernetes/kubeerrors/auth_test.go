@@ -50,10 +50,8 @@ func unauthorizedErr(message string) error {
 
 func TestIsPermanentAuthError(t *testing.T) {
 	tests := []struct {
-		name string
-		err  error
-		// want is indexed by auth mode: the same error is transient over the impersonating
-		// kube-proxy and fatal when dhctl runs as credentials it was handed.
+		name               string
+		err                error
 		wantKubeProxy      bool
 		wantOwnCredentials bool
 	}{
@@ -97,6 +95,29 @@ func TestIsPermanentAuthError(t *testing.T) {
 			name:               "unauthorized",
 			err:                unauthorizedErr("Unauthorized"),
 			wantKubeProxy:      false,
+			wantOwnCredentials: true,
+		},
+		{
+			name: "admission not ready, wrapped by the caller",
+			err: fmt.Errorf("create resource: %w", apierrors.NewForbidden(
+				schema.GroupResource{Resource: "secrets"}, "d8-masters-kubernetes-data-device-path",
+				errors.New("not yet ready to handle request"),
+			)),
+			wantOwnCredentials: false,
+		},
+		{
+			name:               "webhook denial mentioning readiness",
+			err:                forbiddenErr(`secrets "example" is forbidden: admission webhook "policy.example" denied the request: not yet ready to handle request`),
+			wantOwnCredentials: true,
+		},
+		{
+			name:               "custom forbidden message mentioning readiness",
+			err:                forbiddenErr("denied by policy: not yet ready to handle request"),
+			wantOwnCredentials: true,
+		},
+		{
+			name:               "unauthorized mentioning readiness",
+			err:                unauthorizedErr("not yet ready to handle request"),
 			wantOwnCredentials: true,
 		},
 		{

@@ -17,6 +17,8 @@ package kubeerrors
 
 import (
 	"context"
+	"errors"
+	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
@@ -55,8 +57,8 @@ const (
 	// AuthModeOwnCredentials means requests carry credentials dhctl was handed rather than the
 	// master's admin.conf: --kubeconfig, --kube-client-from-cluster, a programmatic rest config,
 	// or a local run using the ambient kubeconfig. There is no impersonation and no guarantee of
-	// cluster-admin, so a 401/403 is a verdict about those credentials and every retry gets the
-	// same answer. Loops must stop and report it instead of spending their attempt budget.
+	// cluster-admin, so a 401/403 is normally a verdict about those credentials. Only retry
+	// when the server indicates that the failure is temporary.
 	AuthModeOwnCredentials
 )
 
@@ -93,23 +95,30 @@ func AuthModeFromContext(ctx context.Context) AuthMode {
 
 // IsPermanentAuthError reports whether err is an authentication/authorization failure that a
 // retry loop should stop on instead of spending its whole attempt budget on an answer that will
-// not change. That depends entirely on how the connection was built — see AuthMode.
-//
-// Note that an admission-webhook rejection does not reach this decision: the apiserver reports
-// those with code 400 unless the webhook explicitly sets 403, so they surface as
-// BadRequest/Invalid, which the call sites classify on their own.
+// not change. It considers the server's response and the connection's AuthMode.
 func IsPermanentAuthError(ctx context.Context, err error) bool {
 	if err == nil {
 		return false
 	}
 
-	if !apierrors.IsForbidden(err) && !apierrors.IsUnauthorized(err) {
+	forbidden := apierrors.IsForbidden(err)
+	if !forbidden && !apierrors.IsUnauthorized(err) {
 		return false
 	}
 
 	// The apiserver asked us to come back later, so it does not consider the denial final.
 	if _, ok := apierrors.SuggestsClientDelay(err); ok {
 		return false
+	}
+
+	// Admission plugins return Forbidden without a retry hint until their caches sync.
+	// Compare the entire reason in the API status so a webhook denial quoting it stays distinct.
+	var status apierrors.APIStatus
+	if forbidden && errors.As(err, &status) {
+		prefix, reason, _ := strings.Cut(status.Status().Message, ": ")
+		if reason == "not yet ready to handle request" && (prefix == "forbidden" || strings.HasSuffix(prefix, " is forbidden")) {
+			return false
+		}
 	}
 
 	return AuthModeFromContext(ctx) == AuthModeOwnCredentials
