@@ -80,8 +80,8 @@ masterNodeGroup:
 // TestDynamixClusterConfigurationStoragePolicy locks the storagePolicy contract
 // introduced for ee/modules/030-cloud-provider-dynamix (Dynamix 4.6, ticket
 // 04-openapi-storage-policy-contract): storagePolicy is required at the cluster
-// level, optional as a per-instanceClass override, and storageEndpoint/pool are
-// gone from the schema entirely. It exercises the same SchemaStore.Validate path
+// level and optional as a per-instanceClass override, and locks the placement rules
+// that bind storageEndpoint and storagePool to it. It exercises the same SchemaStore.Validate path
 // that `dhctl config parse` uses in production.
 func TestDynamixClusterConfigurationStoragePolicy(t *testing.T) {
 	candiDir := filepath.Join(requireDynamixModuleDir(t), "candi")
@@ -124,20 +124,43 @@ func TestDynamixClusterConfigurationStoragePolicy(t *testing.T) {
 		require.ErrorContains(t, err, "storagePolicy")
 	})
 
-	t.Run("rejects storageEndpoint and pool in instanceClass", func(t *testing.T) {
-		doc := []byte(dynamixConfigYAML(storagePolicyField, []string{"storageEndpoint: SharedTatlin_G1_SEP", "pool: pool_a"}))
+	// Since the "selecting storage endpoints and pools" change, storageEndpoint and
+	// storagePool are valid both at the root and in an instance class, but bound by
+	// placement rules: a pool requires an endpoint, and in an instance class an endpoint
+	// requires its own storagePolicy (the cluster-wide one does not apply there).
+	t.Run("accepts storageEndpoint and storagePool at the root", func(t *testing.T) {
+		doc := []byte(dynamixConfigYAML([]string{"storagePolicy: storage_policy01", "storageEndpoint: SharedTatlin_G1_SEP", "storagePool: pool_a"}, nil))
 		_, err := store.Validate(t.Context(), &doc)
-		require.ErrorContains(t, err, "storageEndpoint is a forbidden property")
-		require.ErrorContains(t, err, "pool is a forbidden property")
+		require.NoError(t, err)
 	})
 
-	t.Run("rejects storageEndpoint and pool at the root", func(t *testing.T) {
-		doc := []byte(dynamixConfigYAML(
-			[]string{"storagePolicy: storage_policy01", "storageEndpoint: SharedTatlin_G1_SEP", "pool: pool_a"},
-			nil,
-		))
+	t.Run("rejects storagePool without storageEndpoint at the root", func(t *testing.T) {
+		doc := []byte(dynamixConfigYAML([]string{"storagePolicy: storage_policy01", "storagePool: pool_a"}, nil))
 		_, err := store.Validate(t.Context(), &doc)
-		require.ErrorContains(t, err, "storageEndpoint is a forbidden property")
+		require.Error(t, err)
+	})
+
+	t.Run("accepts storagePolicy with storageEndpoint and storagePool in instanceClass", func(t *testing.T) {
+		doc := []byte(dynamixConfigYAML(storagePolicyField, []string{"storagePolicy: storage_policy02", "storageEndpoint: SharedTatlin_G1_SEP", "storagePool: pool_a"}))
+		_, err := store.Validate(t.Context(), &doc)
+		require.NoError(t, err)
+	})
+
+	t.Run("rejects storagePool without storageEndpoint in instanceClass", func(t *testing.T) {
+		doc := []byte(dynamixConfigYAML(storagePolicyField, []string{"storagePolicy: storage_policy02", "storagePool: pool_a"}))
+		_, err := store.Validate(t.Context(), &doc)
+		require.Error(t, err)
+	})
+
+	t.Run("rejects storageEndpoint without instanceClass storagePolicy", func(t *testing.T) {
+		doc := []byte(dynamixConfigYAML(storagePolicyField, []string{"storageEndpoint: SharedTatlin_G1_SEP"}))
+		_, err := store.Validate(t.Context(), &doc)
+		require.Error(t, err)
+	})
+
+	t.Run("rejects the legacy pool key", func(t *testing.T) {
+		doc := []byte(dynamixConfigYAML(storagePolicyField, []string{"pool: pool_a"}))
+		_, err := store.Validate(t.Context(), &doc)
 		require.ErrorContains(t, err, "pool is a forbidden property")
 	})
 }
