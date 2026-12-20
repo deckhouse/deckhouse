@@ -1,4 +1,5 @@
-{% for folder in site.data.deckhouse-used-directories.directories %}
+{%- assign folders_sorted = site.data.deckhouse-used-directories.directories | sort: 'path' %}
+{% for folder in folders_sorted %}
 - `{{ folder.path }}` (
 {%- if folder.node and folder.node != "any" %}{%- if page.lang == "ru" %}{{folder.node}}-узел{%- else %}{{folder.node}} node{% endif %}
 {%- else -%}{%- if page.lang == "ru" %}любой узел{%- else %}any node{% endif %}
@@ -7,4 +8,38 @@
   {%- if page.lang == 'ru' %}, модуль `{{ folder.module }}`{% else %}, the `{{ folder.module }}` module{% endif %}
 {%- endif -%}
 ) — {{ folder.description[page.lang]}}
+{%- if folder.permissions.entries and folder.permissions.entries.size > 0 %}
+
+  <details markdown="0">
+    <summary>{% if page.lang == "ru" %}Права и владельцы{% else %}Permissions and ownership{% endif %}</summary>
+    <table>
+      <thead>
+        <tr>
+          <th scope="col">{% if page.lang == "ru" %}Путь{% else %}Path{% endif %}</th>
+          <th scope="col">{% if page.lang == "ru" %}Права{% else %}Mode{% endif %}</th>
+          <th scope="col">{% if page.lang == "ru" %}Владелец{% else %}Owner{% endif %}</th>
+          <th scope="col">{% if page.lang == "ru" %}Группа{% else %}Group{% endif %}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {%- for entry in folder.permissions.entries %}
+        <tr>
+          <td>
+            {%- if entry.paths -%}
+              {%- for path in entry.paths -%}
+                <code>{{ path | escape }}</code>{% unless forloop.last %}, {% endunless %}
+              {%- endfor -%}
+            {%- else -%}
+              {{ entry.label[page.lang] | escape }}
+            {%- endif -%}
+          </td>
+          <td><code>{{ entry.mode | file_mode_symbolic: entry.type }}</code> (<code>{{ entry.mode | escape }}</code>)</td>
+          <td><code>{{ entry.owner | default: "—" | escape }}</code></td>
+          <td><code>{{ entry.group | default: "—" | escape }}</code></td>
+        </tr>
+        {%- endfor %}
+      </tbody>
+    </table>
+  </details>
+{%- endif %}
 {% endfor %}

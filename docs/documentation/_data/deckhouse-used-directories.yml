@@ -1,79 +1,452 @@
 directories:
 #  - path: <directory path>
 #    module: <module name>
-#    node: [any|master|worker]
+#    node: [any|master|worker|master/arbiter]
 #    description:
 #      en:
 #      ru:
   - path: /mnt/kubernetes-data
     node: master
     description:
-      en: only exists in clusters deployed in the cloud when a separate disk is used for the etcd database.
-      ru: существует только в кластерах, развернутых в облаке, когда используется отдельный диск для базы данных etcd.
+      en: "mount point for a separate disk used for etcd data on cloud master nodes."
+      ru: "точка монтирования отдельного диска для данных etcd на облачных master-узлах."
+    permissions:
+      entries:
+        - paths: ["var-lib-etcd/"]
+          type: directory
+          mode: "0700"
   - path: /var/lib/etcd
     node: master
     description:
-      en: etcd database.
-      ru: база данных etcd.
+      en: "etcd database files and local backups, when present."
+      ru: "файлы базы данных etcd и локальные резервные копии при их наличии."
+    permissions:
+      entries:
+        - paths: ["/var/lib/etcd"]
+          type: directory
+          mode: "0700"
+          owner: root
+          group: root
+        - paths: ["member/"]
+          type: directory
+          mode: "0700"
+          owner: root
+          group: root
+        - paths: ["etcd-backup.tar.gz"]
+          type: file
+          mode: "0600"
+          owner: root
+          group: root
   - path: /var/lib/deckhouse/
     node: master
     description:
-      en: files of Deckhouse modules, which dynamically loads from a registry.
-      ru: файлы модулей Deckhouse, динамически загружаемых из хранилища образов.
+      en: "files for Deckhouse Platform modules downloaded from the container registry."
+      ru: "файлы модулей Deckhouse Platform, загружаемых из хранилища образов."
+    permissions:
+      entries:
+        - paths: ["/var/lib/deckhouse/"]
+          type: directory
+          mode: "0755"
+          owner: root
+          group: root
+        - paths: ["downloaded/"]
+          type: directory
+          mode: "0700"
+          owner: deckhouse
+          group: root
+  - path: /var/lib/deckhouse/downloaded/
+    node: master
+    description:
+      en: "a configuration storage for Deckhouse Platform module releases. The contents may vary depending on the state of a module."
+      ru: "хранилище конфигураций релизов модулей Deckhouse Platform. Содержимое может отличаться в зависимости от состояния модулей."
+    permissions:
+      entries:
+        - paths: ["/var/lib/deckhouse/downloaded/"]
+          type: directory
+          mode: "0700"
+          owner: deckhouse
+          group: root
+        - paths: ["modules/"]
+          type: directory
+          mode: "0700"
+          owner: deckhouse
+          group: root
+        - paths:
+            - "console/"
+            - "ingress-nginx/"
+            - "local-path-provisioner/"
+            - "log-shipper/"
+            - "operator-prometheus/"
+            - "pod-reloader/"
+            - "prompp/"
+            - "snapshot-controller/"
+            - "state-snapshotter/"
+            - "upmeter/"
+          type: directory
+          mode: "0755"
+          owner: deckhouse
+          group: root
+        - paths:
+            - "descheduler/"
+            - "extended-monitoring/"
+            - "monitoring-custom/"
+            - "monitoring-kubernetes/"
+            - "monitoring-ping/"
+            - "observability/"
+            - "prometheus/"
+            - "prometheus-metrics-adapter/"
+            - "storage-foundation/"
+            - "vertical-pod-autoscaler/"
+          type: directory
+          mode: "0755"
+          owner: root
+          group: root
+  - path: /var/lib/deckhouse/stronghold/
+    node: master/arbiter
+    module: stronghold
+    description:
+      en: "storage for the `stronghold` module."
+      ru: "хранилище данных модуля `stronghold`."
+    permissions:
+      entries:
+        - label:
+            en: "Local volume directory"
+            ru: "Каталог локального тома"
+          type: directory
+          mode: "0700"
+          owner: "64535"
+          group: "64535"
   - path: /var/lib/upmeter
     node: master
     module: upmeter
     description:
-      en: the upmeter module database.
-      ru: база данных модуля upmeter.
+      en: "the upmeter module database and agent data."
+      ru: "база данных и данные агента модуля upmeter."
+    permissions:
+      entries:
+        - paths: ["/var/lib/upmeter"]
+          type: directory
+          mode: "0755"
+          owner: root
+          group: root
+        - paths: ["agent/"]
+          type: directory
+          mode: "0755"
+          owner: deckhouse
+          group: deckhouse
   - path: /etc/kubernetes
     node: any
     description:
-      en: manifests of static pods, PKI certificate files.
-      ru: манифесты статических подов, файлы сертификатов PKI.
+      en: "static pod manifests, kubeconfig files, and Kubernetes PKI files."
+      ru: "манифесты статических подов, файлы kubeconfig и файлы PKI Kubernetes."
+    permissions:
+      entries:
+        - paths: ["/etc/kubernetes"]
+          type: directory
+          mode: "0700"
+          owner: root
+          group: root
+        - paths:
+            - "deckhouse/"
+            - "manifests/"
+            - "pki/"
+          type: directory
+          mode: "0700"
+          owner: root
+          group: root
+        - paths: ["kubernetes-api-proxy/"]
+          type: directory
+          mode: "2700"
+          owner: root
+          group: deckhouse
+        - paths:
+            - "admin.conf"
+            - "controller-manager.conf"
+            - "kubelet.conf"
+            - "scheduler.conf"
+            - "super-admin.conf"
+          type: file
+          mode: "0600"
+          owner: root
+          group: root
   - path: /var/lib/bashible
     node: any
     description:
-      en: node configuration files.
-      ru: файлы настройки узла.
+      en: "Bashible scripts, node configuration files, and setup state."
+      ru: "скрипты Bashible, файлы настройки узла и служебные данные о ходе настройки."
+    permissions:
+      entries:
+        - paths: ["/var/lib/bashible"]
+          type: directory
+          mode: "0755"
+          owner: root
+          group: root
+        - paths: [".kube/"]
+          type: directory
+          mode: "0750"
+          owner: root
+          group: root
+        - paths: ["bundle_steps/"]
+          type: directory
+          mode: "0755"
+          owner: root
+          group: root
+        - paths: ["d8.version"]
+          type: file
+          mode: "0600"
+          owner: root
+          group: root
+        - paths:
+            - "bashible-fully-initialized"
+            - "cgroup_config"
+            - "configuration_checksum"
+            - "discovered-node-ip"
+            - "discovered-node-name"
+            - "kubernetes_data_device_path"
+            - "step.log"
+            - "uptime"
+          type: file
+          mode: "0644"
+          owner: root
+          group: root
+        - paths:
+            - "bashbooster.sh"
+            - "bb_node_ip.sh"
+            - "check_python.sh"
+            - "cleanup_static_node.sh"
+            - "lib.sh"
+            - "nodelet_install.sh"
+          type: file
+          mode: "0700"
+          owner: root
+          group: root
+        - paths: ["bashible.sh"]
+          type: file
+          mode: "0755"
+          owner: root
+          group: root
+  - path: /etc/containerd
+    node: any
+    description:
+      en: "containerd configuration files and registry settings on nodes using containerd."
+      ru: "файлы конфигурации containerd и настройки хранилищ образов на узлах, использующих containerd."
+    permissions:
+      entries:
+        - paths: ["/etc/containerd"]
+          type: directory
+          mode: "0700"
+          owner: root
+          group: root
+        - paths:
+            - "certs.d/"
+            - "registry.d/"
+          type: directory
+          mode: "0755"
+          owner: root
+          group: root
+        - paths:
+            - "config.toml"
+            - "deckhouse.toml"
+          type: file
+          mode: "0600"
+          owner: root
+          group: root
   - path: /var/lib/containerd
     node: any
     description:
-      en: used to store data related to CRI operation (e.g., containerd); contains container image layers, container file system snapshots, meta information, logs, and other container information.
-      ru: используется для хранения данных, связанных с работой CRI (например, containerd). Содержит слои образов контейнеров, снапшоты файловых систем контейнеров, метаинформацию, логи и другую информацию контейнеров.
+      en: "containerd working data, including container image layers, filesystem snapshots, and metadata."
+      ru: "рабочие данные containerd, включая слои образов контейнеров, снимки файловых систем и метаданные."
+    permissions:
+      entries:
+        - paths: ["/var/lib/containerd"]
+          type: directory
+          mode: "0700"
+          owner: root
+          group: root
+        - paths:
+            - "io.containerd.grpc.v1.introspection/"
+            - "io.containerd.sandbox.controller.v1.shim/"
+            - "io.containerd.snapshotter.v1.blockfile/"
+            - "io.containerd.snapshotter.v1.btrfs/"
+            - "io.containerd.snapshotter.v1.erofs/"
+            - "io.containerd.snapshotter.v1.native/"
+            - "io.containerd.snapshotter.v1.overlayfs/"
+            - "tmpmounts/"
+          type: directory
+          mode: "0700"
+          owner: root
+          group: root
+        - paths:
+            - "io.containerd.metadata.v1.bolt/"
+            - "io.containerd.runtime.v2.task/"
+          type: directory
+          mode: "0711"
+          owner: root
+          group: root
+        - paths:
+            - "io.containerd.content.v1.content/"
+            - "io.containerd.grpc.v1.cri/"
+          type: directory
+          mode: "0755"
+          owner: root
+          group: root
   - path: /mnt/vector-data
     node: any
     module: log-shipper
     description:
-      en: checkpoints of sent logs.
-      ru: служебные данные статуса отправленных журналов.
+      en: Vector state on the node, including checkpoints that track log read positions.
+      ru: служебные данные Vector на узле, включая контрольные точки, по которым Vector отслеживает позицию чтения журналов.
   - path: /var/log/containers
     node: any
     description:
-      en: logs of containers (when using `containerd`).
-      ru: журналы контейнеров (при использовании `containerd`).
+      en: "symbolic links to container log files when using containerd."
+      ru: "символические ссылки на файлы журналов контейнеров при использовании containerd."
+    permissions:
+      entries:
+        - paths: ["/var/log/containers"]
+          type: directory
+          mode: "0755"
+          owner: root
+          group: root
+        - paths: ["*.log"]
+          type: symlink
+          mode: "0777"
+          owner: root
+          group: root
   - path: /var/lib/kubelet/
     node: any
     description:
-      en: "`kubelet` configuration files."
-      ru: файлы настройки `kubelet`.
+      en: "the `kubelet` configuration file, certificates, and working data, including pod data on the node. This includes local ephemeral storage (`ephemeral-storage`) data such as the contents of disk-backed `emptyDir` volumes."
+      ru: файл конфигурации, сертификаты и данные `kubelet`, в том числе данные подов на узле. Здесь также хранятся данные локального временного хранилища (`ephemeral-storage`), например содержимое дисковых томов `emptyDir`.
+    permissions:
+      entries:
+        - paths: ["/var/lib/kubelet/"]
+          type: directory
+          mode: "0700"
+          owner: root
+          group: root
+        - paths:
+            - "checkpoints/"
+            - "image_manager/"
+          type: directory
+          mode: "0700"
+          owner: root
+          group: root
+        - paths:
+            - "plugins/"
+            - "plugins_registry/"
+            - "pod-resources/"
+            - "pods/"
+          type: directory
+          mode: "0750"
+          owner: root
+          group: root
+        - paths:
+            - "device-plugins/"
+            - "pki/"
+          type: directory
+          mode: "0755"
+          owner: root
+          group: root
+        - paths:
+            - "actuated_pods_state"
+            - "allocated_pods_state"
+            - "config.yaml"
+            - "cpu_manager_state"
+            - "dra_manager_state"
+            - "memory_manager_state"
+          type: file
+          mode: "0600"
+          owner: root
+          group: root
   - path: /opt/cni/bin/
     node: any
     description:
       en: CNI plugin executables.
       ru: исполняемые файлы модуля CNI.
+    permissions:
+      entries:
+        - paths: ["/opt/cni/bin/"]
+          type: directory
+          mode: "0755"
+          owner: root
+          group: root
+        - label:
+            en: "CNI plugin executables"
+            ru: "Исполняемые файлы плагинов CNI"
+          type: file
+          mode: "0755"
+          owner: root
+          group: root
   - path: /opt/deckhouse/bin/
     node: any
     description:
-      en: executable files required for Deckhouse to work.
-      ru: исполняемые файлы, необходимые для работы Deckhouse.
+      en: "executables, scripts, and symbolic links used by Deckhouse Platform components."
+      ru: "исполняемые файлы, скрипты и символические ссылки, используемые компонентами Deckhouse Platform."
+    permissions:
+      entries:
+        - paths: ["/opt/deckhouse/bin/"]
+          type: directory
+          mode: "0755"
+          owner: root
+          group: root
+        - paths: ["mount.nfs"]
+          type: file
+          mode: "0711"
+          owner: root
+          group: root
+        - label:
+            en: "Other executable files"
+            ru: "Остальные исполняемые файлы"
+          type: file
+          mode: "0755"
+          owner: root
+          group: root
+        - paths: ["d8"]
+          type: file
+          mode: "4755"
+          owner: root
+          group: root
+        - label:
+            en: "Symbolic links"
+            ru: "Символические ссылки"
+          type: symlink
+          mode: "0777"
+          owner: root
+          group: root
   - path: /var/log/pods/
     node: any
     description:
-      en: logs of all pod containers that are running on this cluster node.
-      ru: журналы всех контейнеров подов, запущенных на узле.
+      en: "container log files, grouped by pod and container."
+      ru: "файлы журналов контейнеров, сгруппированные по подам и контейнерам."
+    permissions:
+      entries:
+        - paths: ["/var/log/pods/"]
+          type: directory
+          mode: "0750"
+          owner: root
+          group: root
+        - label:
+            en: "Immediate subdirectories"
+            ru: "Непосредственные поддиректории"
+          type: directory
+          mode: "0755"
+          owner: root
+          group: root
   - path: /etc/cni/
     node: any
     description:
       en: CNI plugin configuration files.
       ru: файлы настройки модуля CNI.
+    permissions:
+      entries:
+        - paths: ["/etc/cni/"]
+          type: directory
+          mode: "0755"
+          owner: root
+          group: root
+        - paths: ["net.d/"]
+          type: directory
+          mode: "0700"
+          owner: root
+          group: root

@@ -1,12 +1,26 @@
-{%- assign folders_sorted = site.data.deckhouse-used-directories.directories | sort: 'path'  %}
+{%- assign folders_sorted = site.data.deckhouse-used-directories.directories | sort: 'path' %}
 {%- if page.lang == "ru" -%}
-Директория,Узел,Модуль,Описание
+Директория,Узел,Модуль,Описание,Объекты,Права (символьные),Права (восьмеричные),Владелец,Группа
 {%- else -%}
-Folder path,Node,Module,Description
-{%- endif %}
-{% for folder in folders_sorted %}
-{{- folder.path -}}
-,{% if folder.node %}{{folder.node}}{% else %}{%- if page.lang == "ru" %}Любой{%- else %}Any{% endif %}{% endif -%}
-,{{ folder.module -}}
-,"{{ folder.description[page.lang] | replace: "`", "" }}"
-{% endfor -%}
+Folder path,Node,Module,Description,Entries,Symbolic mode,Octal mode,Owner,Group
+{%- endif -%}
+{%- if page.lang == "ru" -%}
+  {%- assign default_node = "Любой" -%}
+{%- else -%}
+  {%- assign default_node = "Any" -%}
+{%- endif -%}
+{%- for folder in folders_sorted -%}
+  {%- capture folder_columns -%}
+"{{ folder.path | replace: '"', '""' }}","{{ folder.node | default: default_node | replace: '"', '""' }}","{{ folder.module | replace: '"', '""' }}","{{ folder.description[page.lang] | remove: "`" | replace: '"', '""' }}"
+  {%- endcapture -%}
+  {%- for entry in folder.permissions.entries -%}
+    {%- if entry.paths -%}
+      {%- assign entry_names = entry.paths | join: ", " -%}
+    {%- else -%}
+      {%- assign entry_names = entry.label[page.lang] -%}
+    {%- endif %}
+{{ folder_columns }},"{{ entry_names | replace: '"', '""' }}","{{ entry.mode | file_mode_symbolic: entry.type }}","{{ entry.mode }}","{{ entry.owner | replace: '"', '""' }}","{{ entry.group | replace: '"', '""' }}"
+  {%- else %}
+{{ folder_columns }},,,,,
+  {%- endfor -%}
+{%- endfor %}
