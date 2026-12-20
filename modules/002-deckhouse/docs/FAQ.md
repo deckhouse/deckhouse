@@ -36,220 +36,205 @@ Deckhouse set the log retention period to 7 days. However, according to the secu
 
 ## How to collect debug info?
 
-1. Create a diagnostic archive with the `d8` utility, redirecting its output (stdout) to a file:
+Run the command in a terminal with the kubeconfig for the target cluster:
 
-   ```shell
-   d8 system collect-debug-info > deckhouse-debug-$(date +"%Y_%m_%d").tar.gz
-   ```
+```shell
+d8 system collect-debug-info
+```
 
-1. Send the resulting archive to the [Deckhouse team](https://github.com/deckhouse/deckhouse/issues/new/choose) for further debugging.
+The command saves `deckhouse-debug-YYYY_MM_DD-HH-MM.tar.gz` in the current working directory on the machine running `d8` and prints the file path. The file name uses local time.
 
-> The `--exclude` flag omits the specified items from the archive. Example:
+The archive can be redirected from stdout to a file. If collection fails or is interrupted, that file may be empty or incomplete:
 
-  ```sh
-  d8 system collect-debug-info --exclude=queue global-values > deckhouse-debug-$(date +"%Y_%m_%d").tar.gz
-  ```
+```shell
+d8 system collect-debug-info > deckhouse-debug-$(date +"%Y_%m_%d").tar.gz
+d8 system collect-debug-info > /home/admin/deckhouse-debug-$(date +"%Y_%m_%d").tar.gz
+```
 
-> The `--list-exclude` flag prints the list of items available for exclusion. Example:
+To list the accepted exclusion keys, run:
 
-  ```shell
-  d8 system collect-debug-info --list-exclude
-  ```
+```shell
+d8 system collect-debug-info --list-exclude
+```
 
-<p>The following information is produced when creating the archive. Names in the "File in archive" column correspond to top-level items inside the resulting <code>tar.gz</code> archive. Certain sensitive values (e.g., <code>kubeRBACProxyCA</code> and <code>registry.dockercfg</code>) are excluded.</p>
+Pass a comma-separated list of keys to `--exclude`. The `ccm-logs`, `csi-controller-logs`, and `capo-controller-logs` keys exclude the corresponding logs for all cloud provider modules:
+
+```shell
+d8 system collect-debug-info --exclude ccm-logs,csi-controller-logs
+```
+
+{% alert level="warning" %}
+The archive may contain unredacted container logs and the full audit policy Secret. The `kubeRBACProxyCA` and `registry.dockercfg` fields in the Deckhouse global values are redacted. Review the archive before sending it to the Deckhouse team through an agreed support channel.
+{% endalert %}
+
+### Archive contents
+
+The command collects data through the Deckhouse leader pod. The contents depend on the available cluster resources, modules in the `Ready` phase, and the selected exclusions. If the module list is unavailable, collectors with fixed file names still run, and the cloud log collectors that use the `{module-name}` template are skipped.
+
+If individual collectors fail or report diagnostics, the command keeps the data already collected. Details are written to `archive-diagnostics.txt`. The table lists files at the top level of the archive.
 
 <table>
 <thead>
 <tr>
 <th>Category</th>
 <th>Collected data</th>
-<th>File in archive</th>
+<th>Files in the archive</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td rowspan="6"><strong>Deckhouse</strong></td>
-<td>Deckhouse queue state</td>
-<td><code>queue</code></td>
+<td rowspan="5"><strong>Deckhouse</strong></td>
+<td>Queue state</td>
+<td><code>deckhouse-queue.txt</code></td>
 </tr>
 <tr>
-<td>Deckhouse values (excluding <code>kubeRBACProxyCA</code> and <code>registry.dockercfg</code>)</td>
-<td><code>global-values</code></td>
+<td>Global values</td>
+<td><code>cluster-global-values.json</code></td>
 </tr>
 <tr>
-<td>Current <code>deckhouse</code> pod version</td>
-<td><code>deckhouse-version</code></td>
+<td>Edition, version, and container image from the <code>deckhouse</code> Deployment</td>
+<td><code>deckhouse-version.json</code></td>
 </tr>
 <tr>
-<td>All <code>DeckhouseRelease</code> objects</td>
-<td><code>deckhouse-releases</code></td>
+<td>Deckhouse releases and pod logs</td>
+<td><code>deckhouse-releases.json</code><br><code>deckhouse-logs.json</code></td>
 </tr>
 <tr>
-<td>Deckhouse pod logs</td>
-<td><code>deckhouse-logs</code></td>
-</tr>
-<tr>
-<td>Manifests of controllers and pods from all Deckhouse namespaces</td>
-<td><code>d8-all</code></td>
+<td>Metadata of the <code>d8-system/cluster-key</code> Secret with the <code>kubectl.kubernetes.io/last-applied-configuration</code> annotation removed, and <code>EffectiveLicense</code> objects</td>
+<td><code>deckhouse-licensing.txt</code></td>
 </tr>
 
 <tr>
-<td rowspan="11"><strong>Cluster objects</strong></td>
-<td><code>NodeGroup</code></td>
-<td><code>node-groups</code></td>
+<td rowspan="2"><strong>Modules</strong></td>
+<td>Module, ModuleConfig, ModuleSource, ModulePullOverride, and ModuleUpdatePolicy objects</td>
+<td><code>deckhouse-enabled-modules.json</code><br><code>deckhouse-module-configs.json</code><br><code>deckhouse-module-sources.json</code><br><code>deckhouse-module-pull-overrides.json</code><br><code>deckhouse-module-update-policies.json</code></td>
 </tr>
 <tr>
-<td><code>NodeGroupConfiguration</code></td>
-<td><code>node-group-configuration</code></td>
-</tr>
-<tr>
-<td><code>Node</code></td>
-<td><code>nodes</code></td>
-</tr>
-<tr>
-<td><code>Machine</code></td>
-<td><code>machines</code></td>
-</tr>
-<tr>
-<td><code>Instance</code></td>
-<td><code>instances</code></td>
-</tr>
-<tr>
-<td><code>StaticInstance</code></td>
-<td><code>staticinstances</code></td>
-</tr>
-<tr>
-<td><code>MachineDeployment</code></td>
-<td><code>cloud-machine-deployment</code>, <code>static-machine-deployment</code></td>
-</tr>
-<tr>
-<td><code>ClusterAuthorizationRule</code></td>
-<td><code>cluster-authorization-rules</code></td>
-</tr>
-<tr>
-<td><code>AuthorizationRule</code></td>
-<td><code>authorization-rules</code></td>
-</tr>
-<tr>
-<td><code>ModuleConfig</code></td>
-<td><code>module-configs</code></td>
-</tr>
-<tr>
-<td>Events (all namespaces)</td>
-<td><code>events</code></td>
+<td>Modules in <code>NoResourceReconciliation</code> maintenance mode</td>
+<td><code>deckhouse-maintenance-modules.txt</code></td>
 </tr>
 
 <tr>
-<td rowspan="4"><strong>Modules and states</strong></td>
-<td>List of enabled modules</td>
-<td><code>deckhouse-enabled-modules</code></td>
+<td rowspan="4"><strong>Cluster resources</strong></td>
+<td>Objects returned by <code>kubectl get all</code> in namespaces labeled <code>heritage=deckhouse</code> and in <code>kube-system</code></td>
+<td><code>d8-all.json</code></td>
 </tr>
 <tr>
-<td><code>ModuleSource</code> objects in the cluster</td>
-<td><code>deckhouse-module-sources</code></td>
+<td>Nodes, node groups, and node group configurations</td>
+<td><code>cluster-nodes.json</code><br><code>cluster-node-groups.json</code><br><code>cluster-node-group-configuration.json</code></td>
 </tr>
 <tr>
-<td><code>ModulePullOverride</code> objects in the cluster</td>
-<td><code>deckhouse-module-pull-overrides</code></td>
+<td>Namespaces, events across all namespaces, and CRDs with version schemas removed</td>
+<td><code>cluster-namespace.json</code><br><code>cluster-events.json</code><br><code>cluster-crd.json</code></td>
 </tr>
 <tr>
-<td>Modules in <code>maintenance</code> mode</td>
-<td><code>deckhouse-maintenance-modules</code></td>
+<td>Pods with containers that are not ready in <code>d8-*</code> and <code>kube-system</code> namespaces, excluding completed and evicted pods</td>
+<td><code>cluster-bad-pods.txt</code></td>
 </tr>
 
 <tr>
-<td rowspan="10"><strong>Controller logs and manifests</strong></td>
-<td><code>machine-controller-manager</code> logs</td>
-<td><code>mcm-logs</code></td>
+<td rowspan="6"><strong>Machines and controllers</strong></td>
+<td>Cluster API and Machine Controller Manager Machine objects</td>
+<td><code>instance-manager-capi-machines.json</code><br><code>instance-manager-mcm-cloud-machines.json</code></td>
 </tr>
 <tr>
-<td><code>cloud-controller-manager</code> logs</td>
-<td><code>ccm-logs</code></td>
+<td>Instance and StaticInstance objects</td>
+<td><code>instance-manager-instances.json</code><br><code>instance-manager-staticinstances.json</code></td>
 </tr>
 <tr>
-<td><code>csi-controller</code> logs</td>
-<td><code>csi-controller-logs</code></td>
+<td>MachineDeployment objects for static nodes and, when a cloud provider module is present, for cloud nodes</td>
+<td><code>instance-manager-static-machine-deployment.txt</code><br><code>instance-manager-cloud-machine-deployment.txt</code></td>
 </tr>
 <tr>
-<td><code>cluster-autoscaler</code> logs</td>
-<td><code>cluster-autoscaler-logs</code></td>
+<td>CAPI and CAPS controller logs</td>
+<td><code>instance-manager-capi-controller-manager-logs.txt</code><br><code>instance-manager-caps-controller-manager-logs.txt</code></td>
 </tr>
 <tr>
-<td>Vertical Pod Autoscaler admission controller logs</td>
-<td><code>vpa-admission-controller-logs</code></td>
+<td>Machine Controller Manager pods and logs, and Cluster Autoscaler logs</td>
+<td><code>instance-manager-machine-controller-manager.json</code><br><code>instance-manager-mcm-logs.txt</code><br><code>instance-manager-autoscaler-logs.txt</code></td>
 </tr>
 <tr>
-<td>Vertical Pod Autoscaler recommender logs</td>
-<td><code>vpa-recommender-logs</code></td>
-</tr>
-<tr>
-<td>Vertical Pod Autoscaler updater logs</td>
-<td><code>vpa-updater-logs</code></td>
-</tr>
-<tr>
-<td><code>capi-controller-manager</code> YAML</td>
-<td><code>capi-controller-manager</code></td>
-</tr>
-<tr>
-<td><code>caps-controller-manager</code> YAML</td>
-<td><code>caps-controller-manager</code></td>
-</tr>
-<tr>
-<td><code>machine-controller-manager</code> YAML</td>
-<td><code>machine-controller-manager</code></td>
+<td>CCM, CSI, and CAPO logs for each cloud provider module</td>
+<td><code>d8-{module-name}-ccm-logs.txt</code><br><code>d8-{module-name}-csi-controller-logs.txt</code><br><code>d8-{module-name}-capo-controller-logs.txt</code></td>
 </tr>
 
 <tr>
-<td rowspan="4"><strong>Monitoring and alerts</strong></td>
-<td>Prometheus logs</td>
-<td><code>prometheus-logs</code></td>
+<td rowspan="2"><strong>Control plane</strong></td>
+<td>Control Plane Manager and etcd logs</td>
+<td><code>kube-system-control-plane-manager-logs.txt</code><br><code>kube-system-etcd-logs.txt</code></td>
 </tr>
 <tr>
-<td>Active (firing) Prometheus alerts</td>
-<td><code>alerts</code></td>
-</tr>
-<tr>
-<td>Pods not in <code>Running</code> (excluding <code>Completed</code> and <code>Evicted</code>)</td>
-<td><code>bad-pods</code></td>
-</tr>
-<tr>
-<td>List of Audit Policies</td>
-<td><code>audit-policy</code></td>
+<td>Kubernetes API server, controller manager, scheduler, and DNS logs</td>
+<td><code>kube-system-kube-apiserver-logs.txt</code><br><code>kube-system-kube-controller-manager-logs.txt</code><br><code>kube-system-kube-scheduler-logs.txt</code><br><code>kube-system-kube-dns-logs.txt</code></td>
 </tr>
 
 <tr>
-<td rowspan="7"><strong>Network</strong></td>
-<td>All objects in the <code>d8-istio</code> namespace</td>
-<td><code>d8-istio-resources</code></td>
+<td rowspan="2"><strong>Monitoring and autoscaling</strong></td>
+<td>ClusterAlert and PrometheusRemoteWrite objects, and Prometheus logs</td>
+<td><code>cluster-alerts.json</code><br><code>monitoring-prometheusremotewrites.json</code><br><code>monitoring-prometheus-logs.txt</code></td>
 </tr>
 <tr>
-<td>All <code>istio</code> custom resources</td>
-<td><code>d8-istio-custom-resources</code></td>
-</tr>
-<tr>
-<td>Envoy configuration for <code>istio</code></td>
-<td><code>d8-istio-envoy-config</code></td>
-</tr>
-<tr>
-<td><code>istio</code> logs</td>
-<td><code>d8-istio-system-logs</code></td>
-</tr>
-<tr>
-<td><code>istio</code> ingress gateway logs</td>
-<td><code>d8-istio-ingress-logs</code></td>
-</tr>
-<tr>
-<td><code>istio</code> users logs</td>
-<td><code>d8-istio-users-logs</code></td>
-</tr>
-<tr>
-<td>Cilium connection status (<code>cilium health status</code>)</td>
-<td><code>cilium-health-status</code></td>
+<td>Vertical Pod Autoscaler component logs</td>
+<td><code>kube-system-vpa-admission-controller-logs.txt</code><br><code>kube-system-vpa-recommender-logs.txt</code><br><code>kube-system-vpa-updater-logs.txt</code></td>
 </tr>
 
-<tr><td colspan="3" style="padding:0;"></td></tr>
+<tr>
+<td rowspan="4"><strong>Security and certificates</strong></td>
+<td>ClusterAuthorizationRule and AuthorizationRule objects</td>
+<td><code>security-cluster-authorization-rules.json</code><br><code>security-authorization-rules.json</code></td>
+</tr>
+<tr>
+<td>Mutating and validating admission webhook configurations</td>
+<td><code>other-mutatingwebhookconfigurations.json</code><br><code>other-validatingwebhookconfigurations.json</code></td>
+</tr>
+<tr>
+<td><code>kube-system/audit-policy</code> Secret</td>
+<td><code>kube-system-audit-policy.json</code></td>
+</tr>
+<tr>
+<td>cert-manager logs and <code>Certificate</code> objects when the <code>cert-manager</code> module is present</td>
+<td><code>d8-cert-manager-logs.txt</code><br><code>d8-cert-manager-all-certificate.json</code></td>
+</tr>
+
+<tr>
+<td rowspan="4"><strong>Networking</strong></td>
+<td>When the <code>istio</code> module is present: resources from <code>kubectl get all</code> in <code>d8-istio</code>, Istio and Gateway API objects, and Envoy configuration</td>
+<td><code>d8-istio-resources.json</code><br><code>d8-istio-custom-resources.json</code><br><code>d8-istio-envoy-config.json</code></td>
+</tr>
+<tr>
+<td>When the <code>istio</code> module is present: logs from istiod, the ingress gateway, and one selected pod with <code>istio-proxy</code></td>
+<td><code>d8-istio-system-logs.txt</code><br><code>d8-istio-ingress-logs.txt</code><br><code>d8-istio-users-logs.txt</code></td>
+</tr>
+<tr>
+<td>Cilium health status when the <code>cni-cilium</code> module is present</td>
+<td><code>network-cni-cilium-health-status.txt</code></td>
+</tr>
+<tr>
+<td>IngressNginxController objects</td>
+<td><code>network-ingressnginxcontrollers.json</code></td>
+</tr>
+
+<tr>
+<td rowspan="1"><strong>Storage</strong></td>
+<td><code>storage.deckhouse.io/v1alpha1</code> resources being deleted</td>
+<td><code>other-storage-deckhouse-io-terminating.txt</code></td>
+</tr>
+
+<tr>
+<td rowspan="1"><strong>Virtualization</strong></td>
+<td>DVCR, virt-controller, and virtualization-controller logs when the <code>virtualization</code> module is present</td>
+<td><code>d8-virtualization-dvcr-logs.txt</code><br><code>d8-virtualization-virt-controller-logs.txt</code><br><code>d8-virtualization-controller-logs.txt</code></td>
+</tr>
+
+<tr>
+<td rowspan="1"><strong>Collection report</strong></td>
+<td>Errors, timeouts, and other diagnostics, if reported during collection</td>
+<td><code>archive-diagnostics.txt</code></td>
+</tr>
 </tbody>
 </table>
+
+To collect a separate archive with the pod list and logs from the `d8-virtualization` namespace, run `d8 system collect-debug-info virtualization`.
 
 ## How to debug pod problems with ephemeral containers?
 
