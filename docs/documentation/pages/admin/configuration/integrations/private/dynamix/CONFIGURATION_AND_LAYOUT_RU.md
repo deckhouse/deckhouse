@@ -88,7 +88,7 @@ masterNodeGroup:
 - `nodeNetworkCIDR` — адресное пространство внутренней сети (только для схемы `StandardWithInternalNetwork`).
 
 {% alert level="warning" %}
-Смена `storagePolicy` пересоздаёт узлы с типом `CloudEphemeral`. Какие узлы пересоздаются, описано [в разделе «Смена политики хранения»](storage.html#смена-политики-хранения).
+Изменение [`storagePolicy`](/modules/cloud-provider-dynamix/cluster_configuration.html#dynamixclusterconfiguration-storagepolicy), [`storageEndpoint`](/modules/cloud-provider-dynamix/cluster_configuration.html#dynamixclusterconfiguration-storageendpoint) или [`storagePool`](/modules/cloud-provider-dynamix/cluster_configuration.html#dynamixclusterconfiguration-storagepool) пересоздаёт узлы с типом `CloudEphemeral`. Какие узлы пересоздаются, описано [в разделе «Изменение размещения дисков»](storage.html#изменение-размещения-дисков).
 {% endalert %}
 
 Чтобы изменения параметров вступили в силу, выполните [`dhctl converge`](../../../configuration/#изменение-конфигурации-кластера).

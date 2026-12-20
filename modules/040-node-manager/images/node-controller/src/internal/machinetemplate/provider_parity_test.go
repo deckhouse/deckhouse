@@ -108,6 +108,11 @@ type providerFixture struct {
 // side to compare with.
 const dynamixStoragePolicyIsPostV1 = "storagePolicy is new in Dynamix 4.6 — the v1 template and checksum predate it"
 
+// dynamixPlacementIsPostV1 extends the same reasoning to SEP and pool selection: the v1 template
+// rendered neither field and the v1 checksum hashed neither, so there is no v1 answer to compare
+// the rollout of storageEndpoint and storagePool against.
+const dynamixPlacementIsPostV1 = "SEP and pool selection were not supported by the v1 template or checksum"
+
 func providerFixtures() []providerFixture {
 	return []providerFixture{
 		{
@@ -232,7 +237,9 @@ func providerFixtures() []providerFixture {
 			registrationPath: "../../../../../../../ee/modules/030-cloud-provider-dynamix/templates/registration.yaml",
 			contractPath:     "../../../../../../../ee/modules/030-cloud-provider-dynamix/capi/template.yaml",
 			providerConfig: map[string]any{
-				"storagePolicy": "storage_policy01",
+				"storagePolicy":   "storage_policy01",
+				"storageEndpoint": "SEP_A",
+				"storagePool":     "pool_a",
 			},
 			instanceClass: map[string]any{
 				"imageName":       "ubuntu-24-04",
@@ -241,11 +248,19 @@ func providerFixtures() []providerFixture {
 				"rootDiskSizeGb":  float64(40),
 				"externalNetwork": "extnet",
 				"storagePolicy":   "storage_policy02",
+				"storageEndpoint": "SEP_B",
+				"storagePool":     "pool_b",
 			},
 			postV1Fields: map[string]string{
-				"instanceClass.storagePolicy":               dynamixStoragePolicyIsPostV1,
-				"provider.storagePolicy":                    dynamixStoragePolicyIsPostV1,
-				"rendered.spec.template.spec.storagePolicy": dynamixStoragePolicyIsPostV1,
+				"instanceClass.storagePolicy":                 dynamixStoragePolicyIsPostV1,
+				"provider.storagePolicy":                      dynamixStoragePolicyIsPostV1,
+				"rendered.spec.template.spec.storagePolicy":   dynamixStoragePolicyIsPostV1,
+				"instanceClass.storageEndpoint":               dynamixPlacementIsPostV1,
+				"provider.storageEndpoint":                    dynamixPlacementIsPostV1,
+				"rendered.spec.template.spec.storageEndpoint": dynamixPlacementIsPostV1,
+				"instanceClass.storagePool":                   dynamixPlacementIsPostV1,
+				"provider.storagePool":                        dynamixPlacementIsPostV1,
+				"rendered.spec.template.spec.storagePool":     dynamixPlacementIsPostV1,
 			},
 			manualRolloutIDIgnoredByV1: true,
 		},
@@ -830,6 +845,90 @@ func TestDynamixStoragePolicyRolls(t *testing.T) {
 			"the machine template must follow the effective policy: same object here would mean the "+
 				"cluster-wide value never reached the machine")
 	})
+}
+
+// TestDynamixPlacementInheritance pins how the three placement fields combine. The parity harness
+// cannot ask v1 about SEP and pool: v1 had neither. A NodeGroup whose InstanceClass sets nothing
+// inherits the whole cluster tuple; any placement field in the InstanceClass switches the whole
+// placement to the InstanceClass, so a policy-only override must not silently borrow the cluster
+// SEP or pool — that is a combination neither the user nor the platform was told about.
+func TestDynamixPlacementInheritance(t *testing.T) {
+	fixture := fixtureByName(t, "dynamix")
+	contract := loadContract(t, fixture.contractPath)
+	cluster := map[string]any{"storagePolicy": "cluster-policy", "storageEndpoint": "SEP_A", "storagePool": "pool_a"}
+	for _, tc := range []struct {
+		name            string
+		placement, want map[string]any
+	}{
+		{name: "inherit the entire cluster tuple", want: cluster},
+		{name: "policy override does not inherit SEP or pool", placement: map[string]any{"storagePolicy": "cluster-policy"}, want: map[string]any{"storagePolicy": "cluster-policy"}},
+		{name: "SEP override does not inherit pool", placement: map[string]any{"storagePolicy": "cluster-policy", "storageEndpoint": "SEP_B"}, want: map[string]any{"storagePolicy": "cluster-policy", "storageEndpoint": "SEP_B"}},
+		{name: "override the entire tuple", placement: map[string]any{"storagePolicy": "other", "storageEndpoint": "SEP_B", "storagePool": "pool_b"}, want: map[string]any{"storagePolicy": "other", "storageEndpoint": "SEP_B", "storagePool": "pool_b"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			class := deepCopySpec(t, fixture.instanceClass)
+			for _, key := range []string{"storagePolicy", "storageEndpoint", "storagePool"} {
+				delete(class, key)
+			}
+			for k, v := range tc.placement {
+				class[k] = v
+			}
+			obj, err := Render(contract, RenderContext{
+				InstanceClass: class,
+				Provider:      cluster,
+				Zone:          parityZone,
+				NodeGroupName: parityNodeGroup,
+				Cluster: ClusterFacts{
+					UUID:      parityClusterUUID,
+					PodSubnet: parityPodSubnet,
+				},
+			})
+			require.NoError(t, err)
+			spec, found, err := unstructured.NestedMap(obj, "spec", "template", "spec")
+			require.NoError(t, err)
+			require.True(t, found)
+			placement := make(map[string]any)
+			for _, k := range []string{"storagePolicy", "storageEndpoint", "storagePool"} {
+				if v, ok := spec[k]; ok {
+					placement[k] = v
+				}
+			}
+			assert.Equal(t, tc.want, placement)
+		})
+	}
+}
+
+// TestDynamixPlacementRolloutFields covers what postV1Fields excludes for SEP and pool: the parity
+// loops cannot compare their rollout with v1, so the contract is checked directly — on both axes,
+// and with the "existing snapshot has no such field" case, because a policy-only cluster must not
+// roll on upgrade.
+func TestDynamixPlacementRolloutFields(t *testing.T) {
+	fixture := fixtureByName(t, "dynamix")
+	contract := loadContract(t, fixture.contractPath)
+	for _, axis := range []struct {
+		name   string
+		spec   map[string]any
+		fields []string
+	}{
+		{"instance class", fixture.instanceClass, contract.RolloutFields},
+		{"cluster defaults", fixture.providerConfig, contract.ProviderRolloutFields},
+	} {
+		for _, field := range []string{"storageEndpoint", "storagePool"} {
+			t.Run(axis.name+"/"+field, func(t *testing.T) {
+				after := deepCopySpec(t, axis.spec)
+				after[field] = "new-value"
+				changes, err := Changes(axis.spec, after, axis.fields)
+				require.NoError(t, err)
+				require.Len(t, changes, 1)
+				assert.Equal(t, field, changes[0].Path)
+			})
+		}
+	}
+	// Existing snapshots have no SEP or pool. The extra contract fields don't roll a policy-only cluster.
+	before := map[string]any{"storagePolicy": "policy"}
+	changes, err := Changes(before, deepCopySpec(t, before), contract.ProviderRolloutFields)
+	require.NoError(t, err)
+	assert.Empty(t, changes)
 }
 
 func fixtureByName(t *testing.T, name string) providerFixture {

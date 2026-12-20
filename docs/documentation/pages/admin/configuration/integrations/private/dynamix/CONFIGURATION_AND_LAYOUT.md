@@ -87,7 +87,7 @@ masterNodeGroup:
 - `nodeNetworkCIDR`: Address space of the internal network (only for the `StandardWithInternalNetwork` layout)
 
 {% alert level="warning" %}
-Changing `storagePolicy` recreates nodes of the `CloudEphemeral` type. The nodes that are recreated are listed in the [Changing the storage policy](storage.html#changing-the-storage-policy) section.
+Changing [`storagePolicy`](/modules/cloud-provider-dynamix/cluster_configuration.html#dynamixclusterconfiguration-storagepolicy), [`storageEndpoint`](/modules/cloud-provider-dynamix/cluster_configuration.html#dynamixclusterconfiguration-storageendpoint), or [`storagePool`](/modules/cloud-provider-dynamix/cluster_configuration.html#dynamixclusterconfiguration-storagepool) recreates `CloudEphemeral` nodes. The nodes that are recreated are described in the [Changing disk placement](storage.html#changing-disk-placement) section.
 {% endalert %}
 
 To apply the parameter changes, run [`dhctl converge`](../../../configuration/#modifying-cluster-configuration).
