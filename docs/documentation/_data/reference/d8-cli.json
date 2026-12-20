@@ -1,7 +1,7 @@
 {
   "name": "d8",
   "description": "d8 controls the Deckhouse Kubernetes Platform",
-  "version": "v0.34.16",
+  "version": "v0.34.17",
   "aliases": null,
   "flags": {
     "help": {
@@ -51112,13 +51112,13 @@
       },
       "subcommands": [
         {
-          "name": "collect-debug-info [flags] \u003e deckhouse-debug-$(date +\"%Y_%m_%d\").tar.gz",
+          "name": "collect-debug-info",
           "description": "Collect debug info.",
           "longDescription": "Collect debug info from Deckhouse Kubernetes Platform.\n\n © Flant JSC 2025",
           "aliases": null,
           "flags": {
             "command-timeout": {
-              "description": "Timeout for each individual debug command execution",
+              "description": "Timeout for each cluster lookup and diagnostic command",
               "shorthand": "",
               "global": false
             },
@@ -51143,20 +51143,20 @@
               "global": false
             },
             "request-interval": {
-              "description": "Minimum interval between debug command executions to avoid overloading the cluster (e.g. 200ms, 500ms, 1s). Zero disables rate limiting (default 0s)",
+              "description": "Pause between diagnostic commands (e.g. 200ms, 1s); zero disables the pause",
               "shorthand": "",
               "global": false
             }
           },
           "subcommands": [
             {
-              "name": "virtualization [flags] \u003e deckhouse-debug-virtualization-$(date +\"%Y_%m_%d\").tar.gz",
+              "name": "virtualization",
               "description": "Collect a separate virtualization debug archive.",
               "longDescription": "Collect a separate debug archive with detailed data from the d8-virtualization namespace.",
               "aliases": null,
               "flags": {
                 "command-timeout": {
-                  "description": "Timeout for each individual debug command execution",
+                  "description": "Timeout for each cluster lookup and diagnostic command",
                   "shorthand": "",
                   "global": false
                 },
@@ -51171,7 +51171,7 @@
                   "global": true
                 },
                 "request-interval": {
-                  "description": "Minimum interval between debug command executions to avoid overloading the cluster (e.g. 200ms, 500ms, 1s). Zero disables rate limiting (default 0s)",
+                  "description": "Pause between diagnostic commands (e.g. 200ms, 1s); zero disables the pause",
                   "shorthand": "",
                   "global": false
                 },
