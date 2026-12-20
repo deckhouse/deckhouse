@@ -26,6 +26,26 @@ module Jekyll
       return text.end_with? query
     end
 
+    def file_mode_symbolic(mode, type)
+      unless mode.match?(/\A[0-7]{4}\z/)
+        raise ArgumentError, "Expected a four-digit octal file mode, got #{mode.inspect}"
+      end
+
+      type_prefix = { "directory" => "d", "file" => "-", "symlink" => "l" }.fetch(type)
+      special, *access = mode.chars.map(&:to_i)
+      triplets = %w[--- --x -w- -wx r-- r-x rw- rwx]
+      permissions = access.map { |digit| triplets.fetch(digit) }.join
+
+      # Replace the execute character for setuid, setgid, and sticky bits.
+      [[4, 2, "s"], [2, 5, "s"], [1, 8, "t"]].each do |bit, index, marker|
+        next if (special & bit).zero?
+
+        permissions[index] = permissions[index] == "x" ? marker : marker.upcase
+      end
+
+      type_prefix + permissions
+    end
+
     def camel_to_snake_case(text)
       return text.to_s.gsub(/([A-Z]+)([A-Z][a-z])/,'\1_\2').
                          gsub(/([a-z\d])([A-Z])/,'\1_\2').
