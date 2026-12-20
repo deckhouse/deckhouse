@@ -36,220 +36,205 @@ title: "Модуль deckhouse: FAQ"
 
 ## Как собрать информацию для отладки?
 
-1. Соберите диагностический архив утилитой `d8`, перенаправив вывод (stdout) в файл:
+Запустите команду в терминале с kubeconfig нужного кластера:
 
-   ```shell
-   d8 system collect-debug-info > deckhouse-debug-$(date +"%Y_%m_%d").tar.gz
-   ```
+```shell
+d8 system collect-debug-info
+```
 
-1. Отправьте полученный архив [команде Deckhouse](https://github.com/deckhouse/deckhouse/issues/new/choose) для дальнейшей диагностики.
+Команда сохраняет архив `deckhouse-debug-YYYY_MM_DD-HH-MM.tar.gz` в текущем рабочем каталоге на машине, где запущен `d8`, и выводит путь к файлу. В имени используется местное время.
 
-> Флаг `--exclude` исключает указанные элементы из архива. Пример:
+Архив можно перенаправить из stdout в файл. При ошибке сбора или отмене команды такой файл может остаться пустым или неполным:
 
-  ```shell
-  d8 system collect-debug-info --exclude=queue global-values > deckhouse-debug-$(date +"%Y_%m_%d").tar.gz
-  ```
+```shell
+d8 system collect-debug-info > deckhouse-debug-$(date +"%Y_%m_%d").tar.gz
+d8 system collect-debug-info > /home/admin/deckhouse-debug-$(date +"%Y_%m_%d").tar.gz
+```
 
-> Флаг `--list-exclude` выводит список доступных для исключения элементов. Пример:
+Чтобы посмотреть допустимые ключи исключения, выполните:
 
-  ```shell
-  d8 system collect-debug-info --list-exclude
-  ```
+```shell
+d8 system collect-debug-info --list-exclude
+```
 
-<p>Ниже перечислены сведения, включаемые в архив. Названия в колонке «Файл в архиве» соответствуют элементам верхнего уровня внутри итогового архива <code>tar.gz</code>. Отдельные чувствительные значения (например, <code>kubeRBACProxyCA</code> и <code>registry.dockercfg</code>) исключаются из выборки.</p>
+Передайте нужные ключи в `--exclude` через запятую. Ключи `ccm-logs`, `csi-controller-logs` и `capo-controller-logs` исключают соответствующие логи сразу для всех облачных модулей:
+
+```shell
+d8 system collect-debug-info --exclude ccm-logs,csi-controller-logs
+```
+
+{% alert level="warning" %}
+Архив может содержать незамаскированные логи контейнеров и полный Secret с политикой аудита. В глобальных значениях Deckhouse маскируются поля `kubeRBACProxyCA` и `registry.dockercfg`. Проверьте содержимое архива перед передачей команде Deckhouse через согласованный канал поддержки.
+{% endalert %}
+
+### Что входит в архив
+
+Команда собирает данные через под-лидер Deckhouse. Состав зависит от доступных ресурсов кластера, модулей в состоянии `Ready` и выбранных исключений. Если список модулей получить не удалось, сборщики с фиксированными именами файлов продолжают работу, а сборщики облачных логов с шаблоном `{module-name}` пропускаются.
+
+Если отдельные сборщики завершились с ошибкой или выдали диагностические сообщения, команда сохраняет уже полученные данные. Подробности записываются в `archive-diagnostics.txt`. Имена в таблице соответствуют файлам верхнего уровня внутри архива.
 
 <table>
 <thead>
 <tr>
 <th>Категория</th>
 <th>Собираемые данные</th>
-<th>Файл в архиве</th>
+<th>Файлы в архиве</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td rowspan="6"><strong>Deckhouse</strong></td>
-<td>Состояние очереди Deckhouse</td>
-<td><code>queue</code></td>
+<td rowspan="5"><strong>Deckhouse</strong></td>
+<td>Состояние очереди</td>
+<td><code>deckhouse-queue.txt</code></td>
 </tr>
 <tr>
-<td>Значения Deckhouse (кроме <code>kubeRBACProxyCA</code> и <code>registry.dockercfg</code>)</td>
-<td><code>global-values</code></td>
+<td>Глобальные значения</td>
+<td><code>cluster-global-values.json</code></td>
 </tr>
 <tr>
-<td>Версия текущего пода <code>deckhouse</code></td>
-<td><code>deckhouse-version</code></td>
+<td>Редакция, версия и образ контейнера из Deployment <code>deckhouse</code></td>
+<td><code>deckhouse-version.json</code></td>
 </tr>
 <tr>
-<td>Все объекты <code>DeckhouseRelease</code></td>
-<td><code>deckhouse-releases</code></td>
+<td>Релизы и логи подов Deckhouse</td>
+<td><code>deckhouse-releases.json</code><br><code>deckhouse-logs.json</code></td>
 </tr>
 <tr>
-<td>Логи подов Deckhouse</td>
-<td><code>deckhouse-logs</code></td>
-</tr>
-<tr>
-<td>Манифесты контроллеров и подов из всех пространств имён Deckhouse</td>
-<td><code>d8-all</code></td>
+<td>Метаданные Secret <code>d8-system/cluster-key</code> без аннотации <code>kubectl.kubernetes.io/last-applied-configuration</code> и объекты <code>EffectiveLicense</code></td>
+<td><code>deckhouse-licensing.txt</code></td>
 </tr>
 
 <tr>
-<td rowspan="11"><strong>Объекты кластера</strong></td>
-<td><code>NodeGroup</code></td>
-<td><code>node-groups</code></td>
+<td rowspan="2"><strong>Модули</strong></td>
+<td>Объекты Module, ModuleConfig, ModuleSource, ModulePullOverride и ModuleUpdatePolicy</td>
+<td><code>deckhouse-enabled-modules.json</code><br><code>deckhouse-module-configs.json</code><br><code>deckhouse-module-sources.json</code><br><code>deckhouse-module-pull-overrides.json</code><br><code>deckhouse-module-update-policies.json</code></td>
 </tr>
 <tr>
-<td><code>NodeGroupConfiguration</code></td>
-<td><code>node-group-configuration</code></td>
-</tr>
-<tr>
-<td><code>Node</code></td>
-<td><code>nodes</code></td>
-</tr>
-<tr>
-<td><code>Machine</code></td>
-<td><code>machines</code></td>
-</tr>
-<tr>
-<td><code>Instance</code></td>
-<td><code>instances</code></td>
-</tr>
-<tr>
-<td><code>StaticInstance</code></td>
-<td><code>staticinstances</code></td>
-</tr>
-<tr>
-<td><code>MachineDeployment</code></td>
-<td><code>cloud-machine-deployment</code>, <code>static-machine-deployment</code></td>
-</tr>
-<tr>
-<td><code>ClusterAuthorizationRule</code></td>
-<td><code>cluster-authorization-rules</code></td>
-</tr>
-<tr>
-<td><code>AuthorizationRule</code></td>
-<td><code>authorization-rules</code></td>
-</tr>
-<tr>
-<td><code>ModuleConfig</code></td>
-<td><code>module-configs</code></td>
-</tr>
-<tr>
-<td>События (все пространства имён)</td>
-<td><code>events</code></td>
+<td>Модули в режиме обслуживания <code>NoResourceReconciliation</code></td>
+<td><code>deckhouse-maintenance-modules.txt</code></td>
 </tr>
 
 <tr>
-<td rowspan="4"><strong>Модули и их состояния</strong></td>
-<td>Список включённых модулей</td>
-<td><code>deckhouse-enabled-modules</code></td>
+<td rowspan="4"><strong>Ресурсы кластера</strong></td>
+<td>Объекты, возвращаемые <code>kubectl get all</code> в неймспейсах с меткой <code>heritage=deckhouse</code> и в <code>kube-system</code></td>
+<td><code>d8-all.json</code></td>
 </tr>
 <tr>
-<td>Объекты <code>ModuleSource</code> в кластере</td>
-<td><code>deckhouse-module-sources</code></td>
+<td>Узлы, группы узлов и их конфигурации</td>
+<td><code>cluster-nodes.json</code><br><code>cluster-node-groups.json</code><br><code>cluster-node-group-configuration.json</code></td>
 </tr>
 <tr>
-<td>Объекты <code>ModulePullOverride</code> в кластере</td>
-<td><code>deckhouse-module-pull-overrides</code></td>
+<td>Неймспейсы, события во всех неймспейсах и CRD без схем версий</td>
+<td><code>cluster-namespace.json</code><br><code>cluster-events.json</code><br><code>cluster-crd.json</code></td>
 </tr>
 <tr>
-<td>Модули в режиме <code>maintenance</code></td>
-<td><code>deckhouse-maintenance-modules</code></td>
+<td>Поды с неготовыми контейнерами в неймспейсах <code>d8-*</code> и <code>kube-system</code>, кроме завершённых и вытесненных подов</td>
+<td><code>cluster-bad-pods.txt</code></td>
 </tr>
 
 <tr>
-<td rowspan="10"><strong>Логи и манифесты контроллеров</strong></td>
-<td>Логи <code>machine-controller-manager</code></td>
-<td><code>mcm-logs</code></td>
+<td rowspan="6"><strong>Машины и контроллеры</strong></td>
+<td>Объекты Machine из Cluster API и Machine Controller Manager</td>
+<td><code>instance-manager-capi-machines.json</code><br><code>instance-manager-mcm-cloud-machines.json</code></td>
 </tr>
 <tr>
-<td>Логи <code>cloud-controller-manager</code></td>
-<td><code>ccm-logs</code></td>
+<td>Объекты Instance и StaticInstance</td>
+<td><code>instance-manager-instances.json</code><br><code>instance-manager-staticinstances.json</code></td>
 </tr>
 <tr>
-<td>Логи <code>csi-controller</code></td>
-<td><code>csi-controller-logs</code></td>
+<td>Объекты MachineDeployment для статических узлов и, при наличии облачного модуля, для облачных узлов</td>
+<td><code>instance-manager-static-machine-deployment.txt</code><br><code>instance-manager-cloud-machine-deployment.txt</code></td>
 </tr>
 <tr>
-<td>Логи <code>cluster-autoscaler</code></td>
-<td><code>cluster-autoscaler-logs</code></td>
+<td>Логи контроллеров CAPI и CAPS</td>
+<td><code>instance-manager-capi-controller-manager-logs.txt</code><br><code>instance-manager-caps-controller-manager-logs.txt</code></td>
 </tr>
 <tr>
-<td>Логи VPA admission controller</td>
-<td><code>vpa-admission-controller-logs</code></td>
+<td>Поды и логи Machine Controller Manager, логи Cluster Autoscaler</td>
+<td><code>instance-manager-machine-controller-manager.json</code><br><code>instance-manager-mcm-logs.txt</code><br><code>instance-manager-autoscaler-logs.txt</code></td>
 </tr>
 <tr>
-<td>Логи VPA recommender</td>
-<td><code>vpa-recommender-logs</code></td>
-</tr>
-<tr>
-<td>Логи VPA updater</td>
-<td><code>vpa-updater-logs</code></td>
-</tr>
-<tr>
-<td>YAML <code>capi-controller-manager</code></td>
-<td><code>capi-controller-manager</code></td>
-</tr>
-<tr>
-<td>YAML <code>caps-controller-manager</code></td>
-<td><code>caps-controller-manager</code></td>
-</tr>
-<tr>
-<td>YAML <code>machine-controller-manager</code></td>
-<td><code>machine-controller-manager</code></td>
+<td>Логи CCM, CSI и CAPO для каждого облачного модуля</td>
+<td><code>d8-{module-name}-ccm-logs.txt</code><br><code>d8-{module-name}-csi-controller-logs.txt</code><br><code>d8-{module-name}-capo-controller-logs.txt</code></td>
 </tr>
 
 <tr>
-<td rowspan="4"><strong>Мониторинг и алерты</strong></td>
-<td>Логи Prometheus</td>
-<td><code>prometheus-logs</code></td>
+<td rowspan="2"><strong>Управляющий слой</strong></td>
+<td>Логи Control Plane Manager и etcd</td>
+<td><code>kube-system-control-plane-manager-logs.txt</code><br><code>kube-system-etcd-logs.txt</code></td>
 </tr>
 <tr>
-<td>Активные (горящие) уведомления в Prometheus</td>
-<td><code>alerts</code></td>
-</tr>
-<tr>
-<td>Поды не в состоянии <code>Running</code> (кроме <code>Completed</code> и <code>Evicted</code>)</td>
-<td><code>bad-pods</code></td>
-</tr>
-<tr>
-<td>Список <code>Audit Policy</code></td>
-<td><code>audit-policy</code></td>
+<td>Логи Kubernetes API server, controller manager, scheduler и DNS</td>
+<td><code>kube-system-kube-apiserver-logs.txt</code><br><code>kube-system-kube-controller-manager-logs.txt</code><br><code>kube-system-kube-scheduler-logs.txt</code><br><code>kube-system-kube-dns-logs.txt</code></td>
 </tr>
 
 <tr>
-<td rowspan="7"><strong>Сеть</strong></td>
-<td>Все объекты в пространстве имён <code>d8-istio</code></td>
-<td><code>d8-istio-resources</code></td>
+<td rowspan="2"><strong>Мониторинг и автомасштабирование</strong></td>
+<td>Объекты ClusterAlert и PrometheusRemoteWrite, логи Prometheus</td>
+<td><code>cluster-alerts.json</code><br><code>monitoring-prometheusremotewrites.json</code><br><code>monitoring-prometheus-logs.txt</code></td>
 </tr>
 <tr>
-<td>Все кастомные ресурсы <code>istio</code></td>
-<td><code>d8-istio-custom-resources</code></td>
-</tr>
-<tr>
-<td>Конфигурация Envoy для <code>istio</code></td>
-<td><code>d8-istio-envoy-config</code></td>
-</tr>
-<tr>
-<td>Логи <code>istio</code></td>
-<td><code>d8-istio-system-logs</code></td>
-</tr>
-<tr>
-<td>Логи <code>istio</code> ingress gateway</td>
-<td><code>d8-istio-ingress-logs</code></td>
-</tr>
-<tr>
-<td>Логи <code>istio</code> users</td>
-<td><code>d8-istio-users-logs</code></td>
-</tr>
-<tr>
-<td>Состояние соединения Cilium (<code>cilium health status</code>)</td>
-<td><code>cilium-health-status</code></td>
+<td>Логи компонентов Vertical Pod Autoscaler</td>
+<td><code>kube-system-vpa-admission-controller-logs.txt</code><br><code>kube-system-vpa-recommender-logs.txt</code><br><code>kube-system-vpa-updater-logs.txt</code></td>
 </tr>
 
-<tr><td colspan="3" style="padding:0;"></td></tr>
+<tr>
+<td rowspan="4"><strong>Безопасность и сертификаты</strong></td>
+<td>Объекты <code>ClusterAuthorizationRule</code> и <code>AuthorizationRule</code></td>
+<td><code>security-cluster-authorization-rules.json</code><br><code>security-authorization-rules.json</code></td>
+</tr>
+<tr>
+<td>Конфигурации mutating и validating admission webhooks</td>
+<td><code>other-mutatingwebhookconfigurations.json</code><br><code>other-validatingwebhookconfigurations.json</code></td>
+</tr>
+<tr>
+<td>Secret <code>kube-system/audit-policy</code></td>
+<td><code>kube-system-audit-policy.json</code></td>
+</tr>
+<tr>
+<td>Логи cert-manager и объекты Certificate при наличии модуля <code>cert-manager</code></td>
+<td><code>d8-cert-manager-logs.txt</code><br><code>d8-cert-manager-all-certificate.json</code></td>
+</tr>
+
+<tr>
+<td rowspan="4"><strong>Сеть</strong></td>
+<td>При наличии модуля <code>istio</code>: ресурсы из <code>kubectl get all</code> в <code>d8-istio</code>, объекты Istio и Gateway API, конфигурация Envoy</td>
+<td><code>d8-istio-resources.json</code><br><code>d8-istio-custom-resources.json</code><br><code>d8-istio-envoy-config.json</code></td>
+</tr>
+<tr>
+<td>При наличии модуля <code>istio</code>: логи istiod, ingress gateway и одного выбранного пода с <code>istio-proxy</code></td>
+<td><code>d8-istio-system-logs.txt</code><br><code>d8-istio-ingress-logs.txt</code><br><code>d8-istio-users-logs.txt</code></td>
+</tr>
+<tr>
+<td>Состояние Cilium при наличии модуля <code>cni-cilium</code></td>
+<td><code>network-cni-cilium-health-status.txt</code></td>
+</tr>
+<tr>
+<td>Объекты IngressNginxController</td>
+<td><code>network-ingressnginxcontrollers.json</code></td>
+</tr>
+
+<tr>
+<td rowspan="1"><strong>Хранилище</strong></td>
+<td>Ресурсы <code>storage.deckhouse.io/v1alpha1</code> в процессе удаления</td>
+<td><code>other-storage-deckhouse-io-terminating.txt</code></td>
+</tr>
+
+<tr>
+<td rowspan="1"><strong>Виртуализация</strong></td>
+<td>Логи DVCR, virt-controller и virtualization-controller при наличии модуля <code>virtualization</code></td>
+<td><code>d8-virtualization-dvcr-logs.txt</code><br><code>d8-virtualization-virt-controller-logs.txt</code><br><code>d8-virtualization-controller-logs.txt</code></td>
+</tr>
+
+<tr>
+<td rowspan="1"><strong>Отчёт о сборе</strong></td>
+<td>Ошибки, тайм-ауты и другие диагностические сообщения, если они возникли при сборе</td>
+<td><code>archive-diagnostics.txt</code></td>
+</tr>
 </tbody>
 </table>
+
+Чтобы собрать отдельный архив со списком подов и их логами из неймспейса `d8-virtualization`, выполните `d8 system collect-debug-info virtualization`.
 
 ## Как отлаживать проблемы в подах с помощью ephemeral containers?
 
