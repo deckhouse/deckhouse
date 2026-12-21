@@ -17,18 +17,232 @@ limitations under the License.
 package hooks
 
 import (
+	"encoding/json"
+	"os"
 	"testing"
 
+	"github.com/flant/addon-operator/pkg/module_manager/models/modules"
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
 	"github.com/tidwall/gjson"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic/fake"
+	ktesting "k8s.io/client-go/testing"
+	"k8s.io/utils/ptr"
 
+	"github.com/deckhouse/deckhouse/pkg/metrics-storage/operation"
 	. "github.com/deckhouse/deckhouse/testing/hooks"
 )
 
 var _ = Describe("Modules :: namespace-configurator :: hooks :: handler ::", func() {
 	f := HookExecutionConfigInit(`{"namespaceConfigurator":{}}`, `{}`)
 
+	Context("Saved configuration", func() {
+		It("keeps omitted includeNames inert through Helm validation and rejects an explicit empty list", func() {
+			configSchema, err := os.ReadFile("../openapi/config-values.yaml")
+			Expect(err).NotTo(HaveOccurred())
+			valuesSchema, err := os.ReadFile("../openapi/values.yaml")
+			Expect(err).NotTo(HaveOccurred())
+			storage, err := modules.NewValuesStorage("namespace-configurator", nil, configSchema, valuesSchema)
+			Expect(err).NotTo(HaveOccurred())
+
+			const settings = `{"configurations":[
+				{"labels":{"unexpected":"yes"}},
+				{"includeNames":["^app-"],"excludeNames":["-test$"],"labels":{"team":"platform"}}
+			]}`
+			var raw map[string]any
+			Expect(json.Unmarshal([]byte(settings), &raw)).To(Succeed())
+			config, err := storage.GenerateNewConfigValues(raw, true)
+			Expect(err).NotTo(HaveOccurred())
+			storage.SaveConfigValues(config)
+			saved, err := json.Marshal(storage.GetConfigValues(false))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(saved).To(MatchJSON(settings))
+
+			f.ValuesSet("namespaceConfigurator", storage.GetValues(false))
+			f.KubeStateSet(`
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: app-prod
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: app-test
+`)
+			f.BindingContexts.Set(f.GenerateBeforeHelmContext())
+			f.RunHook()
+			Expect(f).To(ExecuteSuccessfully())
+			prod := f.KubernetesResource("Namespace", "", "app-prod")
+			test := f.KubernetesResource("Namespace", "", "app-test")
+			Expect(prod.Field("metadata.labels.unexpected").Exists()).To(BeFalse())
+			Expect(test.Field("metadata.labels.unexpected").Exists()).To(BeFalse())
+			Expect(prod.Field("metadata.labels.team").String()).To(Equal("platform"))
+			Expect(test.Field("metadata.labels.team").Exists()).To(BeFalse())
+			Expect(storage.GetSchemaStorage().ValidateModuleHelmValues("namespaceConfigurator", storage.GetValues(true))).To(Succeed())
+
+			Expect(json.Unmarshal([]byte(`{"configurations":[{"includeNames":[]}]}`), &raw)).To(Succeed())
+			_, err = storage.GenerateNewConfigValues(raw, true)
+			Expect(err).To(MatchError(ContainSubstring("includeNames")))
+		})
+	})
+
+	Context("Namespace patch rejection", func() {
+		const group = "d8_namespace_configurator_patch_failed"
+		expire := operation.MetricOperation{Action: operation.ActionExpireMetrics, Group: group}
+		failed := operation.MetricOperation{
+			Name:   group,
+			Action: operation.ActionGaugeSet,
+			Group:  group,
+			Value:  ptr.To(1.0),
+			Labels: map[string]string{"target_namespace": "blocked"},
+		}
+		var rejection error
+		var attempts int
+		BeforeEach(func() {
+			f.ValuesSetFromYaml("namespaceConfigurator", []byte(`
+configurations:
+- includeNames: ["^blocked$"]
+  labels: {team: platform}
+- includeNames: ["^neighbor$"]
+  labels: {team: platform}
+`))
+			f.KubeStateSet(`
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: blocked
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: neighbor
+`)
+			attempts = 0
+			rejection = apierrors.NewBadRequest(`admission webhook "validation.gatekeeper.sh" denied the request: label restricted`)
+			f.KubeClient().Dynamic().(*fake.FakeDynamicClient).PrependReactor("patch", "namespaces", func(action ktesting.Action) (bool, runtime.Object, error) {
+				if action.(ktesting.PatchAction).GetName() == "blocked" {
+					attempts++
+					if rejection != nil {
+						return true, nil, rejection
+					}
+				}
+				return false, nil, nil
+			})
+			f.BindingContexts.Set(f.GenerateBeforeHelmContext())
+		})
+		It("continues after a denial and retries without a namespace event", func() {
+			f.RunHook()
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.KubernetesResource("Namespace", "", "blocked").Field("metadata.labels.team").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("Namespace", "", "neighbor").Field("metadata.labels.team").String()).To(Equal("platform"))
+			Expect(string(f.LoggerOutput.Contents())).To(ContainSubstring("label restricted"))
+			Expect(f.MetricsCollector.CollectedMetrics()).To(Equal([]operation.MetricOperation{expire, failed}))
+			f.BindingContexts.Set(f.GenerateScheduleContext("*/5 * * * *"))
+			f.RunHook()
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(attempts).To(Equal(2))
+			Expect(f.MetricsCollector.CollectedMetrics()).To(Equal([]operation.MetricOperation{expire, failed}))
+			rejection = nil
+			f.BindingContexts.Set(f.GenerateScheduleContext("*/5 * * * *"))
+			f.RunHook()
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(attempts).To(Equal(3))
+			Expect(f.KubernetesResource("Namespace", "", "blocked").Field("metadata.labels.team").String()).To(Equal("platform"))
+			Expect(f.MetricsCollector.CollectedMetrics()).To(Equal([]operation.MetricOperation{expire}))
+		})
+		It("clears the failure when the rule no longer matches", func() {
+			f.RunHook()
+			Expect(f.MetricsCollector.CollectedMetrics()).To(Equal([]operation.MetricOperation{expire, failed}))
+			f.ValuesSet("namespaceConfigurator.configurations.0.excludeNames", []string{"^blocked$"})
+			f.BindingContexts.Set(f.GenerateBeforeHelmContext())
+			f.RunHook()
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(attempts).To(Equal(1))
+			Expect(f.MetricsCollector.CollectedMetrics()).To(Equal([]operation.MetricOperation{expire}))
+		})
+		It("clears the failure after the last namespace disappears", func() {
+			f.RunHook()
+			Expect(f.MetricsCollector.CollectedMetrics()).To(Equal([]operation.MetricOperation{expire, failed}))
+			f.KubeStateSet("")
+			f.BindingContexts.Set(f.GenerateBeforeHelmContext())
+			f.RunHook()
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(attempts).To(Equal(1))
+			Expect(f.MetricsCollector.CollectedMetrics()).To(Equal([]operation.MetricOperation{expire}))
+		})
+		It("ignores a namespace deleted between snapshot and patch", func() {
+			rejection = apierrors.NewNotFound(schema.GroupResource{Resource: "namespaces"}, "blocked")
+			f.RunHook()
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.MetricsCollector.CollectedMetrics()).To(Equal([]operation.MetricOperation{expire}))
+		})
+		It("reports a single failure when multiple rules are rejected", func() {
+			rejection = apierrors.NewInvalid(schema.GroupKind{Kind: "Namespace"}, "blocked", nil)
+			f.ValuesSet("namespaceConfigurator.configurations.1.includeNames", []string{"^blocked$"})
+			f.RunHook()
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(attempts).To(Equal(2))
+			Expect(f.MetricsCollector.CollectedMetrics()).To(Equal([]operation.MetricOperation{expire, failed}))
+		})
+		It("validates every rule before the first write", func() {
+			f.ValuesSet("namespaceConfigurator.configurations.1.includeNames", []string{"["})
+			f.RunHook()
+			Expect(f.GoHookError).To(HaveOccurred())
+			Expect(attempts).To(BeZero())
+		})
+		It("does not treat a missing API endpoint as a deleted namespace", func() {
+			rejection = apierrors.NewNotFound(schema.GroupResource{Resource: "namespaces"}, "")
+			f.RunHook()
+			Expect(apierrors.IsNotFound(f.GoHookError)).To(BeTrue())
+		})
+		It("does not send patches on a schedule when the snapshot matches", func() {
+			rejection = nil
+			f.RunHook()
+			Expect(f).To(ExecuteSuccessfully())
+			f.KubeStateSet(f.KubernetesResource("Namespace", "", "blocked").ToYaml() + "\n---\n" + f.KubernetesResource("Namespace", "", "neighbor").ToYaml())
+			client := f.KubeClient().Dynamic().(*fake.FakeDynamicClient)
+			client.ClearActions()
+			f.BindingContexts.Set(f.GenerateScheduleContext("*/5 * * * *"))
+			f.RunHook()
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(client.Actions()).To(BeEmpty())
+			Expect(f.MetricsCollector.CollectedMetrics()).To(Equal([]operation.MetricOperation{expire}))
+		})
+		It("returns an unscoped HTTP 422 error", func() {
+			rejection = &apierrors.StatusError{ErrStatus: metav1.Status{Code: 422, Message: "invalid request"}}
+			f.RunHook()
+			Expect(f.GoHookError).To(MatchError(ContainSubstring("invalid request")))
+		})
+		It("returns a validation error for a different object", func() {
+			rejection = apierrors.NewInvalid(schema.GroupKind{Kind: "Namespace"}, "different", nil)
+			f.RunHook()
+			Expect(apierrors.IsInvalid(f.GoHookError)).To(BeTrue())
+		})
+		It("isolates an explicit webhook denial with a Forbidden status", func() {
+			rejection = &apierrors.StatusError{ErrStatus: metav1.Status{
+				Code: 403, Reason: metav1.StatusReasonForbidden,
+				Message: `admission webhook "validation.gatekeeper.sh" denied the request: label restricted`,
+			}}
+			f.RunHook()
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.MetricsCollector.CollectedMetrics()).To(Equal([]operation.MetricOperation{expire, failed}))
+		})
+		It("returns API server failures", func() {
+			rejection = apierrors.NewServiceUnavailable("unavailable")
+			f.RunHook()
+			Expect(apierrors.IsServiceUnavailable(f.GoHookError)).To(BeTrue())
+		})
+		It("returns authorization failures", func() {
+			rejection = &apierrors.StatusError{ErrStatus: metav1.Status{Reason: metav1.StatusReasonForbidden, Code: 403, Message: "cannot patch resource namespaces"}}
+			f.RunHook()
+			Expect(f.GoHookError).To(MatchError(ContainSubstring("cannot patch resource namespaces")))
+		})
+	})
 	Context("Empty config", func() {
 		BeforeEach(func() {
 			f.KubeStateSet(`
@@ -380,17 +594,19 @@ metadata:
 			runBeforeHelm()
 			expectMetadata("new")
 
+			client := f.KubeClient().Dynamic().(*fake.FakeDynamicClient)
+			client.ClearActions()
 			// Sync the snapshot with the hook's own patch before checking for redundant writes.
 			f.KubeStateSet(f.KubernetesResource("Namespace", "", "tenant").ToYaml())
 			runBeforeHelm()
-			Expect(f.PatchCollector.Operations()).To(BeEmpty())
+			Expect(client.Actions()).NotTo(ContainElement(HaveField("Verb", "patch")))
 
 			f.ValuesSet("global.enabledModules", []string{"namespace-configurator", "multitenancy-manager"})
 			f.ValuesSet("namespaceConfigurator.configurations.0.labels.team", "changed")
 			f.ValuesSet("namespaceConfigurator.configurations.0.annotations.owner", "changed")
 			runBeforeHelm()
 			expectMetadata("new")
-			Expect(f.PatchCollector.Operations()).To(BeEmpty())
+			Expect(client.Actions()).NotTo(ContainElement(HaveField("Verb", "patch")))
 		})
 
 		It("respects name filters while multitenancy-manager is disabled", func() {

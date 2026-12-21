@@ -1,0 +1,24 @@
+- name: d8.namespace-configurator
+  rules:
+  - alert: D8NamespaceConfiguratorPatchFailed
+    expr: max by (target_namespace) (d8_namespace_configurator_patch_failed) == 1
+    for: 10m
+    labels:
+      severity_level: "5"
+      tier: cluster
+      d8_module: namespace-configurator
+      d8_component: namespace-configurator
+    annotations:
+      plk_protocol_version: "1"
+      plk_markup_format: "markdown"
+      plk_create_group_if_not_exists__d8_namespace_configurator_patch_failed: "D8NamespaceConfiguratorPatchFailedGroup,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
+      plk_grouped_by__d8_namespace_configurator_patch_failed: "D8NamespaceConfiguratorPatchFailedGroup,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
+      summary: Cannot update labels or annotations on namespace {{ $labels.target_namespace }}.
+      description: |-
+        An admission webhook denied the update to namespace `{{ $labels.target_namespace }}`, or the Kubernetes API server reported a validation error for that namespace. The module continues processing other namespaces.
+
+        Search the logs of the `deckhouse` container in the `d8-system` namespace for `Namespace patch rejected` and `{{ $labels.target_namespace }}`. Check the reason for the rejection.
+
+        In the `namespace-configurator` ModuleConfig, check the `includeNames` and `excludeNames` patterns in `spec.settings.configurations` to find the rules that apply to this namespace. Use the error message to identify and correct the affected label or annotation.
+
+        The module retries pending updates every five minutes. The alert clears when no updates for this namespace remain rejected.

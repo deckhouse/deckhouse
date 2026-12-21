@@ -36,8 +36,12 @@ properties:
           x-examples:
           - ["prod-.*", "infra-.*"]
           description: |
-            A list of namespace patterns to include.
-          default: []
+            Regular expressions that select namespaces by name.
+
+            If a saved rule omits `includeNames`, the module uses a pattern that matches only an empty string.
+            Namespace names cannot be empty, so the rule selects no namespaces.
+            To select namespaces, specify at least one pattern. An empty list is invalid.
+          default: ["^$"]
         excludeNames:
           type: array
           items:

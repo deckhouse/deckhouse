@@ -18,24 +18,39 @@ package hooks
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/flant/addon-operator/pkg/module_manager/go_hook"
+	"github.com/flant/addon-operator/pkg/module_manager/go_hook/metrics"
 	"github.com/flant/addon-operator/sdk"
+	shelloperator "github.com/flant/shell-operator/pkg"
 	"github.com/tidwall/gjson"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 
 	sdkobjectpatch "github.com/deckhouse/module-sdk/pkg/object-patch"
+
+	"github.com/deckhouse/deckhouse/go_lib/dependency"
 )
 
-const multitenancyManager = "multitenancy-manager"
+const (
+	multitenancyManager = "multitenancy-manager"
+	patchFailedMetric   = "d8_namespace_configurator_patch_failed"
+)
 
 var _ = sdk.RegisterFunc(&go_hook.HookConfig{
-	Queue:        "/modules/namespace-configurator/namespaces_discovery",
+	Queue: "/modules/namespace-configurator/namespaces_discovery",
+	// A policy change may unblock a patch without generating a Namespace event.
+	Schedule:     []go_hook.ScheduleConfig{{Name: "retry", Crontab: "*/5 * * * *"}},
 	OnBeforeHelm: &go_hook.OrderedConfig{Order: 10},
 	Kubernetes: []go_hook.KubernetesConfig{
 		{
@@ -56,7 +71,7 @@ var _ = sdk.RegisterFunc(&go_hook.HookConfig{
 			FilterFunc: applyNamespaceFilter,
 		},
 	},
-}, handleNamespaceConfiguration)
+}, dependency.WithExternalDependencies(handleNamespaceConfiguration))
 
 type Namespace struct {
 	Name        string            `json:"name"`
@@ -72,7 +87,7 @@ func applyNamespaceFilter(obj *unstructured.Unstructured) (go_hook.FilterResult,
 	}, nil
 }
 
-func handleNamespaceConfiguration(_ context.Context, input *go_hook.HookInput) error {
+func handleNamespaceConfiguration(ctx context.Context, input *go_hook.HookInput, dc dependency.Container) error {
 	namespaces, err := sdkobjectpatch.UnmarshalToStruct[Namespace](input.Snapshots, "namespaces")
 	if err != nil {
 		return fmt.Errorf("failed to unmarshal namespaces snapshot: %w", err)
@@ -82,6 +97,7 @@ func handleNamespaceConfiguration(_ context.Context, input *go_hook.HookInput) e
 			return ns.Labels["heritage"] == multitenancyManager
 		})
 	}
+	input.MetricsCollector.Expire(patchFailedMetric)
 	if len(namespaces) == 0 {
 		input.Logger.Debug("Namespaces not found. Skip")
 		return nil
@@ -89,17 +105,83 @@ func handleNamespaceConfiguration(_ context.Context, input *go_hook.HookInput) e
 
 	configurations := input.Values.Get("namespaceConfigurator.configurations").Array()
 
-	for _, configuration := range configurations {
-		var configItem namespaceConfigurationItem
-
-		err = configItem.Load(configuration)
-		if err != nil {
-			return err
+	// Validate all patterns before the first write.
+	items := make([]namespaceConfigurationItem, len(configurations))
+	for i, configuration := range configurations {
+		if err := items[i].Load(configuration); err != nil {
+			return fmt.Errorf("load configuration %d: %w", i, err)
 		}
-		configItem.Apply(input, namespaces)
+	}
+	if len(items) == 0 {
+		return nil
 	}
 
+	client, err := dc.GetK8sClient()
+	if err != nil {
+		return fmt.Errorf("get Kubernetes client: %w", err)
+	}
+	// PatchCollector reports errors only after the hook returns. Inspect each
+	// response here so an admission denial cannot block BeforeHelm.
+	resource := client.Dynamic().Resource(schema.GroupVersionResource{Version: "v1", Resource: "namespaces"})
+	failed := make(map[string]bool)
+	for i := range items {
+		for _, ns := range namespaces {
+			patch := makePatch(input, ns, &items[i])
+			if patch == nil {
+				continue
+			}
+			data, err := json.Marshal(patch)
+			if err != nil {
+				return fmt.Errorf("encode patch for namespace %q: %w", ns.Name, err)
+			}
+			_, err = resource.Patch(ctx, ns.Name, types.MergePatchType, data, shelloperator.DefaultPatchOptions())
+			if err == nil {
+				continue
+			}
+			if isMissingNamespace(err, ns.Name) {
+				delete(failed, ns.Name)
+				continue
+			}
+			if !isNamespaceRejection(err, ns.Name) {
+				return fmt.Errorf("patch namespace %q: %w", ns.Name, err)
+			}
+			input.Logger.Warn("Namespace patch rejected", slog.String("namespace", ns.Name), slog.Int("configuration", i), slog.Any("error", err))
+			failed[ns.Name] = true
+		}
+	}
+	for name := range failed {
+		input.MetricsCollector.Set(patchFailedMetric, 1, map[string]string{"target_namespace": name}, metrics.WithGroup(patchFailedMetric))
+	}
 	return nil
+}
+
+// Ignore only the disappearance of the target, not an unavailable API endpoint.
+func isMissingNamespace(err error, name string) bool {
+	status, ok := errors.AsType[*apierrors.StatusError](err)
+	if !ok || !apierrors.IsNotFound(err) {
+		return false
+	}
+	details := status.ErrStatus.Details
+	return details != nil && details.Kind == "namespaces" && details.Name == name
+}
+
+// Webhooks can return different status reasons. A bare Forbidden may be
+// missing RBAC permissions and must still fail the hook.
+func isNamespaceRejection(err error, name string) bool {
+	status, ok := errors.AsType[*apierrors.StatusError](err)
+	if !ok {
+		return false
+	}
+	response := status.Status()
+	if response.Code < 400 || response.Code >= 500 {
+		return false
+	}
+	// IsInvalid alone also accepts an unscoped HTTP 422 response.
+	if details := response.Details; details != nil && apierrors.IsInvalid(err) &&
+		details.Group == "" && details.Kind == "Namespace" && details.Name == name {
+		return true
+	}
+	return strings.HasPrefix(response.Message, `admission webhook "`) && strings.Contains(response.Message, `" denied the request`)
 }
 
 func multitenancyManagerDisabled(enabledModules gjson.Result) bool {
@@ -163,17 +245,6 @@ func (configItem *namespaceConfigurationItem) Load(result gjson.Result) error {
 		configItem.ExcludePatterns[i] = pattern
 	}
 	return nil
-}
-
-func (configItem *namespaceConfigurationItem) Apply(input *go_hook.HookInput, namespaces []Namespace) {
-	for _, ns := range namespaces {
-		input.Logger.Debug("Processing namespace", slog.String("namespace", ns.Name))
-
-		mergePatch := makePatch(input, ns, configItem)
-		if mergePatch != nil {
-			input.PatchCollector.PatchWithMerge(mergePatch, "v1", "Namespace", "", ns.Name)
-		}
-	}
 }
 
 func makePatch(input *go_hook.HookInput, ns Namespace, configItem *namespaceConfigurationItem) interface{} {
