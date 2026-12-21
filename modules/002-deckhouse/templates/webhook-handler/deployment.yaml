@@ -116,6 +116,15 @@ spec:
           - containerPort: 9115
             name: metrics
             protocol: TCP
+        # The manager starts serving /healthz only after shell-operator loads the hook configurations.
+        startupProbe:
+          httpGet:
+            port: 8081
+            path: /healthz
+            scheme: HTTP
+          periodSeconds: 5
+          timeoutSeconds: 5
+          failureThreshold: 24
         livenessProbe:
           httpGet:
             port: 8081

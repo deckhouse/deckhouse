@@ -63,6 +63,14 @@ var _ = Describe("Module :: deckhouse :: webhook-handler ::", func() {
 		return deployment().Field(`spec.template.spec.containers.#(name=="handler").env.#(name=="` + name + `")`)
 	}
 
+	It("gives shell-operator 120 seconds to load hook configurations before liveness checks begin", func() {
+		render()
+
+		probe := handler().Get("startupProbe")
+		Expect(probe.Get("httpGet").String()).To(MatchJSON(`{"port":8081,"path":"/healthz","scheme":"HTTP"}`))
+		Expect(probe.Get("periodSeconds").Int() * probe.Get("failureThreshold").Int()).To(Equal(int64(120)))
+	})
+
 	Context("in a bootstrapped cluster", func() {
 		BeforeEach(func() {
 			f.ValuesSet("global.clusterIsBootstrapped", true)
