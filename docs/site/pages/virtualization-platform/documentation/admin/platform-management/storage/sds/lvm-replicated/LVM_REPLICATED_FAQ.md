@@ -331,11 +331,11 @@ This is expected behavior. The `sds-replicated-volume` module does not handle de
 
 ## Restrictions on changing ReplicatedStorageClass spec
 
-Only the `isDefault` field can be modified. All other parameters are immutable — this is expected behavior.
+Most `spec` fields are immutable. The API accepts a change to `spec.replication`, but the controller puts the ReplicatedStorageClass in `InvalidConfiguration` and leaves its StorageClass unchanged. Revert the change or recreate the resource to apply the new configuration.
 
 ## Deleting a child StorageClass when deleting a ReplicatedStorageClass
 
-If the StorageClass is in the `Created` status, it can be deleted. For other statuses you must restore the resource or delete the StorageClass manually.
+Before deleting a ReplicatedStorageClass, make sure no PersistentVolume or unbound PersistentVolumeClaim references its StorageClass. If the ReplicatedStorageClass is in `InvalidConfiguration`, the LINSTOR controller leaves the StorageClass unchanged; restore the ReplicatedStorageClass to a working configuration before deleting it.
 
 ## Errors when creating a Storage Pool or StorageClass
 
@@ -576,14 +576,14 @@ User data is not affected because the migration moves to a new namespace and add
      name: sds-replicated-volume
    spec:
      enabled: true
-     version: 1
+     version: 2
    EOF
    ```
 
 1. Wait until `sds-replicated-volume` reaches `Ready`:
 
    ```shell
-   d8 k get moduleconfig sds-replicated-volume
+   d8 k get module sds-replicated-volume -w
    ```
 
 1. Check the `sds-replicated-volume` settings:
@@ -633,7 +633,7 @@ Additional parameters:
 
 ### Migrating to ReplicatedStoragePool
 
-The [ReplicatedStoragePool](/modules/sds-replicated-volume/stable/cr.html#replicatedstoragepool) resource allows you to create Storage Pools in the backend. It is recommended to create this resource even for existing Storage Pools and reference existing [LVMVolumeGroup](/modules/sds-node-configurator/stable/cr.html#lvmvolumegroup). The controller will detect that the Storage Pools already exist and leave them unchanged, showing `Created` in `status.phase`.
+The [ReplicatedStoragePool](/modules/sds-replicated-volume/stable/cr.html#replicatedstoragepool) resource allows you to create Storage Pools in the backend. It is recommended to create this resource even for existing Storage Pools and reference existing [LVMVolumeGroup](/modules/sds-node-configurator/stable/cr.html#lvmvolumegroup). The controller will detect that the Storage Pools already exist and leave them unchanged, showing `Ready` in `status.phase`.
 
 ## Migration from the sds-drbd module to sds-replicated-volume
 
@@ -678,14 +678,14 @@ The migration will not affect user data, as it is performed in a new namespace a
      name: sds-replicated-volume
    spec:
      enabled: true
-     version: 1
+     version: 2
    EOF
    ```
 
 1. Wait until `sds-replicated-volume` reaches `Ready`:
 
    ```shell
-   d8 k get moduleconfig sds-replicated-volume
+   d8 k get module sds-replicated-volume -w
    ```
 
 1. Check the `sds-replicated-volume` settings:
