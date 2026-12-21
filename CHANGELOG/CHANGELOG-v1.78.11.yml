@@ -1,0 +1,150 @@
+cloud-provider-aws:
+  fixes:
+    - summary: >-
+        Preserve provider-managed VolumeSnapshotClasses when disabling snapshot-controller after migrating
+        to storage-foundation.
+cloud-provider-azure:
+  fixes:
+    - summary: >-
+        Preserve provider-managed VolumeSnapshotClasses when disabling snapshot-controller after migrating
+        to storage-foundation.
+    - summary: Prevent Terraform drift for the Azure VM platform update setting
+cloud-provider-dynamix:
+  features:
+    - summary: Support selecting a storage endpoint and pool for Dynamix node disks and persistent volumes.
+  fixed_vulnerabilities:
+    capdControllerManager:
+      - CVE-2026-128085
+      - CVE-2026-78661
+      - CVE-2026-97044
+      - CVE-2026-97045
+      - CVE-2026-97047
+    dynamixCsiDriver:
+      - CVE-2026-78661
+      - CVE-2026-97044
+      - CVE-2026-97045
+      - CVE-2026-97047
+cloud-provider-gcp:
+  fixes:
+    - summary: >-
+        Preserve provider-managed VolumeSnapshotClasses when disabling snapshot-controller after migrating
+        to storage-foundation.
+cloud-provider-openstack:
+  fixes:
+    - summary: >-
+        Preserve provider-managed VolumeSnapshotClasses when disabling snapshot-controller after migrating
+        to storage-foundation.
+cloud-provider-vcd:
+  fixes:
+    - summary: Stop detaching CSI disks from VCD master VMs during converge
+cloud-provider-vsphere:
+  fixes:
+    - summary: >-
+        Preserve provider-managed VolumeSnapshotClasses when disabling snapshot-controller after migrating
+        to storage-foundation.
+cni-cilium:
+  features:
+    - summary: >-
+        Added an alert and an upgrade check for policies that use Kafka or proxylib L7 rules removed in
+        Cilium 1.20.
+  fixes:
+    - summary: >-
+        Fixed kernel version parsing for distribution suffixes. Upgrades requiring Linux 5.10 or later
+        now wait for complete kernel version information from Linux nodes.
+deckhouse:
+  fixes:
+    - summary: >-
+        The d8 CLI, Deckhouse controller and webhook handler use patched compression, YAML and networking
+        dependencies.
+      impact: Deckhouse and webhook-handler pods restart during the upgrade.
+  fixed_vulnerabilities:
+    webhookHandler:
+      - CVE-2026-116591
+      - CVE-2026-85280
+      - CVE-2026-97048
+      - CVE-2026-97049
+      - CVE-2026-97053
+deckhouse-controller:
+  fixes:
+    - summary: The DeckhouseReleaseIsBlocked alert now resolves when the affected release is suspended.
+    - summary: >-
+        Fixed an issue where an earlier release incompatible with the running Deckhouse version blocked
+        the first installation of an external module.
+    - summary: >-
+        Reduced registry traffic during module scans and Deckhouse release checks by reusing metadata
+        for unchanged release channels.
+dhctl:
+  fixes:
+    - summary: >-
+        Fixed an issue where resuming a multi-master cloud installation could run first-node setup on
+        the wrong control-plane node.
+    - summary: >-
+        Retry requests when Kubernetes admission is temporarily unavailable so dhctl can save infrastructure
+        state after the API recovers.
+docs:
+  features:
+    - summary: Added the Deckhouse Commander Terraform provider reference to the documentation.
+  fixes:
+    - summary: >-
+        Fix the Kubernetes patch versions in the 1.78 release notes to the actual ones shipped in patch
+        releases (1.35.12, 1.36.8, 1.37.4).
+istio:
+  fixes:
+    - summary: >-
+        Restore upstream sidecar injector defaults (HTTP probe rewriting under STRICT mTLS, default istio-proxy
+        resources, and istio-config-analyzer compatibility) for operator-free Istio revisions (v1x27,
+        v1x29).
+multitenancy-manager:
+  fixes:
+    - summary: >-
+        When you disable `multitenancy-manager`, Deckhouse now attempts to remove the `heritage=multitenancy-manager`
+        label from namespaces. If cleanup is interrupted or an update is rejected, check which namespaces
+        still have the label and remove it manually.
+    - summary: >-
+        Prevented the controller from reapplying a template during an update after a project stopped using
+        it.
+      impact: >-
+        Before upgrading, check Projects for the `projects.deckhouse.io/released-from-template` annotation.
+        Remove it only if you have confirmed it was added by mistake. After the upgrade, regular users
+        cannot remove it. If its origin is unclear, leave it in place and contact support.
+    - summary: >-
+        Prevented a recreated project from receiving individual resource grants from the previous project
+        with the same name.
+deckhouse-tools:
+  fixed_vulnerabilities:
+    web:
+      - CVE-2026-116591
+      - CVE-2026-85280
+      - CVE-2026-97044
+      - CVE-2026-97047
+descheduler:
+  fixed_vulnerabilities:
+    descheduler:
+      - CVE-2026-97048
+      - CVE-2026-97049
+      - CVE-2026-97050
+      - CVE-2026-97053
+registrypackages:
+  fixed_vulnerabilities:
+    d8:
+      - CVE-2026-116591
+      - CVE-2026-85280
+      - CVE-2026-97044
+      - CVE-2026-97047
+vertical-pod-autoscaler:
+  fixed_vulnerabilities:
+    admissionController:
+      - CVE-2026-97048
+      - CVE-2026-97049
+      - CVE-2026-97050
+      - CVE-2026-97053
+    recommender:
+      - CVE-2026-97048
+      - CVE-2026-97049
+      - CVE-2026-97050
+      - CVE-2026-97053
+    updater:
+      - CVE-2026-97048
+      - CVE-2026-97049
+      - CVE-2026-97050
+      - CVE-2026-97053
