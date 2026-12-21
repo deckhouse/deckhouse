@@ -331,11 +331,11 @@ dmesg | grep 'Remote failed to finish a request within'
 
 ## Ограничения на изменение spec ReplicatedStorageClass
 
-Изменению подлежит только поле `isDefault`. Остальные параметры ресурса являются неизменяемыми — такое поведение является ожидаемым.
+Большинство полей `spec` неизменяемы. API принимает изменение `spec.replication`, но контроллер переводит ReplicatedStorageClass в состояние `InvalidConfiguration` и оставляет его StorageClass без изменений. Отмените изменение или пересоздайте ресурс, чтобы применить новую конфигурацию.
 
 ## Удаление дочернего StorageClass при удалении ReplicatedStorageClass
 
-Если StorageClass находится в статусе `Created`, его можно удалить. При наличии иных статусов потребуется восстановление ресурса или ручное удаление StorageClass.
+Перед удалением ReplicatedStorageClass убедитесь, что на его StorageClass не ссылаются PersistentVolume или несвязанные PersistentVolumeClaim. Если ReplicatedStorageClass находится в состоянии `InvalidConfiguration`, контроллер LINSTOR оставляет StorageClass без изменений. Восстановите рабочую конфигурацию ReplicatedStorageClass перед его удалением.
 
 ## Ошибки при создании Storage Pool или StorageClass
 
@@ -575,14 +575,14 @@ linstor-20240425074718-backup-completed      Opaque                           0 
      name: sds-replicated-volume
    spec:
      enabled: true
-     version: 1
+     version: 2
    EOF
    ```
 
 1. Дождитесь, когда модуль `sds-replicated-volume` перейдет в состояние `Ready`:
 
    ```shell
-   d8 k get moduleconfig sds-replicated-volume
+   d8 k get module sds-replicated-volume -w
    ```
 
 1. Проверьте настройки модуля `sds-replicated-volume`:
@@ -632,7 +632,7 @@ StorageClass в данном модуле управляются через ре
 
 ### Миграция на ReplicatedStoragePool
 
-Ресурс [ReplicatedStoragePool](/modules/sds-replicated-volume/stable/cr.html#replicatedstoragepool) предназначен для создания `Storage Pool` в бэкенде модуля. Рекомендуется создать этот ресурс даже для уже существующих `Storage Pool` и указать в этом ресурсе существующие [LVMVolumeGroup](/modules/sds-node-configurator/stable/cr.html#lvmvolumegroup). В этом случае контроллер увидит, что соответствующие `Storage Pool` созданы, и оставит их без изменений, а в поле `status.phase` созданного ресурса будет отображено значение `Created`.
+Ресурс [ReplicatedStoragePool](/modules/sds-replicated-volume/stable/cr.html#replicatedstoragepool) предназначен для создания `Storage Pool` в бэкенде модуля. Рекомендуется создать этот ресурс даже для уже существующих `Storage Pool` и указать в этом ресурсе существующие [LVMVolumeGroup](/modules/sds-node-configurator/stable/cr.html#lvmvolumegroup). В этом случае контроллер увидит, что соответствующие `Storage Pool` созданы, и оставит их без изменений, а в поле `status.phase` созданного ресурса будет отображено значение `Ready`.
 
 ## Миграция с модуля sds-drbd на sds-replicated-volume
 
@@ -677,14 +677,14 @@ StorageClass в данном модуле управляются через ре
      name: sds-replicated-volume
    spec:
      enabled: true
-     version: 1
+     version: 2
    EOF
    ```
 
 1. Дождитесь, когда модуль `sds-replicated-volume` перейдет в состояние `Ready`:
 
    ```shell
-   d8 k get moduleconfig sds-replicated-volume
+   d8 k get module sds-replicated-volume -w
    ```
 
 1. Проверьте настройки модуля `sds-replicated-volume`:

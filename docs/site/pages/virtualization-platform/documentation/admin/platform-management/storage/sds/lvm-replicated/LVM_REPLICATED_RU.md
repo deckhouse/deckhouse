@@ -54,11 +54,11 @@ metadata:
   name: sds-replicated-volume
 spec:
   enabled: true
-  version: 1
+  version: 2
 EOF
 ```
 
-Это установит модуль ядра DRBD на всех узлах кластера, зарегистрирует CSI-драйвер и запустит служебные ВМ компонентов `sds-replicated-volume`.
+Это установит модуль ядра DRBD на всех узлах кластера, зарегистрирует CSI-драйвер и запустит служебные поды компонентов `sds-replicated-volume`.
 
 Дождитесь, когда модуль `sds-replicated-volume` перейдет в состояние `Ready`. Проверить состояние можно, выполнив следующую команду:
 
@@ -76,7 +76,7 @@ sds-replicated-volume              Embedded  Available   True       True
 {: .nowrap-default }
 <!-- markdownlint-enable MD031 -->
 
-Чтобы проверить, что в неймспейсах `d8-sds-replicated-volume` и `d8-sds-node-configurator` все ВМ в состоянии `Running` или `Completed` и запущены на всех узлах, где планируется использовать ресурсы DRBD, можно использовать команды:
+Чтобы проверить, что в неймспейсах `d8-sds-replicated-volume` и `d8-sds-node-configurator` все поды в состоянии `Running` или `Completed` и запущены на всех узлах, где планируется использовать ресурсы DRBD, можно использовать команды:
 
 ```shell
 d8 k -n d8-sds-replicated-volume get pod -w
@@ -197,33 +197,31 @@ metadata:
 spec:
   type: LVM
   lvmVolumeGroups:
-    - name: vg-1-on-worker-0
-    - name: vg-1-on-worker-1
-    - name: vg-1-on-worker-2
+    - name: vg-on-worker-0
+    - name: vg-on-worker-1
+    - name: vg-on-worker-2
 EOF
 ```
 
-Дождитесь, когда созданный ресурс [ReplicatedStoragePool](/modules/sds-replicated-volume/stable/cr.html#replicatedstoragepool) перейдет в состояние `Completed`. Чтобы проверить состояние ресурса, выполните следующую команду:
+Дождитесь, когда созданный ресурс [ReplicatedStoragePool](/modules/sds-replicated-volume/stable/cr.html#replicatedstoragepool) перейдёт в состояние `Ready`. Чтобы проверить состояние ресурса, выполните следующую команду:
 
 ```shell
-d8 k get rsp data -w
+d8 k get rsp thick-pool -w
 ```
 
 В результате будет выведена информация о состоянии созданного ресурса:
 
 <!-- markdownlint-disable MD031 -->
 ```console
-NAME         PHASE       TYPE   AGE
-thick-pool   Completed   LVM    87d
+NAME         TYPE   PHASE   AGE
+thick-pool   LVM    Ready   87d
 ```
 {: .nowrap-default }
 <!-- markdownlint-enable MD031 -->
 
 ### Создание реплицированных thin pool
 
-{% alert level="info" %}
-Для работы с thin pool необходимо включить параметр [enableThinProvisioning](/modules/sds-replicated-volume/configuration.html#parameters-enablethinprovisioning)
-{% endalert %}
+При `spec.version: 2` в ModuleConfig модуля для работы с thin pool параметр `enableThinProvisioning` не нужен. Настройте thin pool в каждой группе томов LVM и укажите его в ресурсе ReplicatedStoragePool типа `LVMThin`.
 
 В отличие от thick pool, thin pool позволяет использовать снимки, но обладает меньшей производительностью.
 
@@ -257,27 +255,27 @@ metadata:
 spec:
   type: LVMThin
   lvmVolumeGroups:
-    - name: vg-1-on-worker-0
+    - name: vg-on-worker-0
       thinPoolName: thin-pool-0
-    - name: vg-1-on-worker-1
+    - name: vg-on-worker-1
       thinPoolName: thin-pool-0
-    - name: vg-1-on-worker-2
+    - name: vg-on-worker-2
       thinPoolName: thin-pool-0
 EOF
 ```
 
-Дождитесь, когда созданный ресурс [ReplicatedStoragePool](/modules/sds-replicated-volume/stable/cr.html#replicatedstoragepool) перейдет в состояние `Completed`. Чтобы проверить состояние ресурса, выполните следующую команду:
+Дождитесь, когда созданный ресурс [ReplicatedStoragePool](/modules/sds-replicated-volume/stable/cr.html#replicatedstoragepool) перейдёт в состояние `Ready`. Чтобы проверить состояние ресурса, выполните следующую команду:
 
 ```shell
-d8 k get rsp data -w
+d8 k get rsp thin-pool -w
 ```
 
 В результате будет выведена информация о состоянии созданного ресурса:
 
 <!-- markdownlint-disable MD031 -->
 ```console
-NAME        PHASE       TYPE      AGE
-thin-pool   Completed   LVMThin   87d
+NAME        TYPE      PHASE   AGE
+thin-pool   LVMThin   Ready   87d
 ```
 {: .nowrap-default }
 <!-- markdownlint-enable MD031 -->
@@ -310,7 +308,7 @@ spec:
 EOF
 ```
 
-Проверьте, что созданный ресурс [ReplicatedStorageClass](/modules/sds-replicated-volume/stable/cr.html#replicatedstorageclass) перешел в состояние `Created`, выполнив следующую команду:
+Проверьте, что созданный ресурс [ReplicatedStorageClass](/modules/sds-replicated-volume/stable/cr.html#replicatedstorageclass) перешёл в состояние `Ready`, выполнив следующую команду:
 
 ```shell
 d8 k get rsc replicated-storage-class -w
@@ -320,8 +318,8 @@ d8 k get rsc replicated-storage-class -w
 
 <!-- markdownlint-disable MD031 -->
 ```console
-NAME                       PHASE     AGE
-replicated-storage-class   Created   1h
+NAME                       PHASE   AGE
+replicated-storage-class   Ready   1h
 ```
 {: .nowrap-default }
 <!-- markdownlint-enable MD031 -->
