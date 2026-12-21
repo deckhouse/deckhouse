@@ -2265,7 +2265,13 @@ MY_VAR: "myvalue"
 			Expect(ds.Field("spec.template.spec.containers.0.env.#(name==ENABLE_NATIVE_SIDECARS).value").String()).To(Equal("true"))
 
 			injectorValues := f.KubernetesResource("ConfigMap", "d8-istio", "istio-sidecar-injector-v1x27").Field("data.values").String()
-			Expect(injectorValues).To(ContainSubstring(`"resources": {}`))
+			Expect(gjson.Get(injectorValues, "global.proxy.resources").String()).To(MatchJSON(`{"requests":{"cpu":"100m","memory":"128Mi"},"limits":{"cpu":"2000m","memory":"1024Mi"}}`))
+			Expect(gjson.Get(injectorValues, "sidecarInjectorWebhook.rewriteAppHTTPProbe").Bool()).To(BeTrue())
+			Expect(gjson.Get(injectorValues, "sidecarInjectorWebhook.enableNamespacesByDefault").Exists()).To(BeTrue())
+			Expect(gjson.Get(injectorValues, "sidecarInjectorWebhook.enableNamespacesByDefault").Bool()).To(BeFalse())
+			Expect(gjson.Get(injectorValues, "global.istioNamespace").String()).To(Equal("d8-istio"))
+			Expect(gjson.Get(injectorValues, "global.hub").String()).To(BeEmpty())
+			Expect(gjson.Get(injectorValues, "global.tag").String()).To(BeEmpty())
 
 			injectorConfig, err := yaml.YAMLToJSON([]byte(f.KubernetesResource("ConfigMap", "d8-istio", "istio-sidecar-injector-v1x27").Field("data.config").String()))
 			Expect(err).ShouldNot(HaveOccurred())
@@ -2326,7 +2332,13 @@ MY_VAR: "myvalue"
 			Expect(ds.Field("spec.template.spec.containers.0.env.#(name==ENABLE_NATIVE_SIDECARS).value").String()).To(Equal("true"))
 
 			injectorValues := f.KubernetesResource("ConfigMap", "d8-istio", "istio-sidecar-injector-v1x29").Field("data.values").String()
-			Expect(injectorValues).To(ContainSubstring(`"resources": {}`))
+			Expect(gjson.Get(injectorValues, "global.proxy.resources").String()).To(MatchJSON(`{"requests":{"cpu":"100m","memory":"128Mi"},"limits":{"cpu":"2000m","memory":"1024Mi"}}`))
+			Expect(gjson.Get(injectorValues, "sidecarInjectorWebhook.rewriteAppHTTPProbe").Bool()).To(BeTrue())
+			Expect(gjson.Get(injectorValues, "sidecarInjectorWebhook.enableNamespacesByDefault").Exists()).To(BeTrue())
+			Expect(gjson.Get(injectorValues, "sidecarInjectorWebhook.enableNamespacesByDefault").Bool()).To(BeFalse())
+			Expect(gjson.Get(injectorValues, "global.istioNamespace").String()).To(Equal("d8-istio"))
+			Expect(gjson.Get(injectorValues, "global.hub").String()).To(BeEmpty())
+			Expect(gjson.Get(injectorValues, "global.tag").String()).To(BeEmpty())
 
 			injectorConfig, err := yaml.YAMLToJSON([]byte(f.KubernetesResource("ConfigMap", "d8-istio", "istio-sidecar-injector-v1x29").Field("data.config").String()))
 			Expect(err).ShouldNot(HaveOccurred())
@@ -2442,8 +2454,14 @@ MY_VAR: "myvalue"
   imageSuffix: "V1x27x9"
   supportsAmbient: true
   supportsOperator: false
+"1.29":
+  revision: "v1x29"
+  fullVersion: "1.29.6"
+  imageSuffix: "V1x29x6"
+  supportsAmbient: true
+  supportsOperator: false
 `)
-			f.ValuesSetFromYaml("istio.internal.versionsToInstall", `["1.27"]`)
+			f.ValuesSetFromYaml("istio.internal.versionsToInstall", `["1.27", "1.29"]`)
 			f.ValuesSet("istio.internal.globalVersion", "1.27")
 			f.ValuesSetFromYaml("istio.sidecar.resourcesManagement", `
 mode: Static
@@ -2460,10 +2478,10 @@ static:
 		It("renders sidecar injector values with static proxy resources", func() {
 			Expect(f.RenderError).ShouldNot(HaveOccurred())
 
-			injectorValues := f.KubernetesResource("ConfigMap", "d8-istio", "istio-sidecar-injector-v1x27").Field("data.values").String()
-			Expect(injectorValues).To(ContainSubstring(`"cpu":"200m"`))
-			Expect(injectorValues).To(ContainSubstring(`"memory":"256Mi"`))
-			Expect(injectorValues).To(ContainSubstring(`"memory":"2Gi"`))
+			for _, rev := range []string{"v1x27", "v1x29"} {
+				injectorValues := f.KubernetesResource("ConfigMap", "d8-istio", "istio-sidecar-injector-"+rev).Field("data.values").String()
+				Expect(gjson.Get(injectorValues, "global.proxy.resources").String()).To(MatchJSON(`{"requests":{"cpu":"200m","memory":"256Mi"},"limits":{"memory":"2Gi"}}`))
+			}
 		})
 	})
 
