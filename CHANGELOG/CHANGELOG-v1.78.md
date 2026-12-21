@@ -128,6 +128,7 @@
     configuration did not change.
     Master and static nodes are not recreated: they stay in the policy they were created in, and a new
     policy reaches them only through a node created anew.
+ - Before upgrading, check Projects for the `projects.deckhouse.io/released-from-template` annotation. Remove it only if you have confirmed it was added by mistake. After the upgrade, regular users cannot remove it. If its origin is unclear, leave it in place and contact support.
  - Before, an update of such a Deployment, StatefulSet or DaemonSet that set a new kubectl.kubernetes.io/restartedAt annotation skipped the d8-multitenancy-manager admission policy with every other change it carried. Now the policy refuses it unless that annotation is the only change, so a tool that restarts a workload and changes it in one update gets a refusal; change such a workload through the ProjectTemplate and restart it with kubectl rollout restart.
  - Breaking change for clusters with custom ProjectTemplates written as Helm strings.
     
@@ -781,6 +782,7 @@
     CloudEphemeral node of that layout, and reach only the nodes created afterwards.
     `nameservers` now accepts IPv4 addresses only, in both layouts: a configuration with a host name or
     an IPv6 address in it is rejected by validation. Fix it before updating.
+ - **[cloud-provider-dynamix]** Support selecting a storage endpoint and pool for Dynamix node disks and persistent volumes.
  - **[cloud-provider-dynamix]** The Basis Dynamix provider requires platform version 4.6 or newer.
     Basis Dynamix 4.6 made `storage_policy_id` a mandatory field of `disks/create` and
     `kvmx86/create`, and it is the first version that answers on the storage policy API the provider
@@ -817,6 +819,7 @@
  - **[cni-cilium]** Added a CVE-2026-98432 mitigation that filters IPv4 TCP SYN packets with IP options in the host and pod network namespaces (`ipv4OptionsGuard`; `Enforce` for new clusters, `Audit` for existing ones).
     Cilium agent pods will be restarted. With DSR, the DSR IPv4 option is stripped before the packet reaches the pod.
  - **[cni-cilium]** Added an alert and a release requirement that block the Cilium update while CiliumNetworkPolicy or CiliumClusterwideNetworkPolicy objects use the `fromRequires` or `toRequires` fields.
+ - **[cni-cilium]** Added an alert and an upgrade check for policies that use Kafka or proxylib L7 rules removed in Cilium 1.20.
  - **[cni-cilium]** Experimental Network Peering feature.
  - **[cni-cilium]** Support network.deckhouse.io/networks-spec annotation [#21885](https://github.com/deckhouse/deckhouse/pull/21885)
  - **[cni-flannel]** Added a CVE-2026-98432 mitigation that filters IPv4 TCP SYN packets with IP options in the host and pod network namespaces (`ipv4OptionsGuard`; `Enforce` for new clusters, `Audit` for existing ones).
@@ -1386,10 +1389,13 @@
  - **[cilium-hubble]** Fixed known vulnerabilities in the Hubble relay and UI images.
  - **[cloud-provider-aws]** AWS spot nodes stuck in `Ready,SchedulingDisabled` after a `REBALANCE_RECOMMENDATION` from AWS are now drained and replaced, matching the `spot-itn` path
  - **[cloud-provider-aws]** Do not fail the node bootstrap or update when `linux-modules-extra` is unavailable for the running kernel. [#21917](https://github.com/deckhouse/deckhouse/pull/21917)
+ - **[cloud-provider-aws]** Preserve provider-managed VolumeSnapshotClasses when disabling snapshot-controller after migrating to storage-foundation.
  - **[cloud-provider-aws]** Run the csi-node DaemonSet under the dedicated `csi` ServiceAccount instead of `default`. [#22862](https://github.com/deckhouse/deckhouse/pull/22862)
  - **[cloud-provider-aws]** fix GetCapacity not implemented error spam in logs [#22748](https://github.com/deckhouse/deckhouse/pull/22748)
  - **[cloud-provider-azure]** Disable the node-ipam controller in the cloud-controller-manager to prevent duplicate pod CIDRs and conflicting routes.
  - **[cloud-provider-azure]** Fix multimaster bootstrap by falling back to the `d8-masters-kubernetes-data-device-path` Secret when the master data device LUN is not provided via cloud-init. [#23032](https://github.com/deckhouse/deckhouse/pull/23032)
+ - **[cloud-provider-azure]** Preserve provider-managed VolumeSnapshotClasses when disabling snapshot-controller after migrating to storage-foundation.
+ - **[cloud-provider-azure]** Prevent Terraform drift for the Azure VM platform update setting
  - **[cloud-provider-azure]** Run the csi-node DaemonSet under the dedicated `csi` ServiceAccount instead of `default`. [#22862](https://github.com/deckhouse/deckhouse/pull/22862)
  - **[cloud-provider-azure]** fix GetCapacity not implemented error spam in logs [#22748](https://github.com/deckhouse/deckhouse/pull/22748)
  - **[cloud-provider-dynamix]** Deleting a Service of type LoadBalancer no longer gets stuck when its Basis Dynamix balancer is already gone.
@@ -1405,6 +1411,7 @@
     node created before it has both of its networks detached and attached again.
  - **[cloud-provider-dynamix]** The Basis Dynamix load balancer keeps its backend servers in line with the cluster nodes.
  - **[cloud-provider-gcp]** GCP cluster deletion no longer fails on leftover CCM firewall rules
+ - **[cloud-provider-gcp]** Preserve provider-managed VolumeSnapshotClasses when disabling snapshot-controller after migrating to storage-foundation.
  - **[cloud-provider-gcp]** Run the csi-node DaemonSet under the dedicated `csi` ServiceAccount instead of `default`. [#22862](https://github.com/deckhouse/deckhouse/pull/22862)
  - **[cloud-provider-gcp]** fix GetCapacity not implemented error spam in logs [#22748](https://github.com/deckhouse/deckhouse/pull/22748)
  - **[cloud-provider-huaweicloud]** Recreated the etcd disk when a master VM is recreated. [#20801](https://github.com/deckhouse/deckhouse/pull/20801)
@@ -1416,6 +1423,7 @@
  - **[cloud-provider-openstack]** CAPI now mirrors MCM — `configDrive` honors `externalNetworkDHCP`, and additional networks always produce ports
  - **[cloud-provider-openstack]** Fix OpenStackCluster rendering when network lists are missing or empty
  - **[cloud-provider-openstack]** Fixes cluster bootstrap getting stuck when `capo-controller-manager` cannot reach the API server and DNS before the CNI is ready. [#23340](https://github.com/deckhouse/deckhouse/pull/23340)
+ - **[cloud-provider-openstack]** Preserve provider-managed VolumeSnapshotClasses when disabling snapshot-controller after migrating to storage-foundation.
  - **[cloud-provider-openstack]** Removes the CAPO validating webhook entry for OpenStackCluster so node-manager no longer deadlocks when the OpenStackCluster spec is re-rendered (master join/replacement, upgrades).
  - **[cloud-provider-openstack]** Run the csi-node DaemonSet under the dedicated `csi` ServiceAccount instead of `default`. [#22862](https://github.com/deckhouse/deckhouse/pull/22862)
  - **[cloud-provider-openstack]** accept subnet UUID via new internalSubnetID in SimpleWithInternalNetwork layout
@@ -1429,9 +1437,11 @@
  - **[cloud-provider-vcd]** Fixes the module getting stuck in Error on upgrade from 1.76 because of the immutable selector of the `capcd-controller-manager` Deployment.
  - **[cloud-provider-vcd]** Restores legacy cloud discovery and infrastructure reconciliation on VMware Cloud Director 10.3 by pinning govcd v2.21.0.
  - **[cloud-provider-vcd]** Run the csi-node DaemonSet under the dedicated `csi` ServiceAccount instead of `default`. [#22862](https://github.com/deckhouse/deckhouse/pull/22862)
+ - **[cloud-provider-vcd]** Stop detaching CSI disks from VCD master VMs during converge
  - **[cloud-provider-vcd]** optimize VM cache refresh and avoid blocking cache reads
  - **[cloud-provider-vcd]** preserve VM not-found errors to allow orphaned Node cleanup
  - **[cloud-provider-vsphere]** Fixed master node creation when the datastore is set as a path with parent folders.
+ - **[cloud-provider-vsphere]** Preserve provider-managed VolumeSnapshotClasses when disabling snapshot-controller after migrating to storage-foundation.
  - **[cloud-provider-vsphere]** Run the legacy csi-node DaemonSet under the dedicated `csi` ServiceAccount instead of `default`. [#22862](https://github.com/deckhouse/deckhouse/pull/22862)
  - **[cloud-provider-vsphere]** fix NodeGroup teardown hang caused by premature deletion of an override VSphereDeploymentZone while a CAPI Machine still references it
  - **[cloud-provider-yandex]** A Node that cannot be resolved to a Yandex Instance no longer blocks target group synchronization for the whole cluster. [#22310](https://github.com/deckhouse/deckhouse/pull/22310)
@@ -1460,6 +1470,7 @@
  - **[cni-cilium]** Fixed a known vulnerability in the Cilium images.
     Cilium agent and operator pods will be restarted.
  - **[cni-cilium]** Fixed file descriptor, connection and lock leaks in Cilium found by static analysis.
+ - **[cni-cilium]** Fixed kernel version parsing for distribution suffixes. Upgrades requiring Linux 5.10 or later now wait for complete kernel version information from Linux nodes.
  - **[cni-cilium]** Fixed known vulnerabilities in the Cilium agent and operator images.
     Cilium agent pods will be restarted on all nodes.
  - **[cni-cilium]** Fixed known vulnerabilities in the Cilium images.
@@ -1587,8 +1598,10 @@
  - **[deckhouse-controller]** Module sources now scan the registry every 30 minutes by default, reducing registry load
  - **[deckhouse-controller]** ModuleDocumentation will not be created for embedded modules. [#21662](https://github.com/deckhouse/deckhouse/pull/21662)
  - **[deckhouse-controller]** Prevent module hooks from running with unavailable snapshots while waiting for Deckhouse to restart after a module update
+ - **[deckhouse-controller]** Reduced registry traffic during module scans and Deckhouse release checks by reusing metadata for unchanged release channels.
  - **[deckhouse-controller]** Releases of a still-embedded module no longer raise manual approval alerts once the module has a deployed release.
  - **[deckhouse-controller]** Stop the module source registry fan-out from replaying and flooding the main queue with duplicate moduleRun tasks. [#23112](https://github.com/deckhouse/deckhouse/pull/23112)
+ - **[deckhouse-controller]** The DeckhouseReleaseIsBlocked alert now resolves when the affected release is suspended.
  - **[deckhouse-controller]** The `change-registry` helper works again when run in the deckhouse pod as documented, and when the `registry` module is in the `Unmanaged` mode; in the `Managed` mode it refuses and explains how to change the registry in the `registry` ModuleConfig.
  - **[deckhouse-controller]** nelm now takes over fields left by the old Helm 3 engine, so stale fields get removed on module upgrade. [#21796](https://github.com/deckhouse/deckhouse/pull/21796)
  - **[deckhouse]** A DVP cluster migrated to the new provider configuration format keeps its `networkPolicy - None` instead of silently switching to `Isolated`.
@@ -1648,6 +1661,8 @@
  - **[deckhouse]** The `Managed` condition of applications and modules becomes `False` with the `NoResourceReconciliation` reason once maintenance mode is applied. [#23377](https://github.com/deckhouse/deckhouse/pull/23377)
  - **[deckhouse]** The `deckhouse-registry` secret always carries the `ca` and `path` keys, so values left from bootstrap no longer outlive the registry configuration; a registry without a path is accepted.
  - **[deckhouse]** The `storage.parameters.excludedStorageClasses` parameter now actually excludes the matching StorageClasses from creation in the cluster. [#22846](https://github.com/deckhouse/deckhouse/pull/22846)
+ - **[deckhouse]** The d8 CLI, Deckhouse controller and webhook handler use patched compression, YAML and networking dependencies.
+    Deckhouse and webhook-handler pods restart during the upgrade.
  - **[deckhouse]** The reserved public hosts policies no longer make every aggregated apiserver in the cluster watch all ConfigMaps, which left permission-browser-apiserver permanently unready and stopped namespace deletion cluster-wide. [#22444](https://github.com/deckhouse/deckhouse/pull/22444)
  - **[deckhouse]** Update d8 CLI and operator dependencies to address known vulnerabilities
  - **[deckhouse]** Update runtime libraries and VEX exceptions for known vulnerabilities
@@ -1681,6 +1696,7 @@
  - **[dhctl]** Fix reading discovered node name and IP during bootstrap and static cluster destroy on nodes with umask 027/077.
  - **[dhctl]** Fix the static-instances-ssh-access preflight check failing with "read-only file system" when the installer runs in a pod. [#21957](https://github.com/deckhouse/deckhouse/pull/21957)
  - **[dhctl]** Fixed `dhctl destroy` hanging on CAPI Machines blocked by the node-manager pre-drain hook.
+ - **[dhctl]** Fixed an issue where resuming a multi-master cloud installation could run first-node setup on the wrong control-plane node.
  - **[dhctl]** Fixed destructive `dhctl converge` failures by isolating per-node readiness SSH clients and stopping them before node removal. [#21328](https://github.com/deckhouse/deckhouse/pull/21328)
  - **[dhctl]** Fixed dhctl converge failing to connect through a bastion host when separate SSH keys are used.
  - **[dhctl]** Fixed the names of labels applied via "dhctl edit"
@@ -1693,6 +1709,7 @@
  - **[dhctl]** Refactor retries in dhctl. [#21341](https://github.com/deckhouse/deckhouse/pull/21341)
  - **[dhctl]** Refresh control-plane SSH hosts from infrastructure states during master node converge.
  - **[dhctl]** Restoring of handling api_server_url and api_server_token in dhctl [#23292](https://github.com/deckhouse/deckhouse/pull/23292)
+ - **[dhctl]** Retry requests when Kubernetes admission is temporarily unavailable so dhctl can save infrastructure state after the API recovers.
  - **[dhctl]** The `node-resolve-hostname` preflight check warns instead of stopping the bootstrap when the node cannot resolve its own hostname; it stopped OpenStack installations on images that do not add the hostname to `/etc/hosts`.
  - **[dhctl]** The bootstrap terminal no longer shows glued lines, FAILED for bashible step attempts that recovered, or "Unhandled Error" from client-go.
  - **[dhctl]** When dhctl cannot pull the provider bundle from an air-gapped cluster's own store (for example during destroy), the error says that this dhctl may be of another release than the cluster or that the store lacks the image, and how to provide the bundle, instead of pointing at registry credentials from a configuration that was not given.
@@ -1755,6 +1772,7 @@
  - **[istio]** Preserve the custom TLS certificate used by Kiali when multicluster is enabled.
  - **[istio]** Resolve the desired istio revision and application namespaces the same way the sidecar-injector webhooks do. [#23238](https://github.com/deckhouse/deckhouse/pull/23238)
  - **[istio]** Restore Istiod pod anti-affinity for Istio 1.25 installations managed by the Sail Operator. [#22157](https://github.com/deckhouse/deckhouse/pull/22157)
+ - **[istio]** Restore upstream sidecar injector defaults (HTTP probe rewriting under STRICT mTLS, default istio-proxy resources, and istio-config-analyzer compatibility) for operator-free Istio revisions (v1x27, v1x29).
  - **[istio]** Restrict metadata discovery server-side request forgery and pin remote cluster UUID [#22696](https://github.com/deckhouse/deckhouse/pull/22696)
  - **[istio]** The Istio network name is now consistent in every mode, not only in ambient multicluster.
     With ambient enabled, the ztunnel DaemonSet restarts. Until it has restarted on every node (and the same again on a rollback), traffic from nodes with the old ztunnel bypasses Service waypoints. AuthorizationPolicy, HTTPRoute, retries and timeouts on these waypoints are not applied during this time. Watch the ztunnel rollout until it finishes.
@@ -1863,6 +1881,9 @@
     On an adopted (or any project) namespace, `kubectl label`/`annotate` and GitOps re-applies are accepted for keys the module does not own; `heritage`, `projects.deckhouse.io/*`, the template-driven policy labels, the Helm ownership annotations, the node-selector and tolerations annotations, `spec`, finalizers and deletion are still refused and are changed through the Project and its template.
     Creating a namespace with a `projects.deckhouse.io/project` label, or changing that label, is refused for everyone but the controller — cluster administrators included; create a Project or a ProjectNamespace instead.
     `AvailableClusterResource` objects carry `heritage: multitenancy-manager` (relabelled in place) and are refused to everyone but the controller by the admission policy; a project with nothing available keeps an empty catalog object instead of none.
+ - **[multitenancy-manager]** Prevented a recreated project from receiving individual resource grants from the previous project with the same name.
+ - **[multitenancy-manager]** Prevented the controller from reapplying a template during an update after a project stopped using it.
+    Before upgrading, check Projects for the `projects.deckhouse.io/released-from-template` annotation. Remove it only if you have confirmed it was added by mistake. After the upgrade, regular users cannot remove it. If its origin is unclear, leave it in place and contact support.
  - **[multitenancy-manager]** Project names reserve only the namespaces that ProjectNamespaces claim; a project named like an additional namespace of another project is allowed with a warning and reported by an event and an alert.
  - **[multitenancy-manager]** ProjectTemplate v1alpha1 is served again as a deprecated version, and a template with a Helm `resourcesTemplate` keeps rendering the objects it rendered before the update.
     `ProjectTemplate` v1alpha1 is served with a deprecation warning that points at v1alpha2, and v1alpha2 carries `resourcesTemplate`. A template with a non-empty `resourcesTemplate` is rendered through Helm as before, from the project name, the template name and the project parameters. The form is deprecated; describe new templates with the structured fields.
@@ -1912,6 +1933,7 @@
     and the `kubeadm:cluster-admins` group keep the right. A subject that authored templates through
     the manager role has to be granted one of those instead.
  - **[multitenancy-manager]** The project quota takes `requests.loadbalancers` for `services.loadbalancers`, and a key a ResourceQuota does not accept no longer holds the namespaces of the project pending.
+ - **[multitenancy-manager]** When you disable `multitenancy-manager`, Deckhouse now attempts to remove the `heritage=multitenancy-manager` label from namespaces. If cleanup is interrupted or an update is rejected, check which namespaces still have the label and remove it manually.
  - **[multitenancy-manager]** With `allowNamespacesWithoutProjects` set to `false`, namespaces are still created only as a part of a project. A ValidatingAdmissionPolicy now enforces it instead of the module webhook, the parameter is no longer deprecated, and the `MultitenancyManagerDeprecatedConfigParameter` alert is removed.
  - **[multitenancy-manager]** fix concurrent map writes panic in webhook when copying ProjectTemplate from cache [#22181](https://github.com/deckhouse/deckhouse/pull/22181)
  - **[multitenancy-manager]** fix cve [#21817](https://github.com/deckhouse/deckhouse/pull/21817)
@@ -2635,19 +2657,46 @@
 ## Fixed vulnerabilities
 
 ```yaml
+cloudProviderDynamix:
+  capdControllerManager:
+  - CVE-2026-128085
+  - CVE-2026-78661
+  - CVE-2026-97044
+  - CVE-2026-97045
+  - CVE-2026-97047
+  dynamixCsiDriver:
+  - CVE-2026-78661
+  - CVE-2026-97044
+  - CVE-2026-97045
+  - CVE-2026-97047
 common:
   debugContainer:
   - CVE-2026-116591
   - CVE-2026-85280
 deckhouse:
   webhookHandler:
+  - CVE-2026-116591
   - CVE-2026-128085
+  - CVE-2026-85280
   - CVE-2026-92542
+  - CVE-2026-97048
+  - CVE-2026-97049
+  - CVE-2026-97053
   - CVE-2026-97054
 deckhouseTools:
   web:
+  - CVE-2026-116591
   - CVE-2026-128085
+  - CVE-2026-85280
   - CVE-2026-92542
+  - CVE-2026-97044
+  - CVE-2026-97047
+descheduler:
+  descheduler:
+  - CVE-2026-97048
+  - CVE-2026-97049
+  - CVE-2026-97050
+  - CVE-2026-97053
 documentation:
   docsBuilder:
   - CVE-2026-116591
@@ -2774,6 +2823,26 @@ nodeManager:
   - CVE-2026-97045
 registrypackages:
   d8:
+  - CVE-2026-116591
   - CVE-2026-128085
+  - CVE-2026-85280
   - CVE-2026-92542
+  - CVE-2026-97044
+  - CVE-2026-97047
+verticalPodAutoscaler:
+  admissionController:
+  - CVE-2026-97048
+  - CVE-2026-97049
+  - CVE-2026-97050
+  - CVE-2026-97053
+  recommender:
+  - CVE-2026-97048
+  - CVE-2026-97049
+  - CVE-2026-97050
+  - CVE-2026-97053
+  updater:
+  - CVE-2026-97048
+  - CVE-2026-97049
+  - CVE-2026-97050
+  - CVE-2026-97053
 ```
