@@ -1008,6 +1008,22 @@ var _ = Describe("Module :: multitenancy-manager :: helm template :: heritage po
 		renderPolicies(hec)
 	})
 
+	It("leaves owner references and metadata finalizers to the namespace owner only in namespace mode", func() {
+		policy := compileRenderedPolicy(hec.KubernetesGlobalResource("ValidatingAdmissionPolicy", "d8-multitenancy-manager").ToYaml())
+		for _, value := range []string{"true", "false", ""} {
+			req := projectNamespaceUpdate("admin@example.com", nil, func(ns *unstructured.Unstructured) {
+				ns.SetFinalizers([]string{"example.com/cleanup"})
+				Expect(unstructured.SetNestedSlice(ns.Object, []any{map[string]any{"apiVersion": "example.com/v1", "kind": "Tenant", "name": "team", "uid": "a"}}, "metadata", "ownerReferences")).To(Succeed())
+			})
+			for _, obj := range []any{req.GetObject(), req.GetOldObject()} {
+				obj.(*unstructured.Unstructured).SetLabels(map[string]string{"heritage": "multitenancy-manager", "projects.deckhouse.io/project": "proj", "projects.deckhouse.io/managed-through-namespace": value})
+			}
+			allowed, _, err := policy.admit(req, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(allowed).To(Equal(value == "true"))
+		}
+	})
+
 	It("lets a user relabel a project namespace but not change its ownerReferences", func() {
 		policy := compileRenderedPolicy(hec.KubernetesGlobalResource("ValidatingAdmissionPolicy", "d8-multitenancy-manager").ToYaml())
 

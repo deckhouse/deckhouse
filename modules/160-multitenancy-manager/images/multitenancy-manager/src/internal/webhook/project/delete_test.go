@@ -243,3 +243,43 @@ func TestDeleteValidator_ReadsNamespacesFromTheAPIServer(t *testing.T) {
 	require.NotNil(t, resp.Result)
 	assert.Contains(t, resp.Result.Message, `deleting it deletes the "foo-cache" namespace`)
 }
+
+func TestNamespaceManagementRejectsProjectDeletion(t *testing.T) {
+	reviewer := &namespaceReviewer{deletable: []string{"foo"}}
+	v := newDeleteValidator(t, reviewer, namespaceOf("foo", "foo"))
+	req := deleteRequest(t, authnv1.UserInfo{Username: "alice"}, "foo")
+	project := projectWithParameters(nil)
+	project.Labels = map[string]string{v1alpha3.LabelManagedThroughNamespace: "true"}
+	raw, err := json.Marshal(project)
+	require.NoError(t, err)
+	req.OldObject.Raw = raw
+	resp := v.Handle(t.Context(), req)
+	require.False(t, resp.Allowed)
+	assert.Contains(t, resp.Result.Message, "Namespace")
+	assert.Empty(t, reviewer.reviews)
+	req.UserInfo.Username = rolebindingwebhook.ControllerServiceAccount
+	assert.True(t, v.Handle(t.Context(), req).Allowed)
+}
+
+func TestDeleteLegacyPromotionAnnotation(t *testing.T) {
+	for _, managed := range []bool{true, false} {
+		for _, allowed := range []bool{false, true} {
+			reviewer := new(namespaceReviewer)
+			if allowed {
+				reviewer.deletable = []string{"foo"}
+			}
+			v := newDeleteValidator(t, reviewer, namespaceOf("foo", "foo"))
+			p := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "foo", Annotations: map[string]string{v1alpha3.ProjectAnnotationPromotion: "manual/legacy"}}}
+			if managed {
+				p.Labels = map[string]string{v1alpha3.LabelManagedThroughNamespace: "true"}
+			}
+			req := deleteRequest(t, authnv1.UserInfo{Username: "owner"}, "foo")
+			raw, err := json.Marshal(p)
+			require.NoError(t, err)
+			req.OldObject.Raw = raw
+			response := v.Handle(t.Context(), req)
+			require.Equal(t, !managed && allowed, response.Allowed)
+			require.Equal(t, !managed, len(reviewer.reviews) > 0)
+		}
+	}
+}

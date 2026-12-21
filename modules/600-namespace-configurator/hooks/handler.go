@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -73,18 +74,27 @@ var _ = sdk.RegisterFunc(&go_hook.HookConfig{
 	},
 }, dependency.WithExternalDependencies(handleNamespaceConfiguration))
 
+const namespaceMode = "projects.deckhouse.io/managed-through-namespace"
+
 type Namespace struct {
-	Name        string            `json:"name"`
-	Annotations map[string]string `json:"annotations"`
-	Labels      map[string]string `json:"labels"`
+	UID             string            `json:"uid,omitempty"`
+	ResourceVersion string            `json:"resourceVersion,omitempty"`
+	Name            string            `json:"name"`
+	Annotations     map[string]string `json:"annotations"`
+	Labels          map[string]string `json:"labels"`
 }
 
 func applyNamespaceFilter(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
-	return Namespace{
+	ns := Namespace{
 		Name:        obj.GetName(),
 		Annotations: obj.GetAnnotations(),
 		Labels:      obj.GetLabels(),
-	}, nil
+	}
+	if ns.Labels[namespaceMode] == "true" {
+		ns.UID = string(obj.GetUID())
+		ns.ResourceVersion = obj.GetResourceVersion()
+	}
+	return ns, nil
 }
 
 func handleNamespaceConfiguration(ctx context.Context, input *go_hook.HookInput, dc dependency.Container) error {
@@ -92,9 +102,18 @@ func handleNamespaceConfiguration(ctx context.Context, input *go_hook.HookInput,
 	if err != nil {
 		return fmt.Errorf("failed to unmarshal namespaces snapshot: %w", err)
 	}
-	if !multitenancyManagerDisabled(input.Values.Get("global.enabledModules")) {
+	mtmEnabled := !multitenancyManagerDisabled(input.Values.Get("global.enabledModules"))
+	if mtmEnabled {
 		namespaces = slices.DeleteFunc(namespaces, func(ns Namespace) bool {
-			return ns.Labels["heritage"] == multitenancyManager
+			// Legacy namespace management also sets managed-through-namespace,
+			// but still renders a template. Resume configuration only once
+			// the controller has linked a template-free main namespace.
+			_, templated := ns.Labels["projects.deckhouse.io/project-template"]
+			linked := ns.Labels[namespaceMode] == "true" &&
+				ns.Labels["projects.deckhouse.io/project"] == ns.Name &&
+				ns.Labels["projects.deckhouse.io/adopted"] == "true" &&
+				ns.Labels["projects.deckhouse.io/namespace-outside-release"] == "true" && !templated
+			return ns.Labels["heritage"] == multitenancyManager && !linked
 		})
 	}
 	input.MetricsCollector.Expire(patchFailedMetric)
@@ -124,29 +143,47 @@ func handleNamespaceConfiguration(ctx context.Context, input *go_hook.HookInput,
 	// response here so an admission denial cannot block BeforeHelm.
 	resource := client.Dynamic().Resource(schema.GroupVersionResource{Version: "v1", Resource: "namespaces"})
 	failed := make(map[string]bool)
-	for i := range items {
-		for _, ns := range namespaces {
-			patch := makePatch(input, ns, &items[i])
-			if patch == nil {
-				continue
-			}
-			data, err := json.Marshal(patch)
+	applyPatch := func(name string, patch map[string]any, source slog.Attr) error {
+		if patch == nil {
+			return nil
+		}
+		data, err := json.Marshal(patch)
+		if err != nil {
+			return fmt.Errorf("encode patch for namespace %q: %w", name, err)
+		}
+		_, err = resource.Patch(ctx, name, types.MergePatchType, data, shelloperator.DefaultPatchOptions())
+		if err == nil {
+			return nil
+		}
+		if isMissingNamespace(err, name) {
+			delete(failed, name)
+			return nil
+		}
+		if !isNamespaceRejection(err, name) {
+			return fmt.Errorf("patch namespace %q: %w", name, err)
+		}
+		input.Logger.Warn("Namespace patch rejected", slog.String("namespace", name), source, slog.Any("error", err))
+		failed[name] = true
+		return nil
+	}
+	for _, ns := range namespaces {
+		if mtmEnabled && ns.Labels[namespaceMode] == "true" {
+			patch, err := namespaceModePatch(ns, items)
 			if err != nil {
-				return fmt.Errorf("encode patch for namespace %q: %w", ns.Name, err)
+				return err
 			}
-			_, err = resource.Patch(ctx, ns.Name, types.MergePatchType, data, shelloperator.DefaultPatchOptions())
-			if err == nil {
+			if err := applyPatch(ns.Name, patch, slog.Bool("combined", true)); err != nil {
+				return err
+			}
+			continue
+		}
+		for i := range items {
+			if !items[i].matches(ns.Name) {
 				continue
 			}
-			if isMissingNamespace(err, ns.Name) {
-				delete(failed, ns.Name)
-				continue
+			if err := applyPatch(ns.Name, makePatch(ns, &items[i], false), slog.Int("configuration", i)); err != nil {
+				return err
 			}
-			if !isNamespaceRejection(err, ns.Name) {
-				return fmt.Errorf("patch namespace %q: %w", ns.Name, err)
-			}
-			input.Logger.Warn("Namespace patch rejected", slog.String("namespace", ns.Name), slog.Int("configuration", i), slog.Any("error", err))
-			failed[ns.Name] = true
 		}
 	}
 	for name := range failed {
@@ -247,83 +284,62 @@ func (configItem *namespaceConfigurationItem) Load(result gjson.Result) error {
 	return nil
 }
 
-func makePatch(input *go_hook.HookInput, ns Namespace, configItem *namespaceConfigurationItem) interface{} {
-	var newAnnotations = make(map[string]interface{})
-	var newLabels = make(map[string]interface{})
-	var mergePatch interface{}
-	var matched = false
+func (configItem *namespaceConfigurationItem) matches(name string) bool {
+	matches := func(pattern *regexp.Regexp) bool { return pattern.MatchString(name) }
+	return !slices.ContainsFunc(configItem.ExcludePatterns, matches) && slices.ContainsFunc(configItem.IncludePatterns, matches)
+}
 
-	input.Logger.Debug("Matching exclude patterns for namespace", slog.String("namespace", ns.Name))
-	for _, r := range configItem.ExcludePatterns {
-		if r.MatchString(ns.Name) {
-			input.Logger.Debug("Skip configuring excluded namespace", slog.String("namespace", ns.Name))
-			return mergePatch
+// A patch for a linked namespace must not outlive the snapshot that authorized
+// it. Fold matching rules in order so our first write cannot invalidate the rest.
+func namespaceModePatch(ns Namespace, items []namespaceConfigurationItem) (map[string]any, error) {
+	combined := namespaceConfigurationItem{Annotations: map[string]any{}, Labels: map[string]any{}}
+	for i := range items {
+		if items[i].matches(ns.Name) {
+			maps.Copy(combined.Annotations, items[i].Annotations)
+			maps.Copy(combined.Labels, items[i].Labels)
 		}
 	}
+	patch := makePatch(ns, &combined, true)
+	if patch != nil && (ns.UID == "" || ns.ResourceVersion == "") {
+		return nil, fmt.Errorf("missing UID or resourceVersion for namespace %q", ns.Name)
+	}
+	return patch, nil
+}
 
-	input.Logger.Debug("Matching include patterns for namespace", slog.String("namespace", ns.Name))
-	for _, r := range configItem.IncludePatterns {
-		if r.MatchString(ns.Name) {
-			matched = true
+func makePatch(ns Namespace, item *namespaceConfigurationItem, protected bool) map[string]any {
+	annotations := map[string]any{}
+	for key, value := range item.Annotations {
+		if protected && (key == "helm.sh/resource-policy" || strings.HasPrefix(key, "projects.deckhouse.io/")) {
+			continue
+		}
+		if old, found := ns.Annotations[key]; (found && old != value) || (!found && value != nil) {
+			annotations[key] = value
 		}
 	}
-	if !matched {
-		input.Logger.Debug("Skip configuring not matched namespace", slog.String("namespace", ns.Name))
-		return mergePatch
-	}
-
-ALOOP:
-	for ck, cv := range configItem.Annotations {
-		found := false
-		for nk, nv := range ns.Annotations {
-			if ck == nk {
-				found = true
-				if cv != nil && cv.(string) == nv {
-					input.Logger.Debug("Annotation already set for namespace", slog.String("key", ck), slog.Any("value", cv), slog.String("namespace", ns.Name))
-					continue ALOOP
-				}
-			}
+	labels := map[string]any{}
+	for key, value := range item.Labels {
+		if protected && ((key == "heritage" && ns.Labels[key] == multitenancyManager) ||
+			key == "kubernetes.io/metadata.name" || key == "multitenancy.deckhouse.io/project-managed-by-namespace" ||
+			strings.HasPrefix(key, "projects.deckhouse.io/") || strings.HasPrefix(key, "quota.projects.deckhouse.io/")) {
+			continue
 		}
-		if cv == nil && !found {
-			input.Logger.Debug("Annotation already unset for namespace", slog.String("key", ck), slog.String("namespace", ns.Name))
-			continue ALOOP
-		}
-		input.Logger.Debug("Setting annotation for namespace", slog.String("key", ck), slog.Any("value", cv), slog.String("namespace", ns.Name))
-		newAnnotations[ck] = cv
-	}
-
-LLOOP:
-	for ck, cv := range configItem.Labels {
-		found := false
-		for nk, nv := range ns.Labels {
-			if ck == nk {
-				found = true
-				if cv != nil && cv.(string) == nv {
-					input.Logger.Debug("Label already set for namespace", slog.String("key", ck), slog.Any("value", cv), slog.String("namespace", ns.Name))
-					continue LLOOP
-				}
-			}
-		}
-		if cv == nil && !found {
-			input.Logger.Debug("Label already unset for namespace", slog.String("key", ck), slog.String("namespace", ns.Name))
-			continue LLOOP
-		}
-		input.Logger.Debug("Setting label for namespace", slog.String("key", ck), slog.Any("value", cv), slog.String("namespace", ns.Name))
-		newLabels[ck] = cv
-	}
-
-	if len(newAnnotations) != 0 || len(newLabels) != 0 {
-		var newMetadata = make(map[string]interface{})
-		if len(newAnnotations) != 0 {
-			newMetadata["annotations"] = newAnnotations
-		}
-		if len(newLabels) != 0 {
-			newMetadata["labels"] = newLabels
-		}
-		mergePatch = map[string]interface{}{
-			"metadata": newMetadata,
+		if old, found := ns.Labels[key]; (found && old != value) || (!found && value != nil) {
+			labels[key] = value
 		}
 	}
-
-	return mergePatch
+	if len(annotations) == 0 && len(labels) == 0 {
+		return nil
+	}
+	metadata := map[string]any{}
+	if protected {
+		metadata["uid"] = ns.UID
+		metadata["resourceVersion"] = ns.ResourceVersion
+	}
+	if len(annotations) != 0 {
+		metadata["annotations"] = annotations
+	}
+	if len(labels) != 0 {
+		metadata["labels"] = labels
+	}
+	return map[string]any{"metadata": metadata}
 }

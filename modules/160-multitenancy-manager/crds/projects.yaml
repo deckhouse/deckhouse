@@ -92,23 +92,53 @@ spec:
 
             A project consists of the main namespace named after the project, the additional namespaces ([ProjectNamespace](#projectnamespace)), if any, and the settings, policies and objects that its [ProjectTemplate](#projecttemplate) describes. See [Creating a project](usage.html#creating-a-project).
           x-kubernetes-validations:
+            # On update, only a registered pair can request a transfer. An
+            # ordinary Project without an explicit mode already uses Project.
+            - rule: '!has(self.spec) || !has(self.spec.managementMode) || self.spec.managementMode != "Project" || (has(oldSelf.spec) && has(oldSelf.spec.managementMode))'
+              message: "Keep managementMode unset on an existing ordinary Project. For an adopted namespace, wait until the controller reports Namespace mode before transferring control."
+            - rule: '!has(self.spec) || !has(self.spec.managementMode) || self.spec.managementMode != "Namespace" || (has(self.status) && has(self.status.namespaceUID) && self.status.namespaceUID != "")'
+              message: "Only the controller can enable namespace management after verifying the namespace. Create a Namespace to request automatic adoption."
+            - rule: '!has(self.spec) || !has(self.spec.managementMode) || self.spec.managementMode != "Project" || (has(self.spec.projectTemplateName) && self.spec.projectTemplateName != "")'
+              message: "The controller must resolve the project template before a transfer. Retry after the webhooks are ready."
             - rule: 'size(self.metadata.name) <= 61'
               message: "Project name must be no longer than 61 characters: it is used as the project namespace name, which Kubernetes limits to 63 characters (the Helm release name is derived independently and stays within Helm's own limit)."
           properties:
             spec:
               type: object
+              # The old validator skips template checks without a name. The
+              # new mutator supplies one before validation. Parameters are
+              # opaque to CEL, so enforce this even during a mixed rollout.
+              anyOf:
+                - properties:
+                    parameters:
+                      maxProperties: 0
+                - required: [projectTemplateName]
+                  properties:
+                    projectTemplateName:
+                      minLength: 1
               properties:
                 description:
                   description: |
                     Arbitrary description of the project's purpose. Specify an empty string if no description is required.
                   type: string
+                managementMode:
+                  description: |
+                    Selects who manages the main namespace.
+
+                    An automatically registered project is read-only in `Namespace` mode.
+                    To transfer management to the project, set this field to `Project`. A platform administrator can request a return to namespace management using the `projects.deckhouse.io/return-to-namespace` annotation. Changing this field to `Namespace` does not initiate a return.
+
+                    If you create a Project directly, leave this field unset. The Project then manages the main namespace. Keep this field unset when you update the Project.
+                  type: string
+                  enum:
+                    - Namespace
+                    - Project
                 projectTemplateName:
                   description: |
                     Name of the [ProjectTemplate](cr.html#projecttemplate) the project is created from.
 
-                    The `simple` template creates only the project namespace.
+                    An ordinary project uses `simple` by default. For automatic template selection when switching from `Namespace` to `Project`, omit both `spec.projectTemplateName` and `spec.parameters`.
                   type: string
-                  default: simple
                 parameters:
                   additionalProperties:
                     x-kubernetes-preserve-unknown-fields: true
@@ -125,6 +155,46 @@ spec:
                   type: array
                   items:
                     type: string
+                namespaceUID:
+                  description: UID of the namespace verified by the controller before enabling namespace management.
+                  type: string
+                namespaceModeMigration:
+                  type: object
+                  description: |
+                    Record of migration or transfer back to namespace management.
+
+                    The controller removes this field when the operation completes.
+                  properties:
+                    projectUID:
+                      type: string
+                      description: UID of the original project.
+                    namespaceUID:
+                      type: string
+                      description: UID of the original namespace.
+                    generation:
+                      type: integer
+                      description: Project generation at the start of the operation.
+                    revisions:
+                      type: array
+                      description: Verified Helm revisions of the project release at the start of the operation.
+                      items:
+                        type: object
+                        properties:
+                          name:
+                            type: string
+                            description: Name of the release Secret.
+                          uid:
+                            type: string
+                            description: UID of the release Secret.
+                          version:
+                            type: integer
+                            description: Release revision number.
+                          resourceVersion:
+                            type: string
+                            description: Resource version checked before removing the Secret.
+                          digest:
+                            type: string
+                            description: SHA-256 digest of the release record.
                 observedGeneration:
                   description: Last generation of the project processed by the controller.
                   type: integer
@@ -279,23 +349,53 @@ spec:
 
             A project consists of the main namespace named after the project, the additional namespaces ([ProjectNamespace](#projectnamespace)), if any, and the settings, policies and objects that its [ProjectTemplate](#projecttemplate) describes. See [Creating a project](usage.html#creating-a-project).
           x-kubernetes-validations:
+            # On update, only a registered pair can request a transfer. An
+            # ordinary Project without an explicit mode already uses Project.
+            - rule: '!has(self.spec) || !has(self.spec.managementMode) || self.spec.managementMode != "Project" || (has(oldSelf.spec) && has(oldSelf.spec.managementMode))'
+              message: "Keep managementMode unset on an existing ordinary Project. For an adopted namespace, wait until the controller reports Namespace mode before transferring control."
+            - rule: '!has(self.spec) || !has(self.spec.managementMode) || self.spec.managementMode != "Namespace" || (has(self.status) && has(self.status.namespaceUID) && self.status.namespaceUID != "")'
+              message: "Only the controller can enable namespace management after verifying the namespace. Create a Namespace to request automatic adoption."
+            - rule: '!has(self.spec) || !has(self.spec.managementMode) || self.spec.managementMode != "Project" || (has(self.spec.projectTemplateName) && self.spec.projectTemplateName != "")'
+              message: "The controller must resolve the project template before a transfer. Retry after the webhooks are ready."
             - rule: 'size(self.metadata.name) <= 61'
               message: "Project name must be no longer than 61 characters: it is used as the project namespace name, which Kubernetes limits to 63 characters (the Helm release name is derived independently and stays within Helm's own limit)."
           properties:
             spec:
               type: object
+              # The old validator skips template checks without a name. The
+              # new mutator supplies one before validation. Parameters are
+              # opaque to CEL, so enforce this even during a mixed rollout.
+              anyOf:
+                - properties:
+                    parameters:
+                      maxProperties: 0
+                - required: [projectTemplateName]
+                  properties:
+                    projectTemplateName:
+                      minLength: 1
               properties:
                 description:
                   description: |
                     Arbitrary description of the project's purpose. Specify an empty string if no description is required.
                   type: string
+                managementMode:
+                  description: |
+                    Selects who manages the main namespace.
+
+                    An automatically registered project is read-only in `Namespace` mode.
+                    To transfer management to the project, set this field to `Project`. A platform administrator can request a return to namespace management using the `projects.deckhouse.io/return-to-namespace` annotation. Changing this field to `Namespace` does not initiate a return.
+
+                    If you create a Project directly, leave this field unset. The Project then manages the main namespace. Keep this field unset when you update the Project.
+                  type: string
+                  enum:
+                    - Namespace
+                    - Project
                 projectTemplateName:
                   description: |
                     Name of the [ProjectTemplate](cr.html#projecttemplate) the project is created from.
 
-                    The `simple` template creates only the project namespace.
+                    An ordinary project uses `simple` by default. For automatic template selection when switching from `Namespace` to `Project`, omit both `spec.projectTemplateName` and `spec.parameters`.
                   type: string
-                  default: simple
                 administrators:
                   description: |
                     Users and groups that get administrative access to the project.
@@ -522,6 +622,46 @@ spec:
                       - type: integer
                       - type: string
                     x-kubernetes-int-or-string: true
+                namespaceUID:
+                  description: UID of the namespace verified by the controller before enabling namespace management.
+                  type: string
+                namespaceModeMigration:
+                  type: object
+                  description: |
+                    Record of migration or transfer back to namespace management.
+
+                    The controller removes this field when the operation completes.
+                  properties:
+                    projectUID:
+                      type: string
+                      description: UID of the original project.
+                    namespaceUID:
+                      type: string
+                      description: UID of the original namespace.
+                    generation:
+                      type: integer
+                      description: Project generation at the start of the operation.
+                    revisions:
+                      type: array
+                      description: Verified Helm revisions of the project release at the start of the operation.
+                      items:
+                        type: object
+                        properties:
+                          name:
+                            type: string
+                            description: Name of the release Secret.
+                          uid:
+                            type: string
+                            description: UID of the release Secret.
+                          version:
+                            type: integer
+                            description: Release revision number.
+                          resourceVersion:
+                            type: string
+                            description: Resource version checked before removing the Secret.
+                          digest:
+                            type: string
+                            description: SHA-256 digest of the release record.
                 observedGeneration:
                   description: Last generation of the project processed by the controller.
                   type: integer

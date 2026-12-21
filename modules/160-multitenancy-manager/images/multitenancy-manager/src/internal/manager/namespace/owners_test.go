@@ -97,9 +97,8 @@ func TestMirrorNamespaceOwners(t *testing.T) {
 	})
 }
 
-// An adopted namespace owned by another object gives its owners to the Project, so that the garbage
-// collector deletes the Project with it.
-func TestAdopt_CopiesTheOwnersOfTheNamespace(t *testing.T) {
+// Namespace owners control deletion through the namespace itself.
+func TestAdopt_LeavesOwnershipWithTheNamespace(t *testing.T) {
 	ns := namespace("foo", nil, nil)
 	ns.OwnerReferences = []metav1.OwnerReference{ownerRef("Tenant", "team", "uid-tenant")}
 	m, c := newManager(t, ns)
@@ -109,8 +108,11 @@ func TestAdopt_CopiesTheOwnersOfTheNamespace(t *testing.T) {
 
 	got := new(v1alpha3.Project)
 	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "foo"}, got))
-	assert.Equal(t, []metav1.OwnerReference{ownerRef("Tenant", "team", "uid-tenant")}, got.OwnerReferences)
-	assert.Equal(t, "uid-tenant", got.Annotations[v1alpha3.ProjectAnnotationNamespaceOwners])
+	assert.Empty(t, got.OwnerReferences)
+	assert.NotContains(t, got.Annotations, v1alpha3.ProjectAnnotationNamespaceOwners)
+	live := ns.DeepCopy()
+	require.NoError(t, c.Get(t.Context(), client.ObjectKeyFromObject(ns), live))
+	assert.Equal(t, ns.OwnerReferences, live.OwnerReferences)
 
 	plain := namespace("bar", nil, nil)
 	m, c = newManager(t, plain)

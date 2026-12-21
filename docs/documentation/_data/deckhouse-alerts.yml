@@ -4749,24 +4749,22 @@ alerts:
       module: multitenancy-manager
       edition: ce
       description: |-
-        Namespace `{{ $labels.target_namespace }}` was created directly and is still not a project. More than 10 minutes have passed since it was created, and more than 20 minutes since the latest start of a controller pod. The multitenancy-manager controller turns every namespace outside the system ones into a project of its own within seconds, whatever the `allowNamespacesWithoutProjects` parameter says. Until it does, the objects created in the namespace skip the checks of a project: the availability of cluster-wide resources, the project template with its network and pod security policies, and the quota.
+        Namespace `{{ $labels.target_namespace }}` is still missing its project label. More than 10 minutes have passed since it was created and more than 20 minutes since the latest controller pod started. Until the controller links the namespace to a Project, project access rules may not apply. A namespace managed directly normally has a read-only Project without a template or a project Helm release.
 
-        Check whether the controller has a leader and can create a Project for this namespace. If the Project already records the UID of this namespace, check its status and events. The alert also covers a Project in the Error state while its namespace still lacks the `projects.deckhouse.io/project` label. Check its pods and logs:
+        Check whether the `multitenancy-manager` controller has a leader and can create a Project and update the Namespace. Check its pods and logs:
 
         ```bash
         d8 k -n d8-multitenancy-manager get pods
         d8 k -n d8-multitenancy-manager logs -l app=multitenancy-manager -c multitenancy-manager --tail=200 --prefix | grep {{ $labels.target_namespace }}
         ```
 
-        If the controller fails to adopt the namespace, it tries again with a delay of up to 30 seconds, so the namespace becomes a project and the alert resolves soon after the cause is gone, for example an admission policy or webhook that refuses the Project. Once the controller adopts the namespace, check the objects created in it in the meantime.
-
-        If a Project named like the namespace exists already, the controller takes the adoption as done and does not try again, and the logs of the namespace controller show nothing. The project may be in `Error`, for example with the `HelmOwnership` condition when the namespace belongs to another Helm release, and then it never labels the namespace: until the conflict is removed, this Project is not updated at all. Check the project:
+        If admission denies Project creation, check the policy or webhook named in the error. The controller retries automatically. If a Project with this name already exists, the namespace controller does not create another one. Check the existing Project, including the `Error` state when the adopted UID matches but the namespace still lacks the `projects.deckhouse.io/project` label:
 
         ```bash
         d8 k get project {{ $labels.target_namespace }} -o jsonpath='{.status.state}{"\n"}{range .status.conditions[*]}{.type}={.status} {.reason}: {.message}{"\n"}{end}'
         ```
 
-        Remove the cause the condition names, for example the foreign release or its `meta.helm.sh/*` annotations on the namespace, and the project labels the namespace. This also happens to the namespaces that existed before the upgrade.
+        Compare the Namespace UID with `projects.deckhouse.io/adopted-namespace-uid` on the Project. If they differ, check which object owns the name before taking action. For `HelmOwnership`, identify the release that declares the Namespace and coordinate with its owner. Do not uninstall a live release or remove its ownership annotations to clear the alert. After correcting the cause, verify the project label, the Project status and access to the namespace.
       summary: |
         Namespace {{ $labels.target_namespace }} belongs to no project.
       severity: "6"

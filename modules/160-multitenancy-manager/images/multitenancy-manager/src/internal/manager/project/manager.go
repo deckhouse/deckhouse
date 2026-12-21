@@ -87,7 +87,7 @@ const (
 	VirtualTemplate = v1alpha3.VirtualProjectTemplateName
 
 	// MinimalTemplate renders the project namespace and nothing else. It is what a project gets
-	// when it names no template: the CRD schema defaults the field, and the controller falls back
+	// when it names no template: admission defaults the field, and the controller falls back
 	// to the same value for the explicit empty string the schema cannot default.
 	MinimalTemplate = "simple"
 )
@@ -125,7 +125,14 @@ func namespaceTerminationSummary(namespace *corev1.Namespace) string {
 // to keep "kubectl delete project" responsive without hammering the API server.
 const namespaceDeletionPoll = 3 * time.Second
 
+func WithManagementGate(gate *startup.ManagementGate) Option {
+	return func(m *Manager) { m.gate = gate }
+}
+
 type Manager struct {
+	revisions revisionInventory
+	gate      *startup.ManagementGate
+
 	client client.Client
 	// apiReader reads past the cache what the manager must see right after it is written, such as the
 	// main namespace that the upgrade of a new project has just created.
@@ -221,7 +228,20 @@ func (m *Manager) handle(ctx context.Context, project *v1alpha3.Project) (ctrl.R
 	// The series of a handover and of the objects left from a Helm text release follow the status as
 	// read, before any step that can stop the reconcile, so they outlive a restart.
 	m.publishSeries(ctx, project)
+	if project.ReturningToNamespace() {
+		return m.returnNamespace(ctx, project)
+	}
+	if project.NamespaceManaged() {
+		return m.reconcileNamespaceProject(ctx, project)
+	}
 
+	if project.Annotations[v1alpha3.ProjectAnnotationPromotion] != "" && project.Adopted() && project.Spec.ManagementMode == "" && project.IsConditionTrue(v1alpha3.ProjectConditionManagementModeReady) {
+		return m.finishAppliedPromotion(ctx, project)
+	}
+	return m.handleFull(ctx, project)
+}
+
+func (m *Manager) handleFull(ctx context.Context, project *v1alpha3.Project) (ctrl.Result, error) {
 	// A handover of manifests objects that a previous pass did not finish is completed from the
 	// journal before this pass upgrades again. An empty journal returns without reading the release.
 	if err := m.finishManifestHandover(ctx, project); err != nil {
@@ -243,30 +263,22 @@ func (m *Manager) handle(ctx context.Context, project *v1alpha3.Project) (ctrl.R
 		*project = *current
 	}
 
-	managed := project.ManagedThroughNamespace()
-	stopped, err := namespacemanager.ReconcileMode(ctx, m.client, m.apiReader, m.logger, project)
-	if err != nil || stopped {
-		return ctrl.Result{}, err
+	if !project.NamespaceManaged() {
+		if err := namespacemanager.ClearResidualMode(ctx, m.client, m.apiReader, project); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
-	if managed && !project.ManagedThroughNamespace() {
-		// Start the ordinary path on a fresh Project, never in the pass
-		// that just released the original namespace.
-		return ctrl.Result{RequeueAfter: time.Second}, nil
+	// Full projects require a template. Admission defaults an omitted name on
+	// ordinary writes. Older objects and system writes may still have an empty
+	// name, so normalize it before resolving the template.
+	if err := m.ensureTemplateName(ctx, project); err != nil {
+		m.logger.Error(err, "failed to default the project template", "project", project.Name)
+		return ctrl.Result{}, err
 	}
 
 	// add finalizer and remove labels
 	if err := m.prepareProject(ctx, project); err != nil {
 		m.logger.Error(err, "failed to update the project", "project", project.Name)
-		return ctrl.Result{}, err
-	}
-
-	// A project always has a template now. The CRD defaults the field when it is omitted, but an
-	// explicit empty string is a value the apiserver keeps as it is — and that spelling was
-	// meaningful before, so manifests and GitOps repos still carry it. Normalise it here instead of
-	// rejecting it, otherwise such a project would look for a template named "" and never get its
-	// namespace.
-	if err := m.ensureTemplateName(ctx, project); err != nil {
-		m.logger.Error(err, "failed to default the project template", "project", project.Name)
 		return ctrl.Result{}, err
 	}
 
@@ -357,6 +369,13 @@ func (m *Manager) handle(ctx context.Context, project *v1alpha3.Project) (ctrl.R
 		project.SetState(v1alpha3.ProjectStateError)
 	} else {
 		project.SetState(v1alpha3.ProjectStateDeployed)
+		if project.Spec.ManagementMode == v1alpha3.ManagementModeProject && !project.NamespaceManaged() {
+			// The final metadata update and status write are separate. A
+			// restart between them must also finish clearing the old link.
+			project.Status.NamespaceUID = ""
+			project.Status.NamespaceModeMigration = nil
+			project.SetConditionTrue(v1alpha3.ProjectConditionManagementModeReady)
+		}
 	}
 	if err := m.updateProjectStatus(ctx, project); err != nil {
 		m.logger.Error(err, "failed to update the project status", "project", project.Name)
@@ -414,6 +433,23 @@ func (m *Manager) failAndRequeue(ctx context.Context, project *v1alpha3.Project,
 func (m *Manager) handleTemplate(ctx context.Context, project *v1alpha3.Project) (bool, error) {
 	m.logger.V(1).Info("get the project template for project", "project", project.Name, "template", project.Spec.ProjectTemplateName)
 	projectTemplate, err := m.projectTemplateByName(ctx, project.Spec.ProjectTemplateName)
+	if project.Annotations[v1alpha3.ProjectAnnotationPromotionReceipt] != "" && project.ManagedThroughNamespace() {
+		projectTemplate = new(v1alpha2.ProjectTemplate)
+		err = m.apiReader.Get(ctx, client.ObjectKey{Name: project.Spec.ProjectTemplateName}, projectTemplate)
+		if err == nil {
+			ns, checkErr := m.mainNamespace(ctx, project)
+			if checkErr != nil {
+				return true, checkErr
+			}
+			ticket, checkErr := m.admittedPromotion(ctx, project, ns)
+			if checkErr != nil {
+				return true, checkErr
+			}
+			if err := m.recheckPromotion(ctx, project, ns, projectTemplate, ticket, true); err != nil {
+				return true, err
+			}
+		}
+	}
 	if err != nil {
 		return m.failAndRequeue(ctx, project, v1alpha3.ProjectConditionProjectTemplateFound,
 			fmt.Errorf("get project template %q: %w", project.Spec.ProjectTemplateName, err))
@@ -875,7 +911,7 @@ func (m *Manager) applyNamespaceAs(ctx context.Context, project *v1alpha3.Projec
 	if uid == "" {
 		return fmt.Errorf("apply the '%s' namespace: %w", namespace.GetName(), errNamespaceReplaced)
 	}
-	namespace = withoutTemplateParameters(namespace, project.ManagedThroughNamespace())
+	namespace = withoutTemplateParameters(namespace, project.ManagedThroughNamespace() && project.Spec.ManagementMode != v1alpha3.ManagementModeProject)
 	if m.namespaceApplied(ctx, namespace, uid, owner) {
 		return nil
 	}
@@ -1071,6 +1107,12 @@ func (m *Manager) refreshVirtualProjects(ctx context.Context) error {
 func (m *Manager) Delete(ctx context.Context, project *v1alpha3.Project) (ctrl.Result, error) {
 	if stopped, err := m.protectReleasedProject(ctx, project); stopped || err != nil {
 		return ctrl.Result{}, err
+	}
+	if project.ReturningToNamespace() {
+		return ctrl.Result{}, fmt.Errorf("cannot delete a Project with an unfinished namespace return")
+	}
+	if project.NamespaceManaged() {
+		return m.releaseNamespaceProject(ctx, project)
 	}
 	if _, issued := m.deletesIssued.Load(project.UID); !issued && !project.DeletionTimestamp.IsZero() {
 		// A stale event must not start cleanup of a replacement project with the same name.
@@ -1389,7 +1431,7 @@ func (m *Manager) deleteOwnNamespace(ctx context.Context, project *v1alpha3.Proj
 // ensureTemplateName replaces an explicitly empty spec.projectTemplateName with the minimal template
 // and persists it, so the stored object says what the controller actually does.
 //
-// The CRD schema defaults the field when it is absent, but an explicit "" is a value the apiserver
+// Admission defaults the field on regular writes. Older versions stored an empty value that the apiserver
 // keeps verbatim, and that spelling used to mean "a project without a template" — so manifests and
 // GitOps repositories still carry it. Without this fallback such a project would look for a template
 // named "" and never get its namespace. Virtual projects are skipped: they are platform-owned and
@@ -1406,19 +1448,26 @@ func (m *Manager) ensureTemplateName(ctx context.Context, project *v1alpha3.Proj
 		"project", project.Name, "template", MinimalTemplate)
 
 	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		current, err := readReconciledProject(ctx, m.client, project)
+		current, err := readReconciledProject(ctx, m.apiReader, project)
 		if err != nil {
 			return err
 		}
+		if current.NamespaceManaged() || current.IsVirtual() || namespacemanager.IsLeftoverWrap(current) {
+			return errProjectEnded
+		}
 		if current.Spec.ProjectTemplateName != "" {
+			*project = *current
 			return nil
 		}
 		current.Spec.ProjectTemplateName = MinimalTemplate
-		return m.client.Update(ctx, current)
+		if err := m.client.Update(ctx, current); err != nil {
+			return err
+		}
+		*project = *current
+		return nil
 	}); err != nil {
 		return fmt.Errorf("set the template of the '%s' project: %w", project.Name, err)
 	}
 
-	project.Spec.ProjectTemplateName = MinimalTemplate
 	return nil
 }

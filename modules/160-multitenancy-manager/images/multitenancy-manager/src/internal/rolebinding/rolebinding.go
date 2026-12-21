@@ -20,15 +20,17 @@ package rolebinding
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
+	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
@@ -119,6 +121,8 @@ func IsRoleAllowed(name string) bool {
 
 // UpsertParams describes a single service RoleBinding fanned out by a (Cluster)ProjectRoleBinding.
 type UpsertParams struct {
+	// Verify checks the live source and both ends of the project link on writes.
+	Verify *FanoutGuard
 	// Name is the service RoleBinding name (PRBServiceName/CPRBServiceName).
 	Name string
 	// Namespace is the target namespace.
@@ -140,9 +144,7 @@ type UpsertParams struct {
 // UpsertServiceRoleBinding creates or updates the service RoleBinding described by params, and
 // reports whether the API server was actually written to -- the fan-out paces itself by that, not by
 // the number of namespaces it walks. roleRef is
-// immutable in the Kubernetes API, so a change of role recreates the binding; the change is detected
-// inside the mutate function, which avoids a redundant pre-Get on the hot fan-out path (one read in
-// the steady state, an extra read only on the rare role change). setOwner, when non-nil, installs a
+// immutable in the Kubernetes API, so a change of role recreates the binding; updates keep the identity of the child being reconciled. setOwner, when non-nil, installs a
 // controller owner reference and is only valid for a same-namespace owner — cross-namespace owner
 // references are not allowed, so additional namespaces rely on label-based cleanup.
 func UpsertServiceRoleBinding(ctx context.Context, c client.Client, params UpsertParams, setOwner func(*rbacv1.RoleBinding) error) (bool, error) {
@@ -170,31 +172,78 @@ func UpsertServiceRoleBinding(ctx context.Context, c client.Client, params Upser
 	}
 
 	rb := &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: params.Name, Namespace: params.Namespace}}
-	recreate := false
-	result, err := controllerutil.CreateOrUpdate(ctx, c, rb, func() error {
-		// A populated, differing roleRef means the binding already exists with another (immutable)
-		// role: leave it untouched here and recreate it below instead of issuing a doomed update.
-		if rb.RoleRef.Name != "" && rb.RoleRef.Name != params.RoleRef {
-			recreate = true
-			return nil
+	exists := true
+	if err := c.Get(ctx, client.ObjectKeyFromObject(rb), rb); err != nil {
+		if !k8serrors.IsNotFound(err) {
+			return false, fmt.Errorf("read service RoleBinding: %w", err)
 		}
-		return apply(rb)
-	})
-	if err != nil {
-		return false, fmt.Errorf("upsert RoleBinding %s/%s: %w", params.Namespace, params.Name, err)
+		exists = false
 	}
-	if !recreate {
-		return result != controllerutil.OperationResultNone, nil
+	before := rb.DeepCopy()
+	if err := apply(rb); err != nil {
+		return false, err
 	}
-
-	if err := c.Delete(ctx, rb); err != nil && !k8serrors.IsNotFound(err) {
-		return false, fmt.Errorf("recreate RoleBinding %s/%s on roleRef change: %w", params.Namespace, params.Name, err)
+	if exists && equality.Semantic.DeepEqual(before, rb) {
+		return false, nil
 	}
-	fresh := &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: params.Name, Namespace: params.Namespace}}
-	if _, err := controllerutil.CreateOrUpdate(ctx, c, fresh, func() error { return apply(fresh) }); err != nil {
-		return false, fmt.Errorf("upsert RoleBinding %s/%s: %w", params.Namespace, params.Name, err)
+	if params.Verify != nil {
+		if exists && (before.Labels[params.OwnerLabel] != params.OwnerName || before.Labels[v1alpha3.ResourceLabelProject] != params.Project || before.Labels[v1alpha3.ResourceLabelHeritage] != v1alpha3.ResourceHeritageMultitenancy) {
+			return false, fmt.Errorf("service RoleBinding %s/%s has a different owner", params.Namespace, params.Name)
+		}
+		if err := params.Verify.check(ctx, rb); err != nil {
+			if exists && k8serrors.HasStatusCause(err, corev1.NamespaceTerminatingCause) {
+				// A namespace can stay Terminating indefinitely. Revoke on the
+				// verified child without adding users or replacing its role.
+				return narrowBinding(ctx, c, before, params.RoleRef, params.Subjects)
+			}
+			return false, err
+		}
 	}
-	return true, nil
+	if exists && before.RoleRef.Name != params.RoleRef {
+		if err := c.Delete(ctx, before, client.Preconditions{UID: &before.UID, ResourceVersion: &before.ResourceVersion}); err != nil {
+			return false, fmt.Errorf("replace service RoleBinding: %w", err)
+		}
+		exists = false
+		rb = &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: params.Name, Namespace: params.Namespace}}
+		if err := apply(rb); err != nil {
+			return false, err
+		}
+	}
+	if !exists {
+		// Kubernetes cannot condition CREATE on the UID of a parent. Reserve
+		// the child with no subjects. An old reconcile can never grant access
+		// in a replacement namespace by winning a race on the child name.
+		rb.Subjects = nil
+		if err := c.Create(ctx, rb); err != nil {
+			return false, fmt.Errorf("reserve RoleBinding %s/%s: %w", params.Namespace, params.Name, err)
+		}
+		if len(params.Subjects) == 0 {
+			return true, nil
+		}
+		if params.Verify != nil {
+			if err := params.Verify.check(ctx, rb); err != nil {
+				if errors.Is(err, errBindingReplaced) {
+					return true, err
+				}
+				if delErr := c.Delete(ctx, rb, client.Preconditions{UID: &rb.UID, ResourceVersion: &rb.ResourceVersion}); delErr != nil && !k8serrors.IsNotFound(delErr) {
+					return true, fmt.Errorf("release empty reservation: %w", delErr)
+				}
+				return true, err
+			}
+		}
+		before = rb.DeepCopy()
+		rb.Subjects = CopySubjects(params.Subjects)
+	}
+	// The UPDATE carries the UID and resourceVersion of that exact child.
+	updateErr := c.Update(ctx, rb)
+	if updateErr != nil {
+		updateErr = fmt.Errorf("update RoleBinding %s/%s: %w", params.Namespace, params.Name, updateErr)
+	}
+	if params.Verify == nil || len(rb.Subjects) == 0 || k8serrors.IsConflict(updateErr) ||
+		k8serrors.IsInvalid(updateErr) || k8serrors.IsForbidden(updateErr) || k8serrors.IsNotFound(updateErr) {
+		return updateErr == nil, updateErr
+	}
+	return updateErr == nil, errors.Join(updateErr, params.Verify.confirm(ctx, c, before, rb, updateErr != nil))
 }
 
 // NarrowServiceRoleBinding narrows the service RoleBinding of a namespace the project dropped
@@ -212,30 +261,40 @@ func NarrowServiceRoleBinding(ctx context.Context, c client.Client, namespace, n
 		return fmt.Errorf("get RoleBinding %s/%s: %w", namespace, name, err)
 	}
 
-	named := make(map[subjectKey]struct{}, len(subjects))
-	for _, s := range subjects {
-		named[keyOf(s)] = struct{}{}
-	}
-	kept := slices.DeleteFunc(CopySubjects(rb.Subjects), func(s rbacv1.Subject) bool {
-		_, ok := named[keyOf(s)]
-		return !ok
-	})
+	_, err := narrowBinding(ctx, c, rb, roleRef, subjects)
+	return err
+}
+
+func narrowBinding(ctx context.Context, c client.Client, rb *rbacv1.RoleBinding, roleRef string, subjects []rbacv1.Subject) (bool, error) {
+	namespace, name := rb.Namespace, rb.Name
+	kept := intersectSubjects(rb.Subjects, subjects)
 
 	if rb.RoleRef.Name != roleRef || len(kept) == 0 {
-		if err := c.Delete(ctx, rb, client.Preconditions{UID: &rb.UID}); err != nil && !k8serrors.IsNotFound(err) {
-			return fmt.Errorf("delete RoleBinding %s/%s: %w", namespace, name, err)
+		if err := c.Delete(ctx, rb, client.Preconditions{UID: &rb.UID, ResourceVersion: &rb.ResourceVersion}); err != nil && !k8serrors.IsNotFound(err) {
+			return false, fmt.Errorf("delete RoleBinding %s/%s: %w", namespace, name, err)
 		}
-		return nil
+		return true, nil
 	}
 	if len(kept) == len(rb.Subjects) {
-		return nil
+		return false, nil
 	}
 	patch := client.MergeFromWithOptions(rb.DeepCopy(), client.MergeFromWithOptimisticLock{})
 	rb.Subjects = kept
 	if err := c.Patch(ctx, rb, patch); err != nil {
-		return fmt.Errorf("narrow RoleBinding %s/%s: %w", namespace, name, err)
+		return false, fmt.Errorf("narrow RoleBinding %s/%s: %w", namespace, name, err)
 	}
-	return nil
+	return true, nil
+}
+
+func intersectSubjects(current, subjects []rbacv1.Subject) []rbacv1.Subject {
+	named := make(map[subjectKey]struct{}, len(subjects))
+	for _, s := range subjects {
+		named[keyOf(s)] = struct{}{}
+	}
+	return slices.DeleteFunc(CopySubjects(current), func(s rbacv1.Subject) bool {
+		_, ok := named[keyOf(s)]
+		return !ok
+	})
 }
 
 // subjectKey identifies a subject of a RoleBinding.
@@ -259,7 +318,7 @@ func PruneServiceRoleBindings(ctx context.Context, c client.Client, selector map
 		if _, ok := keep[list.Items[i].Namespace]; ok {
 			continue
 		}
-		err := c.Delete(ctx, &list.Items[i])
+		err := c.Delete(ctx, &list.Items[i], client.Preconditions{UID: &list.Items[i].UID, ResourceVersion: &list.Items[i].ResourceVersion})
 		switch {
 		case k8serrors.IsNotFound(err):
 		case err != nil:

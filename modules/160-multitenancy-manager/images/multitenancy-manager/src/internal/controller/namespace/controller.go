@@ -54,12 +54,12 @@ const (
 	maxRetryDelay = 30 * time.Second
 )
 
-func Register(runtimeManager manager.Manager, logger logr.Logger, migration *startup.Migration, startupWait time.Duration) error {
+func Register(runtimeManager manager.Manager, logger logr.Logger, migration *startup.Migration, startupWait time.Duration, gate *startup.ManagementGate) error {
 	r := &reconciler{
 		init:    new(sync.WaitGroup),
 		logger:  logger.WithName(controllerName),
 		client:  runtimeManager.GetClient(),
-		manager: namespacemanager.New(runtimeManager.GetClient(), logger).WithAPIReader(runtimeManager.GetAPIReader()),
+		manager: namespacemanager.New(runtimeManager.GetClient(), logger).WithAPIReader(runtimeManager.GetAPIReader()).WithManagementGate(gate),
 	}
 
 	r.init.Add(1)

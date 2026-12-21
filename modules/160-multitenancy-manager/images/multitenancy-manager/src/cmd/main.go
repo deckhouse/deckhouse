@@ -34,6 +34,8 @@ import (
 	authorizationv1 "k8s.io/api/authorization/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
+	netv1 "k8s.io/api/networking/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -258,7 +260,11 @@ func main() {
 	migration := startup.NewMigration()
 
 	// register project controller
-	if err = projectcontroller.Register(runtimeManager, helmClient, logger, migration, limits.Workers); err != nil {
+	modeGate := &startup.ManagementGate{Reader: runtimeManager.GetAPIReader(), Namespace: helmNamespace, Pod: previousPods.Name}
+	if err := runtimeManager.Add(modeGate); err != nil {
+		fatal(logger, err, "register project management readiness check")
+	}
+	if err = projectcontroller.Register(runtimeManager, helmClient, logger, migration, limits.Workers, modeGate); err != nil {
 		fatal(logger, err, "register project controller")
 	}
 
@@ -287,7 +293,7 @@ func main() {
 	}
 
 	// register namespace controller
-	if err = namespacecontroller.Register(runtimeManager, logger, migration, previousPodsTimeout); err != nil {
+	if err = namespacecontroller.Register(runtimeManager, logger, migration, previousPodsTimeout, modeGate); err != nil {
 		fatal(logger, err, "register namespace controller")
 	}
 
@@ -300,7 +306,10 @@ func main() {
 	quotaConfig := &quota.ConfigReader{Reader: runtimeManager.GetAPIReader()}
 
 	// register project webhook
-	projectwebhook.Register(runtimeManager, helmClient, quotaKeys)
+	if err = projectmanager.RegisterReturnKey(runtimeManager); err != nil {
+		fatal(logger, err, "register namespace return key")
+	}
+	projectwebhook.Register(runtimeManager, helmClient, quotaKeys, modeGate)
 	// register the webhook that lets a project go only with the right to delete its namespaces
 	projectwebhook.RegisterDelete(runtimeManager)
 	// register the webhook that records who created a project and who changed it last
@@ -555,8 +564,8 @@ func newScheme() (*runtime.Scheme, error) {
 		v1alpha3.AddToScheme,
 		grantsv1alpha1.AddToScheme, grantsv1alpha2.AddToScheme,
 		corev1.AddToScheme,
-		appsv1.AddToScheme,
-		rbacv1.AddToScheme,
+		appsv1.AddToScheme, discoveryv1.AddToScheme, apiextensionsv1.AddToScheme,
+		netv1.AddToScheme, rbacv1.AddToScheme,
 		authenticationv1.AddToScheme,
 		authorizationv1.AddToScheme,
 		// the controller checks the webhook and the lease of the quota ledger

@@ -13,8 +13,9 @@ The module watches namespaces and its configuration for changes. For each rule, 
 
 - The module applies labels and annotations if the name matches at least one pattern in `includeNames` and no pattern in `excludeNames`.
 - The module always skips namespaces labeled `heritage=upmeter` or `heritage=deckhouse`.
-- While `multitenancy-manager` is enabled, the module skips namespaces labeled `heritage=multitenancy-manager`, including those for which a project was created automatically.
-  Use Project and ProjectTemplate to set the labels and annotations managed by `multitenancy-manager`.
+- While `multitenancy-manager` is enabled, the module skips namespaces labeled `heritage=multitenancy-manager` unless the namespace belongs to a read-only project in `Namespace` mode. Check existing rules before upgrading. When the controller removes the project template during migration, matching rules resume applying labels and annotations.
+  In `Namespace` mode, rules preserve the `heritage=multitenancy-manager` label, project labels, and the `helm.sh/resource-policy` and `projects.deckhouse.io/*` annotations. Rules can change other `heritage` values on matching namespaces.
+  For a project managed through Project, use Project and ProjectTemplate to configure its labels and annotations.
   After you disable `multitenancy-manager`, the usual selection rules apply. You do not need to remove the `heritage` label.
 
 ## What do I need to configure?

@@ -48,6 +48,7 @@ import (
 	"controller/internal/naming"
 	"controller/internal/quota"
 	"controller/internal/rolebinding"
+	"controller/internal/startup"
 	"controller/internal/validate"
 	projectnamespacewebhook "controller/internal/webhook/projectnamespace"
 )
@@ -88,6 +89,16 @@ func removesExternalFinalizers(req admission.Request) bool {
 		obj.SetManagedFields(nil)
 	}
 	return reflect.DeepEqual(old.Object, updated.Object)
+}
+
+// Compare user-controlled fields only. The API server can change managedFields
+// on a no-op apply, and status has its own admission handler.
+func sameManagedProject(old, updated *v1alpha3.Project) bool {
+	return equality.Semantic.DeepEqual(old.Spec, updated.Spec) &&
+		maps.Equal(old.Labels, updated.Labels) &&
+		maps.Equal(old.Annotations, updated.Annotations) &&
+		slices.Equal(old.Finalizers, updated.Finalizers) &&
+		equality.Semantic.DeepEqual(old.OwnerReferences, updated.OwnerReferences)
 }
 
 // namespaceOwnersChange returns a denial message when an update sets the projects.deckhouse.io/namespace-owners
@@ -159,8 +170,8 @@ func namespaceOutsideReleaseChange(old, project *v1alpha3.Project) string {
 // label and the projects.deckhouse.io/adopted-generation annotation. The controller sets both on a
 // project it made for an existing namespace and takes them off when the project leaves the mode, the
 // namespace first; set by hand they would let the namespace delete a project that was never managed
-// through it, and removed by hand they would end the mode on the project before the namespace. A change
-// of the spec ends the mode, through the controller. old is nil on a create.
+// through it, and removed by hand they would end the mode on the project before the namespace. The stored
+// project is nil on a create.
 func throughNamespaceMarkChange(old, project *v1alpha3.Project) string {
 	for _, mark := range []struct {
 		kind, key string
@@ -182,7 +193,7 @@ func throughNamespaceMarkChange(old, project *v1alpha3.Project) string {
 		if ok == oldOK && value == oldValue {
 			continue
 		}
-		return fmt.Sprintf("The multitenancy-manager controller manages the %s %s of project %q. You cannot set, change, or remove this field manually. To manage the project through the Project object, edit its spec.",
+		return fmt.Sprintf("The multitenancy-manager controller manages the %s %s of project %q. You cannot set, change, or remove this field manually. For a new project, omit this field. For an existing project, keep its stored value.",
 			mark.key, mark.kind, project.Name)
 	}
 	return ""
@@ -225,14 +236,16 @@ func ownLabelChange(old, project *v1alpha3.Project) (string, []string) {
 	return "", warnings
 }
 
-func Register(runtimeManager manager.Manager, helmClient *helm.Client, quotaKeys quota.Discovery) {
-	handler := &validator{
+func Register(runtimeManager manager.Manager, helmClient *helm.Client, quotaKeys quota.Discovery, gate *startup.ManagementGate) {
+	handler := &validator{gate: gate,
 		client:     runtimeManager.GetClient(),
 		helmClient: helmClient,
 		reader:     runtimeManager.GetAPIReader(),
 		quotaKeys:  quotaKeys,
 	}
 	server := runtimeManager.GetWebhookServer()
+	server.Register("/mutate/v1alpha3/projects/management", &webhook.Admission{Handler: modeMutator{reader: handler.reader, validator: handler}})
+	server.Register(projectmanager.ReturnWebhookPath, &webhook.Admission{Handler: admission.HandlerFunc(handler.validateReturn)})
 	server.Register("/validate/v1alpha3/projects", &webhook.Admission{Handler: handler})
 	// The status subresource is a webhook of its own (see templates/admission/validation.yaml) that
 	// protects transfer evidence and checks for grant erasure through deckhouse.io/v1alpha2.
@@ -240,6 +253,7 @@ func Register(runtimeManager manager.Manager, helmClient *helm.Client, quotaKeys
 }
 
 type validator struct {
+	gate       *startup.ManagementGate
 	client     client.Client
 	helmClient *helm.Client
 	// reader is the direct API reader for the role bindings that still name the ServiceAccounts of
@@ -325,21 +339,46 @@ func (v *validator) Handle(ctx context.Context, req admission.Request) admission
 		}
 	}
 
-	if !privileged && project.HasReleaseMarker() {
-		if removesExternalFinalizers(req) {
-			// Conversion to v1alpha2 hides grants from both sides of the request.
-			return v.v1alpha2GrantsErasure(ctx, req, project).WithWarnings(warnings...)
-		}
+	if !privileged && req.Operation == admissionv1.Create && project.HasReleaseMarker() {
 		return admission.Denied("The " + v1alpha3.ProjectAnnotationReleased + " annotation is protected. Do not set it or change a Project with suspended template management.")
 	}
 	var old *v1alpha3.Project
+	if !privileged && req.Operation == admissionv1.Create {
+		if _, copied := project.Annotations[v1alpha3.ProjectAnnotationPromotion]; copied || project.Spec.ManagementMode == v1alpha3.ManagementModeNamespace {
+			return admission.Denied("Namespace management is reserved for automatic adoption. Create a Namespace, or remove the copied mode and service fields to create an ordinary Project.")
+		}
+	}
 	if req.Operation == admissionv1.Update && !privileged {
 		old = new(v1alpha3.Project)
 		if err := json.Unmarshal(req.OldObject.Raw, old); err != nil {
 			return admission.Errored(http.StatusBadRequest, err)
 		}
-		if old.HasReleaseMarker() {
+		if old.HasReleaseMarker() && removesExternalFinalizers(req) {
+			// Conversion to v1alpha2 hides grants from both sides of the request.
+			return v.v1alpha2GrantsErasure(ctx, req, project).WithWarnings(warnings...)
+		}
+		if stopChanged(old, project) || (project.ReturningToNamespace() && !old.ReturningToNamespace()) {
+			return v.validateReturn(ctx, req)
+		}
+		active := old.NamespaceManaged() && (!old.HasReleaseMarker() || old.RecognizesNamespaceMode())
+		if (old.HasReleaseMarker() || project.HasReleaseMarker()) && !active {
 			return admission.Denied("Keep the protected " + v1alpha3.ProjectAnnotationReleased + " annotation on the Project.")
+		}
+		if old.NamespaceManaged() {
+			if sameManagedProject(old, project) {
+				return admission.Allowed("").WithWarnings(warnings...)
+			}
+			if project.Spec.ManagementMode == v1alpha3.ManagementModeProject {
+				if err := v.gate.Check(ctx); err != nil {
+					return admission.Denied("Project management is not ready. Retry after the controller rollout. " + err.Error())
+				}
+			}
+			if err := v.authorizePromotion(ctx, req, old, project); err != nil {
+				return admission.Denied(err.Error())
+			}
+			warnings = append(warnings, "Project management closes direct namespace deletion. Update any external manifests that still manage this namespace.")
+		} else if project.Spec.ManagementMode == v1alpha3.ManagementModeNamespace || annotationChanged(old, project, v1alpha3.ProjectAnnotationPromotion) {
+			return admission.Denied("Keep the current mode and service annotations. A platform administrator can request a return with the return-to-namespace annotation.")
 		}
 		reason, labelWarnings := ownLabelChange(old, project)
 		if reason != "" {
@@ -486,7 +525,12 @@ func (v *validator) Handle(ctx context.Context, req admission.Request) admission
 		return admission.Allowed("").WithWarnings(warnings...)
 	}
 
-	template, err := v.projectTemplateByName(ctx, project.Spec.ProjectTemplateName)
+	var template *v1alpha2.ProjectTemplate
+	if old != nil && old.NamespaceManaged() {
+		template, err = promotionTemplate(ctx, v.apiReader(), project.Spec.ProjectTemplateName)
+	} else {
+		template, err = v.projectTemplateByName(ctx, project.Spec.ProjectTemplateName)
+	}
 	if err != nil {
 		return admission.Errored(http.StatusInternalServerError, err)
 	}
@@ -715,6 +759,10 @@ func undeclaredLeftovers(
 		}
 
 		switch {
+		// A new transfer cannot inherit a leftover from a template. Never
+		// accept a setting that would have no effect on the selected template.
+		case old != nil && old.NamespaceManaged():
+			return fmt.Sprintf("the parameter '%s' %s. Remove it from the transfer and configure %s after the project is ready", name, noEffect, described.field), nil
 		case grantsOrLimitsNothing(name, project.Spec.Parameters[name]):
 			warnings = append(warnings, fmt.Sprintf("the parameter '%s' of the '%s' project %s; remove it from the parameters", name, project.Name, noEffect))
 		case old != nil && sameParameter(old, project, name):

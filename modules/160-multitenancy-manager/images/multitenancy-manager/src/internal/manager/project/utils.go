@@ -203,11 +203,22 @@ func readReconciledProject(ctx context.Context, reader client.Reader, project *v
 func (m *Manager) updateProjectStatus(ctx context.Context, project *v1alpha3.Project) error {
 	return retry.OnError(retry.DefaultRetry, apierrors.IsServiceUnavailable, func() error {
 		return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-			existingProject, err := readReconciledProject(ctx, m.client, project)
+			reader := client.Reader(m.client)
+			if project.ReturningToNamespace() || project.NamespaceManaged() || project.Spec.ManagementMode != "" {
+				reader = m.apiReader
+			}
+			existingProject, err := readReconciledProject(ctx, reader, project)
 			if err != nil {
 				return err
 			}
 
+			if project.Annotations[v1alpha3.ProjectAnnotationPromotionReceipt] != existingProject.Annotations[v1alpha3.ProjectAnnotationPromotionReceipt] || project.Annotations[v1alpha3.ProjectAnnotationReturnReceipt] != existingProject.Annotations[v1alpha3.ProjectAnnotationReturnReceipt] || project.Annotations[v1alpha3.ProjectAnnotationReleased] != existingProject.Annotations[v1alpha3.ProjectAnnotationReleased] {
+				return errProjectEnded
+			}
+			if (project.NamespaceManaged() || existingProject.NamespaceManaged() || project.Spec.ManagementMode != "") &&
+				(existingProject.Generation != project.Generation || existingProject.Spec.ManagementMode != project.Spec.ManagementMode || existingProject.Annotations[v1alpha3.ProjectAnnotationPromotion] != project.Annotations[v1alpha3.ProjectAnnotationPromotion]) {
+				return errProjectEnded
+			}
 			keepConditionTimes(project.Status.Conditions, existingProject.Status.Conditions)
 			if equality.Semantic.DeepEqual(existingProject.Status, project.Status) {
 				return nil
@@ -256,7 +267,10 @@ func (m *Manager) prepareProject(ctx context.Context, project *v1alpha3.Project)
 			if err != nil {
 				return err
 			}
-			if project.ManagedThroughNamespace() && (!current.ManagedThroughNamespace() ||
+			if current.Annotations[v1alpha3.ProjectAnnotationPromotionReceipt] != project.Annotations[v1alpha3.ProjectAnnotationPromotionReceipt] || current.ReturningToNamespace() || current.NamespaceManaged() != project.NamespaceManaged() {
+				return errProjectEnded
+			}
+			if project.ManagedThroughNamespace() && (!current.ManagedThroughNamespace() || current.Annotations[v1alpha3.ProjectAnnotationPromotion] != project.Annotations[v1alpha3.ProjectAnnotationPromotion] ||
 				current.Generation != project.Generation || current.Annotations[v1alpha3.ProjectAnnotationAdoptedNamespaceUID] != project.Annotations[v1alpha3.ProjectAnnotationAdoptedNamespaceUID]) {
 				return errProjectEnded
 			}
@@ -276,7 +290,9 @@ func (m *Manager) prepareProject(ctx context.Context, project *v1alpha3.Project)
 			namespace, err := m.mainNamespace(ctx, project)
 			switch {
 			case err == nil:
-				namespacemanager.MirrorNamespaceOwners(project, namespace)
+				if project.Spec.ManagementMode != v1alpha3.ManagementModeProject {
+					namespacemanager.MirrorNamespaceOwners(project, namespace)
+				}
 			case !apierrors.IsNotFound(err):
 				return fmt.Errorf("get the '%s' namespace: %w", project.Name, err)
 			}

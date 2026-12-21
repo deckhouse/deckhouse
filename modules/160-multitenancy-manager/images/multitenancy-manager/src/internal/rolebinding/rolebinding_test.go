@@ -30,6 +30,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"controller/apis/deckhouse.io/v1alpha3"
 )
@@ -300,4 +301,171 @@ func TestFanOutFailureMessage(t *testing.T) {
 	assert.Contains(t, msg, "in 12 namespace(s): ns-00, ")
 	assert.Contains(t, msg, "ns-09 and 2 more; stale RoleBindings could not be deleted")
 	assert.NotContains(t, msg, "ns-10")
+}
+
+func TestCreateDoesNotGrantBeforeVerifyingTheNewChild(t *testing.T) {
+	c := newClient(t)
+	var writes [][]rbacv1.Subject
+	hooked := interceptor.NewClient(c.(client.WithWatch), interceptor.Funcs{
+		Create: func(ctx context.Context, cl client.WithWatch, o client.Object, opts ...client.CreateOption) error {
+			writes = append(writes, CopySubjects(o.(*rbacv1.RoleBinding).Subjects))
+			return cl.Create(ctx, o, opts...)
+		},
+		Update: func(ctx context.Context, cl client.WithWatch, o client.Object, opts ...client.UpdateOption) error {
+			writes = append(writes, CopySubjects(o.(*rbacv1.RoleBinding).Subjects))
+			return cl.Update(ctx, o, opts...)
+		},
+	})
+	params := upsertParams("viewers", "proj", "d8:project:viewer")
+	_, err := UpsertServiceRoleBinding(t.Context(), hooked, params, nil)
+	require.NoError(t, err)
+	require.Len(t, writes, 2)
+	require.Empty(t, writes[0])
+	require.Equal(t, params.Subjects, writes[1])
+}
+
+func TestStaleFanoutCannotGrantInReplacementNamespace(t *testing.T) {
+	for _, kind := range []string{"changed UID", "revoked source", "new project", "new child"} {
+		t.Run(kind, func(t *testing.T) {
+			ctx := t.Context()
+			ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj", UID: "one", Labels: map[string]string{v1alpha3.ResourceLabelProject: "proj"}}}
+			p := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "proj", UID: "project", Annotations: map[string]string{v1alpha3.ProjectAnnotationAdoptedNamespaceUID: "one"}}}
+			source := &v1alpha3.ProjectRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "viewers", Namespace: "proj", UID: "prb"}}
+			c := newClient(t, p, ns, source)
+			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(source), source))
+			params := upsertParams("viewers", "proj", "d8:project:viewer")
+			params.Verify = VerifyFanout(c, source, p, "proj")
+			var writes int
+			hooked := interceptor.NewClient(c.(client.WithWatch), interceptor.Funcs{
+				Create: func(ctx context.Context, cl client.WithWatch, o client.Object, opts ...client.CreateOption) error {
+					require.Empty(t, o.(*rbacv1.RoleBinding).Subjects)
+					require.NoError(t, cl.Create(ctx, o, opts...))
+					switch kind {
+					case "changed UID":
+						require.NoError(t, c.Delete(ctx, ns))
+						ns.UID = "new"
+						ns.ResourceVersion = ""
+						require.NoError(t, c.Create(ctx, ns))
+					case "revoked source":
+						require.NoError(t, c.Delete(ctx, source))
+					case "new project":
+						require.NoError(t, c.Delete(ctx, p))
+						p.UID = "new"
+						p.ResourceVersion = ""
+						require.NoError(t, c.Create(ctx, p))
+					case "new child":
+						replacement := o.DeepCopyObject().(*rbacv1.RoleBinding)
+						require.NoError(t, c.Delete(ctx, o))
+						replacement.ResourceVersion = ""
+						replacement.UID = "new"
+						replacement.Subjects = []rbacv1.Subject{{Kind: "User", Name: "successor"}}
+						require.NoError(t, c.Create(ctx, replacement))
+					}
+					return nil
+				},
+				Update: func(ctx context.Context, cl client.WithWatch, o client.Object, opts ...client.UpdateOption) error {
+					err := cl.Update(ctx, o, opts...)
+					if err == nil {
+						writes++
+					}
+					return err
+				},
+			})
+			_, err := UpsertServiceRoleBinding(ctx, hooked, params, nil)
+			require.Error(t, err)
+			require.Zero(t, writes)
+			var got rbacv1.RoleBinding
+			err = c.Get(ctx, client.ObjectKey{Namespace: "proj", Name: params.Name}, &got)
+			if kind == "new child" {
+				require.NoError(t, err)
+				require.Equal(t, "successor", got.Subjects[0].Name)
+			} else {
+				require.True(t, k8serrors.IsNotFound(err))
+			}
+		})
+	}
+}
+
+// A transport error is ambiguous. Never correct a replacement or overwrite
+// another writer, and never put an earlier subject back during compensation.
+func TestFanoutLostReply(t *testing.T) {
+	for _, step := range []string{"new UID", "new owner", "new subjects", "unavailable source", "role change", "source deletion", "unchanged"} {
+		t.Run(step, func(t *testing.T) {
+			ctx := t.Context()
+			ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "proj", UID: "ns", Labels: map[string]string{v1alpha3.ResourceLabelProject: "proj"}}}
+			p := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "proj", UID: "project"}}
+			params := upsertParams("readers", ns.Name, "d8:project:viewer")
+			src := &v1alpha3.ProjectRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: params.OwnerName, Namespace: ns.Name, UID: "prb"}, Spec: v1alpha3.ProjectRoleBindingSpec{
+				RoleRef: v1alpha3.RoleRef{Kind: "ClusterRole", Name: params.RoleRef}, Subjects: params.Subjects,
+			}}
+			kept := params.Subjects[0]
+			user := func(name string) rbacv1.Subject {
+				return rbacv1.Subject{Kind: "User", APIGroup: rbacv1.GroupName, Name: name}
+			}
+			current := &rbacv1.RoleBinding{
+				ObjectMeta: metav1.ObjectMeta{Name: params.Name, Namespace: ns.Name, UID: "child", Labels: map[string]string{
+					params.OwnerLabel: params.OwnerName, v1alpha3.ResourceLabelProject: p.Name, v1alpha3.ResourceLabelHeritage: v1alpha3.ResourceHeritageMultitenancy,
+				}},
+				RoleRef: rbacv1.RoleRef{Kind: "ClusterRole", Name: params.RoleRef, APIGroup: rbacv1.GroupName}, Subjects: []rbacv1.Subject{kept, user("old")},
+			}
+			src.Spec.Subjects = []rbacv1.Subject{kept, user("new")}
+			params.Subjects = src.Spec.Subjects
+			c := newClient(t, p, ns, src, current).(client.WithWatch)
+			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(src), src))
+			before := current.DeepCopy()
+			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(current), before))
+			attempted := before.DeepCopy()
+			attempted.Subjects = params.Subjects
+			stored := attempted.DeepCopy()
+			require.NoError(t, c.Update(ctx, stored))
+			switch step {
+			case "new UID":
+				require.NoError(t, c.Delete(ctx, stored))
+				stored.UID = "other"
+				stored.ResourceVersion = ""
+				require.NoError(t, c.Create(ctx, stored))
+			case "new owner":
+				stored.Labels[params.OwnerLabel] = "other"
+				require.NoError(t, c.Update(ctx, stored))
+			case "new subjects":
+				stored.Subjects = []rbacv1.Subject{user("other")}
+				require.NoError(t, c.Update(ctx, stored))
+			}
+			reader := interceptor.NewClient(c, interceptor.Funcs{Get: func(q context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+				if _, binding := obj.(*v1alpha3.ProjectRoleBinding); binding && step == "unavailable source" {
+					return k8serrors.NewServiceUnavailable("retry")
+				}
+				return cl.Get(q, key, obj, opts...)
+			}})
+			guard := VerifyFanout(reader, src, p, ns.Name)
+			switch step {
+			case "role change":
+				src.Spec.RoleRef.Name = "d8:project:manager"
+				require.NoError(t, c.Update(ctx, src))
+			case "source deletion":
+				require.NoError(t, c.Delete(ctx, src))
+			case "unchanged", "unavailable source":
+			default:
+				src.Spec.Subjects = []rbacv1.Subject{kept}
+				require.NoError(t, c.Update(ctx, src))
+			}
+			err := guard.confirm(ctx, c, before, attempted, true)
+			got := new(rbacv1.RoleBinding)
+			require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(current), got))
+			switch step {
+			case "unavailable source":
+				require.True(t, k8serrors.IsServiceUnavailable(err))
+				require.Equal(t, []rbacv1.Subject{kept}, got.Subjects)
+			case "role change", "source deletion":
+				require.Error(t, err)
+				require.Empty(t, got.Subjects)
+			case "unchanged":
+				require.NoError(t, err)
+				require.Equal(t, stored, got)
+			default:
+				require.ErrorIs(t, err, errBindingReplaced)
+				require.Equal(t, stored, got)
+			}
+		})
+	}
 }

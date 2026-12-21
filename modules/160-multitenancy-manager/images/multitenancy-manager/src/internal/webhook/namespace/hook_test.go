@@ -211,6 +211,13 @@ func TestMutator(t *testing.T) {
 			wantAnnotations: nil,
 		},
 		{
+			name:       "the foreign heritage label stays editable",
+			user:       "alice",
+			old:        namespaceObject(map[string]string{"heritage": "custom", "projects.deckhouse.io/project": "team", "projects.deckhouse.io/managed-through-namespace": "true"}, nil),
+			new:        namespaceObject(map[string]string{"heritage": "other"}, nil),
+			wantLabels: map[string]string{"heritage": "other", "projects.deckhouse.io/project": "team", "projects.deckhouse.io/managed-through-namespace": "true"},
+		},
+		{
 			name: "the main namespace outside the release without heritage keeps its marks and keep alone",
 			user: "alice",
 			old: namespaceObject(map[string]string{"projects.deckhouse.io/project": "team", "projects.deckhouse.io/namespace-outside-release": "true", "security.deckhouse.io/pod-policy": "baseline"},
@@ -332,7 +339,7 @@ func TestMutator(t *testing.T) {
 		assert.Equal(t, "team", got.Labels["projects.deckhouse.io/project"])
 		assert.NotContains(t, got.Labels, "security.deckhouse.io/pod-policy", "the pod policy left out of the replace is removed")
 		assert.NotContains(t, got.Annotations, "scheduler.alpha.kubernetes.io/node-selector")
-		assert.Equal(t, "keep", got.Annotations["helm.sh/resource-policy"])
+		assert.NotContains(t, got.Annotations, "helm.sh/resource-policy", "the owner can remove its own keep in Namespace mode")
 	})
 
 	t.Run("a create", func(t *testing.T) {

@@ -13,11 +13,19 @@ spec:
                 description:
                   description: |
                     Произвольное описание назначения проекта. Укажите пустую строку, если описание не требуется.
+                managementMode:
+                  description: |
+                    Определяет, кто управляет основным неймспейсом.
+
+                    При автоматической регистрации проект получает режим `Namespace` и доступен только для чтения.
+                    Чтобы передать управление проекту, укажите `Project`. Администратор платформы может запросить возврат управления владельцу неймспейса с помощью аннотации `projects.deckhouse.io/return-to-namespace`. Изменение поля на `Namespace` не запускает возврат.
+
+                    Если вы создаёте Project напрямую, оставьте поле незаполненным. В этом случае основным неймспейсом управляет Project. При последующих изменениях такого проекта также оставляйте поле незаполненным.
                 projectTemplateName:
                   description: |
                     Имя [ProjectTemplate](cr.html#projecttemplate), по которому создаётся проект.
 
-                    Шаблон `simple` создаёт только неймспейс проекта.
+                    Обычный проект по умолчанию использует `simple`. При переходе из `Namespace` в `Project` для автоматического выбора шаблона пропустите `spec.projectTemplateName` и `spec.parameters`.
                 parameters:
                   description: |
                     Значения параметров, которые шаблон объявляет в [`parametersSchema`](cr.html#projecttemplate-v1alpha2-spec-parametersschema).
@@ -27,6 +35,34 @@ spec:
               properties:
                 namespaces:
                   description: Неймспейсы проекта.
+                namespaceUID:
+                  description: UID неймспейса, который контроллер проверил перед включением управления через Namespace.
+                namespaceModeMigration:
+                  description: |
+                    Журнал миграции или возврата управления владельцу неймспейса.
+
+                    Контроллер удаляет это поле после завершения операции.
+                  properties:
+                    projectUID:
+                      description: UID исходного проекта.
+                    namespaceUID:
+                      description: UID исходного неймспейса.
+                    generation:
+                      description: Поколение Project в начале операции.
+                    revisions:
+                      description: Проверенные ревизии Helm-релиза проекта на момент начала операции.
+                      items:
+                        properties:
+                          name:
+                            description: Имя Secret с ревизией релиза.
+                          uid:
+                            description: UID этого Secret.
+                          version:
+                            description: Номер ревизии релиза.
+                          resourceVersion:
+                            description: Версия ресурса, проверенная перед удалением Secret.
+                          digest:
+                            description: Контрольная сумма записи релиза по алгоритму SHA-256.
                 observedGeneration:
                   description: Последнее поколение проекта, обработанное контроллером.
                 templateGeneration:
@@ -125,11 +161,19 @@ spec:
                     Произвольное описание назначения проекта.
                     
                     Укажите пустую строку, если описание не требуется.
+                managementMode:
+                  description: |
+                    Определяет, кто управляет основным неймспейсом.
+
+                    При автоматической регистрации проект получает режим `Namespace` и доступен только для чтения.
+                    Чтобы передать управление проекту, укажите `Project`. Администратор платформы может запросить возврат управления владельцу неймспейса с помощью аннотации `projects.deckhouse.io/return-to-namespace`. Изменение поля на `Namespace` не запускает возврат.
+
+                    Если вы создаёте Project напрямую, оставьте поле незаполненным. В этом случае основным неймспейсом управляет Project. При последующих изменениях такого проекта также оставляйте поле незаполненным.
                 projectTemplateName:
                   description: |
                     Имя [ProjectTemplate](cr.html#projecttemplate), по которому создаётся проект.
 
-                    Шаблон `simple` создаёт только неймспейс проекта.
+                    Обычный проект по умолчанию использует `simple`. При переходе из `Namespace` в `Project` для автоматического выбора шаблона пропустите `spec.projectTemplateName` и `spec.parameters`.
                 administrators:
                   description: |
                     Пользователи и группы, получающие административный доступ к проекту.
@@ -264,6 +308,34 @@ spec:
                         description: Тип неймспейса (Main или Additional).
                 usage:
                   description: Текущее использование квоты проекта.
+                namespaceUID:
+                  description: UID неймспейса, который контроллер проверил перед включением управления через Namespace.
+                namespaceModeMigration:
+                  description: |
+                    Журнал миграции или возврата управления владельцу неймспейса.
+
+                    Контроллер удаляет это поле после завершения операции.
+                  properties:
+                    projectUID:
+                      description: UID исходного проекта.
+                    namespaceUID:
+                      description: UID исходного неймспейса.
+                    generation:
+                      description: Поколение Project в начале операции.
+                    revisions:
+                      description: Проверенные ревизии Helm-релиза проекта на момент начала операции.
+                      items:
+                        properties:
+                          name:
+                            description: Имя Secret с ревизией релиза.
+                          uid:
+                            description: UID этого Secret.
+                          version:
+                            description: Номер ревизии релиза.
+                          resourceVersion:
+                            description: Версия ресурса, проверенная перед удалением Secret.
+                          digest:
+                            description: Контрольная сумма записи релиза по алгоритму SHA-256.
                 observedGeneration:
                   description: Последнее поколение проекта, обработанное контроллером.
                 templateGeneration:

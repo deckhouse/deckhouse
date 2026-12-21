@@ -21,9 +21,13 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/go-logr/logr"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/zap/zapcore"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
@@ -33,23 +37,52 @@ import (
 	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
+	"controller/apis/deckhouse.io/v1alpha2"
 	"controller/apis/deckhouse.io/v1alpha3"
+	projectmanager "controller/internal/manager/project"
+	"controller/internal/startup"
 )
 
-// The startup wait lists pods and ReplicaSets through the uncached API reader of the manager, which
-// uses this scheme. A kind missing from it fails every check, and the wait holds each start of the
-// controllers for its whole timeout.
+// The startup wait lists pods and ReplicaSets, and the management gate lists v1alpha2 projects.
+// Both use the manager scheme. A missing kind blocks every attempt to start reconciling projects.
 func TestNewScheme_KnowsWhatTheStartupWaitReads(t *testing.T) {
 	scheme, err := newScheme()
 	if err != nil {
 		t.Fatalf("build the scheme: %v", err)
 	}
-	for _, list := range []client.ObjectList{&corev1.PodList{}, &appsv1.ReplicaSetList{}} {
+	for _, list := range []client.ObjectList{&corev1.PodList{}, &appsv1.ReplicaSetList{}, &v1alpha2.ProjectList{}} {
 		if _, err := apiutil.GVKForObject(list, scheme); err != nil {
 			t.Errorf("the scheme cannot read %T: %v", list, err)
 		}
+	}
+}
+
+// Virtual projects supply the first objects for conversion. They must be
+// created even when the gate cannot yet admit namespace adoption.
+func TestVirtualProjectsBootstrapWhileManagementGateIsClosed(t *testing.T) {
+	scheme, err := newScheme()
+	require.NoError(t, err)
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&v1alpha3.Project{}).Build()
+	ctx := t.Context()
+	gate := &startup.ManagementGate{Reader: c}
+	require.Error(t, gate.Check(ctx))
+	projects := new(v1alpha3.ProjectList)
+	require.NoError(t, c.List(ctx, projects))
+	require.Empty(t, projects.Items)
+	m := projectmanager.New(c, nil, logr.Discard(), projectmanager.WithManagementGate(gate))
+	var init sync.WaitGroup
+	init.Add(1)
+	require.NoError(t, m.Init(ctx, func(*http.Request) error { return nil }, &init, nil))
+	require.NoError(t, c.List(ctx, projects))
+	require.Len(t, projects.Items, 2)
+	for _, name := range []string{v1alpha3.DefaultProjectName, v1alpha3.DeckhouseProjectName} {
+		p := new(v1alpha3.Project)
+		require.NoError(t, c.Get(ctx, client.ObjectKey{Name: name}, p))
+		require.Equal(t, v1alpha3.VirtualProjectTemplateName, p.Spec.ProjectTemplateName)
+		require.Equal(t, v1alpha3.ProjectStateDeployed, p.Status.State)
 	}
 }
 

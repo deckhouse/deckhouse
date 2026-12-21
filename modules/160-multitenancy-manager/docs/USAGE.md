@@ -19,7 +19,7 @@ Deckhouse Platform includes the following project templates. They are cumulative
   - `podSecurityProfile`: The [Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/) profile for the project namespaces: `Baseline` (default) prevents known privilege escalations, `Restricted` applies the strictest hardening practices, `Privileged` restricts nothing. An empty string sets no profile. The project puts no `security.deckhouse.io/pod-policy` label on its namespaces, and the [default policy](/modules/admission-policy-engine/configuration.html#parameters-podsecuritystandards-defaultpolicy) of the `admission-policy-engine` module applies to them.
   - `extendedMonitoringEnabled` (default `true`): Alerts on controller outages and restarts, 5xx errors in ingress-nginx and low free space on the project's persistent volumes.
   - `clusterLogDestinationName`: The name of the ClusterLogDestination to ship the project logs to. Left unset, the project logs are not shipped anywhere.
-  - `requiredRequests` (default `true` in this template): When `true`, the pods in the project must specify CPU and memory requests (an OperationPolicy in the `Deny` mode). When an existing namespace becomes a project, the parameter is set to `false`, so running workloads are not blocked.
+  - `requiredRequests` (default `true` in this template): When `true`, the pods in the project must specify CPU and memory requests (an OperationPolicy in the `Deny` mode). When you switch to Project management with automatic template selection, the parameter is set to `false`, so running workloads are not blocked.
 
 - `secure`: Includes all the capabilities of the `default` template, and additionally restricts the users and groups inside containers, audits their calls to the kernel and scans images for vulnerabilities.
 
@@ -49,6 +49,9 @@ d8 k get projecttemplates <PROJECT_TEMPLATE_NAME> -o yaml
 ```
 
 ## Creating a project
+
+For an ordinary project, leave `spec.managementMode` unset. If you omit the template name, the controller selects `simple`.
+During a controller update, a request with parameters but no template name may fail validation. Specify `spec.projectTemplateName` explicitly or retry after the update. The same default applies when a system account writes an ordinary project with parameters and no template name. If a system write without parameters skips the webhook, the controller fills in the name on the first reconciliation.
 
 To create a project, follow these steps:
 
@@ -299,9 +302,9 @@ The following stays in the **main** namespace only:
 
 GitOps tracking labels are not inherited because a GitOps tool would treat an additional namespace that carries them as its own and could delete it. The module recognizes only the keys listed above. A custom tracking key that the template sets, for example the one configured with `application.instanceLabelKey` in Argo CD, is inherited.
 
-When a namespace [becomes a project automatically](#creating-a-project-automatically-for-a-namespace), its own labels and annotations stay on it and are not copied into the Project, so the additional namespaces of the project do not inherit them. The pod security, monitoring and scanning labels are the exception. Adoption turns them into parameters of the project, and they are inherited as on any project. To put another label of such a namespace on the additional namespaces too, declare it in `spec.parameters.namespace.labels` of the Project, or set it on each additional namespace directly.
+After you [switch to management through Project](#switching-to-management-through-project), additional namespaces inherit the template, pod security, monitoring, and scanning labels from the main namespace. Other labels and annotations set directly on the main namespace stay there. To share another label, set it in `spec.parameters.namespace.labels` in the Project or add it to each additional namespace directly.
 
-The built-in templates of adopted projects are rewritten by the controller, so a label added to their `namespaceMetadata.labels` does not stay there. A [grant policy](#managing-access-to-cluster-wide-resources) whose `namespaceSelector` matches such a label does not cover the new additional namespaces until the label is declared in the Project. To cover the whole project, select it with `projectSelector`.
+The built-in project templates are rewritten by the controller, so a label added to their `namespaceMetadata.labels` does not stay there. A [grant policy](#managing-access-to-cluster-wide-resources) whose `namespaceSelector` matches such a label does not cover the new additional namespaces until the label is declared in the Project. To cover the whole project, select it with `projectSelector`.
 
 ### Labels of the project namespaces
 
@@ -309,7 +312,7 @@ The built-in templates of adopted projects are rewritten by the controller, so a
 |-------|:----:|:----------:|---------|
 | `projects.deckhouse.io/project: <PROJECT_NAME>` | ✓ | ✓ | Project ownership — the common label of all namespaces of the project |
 | `projects.deckhouse.io/project-namespace: <spec.name>` | — | ✓ | Marks an additional namespace (the name of the ProjectNamespace resource) |
-| `projects.deckhouse.io/project-template: <PROJECT_TEMPLATE_NAME>` | ✓ | ✓ | The project template; the cluster resource availability rules match by it |
+| `projects.deckhouse.io/project-template: <PROJECT_TEMPLATE_NAME>` | ✓ | ✓ | The template in Project mode. Cluster resource availability rules can match this label |
 | `heritage: multitenancy-manager` | ✓ | ✓ | The project controller manages the namespace and protects its system fields |
 | `projects.deckhouse.io/managed-through-namespace: "true"` | ✓ | — | You can manage the project through its main namespace. The controller sets and removes this label |
 | `projects.deckhouse.io/quota: pending`, `projects.deckhouse.io/quota: enforced` | ✓ | ✓ | The namespace belongs to a project with a [quota](#project-quota); only the controller sets the label |
@@ -356,21 +359,213 @@ d8 k get ns -l 'projects.deckhouse.io/project=my-project,!projects.deckhouse.io/
 
 ## Creating a project automatically for a namespace
 
-A namespace created directly (for example, `d8 k create ns my-app`) becomes a project with the same name:
+When you create a namespace directly, for example with `d8 k create namespace my-app`, the controller creates a read-only Project with the same name.
+The Project has only one field in its spec, `managementMode: Namespace`. You can find the project in the project list and [grant access to it](#granting-access-within-a-project). The controller does not select a template, install a Helm release, or copy settings from the namespace into the Project. You cannot change the description, set a project quota, create a ProjectNamespace or delete the Project in this mode.
 
-- the template is picked from what the namespace already carries: `secure` if it has the `security-scanning.deckhouse.io/enabled` label, `default` if it has `security.deckhouse.io/pod-policy` or `extended-monitoring.deckhouse.io/enabled`, and `simple` otherwise;
-- the project parameters are filled in from the current state of the namespace, so nothing inside it changes: the network policy stays unrestricted and the Pod Security Standard keeps the value the namespace already had;
-- the controller sets the `projects.deckhouse.io/managed-through-namespace: "true"` label on both the Namespace and the Project.
+Continue to manage the Namespace through its existing owner, for example Helm or Argo CD. Change the pod security, monitoring and scanning labels and the `scheduler.alpha.kubernetes.io/node-selector` and `scheduler.alpha.kubernetes.io/defaultTolerations` annotations on the Namespace itself. If another owner already set the `heritage` label, that owner can change or remove it. The labels that link the namespace to the project remain protected.
 
-Projects managed through their namespaces stay in this mode when you upgrade Deckhouse Platform. The upgrade does not enable this mode for projects you created manually or already switched to management through the Project object.
+In `Namespace` mode, the namespace owner can change the `helm.sh/resource-policy` annotation. Check the requirements of the external Helm release first. The `namespace-configurator` rules preserve this annotation.
 
-While the label on the Namespace is set to `"true"`, you can delete the namespace directly if you have permission to delete it. The controller also deletes the corresponding Project. If you recreate the namespace with the same name, the controller creates a new Project for it.
+The controller sets `projects.deckhouse.io/managed-through-namespace: "true"` on both objects. While the Namespace has this label set to `"true"`, users with permission to delete it can do so directly. The controller then deletes the original Project. A namespace recreated under the same name gets a new Project.
 
-On the main namespace, you can change the three labels listed above and the `scheduler.alpha.kubernetes.io/node-selector` and `scheduler.alpha.kubernetes.io/defaultTolerations` annotations. The controller updates the project template and parameters. The monitoring and scanning labels enable their respective features even if the value is empty or set to `"false"`. Remove the label to disable the feature.
+After an upgrade, the controller converts projects still managed through their namespaces to this read-only form. Projects created manually and projects already managed through Project keep their settings. If migration stops, check the reason in the `ManagementModeReady` condition and the project events.
 
-If you edit the Project spec or add the first ProjectNamespace, the controller removes the mode label from the Namespace and the Project. If the API accepted a request to delete the namespace before the controller removed the label from the Namespace, the controller still deletes the original Project.
+- `IdentityConflict`: Check the UIDs, labels and change history of the original pair.
+- `ReleaseResourcesPresent`: Check the project settings, objects, and hooks in all retained Helm revisions. Determine who will manage them before proceeding.
+- `ReleaseOwnershipUnknown`: Check the integrity and ownership of the release history. Do not delete Helm history to force migration.
+- `AccessChange`: A label change would affect a ClusterResourceGrantPolicy selector or a NetworkPolicy `namespaceSelector`. Review the selector in the reported policy and preserve the required access. The controller checks each policy separately. Adding a second policy with equivalent permissions alone does not unblock migration. Also check external systems that use these labels.
 
-Once the project leaves this mode, you can no longer delete the main namespace directly. To remove the environment, run `d8 k delete project <NAME>`. You need permission to delete the Project and each of its namespaces (see [Additional project namespaces](#additional-project-namespaces)).
+### Switching to management through Project
+
+Switch to management through [Project](cr.html#project) to apply a template, set a project quota, or add namespaces. You need permission to change this Project, create projects, and update and delete the original Namespace.
+
+Coordinate the transfer with the namespace owner and prevent the external system from deleting the namespace. The switch is blocked while the Namespace has `metadata.ownerReferences` or `metadata.finalizers`. Helm ownership annotations on the Namespace alone do not block the switch.
+
+Choose a ProjectTemplate without `spec.manifests`. Of the template objects that already exist, the project can take over only NetworkPolicy and LimitRange objects that match the template. Objects with `metadata.ownerReferences`, `metadata.finalizers`, or evidence of ownership by another Helm release cannot be transferred.
+
+Read the Project and the Namespace. Check that `projects.deckhouse.io/adopted-namespace-uid` on the Project matches the UID of the Namespace. Save one of the following JSON merge patches as `transfer.json`. Replace `<PROJECT_UID>` and `<PROJECT_RV>` with `metadata.uid` and `metadata.resourceVersion` of the Project you just read.
+
+To select a template automatically, omit the template name and parameters.
+
+```json
+{
+  "metadata": {"uid": "<PROJECT_UID>", "resourceVersion": "<PROJECT_RV>"},
+  "spec": {"managementMode": "Project"}
+}
+```
+
+The controller selects `secure` if the namespace has the `security-scanning.deckhouse.io/enabled` label.
+Otherwise it selects `default` if the namespace has `security.deckhouse.io/pod-policy` or `extended-monitoring.deckhouse.io/enabled`, and `simple` in all other cases.
+The presence of the monitoring or scanning label enables the feature even if its value is empty or `"false"`.
+Automatic selection does not enable network isolation or mandatory resource requests.
+
+To choose the template and parameters yourself, specify them in the same request. For example, to use `simple` with optional resource requests, use this patch.
+
+```json
+{
+  "metadata": {"uid": "<PROJECT_UID>", "resourceVersion": "<PROJECT_RV>"},
+  "spec": {
+    "managementMode": "Project",
+    "projectTemplateName": "simple",
+    "parameters": {"requiredRequests": false}
+  }
+}
+```
+
+Preview the selected template and parameters on the API server.
+
+```shell
+d8 k patch project my-app \
+  --type=merge \
+  --patch-file=transfer.json \
+  --dry-run=server \
+  -o yaml
+```
+
+After the server dry run, check the `projects.deckhouse.io/promotion-plan` annotation in the response. The `objects` array lists existing objects that match the rendered template. An object may still be managed through GitOps. Confirm the transfer with each owner. If an object differs from the template or belongs to another release or operator, resolve the conflict first.
+
+If `objects` is empty, no additional confirmation is required. Otherwise, review every object, including its UID and resource version. To accept the entire list, copy the exact annotation value into `metadata.annotations["projects.deckhouse.io/accept-existing"]` in `transfer.json` as a JSON string. Keep the same template selection and Project resource version.
+
+If the inputs change, read the Project and Namespace again. Stop if either UID changed. Use the current Project `metadata.resourceVersion` in `transfer.json`. Set `metadata.annotations["projects.deckhouse.io/accept-existing"]` to `null` in that file for the new dry run. Otherwise, the previous confirmation can prevent the API server from returning a new plan.
+Review the new plan. For a nonempty list, replace `null` with the exact value of the new `projects.deckhouse.io/promotion-plan` annotation as a JSON string. For an empty list, leave it set to `null`.
+
+If the result is correct, run the command again without `--dry-run=server`. If the request conflicts or the response is lost, read both objects again. Stop if either UID changed. If the Project already has `spec.managementMode: Project`, check its status before retrying.
+
+The controller checks permissions and objects again before applying the template.
+
+The switch is complete when `status.state` is `Deployed`, `status.observedGeneration` equals `metadata.generation`, the `ManagementModeReady` condition is `True` and neither object has the mode label.
+
+If the reason is `PromotionInputChanged`, review the new settings and confirm the switch again.
+If the previous selection was automatic, resending only `managementMode: Project` cannot confirm the stale settings.
+To repeat automatic selection with a merge patch, set both `projectTemplateName` and `parameters` to `null` in the patch to remove the previous selection.
+After automatic selection, a manual request must change the template or parameters.
+The API cannot distinguish resubmitting the same values from sending the mode alone.
+If you originally selected the template manually, you can confirm the same template and parameters again.
+Use the dry run above to obtain a new plan without the previous confirmation.
+
+If the transfer fails with `ApplyFailed`, correct the problem reported in the conditions. The controller retries the transfer.
+
+If the API accepts a Namespace deletion before the controller removes the mode label from the Namespace, the controller deletes the original Project.
+After the controller removes the label, users can no longer delete the main namespace directly.
+Wait for the switch to complete as described above. During the transfer, the API server also rejects requests to delete the Project.
+To remove the environment after the switch, run `d8 k delete project <PROJECT_NAME>`. Replace `<PROJECT_NAME>` with the project name.
+You need permission to delete the Project and each of its namespaces (see [Additional project namespaces](#additional-project-namespaces)).
+
+#### Canceling a transfer request
+
+Request cancellation as soon as the API server accepts the transfer request. You need the same permissions as for the original request. Read the Project and Namespace again. Verify both UIDs. Use the current Project `metadata.resourceVersion`. The version in the original `transfer.json` is now stale.
+
+In the `return.json` example below, replace the `projects.deckhouse.io/return-to-namespace` key with `projects.deckhouse.io/cancel-promotion`.
+Use the current Project resource version in both `metadata.resourceVersion` and the last part of the annotation value.
+Include only the cancellation key.
+Leave `spec` unchanged.
+Run the dry run shown below and check the result.
+To cancel the request, repeat the command without `--dry-run=server`.
+
+Once the controller records the start of the transfer, the API server rejects cancellation even if the mode label is still on the Namespace. Check the Project status. If the transfer fails, see [Stopping a failed transfer](#stopping-a-failed-transfer). A `Deployed` project has a separate return procedure.
+
+#### Previewing automatic template selection for several projects
+
+Check the current cluster context. Use Bash and `jq`. Replace `my-app` and `other-app` with the names of the projects you want to review. The command overwrites `projects.txt` with the name and UID of each project and the UID of its main namespace.
+
+```bash
+(
+  rows=$(d8 k get projects.deckhouse.io my-app other-app --no-headers -o custom-columns=NAME:.metadata.name,PROJECT_UID:.metadata.uid,NS_UID:.status.namespaceUID) || exit 1
+  printf '%s\n' "$rows"
+) > projects.txt && cat projects.txt
+```
+
+Check that the list contains exactly the projects you selected and both UIDs for each one. If the command failed or the list is incomplete, stop and correct it before continuing.
+
+Run the following loop. It checks both UIDs and prints the selected template and parameters or an error for each project. If a request fails, the loop continues with the next project. It does not save any changes.
+
+```bash
+while read -r name project_uid ns_uid extra || [[ -n $name ]]; do
+  printf '[%s]\n' "$name"
+  if [[ ! $name =~ ^[a-z0-9][a-z0-9-]{0,60}$ || -z $project_uid || -z $ns_uid || -n $extra ]]; then
+    echo "Invalid row" >&2
+    continue
+  fi
+  uid=$(d8 k get namespace "$name" -o jsonpath='{.metadata.uid}') || continue
+  project=$(d8 k get projects.deckhouse.io "$name" -o json) || continue
+  patch=$(jq -ce --arg p "$project_uid" --arg n "$ns_uid" --arg live "$uid" '
+    select(.metadata.uid == $p and $live == $n and .status.namespaceUID == $n
+      and .metadata.annotations["projects.deckhouse.io/adopted-namespace-uid"] == $n
+      and .spec.managementMode == "Namespace" and .status.observedGeneration == .metadata.generation
+      and any(.status.conditions[]?; .type == "ManagementModeReady" and .status == "True"))
+    | {metadata: (.metadata | {uid, resourceVersion}), spec: {managementMode: "Project"}}' <<<"$project") ||
+    { echo "Check UIDs and Project status" >&2; continue; }
+  result=$(d8 k patch projects.deckhouse.io "$name" \
+    --type=merge \
+    -p "$patch" \
+    --dry-run=server \
+    -o json) || continue
+  jq '.spec | {projectTemplateName, parameters}' <<<"$result"
+done < projects.txt
+```
+
+With automatic selection, the server chooses the template and parameters again when you submit the switch. A dry run does not lock the namespace or the template. The result can change even if `metadata.resourceVersion` on the Project stays the same. The preview does not show all changes to objects or permissions.
+
+For each project you approve, read the Project and Namespace again. Compare both UIDs with the corresponding row in `projects.txt`. Stop if either UID changed.
+
+To use the reviewed settings, specify the template and parameters explicitly in `transfer.json` with the current Project UID and `resourceVersion`.
+Repeat the single-project dry run above, replacing `my-app` with the selected name.
+If `promotion-plan` lists existing objects, confirm their transfer as described for a single project.
+If the result still matches your decision, submit that request without `--dry-run=server` for that project only.
+
+### Returning control to the namespace owner
+
+Only a platform administrator can request a return. You need permission to change the Project, update `projects/returntonamespace` for this Project, create projects, and update and delete the main Namespace. The `allowNamespacesWithoutProjects` setting controls namespace creation and does not prevent an explicit transfer.
+
+For a `Deployed` project, check that the controller has processed the current generation. The project must have only its main namespace, no project quota, no description, no administrators, and no individual grants in its spec. The ProjectTemplate must not contain `spec.manifests`. Agree with the owner on how to preserve access before changing grants.
+
+The controller checks service bindings, retained objects, unfinished transfers, ownership, access policies, and all retained Helm revisions. If it cannot verify the objects and their state against the current template or preserve access, the return is blocked. Check the reason in the API response or the Project conditions.
+
+The controller removes the verified Helm history of the project without uninstalling the release. It preserves the namespace, its settings, workloads and external Helm ownership. Verified NetworkPolicy and LimitRange objects remain in the namespace. The project stops managing them, so users with the appropriate permissions can edit them directly. The controller removes the project template and parameters.
+
+Read the Project and the main Namespace. Verify both UIDs. Save the following JSON merge patch as `return.json`. Do not change the project settings in this request.
+
+```json
+{
+  "metadata": {
+    "uid": "<PROJECT_UID>",
+    "resourceVersion": "<PROJECT_RV>",
+    "annotations": {
+      "projects.deckhouse.io/return-to-namespace": "<PROJECT_UID>/<NAMESPACE_UID>/<PROJECT_RV>"
+    }
+  }
+}
+```
+
+Replace `<PROJECT_UID>` with the Project `metadata.uid`, `<NAMESPACE_UID>` with the Namespace `metadata.uid`, and both occurrences of `<PROJECT_RV>` with the current Project `metadata.resourceVersion`. Replace `my-app` with the project name.
+
+Preview the return without saving changes.
+
+```shell
+d8 k patch project my-app \
+  --type=merge \
+  --patch-file=return.json \
+  --dry-run=server \
+  -o yaml
+```
+
+Review the warnings. To proceed, repeat the command for the selected project without `--dry-run=server`. If a conflict occurs or you lose the response, read both objects again. Check `ManagementModeReady` for progress. Wait for `spec.managementMode: Namespace`, `Deployed` at the current generation and `ManagementModeReady=True` before resuming direct management.
+
+#### Stopping a failed transfer
+
+A platform administrator can stop retries if a transfer to Project has started and failed. Check for `spec.managementMode: Project`, `status.state: Error`, and `ManagementModeReady=False` with reason `ApplyFailed` for the current generation. This requires the same permissions as returning a `Deployed` project, including `update` on `projects/returntonamespace`.
+
+If registration fails with `ApplyFailed` in `Namespace` mode, there is no transfer to stop. Check admission policies and the controller’s permission to update the Namespace.
+
+Read the Project and Namespace again and verify both UIDs. In `return.json`, replace `projects.deckhouse.io/return-to-namespace` with `projects.deckhouse.io/abort-promotion`. Enter the current Project resource version in both places. Run the dry run, review the warnings and repeat the request without `--dry-run=server` if you decide to stop the transfer.
+
+After the controller aborts the transfer, you can manage the namespace itself again within your RBAC permissions.
+The controller preserves the objects created before the failure and the Helm release history, including any record of the failed installation.
+NetworkPolicy and LimitRange objects may remain protected by the module. While this protection is in effect, you cannot edit these objects directly, even if RBAC allows the change.
+
+Check the `projects.deckhouse.io/retained-resources` annotation before attempting another transfer. If release history remains, another transfer may stop with `ReleaseOwnershipUnknown`. Review ownership with the platform administrator. Keep the history for verification.
+
+### Which namespaces get a project
 
 Users can create a namespace directly only while the [`allowNamespacesWithoutProjects`](configuration.html#parameters-allownamespaceswithoutprojects) parameter is `true` (the default). With `false`, only cluster administrators (`system:masters`, `system:sudouser`), Deckhouse, the module controller and system components create namespaces directly (see [Who bypasses admission](#who-bypasses-admission)). Other users create a Project or a ProjectNamespace instead.
 
@@ -395,22 +590,23 @@ d8 k get namespaces -l '!projects.deckhouse.io/project,heritage!=deckhouse' -o n
 The list holds the namespaces that get no project: the names longer than 61 characters, `deckhouse`, the other `upmeter-*` names and the namespaces with the `heritage: upmeter` label. The namespaces of the upmeter agent can be among them, and they must not be changed.
 To bring a namespace under a project, remove the `heritage: upmeter` label from it (if its name does not start with `upmeter-`), and the controller creates the project. Otherwise, move the workloads of the namespace to a namespace under another name. A namespace with an empty `projects.deckhouse.io/project` label is not in the list, `d8 k get namespaces -l 'projects.deckhouse.io/project='` lists such namespaces.
 
-On adoption, a namespace that gets the `default` or `secure` template because of its monitoring or scanning label, and has no `security.deckhouse.io/pod-policy` label, gets `podSecurityProfile: ""`. The project puts no such label on it, and the [default policy](/modules/admission-policy-engine/configuration.html#parameters-podsecuritystandards-defaultpolicy) of the `admission-policy-engine` module keeps applying to it. A namespace whose label has a value other than `baseline`, `restricted` or `privileged` gets `podSecurityProfile: ""` too, and the label stays on it as it is. A namespace with none of these labels gets the `simple` template, which sets no profile and has no `podSecurityProfile` parameter.
+With automatic template selection, a namespace that gets the `default` or `secure` template because of its monitoring or scanning label, and has no `security.deckhouse.io/pod-policy` label, gets `podSecurityProfile: ""`. The project puts no such label on it, and the [default policy](/modules/admission-policy-engine/configuration.html#parameters-podsecuritystandards-defaultpolicy) of the `admission-policy-engine` module keeps applying to it.
+A namespace whose label has a value other than `baseline`, `restricted` or `privileged` gets `podSecurityProfile: ""` too, and the label stays on it as it is. A namespace with none of these labels gets the `simple` template, which sets no profile and has no `podSecurityProfile` parameter.
 
 While you manage the project through its namespace, change the security profile using the `security.deckhouse.io/pod-policy` label on the Namespace. When you manage the project through the Project object, set `podSecurityProfile` in the project. For a project on `simple`, first move it to `default` with `networkPolicy: NotRestricted`, `requiredRequests: false` and `extendedMonitoringEnabled: false`, so that nothing else changes.
 
 The main namespace of a project is not part of the Helm release of the project.
 The controller applies the labels and annotations of the project to it directly.
-The namespace carries the `projects.deckhouse.io/namespace-outside-release: "true"` label and the `helm.sh/resource-policy: keep` annotation, and the Project carries the internal `projects.deckhouse.io/namespace-outside-release` annotation, which only the controller sets.
+The main namespace has the `projects.deckhouse.io/namespace-outside-release: "true"` label. The controller sets the corresponding internal annotation on the Project. A namespace managed directly does not require `helm.sh/resource-policy: keep`.
 
 A namespace that already belongs to another Helm release (its `meta.helm.sh/release-name` annotation names a release other than the project's) is adopted all the same, and its `app.kubernetes.io/managed-by` label and `meta.helm.sh/*` annotations stay as its creator set them.
 If the main namespace belongs to another Helm release, the project controller preserves a `helm.sh/resource-policy: keep` annotation owned by that release or another field manager. It also retains the annotation if its owner cannot be identified. The controller does not add the annotation for a foreign release and removes an existing `keep` only when the ownership records identify the project controller as its sole owner.
 A project created by hand for such a namespace does not take it over.
 The project gets the `HelmOwnership` condition with the name of the foreign release and retries, and the namespace is left as it is.
-Remove the foreign release or its ownership annotations to let the project proceed.
+Check which release declares the Namespace and agree on ownership with its operator. Do not uninstall a live release or remove its ownership annotations to clear this condition.
 Once the project has taken the namespace, a Helm release named on it no longer stops the project.
 
-After an update from a version that kept the namespace in the Helm release of the project, the controller takes the namespace of every existing project out of the release, without deleting or creating it again, and removes the `app.kubernetes.io/managed-by: Helm` label and the `meta.helm.sh/*` annotations it had set for the release of the project.
+After an update from a version that kept the namespace in the Helm release of the project, the controller takes the main namespace of a project in Project mode out of the release, without deleting or creating it again, and removes the `app.kubernetes.io/managed-by: Helm` label and the `meta.helm.sh/*` annotations it had set for the release of the project.
 A value of `app.kubernetes.io/managed-by` that the earlier version had overwritten is not restored.
 
 Existing RoleBinding and AuthorizationRule objects inside the namespace keep working after adoption. The namespace Admin is **not** copied into `.spec.administrators` and does **not** become `d8:project:admin`: that role additionally manages ProjectRoleBinding resources, which is a wider contract than in-namespace Admin. To make the team lead a project administrator, a platform operator adds them to `.spec.administrators` or creates a ProjectRoleBinding. The namespace Admin role allows only `get`, `list` and `watch` on the Namespace object.
@@ -424,16 +620,16 @@ If the module restores the value of a protected key during a Namespace update, t
 Any other label or annotation (`istio-injection`, a Pod Security label, a GitOps tracking annotation) can still be set directly on the Namespace by anyone whose RBAC allows it, and the controller does not touch it.
 The `app.kubernetes.io/managed-by` label and the `meta.helm.sh/*` annotations of the main namespace are not keys of the module.
 They belong to whoever created the namespace and can be changed directly.
-The controller manages the `spec` and `finalizers` fields of the Namespace.
+Platform policies still protect service finalizers.
 
-This includes the labels and annotations the namespace had before it became a project.
+Labels and annotations that the owner set before adoption also remain on the namespace.
 Adoption does not copy them into the project, so the project release does not own them,
 and the controller neither reverts a change to one of them nor brings one back once it is removed.
 They stay on the main namespace, and the [additional namespaces](#what-applies-to-the-additional-namespaces) of the project do not inherit them.
 Where such a label is needed on an additional namespace too, declare it in `spec.parameters.namespace.labels` of the Project or set it on that namespace directly.
 
-When the controller creates a project automatically, it copies the node-selector and tolerations annotations to the project's `namespace.annotations` parameter. After switching to management through the Project object, edit or remove these annotations in that parameter.
-The pod security, monitoring and scanning labels are turned into parameters of the project, and the additional namespaces inherit them. The `extended-monitoring.deckhouse.io/enabled` and `security-scanning.deckhouse.io/enabled` labels keep the value `"true"` if the namespace had it. Any other value, `"false"` included, is replaced with an empty one, because adoption turns the feature on whenever the namespace carries the label, whatever its value.
+When you switch to Project management with automatic template selection, it copies the node-selector and tolerations annotations to the project's `namespace.annotations` parameter. After switching to management through the Project object, edit or remove these annotations in that parameter.
+With automatic selection, the pod security, monitoring and scanning labels are turned into parameters of the project, and the additional namespaces inherit them. The `extended-monitoring.deckhouse.io/enabled` and `security-scanning.deckhouse.io/enabled` labels keep the value `"true"` if the namespace had it. Any other value, `"false"` included, is replaced with an empty one, because automatic selection turns the feature on whenever the namespace carries the label, whatever its value.
 
 The `projects.deckhouse.io/project` label itself is set only by the controller: a namespace created by hand with that label is refused, an empty value included, so a namespace cannot be made to look owned by a project it does not belong to. A namespace belongs to the project its label names and to no other: one without the label, or with an empty value, is not counted towards the project of the same name.
 A namespace that already carries the empty value is not adopted either: the empty value used to keep a namespace out of adoption, and it still does until the label is removed.
@@ -458,13 +654,13 @@ For example:
    NAME        STATE      PROJECT TEMPLATE   DESCRIPTION                                            AGE
    deckhouse   Deployed   virtual            This is a virtual project                              181d
    default     Deployed   virtual            This is a virtual project                              181d
-   test        Deployed   simple                                                                    1m
+   test        Deployed                                                                             1m
    ```
 
-To change the template of such a project, set another template in `.spec.projectTemplateName`.
+The empty template column indicates that the owner manages the namespace directly. To apply a template, [switch to management through Project](#switching-to-management-through-project).
 
 {% alert level="warning" %}
-If the namespace already has an object of the same kind and name as one that the new template creates, for example the `isolated` NetworkPolicy, the project switches to `Error`, and the `ResourcesUpgraded` condition names the object. Delete or rename the object first.
+If an object such as a NetworkPolicy named `isolated` already exists, check its owner before changing it. A conflict can cause the API server to reject the request, leaving the Project status unchanged. Check the error in the response. If the API server accepted the request, check `ManagementModeReady` and the other Project conditions.
 {% endalert %}
 
 ### Project namespaces in GitOps tools

@@ -91,6 +91,37 @@ def project(version, spec=None, status=None, name="test"):
     return obj
 
 
+class TestManagementMode(unittest.TestCase):
+    def test_virtual_projects_available_for_startup_conversion(self):
+        for name in ("default", "deckhouse"):
+            with self.subTest(name=name):
+                source = project("v1alpha3", {"projectTemplateName": "virtual"},
+                                 {"state": "Deployed", "namespaces": [{"name": name}]}, name)
+                converted = convert("v1alpha3_to_v1alpha2", source)
+                self.assertEqual(converted["metadata"]["name"], name)
+                self.assertEqual(converted["spec"]["projectTemplateName"], "virtual")
+                self.assertNotIn("managementMode", converted["spec"])
+                self.assertEqual(converted["status"]["namespaces"], [name])
+
+    def test_round_trip(self):
+        for mode in ("Namespace", "Project"):
+            with self.subTest(mode=mode):
+                spec = {"managementMode": mode}
+                if mode == "Project":
+                    spec.update(projectTemplateName="simple", parameters={"requiredRequests": False})
+                status = {"state": "Deployed", "namespaceUID": "original",
+                          "namespaces": [{"name": "test", "kind": "Main"}],
+                          "namespaceModeMigration": {"generation": 33, "projectUID": "p", "namespaceUID": "original"},
+                          "conditions": [{"type": "ManagementModeReady", "status": "True"}]}
+                source = project("v1alpha3", spec, status)
+                legacy = convert("v1alpha3_to_v1alpha2", source)
+                self.assertEqual(legacy["spec"], spec)
+                self.assertEqual(legacy["status"]["namespaces"], ["test"])
+                restored = convert("v1alpha2_to_v1alpha3", legacy)
+                self.assertEqual(restored["spec"], spec)
+                self.assertEqual(restored["status"], status)
+
+
 class TestConfig(unittest.TestCase):
     def test_bindings(self):
         bindings = yaml.safe_load(projects.config)["kubernetesCustomResourceConversion"]

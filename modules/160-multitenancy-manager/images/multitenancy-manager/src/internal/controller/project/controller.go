@@ -26,6 +26,7 @@ import (
 
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
+	netv1 "k8s.io/api/networking/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -44,6 +45,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	grants "controller/api/v1alpha2"
 	"controller/apis/deckhouse.io/v1alpha1"
 	"controller/apis/deckhouse.io/v1alpha2"
 	"controller/apis/deckhouse.io/v1alpha3"
@@ -57,15 +59,23 @@ import (
 
 const controllerName = "d8-project-controller"
 
-func Register(runtimeManager manager.Manager, helmClient *helm.Client, logger logr.Logger, migration *startup.Migration, workers int) error {
+func Register(runtimeManager manager.Manager, helmClient *helm.Client, logger logr.Logger, migration *startup.Migration, workers int, gate *startup.ManagementGate) error {
 	// spec.manifests of a template is applied as the user of the project, not as the controller
 	manifestsClients := impersonate.NewClients(runtimeManager.GetConfig(), runtimeManager.GetScheme(), runtimeManager.GetRESTMapper())
+	wc, err := client.NewWithWatch(runtimeManager.GetConfig(), client.Options{Scheme: runtimeManager.GetScheme(), HTTPClient: runtimeManager.GetHTTPClient(), Mapper: runtimeManager.GetRESTMapper()})
+	if err != nil {
+		return fmt.Errorf("create release inventory client: %w", err)
+	}
+	inventory := projectmanager.NewRevisionIndex(wc, gate.Pod, logger)
+	if err := runtimeManager.Add(inventory); err != nil {
+		return fmt.Errorf("add release inventory: %w", err)
+	}
 	r := &reconciler{
 		init:   new(sync.WaitGroup),
 		logger: logger.WithName(controllerName),
 		client: runtimeManager.GetClient(),
 		manager: projectmanager.New(runtimeManager.GetClient(), helmClient, logger,
-			projectmanager.WithManifestsClients(manifestsClients), projectmanager.WithAPIReader(runtimeManager.GetAPIReader()),
+			projectmanager.WithRevisionIndex(inventory), projectmanager.WithManagementGate(gate), projectmanager.WithManifestsClients(manifestsClients), projectmanager.WithAPIReader(runtimeManager.GetAPIReader()),
 			projectmanager.WithEventRecorder(runtimeManager.GetEventRecorderFor(controllerName))), //nolint:staticcheck // Keep the existing core/v1 event stream.
 	}
 
@@ -111,6 +121,8 @@ func Register(runtimeManager manager.Manager, helmClient *helm.Client, logger lo
 		// a template that appears or whose spec changes wakes the projects that have not reconciled to it
 		Watches(&v1alpha2.ProjectTemplate{}, templateProjectsHandler(runtimeManager.GetClient()),
 			builder.WithPredicates(templateChangePredicate{})).
+		Watches(&grants.ClusterResourceGrantPolicy{}, accessChangeHandler(runtimeManager.GetClient()), builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		Watches(&netv1.NetworkPolicy{}, accessChangeHandler(runtimeManager.GetClient()), builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		// the handover of a Helm text release waits for d8-project-quota of the main namespace; the
 		// ones of the other namespaces move with every object created there and wake only the
 		// ProjectQuotaStatus, whose status the project mirrors
@@ -517,4 +529,27 @@ func isNil(arg any) bool {
 		return true
 	}
 	return false
+}
+
+// A change to a selector can unblock a migration without changing the
+// Project itself. Only wake pairs stopped by their access check.
+func accessChangeHandler(reader client.Reader) handler.EventHandler {
+	return handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, _ client.Object) []reconcile.Request {
+		var list v1alpha3.ProjectList
+		if err := reader.List(ctx, &list); err != nil {
+			ctrl.LoggerFrom(ctx).Error(err, "list projects blocked by access changes")
+			return nil
+		}
+		var requests []reconcile.Request
+		for i := range list.Items {
+			project := &list.Items[i]
+			for _, cond := range project.Status.Conditions {
+				if cond.Type == v1alpha3.ProjectConditionManagementModeReady && cond.Status == corev1.ConditionFalse && cond.Reason == v1alpha3.ProjectReasonAccessChange {
+					requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(project)})
+					break
+				}
+			}
+		}
+		return requests
+	})
 }

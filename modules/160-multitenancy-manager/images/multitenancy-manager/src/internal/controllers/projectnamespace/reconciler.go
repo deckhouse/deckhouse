@@ -144,6 +144,14 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{}, nil
 	}
 
+	if project.ReturningToNamespace() || project.Spec.ManagementMode == v1alpha3.ManagementModeNamespace || project.Annotations[v1alpha3.ProjectAnnotationPromotion] != "" {
+		if v1alpha3.SetCondition(&pns.Status.Conditions, v1alpha3.ProjectNamespaceConditionReady, corev1.ConditionFalse, "Switch to management through Project before adding a namespace.") {
+			if err := r.Status().Update(ctx, pns); err != nil {
+				return ctrl.Result{}, fmt.Errorf("report namespace management: %w", err)
+			}
+		}
+		return ctrl.Result{}, nil
+	}
 	if project.ManagedThroughNamespace() {
 		stopped, err := namespacemanager.LeaveMode(ctx, r.Client, r.reader(), project)
 		if err != nil || stopped {

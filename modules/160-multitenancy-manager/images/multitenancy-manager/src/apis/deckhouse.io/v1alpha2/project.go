@@ -118,6 +118,10 @@ func (p *Project) DeepCopyInto(newObj *Project) {
 }
 
 type ProjectSpec struct {
+	// ManagementMode is the requested owner of configuration and lifecycle.
+	// An omitted mode preserves the existing management of older projects.
+	ManagementMode string `json:"managementMode,omitempty"`
+
 	// Description of the Project
 	Description string `json:"description,omitempty"`
 
@@ -146,7 +150,25 @@ func (p *ProjectSpec) DeepCopyInto(newObj *ProjectSpec) {
 	}
 }
 
+// NamespaceModeMigration pins the exact release history that may be retired.
+// Never include decoded release contents in status.
+type NamespaceModeMigration struct {
+	ProjectUID   string                  `json:"projectUID"`
+	NamespaceUID string                  `json:"namespaceUID"`
+	Generation   int64                   `json:"generation"`
+	Revisions    []NamespaceModeRevision `json:"revisions"`
+}
+type NamespaceModeRevision struct {
+	Name            string `json:"name"`
+	UID             string `json:"uid"`
+	Version         int    `json:"version"`
+	ResourceVersion string `json:"resourceVersion"`
+	Digest          string `json:"digest"`
+}
 type ProjectStatus struct {
+	// NamespaceUID is written through status before the first switch to Namespace.
+	NamespaceUID           string                  `json:"namespaceUID,omitempty"`
+	NamespaceModeMigration *NamespaceModeMigration `json:"namespaceModeMigration,omitempty"`
 	// Used namespaces
 	Namespaces []string `json:"namespaces,omitempty"`
 
@@ -212,6 +234,11 @@ func (p *ProjectStatus) DeepCopy() *ProjectStatus {
 }
 func (p *ProjectStatus) DeepCopyInto(newObj *ProjectStatus) {
 	*newObj = *p
+	if p.NamespaceModeMigration != nil {
+		migration := *p.NamespaceModeMigration
+		migration.Revisions = slices.Clone(migration.Revisions)
+		newObj.NamespaceModeMigration = &migration
+	}
 	if p.Conditions != nil {
 		in, out := &p.Conditions, &newObj.Conditions
 		*out = make([]Condition, len(*in))

@@ -57,6 +57,7 @@ const (
 
 // Reconciler fans out service RoleBindings for ProjectRoleBinding objects.
 type Reconciler struct {
+	reader client.Reader
 	client.Client
 
 	// Recorder reports the subjects the fan-out leaves out on the ProjectRoleBinding. Optional.
@@ -161,7 +162,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		// or a role is revoked while the namespace terminates. A create the API server refuses
 		// because the namespace is terminating is not a failure of the binding. A namespace made
 		// again under the same name wakes the binding through its event (requestsForNamespace).
-		err := r.upsertRoleBinding(ctx, prb, ns, related, subjects)
+		err := r.upsertRoleBinding(ctx, prb, ns, related, subjects, project)
 		if err != nil && k8serrors.HasStatusCause(err, corev1.NamespaceTerminatingCause) {
 			log.V(1).Info("the namespace is terminating, so a refused RoleBinding write is ignored", "namespace", ns)
 			continue
@@ -259,7 +260,7 @@ func subjectsLeftOutMessage(leftOut []rbacv1.Subject) string {
 		strings.Join(slices.Compact(names), ", ")
 }
 
-func (r *Reconciler) upsertRoleBinding(ctx context.Context, prb *v1alpha3.ProjectRoleBinding, ns, related string, subjects []rbacv1.Subject) error {
+func (r *Reconciler) upsertRoleBinding(ctx context.Context, prb *v1alpha3.ProjectRoleBinding, ns, related string, subjects []rbacv1.Subject, project *v1alpha3.Project) error {
 	// The main-namespace RoleBinding is owned by the PRB (same namespace); cross-namespace
 	// ownerReferences are not allowed, so additional namespaces rely on label-based cleanup.
 	var setOwner func(*rbacv1.RoleBinding) error
@@ -272,6 +273,7 @@ func (r *Reconciler) upsertRoleBinding(ctx context.Context, prb *v1alpha3.Projec
 		Name:        rolebinding.PRBServiceName(prb.Name),
 		Namespace:   ns,
 		Project:     prb.Namespace,
+		Verify:      rolebinding.VerifyFanout(r.reader, prb, project, ns),
 		OwnerLabel:  v1alpha3.ResourceLabelOwnedByPRB,
 		OwnerName:   prb.Name,
 		RelatedWith: related,
@@ -312,6 +314,7 @@ func (r *Reconciler) cleanup(ctx context.Context, name, project string) error {
 
 // SetupWithManager wires the reconciler and its watches.
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
+	r.reader = mgr.GetAPIReader()
 	enqueueByProject := handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, obj client.Object) []reconcile.Request {
 		return r.requestsForProject(ctx, obj.GetName())
 	})

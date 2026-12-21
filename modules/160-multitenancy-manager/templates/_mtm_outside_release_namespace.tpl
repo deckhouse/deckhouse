@@ -28,10 +28,12 @@ managedAnnotations and oldLabels before them.
   expression: '"projects.deckhouse.io/namespace-outside-release" in variables.oldLabels && variables.oldLabels["projects.deckhouse.io/namespace-outside-release"] == "true"'
 - name: throughNamespace
   expression: '"projects.deckhouse.io/managed-through-namespace" in variables.oldLabels && variables.oldLabels["projects.deckhouse.io/managed-through-namespace"] == "true"'
+- name: ownsHeritage
+  expression: '"heritage" in variables.oldLabels && variables.oldLabels["heritage"] == "multitenancy-manager"'
 - name: ownedLabels
-  expression: 'variables.managedLabels.filter(k, !(variables.outsideRelease && k == "app.kubernetes.io/managed-by") && !(variables.throughNamespace && k in ["security.deckhouse.io/pod-policy", "extended-monitoring.deckhouse.io/enabled", "security-scanning.deckhouse.io/enabled"]))'
+  expression: 'variables.managedLabels.filter(k, !(variables.throughNamespace && k == "heritage" && !variables.ownsHeritage) && !(variables.outsideRelease && k == "app.kubernetes.io/managed-by") && !(variables.throughNamespace && k in ["security.deckhouse.io/pod-policy", "extended-monitoring.deckhouse.io/enabled", "security-scanning.deckhouse.io/enabled"]))'
 - name: ownedAnnotations
   expression: 'variables.managedAnnotations.filter(k, !(variables.outsideRelease && k.startsWith("meta.helm.sh/")) && !(variables.throughNamespace && k in ["scheduler.alpha.kubernetes.io/node-selector", "scheduler.alpha.kubernetes.io/defaultTolerations"]))'
 - name: moduleKeysText
-  expression: 'variables.throughNamespace ? "heritage, projects.deckhouse.io/*, quota.projects.deckhouse.io/vm, quota.projects.deckhouse.io/lb" + (variables.outsideRelease ? "" : ", app.kubernetes.io/managed-by, meta.helm.sh/*") : "heritage, projects.deckhouse.io/*, quota.projects.deckhouse.io/vm, quota.projects.deckhouse.io/lb, security.deckhouse.io/pod-policy, extended-monitoring.deckhouse.io/enabled, security-scanning.deckhouse.io/enabled, " + (variables.outsideRelease ? "" : "app.kubernetes.io/managed-by, meta.helm.sh/*, ") + "scheduler.alpha.kubernetes.io/node-selector, scheduler.alpha.kubernetes.io/defaultTolerations"'
+  expression: 'variables.throughNamespace ? (variables.ownsHeritage ? "heritage, " : "") + "projects.deckhouse.io/*, quota.projects.deckhouse.io/vm, quota.projects.deckhouse.io/lb" + (variables.outsideRelease ? "" : ", app.kubernetes.io/managed-by, meta.helm.sh/*") : "heritage, projects.deckhouse.io/*, quota.projects.deckhouse.io/vm, quota.projects.deckhouse.io/lb, security.deckhouse.io/pod-policy, extended-monitoring.deckhouse.io/enabled, security-scanning.deckhouse.io/enabled, " + (variables.outsideRelease ? "" : "app.kubernetes.io/managed-by, meta.helm.sh/*, ") + "scheduler.alpha.kubernetes.io/node-selector, scheduler.alpha.kubernetes.io/defaultTolerations"'
 {{- end }}

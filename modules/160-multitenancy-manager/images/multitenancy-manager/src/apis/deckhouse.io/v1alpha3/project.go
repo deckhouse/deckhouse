@@ -30,6 +30,27 @@ import (
 )
 
 const (
+	ManagementModeNamespace             = "Namespace"
+	ManagementModeProject               = "Project"
+	ProjectConditionManagementModeReady = "ManagementModeReady"
+
+	// Reasons that block registration, migration or transfer of a project.
+	ProjectReasonIdentityConflict        = "IdentityConflict"
+	ProjectReasonAccessChange            = "AccessChange"
+	ProjectReasonPromotionInputChanged   = "PromotionInputChanged"
+	ProjectReasonReleaseOwnershipUnknown = "ReleaseOwnershipUnknown"
+	ProjectReasonReleaseResourcesPresent = "ReleaseResourcesPresent"
+	ProjectReasonApplyFailed             = "ApplyFailed"
+	ProjectAnnotationPromotion           = "projects.deckhouse.io/promotion"
+	ProjectAnnotationReturn              = "projects.deckhouse.io/return-to-namespace"
+	ProjectAnnotationReturnReceipt       = "projects.deckhouse.io/return-receipt"
+	ProjectAnnotationAcceptance          = "projects.deckhouse.io/accept-existing"
+	ProjectAnnotationPlan                = "projects.deckhouse.io/promotion-plan"
+	ProjectAnnotationPromotionReceipt    = "projects.deckhouse.io/promotion-receipt"
+	ProjectAnnotationCancel              = "projects.deckhouse.io/cancel-promotion"
+	ProjectAnnotationAbort               = "projects.deckhouse.io/abort-promotion"
+	ProjectAnnotationRetained            = "projects.deckhouse.io/retained-resources"
+
 	ProjectStateError    = "Error"
 	ProjectStateDeployed = "Deployed"
 	ProjectStateDeleting = "Deleting"
@@ -278,6 +299,10 @@ type Administrator struct {
 }
 
 type ProjectSpec struct {
+	// ManagementMode is the requested owner of configuration and lifecycle.
+	// An omitted mode preserves the existing management of older projects.
+	ManagementMode string `json:"managementMode,omitempty"`
+
 	// Description of the Project
 	Description string `json:"description,omitempty"`
 
@@ -396,7 +421,25 @@ func (n *NamespaceStatus) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// NamespaceModeMigration pins the exact release history that may be retired.
+// Never include decoded release contents in status.
+type NamespaceModeMigration struct {
+	ProjectUID   string                  `json:"projectUID"`
+	NamespaceUID string                  `json:"namespaceUID"`
+	Generation   int64                   `json:"generation"`
+	Revisions    []NamespaceModeRevision `json:"revisions"`
+}
+type NamespaceModeRevision struct {
+	Name            string `json:"name"`
+	UID             string `json:"uid"`
+	Version         int    `json:"version"`
+	ResourceVersion string `json:"resourceVersion"`
+	Digest          string `json:"digest"`
+}
 type ProjectStatus struct {
+	// NamespaceUID is written through status before the first switch to Namespace.
+	NamespaceUID           string                  `json:"namespaceUID,omitempty"`
+	NamespaceModeMigration *NamespaceModeMigration `json:"namespaceModeMigration,omitempty"`
 	// Used namespaces
 	Namespaces []NamespaceStatus `json:"namespaces,omitempty"`
 
@@ -460,6 +503,12 @@ type ManifestObject struct {
 	Kind       string `json:"kind"`
 	Namespace  string `json:"namespace"`
 	Name       string `json:"name"`
+}
+
+// NamespaceManaged also protects an incomplete link until the controller
+// restores it. The old label remains throughout a transfer of ownership.
+func (p *Project) NamespaceManaged() bool {
+	return p.Spec.ManagementMode == ManagementModeNamespace || p.ManagedThroughNamespace()
 }
 
 // IsVirtual reports whether the project is a virtual one: it inventories namespaces and has no
@@ -549,6 +598,11 @@ func (p *ProjectStatus) DeepCopy() *ProjectStatus {
 }
 func (p *ProjectStatus) DeepCopyInto(newObj *ProjectStatus) {
 	*newObj = *p
+	if p.NamespaceModeMigration != nil {
+		migration := *p.NamespaceModeMigration
+		migration.Revisions = slices.Clone(migration.Revisions)
+		newObj.NamespaceModeMigration = &migration
+	}
 	if p.Conditions != nil {
 		in, out := &p.Conditions, &newObj.Conditions
 		*out = make([]Condition, len(*in))
@@ -769,4 +823,31 @@ func (c *Condition) DeepCopyInto(newObj *Condition) {
 	*newObj = *c
 	c.LastTransitionTime.DeepCopyInto(&newObj.LastTransitionTime)
 	c.LastProbeTime.DeepCopyInto(&newObj.LastProbeTime)
+}
+
+// ReturningToNamespace excludes an unadmitted request restored from an old manifest.
+// The manager additionally authenticates the receipt before changing anything.
+func (p *Project) ReturningToNamespace() bool {
+	return p.Annotations[ProjectAnnotationReturnReceipt] != "" && p.Annotations[ProjectAnnotationReturn] != "" && p.HasReleaseMarker()
+}
+
+func (p *Project) ReleaseMarker(state, namespaceUID string) string {
+	return "v1/" + state + "/" + string(p.UID) + "/" + namespaceUID
+}
+
+// A marker is an interlock for earlier controllers, never authority to take
+// ownership. The current controller also verifies the live pair and request.
+func (p *Project) RecognizesNamespaceMode() bool {
+	uid := p.Annotations[ProjectAnnotationAdoptedNamespaceUID]
+	if uid == "" || p.UID == "" || !p.ManagedThroughNamespace() || p.Status.NamespaceUID != uid || !p.NamespaceOutsideRelease() {
+		return false
+	}
+	mark := p.Annotations[ProjectAnnotationReleased]
+	switch p.Spec.ManagementMode {
+	case ManagementModeNamespace:
+		return mark == p.ReleaseMarker("namespace", uid) || mark == p.ReleaseMarker("released", uid) || mark == p.ReleaseMarker("aborted", uid)
+	case ManagementModeProject:
+		return mark == p.ReleaseMarker("promoting", uid) && p.Annotations[ProjectAnnotationPromotion] != ""
+	}
+	return false
 }

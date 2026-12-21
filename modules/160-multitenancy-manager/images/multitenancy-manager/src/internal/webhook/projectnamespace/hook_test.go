@@ -515,3 +515,17 @@ func TestReleasedProjectCannotAcquireAdditionalNamespace(t *testing.T) {
 	require.False(t, got.Allowed)
 	require.Contains(t, got.Result.Message, "released-from-template")
 }
+
+func TestNamespaceManagementRejectsAdditionalNamespace(t *testing.T) {
+	project := projectObj("team", false)
+	project.Labels = map[string]string{v1alpha3.LabelManagedThroughNamespace: "true"}
+	v := newValidator(t)
+	v.reader = newValidator(t, project).reader
+	req := createRequest(t, "team", pns("data"))
+	resp := v.Handle(t.Context(), req)
+	require.False(t, resp.Allowed)
+	require.Contains(t, resp.Result.Message, "Project")
+	delete(project.Labels, v1alpha3.LabelManagedThroughNamespace)
+	v.reader = newValidator(t, project).reader
+	require.True(t, v.Handle(t.Context(), req).Allowed)
+}

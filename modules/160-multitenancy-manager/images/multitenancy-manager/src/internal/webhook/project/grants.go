@@ -101,6 +101,9 @@ func (s *statusValidator) Handle(ctx context.Context, req admission.Request) adm
 	if !isPrivileged(req.UserInfo.Username) && project.HasReleaseMarker() {
 		return admission.Denied("Only the project controller may confirm namespace management in the Project status.")
 	}
+	if old := storedProject(req); !isPrivileged(req.UserInfo.Username) && (project.NamespaceManaged() || project.Status.NamespaceUID != "" || project.Status.NamespaceModeMigration != nil || old != nil && (old.NamespaceManaged() || old.Status.NamespaceModeMigration != nil || old.Status.NamespaceUID != "")) {
+		return admission.Denied("The controller records management progress in Project status. Read the Project to check the current operation.")
+	}
 	return s.validator.v1alpha2GrantsErasure(ctx, req, project)
 }
 

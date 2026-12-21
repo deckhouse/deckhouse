@@ -77,12 +77,10 @@ spec:
       expression: 'variables.ownedLabels.all(k, (k in variables.oldLabels) == (k in variables.newLabels) && (!(k in variables.oldLabels) || variables.oldLabels[k] == variables.newLabels[k]))'
     - name: managedAnnotationsUntouched
       expression: 'variables.ownedAnnotations.all(k, (k in variables.oldAnnotations) == (k in variables.newAnnotations) && (!(k in variables.oldAnnotations) || variables.oldAnnotations[k] == variables.newAnnotations[k]))'
-    # The namespace itself (spec.finalizers), its finalizers and its ownerReferences stay the
-    # controller's: a user may relabel a project namespace, not reshape it. The Project of an adopted
-    # namespace carries the ownerReferences of the namespace, so an owner added here would let the
-    # garbage collector delete the Project and the namespace for whoever deletes that owner.
+    # Only the namespace owner manages metadata finalizers and owner
+    # references in Namespace mode. No mode allows a change of spec here.
     - name: namespaceBodyUntouched
-      expression: '(has(object.spec) ? object.spec : {}) == (has(oldObject.spec) ? oldObject.spec : {}) && (has(object.metadata.finalizers) ? object.metadata.finalizers : []) == (has(oldObject.metadata.finalizers) ? oldObject.metadata.finalizers : []) && (has(object.metadata.ownerReferences) ? object.metadata.ownerReferences : []) == (has(oldObject.metadata.ownerReferences) ? oldObject.metadata.ownerReferences : [])'
+      expression: '(has(object.spec) ? object.spec : {}) == (has(oldObject.spec) ? oldObject.spec : {}) && (variables.throughNamespace || ((has(object.metadata.finalizers) ? object.metadata.finalizers : []) == (has(oldObject.metadata.finalizers) ? oldObject.metadata.finalizers : []) && (has(object.metadata.ownerReferences) ? object.metadata.ownerReferences : []) == (has(oldObject.metadata.ownerReferences) ? oldObject.metadata.ownerReferences : [])))'
     # A namespace of a project that is gone (the projects.deckhouse.io/orphaned label, which only the
     # controller sets) is let go: whoever may delete or update it does so, or takes the project label off
     # to make it a project of its own.
@@ -386,11 +384,11 @@ spec:
       messageExpression: '''The projects.deckhouse.io/project label is set by the multitenancy-manager controller when it creates or adopts a namespace; it cannot be set to "'' + variables.newOwner + ''" by hand. Create a Project, or a ProjectNamespace inside one, instead.'''
     # Keyed on the outside-release label and the project label rather than on heritage: a template may
     # render the main namespace without heritage (projects.deckhouse.io/skip-heritage-label, unmanaged).
-    - expression: 'variables.orphaned || !variables.outsideRelease || variables.oldOwner == "" || variables.keepUntouched'
+    - expression: 'variables.orphaned || variables.throughNamespace || !variables.outsideRelease || variables.oldOwner == "" || variables.keepUntouched'
       reason: Forbidden
       messageExpression: '''The namespace belongs to the '' + variables.oldOwner + '' Project. Its helm.sh/resource-policy=keep annotation keeps a Helm release of the project from deleting the namespace and cannot be removed or changed.'''
     # On a namespace the module owned before this request, the keys the module sets stay as they are.
-    - expression: 'variables.orphaned || !variables.wasModuleOwned || variables.managedKeysUntouched'
+    - expression: 'variables.orphaned || (!variables.wasModuleOwned && !variables.throughNamespace) || variables.managedKeysUntouched'
       reason: Forbidden
       messageExpression: '''The namespace belongs to the '' + variables.oldOwner + '' Project: the labels and annotations the module sets ('' + variables.moduleKeysText + '') are changed through the Project and its ProjectTemplate. Other labels and annotations may be changed directly.'''
 ---

@@ -10,7 +10,7 @@ The module enables the creation of projects in a Kubernetes cluster. **Project**
 - Creating projects from project templates. A template sets the pod security profile, network isolation, log collection, node placement and other policies of the project namespaces.
 - Several namespaces in one project. The template settings and the access granted to the project apply to all of them.
 - Access to the whole project through `.spec.administrators`, ProjectRoleBinding and ClusterProjectRoleBinding.
-- A resource quota for each project.
+- Resource quotas for environments managed through Project.
 - A project for every namespace: a namespace created directly becomes a project automatically.
 - Control over which cluster-wide resources, such as StorageClass or ClusterIssuer, projects can use.
 
@@ -20,9 +20,9 @@ The [secret-copier](/modules/secret-copier/) module cannot be used together with
 
 ## Project composition
 
-A project includes:
+When you manage the environment through Project, the project includes the following components.
 
-* **The main namespace** — created automatically, its name matches the project name.
+* **The main namespace** — a new or existing namespace with the same name as the project.
 * **Additional namespaces** (optional) — created with the [ProjectNamespace](./cr.html#projectnamespace) resource and named `<project name>-<name>`. The project settings (security policies, network policies, log collection, etc.) and the access granted to the project automatically apply to all of its namespaces.
 * **Standard fields** — the list of administrators ([`.spec.administrators`](./cr.html#project-v1alpha3-spec-administrators)) and resource quotas ([`.spec.quota`](./cr.html#project-v1alpha3-spec-quota)), managed by the [Project](./cr.html#project) resource itself independently of the template.
 * **Resources from the template** (optional) — policies and settings described in a [ProjectTemplate](./cr.html#projecttemplate) and created by the controller in the project namespaces, and the objects of its `manifests`, applied with the rights of a project administrator.
@@ -78,11 +78,9 @@ A ProjectRoleBinding or ClusterProjectRoleBinding can grant only ClusterRoles na
 
 ### Automatic project creation for namespaces
 
-Users can still create namespaces directly (`d8 k create namespace`), unless the [`allowNamespacesWithoutProjects`](configuration.html#parameters-allownamespaceswithoutprojects) parameter is `false`: then users create environments as Project objects, and only cluster administrators (`system:masters`, `system:sudouser`), Deckhouse, the module controller and system components create namespaces directly. Every namespace that belongs to no project becomes a project of its own, with the same name and a full-fledged template:
-
-* the template is picked from what the namespace already carries — `secure` if it has vulnerability scanning enabled, `default` if it has a Pod Security Standard or extended monitoring, and `simple` (namespace only) otherwise;
-* the project parameters are filled in from the current state of the namespace, so adopting it changes nothing inside;
-* you can [manage an automatically created project through its namespace](usage.html#creating-a-project-automatically-for-a-namespace) until you edit the Project spec or add the first ProjectNamespace.
+Users can still create namespaces directly (`d8 k create namespace`), unless the [`allowNamespacesWithoutProjects`](configuration.html#parameters-allownamespaceswithoutprojects) parameter is `false`: then users create environments as Project objects, and only cluster administrators (`system:masters`, `system:sudouser`), Deckhouse, the module controller and system components create namespaces directly.
+For each eligible namespace, the controller creates a read-only Project with the same name. You can grant access to the project and continue to manage the namespace directly. To apply a template, set a quota or add namespaces, [switch to management through Project](usage.html#switching-to-management-through-project).
+A platform administrator can [return control to the owner](usage.html#returning-control-to-the-namespace-owner) if the project meets the requirements.
 
 System namespaces (`d8-*`, `kube-*`, `upmeter-*`, `default`, and anything labeled `heritage: deckhouse` or `heritage: upmeter`) are never adopted: they are listed on the virtual `deckhouse` project (except `default`).
 No label leaves a new user namespace without a project: users cannot put the `heritage: upmeter` label on a namespace, and only the module sets the `projects.deckhouse.io/project` label.

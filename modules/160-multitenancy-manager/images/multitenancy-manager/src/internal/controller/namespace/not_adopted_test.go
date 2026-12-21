@@ -125,7 +125,7 @@ func TestNotAdoptedReport_ExposesOnlyFailedIncompleteAdoption(t *testing.T) {
 		var live v1alpha3.Project
 		require.NoError(t, r.client.Get(ctx, client.ObjectKeyFromObject(project), &live))
 		live.SetState(state)
-		require.NoError(t, r.client.Update(ctx, &live))
+		require.NoError(t, r.client.Status().Update(ctx, &live))
 	}
 	waiting := map[string]float64{"team": float64(reporter.notBefore.Unix())}
 	report(map[string]float64{})

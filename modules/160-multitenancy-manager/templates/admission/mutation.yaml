@@ -78,6 +78,57 @@ webhooks:
         namespace: d8-multitenancy-manager
         port: 9443
         path: /mutate/v1alpha3/projects/authors
+  # System writers also need an authenticated receipt for explicit transfers.
+  # Keep ordinary maintenance independent of the transfer handler.
+  - name: project-management.multitenancy-webhook.deckhouse.io
+    rules:
+      - apiGroups:
+          - deckhouse.io
+        apiVersions:
+          - v1alpha3
+        resources:
+          - projects
+        operations:
+          - CREATE
+          - UPDATE
+        scope: Cluster
+    admissionReviewVersions:
+      - v1
+    matchPolicy: Equivalent
+    matchConditions:
+      - name: default-ordinary-projects-or-check-user-transfer
+        expression: >-
+          (has(object.spec) && has(object.spec.parameters) && size(object.spec.parameters) > 0
+          && (!has(object.spec.projectTemplateName) || object.spec.projectTemplateName == "")
+          && !has(object.spec.managementMode))
+          || (request.operation == "UPDATE"
+          && request.userInfo.username != "system:serviceaccount:d8-multitenancy-manager:multitenancy-manager"
+          && ((has(object.metadata.annotations)
+          && ["projects.deckhouse.io/return-to-namespace", "projects.deckhouse.io/cancel-promotion",
+          "projects.deckhouse.io/abort-promotion"].exists(k, k in object.metadata.annotations
+          && object.metadata.annotations[k] != ""
+          && (!has(oldObject.metadata.annotations) || !(k in oldObject.metadata.annotations)
+          || object.metadata.annotations[k] != oldObject.metadata.annotations[k])))
+          || (has(object.spec) && has(object.spec.managementMode) && object.spec.managementMode == "Project"
+          && has(oldObject.metadata.labels) && "projects.deckhouse.io/managed-through-namespace" in oldObject.metadata.labels
+          && oldObject.metadata.labels["projects.deckhouse.io/managed-through-namespace"] == "true")))
+          || (request.userInfo.username != "system:apiserver"
+          && request.userInfo.username != "system:sudouser"
+          && request.userInfo.username != "system:serviceaccount:d8-system:deckhouse"
+          && request.userInfo.username != "system:serviceaccount:d8-multitenancy-manager:multitenancy-manager"
+          && request.userInfo.username != "system:serviceaccount:d8-user-authz:controller"
+          && !request.userInfo.groups.exists(g, g == "system:serviceaccounts:d8-system" || g == "system:serviceaccounts:kube-system" || g == "system:serviceaccounts:d8-user-authz" || g == "system:nodes"))
+    sideEffects: None
+    failurePolicy: Fail
+    reinvocationPolicy: IfNeeded
+    timeoutSeconds: 10
+    clientConfig:
+      caBundle: {{ .Values.multitenancyManager.internal.admissionWebhookCert.ca | default "" | b64enc }}
+      service:
+        name: multitenancy-manager
+        namespace: d8-multitenancy-manager
+        port: 9443
+        path: /mutate/v1alpha3/projects/management
   - name: project-adopted-namespace.multitenancy-webhook.deckhouse.io
     rules:
       - apiGroups:

@@ -69,9 +69,17 @@ func (v *deleteValidator) Handle(ctx context.Context, req admission.Request) adm
 		return admission.Allowed("")
 	}
 
+	// Check the object the API server is deleting. A lookup by name might
+	// already see a successor with a different management mode.
 	var stored v1alpha3.Project
 	if err := json.Unmarshal(req.OldObject.Raw, &stored); err != nil {
-		return admission.Errored(http.StatusBadRequest, err)
+		return admission.Errored(http.StatusBadRequest, fmt.Errorf("read the stored Project: %w", err))
+	}
+	if stored.NamespaceManaged() && stored.Annotations[v1alpha3.ProjectAnnotationPromotion] != "" {
+		return admission.Denied("Wait for management through Project to be ready before deleting the Project. Check ManagementModeReady for details.")
+	}
+	if stored.NamespaceManaged() {
+		return admission.Denied(fmt.Sprintf("Project %q follows its Namespace. To remove both, delete the Namespace with permission to do so.", req.Name))
 	}
 	if stored.HasReleaseMarker() {
 		return admission.Denied("The Project has a protected " + v1alpha3.ProjectAnnotationReleased + " annotation. Check the original namespace and the management operation before deleting the Project.")

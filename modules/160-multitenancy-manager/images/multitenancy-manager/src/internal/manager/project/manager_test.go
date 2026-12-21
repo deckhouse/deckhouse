@@ -33,6 +33,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	netv1 "k8s.io/api/networking/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -47,6 +48,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/yaml"
 
+	grants "controller/api/v1alpha2"
 	"controller/apis/deckhouse.io/v1alpha1"
 	"controller/apis/deckhouse.io/v1alpha2"
 	"controller/apis/deckhouse.io/v1alpha3"
@@ -349,7 +351,7 @@ func applyEntry(owner string, labels, annotations map[string]string) metav1.Mana
 func adoptedProjectManager(t *testing.T, newUID string, objs ...client.Object) (*Manager, client.Client, *[]appliedNamespace) {
 	t.Helper()
 	scheme := runtime.NewScheme()
-	for _, add := range []func(*runtime.Scheme) error{corev1.AddToScheme, rbacv1.AddToScheme, v1alpha1.AddToScheme, v1alpha2.AddToScheme, v1alpha3.AddToScheme} {
+	for _, add := range []func(*runtime.Scheme) error{corev1.AddToScheme, rbacv1.AddToScheme, v1alpha1.AddToScheme, v1alpha2.AddToScheme, v1alpha3.AddToScheme, netv1.AddToScheme, grants.AddToScheme} {
 		require.NoError(t, add(scheme))
 	}
 	applies := new([]appliedNamespace)
@@ -2394,7 +2396,7 @@ func modeObjects() (*v1alpha3.Project, *corev1.Namespace, *v1alpha2.ProjectTempl
 // The mode check at the start of Handle succeeded. The old namespace stays
 // in the informer even after the API server has accepted its replacement.
 func TestHandle_KeepsTheOriginalUIDPastTheFirstRead(t *testing.T) {
-	for _, stage := range []string{"after GET", "on apply conflict"} {
+	for _, stage := range []string{"after GET", "on update conflict"} {
 		t.Run(stage, func(t *testing.T) {
 			ctx := t.Context()
 			p, ns, template := modeObjects()
@@ -2431,11 +2433,15 @@ func TestHandle_KeepsTheOriginalUIDPastTheFirstRead(t *testing.T) {
 					}
 					return cl.Get(ctx, key, obj, opts...)
 				},
-				Apply: func(_ context.Context, _ client.WithWatch, _ runtime.ApplyConfiguration, _ ...client.ApplyOption) error {
-					require.Equal(t, "on apply conflict", stage)
-					require.Empty(t, successor.UID, "an apply was retried against the replacement")
-					replace()
-					return apierrors.NewConflict(corev1.Resource("namespaces"), ns.Name, errors.New("changed UID"))
+				Update: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+					if _, ok := obj.(*corev1.Namespace); ok && stage == "on update conflict" {
+						require.Empty(t, successor.UID)
+						require.Equal(t, ns.UID, obj.GetUID())
+						require.NotEmpty(t, obj.GetResourceVersion())
+						replace()
+						return apierrors.NewConflict(corev1.Resource("namespaces"), ns.Name, errors.New("changed UID"))
+					}
+					return cl.Update(ctx, obj, opts...)
 				},
 			})
 			_, err := m.Handle(ctx, storedProject(t, c))
@@ -2510,51 +2516,26 @@ func TestHandle_ModeNamespaceReplacement(t *testing.T) {
 	}
 }
 
-func TestHandle_KeepsNamespaceModeAfterTakingTheNamespaceParameters(t *testing.T) {
-	ctx := context.Background()
-	project, namespace, template := modeObjects()
-	m, c, applies := adoptedProjectManager(t, "", project, namespace, template)
-	// Model the generation returned by the API server for the spec write.
-	m.client = interceptor.NewClient(c.(client.WithWatch), interceptor.Funcs{
-		Update: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
-			if p, ok := obj.(*v1alpha3.Project); ok && p.Generation == 2 && p.Spec.Parameters["podSecurityProfile"] == "Restricted" {
-				require.Equal(t, "3", p.Annotations[v1alpha3.ProjectAnnotationAdoptedGeneration])
-				p.Generation++
-			}
-			return cl.Update(ctx, obj, opts...)
-		},
-	})
-	var specAtUpgrade map[string]any
-	rendered := renderedAdoptedNamespace()
-	labels := rendered.GetLabels()
-	labels["security.deckhouse.io/pod-policy"] = "baseline"
-	rendered.SetLabels(labels)
-	rendered.SetAnnotations(map[string]string{"scheduler.alpha.kubernetes.io/node-selector": "stale"})
-	m.helmClient = &fakeHelmClient{
-		applyResult: helm.ReleaseOutcome{Applied: true, Namespace: rendered, NamespaceOnce: rendered},
-		duringUpgrade: func(context.Context) {
-			specAtUpgrade = storedProject(t, c).Spec.Parameters
-		},
-	}
-
+func TestHandle_KeepsNamespaceParametersWithTheirOwner(t *testing.T) {
+	ctx := t.Context()
+	p, ns, template := modeObjects()
+	ns.Annotations = map[string]string{"scheduler.alpha.kubernetes.io/node-selector": "live"}
+	m, c, applies := adoptedProjectManager(t, "", p, ns, template)
+	h := &fakeHelmClient{noRelease: true}
+	m.helmClient = h
 	_, err := m.Handle(ctx, storedProject(t, c))
 	require.NoError(t, err)
-
-	require.NotEmpty(t, *applies, "the reconcile applies the namespace")
-	for _, apply := range *applies {
-		assert.NotContains(t, apply.labels, "security.deckhouse.io/pod-policy")
-		assert.NotContains(t, apply.annotations, "scheduler.alpha.kubernetes.io/node-selector")
-	}
-	require.NotNil(t, specAtUpgrade, "the reconcile renders the project")
-	assert.Equal(t, "Restricted", specAtUpgrade["podSecurityProfile"], "the render already has the change made on the namespace")
+	require.Empty(t, *applies)
+	require.Zero(t, h.upgradeCalls)
 	stored := storedProject(t, c)
-	assert.Equal(t, "Restricted", stored.Spec.Parameters["podSecurityProfile"], "the change made on the namespace goes into the project")
-	assert.Equal(t, "true", stored.Labels[v1alpha3.LabelManagedThroughNamespace])
-	assert.Equal(t, "3", stored.Annotations[v1alpha3.ProjectAnnotationAdoptedGeneration])
+	require.Equal(t, v1alpha3.ProjectSpec{ManagementMode: v1alpha3.ManagementModeNamespace}, stored.Spec)
+	require.True(t, stored.ManagedThroughNamespace())
+	require.Equal(t, "3", stored.Annotations[v1alpha3.ProjectAnnotationAdoptedGeneration])
 	live := new(corev1.Namespace)
-	require.NoError(t, c.Get(ctx, client.ObjectKey{Name: "proj"}, live))
-	assert.Equal(t, "true", live.Labels[v1alpha3.LabelManagedThroughNamespace])
-	assert.Equal(t, "restricted", live.Labels["security.deckhouse.io/pod-policy"])
+	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(ns), live))
+	require.Equal(t, "true", live.Labels[v1alpha3.LabelManagedThroughNamespace])
+	require.Equal(t, "restricted", live.Labels["security.deckhouse.io/pod-policy"])
+	require.Equal(t, "live", live.Annotations["scheduler.alpha.kubernetes.io/node-selector"])
 }
 
 // The NamespaceDeleted condition of a project waiting for its namespace quotes the conditions of the

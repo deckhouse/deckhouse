@@ -53,7 +53,7 @@ func newReconciler(t *testing.T, objs ...client.Object) *reconciler {
 	for _, add := range []func(*runtime.Scheme) error{corev1.AddToScheme, v1alpha3.AddToScheme} {
 		require.NoError(t, add(scheme))
 	}
-	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&v1alpha3.Project{}).WithObjects(objs...).Build()
 	return &reconciler{
 		init:    new(sync.WaitGroup), // counter 0: Wait() returns immediately
 		logger:  logr.Discard(),
@@ -143,7 +143,7 @@ func TestReconcile_AdoptsAYoungOrphanNamespaceAtOnce(t *testing.T) {
 
 func TestReconcile_AdoptsOrphanNamespace(t *testing.T) {
 	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
-		Name:   "team-a",
+		Name: "team-a", UID: "ns-a",
 		Labels: map[string]string{"env": "prod"},
 	}}
 
@@ -153,7 +153,7 @@ func TestReconcile_AdoptsOrphanNamespace(t *testing.T) {
 
 	created := new(v1alpha3.Project)
 	require.NoError(t, r.client.Get(context.Background(), client.ObjectKey{Name: "team-a"}, created))
-	assert.Equal(t, namespacemanager.TemplateSimple, created.Spec.ProjectTemplateName)
+	assert.Equal(t, v1alpha3.ProjectSpec{ManagementMode: v1alpha3.ManagementModeNamespace}, created.Spec)
 	assert.NotContains(t, created.Spec.Parameters, "namespace", "the labels of the namespace stay its own")
 }
 
@@ -294,7 +294,7 @@ func TestRegisterMakesOneController(t *testing.T) {
 	mgr, err := ctrl.NewManager(&rest.Config{Host: "https://127.0.0.1:1"}, ctrl.Options{Scheme: scheme,
 		Metrics: metricsserver.Options{BindAddress: "0"}, HealthProbeBindAddress: "0"})
 	require.NoError(t, err)
-	require.NoError(t, Register(mgr, logr.Discard(), nil, 0))
+	require.NoError(t, Register(mgr, logr.Discard(), nil, 0, nil))
 
 	nothing := reconcile.Func(func(context.Context, reconcile.Request) (reconcile.Result, error) { return reconcile.Result{}, nil })
 	_, err = controller.New(controllerName, mgr, controller.Options{Reconciler: nothing})

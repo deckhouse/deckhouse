@@ -2,9 +2,14 @@ apiVersion: deckhouse.io/v1alpha3
 kind: Project
 metadata:
   name: e2e-mtm-adopt-plain
+  labels:
+    projects.deckhouse.io/managed-through-namespace: "true"
 spec:
-  projectTemplateName: simple
+  managementMode: Namespace
 status:
+  conditions:
+    - type: ManagementModeReady
+      status: "True"
   state: Deployed
 ---
 apiVersion: v1
@@ -13,27 +18,25 @@ metadata:
   name: e2e-mtm-adopt-plain
   labels:
     heritage: multitenancy-manager
+    projects.deckhouse.io/managed-through-namespace: "true"
     projects.deckhouse.io/project: e2e-mtm-adopt-plain
-    projects.deckhouse.io/project-template: simple
     projects.deckhouse.io/adopted: "true"
     projects.deckhouse.io/namespace-outside-release: "true"
     # a label of the namespace's own stays on it
     e2e-mtm/origin: kubectl
-  annotations:
-    helm.sh/resource-policy: keep
 ---
 apiVersion: deckhouse.io/v1alpha3
 kind: Project
 metadata:
   name: e2e-mtm-adopt-mon
+  labels:
+    projects.deckhouse.io/managed-through-namespace: "true"
 spec:
-  projectTemplateName: default
-  parameters:
-    networkPolicy: NotRestricted
-    podSecurityProfile: ""
-    extendedMonitoringEnabled: true
-    requiredRequests: false
+  managementMode: Namespace
 status:
+  conditions:
+    - type: ManagementModeReady
+      status: "True"
   state: Deployed
 ---
 apiVersion: v1
@@ -42,8 +45,8 @@ metadata:
   name: e2e-mtm-adopt-mon
   labels:
     heritage: multitenancy-manager
+    projects.deckhouse.io/managed-through-namespace: "true"
     projects.deckhouse.io/project: e2e-mtm-adopt-mon
-    projects.deckhouse.io/project-template: default
     projects.deckhouse.io/adopted: "true"
     projects.deckhouse.io/namespace-outside-release: "true"
     extended-monitoring.deckhouse.io/enabled: "true"
@@ -52,9 +55,14 @@ apiVersion: deckhouse.io/v1alpha3
 kind: Project
 metadata:
   name: e2e-mtm-adopt-pulumi
+  labels:
+    projects.deckhouse.io/managed-through-namespace: "true"
 spec:
-  projectTemplateName: simple
+  managementMode: Namespace
 status:
+  conditions:
+    - type: ManagementModeReady
+      status: "True"
   state: Deployed
 ---
 apiVersion: v1
@@ -63,6 +71,7 @@ metadata:
   name: e2e-mtm-adopt-pulumi
   labels:
     heritage: multitenancy-manager
+    projects.deckhouse.io/managed-through-namespace: "true"
     projects.deckhouse.io/project: e2e-mtm-adopt-pulumi
     projects.deckhouse.io/adopted: "true"
     projects.deckhouse.io/namespace-outside-release: "true"

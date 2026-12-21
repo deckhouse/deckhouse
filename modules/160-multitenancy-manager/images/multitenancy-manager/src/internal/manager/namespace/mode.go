@@ -20,9 +20,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strconv"
+	"strings"
 
-	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -32,34 +31,12 @@ import (
 	"controller/apis/deckhouse.io/v1alpha3"
 )
 
-// ReconcileMode synchronizes the Project before rendering. A stopped pass must
-// not fall through to the ordinary path that creates or takes over a namespace.
-func ReconcileMode(ctx context.Context, c client.Client, reader client.Reader, logger logr.Logger, project *v1alpha3.Project) (bool, error) {
-	if !project.ManagedThroughNamespace() {
-		return false, clearResidualMode(ctx, c, reader, project)
-	}
-	current, ns, err := readAdoptedPair(ctx, c, reader, project)
-	if err != nil || ns == nil || !current.ManagedThroughNamespace() {
-		return true, err
-	}
-	// The cache can contain our spec write but not its completed generation record.
-	*project = *current
-	stay, err := stillInMode(ctx, reader, project, ns)
-	if err != nil {
-		return false, err
-	}
-	if !stay {
-		return LeaveMode(ctx, c, reader, project)
-	}
-	return false, takeNamespaceParameters(ctx, c, reader, logger, project, ns)
-}
-
 // ReadManagedNamespace reads both sides past the cache. A nil result ends the
 // pass. A DELETE accepted while the namespace still carried its mode label
 // takes precedence over a concurrent spec change or the first ProjectNamespace.
 func ReadManagedNamespace(ctx context.Context, c client.Client, reader client.Reader, project *v1alpha3.Project) (*corev1.Namespace, error) {
 	current, ns, err := readAdoptedPair(ctx, c, reader, project)
-	if current == nil || !current.ManagedThroughNamespace() {
+	if current == nil || !current.NamespaceManaged() {
 		return nil, err
 	}
 	return ns, err
@@ -74,7 +51,9 @@ func readAdoptedPair(ctx context.Context, c client.Client, reader client.Reader,
 		return nil, nil, client.IgnoreNotFound(err)
 	}
 	uid := project.Annotations[v1alpha3.ProjectAnnotationAdoptedNamespaceUID]
-	if current.UID != project.UID || current.HasReleaseMarker() || !current.DeletionTimestamp.IsZero() || uid == "" ||
+	if current.UID != project.UID || (current.HasReleaseMarker() && !current.RecognizesNamespaceMode()) || current.Annotations[v1alpha3.ProjectAnnotationReleased] != project.Annotations[v1alpha3.ProjectAnnotationReleased] || !current.DeletionTimestamp.IsZero() ||
+		current.Annotations[v1alpha3.ProjectAnnotationPromotionReceipt] != project.Annotations[v1alpha3.ProjectAnnotationPromotionReceipt] || current.Annotations[v1alpha3.ProjectAnnotationPromotion] != project.Annotations[v1alpha3.ProjectAnnotationPromotion] ||
+		current.Generation != project.Generation || current.Spec.ManagementMode != project.Spec.ManagementMode || uid == "" ||
 		current.Annotations[v1alpha3.ProjectAnnotationAdoptedNamespaceUID] != uid {
 		return nil, nil, nil
 	}
@@ -87,8 +66,13 @@ func readAdoptedPair(ctx context.Context, c client.Client, reader client.Reader,
 		return current, ns, nil
 	}
 
-	if !current.ManagedThroughNamespace() {
+	if !current.NamespaceManaged() {
 		return nil, nil, nil
+	}
+	// Once direct deletion has closed, the transfer must never delete
+	// the project or its release on a missing namespace.
+	if current.Spec.ManagementMode == v1alpha3.ManagementModeProject && strings.HasPrefix(current.Annotations[v1alpha3.ProjectAnnotationPromotion], CommittedPromotion) {
+		return nil, nil, fmt.Errorf("namespace %q changed during transfer", current.Name)
 	}
 
 	// A concurrent exit or replacement must not delete the project now at this name.
@@ -111,6 +95,10 @@ func LeaveMode(ctx context.Context, c client.Client, reader client.Reader, proje
 		if ns == nil {
 			stopped = err == nil
 			return err
+		}
+		if current.HasReleaseMarker() {
+			stopped = true
+			return nil
 		}
 		*project = *current
 		// When another pass already unmarked this Project, finish removing
@@ -144,7 +132,7 @@ func unmarkProject(ctx context.Context, c client.Client, project *v1alpha3.Proje
 
 // A failed adoption can leave a marked namespace next to an ordinary Project.
 // Never remove a new pair's label based on the old Project in the cache.
-func clearResidualMode(ctx context.Context, c client.Client, reader client.Reader, project *v1alpha3.Project) error {
+func ClearResidualMode(ctx context.Context, c client.Client, reader client.Reader, project *v1alpha3.Project) error {
 	key := client.ObjectKey{Name: project.Name}
 	cached := new(corev1.Namespace)
 	if err := c.Get(ctx, key, cached); err != nil && !apierrors.IsNotFound(err) {
@@ -173,99 +161,6 @@ func clearResidualMode(ctx context.Context, c client.Client, reader client.Reade
 	return nil
 }
 
-func specWrittenInMode(project *v1alpha3.Project) bool {
-	if project.Labels[v1alpha3.LabelManagedThroughNamespace] != "true" {
-		return false
-	}
-	generation, err := strconv.ParseInt(project.Annotations[v1alpha3.ProjectAnnotationAdoptedGeneration], 10, 64)
-	return err == nil && project.Generation <= generation
-}
-
-func stillInMode(ctx context.Context, c client.Reader, project *v1alpha3.Project, namespace *corev1.Namespace) (bool, error) {
-	if namespace.Labels[v1alpha3.LabelManagedThroughNamespace] != "true" {
-		return false, nil
-	}
-	if !specWrittenInMode(project) {
-		return false, nil
-	}
-	list := new(v1alpha3.ProjectNamespaceList)
-	if err := c.List(ctx, list, client.InNamespace(project.Name), client.Limit(1)); err != nil {
-		return false, fmt.Errorf("list the project namespaces of the '%s' project: %w", project.Name, err)
-	}
-	return len(list.Items) == 0, nil
-}
-
-// takeNamespaceParameters writes into the spec of the project the template and the parameters its
-// namespace gives, as the adoption of the namespace would. A spec that already says so is not written.
-func takeNamespaceParameters(ctx context.Context, c client.Client, reader client.Reader, logger logr.Logger, project *v1alpha3.Project, namespace *corev1.Namespace) error {
-	template := TemplateFor(namespace)
-	parameters := ParametersFor(namespace, template)
-	if project.Spec.ProjectTemplateName == template && sameParameters(project.Spec.Parameters, parameters) {
-		return nil
-	}
-	logger.Info("take the template parameters of the namespace into the project", "project", project.Name, "template", template)
-	updated := project.DeepCopy()
-	updated.Spec.ProjectTemplateName = template
-	updated.Spec.Parameters = parameters
-	// A spec change increments the CRD generation by one. Record it in the
-	// same resourceVersion-guarded update: after a restart or a lost response,
-	// an unmarked spec change would look like a user taking over the project.
-	if updated.Annotations == nil {
-		updated.Annotations = make(map[string]string)
-	}
-	updated.Annotations[v1alpha3.ProjectAnnotationAdoptedGeneration] = strconv.FormatInt(project.Generation+1, 10)
-	if err := c.Update(ctx, updated); err != nil {
-		return fmt.Errorf("write the template parameters of the '%s' namespace into its project: %w", project.Name, err)
-	}
-	// Normalization can leave the stored spec unchanged. Never let a
-	// speculative marker hide the next user edit.
-	if updated.Generation > 0 && updated.Generation == project.Generation {
-		if err := correctGeneration(ctx, c, reader, updated); err != nil {
-			return fmt.Errorf("align the recorded generation of project %q: %w", project.Name, err)
-		}
-	}
-	*project = *updated
-	return nil
-}
-
-// Only the marker is ours to correct. A user may have edited the spec while
-// the second write was in flight. Keep the original generation in that case,
-// so the next reconcile recognizes that edit and leaves the mode.
-func correctGeneration(ctx context.Context, c client.Client, reader client.Reader, updated *v1alpha3.Project) error {
-	const key = v1alpha3.ProjectAnnotationAdoptedGeneration
-	expected := strconv.FormatInt(updated.Generation+1, 10)
-	recorded := strconv.FormatInt(updated.Generation, 10)
-	current := updated
-	var conflict error
-	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		if conflict != nil {
-			current = new(v1alpha3.Project)
-			if err := reader.Get(ctx, client.ObjectKeyFromObject(updated), current); err != nil {
-				return err
-			}
-			if current.UID != updated.UID || !current.DeletionTimestamp.IsZero() || !current.ManagedThroughNamespace() ||
-				current.Annotations[v1alpha3.ProjectAnnotationAdoptedNamespaceUID] != updated.Annotations[v1alpha3.ProjectAnnotationAdoptedNamespaceUID] {
-				return nil
-			}
-		}
-		if current.Annotations[key] != expected {
-			return nil
-		}
-		base := current.DeepCopy()
-		current.Annotations[key] = recorded
-		if err := c.Patch(ctx, current, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
-			conflict = err
-			return err
-		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	// Always restart from the live pair after a conflict.
-	return conflict
-}
-
 // sameParameters compares the parameters of a spec with the ones the namespace gives, a missing map and
 // an empty one alike. They are compared as JSON: the spec comes from the API server as decoded JSON,
 // while the derived parameters are built in Go, with other types for the same values.
@@ -286,4 +181,11 @@ func sameParameters(spec, derived map[string]any) bool {
 		return false
 	}
 	return equality.Semantic.DeepEqual(a, b)
+}
+
+// MatchesNamespace recognizes the gap between the two writes of a pre-upgrade
+// controller. It never stamps the generation of a concurrent user change.
+func MatchesNamespace(project *v1alpha3.Project, ns *corev1.Namespace) bool {
+	name := TemplateFor(ns)
+	return project.Spec.ProjectTemplateName == name && sameParameters(project.Spec.Parameters, ParametersFor(ns, name))
 }

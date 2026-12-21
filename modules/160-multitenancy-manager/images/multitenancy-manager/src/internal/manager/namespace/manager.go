@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -46,7 +47,10 @@ import (
 // leftover-marker sweeps. Helm upgrades stay serial on the project controller.
 const WorkLimit = 8
 
+func (m *Manager) WithManagementGate(gate *startup.ManagementGate) *Manager { m.gate = gate; return m }
+
 type Manager struct {
+	gate   *startup.ManagementGate
 	client client.Client
 	// reader reads a namespace past the informer cache where a stale copy would decide wrongly: whether
 	// a namespace about to be adopted is still there and not terminating. It is client unless
@@ -124,9 +128,7 @@ func IsAdoptionCandidate(obj metav1.Object) bool {
 	return !labeled
 }
 
-// Adopt turns a namespace that belongs to no project into a project of its own. The template is
-// picked from what the namespace already carries and the parameters reproduce its current state, so
-// the first render changes nothing inside the namespace.
+// Adopt registers the namespace for project access without taking over its configuration.
 //
 // A namespace that is being deleted, or is already gone, is not adopted. Its Project would outlive it,
 // and the project reconcile recreates a missing project namespace, so adopting it would bring back
@@ -169,6 +171,12 @@ func (m *Manager) Adopt(ctx context.Context, namespace *corev1.Namespace) (ctrl.
 	case live.UID != namespace.UID || !live.DeletionTimestamp.IsZero() || !IsAdoptionCandidate(live):
 		return ctrl.Result{}, nil
 	}
+	if existing == nil {
+		if err := m.gate.Check(ctx); err != nil {
+			m.logger.V(1).Info("waiting for project admission", "reason", err.Error())
+			return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+		}
+	}
 	changed := applyClearRetiredMarkers(live)
 	if existing == nil && live.Labels[v1alpha3.LabelManagedThroughNamespace] != "true" {
 		if live.Labels == nil {
@@ -186,40 +194,82 @@ func (m *Manager) Adopt(ctx context.Context, namespace *corev1.Namespace) (ctrl.
 		return ctrl.Result{}, nil
 	}
 
-	// The Project records the UID of the namespace it is made for, which tells it from a namespace
-	// created later under the same name, and is marked to keep the namespace out of its release. The
-	// template and the parameters come from the namespace as read past the cache, so that the first
-	// render reproduces what the namespace carries now.
-	template := TemplateFor(live)
 	project := &v1alpha3.Project{
 		TypeMeta: metav1.TypeMeta{
 			APIVersion: v1alpha3.SchemeGroupVersion.String(),
 			Kind:       v1alpha3.ProjectKind,
 		},
 		ObjectMeta: metav1.ObjectMeta{
-			Name:   namespace.Name,
-			Labels: map[string]string{v1alpha3.LabelManagedThroughNamespace: "true"},
+			Name:       namespace.Name,
+			Labels:     map[string]string{v1alpha3.LabelManagedThroughNamespace: "true", v1alpha3.ResourceLabelProject: live.Name},
+			Finalizers: []string{v1alpha3.ProjectFinalizer},
 			Annotations: map[string]string{
-				v1alpha3.ProjectAnnotationAdoptedGeneration:       "1",
 				v1alpha3.ProjectAnnotationAdoptedNamespaceUID:     string(live.UID),
 				v1alpha3.ProjectAnnotationNamespaceOutsideRelease: "true",
 			},
 		},
-		Spec: v1alpha3.ProjectSpec{
-			ProjectTemplateName: template,
-			Parameters:          ParametersFor(live, template),
-		},
 	}
-	// The owners of the namespace own its Project too, so that the garbage collector deletes both
-	// instead of the project reconcile creating the namespace again (see MirrorNamespaceOwners).
-	MirrorNamespaceOwners(project, live)
-
-	m.logger.Info("adopt the namespace into a project", "namespace", namespace.Name, "template", template, "owners", len(project.OwnerReferences))
-	if err := m.client.Create(ctx, project); err != nil && !apierrors.IsAlreadyExists(err) {
-		return ctrl.Result{}, fmt.Errorf("create the '%s' project: %w", project.Name, err)
+	m.logger.Info("register the namespace for project access", "namespace", namespace.Name)
+	if err := m.client.Create(ctx, project); err != nil {
+		if apierrors.IsAlreadyExists(err) {
+			return ctrl.Result{}, nil
+		}
+		return ctrl.Result{}, fmt.Errorf("create project %q: %w", project.Name, err)
 	}
+	return ctrl.Result{}, CompleteRegistration(ctx, m.client, m.reader, project)
+}
 
-	return ctrl.Result{}, nil
+// CompleteRegistration uses the status subresource so that the CRD itself
+// refuses an unlinked Namespace mode even before the new webhooks serve.
+// An interrupted registration resumes from the live pair in the project queue.
+func CompleteRegistration(ctx context.Context, c client.Client, reader client.Reader, p *v1alpha3.Project) error {
+	ns, err := ReadManagedNamespace(ctx, c, reader, p)
+	if err != nil || ns == nil {
+		return err
+	}
+	if !p.ManagedThroughNamespace() || ns.Labels[v1alpha3.LabelManagedThroughNamespace] != "true" || ns.UID == "" {
+		return fmt.Errorf("namespace registration is incomplete")
+	}
+	if err := ConfirmNamespace(ctx, c, p, ns); err != nil {
+		return err
+	}
+	SetNamespaceMode(p)
+	return c.Update(ctx, p)
+}
+
+// SetNamespaceMode keeps the generation marker compatible with the previous
+// controller. A change to spec.managementMode increments generation exactly
+// once. Store both in the same resourceVersion-guarded update so a concurrent
+// transfer cannot be mistaken for a write by this controller.
+func SetNamespaceMode(p *v1alpha3.Project) {
+	if p.Spec.ManagementMode != "" {
+		return
+	}
+	if p.Annotations == nil {
+		p.Annotations = make(map[string]string)
+	}
+	if !p.HasReleaseMarker() && p.UID != "" && p.Status.NamespaceUID != "" {
+		p.Annotations[v1alpha3.ProjectAnnotationReleased] = p.ReleaseMarker("namespace", p.Status.NamespaceUID)
+	}
+	p.Spec = v1alpha3.ProjectSpec{ManagementMode: v1alpha3.ManagementModeNamespace}
+	p.Annotations[v1alpha3.ProjectAnnotationAdoptedGeneration] = strconv.FormatInt(p.Generation+1, 10)
+}
+
+func ConfirmNamespace(ctx context.Context, c client.Client, p *v1alpha3.Project, ns *corev1.Namespace) error {
+	if p.Status.NamespaceUID == string(ns.UID) {
+		return nil
+	}
+	if p.Status.NamespaceUID != "" || ns.UID == "" || string(ns.UID) != p.Annotations[v1alpha3.ProjectAnnotationAdoptedNamespaceUID] {
+		return fmt.Errorf("the namespace identity changed during registration")
+	}
+	p.Status.NamespaceUID = string(ns.UID)
+	if err := c.Status().Update(ctx, p); err != nil {
+		return fmt.Errorf("confirm namespace identity: %w", err)
+	}
+	if p.Status.NamespaceUID != string(ns.UID) {
+		return fmt.Errorf("namespace identity was not stored. Check the Project schema")
+	}
+	return nil
 }
 
 // projectOf returns the Project of the name, or nil when there is none.
@@ -273,7 +323,7 @@ func (m *Manager) Migrate(ctx context.Context) error {
 // auto-created around its namespace, or it has no template at all. Virtual projects are excluded —
 // they are platform-owned and carry the virtual template.
 func needsTemplate(project *v1alpha3.Project) bool {
-	if project.IsVirtual() || project.HasReleaseMarker() {
+	if project.IsVirtual() || project.HasReleaseMarker() || project.NamespaceManaged() {
 		return false
 	}
 	if project.Labels[v1alpha3.ProjectLabelManagedByNamespace] == v1alpha3.ManagedByNamespace {

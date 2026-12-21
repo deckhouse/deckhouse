@@ -136,6 +136,9 @@ func (v *validator) Handle(ctx context.Context, req admission.Request) admission
 		if project.HasReleaseMarker() {
 			return admission.Denied("Cannot create a ProjectNamespace while " + v1alpha3.ProjectAnnotationReleased + " is present. Wait for the project management operation to finish.")
 		}
+		if project.ReturningToNamespace() || project.NamespaceManaged() {
+			return admission.Denied(fmt.Sprintf("Project %q follows its Namespace. Switch to management through Project before adding a ProjectNamespace.", project.Name))
+		}
 		if project.IsVirtual() {
 			return admission.Denied("ProjectNamespace cannot be created in a virtual project namespace")
 		}

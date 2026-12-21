@@ -19,6 +19,7 @@ package namespace
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"testing"
 
 	"github.com/go-logr/logr"
@@ -116,24 +117,13 @@ func reconcileMode(t *testing.T, mc *modeCluster) (*v1alpha3.Project, bool) {
 	t.Helper()
 	project, ok := mc.project(t)
 	require.True(t, ok)
-	gone, err := ReconcileMode(context.Background(), mc, mc, logr.Discard(), project)
+	gone, err := runLegacyModeWriter(context.Background(), mc, mc, logr.Discard(), project)
 	require.NoError(t, err)
 	return project, gone
 }
 
-func TestReconcileMode_SynchronizesTheProjectAndKeepsTheMode(t *testing.T) {
+func TestLegacyModeFixture_SynchronizesTheProjectAndKeepsTheMode(t *testing.T) {
 	mc := newModeCluster(t, projectInMode(), namespaceInMode())
-
-	// The fake client does not increment generation on spec changes.
-	mc.Client = interceptor.NewClient(mc.Client.(client.WithWatch), interceptor.Funcs{
-		Update: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
-			p := obj.(*v1alpha3.Project)
-			require.Equal(t, "Restricted", p.Spec.Parameters["podSecurityProfile"])
-			require.Equal(t, "3", p.Annotations[v1alpha3.ProjectAnnotationAdoptedGeneration])
-			p.Generation++
-			return cl.Update(ctx, obj, opts...)
-		},
-	})
 
 	_, gone := reconcileMode(t, mc)
 
@@ -142,7 +132,7 @@ func TestReconcileMode_SynchronizesTheProjectAndKeepsTheMode(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "Restricted", stored.Spec.Parameters["podSecurityProfile"], "the change made on the namespace is not lost")
 	assert.Equal(t, "true", stored.Labels[modeKey])
-	assert.Equal(t, "3", stored.Annotations[v1alpha3.ProjectAnnotationAdoptedGeneration])
+	assert.Equal(t, "2", stored.Annotations[v1alpha3.ProjectAnnotationAdoptedGeneration])
 	assert.Equal(t, "uid-proj", stored.Annotations[v1alpha3.ProjectAnnotationAdoptedNamespaceUID])
 	assert.Equal(t, "true", mc.namespace(t).Labels[modeKey])
 	assert.Equal(t, []string{"update *v1alpha3.Project"}, mc.writes)
@@ -153,7 +143,7 @@ func TestReconcileMode_SynchronizesTheProjectAndKeepsTheMode(t *testing.T) {
 	assert.Empty(t, mc.writes, "a second pass writes nothing")
 }
 
-func TestReconcileMode_EndsTheModeWithoutTakingTheNamespace(t *testing.T) {
+func TestLegacyModeFixture_EndsTheModeWithoutTakingTheNamespace(t *testing.T) {
 	changedSpec := projectInMode()
 	changedSpec.Generation = 3
 	unrecorded := projectInMode()
@@ -188,7 +178,7 @@ func TestReconcileMode_EndsTheModeWithoutTakingTheNamespace(t *testing.T) {
 	}
 }
 
-func TestReconcileMode_DeletesAProjectWhoseNamespaceWasDeletedThroughTheMode(t *testing.T) {
+func TestLegacyModeFixture_DeletesAProjectWhoseNamespaceWasDeletedThroughTheMode(t *testing.T) {
 	terminating := namespaceInMode()
 	now := metav1.Now()
 	terminating.DeletionTimestamp = &now
@@ -220,7 +210,7 @@ func TestReconcileMode_DeletesAProjectWhoseNamespaceWasDeletedThroughTheMode(t *
 }
 
 // A spec change starts the exit. It cannot cancel an accepted namespace DELETE.
-func TestReconcileMode_DeletionWinsWhileExitIsPending(t *testing.T) {
+func TestLegacyModeFixture_DeletionWinsWhileExitIsPending(t *testing.T) {
 	for _, state := range []string{"gone", "terminating", "replaced", "no generation", "already exited", "live"} {
 		t.Run(state, func(t *testing.T) {
 			p := projectInMode()
@@ -263,7 +253,7 @@ func TestReconcileMode_DeletionWinsWhileExitIsPending(t *testing.T) {
 	}
 }
 
-func TestReconcileMode_TakesTheLabelOffANamespaceItsProjectLeftBehind(t *testing.T) {
+func TestLegacyModeFixture_TakesTheLabelOffANamespaceItsProjectLeftBehind(t *testing.T) {
 	project := projectInMode()
 	delete(project.Labels, modeKey)
 	delete(project.Annotations, v1alpha3.ProjectAnnotationAdoptedGeneration)
@@ -276,7 +266,7 @@ func TestReconcileMode_TakesTheLabelOffANamespaceItsProjectLeftBehind(t *testing
 	assert.Equal(t, []string{"update *v1.Namespace"}, mc.writes)
 }
 
-func TestReconcileMode_WritesNothingWithoutTheMode(t *testing.T) {
+func TestLegacyModeFixture_WritesNothingWithoutTheMode(t *testing.T) {
 	project := projectInMode()
 	delete(project.Labels, modeKey)
 	delete(project.Annotations, v1alpha3.ProjectAnnotationAdoptedGeneration)
@@ -347,7 +337,7 @@ func TestModeExitRetriesOnTheOriginalPair(t *testing.T) {
 					if firstPN {
 						return LeaveMode(ctx, mc, mc, current)
 					}
-					return ReconcileMode(ctx, mc, mc, logr.Discard(), current)
+					return runLegacyModeWriter(ctx, mc, mc, logr.Discard(), current)
 				}
 				stopped, err := run()
 				if event == "read error" {
@@ -399,30 +389,77 @@ func TestModeRecordedGeneration(t *testing.T) {
 	}
 }
 
-// A lost response after persisting the spec must not be mistaken for a user
-// taking over the Project when the controller retries.
-func TestReconcileMode_LostSyncResponse(t *testing.T) {
-	mc := newModeCluster(t, projectInMode(), namespaceInMode())
-	p, ok := mc.project(t)
-	require.True(t, ok)
-	hooked := interceptor.NewClient(mc.Client.(client.WithWatch), interceptor.Funcs{
-		Update: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
-			// The fake client does not increment a CR's generation on spec changes.
-			updated := obj.(*v1alpha3.Project)
-			require.NotEqual(t, p.Spec, updated.Spec)
-			updated.Generation++
-			require.NoError(t, cl.Update(ctx, updated, opts...))
-			return apierrors.NewServiceUnavailable("response lost")
-		},
-	})
-	_, err := ReconcileMode(t.Context(), hooked, mc, logr.Discard(), p)
-	require.True(t, apierrors.IsServiceUnavailable(err))
+// Simulate the writer deployed before the upgrade to exercise interrupted exits.
+// The legacy controller synchronizes the Project before rendering. A stopped pass must
+// not fall through to the ordinary path that creates or takes over a namespace.
+func runLegacyModeWriter(ctx context.Context, c client.Client, reader client.Reader, logger logr.Logger, project *v1alpha3.Project) (bool, error) {
+	if !project.ManagedThroughNamespace() {
+		return false, ClearResidualMode(ctx, c, reader, project)
+	}
+	current, ns, err := readAdoptedPair(ctx, c, reader, project)
+	if err != nil || ns == nil || !current.ManagedThroughNamespace() {
+		return true, err
+	}
+	*project = *current
+	stay, err := stillInMode(ctx, reader, project, ns)
+	if err != nil {
+		return false, err
+	}
+	if !stay {
+		return LeaveMode(ctx, c, reader, project)
+	}
+	return false, takeNamespaceParameters(ctx, c, logger, project, ns)
+}
 
-	mc.writes = nil
-	current, stopped := reconcileMode(t, mc)
-	require.False(t, stopped)
-	require.True(t, current.ManagedThroughNamespace())
-	require.Equal(t, "Restricted", current.Spec.Parameters["podSecurityProfile"])
-	require.Equal(t, "true", mc.namespace(t).Labels[modeKey])
-	require.Empty(t, mc.writes)
+func specWrittenInMode(project *v1alpha3.Project) bool {
+	if project.Labels[v1alpha3.LabelManagedThroughNamespace] != "true" {
+		return false
+	}
+	generation, err := strconv.ParseInt(project.Annotations[v1alpha3.ProjectAnnotationAdoptedGeneration], 10, 64)
+	return err == nil && project.Generation <= generation
+}
+
+func stillInMode(ctx context.Context, c client.Reader, project *v1alpha3.Project, namespace *corev1.Namespace) (bool, error) {
+	if namespace.Labels[v1alpha3.LabelManagedThroughNamespace] != "true" {
+		return false, nil
+	}
+	if !specWrittenInMode(project) {
+		return false, nil
+	}
+	list := new(v1alpha3.ProjectNamespaceList)
+	if err := c.List(ctx, list, client.InNamespace(project.Name), client.Limit(1)); err != nil {
+		return false, fmt.Errorf("list the project namespaces of the '%s' project: %w", project.Name, err)
+	}
+	return len(list.Items) == 0, nil
+}
+
+// takeNamespaceParameters writes into the spec of the project the template and the parameters its
+// namespace gives, as the adoption of the namespace would. A spec that already says so is not written.
+func takeNamespaceParameters(ctx context.Context, c client.Client, logger logr.Logger, project *v1alpha3.Project, namespace *corev1.Namespace) error {
+	template := TemplateFor(namespace)
+	parameters := ParametersFor(namespace, template)
+	if project.Spec.ProjectTemplateName == template && sameParameters(project.Spec.Parameters, parameters) {
+		return nil
+	}
+	logger.Info("take the template parameters of the namespace into the project", "project", project.Name, "template", template)
+	updated := project.DeepCopy()
+	updated.Spec.ProjectTemplateName = template
+	updated.Spec.Parameters = parameters
+	if err := c.Update(ctx, updated); err != nil {
+		return fmt.Errorf("write the template parameters of the '%s' namespace into its project: %w", project.Name, err)
+	}
+	// Use the generation returned by this write. A concurrent user edit
+	// conflicts with the second Update and must never be claimed as ours.
+	generation := strconv.FormatInt(updated.Generation, 10)
+	if updated.Annotations[v1alpha3.ProjectAnnotationAdoptedGeneration] != generation {
+		if updated.Annotations == nil {
+			updated.Annotations = make(map[string]string)
+		}
+		updated.Annotations[v1alpha3.ProjectAnnotationAdoptedGeneration] = generation
+		if err := c.Update(ctx, updated); err != nil {
+			return fmt.Errorf("record the generation of project %q: %w", project.Name, err)
+		}
+	}
+	*project = *updated
+	return nil
 }

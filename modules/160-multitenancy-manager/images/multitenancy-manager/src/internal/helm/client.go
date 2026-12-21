@@ -443,6 +443,9 @@ func (c *Client) release(ctx context.Context, project *v1alpha3.Project, source 
 	// those objects.
 	isFirstInstall = neverDeployed(releases)
 	if releases[0].Info.Status.IsPending() {
+		if project.ManagedThroughNamespace() && project.Annotations[v1alpha3.ProjectAnnotationPromotionReceipt] != "" && releases[0].Info.Status != release.StatusPendingInstall {
+			return ReleaseOutcome{}, fmt.Errorf("pending management transfer: inspect the partial release before retrying")
+		}
 		if err = c.rollbackLatestRelease(ctx, releases); err != nil {
 			return ReleaseOutcome{}, fmt.Errorf("rollback latest release: %w", err)
 		}

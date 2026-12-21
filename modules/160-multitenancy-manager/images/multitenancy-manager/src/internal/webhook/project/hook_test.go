@@ -24,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/go-logr/logr"
@@ -51,6 +52,7 @@ import (
 	"controller/apis/deckhouse.io/v1alpha2"
 	"controller/apis/deckhouse.io/v1alpha3"
 	"controller/internal/helm"
+	nsmanager "controller/internal/manager/namespace"
 	projectmanager "controller/internal/manager/project"
 	"controller/internal/naming"
 	rolebindingwebhook "controller/internal/webhook/rolebinding"
@@ -583,8 +585,7 @@ func updateRequest(t *testing.T, user string, old, updated *v1alpha3.Project) ad
 	}}
 }
 
-// A project is the source of truth for its namespace now, so its spec is an ordinary user-editable
-// field: the namespace no longer owns it and there is nothing to protect it from.
+// An ordinary project remains editable.
 func TestHandle_ProjectSpecIsUserEditable(t *testing.T) {
 	v := newValidator(t)
 	ctx := context.Background()
@@ -1278,7 +1279,7 @@ func TestHandle_NamespaceModeMarksAreTheControllers(t *testing.T) {
 	} {
 		resp := newValidator(t).Handle(ctx, updateRequest(t, "alice", tc.old, tc.new))
 		require.False(t, resp.Allowed, kind)
-		assert.Equal(t, fmt.Sprintf("The multitenancy-manager controller manages the %s %s of project %q. You cannot set, change, or remove this field manually. To manage the project through the Project object, edit its spec.",
+		assert.Equal(t, fmt.Sprintf("The multitenancy-manager controller manages the %s %s of project %q. You cannot set, change, or remove this field manually. For a new project, omit this field. For an existing project, keep its stored value.",
 			tc.key, kind, tc.new.Name), resp.Result.Message, kind)
 	}
 }
@@ -2365,6 +2366,10 @@ func TestReleasedProjectExternalFinalizer(t *testing.T) {
 			}
 			got := v.Handle(t.Context(), req)
 			require.Equal(t, test == "remove" || test == "last", got.Allowed, "%v", got.Result)
+			if test != "no change" {
+				guard := v.validateReturn(t.Context(), req)
+				require.Equal(t, test == "remove" || test == "last", guard.Allowed, "%v", guard.Result)
+			}
 		})
 	}
 }
@@ -2387,6 +2392,9 @@ func TestReleasedProjectFinalizerPreservesGrantsAndProtectedFields(t *testing.T)
 		response := v.Handle(t.Context(), req)
 		require.False(t, response.Allowed)
 		require.Contains(t, response.Result.Message, "would erase")
+		response = v.validateReturn(t.Context(), req)
+		require.False(t, response.Allowed)
+		require.Contains(t, response.Result.Message, "would erase")
 	})
 	t.Run("protected UID", func(t *testing.T) {
 		updated.Annotations[v1alpha3.ProjectAnnotationAdoptedNamespaceUID] = "other"
@@ -2394,4 +2402,356 @@ func TestReleasedProjectFinalizerPreservesGrantsAndProtectedFields(t *testing.T)
 		response := adoptedNamespaceMutator{}.Handle(t.Context(), req)
 		require.False(t, response.Allowed)
 	})
+}
+
+func TestNamespaceManagementRejectsImplicitExit(t *testing.T) {
+	old := projectWithParameters(nil)
+	old.Labels = map[string]string{v1alpha3.LabelManagedThroughNamespace: "true"}
+	old.Annotations = map[string]string{v1alpha3.ProjectAnnotationAdoptedNamespaceUID: "ns", v1alpha3.ProjectAnnotationAdoptedGeneration: "33"}
+	old.Generation = 33
+	v := newValidator(t)
+	for name, change := range map[string]func(*v1alpha3.Project){
+		"parameters": func(p *v1alpha3.Project) { p.Spec.Parameters = map[string]any{"requiredRequests": true} },
+		"template":   func(p *v1alpha3.Project) { p.Spec.ProjectTemplateName = "simple" },
+		"metadata":   func(p *v1alpha3.Project) { p.Labels["team"] = "dev" },
+		"annotation": func(p *v1alpha3.Project) { p.Annotations["note"] = "copied" },
+		"finalizer":  func(p *v1alpha3.Project) { p.Finalizers = []string{"example.com/test"} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			next := old.DeepCopy()
+			change(next)
+			resp := v.Handle(t.Context(), updateRequest(t, "alice", old, next))
+			require.False(t, resp.Allowed)
+			assert.Contains(t, resp.Result.Message, "Namespace")
+		})
+	}
+	require.True(t, v.Handle(t.Context(), updateRequest(t, "alice", old, old)).Allowed)
+	delete(old.Labels, v1alpha3.LabelManagedThroughNamespace)
+	next := old.DeepCopy()
+	next.Labels = map[string]string{"team": "dev"}
+	require.True(t, v.Handle(t.Context(), updateRequest(t, "alice", old, next)).Allowed)
+}
+
+func TestManagementModeRejectsCopiesAndImplicitTransitions(t *testing.T) {
+	for _, mode := range []string{"Namespace", "Project"} {
+		t.Run(mode, func(t *testing.T) {
+			v := newValidator(t)
+			p := projectWithParameters(nil)
+			p.Spec.ManagementMode = mode
+			raw, err := json.Marshal(p)
+			require.NoError(t, err)
+			req := admission.Request{AdmissionRequest: admissionv1.AdmissionRequest{Operation: admissionv1.Create, UserInfo: authnv1.UserInfo{Username: "tenant"}, Object: runtime.RawExtension{Raw: raw}}}
+			if mode == "Namespace" {
+				require.False(t, v.Handle(t.Context(), req).Allowed)
+			}
+			p.Annotations = map[string]string{v1alpha3.ProjectAnnotationPromotion: "copied"}
+			req.Object.Raw, err = json.Marshal(p)
+			require.NoError(t, err)
+			require.False(t, v.Handle(t.Context(), req).Allowed)
+		})
+	}
+}
+
+func TestTransferAuthorization(t *testing.T) {
+	for _, version := range []string{"v1alpha2", "v1alpha3"} {
+		for _, choice := range []string{"auto", "manual"} {
+			for _, decision := range []string{"allow", "deny", "no decision", "error", "unavailable"} {
+				for at := 1; at <= 3; at++ {
+					if decision == "allow" && at != 3 {
+						continue
+					}
+					t.Run(fmt.Sprintf("%s/%s/%s/%d", version, choice, decision, at), func(t *testing.T) {
+						p := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "foo", UID: "project-uid", Generation: 33, Labels: map[string]string{v1alpha3.LabelManagedThroughNamespace: "true", v1alpha3.ResourceLabelProject: "foo"}, Annotations: map[string]string{v1alpha3.ProjectAnnotationAdoptedNamespaceUID: "ns-uid", v1alpha3.ProjectAnnotationNamespaceOutsideRelease: "true"}}, Spec: v1alpha3.ProjectSpec{ManagementMode: "Namespace"}}
+						p.Status.State = "Deployed"
+						p.Status.ObservedGeneration = p.Generation
+						p.SetConditionTrue(v1alpha3.ProjectConditionManagementModeReady)
+						ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "foo", UID: "ns-uid", Labels: map[string]string{v1alpha3.LabelManagedThroughNamespace: "true", v1alpha3.ResourceLabelProject: "foo"}}}
+						tpl := &v1alpha2.ProjectTemplate{ObjectMeta: metav1.ObjectMeta{Name: "simple", UID: "simple"}, Spec: v1alpha2.ProjectTemplateSpec{ParametersSchema: v1alpha2.ParametersSchema{OpenAPIV3Schema: map[string]any{"type": "object", "properties": map[string]any{"requiredRequests": map[string]any{"type": "boolean"}}}}}}
+						v := newValidator(t, p, ns, tpl)
+						next := p.DeepCopy()
+						next.Spec.ManagementMode = "Project"
+						if choice == "manual" {
+							next.Spec.ProjectTemplateName = "simple"
+						}
+						req := updateRequest(t, "alice", p, next)
+						req.RequestKind = &metav1.GroupVersionKind{Group: "deckhouse.io", Version: version, Kind: "Project"}
+						req.UserInfo.UID = "uid"
+						req.UserInfo.Groups = []string{"staff"}
+						req.UserInfo.Extra = map[string]authnv1.ExtraValue{"team": {"ops"}}
+						dry := true
+						req.DryRun = &dry
+						count := 0
+						v.client = newClientBuilder(t, p, ns, tpl).WithInterceptorFuncs(interceptor.Funcs{Create: func(_ context.Context, _ client.WithWatch, o client.Object, _ ...client.CreateOption) error {
+							review := o.(*authorizationv1.SubjectAccessReview)
+							count++
+							expected := []authorizationv1.ResourceAttributes{{Verb: "create", Group: "deckhouse.io", Version: version, Resource: "projects"}, {Verb: "update", Resource: "namespaces", Namespace: "foo", Name: "foo", Version: "v1"}, {Verb: "delete", Resource: "namespaces", Namespace: "foo", Name: "foo", Version: "v1"}}
+							require.LessOrEqual(t, count, len(expected))
+							require.Equal(t, expected[count-1], *review.Spec.ResourceAttributes)
+							require.Equal(t, "alice", review.Spec.User)
+							require.Equal(t, "uid", review.Spec.UID)
+							require.Equal(t, req.UserInfo.Groups, review.Spec.Groups)
+							require.Equal(t, authorizationv1.ExtraValue{"ops"}, review.Spec.Extra["team"])
+							review.Status.Allowed = true
+							if count == at {
+								switch decision {
+								case "deny":
+									review.Status.Denied = true
+								case "no decision":
+									review.Status.Allowed = false
+								case "error":
+									review.Status.EvaluationError = "not available"
+								case "unavailable":
+									return errors.New("unavailable")
+								}
+							}
+							return nil
+						}}).Build()
+						for range 2 {
+							resp := modeMutator{reader: v.client}.Handle(t.Context(), req)
+							require.True(t, resp.Allowed, "%v", resp.Result)
+							req.Object.Raw = mutated(t, req, resp)
+						}
+						var got v1alpha3.Project
+						require.NoError(t, json.Unmarshal(req.Object.Raw, &got))
+						require.Equal(t, "simple", got.Spec.ProjectTemplateName)
+						require.True(t, strings.HasPrefix(got.Annotations[v1alpha3.ProjectAnnotationPromotion], choice+"/"))
+						resp := v.Handle(t.Context(), req)
+						require.Equal(t, at, count, "%v", resp.Result)
+						require.Equal(t, decision == "allow", resp.Allowed, "%v", resp.Result)
+					})
+				}
+			}
+		}
+	}
+}
+
+func TestOrdinaryTemplateBeforeValidation(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "templates", "simple.yaml"))
+	require.NoError(t, err)
+	tpl := new(v1alpha2.ProjectTemplate)
+	require.NoError(t, yaml.Unmarshal(data, tpl))
+	for _, version := range []string{"v1alpha2", "v1alpha3"} {
+		for _, name := range []string{"omitted", "empty", "named"} {
+			t.Run(version+"/"+name, func(t *testing.T) {
+				v := newValidator(t, tpl.DeepCopy())
+				for _, value := range []any{false, "invalid"} {
+					spec := map[string]any{"parameters": map[string]any{"requiredRequests": value}}
+					switch name {
+					case "named":
+						spec["projectTemplateName"] = "simple"
+					case "empty":
+						spec["projectTemplateName"] = ""
+					}
+					raw, err := json.Marshal(map[string]any{"metadata": map[string]any{"name": "sample"}, "spec": spec})
+					require.NoError(t, err)
+					dry := true
+					req := admission.Request{AdmissionRequest: admissionv1.AdmissionRequest{
+						Operation: admissionv1.Create, Name: "sample", UserInfo: authnv1.UserInfo{Username: "alice"},
+						RequestKind: &metav1.GroupVersionKind{Group: "deckhouse.io", Version: version, Kind: "Project"},
+						Object:      runtime.RawExtension{Raw: raw}, DryRun: &dry,
+					}}
+					resp := modeMutator{reader: v.client}.Handle(t.Context(), req)
+					require.True(t, resp.Allowed, "%v", resp.Result)
+					req.Object.Raw = mutated(t, req, resp)
+					var p v1alpha3.Project
+					require.NoError(t, json.Unmarshal(req.Object.Raw, &p))
+					require.Equal(t, "simple", p.Spec.ProjectTemplateName)
+					response := v.Handle(t.Context(), req)
+					require.Equal(t, value == false, response.Allowed, "%v", response.Result)
+					if value == "invalid" {
+						require.Contains(t, response.Result.Message, "requiredRequests")
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestAutoSelectionRequiresExplicitRetry(t *testing.T) {
+	p := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "foo", Generation: 2, Labels: map[string]string{v1alpha3.LabelManagedThroughNamespace: "true"}, Annotations: map[string]string{v1alpha3.ProjectAnnotationAdoptedNamespaceUID: "first", v1alpha3.ProjectAnnotationPromotion: "auto/previous"}}, Spec: v1alpha3.ProjectSpec{ManagementMode: "Project", ProjectTemplateName: "simple"}}
+	p.Status.ObservedGeneration = 2
+	v1alpha3.SetConditionWithReason(&p.Status.Conditions, v1alpha3.ProjectConditionManagementModeReady, corev1.ConditionFalse, "PromotionInputChanged", "changed")
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "foo", UID: "first", Labels: map[string]string{v1alpha3.LabelManagedThroughNamespace: "true", v1alpha3.ResourceLabelProject: "foo", "security.deckhouse.io/pod-policy": "baseline"}}}
+	v := newValidator(t, p, ns, &v1alpha2.ProjectTemplate{ObjectMeta: metav1.ObjectMeta{Name: "simple"}}, &v1alpha2.ProjectTemplate{ObjectMeta: metav1.ObjectMeta{Name: "default"}})
+	m := modeMutator{reader: v.client}
+	req := updateRequest(t, "alice", p, p.DeepCopy())
+	r := m.Handle(t.Context(), req)
+	require.False(t, r.Allowed, "a repeated patch retaining the old selection cannot confirm a manual transfer")
+	require.Contains(t, r.Result.Message, "null")
+	cleared := p.DeepCopy()
+	cleared.Spec.ProjectTemplateName = ""
+	req = updateRequest(t, "alice", p, cleared)
+	r = m.Handle(t.Context(), req)
+	require.True(t, r.Allowed, "%v", r.Result)
+	var got v1alpha3.Project
+	require.NoError(t, json.Unmarshal(mutated(t, req, r), &got))
+	require.Equal(t, "default", got.Spec.ProjectTemplateName)
+	require.True(t, strings.HasPrefix(got.Annotations[v1alpha3.ProjectAnnotationPromotion], "auto/"))
+}
+
+func TestPromotionNamespaceRequiresExternalCleanup(t *testing.T) {
+	p := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{
+		Name: "foo", Annotations: map[string]string{v1alpha3.ProjectAnnotationAdoptedNamespaceUID: "ns-uid"},
+	}}
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+		Name: p.Name, UID: "ns-uid",
+		Labels: map[string]string{v1alpha3.LabelManagedThroughNamespace: "true", v1alpha3.ResourceLabelProject: p.Name},
+	}}
+	check := func() error {
+		_, err := promotionNamespace(t.Context(), newClientBuilder(t, ns).Build(), p)
+		return err
+	}
+	ns.Spec.Finalizers = []corev1.FinalizerName{corev1.FinalizerKubernetes}
+	require.NoError(t, check())
+	ns.Finalizers = []string{"example.org/cleanup"}
+	require.ErrorContains(t, check(), "external ownership")
+	ns.Finalizers = nil
+	ns.OwnerReferences = []metav1.OwnerReference{{Name: "external", UID: "owner-uid"}}
+	require.ErrorContains(t, check(), "external ownership")
+}
+
+func TestTransferRejectsUndeclaredLegacyParameters(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "templates", "simple.yaml"))
+	require.NoError(t, err)
+	tpl := new(v1alpha2.ProjectTemplate)
+	require.NoError(t, yaml.Unmarshal(data, tpl))
+	for _, legacy := range []bool{false, true} {
+		for name, value := range map[string]any{"resourceQuota": map[string]any{"requests": map[string]any{"cpu": float64(0)}}, "administrators": []any{}} {
+			p := &v1alpha3.Project{Spec: v1alpha3.ProjectSpec{ManagementMode: "Project", ProjectTemplateName: "simple", Parameters: map[string]any{name: value}}}
+			old := &v1alpha3.Project{Spec: v1alpha3.ProjectSpec{ManagementMode: "Namespace"}}
+			denied, _ := undeclaredLeftovers(p, old, tpl, legacy)
+			require.Contains(t, denied, name)
+			denied, warnings := undeclaredLeftovers(p, nil, tpl, legacy)
+			require.Empty(t, denied)
+			require.Len(t, warnings, 1)
+		}
+	}
+}
+
+func TestConfirmUnchangedManualSelection(t *testing.T) {
+	project := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{
+		Name: "team", UID: "project", Generation: 3,
+		Labels:      map[string]string{v1alpha3.LabelManagedThroughNamespace: "true"},
+		Annotations: map[string]string{v1alpha3.ProjectAnnotationAdoptedNamespaceUID: "ns"},
+	}, Spec: v1alpha3.ProjectSpec{ManagementMode: "Project", ProjectTemplateName: "simple", Parameters: map[string]any{"requiredRequests": false}}}
+	project.Status.ObservedGeneration = project.Generation
+	v1alpha3.SetConditionWithReason(&project.Status.Conditions, v1alpha3.ProjectConditionManagementModeReady, corev1.ConditionFalse, v1alpha3.ProjectReasonPromotionInputChanged, "changed")
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+		Name: project.Name, UID: "ns", Labels: map[string]string{v1alpha3.LabelManagedThroughNamespace: "true", v1alpha3.ResourceLabelProject: project.Name},
+	}}
+	tpl := &v1alpha2.ProjectTemplate{ObjectMeta: metav1.ObjectMeta{Name: "simple", UID: "template", Generation: 1}}
+	key := v1alpha3.ProjectAnnotationPromotion
+	project.Annotations[key] = nsmanager.PromotionRecord(project, ns, tpl, project.Spec, false)
+	tpl.Generation++
+	handler := modeMutator{reader: newClientBuilder(t, ns, tpl).Build()}
+	req := updateRequest(t, "alice", project, project.DeepCopy())
+	response := handler.Handle(t.Context(), req)
+	require.True(t, response.Allowed, "%v", response.Result)
+	var got v1alpha3.Project
+	require.NoError(t, json.Unmarshal(mutated(t, req, response), &got))
+	require.Equal(t, project.Spec, got.Spec)
+	require.NotEqual(t, project.Annotations[key], got.Annotations[key])
+	require.Equal(t, nsmanager.PromotionRecord(project, ns, tpl, project.Spec, false), got.Annotations[key])
+}
+
+func TestReturnToNamespaceRequiresDedicatedPermission(t *testing.T) {
+	const key = "projects.deckhouse.io/return-to-namespace"
+	for _, version := range []string{"v1alpha2", "v1alpha3"} {
+		t.Run(version, func(t *testing.T) {
+			p := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "foo", UID: "p", ResourceVersion: "9", Generation: 2, Annotations: map[string]string{v1alpha3.ProjectAnnotationNamespaceOutsideRelease: "true"}}, Spec: v1alpha3.ProjectSpec{ProjectTemplateName: "simple"}}
+			p.Status.State = "Deployed"
+			p.Status.ObservedGeneration = 2
+			ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "foo", UID: "ns", Labels: map[string]string{v1alpha3.ResourceLabelProject: "foo"}}}
+			next := p.DeepCopy()
+			next.Annotations[key] = "p/ns/9"
+			req := updateRequest(t, "operator", p, next)
+			req.RequestKind = &metav1.GroupVersionKind{Group: "deckhouse.io", Version: version, Kind: "Project"}
+			v := newValidator(t, p, ns)
+			checked := false
+			v.client = newClientBuilder(t, p, ns).WithInterceptorFuncs(interceptor.Funcs{Create: func(_ context.Context, _ client.WithWatch, obj client.Object, _ ...client.CreateOption) error {
+				review := obj.(*authorizationv1.SubjectAccessReview)
+				a := review.Spec.ResourceAttributes
+				if a.Subresource == "returntonamespace" {
+					checked = true
+					require.Equal(t, authorizationv1.ResourceAttributes{Group: "deckhouse.io", Version: version, Resource: "projects", Subresource: "returntonamespace", Name: "foo", Verb: "update"}, *a)
+					return nil
+				}
+				review.Status.Allowed = true
+				return nil
+			}}).Build()
+			r := v.validateReturn(t.Context(), req)
+			require.True(t, checked)
+			require.False(t, r.Allowed)
+			require.Contains(t, r.Result.Message, "projects/returntonamespace")
+			next.Annotations[v1alpha3.ProjectAnnotationReturnReceipt] = "receipt"
+			for _, actor := range []string{"operator", "system:serviceaccount:d8-system:deckhouse", "system:serviceaccount:d8-multitenancy-manager:multitenancy-manager"} {
+				create := updateRequest(t, actor, p, next)
+				create.Operation = admissionv1.Create
+				create.OldObject = runtime.RawExtension{}
+				require.False(t, v.validateReturn(t.Context(), create).Allowed)
+				require.False(t, v.validateReturn(t.Context(), updateRequest(t, actor, next, p)).Allowed)
+			}
+		})
+	}
+}
+
+func TestTransferGuardStatusAndServiceFields(t *testing.T) {
+	before := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "app", UID: "project", ResourceVersion: "opaque", Annotations: map[string]string{
+		v1alpha3.ProjectAnnotationReleased:         "v1/promoting/project/ns",
+		v1alpha3.ProjectAnnotationPromotion:        "committed/manual/example",
+		v1alpha3.ProjectAnnotationPromotionReceipt: "existing",
+	}, Labels: map[string]string{v1alpha3.LabelManagedThroughNamespace: "true"}}, Spec: v1alpha3.ProjectSpec{ManagementMode: v1alpha3.ManagementModeProject, ProjectTemplateName: "simple"}}
+	v := newValidator(t, before)
+	for _, who := range []string{"operator", "system:serviceaccount:d8-system:deckhouse"} {
+		next := before.DeepCopy()
+		next.Status.State = "Error"
+		r := updateRequest(t, who, before, next)
+		r.SubResource = "status"
+		require.False(t, v.validateReturn(t.Context(), r).Allowed)
+		for _, field := range []string{v1alpha3.ProjectAnnotationReleased, v1alpha3.ProjectAnnotationPromotionReceipt, v1alpha3.ProjectAnnotationPromotion, v1alpha3.ProjectAnnotationRetained} {
+			next = before.DeepCopy()
+			next.Annotations[field] = "foreign"
+			require.False(t, v.validateReturn(t.Context(), updateRequest(t, who, before, next)).Allowed, field)
+		}
+	}
+	next := before.DeepCopy()
+	next.Status.State = "Error"
+	r := updateRequest(t, "system:serviceaccount:d8-multitenancy-manager:multitenancy-manager", before, next)
+	r.SubResource = "status"
+	require.True(t, v.validateReturn(t.Context(), r).Allowed)
+}
+
+func TestTransferChecksSystemWriterRights(t *testing.T) {
+	for _, username := range []string{"system:sudouser", rolebindingwebhook.DeckhouseServiceAccount, "system:serviceaccount:kube-system:example", rolebindingwebhook.ControllerServiceAccount} {
+		t.Run(username, func(t *testing.T) {
+			p := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Name: "team", Generation: 2, Labels: map[string]string{v1alpha3.LabelManagedThroughNamespace: "true"}, Annotations: map[string]string{v1alpha3.ProjectAnnotationAdoptedNamespaceUID: "ns"}}, Spec: v1alpha3.ProjectSpec{ManagementMode: v1alpha3.ManagementModeNamespace}}
+			p.Status.State = v1alpha3.ProjectStateDeployed
+			p.Status.ObservedGeneration = p.Generation
+			p.SetConditionTrue(v1alpha3.ProjectConditionManagementModeReady)
+			ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: p.Name, UID: "ns", Labels: map[string]string{v1alpha3.LabelManagedThroughNamespace: "true", v1alpha3.ResourceLabelProject: p.Name}}}
+			tpl := &v1alpha2.ProjectTemplate{ObjectMeta: metav1.ObjectMeta{Name: "simple"}}
+			v := newValidator(t, p, ns, tpl)
+			calls := 0
+			v.client = newClientBuilder(t, p, ns, tpl).WithInterceptorFuncs(interceptor.Funcs{Create: func(_ context.Context, _ client.WithWatch, obj client.Object, _ ...client.CreateOption) error {
+				review := obj.(*authorizationv1.SubjectAccessReview)
+				require.Equal(t, username, review.Spec.User)
+				review.Status.Denied = true
+				calls++
+				return nil
+			}}).Build()
+			next := p.DeepCopy()
+			next.Spec.ManagementMode = v1alpha3.ManagementModeProject
+			next.Spec.ProjectTemplateName = "simple"
+			resp := modeMutator{reader: v.client, validator: v}.Handle(t.Context(), updateRequest(t, username, p, next))
+			if username == rolebindingwebhook.ControllerServiceAccount {
+				require.True(t, resp.Allowed)
+				require.Empty(t, resp.Patches)
+				require.Zero(t, calls)
+				return
+			}
+			require.Equal(t, 1, calls)
+			require.False(t, resp.Allowed)
+			require.Contains(t, resp.Result.Message, "requires create on projects")
+		})
+	}
 }

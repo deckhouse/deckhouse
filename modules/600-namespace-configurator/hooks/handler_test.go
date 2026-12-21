@@ -24,6 +24,7 @@ import (
 	"github.com/flant/addon-operator/pkg/module_manager/models/modules"
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
+	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -134,6 +135,117 @@ metadata:
 				return false, nil, nil
 			})
 			f.BindingContexts.Set(f.GenerateBeforeHelmContext())
+		})
+		checkConflicts := func() {
+			It("returns a version conflict without retrying the stale snapshot", func() {
+				rejection = apierrors.NewConflict(schema.GroupResource{Resource: "namespaces"}, "blocked", nil)
+				f.RunHook()
+				Expect(apierrors.IsConflict(f.GoHookError)).To(BeTrue())
+				Expect(attempts).To(Equal(1))
+				Expect(f.KubernetesResource("Namespace", "", "blocked").Field("metadata.labels.team").Exists()).To(BeFalse())
+			})
+			It("isolates an explicit webhook denial with status 409 and retries on schedule", func() {
+				rejection = &apierrors.StatusError{ErrStatus: metav1.Status{
+					Code: 409, Reason: metav1.StatusReasonConflict,
+					Message: `admission webhook "policy" denied the request: conflict`,
+				}}
+				f.RunHook()
+				Expect(f).To(ExecuteSuccessfully())
+				Expect(attempts).To(Equal(1))
+				Expect(f.KubernetesResource("Namespace", "", "blocked").Field("metadata.labels.team").Exists()).To(BeFalse())
+				Expect(f.KubernetesResource("Namespace", "", "neighbor").Field("metadata.labels.team").String()).To(Equal("platform"))
+				Expect(f.MetricsCollector.CollectedMetrics()).To(Equal([]operation.MetricOperation{expire, failed}))
+
+				rejection = nil
+				f.BindingContexts.Set(f.GenerateScheduleContext("*/5 * * * *"))
+				f.RunHook()
+				Expect(f).To(ExecuteSuccessfully())
+				Expect(attempts).To(Equal(2))
+				Expect(f.KubernetesResource("Namespace", "", "blocked").Field("metadata.labels.team").String()).To(Equal("platform"))
+				Expect(f.MetricsCollector.CollectedMetrics()).To(Equal([]operation.MetricOperation{expire}))
+			})
+		}
+		checkConflicts()
+		Context("linked namespace", func() {
+			var patches [][]byte
+			BeforeEach(func() {
+				f.ValuesSet("global.enabledModules", []string{"namespace-configurator", "multitenancy-manager"})
+				f.ValuesSetFromYaml("namespaceConfigurator", []byte(`
+configurations:
+- includeNames: ["^blocked$"]
+  annotations: {owner: team, helm.sh/resource-policy: null}
+  labels: {team: old, projects.deckhouse.io/project: null}
+- includeNames: ["^blocked$", "^neighbor$"]
+  labels: {team: platform}
+`))
+				f.KubeStateSet(`
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: blocked
+  uid: linked-uid
+  resourceVersion: "42"
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    heritage: multitenancy-manager
+    projects.deckhouse.io/project: blocked
+    projects.deckhouse.io/adopted: "true"
+    projects.deckhouse.io/namespace-outside-release: "true"
+    projects.deckhouse.io/managed-through-namespace: "true"
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: neighbor
+`)
+				f.BindingContexts.Set(f.GenerateBeforeHelmContext())
+				patches = nil
+				f.KubeClient().Dynamic().(*fake.FakeDynamicClient).PrependReactor("patch", "namespaces", func(action ktesting.Action) (bool, runtime.Object, error) {
+					patch := action.(ktesting.PatchAction)
+					if patch.GetName() == "blocked" {
+						patches = append(patches, patch.GetPatch())
+					}
+					return false, nil, nil
+				})
+			})
+			It("retries one protected patch after denial and stops writing once it matches", func() {
+				f.RunHook()
+				Expect(f).To(ExecuteSuccessfully())
+				Expect(patches).To(HaveLen(1))
+				Expect(patches[0]).To(MatchJSON(`{"metadata":{"uid":"linked-uid","resourceVersion":"42","labels":{"team":"platform"},"annotations":{"owner":"team"}}}`))
+				Expect(f.KubernetesResource("Namespace", "", "blocked").Field("metadata.labels.team").Exists()).To(BeFalse())
+				Expect(f.KubernetesResource("Namespace", "", "neighbor").Field("metadata.labels.team").String()).To(Equal("platform"))
+				Expect(f.MetricsCollector.CollectedMetrics()).To(Equal([]operation.MetricOperation{expire, failed}))
+
+				rejection = nil
+				f.BindingContexts.Set(f.GenerateScheduleContext("*/5 * * * *"))
+				f.RunHook()
+				Expect(f).To(ExecuteSuccessfully())
+				Expect(patches).To(HaveLen(2))
+				Expect(patches[1]).To(Equal(patches[0]))
+				ns := f.KubernetesResource("Namespace", "", "blocked")
+				Expect(ns.Field("metadata.labels.team").String()).To(Equal("platform"))
+				Expect(ns.Field("metadata.annotations.owner").String()).To(Equal("team"))
+				Expect(ns.Field(`metadata.annotations.helm\.sh/resource-policy`).String()).To(Equal("keep"))
+				Expect(f.MetricsCollector.CollectedMetrics()).To(Equal([]operation.MetricOperation{expire}))
+
+				f.KubeStateSet(ns.ToYaml())
+				f.BindingContexts.Set(f.GenerateScheduleContext("*/5 * * * *"))
+				f.RunHook()
+				Expect(f).To(ExecuteSuccessfully())
+				Expect(patches).To(HaveLen(2))
+			})
+			checkConflicts()
+		})
+		It("applies ordinary namespace rules in order", func() {
+			rejection = nil
+			f.ValuesSet("namespaceConfigurator.configurations.1.includeNames", []string{"^blocked$"})
+			f.ValuesSet("namespaceConfigurator.configurations.1.labels.team", "last")
+			f.RunHook()
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(attempts).To(Equal(2))
+			Expect(f.KubernetesResource("Namespace", "", "blocked").Field("metadata.labels.team").String()).To(Equal("last"))
 		})
 		It("continues after a denial and retries without a namespace event", func() {
 			f.RunHook()
@@ -561,6 +673,8 @@ metadata:
   labels:
     heritage: multitenancy-manager
     projects.deckhouse.io/project: tenant
+    projects.deckhouse.io/project-template: simple
+    projects.deckhouse.io/namespace-outside-release: "true"
     projects.deckhouse.io/adopted: "true"
     projects.deckhouse.io/managed-through-namespace: "true"
     team: old
@@ -584,6 +698,72 @@ metadata:
 			Expect(ns.Field(`metadata.labels.projects\.deckhouse\.io/adopted`).String()).To(Equal("true"))
 			Expect(ns.Field(`metadata.labels.projects\.deckhouse\.io/managed-through-namespace`).String()).To(Equal("true"))
 		}
+
+		It("resumes configuration for a linked template-free Namespace and stops on transfer", func() {
+			patches := 0
+			f.KubeClient().Dynamic().(*fake.FakeDynamicClient).PrependReactor("patch", "namespaces", func(ktesting.Action) (bool, runtime.Object, error) {
+				patches++
+				return false, nil, nil
+			})
+			f.ValuesSet("global.enabledModules", []string{"namespace-configurator", "multitenancy-manager"})
+			f.ValuesSetFromYaml("namespaceConfigurator.configurations.0.labels", []byte(`
+team: new
+quota.projects.deckhouse.io/vm: "true"
+extended-monitoring.deckhouse.io/enabled: "true"
+heritage: null
+projects.deckhouse.io/project: null
+projects.deckhouse.io/managed-through-namespace: null
+`))
+			f.ValuesSetFromYaml("namespaceConfigurator.configurations.0.annotations", []byte(`
+owner: new
+helm.sh/resource-policy: null
+projects.deckhouse.io/owned: changed
+projects.deckhouse.io/template-labels: "{}"
+`))
+			f.KubeStateSet(`
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant
+  uid: tenant-uid
+  resourceVersion: "42"
+  annotations:
+    helm.sh/resource-policy: keep
+    projects.deckhouse.io/owned: original
+  labels:
+    heritage: multitenancy-manager
+    projects.deckhouse.io/project: tenant
+    projects.deckhouse.io/adopted: "true"
+    projects.deckhouse.io/namespace-outside-release: "true"
+    projects.deckhouse.io/managed-through-namespace: "true"
+`)
+			runBeforeHelm()
+			Expect(patches).To(Equal(1))
+			expectMetadata("new")
+			ns := f.KubernetesResource("Namespace", "", "tenant")
+			Expect(ns.Field(`metadata.annotations.helm\.sh/resource-policy`).String()).To(Equal("keep"))
+			Expect(ns.Field(`metadata.annotations.projects\.deckhouse\.io/owned`).String()).To(Equal("original"))
+			Expect(ns.Field(`metadata.annotations.projects\.deckhouse\.io/template-labels`).Exists()).To(BeFalse())
+			Expect(ns.Field(`metadata.labels.quota\.projects\.deckhouse\.io/vm`).Exists()).To(BeFalse())
+			Expect(ns.Field(`metadata.labels.extended-monitoring\.deckhouse\.io/enabled`).String()).To(Equal("true"))
+
+			f.KubeStateSet(`
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant
+  labels:
+    heritage: multitenancy-manager
+    projects.deckhouse.io/project: tenant
+    projects.deckhouse.io/adopted: "true"
+    projects.deckhouse.io/namespace-outside-release: "true"
+`)
+			runBeforeHelm()
+			Expect(patches).To(Equal(1))
+			tenant := f.KubernetesResource("Namespace", "", "tenant")
+			Expect(tenant.Field("metadata.labels.team").Exists()).To(BeFalse())
+			Expect(tenant.Field("metadata.annotations.owner").Exists()).To(BeFalse())
+		})
 
 		It("applies configuration only while multitenancy-manager is disabled", func() {
 			f.ValuesSet("global.enabledModules", []string{"namespace-configurator", "multitenancy-manager"})
@@ -652,4 +832,52 @@ func TestMultitenancyManagerDisabledWithInvalidModules(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNamespaceModePatch(t *testing.T) {
+	ns := Namespace{
+		Name: "tenant", UID: "ns1", ResourceVersion: "42",
+		Labels:      map[string]string{"heritage": "external", "team": "old", "projects.deckhouse.io/managed-through-namespace": "true"},
+		Annotations: map[string]string{"helm.sh/resource-policy": "keep", "projects.deckhouse.io/owned": "original", "remove": "old"},
+	}
+	var items []namespaceConfigurationItem
+	for _, rule := range gjson.Parse(`[
+		{"includeNames":["^tenant$"],"labels":{"team":"intermediate","heritage":"other","temp":"discard"},
+		 "annotations":{"remove":"first","helm.sh/resource-policy":"other","projects.deckhouse.io/owned":null}},
+		{"includeNames":[".*"],"labels":{"team":"old","temp":null,"projects.deckhouse.io/adopted":"false"},
+		 "annotations":{"remove":null,"scheduler.alpha.kubernetes.io/node-selector":"disk=ssd","helm.sh/resource-policy":null,"projects.deckhouse.io/owned":"new"}},
+		{"includeNames":[".*"],"excludeNames":["^tenant$"],"labels":{"team":"excluded"}},
+		{"includeNames":["^other$"],"labels":{"team":"not matched"}}
+	]`).Array() {
+		var item namespaceConfigurationItem
+		require.NoError(t, item.Load(rule))
+		items = append(items, item)
+	}
+	patch, err := namespaceModePatch(ns, items)
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{"metadata": map[string]any{
+		"uid": "ns1", "resourceVersion": "42", "labels": map[string]any{"heritage": "other"},
+		"annotations": map[string]any{"remove": nil, "scheduler.alpha.kubernetes.io/node-selector": "disk=ssd"},
+	}}, patch)
+	// After a conflict use the new snapshot, including a newly protected owner.
+	ns.ResourceVersion = "43"
+	ns.Labels["heritage"] = multitenancyManager
+	patch, err = namespaceModePatch(ns, items)
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{"metadata": map[string]any{
+		"uid": "ns1", "resourceVersion": "43",
+		"annotations": map[string]any{"remove": nil, "scheduler.alpha.kubernetes.io/node-selector": "disk=ssd"},
+	}}, patch)
+	delete(ns.Annotations, "remove")
+	ns.Annotations["scheduler.alpha.kubernetes.io/node-selector"] = "disk=ssd"
+	patch, err = namespaceModePatch(ns, items)
+	require.NoError(t, err)
+	require.Nil(t, patch, "the final values already match")
+	ns.Labels["team"] = "apply"
+	ns.ResourceVersion = ""
+	_, err = namespaceModePatch(ns, items)
+	require.Error(t, err)
+	ns.ResourceVersion, ns.UID = "44", ""
+	_, err = namespaceModePatch(ns, items)
+	require.Error(t, err)
 }

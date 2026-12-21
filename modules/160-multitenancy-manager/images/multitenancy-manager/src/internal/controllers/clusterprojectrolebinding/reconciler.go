@@ -49,6 +49,7 @@ import (
 
 // Reconciler fans out service RoleBindings for ClusterProjectRoleBinding objects.
 type Reconciler struct {
+	reader client.Reader
 	client.Client
 	// Limiter paces the writes of one fan-out. A ClusterProjectRoleBinding spans every namespace of
 	// every project, and an unpaced loop over thousands of them is a burst the API server has to
@@ -156,6 +157,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 	target := make(map[string]string, len(projects.Items))
 	bound := make(map[string]struct{}, len(projects.Items))
+	byProject := map[string]*v1alpha3.Project{}
 	boundProjects := 0
 	for i := range projects.Items {
 		project := &projects.Items[i]
@@ -165,6 +167,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		if !project.DeletionTimestamp.IsZero() {
 			continue
 		}
+		byProject[project.Name] = project
 		boundProjects++
 		bound[project.Name] = struct{}{}
 		for _, ns := range rolebinding.ProjectNamespaceNames(project) {
@@ -192,7 +195,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		// or a delete of a RoleBinding that is already there still applies, which is how a subject
 		// or a role is revoked while the namespace terminates. A create the API server refuses
 		// because the namespace is terminating is not a failure of the binding.
-		wrote, err := r.upsertRoleBinding(ctx, cprb, ns, project)
+		wrote, err := r.upsertRoleBinding(ctx, cprb, ns, byProject[project])
 		if err != nil && k8serrors.HasStatusCause(err, corev1.NamespaceTerminatingCause) {
 			log.V(1).Info("the namespace is terminating, so a refused RoleBinding write is ignored", "namespace", ns)
 			continue
@@ -279,11 +282,12 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	return ctrl.Result{}, nil
 }
 
-func (r *Reconciler) upsertRoleBinding(ctx context.Context, cprb *v1alpha3.ClusterProjectRoleBinding, ns, project string) (bool, error) {
+func (r *Reconciler) upsertRoleBinding(ctx context.Context, cprb *v1alpha3.ClusterProjectRoleBinding, ns string, project *v1alpha3.Project) (bool, error) {
 	return rolebinding.UpsertServiceRoleBinding(ctx, r.Client, rolebinding.UpsertParams{
 		Name:        rolebinding.CPRBServiceName(cprb.Name),
 		Namespace:   ns,
-		Project:     project,
+		Project:     project.Name,
+		Verify:      rolebinding.VerifyFanout(r.reader, cprb, project, ns),
 		OwnerLabel:  v1alpha3.ResourceLabelOwnedByCPRB,
 		OwnerName:   cprb.Name,
 		RelatedWith: cprb.Name,
@@ -320,6 +324,7 @@ func (r *Reconciler) cleanup(ctx context.Context, name string) error {
 // SetupWithManager wires the reconciler and its watches. The fan-out is sequential
 // (MaxConcurrentReconciles: 1) because every reconcile walks the full project list.
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
+	r.reader = mgr.GetAPIReader()
 	// Built here rather than lazily on first reconcile: a lazy initializer writes r.Limiter from the
 	// reconcile goroutine, which is a data race the moment MaxConcurrentReconciles stops being 1.
 	if r.Limiter == nil {

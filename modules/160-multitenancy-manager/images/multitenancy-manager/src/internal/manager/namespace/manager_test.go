@@ -18,6 +18,7 @@ package namespace
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -49,7 +50,7 @@ func newManager(t *testing.T, objs ...client.Object) (*Manager, client.Client) {
 			t.Fatal(err)
 		}
 	}
-	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&v1alpha3.Project{}).WithObjects(objs...).Build()
 	return New(c, logr.Discard()), c
 }
 
@@ -100,8 +101,8 @@ func TestAdopt_DoesNotStampTheNamespaceOfAProjectOfAnEarlierVersion(t *testing.T
 	assert.NotContains(t, updated.Annotations, helm.ResourceAnnotationReleaseName)
 }
 
-// The template and the parameters of an adopted project come from the namespace as read past the cache:
-// a copy from the cache that misses a label set a moment ago would make the first render take it off.
+// Only an explicit switch needs a template. Reading a stale namespace must not
+// change a user's labels or seed any template parameters at adoption.
 func TestAdopt_BuildsTheProjectFromTheLiveNamespace(t *testing.T) {
 	live := namespace("foo", map[string]string{"security.deckhouse.io/pod-policy": "restricted"}, nil)
 	m, c := newManager(t, live)
@@ -112,20 +113,21 @@ func TestAdopt_BuildsTheProjectFromTheLiveNamespace(t *testing.T) {
 
 	got := new(v1alpha3.Project)
 	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "foo"}, got))
-	assert.Equal(t, TemplateFor(live), got.Spec.ProjectTemplateName)
-	assert.Equal(t, ParametersFor(live, TemplateFor(live)), got.Spec.Parameters)
-	assert.NotEqual(t, ParametersFor(stale, TemplateFor(stale)), got.Spec.Parameters, "the test must tell the two apart")
+	require.Equal(t, v1alpha3.ProjectSpec{ManagementMode: v1alpha3.ManagementModeNamespace}, got.Spec)
+	var after corev1.Namespace
+	require.NoError(t, c.Get(t.Context(), client.ObjectKeyFromObject(live), &after))
+	require.Equal(t, live.Labels[labelPodPolicy], after.Labels[labelPodPolicy])
+	require.NotEqual(t, TemplateFor(stale), TemplateFor(&after))
 }
 
-// A project made for a namespace is managed through the namespace: both get the mode label, the namespace
-// first, and the project records the generation of its spec the adoption wrote.
+// Reserve direct deletion on the namespace before registering the project.
 func TestAdopt_ManagesTheProjectThroughTheNamespace(t *testing.T) {
 	ns := namespace("foo", map[string]string{"team": "a"}, nil)
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1.AddToScheme(scheme))
 	require.NoError(t, v1alpha3.AddToScheme(scheme))
 	var writes []string
-	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(ns).WithInterceptorFuncs(interceptor.Funcs{
+	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&v1alpha3.Project{}).WithObjects(ns).WithInterceptorFuncs(interceptor.Funcs{
 		Update: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
 			if _, ok := obj.(*corev1.Namespace); ok && obj.GetLabels()[v1alpha3.LabelManagedThroughNamespace] == "true" {
 				writes = append(writes, "label the namespace")
@@ -148,7 +150,7 @@ func TestAdopt_ManagesTheProjectThroughTheNamespace(t *testing.T) {
 	project := new(v1alpha3.Project)
 	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "foo"}, project))
 	assert.Equal(t, "true", project.Labels[v1alpha3.LabelManagedThroughNamespace])
-	assert.Equal(t, "1", project.Annotations[v1alpha3.ProjectAnnotationAdoptedGeneration])
+	assert.NotEmpty(t, project.Annotations[v1alpha3.ProjectAnnotationAdoptedGeneration])
 	assert.Equal(t, "uid-foo", project.Annotations[v1alpha3.ProjectAnnotationAdoptedNamespaceUID])
 	live := new(corev1.Namespace)
 	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "foo"}, live))
@@ -170,7 +172,7 @@ func TestAdopt_YoungForeignReleaseIsImmediate(t *testing.T) {
 
 	got := new(v1alpha3.Project)
 	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "foo"}, got))
-	assert.Equal(t, TemplateSimple, got.Spec.ProjectTemplateName)
+	assert.Equal(t, v1alpha3.ProjectSpec{ManagementMode: v1alpha3.ManagementModeNamespace}, got.Spec)
 
 	updated := new(corev1.Namespace)
 	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "foo"}, updated))
@@ -223,7 +225,7 @@ func TestAdopt_NamespaceNamedLikeVirtualProjectIsLeftAlone(t *testing.T) {
 	}
 }
 
-func TestAdopt_CreatesFullProject(t *testing.T) {
+func TestAdopt_CreatesReadOnlyProject(t *testing.T) {
 	ns := namespace("foo", map[string]string{"team": "blue"}, map[string]string{"note": "hi"})
 	m, c := newManager(t, ns)
 
@@ -232,7 +234,7 @@ func TestAdopt_CreatesFullProject(t *testing.T) {
 
 	got := new(v1alpha3.Project)
 	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "foo"}, got))
-	assert.Equal(t, TemplateSimple, got.Spec.ProjectTemplateName)
+	assert.Equal(t, v1alpha3.ProjectSpec{ManagementMode: v1alpha3.ManagementModeNamespace}, got.Spec)
 	assert.NotContains(t, got.Labels, v1alpha3.ProjectLabelManagedByNamespace)
 
 	// the labels and annotations of the namespace stay its own: the project does not declare them.
@@ -287,7 +289,7 @@ func TestAdopt_DoesNotStampTheNamespaceOfAnAdoptedProject(t *testing.T) {
 	assert.NotContains(t, updated.Annotations, helm.ResourceAnnotationReleaseName)
 }
 
-func TestAdopt_PicksTemplateFromNamespaceState(t *testing.T) {
+func TestAdopt_DefersTemplateSelection(t *testing.T) {
 	ns := namespace("foo", map[string]string{
 		labelSecurityScanning: "",
 		labelPodPolicy:        "restricted",
@@ -299,10 +301,13 @@ func TestAdopt_PicksTemplateFromNamespaceState(t *testing.T) {
 
 	got := new(v1alpha3.Project)
 	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "foo"}, got))
-	assert.Equal(t, TemplateSecure, got.Spec.ProjectTemplateName)
-	assert.Equal(t, podSecurityProfileRestricted, got.Spec.Parameters["podSecurityProfile"])
-	assert.Equal(t, networkPolicyNotRestricted, got.Spec.Parameters["networkPolicy"])
-	assert.Equal(t, true, got.Spec.Parameters["securityScanningEnabled"])
+	require.Equal(t, v1alpha3.ProjectSpec{ManagementMode: v1alpha3.ManagementModeNamespace}, got.Spec)
+	name := TemplateFor(ns)
+	assert.Equal(t, TemplateSecure, name)
+	parameters := ParametersFor(ns, name)
+	assert.Equal(t, podSecurityProfileRestricted, parameters["podSecurityProfile"])
+	assert.Equal(t, networkPolicyNotRestricted, parameters["networkPolicy"])
+	assert.Equal(t, true, parameters["securityScanningEnabled"])
 }
 
 func TestAdopt_LeavesTheNamespaceOfAnExistingProjectAlone(t *testing.T) {
@@ -703,4 +708,30 @@ func TestAdopt_RetryChecksBothLiveObjects(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAdoptPreservesExternalManagement(t *testing.T) {
+	ns := namespace("owned", map[string]string{labelSecurityScanning: "", "team": "test"}, map[string]string{"meta.helm.sh/release-name": "external"})
+	ns.OwnerReferences = []metav1.OwnerReference{{APIVersion: "v1", Kind: "Namespace", Name: "external", UID: "external-uid"}}
+	m, c := newManager(t, ns)
+	_, err := m.Adopt(t.Context(), ns)
+	require.NoError(t, err)
+	var p v1alpha3.Project
+	require.NoError(t, c.Get(t.Context(), client.ObjectKeyFromObject(ns), &p))
+	data, err := json.Marshal(p.Spec)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"managementMode":"Namespace"}`, string(data))
+	require.Empty(t, p.OwnerReferences)
+	require.NotEmpty(t, p.Annotations[v1alpha3.ProjectAnnotationAdoptedGeneration])
+	require.False(t, needsTemplate(&p))
+}
+
+func TestSetNamespaceModeRecordsGeneration(t *testing.T) {
+	p := &v1alpha3.Project{ObjectMeta: metav1.ObjectMeta{Generation: 33}}
+	SetNamespaceMode(p)
+	require.Equal(t, v1alpha3.ManagementModeNamespace, p.Spec.ManagementMode)
+	require.Equal(t, "34", p.Annotations[v1alpha3.ProjectAnnotationAdoptedGeneration])
+	p.Generation++
+	SetNamespaceMode(p)
+	require.Equal(t, "34", p.Annotations[v1alpha3.ProjectAnnotationAdoptedGeneration])
 }

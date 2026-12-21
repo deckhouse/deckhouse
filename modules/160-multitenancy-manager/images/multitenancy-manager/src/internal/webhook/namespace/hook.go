@@ -127,9 +127,9 @@ func revertModuleKeys(old, updated map[string]any) ([]string, error) {
 	outsideRelease := oldLabels[v1alpha3.NamespaceLabelOutsideRelease] == "true"
 	throughNamespace := oldLabels[v1alpha3.LabelManagedThroughNamespace] == "true"
 	var labelKeys, annotationKeys []string
-	if ofModule {
+	if ofModule || throughNamespace {
 		for _, key := range naming.ManagedNamespaceLabels {
-			if outsideRelease && key == helm.ResourceLabelManagedBy || throughNamespace && slices.Contains(naming.TemplateParameterLabels, key) {
+			if !ofModule && key == naming.HeritageLabel || outsideRelease && key == helm.ResourceLabelManagedBy || throughNamespace && slices.Contains(naming.TemplateParameterLabels, key) {
 				continue
 			}
 			labelKeys = append(labelKeys, key)
@@ -142,10 +142,10 @@ func revertModuleKeys(old, updated map[string]any) ([]string, error) {
 		}
 	}
 	if ofProject && outsideRelease {
-		if !ofModule {
-			labelKeys = append(labelKeys, v1alpha3.NamespaceLabelOutsideRelease, v1alpha3.NamespaceLabelAdopted, v1alpha3.LabelManagedThroughNamespace)
+		if !ofModule && !throughNamespace {
+			labelKeys = append(labelKeys, v1alpha3.NamespaceLabelOutsideRelease, v1alpha3.NamespaceLabelAdopted)
 		}
-		if oldLabels[naming.ProjectLabel] != "" && oldAnnotations[helm.ResourcePolicy] == helm.ResourcePolicyKeep {
+		if !throughNamespace && oldLabels[naming.ProjectLabel] != "" && oldAnnotations[helm.ResourcePolicy] == helm.ResourcePolicyKeep {
 			annotationKeys = append(annotationKeys, helm.ResourcePolicy)
 		}
 	}
