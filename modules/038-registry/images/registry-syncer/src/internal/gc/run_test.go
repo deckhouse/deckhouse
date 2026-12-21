@@ -36,6 +36,8 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/deckhouse/registry-syncer/internal/fill"
 )
 
 // startRegistry runs a real registry in memory, so that deletion is exercised against actual
@@ -153,6 +155,31 @@ func TestRunReclaimsSupersededReleases(t *testing.T) {
 	assert.False(t, exists(t, target, "system/deckhouse:v1.70.0"))
 	// A release channel tag is not a version, so what it points at is unknown.
 	assert.True(t, exists(t, target, "system/deckhouse/release-channel:stable"))
+}
+
+// TestRunKeepsModuleReleaseChannels ensures GC never removes platform or module release-channel
+// tags when reclaiming superseded platform versions.
+func TestRunKeepsModuleReleaseChannels(t *testing.T) {
+	target := startRegistry(t)
+	push(t, target, "system/deckhouse:v1.76.6")
+	push(t, target, "system/deckhouse:v1.70.0")
+	push(t, target, "system/deckhouse/release-channel:beta")
+	push(t, target, "system/deckhouse/modules/console:v1.76.0")
+	push(t, target, "system/deckhouse/modules/console/release:beta")
+	push(t, target, "system/deckhouse/modules/console/release:stable")
+	push(t, target, "system/deckhouse/modules/console/release:v1.76.0")
+
+	sweeper := &countingSweeper{}
+	collector := newCollector(t, target, Releases{Deployed: "v1.76.6"}, sweeper)
+	collector.Modules = []fill.ModuleRef{{Name: "console", Version: "v1.76.0"}}
+
+	report, err := collector.Run(context.Background())
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"v1.70.0"}, report.RemovedVersions)
+	assert.True(t, exists(t, target, "system/deckhouse/release-channel:beta"))
+	assert.True(t, exists(t, target, "system/deckhouse/modules/console/release:beta"))
+	assert.True(t, exists(t, target, "system/deckhouse/modules/console/release:stable"))
+	assert.True(t, exists(t, target, "system/deckhouse/modules/console/release:v1.76.0"))
 }
 
 // TestRunRefusesWithoutADeployedVersion is the safety property: every deletion is justified

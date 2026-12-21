@@ -21,6 +21,8 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
+	"sync"
 
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
@@ -66,12 +68,28 @@ type Declared struct {
 	// repository without the links. A reference outside the store read from, which a set read through
 	// the store never has, names none.
 	Repositories map[string][]string
+
+	// Tags are every tag reference the set declares under this store (the release tags, module
+	// packages, catalogue entries, and release-channel tags), sorted and deduplicated.
+	//
+	// Checked on disk alongside Digests: two tags in the same repository (for example,
+	// `modules/console/release:v1.76.0` and `modules/console/release:beta`) often point at the
+	// same manifest digest, so verifying digests alone cannot tell when one of the tags is absent.
+	Tags []HeldTag
 }
 
 // DeclareSet is DeclaredDigests with the owner of every digest. One reading for both, so that the
 // listing of images by component cannot disagree with the set the replica is judged complete on.
 func DeclareSet(
 	ctx context.Context, source Registry, versions []string, modules []ModuleRef,
+) (Declared, error) {
+	return DeclareSetWithHints(ctx, source, versions, modules, nil)
+}
+
+// DeclareSetWithHints is DeclareSet with release-channel tags already confirmed by the cluster's
+// API — see Release.ChannelHints.
+func DeclareSetWithHints(
+	ctx context.Context, source Registry, versions []string, modules []ModuleRef, hints []ReleaseChannelHint,
 ) (Declared, error) {
 	if len(versions) == 0 {
 		return Declared{}, fmt.Errorf("no release version is known, so the set is unknown")
@@ -83,7 +101,10 @@ func DeclareSet(
 	}
 
 	byReference := map[string][]registryimagev1alpha1.ImageOwner{}
-	release := Release{Versions: versions, Modules: modules,
+	release := Release{
+		Versions:     versions,
+		Modules:      modules,
+		ChannelHints: hints,
 		Attribute: func(reference name.Reference, owner registryimagev1alpha1.ImageOwner) {
 			byReference[reference.String()] = append(byReference[reference.String()], owner)
 		},
@@ -115,25 +136,78 @@ func DeclareSet(
 			slices.Sort(declared.Repositories[key])
 		}
 	}
+
+	var tagRefs []name.Reference
+	seenTags := map[HeldTag]struct{}{}
 	for _, reference := range references {
 		if digest, ok := reference.(name.Digest); ok {
 			own(digest.DigestStr(), reference)
 			continue
 		}
+		tagRefs = append(tagRefs, reference)
+		if tag, ok := reference.(name.Tag); ok && tag.Context().RegistryStr() == registry.RegistryStr() {
+			entry := HeldTag{
+				Repository: strings.Trim(tag.RepositoryStr(), "/"),
+				Tag:        tag.TagStr(),
+			}
+			if _, exists := seenTags[entry]; !exists {
+				seenTags[entry] = struct{}{}
+				declared.Tags = append(declared.Tags, entry)
+			}
+		}
+	}
+	sort.Slice(declared.Tags, func(i, j int) bool {
+		if declared.Tags[i].Repository != declared.Tags[j].Repository {
+			return declared.Tags[i].Repository < declared.Tags[j].Repository
+		}
+		return declared.Tags[i].Tag < declared.Tags[j].Tag
+	})
 
-		// A tag — the release image, a module package. What counts is whatever it points at now.
-		descriptor, err := puller.Head(ctx, reference)
-		if absentAtSource(err) {
-			// Not in this store yet. It is still part of the set, as something this store does not
-			// hold: a key no manifest on disk can match, so the count stays below the set until it
-			// arrives. Failing instead left the replica with no idea what the cluster needs.
-			own(missingPrefix+reference.String(), reference)
-			continue
+	// Resolve tag references to digests concurrently with bounded parallelism: a catalogue of
+	// dozens of modules with all release channels produces hundreds of tiny metadata tags.
+	type resolvedTag struct {
+		key string
+		err error
+	}
+	resolved := make([]resolvedTag, len(tagRefs))
+	var (
+		wg  sync.WaitGroup
+		sem = make(chan struct{}, headConcurrency)
+	)
+	for i, reference := range tagRefs {
+		wg.Add(1)
+		go func(idx int, ref name.Reference) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				resolved[idx] = resolvedTag{err: ctx.Err()}
+				return
+			}
+			descriptor, err := puller.Head(ctx, ref)
+			if absentAtSource(err) {
+				// Not in this store yet. It is still part of the set, as something this store does
+				// not hold: a key no manifest on disk can match, so the count stays below the set
+				// until it arrives. Failing instead left the replica with no idea what the cluster
+				// needs.
+				resolved[idx] = resolvedTag{key: missingPrefix + ref.String()}
+				return
+			}
+			if err != nil {
+				resolved[idx] = resolvedTag{err: fmt.Errorf("resolving %s: %w", ref, err)}
+				return
+			}
+			resolved[idx] = resolvedTag{key: descriptor.Digest.String()}
+		}(i, reference)
+	}
+	wg.Wait()
+
+	for i, res := range resolved {
+		if res.err != nil {
+			return Declared{}, res.err
 		}
-		if err != nil {
-			return Declared{}, fmt.Errorf("resolving %s: %w", reference, err)
-		}
-		own(descriptor.Digest.String(), reference)
+		own(res.key, tagRefs[i])
 	}
 
 	return declared, nil

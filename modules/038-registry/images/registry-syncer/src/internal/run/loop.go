@@ -172,10 +172,11 @@ type Loop struct {
 	writes sync.Mutex
 
 	// The last survey of the store and when it was taken. See surveyStore.
-	surveyMu    sync.Mutex
-	survey      fill.Survey
-	surveyedAt  time.Time
-	surveyedFor int
+	surveyMu     sync.Mutex
+	survey       fill.Survey
+	surveyedAt   time.Time
+	surveyedFor  int
+	surveyedTags int
 
 	// surveyStale is whether the last survey is not to be answered from, however fresh: a step-down or a
 	// take-back found the store short of what it said — see StepDown and TakeBackFull — and the pass that
@@ -211,6 +212,8 @@ type Loop struct {
 	// declaredWhere is where the store is to hold each digest of declared, read with it — see
 	// fill.Declared.Repositories.
 	declaredWhere map[string][]string
+	// declaredTags are every declared tag reference under this store — see fill.Declared.Tags.
+	declaredTags []fill.HeldTag
 
 	// lastTotalDigests is the last measured size of the store, carried between passes.
 	//
@@ -423,7 +426,16 @@ type Loop struct {
 //
 // where is the repositories the set expects each digest under, from the same reading as declared.
 func (l *Loop) surveyStore(declared map[string]struct{}, where map[string][]string, deployed string) (fill.Survey, error) {
+	return l.surveyStoreTags(declared, where, nil, deployed)
+}
+
+func (l *Loop) surveyStoreTags(
+	declared map[string]struct{}, where map[string][]string, declaredTags []fill.HeldTag, deployed string,
+) (fill.Survey, error) {
 	const freshFor = time.Minute
+
+	scope := strings.Trim(constant.Path, "/")
+	wanted := requiredTags(scope, deployed, declaredTags)
 
 	l.surveyMu.Lock()
 	defer l.surveyMu.Unlock()
@@ -433,7 +445,8 @@ func (l *Loop) surveyStore(declared map[string]struct{}, where map[string][]stri
 	// by a survey taken for that same set. Neither is answered from a survey a step-down or a take-back
 	// has found wrong since — see surveyStale.
 	stale := l.surveyStale.Swap(false)
-	if !stale && time.Since(l.surveyedAt) < freshFor && (len(declared) == 0 || l.surveyedFor == len(declared)) {
+	if !stale && time.Since(l.surveyedAt) < freshFor &&
+		(len(declared) == 0 || (l.surveyedFor == len(declared) && l.surveyedTags == len(wanted))) {
 		return l.survey, nil
 	}
 
@@ -441,8 +454,7 @@ func (l *Loop) surveyStore(declared map[string]struct{}, where map[string][]stri
 	if l.Corrupted != nil {
 		bad = l.Corrupted()
 	}
-	survey, err := fill.Take(l.dataDir(), strings.Trim(constant.Path, "/"), declared, where,
-		[]string{deployed}, bad)
+	survey, err := fill.TakeWithTags(l.dataDir(), scope, declared, where, wanted, bad)
 	if err != nil {
 		if stale {
 			// Not walked, so the survey it was not to be answered from still is not.
@@ -454,8 +466,26 @@ func (l *Loop) surveyStore(declared map[string]struct{}, where map[string][]stri
 	// Keyed on the size of the declared set as well as on time: a cluster that has just been updated
 	// declares a different set, and answering that from a cache would judge the new set by the old
 	// walk.
-	l.survey, l.surveyedAt, l.surveyedFor = survey, time.Now(), len(declared)
+	l.survey, l.surveyedAt, l.surveyedFor, l.surveyedTags = survey, time.Now(), len(declared), len(wanted)
 	return survey, nil
+}
+
+// requiredTags collects the (repository, tag) pairs a store must hold on disk to be complete:
+// the deployed release on the scope root (never Previous — see applyCatalogue), plus every declared
+// tag in sub-repositories (release channels, module packages, module catalogues).
+func requiredTags(scope, deployed string, declaredTags []fill.HeldTag) []fill.HeldTag {
+	var wanted []fill.HeldTag
+	if deployed != "" {
+		wanted = append(wanted, fill.HeldTag{Repository: scope, Tag: deployed})
+	}
+	for _, entry := range declaredTags {
+		repo := strings.Trim(entry.Repository, "/")
+		if repo == "" || entry.Tag == "" || repo == scope {
+			continue
+		}
+		wanted = append(wanted, fill.HeldTag{Repository: repo, Tag: entry.Tag})
+	}
+	return wanted
 }
 
 // CorruptionChanged says that the blobs recorded as broken changed: found broken, or repaired. The last
@@ -503,11 +533,19 @@ func (l *Loop) declaredSet(ctx context.Context) (map[string]struct{}, string, er
 // moves where the set is expected, and a reading from before it would judge the store by the old
 // configuration.
 func (l *Loop) declaredPlaced(ctx context.Context) (map[string]struct{}, map[string][]string, string, error) {
+	declared, deployed, err := l.declaredFull(ctx)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	return declared.Digests, declared.Repositories, deployed, nil
+}
+
+func (l *Loop) declaredFull(ctx context.Context) (fill.Declared, string, error) {
 	const freshFor = time.Minute
 
 	releases, err := gc.FromCluster(ctx, l.Client)
 	if err != nil {
-		return nil, nil, "", err
+		return fill.Declared{}, "", err
 	}
 	// The fingerprint this pass read before it began, not a reading of its own: the one Full is published
 	// against. Taken before the set is read, so that a set read after the fingerprint moved is read again
@@ -521,28 +559,38 @@ func (l *Loop) declaredPlaced(ctx context.Context) (map[string]struct{}, map[str
 
 	if l.declared != nil && l.declaredFor == releases.Deployed && l.declaredKey == key &&
 		l.declaredMarking == marking && time.Since(l.declaredAt) < freshFor {
-		return l.declared, l.declaredWhere, releases.Deployed, nil
+		return fill.Declared{
+			Digests:      l.declared,
+			Owners:       l.declaredOwners,
+			Repositories: l.declaredWhere,
+			Tags:         l.declaredTags,
+		}, releases.Deployed, nil
 	}
 
 	local, err := l.localRegistry()
 	if err != nil {
-		return nil, nil, "", err
+		return fill.Declared{}, "", err
 	}
 
 	modules, err := l.setModules(ctx, spec)
 	if err != nil {
-		return nil, nil, "", err
+		return fill.Declared{}, "", err
 	}
 
-	declared, err := fill.DeclareSet(ctx, local, versionsOf(releases), modules)
+	hints, err := gc.ChannelHintsFromCluster(ctx, l.Client, modules)
 	if err != nil {
-		return nil, nil, "", err
+		return fill.Declared{}, "", err
+	}
+
+	declared, err := fill.DeclareSetWithHints(ctx, local, versionsOf(releases), modules, hints)
+	if err != nil {
+		return fill.Declared{}, "", err
 	}
 
 	l.declared, l.declaredFor, l.declaredKey, l.declaredAt = declared.Digests, releases.Deployed, key, time.Now()
 	l.declaredMarking = marking
-	l.declaredOwners, l.declaredWhere = declared.Owners, declared.Repositories
-	return declared.Digests, declared.Repositories, releases.Deployed, nil
+	l.declaredOwners, l.declaredWhere, l.declaredTags = declared.Owners, declared.Repositories, declared.Tags
+	return declared, releases.Deployed, nil
 }
 
 // platformUpstream is the upstream a source on the platform's own `modules` path is marked against —
@@ -661,7 +709,7 @@ func (l *Loop) announceStart(ctx context.Context, state report.State, stated int
 // A failure leaves the branch's numbers alone rather than zeroing them: a count a pass out of date
 // beats no count, and zero in these fields reads as an emptied store.
 func (l *Loop) reportHeld(ctx context.Context, state *report.State) bool {
-	declared, where, deployed, err := l.declaredPlaced(ctx)
+	declared, deployed, err := l.declaredFull(ctx)
 	if err != nil && l.releaseAbsent(ctx) {
 		// The set is read out of the release image, and this store does not hold it: the most
 		// incomplete a store can be, not a reason to keep the last report. Kept, it stood: a replica
@@ -679,7 +727,7 @@ func (l *Loop) reportHeld(ctx context.Context, state *report.State) bool {
 		return false
 	}
 
-	survey, err := l.surveyStore(declared, where, deployed)
+	survey, err := l.surveyStoreTags(declared.Digests, declared.Repositories, declared.Tags, deployed)
 	if err != nil {
 		l.Log.Warn("cannot read the store, so the status keeps what this pass copied",
 			"error", err.Error())
@@ -691,7 +739,7 @@ func (l *Loop) reportHeld(ctx context.Context, state *report.State) bool {
 	// The denominator, from the same reading as the numerator. Taken here rather than computed by the
 	// controller because this is where the set is known at all, and remembered for the passes that do
 	// not read the store — the same carry-over the size of the store gets, for the same reason.
-	state.DeclaredDigests = int32(len(declared))
+	state.DeclaredDigests = int32(len(declared.Digests))
 	if state.DeclaredDigests > 0 {
 		l.lastDeclaredDigests.Store(state.DeclaredDigests)
 	}
@@ -706,15 +754,15 @@ func (l *Loop) reportHeld(ctx context.Context, state *report.State) bool {
 	// once the upstream is gone.
 	//
 	// The rule is the one applyCatalogue already used, now applied wherever the numbers come from:
-	// every declared digest servable from this store, and the deployed release resolvable by tag.
-	// An empty set reads as incomplete, which withholds the transition rather than authorising it on
-	// no evidence.
-	full := len(declared) > 0 &&
-		survey.Declared >= int32(len(declared)) &&
+	// every declared digest servable from this store, and the deployed release and every declared
+	// sub-repository tag resolvable on disk. An empty set reads as incomplete, which withholds the
+	// transition rather than authorising it on no evidence.
+	full := len(declared.Digests) > 0 &&
+		survey.Declared >= int32(len(declared.Digests)) &&
 		len(survey.MissingTags) == 0
 	if !full && state.Full {
 		l.Log.Info("the store does not hold everything the cluster needs, so this replica is not complete",
-			"held", survey.Declared, "declared", len(declared), "missing_tags", survey.MissingTags)
+			"held", survey.Declared, "declared", len(declared.Digests), "missing_tags", survey.MissingTags)
 	}
 	state.Full = full
 	return true
@@ -1261,7 +1309,13 @@ func (l *Loop) once(ctx context.Context) error {
 		// copy — see surveyStale.
 		l.surveyStale.Store(true)
 		// What the fill moved is logged; what the replica HOLDS of the declared set is published.
+		// A copy that missed or failed references cannot be promoted to full by a disk check whose
+		// local listing cannot see references that never arrived.
+		copyComplete := state.Full
 		l.reportHeld(ctx, &state)
+		if !copyComplete {
+			state.Full = false
+		}
 		l.observePass(string(action), started, &state)
 		read = true
 	case ActionReplicate:
@@ -1282,7 +1336,11 @@ func (l *Loop) once(ctx context.Context) error {
 		l.surveyStale.Store(true)
 		// The same correction as above, and the branch it matters most on: a follower enumerates
 		// through the leader's store, which holds more than the set.
+		copyComplete := state.Full
 		l.reportHeld(ctx, &state)
+		if !copyComplete {
+			state.Full = false
+		}
 		l.observePass(string(action), started, &state)
 		read = true
 	case ActionCountCatalogue:
@@ -2145,7 +2203,7 @@ func (l *Loop) applyCatalogue(ctx context.Context, state *report.State) {
 	// The same set, from the same cache, as the fill and replication branches publish against — see
 	// declaredSet. Read separately here once, which is how the leader and its followers came to
 	// answer with different sets while both called themselves full.
-	declared, where, deployed, err := l.declaredPlaced(ctx)
+	declared, deployed, err := l.declaredFull(ctx)
 	if err != nil {
 		state.Error = err.Error()
 		return
@@ -2161,7 +2219,7 @@ func (l *Loop) applyCatalogue(ctx context.Context, state *report.State) {
 	//
 	// The previous survey is reused rather than the numbers being guessed at: a stale count is a count
 	// that was true a minute ago, while a guess is never true.
-	survey, err := l.surveyStore(declared, where, deployed)
+	survey, err := l.surveyStoreTags(declared.Digests, declared.Repositories, declared.Tags, deployed)
 	if err != nil {
 		state.Error = err.Error()
 		return
@@ -2169,7 +2227,7 @@ func (l *Loop) applyCatalogue(ctx context.Context, state *report.State) {
 	held := survey.Declared
 	state.TotalDigests = survey.Total
 	// The size of the set, from the same survey as the part of it that is present.
-	state.DeclaredDigests = int32(len(declared))
+	state.DeclaredDigests = int32(len(declared.Digests))
 
 	// The set, and nothing but the set: how full the store is of what the cluster needs. What an
 	// operator stated in `storage.source.expectedDigests` is not consulted, not even when the set comes
@@ -2187,18 +2245,19 @@ func (l *Loop) applyCatalogue(ctx context.Context, state *report.State) {
 	// the release to anybody. Replication enumerates the set by reading
 	// the release BY TAG, so a set without its tag does not propagate, and neither does an update.
 	//
-	// The deployed version only. The previous one is for a rollback, which is worth having and not worth
-	// blocking a transition over, and the installer is not in the set at all — a running cluster never
-	// needs it.
+	// The deployed version only on the scope root. The previous one is for a rollback, which is worth
+	// having and not worth blocking a transition over, and the installer is not in the set at all — a
+	// running cluster never needs it. Declared tags in sub-repositories (release channels, module
+	// packages, catalogues) are checked alongside it.
 	missing := survey.MissingTags
 
-	state.Full = len(declared) > 0 && held >= int32(len(declared)) && len(missing) == 0
+	state.Full = len(declared.Digests) > 0 && held >= int32(len(declared.Digests)) && len(missing) == 0
 	if len(missing) > 0 {
 		// Said out loud, because the alternative is a store that counts as complete-but-not-full with
 		// nothing to explain why. This is not an error of the pass: the count is honest, the store is
 		// simply not usable as a source yet.
-		l.Log.Warn("the store holds the set but cannot resolve the release, so it is not complete",
-			"missing", strings.Join(missing, ","), "held", held, "declared", len(declared))
+		l.Log.Warn("the store holds the set but cannot resolve every required tag, so it is not complete",
+			"missing", strings.Join(missing, ","), "held", held, "declared", len(declared.Digests))
 	}
 }
 
