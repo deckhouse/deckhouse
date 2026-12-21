@@ -94,6 +94,34 @@ var _ = Describe("Module :: user-authz :: helm template ::", func() {
 		f.ValuesSet("userAuthz.controlPlaneConfigurator.enabled", true)
 	})
 
+	for _, enabled := range []bool{false, true} {
+		It("renders one informational service account alert with multi-tenancy = "+strconv.FormatBool(enabled), func() {
+			f.ValuesSetFromYaml("global.enabledModules", `["operator-prometheus", "operator-prometheus-crd", "prometheus"]`)
+			f.ValuesSet("userAuthz.enableMultiTenancy", enabled)
+			f.HelmRender()
+			Expect(f.RenderError).NotTo(HaveOccurred())
+			rule := f.KubernetesResource("PrometheusRule", "d8-system", "user-authz-service-accounts")
+			Expect(rule.Exists()).To(BeTrue())
+			Expect(rule.Field("spec.groups.0.rules").Array()).To(HaveLen(1))
+			Expect(rule.Field("spec.groups.0.rules.0.alert").String()).To(Equal("D8UserAuthzServiceAccountsInUse"))
+			Expect(rule.Field("spec.groups.0.rules.0.for").String()).To(Equal("15m"))
+			Expect(rule.Field("spec.groups.0.rules.0.labels.severity_level").String()).To(Equal("8"))
+			Expect(rule.Field("spec.groups.0.rules.0.keep_firing_for").Exists()).To(BeFalse())
+			Expect(rule.Field("spec.groups.0.rules.0.annotations.plk_markup_format").String()).To(Equal("markdown"))
+		})
+	}
+
+	It("renders the service account alert once when observability handles the rules", func() {
+		f.ValuesSetFromYaml("global.enabledModules", `["operator-prometheus-crd", "observability"]`)
+		f.ValuesSetFromYaml("global.discovery.apiVersions", `["observability.deckhouse.io/v1alpha1/ClusterObservabilityMetricsRulesGroup"]`)
+		f.HelmRender()
+		Expect(f.RenderError).NotTo(HaveOccurred())
+		Expect(f.KubernetesResource("PrometheusRule", "d8-system", "user-authz-service-accounts").Exists()).To(BeFalse())
+		group := f.KubernetesGlobalResource("ClusterObservabilityMetricsRulesGroup", "user-authz-service-accounts-0")
+		Expect(group.Field("spec.rules").Array()).To(HaveLen(1))
+		Expect(group.Field("spec.rules.0.alert").String()).To(Equal("D8UserAuthzServiceAccountsInUse"))
+	})
+
 	Context("With enabledMultiTenancy and highAvailability", func() {
 		BeforeEach(func() {
 			f.ValuesSetFromYaml("global.enabledModules", `["operator-prometheus", "operator-prometheus-crd", "prometheus"]`)

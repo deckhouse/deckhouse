@@ -7926,6 +7926,23 @@ alerts:
         More ClusterAuthorizationRules ask for namespace limits than the per-rule alert names.
       severity: "6"
       markupFormat: markdown
+    - name: D8UserAuthzServiceAccountsInUse
+      sourceFile: modules/140-user-authz/monitoring/prometheus-rules/service-accounts.yaml
+      moduleUrl: 140-user-authz
+      module: user-authz
+      edition: ce
+      description: |-
+        For some access checks, Deckhouse Platform treats ServiceAccounts in namespaces with the `d8-` prefix as platform components. In multi-tenancy mode, the authorization webhook does not apply the namespace restrictions set by ClusterAuthorizationRule to these accounts.
+
+        Any ServiceAccount other than `default` in `d8-service-accounts` triggers this alert. The `default` ServiceAccount triggers it only if a RoleBinding or ClusterRoleBinding explicitly names it or a pod in the `Running` phase uses it.
+
+        Deckhouse Platform will discontinue support for the `d8-service-accounts` namespace in a future release.
+
+        [Create replacement ServiceAccounts](https://deckhouse.io/modules/user-authz/usage.html#checking-automation-before-an-update) in the namespaces of your applications or integrations. Explicitly grant each ServiceAccount only the permissions it needs. Switch all clients to the new credentials and verify access before revoking old grants or deleting old ServiceAccounts. Keep the `default` ServiceAccount and the namespace.
+      summary: |
+        ServiceAccounts in d8-service-accounts may have broader access than intended.
+      severity: "8"
+      markupFormat: markdown
     - name: D8UserAuthzWebhookDirectoryDiverged
       sourceFile: modules/140-user-authz/monitoring/prometheus-rules/user-authz-webhook.tpl
       moduleUrl: 140-user-authz

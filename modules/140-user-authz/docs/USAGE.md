@@ -1,6 +1,6 @@
 ---
-title: "The user-authz module: usage"
-description: "Examples of granting access with the roles and objects of the user-authz module: administrators, namespaces, projects, ClusterAuthorizationRule, ServiceAccounts, and client certificates."
+title: "User-authz module: usage"
+description: "How to grant access to users and ServiceAccounts and review automation permissions with the user-authz module in Deckhouse Platform."
 ---
 
 ## Example of assigning rights to a cluster administrator
@@ -450,6 +450,102 @@ Namespace restrictions from ClusterAuthorizationRule are enforced by the authori
 {% offtopic title="Granular role-based model" %}
 In the granular model, bind `d8:namespace:*` roles with a RoleBinding in each namespace, or use a [ProjectRoleBinding](/modules/multitenancy-manager/cr.html#projectrolebinding) to cover every namespace of a project. `d8:system:*` / `d8:subsystem:*` roles do not cover namespaces for user workloads; they only apply to system namespaces (`d8-*`, `kube-*`) within the subsystem.
 {% endofftopic %}
+
+## Checking automation before an update
+
+Before updating the cluster, identify all clients that use ServiceAccounts in the `d8-service-accounts` namespace.
+These can include applications, external integrations, and continuous integration (CI) jobs.
+Review the permissions with the owners of these applications and integrations.
+
+{% alert level="warning" %}
+Deckhouse Platform will discontinue support for the `d8-service-accounts` namespace in a future release.
+This update does not move ServiceAccounts or change how Deckhouse Platform checks permissions.
+Clients that rely on exceptions for platform components may lose access when those exceptions no longer apply.
+{% endalert %}
+
+For example, when [multitenancy](configuration.html#parameters-enablemultitenancy) is enabled,
+the authorization webhook does not apply the namespace limits
+of a [ClusterAuthorizationRule](cr.html#clusterauthorizationrule) to these ServiceAccounts.
+If a future update enforces these limits, operations outside the combined scope of the rules
+will be denied unless an independent grant permits them.
+A successful request alone does not confirm that the explicit grants cover all required operations.
+
+Review the client configurations and access control manifests.
+This review requires no credentials or test requests.
+
+1. Identify the ServiceAccount each client uses.
+   If the pod specification omits `serviceAccountName`,
+   Kubernetes assigns the pod the `default` ServiceAccount of the pod's namespace.
+   If the client uses a separate configuration, such as a `kubeconfig` file,
+   check which identity it uses to access the Kubernetes API. It may differ from the pod's ServiceAccount.
+   Review the `default` ServiceAccount in `d8-service-accounts` only if a client uses it.
+   Its presence alone requires no action.
+1. For each client, list the required operations, resources, and target namespaces.
+   List cluster-scoped operations separately.
+1. For each operation, find a grant to the ServiceAccount or one of its groups.
+   Check the roles referenced by RoleBinding and ClusterRoleBinding objects.
+   For bindings generated from an [AuthorizationRule](cr.html#authorizationrule) or a ClusterAuthorizationRule,
+   check the original rule.
+1. If multitenancy is enabled, check all ClusterAuthorizationRules
+   that apply to the ServiceAccount directly or through its groups.
+   For each rule, determine which namespaces are selected by
+   [`spec.namespaceSelector`](cr.html#clusterauthorizationrule-v1-spec-namespaceselector).
+   For rules without a selector, combine the patterns in `spec.limitNamespaces`.
+   If any of these rules omits the list or leaves it empty, all namespace names match.
+   Include matching system namespaces only if at least one rule without a selector sets
+   `spec.allowAccessToSystemNamespaces` to `true`.
+   The matching pattern and the flag can come from different rules.
+   Check RoleBindings separately, along with any ClusterRoleBindings
+   that were not generated from ClusterAuthorizationRules.
+   Namespace limits in ClusterAuthorizationRules do not override these grants.
+1. Check the scope of each grant.
+
+   - For an operation on a namespaced resource in one namespace, check that the grant covers the target namespace.
+     If ClusterAuthorizationRules restrict namespace access, verify that the namespace is within their combined scope
+     or that an independent grant permits the operation there.
+   - For a `list` or `watch` request for a namespaced resource across all namespaces,
+     check permission for the entire request.
+     If ClusterAuthorizationRules restrict namespace access,
+     check whether a ClusterRoleBinding created independently of these rules permits the request.
+     Grants in individual namespaces are insufficient.
+   - For a cluster-wide resource, check whether the role referenced by the ClusterRoleBinding permits the operation.
+     Namespace limits do not apply to these resources.
+
+1. Check which admission policies apply to the operation and resource.
+   For example, if the client creates a pod, compare the pod specification with the security requirements
+   in the target namespace.
+   Admission control does not apply to read operations (`get`, `list`, and `watch`).
+
+For example, a client reads a ConfigMap in the `reports` namespace.
+If a RoleBinding grants this access, check that the binding is in `reports`.
+The RoleBinding must list the ServiceAccount from `d8-service-accounts` or one of its groups.
+The role referenced by the RoleBinding must allow `get` on that ConfigMap.
+
+The review is complete if no clients use ServiceAccounts in `d8-service-accounts`
+or if the owners confirm that explicit grants and applicable policies
+cover every required operation in their target scopes.
+If usage or permissions are unclear, keep the review open until you resolve the issue with the owner.
+Repeat the relevant checks when a client or its permissions change.
+
+### Switching to new ServiceAccounts
+
+Switch clients in stages so that you can verify access for each application or integration.
+
+1. Create replacement ServiceAccounts in the namespaces of your applications or integrations.
+1. Explicitly grant each new ServiceAccount only the permissions it needs.
+   Check which grants apply to the new ServiceAccount and its groups using the steps above.
+1. Switch all clients to the new credentials.
+
+   - For a workload that uses its pod's ServiceAccount, set `spec.serviceAccountName` in the pod template.
+     The pod and the ServiceAccount must be in the same namespace.
+     Creating a ServiceAccount with the same name in another namespace does not switch the pod to it.
+     If the workload runs in `d8-service-accounts`, deploy it in the target namespace.
+   - For an external client or a client with a separate configuration,
+     update its configuration to use the new ServiceAccount's credentials.
+
+1. Verify that each client can perform the required operations.
+   Only then revoke grants that are no longer needed and delete unused custom ServiceAccounts.
+   Keep the `default` ServiceAccount and the `d8-service-accounts` namespace.
 
 ## Creating a user
 

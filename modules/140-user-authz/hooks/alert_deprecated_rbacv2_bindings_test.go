@@ -18,6 +18,7 @@ package hooks
 
 import (
 	"encoding/json"
+	"strings"
 
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
@@ -441,8 +442,98 @@ subjects:
 `
 )
 
+// All legacy fixtures have no direct reference to the default account.
+// Check the extra gauge before asserting the existing operations unchanged.
+func deprecatedOperations(f *HookExecutionConfig) []operation.MetricOperation {
+	ops := f.MetricsCollector.CollectedMetrics()
+	Expect(ops).NotTo(BeEmpty())
+	Expect(ops[len(ops)-1]).To(Equal(usageGauge("default_binding", 0)))
+	return ops[:len(ops)-1]
+}
+
 var _ = Describe("User-authz hooks :: alert_deprecated_rbacv2_bindings ::", func() {
 	f := HookExecutionConfigInit(`{"userAuthz":{"internal":{}}}`, `{}`)
+
+	// Both snapshots must contribute to one signal, even when a role is
+	// unrelated to the legacy role-name checks.
+	It("tracks direct bindings of the default service account even for ordinary roles", func() {
+		const roleBinding = `
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: user-authz:reports:user
+  namespace: reports
+  labels: {heritage: deckhouse, module: user-authz, user-authz.deckhouse.io/managed-by: user-authz-controller}
+  ownerReferences:
+  - apiVersion: deckhouse.io/v1
+    kind: AuthorizationRule
+    name: reports
+    uid: "1"
+    controller: true
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "user-authz:user"}
+subjects:
+- {kind: ServiceAccount, namespace: d8-service-accounts, name: default}
+`
+		const clusterBinding = `
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: user-authz:reader:user
+  labels: {heritage: deckhouse, module: user-authz, user-authz.deckhouse.io/managed-by: user-authz-controller}
+  ownerReferences:
+  - apiVersion: deckhouse.io/v1
+    kind: ClusterAuthorizationRule
+    name: reader
+    uid: "2"
+    controller: true
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "user-authz:user"}
+subjects:
+- {kind: User, apiGroup: rbac.authorization.k8s.io, name: "system:serviceaccount:d8-service-accounts:default"}
+`
+		check := func(state string, expected float64) {
+			f.BindingContexts.Set(f.KubeStateSet(state))
+			f.RunHook()
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.MetricsCollector.CollectedMetrics()).To(ConsistOf(
+				operation.MetricOperation{Group: deprecatedRBACv2Metric, Action: operation.ActionExpireMetrics},
+				usageGauge("default_binding", expected),
+			))
+			value, exists := requirements.GetValue(DeprecatedRBACv2BindingsValueKey)
+			Expect(exists).To(BeTrue())
+			Expect(value).To(BeEmpty())
+		}
+		check(`
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: reader, namespace: d8-service-accounts}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: reader}
+subjects: [{kind: ServiceAccount, name: default}]
+`, 1)
+		check(roleBinding, 1)
+		check(roleBinding+clusterBinding, 1)
+		check(clusterBinding, 1)
+		check("", 0)
+		check(strings.Replace(rbAutomatedProjection, "kind: Group\n  name: ops", "kind: User\n  name: system:serviceaccount:d8-service-accounts:default", 1), 1)
+		check(roleBinding, 1)
+		check("", 0)
+	})
+
+	It("reports both signals for a direct binding to a deprecated role and preserves the requirement", func() {
+		binding := strings.Replace(crbDeprecatedManage, "kind: Group\n  name: ops", "kind: User\n  name: system:serviceaccount:d8-service-accounts:default", 1)
+		f.BindingContexts.Set(f.KubeStateSet(crPlatformManageAlias + binding))
+		f.RunHook()
+		Expect(f).To(ExecuteSuccessfully())
+		m := f.MetricsCollector.CollectedMetrics()
+		Expect(m).To(HaveLen(3))
+		Expect(m[1].Name).To(Equal(deprecatedRBACv2Metric))
+		Expect(m[1].Labels).To(HaveKeyWithValue("aliased", "true"))
+		Expect(m[2]).To(Equal(usageGauge("default_binding", 1)))
+		value, exists := requirements.GetValue(DeprecatedRBACv2BindingsValueKey)
+		Expect(exists).To(BeTrue())
+		Expect(value).To(Equal([]string{"ClusterRoleBinding legacy-observability -> d8:manage:observability:manager"}))
+	})
 
 	Context("Bindings to deprecated roles and to a deprecated capability", func() {
 		BeforeEach(func() {
@@ -470,7 +561,7 @@ var _ = Describe("User-authz hooks :: alert_deprecated_rbacv2_bindings ::", func
 
 		It("Emits only the expire operation", func() {
 			Expect(f).To(ExecuteSuccessfully())
-			m := f.MetricsCollector.CollectedMetrics()
+			m := deprecatedOperations(f)
 			Expect(m).To(HaveLen(1))
 			Expect(m[0]).To(BeEquivalentTo(operation.MetricOperation{
 				Group:  deprecatedRBACv2Metric,
@@ -493,7 +584,7 @@ var _ = Describe("User-authz hooks :: alert_deprecated_rbacv2_bindings ::", func
 
 		It("Flags nothing", func() {
 			Expect(f).To(ExecuteSuccessfully())
-			m := f.MetricsCollector.CollectedMetrics()
+			m := deprecatedOperations(f)
 			Expect(m).To(HaveLen(1))
 			Expect(m[0].Action).To(BeEquivalentTo(operation.ActionExpireMetrics))
 		})
@@ -507,7 +598,7 @@ var _ = Describe("User-authz hooks :: alert_deprecated_rbacv2_bindings ::", func
 
 		It("Flags exactly the deprecated CRB", func() {
 			Expect(f).To(ExecuteSuccessfully())
-			m := f.MetricsCollector.CollectedMetrics()
+			m := deprecatedOperations(f)
 			Expect(m).To(HaveLen(2))
 			Expect(m[0].Action).To(BeEquivalentTo(operation.ActionExpireMetrics))
 			Expect(m[1]).To(BeEquivalentTo(operation.MetricOperation{
@@ -536,7 +627,7 @@ var _ = Describe("User-authz hooks :: alert_deprecated_rbacv2_bindings ::", func
 
 		It("Flags the ClusterRoleBinding only: the projection goes with it", func() {
 			Expect(f).To(ExecuteSuccessfully())
-			m := f.MetricsCollector.CollectedMetrics()
+			m := deprecatedOperations(f)
 			Expect(m).To(HaveLen(2))
 			Expect(m[1].Labels["binding_name"]).To(Equal("legacy-observability"))
 			value, exists := requirements.GetValue(DeprecatedRBACv2BindingsValueKey)
@@ -553,7 +644,7 @@ var _ = Describe("User-authz hooks :: alert_deprecated_rbacv2_bindings ::", func
 
 		It("Flags the deprecated RB with its namespace", func() {
 			Expect(f).To(ExecuteSuccessfully())
-			m := f.MetricsCollector.CollectedMetrics()
+			m := deprecatedOperations(f)
 			Expect(m).To(HaveLen(2))
 			Expect(m[1]).To(BeEquivalentTo(operation.MetricOperation{
 				Name:   deprecatedRBACv2Metric,
@@ -581,7 +672,7 @@ var _ = Describe("User-authz hooks :: alert_deprecated_rbacv2_bindings ::", func
 
 		It("Flags it as not aliased (binding no longer grants access)", func() {
 			Expect(f).To(ExecuteSuccessfully())
-			m := f.MetricsCollector.CollectedMetrics()
+			m := deprecatedOperations(f)
 			Expect(m).To(HaveLen(2))
 			Expect(m[1]).To(BeEquivalentTo(operation.MetricOperation{
 				Name:   deprecatedRBACv2Metric,
@@ -616,7 +707,7 @@ var _ = Describe("User-authz hooks :: alert_deprecated_rbacv2_bindings ::", func
 
 		It("Flags it as aliased by the module, with the new name, whatever prefix the old name has", func() {
 			Expect(f).To(ExecuteSuccessfully())
-			m := f.MetricsCollector.CollectedMetrics()
+			m := deprecatedOperations(f)
 			Expect(m).To(HaveLen(3))
 			Expect(m[1:]).To(ConsistOf(
 				operation.MetricOperation{
@@ -668,7 +759,7 @@ var _ = Describe("User-authz hooks :: alert_deprecated_rbacv2_bindings ::", func
 
 		It("Flags the use-capability RB as not aliased", func() {
 			Expect(f).To(ExecuteSuccessfully())
-			m := f.MetricsCollector.CollectedMetrics()
+			m := deprecatedOperations(f)
 			Expect(m).To(HaveLen(2))
 			Expect(m[1]).To(BeEquivalentTo(operation.MetricOperation{
 				Name:   deprecatedRBACv2Metric,
@@ -695,7 +786,7 @@ var _ = Describe("User-authz hooks :: alert_deprecated_rbacv2_bindings ::", func
 
 		It("Flags the binding to the alias and nothing bound to a current role", func() {
 			Expect(f).To(ExecuteSuccessfully())
-			m := f.MetricsCollector.CollectedMetrics()
+			m := deprecatedOperations(f)
 			Expect(m).To(HaveLen(2))
 			Expect(m[1]).To(Equal(operation.MetricOperation{
 				Name:   deprecatedRBACv2Metric,
@@ -729,7 +820,7 @@ var _ = Describe("User-authz hooks :: alert_deprecated_rbacv2_bindings ::", func
 
 		It("Flags it as aliased by the module, not by the platform, with the new name", func() {
 			Expect(f).To(ExecuteSuccessfully())
-			m := f.MetricsCollector.CollectedMetrics()
+			m := deprecatedOperations(f)
 			Expect(m).To(HaveLen(3))
 			Expect(m[1:]).To(ContainElement(operation.MetricOperation{
 				Name:   deprecatedRBACv2Metric,
@@ -763,7 +854,7 @@ var _ = Describe("User-authz hooks :: alert_deprecated_rbacv2_bindings ::", func
 
 		It("Leaves it alone: the role is the module's, and no release of the platform removes it", func() {
 			Expect(f).To(ExecuteSuccessfully())
-			m := f.MetricsCollector.CollectedMetrics()
+			m := deprecatedOperations(f)
 			Expect(m).To(HaveLen(1))
 			Expect(m[0].Action).To(BeEquivalentTo(operation.ActionExpireMetrics))
 			value, exists := requirements.GetValue(DeprecatedRBACv2BindingsValueKey)
@@ -780,7 +871,7 @@ var _ = Describe("User-authz hooks :: alert_deprecated_rbacv2_bindings ::", func
 
 		It("Flags neither instead of an alert with no new name: both roles exist and grant access", func() {
 			Expect(f).To(ExecuteSuccessfully())
-			m := f.MetricsCollector.CollectedMetrics()
+			m := deprecatedOperations(f)
 			Expect(m).To(HaveLen(1))
 			Expect(m[0].Action).To(BeEquivalentTo(operation.ActionExpireMetrics))
 		})
@@ -794,7 +885,7 @@ var _ = Describe("User-authz hooks :: alert_deprecated_rbacv2_bindings ::", func
 
 		It("Flags the binding to the alias of the platform only: the roles of the modules keep working", func() {
 			Expect(f).To(ExecuteSuccessfully())
-			m := f.MetricsCollector.CollectedMetrics()
+			m := deprecatedOperations(f)
 			Expect(m).To(HaveLen(2))
 			Expect(m[1].Labels).To(HaveKeyWithValue("binding_name", "legacy-observability"))
 			Expect(m[1].Labels).To(HaveKeyWithValue("aliased", "true"))
@@ -815,7 +906,7 @@ var _ = Describe("User-authz hooks :: alert_deprecated_rbacv2_bindings ::", func
 
 		It("Flags each as not aliased: the binding grants nothing", func() {
 			Expect(f).To(ExecuteSuccessfully())
-			m := f.MetricsCollector.CollectedMetrics()
+			m := deprecatedOperations(f)
 			Expect(m).To(HaveLen(5))
 			for _, metric := range m[1:] {
 				Expect(metric.Labels).To(HaveKeyWithValue("aliased", "false"), metric.Labels["binding_name"])
@@ -864,7 +955,7 @@ var _ = Describe("User-authz hooks :: module binding ownership", func() {
 	setMetrics := func() map[string]operation.MetricOperation {
 		Expect(f).To(ExecuteSuccessfully())
 		result := map[string]operation.MetricOperation{}
-		for _, metric := range f.MetricsCollector.CollectedMetrics() {
+		for _, metric := range deprecatedOperations(f) {
 			Expect(metric.Group).To(Equal(deprecatedRBACv2Metric))
 			if metric.Action != operation.ActionGaugeSet {
 				continue

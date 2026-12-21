@@ -188,15 +188,15 @@ func filterLegacyNameClusterRole(obj *unstructured.Unstructured) (go_hook.Filter
 	}, nil
 }
 
-// deprecatedBinding is the minimal projection of a binding that still references a deprecated role.
-// The FilterFunc returns nil for every other binding, so the snapshot only holds the offenders — the
-// hook never keeps the full set of cluster bindings in memory.
+// Reuse these binding watches for the service account alert. For an unrelated
+// role, only a direct reference to the default account needs a snapshot entry.
 type deprecatedBinding struct {
-	BindingKind string `json:"binding_kind"`
-	BindingName string `json:"binding_name"`
-	Namespace   string `json:"namespace"`
-	RoleName    string `json:"role_name"`
-	Module      string `json:"module,omitempty"`
+	BindsDefault bool   `json:"binds_default,omitempty"`
+	BindingKind  string `json:"binding_kind"`
+	BindingName  string `json:"binding_name"`
+	Namespace    string `json:"namespace"`
+	RoleName     string `json:"role_name"`
+	Module       string `json:"module,omitempty"`
 }
 
 func deprecatedRoleName(name string) bool {
@@ -260,14 +260,19 @@ func filterDeprecatedClusterRoleBinding(obj *unstructured.Unstructured) (go_hook
 	if err := sdk.FromUnstructured(obj, binding); err != nil {
 		return nil, err
 	}
+	bindsDefault := bindsDefaultServiceAccount(binding.Subjects, "")
 	if binding.RoleRef.Kind != "ClusterRole" || !watchedRoleName(binding.RoleRef.Name) {
+		if bindsDefault {
+			return &deprecatedBinding{BindsDefault: true}, nil
+		}
 		return nil, nil
 	}
 	return &deprecatedBinding{
-		BindingKind: "ClusterRoleBinding",
-		BindingName: binding.Name,
-		RoleName:    binding.RoleRef.Name,
-		Module:      bindingModule(binding.ObjectMeta),
+		BindsDefault: bindsDefault,
+		BindingKind:  "ClusterRoleBinding",
+		BindingName:  binding.Name,
+		RoleName:     binding.RoleRef.Name,
+		Module:       bindingModule(binding.ObjectMeta),
 	}, nil
 }
 
@@ -284,15 +289,20 @@ func filterDeprecatedRoleBinding(obj *unstructured.Unstructured) (go_hook.Filter
 	if err := sdk.FromUnstructured(obj, binding); err != nil {
 		return nil, err
 	}
+	bindsDefault := bindsDefaultServiceAccount(binding.Subjects, binding.Namespace)
 	if binding.RoleRef.Kind != "ClusterRole" || !watchedRoleName(binding.RoleRef.Name) || isProjectedRoleBinding(binding) {
+		if bindsDefault {
+			return &deprecatedBinding{BindsDefault: true}, nil
+		}
 		return nil, nil
 	}
 	return &deprecatedBinding{
-		BindingKind: "RoleBinding",
-		BindingName: binding.Name,
-		Namespace:   binding.Namespace,
-		RoleName:    binding.RoleRef.Name,
-		Module:      bindingModule(binding.ObjectMeta),
+		BindsDefault: bindsDefault,
+		BindingKind:  "RoleBinding",
+		BindingName:  binding.Name,
+		Namespace:    binding.Namespace,
+		RoleName:     binding.RoleRef.Name,
+		Module:       bindingModule(binding.ObjectMeta),
 	}, nil
 }
 
@@ -363,12 +373,14 @@ func handleDeprecatedRBACv2Bindings(_ context.Context, input *go_hook.HookInput)
 	}
 
 	described := make([]string, 0)
+	var defaultBound bool
 
 	for _, snapshotName := range []string{"deprecated_clusterrolebindings", "deprecated_rolebindings"} {
 		for binding, err := range sdkobjectpatch.SnapshotIter[deprecatedBinding](input.Snapshots.Get(snapshotName)) {
 			if err != nil {
 				return fmt.Errorf("failed to iterate over '%s' snapshot: %w", snapshotName, err)
 			}
+			defaultBound = defaultBound || binding.BindsDefault
 			aliased := aliasedLabel(binding.RoleName, replacedBy, legacyRoles)
 			if aliased == "" {
 				continue
@@ -395,6 +407,7 @@ func handleDeprecatedRBACv2Bindings(_ context.Context, input *go_hook.HookInput)
 		}
 	}
 
+	setServiceAccountSignal(input, "default_binding", defaultBound)
 	slices.Sort(described)
 	requirements.SaveValue(DeprecatedRBACv2BindingsValueKey, described)
 
