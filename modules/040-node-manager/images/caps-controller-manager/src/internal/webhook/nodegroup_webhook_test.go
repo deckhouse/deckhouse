@@ -29,6 +29,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
+
+	capslabels "caps-controller-manager/internal/labels"
 )
 
 func testScheme() *runtime.Scheme {
@@ -46,7 +48,7 @@ func staticMachineForNG(name, ngName string) *unstructured.Unstructured {
 	u.SetGroupVersionKind(schema.GroupVersionKind{Group: "infrastructure.cluster.x-k8s.io", Version: "v1alpha1", Kind: "StaticMachine"})
 	u.SetName(name)
 	u.SetNamespace(MachineNamespace)
-	u.SetLabels(map[string]string{NodeGroupLabel: ngName})
+	u.SetLabels(map[string]string{capslabels.MachineNodeGroup: ngName})
 	return u
 }
 

@@ -180,9 +180,28 @@ Deckhouse автоматически разворачивает узлы кла�
 
 - **Вручную с последующей передачей узла под автоматическое управление** [Cluster API Provider Static](#cluster-api-provider-static).
 
-  > Функциональность доступна начиная с версии Deckhouse 1.63.
+  Чтобы передать существующий узел кластера под управление CAPS, подготовьте для него ресурсы [StaticInstance](cr.html#staticinstance) и [SSHCredentials](cr.html#sshcredentials).
 
-  Для передачи существующего узла кластера под управление CAPS необходимо подготовить для этого узла ресурсы [StaticInstance](cr.html#staticinstance) и [SSHCredentials](cr.html#sshcredentials), как при автоматическом управлении в пункте выше, однако ресурс [StaticInstance](cr.html#staticinstance) должен дополнительно быть помечен аннотацией `static.node.deckhouse.io/skip-bootstrap-phase: ""`.
+  Для однократной передачи добавьте к StaticInstance аннотацию `static.node.deckhouse.io/skip-bootstrap-phase: ""`.
+  Эта аннотация доступна с версии Deckhouse Platform 1.63.
+  Установить её можно только в фазе `Pending`. После передачи узла CAPS удаляет аннотацию.
+  Если инструмент декларативного управления добавит её повторно после выхода из `Pending`, CAPS отклонит обновление.
+
+  Для декларативного управления добавьте к StaticInstance аннотацию `static.node.deckhouse.io/adopt-if-node-exists: ""`.
+  Её можно установить в любой фазе и постоянно хранить в манифесте, поскольку CAPS её не удаляет.
+  Если в кластере есть Node с адресом, указанным в `spec.address` StaticInstance, CAPS передаёт узел под управление без повторного бутстрапа.
+  Если такого узла нет, CAPS выполняет бутстрап.
+
+  При использовании `static.node.deckhouse.io/adopt-if-node-exists` CAPS передаёт существующий узел под управление при выполнении всех условий:
+
+  - Node не удаляется;
+  - Node находится в состоянии `Ready`;
+  - значение `spec.providerID` у Node начинается с `static://`;
+  - лейбл `node.deckhouse.io/group` у Node соответствует имени NodeGroup, для которой выбран StaticInstance.
+
+  Если Node удаляется, CAPS ждёт его удаления из кластера. Если Node ещё не готов, CAPS ждёт перехода в состояние `Ready`.
+  Если `spec.providerID` или группа узлов не соответствуют условиям, CAPS не передаёт узел под управление и сообщает причину в `status.conditions` ресурса StaticMachine и событиях StaticInstance.
+  CAPS автоматически повторяет проверку и не запускает бутстрап, пока в кластере есть узел с указанным адресом.
 
 ### Cluster API Provider Static
 

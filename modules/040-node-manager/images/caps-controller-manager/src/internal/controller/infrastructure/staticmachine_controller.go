@@ -49,6 +49,30 @@ import (
 	"caps-controller-manager/internal/pool"
 )
 
+// adoptionStartedAnnotation stores the RFC3339 timestamp of the moment the StaticMachine first
+// started resolving adoption for its StaticInstance. It anchors the adoption timeout: waiting
+// for an external factor (an unready Node, a Node being deleted) must not consume a budget
+// counted from machine creation, otherwise a Node that becomes adoptable after a long wait
+// would fail adoption immediately.
+const adoptionStartedAnnotation = "staticmachines.infrastructure.cluster.x-k8s.io/adoption-started-at"
+
+// adoptionDeadline returns the moment adoption must finish by, anchored to the first adoption
+// attempt: the first call records the start, later calls count the remaining budget from it.
+func adoptionDeadline(staticMachine *infrav1.StaticMachine) time.Time {
+	if started := staticMachine.Annotations[adoptionStartedAnnotation]; started != "" {
+		if t, err := time.Parse(time.RFC3339, started); err == nil {
+			return t.Add(DefaultStaticInstanceAdoptTimeout)
+		}
+	}
+
+	if staticMachine.Annotations == nil {
+		staticMachine.Annotations = make(map[string]string)
+	}
+	staticMachine.Annotations[adoptionStartedAnnotation] = metav1.Now().Format(time.RFC3339)
+
+	return time.Now().Add(DefaultStaticInstanceAdoptTimeout)
+}
+
 const (
 	DefaultStaticInstanceBootstrapTimeout = 20 * time.Minute
 	DefaultStaticInstanceCleanupTimeout   = 10 * time.Minute
@@ -77,7 +101,7 @@ type StaticMachineReconciler struct {
 // +kubebuilder:rbac:groups=cluster.x-k8s.io,resources=machines,verbs=get;list;watch;update;patch;delete
 // +kubebuilder:rbac:groups=cluster.x-k8s.io,resources=machines/status,verbs=get;update;patch
 
-// +kubebuilder:rbac:groups=core,resources=nodes,verbs=get;list;watch
+// +kubebuilder:rbac:groups=core,resources=nodes,verbs=get;list;watch;patch
 // +kubebuilder:rbac:groups=core,resources=secrets,verbs=get;list;watch
 
 // +kubebuilder:rbac:groups=deckhouse.io,resources=nodegroups,verbs=get;list;watch
@@ -316,9 +340,23 @@ func (r *StaticMachineReconciler) reconcileNormal(
 	r.Recorder.SendNormalEvent(newStaticInstance, staticMachine.Labels["node-group"], "StaticInstanceAttachSucceeded", fmt.Sprintf("Attached to StaticMachine %s", staticMachine.Name))
 	r.Recorder.SendNormalEvent(staticMachine, staticMachine.Labels["node-group"], "StaticInstanceAttachSucceeded", fmt.Sprintf("Attached StaticInstance %s", newStaticInstance.Name))
 
-	_, shouldSkipBootstrap := newStaticInstance.Annotations[deckhousev1.SkipBootstrapPhaseAnnotation]
-	if shouldSkipBootstrap {
+	decision, err := newStaticInstance.ResolveAdoption(ctx, r.Client, staticMachine.Labels["node-group"])
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("failed to resolve StaticInstance adoption: %w", err)
+	}
+	// The adoption budget applies on this path too: an instance whose Node stays NotReady is
+	// never reserved (postponeAdoption leaves it pending without machineRef), so every reconcile
+	// re-enters this attach path instead of reconcileStaticInstancePhase, and the deadline must
+	// still fail the machine here rather than let the postpone loop run forever.
+	if err := r.failExpiredAdoption(staticMachine, newStaticInstance, decision); err != nil {
+		return ctrl.Result{}, err
+	}
+
+	switch decision.Action {
+	case deckhousev1.AdoptActionAdopt:
 		return r.HostClient.AdoptStaticInstance(ctx, newStaticInstance, staticMachine, machine)
+	case deckhousev1.AdoptActionWait, deckhousev1.AdoptActionReject:
+		return r.postponeAdoption(ctx, staticMachine, newStaticInstance, decision), nil
 	}
 
 	return r.HostClient.Bootstrap(ctx, newStaticInstance, staticMachine, machine)
@@ -405,10 +443,21 @@ func (r *StaticMachineReconciler) reconcileStaticInstancePhase(ctx context.Conte
 
 	switch staticInstance.GetPhase() {
 	case deckhousev1.StaticInstanceStatusCurrentStatusPhasePending:
-		_, shouldSkipBootstrap := staticInstance.Annotations[deckhousev1.SkipBootstrapPhaseAnnotation]
-		if !shouldSkipBootstrap {
-			logger.Info("SkipBootstrapPhaseAnnotation found, won't reconcile")
+		decision, err := staticInstance.ResolveAdoption(ctx, r.Client, staticMachine.Labels["node-group"])
+		if err != nil {
+			return ctrl.Result{}, fmt.Errorf("failed to resolve StaticInstance adoption: %w", err)
+		}
+
+		if err := r.failExpiredAdoption(staticMachine, staticInstance, decision); err != nil {
+			return ctrl.Result{}, err
+		}
+
+		switch decision.Action {
+		case deckhousev1.AdoptActionBootstrap:
+			logger.Info("StaticInstance does not request adoption, won't reconcile")
 			return ctrl.Result{}, nil
+		case deckhousev1.AdoptActionWait, deckhousev1.AdoptActionReject:
+			return r.postponeAdoption(ctx, staticMachine, staticInstance, decision), nil
 		}
 
 		logger.Info("StaticInstance is adopting")
@@ -418,13 +467,6 @@ func (r *StaticMachineReconciler) reconcileStaticInstancePhase(ctx context.Conte
 		staticMachine.Status.Ready = false
 		staticMachine.Status.Initialization.Provisioned = ptr.To(false)
 
-		estimated := DefaultStaticInstanceAdoptTimeout - time.Since(staticMachine.CreationTimestamp.Time)
-		if estimated < (10 * time.Second) {
-			staticMachine.Status.FailureReason = ptr.To("UpdateError")
-			staticMachine.Status.FailureMessage = ptr.To(ErrStaticMachineAdoptTimedOut.Error())
-			r.Recorder.SendWarningEvent(staticInstance, staticMachine.Labels["node-group"], "StaticInstanceAdoptTimeoutReached", "Timed out waiting for StaticInstance to adopt")
-			return ctrl.Result{}, ErrStaticMachineAdoptTimedOut
-		}
 		return r.HostClient.AdoptStaticInstance(ctx, staticInstance, staticMachine, machine)
 	case deckhousev1.StaticInstanceStatusCurrentStatusPhaseBootstrapping:
 		logger.Info("StaticInstance is bootstrapping")
@@ -476,6 +518,66 @@ func (r *StaticMachineReconciler) setStaticMachineReadyCondition(staticMachine *
 		Message:            message,
 		LastTransitionTime: metav1.Now(),
 	})
+}
+
+// failExpiredAdoption fails the StaticMachine once the adoption budget, anchored to the first
+// adoption attempt (adoptionStartedAnnotation), runs out. It is called on both paths that can
+// postpone adoption: the instance may or may not be reserved (machineRef set) at that point,
+// and the check must not depend on reaching reconcileStaticInstancePhase.
+func (r *StaticMachineReconciler) failExpiredAdoption(
+	staticMachine *infrav1.StaticMachine,
+	staticInstance *deckhousev1.StaticInstance,
+	decision deckhousev1.AdoptDecision,
+) error {
+	if decision.Action == deckhousev1.AdoptActionBootstrap {
+		return nil
+	}
+
+	if time.Until(adoptionDeadline(staticMachine)) >= (10 * time.Second) {
+		return nil
+	}
+
+	staticMachine.Status.FailureReason = ptr.To("UpdateError")
+	staticMachine.Status.FailureMessage = ptr.To(ErrStaticMachineAdoptTimedOut.Error())
+	r.Recorder.SendWarningEvent(staticInstance, staticMachine.Labels["node-group"], "StaticInstanceAdoptTimeoutReached", "Timed out waiting for StaticInstance to adopt")
+
+	return ErrStaticMachineAdoptTimedOut
+}
+
+// postponeAdoption records why the Node behind a StaticInstance cannot be adopted yet and
+// asks for another attempt later.
+//
+// A rejected adoption is retried as well instead of failing the StaticMachine outright: the
+// mismatch is resolved on the Node side, and until it is, CAPS must neither adopt the Node
+// nor bootstrap over it. The time spent here still counts: the budget starts with the first
+// adoption attempt (adoptionStartedAnnotation) and an adoption that never becomes possible
+// fails once it runs out.
+func (r *StaticMachineReconciler) postponeAdoption(
+	ctx context.Context,
+	staticMachine *infrav1.StaticMachine,
+	staticInstance *deckhousev1.StaticInstance,
+	decision deckhousev1.AdoptDecision,
+) ctrl.Result {
+	ctrl.LoggerFrom(ctx).Info("Postponing adoption", "reason", decision.Reason, "message", decision.Message)
+
+	adoptionDeadline(staticMachine) // anchor the timeout to the first adoption attempt
+
+	staticMachine.Status.Ready = false
+	staticMachine.Status.Initialization.Provisioned = ptr.To(false)
+
+	conditions.Set(staticMachine, metav1.Condition{
+		Type:               infrav1.StaticMachineStaticInstanceReadyCondition,
+		Reason:             decision.Reason,
+		Status:             metav1.ConditionFalse,
+		Message:            decision.Message,
+		LastTransitionTime: metav1.Now(),
+	})
+
+	if decision.Action == deckhousev1.AdoptActionReject {
+		r.Recorder.SendWarningEvent(staticInstance, staticMachine.Labels["node-group"], "StaticInstanceAdoptRejected", decision.Message)
+	}
+
+	return ctrl.Result{RequeueAfter: RequeueForStaticInstancePending}
 }
 
 // SetupWithManager sets up the controller with the Manager.

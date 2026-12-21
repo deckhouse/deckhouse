@@ -31,7 +31,6 @@ import (
 	"github.com/pkg/errors"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/types"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/cluster-api/util/conditions"
@@ -492,35 +491,47 @@ func (c *Client) setStaticInstancePhaseToRunning(ctx context.Context, staticInst
 }
 
 // getNodeByProviderID returns the Node with the provider id from the StaticMachine's spec.
+//
+// The lookup goes through the uncached API reader, not the manager cache: right before this
+// call AdoptStaticInstance patches the node.deckhouse.io/provider-id annotation, and the cache
+// is not guaranteed to have seen that patch yet (watch latency), which used to fail the lookup
+// and stall the adoption. The spec.providerID -> annotation substitution mirrors the Node field
+// indexer in StaticMachineReconciler.SetupWithManager: a static Node reports the generic
+// static:// provider id and carries the CAPS provider id in the annotation.
 func (c *Client) getNodeByProviderID(ctx context.Context, staticMachine *infrav1.StaticMachine) (*corev1.Node, error) {
 	nodes := &corev1.NodeList{}
-	nodeSelector := fields.OneTermEqualSelector("spec.providerID", string(staticMachine.Spec.ProviderID))
 
-	if err := c.client.List(
-		ctx,
-		nodes,
-		client.MatchingFieldsSelector{Selector: nodeSelector},
-	); err != nil {
-		return nil, fmt.Errorf("failed to find Node by provider id '%s': %w", staticMachine.Spec.ProviderID, err)
+	if err := c.apiReader.List(ctx, nodes); err != nil {
+		return nil, fmt.Errorf("failed to list Nodes: %w", err)
 	}
 
-	if len(nodes.Items) == 0 {
+	var matched *corev1.Node
+	for i := range nodes.Items {
+		node := &nodes.Items[i]
+		providerID := node.Spec.ProviderID
+		if providerID == "static://" {
+			providerID = node.Annotations[nodeProviderIDAnnotation]
+		}
+		if providerID != string(staticMachine.Spec.ProviderID) {
+			continue
+		}
+		if matched != nil {
+			return nil, fmt.Errorf("%w: provider id '%s'", errMultipleNodes, staticMachine.Spec.ProviderID)
+		}
+		matched = node
+	}
+
+	if matched == nil {
 		return nil, fmt.Errorf("%w: provider id '%s'", errNodeNotFound, staticMachine.Spec.ProviderID)
 	}
 
-	if len(nodes.Items) > 1 {
-		return nil, fmt.Errorf("%w: provider id '%s'", errMultipleNodes, staticMachine.Spec.ProviderID)
-	}
-
-	node := &nodes.Items[0]
-
-	for _, condition := range node.Status.Conditions {
+	for _, condition := range matched.Status.Conditions {
 		if condition.Type == corev1.NodeReady && condition.Status == corev1.ConditionTrue {
-			return node, nil
+			return matched, nil
 		}
 	}
 
-	return nil, fmt.Errorf("%w: '%s'", errNodeNotReady, node.Name)
+	return nil, fmt.Errorf("%w: '%s'", errNodeNotReady, matched.Name)
 }
 
 // getBootstrapScript returns the bootstrap data from the secret in the Machine's bootstrap.dataSecretName.

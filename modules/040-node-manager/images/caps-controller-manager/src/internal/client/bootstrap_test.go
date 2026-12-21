@@ -17,15 +17,20 @@ limitations under the License.
 package client
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/cluster-api/util/conditions"
+	k8sClient "sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	deckhousev1 "caps-controller-manager/api/deckhouse.io/v1alpha2"
 	infrav1 "caps-controller-manager/api/infrastructure/v1alpha1"
@@ -196,8 +201,79 @@ func TestRepeatedFailedAttemptProducesNoStatusDiff(t *testing.T) {
 
 // Only a successful check may reset the backoff. If Forget is called on every attempt, the
 // delay stays at the base value and the rate limiter never limits anything.
+func TestSetAdoptedNodeProviderID(t *testing.T) {
+	scheme := runtime.NewScheme()
+	require.NoError(t, corev1.AddToScheme(scheme))
+
+	node := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{Name: "static-node"},
+		Spec:       corev1.NodeSpec{ProviderID: "static://"},
+		Status: corev1.NodeStatus{Addresses: []corev1.NodeAddress{{
+			Type:    corev1.NodeInternalIP,
+			Address: "10.12.6.130",
+		}}},
+	}
+	fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(node).Build()
+	c := &Client{client: fakeClient}
+
+	require.NoError(t, c.setAdoptedNodeProviderID(context.Background(), "10.12.6.130", "static:///provider-id"))
+
+	updated := &corev1.Node{}
+	require.NoError(t, fakeClient.Get(context.Background(), k8sClient.ObjectKey{Name: "static-node"}, updated))
+	require.Equal(t, "static://", updated.Spec.ProviderID)
+	require.Equal(t, "static:///provider-id", updated.Annotations[nodeProviderIDAnnotation])
+}
+
+// getNodeByProviderID must see the provider-id annotation set moments earlier in the same
+// reconcile: the uncached reader reflects the patch immediately, while the manager cache may
+// lag behind (watch latency). The substitution static:// -> annotation mirrors the field
+// indexer used by the staticmachine controller.
+func TestGetNodeByProviderIDReadsFreshlyPatchedAnnotation(t *testing.T) {
+	scheme := runtime.NewScheme()
+	require.NoError(t, corev1.AddToScheme(scheme))
+
+	node := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "static-node",
+			Annotations: map[string]string{
+				nodeProviderIDAnnotation: "static:///provider-id",
+			},
+		},
+		Spec: corev1.NodeSpec{ProviderID: "static://"},
+		Status: corev1.NodeStatus{
+			Conditions: []corev1.NodeCondition{{
+				Type:   corev1.NodeReady,
+				Status: corev1.ConditionTrue,
+			}},
+		},
+	}
+	// The API reader sees the Node as it is in etcd: the annotation patch written moments
+	// earlier in the same reconcile is already there.
+	freshReader := fake.NewClientBuilder().WithScheme(scheme).WithObjects(node.DeepCopy()).Build()
+
+	// The manager cache lags behind the API (watch latency) and still serves the Node as it
+	// was before the patch. The lookup must not rely on the cache: the old field-selector
+	// lookup read exactly this stale view and failed the adoption.
+	staleNode := node.DeepCopy()
+	staleNode.Annotations = nil
+	staleClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(staleNode).Build()
+
+	c := &Client{client: staleClient, apiReader: freshReader}
+
+	machine := &infrav1.StaticMachine{}
+	machine.Spec.ProviderID = "static:///provider-id"
+
+	found, err := c.getNodeByProviderID(context.Background(), machine)
+	require.NoError(t, err)
+	require.Equal(t, "static-node", found.Name)
+
+	machine.Spec.ProviderID = "static:///absent"
+	_, err = c.getNodeByProviderID(context.Background(), machine)
+	require.ErrorContains(t, err, "not found")
+}
+
 func TestSSHCheckRateLimiterBacksOffUntilSuccess(t *testing.T) {
-	c := NewClient(nil, nil)
+	c := NewClient(nil, nil, nil)
 	defer c.taskManagerCancel()
 
 	const address = "192.168.0.1:22"

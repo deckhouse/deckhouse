@@ -120,7 +120,7 @@ func (c *Client) AdoptStaticInstance(ctx context.Context,
 		address:       staticInstance.Spec.Address,
 		credentials:   credentials.Spec,
 		sshLegacyMode: sshLegacyMode,
-		providerID:    machine.Spec.ProviderID,
+		providerID:    string(staticMachine.Spec.ProviderID),
 		machineName:   machine.Name,
 	}
 
@@ -139,11 +139,67 @@ func (c *Client) AdoptStaticInstance(ctx context.Context,
 	logger.Info("Adoption script executed successfully")
 	c.recorder.SendNormalEvent(staticInstance, staticMachine.Labels["node-group"], "AdoptionScriptSucceeded", "Adoption script executed successfully")
 
-	delete(staticInstance.Annotations, deckhousev1.SkipBootstrapPhaseAnnotation)
+	if err := c.setAdoptedNodeProviderID(ctx, staticInstance.Spec.Address, string(staticMachine.Spec.ProviderID)); err != nil {
+		return ctrl.Result{}, fmt.Errorf("failed to set adopted Node provider ID: %w", err)
+	}
 
+	// Drop the adoption annotation only after the phase is Running. The deferred patch helper
+	// persists the object even when this reconcile returns an error; deleting the annotation
+	// before the phase is confirmed used to persist a half-adopted StaticInstance that no
+	// later reconcile would pick up again (ResolveAdoption sees no annotation and stops).
 	if err := c.setStaticInstancePhaseToRunning(ctx, staticInstance, staticMachine); err != nil {
 		return ctrl.Result{}, fmt.Errorf("failed to set StaticInstance phase to Running: %w", err)
 	}
 
+	delete(staticInstance.Annotations, deckhousev1.SkipBootstrapPhaseAnnotation)
+
 	return ctrl.Result{}, nil
+}
+
+const nodeProviderIDAnnotation = "node.deckhouse.io/provider-id"
+
+// setAdoptedNodeProviderID associates an existing static Node with the provider ID
+// assigned to its StaticMachine. Static nodes initially receive the generic
+// provider ID static://, while CAPI identifies a managed node by the generated
+// static:///... value. Keep spec.providerID owned by node-controller and expose
+// the CAPS provider ID through the annotation understood by CAPI and CAPS.
+func (c *Client) setAdoptedNodeProviderID(ctx context.Context, address, providerID string) error {
+	nodes := &corev1.NodeList{}
+	if err := c.client.List(ctx, nodes); err != nil {
+		return fmt.Errorf("failed to list Nodes: %w", err)
+	}
+
+	var matched *corev1.Node
+	for i := range nodes.Items {
+		node := &nodes.Items[i]
+		for _, nodeAddress := range node.Status.Addresses {
+			if nodeAddress.Address != address {
+				continue
+			}
+			if matched != nil {
+				return fmt.Errorf("more than one Node has address %q", address)
+			}
+			matched = node
+			break
+		}
+	}
+
+	if matched == nil {
+		return fmt.Errorf("Node with address %q not found", address)
+	}
+
+	if matched.Annotations != nil && matched.Annotations[nodeProviderIDAnnotation] == providerID {
+		return nil
+	}
+
+	base := matched.DeepCopy()
+	if matched.Annotations == nil {
+		matched.Annotations = make(map[string]string)
+	}
+	matched.Annotations[nodeProviderIDAnnotation] = providerID
+
+	if err := c.client.Patch(ctx, matched, client.MergeFrom(base)); err != nil {
+		return fmt.Errorf("failed to patch Node %q: %w", matched.Name, err)
+	}
+	return nil
 }

@@ -36,12 +36,13 @@ type Client struct {
 	tcpCheckRateLimiter workqueue.TypedRateLimiter[string]
 	sshCheckRateLimiter workqueue.TypedRateLimiter[string]
 
-	client   k8sClient.Client
-	recorder *event.Recorder
+	client    k8sClient.Client
+	apiReader k8sClient.Reader
+	recorder  *event.Recorder
 }
 
 // NewClient creates a new Client.
-func NewClient(recorder *event.Recorder, client k8sClient.Client) *Client {
+func NewClient(recorder *event.Recorder, client k8sClient.Client, apiReader k8sClient.Reader) *Client {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Client{
 		taskManagerCtx:      ctx,
@@ -50,6 +51,7 @@ func NewClient(recorder *event.Recorder, client k8sClient.Client) *Client {
 		tcpCheckRateLimiter: workqueue.NewTypedItemExponentialFailureRateLimiter[string](250*time.Millisecond, time.Minute),
 		sshCheckRateLimiter: workqueue.NewTypedItemExponentialFailureRateLimiter[string](250*time.Millisecond, time.Minute),
 		client:              client,
+		apiReader:           apiReader,
 		recorder:            recorder,
 	}
 }

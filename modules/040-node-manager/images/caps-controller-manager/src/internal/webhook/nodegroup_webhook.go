@@ -39,17 +39,14 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
+
+	capslabels "caps-controller-manager/internal/labels"
 )
 
 const (
 	// MachineNamespace is the namespace where CAPS StaticMachines and the
 	// node-controller StaticInstance consumers live.
 	MachineNamespace = "d8-cloud-instance-manager"
-
-	// NodeGroupLabel pins a StaticMachine (and the Machine that owns it) to
-	// a particular NodeGroup — the same label node-controller sets when it
-	// renders the MachineDeployment.
-	NodeGroupLabel = "node-group"
 
 	nodeTypeStatic      = "Static"
 	nodeTypeCloudStatic = "CloudStatic"
@@ -223,7 +220,7 @@ func (v *NodeGroupValidator) staticInstancesNotMatching(ctx context.Context, ngN
 	nodegrouplog.Info("listing StaticMachines", "namespace", MachineNamespace, "nodeGroup", ngName)
 	if err := v.Reader.List(ctx, smList,
 		client.InNamespace(MachineNamespace),
-		client.MatchingLabels{NodeGroupLabel: ngName},
+		client.MatchingLabels{capslabels.MachineNodeGroup: ngName},
 	); err != nil {
 		return nil, fmt.Errorf("list StaticMachines: %w", err)
 	}

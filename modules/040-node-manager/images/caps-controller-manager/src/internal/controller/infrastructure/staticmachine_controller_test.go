@@ -75,6 +75,7 @@ func newTestReconciler(t *testing.T) *StaticMachineReconciler {
 	scheme := runtime.NewScheme()
 	require.NoError(t, infrav1.AddToScheme(scheme))
 	require.NoError(t, deckhousev1.AddToScheme(scheme))
+	require.NoError(t, corev1.AddToScheme(scheme))
 	fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&infrav1.StaticMachine{}).Build()
 
 	return &StaticMachineReconciler{
@@ -290,4 +291,133 @@ func patchHelperFor(t *testing.T, reconciler *StaticMachineReconciler, machine *
 	helper, err := patch.NewHelper(machine, reconciler.Client)
 	require.NoError(t, err)
 	return helper
+}
+
+// The adoption budget is anchored to the first adoption attempt, not to the machine's
+// creation: a Node that becomes adoptable after a long wait must still get a full timeout,
+// while a stale anchor keeps expiring the budget.
+func TestAdoptionDeadlineAnchoredToFirstAttempt(t *testing.T) {
+	machine := newStaticMachine("machine", "worker")
+	machine.CreationTimestamp = metav1.NewTime(time.Now().Add(-2 * time.Hour))
+
+	// First attempt: the anchor is recorded and the full budget is granted no matter how old
+	// the machine is.
+	deadline := adoptionDeadline(machine)
+	require.WithinDuration(t, time.Now().Add(DefaultStaticInstanceAdoptTimeout), deadline, time.Second)
+	require.NotEmpty(t, machine.Annotations[adoptionStartedAnnotation])
+
+	// Later attempts count from the recorded anchor, not from creation and not from now.
+	anchor, err := time.Parse(time.RFC3339, machine.Annotations[adoptionStartedAnnotation])
+	require.NoError(t, err)
+	require.WithinDuration(t, anchor.Add(DefaultStaticInstanceAdoptTimeout), adoptionDeadline(machine), time.Second)
+}
+
+// A corrupt anchor must not wedge adoption: the budget restarts instead of failing forever.
+func TestAdoptionDeadlineResetsOnCorruptAnchor(t *testing.T) {
+	machine := newStaticMachine("machine", "worker")
+	machine.Annotations = map[string]string{adoptionStartedAnnotation: "not-a-timestamp"}
+
+	deadline := adoptionDeadline(machine)
+
+	require.WithinDuration(t, time.Now().Add(DefaultStaticInstanceAdoptTimeout), deadline, time.Second)
+	require.NotEqual(t, "not-a-timestamp", machine.Annotations[adoptionStartedAnnotation])
+}
+
+// A Node that stays NotReady (AdoptActionWait) must not postpone forever: the budget
+// anchored to the first adoption attempt has to fail the StaticMachine once it runs
+// out. This is the regression test for the loop where the deadline was only checked on
+// Adopt, so a Wait decision requeued every RequeueForStaticInstancePending without ever
+// reaching the gate.
+func TestAdoptionTimeoutFailsMachineWhenWaitingForNode(t *testing.T) {
+	reconciler := newTestReconciler(t)
+
+	staticMachine := newStaticMachine("machine", "worker")
+	// The anchor was recorded DefaultStaticInstanceAdoptTimeout ago, so the budget is
+	// spent already.
+	staticMachine.Annotations = map[string]string{
+		adoptionStartedAnnotation: metav1.Now().Add(-DefaultStaticInstanceAdoptTimeout).Format(time.RFC3339),
+	}
+	staticInstance := newReservedStaticInstance(staticMachine, deckhousev1.StaticInstanceStatusCurrentStatusPhasePending, 0)
+	// Adoption is requested declaratively, so ResolveAdoption consults the cluster
+	// instead of returning AdoptActionBootstrap.
+	staticInstance.Annotations = map[string]string{
+		deckhousev1.AdoptIfNodeExistsAnnotation: "",
+	}
+
+	// A Node with the same address exists but is NotReady, so the decision is
+	// AdoptActionWait rather than Bootstrap.
+	notReadyNode := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{Name: "node"},
+		Spec:       corev1.NodeSpec{ProviderID: "static://192.0.2.1"},
+		Status: corev1.NodeStatus{
+			Addresses: []corev1.NodeAddress{{Type: corev1.NodeInternalIP, Address: "192.0.2.1"}},
+			Conditions: []corev1.NodeCondition{{
+				Type:               corev1.NodeReady,
+				Status:             corev1.ConditionFalse,
+				LastTransitionTime: metav1.Now(),
+			}},
+		},
+	}
+	require.NoError(t, reconciler.Client.Create(context.Background(), notReadyNode))
+
+	_, err := reconciler.reconcileStaticInstancePhase(context.Background(), &clusterv1.Machine{}, staticMachine, staticInstance)
+
+	require.ErrorIs(t, err, ErrStaticMachineAdoptTimedOut)
+	require.Equal(t, "UpdateError", ptr.Deref(staticMachine.Status.FailureReason, ""))
+	require.Contains(t, ptr.Deref(staticMachine.Status.FailureMessage, ""), ErrStaticMachineAdoptTimedOut.Error())
+}
+
+// postponeAdoption does not reserve the instance (machineRef stays nil), so a machine whose
+// Node is NotReady re-enters the first-attach path (pick + resolve + postpone) on every
+// reconcile instead of reconcileStaticInstancePhase. The budget check must live on that path
+// too, otherwise the postpone loop never expires. This mirrors the live-cluster finding where
+// adoption was postponed for hours past the deadline.
+func TestAdoptionTimeoutFailsMachineOnAttachPath(t *testing.T) {
+	reconciler := newTestReconciler(t)
+
+	staticMachine := newStaticMachine("machine", "worker")
+	staticMachine.Annotations = map[string]string{
+		adoptionStartedAnnotation: metav1.Now().Add(-DefaultStaticInstanceAdoptTimeout).Format(time.RFC3339),
+	}
+
+	// A pending, unreserved instance matching the machine's node-group selector.
+	staticInstance := &deckhousev1.StaticInstance{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:   "static-instance",
+			Labels: map[string]string{"node-group": "worker"},
+			Annotations: map[string]string{
+				deckhousev1.AdoptIfNodeExistsAnnotation: "",
+			},
+		},
+		Spec: deckhousev1.StaticInstanceSpec{Address: "192.0.2.1"},
+		Status: deckhousev1.StaticInstanceStatus{
+			CurrentStatus: &deckhousev1.StaticInstanceStatusCurrentStatus{
+				Phase:          deckhousev1.StaticInstanceStatusCurrentStatusPhasePending,
+				LastUpdateTime: metav1.Now(),
+			},
+		},
+	}
+	require.NoError(t, reconciler.Client.Create(context.Background(), staticInstance))
+
+	notReadyNode := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{Name: "node"},
+		Spec:       corev1.NodeSpec{ProviderID: "static://192.0.2.1"},
+		Status: corev1.NodeStatus{
+			Addresses: []corev1.NodeAddress{{Type: corev1.NodeInternalIP, Address: "192.0.2.1"}},
+			Conditions: []corev1.NodeCondition{{
+				Type:               corev1.NodeReady,
+				Status:             corev1.ConditionFalse,
+				LastTransitionTime: metav1.Now(),
+			}},
+		},
+	}
+	require.NoError(t, reconciler.Client.Create(context.Background(), notReadyNode))
+
+	err := reconciler.failExpiredAdoption(staticMachine, staticInstance, deckhousev1.AdoptDecision{
+		Action: deckhousev1.AdoptActionWait,
+		Reason: deckhousev1.AdoptReasonNodeIsNotReady,
+	})
+
+	require.ErrorIs(t, err, ErrStaticMachineAdoptTimedOut)
+	require.Equal(t, "UpdateError", ptr.Deref(staticMachine.Status.FailureReason, ""))
 }

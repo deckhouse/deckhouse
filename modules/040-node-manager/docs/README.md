@@ -179,9 +179,28 @@ Configuring/clearing up a node, joining it to a cluster, and disjoining it can b
 
 - **Manually with subsequent transfer of the Node under automatic control** of [Cluster API Provider Static](#cluster-api-provider-static).
 
-  > This feature is available starting with Deckhouse 1.63.
+  To adopt an existing cluster node into CAPS management, prepare [StaticInstance](cr.html#staticinstance) and [SSHCredentials](cr.html#sshcredentials) resources for it.
 
-  To transfer an existing cluster node under CAPS management, it is necessary to prepare the [StaticInstance](cr.html#staticinstance) and [SSHCredentials](cr.html#sshcredentials) resources for this node, as with automatic management in the point above, however the [StaticInstance](cr.html#staticinstance) resource must additionally be annotated as `static.node.deckhouse.io/skip-bootstrap-phase: ""`.
+  For a one-time adoption, annotate the StaticInstance with `static.node.deckhouse.io/skip-bootstrap-phase: ""`.
+  This annotation is available starting with Deckhouse Platform 1.63.
+  You can set it only in the `Pending` phase. CAPS removes the annotation after adopting the node.
+  If a declarative management tool adds it again after the instance leaves `Pending`, CAPS rejects the update.
+
+  For declarative management, annotate the StaticInstance with `static.node.deckhouse.io/adopt-if-node-exists: ""`.
+  You can set it in any phase and keep it in the manifest permanently because CAPS does not remove it.
+  If the cluster contains a Node with the address specified in the StaticInstance's `spec.address`, CAPS adopts the node without bootstrapping it again.
+  If no such node exists, CAPS bootstraps it.
+
+  With `static.node.deckhouse.io/adopt-if-node-exists`, CAPS adopts an existing node when all of the following conditions are met:
+
+  - The Node is not being deleted.
+  - The Node is `Ready`.
+  - The Node's `spec.providerID` starts with `static://`.
+  - The Node's `node.deckhouse.io/group` label matches the name of the NodeGroup for which the StaticInstance was selected.
+
+  If the Node is being deleted, CAPS waits for it to leave the cluster. If the Node is not ready yet, CAPS waits for it to become `Ready`.
+  If the `spec.providerID` or node group does not meet the conditions, CAPS does not adopt the node and reports the reason in the StaticMachine's `status.conditions` and StaticInstance events.
+  CAPS automatically repeats the check and does not bootstrap the node as long as it exists in the cluster with the specified address.
 
 ### Cluster API Provider Static
 
