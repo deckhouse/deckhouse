@@ -21,6 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/app"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/addonutils"
 	"github.com/deckhouse/deckhouse/go_lib/dependency"
 	"github.com/deckhouse/deckhouse/pkg/log"
 )
@@ -46,6 +47,9 @@ const (
 	packageNameDeckhouse = "deckhouse"
 )
 
+// PrepareGlobalCheckpoint converts legacy Global settings to effective values and their schema version.
+type PrepareGlobalCheckpoint func(version int, settings addonutils.Values) (addonutils.Values, int, error)
+
 // syncer creates the missing package versions once at start, while the
 // controllers still wait for the sync phase.
 type syncer struct {
@@ -58,6 +62,7 @@ type syncer struct {
 
 	embeddedModulesDir string
 	globalHooksDir     string
+	prepareGlobal      PrepareGlobalCheckpoint
 
 	// placed names the released modules syncModules placed this run, from their release or out of
 	// the image; syncModuleConfigs gives them their channel.
@@ -73,14 +78,14 @@ type syncer struct {
 // illegal object name, an unreadable module dir, broken or missing schema
 // files) is skipped with a warning; an API failure stops the sync. An embedded
 // module skipped here reconciles nowhere, since the Module reconciler resolves
-// the same version.
-func Sync(ctx context.Context, reader client.Reader, writer client.Client, dc dependency.Container, logger *log.Logger) error {
-	return newSyncer(reader, writer, dc, logger).sync(ctx)
+// the same version. Only Module V2 needs prepareGlobal.
+func Sync(ctx context.Context, reader client.Reader, writer client.Client, dc dependency.Container, prepareGlobal PrepareGlobalCheckpoint, logger *log.Logger) error {
+	return newSyncer(reader, writer, dc, prepareGlobal, logger).sync(ctx)
 }
 
 // newSyncer builds a syncer over the dirs the running process carries; the version every package
 // the image ships is named after comes from app.Version.
-func newSyncer(reader client.Reader, writer client.Client, dc dependency.Container, logger *log.Logger) *syncer {
+func newSyncer(reader client.Reader, writer client.Client, dc dependency.Container, prepareGlobal PrepareGlobalCheckpoint, logger *log.Logger) *syncer {
 	return &syncer{
 		reader: reader,
 		writer: writer,
@@ -88,6 +93,7 @@ func newSyncer(reader client.Reader, writer client.Client, dc dependency.Contain
 
 		embeddedModulesDir: app.EmbeddedModulesDir,
 		globalHooksDir:     app.GlobalHooksDir,
+		prepareGlobal:      prepareGlobal,
 
 		logger: logger.Named("syncer"),
 	}

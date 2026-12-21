@@ -169,6 +169,11 @@ func (e *Engine) DiskCleanup(ctx context.Context, apps, modules []disk.PreserveP
 // ErrPackagePreparation identifies failures for which a fresh package snapshot can be retried.
 var ErrPackagePreparation = core.ErrPackagePreparation
 
+// PrepareGlobalCheckpoint prepares the initial checkpoint only during ModuleConfig migration.
+func (e *Engine) PrepareGlobalCheckpoint(version int, settings addonutils.Values) (addonutils.Values, int, error) {
+	return e.global.PrepareGlobalCheckpoint(version, settings)
+}
+
 // StartGlobal starts Global with the persisted settings checkpoint.
 func (e *Engine) StartGlobal(settings Checkpoint) error {
 	cp, err := settings.decode()

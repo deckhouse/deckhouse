@@ -294,26 +294,36 @@ func (m *Module) imagesDigestsValues() addonutils.Values {
 // ValidateSettings converts settings to the latest schema version (if a converter
 // is available), then validates against OpenAPI schema.
 func (m *Module) ValidateSettings(_ context.Context, settingsVersion int, settings addonutils.Values) (settingscheck.Result, error) {
-	settings, err := m.convertSettings(settingsVersion, settings)
+	_, err := m.validatedSettings(settingsVersion, settings)
 	if err != nil {
 		return settingscheck.Result{Message: err.Error()}, nil
 	}
+	return settingscheck.Result{Valid: true}, nil
+}
 
-	if err = m.values.ValidateSettings(settings); err != nil {
-		return settingscheck.Result{Message: err.Error()}, nil
+// validatedSettings converts the input before checking it against the current schema.
+func (m *Module) validatedSettings(version int, settings addonutils.Values) (addonutils.Values, error) {
+	converted, err := m.convertSettings(version, settings)
+	if err != nil {
+		return nil, err
 	}
-
-	// apply defaults from config values spec
-	settings = m.values.ApplySettingsDefaults(settings)
-
-	// no need to call the settings check if nothing changed
-	if m.values.GetSettingsChecksum() == settings.Checksum() {
-		return settingscheck.Result{Valid: true}, nil
+	if err := m.values.ValidateSettings(converted); err != nil {
+		return nil, err
 	}
+	return converted, nil
+}
 
-	return settingscheck.Result{
-		Valid: true,
-	}, nil
+// PrepareGlobalCheckpoint returns effective legacy settings without mutating Global before boot.
+func (m *Module) PrepareGlobalCheckpoint(version int, settings addonutils.Values) (addonutils.Values, int, error) {
+	latest := max(1, m.LatestSettingsVersion())
+	if version > latest {
+		return nil, 0, fmt.Errorf("settings version %d is newer than the latest %d", version, latest)
+	}
+	converted, err := m.validatedSettings(version, settings)
+	if err != nil {
+		return nil, 0, err
+	}
+	return m.values.ApplySettingsDefaults(converted), latest, nil
 }
 
 // ApplySettings converts settings to the latest schema version (if a converter

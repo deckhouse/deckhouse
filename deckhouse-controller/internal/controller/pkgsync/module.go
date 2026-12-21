@@ -16,6 +16,7 @@ package pkgsync
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
@@ -621,9 +622,39 @@ func (s *syncer) syncModuleConfigs(ctx context.Context) error {
 			return fmt.Errorf("migrate the '%s' module config: %w", module.Name, err)
 		}
 
+		// The spec patch may already have succeeded on a previous boot. Keep a
+		// checkpoint written before the ModuleConfig controller marked the migration.
+		if module.Name == packageNameGlobal && len(module.Status.LastAppliedConfiguration.Raw) == 0 {
+			if err := s.seedGlobalCheckpoint(ctx, module); err != nil {
+				return fmt.Errorf("seed global checkpoint: %w", err)
+			}
+		}
+
 		s.logger.Debug("module config migrated into its module", slog.String("name", module.Name))
 	}
 
+	return nil
+}
+
+// seedGlobalCheckpoint makes the migrated settings available to enabled scripts before the first reconcile.
+// TODO: Remove this helper and the PrepareGlobalCheckpoint callback when the
+// ModuleConfig to Module V2 migration is removed. Normal reconciliation already saves the checkpoint.
+func (s *syncer) seedGlobalCheckpoint(ctx context.Context, module *v1beta1.Module) error {
+	settings, version, err := s.prepareGlobal(module.Spec.SettingsVersion, module.Spec.Settings.GetMap())
+	if err != nil {
+		return fmt.Errorf("prepare settings: %w", err)
+	}
+	raw, err := json.Marshal(settings)
+	if err != nil {
+		return fmt.Errorf("encode settings: %w", err)
+	}
+
+	patch := client.MergeFrom(module.DeepCopy())
+	module.Status.LastAppliedConfiguration.Raw = raw
+	module.Status.LastAppliedConfigurationVersion = version
+	if err := s.writer.Status().Patch(ctx, module, patch); err != nil {
+		return fmt.Errorf("patch status: %w", err)
+	}
 	return nil
 }
 

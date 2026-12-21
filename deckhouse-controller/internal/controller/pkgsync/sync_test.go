@@ -61,7 +61,7 @@ func newTestSyncerWithGlobal(t *testing.T, version, embeddedDir, globalDir strin
 		WithObjects(objects...).
 		Build()
 
-	syncer := newSyncer(cl, cl, dependency.NewMockedContainer(), log.NewNop())
+	syncer := newSyncer(cl, cl, dependency.NewMockedContainer(), nil, log.NewNop())
 	syncer.embeddedModulesDir, syncer.globalHooksDir = embeddedDir, globalDir
 
 	return syncer, cl

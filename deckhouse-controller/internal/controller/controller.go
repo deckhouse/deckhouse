@@ -376,7 +376,7 @@ func (c *Controller) Start(ctx context.Context) error {
 	// image ships the embedded modules; give each of them a package version
 	// object, and the user module sources their repositories, while the
 	// controllers still wait for the sync.
-	if err := pkgsync.Sync(ctx, c.ctrl.GetAPIReader(), c.ctrl.GetClient(), c.dc, c.logger); err != nil {
+	if err := pkgsync.Sync(ctx, c.ctrl.GetAPIReader(), c.ctrl.GetClient(), c.dc, c.engine.PrepareGlobalCheckpoint, c.logger); err != nil {
 		return fmt.Errorf("sync package objects: %w", err)
 	}
 
