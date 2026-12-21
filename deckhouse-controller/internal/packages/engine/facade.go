@@ -39,7 +39,6 @@ import (
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/registry"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/addonutils"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/releaseupdater"
-	"github.com/deckhouse/deckhouse/pkg/log"
 )
 
 // The facade: the API the controllers, the boot code and the status side call, in controller
@@ -172,7 +171,11 @@ var ErrPackagePreparation = core.ErrPackagePreparation
 
 // StartGlobal starts Global with the persisted settings checkpoint.
 func (e *Engine) StartGlobal(settings Checkpoint) error {
-	return e.core.StartGlobal(&core.BootGlobal{Module: e.global, Settings: e.checkpointSettings(schedule.GlobalNode, settings)})
+	cp, err := settings.decode()
+	if err != nil {
+		return fmt.Errorf("decode global checkpoint: %w", err)
+	}
+	return e.core.StartGlobal(&core.BootGlobal{Module: e.global, Settings: cp})
 }
 
 // BootPackages restores and starts the installed packages.
@@ -185,12 +188,17 @@ func (e *Engine) BootPackages(ctx context.Context, bootApps []BootApplication, b
 
 	for _, a := range bootApps {
 		namespace := namespaceOrDefault(a.Namespace)
+		name := apps.BuildName(namespace, a.Name)
+		settings, err := packageCheckpoint(name, a.CurrentVersion, a.Removing, a.LastApplied)
+		if err != nil {
+			return err
+		}
 
 		packages = append(packages, model.BootPackage{
-			Name:             apps.BuildName(namespace, a.Name),
+			Name:             name,
 			Kind:             model.KindApplication,
 			Version:          a.CurrentVersion,
-			Settings:         e.checkpointSettings(apps.BuildName(namespace, a.Name), a.LastApplied),
+			Settings:         settings,
 			Maintenance:      nelm.MaintenanceState(a.Maintenance),
 			ResourceRequests: a.ResourceRequests,
 			Source:           model.Source{Repository: a.Repository, Package: a.PackageName},
@@ -207,11 +215,15 @@ func (e *Engine) BootPackages(ctx context.Context, bootApps []BootApplication, b
 			version = app.EmbeddedPackageVersion()
 		}
 
+		settings, err := packageCheckpoint(m.Name, version, m.Removing, m.LastApplied)
+		if err != nil {
+			return err
+		}
 		packages = append(packages, model.BootPackage{
 			Name:        m.Name,
 			Kind:        model.KindModule,
 			Version:     version,
-			Settings:    e.checkpointSettings(m.Name, m.LastApplied),
+			Settings:    settings,
 			Maintenance: nelm.MaintenanceState(m.Maintenance),
 			Intent:      m.Enabled,
 			Source:      model.Source{Repository: m.Repository, Package: m.Name},
@@ -247,18 +259,26 @@ func (e *Engine) globalSyncCause() string {
 	return ""
 }
 
-// checkpointSettings decodes a checkpoint, leaving absent or unreadable settings for the first Apply.
-func (e *Engine) checkpointSettings(name string, cp Checkpoint) *model.Settings {
-	if len(cp.Raw) == 0 {
-		return nil
+// packageCheckpoint decodes settings only for revisions that will run.
+func packageCheckpoint(name, version string, removing bool, cp Checkpoint) (*model.Settings, error) {
+	if version == "" || removing {
+		return nil, nil
 	}
+	settings, err := cp.decode()
+	if err != nil {
+		return nil, fmt.Errorf("%w: decode checkpoint for %q: %w", ErrPackagePreparation, name, err)
+	}
+	return settings, nil
+}
 
-	values := make(addonutils.Values)
+// decode distinguishes absent settings from an unreadable checkpoint.
+func (cp Checkpoint) decode() (*model.Settings, error) {
+	if len(cp.Raw) == 0 {
+		return nil, nil
+	}
+	var values addonutils.Values
 	if err := json.Unmarshal(cp.Raw, &values); err != nil {
-		e.logger.Warn("ignore unreadable lastAppliedConfiguration, wait for the first apply",
-			slog.String("name", name), log.Err(err))
-
-		return nil
+		return nil, err
 	}
 
 	// JSON null decodes to a nil map: the package ran without user settings.
@@ -266,7 +286,7 @@ func (e *Engine) checkpointSettings(name string, cp Checkpoint) *model.Settings 
 		values = make(addonutils.Values)
 	}
 
-	return &model.Settings{Values: values, SchemaVersion: cp.SchemaVersion}
+	return &model.Settings{Values: values, SchemaVersion: cp.SchemaVersion}, nil
 }
 
 // Resume is core.Engine.Resume.

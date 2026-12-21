@@ -396,7 +396,7 @@ func (m *Module) getHookConfigValues() addonutils.Values {
 
 // ApplySettings converts settings to the latest schema version (if a converter
 // is available), then applies them to the values storage.
-func (m *Module) ApplySettings(settingsVersion int, settings addonutils.Values) error {
+func (m *Module) ApplySettings(_ context.Context, settingsVersion int, settings addonutils.Values) error {
 	settings, err := m.convertSettings(settingsVersion, settings)
 	if err != nil {
 		return err

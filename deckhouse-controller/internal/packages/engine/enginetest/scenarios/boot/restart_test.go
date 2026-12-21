@@ -65,13 +65,16 @@ func (s *restartSuite) TestF1RestartInSteadyState() {
 		s.False(et.False(h.Current.Installed, ""), "Installed flapped to False after a restart: %s", et.Dump(h))
 	}
 
-	// The Apply carries the checkpoint's own configuration, so it is not accepted again; readiness
-	// latches once it arrived.
+	// The omitted spec version must match the v1 checkpoint without another validation.
+	s.Equal(1, bp.Settings.SchemaVersion)
+	s.Zero(m.Configuration.Settings.SchemaVersion)
 	mark := k2.Mark()
 	k2.ApplyModule(m, true)
 	k2.Wait("ready", k2.Engine.Ready)
 	s.False(k2.WaitFor(quiet, func() bool { return k2.Count(mark, "upgraded:m@v1.0.0") > 0 }),
 		"the first Apply with the restored settings reran the module")
+	s.Zero(k2.Count(mark, "validate:m@v1.0.0"))
+	s.Zero(k2.Count(mark, "apply-settings:m@v1.0.0"))
 }
 
 // F2: a restart during the preparation of v2 keeps v1 (status and image) and prepares v2 again.

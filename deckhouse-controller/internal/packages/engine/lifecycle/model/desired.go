@@ -168,17 +168,6 @@ type BootPackage struct {
 	Notified Notified
 }
 
-// Restored is a restored package as the package Reconciler starts it.
-type Restored struct {
-	// Revision is attached, loaded and its node added; the package Reconciler owns its image.
-	Revision Revision
-	// Configuration is nil when the settings checkpoint is absent: Current then waits for Apply.
-	Configuration *Configuration
-	// Removing starts the package Reconciler removing, before any run (BootPackage.Removing).
-	Removing bool
-	Notified Notified // Notified is BootPackage.Notified.
-}
-
 // AtVersion checks that the package can read the checkpoint. Legacy checkpoints
 // without a version are assumed to use the current schema.
 func (settings *Settings) AtVersion(latest int) (*Settings, error) {

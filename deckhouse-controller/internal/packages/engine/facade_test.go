@@ -27,6 +27,29 @@ import (
 	metricsstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
 )
 
+// TestCheckpointDecoding distinguishes missing, empty and unusable persisted settings.
+func TestCheckpointDecoding(t *testing.T) {
+	missing, err := (Checkpoint{}).decode()
+	require.NoError(t, err)
+	require.Nil(t, missing)
+	empty, err := (Checkpoint{Raw: []byte("null"), SchemaVersion: 2}).decode()
+	require.NoError(t, err)
+	require.NotNil(t, empty.Values)
+	require.Empty(t, empty.Values)
+	require.Equal(t, 2, empty.SchemaVersion)
+
+	invalid := Checkpoint{Raw: []byte("[]")}
+	err = new(Engine).StartGlobal(invalid)
+	require.ErrorContains(t, err, "decode global checkpoint")
+	require.NotErrorIs(t, err, ErrPackagePreparation)
+	_, err = packageCheckpoint("app", "v1", false, invalid)
+	require.ErrorIs(t, err, ErrPackagePreparation)
+	_, err = packageCheckpoint("app", "v1", true, invalid)
+	require.NoError(t, err)
+	_, err = packageCheckpoint("app", "", false, invalid)
+	require.NoError(t, err)
+}
+
 func TestValidatePackageSettingsBeforeRestore(t *testing.T) {
 	e := &Engine{core: new(core.Engine)}
 

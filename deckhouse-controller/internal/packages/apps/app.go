@@ -438,13 +438,13 @@ func (a *Application) GetValues() addonutils.Values {
 // is available) and applies them to application. Before persisting the user config
 // it resolves per-project grant defaults from AvailableClusterResource and stores
 // them for the grantDefaultsTransformer.
-func (a *Application) ApplySettings(settingsVersion int, settings addonutils.Values) error {
+func (a *Application) ApplySettings(ctx context.Context, settingsVersion int, settings addonutils.Values) error {
 	settings, err := a.convertSettings(settingsVersion, settings)
 	if err != nil {
 		return err
 	}
 
-	if err = a.resolveGrantDefaults(context.Background()); err != nil {
+	if err = a.resolveGrantDefaults(ctx); err != nil {
 		return err
 	}
 

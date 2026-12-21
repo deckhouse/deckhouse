@@ -70,11 +70,17 @@ func (a Accepted) Checkpoint(cr *model.CurrentReport) {
 
 // State is what was given to Accept and what is in force. Configurations are identified by their
 // checksum: most pushes repeat the content in a new value, and they must neither reconfigure the
-// object nor cancel a run. Only Accept writes it; one loop owns it.
+// object nor cancel a run. After restore only Accept writes it; one loop owns it.
 type State struct {
 	Pushed           string    // Pushed is the checksum last given to Accept, accepted or not.
 	AcceptedChecksum string    // AcceptedChecksum is the one whose accept succeeded last.
 	Accepted         *Accepted // Accepted is in force in the object; nil until the first accept.
+}
+
+// Restored records a checkpoint already applied to the package. An identical
+// configuration pushed by the controller needs no second accept.
+func Restored(key string, accepted *Accepted) State {
+	return State{Pushed: key, AcceptedChecksum: key, Accepted: accepted}
 }
 
 // InForce reports whether the configuration of checksum is the one the object holds and Configured

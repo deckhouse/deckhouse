@@ -45,13 +45,12 @@ import (
 // settings and Stop must be able to cancel a run in flight.
 type Global struct {
 	// Immutable after New.
-	module     Module
-	version    string
-	deps       Deps
-	clock      retry.Clock
-	reporter   *report.Reporter
-	logger     *log.Logger
-	checkpoint *model.Settings // checkpoint is pushed once by Start.
+	module   Module
+	version  string
+	deps     Deps
+	clock    retry.Clock
+	reporter *report.Reporter
+	logger   *log.Logger
 
 	// ctx is Global's own context, set by Start. The global hooks live under it, not under the
 	// sync operation's: they outlive the sync.
@@ -76,28 +75,42 @@ type Global struct {
 	operationState *operationState
 }
 
-// New returns a Global that is not running yet.
-func New(cfg Config, deps Deps) *Global {
+// New restores the Global checkpoint before any hooks or scheduler nodes start.
+func New(ctx context.Context, cfg Config, deps Deps) (*Global, error) {
 	logger := deps.Logger
 	if logger == nil {
 		logger = log.NewNop()
 	}
 
-	return &Global{
-		module:     cfg.Module,
-		version:    cfg.Version,
-		deps:       deps,
-		clock:      retry.OrWall(deps.Clock),
-		reporter:   report.New(cfg.Notify),
-		logger:     logger.With(slog.String("package", schedule.GlobalNode)),
-		checkpoint: cfg.Settings,
-		in:         inbox.New[input](),
-		done:       make(chan struct{}),
-		synced:     make(chan struct{}),
+	g := &Global{
+		module:   cfg.Module,
+		version:  cfg.Version,
+		deps:     deps,
+		clock:    retry.OrWall(deps.Clock),
+		reporter: report.New(cfg.Notify),
+		logger:   logger.With(slog.String("package", schedule.GlobalNode)),
+		in:       inbox.New[input](),
+		done:     make(chan struct{}),
+		synced:   make(chan struct{}),
 	}
+
+	cp, err := cfg.Settings.AtVersion(g.module.LatestSettingsVersion())
+	if err != nil {
+		return nil, err
+	}
+	if cp != nil {
+		key := configstate.Key(cp)
+		accepted, err := g.applySettings(ctx, cp)
+		if err != nil {
+			return nil, err
+		}
+		g.state.settings = configstate.Restored(key, accepted)
+	}
+
+	return g, nil
 }
 
-// Start reports its version, pushes the checkpoint settings, when there are any, and starts the
+// Start reports its version and any restored settings, then starts the
 // loop, whose first operation is the sync. parent is the engine's context, not Boot's. Non-blocking.
 func (g *Global) Start(parent context.Context) {
 	g.ctx, g.cancel = context.WithCancel(parent)
@@ -105,8 +118,8 @@ func (g *Global) Start(parent context.Context) {
 	// Global has no package Reconciler to activate it: it runs the image's version from the start.
 	g.reporter.SetActivated(g.version)
 
-	if cp := g.checkpoint; cp != nil {
-		g.Apply(*cp)
+	if g.state.settings.Accepted != nil {
+		g.reportAccepted()
 	}
 
 	go g.loop(g.ctx)

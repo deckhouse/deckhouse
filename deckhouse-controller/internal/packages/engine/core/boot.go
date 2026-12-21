@@ -74,24 +74,22 @@ var ErrPackagePreparation = errors.New("package preparation failed")
 
 // StartGlobal starts the global hooks while the package scheduler is paused.
 func (e *Engine) StartGlobal(bootGlobal *BootGlobal) error {
-	settings, err := bootGlobal.Settings.AtVersion(bootGlobal.Module.LatestSettingsVersion())
-	if err != nil {
-		return fmt.Errorf("restore global: %w", err)
-	}
-
 	// Global's facts and its node carry one version value.
 	version := bootGlobal.Module.GetVersion().Original()
+
+	g, err := global.New(e.ctx, global.Config{
+		Module:   bootGlobal.Module,
+		Version:  version,
+		Settings: bootGlobal.Settings,
+		Notify:   e.notifier(schedule.GlobalNode),
+	}, e.deps.Global)
+	if err != nil {
+		return fmt.Errorf("restore global checkpoint: %w", err)
+	}
 
 	if err := e.scheduler.AddNode(global.Node(bootGlobal.Module.GetVersion(), version)); err != nil {
 		return fmt.Errorf("add global node: %w", err)
 	}
-
-	g := global.New(global.Config{
-		Module:   bootGlobal.Module,
-		Version:  version,
-		Settings: settings,
-		Notify:   e.notifier(schedule.GlobalNode),
-	}, e.deps.Global)
 
 	e.mu.Lock()
 	e.global = g
@@ -229,11 +227,11 @@ func (e *Engine) Resume() {
 
 // restore's result is indexed like packages (nil: no Version); each goroutine writes only its own
 // index.
-func (e *Engine) restore(ctx context.Context, packages []model.BootPackage) ([]*model.Restored, error) {
+func (e *Engine) restore(ctx context.Context, packages []model.BootPackage) ([]*lifecycle.Restored, error) {
 	g, ctx := errgroup.WithContext(ctx)
 	g.SetLimit(defaultRestoreParallelism)
 
-	restored := make([]*model.Restored, len(packages))
+	restored := make([]*lifecycle.Restored, len(packages))
 
 	for i, pkg := range packages {
 		if pkg.Version == "" {
@@ -242,22 +240,12 @@ func (e *Engine) restore(ctx context.Context, packages []model.BootPackage) ([]*
 
 		// After a failure the remaining restores start on the cancelled ctx and return at once.
 		g.Go(func() error {
-			rev, err := lifecycle.Restore(ctx, e.deps.Reconciler, pkg)
+			result, err := lifecycle.Restore(ctx, e.deps.Reconciler, pkg)
 			if err != nil {
 				return fmt.Errorf("restore package %q: %w", pkg.Name, err)
 			}
 
-			cfg, err := checkpointConfiguration(pkg, rev.Package.LatestSettingsVersion())
-			if err != nil {
-				return fmt.Errorf("restore package %q: %w", pkg.Name, err)
-			}
-
-			restored[i] = &model.Restored{
-				Revision:      *rev,
-				Configuration: cfg,
-				Removing:      pkg.Removing,
-				Notified:      pkg.Notified,
-			}
+			restored[i] = result
 
 			return nil
 		})
@@ -268,22 +256,4 @@ func (e *Engine) restore(ctx context.Context, packages []model.BootPackage) ([]*
 	}
 
 	return restored, nil
-}
-
-// checkpointConfiguration builds the initial configuration from a usable settings checkpoint.
-func checkpointConfiguration(pkg model.BootPackage, latest int) (*model.Configuration, error) {
-	if pkg.Removing {
-		return nil, nil
-	}
-
-	settings, err := pkg.Settings.AtVersion(latest)
-	if err != nil || settings == nil {
-		return nil, err
-	}
-
-	return &model.Configuration{
-		Settings:         *settings,
-		Maintenance:      pkg.Maintenance,
-		ResourceRequests: pkg.ResourceRequests,
-	}, nil
 }

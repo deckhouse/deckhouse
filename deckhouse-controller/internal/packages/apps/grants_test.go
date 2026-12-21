@@ -85,6 +85,17 @@ func TestValidateGrants(t *testing.T) {
 	})
 }
 
+// TestCheckpointKeepsRevokedGrant restores an existing value while rejecting it in new settings.
+func TestCheckpointKeepsRevokedGrant(t *testing.T) {
+	app := newTestApp(t, stubResolver{catalog: grants.Catalog{Found: true, Default: "ssd", Available: []string{"ssd"}}})
+	settings := addonutils.Values{"storageClass": "hdd"}
+	require.NoError(t, app.ApplySettings(t.Context(), 0, settings))
+	require.Equal(t, "hdd", app.GetSettings()["storageClass"])
+
+	_, err := app.ValidateSettings(t.Context(), 0, settings)
+	require.ErrorContains(t, err, "not available")
+}
+
 func TestApplyGrantDefaults(t *testing.T) {
 	app := newTestApp(t, stubResolver{catalog: grants.Catalog{
 		Found:     true,
@@ -93,7 +104,7 @@ func TestApplyGrantDefaults(t *testing.T) {
 	}})
 
 	t.Run("injects default into empty field", func(t *testing.T) {
-		err := app.ApplySettings(0, addonutils.Values{})
+		err := app.ApplySettings(t.Context(), 0, addonutils.Values{})
 		require.NoError(t, err)
 
 		settings := app.GetSettings()
@@ -101,7 +112,7 @@ func TestApplyGrantDefaults(t *testing.T) {
 	})
 
 	t.Run("user value overrides default", func(t *testing.T) {
-		err := app.ApplySettings(0, addonutils.Values{"storageClass": "hdd"})
+		err := app.ApplySettings(t.Context(), 0, addonutils.Values{"storageClass": "hdd"})
 		require.NoError(t, err)
 
 		settings := app.GetSettings()
@@ -110,7 +121,7 @@ func TestApplyGrantDefaults(t *testing.T) {
 
 	t.Run("no default when feature inactive", func(t *testing.T) {
 		inactive := newTestApp(t, grants.NoopResolver{})
-		err := inactive.ApplySettings(0, addonutils.Values{})
+		err := inactive.ApplySettings(t.Context(), 0, addonutils.Values{})
 		require.NoError(t, err)
 
 		settings := inactive.GetSettings()
@@ -123,7 +134,7 @@ func TestApplyGrantDefaults(t *testing.T) {
 			Default:   "",
 			Available: []string{"ssd", "hdd"},
 		}})
-		err := noDefault.ApplySettings(0, addonutils.Values{})
+		err := noDefault.ApplySettings(t.Context(), 0, addonutils.Values{})
 		require.NoError(t, err)
 
 		settings := noDefault.GetSettings()

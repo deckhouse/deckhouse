@@ -413,7 +413,7 @@ func (e *Engine) dispatch() {
 
 // startLocked creates, registers and starts a package Reconciler, replacing any previous entry;
 // e.mu held.
-func (e *Engine) startLocked(name string, kind model.Kind, restored *model.Restored) *entry {
+func (e *Engine) startLocked(name string, kind model.Kind, restored *lifecycle.Restored) *entry {
 	cfg := lifecycle.Config{
 		Name:     name,
 		Kind:     kind,

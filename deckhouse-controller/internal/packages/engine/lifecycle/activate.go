@@ -24,6 +24,7 @@ import (
 	"maps"
 	"time"
 
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/configstate"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/current"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/gate"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/model"
@@ -86,7 +87,7 @@ func (r *Reconciler) activate(ctx context.Context, config *model.Configuration, 
 	r.notified = model.Notified{}
 	r.logger.Info("activated", slog.String("version", rev.Image.Version))
 
-	r.current = r.startCurrent(ctx, rev, false)
+	r.current = r.startCurrent(ctx, rev, configstate.State{})
 	r.activated.Store(&rev)
 	r.current.Push(config, checksum, nil)
 
@@ -123,8 +124,8 @@ func (r *Reconciler) detach(ctx context.Context, img model.Image) {
 	}
 }
 
-// restored: rev is started from a settings checkpoint (current.Config.Restored).
-func (r *Reconciler) startCurrent(ctx context.Context, rev model.Revision, restored bool) *current.Reconciler {
+// startCurrent starts a revision with its restored settings or an empty state on activation.
+func (r *Reconciler) startCurrent(ctx context.Context, rev model.Revision, restored configstate.State) *current.Reconciler {
 	return current.Start(ctx, current.Config{
 		Name:     r.name,
 		Kind:     r.kind,
@@ -186,8 +187,16 @@ func SchedulerNode(kind model.Kind, name string, rev model.Revision) schedule.No
 	return n
 }
 
-// Restore prepares a persisted revision on disk without publishing it to the scheduler.
-func Restore(ctx context.Context, deps Deps, pkg model.BootPackage) (*model.Revision, error) {
+// Restored owns a loaded revision and its initial state until the reconciler starts.
+type Restored struct {
+	Revision model.Revision
+	Settings configstate.State
+	Removing bool
+	Notified model.Notified
+}
+
+// Restore prepares a persisted revision and applies its checkpoint before graph registration.
+func Restore(ctx context.Context, deps Deps, pkg model.BootPackage) (*Restored, error) {
 	if pkg.Kind != model.KindApplication && pkg.Kind != model.KindModule {
 		return nil, fmt.Errorf("restore %s@%s: unknown package kind %q", pkg.Name, pkg.Version, pkg.Kind)
 	}
@@ -201,7 +210,32 @@ func Restore(ctx context.Context, deps Deps, pkg model.BootPackage) (*model.Revi
 		}
 	}
 
-	rev := st.revision()
+	restored := &Restored{Revision: st.revision(), Removing: pkg.Removing, Notified: pkg.Notified}
+	// An interrupted uninstall must not depend on settings that may no longer be valid.
+	if pkg.Removing {
+		return restored, nil
+	}
 
-	return &rev, nil
+	obj := restored.Revision.Package
+	settings, err := pkg.Settings.AtVersion(obj.LatestSettingsVersion())
+	if err != nil {
+		return nil, err
+	}
+	if settings == nil {
+		return restored, nil
+	}
+
+	cfg := &model.Configuration{
+		Settings:         *settings,
+		Maintenance:      pkg.Maintenance,
+		ResourceRequests: pkg.ResourceRequests,
+	}
+	key := configstate.Key(cfg)
+	accepted, err := current.ApplyConfiguration(ctx, obj, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("restore checkpoint: %w", err)
+	}
+
+	restored.Settings = configstate.Restored(key, accepted)
+	return restored, nil
 }

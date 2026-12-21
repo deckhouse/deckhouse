@@ -34,17 +34,15 @@ func (r *Reconciler) accept(ctx context.Context, config *model.Configuration, ch
 	settings := &r.state.settings
 
 	out := settings.Accept(checksum, &r.state.accept, r.clock, func() (*configstate.Accepted, error) {
-		if err := r.configure(ctx, config); err != nil {
-			return nil, err
-		}
-
-		values := r.pkg.GetSettings()
-		sum, err := valuesChecksum(values, config.Maintenance, config.ResourceRequests)
+		res, err := r.pkg.ValidateSettings(ctx, config.Settings.SchemaVersion, config.Settings.Values)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("validate settings: %w", err)
+		}
+		if !res.Valid {
+			return nil, fmt.Errorf("validate settings: %s", res.Message)
 		}
 
-		return &configstate.Accepted{Values: values, SchemaVersion: r.rev.Package.LatestSettingsVersion(), Checksum: sum}, nil
+		return ApplyConfiguration(ctx, r.rev.Package, config)
 	})
 
 	if out.Err != nil {
@@ -67,46 +65,41 @@ func (r *Reconciler) accept(ctx context.Context, config *model.Configuration, ch
 	// A disabled package has nothing more to apply: the accepted configuration is its checkpoint,
 	// if it has run (hasRun).
 	cp := out.Changed && r.state.disabled
-	accepted := settings.Accepted
+	r.reportAccepted(cp)
+}
 
-	// Reported on every successful accept, before and independently of a run (AcceptedValues).
+// reportAccepted exposes the configuration in force before the next run.
+func (r *Reconciler) reportAccepted(checkpoint bool) {
+	accepted := r.state.settings.Accepted
 	r.reporter.UpdateCurrent(func(cr *model.CurrentReport) {
 		cr.Configured = model.TrueCondition()
 		cr.AcceptedValues, cr.AcceptedChecksum = accepted.Values, accepted.Checksum
-		cr.Maintenance = config.Maintenance
-
-		if cp && r.hasRun(cr) {
+		cr.Maintenance = r.pkg.GetMaintenance()
+		if checkpoint && r.hasRun(cr) {
 			accepted.Checkpoint(cr)
 		}
 	})
 }
 
-// configure: a failure leaves the previous settings in force (ValidateSettings changes nothing, a
-// failed ApplySettings stores nothing).
-func (r *Reconciler) configure(ctx context.Context, config *model.Configuration) error {
+// ApplyConfiguration installs a trusted checkpoint or a validated runtime configuration.
+// ApplySettings converts and checks the schema in both paths.
+func ApplyConfiguration(ctx context.Context, pkg model.Package, config *model.Configuration) (*configstate.Accepted, error) {
 	settings := config.Settings
-	version := settings.SchemaVersion
-
-	res, err := r.pkg.ValidateSettings(ctx, version, settings.Values)
-	if err != nil {
-		return fmt.Errorf("validate settings: %w", err)
+	if err := pkg.ApplySettings(ctx, settings.SchemaVersion, settings.Values); err != nil {
+		return nil, fmt.Errorf("apply settings: %w", err)
 	}
-
-	if !res.Valid {
-		return fmt.Errorf("validate settings: %s", res.Message)
-	}
-
-	if err := r.pkg.ApplySettings(version, settings.Values); err != nil {
-		return fmt.Errorf("apply settings: %w", err)
-	}
-
-	r.pkg.SetMaintenance(config.Maintenance)
-
-	if sizer, ok := r.pkg.(resourceSizer); ok {
+	pkg.SetMaintenance(config.Maintenance)
+	if sizer, ok := pkg.(resourceSizer); ok {
 		sizer.SetResourceRequests(config.ResourceRequests)
 	}
 
-	return nil
+	values := pkg.GetSettings()
+	sum, err := valuesChecksum(values, config.Maintenance, config.ResourceRequests)
+	if err != nil {
+		return nil, err
+	}
+
+	return &configstate.Accepted{Values: values, SchemaVersion: pkg.LatestSettingsVersion(), Checksum: sum}, nil
 }
 
 // valuesChecksum is the checksum of the effective values the object holds, with the maintenance

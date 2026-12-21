@@ -70,7 +70,7 @@ type Reconciler struct {
 	operationState *operationState
 }
 
-// Start starts the loop without a configuration; the package Reconciler pushes one when it has one.
+// Start seeds the loop with any restored settings before publishing its first facts.
 // The first run waits for an accepted configuration and an event that echoes it. Non-blocking.
 func Start(ctx context.Context, cfg Config, deps Deps, reporter reportWriter) *Reconciler {
 	ctx, cancel := context.WithCancel(ctx)
@@ -95,7 +95,11 @@ func Start(ctx context.Context, cfg Config, deps Deps, reporter reportWriter) *R
 		logger:    logger.With(slog.String("package", cfg.Name), slog.String("version", cfg.Revision.Image.Version)),
 		in:        inbox.New[input](),
 		done:      make(chan struct{}),
-		state:     state{version: cfg.Revision.Image.Version, ran: cfg.Restored},
+		state:     state{version: cfg.Revision.Image.Version, ran: cfg.Restored.Accepted != nil, settings: cfg.Restored},
+	}
+
+	if cfg.Restored.Accepted != nil {
+		r.reportAccepted(false)
 	}
 
 	go r.loop(ctx)

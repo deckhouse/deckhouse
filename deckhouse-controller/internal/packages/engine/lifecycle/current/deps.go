@@ -22,6 +22,7 @@ import (
 	"github.com/deckhouse/module-sdk/pkg/settingscheck"
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/metrics"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/configstate"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/hooklane"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/model"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/retry"
@@ -50,7 +51,7 @@ type Config struct {
 	Kind     model.Kind
 	Revision model.Revision // Revision is the revision to run; the package Reconciler owns its image.
 	// Restored: started from a settings checkpoint, so the package has run (state.ran).
-	Restored bool
+	Restored configstate.State
 }
 
 // reportWriter is the only part of the Report Current may write.
@@ -100,9 +101,6 @@ type packageObject interface {
 	hooklane.Object
 
 	ValidateSettings(ctx context.Context, settingsVersion int, settings addonutils.Values) (settingscheck.Result, error)
-	ApplySettings(settingsVersion int, settings addonutils.Values) error
-	GetSettings() addonutils.Values
-	SetMaintenance(state nelm.MaintenanceState)
 	RunHooksByBinding(ctx context.Context, binding shtypes.BindingType) error
 }
 

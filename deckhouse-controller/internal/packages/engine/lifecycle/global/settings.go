@@ -30,17 +30,15 @@ import (
 // covers the effective values alone.
 func (g *Global) accept(ctx context.Context, settings *model.Settings, checksum string) {
 	out := g.state.settings.Accept(checksum, &g.state.accept, g.clock, func() (*configstate.Accepted, error) {
-		if err := g.configure(ctx, settings); err != nil {
-			return nil, err
-		}
-
-		values := g.module.GetSettings()
-		sum, err := configstate.Checksum(values)
+		res, err := g.module.ValidateSettings(ctx, settings.SchemaVersion, settings.Values)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("validate settings: %w", err)
+		}
+		if !res.Valid {
+			return nil, fmt.Errorf("validate settings: %s", res.Message)
 		}
 
-		return &configstate.Accepted{Values: values, SchemaVersion: g.module.LatestSettingsVersion(), Checksum: sum}, nil
+		return g.applySettings(ctx, settings)
 	})
 
 	if out.Err != nil {
@@ -58,6 +56,11 @@ func (g *Global) accept(ctx context.Context, settings *model.Settings, checksum 
 		return
 	}
 
+	g.reportAccepted()
+}
+
+// reportAccepted exposes the configuration in force before the next run.
+func (g *Global) reportAccepted() {
 	accepted := g.state.settings.Accepted
 
 	// Reported before any run succeeds (CurrentReport.AcceptedValues).
@@ -67,21 +70,16 @@ func (g *Global) accept(ctx context.Context, settings *model.Settings, checksum 
 	})
 }
 
-func (g *Global) configure(ctx context.Context, settings *model.Settings) error {
-	version := settings.SchemaVersion
-
-	res, err := g.module.ValidateSettings(ctx, version, settings.Values)
+// applySettings installs a trusted checkpoint or validated runtime settings.
+func (g *Global) applySettings(ctx context.Context, settings *model.Settings) (*configstate.Accepted, error) {
+	if err := g.module.ApplySettings(ctx, settings.SchemaVersion, settings.Values); err != nil {
+		return nil, fmt.Errorf("apply settings: %w", err)
+	}
+	values := g.module.GetSettings()
+	sum, err := configstate.Checksum(values)
 	if err != nil {
-		return fmt.Errorf("validate settings: %w", err)
+		return nil, err
 	}
 
-	if !res.Valid {
-		return fmt.Errorf("validate settings: %s", res.Message)
-	}
-
-	if err := g.module.ApplySettings(version, settings.Values); err != nil {
-		return fmt.Errorf("apply settings: %w", err)
-	}
-
-	return nil
+	return &configstate.Accepted{Values: values, SchemaVersion: g.module.LatestSettingsVersion(), Checksum: sum}, nil
 }

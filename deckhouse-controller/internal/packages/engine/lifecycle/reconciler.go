@@ -26,7 +26,6 @@ import (
 
 	"github.com/deckhouse/module-sdk/pkg/settingscheck"
 
-	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/configstate"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/current"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/inbox"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/model"
@@ -84,7 +83,7 @@ type Config struct {
 	// Kind selects the disk, Current's steps and the release namespace.
 	Kind model.Kind
 	// Restored is the checkpoint brought back at boot; nil when nothing is installed.
-	Restored *model.Restored
+	Restored *Restored
 	// Notify is called after the Report changed; it must not block.
 	Notify func()
 }
@@ -99,7 +98,7 @@ type Reconciler struct {
 	reporter *report.Reporter
 	clock    retry.Clock
 	logger   *log.Logger
-	restored *model.Restored // restored is read once, by Start.
+	restored *Restored // restored is read once, by Start.
 
 	// in carries Engine's inputs; only the loop loads it.
 	in *inbox.Inbox[reconcilerInput]
@@ -117,8 +116,7 @@ type Reconciler struct {
 	// Current (except inside activate, between AddNode and the start, and inside remove, between
 	// RemoveNode and the detach).
 	current *current.Reconciler
-	// config is what the loop pushes to Current: the checkpoint configuration until the first
-	// Apply, then that of the latest Desired.
+	// config is the latest Desired configuration, nil until the first Apply.
 	config *model.Configuration
 	// configChecksum is config's configstate.Key, computed once per configuration.
 	configChecksum string
@@ -171,8 +169,7 @@ func NewReconciler(cfg Config, deps Deps) *Reconciler {
 	}
 }
 
-// Start starts the loop; a restored package first starts Current from the checkpoint and pushes
-// its configuration, when there is one, and a removing one starts removing. Called once by Engine:
+// Start starts the loop with any restored Current and resumes pending removal. Called once by Engine:
 // at the end of Boot for a restored package, else on the first Apply or Remove of the name.
 func (r *Reconciler) Start(parent context.Context) {
 	ctx, cancel := context.WithCancel(parent)
@@ -188,13 +185,8 @@ func (r *Reconciler) Start(parent context.Context) {
 			r.reporter.SetNotified(cp.Notified)
 		}
 
-		r.current = r.startCurrent(ctx, cp.Revision, cp.Configuration != nil)
+		r.current = r.startCurrent(ctx, cp.Revision, cp.Settings)
 		r.activated.Store(&cp.Revision)
-
-		if cp.Configuration != nil {
-			r.config, r.configChecksum = cp.Configuration, configstate.Key(cp.Configuration)
-			r.current.Push(r.config, r.configChecksum, nil)
-		}
 
 		if cp.Removing {
 			r.Remove()

@@ -164,7 +164,10 @@ func (p *Package) ValidateSettings(_ context.Context, _ int, settings addonutils
 }
 
 // ApplySettings stores a copy of settings.
-func (p *Package) ApplySettings(version int, settings addonutils.Values) error {
+func (p *Package) ApplySettings(ctx context.Context, version int, settings addonutils.Values) error {
+	if err := p.kit.Faults.hit(ctx, "apply-settings:"+p.name+"@"+p.version.Original()); err != nil {
+		return err
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -288,9 +291,17 @@ func (p *Package) GetDigests() map[string]string { return p.spec.Digests }
 // GetExclusiveGroup returns the spec's exclusive group.
 func (p *Package) GetExclusiveGroup() string { return p.spec.ExclusiveGroup }
 
-// GetEnabledScriptDescriptor returns the spec's enabled script; nil when it has none.
+// GetEnabledScriptDescriptor supplies live settings for scripts without explicit fixture values.
 func (p *Package) GetEnabledScriptDescriptor() *script.Descriptor {
-	return p.spec.EnabledScript
+	if p.spec.EnabledScript == nil {
+		return nil
+	}
+
+	d := *p.spec.EnabledScript
+	if d.Settings == nil {
+		d.Settings = p.GetSettings()
+	}
+	return &d
 }
 
 // GlobalModule is the fake global module (global.Module).

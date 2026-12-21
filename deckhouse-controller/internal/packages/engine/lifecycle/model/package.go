@@ -70,7 +70,7 @@ type Package interface {
 	// blocks.
 	ValidateSettings(ctx context.Context, settingsVersion int, settings addonutils.Values) (settingscheck.Result, error)
 	// ApplySettings converts and stores settings in the object's values.
-	ApplySettings(settingsVersion int, settings addonutils.Values) error
+	ApplySettings(ctx context.Context, settingsVersion int, settings addonutils.Values) error
 	// GetSettings returns the effective settings: stored settings merged with the schema defaults.
 	GetSettings() addonutils.Values
 	// LatestSettingsVersion identifies the schema of the effective settings.

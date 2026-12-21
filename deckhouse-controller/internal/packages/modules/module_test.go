@@ -50,7 +50,7 @@ func (s *ModuleSettingsTestSuite) SetupTest() {
 }
 
 func (s *ModuleSettingsTestSuite) TestApplyConvertsOlderVersion() {
-	s.Require().NoError(s.module.ApplySettings(1, addonutils.Values{"a": "value"}))
+	s.Require().NoError(s.module.ApplySettings(s.T().Context(), 1, addonutils.Values{"a": "value"}))
 	s.Equal(addonutils.Values{"b": "value"}, s.module.GetSettings())
 }
 
@@ -60,5 +60,5 @@ func (s *ModuleSettingsTestSuite) TestVersionAboveLatestIsRejected() {
 	s.False(res.Valid)
 	s.Contains(res.Message, "settings version 3 is newer than the latest 2")
 
-	s.Require().ErrorContains(s.module.ApplySettings(3, addonutils.Values{"b": "value"}), "newer than the latest")
+	s.Require().ErrorContains(s.module.ApplySettings(s.T().Context(), 3, addonutils.Values{"b": "value"}), "newer than the latest")
 }

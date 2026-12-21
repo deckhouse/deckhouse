@@ -38,7 +38,7 @@ type Module interface {
 
 	GetVersion() *semver.Version
 	ValidateSettings(ctx context.Context, settingsVersion int, settings addonutils.Values) (settingscheck.Result, error)
-	ApplySettings(settingsVersion int, settings addonutils.Values) error
+	ApplySettings(ctx context.Context, settingsVersion int, settings addonutils.Values) error
 	// LatestSettingsVersion identifies the schema of the effective settings.
 	LatestSettingsVersion() int
 	GetSettings() addonutils.Values

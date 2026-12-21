@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -357,6 +358,11 @@ func (n *Nelm) RemoveMonitor(name string) {
 	n.mu.Unlock()
 
 	n.kit.record("remove-monitor:" + name)
+}
+
+// RestoreReleases copies installed releases from a stopped kit before the next Boot.
+func (n *Nelm) RestoreReleases(previous *Nelm) {
+	n.released = maps.Clone(previous.released)
 }
 
 // Installed reports whether name has a release.
