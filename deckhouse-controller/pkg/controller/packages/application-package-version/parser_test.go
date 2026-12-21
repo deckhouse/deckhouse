@@ -20,6 +20,9 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	_ "embed"
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -39,6 +42,108 @@ func TestParseVersionMetadataIgnoresInvalidChangelog(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "1.0.0", meta.version)
 	require.Nil(t, meta.changelog)
+}
+
+//go:embed testdata/openapi/settings.yaml
+var englishSettings string
+
+//go:embed testdata/openapi/settings.ru.yaml
+var russianSettings string
+
+func parseTestSettings(t *testing.T, files map[string]string) *v1alpha1.PackageVersionStatusSchemas {
+	t.Helper()
+	meta, err := (&reconciler{logger: log.NewNop()}).parseVersionMetadataByImage(t.Context(), metadataTar(t, files))
+	require.NoError(t, err)
+	return meta.schemas
+}
+
+func TestSettingsTranslationFilePresence(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		content string
+		want    bool
+	}{
+		{"openapi/settings.ru.yaml", "properties: [", true},
+		{"openapi/settings.fr.yaml", "", true},
+		{"openapi/settings.pt-BR.yaml", "", true},
+		{"openapi/settings.yaml", "", false},
+		{"openapi/settings..yaml", "", false},
+		{"openapi/settings.backup.yaml", "", false},
+		{"openapi/settings.ru.yaml.bak", "", false},
+		{"openapi/values.ru.yaml", "", false},
+		{"other/settings.ru.yaml", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			img := metadataTar(t, map[string]string{settingsSchemaFile: englishSettings, tc.name: tc.content})
+			meta, err := (&reconciler{logger: log.NewNop()}).parseVersionMetadataByImage(t.Context(), img)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, meta.hasTranslationFile)
+		})
+	}
+}
+
+func TestParseVersionMetadataTranslations(t *testing.T) {
+	schemas := parseTestSettings(t, map[string]string{
+		"openapi/settings.yaml":    englishSettings,
+		"openapi/settings.ru.yaml": russianSettings,
+	})
+	raw, err := json.Marshal(schemas.DeepCopy())
+	require.NoError(t, err)
+	var stored v1alpha1.PackageVersionStatusSchemas
+	require.NoError(t, json.Unmarshal(raw, &stored))
+	services := stored.SettingsSchema.OpenAPIV3Schema.Properties["services"]
+	require.Equal(t, "Сервисы", services.XUILabel.Ru)
+	profile := services.Items.Schema.Properties["profile"]
+	require.Equal(t, "Deployment profile", profile.XUIDescription.En)
+	require.Equal(t, "Выберите профиль", profile.XUIHint.Ru)
+	require.Equal(t, "Original description", profile.Description)
+	require.JSONEq(t, "false", string(profile.Default.Raw))
+	require.Len(t, profile.XUIOptions, 3)
+	for i, index := range []int{2, 1, 0} {
+		require.Equal(t, profile.Enum[index], profile.XUIOptions[i].Value)
+	}
+	require.Equal(t, "Строка", profile.XUIOptions[2].Label.Ru)
+}
+
+func TestSettingsTranslationFallback(t *testing.T) {
+	for name, ru := range map[string]string{
+		"missing":         "",
+		"malformed":       "properties: [",
+		"schema override": "properties: {services: {default: []}}",
+		"blank":           strings.Replace(russianSettings, "Число", "' '", 1),
+		"duplicate":       strings.Replace(russianSettings, "value: false", "value: 1", 1),
+		"unknown":         strings.Replace(russianSettings, "value: false", "value: true", 1),
+		"non-scalar":      strings.Replace(russianSettings, "value: false", "value: [1]", 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := map[string]string{
+				settingsSchemaFile:         englishSettings,
+				"openapi/settings.en.yaml": russianSettings,
+			}
+			if ru != "" {
+				files[settingsTranslationFile] = ru
+			}
+			schemas := parseTestSettings(t, files)
+			expected, err := v1alpha1.ParsePackageSchemas([]byte(englishSettings), nil, nil)
+			require.NoError(t, err)
+			require.Equal(t, expected, schemas)
+			tree, err := settingsTranslations(schemas)
+			require.NoError(t, err)
+			require.Nil(t, tree)
+		})
+	}
+}
+
+func TestPartialSettingsTranslation(t *testing.T) {
+	schemas := parseTestSettings(t, map[string]string{
+		settingsSchemaFile:      englishSettings,
+		settingsTranslationFile: "properties: {services: {x-deckhouse-ui-label: Сервисы}}",
+	})
+	tree, err := settingsTranslations(schemas)
+	require.NoError(t, err)
+	require.Equal(t, "Services", tree.Properties["services"].UI.Label.En)
+	require.Equal(t, "Сервисы", tree.Properties["services"].UI.Label.Ru)
+	require.Nil(t, tree.Properties["services"].Items)
 }
 
 func TestParseVersionMetadataConversions(t *testing.T) {

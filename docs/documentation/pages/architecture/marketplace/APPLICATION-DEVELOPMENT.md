@@ -71,6 +71,7 @@ myapp/
 │       └── Dockerfile         # werf.inc.yaml with --werf.
 ├── openapi/
 │   ├── settings.yaml          # OpenAPI schema for Application.spec.settings.
+│   ├── settings.ru.yaml       # Russian translations for the settings form.
 │   ├── doc-ru-settings.yaml   # Russian descriptions of the settings.
 │   └── values.yaml            # OpenAPI schema for Helm values.
 ├── oss.yaml                   # Open source components (--extended).
@@ -215,7 +216,8 @@ Deckhouse Platform preserves nested groups and custom sections when it publishes
 
 The `openapi/` directory defines two schemas:
 
-- `settings.yaml`: Schema for `Application.spec.settings` (user-facing configuration). The legacy name `config-values.yaml` is also supported.
+- `settings.yaml`: Schema for `Application.spec.settings` (user-facing configuration).
+- `settings.ru.yaml`: Optional Russian translations of the settings form texts.
 - `values.yaml`: Schema for the full set of Helm values.
 
 The schemas, validation rules, and the extensions that control defaulting, immutability, and the settings form in the web interface are described in ["Application settings"](settings.html).

@@ -73,6 +73,7 @@ myapp/
 │       └── Dockerfile         # werf.inc.yaml при --werf.
 ├── openapi/
 │   ├── settings.yaml          # OpenAPI-схема для Application.spec.settings.
+│   ├── settings.ru.yaml       # Перевод формы настроек на русский язык.
 │   ├── doc-ru-settings.yaml   # Описания настроек на русском языке.
 │   └── values.yaml            # OpenAPI-схема для значений Helm.
 ├── oss.yaml                   # Компоненты с открытым исходным кодом (--extended).
@@ -217,7 +218,8 @@ Deckhouse Platform публикует содержимое файла [в пол
 
 Каталог `openapi/` содержит две схемы:
 
-- `settings.yaml` — схема для `Application.spec.settings` (пользовательская конфигурация). Также поддерживается прежнее имя `config-values.yaml`;
+- `settings.yaml` — схема для `Application.spec.settings` (пользовательская конфигурация).
+- `settings.ru.yaml` — необязательный файл с русскими переводами текстов формы настроек.
 - `values.yaml` — схема для полного набора значений Helm.
 
 Схемы, правила валидации и расширения, управляющие подстановкой значений, неизменяемостью полей и формой настроек в веб-интерфейсе, описаны [в разделе «Настройки приложения»](settings.html).

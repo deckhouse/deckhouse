@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -46,29 +47,39 @@ const (
 	defaultRequeue = 15 * time.Second
 )
 
+type moduleManager interface {
+	IsModuleEnabled(name string) bool
+}
+
 // reconciler promotes draft ApplicationPackageVersion resources by loading
 // package metadata from the registry image and removing the draft label.
 type reconciler struct {
-	client   client.Client
-	logger   *log.Logger
-	registry *registry.Service
-	dc       dependency.Container
+	client       client.Client
+	apiReader    client.Reader
+	logger       *log.Logger
+	registry     *registry.Service
+	dc           dependency.Container
+	modules      moduleManager
+	consoleReady atomic.Bool
 }
 
 // RegisterController creates and registers the ApplicationPackageVersion controller.
 // It watches ApplicationPackageVersion resources and reconciles draft versions by
 // fetching metadata from the package registry and promoting them to non-draft status.
-func RegisterController(runtimeManager manager.Manager, dc dependency.Container, logger *log.Logger) error {
+func RegisterController(runtimeManager manager.Manager, dc dependency.Container, modules moduleManager, logger *log.Logger) error {
 	r := &reconciler{
-		client:   runtimeManager.GetClient(),
-		registry: registry.NewService(dc, logger),
-		dc:       dc,
-		logger:   logger.Named(controllerName),
+		modules:   modules,
+		client:    runtimeManager.GetClient(),
+		apiReader: runtimeManager.GetAPIReader(),
+		registry:  registry.NewService(dc, logger),
+		dc:        dc,
+		logger:    logger.Named(controllerName),
 	}
 
 	return ctrl.NewControllerManagedBy(runtimeManager).
 		Named(controllerName).
 		For(&v1alpha1.ApplicationPackageVersion{}).
+		WatchesRawSource(r.consoleSource()).
 		WithOptions(controller.Options{MaxConcurrentReconciles: maxConcurrentReconciles}).
 		Complete(r)
 }
@@ -106,7 +117,10 @@ func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{}, err
 	}
 
-	return ctrl.Result{}, nil
+	if !r.consoleReady.Load() || apv.Labels[v1alpha1.PackageLabelTranslated] != "true" {
+		return ctrl.Result{}, nil
+	}
+	return ctrl.Result{}, r.syncTranslations(ctx, apv)
 }
 
 // handleCreateOrUpdate processes draft ApplicationPackageVersions through a promotion pipeline:
@@ -197,6 +211,12 @@ func (r *reconciler) handleCreateOrUpdate(ctx context.Context, apv *v1alpha1.App
 
 	if apv.Labels == nil {
 		apv.Labels = make(map[string]string)
+	}
+
+	if meta.hasTranslationFile {
+		apv.Labels[v1alpha1.PackageLabelTranslated] = "true"
+	} else {
+		delete(apv.Labels, v1alpha1.PackageLabelTranslated)
 	}
 
 	// Check whether the package image exists in the registry and label accordingly.

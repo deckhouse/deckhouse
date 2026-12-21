@@ -101,6 +101,15 @@ type Controller struct {
 	logger *log.Logger
 }
 
+// engineModuleManager exposes the package scheduler's decision to module consumers.
+type engineModuleManager struct {
+	engine *engine.Engine
+}
+
+func (m engineModuleManager) IsModuleEnabled(name string) bool {
+	return m.engine.IsPackageEnabled(name)
+}
+
 // Build assembles the manager, the package engine and the shared containers; it starts nothing.
 func Build(ctx context.Context, client *klient.Client, ms metricsstorage.Storage, logger *log.Logger) (*Controller, error) {
 	scheme, err := buildSchema()
@@ -165,7 +174,7 @@ func Build(ctx context.Context, client *klient.Client, ms metricsstorage.Storage
 		return nil, fmt.Errorf("create deckhouse release controller: %w", err)
 	}
 
-	err = applicationpackageversion.RegisterController(runtime, dc, logger)
+	err = applicationpackageversion.RegisterController(runtime, dc, engineModuleManager{engine: pkgengine}, logger)
 	if err != nil {
 		return nil, fmt.Errorf("register application package version controller: %w", err)
 	}

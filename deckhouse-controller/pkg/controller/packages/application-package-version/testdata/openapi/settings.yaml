@@ -1,0 +1,21 @@
+type: object
+properties:
+  services:
+    type: array
+    x-deckhouse-ui-label: Services
+    items:
+      type: object
+      properties:
+        profile:
+          description: Original description
+          x-deckhouse-ui-description: Deployment profile
+          x-deckhouse-ui-hint: Choose a profile
+          enum: ["1", 1, false]
+          default: false
+          x-deckhouse-ui-options:
+            - value: false
+              label: Disabled
+            - value: 1
+              label: Number
+            - value: "1"
+              label: String

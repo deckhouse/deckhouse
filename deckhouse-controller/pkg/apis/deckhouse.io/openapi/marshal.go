@@ -146,3 +146,14 @@ func (s *OpenAPIV3SchemaOrArray) UnmarshalJSON(data []byte) error {
 	*s = nw
 	return nil
 }
+
+// UnmarshalJSON accepts English strings from settings.yaml and localized
+// objects when reading a previously stored package version.
+func (t *UIText) UnmarshalJSON(data []byte) error {
+	if len(data) > 0 && data[0] == '"' {
+		*t = UIText{}
+		return json.Unmarshal(data, &t.En)
+	}
+	type localizedText UIText
+	return json.Unmarshal(data, (*localizedText)(t))
+}

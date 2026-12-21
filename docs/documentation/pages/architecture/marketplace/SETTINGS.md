@@ -10,7 +10,8 @@ The user configures an [application instance](../../glossary.html#application-in
 
 The `openapi/` directory of the package contains two schemas:
 
-- `settings.yaml`: Schema of `Application.spec.settings`, that is, of the settings the user can change. The legacy file name `config-values.yaml` is supported for backward compatibility: Deckhouse Platform reads it only if `settings.yaml` is absent.
+- `settings.yaml` contains the schema of `Application.spec.settings` and the English settings form texts.
+- `settings.ru.yaml` contains optional Russian translations of the form texts.
 - `values.yaml`: Schema of the full set of values available to templates as `.Values`, including internal values set by hooks. In this schema, the package also lists the kinds of [orphan resources](lifecycle.html#orphan-resources) that Deckhouse Platform deletes together with the application.
 - `doc-ru-settings.yaml`: Russian descriptions of the settings. The `d8 package verify` command requires a `doc-ru-<NAME>.yaml` file for every schema file except `values.yaml`.
 
@@ -173,6 +174,10 @@ The web interface builds the application settings form from `openapi/settings.ya
 
 | Extension | Value | Effect |
 |---|---|---|
+| `x-deckhouse-ui-label` | String | Field label |
+| `x-deckhouse-ui-description` | String | Field description |
+| `x-deckhouse-ui-hint` | String | Input hint |
+| `x-deckhouse-ui-options` | List of objects with `value` and `label` fields | Labels for `enum` values |
 | `x-deckhouse-ui-order` | Integer | Display order of the field. Fields with lower values are shown first |
 | `x-deckhouse-ui-group` | String | The field is shown in the root-level group with this name. The path of the field in the settings doesn't change |
 | `x-deckhouse-ui-advanced` | `true` | The field is hidden behind the advanced settings toggle. The extension is taken into account only for top-level fields |
@@ -212,6 +217,49 @@ properties:
     default: Info
     x-deckhouse-ui-advanced: true
 ```
+
+### Settings translations
+
+English is the default language. Define the texts in `openapi/settings.yaml`.
+
+```yaml
+type: object
+properties:
+  profile:
+    type: string
+    enum: [Basic, Pro]
+    x-deckhouse-ui-label: Profile
+    x-deckhouse-ui-hint: Choose a profile
+    x-deckhouse-ui-options:
+      - value: Basic
+        label: Basic
+      - value: Pro
+        label: Advanced
+```
+
+Place the Russian translations in `openapi/settings.ru.yaml` alongside the schema. Repeat the paths to the translated fields using `properties` and `items`. For each translated `enum` option, preserve the value and type of `value`. The order can differ.
+
+```yaml
+properties:
+  profile:
+    x-deckhouse-ui-label: Профиль
+    x-deckhouse-ui-hint: Выберите профиль
+    x-deckhouse-ui-options:
+      - value: Pro
+        label: Расширенный
+      - value: Basic
+        label: Базовый
+```
+
+You can translate a subset of fields. The remaining fields keep their English texts. The controller skips the entire translation file if it changes schema constraints or contains blank texts, duplicate options, or unknown options.
+
+When loading metadata, the controller sets the `packages.deckhouse.io/translated: "true"` label on the ApplicationPackageVersion if the image contains an `openapi/settings.<language>.yaml` file. The label indicates file presence only. The controller validates `settings.ru.yaml` separately for publication in Console.
+
+At startup and every five minutes thereafter, the controller checks whether the `console` module is enabled. Once the module is enabled and the `d8-console` namespace is available, the controller queues versions labeled `packages.deckhouse.io/translated: "true"` for reconciliation. It queues them again when it detects that the module has been disabled and re-enabled.
+
+For each translated version, the controller publishes the text pairs in a separate `console-schema-*` ConfigMap in the `d8-console` namespace. All authenticated users can read these texts. Keep sensitive data out of them.
+
+Editing or deleting the ConfigMap does not trigger reconciliation of the ApplicationPackageVersion. The next reconciliation restores the ConfigMap contents or recreates the missing ConfigMap.
 
 ### Confirmation before switching a mode
 

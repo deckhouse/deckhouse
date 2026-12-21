@@ -12,7 +12,8 @@ search: application settings, settings.yaml, x-deckhouse-validations, x-deckhous
 
 Каталог `openapi/` пакета содержит две схемы:
 
-- `settings.yaml` — схема `Application.spec.settings`, то есть настроек, которые может менять пользователь. Для обратной совместимости поддерживается прежнее имя файла `config-values.yaml`: Deckhouse Platform читает его, только если файла `settings.yaml` нет.
+- `settings.yaml` — схема `Application.spec.settings` и английские тексты формы настроек.
+- `settings.ru.yaml` — необязательный файл с русскими переводами текстов формы.
 - `values.yaml` — схема полного набора значений, доступных шаблонам как `.Values`, включая внутренние значения, которые задают хуки. В этой схеме пакет также перечисляет типы [orphan-ресурсов](lifecycle.html#orphan-ресурсы), которые Deckhouse Platform удаляет вместе с приложением.
 - `doc-ru-settings.yaml` — описания настроек на русском языке. Команда `d8 package verify` требует файл `doc-ru-<NAME>.yaml` для каждого файла схемы, кроме `values.yaml`.
 
@@ -175,6 +176,10 @@ properties:
 
 | Расширение | Значение | Действие |
 |---|---|---|
+| `x-deckhouse-ui-label` | Строка | Подпись поля |
+| `x-deckhouse-ui-description` | Строка | Описание поля |
+| `x-deckhouse-ui-hint` | Строка | Подсказка при вводе |
+| `x-deckhouse-ui-options` | Список объектов с полями `value` и `label` | Подписи значений `enum` |
 | `x-deckhouse-ui-order` | Целое число | Порядок отображения поля. Поля с меньшим значением показываются раньше |
 | `x-deckhouse-ui-group` | Строка | Поле показывается в группе верхнего уровня с этим именем. Путь поля в настройках не меняется |
 | `x-deckhouse-ui-advanced` | `true` | Поле скрыто за переключателем расширенных настроек. Расширение учитывается только для полей верхнего уровня |
@@ -214,6 +219,49 @@ properties:
     default: Info
     x-deckhouse-ui-advanced: true
 ```
+
+### Переводы настроек
+
+Английский язык используется по умолчанию. Задайте тексты в `openapi/settings.yaml`.
+
+```yaml
+type: object
+properties:
+  profile:
+    type: string
+    enum: [Basic, Pro]
+    x-deckhouse-ui-label: Profile
+    x-deckhouse-ui-hint: Choose a profile
+    x-deckhouse-ui-options:
+      - value: Basic
+        label: Basic
+      - value: Pro
+        label: Advanced
+```
+
+Для русского языка добавьте рядом файл `openapi/settings.ru.yaml`. Повторите в нём пути к переводимым полям через `properties` и `items`. Для вариантов `enum` сохраните значение и тип `value`. Порядок вариантов может отличаться.
+
+```yaml
+properties:
+  profile:
+    x-deckhouse-ui-label: Профиль
+    x-deckhouse-ui-hint: Выберите профиль
+    x-deckhouse-ui-options:
+      - value: Pro
+        label: Расширенный
+      - value: Basic
+        label: Базовый
+```
+
+Можно перевести только часть полей. Для остальных сохраняются английские тексты. Контроллер пропускает весь перевод, если файл меняет ограничения схемы, содержит пустые тексты, повторяющиеся или неизвестные варианты.
+
+При загрузке метаданных контроллер ставит на ApplicationPackageVersion метку `packages.deckhouse.io/translated: "true"`, если в образе есть файл `openapi/settings.<язык>.yaml`. Метка отражает только наличие файла. Для публикации в Console контроллер проверяет содержимое `settings.ru.yaml`.
+
+При запуске и затем каждые пять минут контроллер проверяет, включён ли модуль `console`. Когда модуль включён и пространство имён `d8-console` доступно, контроллер однократно ставит в очередь версии с меткой `packages.deckhouse.io/translated: "true"`. При повторном включении модуля он снова ставит эти версии в очередь.
+
+Для каждой версии с переводом контроллер публикует пары текстов в отдельной ConfigMap `console-schema-*` в пространстве имён `d8-console`. Все аутентифицированные пользователи могут прочитать эти тексты. Не включайте в них конфиденциальные данные.
+
+Изменение или удаление ConfigMap само по себе не запускает обработку ApplicationPackageVersion. При следующей обработке версии контроллер восстановит содержимое ConfigMap или создаст её заново.
 
 ### Подтверждение переключения режима
 

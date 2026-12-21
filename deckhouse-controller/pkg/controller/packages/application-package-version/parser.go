@@ -21,6 +21,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
+
+	"golang.org/x/text/language"
 
 	"gopkg.in/yaml.v3"
 
@@ -38,12 +41,8 @@ const (
 	valuesSchemaFile = "openapi/values.yaml"
 
 	// settingsSchemaFile is the OpenAPI schema validating user-supplied Application.spec.settings.
-	settingsSchemaFile = "openapi/settings.yaml"
-
-	// legacySettingsSchemaFile is the previous name of settingsSchemaFile, retained
-	// for backward compatibility with packages built before the rename; used only
-	// when settingsSchemaFile is absent.
-	legacySettingsSchemaFile = "openapi/config-values.yaml"
+	settingsSchemaFile      = "openapi/settings.yaml"
+	settingsTranslationFile = "openapi/settings.ru.yaml"
 
 	// maxMetadataFileSize limits the size of individual metadata files extracted from tar archives.
 	// This guards against OOM from malicious or corrupted images containing oversized entries.
@@ -52,40 +51,41 @@ const (
 
 // packageMetadata holds all metadata extracted from a package image tar archive.
 type packageMetadata struct {
-	version    string
-	changelog  map[string]any
-	definition dto.ApplicationDefinition
-	schemas    *v1alpha1.PackageVersionStatusSchemas
+	version            string
+	changelog          map[string]any
+	definition         dto.ApplicationDefinition
+	schemas            *v1alpha1.PackageVersionStatusSchemas
+	hasTranslationFile bool
 }
 
 // metadataReader buffers the raw content of each metadata file extracted from the tar.
 // Each buffer may remain empty if the corresponding file is absent from the archive.
 type metadataReader struct {
-	definitionReader           *bytes.Buffer
-	versionReader              *bytes.Buffer
-	changelogReader            *bytes.Buffer
-	valuesSchemaReader         *bytes.Buffer
-	settingsSchemaReader       *bytes.Buffer
-	legacySettingsSchemaReader *bytes.Buffer
+	definitionReader     *bytes.Buffer
+	versionReader        *bytes.Buffer
+	changelogReader      *bytes.Buffer
+	valuesSchemaReader   *bytes.Buffer
+	settingsSchemaReader *bytes.Buffer
+	settingsTranslation  []byte
+	hasTranslationFile   bool
 	// conversions holds the raw settings conversion files, one per file.
 	conversions [][]byte
 }
 
 // parseVersionMetadataByImage extracts package metadata from a tar-formatted image reader.
 // It looks for version.json, package.yaml (definition), changelog.yaml, the openapi
-// schema files (settings.yaml with the config-values.yaml fallback, values.yaml) and
+// schema files (settings.yaml, settings.ru.yaml, values.yaml) and
 // the settings conversion files (openapi/conversions/v<N>.yaml or v<N>.yml).
 // All files are optional; missing files result in zero-value fields in the returned metadata.
 func (r *reconciler) parseVersionMetadataByImage(_ context.Context, img io.Reader) (*packageMetadata, error) {
 	meta := new(packageMetadata)
 
 	mr := &metadataReader{
-		versionReader:              bytes.NewBuffer(nil),
-		changelogReader:            bytes.NewBuffer(nil),
-		definitionReader:           bytes.NewBuffer(nil),
-		valuesSchemaReader:         bytes.NewBuffer(nil),
-		settingsSchemaReader:       bytes.NewBuffer(nil),
-		legacySettingsSchemaReader: bytes.NewBuffer(nil),
+		versionReader:        bytes.NewBuffer(nil),
+		changelogReader:      bytes.NewBuffer(nil),
+		definitionReader:     bytes.NewBuffer(nil),
+		valuesSchemaReader:   bytes.NewBuffer(nil),
+		settingsSchemaReader: bytes.NewBuffer(nil),
 	}
 
 	if err := mr.untarMetadata(img); err != nil {
@@ -119,17 +119,18 @@ func (r *reconciler) parseVersionMetadataByImage(_ context.Context, img io.Reade
 		}
 	}
 
-	settingsRaw := mr.settingsSchemaReader.Bytes()
-	if len(settingsRaw) == 0 {
-		settingsRaw = mr.legacySettingsSchemaReader.Bytes()
-	}
-
-	schemas, err := v1alpha1.ParsePackageSchemas(settingsRaw, mr.valuesSchemaReader.Bytes(), mr.conversions)
+	schemas, err := v1alpha1.ParsePackageSchemas(mr.settingsSchemaReader.Bytes(), mr.valuesSchemaReader.Bytes(), mr.conversions)
 	if err != nil {
 		return nil, fmt.Errorf("parse package schemas: %w", err)
 	}
 
+	if len(mr.settingsTranslation) > 0 && schemas != nil && schemas.SettingsSchema != nil {
+		if err := applyRussianTranslations(schemas.SettingsSchema.OpenAPIV3Schema, mr.settingsTranslation); err != nil {
+			r.logger.Warn("skipping invalid Russian settings translations", log.Err(err))
+		}
+	}
 	meta.schemas = schemas
+	meta.hasTranslationFile = mr.hasTranslationFile
 
 	return meta, nil
 }
@@ -163,10 +164,6 @@ func (r *metadataReader) untarMetadata(rc io.Reader) error {
 			if _, err = io.Copy(r.settingsSchemaReader, io.LimitReader(tr, maxMetadataFileSize)); err != nil {
 				return err
 			}
-		case legacySettingsSchemaFile:
-			if _, err = io.Copy(r.legacySettingsSchemaReader, io.LimitReader(tr, maxMetadataFileSize)); err != nil {
-				return err
-			}
 		case release.ChangelogFile, release.ChangelogFileAlt:
 			if _, err = io.Copy(r.changelogReader, io.LimitReader(tr, maxMetadataFileSize)); err != nil {
 				return err
@@ -176,6 +173,17 @@ func (r *metadataReader) untarMetadata(rc io.Reader) error {
 				return err
 			}
 		default:
+			if hdr.Typeflag == tar.TypeReg && isSettingsTranslationFile(hdr.Name) {
+				// Index every language, but only read the currently supported translation.
+				r.hasTranslationFile = true
+				if hdr.Name == settingsTranslationFile {
+					r.settingsTranslation, err = io.ReadAll(io.LimitReader(tr, maxMetadataFileSize+1))
+					if err != nil {
+						return err
+					}
+				}
+				continue
+			}
 			if !v1alpha1.IsSettingsConversionFile(hdr.Name) {
 				continue
 			}
@@ -192,4 +200,17 @@ func (r *metadataReader) untarMetadata(rc io.Reader) error {
 			r.conversions = append(r.conversions, conversion)
 		}
 	}
+}
+
+func isSettingsTranslationFile(name string) bool {
+	suffix, ok := strings.CutPrefix(name, "openapi/settings.")
+	if !ok {
+		return false
+	}
+	tag, ok := strings.CutSuffix(suffix, ".yaml")
+	if !ok || tag == "" {
+		return false
+	}
+	_, err := language.Parse(tag)
+	return err == nil
 }

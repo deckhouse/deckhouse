@@ -1,0 +1,15 @@
+properties:
+  services:
+    x-deckhouse-ui-label: Сервисы
+    items:
+      properties:
+        profile:
+          x-deckhouse-ui-description: Профиль развёртывания
+          x-deckhouse-ui-hint: Выберите профиль
+          x-deckhouse-ui-options:
+            - value: "1"
+              label: Строка
+            - value: false
+              label: Отключено
+            - value: 1
+              label: Число

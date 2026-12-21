@@ -94,6 +94,23 @@ type OpenAPIV3Schema struct {
 	// +listMapKey=expression
 	XValidations []ValidationRule `json:"x-deckhouse-validations,omitempty"`
 
+	// XUILabel is the localized field name shown in the settings form.
+	// +optional
+	XUILabel *UIText `json:"x-deckhouse-ui-label,omitempty"`
+
+	// XUIDescription is the localized description for the settings form.
+	// +optional
+	XUIDescription *UIText `json:"x-deckhouse-ui-description,omitempty"`
+
+	// XUIHint is the localized input hint.
+	// +optional
+	XUIHint *UIText `json:"x-deckhouse-ui-hint,omitempty"`
+
+	// XUIOptions labels enum values independently of their order in the schema.
+	// +optional
+	// +listType=atomic
+	XUIOptions []UIOption `json:"x-deckhouse-ui-options,omitempty"`
+
 	// x-deckhouse-ui-advanced marks a settings field as "advanced", hiding it behind
 	// a toggle in the web console UI.
 	// +optional
@@ -213,6 +230,18 @@ type ValidationRule struct {
 	// FieldPath represents the field path returned when the validation fails.
 	// +optional
 	FieldPath string `json:"fieldPath,omitempty"`
+}
+
+// UIText holds the default English text and an optional Russian translation.
+type UIText struct {
+	En string `json:"en"`
+	Ru string `json:"ru,omitempty"`
+}
+
+// UIOption associates a localized label with a string, number or boolean enum value.
+type UIOption struct {
+	Value apiextensionsv1.JSON `json:"value"`
+	Label UIText               `json:"label"`
 }
 
 // UIResourceNameSelector selects objects of a cluster resource kind (apiVersion + kind); the

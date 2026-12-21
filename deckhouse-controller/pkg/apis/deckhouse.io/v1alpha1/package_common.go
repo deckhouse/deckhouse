@@ -50,6 +50,9 @@ const (
 	// the version controller drops the label once loading succeeds.
 	PackageLabelDraft = "packages.deckhouse.io/draft"
 
+	// PackageLabelTranslated marks an application package version whose image contains a settings translation file.
+	PackageLabelTranslated = "packages.deckhouse.io/translated"
+
 	// PackageLabelExistInRegistry records whether the version's bundle image is still
 	// present in the registry.
 	PackageLabelExistInRegistry = "packages.deckhouse.io/exist-in-registry"

@@ -75,10 +75,11 @@ func (suite *ControllerTestSuite) setupController(filename string, options ...re
 
 	dc := dependency.NewDependencyContainer()
 	suite.ctr = &reconciler{
-		client:   suite.Client(),
-		logger:   log.NewNop(),
-		dc:       dc,
-		registry: registry.NewService(dc, log.NewNop()),
+		client:    suite.Client(),
+		apiReader: suite.Client(),
+		logger:    log.NewNop(),
+		dc:        dc,
+		registry:  registry.NewService(dc, log.NewNop()),
 	}
 
 	for _, opt := range options {
@@ -142,6 +143,23 @@ security:
 		apv := suite.getApplicationPackageVersion("deckhouse-test-v1.0.0")
 		_, err := suite.ctr.Reconcile(ctx, suite.Request(apv.Name, ""))
 		require.NoError(suite.T(), err)
+	})
+
+	suite.Run("translated settings", func() {
+		dc := dependency.NewMockedContainer()
+		dc.CRClient.ImageMock.Return(reconcilertest.Image(map[string]string{
+			settingsSchemaFile:      englishSettings,
+			settingsTranslationFile: russianSettings,
+		}), nil)
+		dc.CRClient.DigestMock.Return("", nil)
+		suite.setupController("translated-settings.yaml", withDependencyContainer(dc))
+
+		apv := suite.getApplicationPackageVersion("deckhouse-test-v1.0.0")
+		_, err := suite.ctr.Reconcile(ctx, suite.Request(apv.Name, ""))
+		require.NoError(suite.T(), err)
+		stored := suite.getApplicationPackageVersion(apv.Name)
+		require.Equal(suite.T(), "true", stored.Labels[v1alpha1.PackageLabelTranslated])
+		require.False(suite.T(), stored.IsDraft())
 	})
 
 	suite.Run("successful reconcile with settings conversions", func() {

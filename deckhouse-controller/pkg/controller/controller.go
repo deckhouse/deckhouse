@@ -392,7 +392,7 @@ func NewDeckhouseController(
 			return nil, fmt.Errorf("register package repository operation controller: %w", err)
 		}
 
-		err = applicationpackageversion.RegisterController(runtimeManager, dc, logger.Named("application-package-version-controller"))
+		err = applicationpackageversion.RegisterController(runtimeManager, dc, operator.ModuleManager, logger.Named("application-package-version-controller"))
 		if err != nil {
 			return nil, fmt.Errorf("register application package version controller: %w", err)
 		}
