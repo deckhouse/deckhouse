@@ -46,10 +46,13 @@ Deckhouse создаёт ConfigMap **`istio-sidecar-injector-<revision>`** ([`co
 
 ```none
 files/<revision>/
-├── static/   sidecar-injection-template.yaml, gateway-injection-template.yaml
-└── templates/   sidecar-injection-values.yaml, sidecar-injection-config.yaml
-        │                    │
-        └─► data.values (JSON)   data.config (YAML)
+├── static/      sidecar-injection-template.yaml, gateway-injection-template.yaml,
+│                default-sidecar-injection-values.yaml (upstream-дефолты, YAML)
+└── templates/   sidecar-injection-values.yaml (переопределения Deckhouse, JSON-шаблон),
+                 sidecar-injection-config.yaml
+        │
+        └─► data.values (JSON = mergeOverwrite(default-sidecar-injection-values, sidecar-injection-values))
+            data.config (YAML)
 ```
 
 Mesh (`istio-<revision>`) — в [`configmap-mesh.yaml`](../../templates/control-plane/configmap-mesh.yaml), **не** в `files/`.
@@ -115,17 +118,18 @@ cp "$UP/files/gateway-injection-template.yaml" files/v1x30/static/gateway-inject
 **Как проверить config:** откройте upstream
 `$UP/templates/istiod-injector-configmap.yaml`, секция `config:` (до `templates:`) — сравните с верхом нашего `sidecar-injection-config.yaml`. Если Istio не менял policy/селекторы — не трогайте.
 
-### Важно: не сравнивать наш JSON с upstream JSON
+### Как поддерживать `default-sidecar-injection-values.yaml` в актуальном состоянии
 
-Upstream в `istiod-injector-configmap.yaml` собирает **широкий** `data.values` (почти весь `global` из chart values + `gateways` + `sidecarInjectorWebhook`).
+Upstream в `istiod-injector-configmap.yaml` собирает `data.values` из `values.yaml` (`_internal_defaults_do_not_set`) по формуле:
+- ключи верхнего уровня `global`, `sidecarInjectorWebhook`, `revision`;
+- `pilot: { cni, env }`;
+- `gateways: { securityContext, seccompProfile }`.
 
-У нас **узкий** JSON: только то, что нужно inject-шаблонам + настройки Deckhouse (registry, namespace `d8-istio`, CNI, …). Webhook-конфиг — в **`config`**, mesh — в **отдельном CM**.
-
-Поэтому diff «upstream render» vs «наш render» на **одном и том же теге** всегда большой — **это нормально**, не признак ошибки и не чеклист для правок.
+В `static/default-sidecar-injection-values.yaml` хранится ровно этот upstream-срез для тега Istio данной revision, а `templates/sidecar-injection-values.yaml` накладывает сверху Deckhouse-переопределения через `mergeOverwrite`. Хранение полного upstream-среза защищает от скрытых регрессий в Go-потребителях `data.values` (`istiod` в `pkg/kube/inject` читает `sidecarInjectorWebhook.rewriteAppHTTPProbe`, `istio-config-analyzer` читает `sidecarInjectorWebhook.enableNamespacesByDefault` и т. д.).
 
 При bump смотрите:
-1. **Diff двух static-файлов** (старый vs новый upstream) — что изменилось в inject.
-2. **Новые `.Values.*` в static** — нужно ли дописать `values`.
+1. **Diff static-файлов** (`sidecar-injection-template.yaml`, `gateway-injection-template.yaml` и обновлённого `default-sidecar-injection-values.yaml`) — что изменилось в inject и upstream-дефолтах.
+2. **Переопределения Deckhouse в `templates/sidecar-injection-values.yaml`** — нужно ли переопределить какие-то новые upstream-дефолты.
 3. **Тесты** — `go test` в `template_tests/`.
 
 ### Откуда что в upstream
@@ -136,6 +140,7 @@ Upstream в `istiod-injector-configmap.yaml` собирает **широкий**
 |-----------|---------------|
 | static sidecar | `files/injection-template.yaml` |
 | static gateway | `files/gateway-injection-template.yaml` |
+| static default values | `values.yaml` (`_internal_defaults_do_not_set`, срез как в `templates/istiod-injector-configmap.yaml`) |
 | только для revision с оператором: `static/d8-seccomp-injection-template.yaml` | ничего — это собственный injection-шаблон Deckhouse, а не upstream-файл |
 | только для revision с оператором: `static/d8-hold-injection-template.yaml` | ничего — это собственный injection-шаблон Deckhouse, а не upstream-файл. В новых revision такого файла нет: их ключ `d8-hold-istio-proxy-termination-until-application-stops` в `sidecar-injection-config.yaml` ничего не делает |
 | только для revision с оператором: `static/gateway-injection-template.yaml` | `files/gateway-injection-template.yaml` — вендорим и его, потому что `istios.yaml` переопределяет ключ `gateway`, а это целиком заменяет копию из чарта |
