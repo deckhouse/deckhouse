@@ -54,7 +54,7 @@ metadata:
   name: sds-replicated-volume
 spec:
   enabled: true
-  version: 1
+  version: 2
 EOF
 ```
 
@@ -184,10 +184,6 @@ vg-on-worker-2   0/0         True                    Ready   worker-2   360484Mi
 
 ### Creating replicated thick pools
 
-{% alert level="info" %}
-To work with thin pool, you need to enable the parameter [enableThinProvisioning](/modules/sds-replicated-volume/configuration.html#parameters-enablethinprovisioning)
-{% endalert %}
-
 Now that the necessary LVM volume groups are created on the nodes, you need to combine them into a single logical space. This can be done by combining them into [replicated storage](../../../../glossary.html#replicated-storage) pools in the `LINSTOR` backend through the [ReplicatedStoragePool](/modules/sds-replicated-volume/cr.html#replicatedstoragepool) resource interface.
 
 Storage pools can be of two types: LVM (thick) and LVMThin (thin). The thick pool offers high performance, comparable to the performance of the storage device, but it does not allow snapshots. Example of creating a replicated thick pool:
@@ -201,29 +197,31 @@ metadata:
 spec:
   type: LVM
   lvmVolumeGroups:
-    - name: vg-1-on-worker-0
-    - name: vg-1-on-worker-1
-    - name: vg-1-on-worker-2
+    - name: vg-on-worker-0
+    - name: vg-on-worker-1
+    - name: vg-on-worker-2
 EOF
 ```
 
-Wait for the created [ReplicatedStoragePool](/modules/sds-replicated-volume/cr.html#replicatedstoragepool) resource to reach the `Completed` phase. To check the resource phase, run the following command:
+Wait for the created [ReplicatedStoragePool](/modules/sds-replicated-volume/cr.html#replicatedstoragepool) resource to reach the `Ready` phase. To check the resource phase, run the following command:
 
 ```shell
-d8 k get rsp data -w
+d8 k get rsp thick-pool -w
 ```
 
 In the output, you should see information about the resource phase:
 
 <!-- markdownlint-disable MD031 -->
 ```console
-NAME         PHASE       TYPE   AGE
-thick-pool   Completed   LVM    87d
+NAME         TYPE   PHASE   AGE
+thick-pool   LVM    Ready   87d
 ```
 {: .nowrap-default }
 <!-- markdownlint-enable MD031 -->
 
 ### Creating replicated thin pools
+
+With `spec.version: 2` in the module's ModuleConfig, thin provisioning does not require the `enableThinProvisioning` setting. Configure a thin pool in each LVM volume group and reference it from a ReplicatedStoragePool of type `LVMThin`.
 
 Unlike thick pools, a thin pool allows the use of snapshots but has lower performance.
 
@@ -257,27 +255,27 @@ metadata:
 spec:
   type: LVMThin
   lvmVolumeGroups:
-    - name: vg-1-on-worker-0
+    - name: vg-on-worker-0
       thinPoolName: thin-pool-0
-    - name: vg-1-on-worker-1
+    - name: vg-on-worker-1
       thinPoolName: thin-pool-0
-    - name: vg-1-on-worker-2
+    - name: vg-on-worker-2
       thinPoolName: thin-pool-0
 EOF
 ```
 
-Wait for the created [ReplicatedStoragePool](/modules/sds-replicated-volume/cr.html#replicatedstoragepool) resource to transition to the `Completed` phase. To check the resource phase, run the following command:
+Wait for the created [ReplicatedStoragePool](/modules/sds-replicated-volume/cr.html#replicatedstoragepool) resource to reach the `Ready` phase. To check the resource phase, run the following command:
 
 ```shell
-d8 k get rsp data -w
+d8 k get rsp thin-pool -w
 ```
 
 In the output, you should see information about the resource phase:
 
 <!-- markdownlint-disable MD031 -->
 ```console
-NAME        PHASE       TYPE      AGE
-thin-pool   Completed   LVMThin   87d
+NAME        TYPE      PHASE   AGE
+thin-pool   LVMThin   Ready   87d
 ```
 {: .nowrap-default }
 <!-- markdownlint-enable MD031 -->
@@ -310,7 +308,7 @@ spec:
 EOF
 ```
 
-Check that the created [ReplicatedStorageClass](/modules/sds-replicated-volume/cr.html#replicatedstorageclass) resource has transitioned to the `Created` phase by running the following command:
+Check that the created [ReplicatedStorageClass](/modules/sds-replicated-volume/cr.html#replicatedstorageclass) resource has reached the `Ready` phase by running the following command:
 
 ```shell
 d8 k get rsc replicated-storage-class -w
@@ -320,8 +318,8 @@ In the output, you should see information about the created [ReplicatedStorageCl
 
 <!-- markdownlint-disable MD031 -->
 ```console
-NAME                       PHASE     AGE
-replicated-storage-class   Created   1h
+NAME                       PHASE   AGE
+replicated-storage-class   Ready   1h
 ```
 {: .nowrap-default }
 <!-- markdownlint-enable MD031 -->
