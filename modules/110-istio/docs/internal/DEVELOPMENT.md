@@ -46,10 +46,13 @@ Deckhouse creates the **`istio-sidecar-injector-<revision>`** ConfigMap ([`confi
 
 ```none
 files/<revision>/
-├── static/   sidecar-injection-template.yaml, gateway-injection-template.yaml
-└── templates/   sidecar-injection-values.yaml, sidecar-injection-config.yaml
-        │                    │
-        └─► data.values (JSON)   data.config (YAML)
+├── static/      sidecar-injection-template.yaml, gateway-injection-template.yaml,
+│                default-sidecar-injection-values.yaml (upstream defaults, YAML)
+└── templates/   sidecar-injection-values.yaml (Deckhouse overrides, JSON template),
+                 sidecar-injection-config.yaml
+        │
+        └─► data.values (JSON = mergeOverwrite(default-sidecar-injection-values, sidecar-injection-values))
+            data.config (YAML)
 ```
 
 The mesh (`istio-<revision>`) lives in [`configmap-mesh.yaml`](../../templates/control-plane/configmap-mesh.yaml), **not** in `files/`.
@@ -115,17 +118,18 @@ As of 1.29 the deltas are:
 **How to check the config:** open the upstream
 `$UP/templates/istiod-injector-configmap.yaml`, the `config:` section (up to `templates:`) — and compare it with the top of our `sidecar-injection-config.yaml`. If Istio hasn't changed the policy/selectors, leave it alone.
 
-### Important: don't compare our JSON with the upstream JSON
+### Keeping `default-sidecar-injection-values.yaml` in sync with upstream
 
-In `istiod-injector-configmap.yaml`, upstream assembles a **broad** `data.values` (almost the entire `global` from the chart values + `gateways` + `sidecarInjectorWebhook`).
+In `istiod-injector-configmap.yaml`, upstream builds `data.values` from `values.yaml` (`_internal_defaults_do_not_set`) using:
+- top-level keys `global`, `sidecarInjectorWebhook`, `revision`;
+- `pilot: { cni, env }`;
+- `gateways: { securityContext, seccompProfile }`.
 
-Ours is a **narrow** JSON: only what the inject templates need plus Deckhouse settings (registry, the `d8-istio` namespace, CNI, …). The webhook config lives in **`config`**, and the mesh lives in a **separate CM**.
-
-That's why the diff between the "upstream render" and "our render" for the **same tag** is always large — **this is normal**, not a sign of an error and not a checklist of things to fix.
+`static/default-sidecar-injection-values.yaml` stores that exact upstream slice for the revision's Istio tag, and `templates/sidecar-injection-values.yaml` merges Deckhouse-specific overrides on top via `mergeOverwrite`. Keeping the full upstream slice prevents silent regressions in Go consumers that read `data.values` directly (`istiod`'s `pkg/kube/inject` reading `sidecarInjectorWebhook.rewriteAppHTTPProbe`, `istio-config-analyzer` reading `sidecarInjectorWebhook.enableNamespacesByDefault`, etc.).
 
 When doing a bump, look at:
-1. **The diff of the two static files** (the old vs. the new upstream one) — what changed in inject.
-2. **New `.Values.*` in the static files** — whether `values` needs to be extended.
+1. **The diff of the static files** (`sidecar-injection-template.yaml`, `gateway-injection-template.yaml`, and refreshed `default-sidecar-injection-values.yaml`) — what changed in inject and upstream defaults.
+2. **Deckhouse overrides in `templates/sidecar-injection-values.yaml`** — whether any new upstream default needs a Deckhouse override.
 3. **The tests** — `go test` in `template_tests/`.
 
 ### Where things come from upstream
@@ -136,6 +140,7 @@ Istio tag → `manifests/charts/istio-control/istio-discovery/`:
 |-----------|---------------|
 | static sidecar | `files/injection-template.yaml` |
 | static gateway | `files/gateway-injection-template.yaml` |
+| static default values | `values.yaml` (`_internal_defaults_do_not_set`, sliced as in `templates/istiod-injector-configmap.yaml`) |
 | operator-backed revisions only: `static/d8-seccomp-injection-template.yaml` | nothing — it is Deckhouse's own injection template, not an upstream file |
 | operator-backed revisions only: `static/d8-hold-injection-template.yaml` | nothing — it is Deckhouse's own injection template, not an upstream file. Newer revisions have no such file: their `d8-hold-istio-proxy-termination-until-application-stops` key in `sidecar-injection-config.yaml` is a no-op |
 | operator-backed revisions only: `static/gateway-injection-template.yaml` | `files/gateway-injection-template.yaml` — vendored here as well, because `istios.yaml` overrides the `gateway` key and that replaces the chart's own copy outright |

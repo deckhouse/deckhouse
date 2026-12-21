@@ -439,11 +439,12 @@ var _ = Describe("Module :: istio :: helm template :: ambient multicluster", fun
 			Expect(config).To(ContainSubstring("ISTIO_META_REQUESTED_NETWORK_VIEW"))
 
 			values := injector.Field("data.values").String()
-			for _, key := range []string{"waypoint", "affinity", "topologySpreadConstraints", "nodeSelector", "tolerations", "resources"} {
-				Expect(values).To(ContainSubstring(key), "global.waypoint.%s missing from injection values", key)
+			Expect(gjson.Get(values, "global.waypoint").Exists()).To(BeTrue(), "global.waypoint missing from injection values")
+			for _, key := range []string{"affinity", "topologySpreadConstraints", "nodeSelector", "tolerations", "resources"} {
+				Expect(gjson.Get(values, "global.waypoint."+key).Exists()).To(BeTrue(), "global.waypoint.%s missing from injection values", key)
 			}
 
-			Expect(values).To(ContainSubstring(`"seccompProfile": {"type": "RuntimeDefault"}`))
+			Expect(gjson.Get(values, "gateways.seccompProfile.type").String()).To(Equal("RuntimeDefault"))
 		})
 
 		// Even though every peer has enableIngressGateway set.
