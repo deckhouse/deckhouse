@@ -24,6 +24,7 @@ import (
 
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
+	"github.com/tidwall/gjson"
 
 	. "github.com/deckhouse/deckhouse/testing/helm"
 )
@@ -1801,7 +1802,13 @@ MY_VAR: "myvalue"
 			Expect(ds.Field("spec.template.metadata.labels.app\\.kubernetes\\.io/managed-by").String()).To(Equal("Helm"))
 
 			injectorValues := f.KubernetesResource("ConfigMap", "d8-istio", "istio-sidecar-injector-v1x27").Field("data.values").String()
-			Expect(injectorValues).To(ContainSubstring(`"resources": {}`))
+			Expect(gjson.Get(injectorValues, "global.proxy.resources").String()).To(MatchJSON(`{"requests":{"cpu":"100m","memory":"128Mi"},"limits":{"cpu":"2000m","memory":"1024Mi"}}`))
+			Expect(gjson.Get(injectorValues, "sidecarInjectorWebhook.rewriteAppHTTPProbe").Bool()).To(BeTrue())
+			Expect(gjson.Get(injectorValues, "sidecarInjectorWebhook.enableNamespacesByDefault").Exists()).To(BeTrue())
+			Expect(gjson.Get(injectorValues, "sidecarInjectorWebhook.enableNamespacesByDefault").Bool()).To(BeFalse())
+			Expect(gjson.Get(injectorValues, "global.istioNamespace").String()).To(Equal("d8-istio"))
+			Expect(gjson.Get(injectorValues, "global.hub").String()).To(BeEmpty())
+			Expect(gjson.Get(injectorValues, "global.tag").String()).To(BeEmpty())
 
 			cniConfig := f.KubernetesResource("ConfigMap", "d8-istio", "cni-config")
 			Expect(cniConfig.Field("data.AMBIENT_ENABLEMENT_SELECTOR").String()).To(ContainSubstring("istio.io/dataplane-mode: ambient"))
@@ -1860,9 +1867,7 @@ static:
 			Expect(f.RenderError).ShouldNot(HaveOccurred())
 
 			injectorValues := f.KubernetesResource("ConfigMap", "d8-istio", "istio-sidecar-injector-v1x27").Field("data.values").String()
-			Expect(injectorValues).To(ContainSubstring(`"cpu":"200m"`))
-			Expect(injectorValues).To(ContainSubstring(`"memory":"256Mi"`))
-			Expect(injectorValues).To(ContainSubstring(`"memory":"2Gi"`))
+			Expect(gjson.Get(injectorValues, "global.proxy.resources").String()).To(MatchJSON(`{"requests":{"cpu":"200m","memory":"256Mi"},"limits":{"memory":"2Gi"}}`))
 		})
 	})
 
