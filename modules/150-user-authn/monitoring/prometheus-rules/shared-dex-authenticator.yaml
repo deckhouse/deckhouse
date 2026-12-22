@@ -2,13 +2,10 @@
   rules:
   - alert: D8SharedDexAuthenticatorClientTableNotLoaded
     expr: |
-      increase(
-        oauth2_proxy_client_table_reload_duration_seconds_count{
-          namespace="d8-user-authn",
-          job="shared-dex-authenticator",
-          result="error"
-        }[10m]
-      ) > 0
+      oauth2_proxy_client_table_reload_failed{
+        namespace="d8-user-authn",
+        job="shared-dex-authenticator"
+      } == 1
     for: 10m
     labels:
       severity_level: "6"

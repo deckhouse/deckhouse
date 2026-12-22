@@ -742,6 +742,10 @@ The security events of `templates/security-events.yaml` are built from these lin
 - **Metrics:** `oauth2_proxy_client_table_source_loads_total` by `source` (`file`, `secret`): the tables loaded;
   `oauth2_proxy_client_table_stale_total` by `source`: the tables not loaded because they were older than the one
   in use; `oauth2_proxy_client_table_secret_watch_up`: 1 while the watch is open.
+  `oauth2_proxy_client_table_reload_failed` is 1 while either source has a read or parse error.
+  A valid file clears its own error even when it is older than the active table. It cannot clear a rejected
+  watch update. The first valid table from the watch allows the initial file projection to lag behind.
+  Losing a previously projected file still counts as a read error.
 - **Log:** the line of a load names its source; an error of the watch is written once, and again when it changes or
   once a minute; a table that is older than the one in use is written with both generations.
 - **Tests:** `pkg/deckhouse/kubeapi`: the address of the API server in the cluster and out of it, the token read for

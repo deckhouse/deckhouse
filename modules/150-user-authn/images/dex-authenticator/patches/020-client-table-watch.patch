@@ -1,5 +1,5 @@
 diff --git a/deckhouse_client_table.go b/deckhouse_client_table.go
-index d9dd9fc2..86fc7726 100644
+index d9dd9fc2..9ce0c6eb 100644
 --- a/deckhouse_client_table.go
 +++ b/deckhouse_client_table.go
 @@ -13,15 +13,18 @@ import (
@@ -21,7 +21,7 @@ index d9dd9fc2..86fc7726 100644
  	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/deckhouse/revocation"
  	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/encryption"
  	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/logger"
-@@ -535,13 +538,22 @@ type clientTableProxy struct {
+@@ -535,13 +538,24 @@ type clientTableProxy struct {
  	metrics        *clientTableMetrics
  	server         proxyhttp.Server
  
@@ -48,10 +48,12 @@ index d9dd9fc2..86fc7726 100644
 +	servedGeneration int64
 +	served           [sha256.Size]byte
 +	lastErr          string
++	loadErrors       map[string]bool
++	filePending      bool
  
  	// status is what the process reports of the table it serves.
  	status atomic.Pointer[clientTableStatus]
-@@ -560,6 +572,21 @@ type clientTableStatus struct {
+@@ -560,6 +574,21 @@ type clientTableStatus struct {
  	Failed     []string `json:"failed"`
  }
  
@@ -73,7 +75,7 @@ index d9dd9fc2..86fc7726 100644
  // clientTableStatusPath is where the process reports the table it serves. It is not under the
  // proxy prefix, so the routes of the applications do not lead to it.
  const clientTableStatusPath = "/client-table"
-@@ -634,6 +661,13 @@ func runClientTable(opts *options.Options, builder *clientBuilder) error {
+@@ -634,6 +663,13 @@ func runClientTable(opts *options.Options, builder *clientBuilder) error {
  	p := newClientTableProxy(opts.ClientTable, opts.ProxyPrefix, builder.build, metrics)
  	p.revocationFeed = builder.shared.revocationFeed
  	p.needsProviderLogout = opts.ProviderLogoutURL != ""
@@ -87,16 +89,17 @@ index d9dd9fc2..86fc7726 100644
  
  	// The process answers the health checks itself: they name no client. It is ready with an
  	// empty table too, so that it does not wait for the first client to appear.
-@@ -660,6 +694,8 @@ func newClientTableProxy(path, proxyPrefix string, build func(clientSpec) (http.
+@@ -660,6 +696,9 @@ func newClientTableProxy(path, proxyPrefix string, build func(clientSpec) (http.
  		build:        build,
  		dispatcher:   newDispatcher(proxyPrefix, metrics),
  		metrics:      metrics,
++		loadErrors:   map[string]bool{},
 +		fromSecret:   make(chan []byte, 1),
 +		seen:         map[string]seenTable{},
  	}
  	p.status.Store(&clientTableStatus{Failed: []string{}})
  
-@@ -679,6 +715,8 @@ func checkClientTableOptions(opts *options.Options) error {
+@@ -679,6 +718,8 @@ func checkClientTableOptions(opts *options.Options) error {
  		// A client is built while the table is loaded: a provider that is asked for its
  		// configuration and does not answer would hold the load, and every later one.
  		return errors.New("--client-table needs --skip-oidc-discovery")
@@ -105,7 +108,7 @@ index d9dd9fc2..86fc7726 100644
  	case opts.Cookie.Refresh <= 0:
  		// Without a refresh period the stub of a session restored from its cookie is trusted as
  		// it is (patch 002). With it the stub is refreshed through the provider, which refuses
-@@ -695,6 +733,9 @@ func (p *clientTableProxy) start() error {
+@@ -695,6 +736,9 @@ func (p *clientTableProxy) start() error {
  	defer stop()
  
  	go p.watch(ctx)
@@ -115,7 +118,7 @@ index d9dd9fc2..86fc7726 100644
  	if p.revocationFeed != nil {
  		go p.revocationFeed.Run(ctx)
  	}
-@@ -734,12 +775,40 @@ func (p *clientTableProxy) watch(ctx context.Context) {
+@@ -734,12 +778,40 @@ func (p *clientTableProxy) watch(ctx context.Context) {
  			return
  		case <-changed:
  		case <-ticker.C:
@@ -156,10 +159,26 @@ index d9dd9fc2..86fc7726 100644
  func fileExists(path string) bool {
  	_, err := os.Stat(path)
  	return err == nil
-@@ -759,28 +828,50 @@ func (p *clientTableProxy) reload() {
+@@ -752,35 +824,66 @@ func (p *clientTableProxy) reload() {
+ 
+ 	data, err := os.ReadFile(p.path)
+ 	if err != nil {
+-		// Every failed read is a point of the metric, so a file that stays missing shows as a
+-		// rate of errors; the log has it once.
++		// The watch can deliver the first table before kubelet projects the optional Secret.
++		// Once the file has appeared, losing it is a failure of the fallback path.
++		_, seen := p.seen[sourceFile]
++		p.filePending = !seen && os.IsNotExist(err)
++		if p.filePending && p.hasTable {
++			return
++		}
+ 		p.metrics.reloads.WithLabelValues(reloadError).Observe(time.Since(start).Seconds())
+-		p.reportError(fmt.Sprintf("could not read the client table: %v", err))
++		p.reportError(sourceFile, fmt.Sprintf("could not read the client table: %v", err))
  		return
  	}
  
++	p.filePending = false
 +	p.load(sourceFile, data, start)
 +}
 +
@@ -175,24 +194,28 @@ index d9dd9fc2..86fc7726 100644
  	sum := sha256.Sum256(data)
 -	if p.hasSeen && sum == p.seen {
 -		if p.seenRefused != "" {
+-			// A file that stays refused is a point of the metric on every read, as a file that
+-			// stays missing is: a single point would be gone before an alert could fire on it.
++	if p.hasTable && sum == p.served {
++		// A restored file can have the same content as before it disappeared.
++		// Polling the old file must not clear a rejected update from the watch.
++		p.seen[source] = seenTable{sum: sum}
++		p.clearError(source)
++		return
++	}
 +	if seen, ok := p.seen[source]; ok && sum == seen.sum {
 +		if seen.refused != "" {
- 			// A file that stays refused is a point of the metric on every read, as a file that
- 			// stays missing is: a single point would be gone before an alert could fire on it.
  			// The log has the reason again when something else was reported since.
  			p.metrics.reloads.WithLabelValues(reloadError).Observe(time.Since(start).Seconds())
 -			p.reportError(p.seenRefused)
-+			p.reportError(seen.refused)
++			p.reportError(source, seen.refused)
++		} else {
++			p.clearError(source)
  		}
  		return
  	}
 -	p.hasSeen, p.seen = true, sum
 +	p.seen[source] = seenTable{sum: sum}
-+	if p.hasTable && sum == p.served {
-+		// The table in use, given by the other source or by this one before something else.
-+		p.lastErr = ""
-+		return
-+	}
  
  	table, err := parseClientTable(data, p.needsProviderLogout, namesServedBy(p.dispatcher.table.Load()))
 -	p.seenRefused = ""
@@ -200,20 +223,23 @@ index d9dd9fc2..86fc7726 100644
 -		p.seenRefused = err.Error()
 +		p.seen[source] = seenTable{sum: sum, refused: err.Error()}
  		p.metrics.reloads.WithLabelValues(reloadError).Observe(time.Since(start).Seconds())
- 		p.reportError(err.Error())
- 		return
- 	}
- 	p.lastErr = ""
+-		p.reportError(err.Error())
++		p.reportError(source, err.Error())
++		return
++	}
++	// A valid but older projection resolves a read failure without replacing the table.
++	p.clearError(source)
 +	if p.hasTable && table.generation < p.servedGeneration {
 +		p.metrics.stale.WithLabelValues(source).Inc()
 +		logger.Printf("Client table of generation %d from the %s is older than the generation %d in use, not loaded",
 +			table.generation, source, p.servedGeneration)
-+		return
-+	}
+ 		return
+ 	}
+-	p.lastErr = ""
  
  	changes := p.apply(table)
  
-@@ -791,12 +882,51 @@ func (p *clientTableProxy) reload() {
+@@ -791,14 +894,72 @@ func (p *clientTableProxy) reload() {
  	p.metrics.reloads.WithLabelValues(result).Observe(time.Since(start).Seconds())
  	p.metrics.lastReload.SetToCurrentTime()
  	p.metrics.generation.Set(float64(table.generation))
@@ -264,21 +290,44 @@ index d9dd9fc2..86fc7726 100644
 +	return ok && namespace != "" && name != "" && !strings.Contains(name, "/") && !strings.ContainsAny(s, "?#%&= ")
 +}
 +
++// A successful read resolves only that source's failure. The first table from
++// the watch also ends the wait for the optional volume's initial projection.
++func (p *clientTableProxy) clearError(source string) {
++	if len(p.loadErrors) == 0 {
++		return
++	}
++	delete(p.loadErrors, source)
++	if source == sourceSecret && p.filePending {
++		delete(p.loadErrors, sourceFile)
++	}
++	if len(p.loadErrors) != 0 {
++		return
++	}
++	p.lastErr = ""
++	p.metrics.reloadFailed.Set(0)
++}
++
  // reportError logs a failure to load the table once, not on every poll.
- func (p *clientTableProxy) reportError(msg string) {
+-func (p *clientTableProxy) reportError(msg string) {
++func (p *clientTableProxy) reportError(source, msg string) {
++	p.loadErrors[source] = true
++	p.metrics.reloadFailed.Set(1)
  	if msg == p.lastErr {
-@@ -985,6 +1115,10 @@ type clientTableMetrics struct {
+ 		return
+ 	}
+@@ -985,6 +1146,11 @@ type clientTableMetrics struct {
  	changes    *prometheus.CounterVec
  	lastReload prometheus.Gauge
  	generation prometheus.Gauge
 +	// loads, stale and watching are of the sources of the table (Deckhouse patch 020).
-+	loads    *prometheus.CounterVec
-+	stale    *prometheus.CounterVec
-+	watching prometheus.Gauge
++	loads        *prometheus.CounterVec
++	stale        *prometheus.CounterVec
++	watching     prometheus.Gauge
++	reloadFailed prometheus.Gauge
  }
  
  func newClientTableMetrics(registerer prometheus.Registerer) (*clientTableMetrics, error) {
-@@ -1030,9 +1164,31 @@ func newClientTableMetrics(registerer prometheus.Registerer) (*clientTableMetric
+@@ -1030,9 +1196,35 @@ func newClientTableMetrics(registerer prometheus.Registerer) (*clientTableMetric
  			Name: "oauth2_proxy_client_table_generation",
  			Help: "Generation of the client table in use, as its writer numbered it.",
  		}),
@@ -296,6 +345,10 @@ index d9dd9fc2..86fc7726 100644
 +			},
 +			[]string{"source"},
 +		),
++		reloadFailed: prometheus.NewGauge(prometheus.GaugeOpts{
++			Name: "oauth2_proxy_client_table_reload_failed",
++			Help: "1 while a client table read or parse failure is unresolved, 0 otherwise.",
++		}),
 +		watching: prometheus.NewGauge(prometheus.GaugeOpts{
 +			Name: "oauth2_proxy_client_table_secret_watch_up",
 +			Help: "1 while the watch of the Secret of the client table through the API server is open, 0 otherwise.",
@@ -307,16 +360,16 @@ index d9dd9fc2..86fc7726 100644
  	}
  
 -	for _, collector := range []prometheus.Collector{requests, m.clients, m.hosts, m.reloads, m.changes, m.lastReload, m.generation} {
-+	for _, collector := range []prometheus.Collector{requests, m.clients, m.hosts, m.reloads, m.changes, m.lastReload, m.generation, m.loads, m.stale, m.watching} {
++	for _, collector := range []prometheus.Collector{requests, m.clients, m.hosts, m.reloads, m.changes, m.lastReload, m.generation, m.loads, m.stale, m.watching, m.reloadFailed} {
  		if err := registerer.Register(collector); err != nil {
  			return nil, fmt.Errorf("could not register the metrics of the client table: %w", err)
  		}
 diff --git a/deckhouse_client_table_secret_test.go b/deckhouse_client_table_secret_test.go
 new file mode 100644
-index 00000000..cc5ad0bc
+index 00000000..e10f962b
 --- /dev/null
 +++ b/deckhouse_client_table_secret_test.go
-@@ -0,0 +1,220 @@
+@@ -0,0 +1,302 @@
 +package main
 +
 +import (
@@ -536,6 +589,88 @@ index 00000000..cc5ad0bc
 +
 +	_, err := newSecretWatch(kubeapi.Options{}, "d8-user-authn/dex-authenticator-clients", "clients.json", newTestMetrics(t))
 +	require.ErrorIs(t, err, kubeapi.ErrNotInCluster)
++}
++
++func TestClientTableReloadFailure(t *testing.T) {
++	t.Parallel()
++	p := newTestTableProxy(t, newStubBuilder().build)
++	failed := func() float64 { return testutil.ToFloat64(p.metrics.reloadFailed) }
++
++	p.reload()
++	p.reload()
++	require.Equal(t, 1.0, failed())
++	require.EqualValues(t, 2, reloadCount(t, p, reloadError))
++
++	// An empty table is a successful load even at generation zero.
++	data := []byte(`{"generation":0,"clients":[]}`)
++	p.load(sourceSecret, data, time.Now())
++	require.True(t, p.hasTable)
++	p.reload()
++	require.Zero(t, failed())
++	require.EqualValues(t, 2, reloadCount(t, p, reloadError))
++
++	require.NoError(t, os.WriteFile(p.path, data, 0o600))
++	p.reload()
++	require.Zero(t, failed())
++
++	// A file that disappears after projection must still be reported.
++	require.NoError(t, os.Remove(p.path))
++	p.reload()
++	require.Equal(t, 1.0, failed())
++	require.NoError(t, os.WriteFile(p.path, data, 0o600))
++	p.reload()
++	require.Zero(t, failed())
++
++	p.load(sourceSecret, []byte("{"), time.Now())
++	require.NoError(t, os.Remove(p.path))
++	p.reload()
++	require.NoError(t, os.WriteFile(p.path, data, 0o600))
++	p.reload()
++	require.Equal(t, 1.0, failed(), "the old file cannot resolve a rejected update")
++	p.load(sourceSecret, encodeTableGeneration(t, 1, testSpec("a", "a.example.com")), time.Now())
++	require.Zero(t, failed())
++}
++
++func TestClientTableDelayedProjection(t *testing.T) {
++	t.Parallel()
++	p := newTestTableProxy(t, newStubBuilder().build)
++	old := encodeTableGeneration(t, 1, testSpec("a", "a.example.com"))
++	current := encodeTableGeneration(t, 2, testSpec("b", "b.example.com"))
++	failed := func() float64 { return testutil.ToFloat64(p.metrics.reloadFailed) }
++
++	p.reload()
++	p.load(sourceSecret, []byte("{"), time.Now())
++	require.NoError(t, os.WriteFile(p.path, old, 0o600))
++	p.reload()
++	p.reload()
++	require.EqualValues(t, 1, p.status.Load().Generation)
++	require.Equal(t, 1.0, failed(), "the first projection cannot resolve a rejected watch update")
++
++	p.load(sourceSecret, current, time.Now())
++	require.Zero(t, failed())
++	require.EqualValues(t, 2, p.status.Load().Generation)
++}
++
++func TestClientTableRestoredProjection(t *testing.T) {
++	t.Parallel()
++	for _, cached := range []bool{true, false} {
++		p := newTestTableProxy(t, newStubBuilder().build)
++		old := encodeTableGeneration(t, 1, testSpec("a", "a.example.com"))
++		require.NoError(t, os.WriteFile(p.path, old, 0o600))
++		p.reload()
++		p.load(sourceSecret, encodeTableGeneration(t, 3, testSpec("b", "b.example.com")), time.Now())
++
++		require.NoError(t, os.Remove(p.path))
++		p.reload()
++		require.Equal(t, 1.0, testutil.ToFloat64(p.metrics.reloadFailed))
++		if !cached {
++			old = encodeTableGeneration(t, 2, testSpec("c", "c.example.com"))
++		}
++		require.NoError(t, os.WriteFile(p.path, old, 0o600))
++		p.reload()
++		require.Zero(t, testutil.ToFloat64(p.metrics.reloadFailed), "cached = %t", cached)
++		require.EqualValues(t, 3, p.status.Load().Generation)
++	}
 +}
 diff --git a/deckhouse_client_table_test.go b/deckhouse_client_table_test.go
 index 7af1d4e2..b88d0908 100644
