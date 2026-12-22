@@ -1,0 +1,705 @@
+diff --git a/clustermesh-apiserver/clustermesh/handover_test.go b/clustermesh-apiserver/clustermesh/handover_test.go
+index 9f6e149e..6211d7f3 100644
+--- a/clustermesh-apiserver/clustermesh/handover_test.go
++++ b/clustermesh-apiserver/clustermesh/handover_test.go
+@@ -7,6 +7,7 @@ import (
+ 
+ 	"github.com/stretchr/testify/require"
+ 
++	"github.com/cilium/cilium/pkg/identity"
+ 	v2 "github.com/cilium/cilium/pkg/k8s/apis/cilium.io/v2"
+ 	"github.com/cilium/cilium/pkg/k8s/resource"
+ 	"github.com/cilium/cilium/pkg/k8s/types"
+@@ -15,13 +16,25 @@ import (
+ 
+ type handoverStore struct {
+ 	store.SyncStore
+-	events []string
++	events   []string
++	metadata []string
+ }
+ 
+ func (s *handoverStore) UpsertKey(_ context.Context, k store.Key) error {
+ 	s.events = append(s.events, "+"+k.GetKeyName())
++	s.metadata = append(s.metadata, k.(*identity.IPIdentityPair).Metadata)
+ 	return nil
+ }
++
++func TestMainExport(t *testing.T) {
++	s := &handoverStore{}
++	syncer := endpointSynchronizer{store: s, cache: make(map[string]ipmap)}
++	cep := &types.CiliumEndpoint{MainIPv4: "10.66.0.15", Networking: &v2.EndpointNetworking{NodeIP: "192.168.10.2", Addressing: v2.AddressPairList{{IPV4: "10.66.0.15", IPV6: "fd00::1"}}}}
++	require.NoError(t, syncer.upsert(t.Context(), resource.Key{Name: "vm"}, cep))
++	cep.MainIPv4 = ""
++	require.NoError(t, syncer.upsert(t.Context(), resource.Key{Name: "vm"}, cep))
++	require.Equal(t, []string{"network.deckhouse.io/main-ipv4", "", "", ""}, s.metadata)
++}
+ func (s *handoverStore) DeleteKey(_ context.Context, k store.NamedKey) error {
+ 	s.events = append(s.events, "-"+k.GetKeyName())
+ 	return nil
+diff --git a/clustermesh-apiserver/clustermesh/root.go b/clustermesh-apiserver/clustermesh/root.go
+index 8c2336d9..acaabc5a 100644
+--- a/clustermesh-apiserver/clustermesh/root.go
++++ b/clustermesh-apiserver/clustermesh/root.go
+@@ -280,6 +280,9 @@ func (es *endpointSynchronizer) upsert(ctx context.Context, key resource.Key, ob
+ 					K8sPodName:   endpoint.Name,
+ 				}
+ 
++				if endpoint.MainIPv4 == ip && entry.IP.To4() != nil {
++					entry.Metadata = identity.MainIPv4Metadata
++				}
+ 				if endpoint.Identity != nil {
+ 					entry.ID = identity.NumericIdentity(endpoint.Identity.ID)
+ 				}
+diff --git a/daemon/cmd/daemon.go b/daemon/cmd/daemon.go
+index 7c672f9d..e4cc8f59 100644
+--- a/daemon/cmd/daemon.go
++++ b/daemon/cmd/daemon.go
+@@ -23,6 +23,7 @@ import (
+ 	"github.com/cilium/cilium/pkg/controller"
+ 	linuxdatapath "github.com/cilium/cilium/pkg/datapath/linux"
+ 	"github.com/cilium/cilium/pkg/datapath/linux/bigtcp"
++	"github.com/cilium/cilium/pkg/datapath/linux/meshmain"
+ 	"github.com/cilium/cilium/pkg/datapath/linux/probes"
+ 	linuxrouting "github.com/cilium/cilium/pkg/datapath/linux/routing"
+ 	"github.com/cilium/cilium/pkg/datapath/linux/safenetlink"
+@@ -877,6 +878,16 @@ func newDaemon(ctx context.Context, cleaner *daemonCleanup, params *daemonParams
+ 	// we populate the IPCache with the host's IP(s).
+ 	d.ipcache.InitIPIdentityWatcher(d.ctx, params.StoreFactory)
+ 
++	if option.Config.EnableIPv4 && !option.Config.DryMode {
++		// Also GC routes left behind when ClusterMesh was disabled.
++		group := controller.NewGroup("sync-mesh-main-routes")
++		d.controllers.UpdateController(group.Name, controller.ControllerParams{
++			Group: group, Context: d.ctx,
++			RunInterval: 5 * time.Second, MaxRetryInterval: 5 * time.Second,
++			DoFunc: func(context.Context) error { return meshmain.Sync(d.ipcache.RemoteMainIPv4()) },
++		})
++	}
++
+ 	if err := params.IPsecKeyCustodian.StartBackgroundJobs(params.NodeHandler); err != nil {
+ 		log.WithError(err).Error("Unable to start IPsec key watcher")
+ 	}
+diff --git a/pkg/datapath/ipcache/mesh_main_test.go b/pkg/datapath/ipcache/mesh_main_test.go
+new file mode 100644
+index 00000000..9cf7695b
+--- /dev/null
++++ b/pkg/datapath/ipcache/mesh_main_test.go
+@@ -0,0 +1,69 @@
++// SPDX-License-Identifier: Apache-2.0
++// Copyright Authors of Cilium
++
++package ipcache
++
++import (
++	"net"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/cilium/cilium/pkg/bpf"
++	"github.com/cilium/cilium/pkg/identity"
++	"github.com/cilium/cilium/pkg/ipcache"
++	"github.com/cilium/cilium/pkg/kvstore/store"
++	ipcacheMap "github.com/cilium/cilium/pkg/maps/ipcache"
++	"github.com/cilium/cilium/pkg/node"
++	"github.com/cilium/cilium/pkg/source"
++)
++
++type meshMap map[ipcacheMap.Key]ipcacheMap.RemoteEndpointInfo
++
++func (m meshMap) Update(key bpf.MapKey, value bpf.MapValue) error {
++	m[*key.(*ipcacheMap.Key)] = *value.(*ipcacheMap.RemoteEndpointInfo)
++	return nil
++}
++
++func (m meshMap) Delete(key bpf.MapKey) error {
++	delete(m, *key.(*ipcacheMap.Key))
++	return nil
++}
++
++// Use the real datapath listener; only the last syscall is replaced.
++func TestMeshMainDatapath(t *testing.T) {
++	node.SetTestLocalNodeStore()
++	t.Cleanup(node.UnsetTestLocalNodeStore)
++	const addr = "10.66.0.15"
++	ip := net.ParseIP(addr)
++	key := ipcacheMap.NewKey(ip, nil, 0)
++	for _, local := range []bool{false, true} {
++		cache := ipcache.NewIPCache(&ipcache.Configuration{Context: t.Context()})
++		m := meshMap{}
++		cache.AddListener(NewListener(m, nil))
++		st := store.NewFactory(store.MetricsProvider())
++		a := ipcache.NewIPIdentityWatcher("a", cache, st, source.ClusterMesh)
++		b := ipcache.NewIPIdentityWatcher("b", cache, st, source.ClusterMesh)
++		first := &identity.IPIdentityPair{IP: ip, HostIP: net.IPv4(192, 0, 2, 1), ID: 1001, K8sNamespace: "ns", K8sPodName: "a", Metadata: identity.MainIPv4Metadata}
++		next := &identity.IPIdentityPair{IP: ip, HostIP: net.IPv4(192, 0, 2, 2), ID: 1002, K8sNamespace: "ns", K8sPodName: "b", Metadata: identity.MainIPv4Metadata}
++		if local {
++			_, err := cache.Upsert(addr, first.HostIP, 0, &ipcache.K8sMetadata{Namespace: "ns", PodName: "a"}, ipcache.Identity{Source: source.CustomResource, ID: 1001})
++			require.NoError(t, err)
++		} else {
++			a.OnUpdate(first)
++		}
++		b.OnUpdate(next)
++		if local {
++			require.EqualValues(t, 1001, m[key].SecurityIdentity)
++			cache.DeleteOnMetadataMatch(addr, source.CustomResource, "ns", "a")
++		} else {
++			require.EqualValues(t, 1002, m[key].SecurityIdentity)
++			a.OnDelete(first)
++		}
++		v := m[key]
++		require.EqualValues(t, 1002, v.SecurityIdentity)
++		require.Equal(t, next.HostIP.To4(), net.IP(v.TunnelEndpoint[:]))
++		b.OnDelete(next)
++		require.Empty(t, m)
++	}
++}
+diff --git a/pkg/datapath/linux/meshmain/routes.go b/pkg/datapath/linux/meshmain/routes.go
+new file mode 100644
+index 00000000..98ffe41f
+--- /dev/null
++++ b/pkg/datapath/linux/meshmain/routes.go
+@@ -0,0 +1,72 @@
++// SPDX-License-Identifier: Apache-2.0
++// Copyright Authors of Cilium
++
++package meshmain
++
++import (
++	"errors"
++	"fmt"
++	"net"
++	"net/netip"
++
++	"github.com/vishvananda/netlink"
++	"golang.org/x/sys/unix"
++
++	"github.com/cilium/cilium/pkg/datapath/linux/safenetlink"
++)
++
++// Use a low preference in the main table. Policy routing (including sdn's
++// table 1490) still takes precedence. Never replace another writer's route.
++const (
++	protocol = 99
++	metric   = 42761
++)
++
++// Sync runs outside the ipcache lock. Read kernel state on every pass so
++// missed deletions, agent restarts and interface recreation self-heal.
++func Sync(want []netip.Addr) error {
++	routes, err := safenetlink.RouteListFiltered(netlink.FAMILY_V4, &netlink.Route{Table: unix.RT_TABLE_MAIN, Protocol: protocol}, netlink.RT_FILTER_TABLE|netlink.RT_FILTER_PROTOCOL)
++	if err != nil || (len(routes) == 0 && len(want) == 0) {
++		return err
++	}
++	link, err := safenetlink.LinkByName("cilium_host")
++	if err != nil {
++		return err
++	}
++	return reconcile(link.Attrs().Index, want, routes, netlink.RouteAdd, netlink.RouteDel)
++}
++
++func reconcile(index int, want []netip.Addr, current []netlink.Route, add, del func(*netlink.Route) error) error {
++	pending := make(map[netip.Addr]bool, len(want))
++	for _, addr := range want {
++		pending[addr] = true
++	}
++	var errs []error
++	for _, r := range current {
++		if r.Table != unix.RT_TABLE_MAIN || r.Protocol != protocol || r.Priority != metric || r.Scope != netlink.SCOPE_LINK || r.LinkIndex != index || r.Dst == nil || len(r.Gw) != 0 {
++			continue
++		}
++		if ones, bits := r.Dst.Mask.Size(); ones != 32 || bits != 32 {
++			continue
++		}
++		addr, ok := netip.AddrFromSlice(r.Dst.IP)
++		if !ok {
++			continue
++		}
++		addr = addr.Unmap()
++		if pending[addr] {
++			delete(pending, addr)
++			continue
++		}
++		if err := del(&r); err != nil && !errors.Is(err, unix.ESRCH) {
++			errs = append(errs, fmt.Errorf("delete Main route %s: %w", addr, err))
++		}
++	}
++	for addr := range pending {
++		r := netlink.Route{Table: unix.RT_TABLE_MAIN, Protocol: protocol, Priority: metric, Scope: netlink.SCOPE_LINK, LinkIndex: index, Dst: &net.IPNet{IP: addr.AsSlice(), Mask: net.CIDRMask(32, 32)}}
++		if err := add(&r); err != nil {
++			errs = append(errs, fmt.Errorf("add Main route %s: %w", addr, err))
++		}
++	}
++	return errors.Join(errs...)
++}
+diff --git a/pkg/datapath/linux/meshmain/routes_test.go b/pkg/datapath/linux/meshmain/routes_test.go
+new file mode 100644
+index 00000000..4ba82561
+--- /dev/null
++++ b/pkg/datapath/linux/meshmain/routes_test.go
+@@ -0,0 +1,41 @@
++// SPDX-License-Identifier: Apache-2.0
++// Copyright Authors of Cilium
++
++package meshmain
++
++import (
++	"errors"
++	"net/netip"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++	"github.com/vishvananda/netlink"
++	"golang.org/x/sys/unix"
++)
++
++func TestReconcile(t *testing.T) {
++	ip := netip.MustParseAddr("10.66.0.15")
++	var added, deleted []netlink.Route
++	add := func(r *netlink.Route) error { added = append(added, *r); return nil }
++	del := func(r *netlink.Route) error { deleted = append(deleted, *r); return nil }
++	want := []netip.Addr{ip}
++	require.NoError(t, reconcile(4, want, nil, add, del))
++	require.Len(t, added, 1)
++	own := added[0]
++	require.Equal(t, "10.66.0.15/32", own.Dst.String())
++	require.Equal(t, 4, own.LinkIndex)
++	require.Equal(t, unix.RT_TABLE_MAIN, own.Table)
++	require.Equal(t, netlink.SCOPE_LINK, own.Scope)
++	foreign, sdn, other := own, own, own
++	foreign.Protocol = unix.RTPROT_STATIC
++	sdn.Table = 1490
++	other.Priority++
++	current := []netlink.Route{foreign, sdn, other, own}
++	require.NoError(t, reconcile(4, want, current, add, del))
++	require.Len(t, added, 1)
++	require.Empty(t, deleted)
++	require.NoError(t, reconcile(4, nil, current, add, del))
++	require.Equal(t, []netlink.Route{own}, deleted)
++	denied := errors.New("route conflict")
++	require.ErrorIs(t, reconcile(4, want, nil, func(*netlink.Route) error { return denied }, del), denied)
++}
+diff --git a/pkg/endpoint/endpoint.go b/pkg/endpoint/endpoint.go
+index 6e398824..24c18d1c 100644
+--- a/pkg/endpoint/endpoint.go
++++ b/pkg/endpoint/endpoint.go
+@@ -1311,8 +1311,11 @@ type standbyProof struct {
+ }
+ 
+ func (e *Endpoint) standbyTarget(p *slim_corev1.Pod) bool {
+-	if p == nil || (p.Labels["network.deckhouse.io/ip-handover-state"] != "Standby" && p.Labels["network.deckhouse.io/ip-handover-state"] != "Active") ||
+-		e.K8sUID == "" || e.K8sUID != string(p.UID) || !e.IPv4.Is4() {
++	return p != nil && (p.Labels["network.deckhouse.io/ip-handover-state"] == "Standby" || p.Labels["network.deckhouse.io/ip-handover-state"] == "Active") && e.explicitMainIPv4(p)
++}
++
++func (e *Endpoint) explicitMainIPv4(p *slim_corev1.Pod) bool {
++	if p == nil || e.K8sUID == "" || e.K8sUID != string(p.UID) || !e.IPv4.Is4() {
+ 		return false
+ 	}
+ 	var links []struct{ Type, IPAddress string }
+diff --git a/pkg/endpoint/endpoint_status.go b/pkg/endpoint/endpoint_status.go
+index 606e5f6f..9af746c7 100644
+--- a/pkg/endpoint/endpoint_status.go
++++ b/pkg/endpoint/endpoint_status.go
+@@ -86,6 +86,9 @@ func (e *Endpoint) GetCiliumEndpointStatus() *cilium_v2.EndpointStatus {
+ 		}
+ 		status.Networking.Addressing = pairs
+ 	}
++	if !e.StandbyIPv4() && e.explicitMainIPv4(e.GetPod()) {
++		status.MainIPv4 = e.IPv4.String()
++	}
+ 	if proof, p := e.standbyApplied.Load(), e.GetPod(); proof != nil && e.standbyTarget(p) &&
+ 		proof.identity == e.getIdentity() && proof.request == p.Annotations["network.deckhouse.io/ip-handover-request-id"] {
+ 		status.HandoverIPv4 = e.IPv4.String()
+diff --git a/pkg/endpoint/handover_test.go b/pkg/endpoint/handover_test.go
+index 11d19ba1..f2a2c317 100644
+--- a/pkg/endpoint/handover_test.go
++++ b/pkg/endpoint/handover_test.go
+@@ -82,7 +82,12 @@ func TestStandbyPublication(t *testing.T) {
+ 	p = p.DeepCopy()
+ 	p.Labels["network.deckhouse.io/ip-handover-state"] = "Standby"
+ 	p.Annotations = map[string]string{"network.deckhouse.io/networks-spec": `[{"type":"Main","ipAddress":"10.66.0.15"}]`}
++	source := p.DeepCopy()
++	source.Labels = nil
++	e.SetPod(source)
++	require.Equal(t, "10.66.0.15", e.GetCiliumEndpointStatus().MainIPv4)
+ 	e.SetPod(p)
++	require.Empty(t, e.GetCiliumEndpointStatus().MainIPv4)
+ 	for range 2 {
+ 		pair := e.GetCiliumEndpointStatus().Networking.Addressing[0]
+ 		require.Empty(t, pair.IPV4)
+diff --git a/pkg/identity/identity.go b/pkg/identity/identity.go
+index 39e0375f..13dffaa8 100644
+--- a/pkg/identity/identity.go
++++ b/pkg/identity/identity.go
+@@ -50,6 +50,9 @@ type Identity struct {
+ 	ReferenceCount int `json:"-"`
+ }
+ 
++// MainIPv4Metadata marks an explicit Main address in a ClusterMesh endpoint publication.
++const MainIPv4Metadata = "network.deckhouse.io/main-ipv4"
++
+ // IPIdentityPair is a pairing of an IP and the security identity to which that
+ // IP corresponds. May include an optional Mask which, if present, denotes that
+ // the IP represents a CIDR with the specified Mask.
+diff --git a/pkg/ipcache/ipcache.go b/pkg/ipcache/ipcache.go
+index a8b42906..04b0858c 100644
+--- a/pkg/ipcache/ipcache.go
++++ b/pkg/ipcache/ipcache.go
+@@ -448,6 +448,9 @@ type IPKeyPair struct {
+ 
+ // K8sMetadata contains Kubernetes pod information of the IP
+ type K8sMetadata struct {
++	// Remember the publisher if an ordinary remote endpoint later collides
++	// with a Main address, without caching a second copy of every remote Pod.
++	meshPeer string
+ 	// Namespace is the Kubernetes namespace of the pod behind the IP
+ 	Namespace string
+ 	// PodName is the Kubernetes pod name behind the IP
+@@ -472,6 +475,7 @@ type Configuration struct {
+ //     which are part of the same cluster, and vice-versa
+ //   - mapping of endpoint IP or CIDR to host IP (maybe nil)
+ type IPCache struct {
++	meshMain          map[string][]meshPublication
+ 	mutex             lock.SemaphoredMutex
+ 	ipToIdentityCache map[string]Identity
+ 	identityToIPCache map[identity.NumericIdentity]map[string]struct{}
+@@ -517,6 +521,7 @@ type IPCache struct {
+ // identity (and vice-versa) initialized.
+ func NewIPCache(c *Configuration) *IPCache {
+ 	ipc := &IPCache{
++		meshMain:          make(map[string][]meshPublication),
+ 		mutex:             lock.NewSemaphoredMutex(),
+ 		ipToIdentityCache: map[string]Identity{},
+ 		identityToIPCache: map[identity.NumericIdentity]map[string]struct{}{},
+@@ -1095,6 +1100,16 @@ func (ipc *IPCache) deleteLocked(ip string, source source.Source) (namedPortsCha
+ 		return false
+ 	}
+ 
++	// The caller already checked the legacy owner (and, for CES, pod
++	// metadata). Replace it under the same lock without a datapath gap.
++	if peers := ipc.meshMain[ip]; len(peers) != 0 {
++		changed := ipc.applyMeshMainLocked(ip, peers[len(peers)-1], true)
++		// A hidden import may have lost its Main marker while CES owned
++		// the address. Once visible it needs only the ordinary cache.
++		ipc.saveMeshMainLocked(ip, peers)
++		return changed
++	}
++
+ 	var cidrCluster cmtypes.PrefixCluster
+ 	cacheModification := Delete
+ 	oldHostIP, encryptKey := ipc.getHostIPCache(ip)
+@@ -1343,5 +1358,5 @@ func (m *K8sMetadata) Equal(o *K8sMetadata) bool {
+ 			return false
+ 		}
+ 	}
+-	return m.Namespace == o.Namespace && m.PodName == o.PodName
++	return m.Namespace == o.Namespace && m.PodName == o.PodName && m.meshPeer == o.meshPeer
+ }
+diff --git a/pkg/ipcache/kvstore.go b/pkg/ipcache/kvstore.go
+index 7ab0154f..c13f9f4b 100644
+--- a/pkg/ipcache/kvstore.go
++++ b/pkg/ipcache/kvstore.go
+@@ -379,6 +379,10 @@ func (iw *IPIdentityWatcher) OnUpdate(k storepkg.Key) {
+ 	// and the endpoint-runIPIdentitySync where it bounded to a
+ 	// lease and a controller which is stopped/removed when the
+ 	// endpoint is gone.
++	if ipc, ok := iw.meshMainCache(ipIDPair); ok {
++		ipc.updateMeshMain(ip, iw.clusterName, ipIDPair, peerIdentity, k8sMeta)
++		return
++	}
+ 	iw.ipcache.Upsert(ip, ipIDPair.HostIP, ipIDPair.Key, k8sMeta, Identity{
+ 		ID:     peerIdentity,
+ 		Source: iw.source,
+@@ -413,6 +417,10 @@ func (iw *IPIdentityWatcher) OnDelete(k storepkg.NamedKey) {
+ 	// The key no longer exists in the
+ 	// local cache, it is safe to remove
+ 	// from the datapath ipcache.
++	if ipc, ok := iw.meshMainCache(ipIDPair); ok {
++		ipc.deleteMeshMain(ip, iw.clusterName)
++		return
++	}
+ 	iw.ipcache.Delete(ip, iw.source)
+ }
+ 
+diff --git a/pkg/ipcache/mesh_main.go b/pkg/ipcache/mesh_main.go
+new file mode 100644
+index 00000000..e602c3ef
+--- /dev/null
++++ b/pkg/ipcache/mesh_main.go
+@@ -0,0 +1,119 @@
++// SPDX-License-Identifier: Apache-2.0
++// Copyright Authors of Cilium
++
++package ipcache
++
++import (
++	"net"
++	"net/netip"
++	"slices"
++
++	"github.com/cilium/cilium/pkg/identity"
++	"github.com/cilium/cilium/pkg/source"
++)
++
++// Only shared keys can collide. The daemon injects *IPCache; annotated
++// ClusterID keys, non-agent consumers and ordinary kvstore keep their API.
++func (iw *IPIdentityWatcher) meshMainCache(p *identity.IPIdentityPair) (*IPCache, bool) {
++	ipc, ok := iw.ipcache.(*IPCache)
++	return ipc, ok && iw.source == source.ClusterMesh && iw.clusterID == 0 &&
++		iw.clusterName != "" && p.Mask == nil && p.IP.To4() != nil
++}
++
++// Oldest first. A relist refreshes the existing slot, not its precedence.
++// Retain the contenders for a Main IPv4, including while hidden by CES.
++type meshPublication struct {
++	peer string
++	host net.IP
++	key  uint8
++	id   identity.NumericIdentity
++	meta *K8sMetadata
++	main bool
++}
++
++func (ipc *IPCache) updateMeshMain(ip, peer string, p *identity.IPIdentityPair, id identity.NumericIdentity, meta *K8sMetadata) {
++	ipc.mutex.Lock()
++	defer ipc.mutex.Unlock()
++	peers := ipc.meshMain[ip]
++	if meta != nil {
++		meta.meshPeer = peer
++	}
++	main := p.Metadata == identity.MainIPv4Metadata && meta != nil && meta.Namespace != "" && meta.PodName != "" &&
++		p.HostIP.To4() != nil && p.HostIP.IsGlobalUnicast() && p.IP.IsGlobalUnicast()
++	if len(peers) == 0 {
++		if !main {
++			ipc.upsertLocked(ip, p.HostIP, p.Key, meta, Identity{ID: id, Source: source.ClusterMesh}, false, true)
++			return
++		}
++		old := ipc.getK8sMetadata(ip)
++		if current := ipc.ipToIdentityCache[ip]; current.Source == source.ClusterMesh && old != nil && old.meshPeer != "" && old.meshPeer != peer {
++			host, key := ipc.getHostIPCache(ip)
++			peers = append(peers, meshPublication{peer: old.meshPeer, host: host, key: key, id: current.ID, meta: old})
++		}
++	}
++	pub := meshPublication{peer: peer, host: slices.Clone(p.HostIP), key: p.Key, id: id, meta: meta, main: main}
++	if idx := slices.IndexFunc(peers, func(x meshPublication) bool { return x.peer == peer }); idx >= 0 {
++		peers[idx] = pub
++	} else {
++		peers = append(peers, pub)
++	}
++	ipc.saveMeshMainLocked(ip, peers)
++	ipc.applyMeshMainLocked(ip, peers[len(peers)-1], false)
++}
++
++func (ipc *IPCache) saveMeshMainLocked(ip string, peers []meshPublication) {
++	if len(peers) == 1 && !peers[0].main && source.AllowOverwrite(ipc.ipToIdentityCache[ip].Source, source.ClusterMesh) {
++		// Once only an ordinary import remains, the normal cache suffices.
++		delete(ipc.meshMain, ip)
++		return
++	}
++	ipc.meshMain[ip] = peers
++}
++
++func (ipc *IPCache) deleteMeshMain(ip, peer string) {
++	ipc.mutex.Lock()
++	defer ipc.mutex.Unlock()
++	peers := ipc.meshMain[ip]
++	if len(peers) > 0 {
++		idx := slices.IndexFunc(peers, func(x meshPublication) bool { return x.peer == peer })
++		if idx < 0 {
++			return
++		}
++		peers = slices.Delete(peers, idx, idx+1)
++		if len(peers) > 0 {
++			ipc.saveMeshMainLocked(ip, peers)
++			if idx == len(peers) {
++				ipc.applyMeshMainLocked(ip, peers[len(peers)-1], false)
++			}
++			return
++		}
++		delete(ipc.meshMain, ip)
++	} else if owner := ipc.ipToK8sMetadata[ip].meshPeer; owner != "" && owner != peer {
++		return
++	}
++	ipc.deleteLocked(ip, source.ClusterMesh)
++}
++
++func (ipc *IPCache) applyMeshMainLocked(ip string, p meshPublication, replacing bool) bool {
++	if !replacing && !source.AllowOverwrite(ipc.ipToIdentityCache[ip].Source, source.ClusterMesh) {
++		return false
++	}
++	changed, err := ipc.upsertLocked(ip, p.host, p.key, p.meta, Identity{ID: p.id, Source: source.ClusterMesh}, replacing, true)
++	if err != nil {
++		log.WithError(err).WithField("ip", ip).Warn("Cannot apply Main IPv4 publication")
++	}
++	return changed
++}
++
++// RemoteMainIPv4 returns only effective remote owners, never shadowed imports.
++func (ipc *IPCache) RemoteMainIPv4() []netip.Addr {
++	ipc.mutex.RLock()
++	defer ipc.mutex.RUnlock()
++	var result []netip.Addr
++	for ip, peers := range ipc.meshMain {
++		if peers[len(peers)-1].main && ipc.ipToIdentityCache[ip].Source == source.ClusterMesh {
++			result = append(result, netip.MustParseAddr(ip))
++		}
++	}
++	return result
++}
+diff --git a/pkg/ipcache/mesh_main_test.go b/pkg/ipcache/mesh_main_test.go
+new file mode 100644
+index 00000000..42ddc345
+--- /dev/null
++++ b/pkg/ipcache/mesh_main_test.go
+@@ -0,0 +1,89 @@
++// SPDX-License-Identifier: Apache-2.0
++// Copyright Authors of Cilium
++
++package ipcache
++
++import (
++	"net"
++	"testing"
++
++	"github.com/cilium/cilium/pkg/identity"
++	storepkg "github.com/cilium/cilium/pkg/kvstore/store"
++	"github.com/cilium/cilium/pkg/source"
++)
++
++func TestMeshMainConvergence(t *testing.T) {
++	const ip = "10.66.0.15"
++	for _, tc := range []struct {
++		name, events string
++		want         int
++	}{
++		{"late remote delete", "abA", 2}, {"early remote delete", "aAb", 2},
++		{"relist stale remote", "abaA", 2}, {"repeated deletion", "abbAA", 2},
++		{"early import", "lbL", 2}, {"late import", "lLb", 2},
++		{"local resync", "lblL", 2}, {"withdraw hidden", "lbBL", 0},
++		{"restore other peer", "abB", 1}, {"local after remote", "blL", 2},
++		{"last withdrawal", "abAB", 0}, {"wrong local owner", "lbX", 3},
++		{"relist preserves winner", "aba", 2},
++		{"marker removed", "abmA", 4}, {"unmarked peer", "amA", 4},
++		{"unmarked first", "maA", 4}, {"ordinary only", "m", 4},
++		{"ordinary before local", "mlL", 0},
++		{"last ordinary revealed by CES", "lamALlL", 0},
++		{"last ordinary revealed by peer", "lamLAlL", 0},
++		{"restore ordinary after marker loss", "lbmL", 4},
++		{"marker lost behind CES", "lbmLlL", 0},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			setupIPCacheTestSuite(t)
++			ipc := IPIdentityCache
++			st := storepkg.NewFactory(storepkg.MetricsProvider())
++			a, b := NewIPIdentityWatcher("a", ipc, st, source.ClusterMesh), NewIPIdentityWatcher("b", ipc, st, source.ClusterMesh)
++			pair := func(n int) *identity.IPIdentityPair {
++				return &identity.IPIdentityPair{IP: net.ParseIP(ip), HostIP: net.IPv4(192, 0, 2, byte(n)), ID: identity.NumericIdentity(1000 + n), Key: uint8(n), Metadata: "network.deckhouse.io/main-ipv4", K8sNamespace: "ns", K8sPodName: "vm"}
++			}
++			for _, event := range tc.events {
++				switch event {
++				case 'a':
++					a.OnUpdate(pair(1))
++				case 'b':
++					b.OnUpdate(pair(2))
++				case 'm':
++					ordinary := pair(4)
++					ordinary.Metadata = ""
++					b.OnUpdate(ordinary)
++				case 'A':
++					a.OnDelete(pair(1))
++				case 'B':
++					b.OnDelete(pair(2))
++				case 'l':
++					if _, err := ipc.Upsert(ip, pair(3).HostIP, 3, &K8sMetadata{Namespace: "ns", PodName: "vm"}, Identity{ID: 1003, Source: source.CustomResource}); err != nil {
++						t.Fatal(err)
++					}
++				case 'L':
++					ipc.DeleteOnMetadataMatch(ip, source.CustomResource, "ns", "vm")
++				case 'X':
++					ipc.DeleteOnMetadataMatch(ip, source.CustomResource, "ns", "other")
++				}
++			}
++			id, found := ipc.LookupByIP(ip)
++			if routes := ipc.RemoteMainIPv4(); tc.want == 1 || tc.want == 2 {
++				if len(routes) != 1 || routes[0].String() != ip {
++					t.Fatal("missing route", routes)
++				}
++			} else if len(routes) != 0 {
++				t.Fatal("stale route", routes)
++			}
++			host, key := ipc.GetHostIPCache(ip)
++			if tc.want == 0 {
++				if found || host != nil {
++					t.Fatal("withdrawn entry restored", id, host)
++				}
++				return
++			}
++			want := pair(tc.want)
++			if !found || id.ID != want.ID || !host.Equal(want.HostIP) || key != want.Key {
++				t.Fatalf("want owner %d, got %v %v %d", tc.want, id, host, key)
++			}
++		})
++	}
++}
+diff --git a/pkg/k8s/apis/cilium.io/v2/types.go b/pkg/k8s/apis/cilium.io/v2/types.go
+index 9571d7c2..5e0646cb 100644
+--- a/pkg/k8s/apis/cilium.io/v2/types.go
++++ b/pkg/k8s/apis/cilium.io/v2/types.go
+@@ -45,6 +45,8 @@ type EndpointPolicyState string
+ 
+ // EndpointStatus is the status of a Cilium endpoint.
+ type EndpointStatus struct {
++	// MainIPv4 identifies an explicitly allocated Main address for host routing.
++	MainIPv4 string `json:"mainIPv4,omitempty"`
+ 	// StandbyRequestID acknowledges isolation of the pod IPv4 after policy sync.
+ 	StandbyRequestID string `json:"standbyRequestID,omitempty"`
+ 	ActiveRequestID  string `json:"activeRequestID,omitempty"`
+diff --git a/pkg/k8s/apis/cilium.io/v2/zz_generated.deepequal.go b/pkg/k8s/apis/cilium.io/v2/zz_generated.deepequal.go
+index bdddf9c3..00037e9c 100644
+--- a/pkg/k8s/apis/cilium.io/v2/zz_generated.deepequal.go
++++ b/pkg/k8s/apis/cilium.io/v2/zz_generated.deepequal.go
+@@ -857,7 +857,7 @@ func (in *EndpointStatus) DeepEqual(other *EndpointStatus) bool {
+ 	if other == nil {
+ 		return false
+ 	}
+-	if in.StandbyRequestID != other.StandbyRequestID || in.ActiveRequestID != other.ActiveRequestID || in.HandoverIPv4 != other.HandoverIPv4 {
++	if in.MainIPv4 != other.MainIPv4 || in.StandbyRequestID != other.StandbyRequestID || in.ActiveRequestID != other.ActiveRequestID || in.HandoverIPv4 != other.HandoverIPv4 {
+ 		return false
+ 	}
+ 
+diff --git a/pkg/k8s/factory_functions.go b/pkg/k8s/factory_functions.go
+index 900fd5eb..e82a287d 100644
+--- a/pkg/k8s/factory_functions.go
++++ b/pkg/k8s/factory_functions.go
+@@ -261,6 +261,7 @@ func TransformToCiliumEndpoint(obj interface{}) (interface{}, error) {
+ 	switch concreteObj := obj.(type) {
+ 	case *cilium_v2.CiliumEndpoint:
+ 		return &types.CiliumEndpoint{
++			MainIPv4:         concreteObj.Status.MainIPv4,
+ 			HandoverIPv4:     concreteObj.Status.HandoverIPv4,
+ 			StandbyRequestID: concreteObj.Status.StandbyRequestID,
+ 			ActiveRequestID:  concreteObj.Status.ActiveRequestID,
+diff --git a/pkg/k8s/types/types.go b/pkg/k8s/types/types.go
+index 15b4e7d2..a9260b6c 100644
+--- a/pkg/k8s/types/types.go
++++ b/pkg/k8s/types/types.go
+@@ -20,7 +20,7 @@ type SlimCNP struct {
+ // +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+ // +deepequal-gen:private-method=true
+ type CiliumEndpoint struct {
+-	HandoverIPv4, StandbyRequestID, ActiveRequestID string
++	MainIPv4, HandoverIPv4, StandbyRequestID, ActiveRequestID string
+ 	// +deepequal-gen=false
+ 	slim_metav1.TypeMeta
+ 	// +deepequal-gen=false
+@@ -36,7 +36,7 @@ func (in *CiliumEndpoint) DeepEqual(other *CiliumEndpoint) bool {
+ 		return false
+ 	}
+ 
+-	if in.Name != other.Name || in.HandoverIPv4 != other.HandoverIPv4 || in.StandbyRequestID != other.StandbyRequestID || in.ActiveRequestID != other.ActiveRequestID {
++	if in.Name != other.Name || in.MainIPv4 != other.MainIPv4 || in.HandoverIPv4 != other.HandoverIPv4 || in.StandbyRequestID != other.StandbyRequestID || in.ActiveRequestID != other.ActiveRequestID {
+ 		return false
+ 	}
+ 	if in.Namespace != other.Namespace {

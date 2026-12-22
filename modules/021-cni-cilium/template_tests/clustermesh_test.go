@@ -92,6 +92,36 @@ internal:
 var _ = Describe("Module :: cniCilium :: NetworkPeering render ::", func() {
 	f := SetupHelmConfig(``)
 
+	It("adds read-only lease access only while SDN and its API are available", func() {
+		f.ValuesSetFromYaml("global", clusterMeshGlobalValues)
+		f.ValuesSet("global.modulesImages", GetModulesImages())
+		f.ValuesSetFromYaml("cniCilium", clusterMeshCniCiliumValues)
+		for _, tc := range []struct{ enabled, served bool }{{true, false}, {true, true}, {true, true}, {false, true}} {
+			modules := []string{"peering", "vertical-pod-autoscaler", "admission-policy-engine"}
+			if tc.enabled {
+				modules = append(modules, "sdn")
+			}
+			f.ValuesSet("global.enabledModules", modules)
+			versions := []string{"peering.deckhouse.io/v1alpha1/PeeringCapability"}
+			if tc.served {
+				versions = append(versions, "network.deckhouse.io/v1alpha1/IPAddressLease")
+			}
+			f.HelmRender(WithAPIVersions(versions...))
+			Expect(f.RenderError).NotTo(HaveOccurred())
+			capability := f.KubernetesGlobalResource("PeeringCapability", "network")
+			Expect(capability.Exists()).To(BeTrue())
+			if tc.enabled && tc.served {
+				Expect(capability.Field("spec.consumers.1.namespace").String()).To(Equal("d8-sdn"))
+				Expect(capability.Field("spec.consumers.1.name").String()).To(Equal("controller"))
+				Expect(capability.Field("spec.rules.1.resources").String()).To(MatchJSON(`["ipaddressleases"]`))
+				Expect(capability.Field("spec.rules.1.verbs").String()).To(MatchJSON(`["list"]`))
+			} else {
+				Expect(capability.Field("spec.consumers.#").Int()).To(Equal(int64(1)))
+				Expect(capability.Field("spec.rules.#").Int()).To(Equal(int64(1)))
+			}
+		}
+	})
+
 	Context("NetworkPeering enabled, peering installed", func() {
 		BeforeEach(func() {
 			f.ValuesSetFromYaml("global", clusterMeshGlobalValues)

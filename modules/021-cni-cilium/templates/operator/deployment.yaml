@@ -44,6 +44,9 @@ spec:
   template:
     metadata:
       annotations:
+        {{- if has (dig "deckhouseEdition" "" .Values.global) (list "EE" "FE") }}
+        network.deckhouse.io/ip-handover-version: "v1"
+        {{- end }}
         configmap-checksum: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum | quote }}
       labels:
         app: operator

@@ -17,6 +17,9 @@ spec:
   template:
     metadata:
       annotations:
+        {{- if has (dig "deckhouseEdition" "" $context.Values.global) (list "EE" "FE") }}
+        network.deckhouse.io/ip-handover-version: "v1"
+        {{- end }}
         configmap-checksum: {{ include (print $context.Template.BasePath "/configmap.yaml") $context | sha256sum | quote }}
         safe-agent-updater-daemonset-generation: {{ $agent_daemonset_generation | quote }}
         container.apparmor.security.beta.kubernetes.io/cilium-agent: "unconfined"

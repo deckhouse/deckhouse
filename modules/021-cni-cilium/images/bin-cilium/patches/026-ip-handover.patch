@@ -1,0 +1,1030 @@
+diff --git a/bpf/bpf_lxc.c b/bpf/bpf_lxc.c
+index f82709c1..79624571 100644
+--- a/bpf/bpf_lxc.c
++++ b/bpf/bpf_lxc.c
+@@ -1541,6 +1541,16 @@ int cil_from_container(struct __ctx_buff *ctx)
+ #endif /* ENABLE_IPV6 */
+ #ifdef ENABLE_IPV4
+ 	case bpf_htons(ETH_P_IP):
++#ifdef IP_HANDOVER_STANDBY
++		{
++			void *data, *data_end;
++			struct iphdr *ip4;
++
++			if (!revalidate_data(ctx, &data, &data_end, &ip4) ||
++			    ip4->saddr == LXC_IPV4)
++				return CTX_ACT_DROP;
++		}
++#endif
+ #ifdef ENABLE_DHCPD
+ 		if (unlikely(handle_dhcp_request(ctx, &ret)))
+ 			break;
+@@ -2372,6 +2382,16 @@ int cil_to_container(struct __ctx_buff *ctx)
+ 		goto out;
+ 	}
+ 
++#if defined(IP_HANDOVER_STANDBY) && defined(ENABLE_IPV4)
++	if (proto == bpf_htons(ETH_P_IP)) {
++		void *data, *data_end;
++		struct iphdr *ip4;
++
++		if (!revalidate_data(ctx, &data, &data_end, &ip4) ||
++		    ip4->daddr == LXC_IPV4)
++			return CTX_ACT_DROP;
++	}
++#endif
+ 	bpf_clear_meta(ctx);
+ 
+ 	magic = inherit_identity_from_host(ctx, &identity);
+diff --git a/bpf/tests/tc_lxc_standby.c b/bpf/tests/tc_lxc_standby.c
+new file mode 100644
+index 00000000..5b2d4462
+--- /dev/null
++++ b/bpf/tests/tc_lxc_standby.c
+@@ -0,0 +1,83 @@
++// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++#include "common.h"
++#include <bpf/ctx/skb.h>
++#include "pktgen.h"
++
++#define ENABLE_IPV4
++#define LXC_IPV4 (__be32)v4_pod_one
++#define IP_HANDOVER_STANDBY 1
++#include "bpf_lxc.c"
++
++struct {
++	__uint(type, BPF_MAP_TYPE_PROG_ARRAY);
++	__uint(key_size, sizeof(__u32));
++	__uint(max_entries, 2);
++	__array(values, int());
++} entry_call_map __section(".maps") = {
++	.values = {
++		[0] = &cil_from_container,
++		[1] = &cil_to_container,
++	},
++};
++
++static __always_inline int standby_packet(struct __ctx_buff *ctx, __be32 src, __be32 dst)
++{
++	struct pktgen builder;
++
++	pktgen__init(&builder, ctx);
++	if (!pktgen__push_ipv4_tcp_packet(&builder, (__u8 *)mac_one, (__u8 *)mac_two,
++					  src, dst, tcp_src_one, tcp_svc_one))
++		return TEST_ERROR;
++	pktgen__finish(&builder);
++	return 0;
++}
++
++PKTGEN("tc", "standby_send")
++int standby_send_pkt(struct __ctx_buff *ctx)
++{
++	return standby_packet(ctx, LXC_IPV4, v4_pod_two);
++}
++
++PKTGEN("tc", "standby_receive")
++int standby_receive_pkt(struct __ctx_buff *ctx)
++{
++	return standby_packet(ctx, v4_pod_two, LXC_IPV4);
++}
++
++SETUP("tc", "standby_send")
++int standby_send_setup(struct __ctx_buff *ctx)
++{
++	tail_call_static(ctx, entry_call_map, 0);
++	return TEST_ERROR;
++}
++
++SETUP("tc", "standby_receive")
++int standby_receive_setup(struct __ctx_buff *ctx)
++{
++	tail_call_static(ctx, entry_call_map, 1);
++	return TEST_ERROR;
++}
++
++static __always_inline int check_drop(const struct __ctx_buff *ctx)
++{
++	__u32 *status = (void *)(long)ctx_data(ctx);
++	void *end = (void *)(long)ctx->data_end;
++
++	test_init();
++	if ((void *)(status + 1) > end)
++		test_fatal("missing action");
++	assert(*status == CTX_ACT_DROP);
++	test_finish();
++}
++
++CHECK("tc", "standby_send")
++int standby_send_check(const struct __ctx_buff *ctx)
++{
++	return check_drop(ctx);
++}
++
++CHECK("tc", "standby_receive")
++int standby_receive_check(const struct __ctx_buff *ctx)
++{
++	return check_drop(ctx);
++}
+diff --git a/clustermesh-apiserver/clustermesh/handover_test.go b/clustermesh-apiserver/clustermesh/handover_test.go
+new file mode 100644
+index 00000000..9f6e149e
+--- /dev/null
++++ b/clustermesh-apiserver/clustermesh/handover_test.go
+@@ -0,0 +1,45 @@
++// SPDX-License-Identifier: Apache-2.0
++package clustermesh
++
++import (
++	"context"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	v2 "github.com/cilium/cilium/pkg/k8s/apis/cilium.io/v2"
++	"github.com/cilium/cilium/pkg/k8s/resource"
++	"github.com/cilium/cilium/pkg/k8s/types"
++	"github.com/cilium/cilium/pkg/kvstore/store"
++)
++
++type handoverStore struct {
++	store.SyncStore
++	events []string
++}
++
++func (s *handoverStore) UpsertKey(_ context.Context, k store.Key) error {
++	s.events = append(s.events, "+"+k.GetKeyName())
++	return nil
++}
++func (s *handoverStore) DeleteKey(_ context.Context, k store.NamedKey) error {
++	s.events = append(s.events, "-"+k.GetKeyName())
++	return nil
++}
++
++func TestStandbyExport(t *testing.T) {
++	s := &handoverStore{}
++	syncer := endpointSynchronizer{store: s, cache: make(map[string]ipmap)}
++	k := resource.Key{Name: "vm-b", Namespace: "project"}
++	cep := &types.CiliumEndpoint{Networking: &v2.EndpointNetworking{NodeIP: "192.168.10.2", Addressing: v2.AddressPairList{}}}
++	update := func() { t.Helper(); require.NoError(t, syncer.upsert(t.Context(), k, cep)) }
++	update()
++	update()
++	require.Empty(t, s.events)
++	cep.Networking.Addressing = v2.AddressPairList{{IPV4: "10.66.0.15"}}
++	update()
++	cep.Networking.Addressing = v2.AddressPairList{}
++	update()
++	update()
++	require.Equal(t, []string{"+10.66.0.15", "-10.66.0.15"}, s.events)
++}
+diff --git a/clustermesh-apiserver/clustermesh/root.go b/clustermesh-apiserver/clustermesh/root.go
+index 5f4e74b9..8c2336d9 100644
+--- a/clustermesh-apiserver/clustermesh/root.go
++++ b/clustermesh-apiserver/clustermesh/root.go
+@@ -5,16 +5,21 @@ package clustermesh
+ 
+ import (
+ 	"context"
++	"encoding/json"
+ 	"errors"
++	"fmt"
+ 	"log/slog"
+ 	"net"
++	"os"
+ 	"path"
+ 	"sync"
+ 
+ 	"github.com/cilium/hive/cell"
+ 	"github.com/sirupsen/logrus"
+ 	"github.com/spf13/cobra"
++	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+ 	"k8s.io/apimachinery/pkg/runtime"
++	ktypes "k8s.io/apimachinery/pkg/types"
+ 
+ 	cmk8s "github.com/cilium/cilium/clustermesh-apiserver/clustermesh/k8s"
+ 	"github.com/cilium/cilium/clustermesh-apiserver/syncstate"
+@@ -235,18 +240,20 @@ func (ns *nodeSynchronizer) synced(ctx context.Context) error {
+ type ipmap map[string]struct{}
+ 
+ type endpointSynchronizer struct {
++	client       k8sClient.Clientset
+ 	store        store.SyncStore
+ 	cache        map[string]ipmap
+ 	syncCallback func(context.Context)
+ }
+ 
+-func newEndpointSynchronizer(ctx context.Context, cinfo cmtypes.ClusterInfo, backend kvstore.BackendOperations, factory store.Factory, syncCallback func(context.Context)) synchronizer {
++func newEndpointSynchronizer(ctx context.Context, cinfo cmtypes.ClusterInfo, backend kvstore.BackendOperations, factory store.Factory, syncCallback func(context.Context), client k8sClient.Clientset) synchronizer {
+ 	endpointsStore := factory.NewSyncStore(cinfo.Name, backend,
+ 		path.Join(ipcache.IPIdentitiesPath, ipcache.DefaultAddressSpace),
+ 		store.WSSWithSyncedKeyOverride(ipcache.IPIdentitiesPath))
+ 	go endpointsStore.Run(ctx)
+ 
+ 	return &endpointSynchronizer{
++		client:       client,
+ 		store:        endpointsStore,
+ 		cache:        make(map[string]ipmap),
+ 		syncCallback: syncCallback,
+@@ -297,6 +304,48 @@ func (es *endpointSynchronizer) upsert(ctx context.Context, key resource.Key, ob
+ 	// Delete the stale endpoint IPs from the KVStore.
+ 	es.deleteEndpoints(ctx, key, stale)
+ 	es.cache[key.String()] = ips
++	if addr := endpoint.HandoverIPv4; addr != "" {
++		request := endpoint.StandbyRequestID
++		active := endpoint.ActiveRequestID != ""
++		if active {
++			request = endpoint.ActiveRequestID
++		}
++		if request == "" {
++			return nil
++		}
++		_, advertised := ips[addr]
++		flush, ok := es.store.(interface {
++			FlushHandover(context.Context, string, bool) error
++		})
++		if !ok || advertised != active || net.ParseIP(addr).To4() == nil {
++			return fmt.Errorf("inconsistent endpoint handover %s", key)
++		}
++		if err := flush.FlushHandover(ctx, addr, active); err != nil {
++			return err
++		}
++		// Never acknowledge a replacement or a superseded transition.
++		ceps := es.client.CiliumV2().CiliumEndpoints(key.Namespace)
++		latest, err := ceps.Get(ctx, key.Name, metav1.GetOptions{})
++		if err != nil {
++			return err
++		}
++		uid := os.Getenv("HANDOVER_REPLICA_UID")
++		if uid == "" {
++			return fmt.Errorf("missing handover replica UID")
++		}
++		annotation := "network.deckhouse.io/mesh-ack-" + uid
++		if latest.UID != endpoint.UID || latest.Status.HandoverIPv4 != addr ||
++			latest.Status.StandbyRequestID != endpoint.StandbyRequestID || latest.Status.ActiveRequestID != endpoint.ActiveRequestID ||
++			latest.Annotations[annotation] == request {
++			return nil
++		}
++		patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"resourceVersion": latest.ResourceVersion, "annotations": map[string]string{annotation: request}}})
++		if err != nil {
++			return err
++		}
++		_, err = ceps.Patch(ctx, key.Name, ktypes.MergePatchType, patch, metav1.PatchOptions{})
++		return err
++	}
+ 
+ 	return nil
+ }
+@@ -378,7 +427,7 @@ func startServer(
+ 	ctx := context.Background()
+ 	go synchronize(ctx, resources.CiliumIdentities, newIdentitySynchronizer(ctx, cinfo, backend, factory, syncState.WaitForResource()))
+ 	go synchronize(ctx, resources.CiliumNodes, newNodeSynchronizer(ctx, cinfo, backend, factory, syncState.WaitForResource()))
+-	go synchronize(ctx, resources.CiliumSlimEndpoints, newEndpointSynchronizer(ctx, cinfo, backend, factory, syncState.WaitForResource()))
++	go synchronize(ctx, resources.CiliumSlimEndpoints, newEndpointSynchronizer(ctx, cinfo, backend, factory, syncState.WaitForResource(), clientset))
+ 	operatorWatchers.StartSynchronizingServices(ctx, &sync.WaitGroup{}, operatorWatchers.ServiceSyncParameters{
+ 		ClusterInfo:  cinfo,
+ 		Clientset:    clientset,
+diff --git a/daemon/cmd/endpoint.go b/daemon/cmd/endpoint.go
+index 79220c02..0dac4b9d 100644
+--- a/daemon/cmd/endpoint.go
++++ b/daemon/cmd/endpoint.go
+@@ -481,6 +481,21 @@ func (d *Daemon) createEndpoint(ctx context.Context, owner regeneration.Owner, e
+ 			}
+ 		}
+ 
++		// Patch 001 also accepts requested addresses within the node prefix.
++		// Resolve the Pod independently if namespace/identity lookup failed.
++		if ip := ep.IPv4Address(); ip.IsValid() {
++			if pod == nil || string(pod.UID) != ep.K8sUID {
++				current, getErr := d.clientset.Slim().CoreV1().Pods(ep.K8sNamespace).Get(ctx, ep.K8sPodName, metav1.GetOptions{})
++				if getErr != nil || ep.K8sUID != "" && ep.K8sUID != string(current.UID) {
++					return invalidDataError(ep, fmt.Errorf("cannot verify pod UID for requested IPv4 %s", ip))
++				}
++				pod = current
++				k8sMetadata, err = d.fetchK8sMetadataForEndpointFromPod(pod)
++			}
++			if pod.Labels["network.deckhouse.io/ip-handover-state"] == "Standby" && (err != nil || ep.K8sUID == "") {
++				return invalidDataError(ep, fmt.Errorf("cannot verify pod UID for requested IPv4 %s", ip))
++			}
++		}
+ 		if err != nil {
+ 			ep.Logger("api").WithError(err).Warning("Unable to fetch kubernetes labels")
+ 		} else {
+diff --git a/operator/pkg/ciliumendpointslice/endpointslice.go b/operator/pkg/ciliumendpointslice/endpointslice.go
+index c039e922..2f4203cc 100644
+--- a/operator/pkg/ciliumendpointslice/endpointslice.go
++++ b/operator/pkg/ciliumendpointslice/endpointslice.go
+@@ -290,7 +290,7 @@ func (c *priorityFilter) removeCEPFromFilter(cep *cilium_api_v2.CiliumEndpoint)
+ 		if len(cepList) == 1 {
+ 			prev := cepList[0]
+ 			if equalCeps(prev.cep, ccep) {
+-				delete(filter.ipToCepList, shared.IPV4)
++				delete(c.ipToCepList, shared.IPV4)
+ 			}
+ 			return nil
+ 		}
+@@ -345,6 +345,13 @@ func (c *Controller) onEndpointUpdate(cep *cilium_api_v2.CiliumEndpoint) {
+ 		return
+ 	}
+ 
++	if cep.Status.StandbyRequestID != "" && cep.Status.HandoverIPv4 != "" {
++		// The incoming projection no longer carries the old address.
++		previous := cep.DeepCopy()
++		previous.Status.Networking.Addressing = cilium_api_v2.AddressPairList{{IPV4: cep.Status.HandoverIPv4}}
++		c.onEndpointDelete(previous)
++		return
++	}
+ 	oldOwner, delay, newOwner := filter.filterAddressByPriority(cep)
+ 	if oldOwner != nil {
+ 		touchedCESs := c.manager.UpdateCEPMapping(oldOwner.ccep, oldOwner.ns)
+diff --git a/operator/pkg/ciliumendpointslice/handover_test.go b/operator/pkg/ciliumendpointslice/handover_test.go
+new file mode 100644
+index 00000000..6316cde6
+--- /dev/null
++++ b/operator/pkg/ciliumendpointslice/handover_test.go
+@@ -0,0 +1,26 @@
++// SPDX-License-Identifier: Apache-2.0
++package ciliumendpointslice
++
++import (
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	v2 "github.com/cilium/cilium/pkg/k8s/apis/cilium.io/v2"
++)
++
++func TestStandbyNotInSlice(t *testing.T) {
++	f := priorityFilter{ipToCepList: make(map[string][]coreCiliumEndpointInfo)}
++	cep := &v2.CiliumEndpoint{}
++	cep.Name = "vm-b"
++	cep.Namespace = "project"
++	cep.Status.Identity = &v2.EndpointIdentity{ID: 1234}
++	cep.Status.Networking = &v2.EndpointNetworking{Addressing: v2.AddressPairList{}}
++	for range 2 {
++		f.filterAddressByPriority(cep)
++		require.Nil(t, f.getCoreCiliumEndpoint(cep))
++	}
++	cep.Status.Networking.Addressing = v2.AddressPairList{{IPV4: "10.66.0.15"}}
++	f.filterAddressByPriority(cep)
++	require.Equal(t, "10.66.0.15", f.getCoreCiliumEndpoint(cep).Networking.Addressing[0].IPV4)
++}
+diff --git a/operator/pkg/ciliumendpointslice/reconciler_test.go b/operator/pkg/ciliumendpointslice/reconciler_test.go
+index b194ded9..4463d80d 100644
+--- a/operator/pkg/ciliumendpointslice/reconciler_test.go
++++ b/operator/pkg/ciliumendpointslice/reconciler_test.go
+@@ -23,6 +23,18 @@ import (
+ 	"github.com/cilium/cilium/pkg/metrics"
+ )
+ 
++// Patch 006 resolves the address through the priority filter. Simulate
++// the operator's CEP update before reconciling the assigned slice.
++func seedPublishedCEPs(t *testing.T, ceps ...*cilium_v2.CiliumEndpoint) {
++	t.Helper()
++	filter.ipToCepList = make(map[string][]coreCiliumEndpointInfo)
++	t.Cleanup(func() { filter.ipToCepList = nil })
++	for i, cep := range ceps {
++		cep.Status.Networking.Addressing = cilium_v2.AddressPairList{{IPV4: []string{"10.0.0.1", "10.0.0.2", "10.0.0.3"}[i]}}
++		filter.filterAddressByPriority(cep)
++	}
++}
++
+ func TestReconcileCreate(t *testing.T) {
+ 	var r *reconciler
+ 	var fakeClient k8sClient.FakeClientset
+@@ -60,10 +72,11 @@ func TestReconcileCreate(t *testing.T) {
+ 	})
+ 
+ 	cep1 := tu.CreateStoreEndpoint("cep1", "ns", 1)
+-	cepStore.CacheStore().Add(cep1)
+ 	cep2 := tu.CreateStoreEndpoint("cep2", "ns", 2)
+-	cepStore.CacheStore().Add(cep2)
+ 	cep3 := tu.CreateStoreEndpoint("cep3", "ns", 2)
++	seedPublishedCEPs(t, cep1, cep2, cep3)
++	cepStore.CacheStore().Add(cep1)
++	cepStore.CacheStore().Add(cep2)
+ 	cepStore.CacheStore().Add(cep3)
+ 	m.mapping.insertCES(CESName("ces1"), "ns")
+ 	m.mapping.insertCES(CESName("ces2"), "ns")
+@@ -121,10 +134,11 @@ func TestReconcileUpdate(t *testing.T) {
+ 	})
+ 
+ 	cep1 := tu.CreateStoreEndpoint("cep1", "ns", 1)
+-	cepStore.CacheStore().Add(cep1)
+ 	cep2 := tu.CreateStoreEndpoint("cep2", "ns", 2)
+-	cepStore.CacheStore().Add(cep2)
+ 	cep3 := tu.CreateStoreEndpoint("cep3", "ns", 2)
++	seedPublishedCEPs(t, cep1, cep2, cep3)
++	cepStore.CacheStore().Add(cep1)
++	cepStore.CacheStore().Add(cep2)
+ 	cepStore.CacheStore().Add(cep3)
+ 	ces1 := tu.CreateStoreEndpointSlice("ces1", "ns", []cilium_v2a1.CoreCiliumEndpoint{tu.CreateManagerEndpoint("cep1", 1), tu.CreateManagerEndpoint("cep3", 2)})
+ 	cesStore.CacheStore().Add(ces1)
+diff --git a/pkg/datapath/linux/config/config.go b/pkg/datapath/linux/config/config.go
+index 52449d26..204bff0c 100644
+--- a/pkg/datapath/linux/config/config.go
++++ b/pkg/datapath/linux/config/config.go
+@@ -1165,6 +1165,9 @@ func (h *HeaderfileWriter) writeTemplateConfig(fw *bufio.Writer, devices []strin
+ 	}
+ 
+ 	fmt.Fprintf(fw, "#define HOST_EP_ID %d\n", uint32(hostEndpointID))
++	if e.StandbyIPv4() {
++		fmt.Fprint(fw, "#define IP_HANDOVER_STANDBY 1\n")
++	}
+ 
+ 	if e.IsHost() || option.Config.DatapathMode != datapathOption.DatapathModeNetkit {
+ 		if e.RequireARPPassthrough() {
+diff --git a/pkg/datapath/types/config.go b/pkg/datapath/types/config.go
+index d9163e3e..49f7e312 100644
+--- a/pkg/datapath/types/config.go
++++ b/pkg/datapath/types/config.go
+@@ -65,6 +65,9 @@ type CompileTimeConfiguration interface {
+ 	// ARP passthrough for this endpoint
+ 	RequireARPPassthrough() bool
+ 
++	// StandbyIPv4 isolates the migrating address without changing its CNI allocation.
++	StandbyIPv4() bool
++
+ 	// RequireEgressProg returns true if the endpoint requires an egress
+ 	// program attached to the InterfaceName() invoking the section
+ 	// "to-container"
+diff --git a/pkg/endpoint/bpf.go b/pkg/endpoint/bpf.go
+index c0249bb9..e9f2120a 100644
+--- a/pkg/endpoint/bpf.go
++++ b/pkg/endpoint/bpf.go
+@@ -379,6 +379,8 @@ func (e *Endpoint) removeOldRedirects(desiredRedirects, realizedRedirects map[st
+ // Whether the new state dir is populated with all new BPF state files,
+ // and an error if something failed.
+ func (e *Endpoint) regenerateBPF(regenContext *regenerationContext) (revnum uint64, reterr error) {
++	e.standbyApplied.Store(nil)
++	podAtStart := e.GetPod()
+ 	var err error
+ 
+ 	stats := &regenContext.Stats
+@@ -517,6 +519,14 @@ func (e *Endpoint) regenerateBPF(regenContext *regenerationContext) (revnum uint
+ 	// updates to endpoint headers. The initialization happens here as at this point
+ 	// datapath is ready to process the trigger.
+ 	e.initDNSHistoryTrigger()
++	if cache := datapathRegenCtxt.epInfoCache; e.standbyTarget(podAtStart) &&
++		cache.StandbyIPv4() == (podAtStart.Labels["network.deckhouse.io/ip-handover-state"] == "Standby") &&
++		cache.identity != identity.ReservedIdentityInit && cache.identity != identity.IdentityUnknown {
++		e.standbyApplied.Store(&standbyProof{cache.identity, podAtStart.Annotations["network.deckhouse.io/ip-handover-request-id"]})
++		// Identity changes trigger CEP sync before regeneration. Publish the
++		// fresh proof without waiting for the next periodic sync.
++		e.controllers.TriggerController(EndpointSyncControllerName(e.ID))
++	}
+ 
+ 	return datapathRegenCtxt.epInfoCache.revision, err
+ }
+@@ -1635,9 +1645,11 @@ func (e *Endpoint) RequireARPPassthrough() bool {
+ // RequireEgressProg returns true if the endpoint requires bpf_lxc with section
+ // "to-container" to be attached at egress on the host facing veth pair
+ func (e *Endpoint) RequireEgressProg() bool {
+-	return e.DatapathConfiguration.RequireEgressProg
++	return e.DatapathConfiguration.RequireEgressProg || e.StandbyIPv4()
+ }
+ 
++func (e *Endpoint) StandbyIPv4() bool { return e.standbyIPv4.Load() }
++
+ // RequireRouting returns true if the endpoint requires BPF routing to be
+ // enabled, when disabled, routing is delegated to Linux routing
+ func (e *Endpoint) RequireRouting() (required bool) {
+diff --git a/pkg/endpoint/cache.go b/pkg/endpoint/cache.go
+index 89a2a17d..f44d8cea 100644
+--- a/pkg/endpoint/cache.go
++++ b/pkg/endpoint/cache.go
+@@ -36,6 +36,7 @@ type epInfoCache struct {
+ 	conntrackLocal         bool
+ 	requireARPPassthrough  bool
+ 	requireEgressProg      bool
++	standbyIPv4            bool
+ 	requireRouting         bool
+ 	requireEndpointRoute   bool
+ 	atHostNS               bool
+@@ -84,6 +85,7 @@ func (e *Endpoint) createEpInfoCache(epdir string) *epInfoCache {
+ 		conntrackLocal:         e.ConntrackLocalLocked(),
+ 		requireARPPassthrough:  e.RequireARPPassthrough(),
+ 		requireEgressProg:      e.RequireEgressProg(),
++		standbyIPv4:            e.StandbyIPv4(),
+ 		requireRouting:         e.RequireRouting(),
+ 		requireEndpointRoute:   e.RequireEndpointRoute(),
+ 		policyVerdictLogFilter: e.GetPolicyVerdictLogFilter(),
+@@ -167,6 +169,8 @@ func (ep *epInfoCache) GetOptions() *option.IntOptions {
+ 	return ep.options
+ }
+ 
++func (ep *epInfoCache) StandbyIPv4() bool { return ep.standbyIPv4 }
++
+ // RequireARPPassthrough returns true if the datapath must implement ARP
+ // passthrough for this endpoint
+ func (ep *epInfoCache) RequireARPPassthrough() bool {
+diff --git a/pkg/endpoint/endpoint.go b/pkg/endpoint/endpoint.go
+index 72edfab2..6e398824 100644
+--- a/pkg/endpoint/endpoint.go
++++ b/pkg/endpoint/endpoint.go
+@@ -309,7 +309,9 @@ type Endpoint struct {
+ 	lockdown bool
+ 
+ 	// pod
+-	pod atomic.Pointer[slim_corev1.Pod]
++	pod            atomic.Pointer[slim_corev1.Pod]
++	standbyIPv4    atomic.Bool
++	standbyApplied atomic.Pointer[standbyProof]
+ 
+ 	// k8sPorts contains container ports associated in the pod.
+ 	// It is used to enforce k8s network policies with port names.
+@@ -1303,8 +1305,35 @@ func (e *Endpoint) GetK8sUID() string {
+ 	return uid
+ }
+ 
++type standbyProof struct {
++	identity identity.NumericIdentity
++	request  string
++}
++
++func (e *Endpoint) standbyTarget(p *slim_corev1.Pod) bool {
++	if p == nil || (p.Labels["network.deckhouse.io/ip-handover-state"] != "Standby" && p.Labels["network.deckhouse.io/ip-handover-state"] != "Active") ||
++		e.K8sUID == "" || e.K8sUID != string(p.UID) || !e.IPv4.Is4() {
++		return false
++	}
++	var links []struct{ Type, IPAddress string }
++	if json.Unmarshal([]byte(p.Annotations["network.deckhouse.io/networks-spec"]), &links) != nil {
++		return false
++	}
++	for _, link := range links {
++		if link.Type == "Main" && link.IPAddress != "" {
++			return link.IPAddress == e.IPv4.String()
++		}
++	}
++	return false
++}
++
+ // SetPod sets the pod related to this endpoint.
+ func (e *Endpoint) SetPod(pod *slim_corev1.Pod) {
++	if e.standbyTarget(pod) {
++		// Latch isolation before publishing pod metadata. An old cache entry
++		// or a same-name replacement must never implicitly reactivate the IP.
++		e.standbyIPv4.Store(pod.Labels["network.deckhouse.io/ip-handover-state"] == "Standby")
++	}
+ 	e.pod.Store(pod)
+ }
+ 
+diff --git a/pkg/endpoint/endpoint_status.go b/pkg/endpoint/endpoint_status.go
+index baebc2d1..606e5f6f 100644
+--- a/pkg/endpoint/endpoint_status.go
++++ b/pkg/endpoint/endpoint_status.go
+@@ -74,5 +74,26 @@ func (e *Endpoint) GetCiliumEndpointStatus() *cilium_v2.EndpointStatus {
+ 		NamedPorts:          e.getNamedPortsModel(),
+ 	}
+ 
++	// Both CES and clustermesh-apiserver read this projection. Never
++	// change the address returned to CNI or the endpoint's own address.
++	if e.standbyIPv4.Load() && status.Networking != nil {
++		pairs := status.Networking.Addressing[:0]
++		for _, pair := range status.Networking.Addressing {
++			pair.IPV4 = ""
++			if pair.IPV6 != "" {
++				pairs = append(pairs, pair)
++			}
++		}
++		status.Networking.Addressing = pairs
++	}
++	if proof, p := e.standbyApplied.Load(), e.GetPod(); proof != nil && e.standbyTarget(p) &&
++		proof.identity == e.getIdentity() && proof.request == p.Annotations["network.deckhouse.io/ip-handover-request-id"] {
++		status.HandoverIPv4 = e.IPv4.String()
++		if e.StandbyIPv4() {
++			status.StandbyRequestID = proof.request
++		} else {
++			status.ActiveRequestID = proof.request
++		}
++	}
+ 	return status
+ }
+diff --git a/pkg/endpoint/handover_test.go b/pkg/endpoint/handover_test.go
+new file mode 100644
+index 00000000..11d19ba1
+--- /dev/null
++++ b/pkg/endpoint/handover_test.go
+@@ -0,0 +1,102 @@
++// SPDX-License-Identifier: Apache-2.0
++package endpoint
++
++import (
++	"bytes"
++	"encoding/json"
++	"net/netip"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/cilium/cilium/pkg/datapath/linux/config"
++	datapath "github.com/cilium/cilium/pkg/datapath/types"
++	"github.com/cilium/cilium/pkg/identity"
++	slim "github.com/cilium/cilium/pkg/k8s/slim/k8s/api/core/v1"
++	"github.com/cilium/cilium/pkg/node"
++	"github.com/cilium/cilium/pkg/option"
++)
++
++func TestStandbyTemplate(t *testing.T) {
++	lib := option.GetEndpointMutableOptionLibrary()
++	e := &Endpoint{K8sUID: "b1", IPv4: netip.MustParseAddr("10.66.0.15"), Options: option.NewIntOptions(&lib)}
++	p := &slim.Pod{}
++	p.UID = "b1"
++	p.Labels = map[string]string{"network.deckhouse.io/ip-handover-state": "Standby"}
++	p.Annotations = map[string]string{"network.deckhouse.io/networks-spec": `[{"type":"Main","ipAddress":"10.66.0.15"}]`}
++	e.SetPod(p)
++	var buf bytes.Buffer
++	writer := config.HeaderfileWriter{}
++	require.NoError(t, writer.WriteTemplateConfig(&buf, &datapath.LocalNodeConfiguration{}, e))
++	require.Contains(t, buf.String(), "#define IP_HANDOVER_STANDBY 1")
++	require.True(t, e.RequireEgressProg())
++}
++
++func TestStandbyReady(t *testing.T) {
++	node.SetTestLocalNodeStore()
++	t.Cleanup(node.UnsetTestLocalNodeStore)
++	e := &Endpoint{K8sUID: "b1", IPv4: netip.MustParseAddr("10.66.0.15")}
++	p := &slim.Pod{}
++	p.UID = "b1"
++	p.Labels = map[string]string{"network.deckhouse.io/ip-handover-state": "Standby"}
++	p.Annotations = map[string]string{"network.deckhouse.io/networks-spec": `[{"type":"Main","ipAddress":"10.66.0.15"}]`, "network.deckhouse.io/ip-handover-request-id": "prepare"}
++	e.SetPod(p)
++	initial := e.GetCiliumEndpointStatus()
++	require.Empty(t, initial.Networking.Addressing)
++	require.Empty(t, initial.StandbyRequestID)
++	e.standbyApplied.Store(&standbyProof{1234, "prepare"})
++	e.SecurityIdentity = identity.LookupReservedIdentity(identity.ReservedIdentityInit)
++	require.Empty(t, e.GetCiliumEndpointStatus().StandbyRequestID)
++	e.SecurityIdentity = &identity.Identity{ID: 1234}
++	ready := e.GetCiliumEndpointStatus()
++	require.False(t, initial.DeepEqual(ready))
++	require.Equal(t, "prepare", ready.StandbyRequestID)
++	require.Empty(t, ready.Networking.Addressing)
++	other := &Endpoint{K8sUID: "b1", IPv4: netip.MustParseAddr("10.66.0.16")}
++	other.SetPod(p)
++	require.False(t, other.StandbyIPv4())
++	next := p.DeepCopy()
++	next.Annotations["network.deckhouse.io/ip-handover-request-id"] = "new"
++	e.SetPod(next)
++	require.Empty(t, e.GetCiliumEndpointStatus().StandbyRequestID)
++	next = next.DeepCopy()
++	next.Labels["network.deckhouse.io/ip-handover-state"] = "Active"
++	e.SetPod(next)
++	require.False(t, e.StandbyIPv4())
++	require.Empty(t, e.GetCiliumEndpointStatus().ActiveRequestID)
++	e.standbyApplied.Store(&standbyProof{1234, "new"})
++	e.SetPod(next)
++	require.Equal(t, "new", e.GetCiliumEndpointStatus().ActiveRequestID)
++}
++
++func TestStandbyPublication(t *testing.T) {
++	node.SetTestLocalNodeStore()
++	t.Cleanup(node.UnsetTestLocalNodeStore)
++	e := &Endpoint{K8sPodName: "vm-b", K8sNamespace: "project", K8sUID: "b1",
++		IPv4: netip.MustParseAddr("10.66.0.15"), IPv6: netip.MustParseAddr("fd00::1")}
++	p := &slim.Pod{}
++	p.UID = "b1"
++	p.Labels = map[string]string{"network.deckhouse.io/pod-common-ip-priority": "10"}
++	e.SetPod(p)
++	require.Equal(t, "10.66.0.15", e.GetCiliumEndpointStatus().Networking.Addressing[0].IPV4)
++	p = p.DeepCopy()
++	p.Labels["network.deckhouse.io/ip-handover-state"] = "Standby"
++	p.Annotations = map[string]string{"network.deckhouse.io/networks-spec": `[{"type":"Main","ipAddress":"10.66.0.15"}]`}
++	e.SetPod(p)
++	for range 2 {
++		pair := e.GetCiliumEndpointStatus().Networking.Addressing[0]
++		require.Empty(t, pair.IPV4)
++		require.Equal(t, "fd00::1", pair.IPV6)
++		require.Equal(t, "10.66.0.15", e.GetIPv4Address())
++	}
++	data, err := json.Marshal(e)
++	require.NoError(t, err)
++	var restored Endpoint
++	require.NoError(t, json.Unmarshal(data, &restored))
++	require.Empty(t, restored.GetCiliumEndpointStatus().Networking.Addressing[0].IPV4)
++	replacement := p.DeepCopy()
++	replacement.UID = "b2"
++	replacement.Labels = nil
++	e.SetPod(replacement)
++	require.Empty(t, e.GetCiliumEndpointStatus().Networking.Addressing[0].IPV4)
++}
+diff --git a/pkg/endpoint/restore.go b/pkg/endpoint/restore.go
+index 7b17dcfd..936a4b59 100644
+--- a/pkg/endpoint/restore.go
++++ b/pkg/endpoint/restore.go
+@@ -410,6 +410,7 @@ func (e *Endpoint) toSerializedEndpoint() *serializableEndpoint {
+ 		K8sPodName:               e.K8sPodName,
+ 		K8sNamespace:             e.K8sNamespace,
+ 		K8sUID:                   e.K8sUID,
++		StandbyIPv4:              e.standbyIPv4.Load(),
+ 		DatapathConfiguration:    e.DatapathConfiguration,
+ 		CiliumEndpointUID:        e.ciliumEndpointUID,
+ 		Properties:               e.properties,
+@@ -518,7 +519,8 @@ type serializableEndpoint struct {
+ 	K8sNamespace string
+ 
+ 	// K8sUID is the Kubernetes pod UID of the endpoint
+-	K8sUID string
++	K8sUID      string
++	StandbyIPv4 bool `json:",omitempty"`
+ 
+ 	// DatapathConfiguration is the endpoint's datapath configuration as
+ 	// passed in via the plugin that created the endpoint, e.g. the CNI
+@@ -591,6 +593,7 @@ func (ep *Endpoint) fromSerializedEndpoint(r *serializableEndpoint) {
+ 	ep.K8sPodName = r.K8sPodName
+ 	ep.K8sNamespace = r.K8sNamespace
+ 	ep.K8sUID = r.K8sUID
++	ep.standbyIPv4.Store(r.StandbyIPv4)
+ 	ep.DatapathConfiguration = r.DatapathConfiguration
+ 	ep.Options = r.Options
+ 	ep.ciliumEndpointUID = r.CiliumEndpointUID
+diff --git a/pkg/endpointmanager/endpointsynchronizer.go b/pkg/endpointmanager/endpointsynchronizer.go
+index 495cd217..fa86b922 100644
+--- a/pkg/endpointmanager/endpointsynchronizer.go
++++ b/pkg/endpointmanager/endpointsynchronizer.go
+@@ -8,6 +8,7 @@ import (
+ 	"encoding/json"
+ 	"errors"
+ 	"fmt"
++	"net"
+ 
+ 	"github.com/blang/semver/v4"
+ 	"github.com/cilium/hive/cell"
+@@ -18,6 +19,7 @@ import (
+ 
+ 	"github.com/cilium/cilium/pkg/controller"
+ 	"github.com/cilium/cilium/pkg/endpoint"
++	"github.com/cilium/cilium/pkg/ipcache"
+ 	"github.com/cilium/cilium/pkg/k8s"
+ 	cilium_v2 "github.com/cilium/cilium/pkg/k8s/apis/cilium.io/v2"
+ 	"github.com/cilium/cilium/pkg/k8s/client"
+@@ -135,6 +137,16 @@ func (epSync *EndpointSynchronizer) RunK8sCiliumEndpointSync(e *endpoint.Endpoin
+ 				// Serialize the endpoint into a model. It is compared with the one
+ 				// from before, only updating on changes.
+ 				mdl := e.GetCiliumEndpointStatus()
++				if mdl.ActiveRequestID != "" {
++					// Patch 006 may have successfully deferred the LXC entry
++					// to a later ipcache event. Keep publishing the address,
++					// but do not acknowledge activation until the map agrees.
++					value, err := ipcache.LXCMap().Lookup(ipcache.NewEndpointKey(net.ParseIP(mdl.HandoverIPv4)))
++					info, ok := value.(*ipcache.EndpointInfo)
++					if err != nil || !ok || info == nil || int64(info.LxcID) != mdl.ID {
++						mdl.ActiveRequestID = ""
++					}
++				}
+ 				if !needInit && mdl.DeepEqual(lastMdl) {
+ 					scopedLog.Debug("Skipping CiliumEndpoint update because it has not changed")
+ 					return nil
+diff --git a/pkg/ipcache/ipcache.go b/pkg/ipcache/ipcache.go
+index 07849aef..a8b42906 100644
+--- a/pkg/ipcache/ipcache.go
++++ b/pkg/ipcache/ipcache.go
+@@ -146,6 +146,7 @@ const (
+ // EndpointFrontend is the interface to implement for an object to synchronize
+ // with the endpoint BPF map.
+ type EndpointFrontend interface {
++	StandbyIPv4() bool
+ 	LXCMac() mac.MAC
+ 	GetNodeMAC() mac.MAC
+ 	GetIfIndex() int
+@@ -283,6 +284,15 @@ func WriteEndpoint(f EndpointFrontend) error {
+ 			continue
+ 		}
+ 
++		if f.StandbyIPv4() {
++			// A later ipcache event must not restore a passive entry, even
++			// when there is no remote owner or the host IP is local.
++			delete(globalIPCache.ipToEndpointInfo, epAddr)
++			if _, err := LXCMap().SilentDelete(v); err != nil {
++				return err
++			}
++			continue
++		}
+ 		if globalIPCache.isIPCacheHostLocal(epAddr, nodeIPv4) {
+ 			if err := LXCMap().Update(v, info); err != nil {
+ 				return err
+diff --git a/pkg/k8s/apis/cilium.io/v2/types.go b/pkg/k8s/apis/cilium.io/v2/types.go
+index d07a0a8a..9571d7c2 100644
+--- a/pkg/k8s/apis/cilium.io/v2/types.go
++++ b/pkg/k8s/apis/cilium.io/v2/types.go
+@@ -45,6 +45,11 @@ type EndpointPolicyState string
+ 
+ // EndpointStatus is the status of a Cilium endpoint.
+ type EndpointStatus struct {
++	// StandbyRequestID acknowledges isolation of the pod IPv4 after policy sync.
++	StandbyRequestID string `json:"standbyRequestID,omitempty"`
++	ActiveRequestID  string `json:"activeRequestID,omitempty"`
++	HandoverIPv4     string `json:"handoverIPv4,omitempty"`
++
+ 	// ID is the cilium-agent-local ID of the endpoint.
+ 	ID int64 `json:"id,omitempty"`
+ 
+diff --git a/pkg/k8s/apis/cilium.io/v2/zz_generated.deepequal.go b/pkg/k8s/apis/cilium.io/v2/zz_generated.deepequal.go
+index cd754762..bdddf9c3 100644
+--- a/pkg/k8s/apis/cilium.io/v2/zz_generated.deepequal.go
++++ b/pkg/k8s/apis/cilium.io/v2/zz_generated.deepequal.go
+@@ -857,6 +857,9 @@ func (in *EndpointStatus) DeepEqual(other *EndpointStatus) bool {
+ 	if other == nil {
+ 		return false
+ 	}
++	if in.StandbyRequestID != other.StandbyRequestID || in.ActiveRequestID != other.ActiveRequestID || in.HandoverIPv4 != other.HandoverIPv4 {
++		return false
++	}
+ 
+ 	if in.ID != other.ID {
+ 		return false
+diff --git a/pkg/k8s/factory_functions.go b/pkg/k8s/factory_functions.go
+index 05c06e5e..900fd5eb 100644
+--- a/pkg/k8s/factory_functions.go
++++ b/pkg/k8s/factory_functions.go
+@@ -261,6 +261,9 @@ func TransformToCiliumEndpoint(obj interface{}) (interface{}, error) {
+ 	switch concreteObj := obj.(type) {
+ 	case *cilium_v2.CiliumEndpoint:
+ 		return &types.CiliumEndpoint{
++			HandoverIPv4:     concreteObj.Status.HandoverIPv4,
++			StandbyRequestID: concreteObj.Status.StandbyRequestID,
++			ActiveRequestID:  concreteObj.Status.ActiveRequestID,
+ 			TypeMeta: slim_metav1.TypeMeta{
+ 				Kind:       concreteObj.TypeMeta.Kind,
+ 				APIVersion: concreteObj.TypeMeta.APIVersion,
+diff --git a/pkg/k8s/types/types.go b/pkg/k8s/types/types.go
+index 111cdf0b..15b4e7d2 100644
+--- a/pkg/k8s/types/types.go
++++ b/pkg/k8s/types/types.go
+@@ -20,6 +20,7 @@ type SlimCNP struct {
+ // +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+ // +deepequal-gen:private-method=true
+ type CiliumEndpoint struct {
++	HandoverIPv4, StandbyRequestID, ActiveRequestID string
+ 	// +deepequal-gen=false
+ 	slim_metav1.TypeMeta
+ 	// +deepequal-gen=false
+@@ -35,7 +36,7 @@ func (in *CiliumEndpoint) DeepEqual(other *CiliumEndpoint) bool {
+ 		return false
+ 	}
+ 
+-	if in.Name != other.Name {
++	if in.Name != other.Name || in.HandoverIPv4 != other.HandoverIPv4 || in.StandbyRequestID != other.StandbyRequestID || in.ActiveRequestID != other.ActiveRequestID {
+ 		return false
+ 	}
+ 	if in.Namespace != other.Namespace {
+diff --git a/pkg/k8s/watchers/cilium_endpoint_slice_subscriber.go b/pkg/k8s/watchers/cilium_endpoint_slice_subscriber.go
+index 1248f14d..10fb17e9 100644
+--- a/pkg/k8s/watchers/cilium_endpoint_slice_subscriber.go
++++ b/pkg/k8s/watchers/cilium_endpoint_slice_subscriber.go
+@@ -141,6 +141,9 @@ func (cs *cesSubscriber) onDelete(ces *cilium_v2a1.CiliumEndpointSlice, cep *typ
+ }
+ 
+ func (cs *cesSubscriber) isDeadLocalEndpoint(c *types.CiliumEndpoint) bool {
++	if c.Networking == nil || c.Networking.NodeIP == "" {
++		return false
++	}
+ 	nodeIPv4 := node.GetIPv4()
+ 	cepNodeIPv4 := net.ParseIP(c.Networking.NodeIP)
+ 	if !nodeIPv4.Equal(cepNodeIPv4) {
+diff --git a/pkg/k8s/watchers/cilium_endpoint_slice_subscriber_test.go b/pkg/k8s/watchers/cilium_endpoint_slice_subscriber_test.go
+index 44744df8..b8e64653 100644
+--- a/pkg/k8s/watchers/cilium_endpoint_slice_subscriber_test.go
++++ b/pkg/k8s/watchers/cilium_endpoint_slice_subscriber_test.go
+@@ -76,6 +76,10 @@ func newFakeEPWatcher() *fakeEPWatcher {
+ 	return &fakeEPWatcher{}
+ }
+ 
++func (w *fakeEPWatcher) endpointIsIPcacheOwner(c *types.CiliumEndpoint) bool {
++	return true
++}
++
+ func (w *fakeEPWatcher) reset() {
+ 	w.updates = []endpointUpdate(nil)
+ 	w.deleted = []*types.CiliumEndpoint(nil)
+diff --git a/pkg/k8s/watchers/pod.go b/pkg/k8s/watchers/pod.go
+index 261c04e6..25666dda 100644
+--- a/pkg/k8s/watchers/pod.go
++++ b/pkg/k8s/watchers/pod.go
+@@ -432,7 +432,8 @@ func (k *K8sPodWatcher) updateK8sPodV1(oldK8sPod, newK8sPod *slim_corev1.Pod) er
+ 	annoChangedBandwidth := !k8s.AnnotationsEqual([]string{bandwidth.EgressBandwidth}, oldAnno, newAnno)
+ 	annoChangedPriority := !k8s.AnnotationsEqual([]string{bandwidth.Priority}, oldAnno, newAnno)
+ 	annoChangedNoTrack := !k8s.AnnotationsEqual([]string{annotation.NoTrack, annotation.NoTrackAlias}, oldAnno, newAnno)
+-	annotationsChanged := annoChangedBandwidth || annoChangedPriority || annoChangedNoTrack
++	handoverChanged := oldAnno["network.deckhouse.io/ip-handover-request-id"] != newAnno["network.deckhouse.io/ip-handover-request-id"]
++	annotationsChanged := annoChangedBandwidth || annoChangedPriority || annoChangedNoTrack || handoverChanged
+ 
+ 	// Check label updates too.
+ 	oldK8sPodLabels, _ := labelsfilter.Filter(labels.Map2Labels(oldK8sPod.ObjectMeta.Labels, labels.LabelSourceK8s))
+@@ -482,6 +483,13 @@ func (k *K8sPodWatcher) updateK8sPodV1(oldK8sPod, newK8sPod *slim_corev1.Pod) er
+ 	}
+ 
+ 	for _, podEP := range podEPs {
++		if handoverChanged && podEP.GetK8sUID() == string(newK8sPod.UID) {
++			podEP.SetPod(newK8sPod)
++			meta := &regeneration.ExternalRegenerationMetadata{Reason: "IPv4 handover", RegenerationLevel: regeneration.RegenerateWithDatapath}
++			if regen, _ := podEP.SetRegenerateStateIfAlive(meta); regen {
++				podEP.Regenerate(meta)
++			}
++		}
+ 		if labelsChanged || uidChanged {
+ 			// Consider a UID change the same as a label change in case the pod's
+ 			// identity needs to be updated, see GH-30409. Annotations are not
+@@ -961,6 +969,11 @@ func (k *K8sPodWatcher) updatePodHostData(oldPod, newPod *slim_corev1.Pod, oldPo
+ 
+ 	var errs []string
+ 	for _, podIP := range newPodIPs {
++		if newPod.Labels["network.deckhouse.io/ip-handover-state"] == "Standby" && net.ParseIP(podIP).To4() != nil {
++			// Do not install an unmanaged fallback owner while CES is absent.
++			k.ipcache.DeleteOnMetadataMatch(podIP, source.Kubernetes, newPod.Namespace, newPod.Name)
++			continue
++		}
+ 		// Initial mapping of podIP <-> hostIP <-> identity. The mapping is
+ 		// later updated once the allocator has determined the real identity.
+ 		// If the endpoint remains unmanaged, the identity remains untouched.
+diff --git a/pkg/kvstore/store/syncstore.go b/pkg/kvstore/store/syncstore.go
+index f8af6aa9..aaf7bc5f 100644
+--- a/pkg/kvstore/store/syncstore.go
++++ b/pkg/kvstore/store/syncstore.go
+@@ -58,9 +58,12 @@ type SyncStoreBackend interface {
+ // wqSyncStore implements the SyncStore interface leveraging a workqueue to
+ // coalescence update/delete requests and handle retries in case of errors.
+ type wqSyncStore struct {
+-	backend SyncStoreBackend
+-	prefix  string
+-	source  string
++	// Normal workers run concurrently. A handover fences in-flight writes
++	// before publishing the latest state of one address synchronously.
++	handoverFence sync.RWMutex
++	backend       SyncStoreBackend
++	prefix        string
++	source        string
+ 
+ 	workers   uint
+ 	withLease bool
+@@ -258,11 +261,26 @@ func (wss *wqSyncStore) handle(ctx context.Context, key interface{}) error {
+ 		return wss.handleSync(ctx, value.skipCallbacks)
+ 	}
+ 
+-	if value, ok := wss.state.Load(key.(string)); ok {
+-		return wss.handleUpsert(ctx, key.(string), value)
++	wss.handoverFence.RLock()
++	defer wss.handoverFence.RUnlock()
++	return wss.writeCurrent(ctx, key.(string))
++}
++
++func (wss *wqSyncStore) FlushHandover(ctx context.Context, key string, active bool) error {
++	wss.handoverFence.Lock()
++	defer wss.handoverFence.Unlock()
++	if _, present := wss.state.Load(key); present != active {
++		return fmt.Errorf("inconsistent handover owner for %s", key)
++	}
++	return wss.writeCurrent(ctx, key)
++}
++
++func (wss *wqSyncStore) writeCurrent(ctx context.Context, key string) error {
++	if value, ok := wss.state.Load(key); ok {
++		return wss.handleUpsert(ctx, key, value)
+ 	}
+ 
+-	return wss.handleDelete(ctx, key.(string))
++	return wss.handleDelete(ctx, key)
+ }
+ 
+ func (wss *wqSyncStore) handleUpsert(ctx context.Context, key string, value []byte) error {
+diff --git a/pkg/kvstore/store/syncstore_test.go b/pkg/kvstore/store/syncstore_test.go
+index 8bc67327..2ceb4109 100644
+--- a/pkg/kvstore/store/syncstore_test.go
++++ b/pkg/kvstore/store/syncstore_test.go
+@@ -118,6 +118,26 @@ func eventually(in <-chan *KVPair) *KVPair {
+ 	}
+ }
+ 
++func TestStandbyFlush(t *testing.T) {
++	f, _ := GetFactory(t)
++	b := NewFakeBackend(t, true)
++	b.deleted = make(chan *KVPair, 2)
++	b.updated = make(chan *KVPair, 1)
++	w := f.NewSyncStore("a", b, "ips").(*wqSyncStore)
++	defer w.workqueue.ShutDown()
++	const ip = "10.66.0.15"
++	b.errorsOnDelete["ips/"+ip] = 1
++	// No local cache after a restart. A failed backend delete must still
++	// prevent confirmation; retrying the same transition is safe.
++	require.Error(t, w.FlushHandover(t.Context(), ip, false))
++	require.NoError(t, w.FlushHandover(t.Context(), ip, false))
++	require.Len(t, b.deleted, 2)
++	require.Error(t, w.FlushHandover(t.Context(), ip, true))
++	require.NoError(t, w.UpsertKey(t.Context(), NewKVPair(ip, "owner")))
++	require.NoError(t, w.FlushHandover(t.Context(), ip, true))
++	require.Len(t, b.updated, 1)
++}
++
+ func TestWorkqueueSyncStore(t *testing.T) {
+ 	ctx, cancel := context.WithCancel(context.Background())
+ 	backend := NewFakeBackend(t, true)
+diff --git a/pkg/testutils/endpoint.go b/pkg/testutils/endpoint.go
+index ac2faed0..22e1651f 100644
+--- a/pkg/testutils/endpoint.go
++++ b/pkg/testutils/endpoint.go
+@@ -59,6 +59,7 @@ func NewTestHostEndpoint() TestEndpoint {
+ 
+ func (e *TestEndpoint) ConntrackLocalLocked() bool                  { return false }
+ func (e *TestEndpoint) RequireARPPassthrough() bool                 { return false }
++func (e *TestEndpoint) StandbyIPv4() bool                           { return false }
+ func (e *TestEndpoint) RequireEgressProg() bool                     { return false }
+ func (e *TestEndpoint) RequireRouting() bool                        { return false }
+ func (e *TestEndpoint) RequireEndpointRoute() bool                  { return false }

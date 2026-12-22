@@ -1,0 +1,16 @@
+spec:
+  versions:
+    - name: v2
+      schema:
+        openAPIV3Schema:
+          properties:
+            status:
+              properties:
+                mainIPv4:
+                  description: Явно выделенный IPv4-адрес Main-сети, для которого узлы соседнего кластера создают маршрут при публикации адреса.
+                standbyRequestID:
+                  description: Идентификатор запроса, для которого агент изолировал IPv4-адрес пода и синхронизировал политики.
+                activeRequestID:
+                  description: Идентификатор запроса, для которого агент активировал адрес пода.
+                handoverIPv4:
+                  description: IPv4-адрес операции переключения, в том числе когда под его не публикует.
