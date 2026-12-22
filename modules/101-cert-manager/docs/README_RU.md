@@ -34,6 +34,12 @@ description: "Управление сертификатами в кластер�
 
 По умолчанию каждый ClusterIssuer доступен всем проектам. Чтобы сократить список или задать ClusterIssuer, используемый по умолчанию, создайте [ClusterResourceGrantPolicy](/modules/multitenancy-manager/cr.html#clusterresourcegrantpolicy) с `resourceName: clusterissuers`.
 
+## Ограничение IngressClass для Issuer
+
+Если включён модуль `multitenancy-manager`, модуль `cert-manager` регистрирует ссылки на IngressClass в настройках HTTP-01 ресурса Issuer.
+Чтобы ограничить выбор класса для проектов, создайте [ClusterResourceGrantPolicy](/modules/multitenancy-manager/cr.html#clusterresourcegrantpolicy) с `resourceName: ingressclasses`.
+При создании и изменении Issuer Deckhouse Platform независимо проверяет поля `ingressClassName` и устаревшее `class`, а также аннотацию `kubernetes.io/ingress.class` в `ingressTemplate.metadata.annotations`.
+
 ## Мониторинг
 
 Модуль обеспечивает экспорт метрик в Prometheus для мониторинга:

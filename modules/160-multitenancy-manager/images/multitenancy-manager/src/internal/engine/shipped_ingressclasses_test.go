@@ -97,6 +97,41 @@ func TestShippedIngressClassReferences(t *testing.T) {
 	}
 }
 
+func TestShippedIssuerIngressClassReferences(t *testing.T) {
+	solver := func(ingress map[string]any) map[string]any {
+		return map[string]any{"http01": map[string]any{"ingress": ingress}}
+	}
+	obj := map[string]any{"spec": map[string]any{"acme": map[string]any{"solvers": []any{
+		solver(map[string]any{"ingressClassName": "public"}),
+		solver(map[string]any{"class": "private"}),
+		solver(map[string]any{"ingressTemplate": map[string]any{
+			"metadata": map[string]any{"annotations": map[string]any{legacyIngressClassAnnotation: "custom"}},
+		}}),
+	}}}}
+	var got []string
+	for _, ref := range testutil.RenderCertManager[v1alpha1.GrantableClusterResourceReference](t, "GrantableClusterResourceReference") {
+		if ref.Spec.GrantableClusterResourceName != "ingressclasses" {
+			continue
+		}
+		if !RuleMatches(ref.Spec.Rule, "cert-manager.io", "v1", "issuers") {
+			t.Fatalf("%s does not match cert-manager.io/v1 issuers", ref.Name)
+		}
+		fp, ok := SelectFieldPath(ref.Spec.FieldPaths, "cert-manager.io", "v1", "issuers")
+		if !ok || fp.Defaulting != v1alpha1.DefaultingNone {
+			t.Fatalf("%s must select an Issuer field without defaulting", ref.Name)
+		}
+		names, err := StringValuesAt(factory(), obj, fp.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, names...)
+	}
+	slices.Sort(got)
+	if want := []string{"custom", "private", "public"}; !slices.Equal(got, want) {
+		t.Fatalf("read %v, want %v", got, want)
+	}
+}
+
 // TestShippedIngressClassCatalogFields projects the shipped ingressclasses catalogFields onto an
 // IngressClass with parameters and onto the class Deckhouse creates for an IngressNginxController.
 func TestShippedIngressClassCatalogFields(t *testing.T) {

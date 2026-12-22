@@ -32,6 +32,12 @@ When the [`multitenancy-manager`](/modules/multitenancy-manager/) module is enab
 
 By default, every ClusterIssuer is available to every project. To limit the list or set the ClusterIssuer used by default, create a [ClusterResourceGrantPolicy](/modules/multitenancy-manager/cr.html#clusterresourcegrantpolicy) with `resourceName: clusterissuers`.
 
+## Restricting IngressClasses for Issuers
+
+When the `multitenancy-manager` module is enabled, the `cert-manager` module registers IngressClass references in the HTTP-01 solvers of namespaced Issuers.
+To restrict the classes available to projects, create a [ClusterResourceGrantPolicy](/modules/multitenancy-manager/cr.html#clusterresourcegrantpolicy) with `resourceName: ingressclasses`.
+On Issuer creation and update, Deckhouse Platform independently checks the `ingressClassName` and legacy `class` fields, and the `kubernetes.io/ingress.class` annotation in `ingressTemplate.metadata.annotations`.
+
 ## Monitoring
 
 The module can expose metrics in the Prometheus format, allowing you to monitor:

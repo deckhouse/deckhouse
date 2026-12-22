@@ -442,6 +442,7 @@ func TestHandle_CoverageRatcheting(t *testing.T) {
 // not be able to block its own Helm release.
 func TestHandle_ShippedReferences(t *testing.T) {
 	refs := testutil.RenderShipped[grantsv1alpha1.GrantableClusterResourceReference](t, "GrantableClusterResourceReference")
+	refs = append(refs, testutil.RenderCertManager[grantsv1alpha1.GrantableClusterResourceReference](t, "GrantableClusterResourceReference")...)
 
 	names := make([]string, 0, len(refs))
 	for _, ref := range refs {
@@ -468,6 +469,11 @@ func TestHandle_ShippedReferences(t *testing.T) {
 		"storageclasses-batch-ephemeral-annotation",
 		"ingressclasses-ingress",
 		"ingressclasses-ingress-annotation",
+		"clusterissuers-certificate",
+		"clusterissuers-ingress",
+		"ingressclasses-issuer-ingress-class-name",
+		"ingressclasses-issuer-class",
+		"ingressclasses-issuer-annotation",
 	}, names)
 
 	v := newValidator()

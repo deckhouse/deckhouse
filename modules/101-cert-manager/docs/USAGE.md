@@ -30,6 +30,21 @@ Here:
 
 Read more in the [cert-manager documentation](https://cert-manager.io/docs/tutorials/acme/http-validation/).
 
+## Choosing an IngressClass for HTTP-01
+
+If a [ClusterResourceGrantPolicy](/modules/multitenancy-manager/cr.html#clusterresourcegrantpolicy) restricts the choice of IngressClass, select a class available to the project.
+
+For each HTTP-01 solver in a namespaced Issuer, Deckhouse Platform checks `spec.acme.solvers[*].http01.ingress`.
+It checks the `ingressClassName` field, the legacy `class` field, and the `kubernetes.io/ingress.class` annotation in `ingressTemplate.metadata.annotations` independently.
+This check does not apply to ClusterIssuers.
+
+On creation, Deckhouse Platform rejects an Issuer that references a disallowed class.
+On update, you can keep an existing reference unchanged. Moving the same class name to another field or annotation triggers a new check.
+
+Deckhouse Platform leaves omitted fields in the Issuer unset. An empty `http01.ingress` passes the Issuer check.
+When cert-manager creates an Ingress for the HTTP-01 Challenge, the Kubernetes API server assigns the cluster default IngressClass if it is configured. If the Ingress has no class, the access check uses `nginx`.
+If the project policy disallows that class, Ingress creation and certificate issuance fail.
+
 ## Issuing a DNS wildcard certificate using Cloudflare
 
 1. Get the `Global API Key` and `Email Address`:

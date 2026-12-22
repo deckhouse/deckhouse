@@ -93,6 +93,7 @@ func ingressClassMapper() meta.RESTMapper {
 	m := meta.NewDefaultRESTMapper([]schema.GroupVersion{{Group: "networking.k8s.io", Version: "v1"}})
 	m.Add(schema.GroupVersionKind{Group: "networking.k8s.io", Version: "v1", Kind: "Ingress"}, meta.RESTScopeNamespace)
 	m.Add(schema.GroupVersionKind{Group: "networking.k8s.io", Version: "v1", Kind: "IngressClass"}, meta.RESTScopeRoot)
+	m.Add(schema.GroupVersionKind{Group: "cert-manager.io", Version: "v1", Kind: "Issuer"}, meta.RESTScopeNamespace)
 	return m
 }
 
@@ -305,4 +306,85 @@ func TestShippedIngressClasses_IsGranted(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestIsGranted_IssuerHTTP01Solvers(t *testing.T) {
+	gvr := metav1.GroupVersionResource{Group: "cert-manager.io", Version: "v1", Resource: "issuers"}
+	gvk := metav1.GroupVersionKind{Group: gvr.Group, Version: gvr.Version, Kind: "Issuer"}
+	objs := shippedIngressClassObjects(t)
+	for _, ref := range testutil.RenderCertManager[v1alpha1.GrantableClusterResourceReference](t, "GrantableClusterResourceReference") {
+		if ref.Spec.GrantableClusterResourceName == "ingressclasses" {
+			objs = append(objs, ref)
+		}
+	}
+	unrestricted := NewIsGrantedValidator(logr.Discard(), ingressClassClient(t, objs...), ingressClassMapper(), jsonpath.NewWithCache())
+	objs = append(objs, &grantsv1alpha2.ClusterResourceGrantPolicy{
+		ObjectMeta: metav1.ObjectMeta{Name: "g"},
+		Spec: grantsv1alpha2.ClusterResourceGrantPolicySpec{
+			NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"env": "prod"}},
+			Resources:         []v1alpha1.GrantResource{{ResourceName: "ingressclasses", Allowed: []string{"nginx-internal"}, Default: "nginx-internal"}},
+		},
+	})
+	cl := ingressClassClient(t, objs...)
+	restricted := NewIsGrantedValidator(logr.Discard(), cl, ingressClassMapper(), jsonpath.NewWithCache())
+	defaults := NewDefaultsMutator(logr.Discard(), cl, ingressClassMapper(), jsonpath.NewWithCache())
+	solver := func(ingress map[string]any) map[string]any {
+		return map[string]any{"http01": map[string]any{"ingress": ingress}}
+	}
+	annotation := func(name string) map[string]any {
+		return map[string]any{"ingressTemplate": map[string]any{
+			"metadata": map[string]any{"annotations": map[string]any{"kubernetes.io/ingress.class": name}},
+		}}
+	}
+	for field, withClass := range map[string]func(string) map[string]any{
+		"ingressClassName": func(name string) map[string]any { return map[string]any{"ingressClassName": name} },
+		"class":            func(name string) map[string]any { return map[string]any{"class": name} },
+		"annotation":       annotation,
+	} {
+		t.Run(field, func(t *testing.T) {
+			issuer := func(ingress map[string]any) []byte {
+				return raw(t, map[string]any{"spec": map[string]any{"acme": map[string]any{
+					"solvers": []any{solver(map[string]any{}), solver(ingress)},
+				}}})
+			}
+			allowed := issuer(withClass("nginx-internal"))
+			denied := issuer(withClass("nginx"))
+			empty := issuer(map[string]any{})
+			check := func(v *IsGrantedValidator, old, obj []byte, want bool) {
+				t.Helper()
+				op := admissionv1.Create
+				if old != nil {
+					op = admissionv1.Update
+				}
+				resp := serve(t, v, "/is-granted", review(op, gvr, gvk, "proj", "issuer", obj, old))
+				if resp.Allowed != want {
+					t.Fatalf("%s: allowed = %v, want %v: %v", op, resp.Allowed, want, resp.Result)
+				}
+			}
+			check(unrestricted, nil, denied, true)
+			check(restricted, nil, empty, true)
+			resp := serve(t, defaults, "/defaults", review(admissionv1.Create, gvr, gvk, "proj", "issuer", empty, nil))
+			if !resp.Allowed || len(resp.Patch) != 0 {
+				t.Fatalf("expected no class default, got %+v", resp)
+			}
+			check(restricted, nil, allowed, true)
+			check(restricted, nil, denied, false)
+			check(restricted, allowed, denied, false)
+			check(restricted, denied, allowed, true)
+			if field != "annotation" {
+				override := annotation("nginx")
+				override[field] = "nginx-internal"
+				check(restricted, nil, issuer(override), false)
+				check(restricted, allowed, issuer(override), false)
+			}
+			// A previously accepted name in another field is a new reference.
+			switch field {
+			case "ingressClassName":
+				check(restricted, issuer(map[string]any{"class": "nginx"}), denied, false)
+			case "class":
+				check(restricted, issuer(annotation("nginx")), denied, false)
+			}
+			check(restricted, denied, denied, true)
+		})
+	}
 }
