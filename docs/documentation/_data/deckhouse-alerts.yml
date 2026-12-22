@@ -394,6 +394,31 @@ alerts:
         Objects in namespace {{ $labels.project }} use cluster-wide resources that are not available to its project.
       severity: "6"
       markupFormat: markdown
+    - name: CniCiliumMainNetworkPoolCIDROverlap
+      sourceFile: ee/modules/021-cni-cilium/monitoring/prometheus-rules/clustermesh.yaml
+      moduleUrl: 021-cni-cilium
+      module: cni-cilium
+      edition: ee
+      description: |
+        Check the Main pool and pod CIDRs on this cluster and all its peers.
+        Choose non-overlapping VM networks. Existing pod connectivity is preserved, but new connections to conflicting peers are blocked.
+      summary: |
+        Main network CIDR overlap with peer {{ $labels.peer }}.
+      severity: "4"
+      markupFormat: markdown
+    - name: CniCiliumNetworkPeeringSDNModuleRequired
+      sourceFile: ee/modules/021-cni-cilium/monitoring/prometheus-rules/clustermesh.yaml
+      moduleUrl: 021-cni-cilium
+      module: cni-cilium
+      edition: ee
+      description: |
+        Peers cannot see the VM address pools. Cross-cluster VM migration is unavailable. Pod connectivity is unaffected.
+
+        Enable the `sdn` module in this cluster.
+      summary: |
+        NetworkPeering and virtualization are enabled without SDN.
+      severity: "4"
+      markupFormat: markdown
     - name: CniCiliumNetworkPeeringWithoutPeeringModule
       sourceFile: ee/modules/021-cni-cilium/monitoring/prometheus-rules/clustermesh.yaml
       moduleUrl: 021-cni-cilium

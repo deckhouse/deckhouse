@@ -1,0 +1,177 @@
+diff --git a/clustermesh-apiserver/clustermesh/root.go b/clustermesh-apiserver/clustermesh/root.go
+index acaabc5a..1fd25762 100644
+--- a/clustermesh-apiserver/clustermesh/root.go
++++ b/clustermesh-apiserver/clustermesh/root.go
+@@ -12,11 +12,14 @@ import (
+ 	"net"
+ 	"os"
+ 	"path"
++	"strings"
+ 	"sync"
++	"time"
+ 
+ 	"github.com/cilium/hive/cell"
+ 	"github.com/sirupsen/logrus"
+ 	"github.com/spf13/cobra"
++	apierrors "k8s.io/apimachinery/pkg/api/errors"
+ 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+ 	"k8s.io/apimachinery/pkg/runtime"
+ 	ktypes "k8s.io/apimachinery/pkg/types"
+@@ -240,6 +243,8 @@ func (ns *nodeSynchronizer) synced(ctx context.Context) error {
+ type ipmap map[string]struct{}
+ 
+ type endpointSynchronizer struct {
++	releaseFence sync.Mutex
++	startRelease sync.Once
+ 	client       k8sClient.Clientset
+ 	store        store.SyncStore
+ 	cache        map[string]ipmap
+@@ -262,6 +267,24 @@ func newEndpointSynchronizer(ctx context.Context, cinfo cmtypes.ClusterInfo, bac
+ 
+ func (es *endpointSynchronizer) upsert(ctx context.Context, key resource.Key, obj runtime.Object) error {
+ 	endpoint := obj.(*types.CiliumEndpoint)
++	// A delayed first advertisement must not recreate a withdrawn Main
++	// key after the release worker has acknowledged its absence.
++	if endpoint.MainIPv4 != "" && es.client != nil {
++		es.releaseFence.Lock()
++		defer es.releaseFence.Unlock()
++		if _, known := es.cache[key.String()][endpoint.MainIPv4]; !known {
++			live, err := es.client.CiliumV2().CiliumEndpoints(key.Namespace).Get(ctx, key.Name, metav1.GetOptions{})
++			if apierrors.IsNotFound(err) {
++				return nil
++			}
++			if err != nil {
++				return err
++			}
++			if live.UID != endpoint.UID || live.Status.MainIPv4 != endpoint.MainIPv4 || live.DeletionTimestamp != nil {
++				return nil
++			}
++		}
++	}
+ 	ips := make(ipmap)
+ 	stale := es.cache[key.String()]
+ 
+@@ -361,7 +384,87 @@ func (es *endpointSynchronizer) delete(ctx context.Context, key resource.Key) er
+ 
+ func (es *endpointSynchronizer) synced(ctx context.Context) error {
+ 	log.Info("Initial list of endpoints successfully received from Kubernetes")
+-	return es.store.Synced(ctx, es.syncCallback)
++	if err := es.store.Synced(ctx, es.syncCallback); err != nil {
++		return err
++	}
++	if uid := os.Getenv("HANDOVER_REPLICA_UID"); uid != "" {
++		es.startRelease.Do(func() { go es.releaseLoop(ctx, uid) })
++	}
++	return nil
++}
++
++func (es *endpointSynchronizer) releaseLoop(ctx context.Context, uid string) {
++	ticker := time.NewTicker(3 * time.Second)
++	defer ticker.Stop()
++	for {
++		select {
++		case <-ctx.Done():
++			return
++		case <-ticker.C:
++			if err := es.releaseOnce(ctx, uid); err != nil {
++				log.WithError(err).Warn("Cannot confirm endpoint withdrawal")
++			}
++		}
++	}
++}
++
++func (es *endpointSynchronizer) releaseOnce(ctx context.Context, uid string) error {
++	boxes := es.client.CoreV1().ConfigMaps("d8-cni-cilium")
++	box, err := boxes.Get(ctx, "ip-handover", metav1.GetOptions{})
++	if err != nil {
++		return err
++	}
++	flush, ok := es.store.(interface {
++		FlushHandover(context.Context, string, bool) error
++	})
++	if !ok {
++		return fmt.Errorf("missing synchronous handover store")
++	}
++	changed := releaseEntries(box.Data, uid, time.Now(), func(ip string) error {
++		es.releaseFence.Lock()
++		defer es.releaseFence.Unlock()
++		timeout, cancel := context.WithTimeout(ctx, 3*time.Second)
++		defer cancel()
++		return flush.FlushHandover(timeout, ip, false)
++	})
++	if !changed {
++		return nil
++	}
++	// Update carries resourceVersion: a concurrent request or another
++	// replica's acknowledgement forces a fresh read on the next tick.
++	_, err = boxes.Update(ctx, box, metav1.UpdateOptions{})
++	return err
++}
++
++func releaseEntries(data map[string]string, uid string, now time.Time, flush func(string) error) bool {
++	changed := false
++	for k, v := range data {
++		token, ok := strings.CutPrefix(k, "request.")
++		if !ok {
++			continue
++		}
++		ip, deadline, _ := strings.Cut(v, " ")
++		until, err := time.Parse(time.RFC3339, deadline)
++		if err != nil || !until.After(now) || net.ParseIP(ip).To4() == nil {
++			delete(data, k)
++			changed = true
++			continue
++		}
++		ack := "ack." + token + "." + uid
++		if data[ack] != ip && flush(ip) == nil {
++			data[ack] = ip
++			changed = true
++		}
++	}
++	for k := range data {
++		suffix, ok := strings.CutPrefix(k, "ack.")
++		token, _, _ := strings.Cut(suffix, ".")
++		if ok && data["request."+token] == "" {
++			delete(data, k)
++			changed = true
++		}
++	}
++	return changed
+ }
+ 
+ func (es *endpointSynchronizer) deleteEndpoints(ctx context.Context, key resource.Key, ips ipmap) {
+diff --git a/clustermesh-apiserver/clustermesh/handover_test.go b/clustermesh-apiserver/clustermesh/handover_test.go
+index 6211d7f3..9c532187 100644
+--- a/clustermesh-apiserver/clustermesh/handover_test.go
++++ b/clustermesh-apiserver/clustermesh/handover_test.go
+@@ -3,7 +3,10 @@ package clustermesh
+ 
+ import (
+ 	"context"
++	"errors"
++	"strings"
+ 	"testing"
++	"time"
+ 
+ 	"github.com/stretchr/testify/require"
+ 
+@@ -14,6 +17,19 @@ import (
+ 	"github.com/cilium/cilium/pkg/kvstore/store"
+ )
+ 
++func TestReleaseExport(t *testing.T) {
++	now := time.Now()
++	token := strings.Repeat("a", 64)
++	data := map[string]string{"request." + token: "10.66.0.15 " + now.Add(time.Minute).Format(time.RFC3339)}
++	ack := "ack." + token + ".one"
++	require.False(t, releaseEntries(data, "one", now, func(string) error { return errors.New("still published") }))
++	require.Empty(t, data[ack])
++	require.True(t, releaseEntries(data, "one", now, func(ip string) error { require.Equal(t, "10.66.0.15", ip); return nil }))
++	require.Equal(t, "10.66.0.15", data[ack])
++	require.True(t, releaseEntries(data, "two", now.Add(2*time.Minute), nil))
++	require.Empty(t, data)
++}
++
+ type handoverStore struct {
+ 	store.SyncStore
+ 	events   []string

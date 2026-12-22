@@ -310,6 +310,46 @@ Existing pod interfaces receive the marker when their pod sandbox is recreated.
 Until then, the updater skips them.
 
 
+## 026-ip-handover.patch
+
+Prepare a receiving Pod with `network.deckhouse.io/ip-handover-state: Standby`.
+Unlike the numeric priority in patch 006, this state does not require another
+local Pod to win. The IPv4 address remains assigned to the interface but is
+absent from the endpoint map and the CiliumEndpoint projection used by both
+CES and ClusterMesh. The endpoint programs block packets from and to this IPv4.
+
+`CiliumEndpoint.status.standbyRequestID` acknowledges local preparation after
+the policy and datapath updates. It is not proof that peers applied a withdrawal.
+
+On Pod transitions rebuild the datapath. Publish `activeRequestID` only after
+checking the local endpoint map. Each ClusterMesh apiserver writes its own
+`network.deckhouse.io/mesh-ack-<pod UID>` annotation after flushing the IP key
+to its local store. SDN checks these annotations and the local CES projection
+before reporting the transition. A failed flush must not be acknowledged.
+
+## 027-mesh-main-ipv4.patch
+
+The agent marks an explicit Main address in `CiliumEndpoint.status.mainIPv4`.
+The ClusterMesh apiserver tags only the matching published IPv4 in the existing
+`IPIdentityPair.Metadata` field. The importing agent retains one candidate per
+peer behind the shared IP key. Withdrawing one peer cannot delete another's
+publication. Removing a local CES owner reveals the pending remote owner.
+
+For effective remote Main addresses the agent reconciles link-scope `/32`
+routes via `cilium_host` every five seconds (main table, protocol 99, metric
+42761). This also serves host clients in a third cluster without SDN. Policy
+routing by SDN takes precedence. Ordinary Pod IPs do not request these routes.
+
+## 028-release-main-ipv4.patch
+
+After initial endpoint sync, each ClusterMesh apiserver checks the shared
+`d8-cni-cilium/ip-handover` ConfigMap for withdrawals of deleted Pods.
+It acknowledges only a synchronous delete with no current local owner.
+The first Main advertisement is checked against the live CEP under the
+same lock so a delayed update cannot resurrect the deleted endpoint.
+Expired requests and their replies are removed; SDN stores the durable result
+on the original IPAddress.
+
 ## vendor/
 
 Patches for vendored dependencies, applied after `go mod vendor`. See `vendor/README.md`.
