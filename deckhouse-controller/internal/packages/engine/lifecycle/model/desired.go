@@ -154,10 +154,7 @@ type BootPackage struct {
 	// Intent is the module's enable intent from Module.spec.enabled; nil means none. It must reach
 	// the scheduler before Resume: an unknown intent falls to the module floor (Disable).
 	Intent *bool
-	// Source is the repository in spec, not necessarily the one the version came from (the
-	// checkpoint does not record it). The repositories of one package are mirrors; if a new one
-	// lacks currentVersion, the package cannot be restored and Deckhouse exits until it has it or
-	// is set back. Accepted.
+	// Source comes from the current spec. Its repository must serve the installed version.
 	Source   Source
 	Embedded bool
 	// Removing: the resource is being deleted. The package is restored only to be uninstalled as

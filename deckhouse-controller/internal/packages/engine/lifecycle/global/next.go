@@ -74,7 +74,7 @@ func next(s state, in input, ownInputs string, now time.Time) action {
 	// also before the sync: synchronization runs hooks that read the settings, so the checkpoint
 	// goes into the global values before it. New settings during the sync wait for it (see
 	// supersedes).
-	if in.settings != nil && !s.settings.InForce(in.settingsChecksum) && !s.accept.Holds(in.settingsChecksum, now) {
+	if in.settings != nil && !s.settings.LastAttemptSucceeded(in.settingsChecksum) && !s.accept.Holds(in.settingsChecksum, now) {
 		if retried := s.settings.Pushed == in.settingsChecksum; !retried || !s.busy {
 			return action{kind: actionAccept}
 		}

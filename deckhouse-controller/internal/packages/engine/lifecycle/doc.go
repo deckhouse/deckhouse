@@ -20,7 +20,8 @@
 //
 // The loop wakes on an input from the core (Apply, Remove), a scheduler event, the end of a
 // preparation attempt or its one timer; it pushes the latest configuration and event to Current,
-// which interprets them itself, and decides with gate.Decide, a pure function over one snapshot:
+// which interprets them itself. gate.Decide checks the gates in order and may validate settings
+// through the candidate:
 //
 //	Disabled  explicit module disable drops the Candidate and keeps any Current.
 //	UpToDate  the desired version is Current's; a Candidate is dropped.

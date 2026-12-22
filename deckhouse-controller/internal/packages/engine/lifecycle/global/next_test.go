@@ -52,14 +52,13 @@ func synced(s *state) { s.synced = true }
 
 // acceptedK1: the settings k1 are in force.
 func acceptedK1(s *state) {
-	s.settings = configstate.State{Pushed: "k1", AcceptedChecksum: "k1", Accepted: &configstate.Accepted{Checksum: "c1"}}
+	s.settings = configstate.Restored("k1", &configstate.Accepted{Checksum: "c1"})
 }
 
 // failedK2At: k1 is in force, the accept of k2 failed at t0+at.
 func failedK2At(at time.Duration) stateOpt {
 	return func(s *state) {
-		acceptedK1(s)
-		s.settings.Pushed = "k2"
+		s.settings = configstate.State{Pushed: "k2", Accepted: &configstate.Accepted{Checksum: "c1"}}
 		s.accept.Failed("k2", t0.Add(at))
 	}
 }

@@ -73,9 +73,9 @@ type Deps struct {
 
 // Engine is the package registry; every method is safe for concurrent use.
 //
-// Invariant: Boot runs exactly once, before any controller starts; controllers call Apply and
-// Remove only after Boot has returned; Shutdown runs exactly once, and Apply and Remove are
-// ignored from its start (controllers may still reconcile while it runs).
+// BootPackages may retry preparation before publishing package nodes.
+// Controllers call Apply and Remove only after boot succeeds. Shutdown runs once
+// and ignores further Apply and Remove calls from controllers still reconciling.
 type Engine struct {
 	cfg       Config
 	scheduler scheduler
@@ -415,15 +415,14 @@ func (e *Engine) dispatch() {
 // e.mu held.
 func (e *Engine) startLocked(name string, kind model.Kind, restored *lifecycle.Restored) *entry {
 	cfg := lifecycle.Config{
-		Name:     name,
-		Kind:     kind,
-		Restored: restored,
-		Notify:   e.notifier(name),
+		Name:   name,
+		Kind:   kind,
+		Notify: e.notifier(name),
 	}
 
 	ent := &entry{reconciler: lifecycle.NewReconciler(cfg, e.deps.Reconciler), kind: kind}
 	e.packages[name] = ent
-	ent.reconciler.Start(e.ctx)
+	ent.reconciler.Start(e.ctx, restored)
 
 	return ent
 }

@@ -72,22 +72,20 @@ func (a Accepted) Checkpoint(cr *model.CurrentReport) {
 // checksum: most pushes repeat the content in a new value, and they must neither reconfigure the
 // object nor cancel a run. After restore only Accept writes it; one loop owns it.
 type State struct {
-	Pushed           string    // Pushed is the checksum last given to Accept, accepted or not.
-	AcceptedChecksum string    // AcceptedChecksum is the one whose accept succeeded last.
-	Accepted         *Accepted // Accepted is in force in the object; nil until the first accept.
+	Pushed        string // Pushed is the checksum last given to Accept, accepted or not.
+	lastAttemptOK bool
+	Accepted      *Accepted // Accepted is in force in the object; nil until the first accept.
 }
 
 // Restored records a checkpoint already applied to the package. An identical
 // configuration pushed by the controller needs no second accept.
 func Restored(key string, accepted *Accepted) State {
-	return State{Pushed: key, AcceptedChecksum: key, Accepted: accepted}
+	return State{Pushed: key, lastAttemptOK: true, Accepted: accepted}
 }
 
-// InForce reports whether the configuration of checksum is the one the object holds and Configured
-// reports: the last accept was of it and it succeeded. Not so after another configuration was tried
-// since, even if that one failed, so pushing the old one again reports Configured=true.
-func (s State) InForce(checksum string) bool {
-	return s.Pushed == checksum && s.AcceptedChecksum == checksum
+// LastAttemptSucceeded reports whether the last check accepted this input.
+func (s State) LastAttemptSucceeded(checksum string) bool {
+	return s.Pushed == checksum && s.lastAttemptOK
 }
 
 // Outcome is the result of Accept.
@@ -106,6 +104,7 @@ type Outcome struct {
 // failure (validation may take long).
 func (s *State) Accept(checksum string, backoff *retry.Backoff, clock retry.Clock, configure func() (*Accepted, error)) Outcome {
 	s.Pushed = checksum
+	s.lastAttemptOK = false
 
 	next, err := configure()
 	if err != nil {
@@ -113,7 +112,7 @@ func (s *State) Accept(checksum string, backoff *retry.Backoff, clock retry.Cloc
 	}
 
 	backoff.Succeeded()
-	s.AcceptedChecksum = checksum
+	s.lastAttemptOK = true
 
 	changed := s.Accepted == nil || s.Accepted.Checksum != next.Checksum
 	if changed {

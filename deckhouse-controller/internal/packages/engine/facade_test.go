@@ -15,17 +15,43 @@
 package engine
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/app"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/metrics"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/core"
+	et "github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/enginetest"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/hooklane"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/nelm"
 	metricsstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
 )
+
+// TestBootModuleSchema passes the persisted schema to the embedded revision shipped by the image.
+func TestBootModuleSchema(t *testing.T) {
+	previous := app.Version
+	app.Version = "v1.1.0"
+	t.Cleanup(func() { app.Version = previous })
+
+	k := et.New(t, et.WithGlobal())
+	k.Loader.Set("test", "", et.Spec{LatestSettingsVersion: 3})
+	require.NoError(t, k.Engine.StartGlobal(&core.BootGlobal{Module: k.Global, Settings: k.GlobalSettings}))
+	e := &Engine{cfg: Config{EnableModuleV2: true}, core: k.Engine}
+	ctx, cancel := context.WithTimeout(t.Context(), et.Timeout)
+	defer cancel()
+	enabled := true
+	require.NoError(t, e.BootPackages(ctx, nil, []BootModule{{
+		Name: "test", Embedded: true, CurrentVersion: "v1.0.0", Enabled: &enabled,
+		LastApplied: Checkpoint{Raw: []byte(`{"oldName":"custom"}`), SchemaVersion: 2},
+	}}))
+	pkg := k.Loader.Latest("test")
+	require.NotNil(t, pkg)
+	require.Equal(t, 2, pkg.AppliedSettingsVersion())
+	require.Equal(t, "custom", pkg.GetSettings()["oldName"])
+}
 
 // TestCheckpointDecoding distinguishes missing, empty and unusable persisted settings.
 func TestCheckpointDecoding(t *testing.T) {

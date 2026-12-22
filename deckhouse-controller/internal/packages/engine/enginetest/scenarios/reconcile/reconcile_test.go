@@ -300,3 +300,31 @@ func (s *reconcileSuite) TestReadinessLatches() {
 
 	s.True(k.Engine.Ready(), "readiness went back to false while a run converges")
 }
+
+// TestRetryPreviousSettings retries a failed check of the previously accepted configuration.
+func (s *reconcileSuite) TestRetryPreviousSettings() {
+	k := et.New(s.T(), et.WithGlobal())
+	k.MustBoot()
+	a := et.WithSettings(et.App("ns", "app", v1), addonutils.Values{"a": 1})
+	k.Engine.Apply(a)
+	k.WaitReport(a.Name, "running", func(r model.Report) bool { return et.Running(r, v1) })
+	mark := k.Mark()
+
+	k.Hooks.SettingsError(a.Name, errors.New("failure B"))
+	other := a
+	other.Configuration.Maintenance = nelm.NoResourceReconciliation
+	k.Engine.Apply(other)
+	k.WaitReport(a.Name, "reject B", func(r model.Report) bool { return r.Current.Configured.Message == "validate settings: failure B" })
+
+	k.Hooks.SettingsError(a.Name, errors.New("failure A"))
+	k.Engine.Apply(a)
+	k.WaitReport(a.Name, "reject A", func(r model.Report) bool { return r.Current.Configured.Message == "validate settings: failure A" })
+
+	k.Hooks.SettingsError(a.Name, nil)
+	s.Equal(retry.Min, k.AdvanceToNextTimer("retry A"))
+	r := k.WaitReport(a.Name, "recovered without another apply", func(r model.Report) bool {
+		return et.True(r.Current.Configured)
+	})
+	s.Equal(1, r.Current.AppliedValues["a"])
+	s.exactly(k, mark, a.Name, v1, 0)
+}

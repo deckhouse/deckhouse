@@ -18,6 +18,7 @@ package v1beta1
 
 import (
 	"github.com/Masterminds/semver/v3"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -358,11 +359,12 @@ func (m *Module) ApplyNow() bool {
 	return version != "" && version == m.TargetVersion()
 }
 
-// DisabledAtRest reports whether an explicitly disabled module has finished disabling and needs no restore.
-func (m *Module) DisabledAtRest() bool {
+// IsFullyDisabled reports whether an explicitly disabled module has finished disabling and needs no restore.
+func (m *Module) IsFullyDisabled() bool {
 	return m.DeletionTimestamp.IsZero() &&
 		m.Spec.Enabled != nil && !*m.Spec.Enabled &&
-		(m.Status.Enabled == nil || !*m.Status.Enabled)
+		(m.Status.Enabled == nil || !*m.Status.Enabled) &&
+		!apimeta.IsStatusConditionTrue(m.Status.Conditions, "Installed")
 }
 
 // InstalledVersion returns status.currentVersion, the version activated last; empty before the first activation.

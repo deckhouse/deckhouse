@@ -382,7 +382,7 @@ func (v *moduleValidatorV2) validateSettings(ctx context.Context, target *module
 		schemas:         target.mpv.Status.PackageSchemas,
 		settingsVersion: module.Spec.SettingsVersion,
 		settings:        module.Spec.Settings.GetMap(),
-		installed:       target.installed() && (oldModule == nil || !oldModule.DisabledAtRest()),
+		installed:       target.installed() && (oldModule == nil || !oldModule.IsFullyDisabled()),
 		runtime:         v.packages,
 	}
 	if oldModule != nil {

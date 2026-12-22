@@ -82,8 +82,6 @@ type Config struct {
 	Name string
 	// Kind selects the disk, Current's steps and the release namespace.
 	Kind model.Kind
-	// Restored is the checkpoint brought back at boot; nil when nothing is installed.
-	Restored *Restored
 	// Notify is called after the Report changed; it must not block.
 	Notify func()
 }
@@ -98,7 +96,6 @@ type Reconciler struct {
 	reporter *report.Reporter
 	clock    retry.Clock
 	logger   *log.Logger
-	restored *Restored // restored is read once, by Start.
 
 	// in carries Engine's inputs; only the loop loads it.
 	in *inbox.Inbox[reconcilerInput]
@@ -162,7 +159,6 @@ func NewReconciler(cfg Config, deps Deps) *Reconciler {
 		reporter: report.New(cfg.Notify),
 		clock:    clock,
 		logger:   logger.With(slog.String("package", cfg.Name)),
-		restored: cfg.Restored,
 		in:       inbox.New[reconcilerInput](),
 		done:     make(chan struct{}),
 		wake:     wake,
@@ -171,11 +167,11 @@ func NewReconciler(cfg Config, deps Deps) *Reconciler {
 
 // Start starts the loop with any restored Current and resumes pending removal. Called once by Engine:
 // at the end of Boot for a restored package, else on the first Apply or Remove of the name.
-func (r *Reconciler) Start(parent context.Context) {
-	ctx, cancel := context.WithCancel(parent)
+func (r *Reconciler) Start(ctx context.Context, cp *Restored) {
+	ctx, cancel := context.WithCancel(ctx)
 	r.cancel = cancel
 
-	if cp := r.restored; cp != nil {
+	if cp != nil {
 		// An embedded module may be restored with a newer version than status.currentVersion.
 		r.reporter.SetActivated(cp.Revision.Image.Version)
 

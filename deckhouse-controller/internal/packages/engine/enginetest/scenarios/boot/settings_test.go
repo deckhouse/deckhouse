@@ -19,6 +19,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/core"
 	et "github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/enginetest"
@@ -177,7 +178,12 @@ func (s *restartSuite) TestCancelledRestoreWithoutGlobal() {
 	go func() { booted <- k.Engine.BootPackages(ctx, packages) }()
 	k.WaitLog(0, "blocked:"+key)
 	cancel()
-	s.Require().ErrorIs(<-booted, context.Canceled)
+	select {
+	case err := <-booted:
+		s.Require().ErrorIs(err, context.Canceled)
+	case <-time.After(et.Timeout):
+		s.T().Fatal("boot did not stop after cancellation")
+	}
 	s.Zero(k.Count(0, "add-node:"+app.Name+"@"+app.Version))
 	release()
 	s.Require().NoError(k.Engine.BootPackages(s.T().Context(), packages))

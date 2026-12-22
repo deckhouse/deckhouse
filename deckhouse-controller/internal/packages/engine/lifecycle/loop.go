@@ -33,6 +33,7 @@ import (
 // activation, remove and shutdown.
 func (r *Reconciler) loop(ctx context.Context) {
 	defer close(r.done)
+	defer r.cancel()
 	defer r.wake.Stop()
 
 	for {

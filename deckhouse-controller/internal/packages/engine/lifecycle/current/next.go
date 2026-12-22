@@ -102,7 +102,7 @@ func next(s state, in input, ownInputs string, now time.Time) action {
 	// it. The retry of a failed one once its backoff expired, and only while the worker is idle: it
 	// never cancels a run, which renders the last accepted settings that stay in force whatever the
 	// retry finds, and it must not hide the rules below from supersedes.
-	if in.config != nil && !s.settings.InForce(in.configChecksum) && !s.accept.Holds(in.configChecksum, now) {
+	if in.config != nil && !s.settings.LastAttemptSucceeded(in.configChecksum) && !s.accept.Holds(in.configChecksum, now) {
 		if retried := s.settings.Pushed == in.configChecksum; !retried || !s.busy {
 			return action{kind: actionAccept}
 		}

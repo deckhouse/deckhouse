@@ -394,10 +394,7 @@ func (c *Controller) Start(ctx context.Context) error {
 	if err := c.ctrl.GetAPIReader().Get(ctx, client.ObjectKey{Name: "global"}, global); client.IgnoreNotFound(err) != nil {
 		return fmt.Errorf("get global module: %w", err)
 	}
-	if err := c.engine.StartGlobal(engine.Checkpoint{
-		Raw:           global.Status.LastAppliedConfiguration.Raw,
-		SchemaVersion: global.Status.LastAppliedConfigurationVersion,
-	}); err != nil {
+	if err := c.engine.StartGlobal(moduleCheckpoint(global)); err != nil {
 		return fmt.Errorf("start global: %w", err)
 	}
 
@@ -515,7 +512,7 @@ func (c *Controller) syncDeckhouseSettings(config addonutils.Values) {
 // bootPackages prepares every restorable module and application. A
 // resource being deleted is restored to be uninstalled as at runtime (hooks, release, purge),
 // unless restorable rejects it (force-removed, or a disabled module); the controller's remove then
-// deletes its release by name. A disabled module at rest passes only its intent (DisabledAtRest).
+// deletes its release by name. A fully disabled module passes only its intent.
 func (c *Controller) bootPackages(ctx context.Context, applications []v1alpha1.Application, modules []v1beta1.Module) error {
 	reader := c.ctrl.GetAPIReader()
 	bootApps := make([]engine.BootApplication, 0, len(applications))
@@ -555,28 +552,7 @@ func (c *Controller) bootPackages(ctx context.Context, applications []v1alpha1.A
 			continue
 		}
 
-		boot := engine.BootModule{
-			Name:           module.Name,
-			Embedded:       module.IsEmbedded(),
-			CurrentVersion: module.InstalledVersion(),
-			LastApplied: engine.Checkpoint{
-				Raw:           module.Status.LastAppliedConfiguration.Raw,
-				SchemaVersion: module.Status.LastAppliedConfigurationVersion,
-			},
-			Maintenance: module.Spec.Maintenance,
-			Enabled:     module.Spec.Enabled,
-			Removing:    !module.DeletionTimestamp.IsZero(),
-		}
-
-		// a disabled module is not restored: only its intent is set, so a lost image cannot fail Boot
-		if module.DisabledAtRest() {
-			boot.CurrentVersion = ""
-		}
-
-		// the notification already sent for the pending update is not sent again after the restart
-		if u := module.Status.Update; u != nil && u.Notified != nil {
-			boot.Notified = model.Notified{Version: u.Notified.Version, At: u.Notified.Time.Time}
-		}
+		boot := bootModuleOf(module)
 
 		// an embedded module is in the image and its repository resolves to nothing
 		if !boot.Embedded && boot.CurrentVersion != "" {
@@ -599,6 +575,39 @@ func (c *Controller) bootPackages(ctx context.Context, applications []v1alpha1.A
 	}
 
 	return c.engine.BootPackages(ctx, bootApps, bootModules)
+}
+
+// moduleCheckpoint keeps the saved settings and their schema version together for Global and modules.
+func moduleCheckpoint(module *v1beta1.Module) engine.Checkpoint {
+	return engine.Checkpoint{
+		Raw:           module.Status.LastAppliedConfiguration.Raw,
+		SchemaVersion: module.Status.LastAppliedConfigurationVersion,
+	}
+}
+
+// bootModuleOf selects the revision to restore before resolving its repository.
+func bootModuleOf(module *v1beta1.Module) engine.BootModule {
+	boot := engine.BootModule{
+		Name:           module.Name,
+		Embedded:       module.IsEmbedded(),
+		CurrentVersion: module.InstalledVersion(),
+		LastApplied:    moduleCheckpoint(module),
+		Maintenance:    module.Spec.Maintenance,
+		Enabled:        module.Spec.Enabled,
+		Removing:       !module.DeletionTimestamp.IsZero(),
+	}
+
+	// An installed release still needs a Current to finish disabling after restart.
+	if module.IsFullyDisabled() {
+		boot.CurrentVersion = ""
+	}
+
+	// the notification already sent for the pending update is not sent again after the restart
+	if u := module.Status.Update; u != nil && u.Notified != nil {
+		boot.Notified = model.Notified{Version: u.Notified.Version, At: u.Notified.Time.Time}
+	}
+
+	return boot
 }
 
 // cleanupDisks hands the engine every package the cluster still claims, so it drops the rest.

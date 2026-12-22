@@ -594,6 +594,7 @@ func (s *moduleValidationHandlerV2Suite) TestDisabledSettings() {
 	for _, tt := range []struct {
 		name            string
 		enabledInStatus bool
+		installed       bool
 		dev             bool
 		settings        map[string]any
 		message         string
@@ -602,6 +603,7 @@ func (s *moduleValidationHandlerV2Suite) TestDisabledSettings() {
 		{name: "disabled module uses its published schema", settings: map[string]any{"replicas": "2"}},
 		{name: "disabled module rejects invalid settings", settings: map[string]any{"storageClass": "fast"}, message: "spec.settings are not valid"},
 		{name: "disable still in progress", enabledInStatus: true, settings: map[string]any{"replicas": "2"}, message: "package is still being restored", runtime: true},
+		{name: "disabled release still installed", installed: true, settings: map[string]any{"replicas": "2"}, message: "package is still being restored", runtime: true},
 		{name: "disabled dev settings wait for the image", dev: true, settings: map[string]any{"replicas": "2"}},
 	} {
 		s.Run(tt.name, func() {
@@ -609,6 +611,9 @@ func (s *moduleValidationHandlerV2Suite) TestDisabledSettings() {
 			old := s.moduleWith(newModuleV2(true), nil, map[string]any{"replicas": "1"}, nil)
 			old.Spec.Enabled = boolPtr(false)
 			old.Status.Enabled = boolPtr(tt.enabledInStatus)
+			if tt.installed {
+				old.Status.Conditions = []metav1.Condition{{Type: "Installed", Status: metav1.ConditionTrue}}
+			}
 			if tt.dev {
 				old.Annotations = map[string]string{v1alpha1.PackageAnnotationDevMode: "true"}
 				old.Spec.PackageVersion = "pr-123"

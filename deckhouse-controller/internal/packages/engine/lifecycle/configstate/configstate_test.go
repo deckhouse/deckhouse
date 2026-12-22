@@ -63,7 +63,7 @@ func (s *configstateSuite) TestFirstAcceptIsInForceAndChanged() {
 
 	s.NoError(out.Err)
 	s.True(out.Changed)
-	s.True(s.state.InForce("k1"))
+	s.True(s.state.LastAttemptSucceeded("k1"))
 	s.Equal("c1", s.state.Accepted.Checksum)
 }
 
@@ -73,7 +73,7 @@ func (s *configstateSuite) TestSameValuesAreNotAChange() {
 	out := s.state.Accept("k2", &s.backoff, clock{}, configured("c1"))
 
 	s.False(out.Changed, "another configuration with the same effective values")
-	s.True(s.state.InForce("k2"))
+	s.True(s.state.LastAttemptSucceeded("k2"))
 }
 
 func (s *configstateSuite) TestFailureKeepsTheLastAcceptedInForceAndHoldsTheRetry() {
@@ -87,8 +87,8 @@ func (s *configstateSuite) TestFailureKeepsTheLastAcceptedInForceAndHoldsTheRetr
 	s.Equal(t0.Add(retry.Min), out.Until)
 	s.True(s.backoff.Holds("k2", t0))
 	s.Equal("c1", s.state.Accepted.Checksum, "the last accepted stays")
-	s.False(s.state.InForce("k1"), "another configuration was tried since")
-	s.False(s.state.InForce("k2"))
+	s.False(s.state.LastAttemptSucceeded("k1"), "another configuration was tried since")
+	s.False(s.state.LastAttemptSucceeded("k2"))
 }
 
 func (s *configstateSuite) TestPushingTheAcceptedAgainIsInForce() {
@@ -100,8 +100,25 @@ func (s *configstateSuite) TestPushingTheAcceptedAgainIsInForce() {
 	out := s.state.Accept("k1", &s.backoff, clock{}, configured("c1"))
 
 	s.NoError(out.Err)
-	s.True(s.state.InForce("k1"))
+	s.True(s.state.LastAttemptSucceeded("k1"))
 	s.False(s.backoff.Holds("k2", t0), "a success clears the backoff")
+}
+
+// TestRestoredInputCanFailAgain keeps the checkpoint while retrying the same input.
+func (s *configstateSuite) TestRestoredInputCanFailAgain() {
+	s.state = configstate.Restored("k1", &configstate.Accepted{Checksum: "c1"})
+	s.True(s.state.LastAttemptSucceeded("k1"))
+
+	fail := func() (*configstate.Accepted, error) { return nil, errors.New("unavailable") }
+	s.state.Accept("k2", &s.backoff, clock{}, fail)
+	s.state.Accept("k1", &s.backoff, clock{}, fail)
+	s.False(s.state.LastAttemptSucceeded("k1"))
+	s.Equal("c1", s.state.Accepted.Checksum)
+
+	out := s.state.Accept("k1", &s.backoff, clock{}, configured("c1"))
+	s.NoError(out.Err)
+	s.False(out.Changed)
+	s.True(s.state.LastAttemptSucceeded("k1"))
 }
 
 func (s *configstateSuite) TestCheckpointWritesTheAcceptedValues() {
