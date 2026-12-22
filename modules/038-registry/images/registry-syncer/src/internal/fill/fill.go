@@ -321,6 +321,7 @@ func (c *Copier) prepare() (*remote.Puller, *remote.Puller, *remote.Pusher, erro
 				// Read from inside the source itself: the platform reads the very same repository and
 				// needs it at the platform's own path as well. See targets.
 				alsoAsSource: parsed.RegistryStr() == sourceRegistry.RegistryStr() && c.underSource(from),
+				isCatalogue:  r.IsCatalogue,
 			}
 		}
 		return built, nil
@@ -699,6 +700,9 @@ type route struct {
 
 	// alsoAsSource marks a route out of a repository inside Source: see targets.
 	alsoAsSource bool
+
+	// isCatalogue marks a ModuleSource's catalogue repository: see Route.IsCatalogue.
+	isCatalogue bool
 }
 
 // targets says which client pulls a reference and where in the destination it lands: as one of Routes
@@ -724,8 +728,26 @@ func (c *Copier) aheadTargets(sourcePuller *remote.Puller, reference name.Refere
 }
 
 func (c *Copier) targetsIn(routes map[string]route, sourcePuller *remote.Puller, reference name.Reference) []route {
+	registry := reference.Context().RegistryStr()
 	repository := reference.Context().RepositoryStr()
-	r, found := routes[reference.Context().RegistryStr()+"/"+repository]
+	r, found := routes[registry+"/"+repository]
+	if !found && strings.HasSuffix(repository, "/"+moduleReleaseSubrepo) {
+		withoutRelease := strings.TrimSuffix(repository, "/"+moduleReleaseSubrepo)
+		parent, modName := "", withoutRelease
+		if slash := strings.LastIndex(withoutRelease, "/"); slash >= 0 {
+			parent, modName = withoutRelease[:slash], withoutRelease[slash+1:]
+		}
+		if modName != "" {
+			if cat, ok := routes[registry+"/"+parent]; ok && cat.isCatalogue {
+				r = route{
+					puller:       cat.puller,
+					into:         cat.into + "/" + modName + "/" + moduleReleaseSubrepo,
+					alsoAsSource: cat.alsoAsSource,
+				}
+				found = true
+			}
+		}
+	}
 	asSource := route{puller: sourcePuller, into: c.rewriteRepository(repository)}
 	switch {
 	case !found:

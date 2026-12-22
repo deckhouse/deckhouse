@@ -198,6 +198,21 @@ type Survey struct {
 func Take(
 	root, scope string, declared map[string]struct{}, where map[string][]string, tags []string, bad map[string]bool,
 ) (Survey, error) {
+	trimmed := strings.Trim(scope, "/")
+	wanted := make([]HeldTag, 0, len(tags))
+	for _, tag := range tags {
+		if tag != "" {
+			wanted = append(wanted, HeldTag{Repository: trimmed, Tag: tag})
+		}
+	}
+	return TakeWithTags(root, scope, declared, where, wanted, bad)
+}
+
+// TakeWithTags is Take checking every given (repository, tag) pair under scope rather than only
+// tags on the scope's root repository.
+func TakeWithTags(
+	root, scope string, declared map[string]struct{}, where map[string][]string, tags []HeldTag, bad map[string]bool,
+) (Survey, error) {
 	var survey Survey
 
 	manifests, err := HeldManifests(root, scope)
@@ -238,7 +253,7 @@ func Take(
 	survey.Total = int32(len(seen))
 
 	if len(tags) > 0 {
-		missing, err := MissingTags(root, scope, tags)
+		missing, err := MissingRepoTags(root, scope, tags)
 		if err != nil {
 			return survey, err
 		}
@@ -260,11 +275,27 @@ func Take(
 // `<path>/install`). Requiring a tag that cannot be fetched there would make
 // completeness unreachable in exactly the way the digest count used to be.
 func MissingTags(root, scope string, tags []string) ([]string, error) {
-	wanted := make(map[string]struct{}, len(tags))
+	trimmed := strings.Trim(scope, "/")
+	wanted := make([]HeldTag, 0, len(tags))
 	for _, tag := range tags {
 		if tag != "" {
-			wanted[tag] = struct{}{}
+			wanted = append(wanted, HeldTag{Repository: trimmed, Tag: tag})
 		}
+	}
+	return MissingRepoTags(root, scope, wanted)
+}
+
+// MissingRepoTags reports which of the given (repository, tag) pairs the store does NOT hold on
+// disk under scope. Missing tags on the scope's own repository are named by tag alone (matching
+// MissingTags); those in sub-repositories are named as `<repository>:<tag>`.
+func MissingRepoTags(root, scope string, tags []HeldTag) ([]string, error) {
+	wanted := make(map[HeldTag]struct{}, len(tags))
+	for _, entry := range tags {
+		repo := strings.Trim(entry.Repository, "/")
+		if repo == "" || entry.Tag == "" {
+			continue
+		}
+		wanted[HeldTag{Repository: repo, Tag: entry.Tag}] = struct{}{}
 	}
 	if len(wanted) == 0 {
 		return nil, nil
@@ -275,17 +306,18 @@ func MissingTags(root, scope string, tags []string) ([]string, error) {
 		return nil, err
 	}
 
-	scope = strings.Trim(scope, "/")
 	for _, entry := range held {
-		if strings.Trim(entry.Repository, "/") != scope {
-			continue
-		}
-		delete(wanted, entry.Tag)
+		delete(wanted, HeldTag{Repository: strings.Trim(entry.Repository, "/"), Tag: entry.Tag})
 	}
 
+	trimmedScope := strings.Trim(scope, "/")
 	missing := make([]string, 0, len(wanted))
-	for tag := range wanted {
-		missing = append(missing, tag)
+	for entry := range wanted {
+		if entry.Repository == trimmedScope {
+			missing = append(missing, entry.Tag)
+		} else {
+			missing = append(missing, entry.Repository+":"+entry.Tag)
+		}
 	}
 	sort.Strings(missing)
 	return missing, nil

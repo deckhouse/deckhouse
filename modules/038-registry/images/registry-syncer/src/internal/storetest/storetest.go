@@ -104,6 +104,12 @@ func Layer(t *testing.T, root, repository, digest string) {
 	link(t, filepath.Join(repositoryDir(root, repository), "_layers", algorithm, encoded, "link"), digest)
 }
 
+// Tag links a current tag in a repository to a manifest digest.
+func Tag(t *testing.T, root, repository, tag, digest string) {
+	t.Helper()
+	link(t, filepath.Join(repositoryDir(root, repository), "_manifests", "tags", tag, "current", "link"), digest)
+}
+
 type descriptor struct {
 	MediaType string `json:"mediaType,omitempty"`
 	Digest    string `json:"digest"`

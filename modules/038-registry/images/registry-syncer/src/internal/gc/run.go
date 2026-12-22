@@ -741,15 +741,37 @@ func (c *Collector) addUpstreamSet(
 	if err != nil {
 		return fmt.Errorf("the modules the cluster keeps: %w", err)
 	}
+	platformChannels, err := fill.PlatformReleaseChannels(ctx, local, []string{version}, nil)
+	if err != nil {
+		return fmt.Errorf("the platform release channels: %w", err)
+	}
 	catalogue, err := fill.ModuleCatalogue(ctx, local, nil)
 	if err != nil {
 		return fmt.Errorf("the module catalogue: %w", err)
+	}
+	platformNames := make([]string, 0, len(catalogue))
+	for _, ref := range catalogue {
+		platformNames = append(platformNames, ref.Identifier())
 	}
 	catalogues, err := fill.SourceCatalogues(ctx, local, kept, nil)
 	if err != nil {
 		return fmt.Errorf("the catalogues of the module sources: %w", err)
 	}
-	return c.addDigests(ctx, localPuller, append(append(modules, catalogue...), catalogues...), keep, true)
+	bySource := map[string][]string{}
+	for _, ref := range catalogues {
+		repo := strings.Trim(ref.Context().RepositoryStr(), "/")
+		if _, after, ok := strings.Cut(repo, "/module-sources/"); ok {
+			bySource[after] = append(bySource[after], ref.Identifier())
+		} else if after, ok := strings.CutPrefix(repo, "module-sources/"); ok {
+			bySource[after] = append(bySource[after], ref.Identifier())
+		}
+	}
+	moduleChannels, err := fill.ModuleReleaseChannels(ctx, local, platformNames, bySource, kept, nil)
+	if err != nil {
+		return fmt.Errorf("the module release channels: %w", err)
+	}
+	localRefs := append(append(append(append(modules, platformChannels...), catalogue...), catalogues...), moduleChannels...)
+	return c.addDigests(ctx, localPuller, localRefs, keep, true)
 }
 
 // sweeps decides whether this run goes on to sweep: when it deleted something, when the store is to

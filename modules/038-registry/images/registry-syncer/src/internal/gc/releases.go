@@ -418,6 +418,103 @@ func CatalogueFromCluster(ctx context.Context, c client.Client) ([]string, error
 	return catalogue, nil
 }
 
+// ChannelHintsFromCluster returns the active module release-channel tags that ModuleSource status
+// has already verified exist on the leader (non-empty checksum, no error, not overridden), paired
+// with each module's configured release channel from `Module.properties.releaseChannel`.
+//
+// Scoped to the platform source (`deckhouse`) and the non-platform sources present in keptModules
+// — the exact sources whose catalogues Discover enumerates — so a source with no installed modules
+// cannot demand tags that no fill or replication copies.
+//
+// Used when DeclareSet inspects a replica's own local store: a follower missing `modules/<m>/release`
+// on disk gets 404 from listing its own store, and these hints ensure it cannot report itself
+// complete until those channel tags are replicated.
+func ChannelHintsFromCluster(
+	ctx context.Context, c client.Client, keptModules []fill.ModuleRef,
+) ([]fill.ReleaseChannelHint, error) {
+	sources := &unstructured.UnstructuredList{}
+	sources.SetGroupVersionKind(moduleSourceGVK)
+	if err := c.List(ctx, sources); err != nil {
+		if meta.IsNoMatchError(err) || apierrors.IsNotFound(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("listing the module sources: %w", err)
+	}
+	if len(sources.Items) == 0 {
+		return nil, nil
+	}
+
+	activeSources := map[string]bool{"": true, "deckhouse": true}
+	for _, module := range keptModules {
+		if !module.Pending && !module.FromPlatform() {
+			activeSources[module.Source.Name] = true
+		}
+	}
+
+	modules := &unstructured.UnstructuredList{}
+	modules.SetGroupVersionKind(moduleGVK)
+	if err := c.List(ctx, modules); err != nil {
+		if meta.IsNoMatchError(err) || apierrors.IsNotFound(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("listing the modules for their release channels: %w", err)
+	}
+
+	channelOf := make(map[string]string, len(modules.Items))
+	for i := range modules.Items {
+		ch, _, _ := unstructured.NestedString(modules.Items[i].Object, "properties", "releaseChannel")
+		if tag := fill.ChannelTag(ch); tag != "" {
+			channelOf[modules.Items[i].GetName()] = tag
+		}
+	}
+
+	seen := map[fill.ReleaseChannelHint]struct{}{}
+	var hints []fill.ReleaseChannelHint
+	for i := range sources.Items {
+		item := &sources.Items[i]
+		srcName := item.GetName()
+		if !activeSources[srcName] {
+			continue
+		}
+		available, _, _ := unstructured.NestedSlice(item.Object, "status", "modules")
+		for _, entry := range available {
+			fields, ok := entry.(map[string]any)
+			if !ok {
+				continue
+			}
+			modName, _ := fields["name"].(string)
+			checksum, _ := fields["checksum"].(string)
+			errMsg, _ := fields["error"].(string)
+			overridden, _ := fields["overridden"].(bool)
+			if modName == "" || checksum == "" || errMsg != "" || overridden {
+				continue
+			}
+			tag := channelOf[modName]
+			if tag == "" {
+				continue
+			}
+			var storePath string
+			if srcName == "" || srcName == "deckhouse" {
+				storePath = "modules/" + modName + "/release"
+			} else {
+				storePath = fill.SourceStorePath(srcName) + "/" + modName + "/release"
+			}
+			hint := fill.ReleaseChannelHint{StorePath: storePath, Tag: tag}
+			if _, exists := seen[hint]; !exists {
+				seen[hint] = struct{}{}
+				hints = append(hints, hint)
+			}
+		}
+	}
+	sort.Slice(hints, func(i, j int) bool {
+		if hints[i].StorePath != hints[j].StorePath {
+			return hints[i].StorePath < hints[j].StorePath
+		}
+		return hints[i].Tag < hints[j].Tag
+	})
+	return hints, nil
+}
+
 // moduleSources reads what every ModuleSource says about where its modules are, by name. An absent
 // CRD is no sources at all.
 func moduleSources(ctx context.Context, c client.Client) (map[string]fill.ModuleSource, error) {

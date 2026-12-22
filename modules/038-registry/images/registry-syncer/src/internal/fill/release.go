@@ -110,6 +110,11 @@ type Release struct {
 	// declares it. Optional. What lists the images of the cache by component reads it; nothing that
 	// decides what to copy or delete does.
 	Attribute Attribute
+
+	// ChannelHints are release-channel tags the cluster's API already confirmed exist on the
+	// leader — see ReleaseChannelHint. Optional: used by DeclareSet when reading a replica's own
+	// local store so a follower missing a module's `release` repository cannot still read as full.
+	ChannelHints []ReleaseChannelHint
 }
 
 // Attribute is told that a reference belongs to the set because of owner. A reference may be told
@@ -184,9 +189,20 @@ func (r Release) Discover(
 		}
 	}
 
+	// Platform release channels (`<repository>/release-channel:<channel>` and kept versions).
+	// Without these, a failover in air-gap leaves Deckhouse unable to poll its release channel.
+	platformChannels, err := platformReleaseChannels(ctx, source, r.Versions, r.CatalogueUnavailable, r.Attribute)
+	if err != nil {
+		return nil, err
+	}
+	for _, reference := range platformChannels {
+		add(reference)
+	}
+
 	// The modules the cluster keeps, in the same set and deduplicated against it. Not the ones it is
 	// about to update to: those are Optional.
-	moduleReferences, err := moduleReferences(ctx, source, puller, keptModules(r.Modules, false), r.Attribute)
+	kept := keptModules(r.Modules, false)
+	moduleReferences, err := moduleReferences(ctx, source, puller, kept, r.Attribute)
 	if err != nil {
 		return nil, err
 	}
@@ -201,20 +217,47 @@ func (r Release) Discover(
 	if err != nil {
 		return nil, err
 	}
+	platformCatalogueNames := make([]string, 0, len(catalogue))
 	for _, reference := range catalogue {
 		add(reference)
+		platformCatalogueNames = append(platformCatalogueNames, reference.Identifier())
 	}
 
 	// And the catalogues of the other sources the cluster installs modules from, which a source
 	// repointed at the store after the move to air-gap lists to know what it offers. Of the modules it
 	// keeps: a source only a pending update comes from is Optional's, so that a source failing to answer
 	// for an update does not fail the copy of the set the cluster runs.
-	sourceCatalogues, err := sourceCatalogues(ctx, source, keptModules(r.Modules, false), r.CatalogueUnavailable, r.Attribute)
+	sourceCatalogues, bySource, err := sourceCataloguesListed(ctx, source, kept, r.CatalogueUnavailable, r.Attribute)
 	if err != nil {
 		return nil, err
 	}
 	for _, reference := range sourceCatalogues {
 		add(reference)
+	}
+
+	// Module release channels (`<source>/<module>/release:<channel>` and kept versions) for every
+	// module offered by the catalogues or kept by the cluster. The catalogue tags above name WHICH
+	// modules exist; the `release` sub-repository holds the channel metadata `ModuleSource` reads
+	// on every reconcile. Without it, a leader failover in air-gap turns every module check into
+	// MANIFEST_UNKNOWN.
+	moduleChannels, err := moduleReleaseChannels(
+		ctx, source, platformCatalogueNames, bySource, kept, r.CatalogueUnavailable, r.Attribute,
+	)
+	if err != nil {
+		return nil, err
+	}
+	for _, reference := range moduleChannels {
+		add(reference)
+	}
+
+	// Release-channel tags already confirmed by the cluster's API (see ChannelHints).
+	for _, hint := range r.ChannelHints {
+		if hint.StorePath == "" || hint.Tag == "" {
+			continue
+		}
+		reference := registry.Repo(source.Repository, hint.StorePath).Tag(hint.Tag)
+		add(reference)
+		r.Attribute.call(reference, hintOwner(hint))
 	}
 
 	return references, nil
@@ -287,6 +330,9 @@ func (r Release) OptionalParts(
 				part.Err = err
 			} else {
 				part.References = append([]name.Reference{platform.Tag(version)}, declared...)
+				if channels, err := platformReleaseChannels(ctx, source, []string{version}, r.CatalogueUnavailable, nil); err == nil {
+					part.References = append(part.References, channels...)
+				}
 			}
 		}
 		parts = append(parts, part)
@@ -305,6 +351,9 @@ func (r Release) OptionalParts(
 			part.Err = err
 		} else {
 			part.References = found
+			if channels, err := singleModuleReleaseChannels(ctx, source, module, r.CatalogueUnavailable); err == nil {
+				part.References = append(part.References, channels...)
+			}
 		}
 		// The catalogue of a source only this update comes from — see Discover.
 		if !module.FromPlatform() && !kept[module.Source.Name] {

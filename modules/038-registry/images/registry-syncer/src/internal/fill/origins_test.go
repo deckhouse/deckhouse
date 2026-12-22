@@ -118,12 +118,15 @@ func TestRoutesAreExactAndKeepEachSourceApart(t *testing.T) {
 	assert.Equal(t, map[string]string{
 		// Read from the upstream's own path, kept under the source's: a prefix route would have taken
 		// every platform module along with it.
-		"registry.deckhouse.io/deckhouse/ee/modules/sds-node-configurator": "system/deckhouse/module-sources/sds/sds-node-configurator",
-		"registry.deckhouse.io/deckhouse/ee/modules":                       "system/deckhouse/module-sources/sds",
-		"vendor.example.com/catalog/modules/vendor-module":                 "system/deckhouse/module-sources/vendor/vendor-module",
-		"vendor.example.com/catalog/modules/vendor-other":                  "system/deckhouse/module-sources/vendor/vendor-other",
-		"vendor.example.com/catalog/modules":                               "system/deckhouse/module-sources/vendor",
-	}, got, "one catalogue per source, and nothing for the platform's own modules")
+		"registry.deckhouse.io/deckhouse/ee/modules/sds-node-configurator":         "system/deckhouse/module-sources/sds/sds-node-configurator",
+		"registry.deckhouse.io/deckhouse/ee/modules/sds-node-configurator/release": "system/deckhouse/module-sources/sds/sds-node-configurator/release",
+		"registry.deckhouse.io/deckhouse/ee/modules":                               "system/deckhouse/module-sources/sds",
+		"vendor.example.com/catalog/modules/vendor-module":                         "system/deckhouse/module-sources/vendor/vendor-module",
+		"vendor.example.com/catalog/modules/vendor-module/release":                 "system/deckhouse/module-sources/vendor/vendor-module/release",
+		"vendor.example.com/catalog/modules/vendor-other":                          "system/deckhouse/module-sources/vendor/vendor-other",
+		"vendor.example.com/catalog/modules/vendor-other/release":                  "system/deckhouse/module-sources/vendor/vendor-other/release",
+		"vendor.example.com/catalog/modules":                                       "system/deckhouse/module-sources/vendor",
+	}, got, "one catalogue per source, each module with its release repo, and nothing for the platform's own modules")
 }
 
 func TestResolveOriginsRefusesCredentialsItCannotRead(t *testing.T) {
@@ -360,8 +363,9 @@ func TestTheFlantSourceIsReadFromTheUpstream(t *testing.T) {
 		got[route.From.Address+"/"+route.From.Repository] = route.Into
 	}
 	assert.Equal(t, map[string]string{
-		"registry.deckhouse.io/flant/modules/console": "system/deckhouse/module-sources/flant/console",
-		"registry.deckhouse.io/flant/modules":         "system/deckhouse/module-sources/flant",
+		"registry.deckhouse.io/flant/modules/console":         "system/deckhouse/module-sources/flant/console",
+		"registry.deckhouse.io/flant/modules/console/release": "system/deckhouse/module-sources/flant/console/release",
+		"registry.deckhouse.io/flant/modules":                 "system/deckhouse/module-sources/flant",
 	}, got)
 
 	// Nothing is asserted without an upstream: the leader resolves no origins then — it counts what the

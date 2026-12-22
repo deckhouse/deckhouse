@@ -157,6 +157,11 @@ type Route struct {
 
 	// Into is the repository in the destination, in full.
 	Into string
+
+	// IsCatalogue marks a ModuleSource's catalogue repository: a reference under
+	// `<From>/<module>/release` for any module offered by that catalogue is routed to
+	// `<Into>/<module>/release` with the catalogue's own client.
+	IsCatalogue bool
 }
 
 // Routes are where the fill puts what it reads from the modules' origins: each module's package and
@@ -182,11 +187,15 @@ func Routes(modules []ModuleRef, destination Registry) []Route {
 		from.Repository = strings.Trim(module.Origin.Repository, "/") + "/" + module.Name
 		routes = append(routes, Route{From: from, Into: into(module.StorePath())})
 
+		releaseFrom := *module.Origin
+		releaseFrom.Repository = from.Repository + "/" + moduleReleaseSubrepo
+		routes = append(routes, Route{From: releaseFrom, Into: into(module.StorePath() + "/" + moduleReleaseSubrepo)})
+
 		if !catalogued[module.Source.Name] {
 			catalogued[module.Source.Name] = true
 			catalogue := *module.Origin
 			catalogue.Repository = strings.Trim(module.Origin.Repository, "/")
-			routes = append(routes, Route{From: catalogue, Into: into(SourceStorePath(module.Source.Name))})
+			routes = append(routes, Route{From: catalogue, Into: into(SourceStorePath(module.Source.Name)), IsCatalogue: true})
 		}
 	}
 	return routes

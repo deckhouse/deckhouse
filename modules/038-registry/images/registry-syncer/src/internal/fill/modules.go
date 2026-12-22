@@ -433,7 +433,15 @@ func SourceCatalogues(
 func sourceCatalogues(
 	ctx context.Context, source Registry, modules []ModuleRef, unavailable func(error), attribute Attribute,
 ) ([]name.Reference, error) {
+	references, _, err := sourceCataloguesListed(ctx, source, modules, unavailable, attribute)
+	return references, err
+}
+
+func sourceCataloguesListed(
+	ctx context.Context, source Registry, modules []ModuleRef, unavailable func(error), attribute Attribute,
+) ([]name.Reference, map[string][]string, error) {
 	seen := map[string]bool{}
+	bySource := map[string][]string{}
 	var references []name.Reference
 	for _, module := range modules {
 		if module.FromPlatform() || seen[module.Source.Name] {
@@ -448,7 +456,7 @@ func sourceCatalogues(
 		}
 		registry, err := parseRegistry(from)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		repository := registry.Repo(strings.Trim(from.Repository, "/"))
 
@@ -464,9 +472,10 @@ func sourceCatalogues(
 			if tag != "" {
 				reference := repository.Tag(tag)
 				references = append(references, reference)
+				bySource[module.Source.Name] = append(bySource[module.Source.Name], tag)
 				attribute.call(reference, catalogueOwner(tag, module.Source.Name))
 			}
 		}
 	}
-	return references, nil
+	return references, bySource, nil
 }
