@@ -82,10 +82,33 @@ func RenderShipped[T any](t *testing.T, kind string) []*T {
 // RenderTemplates decodes the requested kind from the module templates using the supplied internal values.
 func RenderTemplates[T any](t *testing.T, kind string, paths []string, internal map[string]any) []*T {
 	t.Helper()
+	values := chartutil.Values{"Values": map[string]any{
+		"global":              map[string]any{"enabledModules": []any{}},
+		"multitenancyManager": map[string]any{"internal": internal},
+	}}
+	return renderTemplates[T](t, kind, paths, "multitenancy-manager", values)
+}
+
+// RenderCertManager renders the grant registrations with both multitenancy CRDs served.
+func RenderCertManager[T any](t *testing.T, kind string) []*T {
+	t.Helper()
+	path := ModuleFile(t, "101-cert-manager/templates/cluster-resource-grants.yaml")
+	values := chartutil.Values{
+		"Values": map[string]any{"global": map[string]any{"enabledModules": []any{"multitenancy-manager"}}},
+		"Capabilities": &chartutil.Capabilities{APIVersions: chartutil.VersionSet{
+			"multitenancy.deckhouse.io/v1alpha1/GrantableClusterResourceDefinition",
+			"multitenancy.deckhouse.io/v1alpha1/GrantableClusterResourceReference",
+		}},
+	}
+	return renderTemplates[T](t, kind, []string{path}, "cert-manager", values)
+}
+
+func renderTemplates[T any](t *testing.T, kind string, paths []string, module string, values chartutil.Values) []*T {
+	t.Helper()
 	templates := make([]*chart.File, 0, len(paths)+1)
 	templates = append(templates, &chart.File{
 		Name: "templates/_helm_lib_stub.tpl",
-		Data: []byte(`{{- define "helm_lib_module_labels" }}labels: {module: multitenancy-manager}{{- end }}`),
+		Data: []byte(`{{- define "helm_lib_module_labels" }}labels: {module: {{ (index . 0).Chart.Name }}}{{- end }}`),
 	})
 	names := make([]string, 0, len(paths))
 	for _, path := range paths {
@@ -98,20 +121,16 @@ func RenderTemplates[T any](t *testing.T, kind string, paths []string, internal 
 		names = append(names, name)
 	}
 	ch := &chart.Chart{
-		Metadata:  &chart.Metadata{Name: "multitenancy-manager", Version: "0.0.0", APIVersion: chart.APIVersionV2},
+		Metadata:  &chart.Metadata{Name: module, Version: "0.0.0", APIVersion: chart.APIVersionV2},
 		Templates: templates,
 	}
-	values := chartutil.Values{"Values": map[string]any{
-		"global":              map[string]any{"enabledModules": []any{}},
-		"multitenancyManager": map[string]any{"internal": internal},
-	}}
 	rendered, err := helmengine.Render(ch, values)
 	if err != nil {
 		t.Fatal(err)
 	}
 	docs := make([]string, 0, len(names))
 	for _, name := range names {
-		out, ok := rendered["multitenancy-manager/"+name]
+		out, ok := rendered[module+"/"+name]
 		if !ok {
 			t.Fatalf("%s is not rendered, rendered files: %v", name, rendered)
 		}

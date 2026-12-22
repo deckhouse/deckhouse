@@ -204,7 +204,7 @@ Deckhouse Platform регистрирует следующие cluster-wide-ре
 | `clusterissuers` | ClusterIssuer (cert-manager.io) | Certificate `.spec.issuerRef.name`; Ingress: аннотация `cert-manager.io/cluster-issuer` | `FillEmpty` или `None` |
 | `clusterroles` | ClusterRole (rbac.authorization.k8s.io) | RoleBinding `.roleRef.name` | `None` |
 | `runtimeclasses` | RuntimeClass (node.k8s.io) | Pod `.spec.runtimeClassName`; шаблон пода в ReplicationController, PodTemplate, Deployment, StatefulSet, DaemonSet, ReplicaSet, Job и CronJob | `None` |
-| `ingressclasses` | IngressClass (networking.k8s.io) | Ingress `.spec.ingressClassName`; Ingress: аннотация `kubernetes.io/ingress.class` | `None` |
+| `ingressclasses` | IngressClass (networking.k8s.io) | Ingress `.spec.ingressClassName`; Ingress: аннотация `kubernetes.io/ingress.class`<br>Issuer (если включён `cert-manager`) — `ingressClassName`, `class` и аннотация `kubernetes.io/ingress.class` в шаблоне Ingress для HTTP-01 | `None` |
 | `applicationpackages` | ApplicationPackage (deckhouse.io) | Application `.spec.packageName` | `None` |
 | `priorityclasses` | PriorityClass (scheduling.k8s.io) | Pod `.spec.priorityClassName`; шаблон пода в ReplicationController, Deployment, StatefulSet, DaemonSet, ReplicaSet, Job и CronJob; PodTemplate `.template.spec.priorityClassName` | `None` для Pod и PodTemplate, `FillEmpty` для шаблонов пода в рабочих нагрузках |
 
@@ -264,7 +264,7 @@ Ingress без класса обслуживают контроллеры Ingres
 
 Если проекту недоступен IngressClass, указанный в HTTP-01-солвере ClusterIssuer `letsencrypt` и `letsencrypt-staging` (параметр `ingressClassHttp01` модуля `cert-manager`, по умолчанию — глобальный класс Ingress), сертификаты этого проекта через них не выпускаются: Ingress солвера отклоняется, а ошибка видна только в ресурсе Challenge. В таком проекте используйте Issuer или ClusterIssuer, солвер которого указывает доступный класс, либо аннотацию `acme.cert-manager.io/http01-edit-in-place` на Ingress.
 
-С этой регистрацией создание и изменение Ingress в неймспейсах проектов зависит от доступности модуля: пока контроллер модуля недоступен, проверка отклоняет запрос (`failurePolicy: Fail`).
+Если вебхук проверки прав доступа к IngressClass недоступен, API-сервер Kubernetes отклоняет запросы на создание и изменение Ingress в неймспейсах проектов (`failurePolicy: Fail`). Если включён модуль `cert-manager`, это также относится к созданию и изменению Issuer.
 
 ### Ресурсы механизма управления доступом
 

@@ -71,4 +71,30 @@ spec:
   # so it is validated but never defaulted.
   - path: $.metadata.annotations['cert-manager.io/cluster-issuer']
     defaulting: None
+{{- /* Each reference selects one field path. Different solvers may use different fields. */}}
+{{- $paths := dict
+  "ingress-class-name" "ingressClassName"
+  "class" "class"
+  "annotation" "ingressTemplate.metadata.annotations['kubernetes.io/ingress.class']"
+}}
+{{- range $suffix, $path := $paths }}
+---
+apiVersion: multitenancy.deckhouse.io/v1alpha1
+kind: GrantableClusterResourceReference
+metadata:
+  name: ingressclasses-issuer-{{ $suffix }}
+  {{- include "helm_lib_module_labels" (list $) | nindent 2 }}
+spec:
+  grantableClusterResourceName: ingressclasses
+  rule:
+    apiGroups:
+    - cert-manager.io
+    apiVersions:
+    - v1
+    resources:
+    - issuers
+  fieldPaths:
+  - path: $.spec.acme.solvers[*].http01.ingress.{{ $path }}
+    defaulting: None
+{{- end }}
 {{- end }}

@@ -23,7 +23,7 @@ import (
 	. "github.com/deckhouse/deckhouse/testing/helm"
 )
 
-// The ClusterIssuer grant registration consists of objects of the multitenancy-manager CRDs, so
+// The grant registration consists of objects of the multitenancy-manager CRDs, so
 // these tests check that the cert-manager release carries them exactly while that module is enabled
 // and its CRDs are served, under the names a ClusterResourceGrantPolicy refers to.
 
@@ -32,7 +32,7 @@ const (
 	grantableReferenceAPI  = "multitenancy.deckhouse.io/v1alpha1/GrantableClusterResourceReference"
 )
 
-var _ = Describe("Module :: cert-manager :: ClusterIssuer grants ::", func() {
+var _ = Describe("Module :: cert-manager :: cluster resource grants ::", func() {
 	f := SetupHelmConfig(``)
 
 	render := func(enabledModules string, apiVersions ...string) {
@@ -49,6 +49,9 @@ var _ = Describe("Module :: cert-manager :: ClusterIssuer grants ::", func() {
 			f.KubernetesGlobalResource("GrantableClusterResourceDefinition", "clusterissuers").Exists(),
 			f.KubernetesGlobalResource("GrantableClusterResourceReference", "clusterissuers-certificate").Exists(),
 			f.KubernetesGlobalResource("GrantableClusterResourceReference", "clusterissuers-ingress").Exists(),
+			f.KubernetesGlobalResource("GrantableClusterResourceReference", "ingressclasses-issuer-ingress-class-name").Exists(),
+			f.KubernetesGlobalResource("GrantableClusterResourceReference", "ingressclasses-issuer-class").Exists(),
+			f.KubernetesGlobalResource("GrantableClusterResourceReference", "ingressclasses-issuer-annotation").Exists(),
 		}
 	}
 
@@ -89,15 +92,32 @@ var _ = Describe("Module :: cert-manager :: ClusterIssuer grants ::", func() {
 				"defaulting":"None"
 			}]`))
 		})
+
+		It("checks all HTTP-01 class references on namespaced Issuers without defaulting", func() {
+			for suffix, field := range map[string]string{
+				"ingress-class-name": "ingressClassName",
+				"class":              "class",
+				"annotation":         "ingressTemplate.metadata.annotations['kubernetes.io/ingress.class']",
+			} {
+				ref := f.KubernetesGlobalResource("GrantableClusterResourceReference", "ingressclasses-issuer-"+suffix)
+				Expect(ref.Exists()).To(BeTrue(), suffix)
+				Expect(ref.Field("spec.grantableClusterResourceName").String()).To(Equal("ingressclasses"))
+				Expect(ref.Field("spec.rule").String()).To(MatchJSON(`{"apiGroups":["cert-manager.io"],"apiVersions":["v1"],"resources":["issuers"]}`))
+				Expect(ref.Field("spec.fieldPaths").String()).To(MatchJSON(`[{
+					"path":"$.spec.acme.solvers[*].http01.ingress.` + field + `",
+					"defaulting":"None"
+				}]`))
+			}
+		})
 	})
 
 	It("renders nothing while multitenancy-manager is disabled, even with its CRDs left in the cluster", func() {
 		render(`["vertical-pod-autoscaler"]`, grantableDefinitionAPI, grantableReferenceAPI)
-		Expect(rendered()).To(Equal([]bool{false, false, false}))
+		Expect(rendered()).To(HaveEach(BeFalse()))
 	})
 
 	It("renders nothing while the multitenancy-manager CRDs are not served yet", func() {
 		render(`["vertical-pod-autoscaler", "multitenancy-manager"]`)
-		Expect(rendered()).To(Equal([]bool{false, false, false}))
+		Expect(rendered()).To(HaveEach(BeFalse()))
 	})
 })
