@@ -260,3 +260,25 @@ d8 k label namespace kcs security.deckhouse.io/pod-policy=privileged
    - [KESL](https://support.kaspersky.com/KES4Linux/12.1.0/ru-RU/197642.htm).
 
 1. Для оптимизации производительности следуйте [официальным рекомендациям «Лаборатории Касперского»](https://support.kaspersky.com/KES4Linux/12.1.0/ru-RU/206054.htm).
+
+## Настройка auditd на узлах
+
+При использовании auditd большое количество событий от bashible, containerd и kubelet может затруднять анализ событий безопасности на уровне ОС и приводить к быстрому заполнению журнала аудита.
+
+Чтобы уменьшить количество таких событий, можно настроить исключения. Ниже приведён пример правил, применявшихся на узлах с Ubuntu для 64-битных системных вызовов (arch=b64):
+
+{% alert level="warning" %}
+Разместите правила исключения перед общими правилами регистрации событий (always,exit), поскольку auditd использует первое совпавшее правило.
+{% endalert %}
+
+```text
+## Исключите события системных вызовов, связанные с объектами в служебных каталогах Deckhouse Platform:
+-a never,exit -F arch=b64 -S all -F dir=/var/lib/bashible/ -F key=bashible-dir-ignore
+-a never,exit -F arch=b64 -S all -F dir=/opt/deckhouse/bin/ -F key=bashible-deckhouse-bin
+
+## Исключите события системных вызовов, связанные с объектами в каталоге kubelet:
+-a never,exit -F arch=b64 -S all -F dir=/var/lib/kubelet/ -F key=kubelet-deckhouse-dir
+
+## Исключите события системных вызовов, связанные с объектами в каталоге containerd:
+-a never,exit -F arch=b64 -S all -F dir=/var/lib/containerd/ -F key=containerd-deckhouse-dir
+```

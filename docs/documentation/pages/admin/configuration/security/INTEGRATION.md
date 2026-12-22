@@ -259,3 +259,25 @@ To ensure Deckhouse Platform functions correctly with KESL installed, follow the
    - [KESL](https://support.kaspersky.com/KES4Linux/12.1.0/en-US/197642.htm)
 
 1. For performance optimization, follow the [official Kaspersky recommendations](https://support.kaspersky.com/KES4Linux/12.1.0/en-US/206054.htm).
+
+## Configuring auditd on nodes
+
+When using auditd, a large number of events from bashible, containerd, and kubelet can make OS-level security event analysis more difficult and cause the audit log to fill up quickly.
+
+To reduce the number of these events, you can configure exclusions. The following example contains rules used on Ubuntu nodes for 64-bit system calls (arch=b64):
+
+{% alert level="warning" %}
+Place exclusion rules before general event-logging rules (always,exit), because auditd uses the first matching rule.
+{% endalert %}
+
+```text
+## Exclude system call events associated with objects in Deckhouse Platform service directories:
+-a never,exit -F arch=b64 -S all -F dir=/var/lib/bashible/ -F key=bashible-dir-ignore
+-a never,exit -F arch=b64 -S all -F dir=/opt/deckhouse/bin/ -F key=bashible-deckhouse-bin
+
+## Exclude system call events associated with objects in the kubelet directory:
+-a never,exit -F arch=b64 -S all -F dir=/var/lib/kubelet/ -F key=kubelet-deckhouse-dir
+
+## Exclude system call events associated with objects in the containerd directory:
+-a never,exit -F arch=b64 -S all -F dir=/var/lib/containerd/ -F key=containerd-deckhouse-dir
+```
