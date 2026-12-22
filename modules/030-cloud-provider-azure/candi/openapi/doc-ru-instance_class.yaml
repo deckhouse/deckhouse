@@ -4,9 +4,9 @@ spec:
       schema: &schema
         openAPIV3Schema:
           description: |
-            Параметры группы Azure Instances, которые будет использовать `machine-controller-manager` (модуль [node-manager](https://deckhouse.ru/modules/node-manager/)).
+            Параметры виртуальных машин, которые Deckhouse Platform создаёт в Microsoft Azure для узлов кластера.
 
-            На этот ресурс ссылается ресурс `CloudInstanceClass` модуля `node-manager`.
+            Чтобы использовать эти параметры для узлов типа `CloudEphemeral`, создайте объект AzureInstanceClass и укажите ссылку на него в параметре [`spec.cloudInstances.classReference`](/modules/node-manager/cr.html#nodegroup-v1-spec-cloudinstances-classreference) NodeGroup.
           properties:
             spec:
               properties:

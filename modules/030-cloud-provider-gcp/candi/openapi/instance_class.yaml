@@ -16,9 +16,9 @@ spec:
         openAPIV3Schema:
           type: object
           description: |
-            Parameters of a group of GCP Instances used by `machine-controller-manager` (the [node-manager](https://deckhouse.io/modules/node-manager/) module).
+            Parameters of virtual machines that Deckhouse Platform creates in Google Cloud Platform (GCP) for cluster nodes.
 
-            The `CloudInstanceClass` resource of the `node-manager` module refers to this resource.
+            To use these parameters for `CloudEphemeral` nodes, create a GCPInstanceClass object and reference it in the [`spec.cloudInstances.classReference`](/modules/node-manager/cr.html#nodegroup-v1-spec-cloudinstances-classreference) parameter of a NodeGroup.
           required:
             - spec
           properties:
