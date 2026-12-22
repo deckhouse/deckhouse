@@ -207,11 +207,6 @@ groups:
     description:
       en: "`kube-router` metrics"
       ru: "Метрики `kube-router`"
-  - ports: "4214"
-    protocol: TCP
-    description:
-      en: API of the `sds-replicated-volume` module agent
-      ru: API агента модуля `sds-replicated-volume`
   - ports: "4215"
     protocol: TCP
     description:
@@ -282,11 +277,6 @@ groups:
     description:
       en: "`user-authz` authorization webhook metrics"
       ru: "Метрики webhook авторизации модуля `user-authz`"
-  - ports: "4235"
-    protocol: TCP
-    description:
-      en: "`csi-s3` CSI controller healthcheck"
-      ru: "Healthcheck CSI-контроллера модуля `csi-s3`"
   - ports: "4236"
     protocol: TCP
     description:
@@ -362,11 +352,6 @@ groups:
     description:
       en: "`fencing-agent` metrics of the `node-manager` module. The agents use the host network. Thus they occupy this port on every cluster node when fencing is enabled on at least one node group. On the same port, the agent serves its health probes on 127.0.0.1"
       ru: "Метрики компонентов `fencing-agent` модуля `node-manager`. Агенты работают в сетевом пространстве имён узла, поэтому занимают этот порт на каждом узле кластера, если fencing включён хотя бы на одной группе узлов. На этом же порту агент отвечает на health-пробы на 127.0.0.1"
-  - ports: "4251"
-    protocol: TCP
-    description:
-      en: "`csi-hitachi` CSI node healthcheck"
-      ru: "Healthcheck CSI-агентов модуля `csi-hitachi`"
   - ports: "4252"
     protocol: TCP
     description:
@@ -497,11 +482,6 @@ groups:
     description:
       en: "`csi-mind-ustor` CSI node healthcheck"
       ru: "Healthcheck CSI-агентов модуля `csi-mind-ustor`"
-  - ports: "4279"
-    protocol: TCP
-    description:
-      en: "`csi-hitachi` CSI controller healthcheck"
-      ru: "Healthcheck CSI-контроллера модуля `csi-hitachi`"
   - ports: "4135-4199"
     protocol: TCP
     description:
