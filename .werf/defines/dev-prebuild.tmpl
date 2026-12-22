@@ -124,6 +124,13 @@ git:
   stageDependencies:
     install:
     - "**/*"
+- add: /tools/mounts/mountdir
+  to: /deckhouse/image-tmp
+  owner: 64535
+  group: 64535
+  stageDependencies:
+    install:
+    - "**/*"
 shell:
   install:
   - set -e
