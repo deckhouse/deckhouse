@@ -50,6 +50,10 @@ requirements:
   # requirement key that 1.75, 1.76 or 1.77.0 already checks can express this: none of them reads
   # the registry mode, and none refuses an update by the version it starts from.
   "registryImplementation": "V2" # modules/038-registry/requirements/check.go
+  # Enable for 1.80 after cutting release-1.79. Keep the key out of the 1.79 metadata.
+  # The installed release checks this key. Every path to 1.80, including LTS hops
+  # and update.versions constraints, must go through a published 1.79 with the checker.
+  "systemNamespacesPSSRestrictedReady": "true" # modules/015-admission-policy-engine/requirements/system_namespaces_pss.go
   # "checkContainerdV1NodesPresent": "false" # modules/040-node-manager/requirements/check.go; injected with 'true' only for CSE via .werf/werf-release-channel.yaml (CSE drops containerd v1)
 
 # map of disruptions, associated with a specific release. You have to register check functions before specified release
