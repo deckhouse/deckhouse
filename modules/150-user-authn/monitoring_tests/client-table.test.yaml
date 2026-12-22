@@ -1,0 +1,39 @@
+rule_files:
+  - shared-dex-authenticator.yaml
+evaluation_interval: 30s
+
+tests:
+  - name: The Secret watch loads an empty table before the volume appears
+    interval: 30s
+    input_series:
+      - series: 'oauth2_proxy_client_table_reload_duration_seconds_count{namespace="d8-user-authn", job="shared-dex-authenticator", pod="proxy", result="error"}'
+        values: '1 4 4x24'
+      - series: 'oauth2_proxy_client_table_reload_failed{namespace="d8-user-authn", job="shared-dex-authenticator", pod="proxy"}'
+        values: '1 0x25'
+      - series: 'oauth2_proxy_client_table_generation{namespace="d8-user-authn", job="shared-dex-authenticator", pod="proxy"}'
+        values: '0x26'
+    promql_expr_test:
+      # No pending or firing alert, even with the one-minute hold used in e2e.
+      - expr: ALERTS{alertname="D8SharedDexAuthenticatorClientTableNotLoaded"}
+        eval_time: 2m
+        exp_samples: []
+      - expr: ALERTS{alertname="D8SharedDexAuthenticatorClientTableNotLoaded"}
+        eval_time: 11m
+        exp_samples: []
+
+  - name: A missing first table and a rejected update both fire and recover
+    interval: 30s
+    input_series:
+      - series: 'oauth2_proxy_client_table_reload_failed{namespace="d8-user-authn", job="shared-dex-authenticator", pod="missing"}'
+        values: '1x24 0x4'
+      - series: 'oauth2_proxy_client_table_reload_failed{namespace="d8-user-authn", job="shared-dex-authenticator", pod="rejected"}'
+        values: '0 1x23 0x4'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="D8SharedDexAuthenticatorClientTableNotLoaded", alertstate="firing"})
+        eval_time: 11m
+        exp_samples:
+          - labels: '{}'
+            value: 2
+      - expr: ALERTS{alertname="D8SharedDexAuthenticatorClientTableNotLoaded"}
+        eval_time: 13m
+        exp_samples: []
