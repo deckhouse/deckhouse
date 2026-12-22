@@ -6,9 +6,11 @@ description: "Configure authenticated access to Kubernetes API through load bala
 
 Deckhouse Platform allows using authentication when accessing the Kubernetes API. In this case, a user can generate a `kubectl` configuration via the [Deckhouse web UI](../../../../glossary.html#web-ui) to securely access the Kubernetes API through a traffic balancer ([Ingress controller](../../../../glossary.html#ingress-controller)).
 
+Before configuring access, enable the [`user-authn`](/modules/user-authn/) and [`ingress-nginx`](/modules/ingress-nginx/) modules, configure an Ingress controller, and set the [service domain template](../../../../reference/api/global.html#parameters-modules-publicdomaintemplate).
+
 To configure access, follow these steps:
 
-1. Enable Kubernetes API publishing. To do this, set the parameter [`apiserver.publishAPI.ingress.enabled: true`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-enabled) in the `control-plane-manager` module settings or via the Deckhouse Platform web interface.
+1. Enable Kubernetes API publishing by setting the [`apiserver.publishAPI.ingress.enabled`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-enabled) parameter of the `control-plane-manager` module to `true`.
 
    Example module configuration:
 
@@ -27,8 +29,7 @@ To configure access, follow these steps:
              enabled: true
    ```
 
-1. Open the [Deckhouse web UI](../../../../user/web/ui.html).  
-   The published API becomes available for kubeconfig generation automatically after enabling API publishing (the [`apiserver.publishAPI.ingress.enabled`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-enabled) parameter) in the `control-plane-manager` module.  
+1. Open the [Deckhouse web UI](../../../../user/web/ui.html). The `user-authn` module adds the published API endpoint to the kubeconfig connection options when the [`apiserver.publishAPI.ingress.addKubeconfigGeneratorEntry`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-addkubeconfiggeneratorentry) parameter of the `control-plane-manager` module is set to `true`. This parameter is enabled by default.
 
 1. Generate the `kubectl` configuration.  
    The web UI provides a set of commands to configure `kubectl`.  
@@ -46,7 +47,7 @@ To configure access, follow these steps:
      - id: direct
        masterURI: https://159.89.5.247:6443
        description: "Direct access to kubernetes API"
-    - id: second
+     - id: second
        masterURI: https://5.6.7.8:6443
        description: "Second access to kubernetes API"
    ```
@@ -69,10 +70,7 @@ To configure:
    Users will be able to securely access the API using the kubeconfig generated there.  
    This kubeconfig will include the OIDC token and the Ingress connection settings.
 
-The following will be automatically configured when API publishing is enabled:
-
-- A CA certificate will be generated and added to the kubeconfig.
-- Login via Dex with OIDC support will be configured.
+Certificates for the published API are configured with the [`apiserver.publishAPI.ingress.https`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-https) parameter of the `control-plane-manager` module. The default mode is `SelfSigned`.
 
 The JWT authenticator for Dex does not depend on API publishing. It is enabled together with the [`user-authn`](/modules/user-authn/) module: using the [`control-plane-manager`](/modules/control-plane-manager/) module, Deckhouse Platform passes kube-apiserver an AuthenticationConfiguration with a JWT authenticator for Dex.
 
@@ -82,14 +80,14 @@ In addition to OIDC, you can configure direct access to the API using Basic Auth
 
 To configure:
 
-1. Enable API publishing (the [`apiserver.publishAPI`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi) parameter of the `control-plane-manager` module).
+1. Enable API publishing (the [`apiserver.publishAPI.ingress.enabled`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-enabled) parameter of the `control-plane-manager` module).
 1. Configure an LDAP provider in the `user-authn` module and enable the [`enableBasicAuth: true`](/modules/user-authn/cr.html#dexprovider-v1-spec-ldap-enablebasicauth) option.
 
 {% alert level="warning" %}
 Only one provider in the cluster can have [`enableBasicAuth`](/modules/user-authn/cr.html#dexprovider-v1-spec-ldap-enablebasicauth) enabled.
 {% endalert %}
 
-Basic Authentication is also available for Crowd and OIDC providers (the `enableBasicAuth` parameter in the [`crowd`](/modules/user-authn/cr.html#dexprovider-v1-spec-crowd-enablebasicauth) or [`oidc`](/modules/user-authn/cr.html#dexprovider-v1-spec-oidc-enablebasicauth) section). Through an LDAP provider, Basic Authentication goes through Dex and keeps the [identity limits of the provider](external-authentication-providers.html#limiting-the-identities-of-a-provider). Through a Crowd or OIDC provider, it bypasses these limits, so only a SuperAdmin can enable it.
+Basic Authentication is also available for Crowd and OIDC providers. Enable it with [`crowd.enableBasicAuth`](/modules/user-authn/cr.html#dexprovider-v1-spec-crowd-enablebasicauth) or [`oidc.enableBasicAuth`](/modules/user-authn/cr.html#dexprovider-v1-spec-oidc-enablebasicauth). Through an LDAP provider, Basic Authentication goes through Dex and keeps the [identity limits of the provider](external-authentication-providers.html#limiting-the-identities-of-a-provider). Through a Crowd or OIDC provider, it bypasses these limits, so only a SuperAdmin can enable it.
 
 After this, users can configure their `kubeconfig` by specifying their LDAP username and password:
 

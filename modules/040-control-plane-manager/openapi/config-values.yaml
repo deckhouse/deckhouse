@@ -278,7 +278,7 @@ properties:
                   type: string
                 description: |
                   Annotations to attach to a service to fine-tune the load balancer.
-                  > **Caution!** The module does not take into account the specifics of setting annotations in various cloud environments. If the annotations for load balancer provisioning are only applied when creating a service, you will need to delete and add the `apiserver.loadBalancer` parameter to update such parameters.
+                  > **Warning.** If the cloud provider applies annotations only when creating a Service, recreate the Service to update them. Set [`apiserver.publishAPI.loadBalancer.enabled`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-loadbalancer-enabled) to `false`, wait for the `kube-system/d8-control-plane-apiserver` Service to be deleted, then set the parameter back to `true`. Kubernetes API access through this load balancer is unavailable while the Service is being recreated.
               sourceRanges:
                 type: array
                 description: |

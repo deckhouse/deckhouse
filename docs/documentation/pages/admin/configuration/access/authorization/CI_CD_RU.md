@@ -23,7 +23,7 @@ description: "Настройка доступа CI/CD к API Kubernetes в Deckh
 Для настройки аутентификации через токен для ServiceAccount должны быть соблюдены следующие требования:
 
 - Доступ к кластеру с правами на создание ServiceAccount и секретов.
-- Для внешнего доступа: опубликованный через Ingress API-сервер Kubernetes (для публикации используется параметр [apiserver.publishAPI](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi) модуля `control-plane-manager`) или прямой доступ к API через VPN.
+- Для внешнего доступа: опубликованный через Ingress API-сервер Kubernetes (для публикации используется параметр [`apiserver.publishAPI.ingress.enabled`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-enabled) модуля `control-plane-manager`) или прямой доступ к API через VPN.
 
 ### Создание ServiceAccount и долгоживущего токена
 
@@ -212,7 +212,7 @@ d8 k --server=$KUBE_SERVER --token=$KUBE_TOKEN get ns
 
 Для настройки Basic Auth должны быть соблюдены следующие требования:
 
-- [apiserver.publishAPI](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi) модуля `control-plane-manager` включён.
+- [`apiserver.publishAPI.ingress.enabled`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-enabled) модуля `control-plane-manager` включён.
 - [DexProvider](/modules/user-authn/cr.html#dexprovider) настроен для IdP.
 
 ### Включение

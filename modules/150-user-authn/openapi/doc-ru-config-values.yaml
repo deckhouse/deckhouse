@@ -1,7 +1,7 @@
 properties:
   publishAPI:
     description: |
-      Устарел. Модуль не публикует API Kubernetes. API публикуется параметром [`apiserver.publishAPI`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi) модуля `control-plane-manager`. Перенесите существующие настройки туда.
+      Устарел начиная с Deckhouse Platform 1.77. Перенесите настройки публикации API Kubernetes в [`spec.settings.apiserver.publishAPI.ingress`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress) ресурса [ModuleConfig](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#moduleconfig) `control-plane-manager`.
 
       Подробнее о способах публикации API Kubernetes — [в документации модуля `control-plane-manager`](/modules/control-plane-manager/#публикация-api-kubernetes).
     properties:
@@ -32,7 +32,7 @@ properties:
 
                   В качестве CA допускается указать непосредственно сертификат внешнего балансировщика. В таком случае нужно помнить, что обновление сертификата на балансировщике повредит ранее сгенерированные файлы конфигурации kubectl.
       addKubeconfigGeneratorEntry:
-        description: 'Добавляет опубликованный адрес API в список подключений для kubeconfig в консоли и включает соответствующий OAuth2-клиент `kubeconfig-publish-api`. Устарел. Используйте параметр [`apiserver.publishAPI.ingress.addKubeconfigGeneratorEntry`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-addkubeconfiggeneratorentry) модуля `control-plane-manager`.'
+        description: 'Устарел. Используйте параметр [`apiserver.publishAPI.ingress.addKubeconfigGeneratorEntry`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-addkubeconfiggeneratorentry) модуля `control-plane-manager`.'
   kubeconfigGenerator:
     description: |
       Массив, в котором указываются дополнительные способы доступа к API-серверу.

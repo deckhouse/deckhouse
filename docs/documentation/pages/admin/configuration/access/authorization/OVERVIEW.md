@@ -142,7 +142,7 @@ The example uses the basic [role model](../../../../glossary.html#rbac).
         ```
 
    * If there is no direct access to the API server, use one of the following options:
-      * enable access to the API server through the [Ingress controller](../../../../glossary.html#ingress-controller) (the [apiserver.publishAPI](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi) parameter of the `control-plane-manager` module) and specify the addresses requests will come from (the [whitelistSourceRanges](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-whitelistsourceranges) parameter);
+      * enable access to the API server through the [Ingress controller](../../../../glossary.html#ingress-controller) (the [`apiserver.publishAPI.ingress.enabled`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-enabled) parameter of the `control-plane-manager` module) and specify the addresses requests will come from (the [`whitelistSourceRanges`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-whitelistsourceranges) parameter);
       * specify the addresses requests will come from in a separate Ingress controller (the [acceptRequestsFrom](/modules/ingress-nginx/cr.html#ingressnginxcontroller-v1-spec-acceptrequestsfrom) parameter).
 
    * If a non-public CA is used:
