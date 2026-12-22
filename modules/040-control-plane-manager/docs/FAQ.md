@@ -949,7 +949,7 @@ The following options are available for administrative access:
 
 `kubeconfig` for remote cluster access via `d8` (`kubectl`) can be generated in the [Deckhouse Platform web interface](../../../../user/web/ui.html).
 
-To publish the Kubernetes API and generate `kubeconfig`, configure the [`apiserver.publishAPI`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi) parameter of the `control-plane-manager` module:
+Enable the [`user-authn`](/modules/user-authn/) module to generate kubeconfig. To publish the Kubernetes API via an Ingress controller, configure the `control-plane-manager` module:
 
 * Open the `control-plane-manager` module settings (create the ModuleConfig `control-plane-manager` resource if there is none):
 
@@ -957,7 +957,7 @@ To publish the Kubernetes API and generate `kubeconfig`, configure the [`apiserv
   d8 k edit mc control-plane-manager
   ```
 
-* Add the following section to the `settings` block and save:
+* Add the following section to the [`spec.settings`](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#moduleconfig-v1alpha1-spec-settings) block and save:
 
   ```yaml
   apiserver:
@@ -965,6 +965,8 @@ To publish the Kubernetes API and generate `kubeconfig`, configure the [`apiserv
       ingress:
         enabled: true
   ```
+
+The published API endpoint is added to the kubeconfig generator when [`apiserver.publishAPI.ingress.addKubeconfigGeneratorEntry`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-addkubeconfiggeneratorentry) is set to `true`. This parameter is enabled by default.
 
 ### Root kubeconfig symlink
 

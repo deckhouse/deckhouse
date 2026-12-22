@@ -346,7 +346,7 @@ spec:
                       description: |
                         Enables Basic Authentication to the Kubernetes API server with the Crowd user's username and password.
 
-                        Works only when the [`apiserver.publishAPI`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi) parameter of the `control-plane-manager` module is enabled. Only one DexProvider in the cluster can have `enableBasicAuth` enabled.
+                        Works only when the [`apiserver.publishAPI.ingress.enabled`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-enabled) parameter of the `control-plane-manager` module is enabled. Only one DexProvider in the cluster can have [`enableBasicAuth`](/modules/user-authn/cr.html#dexprovider-v1-spec-crowd-enablebasicauth) enabled.
 
                         The parameter cannot be turned on while `twoFactor.providerTypes` includes `Crowd`, because Basic Authentication has no page for the second factor.
 
@@ -494,7 +494,7 @@ spec:
                       description: |
                         Enables Basic Authentication to the Kubernetes API server with the OIDC user's username and password.
 
-                        Works only when the [`apiserver.publishAPI`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi) parameter of the `control-plane-manager` module is enabled. Only one DexProvider in the cluster can have `enableBasicAuth` enabled.
+                        Works only when the [`apiserver.publishAPI.ingress.enabled`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-enabled) parameter of the `control-plane-manager` module is enabled. Only one DexProvider in the cluster can have [`enableBasicAuth`](/modules/user-authn/cr.html#dexprovider-v1-spec-oidc-enablebasicauth) enabled.
 
                         Basic Authentication bypasses `spec.allowedIdentities`. Therefore only a `SuperAdmin` can create a provider with this parameter enabled or enable the parameter in an existing provider.
 
@@ -696,7 +696,7 @@ spec:
                       description: |
                         Enables Basic Authentication to the Kubernetes API server with the LDAP user's username and password.
 
-                        Works only when the [`apiserver.publishAPI`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi) parameter of the `control-plane-manager` module is enabled. Only one DexProvider in the cluster can have `enableBasicAuth` enabled.
+                        Works only when the [`apiserver.publishAPI.ingress.enabled`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-enabled) parameter of the `control-plane-manager` module is enabled. Only one DexProvider in the cluster can have [`enableBasicAuth`](/modules/user-authn/cr.html#dexprovider-v1-spec-ldap-enablebasicauth) enabled.
 
                         The parameter cannot be turned on while `twoFactor.providerTypes` includes `LDAP`, because Basic Authentication has no page for the second factor.
 

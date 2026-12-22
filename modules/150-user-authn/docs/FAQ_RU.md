@@ -424,7 +424,7 @@ Dex автоматически смонтирует `keytab` и начнёт п�
 
 Используйте настройки модуля `control-plane-manager`:
 
-1. Включите параметр [`apiserver.publishAPI`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi) в конфигурации модуля `control-plane-manager`.
+1. Включите параметр [`apiserver.publishAPI.ingress.enabled`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-enabled) в конфигурации модуля `control-plane-manager`.
 1. Создайте [DexProvider](cr.html#dexprovider) типа `LDAP` и установите параметр [`enableBasicAuth: true`](cr.html#dexprovider-v1-spec-ldap-enablebasicauth).
 1. Выдайте группам из LDAP права с помощью RoleBinding или ClusterRoleBinding [гранулярной ролевой модели](/modules/user-authz/#гранулярная-ролевая-модель).
 1. Передайте пользователям kubeconfig с настроенными параметрами базовой аутентификации (логин и пароль LDAP).

@@ -54,17 +54,19 @@ To create the ServiceAccount and assign a role to it, you need [administrator pe
    EOF
    ```
 
-1. Enable kubeconfig issuance via API. Open the `user-authn` module settings (create a [ModuleConfig](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#moduleconfig) resource named `user-authn` if it does not exist):
+1. Publish the Kubernetes API of the virtualization cluster via an Ingress controller. Open the `control-plane-manager` module settings:
 
    ```shell
-   d8 k edit mc user-authn
+   d8 k edit mc control-plane-manager
    ```
 
-1. Add the following section to the `settings` block and save:
+1. Add the following section to the [`spec.settings`](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#moduleconfig-v1alpha1-spec-settings) block and save:
 
    ```yaml
-   publishAPI:
-     enabled: true
+   apiserver:
+     publishAPI:
+       ingress:
+         enabled: true
    ```
 
 1. Generate a kubeconfig to be used in the cluster initial configuration file in the next step:

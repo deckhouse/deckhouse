@@ -154,7 +154,7 @@ spec:
 
 ### Через Ingress
 
-Указанием параметров [`apiserver.publishAPI.ingress`](configuration.html#parameters-apiserver-publishapi-ingress) можно опубликовать API-сервер на специальном домене (подробнее см. [раздел о служебных доменах в документации](/products/kubernetes-platform/documentation/v1/reference/api/global.html)).
+Чтобы опубликовать API-сервер на [служебном домене](/products/kubernetes-platform/documentation/v1/reference/api/global.html#parameters-modules-publicdomaintemplate), установите параметр [`apiserver.publishAPI.ingress.enabled`](configuration.html#parameters-apiserver-publishapi-ingress-enabled) в `true`.
 
 При настройке можно указать:
 
@@ -162,7 +162,7 @@ spec:
 * Ingress-контроллер, на котором производится публикация;
 * Использовать ли вручную заданный, полученный через cert-manager или автоматический самоподписанный сертификат TLS.
 
-По умолчанию будет сгенерирован специальный сертификат ЦС (CA) и автоматически настроен генератор kubeconfig.
+По умолчанию используется режим HTTPS `SelfSigned`. Если включён модуль [`user-authn`](/modules/user-authn/), опубликованный адрес API добавляется в генератор kubeconfig. Этим управляет параметр [`apiserver.publishAPI.ingress.addKubeconfigGeneratorEntry`](configuration.html#parameters-apiserver-publishapi-ingress-addkubeconfiggeneratorentry), который по умолчанию включён.
 
 ### Через Gateway API
 
@@ -170,7 +170,7 @@ spec:
 
 Особенности этого способа публикации:
 
-* Управляется тем же параметром [`apiserver.publishAPI.ingress.enabled`](configuration.html#parameters-apiserver-publishapi-ingress). Отдельного параметра для включения нет.
+* Управляется тем же параметром [`apiserver.publishAPI.ingress.enabled`](configuration.html#parameters-apiserver-publishapi-ingress-enabled). Отдельного параметра для включения нет.
 * Требует, чтобы был задан параметр `global.modules.publicDomainTemplate` (подробнее — [в разделе о служебных доменах в документации API](/products/kubernetes-platform/documentation/v1/reference/api/global.html)).
 * Не зависит от того, включён ли Ingress-контроллер — работает как полностью независимый механизм.
 
@@ -180,7 +180,7 @@ spec:
 
 ### Через сервис с типом LoadBalancer
 
-Указанием параметров [`apiserver.publishAPI.loadBalancer`](configuration.html#parameters-apiserver-publishapi-loadbalancer) можно создать сервис с типом LoadBalancer `kube-system/d8-control-plane-apiserver`.
+Чтобы создать сервис с типом LoadBalancer `kube-system/d8-control-plane-apiserver`, установите параметр [`apiserver.publishAPI.loadBalancer.enabled`](configuration.html#parameters-apiserver-publishapi-loadbalancer-enabled) в `true`.
 
 При настройке можно указать:
 

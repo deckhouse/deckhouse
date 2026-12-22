@@ -955,7 +955,7 @@ Deckhouse привязывает группу `kubeadm:cluster-admins` к вст
 
 `kubeconfig` для удалённого доступа к кластеру через `d8` (`kubectl`) можно сгенерировать в [веб-интерфейсе Deckhouse Platform](../../../../user/web/ui.html).
 
-Для публикации Kubernetes API и генерации `kubeconfig` настройте параметр [`apiserver.publishAPI`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi) модуля `control-plane-manager`:
+Для генерации kubeconfig включите модуль [`user-authn`](/modules/user-authn/). Чтобы опубликовать API Kubernetes через Ingress-контроллер, настройте модуль `control-plane-manager`:
 
 * Откройте настройки модуля `control-plane-manager` (создайте ресурс ModuleConfig `control-plane-manager`, если его нет):
 
@@ -963,7 +963,7 @@ Deckhouse привязывает группу `kubeadm:cluster-admins` к вст
   d8 k edit mc control-plane-manager
   ```
 
-* Добавьте следующую секцию в блок `settings` и сохраните изменения:
+* Добавьте следующую секцию в блок [`spec.settings`](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#moduleconfig-v1alpha1-spec-settings) и сохраните изменения:
 
   ```yaml
   apiserver:
@@ -971,6 +971,8 @@ Deckhouse привязывает группу `kubeadm:cluster-admins` к вст
       ingress:
         enabled: true
   ```
+
+Опубликованный адрес API добавляется в генератор kubeconfig, если параметр [`apiserver.publishAPI.ingress.addKubeconfigGeneratorEntry`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-addkubeconfiggeneratorentry) установлен в `true`. По умолчанию этот параметр включён.
 
 ### Символическая ссылка root kubeconfig
 

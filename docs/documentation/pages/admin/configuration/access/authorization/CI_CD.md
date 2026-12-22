@@ -22,7 +22,7 @@ When multiple pipelines share a single ServiceAccount, audit logs will not conta
 To configure token-based authentication for ServiceAccount, the following requirements must be met:
 
 - Cluster access with permissions to create ServiceAccounts and Secrets.
-- For external access: [apiserver.publishAPI](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi) of the `control-plane-manager` module, or direct API access via VPN.
+- For external access: [`apiserver.publishAPI.ingress.enabled`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-enabled) of the `control-plane-manager` module, or direct API access via VPN.
 
 ### Create ServiceAccount and a long-lived token
 
@@ -211,7 +211,7 @@ Only one DexProvider in the cluster can have `enableBasicAuth: true`.
 
 The following requirements must be met to configure Basic Auth:
 
-- [apiserver.publishAPI](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi) of the `control-plane-manager` module enabled.
+- [`apiserver.publishAPI.ingress.enabled`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-enabled) of the `control-plane-manager` module enabled.
 - [DexProvider](/modules/user-authn/cr.html#dexprovider) configured for IdP.
 
 ### Enable
