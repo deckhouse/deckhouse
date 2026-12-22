@@ -44,6 +44,51 @@ if ([{{ siteUrls }}].includes(window.location.hostname)) {
 </script>
 <!-- /Yandex.Metrika counter -->
 
+<!-- Russian callback analytics. Use the same goal names and pixel as the WordPress site. -->
+<script>
+if (lang === 'ru' && location.origin === '{{ site.urls.ru }}') {
+  if (!window.tgp) {
+    const tgp = window.tgp = function () {
+      if (tgp.run) tgp.run.apply(tgp, arguments);
+      else tgp.queue.push(arguments);
+    };
+    tgp.queue = [];
+    const pixel = document.createElement('script');
+    pixel.async = true;
+    pixel.src = 'https://telegram.org/js/pixel.js';
+    document.head.appendChild(pixel);
+    tgp('init', '6iwDhmZZ');
+  }
+
+  // The header resolves documentation aliases to the corresponding WordPress product.
+  const trackGoal = (action, type = 'callback') => {
+    if (typeof window.ym !== 'function') return;
+    const header = document.getElementById('ik-header-data');
+    if (!header) return;
+
+    let productPath;
+    try {
+      productPath = JSON.parse(header.textContent).productPath;
+    } catch {
+      return;
+    }
+
+    const slug = /^\/products\/([^/]+)\/?$/.exec(productPath)?.[1];
+    if (!slug) return;
+
+    // WordPress redirects /products/observability-platform/ before tracking goals.
+    const product = slug === 'observability-platform' ? 'observability' : slug;
+    window.ym(metricId, 'reachGoal', `${product}_${type}_${action}`);
+  };
+
+  document.addEventListener('docs:callback-open', () => trackGoal('popup'));
+  document.addEventListener('docs:callback-success', event => trackGoal('form', event.detail.type));
+  document.addEventListener('docs:callback-success', () => {
+    if (typeof window.tgp === 'function') window.tgp('event', '6iwDhmZZ-p7xdKmzk');
+  });
+}
+</script>
+
 <!-- Global site tag (gtag.js) - Google Analytics -->
 <script type="text/javascript" >
 if ([{{ siteUrls }}].includes(window.location.hostname)) {

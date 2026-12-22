@@ -72,3 +72,241 @@ body.modal-opened {
         }
     }
 }
+
+// Only the Russian callback has WordPress content. Keep the existing modal controls.
+.modal-window__wrap:has(.wp-callback) {
+    width: min(892px, 100% - 32px);
+    padding: 40px 16px 16px;
+    border-radius: 0;
+
+    @include breakpoints.min-w(m) {
+        padding: 48px 24px 24px;
+    }
+}
+
+.wp-callback {
+    text-align: left;
+    color: #42424c;
+    // WordPress maps Onest 400/500 to the files registered here as 300/400.
+    font: 300 14px/20px 'Onest', sans-serif;
+    letter-spacing: normal;
+
+    @include breakpoints.min-w(l) {
+        font-size: 16px;
+        line-height: 22px;
+    }
+
+    .popup__title {
+        padding-right: 32px;
+        color: black;
+        font: italic 500 24px/27px 'Heading Now 75', sans-serif;
+
+        @include breakpoints.min-w(l) {
+            font-size: 28px;
+            line-height: 31px;
+        }
+    }
+
+    .popup__text { margin-top: 8px; }
+
+    form {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 8px;
+        margin: 24px 0 0;
+
+        > * { grid-column: 1 / -1; }
+
+        > span {
+            margin-top: 24px;
+            font-weight: 400;
+            line-height: 17px;
+            color: black;
+
+            @include breakpoints.min-w(l) {
+                line-height: 19px;
+            }
+        }
+
+        @include breakpoints.min-w(m) {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+
+            > :is([name="email"], [name="phone"], [name="company"], [name="position"]) {
+                grid-column: auto;
+            }
+
+            > span {
+                grid-column: 1;
+                align-self: start;
+                margin-top: 32px;
+                padding-top: 2px;
+            }
+        }
+    }
+
+    [name="_hp"], [name="telegram_id"] { display: none; }
+
+    input:not([type="checkbox"]), textarea {
+        box-sizing: border-box;
+        width: 100%;
+        min-width: 0;
+        height: 56px;
+        padding: 0 16px;
+        border: 0;
+        border-radius: 0;
+        background: #f6f6fd;
+        font: inherit;
+        color: black;
+
+        &::placeholder { color: #6e7084; }
+        &:focus { outline: 2px solid #0a6eff; outline-offset: -2px; }
+
+        &.error {
+            padding-right: 48px;
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none'%3E%3Cpath fill-rule='evenodd' clip-rule='evenodd' d='M2 12C2 6.47715 6.47715 2 12 2C17.5228 2 22 6.47715 22 12C22 17.5228 17.5228 22 12 22C6.47715 22 2 17.5228 2 12ZM12 7C12.5523 7 13 7.44772 13 8V12C13 12.5523 12.5523 13 12 13C11.4477 13 11 12.5523 11 12V8C11 7.44772 11.4477 7 12 7ZM11 16C11 15.4477 11.4477 15 12 15C12.5523 15 13 15.4477 13 16C13 16.5523 12.5523 17 12 17C11.4477 17 11 16.5523 11 16Z' fill='%23FF642D'/%3E%3C/svg%3E");
+            background-repeat: no-repeat;
+            background-position: calc(100% - 16px) center;
+            background-size: 24px;
+        }
+    }
+
+    .form-field--textarea {
+        display: flex;
+        flex-direction: column;
+        height: 120px;
+        background: #f6f6fd;
+
+        &:focus-within { outline: 2px solid #0a6eff; outline-offset: -2px; }
+
+        textarea {
+            flex: 1;
+            min-height: 0;
+            padding-top: 16px;
+            resize: none;
+            outline: none;
+        }
+    }
+
+    .form-char-counter {
+        align-self: flex-end;
+        padding: 0 16px 16px;
+        text-align: right;
+        color: #6e7084;
+        font-size: 12px;
+        line-height: 17px;
+    }
+
+    .preferred-contact {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin-top: 16px;
+
+        @include breakpoints.min-w(m) {
+            grid-column: 2;
+            margin-top: 32px;
+        }
+    }
+
+    .checkboxes {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 24px;
+
+        label { align-items: center; }
+
+        @include breakpoints.min-w(m) {
+            justify-content: flex-end;
+        }
+    }
+
+    .form-consents {
+        font-size: 16px;
+        line-height: normal;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 8px;
+        margin-top: 24px;
+
+        @include breakpoints.min-w(m) {
+            margin-top: 32px;
+        }
+
+        label {
+            font-size: 12px;
+            line-height: 17px;
+
+            &::before { margin-top: 2px; }
+
+            @include breakpoints.min-w(l) {
+                font-size: 14px;
+                line-height: 20px;
+            }
+        }
+    }
+
+    a {
+        color: #0a6eff;
+        text-decoration: underline;
+
+        &:hover { color: #004df2; }
+    }
+
+    [type="checkbox"] {
+        position: absolute;
+        opacity: 0;
+        pointer-events: none;
+
+        + label {
+            display: inline-flex;
+            gap: 8px;
+            cursor: pointer;
+
+            &::before {
+                content: "";
+                box-sizing: border-box;
+                flex: none;
+                width: 24px;
+                height: 24px;
+                border: 2px solid #0a6eff;
+            }
+        }
+
+        &:checked + label::before {
+            background: #0a6eff center / 18px 15px no-repeat;
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='8' fill='none'%3E%3Cpath fill='%23fff' fill-rule='evenodd' d='M9.342 1.099a.54.54 0 0 1 0 .763l-5.04 5.04a.54.54 0 0 1-.764 0l-2.88-2.88a.54.54 0 0 1 .764-.763L3.92 5.757l4.658-4.658a.54.54 0 0 1 .764 0Z' clip-rule='evenodd'/%3E%3C/svg%3E");
+        }
+
+        &:checked + label:hover::before { background-color: #1c1b1f; }
+        &:not(:checked) + label:hover::before { border-color: #004df2; }
+
+        &:focus-visible + label::before {
+            outline: 2px solid #0a6eff;
+            outline-offset: 2px;
+        }
+    }
+
+    button {
+        width: 100%;
+        margin-top: 8px;
+        padding: 12px 24px;
+        border: 2px solid transparent;
+        border-radius: 666px;
+        background: #0a6eff;
+        color: white;
+        font: inherit;
+        font-weight: 400;
+        letter-spacing: normal;
+        cursor: pointer;
+
+        &:hover, &:focus-visible { background: black; }
+        &:active { background: #42424c; }
+        &:disabled {
+            background: #cdced9;
+            color: #b6b7c4;
+            opacity: .6;
+            cursor: default;
+        }
+    }
+}

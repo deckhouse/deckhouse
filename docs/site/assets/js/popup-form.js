@@ -1,59 +1,61 @@
 document.addEventListener("DOMContentLoaded", function () {
+  function formatCallbackPhone(value) {
+    // Accept ten local digits, or a full number starting with +7, 7 or 8.
+    const number = value.replace(/[\s()-]/g, '');
+    const match = /^(?:\+7|[78])?(\d{3})(\d{3})(\d{2})(\d{2})$/.exec(number);
+    return match ? `+7 (${match[1]}) ${match[2]}-${match[3]}-${match[4]}` : '';
+  }
+
+  function readCookie(name) {
+    const prefix = name + '=';
+    const cookie = document.cookie.split('; ').find(item => item.startsWith(prefix));
+    if (!cookie) return '';
+    try {
+      return decodeURIComponent(cookie.slice(prefix.length));
+    } catch {
+      // A malformed tracking cookie must not prevent submission.
+      return '';
+    }
+  }
+
   class PopupForm {
     constructor(wrapper) {
       this.wrapper = wrapper;
       this.modalAttr = this.wrapper.dataset.modalWindow;
-      this.form = this.wrapper.querySelector('[data-form]');
-      this.url = this.form.getAttribute('action');
       this.intro = this.wrapper.querySelector('[data-header-form]');
       this.closeBtn = this.wrapper.querySelector('[data-close-btn]')
       this.closeBg = this.wrapper.querySelector('[data-close-bg]');
       this.success = this.wrapper.querySelector('[data-success-message]');
       this.error = this.wrapper.querySelector('[data-error-message]');
       this.initializeOpenModalButton();
-      this.form.addEventListener('submit', this.submitForm.bind(this));
       this.closeBtn.addEventListener('click', this.closeModal.bind(this));
       this.closeBg.addEventListener('click', this.closeModal.bind(this));
 
-      this.preferredContact = this.wrapper.querySelector('input[name="preferred_contact"]');
-      this.telegramInput = this.wrapper.querySelector('input[name="telegram_id"]');
-      this.telegramCheckbox = this.wrapper.querySelector('input[value="telegram"]');
-      this.checkboxes = this.wrapper.querySelectorAll('.checkboxes > input[type="checkbox"]');
-      this.updateContactValue();
-      this.initializeCheckbox();
-      this.toggleTelegramInput();
-      if (this.telegramCheckbox) {
-        this.telegramCheckbox.addEventListener('change', this.toggleTelegramInput.bind(this));
-      }
+      this.callback = this.wrapper.querySelector('[data-wp-callback]');
+      if (this.callback) return;
+
+      this.form = this.wrapper.querySelector('[data-form]');
+      this.form.addEventListener('submit', this.submitForm.bind(this));
+      this.initializeContacts();
     }
 
-    initializeCheckbox() {
-      this.checkboxes.forEach(checkbox => {
-        checkbox.addEventListener('change', this.updateContactValue.bind(this));
-      });
-    }
+    initializeContacts() {
+      const preferred = this.wrapper.querySelector('[name="preferred_contact"]');
+      if (!preferred) return;
 
-    updateContactValue() {
-      if (this.preferredContact) {
-        let selectedContacts = [];
-        this.checkboxes.forEach(checkbox => {
-          if (checkbox.checked) {
-            selectedContacts.push(checkbox.value);
-          }
-        });
-        this.preferredContact.value = selectedContacts.join(',');
-      }
-    }
-
-    toggleTelegramInput() {
-      if (this.telegramCheckbox) {
-        if (this.telegramCheckbox.checked) {
-          this.telegramInput.style.display = 'block';
-        } else {
-          this.telegramInput.style.display = 'none';
-          this.telegramInput.value = '';
+      const choices = Array.from(this.wrapper.querySelectorAll('.checkboxes > input[type="checkbox"]'));
+      const telegram = this.wrapper.querySelector('[name="telegram_id"]');
+      const update = () => {
+        const selected = choices.filter(choice => choice.checked).map(choice => choice.value);
+        preferred.value = selected.join(',');
+        if (telegram) {
+          const show = selected.includes('telegram');
+          telegram.style.display = show ? 'block' : 'none';
+          if (!show) telegram.value = '';
         }
-      }
+      };
+      choices.forEach(choice => choice.addEventListener('change', update));
+      update();
     }
 
     initializeOpenModalButton() {
@@ -66,6 +68,119 @@ document.addEventListener("DOMContentLoaded", function () {
       // carry a foreign attribute: the island reports a press with a bubbling
       // event. The sweep above collects buttons once at load and would miss it.
       document.addEventListener(`ik:${this.modalAttr}`, this.openModal.bind(this));
+    }
+
+    async loadCallback() {
+      this.callbackRequest?.abort();
+      this.callbackRequest = new AbortController();
+      const { signal } = this.callbackRequest;
+      const { loading, loadError, retry } = this.callback.dataset;
+      this.callback.textContent = loading;
+
+      try {
+        const response = await fetch('/wp-admin/admin-ajax.php', {
+          method: 'POST',
+          body: new URLSearchParams({
+            action: 'get_popup_content',
+            popup_name: 'callback',
+            popup_args: '{}',
+          }),
+          signal,
+        });
+        if (!response.ok) throw new Error('Callback unavailable');
+        const { success, data } = await response.json();
+        if (signal.aborted) return;
+
+        // WordPress supplies the markup and a fresh submission token on each opening.
+        const template = document.createElement('template');
+        template.innerHTML = data?.html || '';
+        const form = template.content.querySelector('form.callback[data-smoothie-form]');
+        if (!success || !form) throw new Error('Invalid callback');
+
+        this.callback.replaceChildren(template.content);
+        this.initializeContacts();
+        this.initializeCallback(form, signal);
+        document.dispatchEvent(new Event('docs:callback-open'));
+      } catch {
+        if (signal.aborted) return;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = retry;
+        button.addEventListener('click', () => this.loadCallback());
+        this.callback.replaceChildren(loadError, ' ', button);
+      }
+    }
+
+    initializeCallback(form, signal) {
+      const submit = form.querySelector('[type="submit"]');
+      const email = form.elements.email;
+      const phone = form.elements.phone;
+      phone.addEventListener('blur', () => {
+        const formatted = formatCallbackPhone(phone.value);
+        if (formatted) phone.value = formatted;
+      });
+
+      // Match Smoothie's email validation on submit, including its temporary error state.
+      const emailPattern = /^(([^<>()[\]\\.,;:\s@"]+(\.[^<>()[\]\\.,;:\s@"]+)*)|.(".+"))@((\[[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\])|(([a-zA-Z\-0-9]+\.)+[a-zA-Z]{2,}))$/;
+      let emailErrorTimer;
+      form.elements.referer_url.value = location.origin + location.pathname;
+
+      const task = form.elements.task;
+      const counter = form.querySelector('.form-char-counter');
+      const required = form.querySelectorAll('[required]');
+      let sending = false;
+      const update = () => {
+        counter.textContent = task.value.length + '/' + task.maxLength;
+        submit.disabled = sending || !formatCallbackPhone(phone.value) || Array.from(required).some(
+          input => input.type === 'checkbox' ? !input.checked : !input.value.trim()
+        );
+      };
+      form.addEventListener('input', update);
+      form.addEventListener('change', update);
+      update();
+
+      form.addEventListener('submit', async event => {
+        event.preventDefault();
+        update();
+        if (submit.disabled) return;
+        if (!emailPattern.test(email.value.toLowerCase())) {
+          email.classList.add('error');
+          email.setAttribute('aria-invalid', 'true');
+          clearTimeout(emailErrorTimer);
+          emailErrorTimer = setTimeout(() => {
+            email.classList.remove('error');
+            email.removeAttribute('aria-invalid');
+          }, 2000);
+          return;
+        }
+        sending = true;
+        update();
+
+        try {
+          const body = new FormData(form);
+          body.set('action', 'smoothie_form_handler');
+          body.set('phone', formatCallbackPhone(phone.value));
+          const params = new URLSearchParams(location.search);
+          for (const key of ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content']) {
+            const value = params.has('utm_source') ? params.get(key) : readCookie('at_' + key);
+            if (value) body.set(key, value);
+          }
+
+          const response = await fetch('/wp-admin/admin-ajax.php', { method: 'POST', body });
+          const result = await response.json();
+          if (response.ok && result.success) {
+            // A confirmed submission still counts if the user closed the modal while waiting.
+            document.dispatchEvent(new CustomEvent('docs:callback-success', {
+              detail: { type: result.data?.type },
+            }));
+            if (!signal.aborted) this.successSubmit();
+          } else if (!signal.aborted) {
+            this.errorSubmit();
+          }
+        } catch {
+          if (!signal.aborted) this.errorSubmit();
+        }
+      });
     }
 
     submitForm(e) {
@@ -163,11 +278,11 @@ document.addEventListener("DOMContentLoaded", function () {
 
       if (FormData.preferred_contact) {
         bitrixFields.fields['COMMENTS'] = `Предпочтительный вид связи: ${FormData.preferred_contact}`;
-        if (this.telegramCheckbox.checked && this.telegramInput.value) {
-          bitrixFields.fields['COMMENTS'] += `. Telegram ID: ${this.telegramInput.value}`;
+        if (FormData.preferred_contact.split(',').includes('telegram') && FormData.telegram_id) {
+          bitrixFields.fields['COMMENTS'] += `. Telegram ID: ${FormData.telegram_id}`;
           bitrixFields.fields['IM'] = [
             {
-              'VALUE': this.telegramInput.value,
+              'VALUE': FormData.telegram_id,
               'VALUE_TYPE': 'TELEGRAM'
             }
           ]
@@ -301,8 +416,10 @@ document.addEventListener("DOMContentLoaded", function () {
 
     openModal(e) {
       e.preventDefault();
+      if (this.callback && this.wrapper.style.display === 'flex') return;
       this.wrapper.style.display = 'flex';
       document.body.classList.add('modal-opened');
+      if (this.callback) this.loadCallback();
 
       // One listener for the whole lifetime, not a new one per opening.
       // .bind() returns a new function each time, so there was nothing to
@@ -327,6 +444,10 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     hideModal() {
+      if (this.callback) {
+        this.callbackRequest.abort();
+        this.callback.replaceChildren();
+      }
       this.wrapper.style.display = 'none';
       this.intro.style.display = 'block';
       this.success.style.display = 'none';
