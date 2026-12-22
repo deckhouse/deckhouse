@@ -1,21 +1,208 @@
 diff --git a/daemon/cmd/ipam.go b/daemon/cmd/ipam.go
-index 48a4d48c00..23642426d6 100644
+index 48a4d48c00..3e148f89d1 100644
 --- a/daemon/cmd/ipam.go
 +++ b/daemon/cmd/ipam.go
-@@ -585,7 +585,7 @@ func (d *Daemon) startIPAM() {
+@@ -585,6 +585,9 @@ func (d *Daemon) startIPAM() {
  	bootstrapStats.ipam.Start()
  	log.Info("Initializing node addressing")
  	// Set up ipam conf after init() because we might be running d.conf.KVStoreIPv4Registration
--	d.ipam.ConfigureAllocator()
-+	d.ipam.ConfigureAllocator(d.k8sWatcher)
++	if d.k8sWatcher != nil {
++		d.ipam.GetCachedPod = d.k8sWatcher.GetCachedPod
++	}
+ 	d.ipam.ConfigureAllocator()
  	bootstrapStats.ipam.End(true)
  }
+diff --git a/daemon/cmd/request_ip_test.go b/daemon/cmd/request_ip_test.go
+new file mode 100644
+index 0000000000..5de7854654
+--- /dev/null
++++ b/daemon/cmd/request_ip_test.go
+@@ -0,0 +1,62 @@
++// SPDX-License-Identifier: Apache-2.0
++package cmd
++
++import (
++	"net"
++	"net/netip"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	fake "github.com/cilium/cilium/pkg/datapath/fake/types"
++	"github.com/cilium/cilium/pkg/endpoint"
++	"github.com/cilium/cilium/pkg/ipam"
++	ipamOption "github.com/cilium/cilium/pkg/ipam/option"
++	"github.com/cilium/cilium/pkg/ipam/service/ipallocator"
++	v1 "github.com/cilium/cilium/pkg/k8s/slim/k8s/api/core/v1"
++	"github.com/cilium/cilium/pkg/node"
++	"github.com/cilium/cilium/pkg/option"
++)
++
++func TestRequestIPRestore(t *testing.T) {
++	old := option.Config
++	defer func() { option.Config = old }()
++	option.Config = &option.DaemonConfig{
++		IPAM: ipamOption.IPAMKubernetes, IPAMDefaultIPPool: "default", EnableIPv4: true,
++		EnableHealthChecking: true, EnableEndpointHealthChecking: true, EnableEnvoyConfig: true,
++	}
++	node.SetTestLocalNodeStore()
++	defer node.UnsetTestLocalNodeStore()
++	a := fake.NewIPv4OnlyNodeAddressing()
++	d := &Daemon{ipam: ipam.NewIPAM(a, option.Config, nil, nil, nil, nil, nil, nil, nil, nil)}
++	d.ipam.ConfigureAllocator()
++	stale := net.ParseIP("10.2.0.5")
++	router, err := d.allocateDatapathIPs(a.IPv4(), stale, stale)
++	require.NoError(t, err)
++	node.SetEndpointHealthIPv4(stale)
++	node.SetIngressIPv4(stale)
++	require.NoError(t, d.allocateHealthIPs())
++	require.NoError(t, d.allocateIngressIPs())
++	alloc, _, _ := d.ipam.Dump()
++	for owner, addr := range map[string]net.IP{"router": router, "health": node.GetEndpointHealthIPv4(), "ingress": node.GetIngressIPv4()} {
++		require.True(t, a.IPv4().AllocationCIDR().Contains(addr), owner)
++		require.Equal(t, owner, alloc[addr.String()])
++	}
++	require.NotContains(t, alloc, stale.String())
++
++	ep := &endpoint.Endpoint{K8sNamespace: "ns", K8sPodName: "target", IPv4: netip.MustParseAddr(stale.String())}
++	pod := &v1.Pod{}
++	d.ipam.GetCachedPod = func(ns, name string) (*v1.Pod, error) {
++		require.Equal(t, "ns/target", ns+"/"+name)
++		return pod, nil
++	}
++	var outside *ipallocator.ErrNotInRange
++	require.ErrorAs(t, d.allocateIPsLocked(ep), &outside)
++	pod.Annotations = map[string]string{"cni.cilium.io/ipAddress": "10.2.0.6"}
++	require.ErrorAs(t, d.allocateIPsLocked(ep), &outside)
++	pod.Annotations["cni.cilium.io/ipAddress"] = stale.String()
++	require.NoError(t, d.allocateIPsLocked(ep))
++	require.ErrorIs(t, d.allocateIPsLocked(ep), ipallocator.ErrAllocated)
++	require.NoError(t, d.ipam.ReleaseIP(stale, ipam.PoolDefault()))
++	require.NoError(t, d.allocateIPsLocked(ep))
++}
+diff --git a/daemon/cmd/state.go b/daemon/cmd/state.go
+index c31d694a6f..0b5cc73d19 100644
+--- a/daemon/cmd/state.go
++++ b/daemon/cmd/state.go
+@@ -404,7 +404,7 @@ func (d *Daemon) regenerateRestoredEndpoints(state *endpointRestoreState, endpoi
+ func (d *Daemon) allocateIPsLocked(ep *endpoint.Endpoint) (err error) {
+ 	if option.Config.EnableIPv6 && ep.IPv6.IsValid() {
+ 		ipv6Pool := ipam.PoolOrDefault(ep.IPv6IPAMPool)
+-		_, err = d.ipam.AllocateIPWithoutSyncUpstream(ep.IPv6.AsSlice(), ep.HumanString()+" [restored]", ipv6Pool)
++		_, err = d.ipam.RestoreEndpointIP(ep.IPv6.AsSlice(), ep.HumanString()+" [restored]", ipv6Pool, ep.GetK8sNamespaceAndPodName())
+ 		if err != nil {
+ 			return fmt.Errorf("unable to reallocate %s IPv6 address: %w", ep.IPv6, err)
+ 		}
+@@ -418,7 +418,7 @@ func (d *Daemon) allocateIPsLocked(ep *endpoint.Endpoint) (err error) {
  
+ 	if option.Config.EnableIPv4 && ep.IPv4.IsValid() {
+ 		ipv4Pool := ipam.PoolOrDefault(ep.IPv4IPAMPool)
+-		_, err = d.ipam.AllocateIPWithoutSyncUpstream(ep.IPv4.AsSlice(), ep.HumanString()+" [restored]", ipv4Pool)
++		_, err = d.ipam.RestoreEndpointIP(ep.IPv4.AsSlice(), ep.HumanString()+" [restored]", ipv4Pool, ep.GetK8sNamespaceAndPodName())
+ 		switch {
+ 		// We only check for BypassIPAllocUponRestore for IPv4 because we
+ 		// assume that this flag is only turned on for IPv4-only IPAM modes
+diff --git a/pkg/ipam/allocator.go b/pkg/ipam/allocator.go
+index ddfefd9c54..f937104a7b 100644
+--- a/pkg/ipam/allocator.go
++++ b/pkg/ipam/allocator.go
+@@ -12,6 +12,7 @@ import (
+ 	"github.com/google/uuid"
+ 	"github.com/sirupsen/logrus"
+ 
++	"github.com/cilium/cilium/pkg/ipam/service/ipallocator"
+ 	"github.com/cilium/cilium/pkg/metrics"
+ 	"github.com/cilium/cilium/pkg/time"
+ )
+@@ -64,7 +65,17 @@ func (ipam *IPAM) AllocateIPString(ipAddr, owner string, pool Pool) error {
+ func (ipam *IPAM) allocateIP(ip net.IP, owner string, pool Pool, needSyncUpstream bool) (result *AllocationResult, err error) {
+ 	ipam.allocatorMutex.Lock()
+ 	defer ipam.allocatorMutex.Unlock()
++	return ipam.allocateIPLocked(ip, owner, pool, needSyncUpstream, "")
++}
++
++// RestoreEndpointIP permits a non-local IP only for a matching fixed pod request.
++func (ipam *IPAM) RestoreEndpointIP(ip net.IP, owner string, pool Pool, podName string) (*AllocationResult, error) {
++	ipam.allocatorMutex.Lock()
++	defer ipam.allocatorMutex.Unlock()
++	return ipam.allocateIPLocked(ip, owner, pool, false, podName)
++}
+ 
++func (ipam *IPAM) allocateIPLocked(ip net.IP, owner string, pool Pool, needSyncUpstream bool, restorePod string) (result *AllocationResult, err error) {
+ 	if pool == "" {
+ 		return nil, fmt.Errorf("unable to restore IP %s for %q: pool name must be provided", ip, owner)
+ 	}
+@@ -74,6 +85,22 @@ func (ipam *IPAM) allocateIP(ip net.IP, owner string, pool Pool, needSyncUpstrea
+ 		return
+ 	}
+ 
++	if restorePod != "" {
++		allocator := ipam.IPv4Allocator
++		if ip.To4() == nil {
++			allocator = ipam.IPv6Allocator
++		}
++		if h, ok := allocator.(*hostScopeAllocator); ok && !h.allocCIDR.Contains(ip) {
++			requested, err := ipam.requestedIP(restorePod)
++			if err != nil {
++				return nil, err
++			}
++			if ip.Equal(requested) {
++				return ipam.reserveExternalLocked(h, ip, owner, pool)
++			}
++		}
++	}
++
+ 	family := IPv4
+ 	if ip.To4() != nil {
+ 		if ipam.IPv4Allocator == nil {
+@@ -127,6 +154,19 @@ func (ipam *IPAM) allocateIP(ip net.IP, owner string, pool Pool, needSyncUpstrea
+ 	return
+ }
+ 
++func (ipam *IPAM) reserveExternalLocked(h *hostScopeAllocator, ip net.IP, owner string, pool Pool) (*AllocationResult, error) {
++	if pool != PoolDefault() {
++		return nil, fmt.Errorf("invalid host-scope pool %q", pool)
++	}
++	if _, exists := h.external[ip.String()]; exists {
++		return nil, ipallocator.ErrAllocated
++	}
++	h.external[ip.String()] = struct{}{}
++	ipam.registerIPOwner(ip, owner, pool)
++	metrics.IPAMEvent.WithLabelValues(metricAllocate, string(DeriveFamily(ip))).Inc()
++	return &AllocationResult{IP: ip, IPPoolName: pool}, nil
++}
++
+ func (ipam *IPAM) allocateNextFamily(family Family, owner string, pool Pool, needSyncUpstream bool) (result *AllocationResult, err error) {
+ 	var allocator Allocator
+ 	switch family {
+@@ -154,6 +194,22 @@ func (ipam *IPAM) allocateNextFamily(family Family, owner string, pool Pool, nee
+ 		}
+ 	}
+ 
++	if h, ok := allocator.(*hostScopeAllocator); ok && needSyncUpstream {
++		requested, err := ipam.requestedIP(owner)
++		if err != nil {
++			return nil, err
++		}
++		if requested != nil && DeriveFamily(requested) == family {
++			if h.allocCIDR.Contains(requested) {
++				return ipam.allocateIPLocked(requested, owner, PoolDefault(), true, "")
++			}
++			if ownedBy, excluded := ipam.isIPExcluded(requested, PoolDefault()); excluded {
++				return nil, fmt.Errorf("IP %s is excluded, owned by %s", requested, ownedBy)
++			}
++			return ipam.reserveExternalLocked(h, requested, owner, PoolDefault())
++		}
++	}
++
+ 	for {
+ 		if needSyncUpstream {
+ 			result, err = allocator.AllocateNext(owner, pool)
 diff --git a/pkg/ipam/hostscope.go b/pkg/ipam/hostscope.go
-index cf8db5e2af..0beae10488 100644
+index cf8db5e2af..537256dcb4 100644
 --- a/pkg/ipam/hostscope.go
 +++ b/pkg/ipam/hostscope.go
-@@ -4,23 +4,36 @@
+@@ -4,9 +4,11 @@
  package ipam
  
  import (
@@ -24,167 +211,169 @@ index cf8db5e2af..0beae10488 100644
  	"math/big"
  	"net"
 +	"strings"
-+
-+	"github.com/cilium/cilium/pkg/k8s/watchers"
  
  	"github.com/cilium/cilium/pkg/ip"
  	"github.com/cilium/cilium/pkg/ipam/service/ipallocator"
- )
- 
-+type networkSpec struct {
-+	Type      string `json:"type"`
-+	IPAddress string `json:"ipAddress"`
-+}
-+
+@@ -15,12 +17,15 @@ import (
  type hostScopeAllocator struct {
  	allocCIDR *net.IPNet
  	allocator *ipallocator.Range
-+
-+	k8swatcher *watchers.K8sWatcher
++	// Fixed pod addresses outside the local bitmap, guarded by IPAM.allocatorMutex.
++	external map[string]struct{}
  }
  
--func newHostScopeAllocator(n *net.IPNet) Allocator {
-+func newHostScopeAllocator(n *net.IPNet, k8sEventReg K8sEventRegister) Allocator {
+ func newHostScopeAllocator(n *net.IPNet) Allocator {
  	return &hostScopeAllocator{
  		allocCIDR: n,
  		allocator: ipallocator.NewCIDRRange(n),
-+
-+		k8swatcher: k8sEventReg.(*watchers.K8sWatcher),
++		external:  make(map[string]struct{}),
  	}
  }
  
-@@ -46,12 +59,54 @@ func (h *hostScopeAllocator) Release(ip net.IP, pool Pool) error {
+@@ -41,6 +46,7 @@ func (h *hostScopeAllocator) AllocateWithoutSyncUpstream(ip net.IP, owner string
  }
  
- func (h *hostScopeAllocator) AllocateNext(owner string, pool Pool) (*AllocationResult, error) {
--	ip, err := h.allocator.AllocateNext()
-+	var result AllocationResult
-+	var err error
-+	if h.k8swatcher != nil {
-+		names := strings.Split(owner, "/")
-+		pod, err := h.k8swatcher.GetCachedPod(names[0], names[1])
-+		if err != nil {
-+			return nil, fmt.Errorf("get pod %s info failed %v. ", owner, err)
+ func (h *hostScopeAllocator) Release(ip net.IP, pool Pool) error {
++	delete(h.external, ip.String())
+ 	h.allocator.Release(ip)
+ 	return nil
+ }
+@@ -85,6 +91,9 @@ func (h *hostScopeAllocator) Dump() (map[Pool]map[string]string, string) {
+ 
+ 	maxIPs := ip.CountIPsInCIDR(h.allocCIDR)
+ 	status := fmt.Sprintf("%d/%s allocated from %s", len(alloc), maxIPs.String(), h.allocCIDR.String())
++	for addr := range h.external {
++		alloc[addr] = ""
++	}
+ 
+ 	return map[Pool]map[string]string{PoolDefault(): alloc}, status
+ }
+@@ -95,3 +104,39 @@ func (h *hostScopeAllocator) Capacity() uint64 {
+ 
+ // RestoreFinished marks the status of restoration as done
+ func (h *hostScopeAllocator) RestoreFinished() {}
++
++func (ipam *IPAM) requestedIP(podName string) (net.IP, error) {
++	ns, name, ok := strings.Cut(podName, "/")
++	if ipam.GetCachedPod == nil || !ok || ns == "" || name == "" {
++		return nil, nil
++	}
++	pod, err := ipam.GetCachedPod(ns, name)
++	if err != nil {
++		return nil, fmt.Errorf("get pod %s: %w", podName, err)
++	}
++	addr := pod.Annotations["cni.cilium.io/ipAddress"]
++	const networksSpec = "network.deckhouse.io/networks-spec"
++	if spec := pod.Annotations[networksSpec]; spec != "" {
++		var networks []struct {
++			Type      string `json:"type"`
++			IPAddress string `json:"ipAddress"`
 +		}
-+		if pod.Annotations != nil {
-+			if spec := pod.Annotations[networksSpecAnnotation]; spec != "" {
-+				var networks []networkSpec
-+				if err := json.Unmarshal([]byte(spec), &networks); err != nil {
-+					return nil, fmt.Errorf("invalid %s annotation: %w", networksSpecAnnotation, err)
-+				}
-+				for _, n := range networks {
-+					if n.Type == clusterNetworkPrimaryCNIType && n.IPAddress != "" {
-+						result.IP = net.ParseIP(n.IPAddress)
-+						if result.IP == nil {
-+							return nil, fmt.Errorf("customer invalid ip: %s. ", n.IPAddress)
-+						}
-+						break
-+					}
-+				}
-+			}
-+
-+			if result.IP == nil && pod.Annotations[ipAddressAnnotation] != "" {
-+				result.IP = net.ParseIP(pod.Annotations[ipAddressAnnotation])
-+				if result.IP == nil {
-+					return nil, fmt.Errorf("customer invalid ip: %s. ", pod.Annotations[ipAddressAnnotation])
-+				}
-+			}
-+
-+			if result.IP != nil {
-+				err = h.allocator.Allocate(result.IP)
-+				if err != nil {
-+					return nil, fmt.Errorf("customer ip is not avaliable %s: %w", result.IP.String(), err)
-+				}
-+				return &result, nil
++		if err := json.Unmarshal([]byte(spec), &networks); err != nil {
++			return nil, fmt.Errorf("invalid %s annotation: %w", networksSpec, err)
++		}
++		for _, n := range networks {
++			if n.Type == "Main" && n.IPAddress != "" {
++				addr = n.IPAddress
++				break
 +			}
 +		}
 +	}
++	if addr == "" {
++		return nil, nil
++	}
++	requested := net.ParseIP(addr)
++	if requested == nil {
++		return nil, fmt.Errorf("invalid requested IP %q", addr)
++	}
++	return requested, nil
++}
+diff --git a/pkg/ipam/request_ip_test.go b/pkg/ipam/request_ip_test.go
+new file mode 100644
+index 0000000000..c964a9c7fb
+--- /dev/null
++++ b/pkg/ipam/request_ip_test.go
+@@ -0,0 +1,62 @@
++// SPDX-License-Identifier: Apache-2.0
++package ipam
 +
-+	result.IP, err = h.allocator.AllocateNext()
- 	if err != nil {
- 		return nil, err
- 	}
- 
--	return &AllocationResult{IP: ip}, nil
-+	return &result, nil
- }
- 
- func (h *hostScopeAllocator) AllocateNextWithoutSyncUpstream(owner string, pool Pool) (*AllocationResult, error) {
-diff --git a/pkg/ipam/ipam.go b/pkg/ipam/ipam.go
-index d8f88e6468..d3e514ced6 100644
---- a/pkg/ipam/ipam.go
-+++ b/pkg/ipam/ipam.go
-@@ -13,6 +13,7 @@ import (
- 	"github.com/cilium/cilium/pkg/datapath/types"
- 	ipamOption "github.com/cilium/cilium/pkg/ipam/option"
- 	"github.com/cilium/cilium/pkg/k8s/client"
-+	"github.com/cilium/cilium/pkg/k8s/watchers"
- 	"github.com/cilium/cilium/pkg/logging"
- 	"github.com/cilium/cilium/pkg/logging/logfields"
- 	"github.com/cilium/cilium/pkg/node"
-@@ -101,7 +102,7 @@ func NewIPAM(
- // ConfigureAllocator initializes the IPAM allocator according to the configuration.
- // As a precondition, the NodeAddressing must be fully initialized - therefore the method
- // must be called after Daemon.WaitForNodeInformation.
--func (ipam *IPAM) ConfigureAllocator() {
-+func (ipam *IPAM) ConfigureAllocator(k8swatcher *watchers.K8sWatcher) {
- 	switch ipam.config.IPAMMode() {
- 	case ipamOption.IPAMKubernetes, ipamOption.IPAMClusterPool:
- 		log.WithFields(logrus.Fields{
-@@ -110,11 +111,11 @@ func (ipam *IPAM) ConfigureAllocator() {
- 		}).Infof("Initializing %s IPAM", ipam.config.IPAMMode())
- 
- 		if ipam.config.IPv6Enabled() {
--			ipam.IPv6Allocator = newHostScopeAllocator(ipam.nodeAddressing.IPv6().AllocationCIDR().IPNet)
-+			ipam.IPv6Allocator = newHostScopeAllocator(ipam.nodeAddressing.IPv6().AllocationCIDR().IPNet, k8swatcher)
- 		}
- 
- 		if ipam.config.IPv4Enabled() {
--			ipam.IPv4Allocator = newHostScopeAllocator(ipam.nodeAddressing.IPv4().AllocationCIDR().IPNet)
-+			ipam.IPv4Allocator = newHostScopeAllocator(ipam.nodeAddressing.IPv4().AllocationCIDR().IPNet, k8swatcher)
- 		}
- 	case ipamOption.IPAMMultiPool:
- 		log.Info("Initializing MultiPool IPAM")
-diff --git a/pkg/ipam/service/ipallocator/allocator.go b/pkg/ipam/service/ipallocator/allocator.go
-index 063e9b5875..d62ec0841b 100644
---- a/pkg/ipam/service/ipallocator/allocator.go
-+++ b/pkg/ipam/service/ipallocator/allocator.go
-@@ -107,18 +107,11 @@ func (r *Range) CIDR() net.IPNet {
- // or has already been reserved.  ErrFull will be returned if there
- // are no addresses left.
- func (r *Range) Allocate(ip net.IP) error {
--	ok, offset := r.contains(ip)
--	if !ok {
--		return &ErrNotInRange{r.net.String()}
--	}
--
--	allocated, err := r.alloc.Allocate(offset)
-+	_, offset := r.contains(ip)
-+	_, err := r.alloc.Allocate(offset)
- 	if err != nil {
- 		return err
- 	}
--	if !allocated {
--		return ErrAllocated
--	}
- 	return nil
- }
- 
-diff --git a/pkg/ipam/types.go b/pkg/ipam/types.go
-index 6abe6fee6e..fce7b2fb4c 100644
---- a/pkg/ipam/types.go
-+++ b/pkg/ipam/types.go
-@@ -17,6 +17,13 @@ import (
- 	"github.com/cilium/cilium/pkg/option"
- )
- 
-+const (
-+	ipAddressAnnotation    = "cni.cilium.io/ipAddress"
-+	networksSpecAnnotation = "network.deckhouse.io/networks-spec"
++import (
++	"net"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	fake "github.com/cilium/cilium/pkg/datapath/fake/types"
++	"github.com/cilium/cilium/pkg/ipam/service/ipallocator"
++	v1 "github.com/cilium/cilium/pkg/k8s/slim/k8s/api/core/v1"
 +)
 +
-+const clusterNetworkPrimaryCNIType = "Main"
++func TestRequestIPReservations(t *testing.T) {
++	m := NewIPAM(fake.NewNodeAddressing(), testConfiguration, nil, nil, nil, nil, nil, nil, nil, nil)
++	m.ConfigureAllocator()
++	pool := PoolDefault()
++	pod := &v1.Pod{}
++	m.GetCachedPod = func(_, _ string) (*v1.Pod, error) { return pod, nil }
++	h := m.IPv4Allocator.(*hostScopeAllocator)
++	first := net.ParseIP("1.1.1.1")
++	out := net.ParseIP("10.2.0.5")
++	var outside *ipallocator.ErrNotInRange
++	for _, owner := range []string{"router", "health", "ingress", "ns/vm [restored]"} {
++		_, err := m.AllocateIPWithoutSyncUpstream(out, owner, pool)
++		require.ErrorAs(t, err, &outside)
++	}
++	require.Empty(t, m.owner)
++	require.Empty(t, h.external)
++	require.Zero(t, h.allocator.Used())
++	const legacy = "cni.cilium.io/ipAddress"
++	const spec = "network.deckhouse.io/networks-spec"
++	pod.Annotations = map[string]string{legacy: first.String(), spec: `[{"type":"Main","ipAddress":"10.2.0.5"}]`}
++	res, err := m.AllocateNextFamily(IPv4, "ns/source", pool)
++	require.NoError(t, err)
++	require.True(t, out.Equal(res.IP))
++	pod.Annotations = map[string]string{legacy: out.String()}
++	_, err = m.AllocateNextFamily(IPv4, "ns/other", pool)
++	require.ErrorIs(t, err, ipallocator.ErrAllocated)
++	alloc, _, _ := m.Dump()
++	require.Equal(t, map[string]string{out.String(): "ns/source"}, alloc)
++	require.Zero(t, h.allocator.Used())
++	require.NoError(t, m.ReleaseIP(out, pool))
++	require.Empty(t, m.owner)
++	require.Empty(t, h.external)
++	res, err = m.AllocateNextFamily(IPv4, "ns/other", pool)
++	require.NoError(t, err)
++	require.True(t, out.Equal(res.IP))
++	require.NoError(t, m.ReleaseIP(out, pool))
++	m.ExcludeIP(out, "node-ip", pool)
++	_, err = m.AllocateNextFamily(IPv4, "ns/other", pool)
++	require.Error(t, err)
++	require.Empty(t, m.owner)
++	require.Empty(t, h.external)
++	require.NoError(t, m.AllocateIP(first, "router", pool))
++	pod.Annotations[legacy] = first.String()
++	_, err = m.AllocateNextFamily(IPv4, "ns/other", pool)
++	require.ErrorIs(t, err, ipallocator.ErrAllocated)
++	require.Equal(t, "router", m.getIPOwner(first.String(), pool))
++	require.Equal(t, 1, h.allocator.Used())
++}
+diff --git a/pkg/ipam/types.go b/pkg/ipam/types.go
+index 6abe6fee6e..1f3ce21ca8 100644
+--- a/pkg/ipam/types.go
++++ b/pkg/ipam/types.go
+@@ -12,6 +12,7 @@ import (
+ 	"github.com/cilium/cilium/pkg/datapath/linux/sysctl"
+ 	"github.com/cilium/cilium/pkg/datapath/types"
+ 	"github.com/cilium/cilium/pkg/k8s/client"
++	slim_corev1 "github.com/cilium/cilium/pkg/k8s/slim/k8s/api/core/v1"
+ 	"github.com/cilium/cilium/pkg/lock"
+ 	"github.com/cilium/cilium/pkg/node"
+ 	"github.com/cilium/cilium/pkg/option"
+@@ -86,6 +87,8 @@ type Allocator interface {
+ 
+ // IPAM is the configuration used for a particular IPAM type.
+ type IPAM struct {
++	GetCachedPod func(namespace, name string) (*slim_corev1.Pod, error)
 +
- // AllocationResult is the result of an allocation
- type AllocationResult struct {
- 	// IP is the allocated IP
+ 	nodeAddressing types.NodeAddressing
+ 	config         *option.DaemonConfig
+ 
