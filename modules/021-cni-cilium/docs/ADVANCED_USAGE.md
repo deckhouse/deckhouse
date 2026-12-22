@@ -128,16 +128,16 @@ To give the ID or pod subnet of a retired cluster to another cluster, remove `ne
 ### Checking Main address compatibility
 
 Upgrade one cluster at a time. After each upgrade, check `d8 k get clusternetworkpeers -o yaml`
-and pod connectivity in both directions. ClusterMesh works without SDN. If `SDNModuleRequired`
+and pod connectivity between clusters in both directions. ClusterMesh works without SDN. If `SDNModuleRequired`
 appears with virtualization enabled, enable a compatible `sdn` module. Before moving a VM,
 check that `PeerAddressLeasesReadable` and `MainNetworkPoolCompatible` are `True` on both sides.
 If lease reads fail, check the `network` capability and access through `peering-gateway`.
 
 `CniCiliumMainNetworkPoolCIDROverlap` indicates overlapping networks. Compare the full
 `spec.pools[].network` CIDRs with the neighbour's Main pools and pod subnets, not just
-the allocation ranges. Correct the overlap before retrying. An existing mesh stays up,
+the allocation ranges. Resolve the overlap before retrying the connection between clusters. An existing mesh stays up,
 but transfers to that neighbour are blocked. `PeerAddressConflict` prevents a new connection:
-identify both holders of the IP and resolve the duplicate allocation before reconnecting.
+identify both holders of the IP address and resolve the duplicate allocation before reconnecting.
 
 ### Disabling NetworkPeering
 
