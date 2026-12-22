@@ -124,14 +124,10 @@ func parsePackageSchema(raw []byte) (*PackageSchema, error) {
 		return nil, nil
 	}
 
-	var wrapper struct {
-		Version string `json:"x-config-version"`
-		openapi.OpenAPIV3Schema
-	}
-
-	if err := yaml.Unmarshal(raw, &wrapper); err != nil {
+	var schema openapi.OpenAPIV3Schema
+	if err := yaml.Unmarshal(raw, &schema); err != nil {
 		return nil, fmt.Errorf("unmarshal schema: %w", err)
 	}
 
-	return &PackageSchema{OpenAPIV3Schema: &wrapper.OpenAPIV3Schema}, nil
+	return &PackageSchema{OpenAPIV3Schema: &schema}, nil
 }

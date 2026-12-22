@@ -201,3 +201,59 @@ func metadataTar(t *testing.T, files map[string]string) *bytes.Buffer {
 
 	return &img
 }
+
+func TestParseVersionMetadataSchemaExtensions(t *testing.T) {
+	img := metadataTar(t, map[string]string{
+		"openapi/settings.yaml": `
+x-config-version: v1
+type: object
+x-deckhouse-custom: [false, null, 2]
+x-kubernetes-unknown: true
+properties:
+  replicas:
+    type: integer
+    x-deckhouse-ui-order: 0
+    x-deckhouse-ui-slider: {min: 1, max: 10}
+    unknown: ignored
+`,
+		"openapi/values.yaml": `
+type: array
+items:
+  type: string
+  x-deckhouse-custom: example
+`,
+	})
+	meta, err := (&reconciler{}).parseVersionMetadataByImage(t.Context(), img)
+	require.NoError(t, err)
+
+	raw, err := json.Marshal(meta.schemas)
+	require.NoError(t, err)
+	require.JSONEq(t, `{
+		"settingsSchema": {"openAPIV3Schema": {
+			"type": "object",
+			"x-deckhouse-custom": [false, null, 2],
+			"properties": {"replicas": {
+				"type": "integer",
+				"x-deckhouse-ui-order": 0,
+				"x-deckhouse-ui-slider": {"min": 1, "max": 10}
+			}}
+		}},
+		"valuesSchema": {"openAPIV3Schema": {
+			"type": "array",
+			"items": {"type": "string", "x-deckhouse-custom": "example"}
+		}}
+	}`, string(raw))
+
+	var restored v1alpha1.PackageVersionStatusSchemas
+	require.NoError(t, json.Unmarshal(raw, &restored))
+	replicas := restored.SettingsSchema.OpenAPIV3Schema.Properties["replicas"]
+	require.NotNil(t, replicas.XUIOrder)
+	require.NotContains(t, replicas.Extensions, "x-deckhouse-ui-order")
+	require.Contains(t, replicas.Extensions, "x-deckhouse-ui-slider")
+
+	copied := restored.DeepCopy()
+	copied.SettingsSchema.OpenAPIV3Schema.Extensions["x-deckhouse-custom"][0] = ' '
+	again, err := json.Marshal(restored)
+	require.NoError(t, err)
+	require.JSONEq(t, string(raw), string(again))
+}

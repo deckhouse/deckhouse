@@ -15,6 +15,7 @@
 package openapi
 
 import (
+	"encoding/json"
 	"slices"
 
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -26,7 +27,7 @@ type SchemaURL string
 
 // OpenAPIV3Schema is a JSON-Schema following Specification Draft 4 (http://json-schema.org/).
 // It is a forked subset of apiextensionsv1.JSONSchemaProps that drops all x-kubernetes-*
-// extensions and adds Deckhouse-specific x-deckhouse-* extensions as typed fields.
+// extensions and preserves x-deckhouse-* extensions, with typed fields for known ones.
 type OpenAPIV3Schema struct {
 	ID          string        `json:"id,omitempty"`
 	Schema      SchemaURL     `json:"$schema,omitempty"`
@@ -163,6 +164,9 @@ type OpenAPIV3Schema struct {
 	// +optional
 	// +listType=atomic
 	XEnumSwitchSettings []EnumSwitchSetting `json:"x-deckhouse-enum-switch-settings,omitempty"`
+
+	// Extensions holds unrecognized x-deckhouse-* fields at this schema node.
+	Extensions map[string]json.RawMessage `json:"-"`
 }
 
 // OpenAPIV3SchemaOrArray represents a value that can either be an OpenAPIV3Schema

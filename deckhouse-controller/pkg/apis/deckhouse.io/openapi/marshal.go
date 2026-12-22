@@ -17,10 +17,74 @@ package openapi
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
+	"strings"
 )
 
 var jsTrue = []byte("true")
 var jsFalse = []byte("false")
+
+// schemaFields uses the default JSON codec for this node. Child schemas
+// still use OpenAPIV3Schema's methods and retain their own extensions.
+type schemaFields OpenAPIV3Schema
+
+const extensionPrefix = "x-deckhouse-"
+
+var typedExtensions = func() map[string]bool {
+	names := make(map[string]bool)
+	t := reflect.TypeFor[OpenAPIV3Schema]()
+	for i := 0; i < t.NumField(); i++ {
+		name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ",")
+		if strings.HasPrefix(name, extensionPrefix) {
+			names[name] = true
+		}
+	}
+	return names
+}()
+
+func isExtraExtension(name string) bool {
+	return strings.HasPrefix(name, extensionPrefix) && !typedExtensions[name]
+}
+
+func (s *OpenAPIV3Schema) UnmarshalJSON(data []byte) error {
+	var schema schemaFields
+	if err := json.Unmarshal(data, &schema); err != nil {
+		return err
+	}
+
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	for name, value := range fields {
+		if isExtraExtension(name) {
+			if schema.Extensions == nil {
+				schema.Extensions = make(map[string]json.RawMessage)
+			}
+			schema.Extensions[name] = value
+		}
+	}
+	*s = OpenAPIV3Schema(schema)
+	return nil
+}
+
+func (s OpenAPIV3Schema) MarshalJSON() ([]byte, error) {
+	data, err := json.Marshal(schemaFields(s))
+	if err != nil || len(s.Extensions) == 0 {
+		return data, err
+	}
+
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return nil, err
+	}
+	for name, value := range s.Extensions {
+		if isExtraExtension(name) {
+			fields[name] = value
+		}
+	}
+	return json.Marshal(fields)
+}
 
 func (s OpenAPIV3SchemaOrBool) MarshalJSON() ([]byte, error) {
 	if s.Schema != nil {

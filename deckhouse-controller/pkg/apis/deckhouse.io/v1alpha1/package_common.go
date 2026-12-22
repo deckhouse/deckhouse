@@ -158,12 +158,8 @@ func (c *PackageReleaseChannels) RemoveChannels(repoName string) bool {
 	return true
 }
 
-// PackageSchema is an OpenAPI v3 schema wrapper that preserves all custom x-*
-// extensions (e.g. x-deckhouse-grantable-resource) as typed fields on the
-// embedded OpenAPIV3Schema. The serialised JSON shape is
-// {"openAPIV3Schema": <schema-object>}, identical to
-// apiextensionsv1.CustomResourceValidation but with all Deckhouse extensions
-// retained.
+// PackageSchema wraps an OpenAPI v3 schema in the same JSON shape as
+// apiextensionsv1.CustomResourceValidation and retains all x-deckhouse-* fields.
 type PackageSchema struct {
 	// +optional
 	OpenAPIV3Schema *openapi.OpenAPIV3Schema `json:"openAPIV3Schema,omitempty"`
