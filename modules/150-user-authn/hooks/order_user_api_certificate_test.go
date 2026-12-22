@@ -73,7 +73,8 @@ var _ = Describe("User Authn hooks :: order user-api certificate ::", func() {
 
 			BeforeEach(func() {
 				crt = f.ValuesGet("userAuthn.internal.userAPITLS.crt").String()
-				f.BindingContexts.Set(f.KubeStateSet(userAPITLSSecret(
+				f.BindingContexts.Set(f.KubeStateSet(userAuthnTLSSecret(
+					"user-api-tls",
 					f.ValuesGet("userAuthn.internal.userAPITLS.ca").String(),
 					crt,
 					f.ValuesGet("userAuthn.internal.userAPITLS.key").String(),
@@ -91,12 +92,12 @@ var _ = Describe("User Authn hooks :: order user-api certificate ::", func() {
 	})
 })
 
-func userAPITLSSecret(ca, crt, key string) string {
+func userAuthnTLSSecret(name, ca, crt, key string) string {
 	return fmt.Sprintf(`
 apiVersion: v1
 kind: Secret
 metadata:
-  name: user-api-tls
+  name: %s
   namespace: d8-user-authn
 type: kubernetes.io/tls
 data:
@@ -104,6 +105,7 @@ data:
   tls.crt: %s
   tls.key: %s
 `,
+		name,
 		base64.StdEncoding.EncodeToString([]byte(ca)),
 		base64.StdEncoding.EncodeToString([]byte(crt)),
 		base64.StdEncoding.EncodeToString([]byte(key)),

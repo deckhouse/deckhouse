@@ -25,11 +25,15 @@ Webhook mechanism requires a pair of certificates. This hook generates them and 
 
 import (
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/pem"
+	"fmt"
 
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
 
+	"github.com/deckhouse/deckhouse/go_lib/certificate"
+	"github.com/deckhouse/deckhouse/pkg/log"
 	. "github.com/deckhouse/deckhouse/testing/hooks"
 )
 
@@ -38,34 +42,41 @@ const (
 	initConfigValuesString = `{}`
 )
 
-const (
-	stateSecretCreated = `
-apiVersion: v1
-kind: Secret
-metadata:
-  name: user-authz-webhook
-  namespace: d8-user-authz
-data:
-  ca.crt: YQo= # a
-  tls.crt: Ygo= # b
-  tls.key: Ywo= # c
-`
-
-	stateSecretChanged = `
-apiVersion: v1
-kind: Secret
-metadata:
-  name: user-authz-webhook
-  namespace: d8-user-authz
-data:
-  ca.crt: eAo= # x
-  tls.crt: eQo= # y
-  tls.key: ego= # z
-`
-)
-
 var _ = Describe("User Authz hooks :: gen webhook certs ::", func() {
 	f := HookExecutionConfigInit(initValuesString, initConfigValuesString)
+
+	var expected certificate.Certificate
+	loadNewSecret := func() {
+		ca, err := certificate.GenerateCA(log.NewNop(), "127.0.0.1")
+		Expect(err).NotTo(HaveOccurred())
+		expected, err = certificate.GenerateSelfSignedCert(log.NewNop(), "127.0.0.1", ca, certificate.WithSANs("127.0.0.1"))
+		Expect(err).NotTo(HaveOccurred())
+		secret := fmt.Sprintf(`
+apiVersion: v1
+kind: Secret
+metadata:
+  name: user-authz-webhook
+  namespace: d8-user-authz
+type: kubernetes.io/tls
+data:
+  ca.crt: %s
+  tls.crt: %s
+  tls.key: %s
+`,
+			base64.StdEncoding.EncodeToString([]byte(expected.CA)),
+			base64.StdEncoding.EncodeToString([]byte(expected.Cert)),
+			base64.StdEncoding.EncodeToString([]byte(expected.Key)),
+		)
+		f.BindingContexts.Set(f.KubeStateSet(secret))
+		f.RunHook()
+	}
+
+	expectSecretInValues := func() {
+		Expect(f).To(ExecuteSuccessfully())
+		Expect(f.ValuesGet("userAuthz.internal.webhookCertificate.ca").String()).To(Equal(expected.CA))
+		Expect(f.ValuesGet("userAuthz.internal.webhookCertificate.crt").String()).To(Equal(expected.Cert))
+		Expect(f.ValuesGet("userAuthz.internal.webhookCertificate.key").String()).To(Equal(expected.Key))
+	}
 
 	Context("Empty cluster", func() {
 		BeforeEach(func() {
@@ -78,46 +89,19 @@ var _ = Describe("User Authz hooks :: gen webhook certs ::", func() {
 		})
 
 		Context("Secret Created", func() {
-			BeforeEach(func() {
-				f.BindingContexts.Set(f.KubeStateSet(stateSecretCreated))
-				f.RunHook()
-			})
-
-			It("Cert data must be stored in values", func() {
-				Expect(f).To(ExecuteSuccessfully())
-				Expect(f.ValuesGet("userAuthz.internal.webhookCertificate.ca").String()).To(Equal("a\n"))
-				Expect(f.ValuesGet("userAuthz.internal.webhookCertificate.crt").String()).To(Equal("b\n"))
-				Expect(f.ValuesGet("userAuthz.internal.webhookCertificate.key").String()).To(Equal("c\n"))
-			})
+			BeforeEach(loadNewSecret)
+			It("Cert data must be stored in values", expectSecretInValues)
 
 			Context("Secret Changed", func() {
-				BeforeEach(func() {
-					f.BindingContexts.Set(f.KubeStateSet(stateSecretChanged))
-					f.RunHook()
-				})
-
-				It("New cert data must be stored in values", func() {
-					Expect(f).To(ExecuteSuccessfully())
-					Expect(f.ValuesGet("userAuthz.internal.webhookCertificate.ca").String()).To(Equal("x\n"))
-					Expect(f.ValuesGet("userAuthz.internal.webhookCertificate.crt").String()).To(Equal("y\n"))
-					Expect(f.ValuesGet("userAuthz.internal.webhookCertificate.key").String()).To(Equal("z\n"))
-				})
+				BeforeEach(loadNewSecret)
+				It("New cert data must be stored in values", expectSecretInValues)
 			})
 		})
 	})
 
 	Context("Cluster with secret", func() {
-		BeforeEach(func() {
-			f.BindingContexts.Set(f.KubeStateSet(stateSecretCreated))
-			f.RunHook()
-		})
-
-		It("Cert data must be stored in values", func() {
-			Expect(f).To(ExecuteSuccessfully())
-			Expect(f.ValuesGet("userAuthz.internal.webhookCertificate.ca").String()).To(Equal("a\n"))
-			Expect(f.ValuesGet("userAuthz.internal.webhookCertificate.crt").String()).To(Equal("b\n"))
-			Expect(f.ValuesGet("userAuthz.internal.webhookCertificate.key").String()).To(Equal("c\n"))
-		})
+		BeforeEach(loadNewSecret)
+		It("Cert data must be stored in values", expectSecretInValues)
 	})
 
 	Context("Empty cluster with multitenancy, onBeforeHelm", func() {

@@ -27,20 +27,7 @@ import (
 )
 
 var _ = Describe("User Authn hooks :: order revocation feed certificate ::", func() {
-	const (
-		valuesPath = "userAuthn.internal.revocationFeedTLS"
-		secret     = `
-apiVersion: v1
-kind: Secret
-metadata:
-  name: revocation-feed-tls
-  namespace: d8-user-authn
-data:
-  ca.crt: YQo= # a
-  tls.crt: Ygo= # b
-  tls.key: Ywo= # c
-`
-	)
+	const valuesPath = "userAuthn.internal.revocationFeedTLS"
 
 	f := HookExecutionConfigInit(`{"global":{"discovery":{"clusterDomain":"cluster.local"}},"userAuthn":{"internal":{}}}`, `{}`)
 
@@ -77,19 +64,20 @@ data:
 			// Not the CA of Dex: dex-authenticator trusts this one for the feed only.
 			Expect(f.ValuesGet(valuesPath + ".ca").String()).NotTo(Equal(f.ValuesGet("userAuthn.internal.dexTLS.ca").String()))
 		})
-	})
 
-	Context("Cluster with the secret", func() {
-		BeforeEach(func() {
-			f.BindingContexts.Set(f.KubeStateSet(secret))
-			f.RunHook()
-		})
-
-		It("Keeps the certificate of the secret in values", func() {
+		It("Reuses the certificate once Helm has stored it in the Secret", func() {
 			Expect(f).To(ExecuteSuccessfully())
-			Expect(f.ValuesGet(valuesPath + ".ca").String()).To(Equal("a\n"))
-			Expect(f.ValuesGet(valuesPath + ".crt").String()).To(Equal("b\n"))
-			Expect(f.ValuesGet(valuesPath + ".key").String()).To(Equal("c\n"))
+			ca := f.ValuesGet(valuesPath + ".ca").String()
+			crt := f.ValuesGet(valuesPath + ".crt").String()
+			key := f.ValuesGet(valuesPath + ".key").String()
+
+			f.ValuesDelete(valuesPath)
+			f.BindingContexts.Set(f.KubeStateSet(userAuthnTLSSecret("revocation-feed-tls", ca, crt, key)))
+			f.RunHook()
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet(valuesPath + ".ca").String()).To(Equal(ca))
+			Expect(f.ValuesGet(valuesPath + ".crt").String()).To(Equal(crt))
+			Expect(f.ValuesGet(valuesPath + ".key").String()).To(Equal(key))
 		})
 	})
 })

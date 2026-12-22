@@ -18,6 +18,7 @@ package tls_certificate
 
 import (
 	"context"
+	"crypto/x509"
 	"fmt"
 	"strings"
 	"time"
@@ -99,8 +100,8 @@ type GenSelfSignedTLSHookConf struct {
 	// FullValuesPathPrefix - prefix full path to store CA certificate TLS private key and cert
 	// full paths will be
 	//   FullValuesPathPrefix + .ca  - CA certificate
-	//   FullValuesPathPrefix + .crt - TLS private key
-	//   FullValuesPathPrefix + .key - TLS certificate
+	//   FullValuesPathPrefix + .crt - TLS certificate
+	//   FullValuesPathPrefix + .key - TLS private key
 	// Example: FullValuesPathPrefix =  'prometheusMetricsAdapter.internal.adapter'
 	// Values to store:
 	// prometheusMetricsAdapter.internal.adapter.ca
@@ -212,65 +213,57 @@ func genSelfSignedTLS(conf GenSelfSignedTLSHookConf) func(ctx context.Context, i
 			}
 		}
 
-		var cert certificate.Certificate
-		var err error
-
-		cn, sans := conf.CN, conf.SANs(ctx, input)
+		sans := conf.SANs(ctx, input)
 
 		certs, err := sdkobjectpatch.UnmarshalToStruct[certificate.Certificate](input.Snapshots, conf.snapshotName())
 		if err != nil {
 			return fmt.Errorf("failed to unmarshal secret snapshot: %w", err)
 		}
 
-		if len(certs) == 0 {
-			// No certificate in snapshot => generate a new one.
-			// Secret will be updated by Helm.
-			cert, err = generateNewSelfSignedTLS(input, cn, sans, usages)
-			if err != nil {
-				return err
+		if len(certs) > 0 {
+			err := validateInternalTLS(certs[0], sans)
+			if err == nil {
+				input.Values.Set(conf.path(), convCertToValues(certs[0]))
+				return nil
 			}
-		} else {
-			// Certificate is in the snapshot => load it.
-			cert = certs[0]
-			// update certificate if less than 6 month left. We create certificate for 10 years, so it looks acceptable
-			// and we don't need to create Crontab schedule
-			caOutdated, err := isOutdatedCA(cert.CA)
-			if err != nil {
-				input.Logger.Error(err.Error())
-			}
-
-			certOutdated, err := isIrrelevantCert(cert.Cert, sans)
-			if err != nil {
-				input.Logger.Error(err.Error())
-			}
-
-			// In case of errors, both these flags are false to avoid regeneration loop for the
-			// certificate.
-			if caOutdated || certOutdated {
-				cert, err = generateNewSelfSignedTLS(input, cn, sans, usages)
-				if err != nil {
-					return err
-				}
-			}
+			input.Logger.Warn("reissuing internal TLS certificate", "namespace", conf.Namespace, "secret", conf.TLSSecretName, "reason", err)
 		}
 
+		cert, err := generateNewSelfSignedTLS(input, conf.CN, sans, usages)
+		if err != nil {
+			return err
+		}
 		input.Values.Set(conf.path(), convCertToValues(cert))
 		return nil
 	}
 }
 
-// check certificate duration and SANs list
-func isIrrelevantCert(certData string, desiredSANSs []string) (bool, error) {
-	cert, err := certificate.ParseCertificate(certData)
+func validateInternalTLS(saved certificate.Certificate, desiredSANs []string) error {
+	ca, pair, err := certificate.ParseCertificatesFromPEM(saved.CA, saved.Cert, saved.Key)
 	if err != nil {
-		return false, fmt.Errorf("parse certificate: %w", err)
+		return fmt.Errorf("parse CA and TLS key pair: %w", err)
+	}
+	if !ca.IsCA {
+		return fmt.Errorf("ca.crt is not a CA certificate")
+	}
+	cert, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil {
+		return fmt.Errorf("parse TLS certificate: %w", err)
+	}
+	if time.Until(ca.NotAfter) < certOutdatedDuration || time.Until(cert.NotAfter) < certOutdatedDuration {
+		return fmt.Errorf("CA or TLS certificate is due for renewal")
 	}
 
-	if time.Until(cert.NotAfter) < certOutdatedDuration {
-		return true, nil
+	// The CA and leaf can have the same names across rotations. Only trust the CA
+	// that Helm will publish to clients, regardless of the configured key usages.
+	roots := x509.NewCertPool()
+	roots.AddCert(ca)
+	if _, err := cert.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}}); err != nil {
+		return fmt.Errorf("verify TLS certificate against ca.crt: %w", err)
 	}
+
 	var dnsNames, ipAddrs []string
-	for _, san := range desiredSANSs {
+	for _, san := range desiredSANs {
 		if net.IsIPv4String(san) {
 			ipAddrs = append(ipAddrs, san)
 		} else {
@@ -279,7 +272,7 @@ func isIrrelevantCert(certData string, desiredSANSs []string) (bool, error) {
 	}
 
 	if !arraysAreEqual(dnsNames, cert.DNSNames) {
-		return true, nil
+		return fmt.Errorf("TLS certificate DNS names changed")
 	}
 
 	if len(ipAddrs) > 0 {
@@ -288,30 +281,11 @@ func isIrrelevantCert(certData string, desiredSANSs []string) (bool, error) {
 			certIPs = append(certIPs, cip.String())
 		}
 		if !arraysAreEqual(ipAddrs, certIPs) {
-			return true, nil
+			return fmt.Errorf("TLS certificate IP addresses changed")
 		}
 	}
 
-	return false, nil
-}
-
-func isOutdatedCA(ca string) (bool, error) {
-	// Issue a new certificate if there is no CA in the secret.
-	// Without CA it is not possible to validate the certificate.
-	if len(ca) == 0 {
-		return true, nil
-	}
-
-	cert, err := certificate.ParseCertificate(ca)
-	if err != nil {
-		return false, fmt.Errorf("parse certificate: %w", err)
-	}
-
-	if time.Until(cert.NotAfter) < certOutdatedDuration {
-		return true, nil
-	}
-
-	return false, nil
+	return nil
 }
 
 func generateNewSelfSignedTLS(input *go_hook.HookInput, cn string, sans, usages []string) (certificate.Certificate, error) {

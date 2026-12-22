@@ -17,6 +17,7 @@ limitations under the License.
 package template_tests
 
 import (
+	"encoding/base64"
 	"fmt"
 	"strings"
 
@@ -321,14 +322,53 @@ var _ = Describe("Module :: multitenancy-manager :: helm template :: grant webho
 		})
 	}
 
+	It("uses the CA of the serving Secret for each admission webhook", func() {
+		const ns = "d8-multitenancy-manager"
+		f.ValuesSet("multitenancyManager.internal.quotaLedgerCert.ca", "ledger-test")
+		f.ValuesSet("global.enabledModules", []string{"control-plane-manager"})
+		f.HelmRender()
+		Expect(f.RenderError).NotTo(HaveOccurred())
+		for _, tc := range []struct{ kind, name, service, secret string }{
+			{"ValidatingWebhookConfiguration", "d8-multitenancy-manager-webhook", "multitenancy-manager", "admission-webhook-certs"},
+			{"MutatingWebhookConfiguration", "d8-multitenancy-manager-webhook", "multitenancy-manager", "admission-webhook-certs"},
+			{"ValidatingWebhookConfiguration", "cluster-objects-grants-protect", "multitenancy-manager", "admission-webhook-certs"},
+			{"ValidatingWebhookConfiguration", validatorName, "multitenancy-manager-grant-admission", "grant-admission-certs"},
+			{"MutatingWebhookConfiguration", defaultingName, "multitenancy-manager-grant-admission", "grant-admission-certs"},
+			{"ValidatingWebhookConfiguration", quotaLedgerWebhook, quotaLedgerService, "quota-ledger-certs"},
+		} {
+			ca := f.KubernetesResource("Secret", ns, tc.secret).Field(`data.ca\.crt`).String()
+			Expect(ca).NotTo(BeEmpty(), tc.secret)
+			webhooks := f.KubernetesGlobalResource(tc.kind, tc.name).Field("webhooks").Array()
+			Expect(webhooks).NotTo(BeEmpty(), tc.name)
+			for _, wh := range webhooks {
+				Expect(wh.Get("clientConfig.service.name").String()).To(Equal(tc.service), tc.name)
+				Expect(wh.Get("clientConfig.caBundle").String()).To(Equal(ca), wh.Get("name").String())
+			}
+		}
+	})
+
+	It("keeps the serving CA trusted when the rotation bundle is stale", func() {
+		const previous = "previous-ca\nolder-ca\n"
+		f.ValuesSet("multitenancyManager.internal.grantAdmissionCABundle", previous)
+		f.HelmRender()
+		Expect(f.RenderError).NotTo(HaveOccurred())
+		for kind, name := range map[string]string{"MutatingWebhookConfiguration": defaultingName, "ValidatingWebhookConfiguration": validatorName} {
+			obj := f.KubernetesGlobalResource(kind, name)
+			bundle, err := base64.StdEncoding.DecodeString(obj.Field("webhooks.0.clientConfig.caBundle").String())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(bundle)).To(Equal("test-ca\n" + previous))
+		}
+	})
+
 	It("publishes both trust roots before changing serving certificates", func() {
-		f.ValuesSet("multitenancyManager.internal.grantAdmissionCABundle", "old+new")
+		const bundle = "test-ca\nprevious-ca\n"
+		f.ValuesSet("multitenancyManager.internal.grantAdmissionCABundle", bundle)
 		f.ValuesSetFromYaml("global.enabledModules", `["vertical-pod-autoscaler"]`)
 		f.HelmRender()
 		Expect(f.RenderError).NotTo(HaveOccurred())
 		for kind, name := range map[string]string{"MutatingWebhookConfiguration": defaultingName, "ValidatingWebhookConfiguration": validatorName} {
 			obj := f.KubernetesGlobalResource(kind, name)
-			Expect(obj.Field("webhooks.0.clientConfig.caBundle").String()).To(Equal("b2xkK25ldw=="))
+			Expect(obj.Field("webhooks.0.clientConfig.caBundle").String()).To(Equal(base64.StdEncoding.EncodeToString([]byte(bundle))))
 			Expect(obj.Field(`metadata.annotations.werf\.io/deploy-dependency-deployment`).Exists()).To(BeFalse())
 		}
 		const ns = "d8-multitenancy-manager"

@@ -109,6 +109,10 @@ rules: []
 {{- if and $cert.ca $cert.crt $cert.key .Values.multitenancyManager.internal.grantRoleUID .Values.multitenancyManager.internal.grantNamespaceUID }}
   {{- $service = "multitenancy-manager-grant-admission" }}
   {{- $ca = .Values.multitenancyManager.internal.grantAdmissionCABundle | default $cert.ca }}
+  {{- /* The rotation bundle and serving Secret come from separate hooks. Always trust the CA of this render. */}}
+  {{- if not (contains (trim $cert.ca) $ca) }}
+    {{- $ca = printf "%s\n%s" (trim $cert.ca) $ca }}
+  {{- end }}
 {{- end }}
 {{- if $ca }}
 ---
