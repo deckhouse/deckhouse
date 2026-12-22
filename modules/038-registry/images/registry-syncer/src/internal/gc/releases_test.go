@@ -548,3 +548,52 @@ func TestPendingVersionsAreInVersionOrder(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"v1.70.9", "v1.70.10", "v1.71.0", "not-a-version"}, got.Pending)
 }
+
+func TestChannelHintsFromCluster(t *testing.T) {
+	moduleWithChannel := func(name, source, channel string) *unstructured.Unstructured {
+		obj := installedModule(name, source)
+		props := obj.Object["properties"].(map[string]any)
+		props["releaseChannel"] = channel
+		return obj
+	}
+	sourceWithModules := func(name string, entries ...map[string]any) *unstructured.Unstructured {
+		src := moduleSource(name, "registry.d8-system.svc:5001/system/deckhouse/modules")
+		listed := make([]any, 0, len(entries))
+		for _, e := range entries {
+			listed = append(listed, e)
+		}
+		src.Object["status"] = map[string]any{"modules": listed}
+		return src
+	}
+
+	c := moduleClient(t, true,
+		sourceWithModules("deckhouse",
+			map[string]any{"name": "console", "version": "v1.76.0", "checksum": "sha256:aaa"},
+			map[string]any{"name": "broken", "version": "unknown", "checksum": "sha256:bbb", "error": "MANIFEST_UNKNOWN"},
+			map[string]any{"name": "devmod", "version": "v1.0.0", "checksum": "sha256:ccc", "overridden": true},
+			map[string]any{"name": "nochecksum", "version": "v1.0.0"},
+		),
+		sourceWithModules("flant",
+			map[string]any{"name": "flant-mod", "version": "v0.5.0", "checksum": "sha256:ddd"},
+		),
+		sourceWithModules("unused",
+			map[string]any{"name": "unused-mod", "version": "v0.1.0", "checksum": "sha256:eee"},
+		),
+		moduleWithChannel("console", "deckhouse", "Beta"),
+		moduleWithChannel("broken", "deckhouse", "Beta"),
+		moduleWithChannel("devmod", "deckhouse", "Stable"),
+		moduleWithChannel("nochecksum", "deckhouse", "EarlyAccess"),
+		moduleWithChannel("flant-mod", "flant", "EarlyAccess"),
+		moduleWithChannel("unused-mod", "unused", "RockSolid"),
+	)
+
+	kept := []fill.ModuleRef{
+		{Name: "flant-mod", Version: "v0.5.0", Source: fill.ModuleSource{Name: "flant"}},
+	}
+	hints, err := ChannelHintsFromCluster(context.Background(), c, kept)
+	require.NoError(t, err)
+	assert.Equal(t, []fill.ReleaseChannelHint{
+		{StorePath: "module-sources/flant/flant-mod/release", Tag: "early-access"},
+		{StorePath: "modules/console/release", Tag: "beta"},
+	}, hints, "only verified, non-errored, non-overridden modules of active sources")
+}

@@ -279,6 +279,10 @@ func SetKey(releases gc.Releases, modules []fill.ModuleRef, catalogue []string) 
 		sort.Strings(offered)
 		text += "\ncatalogue " + strings.Join(offered, " ")
 	}
+	// Release-channel tags (`release-channel:*` and `<module>/release:*`) became part of the set
+	// after the catalogue did; bumping the fingerprint once withdraws pre-upgrade Full reports so
+	// followers replicate those tags from their leader once on upgrade.
+	text += "\nchannels v1"
 
 	sum := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(sum[:16])
