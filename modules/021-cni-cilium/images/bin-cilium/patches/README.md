@@ -350,6 +350,24 @@ same lock so a delayed update cannot resurrect the deleted endpoint.
 Expired requests and their replies are removed; SDN stores the durable result
 on the original IPAddress.
 
+## 029-sync-identity-before-policy.patch
+
+Since [Cilium 1.16](https://github.com/cilium/cilium/commit/2e2c6c5acc),
+endpoint policy resolution assumes that the selector cache already knows the
+endpoint's identity. A global identity can be reused before the watcher or
+another endpoint has finished publishing it. The agent can then cache an
+incomplete set of rules for every local endpoint sharing that identity.
+
+Notify the owner synchronously whenever the caller requests it, including on
+reuse. `CanSkipUpdate` checks the identity and labels under the selector cache
+lock, so an already published identity does not require another selector scan.
+
+**Remove this patch when upgrading to Cilium 1.20.** Upstream
+[separated subject and peer selectors](https://github.com/cilium/cilium/pull/42580)
+and registers local subjects before computing policy. Verify creation and
+restore with shared identities; the [restore fix](https://github.com/cilium/cilium/pull/49091)
+is included in 1.20.5 and later.
+
 ## vendor/
 
 Patches for vendored dependencies, applied after `go mod vendor`. See `vendor/README.md`.
