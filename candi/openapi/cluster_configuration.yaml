@@ -54,7 +54,6 @@ apiVersions:
         enum: [Cloud, Static]
       cloud:
         type: object
-        x-unsafe: true
         description: |
           Cloud provider-related settings (if the `Cloud` [clusterType](#clusterconfiguration-clustertype) is used).
         required: [provider]
@@ -62,6 +61,7 @@ apiVersions:
         properties:
           provider:
             type: string
+            x-unsafe: true
             description: |
               Cloud provider.
             enum:
@@ -78,13 +78,16 @@ apiVersions:
             - "DVP"
           prefix:
             type: string
+            x-unsafe-rules: [immutableUnlessRemoved]
             x-doc-deprecated: true
             description: |
               A prefix of the objects to be created in the cloud.
 
               **Deprecated.** Use `prefix` in the `global` ModuleConfig instead.
 
-              This field is still used by the installer (dhctl) to name cloud infrastructure at bootstrap and must remain set for cloud clusters; the ModuleConfig value is the source for in-cluster consumers and must match it.
+              Cloud clusters require a prefix. To migrate an existing cluster, copy the current `cloud.prefix` to `spec.settings.prefix` in the `global` ModuleConfig.
+              Verify that the ModuleConfig in the cluster contains the same value before removing `cloud.prefix` from ClusterConfiguration.
+              Changing the prefix can cause cloud resources to be recreated.
 
               Is used, for example, to distinguish objects created for different clusters, to configure routing, etc.
 
@@ -94,7 +97,7 @@ apiVersions:
       podSubnetCIDR:
         type: string
         pattern: '^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])(\/(3[0-2]|[1-2][0-9]|[0-9]))$'
-        x-unsafe: true
+        x-unsafe-rules: [immutableUnlessRemoved]
         x-doc-deprecated: true
         description: |
           **Deprecated.** Use [`podSubnetCIDR`](/modules/control-plane-manager/configuration.html#parameters-network-podsubnetcidr) in the `network` section of the `control-plane-manager` ModuleConfig instead.
@@ -125,7 +128,7 @@ apiVersions:
       serviceSubnetCIDR:
         type: string
         pattern: '^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])(\/(3[0-2]|[1-2][0-9]|[0-9]))$'
-        x-unsafe: true
+        x-unsafe-rules: [immutableUnlessRemoved]
         x-doc-deprecated: true
         description: |
           **Deprecated.** Use [`serviceSubnetCIDR`](/modules/control-plane-manager/configuration.html#parameters-network-servicesubnetcidr) in the `network` section of the `control-plane-manager` ModuleConfig instead.

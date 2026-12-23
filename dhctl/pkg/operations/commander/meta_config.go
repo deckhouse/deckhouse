@@ -62,10 +62,10 @@ func ParseMetaConfig(ctx context.Context, stateCache state.Cache, params *Comman
 		}
 	}
 
-	// Commander sends only ClusterConfiguration and the provider configuration. The cluster settings that
-	// live in ModuleConfigs (prefix, network, Kubernetes version) are read from the cluster, the way the
-	// CLI reads them.
+	// A ModuleConfig in the request may still be waiting to be applied. Check readiness
+	// against the desired ClusterConfiguration and the live ModuleConfigs first.
 	isDestroy := operation == infrastructureprovider.DhctlOperationDestroy
+	var desired *config.MetaConfig
 	var moduleConfigs []*config.ModuleConfig
 	cached := false
 	if isDestroy {
@@ -75,7 +75,14 @@ func ParseMetaConfig(ctx context.Context, stateCache state.Cache, params *Comman
 		}
 	}
 	if !cached {
-		moduleConfigs, err = readClusterSettingsModuleConfigs(ctx, kubeClient)
+		// Both check and converge parse as converge. Destroy must still work during a migration.
+		if operation == infrastructureprovider.DhctlOperationConverge {
+			desired, err = config.ParseClusterPayload(ctx, string(params.ClusterConfigurationData))
+			if err != nil {
+				return nil, err
+			}
+		}
+		moduleConfigs, err = readClusterSettingsModuleConfigs(ctx, kubeClient, desired)
 		if err != nil {
 			return nil, err
 		}
@@ -104,6 +111,13 @@ func ParseMetaConfig(ctx context.Context, stateCache state.Cache, params *Comman
 		return nil, fmt.Errorf("unable to parse config: %w", registry.ExistingClusterRefusal(err))
 	}
 	metaConfig.UUID = clusterUUID
+
+	// Request documents take precedence over live ModuleConfigs during the full parse.
+	if desired != nil {
+		if err := metaConfig.ValidateInfrastructureSettingsAgainst(desired); err != nil {
+			return nil, err
+		}
+	}
 
 	if err := requireControlPlaneSpec(metaConfig, operation); err != nil {
 		return nil, err
@@ -194,8 +208,9 @@ func cachedClusterSettingsModuleConfigs(ctx context.Context, stateCache state.Ca
 	return mcs, true, nil
 }
 
-// readClusterSettingsModuleConfigs reads them from the cluster, retrying transient API errors.
-func readClusterSettingsModuleConfigs(ctx context.Context, kubeClient config.KubeClientGetter) ([]*config.ModuleConfig, error) {
+// Wait for settings omitted from the desired ClusterConfiguration to appear in the live ModuleConfigs.
+// When desired is non-nil, populate desired.ModuleConfigs for comparison with the fully parsed config.
+func readClusterSettingsModuleConfigs(ctx context.Context, kubeClient config.KubeClientGetter, desired *config.MetaConfig) ([]*config.ModuleConfig, error) {
 	var mcs []*config.ModuleConfig
 	loopParams := retry.NewEmptyParams(
 		retry.WithName("Get ModuleConfigs %s from the cluster", strings.Join(config.ClusterSettingsModuleConfigs(), ", ")),
@@ -203,13 +218,35 @@ func readClusterSettingsModuleConfigs(ctx context.Context, kubeClient config.Kub
 		retry.WithWait(time.Second),
 		retry.WithWhitelist(config.ErrParseConfigTransient),
 	)
+
+	var (
+		attempt    = 0
+		lastReason string
+	)
+
 	err := retry.NewLoopWithParams(loopParams).RunContext(ctx, func() error {
+		attempt++
 		kubeCl, err := kubeClient(ctx)
 		if err != nil {
 			return fmt.Errorf("get kube client: %w", err)
 		}
 		mcs, err = config.LoadClusterSettingsModuleConfigs(ctx, kubeCl)
-		return err
+		if err != nil || desired == nil {
+			return err
+		}
+		desired.ModuleConfigs = mcs
+		if err := desired.RequireInfrastructureSettings(); err != nil {
+			if reason := err.Error(); reason != lastReason || (attempt-1)%10 == 0 {
+				msg := fmt.Sprintf("Waiting for ModuleConfig settings (attempt %d/%d)", attempt, loopParams.Attempts())
+				if reason != lastReason {
+					msg += "\n  " + reason
+					lastReason = reason
+				}
+				dhlog.FromContext(ctx).InfoContext(ctx, msg)
+			}
+			return fmt.Errorf("%w: %w", config.ErrParseConfigTransient, err)
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("read ModuleConfigs from the cluster: %w", err)

@@ -100,7 +100,7 @@ func (m *MetaConfig) RequireNetworkSingleSource() error {
 // Deliberately NOT called from Prepare, even though Prepare is where all parse paths converge: the
 // in-cluster hook reaches Prepare through ParseConfigFromData with only the Secret contents and no
 // ModuleConfig documents at all. For that caller ModuleConfigs is always empty, so this check would
-// reject exactly the clusters that have already migrated. It belongs to bootstrap only.
+// reject exactly the clusters that have already migrated. Call it only with both sources available.
 func (m *MetaConfig) RequireNetwork() error {
 	network := m.Network()
 

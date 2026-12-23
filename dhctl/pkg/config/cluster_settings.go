@@ -132,6 +132,33 @@ func (m *MetaConfig) clusterConfigString(path []string) string {
 	return value
 }
 
+// RequireInfrastructureSettings checks the settings without defaults that Commander
+// needs before planning infrastructure changes. Each can migrate independently.
+func (m *MetaConfig) RequireInfrastructureSettings() error {
+	if err := m.RequireNetwork(); err != nil {
+		return err
+	}
+	if m.ClusterType == CloudClusterType && m.setting(clusterSettingPrefix).value() == "" {
+		return fmt.Errorf("prefix must be set either in ModuleConfig global (spec.settings.prefix) or in ClusterConfiguration.cloud.prefix")
+	}
+	return nil
+}
+
+// ValidateInfrastructureSettingsAgainst rejects resource overrides that would change
+// the infrastructure settings resolved from the desired CC and live ModuleConfigs.
+func (m *MetaConfig) ValidateInfrastructureSettingsAgainst(checked *MetaConfig) error {
+	for _, name := range []clusterSetting{clusterSettingPodSubnetCIDR, clusterSettingServiceSubnetCIDR, clusterSettingPrefix} {
+		if name == clusterSettingPrefix && checked.ClusterType != CloudClusterType {
+			continue
+		}
+		expected := checked.setting(name)
+		if got, want := m.setting(name).value(), expected.value(); got != want {
+			return fmt.Errorf("infrastructure setting %s resolves to %q with Commander resources, expected %q from %s", name, got, want, expected.label())
+		}
+	}
+	return nil
+}
+
 // EncryptionAlgorithm is the algorithm the cluster pins for its keys. Empty means the library default.
 func (m *MetaConfig) EncryptionAlgorithm() string {
 	return m.setting(clusterSettingEncryptionAlgorithm).value()
