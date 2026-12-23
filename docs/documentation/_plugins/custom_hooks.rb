@@ -154,7 +154,6 @@ Jekyll::Hooks.register :site, :pre_render do |site|
     site.data['modules']['all'][moduleName]['docs'] = doc_links_for_module(moduleName)
   end
 
-  # Exclude custom resource and module setting files from the search index by setting the 'searchable' parameter to false.
   # Add module name in kebab case and snake case to metadata of module pages.
   # Add module name in kebab case and snake case to search keywords.
 
@@ -215,8 +214,17 @@ Jekyll::Hooks.register :site, :pre_render do |site|
       end
     end
 
-    next if page.name && ! ( page.name.end_with?('CR.md') or page.name.end_with?('CR_RU.md') or page.name.end_with?('CONFIGURATION.md') or page.name.end_with?('CONFIGURATION_RU.md') )
-    next if page['force_searchable'] == true
-    page.data['searchable'] = false
+    if page.data['force_searchable'] == true
+      page.data['searchable'] = true
+    elsif page.data['sidebar'] == 'embedded-modules' &&
+          page.name&.match?(/\A(?:CR|CONFIGURATION|CLUSTER_CONFIGURATION)(?:_RU)?\.md\z/)
+      # Generated references are indexed by parameter instead of by page.
+      page.data['searchable'] = false
+    end
+  end
+
+  # FAQ answers are collection documents, separate from site.pages.
+  site.collections['faq']&.docs&.each do |answer|
+    answer.data['searchable'] = true if answer.data['force_searchable'] == true
   end
 end
