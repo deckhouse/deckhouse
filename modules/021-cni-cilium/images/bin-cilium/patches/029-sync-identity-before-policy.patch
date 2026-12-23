@@ -1,0 +1,66 @@
+diff --git a/pkg/identity/cache/allocator.go b/pkg/identity/cache/allocator.go
+--- a/pkg/identity/cache/allocator.go
++++ b/pkg/identity/cache/allocator.go
+@@ -536,7 +536,7 @@ func (m *CachingIdentityAllocator) AllocateIdentity(ctx context.Context, lbls labe
+-	// Notify the owner of the newly added identities so that the
+-	// cached identities can be updated ASAP, rather than just
+-	// relying on the kv-store update events.
+-	if allocated && notifyOwner {
++	// Endpoint policy needs the identity in the selector cache before we return.
++	// A reused key can be visible before the watcher or the first allocator
++	// has finished notifying the owner. The owner skips identical updates.
++	if notifyOwner {
+ 		added := identity.IdentityMap{
+ 			id.ID: id.LabelArray,
+ 		}
+diff --git a/pkg/identity/cache/subject_test.go b/pkg/identity/cache/subject_test.go
+new file mode 100644
+--- /dev/null
++++ b/pkg/identity/cache/subject_test.go
+@@ -0,0 +1,46 @@
++// SPDX-License-Identifier: Apache-2.0
++// Copyright Authors of Cilium
++
++package cache
++
++import (
++	"testing"
++
++	"github.com/stretchr/testify/require"
++	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
++
++	"github.com/cilium/cilium/pkg/identity"
++	"github.com/cilium/cilium/pkg/k8s/client"
++	"github.com/cilium/cilium/pkg/labels"
++	"github.com/cilium/cilium/pkg/option"
++)
++
++func TestNotifyOwnerOnGlobalIdentityReuse(t *testing.T) {
++	oldMode := option.Config.IdentityAllocationMode
++	t.Cleanup(func() { option.Config.IdentityAllocationMode = oldMode })
++	option.Config.IdentityAllocationMode = option.IdentityAllocationModeCRD
++
++	// Keep watcher notifications separate so they cannot mask a missing
++	// synchronous notification from either allocation.
++	watcher := newDummyOwner()
++	m := NewCachingIdentityAllocator(watcher, AllocatorConfig{})
++	_, cl := client.NewFakeClientset()
++	<-m.InitIdentityAllocator(cl)
++	defer m.Close()
++	ctx := t.Context()
++	require.NoError(t, m.WaitForInitialGlobalIdentities(ctx))
++	lbls := labels.NewLabelsFromSortedList("k8s:app=subject")
++	_, err := cl.CiliumV2().CiliumIdentities().Create(ctx, createCIDObj("1000", lbls), metav1.CreateOptions{})
++	require.NoError(t, err)
++	require.NotZero(t, watcher.WaitUntilID(1000))
++
++	for _, name := range []string{"first local use", "verified local key"} {
++		owner := newDummyOwner()
++		m.owner = owner
++		id, fresh, err := m.AllocateIdentity(ctx, lbls, true, identity.InvalidIdentity)
++		require.NoError(t, err, name)
++		require.False(t, fresh, name)
++		require.EqualValues(t, 1000, id.ID, name)
++		require.Equal(t, lbls.LabelArray(), owner.GetIdentity(id.ID), name)
++	}
++}
