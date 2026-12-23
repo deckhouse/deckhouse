@@ -1,0 +1,667 @@
+diff --git a/staging/src/k8s.io/apiextensions-apiserver/pkg/apiserver/schema/cel/model/adaptor.go b/staging/src/k8s.io/apiextensions-apiserver/pkg/apiserver/schema/cel/model/adaptor.go
+index 04cb0f3fe86..de4da95e831 100644
+--- a/staging/src/k8s.io/apiextensions-apiserver/pkg/apiserver/schema/cel/model/adaptor.go
++++ b/staging/src/k8s.io/apiextensions-apiserver/pkg/apiserver/schema/cel/model/adaptor.go
+@@ -80,6 +80,17 @@ func (s *Structural) Properties() map[string]common.Schema {
+ 	return res
+ }
+ 
++func (s *Structural) HasProperties() bool {
++	return s.Structural.Properties != nil
++}
++
++func (s *Structural) Property(key string) (common.Schema, bool) {
++	if prop, ok := s.Structural.Properties[key]; ok {
++		return &Structural{Structural: &prop}, true
++	}
++	return nil, false
++}
++
+ func (s *Structural) AdditionalProperties() common.SchemaOrBool {
+ 	if s.Structural.AdditionalProperties == nil {
+ 		return nil
+diff --git a/staging/src/k8s.io/apiserver/pkg/cel/common/adaptor.go b/staging/src/k8s.io/apiserver/pkg/cel/common/adaptor.go
+index dd94e282f47..cb7b6a30cad 100644
+--- a/staging/src/k8s.io/apiserver/pkg/cel/common/adaptor.go
++++ b/staging/src/k8s.io/apiserver/pkg/cel/common/adaptor.go
+@@ -37,6 +37,13 @@ type Schema interface {
+ 	// The values of the returned map are of the adapted type.
+ 	Properties() map[string]Schema
+ 
++	// HasProperties returns true if the OpenAPI properties field exists.
++	HasProperties() bool
++
++	// Property returns the OpenAPI property for the given key, or false if the
++	// property does not exist.
++	Property(key string) (Schema, bool)
++
+ 	// AdditionalProperties returns the OpenAPI additional properties field,
+ 	// or nil if this field does not exist.
+ 	AdditionalProperties() SchemaOrBool
+diff --git a/staging/src/k8s.io/apiserver/pkg/cel/common/equality.go b/staging/src/k8s.io/apiserver/pkg/cel/common/equality.go
+index 9289637a395..25cd198e77d 100644
+--- a/staging/src/k8s.io/apiserver/pkg/cel/common/equality.go
++++ b/staging/src/k8s.io/apiserver/pkg/cel/common/equality.go
+@@ -263,7 +263,7 @@ func (r *CorrelatedObject) Key(field string) *CorrelatedObject {
+ 	}
+ 
+ 	var propertySchema Schema
+-	if prop, exists := r.Schema.Properties()[field]; exists {
++	if prop, exists := r.Schema.Property(field); exists {
+ 		propertySchema = prop
+ 	} else if addP := r.Schema.AdditionalProperties(); addP != nil && addP.Schema() != nil {
+ 		propertySchema = addP.Schema()
+diff --git a/staging/src/k8s.io/apiserver/pkg/cel/common/equality_test.go b/staging/src/k8s.io/apiserver/pkg/cel/common/equality_test.go
+index 50c5146ae45..bdcdace220c 100644
+--- a/staging/src/k8s.io/apiserver/pkg/cel/common/equality_test.go
++++ b/staging/src/k8s.io/apiserver/pkg/cel/common/equality_test.go
+@@ -754,3 +754,87 @@ func TestCorrelation(t *testing.T) {
+ 		})
+ 	}
+ }
++
++func TestCorrelatedObjectKeyPropertyLookup(t *testing.T) {
++	str := spec.StringProperty()
++	integer := spec.Int64Property()
++
++	withBoth := objSchema(map[string]spec.Schema{"declared": *str})
++	withBoth.AdditionalProperties = &spec.SchemaOrBool{Allows: true, Schema: integer}
++
++	cases := []struct {
++		name       string
++		schema     *spec.Schema
++		field      string
++		wantSchema *spec.Schema // nil means Key() should return nil
++	}{
++		{
++			name:       "declared property",
++			schema:     objSchema(map[string]spec.Schema{"declared": *str}),
++			field:      "declared",
++			wantSchema: str,
++		},
++		{
++			name:   "undeclared property without additionalProperties",
++			schema: objSchema(map[string]spec.Schema{"declared": *str}),
++			field:  "other",
++		},
++		{
++			name:       "declared property takes precedence over additionalProperties",
++			schema:     withBoth,
++			field:      "declared",
++			wantSchema: str,
++		},
++		{
++			name:       "undeclared property falls back to additionalProperties",
++			schema:     withBoth,
++			field:      "other",
++			wantSchema: integer,
++		},
++		{
++			name:   "nil properties without additionalProperties",
++			schema: objSchema(nil),
++			field:  "declared",
++		},
++	}
++
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			obj := map[string]interface{}{"declared": "x", "other": "y"}
++			old := map[string]interface{}{"declared": "x", "other": "y"}
++			child := common.NewCorrelatedObject(obj, old, &openapi.Schema{Schema: tc.schema}).Key(tc.field)
++			if tc.wantSchema == nil {
++				if child != nil {
++					t.Fatalf("Key(%q) = %+v, want nil", tc.field, child)
++				}
++				return
++			}
++			if child == nil {
++				t.Fatalf("Key(%q) = nil, want child with schema type %v", tc.field, tc.wantSchema.Type)
++			}
++			if child.Value != obj[tc.field] || child.OldValue != old[tc.field] {
++				t.Errorf("Key(%q) values = (%v, %v), want (%v, %v)", tc.field, child.Value, child.OldValue, obj[tc.field], old[tc.field])
++			}
++			got, ok := child.Schema.(*openapi.Schema)
++			if !ok {
++				t.Fatalf("Key(%q).Schema = %T, want *openapi.Schema", tc.field, child.Schema)
++			}
++			if !reflect.DeepEqual(got.Schema, tc.wantSchema) {
++				t.Errorf("Key(%q).Schema = %#v, want %#v", tc.field, got.Schema, tc.wantSchema)
++			}
++		})
++	}
++}
++
++// TestCorrelatedObjectKeyAvoidsProperties guards against regressing to
++// Properties() on hot paths, which copies the whole properties map per call.
++func TestCorrelatedObjectKeyAvoidsProperties(t *testing.T) {
++	s := &countingSchema{Schema: &openapi.Schema{Schema: objSchema(map[string]spec.Schema{"name": *spec.StringProperty()})}}
++	obj := map[string]interface{}{"name": "a"}
++	if common.NewCorrelatedObject(obj, obj, s).Key("name") == nil {
++		t.Fatal("Key(\"name\") = nil, want child")
++	}
++	if s.propertiesCalls != 0 {
++		t.Errorf("Properties() called %d times, want 0", s.propertiesCalls)
++	}
++}
+diff --git a/staging/src/k8s.io/apiserver/pkg/cel/common/schemas.go b/staging/src/k8s.io/apiserver/pkg/cel/common/schemas.go
+index 0dfb6f79ee4..2a00b1bae07 100644
+--- a/staging/src/k8s.io/apiserver/pkg/cel/common/schemas.go
++++ b/staging/src/k8s.io/apiserver/pkg/cel/common/schemas.go
+@@ -107,7 +107,8 @@ func SchemaDeclType(s Schema, isResourceRoot bool) *apiservercel.DeclType {
+ 			}
+ 			return nil
+ 		}
+-		fields := make(map[string]*apiservercel.DeclField, len(s.Properties()))
++		props := s.Properties()
++		fields := make(map[string]*apiservercel.DeclField, len(props))
+ 
+ 		required := map[string]bool{}
+ 		if s.Required() != nil {
+@@ -117,7 +118,7 @@ func SchemaDeclType(s Schema, isResourceRoot bool) *apiservercel.DeclType {
+ 		}
+ 		// an object will always be serialized at least as {}, so account for that
+ 		minSerializedSize := int64(2)
+-		for name, prop := range s.Properties() {
++		for name, prop := range props {
+ 			var enumValues []interface{}
+ 			if prop.Enum() != nil {
+ 				for _, e := range prop.Enum() {
+diff --git a/staging/src/k8s.io/apiserver/pkg/cel/common/valuesreflect.go b/staging/src/k8s.io/apiserver/pkg/cel/common/valuesreflect.go
+index 2d002c66b9b..22654c6b74f 100644
+--- a/staging/src/k8s.io/apiserver/pkg/cel/common/valuesreflect.go
++++ b/staging/src/k8s.io/apiserver/pkg/cel/common/valuesreflect.go
+@@ -124,17 +124,12 @@ func TypedToVal(val interface{}, schema Schema) ref.Val {
+ 		}
+ 		return &typedMap{value: v, valuesSchema: schema.AdditionalProperties().Schema()}
+ 	case reflect.Struct:
+-		if schema.Properties() == nil {
++		if !schema.HasProperties() {
+ 			return types.NewErr("invalid schema for struct type: %v", schema)
+ 		}
+ 		return &typedStruct{
+-			value: v,
+-			propSchema: func(key string) (Schema, bool) {
+-				if schema, ok := schema.Properties()[key]; ok {
+-					return schema, true
+-				}
+-				return nil, false
+-			},
++			value:      v,
++			propSchema: schema.Property,
+ 		}
+ 	// Match type aliases to primitives by kind
+ 	case reflect.Bool:
+diff --git a/staging/src/k8s.io/apiserver/pkg/cel/common/valuesreflect_test.go b/staging/src/k8s.io/apiserver/pkg/cel/common/valuesreflect_test.go
+index 7a1136d4c02..b60360a4ad9 100644
+--- a/staging/src/k8s.io/apiserver/pkg/cel/common/valuesreflect_test.go
++++ b/staging/src/k8s.io/apiserver/pkg/cel/common/valuesreflect_test.go
+@@ -292,3 +292,84 @@ func TestRefValMapKey(t *testing.T) {
+ 		})
+ 	}
+ }
++
++// propertyOnlySchema implements just the Schema methods TypedToVal needs for
++// structs. Any other call panics on the nil embedded interface, which also
++// guards against regressing to Properties() on the struct field lookup path.
++type propertyOnlySchema struct {
++	Schema
++	props map[string]Schema
++}
++
++func (s *propertyOnlySchema) HasProperties() bool { return s.props != nil }
++
++func (s *propertyOnlySchema) Property(key string) (Schema, bool) {
++	p, ok := s.props[key]
++	return p, ok
++}
++
++func TestTypedToValStructPropertyLookup(t *testing.T) {
++	leaf := &propertyOnlySchema{}
++	value := keyTestEntry{Name: "a", If: "b"}
++
++	cases := []struct {
++		name     string
++		props    map[string]Schema
++		wantErr  bool
++		found    map[string]string // escaped key -> value
++		notFound []string
++	}{
++		{
++			name:    "nil properties is an invalid struct schema",
++			wantErr: true,
++		},
++		{
++			name:     "empty non-nil properties is a valid struct schema with no fields",
++			props:    map[string]Schema{},
++			notFound: []string{"name", "__if__"},
++		},
++		{
++			name:     "only declared properties are exposed",
++			props:    map[string]Schema{"if": leaf},
++			found:    map[string]string{"__if__": "b"},
++			notFound: []string{"name"},
++		},
++		{
++			name:  "all declared properties are exposed",
++			props: map[string]Schema{"name": leaf, "if": leaf},
++			found: map[string]string{"name": "a", "__if__": "b"},
++		},
++	}
++
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			v := TypedToVal(value, &propertyOnlySchema{props: tc.props})
++			if tc.wantErr {
++				if !types.IsError(v) {
++					t.Fatalf("TypedToVal() = %v (%T), want error", v, v)
++				}
++				return
++			}
++			s, ok := v.(*typedStruct)
++			if !ok {
++				t.Fatalf("TypedToVal() = %v (%T), want *typedStruct", v, v)
++			}
++			for k, want := range tc.found {
++				if got := s.Get(types.String(k)); got != types.String(want) {
++					t.Errorf("Get(%q) = %v, want %q", k, got, want)
++				}
++				if got := s.IsSet(types.String(k)); got != types.True {
++					t.Errorf("IsSet(%q) = %v, want true", k, got)
++				}
++			}
++			for _, k := range tc.notFound {
++				if got := s.Get(types.String(k)); !types.IsError(got) {
++					t.Errorf("Get(%q) = %v, want no such key error", k, got)
++				}
++				if got := s.IsSet(types.String(k)); got != types.False {
++					t.Errorf("IsSet(%q) = %v, want false", k, got)
++				}
++			}
++		})
++	}
++}
+diff --git a/staging/src/k8s.io/apiserver/pkg/cel/common/valuesunstructured.go b/staging/src/k8s.io/apiserver/pkg/cel/common/valuesunstructured.go
+index 418028273d2..9677bfddc17 100644
+--- a/staging/src/k8s.io/apiserver/pkg/cel/common/valuesunstructured.go
++++ b/staging/src/k8s.io/apiserver/pkg/cel/common/valuesunstructured.go
+@@ -60,19 +60,14 @@ func UnstructuredToVal(unstructured interface{}, schema Schema) ref.Val {
+ 		if !ok {
+ 			return types.NewErr("invalid data, expected a map for the provided schema with type=object")
+ 		}
+-		if schema.IsXEmbeddedResource() || schema.Properties() != nil {
++		if schema.IsXEmbeddedResource() || schema.HasProperties() {
+ 			if schema.IsXEmbeddedResource() {
+ 				schema = schema.WithTypeAndObjectMeta()
+ 			}
+ 			return &unstructuredMap{
+-				value:  m,
+-				schema: schema,
+-				propSchema: func(key string) (Schema, bool) {
+-					if schema, ok := schema.Properties()[key]; ok {
+-						return schema, true
+-					}
+-					return nil, false
+-				},
++				value:      m,
++				schema:     schema,
++				propSchema: schema.Property,
+ 			}
+ 		}
+ 		if schema.AdditionalProperties() != nil && schema.AdditionalProperties().Schema() != nil {
+@@ -651,7 +646,7 @@ func (t *unstructuredMap) Get(key ref.Val) ref.Val {
+ }
+ 
+ func (t *unstructuredMap) Iterator() traits.Iterator {
+-	isObject := t.schema.Properties() != nil
++	isObject := t.schema.HasProperties()
+ 	keys := make([]ref.Val, len(t.value))
+ 	i := 0
+ 	for k := range t.value {
+@@ -690,7 +685,7 @@ func (t *unstructuredMap) Size() ref.Val {
+ }
+ 
+ func (t *unstructuredMap) Find(key ref.Val) (ref.Val, bool) {
+-	isObject := t.schema.Properties() != nil
++	isObject := t.schema.HasProperties()
+ 	keyStr, ok := key.(types.String)
+ 	if !ok {
+ 		return types.MaybeNoSuchOverloadErr(key), true
+diff --git a/staging/src/k8s.io/apiserver/pkg/cel/common/valuesunstructured_test.go b/staging/src/k8s.io/apiserver/pkg/cel/common/valuesunstructured_test.go
+new file mode 100644
+index 00000000000..1cbd052d6b2
+--- /dev/null
++++ b/staging/src/k8s.io/apiserver/pkg/cel/common/valuesunstructured_test.go
+@@ -0,0 +1,221 @@
++/*
++Copyright The Kubernetes Authors.
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++*/
++
++package common_test
++
++import (
++	"reflect"
++	"sort"
++	"testing"
++
++	"github.com/google/cel-go/common/types"
++	"github.com/google/cel-go/common/types/traits"
++
++	"k8s.io/apiserver/pkg/cel/common"
++	"k8s.io/apiserver/pkg/cel/openapi"
++	"k8s.io/kube-openapi/pkg/validation/spec"
++)
++
++// countingSchema records calls to Properties() so tests can assert that
++// single-field lookups go through Property()/HasProperties() instead of
++// materializing the full properties map.
++type countingSchema struct {
++	common.Schema
++	propertiesCalls int
++}
++
++func (s *countingSchema) Properties() map[string]common.Schema {
++	s.propertiesCalls++
++	return s.Schema.Properties()
++}
++
++func objSchema(props map[string]spec.Schema) *spec.Schema {
++	return &spec.Schema{SchemaProps: spec.SchemaProps{Type: []string{"object"}, Properties: props}}
++}
++
++func mapKeys(t *testing.T, m traits.Mapper) []string {
++	t.Helper()
++	var keys []string
++	for it := m.Iterator(); it.HasNext() == types.True; {
++		keys = append(keys, string(it.Next().(types.String)))
++	}
++	sort.Strings(keys)
++	return keys
++}
++
++func TestUnstructuredToValPropertyLookup(t *testing.T) {
++	str := *spec.StringProperty()
++	nullableStr := *spec.StringProperty()
++	nullableStr.Nullable = true
++
++	embedded := objSchema(nil)
++	embedded.Extensions = spec.Extensions{"x-kubernetes-embedded-resource": true}
++	embeddedWithProps := objSchema(map[string]spec.Schema{"spec": *objSchema(nil)})
++	embeddedWithProps.Extensions = spec.Extensions{"x-kubernetes-embedded-resource": true}
++
++	cases := []struct {
++		name     string
++		schema   *spec.Schema
++		value    map[string]interface{}
++		found    map[string]interface{} // escaped key -> expected native value
++		notFound []string
++		// Expected iterator keys; nil skips the check. Only set for values without
++		// undeclared fields: unstructuredMap.Iterator() currently yields a trailing
++		// nil key for each field that has no schema.
++		keys []string
++	}{
++		{
++			name:     "nil properties without additionalProperties exposes no fields",
++			schema:   objSchema(nil),
++			value:    map[string]interface{}{"a": "x"},
++			notFound: []string{"a"},
++		},
++		{
++			name:     "empty non-nil properties exposes no fields",
++			schema:   objSchema(map[string]spec.Schema{}),
++			value:    map[string]interface{}{"a": "x"},
++			notFound: []string{"a"},
++		},
++		{
++			name:   "declared properties are found by escaped name",
++			schema: objSchema(map[string]spec.Schema{"a-b": str, "if": str, "plain": str}),
++			value:  map[string]interface{}{"a-b": "x", "if": "y", "plain": "z", "undeclared": "u"},
++			found: map[string]interface{}{
++				"a__dash__b": "x",
++				"__if__":     "y",
++				"plain":      "z",
++			},
++			notFound: []string{"undeclared", "__bogus__"},
++		},
++		{
++			name:   "iterator yields escaped names of declared properties",
++			schema: objSchema(map[string]spec.Schema{"a-b": str, "if": str, "plain": str}),
++			value:  map[string]interface{}{"a-b": "x", "if": "y", "plain": "z"},
++			keys:   []string{"__if__", "a__dash__b", "plain"},
++		},
++		{
++			name:     "declared property absent from value is not found",
++			schema:   objSchema(map[string]spec.Schema{"a": str, "b": str}),
++			value:    map[string]interface{}{"a": "x"},
++			found:    map[string]interface{}{"a": "x"},
++			notFound: []string{"b"},
++			keys:     []string{"a"},
++		},
++		{
++			name:     "null nullable property is treated as absent",
++			schema:   objSchema(map[string]spec.Schema{"n": nullableStr}),
++			value:    map[string]interface{}{"n": nil},
++			notFound: []string{"n"},
++		},
++		{
++			name: "additionalProperties keys are not unescaped",
++			schema: &spec.Schema{SchemaProps: spec.SchemaProps{
++				Type:                 []string{"object"},
++				AdditionalProperties: &spec.SchemaOrBool{Allows: true, Schema: &str},
++			}},
++			value:    map[string]interface{}{"a-b": "x"},
++			found:    map[string]interface{}{"a-b": "x"},
++			notFound: []string{"a__dash__b"},
++			keys:     []string{"a-b"},
++		},
++		{
++			name:   "embedded resource without properties exposes type and object meta",
++			schema: embedded,
++			value: map[string]interface{}{
++				"apiVersion": "v1",
++				"kind":       "Thing",
++				"metadata":   map[string]interface{}{"name": "n"},
++				"spec":       map[string]interface{}{},
++			},
++			found: map[string]interface{}{
++				"apiVersion": "v1",
++				"kind":       "Thing",
++				"metadata":   map[string]interface{}{"name": "n"},
++			},
++			notFound: []string{"spec"},
++		},
++		{
++			name:   "embedded resource with properties keeps declared and adds type and object meta",
++			schema: embeddedWithProps,
++			value: map[string]interface{}{
++				"apiVersion": "v1",
++				"kind":       "Thing",
++				"spec":       map[string]interface{}{},
++			},
++			found: map[string]interface{}{
++				"apiVersion": "v1",
++				"kind":       "Thing",
++				"spec":       map[string]interface{}{},
++			},
++			notFound: []string{"metadata"},
++			keys:     []string{"apiVersion", "kind", "spec"},
++		},
++	}
++
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			v := common.UnstructuredToVal(tc.value, &openapi.Schema{Schema: tc.schema})
++			m, ok := v.(traits.Mapper)
++			if !ok {
++				t.Fatalf("UnstructuredToVal() = %v (%T), want traits.Mapper", v, v)
++			}
++			for k, want := range tc.found {
++				got, found := m.Find(types.String(k))
++				if !found {
++					t.Errorf("Find(%q) not found, want %v", k, want)
++					continue
++				}
++				if !reflect.DeepEqual(got.Value(), want) {
++					t.Errorf("Find(%q) = %v, want %v", k, got.Value(), want)
++				}
++				if c := m.Contains(types.String(k)); c != types.True {
++					t.Errorf("Contains(%q) = %v, want true", k, c)
++				}
++			}
++			for _, k := range tc.notFound {
++				if got, found := m.Find(types.String(k)); found {
++					t.Errorf("Find(%q) = %v, want not found", k, got)
++				}
++				if c := m.Contains(types.String(k)); c != types.False {
++					t.Errorf("Contains(%q) = %v, want false", k, c)
++				}
++			}
++			if tc.keys != nil {
++				got := mapKeys(t, m)
++				if !reflect.DeepEqual(got, tc.keys) {
++					t.Errorf("Iterator() keys = %v, want %v", got, tc.keys)
++				}
++			}
++		})
++	}
++}
++
++// TestUnstructuredToValAvoidsProperties guards against regressing to
++// Properties() on hot paths, which copies the whole properties map per call.
++func TestUnstructuredToValAvoidsProperties(t *testing.T) {
++	str := *spec.StringProperty()
++	s := &countingSchema{Schema: &openapi.Schema{Schema: objSchema(map[string]spec.Schema{"name": str, "if": str})}}
++
++	m := common.UnstructuredToVal(map[string]interface{}{"name": "a", "if": "b"}, s).(traits.Mapper)
++	m.Find(types.String("name"))
++	m.Find(types.String("__if__"))
++	m.Contains(types.String("missing"))
++	m.Get(types.String("name"))
++	mapKeys(t, m)
++	if s.propertiesCalls != 0 {
++		t.Errorf("Properties() called %d times, want 0", s.propertiesCalls)
++	}
++}
+diff --git a/staging/src/k8s.io/apiserver/pkg/cel/openapi/adaptor.go b/staging/src/k8s.io/apiserver/pkg/cel/openapi/adaptor.go
+index 38e1de08f4c..42e7690df5d 100644
+--- a/staging/src/k8s.io/apiserver/pkg/cel/openapi/adaptor.go
++++ b/staging/src/k8s.io/apiserver/pkg/cel/openapi/adaptor.go
+@@ -82,6 +82,17 @@ func (s *Schema) Properties() map[string]common.Schema {
+ 	return res
+ }
+ 
++func (s *Schema) HasProperties() bool {
++	return s.Schema.Properties != nil
++}
++
++func (s *Schema) Property(key string) (common.Schema, bool) {
++	if prop, ok := s.Schema.Properties[key]; ok {
++		return &Schema{Schema: &prop}, true
++	}
++	return nil, false
++}
++
+ func (s *Schema) AdditionalProperties() common.SchemaOrBool {
+ 	if s.Schema.AdditionalProperties == nil {
+ 		return nil
+diff --git a/staging/src/k8s.io/apiserver/pkg/cel/openapi/adaptor_test.go b/staging/src/k8s.io/apiserver/pkg/cel/openapi/adaptor_test.go
+new file mode 100644
+index 00000000000..c99b47f1f0c
+--- /dev/null
++++ b/staging/src/k8s.io/apiserver/pkg/cel/openapi/adaptor_test.go
+@@ -0,0 +1,84 @@
++/*
++Copyright The Kubernetes Authors.
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++*/
++
++package openapi
++
++import (
++	"reflect"
++	"testing"
++
++	"k8s.io/kube-openapi/pkg/validation/spec"
++)
++
++func TestSchemaPropertyAccessors(t *testing.T) {
++	cases := []struct {
++		name  string
++		props map[string]spec.Schema
++	}{
++		{name: "nil properties"},
++		{name: "empty properties", props: map[string]spec.Schema{}},
++		{name: "declared properties", props: map[string]spec.Schema{
++			"name": *spec.StringProperty(),
++			"if":   *spec.Int64Property(),
++		}},
++	}
++
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			s := &Schema{Schema: &spec.Schema{SchemaProps: spec.SchemaProps{Type: []string{"object"}, Properties: tc.props}}}
++
++			// Callers rely on HasProperties() matching the old Properties() != nil check.
++			if got, want := s.HasProperties(), s.Properties() != nil; got != want {
++				t.Errorf("HasProperties() = %v, want %v", got, want)
++			}
++
++			for key, want := range s.Properties() {
++				got, ok := s.Property(key)
++				if !ok {
++					t.Errorf("Property(%q) not found, want %v", key, want)
++					continue
++				}
++				if !reflect.DeepEqual(got.(*Schema).Schema, want.(*Schema).Schema) {
++					t.Errorf("Property(%q) = %#v, want %#v", key, got.(*Schema).Schema, want.(*Schema).Schema)
++				}
++			}
++
++			// Property names are unescaped, so the escaped CEL form must not resolve.
++			for _, key := range []string{"missing", "__if__", ""} {
++				if got, ok := s.Property(key); ok || got != nil {
++					t.Errorf("Property(%q) = (%v, %v), want (nil, false)", key, got, ok)
++				}
++			}
++		})
++	}
++}
++
++func TestSchemaPropertyReturnsCopy(t *testing.T) {
++	s := &Schema{Schema: &spec.Schema{SchemaProps: spec.SchemaProps{
++		Type:       []string{"object"},
++		Properties: map[string]spec.Schema{"name": *spec.StringProperty()},
++	}}}
++
++	got, ok := s.Property("name")
++	if !ok {
++		t.Fatal("Property(\"name\") not found")
++	}
++	got.(*Schema).Schema.Type = []string{"integer"}
++
++	if typ := s.Schema.Properties["name"].Type; !reflect.DeepEqual(typ, spec.StringOrArray{"string"}) {
++		t.Errorf("mutating Property() result changed the underlying schema type to %v", typ)
++	}
++}

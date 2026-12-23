@@ -514,3 +514,14 @@ Fixes CVE-2026-126533. The client-go metadata client (`staging/src/k8s.io/client
 The patch is a copy of the upstream release-1.35 cherry-pick, including its tests: run `go test -mod=readonly k8s.io/client-go/metadata` on the patched tree. It is carried on 1.33 (`035`) and 1.34 (`036`). In both the garbage collector start function returns three values, as it does before 1.35. On 1.33 the `List` check is also placed before the watch-list branch that 1.33 still has, so both paths are covered. 1.35.12, 1.36.8 and 1.37.4 already have the fix.
 
 > Upstream PR https://github.com/kubernetes/kubernetes/pull/144795, advisory https://github.com/kubernetes/kubernetes/issues/144790
+
+### cel-schema-property-lookup.patch (1.35-1.37)
+
+Adds `HasProperties()` and `Property(key)` to `k8s.io/apiserver/pkg/cel/common.Schema` (implemented by `openapi.Schema` and `apiextensions-apiserver`'s `model.Structural`) so single-field lookups and existence checks in CEL evaluation (`UnstructuredToVal`, `TypedToVal`, `CorrelatedObject.Key`) do not allocate and copy the full properties map on every property access, and deduplicates the `Properties()` call in `SchemaDeclType`.
+
+The production code is verbatim from upstream on 1.35 (`035`), 1.36 (`033`) and 1.37 (`031`). Upstream benchmarks (`policy_benchmark_test.go`, `BenchmarkUnstructuredMapFind`) are omitted; the unit tests are adapted as follows:
+
+- `valuesunstructured_test.go` imports `github.com/google/cel-go/...` instead of `cel.dev/cel-go/...` on 1.35-1.37;
+- `valuesreflect_test.go` does not exist on 1.35-1.36, so it is added as a new test file checking unescaped JSON keys (`"if"` rather than `"__if__"`, since `typedStruct.lookupField` added `cel.Unescape` in 1.37).
+
+> Upstream PR https://github.com/kubernetes/kubernetes/pull/143639
