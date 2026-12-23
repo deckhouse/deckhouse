@@ -32,13 +32,9 @@ subjects:
   namespace: d8-monitoring
 {{- end }}
 
-{{- if include "cluster_autoscaler_enabled" . }}
-  {{- if not (include "cluster_autoscaler_split_mode" .) }}
-{{ include "cluster_autoscaler_rbac_to_us" (list . "cluster-autoscaler") }}
-  {{- else if include "cluster_autoscaler_mcm_enabled" . }}
+{{- if include "cluster_autoscaler_mcm_enabled" . }}
 {{ include "cluster_autoscaler_rbac_to_us" (list . "cluster-autoscaler-mcm") }}
-  {{- end }}
-  {{- if and (include "cluster_autoscaler_split_mode" .) (include "cluster_autoscaler_capi_enabled" .) }}
+{{- end }}
+{{- if include "cluster_autoscaler_capi_enabled" . }}
 {{ include "cluster_autoscaler_rbac_to_us" (list . "cluster-autoscaler") }}
-  {{- end }}
 {{- end }}

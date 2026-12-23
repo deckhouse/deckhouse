@@ -17,6 +17,8 @@ limitations under the License.
 package nodegroup
 
 import (
+	"time"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -25,15 +27,19 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	v1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
 	internalv1alpha1 "github.com/deckhouse/node-controller/api/internal.deckhouse.io/v1alpha1"
 	mcmv1alpha1 "github.com/deckhouse/node-controller/api/machine.sapcloud.io/v1alpha1"
+	"github.com/deckhouse/node-controller/internal/cloudprovider"
 	providermock "github.com/deckhouse/node-controller/internal/cloudprovider/mock"
 	nodecommon "github.com/deckhouse/node-controller/internal/common"
 	"github.com/deckhouse/node-controller/internal/controller/nodegroup/common"
+	calcconditions "github.com/deckhouse/node-controller/internal/controller/nodegroup/conditionscalc"
 	"github.com/deckhouse/node-controller/internal/testenv"
 )
 
@@ -486,6 +492,93 @@ var _ = Describe("NodeGroup status controller", func() {
 				return getNG(name).Status.Engine
 			}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Equal("CAPI"))
 		})
+
+		// A Cluster API group whose node capacity does not resolve has no cluster-autoscaler
+		// template node. Scaling from zero it cannot work at all, which is an error; a group with
+		// nodes works until none of them is registered, which is a warning on the same condition.
+		It("reports a capacity that does not resolve: an error from zero, a warning above it", Serial, func() {
+			// The default registration has a fixed name, hence Serial.
+			providerSecret := providermock.DefaultRegistration(map[string][]byte{
+				"type":                                   []byte("d8test"),
+				"capiClusterKind":                        []byte("D8TestCluster"),
+				cloudprovider.InstanceClassKindKey:       []byte(testClassKind),
+				cloudprovider.InstanceClassAPIVersionKey: []byte("v1"),
+			})
+			Expect(k8sClient.Create(suiteCtx, providerSecret)).To(Succeed())
+			DeferCleanup(func() {
+				Expect(client.IgnoreNotFound(k8sClient.Delete(suiteCtx, providerSecret))).To(Succeed())
+			})
+
+			// An instance type outside the (absent) catalog and no spec.capacity.
+			className := testenv.UniqueName("unknown-type")
+			class := instanceClass(testClassKind, className, nil)
+			Expect(unstructured.SetNestedField(class.Object, "d8test-unknown", "spec", "type")).To(Succeed())
+			Expect(k8sClient.Create(suiteCtx, class)).To(Succeed())
+			DeferCleanup(func() {
+				Expect(client.IgnoreNotFound(k8sClient.Delete(suiteCtx, class))).To(Succeed())
+			})
+
+			capacityGroup := func(base string, minPerZone int32) string {
+				ng := cloudEphemeralNodeGroup(uniqueNG(base), []string{"a"}, minPerZone, 2)
+				ng.Spec.CloudInstances.ClassReference = v1.ClassReference{Kind: testClassKind, Name: className}
+				return createNodeGroup(ng).Name
+			}
+			fromZero := capacityGroup("capacity-zero", 0)
+			withNodes := capacityGroup("capacity-nodes", 1)
+
+			errorCondition := func(g Gomega, name string) metav1.Condition {
+				ng := getNG(name)
+				g.Expect(ng.Status.Engine).To(Equal("CAPI"))
+				condition := meta.FindStatusCondition(ng.Status.Conditions, common.ConditionTypeError)
+				g.Expect(condition).NotTo(BeNil())
+				return *condition
+			}
+
+			By("an error for the group that scales from zero")
+			Eventually(func(g Gomega) {
+				condition := errorCondition(g, fromZero)
+				g.Expect(condition.Status).To(Equal(metav1.ConditionTrue))
+				g.Expect(condition.Message).To(ContainSubstring("ScaleFromZero will not work"))
+				g.Expect(condition.Message).To(ContainSubstring("instance class '" + className + "'"))
+				g.Expect(getNG(fromZero).Status.Error).To(ContainSubstring("Capacity calculation failed"))
+			}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Succeed())
+
+			By("a warning for the group with nodes: in the message, with the condition and the summary left clear")
+			Eventually(func(g Gomega) {
+				condition := errorCondition(g, withNodes)
+				g.Expect(condition.Status).To(Equal(metav1.ConditionFalse))
+				g.Expect(condition.Message).To(HavePrefix(calcconditions.ReasonCapacityMissing +
+					": Capacity calculation failed for instance class '" + className + "'."))
+				ng := getNG(withNodes)
+				g.Expect(ng.Status.Error).To(BeEmpty())
+				g.Expect(ng.Status.ConditionSummary).NotTo(BeNil())
+				g.Expect(ng.Status.ConditionSummary.Ready).To(Equal("True"))
+			}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Succeed())
+
+			By("d8_node_group_capacity_missing for both, told apart by scale_from_zero")
+			series := func(name string) func() ([]string, error) {
+				return func() ([]string, error) { return capacityMissingSeries(name) }
+			}
+			Eventually(series(fromZero), testenv.EventuallyTimeout, testenv.EventuallyPoll).
+				Should(Equal([]string{testClassKind + "/" + className + " scale_from_zero=true"}))
+			Eventually(series(withNodes), testenv.EventuallyTimeout, testenv.EventuallyPoll).
+				Should(Equal([]string{testClassKind + "/" + className + " scale_from_zero=false"}))
+
+			By("no series left by a deleted NodeGroup")
+			deleted := getNG(fromZero)
+			Expect(k8sClient.Delete(suiteCtx, deleted)).To(Succeed())
+			testenv.RemoveFinalizers(suiteCtx, k8sClient, deleted)
+			Eventually(series(fromZero), testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(BeEmpty())
+
+			By("none once the capacity resolves")
+			resolved := &unstructured.Unstructured{}
+			resolved.SetGroupVersionKind(class.GroupVersionKind())
+			Expect(k8sClient.Get(suiteCtx, client.ObjectKeyFromObject(class), resolved)).To(Succeed())
+			Expect(unstructured.SetNestedMap(resolved.Object, map[string]interface{}{"cpu": "2", "memory": "4Gi"},
+				"spec", "capacity")).To(Succeed())
+			Expect(k8sClient.Update(suiteCtx, resolved)).To(Succeed())
+			Eventually(series(withNodes), testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(BeEmpty())
+		})
 	})
 
 	Context("effective Kubernetes version", func() {
@@ -569,6 +662,255 @@ var _ = Describe("NodeGroup status controller", func() {
 	})
 })
 
+// User story: As the cluster-autoscaler hooks, I want the NodeGroup status to name the group's
+// MachineDeployments, so that I configure the autoscaler from the objects that exist instead of
+// recomputing names that may not match them.
+var _ = Describe("NodeGroup status controller", func() {
+	BeforeEach(func() {
+		createClusterKubernetesConfigMap(defaultDesiredKubernetesVersion)
+	})
+
+	Context("status.machineDeployments", func() {
+		const holdFinalizer = "test/hold"
+
+		// envtest serves the CRD without the conversion webhook, so a read at an alpha version
+		// shows what that version's schema keeps; the converters have their own round-trip tests
+		// in api/deckhouse.io.
+		servedVersions := []string{"v1alpha1", "v1alpha2", "v1"}
+
+		inventory := func(name string) []v1.MachineDeploymentRef {
+			return getNG(name).Status.MachineDeployments
+		}
+
+		inventoryAt := func(g Gomega, version, name string) ([]interface{}, bool) {
+			u := &unstructured.Unstructured{}
+			u.SetAPIVersion(v1.GroupVersion.Group + "/" + version)
+			u.SetKind("NodeGroup")
+			g.Expect(k8sClient.Get(suiteCtx, client.ObjectKey{Name: name}, u)).To(Succeed())
+			list, found, err := unstructured.NestedSlice(u.Object, "status", "machineDeployments")
+			g.Expect(err).NotTo(HaveOccurred())
+			return list, found
+		}
+
+		// poke changes an annotation, which makes the status controller reconcile the group
+		// outside its watches.
+		poke := func(name string) {
+			GinkgoHelper()
+			ng := getNG(name)
+			patched := ng.DeepCopy()
+			if patched.Annotations == nil {
+				patched.Annotations = map[string]string{}
+			}
+			patched.Annotations["test/poke"] = testenv.UniqueName("poke")
+			Expect(k8sClient.Patch(suiteCtx, patched, client.MergeFrom(ng))).To(Succeed())
+		}
+
+		// setEngine stands in for the engine derived_status pins: without a provider registration
+		// a CloudEphemeral group stays on None. The annotation wakes the controller, whose
+		// For-predicate ignores status writes; the cache sees the annotation after the engine.
+		setEngine := func(name, engine string) {
+			GinkgoHelper()
+			ng := getNG(name)
+			patched := ng.DeepCopy()
+			patched.Status.Engine = engine
+			Expect(k8sClient.Status().Patch(suiteCtx, patched, client.MergeFrom(ng))).To(Succeed())
+			poke(name)
+		}
+
+		// createCAPIMachineDeployment creates the smallest CAPI MachineDeployment the CRD accepts,
+		// labelled into ngName.
+		createCAPIMachineDeployment := func(name, ngName string) *unstructured.Unstructured {
+			GinkgoHelper()
+			u := &unstructured.Unstructured{Object: map[string]interface{}{
+				"spec": map[string]interface{}{
+					"clusterName": "e2e",
+					"selector": map[string]interface{}{
+						"matchLabels": map[string]interface{}{"node-group": ngName},
+					},
+					"template": map[string]interface{}{
+						"spec": map[string]interface{}{
+							"clusterName": "e2e",
+							"bootstrap":   map[string]interface{}{"dataSecretName": name},
+							"infrastructureRef": map[string]interface{}{
+								"apiGroup": "infrastructure.cluster.x-k8s.io",
+								"kind":     "DeckhouseMachineTemplate",
+								"name":     name,
+							},
+						},
+					},
+				},
+			}}
+			u.SetGroupVersionKind(common.CAPIMachineDeploymentGVK)
+			u.SetName(name)
+			u.SetNamespace(common.MachineNamespace)
+			u.SetLabels(map[string]string{"node-group": ngName})
+			Expect(k8sClient.Create(suiteCtx, u)).To(Succeed())
+			return u
+		}
+
+		hold := func(md *unstructured.Unstructured) {
+			GinkgoHelper()
+			patched := md.DeepCopy()
+			patched.SetFinalizers([]string{holdFinalizer})
+			Expect(k8sClient.Patch(suiteCtx, patched, client.MergeFrom(md))).To(Succeed())
+		}
+
+		// Without a reconcile the controller has nothing to publish from: the engine it pins is
+		// the only trigger, so this spec fails if the list waits for a MachineDeployment event.
+		It("publishes [] together with the engine it pins", Serial, func() {
+			providerSecret := providermock.DefaultRegistration(map[string][]byte{
+				"type":             []byte("yandex"),
+				"machineClassKind": []byte("YandexMachineClass"),
+				"capiClusterKind":  []byte("YandexCluster"),
+			})
+			Expect(k8sClient.Create(suiteCtx, providerSecret)).To(Succeed())
+			DeferCleanup(func() {
+				Expect(client.IgnoreNotFound(k8sClient.Delete(suiteCtx, providerSecret))).To(Succeed())
+			})
+
+			name := uniqueNG("inv-pin")
+			createNodeGroup(cloudEphemeralNodeGroup(name, []string{"a"}, 1, 2))
+
+			Eventually(func(g Gomega) {
+				ng := getNG(name)
+				g.Expect(ng.Status.Engine).To(Equal("CAPI"))
+				g.Expect(ng.Status.MachineDeployments).NotTo(BeNil(), "[] is published with the engine, not left absent")
+				g.Expect(ng.Status.MachineDeployments).To(BeEmpty())
+			}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Succeed())
+		})
+
+		It("lists only the MachineDeployments of the engine in status.engine, sorted, in every version", func() {
+			mcmGroup := uniqueNG("inv-mcm")
+			capiGroup := uniqueNG("inv-capi")
+			createNodeGroup(cloudEphemeralNodeGroup(mcmGroup, []string{"a", "b"}, 1, 2))
+			createNodeGroup(cloudEphemeralNodeGroup(capiGroup, []string{"a"}, 1, 2))
+			setEngine(mcmGroup, "MCM")
+			setEngine(capiGroup, "CAPI")
+
+			createMCMMachineDeployment(mcmGroup+"-b", mcmGroup, 1, "")
+			createMCMMachineDeployment(mcmGroup+"-a", mcmGroup, 1, "")
+			createCAPIMachineDeployment(mcmGroup+"-capi", mcmGroup)
+			createCAPIMachineDeployment(capiGroup+"-a", capiGroup)
+			createMCMMachineDeployment(capiGroup+"-mcm", capiGroup, 1, "")
+			// Another group's MachineDeployment, carrying a name that sorts between the two above.
+			createMCMMachineDeployment(mcmGroup+"-a1", uniqueNG("inv-other"), 1, "")
+
+			Eventually(func(g Gomega) {
+				g.Expect(inventory(mcmGroup)).To(Equal([]v1.MachineDeploymentRef{
+					{Name: mcmGroup + "-a"}, {Name: mcmGroup + "-b"},
+				}))
+				g.Expect(inventory(capiGroup)).To(Equal([]v1.MachineDeploymentRef{{Name: capiGroup + "-a"}}))
+			}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Succeed())
+
+			for _, version := range servedVersions {
+				Eventually(func(g Gomega) {
+					list, found := inventoryAt(g, version, mcmGroup)
+					g.Expect(found).To(BeTrue(), "status.machineDeployments is pruned at %s", version)
+					g.Expect(list).To(Equal([]interface{}{
+						map[string]interface{}{"name": mcmGroup + "-a"},
+						map[string]interface{}{"name": mcmGroup + "-b"},
+					}))
+				}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Succeed())
+			}
+		})
+
+		It("keeps a MachineDeployment being deleted with deleting: true until it is gone, then leaves []", func() {
+			name := uniqueNG("inv-delete")
+			createNodeGroup(cloudEphemeralNodeGroup(name, []string{"a"}, 1, 2))
+			setEngine(name, "MCM")
+			md := createMCMMachineDeployment(name+"-a", name, 1, "")
+			hold(md)
+
+			Eventually(func() []v1.MachineDeploymentRef {
+				return inventory(name)
+			}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Equal([]v1.MachineDeploymentRef{{Name: name + "-a"}}))
+
+			Expect(k8sClient.Delete(suiteCtx, md)).To(Succeed())
+			Eventually(func() []v1.MachineDeploymentRef {
+				return inventory(name)
+			}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Equal([]v1.MachineDeploymentRef{{Name: name + "-a", Deleting: true}}))
+
+			Expect(k8sClient.Get(suiteCtx, client.ObjectKeyFromObject(md), md)).To(Succeed())
+			testenv.RemoveFinalizers(suiteCtx, k8sClient, md)
+
+			for _, version := range servedVersions {
+				Eventually(func(g Gomega) {
+					list, found := inventoryAt(g, version, name)
+					g.Expect(found).To(BeTrue(), "the last MachineDeployment gone leaves [] at %s, not an absent field", version)
+					g.Expect(list).To(BeEmpty())
+				}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Succeed())
+			}
+		})
+
+		It("leaves the field out for a group that is not CloudEphemeral or has no engine", func() {
+			// A Static group with staticInstances runs on CAPI and has a CAPI MachineDeployment
+			// with the node-group label; the autoscaler must not see it.
+			static := uniqueNG("inv-static")
+			staticNG := staticNodeGroup(static)
+			staticNG.Spec.StaticInstances = &v1.StaticInstancesSpec{Count: ptr.To[int32](1)}
+			createNodeGroup(staticNG)
+			Eventually(func() string {
+				return getNG(static).Status.Engine
+			}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Equal("CAPI"))
+			createCAPIMachineDeployment(static, static)
+
+			noEngine := uniqueNG("inv-none")
+			createNodeGroup(cloudEphemeralNodeGroup(noEngine, []string{"a"}, 1, 2))
+			createMCMMachineDeployment(noEngine+"-a", noEngine, 1, "")
+			Eventually(func() *v1.ConditionSummary {
+				return getNG(noEngine).Status.ConditionSummary
+			}, testenv.EventuallyTimeout, testenv.EventuallyPoll).ShouldNot(BeNil())
+
+			Consistently(func(g Gomega) {
+				g.Expect(inventory(static)).To(BeNil())
+				g.Expect(inventory(noEngine)).To(BeNil())
+			}, 3*time.Second, testenv.EventuallyPoll).Should(Succeed())
+		})
+
+		It("does not change the field while its MachineDeployments do not change", func() {
+			name := uniqueNG("inv-steady")
+			createNodeGroup(cloudEphemeralNodeGroup(name, []string{"a"}, 1, 2))
+			setEngine(name, "MCM")
+			createMCMMachineDeployment(name+"-a", name, 1, "")
+			want := []v1.MachineDeploymentRef{{Name: name + "-a"}}
+			Eventually(func() []v1.MachineDeploymentRef {
+				return inventory(name)
+			}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Equal(want))
+
+			// A pass with nothing new must leave the list as it is. The field is compared, not
+			// resourceVersion: the processed-status patch moves that on every pass.
+			poke(name)
+			Consistently(func() []v1.MachineDeploymentRef {
+				return inventory(name)
+			}, 5*time.Second, testenv.EventuallyPoll).Should(Equal(want))
+		})
+
+		// The schema half of a write through an alpha version: the object is decoded at that
+		// version and pruned by its schema before it is stored.
+		It("survives a write through v1alpha1 and v1alpha2", func() {
+			name := uniqueNG("inv-alpha")
+			createNodeGroup(cloudEphemeralNodeGroup(name, []string{"a"}, 1, 2))
+			setEngine(name, "MCM")
+			createMCMMachineDeployment(name+"-a", name, 1, "")
+			want := []v1.MachineDeploymentRef{{Name: name + "-a"}}
+			Eventually(func() []v1.MachineDeploymentRef {
+				return inventory(name)
+			}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Equal(want))
+
+			for _, version := range []string{"v1alpha1", "v1alpha2"} {
+				u := &unstructured.Unstructured{}
+				u.SetAPIVersion(v1.GroupVersion.Group + "/" + version)
+				u.SetKind("NodeGroup")
+				u.SetName(name)
+				patch := []byte(`{"metadata":{"labels":{"written-through":"` + version + `"}}}`)
+				Expect(k8sClient.Patch(suiteCtx, u, client.RawPatch(types.MergePatchType, patch))).To(Succeed())
+				// Labels do not wake the controller, so whatever the write dropped stays dropped.
+				Expect(inventory(name)).To(Equal(want), "a write through %s dropped status.machineDeployments", version)
+			}
+		})
+	})
+})
+
 var _ = AfterEach(func() {
 	cleanupNodeGroupEnv()
 })
@@ -597,11 +939,17 @@ func cleanupNodeGroupEnv() {
 			_ = client.IgnoreNotFound(k8sClient.Delete(suiteCtx, &mcmList.Items[i]))
 		}
 
-		mdList := &unstructured.UnstructuredList{}
-		mdList.SetGroupVersionKind(common.MCMMachineDeploymentGVK.GroupVersion().WithKind("MachineDeploymentList"))
-		g.Expect(k8sClient.List(suiteCtx, mdList)).To(Succeed())
-		for i := range mdList.Items {
-			_ = client.IgnoreNotFound(k8sClient.Delete(suiteCtx, &mdList.Items[i]))
+		// Both engines: a spec may leave a CAPI MachineDeployment, or one held by a finalizer.
+		var mdItems []unstructured.Unstructured
+		for _, gvk := range []schema.GroupVersionKind{common.MCMMachineDeploymentGVK, common.CAPIMachineDeploymentGVK} {
+			mdList := &unstructured.UnstructuredList{}
+			mdList.SetGroupVersionKind(gvk.GroupVersion().WithKind("MachineDeploymentList"))
+			g.Expect(k8sClient.List(suiteCtx, mdList)).To(Succeed())
+			for i := range mdList.Items {
+				_ = client.IgnoreNotFound(k8sClient.Delete(suiteCtx, &mdList.Items[i]))
+				testenv.RemoveFinalizers(suiteCtx, k8sClient, &mdList.Items[i])
+			}
+			mdItems = append(mdItems, mdList.Items...)
 		}
 
 		secret := &corev1.Secret{}
@@ -634,6 +982,6 @@ func cleanupNodeGroupEnv() {
 		g.Expect(podList.Items).To(BeEmpty())
 		g.Expect(nodeList.Items).To(BeEmpty())
 		g.Expect(mcmList.Items).To(BeEmpty())
-		g.Expect(mdList.Items).To(BeEmpty())
+		g.Expect(mdItems).To(BeEmpty())
 	}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Succeed())
 }

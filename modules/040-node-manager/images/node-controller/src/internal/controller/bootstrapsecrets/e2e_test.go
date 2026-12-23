@@ -179,10 +179,17 @@ var _ = Describe("Bootstrap secrets controller", func() {
 		}, eventuallyTimeout, eventuallyPoll).Should(Succeed())
 	})
 
-	// A rejected group is not a group without machines: the same handover publishes it to
-	// nodeManager.internal.nodeGroups, and cluster_autoscaler_deployment_requirements.go:59
-	// then deploys a cluster-autoscaler that scales it. Its machines authenticate with this
-	// token, so a pass that stops minting kills them within the 4h validity of tokens.go.
+	// A rejected group is not a group without machines: hooks/scheduling/cluster_autoscaler.go
+	// puts a group into cluster-autoscaler by spec.nodeType, status.engine, minPerZone and
+	// maxPerZone and, for MCM, by the MachineDeployments node-controller lists in
+	// status.machineDeployments; it never reads the validation result. The status controller
+	// writes status.engine whether the group is rejected or not, and a group rejected after
+	// its MachineDeployments were created (its InstanceClass deleted, say) keeps them: the
+	// MachineDeployment reconciler skips rendering for a rejected group and deletes nothing.
+	// So the autoscaler keeps scaling such a group, its machines authenticate with this token,
+	// and a pass that stops minting kills them within the 4h validity of tokens.go. (The
+	// registration of this fixture serves no engine, so this particular group would get no
+	// autoscaler; this controller cannot tell the cases apart and mints for every group.)
 	It("keeps minting and refreshing the token of a rejected group", func() {
 		createCloudProviderRegistration(rejectingRegistration())
 
@@ -502,7 +509,7 @@ func capiCloudNodeGroup(name, className string) *deckhousev1.NodeGroup {
 func capiSecretKey(ngName, zone string) types.NamespacedName {
 	return types.NamespacedName{
 		Namespace: nodecommon.MachineNamespace,
-		Name:      ngName + "-" + sha256Hash(testClusterUUID+zone),
+		Name:      ngcommon.MachineDeploymentSuffix(ngName, testClusterUUID, zone),
 	}
 }
 

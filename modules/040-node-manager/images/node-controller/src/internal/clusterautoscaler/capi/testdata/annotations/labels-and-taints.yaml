@@ -1,0 +1,6 @@
+capacity.cluster-autoscaler.kubernetes.io/cpu: "8"
+capacity.cluster-autoscaler.kubernetes.io/labels: node.deckhouse.io/gpu=,node.deckhouse.io/group=gpu,team=ml
+capacity.cluster-autoscaler.kubernetes.io/memory: 32Gi
+capacity.cluster-autoscaler.kubernetes.io/taints: accelerator:NoExecute,dedicated=gpu:NoSchedule
+cluster.x-k8s.io/cluster-api-autoscaler-node-group-max-size: "5"
+cluster.x-k8s.io/cluster-api-autoscaler-node-group-min-size: "1"

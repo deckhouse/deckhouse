@@ -5,11 +5,15 @@
   "monitoring/prometheus-rules/node-group-deprecate.yaml"
   "monitoring/prometheus-rules/node-group-gpu.yaml"
   "monitoring/prometheus-rules/node-group-provider-type.yaml"
+  "monitoring/prometheus-rules/node-group-capacity.yaml"
   "monitoring/prometheus-rules/node-group.tpl"
   "monitoring/prometheus-rules/node-unmanaged.tpl"
   "monitoring/prometheus-rules/node-update.yaml"
   "monitoring/prometheus-rules/standby-deployment-unavailable.yaml"
+  "monitoring/prometheus-rules/standby-invalid.yaml"
   "monitoring/prometheus-rules/node-controller.yaml"
+  "monitoring/prometheus-rules/instance-prefix.yaml"
+  "monitoring/prometheus-rules/nodegroup-inventory.yaml"
   "monitoring/prometheus-rules/kubelet-checkpoint-state-reset.yaml"
 }}
 

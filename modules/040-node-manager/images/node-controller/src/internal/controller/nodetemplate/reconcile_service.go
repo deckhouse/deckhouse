@@ -24,6 +24,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	v1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
+	"github.com/deckhouse/node-controller/internal/clusterautoscaler"
 )
 
 func (r *Reconciler) reconcileNode(ctx context.Context, node *corev1.Node, ng *v1.NodeGroup) (bool, error) {
@@ -67,7 +68,7 @@ func (r *Reconciler) reconcileNode(ctx context.Context, node *corev1.Node, ng *v
 		if working.Annotations == nil {
 			working.Annotations = make(map[string]string)
 		}
-		working.Annotations[scaleDownDisabledAnnotation] = "true"
+		working.Annotations[clusterautoscaler.ScaleDownDisabledAnnotation] = "true"
 	}
 
 	if !nodeChanged(base, working) {

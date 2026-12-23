@@ -1,0 +1,36 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: StepTemplate
+metadata:
+  name: assert-dvp-pod-placement
+spec:
+  try:
+    - description: Verify all three replicas run on distinct nodes of the expected group
+      script:
+        timeout: 90s
+        env:
+          - name: GROUP
+            value: ($nodeGroup)
+        content: |
+          set -eu
+          # An Engine reboot can leave Succeeded pods next to their replacements.
+          # Count and check placement from the same snapshot. Failed pods still fail.
+          for i in $(seq 1 15); do
+            pods=$(kubectl get pods -n "$NAMESPACE" -l app=e2e-nginx \
+              --field-selector=status.phase!=Succeeded -o json) || { sleep 5; continue; }
+            nodes=$(kubectl get nodes -l "node.deckhouse.io/group=$GROUP" -o jsonpath='{.items[*].metadata.name}') || { sleep 5; continue; }
+            if printf '%s\n' "$pods" | jq -e --arg nodes "$nodes" '
+              ($nodes | split(" ")) as $allowed |
+              (.items | length == 3) and
+              ([.items[].spec.nodeName] | unique | length == 3) and
+              all(.items[]; .status.phase == "Running" and .metadata.deletionTimestamp == null
+                and (.spec.nodeName as $name | $allowed | index($name) != null)
+                and any(.status.conditions[]?; .type == "Ready" and .status == "True"))'; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Expected three Ready pods on distinct nodes of $GROUP"
+          kubectl get pods -n "$NAMESPACE" -l app=e2e-nginx -o wide
+          exit 1
+        check:
+          ($error == null): true

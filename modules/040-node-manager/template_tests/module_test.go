@@ -102,15 +102,13 @@ internal:
     crt: string
 
   clusterAutoscalerPriorities:
+    "1":
+    - .*
     "50":
-    - .*xxx-staging-[0-9a-zA-Z]+$
-    "70":
-    - .*xxx-staging-spot-m5a-2xlarge-[0-9a-zA-Z]+$
+    - ^whatever-worker-abcd1234$
+    - ^whatever-worker-efgh5678$
     "90":
-    - .*xxx-staging-spot-[0-9a-zA-Z]+$
-    - .*xxx-staging-spot-m5a.8xlarge-[0-9a-zA-Z]+$
-    - .*xxx-staging-spot-c5.16xlarge-[0-9a-zA-Z]+$
-  instancePrefix: myprefix
+    - ^whatever-spot-m5a\.8xlarge-ijkl9012$
   clusterMasterAddresses: ["10.0.0.1:6443", "10.0.0.2:6443", "10.0.0.3:6443"]
   cloudProvider:
     type: aws
@@ -132,15 +130,6 @@ internal:
   nodeGroups:
   - name: worker
     nodeType: CloudEphemeral
-    cloudInstances:
-      classReference:
-        kind: AWSInstanceClass
-        name: worker
-      maxPerZone: 5
-      minPerZone: 2
-      zones:
-      - zonea
-      - zoneb
   machineControllerManagerEnabled: true
 `
 
@@ -158,7 +147,6 @@ internal:
     ca: string
     key: string
     crt: string
-  instancePrefix: myprefix
   clusterMasterAddresses: ["10.0.0.1:6443", "10.0.0.2:6443", "10.0.0.3:6443"]
   cloudProvider:
     type: azure
@@ -179,35 +167,10 @@ internal:
   nodeGroups:
   - name: worker
     nodeType: CloudEphemeral
-    cloudInstances:
-      classReference:
-        kind: AzureInstanceClass
-        name: worker
-      maxPerZone: 5
-      minPerZone: 2
-      zones:
-      - zonea
-      - zoneb
   - name: aaa
     nodeType: CloudEphemeral
-    cloudInstances:
-      classReference:
-        kind: AzureInstanceClass
-        name: aaa
-      maxPerZone: 1
-      minPerZone: 1
-      zones:
-      - zonea
   - name: bbb
     nodeType: CloudEphemeral
-    cloudInstances:
-      classReference:
-        kind: AzureInstanceClass
-        name: bbb
-      maxPerZone: 1
-      minPerZone: 1
-      zones:
-      - zonea
   machineControllerManagerEnabled: true
 `
 
@@ -225,7 +188,6 @@ internal:
     ca: string
     key: string
     crt: string
-  instancePrefix: myprefix
   clusterMasterAddresses: ["10.0.0.1:6443", "10.0.0.2:6443", "10.0.0.3:6443"]
   cloudProvider:
     type: gcp
@@ -246,15 +208,6 @@ internal:
   nodeGroups:
   - name: worker
     nodeType: CloudEphemeral
-    cloudInstances:
-      classReference:
-        kind: GCPInstanceClass
-        name: worker
-      maxPerZone: 5
-      minPerZone: 2
-      zones:
-      - zonea
-      - zoneb
   machineControllerManagerEnabled: true
 `
 
@@ -272,7 +225,6 @@ internal:
     ca: string
     key: string
     crt: string
-  instancePrefix: myprefix
   clusterMasterAddresses: ["10.0.0.1:6443", "10.0.0.2:6443", "10.0.0.3:6443"]
   cloudProvider:
     type: openstack
@@ -303,25 +255,8 @@ internal:
   nodeGroups:
   - name: worker
     nodeType: CloudEphemeral
-    cloudInstances:
-      classReference:
-        kind: OpenStackInstanceClass
-        name: worker
-      maxPerZone: 5
-      minPerZone: 2
-      zones:
-      - zonea
-      - zoneb
   - name: simple
     nodeType: CloudEphemeral
-    cloudInstances:
-      classReference:
-        kind: OpenStackInstanceClass
-        name: simple
-      maxPerZone: 1
-      minPerZone: 1
-      zones:
-      - zonea
   machineControllerManagerEnabled: true
 `
 
@@ -339,7 +274,6 @@ internal:
     ca: string
     key: string
     crt: string
-  instancePrefix: myprefix
   clusterMasterAddresses: ["10.0.0.1:6443", "10.0.0.2:6443", "10.0.0.3:6443"]
   cloudProvider:
     type: vsphere
@@ -358,26 +292,8 @@ internal:
   nodeGroups:
   - name: worker
     nodeType: CloudEphemeral
-    cloudInstances:
-      classReference:
-        kind: VsphereInstanceClass
-        name: worker
-      maxPerZone: 5
-      minPerZone: 2
-      zones:
-      - zonea
-      - zoneb
   - name: worker-with-disabled-nested-virt
     nodeType: CloudEphemeral
-    cloudInstances:
-      classReference:
-        kind: VsphereInstanceClass
-        name: worker
-      maxPerZone: 5
-      minPerZone: 2
-      zones:
-      - zonea
-      - zoneb
   machineControllerManagerEnabled: true
 `
 
@@ -395,7 +311,6 @@ internal:
     ca: string
     key: string
     crt: string
-  instancePrefix: myprefix
   clusterMasterAddresses: ["10.0.0.1:6443", "10.0.0.2:6443", "10.0.0.3:6443"]
   cloudProvider:
     type: yandex
@@ -417,15 +332,6 @@ internal:
   nodeGroups:
   - name: worker
     nodeType: CloudEphemeral
-    cloudInstances:
-      classReference:
-        kind: YandexInstanceClass
-        name: worker
-      maxPerZone: 5
-      minPerZone: 2
-      zones:
-      - zonea
-      - zoneb
   machineControllerManagerEnabled: true
 `
 
@@ -443,7 +349,6 @@ internal:
     ca: string
     key: string
     crt: string
-  instancePrefix: myprefix
   clusterMasterAddresses: ["10.0.0.1:6443", "10.0.0.2:6443", "10.0.0.3:6443"]
   nodeGroups:
   - name: worker
@@ -465,7 +370,6 @@ internal:
     ca: string
     key: string
     crt: string
-  instancePrefix: myprefix
   clusterMasterAddresses: ["10.0.0.1:6443", "10.0.0.2:6443", "10.0.0.3:6443"]
   nodeGroups:
   - name: worker
@@ -527,10 +431,28 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 				})
 			})
 
+			Context("cloud NodeGroups without the values of the cluster_autoscaler hook", func() {
+				BeforeEach(func() {
+					// A scalable CloudEphemeral group in nodeGroups no longer deploys anything by itself.
+					f.ValuesSetFromYaml("nodeManager", nodeManagerConfigValues+nodeManagerAWS)
+					setBashibleAPIServerTLSValues(f)
+					f.HelmRender()
+				})
+
+				It("renders no cluster-autoscaler", func() {
+					Expect(f.RenderError).ShouldNot(HaveOccurred())
+
+					Expect(f.KubernetesResource("PrometheusRule", "d8-cloud-instance-manager", "node-manager-cluster-autoscaler").Exists()).To(BeFalse())
+					Expect(f.KubernetesResource("ConfigMap", "d8-cloud-instance-manager", "cluster-autoscaler-priority-expander").Exists()).To(BeFalse())
+					Expect(f.KubernetesResource("Deployment", "d8-cloud-instance-manager", "cluster-autoscaler").Exists()).To(BeFalse())
+					Expect(f.KubernetesResource("Deployment", "d8-cloud-instance-manager", "cluster-autoscaler-mcm").Exists()).To(BeFalse())
+				})
+			})
+
 			Context("cluster auto-scaler enabled", func() {
 				BeforeEach(func() {
-					// autoscaler enabled if have none empty cloud node group
 					f.ValuesSetFromYaml("nodeManager", nodeManagerConfigValues+nodeManagerAWS)
+					setMCMAutoscalerValues(f, "whatever-worker-abcd1234", "whatever-worker-efgh5678")
 					setBashibleAPIServerTLSValues(f)
 					f.HelmRender()
 				})
@@ -542,26 +464,22 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 					Expect(rule.Exists()).Should(BeTrue())
 					cm := f.KubernetesResource("ConfigMap", "d8-cloud-instance-manager", "cluster-autoscaler-priority-expander")
 					Expect(cm.Field("data.priorities").String()).To(MatchYAML(`
+1:
+  - .*
 50:
-  - .*xxx-staging-[0-9a-zA-Z]+$
-70:
-  - .*xxx-staging-spot-m5a-2xlarge-[0-9a-zA-Z]+$
+  - ^whatever-worker-abcd1234$
+  - ^whatever-worker-efgh5678$
 90:
-  - .*xxx-staging-spot-[0-9a-zA-Z]+$
-  - .*xxx-staging-spot-m5a.8xlarge-[0-9a-zA-Z]+$
-  - .*xxx-staging-spot-c5.16xlarge-[0-9a-zA-Z]+$
+  - ^whatever-spot-m5a\.8xlarge-ijkl9012$
 `))
 
 				})
 			})
 
-			Context("cluster auto-scaler split mode with MCM only", func() {
+			Context("cluster auto-scaler with MCM only", func() {
 				BeforeEach(func() {
 					f.ValuesSetFromYaml("nodeManager", nodeManagerConfigValues+nodeManagerAWS)
-					f.ValuesSetFromYaml("nodeManager.internal.deployAutoscalerMCM", "true")
-					f.ValuesSetFromYaml("nodeManager.internal.autoscalerMCMNodes", `["--nodes=0:2:d8-cloud-instance-manager.myprefix-worker-02320933"]`)
-					f.ValuesSetFromYaml("nodeManager.internal.deployAutoscaler", "false")
-					f.ValuesSetFromYaml("nodeManager.internal.autoscalerNodes", `[]`)
+					setMCMAutoscalerValues(f, "whatever-worker-abcd1234")
 					setBashibleAPIServerTLSValues(f)
 					f.HelmRender()
 				})
@@ -576,13 +494,11 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 				})
 			})
 
-			Context("cluster auto-scaler split mode with MCM and CAPI", func() {
+			Context("cluster auto-scaler with MCM and CAPI", func() {
 				BeforeEach(func() {
 					f.ValuesSetFromYaml("nodeManager", nodeManagerConfigValues+nodeManagerAWS)
-					f.ValuesSetFromYaml("nodeManager.internal.deployAutoscaler", "true")
-					f.ValuesSetFromYaml("nodeManager.internal.autoscalerNodes", `["--nodes=0:2:d8-cloud-instance-manager.myprefix-worker-02320933"]`)
-					f.ValuesSetFromYaml("nodeManager.internal.deployAutoscalerMCM", "true")
-					f.ValuesSetFromYaml("nodeManager.internal.autoscalerMCMNodes", `["--nodes=0:2:d8-cloud-instance-manager.myprefix-worker-6bdb5b0d"]`)
+					f.ValuesSet("nodeManager.internal.deployAutoscaler", true)
+					setMCMAutoscalerValues(f, "whatever-worker-efgh5678")
 					setBashibleAPIServerTLSValues(f)
 					f.HelmRender()
 				})
@@ -630,44 +546,57 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 		})
 	})
 
-	Context("MCM autoscaler without node group arguments", func() {
+	Context("cluster-autoscaler provider selection", func() {
+		const nodeArgument = "--nodes=1:3:d8-cloud-instance-manager.worker"
+
 		BeforeEach(func() {
 			f.ValuesSetFromYaml("nodeManager", nodeManagerConfigValues+nodeManagerAWS)
 			setBashibleAPIServerTLSValues(f)
 		})
 
-		expectNoMCM := func() {
+		expectNoAutoscaler := func() {
 			f.HelmRender()
 			Expect(f.RenderError).ShouldNot(HaveOccurred())
 			Expect(f.KubernetesResource("Deployment", nodeManagerNamespace, "cluster-autoscaler-mcm").Exists()).To(BeFalse())
 			Expect(f.KubernetesResource("Deployment", nodeManagerNamespace, "cluster-autoscaler").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("ConfigMap", nodeManagerNamespace, "cluster-autoscaler-priority-expander").Exists()).To(BeFalse())
 		}
 
-		It("skips legacy MCM when only CAPI groups have zones", func() {
-			f.ValuesSet("nodeManager.internal.nodeGroups.0.engine", "CAPI")
-			expectNoMCM()
+		It("skips both providers when the hook has not enabled either", func() {
+			expectNoAutoscaler()
 		})
 
-		It("skips legacy MCM when the scalable group has no zones", func() {
-			f.ValuesSet("nodeManager.internal.nodeGroups.0.cloudInstances.zones", []string{})
-			expectNoMCM()
+		It("skips MCM when groups are listed but the hook has not enabled it", func() {
+			f.ValuesSet("nodeManager.internal.autoscalerMCMNodes", []string{nodeArgument})
+			expectNoAutoscaler()
 		})
 
-		It("skips split MCM when the hook enabled it with an empty list", func() {
+		It("skips MCM when the hook enabled it with an empty list", func() {
 			f.ValuesSet("nodeManager.internal.deployAutoscalerMCM", true)
 			f.ValuesSet("nodeManager.internal.autoscalerMCMNodes", []string{})
-			expectNoMCM()
+			expectNoAutoscaler()
 		})
 
-		It("keeps CAPI running when the MCM node list is missing", func() {
+		It("renders MCM with the supplied node group argument", func() {
+			f.ValuesSet("nodeManager.internal.deployAutoscalerMCM", true)
+			f.ValuesSet("nodeManager.internal.autoscalerMCMNodes", []string{nodeArgument})
+			f.HelmRender()
+			Expect(f.RenderError).ShouldNot(HaveOccurred())
+			mcm := f.KubernetesResource("Deployment", nodeManagerNamespace, "cluster-autoscaler-mcm")
+			Expect(mcm.Field("spec.template.spec.containers.0.args").AsStringSlice()).To(ContainElements("--cloud-provider=mcm", nodeArgument))
+			Expect(f.KubernetesResource("Deployment", nodeManagerNamespace, "cluster-autoscaler").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("ConfigMap", nodeManagerNamespace, "cluster-autoscaler-priority-expander").Exists()).To(BeTrue())
+		})
+
+		It("keeps CAPI autodiscovery running when the MCM node list is missing", func() {
 			f.ValuesSet("nodeManager.internal.deployAutoscalerMCM", true)
 			f.ValuesSet("nodeManager.internal.deployAutoscaler", true)
-			f.ValuesSet("nodeManager.internal.autoscalerNodes", []string{"--nodes=1:3:d8-cloud-instance-manager.capi-worker"})
 			f.HelmRender()
 			Expect(f.RenderError).ShouldNot(HaveOccurred())
 			Expect(f.KubernetesResource("Deployment", nodeManagerNamespace, "cluster-autoscaler-mcm").Exists()).To(BeFalse())
 			capi := f.KubernetesResource("Deployment", nodeManagerNamespace, "cluster-autoscaler")
-			Expect(capi.Field("spec.template.spec.containers.0.args").AsStringSlice()).To(ContainElement("--cloud-provider=clusterapi"))
+			Expect(capi.Field("spec.template.spec.containers.0.args").AsStringSlice()).To(ContainElements("--cloud-provider=clusterapi", "--node-group-auto-discovery=clusterapi:namespace=d8-cloud-instance-manager"))
+			Expect(f.KubernetesResource("ConfigMap", nodeManagerNamespace, "cluster-autoscaler-priority-expander").Exists()).To(BeTrue())
 
 			role := f.KubernetesResource("Role", nodeManagerNamespace, "cluster-autoscaler")
 			clusterRole := f.KubernetesGlobalResource("ClusterRole", "d8:node-manager:cluster-autoscaler")
@@ -691,6 +620,7 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 	Context("AWS", func() {
 		BeforeEach(func() {
 			f.ValuesSetFromYaml("nodeManager", nodeManagerConfigValues+nodeManagerAWS)
+			setMCMAutoscalerValues(f, "whatever-worker-abcd1234", "whatever-worker-efgh5678")
 			setBashibleAPIServerTLSValues(f)
 			f.HelmRender()
 		})
@@ -711,12 +641,13 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 			mcmClusterRole := f.KubernetesGlobalResource("ClusterRole", "d8:node-manager:machine-controller-manager")
 			mcmClusterRoleBinding := f.KubernetesGlobalResource("ClusterRoleBinding", "d8:node-manager:machine-controller-manager")
 
-			clusterAutoscalerDeploy := f.KubernetesResource("Deployment", "d8-cloud-instance-manager", "cluster-autoscaler")
+			capiClusterAutoscalerDeploy := f.KubernetesResource("Deployment", "d8-cloud-instance-manager", "cluster-autoscaler")
+			clusterAutoscalerDeploy := f.KubernetesResource("Deployment", "d8-cloud-instance-manager", "cluster-autoscaler-mcm")
 			clusterAutoscalerServiceAccount := f.KubernetesResource("ServiceAccount", "d8-cloud-instance-manager", "cluster-autoscaler")
-			clusterAutoscalerRole := f.KubernetesResource("Role", "d8-cloud-instance-manager", "cluster-autoscaler")
-			clusterAutoscalerRoleBinding := f.KubernetesResource("RoleBinding", "d8-cloud-instance-manager", "cluster-autoscaler")
-			clusterAutoscalerClusterRole := f.KubernetesGlobalResource("ClusterRole", "d8:node-manager:cluster-autoscaler")
-			clusterAutoscalerClusterRoleBinding := f.KubernetesGlobalResource("ClusterRoleBinding", "d8:node-manager:cluster-autoscaler")
+			clusterAutoscalerRole := f.KubernetesResource("Role", "d8-cloud-instance-manager", "cluster-autoscaler-mcm")
+			clusterAutoscalerRoleBinding := f.KubernetesResource("RoleBinding", "d8-cloud-instance-manager", "cluster-autoscaler-mcm")
+			clusterAutoscalerClusterRole := f.KubernetesGlobalResource("ClusterRole", "d8:node-manager:cluster-autoscaler-mcm")
+			clusterAutoscalerClusterRoleBinding := f.KubernetesGlobalResource("ClusterRoleBinding", "d8:node-manager:cluster-autoscaler-mcm")
 
 			machineClassA := f.KubernetesResource("AWSMachineClass", "d8-cloud-instance-manager", "worker-02320933")
 			machineClassSecretA := f.KubernetesResource("Secret", "d8-cloud-instance-manager", "worker-02320933")
@@ -725,7 +656,7 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 			machineClassSecretB := f.KubernetesResource("Secret", "d8-cloud-instance-manager", "worker-6bdb5b0d")
 			machineDeploymentB := f.KubernetesResource("MachineDeployment", "d8-cloud-instance-manager", "myprefix-worker-6bdb5b0d")
 
-			Expect(verifyClusterAutoscalerDeploymentArgs(clusterAutoscalerDeploy, "myprefix-worker-02320933", "myprefix-worker-6bdb5b0d")).To(Succeed())
+			Expect(verifyClusterAutoscalerDeploymentArgs(clusterAutoscalerDeploy, "whatever-worker-abcd1234", "whatever-worker-efgh5678")).To(Succeed())
 
 			bashibleSecrets := map[string]object_store.KubeObject{}
 			bashibleSecrets["bashible-bashbooster"] = f.KubernetesResource("Secret", "d8-cloud-instance-manager", "bashible-bashbooster")
@@ -752,6 +683,7 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 			Expect(mcmClusterRole.Exists()).To(BeTrue())
 			Expect(mcmClusterRoleBinding.Exists()).To(BeTrue())
 
+			Expect(capiClusterAutoscalerDeploy.Exists()).To(BeFalse())
 			Expect(clusterAutoscalerDeploy.Exists()).To(BeTrue())
 			Expect(clusterAutoscalerServiceAccount.Exists()).To(BeTrue())
 			Expect(clusterAutoscalerRole.Exists()).To(BeTrue())
@@ -815,6 +747,7 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 	Context("GCP", func() {
 		BeforeEach(func() {
 			f.ValuesSetFromYaml("nodeManager", nodeManagerConfigValues+nodeManagerGCP)
+			setMCMAutoscalerValues(f, "whatever-worker-abcd1234", "whatever-worker-efgh5678")
 			setBashibleAPIServerTLSValues(f)
 			f.HelmRender()
 		})
@@ -835,12 +768,13 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 			mcmClusterRole := f.KubernetesGlobalResource("ClusterRole", "d8:node-manager:machine-controller-manager")
 			mcmClusterRoleBinding := f.KubernetesGlobalResource("ClusterRoleBinding", "d8:node-manager:machine-controller-manager")
 
-			clusterAutoscalerDeploy := f.KubernetesResource("Deployment", "d8-cloud-instance-manager", "cluster-autoscaler")
+			capiClusterAutoscalerDeploy := f.KubernetesResource("Deployment", "d8-cloud-instance-manager", "cluster-autoscaler")
+			clusterAutoscalerDeploy := f.KubernetesResource("Deployment", "d8-cloud-instance-manager", "cluster-autoscaler-mcm")
 			clusterAutoscalerServiceAccount := f.KubernetesResource("ServiceAccount", "d8-cloud-instance-manager", "cluster-autoscaler")
-			clusterAutoscalerRole := f.KubernetesResource("Role", "d8-cloud-instance-manager", "cluster-autoscaler")
-			clusterAutoscalerRoleBinding := f.KubernetesResource("RoleBinding", "d8-cloud-instance-manager", "cluster-autoscaler")
-			clusterAutoscalerClusterRole := f.KubernetesGlobalResource("ClusterRole", "d8:node-manager:cluster-autoscaler")
-			clusterAutoscalerClusterRoleBinding := f.KubernetesGlobalResource("ClusterRoleBinding", "d8:node-manager:cluster-autoscaler")
+			clusterAutoscalerRole := f.KubernetesResource("Role", "d8-cloud-instance-manager", "cluster-autoscaler-mcm")
+			clusterAutoscalerRoleBinding := f.KubernetesResource("RoleBinding", "d8-cloud-instance-manager", "cluster-autoscaler-mcm")
+			clusterAutoscalerClusterRole := f.KubernetesGlobalResource("ClusterRole", "d8:node-manager:cluster-autoscaler-mcm")
+			clusterAutoscalerClusterRoleBinding := f.KubernetesGlobalResource("ClusterRoleBinding", "d8:node-manager:cluster-autoscaler-mcm")
 
 			machineClassA := f.KubernetesResource("GCPMachineClass", "d8-cloud-instance-manager", "worker-02320933")
 			machineClassSecretA := f.KubernetesResource("Secret", "d8-cloud-instance-manager", "worker-02320933")
@@ -849,7 +783,7 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 			machineClassSecretB := f.KubernetesResource("Secret", "d8-cloud-instance-manager", "worker-6bdb5b0d")
 			machineDeploymentB := f.KubernetesResource("MachineDeployment", "d8-cloud-instance-manager", "myprefix-worker-6bdb5b0d")
 
-			Expect(verifyClusterAutoscalerDeploymentArgs(clusterAutoscalerDeploy, "myprefix-worker-02320933", "myprefix-worker-6bdb5b0d")).To(Succeed())
+			Expect(verifyClusterAutoscalerDeploymentArgs(clusterAutoscalerDeploy, "whatever-worker-abcd1234", "whatever-worker-efgh5678")).To(Succeed())
 
 			bashibleSecrets := map[string]object_store.KubeObject{}
 			bashibleSecrets["bashible-bashbooster"] = f.KubernetesResource("Secret", "d8-cloud-instance-manager", "bashible-bashbooster")
@@ -876,6 +810,7 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 			Expect(mcmClusterRole.Exists()).To(BeTrue())
 			Expect(mcmClusterRoleBinding.Exists()).To(BeTrue())
 
+			Expect(capiClusterAutoscalerDeploy.Exists()).To(BeFalse())
 			Expect(clusterAutoscalerDeploy.Exists()).To(BeTrue())
 			Expect(clusterAutoscalerServiceAccount.Exists()).To(BeTrue())
 			Expect(clusterAutoscalerRole.Exists()).To(BeTrue())
@@ -908,6 +843,7 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 	Context("Openstack", func() {
 		BeforeEach(func() {
 			f.ValuesSetFromYaml("nodeManager", nodeManagerConfigValues+nodeManagerOpenstack)
+			setMCMAutoscalerValues(f, "whatever-worker-abcd1234", "whatever-worker-efgh5678", "whatever-simple-ijkl9012")
 			setBashibleAPIServerTLSValues(f)
 			f.HelmRender()
 		})
@@ -928,12 +864,13 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 			mcmClusterRole := f.KubernetesGlobalResource("ClusterRole", "d8:node-manager:machine-controller-manager")
 			mcmClusterRoleBinding := f.KubernetesGlobalResource("ClusterRoleBinding", "d8:node-manager:machine-controller-manager")
 
-			clusterAutoscalerDeploy := f.KubernetesResource("Deployment", "d8-cloud-instance-manager", "cluster-autoscaler")
+			capiClusterAutoscalerDeploy := f.KubernetesResource("Deployment", "d8-cloud-instance-manager", "cluster-autoscaler")
+			clusterAutoscalerDeploy := f.KubernetesResource("Deployment", "d8-cloud-instance-manager", "cluster-autoscaler-mcm")
 			clusterAutoscalerServiceAccount := f.KubernetesResource("ServiceAccount", "d8-cloud-instance-manager", "cluster-autoscaler")
-			clusterAutoscalerRole := f.KubernetesResource("Role", "d8-cloud-instance-manager", "cluster-autoscaler")
-			clusterAutoscalerRoleBinding := f.KubernetesResource("RoleBinding", "d8-cloud-instance-manager", "cluster-autoscaler")
-			clusterAutoscalerClusterRole := f.KubernetesGlobalResource("ClusterRole", "d8:node-manager:cluster-autoscaler")
-			clusterAutoscalerClusterRoleBinding := f.KubernetesGlobalResource("ClusterRoleBinding", "d8:node-manager:cluster-autoscaler")
+			clusterAutoscalerRole := f.KubernetesResource("Role", "d8-cloud-instance-manager", "cluster-autoscaler-mcm")
+			clusterAutoscalerRoleBinding := f.KubernetesResource("RoleBinding", "d8-cloud-instance-manager", "cluster-autoscaler-mcm")
+			clusterAutoscalerClusterRole := f.KubernetesGlobalResource("ClusterRole", "d8:node-manager:cluster-autoscaler-mcm")
+			clusterAutoscalerClusterRoleBinding := f.KubernetesGlobalResource("ClusterRoleBinding", "d8:node-manager:cluster-autoscaler-mcm")
 
 			machineClassA := f.KubernetesResource("OpenstackMachineClass", "d8-cloud-instance-manager", "worker-02320933")
 			machineClassSecretA := f.KubernetesResource("Secret", "d8-cloud-instance-manager", "worker-02320933")
@@ -945,7 +882,7 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 			simpleMachineClassSecretA := f.KubernetesResource("Secret", "d8-cloud-instance-manager", "simple-02320933")
 			simpleMachineDeploymentA := f.KubernetesResource("MachineDeployment", "d8-cloud-instance-manager", "myprefix-simple-02320933")
 
-			Expect(verifyClusterAutoscalerDeploymentArgs(clusterAutoscalerDeploy, "myprefix-worker-02320933", "myprefix-worker-6bdb5b0d", "myprefix-simple-02320933")).To(Succeed())
+			Expect(verifyClusterAutoscalerDeploymentArgs(clusterAutoscalerDeploy, "whatever-worker-abcd1234", "whatever-worker-efgh5678", "whatever-simple-ijkl9012")).To(Succeed())
 
 			bashibleSecrets := map[string]object_store.KubeObject{}
 			bashibleSecrets["bashible-bashbooster"] = f.KubernetesResource("Secret", "d8-cloud-instance-manager", "bashible-bashbooster")
@@ -972,6 +909,7 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 			Expect(mcmClusterRole.Exists()).To(BeTrue())
 			Expect(mcmClusterRoleBinding.Exists()).To(BeTrue())
 
+			Expect(capiClusterAutoscalerDeploy.Exists()).To(BeFalse())
 			Expect(clusterAutoscalerDeploy.Exists()).To(BeTrue())
 			Expect(clusterAutoscalerServiceAccount.Exists()).To(BeTrue())
 			Expect(clusterAutoscalerRole.Exists()).To(BeTrue())
@@ -1006,7 +944,7 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 			assertBashibleAPIServerTLS(f)
 		})
 
-		Context("split mode with only CAPI autoscaler enabled", func() {
+		Context("only the CAPI autoscaler enabled", func() {
 			BeforeEach(func() {
 				f.ValuesSetFromYaml("nodeManager", nodeManagerConfigValues+nodeManagerOpenstack)
 				f.ValuesSet("nodeManager.internal.capiControllerManagerEnabled", true)
@@ -1017,10 +955,6 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 				f.ValuesSet("nodeManager.internal.cloudProvider.capiMachineTemplateAPIVersion", "infrastructure.cluster.x-k8s.io/v1beta1")
 				f.ValuesSet("nodeManager.internal.deployAutoscaler", true)
 				f.ValuesSet("global.discovery.podSubnet", "10.111.0.0/16")
-				f.ValuesSet("nodeManager.internal.autoscalerNodes", []string{
-					"--nodes=2:5:d8-cloud-instance-manager.myprefix-worker-02320933",
-					"--nodes=2:5:d8-cloud-instance-manager.myprefix-worker-6bdb5b0d",
-				})
 				setBashibleAPIServerTLSValues(f)
 				f.HelmRender()
 			})
@@ -1036,6 +970,11 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 				Expect(clusterAutoscalerMCMDeploy.Exists()).To(BeFalse())
 				Expect(clusterAutoscalerDeploy.Field("spec.template.spec.containers.0.args").String()).To(ContainSubstring("--cloud-provider=clusterapi"))
 				Expect(machineDeployment.Exists()).To(BeFalse())
+
+				// The clusterapi provider gets no --nodes: it discovers the MachineDeployments itself.
+				args := clusterAutoscalerDeploy.Field("spec.template.spec.containers.0.args").AsStringSlice()
+				Expect(args).To(ContainElement(capiAutoDiscoveryArg))
+				Expect(args).NotTo(ContainElement(HavePrefix("--nodes")))
 			})
 
 			It("must not render the infrastructure MachineTemplate in helm (owned by node-controller)", func() {
@@ -1055,7 +994,46 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 			})
 		})
 
-		Context("split mode with only CAPI autoscaler enabled and VXLAN pod network", func() {
+		Context("MCM and CAPI autoscalers enabled", func() {
+			BeforeEach(func() {
+				f.ValuesSetFromYaml("nodeManager", nodeManagerConfigValues+nodeManagerOpenstack)
+				f.ValuesSet("nodeManager.internal.capiControllerManagerEnabled", true)
+				f.ValuesSet("nodeManager.internal.cloudProvider.capiClusterKind", "OpenStackCluster")
+				f.ValuesSet("nodeManager.internal.cloudProvider.capiClusterAPIVersion", "infrastructure.cluster.x-k8s.io/v1beta1")
+				f.ValuesSet("nodeManager.internal.cloudProvider.capiClusterName", "openstack")
+				f.ValuesSet("nodeManager.internal.cloudProvider.capiMachineTemplateKind", "OpenStackMachineTemplate")
+				f.ValuesSet("nodeManager.internal.cloudProvider.capiMachineTemplateAPIVersion", "infrastructure.cluster.x-k8s.io/v1beta1")
+				f.ValuesSet("global.discovery.podSubnet", "10.111.0.0/16")
+				f.ValuesSet("nodeManager.internal.deployAutoscaler", true)
+				f.ValuesSet("nodeManager.internal.deployAutoscalerMCM", true)
+				f.ValuesSet("nodeManager.internal.autoscalerMCMNodes", []string{
+					"--nodes=1:1:d8-cloud-instance-manager.whatever-simple-ijkl9012",
+				})
+				setBashibleAPIServerTLSValues(f)
+				f.HelmRender()
+			})
+
+			It("must discover CAPI node groups and keep --nodes for MCM", func() {
+				Expect(f.RenderError).ShouldNot(HaveOccurred())
+
+				clusterAutoscalerDeploy := f.KubernetesResource("Deployment", "d8-cloud-instance-manager", "cluster-autoscaler")
+				clusterAutoscalerMCMDeploy := f.KubernetesResource("Deployment", "d8-cloud-instance-manager", "cluster-autoscaler-mcm")
+				Expect(clusterAutoscalerDeploy.Exists()).To(BeTrue())
+				Expect(clusterAutoscalerMCMDeploy.Exists()).To(BeTrue())
+
+				capiArgs := clusterAutoscalerDeploy.Field("spec.template.spec.containers.0.args").AsStringSlice()
+				Expect(capiArgs).To(ContainElements("--cloud-provider=clusterapi", capiAutoDiscoveryArg))
+				Expect(capiArgs).NotTo(ContainElement(HavePrefix("--nodes")))
+
+				// The mcm provider builds its node groups from --nodes only, so autoscalerMCMNodes is rendered as is.
+				mcmArgs := clusterAutoscalerMCMDeploy.Field("spec.template.spec.containers.0.args").AsStringSlice()
+				Expect(mcmArgs).To(ContainElement("--cloud-provider=mcm"))
+				Expect(mcmArgs).NotTo(ContainElement(HavePrefix("--node-group-auto-discovery")))
+				Expect(verifyClusterAutoscalerDeploymentArgs(clusterAutoscalerMCMDeploy, "whatever-simple-ijkl9012")).To(Succeed())
+			})
+		})
+
+		Context("only the CAPI autoscaler enabled and VXLAN pod network", func() {
 			BeforeEach(func() {
 				f.ValuesSetFromYaml("nodeManager", nodeManagerConfigValues+nodeManagerOpenstack)
 				f.ValuesSet("nodeManager.internal.capiControllerManagerEnabled", true)
@@ -1067,10 +1045,6 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 				f.ValuesSet("nodeManager.internal.cloudProvider.openstack.podNetworkMode", "VXLAN")
 				f.ValuesSet("global.discovery.podSubnet", "10.111.0.0/16")
 				f.ValuesSet("nodeManager.internal.deployAutoscaler", true)
-				f.ValuesSet("nodeManager.internal.autoscalerNodes", []string{
-					"--nodes=2:5:d8-cloud-instance-manager.myprefix-worker-02320933",
-					"--nodes=2:5:d8-cloud-instance-manager.myprefix-worker-6bdb5b0d",
-				})
 				setBashibleAPIServerTLSValues(f)
 				f.HelmRender()
 			})
@@ -1084,7 +1058,7 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 			})
 		})
 
-		Context("split mode with OpenStack layout without API floating IP", func() {
+		Context("OpenStack layout without API floating IP", func() {
 			BeforeEach(func() {
 				f.ValuesSetFromYaml("nodeManager", nodeManagerConfigValues+nodeManagerOpenstack)
 				f.ValuesSet("nodeManager.internal.capiControllerManagerEnabled", true)
@@ -1096,9 +1070,6 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 				f.ValuesSet("nodeManager.internal.cloudProvider.openstack.layout", "Standard")
 				f.ValuesSet("nodeManager.internal.cloudProvider.openstack.apiServerFloatingIP", false)
 				f.ValuesSet("nodeManager.internal.deployAutoscaler", true)
-				f.ValuesSet("nodeManager.internal.autoscalerNodes", []string{
-					"--nodes=2:5:d8-cloud-instance-manager.myprefix-worker-02320933",
-				})
 				setBashibleAPIServerTLSValues(f)
 				f.HelmRender()
 			})
@@ -1115,6 +1086,7 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 	Context("Vsphere", func() {
 		BeforeEach(func() {
 			f.ValuesSetFromYaml("nodeManager", nodeManagerConfigValues+nodeManagerVsphere)
+			setMCMAutoscalerValues(f, "whatever-worker-abcd1234", "whatever-worker-efgh5678", "whatever-nested-virt-ijkl9012", "whatever-nested-virt-mnop3456")
 			setBashibleAPIServerTLSValues(f)
 			f.HelmRender()
 		})
@@ -1135,12 +1107,13 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 			mcmClusterRole := f.KubernetesGlobalResource("ClusterRole", "d8:node-manager:machine-controller-manager")
 			mcmClusterRoleBinding := f.KubernetesGlobalResource("ClusterRoleBinding", "d8:node-manager:machine-controller-manager")
 
-			clusterAutoscalerDeploy := f.KubernetesResource("Deployment", "d8-cloud-instance-manager", "cluster-autoscaler")
+			capiClusterAutoscalerDeploy := f.KubernetesResource("Deployment", "d8-cloud-instance-manager", "cluster-autoscaler")
+			clusterAutoscalerDeploy := f.KubernetesResource("Deployment", "d8-cloud-instance-manager", "cluster-autoscaler-mcm")
 			clusterAutoscalerServiceAccount := f.KubernetesResource("ServiceAccount", "d8-cloud-instance-manager", "cluster-autoscaler")
-			clusterAutoscalerRole := f.KubernetesResource("Role", "d8-cloud-instance-manager", "cluster-autoscaler")
-			clusterAutoscalerRoleBinding := f.KubernetesResource("RoleBinding", "d8-cloud-instance-manager", "cluster-autoscaler")
-			clusterAutoscalerClusterRole := f.KubernetesGlobalResource("ClusterRole", "d8:node-manager:cluster-autoscaler")
-			clusterAutoscalerClusterRoleBinding := f.KubernetesGlobalResource("ClusterRoleBinding", "d8:node-manager:cluster-autoscaler")
+			clusterAutoscalerRole := f.KubernetesResource("Role", "d8-cloud-instance-manager", "cluster-autoscaler-mcm")
+			clusterAutoscalerRoleBinding := f.KubernetesResource("RoleBinding", "d8-cloud-instance-manager", "cluster-autoscaler-mcm")
+			clusterAutoscalerClusterRole := f.KubernetesGlobalResource("ClusterRole", "d8:node-manager:cluster-autoscaler-mcm")
+			clusterAutoscalerClusterRoleBinding := f.KubernetesGlobalResource("ClusterRoleBinding", "d8:node-manager:cluster-autoscaler-mcm")
 
 			machineClassA := f.KubernetesResource("VsphereMachineClass", "d8-cloud-instance-manager", "worker-02320933")
 			machineClassSecretA := f.KubernetesResource("Secret", "d8-cloud-instance-manager", "worker-02320933")
@@ -1156,7 +1129,7 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 			machineClassSecretBWitoutNestedVirt := f.KubernetesResource("Secret", "d8-cloud-instance-manager", "worker-with-disabled-nested-virt-6bdb5b0d")
 			machineDeploymentBWitoutNestedVirt := f.KubernetesResource("MachineDeployment", "d8-cloud-instance-manager", "myprefix-worker-with-disabled-nested-virt-6bdb5b0d")
 
-			Expect(verifyClusterAutoscalerDeploymentArgs(clusterAutoscalerDeploy, "myprefix-worker-02320933", "myprefix-worker-6bdb5b0d", "myprefix-worker-with-disabled-nested-virt-02320933", "myprefix-worker-with-disabled-nested-virt-6bdb5b0d")).To(Succeed())
+			Expect(verifyClusterAutoscalerDeploymentArgs(clusterAutoscalerDeploy, "whatever-worker-abcd1234", "whatever-worker-efgh5678", "whatever-nested-virt-ijkl9012", "whatever-nested-virt-mnop3456")).To(Succeed())
 
 			bashibleSecrets := map[string]object_store.KubeObject{}
 			bashibleSecrets["bashible-bashbooster"] = f.KubernetesResource("Secret", "d8-cloud-instance-manager", "bashible-bashbooster")
@@ -1183,6 +1156,7 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 			Expect(mcmClusterRole.Exists()).To(BeTrue())
 			Expect(mcmClusterRoleBinding.Exists()).To(BeTrue())
 
+			Expect(capiClusterAutoscalerDeploy.Exists()).To(BeFalse())
 			Expect(clusterAutoscalerDeploy.Exists()).To(BeTrue())
 			Expect(clusterAutoscalerServiceAccount.Exists()).To(BeTrue())
 			Expect(clusterAutoscalerRole.Exists()).To(BeTrue())
@@ -1225,6 +1199,7 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 	Context("Yandex", func() {
 		BeforeEach(func() {
 			f.ValuesSetFromYaml("nodeManager", nodeManagerConfigValues+nodeManagerYandex)
+			setMCMAutoscalerValues(f, "whatever-worker-abcd1234", "whatever-worker-efgh5678")
 			setBashibleAPIServerTLSValues(f)
 			f.HelmRender()
 		})
@@ -1245,12 +1220,13 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 			mcmClusterRole := f.KubernetesGlobalResource("ClusterRole", "d8:node-manager:machine-controller-manager")
 			mcmClusterRoleBinding := f.KubernetesGlobalResource("ClusterRoleBinding", "d8:node-manager:machine-controller-manager")
 
-			clusterAutoscalerDeploy := f.KubernetesResource("Deployment", "d8-cloud-instance-manager", "cluster-autoscaler")
+			capiClusterAutoscalerDeploy := f.KubernetesResource("Deployment", "d8-cloud-instance-manager", "cluster-autoscaler")
+			clusterAutoscalerDeploy := f.KubernetesResource("Deployment", "d8-cloud-instance-manager", "cluster-autoscaler-mcm")
 			clusterAutoscalerServiceAccount := f.KubernetesResource("ServiceAccount", "d8-cloud-instance-manager", "cluster-autoscaler")
-			clusterAutoscalerRole := f.KubernetesResource("Role", "d8-cloud-instance-manager", "cluster-autoscaler")
-			clusterAutoscalerRoleBinding := f.KubernetesResource("RoleBinding", "d8-cloud-instance-manager", "cluster-autoscaler")
-			clusterAutoscalerClusterRole := f.KubernetesGlobalResource("ClusterRole", "d8:node-manager:cluster-autoscaler")
-			clusterAutoscalerClusterRoleBinding := f.KubernetesGlobalResource("ClusterRoleBinding", "d8:node-manager:cluster-autoscaler")
+			clusterAutoscalerRole := f.KubernetesResource("Role", "d8-cloud-instance-manager", "cluster-autoscaler-mcm")
+			clusterAutoscalerRoleBinding := f.KubernetesResource("RoleBinding", "d8-cloud-instance-manager", "cluster-autoscaler-mcm")
+			clusterAutoscalerClusterRole := f.KubernetesGlobalResource("ClusterRole", "d8:node-manager:cluster-autoscaler-mcm")
+			clusterAutoscalerClusterRoleBinding := f.KubernetesGlobalResource("ClusterRoleBinding", "d8:node-manager:cluster-autoscaler-mcm")
 
 			machineClassA := f.KubernetesResource("YandexMachineClass", "d8-cloud-instance-manager", "worker-02320933")
 			machineClassSecretA := f.KubernetesResource("Secret", "d8-cloud-instance-manager", "worker-02320933")
@@ -1259,7 +1235,7 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 			machineClassSecretB := f.KubernetesResource("Secret", "d8-cloud-instance-manager", "worker-6bdb5b0d")
 			machineDeploymentB := f.KubernetesResource("MachineDeployment", "d8-cloud-instance-manager", "myprefix-worker-6bdb5b0d")
 
-			Expect(verifyClusterAutoscalerDeploymentArgs(clusterAutoscalerDeploy, "myprefix-worker-02320933", "myprefix-worker-6bdb5b0d")).To(Succeed())
+			Expect(verifyClusterAutoscalerDeploymentArgs(clusterAutoscalerDeploy, "whatever-worker-abcd1234", "whatever-worker-efgh5678")).To(Succeed())
 
 			bashibleSecrets := map[string]object_store.KubeObject{}
 			bashibleSecrets["bashible-bashbooster"] = f.KubernetesResource("Secret", "d8-cloud-instance-manager", "bashible-bashbooster")
@@ -1286,6 +1262,7 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 			Expect(mcmClusterRole.Exists()).To(BeTrue())
 			Expect(mcmClusterRoleBinding.Exists()).To(BeTrue())
 
+			Expect(capiClusterAutoscalerDeploy.Exists()).To(BeFalse())
 			Expect(clusterAutoscalerDeploy.Exists()).To(BeTrue())
 			Expect(clusterAutoscalerServiceAccount.Exists()).To(BeTrue())
 			Expect(clusterAutoscalerRole.Exists()).To(BeTrue())
@@ -1759,7 +1736,6 @@ internal:
     ca: string
     key: string
     crt: string
-  instancePrefix: myprefix
   clusterMasterAddresses: ["10.0.0.1:6443", "10.0.0.2:6443", "10.0.0.3:6443"]
   cloudProvider:
     type: vcd
@@ -1781,45 +1757,12 @@ internal:
   nodeGroups:
   - name: without-labels-and-taints
     nodeType: CloudEphemeral
-    cloudInstances:
-      classReference:
-        kind: VcdInstanceClass
-        name: worker
-      maxPerZone: 5
-      minPerZone: 4
-      zones:
-      - zonea
-      - zoneb
   - name: with-labels-only
     nodeType: CloudEphemeral
-    cloudInstances:
-      classReference:
-        kind: VcdInstanceClass
-        name: worker
-      maxPerZone: 5
-      minPerZone: 4
-      zones:
-      - zonea
   - name: with-taints-only
     nodeType: CloudEphemeral
-    cloudInstances:
-      classReference:
-        kind: VcdInstanceClass
-        name: worker
-      maxPerZone: 5
-      minPerZone: 4
-      zones:
-      - zonea
   - name: with-labels-and-taints
     nodeType: CloudEphemeral
-    cloudInstances:
-      classReference:
-        kind: VcdInstanceClass
-        name: worker
-      maxPerZone: 5
-      minPerZone: 4
-      zones:
-      - zonea
   machineControllerManagerEnabled: false
 `
 			BeforeEach(func() {
@@ -1862,7 +1805,6 @@ internal:
     ca: string
     key: string
     crt: string
-  instancePrefix: myprefix
   clusterMasterAddresses: ["10.0.0.1:6443", "10.0.0.2:6443", "10.0.0.3:6443"]
   cloudProvider:
     type: vcd
@@ -1884,25 +1826,8 @@ internal:
   nodeGroups:
   - name: worker
     nodeType: CloudEphemeral
-    cloudInstances:
-      classReference:
-        kind: VcdInstanceClass
-        name: worker
-      maxPerZone: 5
-      minPerZone: 4
-      zones:
-      - zonea
-      - zoneb
   - name: worker-big
     nodeType: CloudEphemeral
-    cloudInstances:
-      classReference:
-        kind: VcdInstanceClass
-        name: worker
-      maxPerZone: 5
-      minPerZone: 4
-      zones:
-      - zonea
   machineControllerManagerEnabled: false
 `
 			BeforeEach(func() {
@@ -1984,7 +1909,6 @@ internal:
     ca: string
     key: string
     crt: string
-  instancePrefix: myprefix
   clusterMasterAddresses: ["10.0.0.1:6443", "10.0.0.2:6443", "10.0.0.3:6443"]
   cloudProvider:
     type: dvp
@@ -1998,21 +1922,14 @@ internal:
       additionalVMLabels:
         network-access: bastion
   nodeGroups:
-    - cloudInstances:
-        classReference:
-          kind: DVPInstanceClass
-          name: worker
-        maxPerZone: 5
-        minPerZone: 4
-        zones:
-          - default
-      name: worker
+    - name: worker
       nodeType: CloudEphemeral
 `
 			BeforeEach(func() {
 				f.ValuesSetFromYaml("global", globalValues)
 				f.ValuesSet("global.modulesImages", GetModulesImages())
 				f.ValuesSetFromYaml("nodeManager", nodeManagerConfigValues+nodeManagerDVP)
+				f.ValuesSet("nodeManager.internal.deployAutoscaler", true)
 				setBashibleAPIServerTLSValues(f)
 				f.HelmRender()
 			})
@@ -2048,6 +1965,14 @@ internal:
 					name:         "myprefix-worker-8ced91ee",
 					templateName: "worker-a6381073",
 				})
+
+				// DVP runs on CAPI: the clusterapi provider discovers the MachineDeployments itself.
+				clusterAutoscalerDeploy := f.KubernetesResource("Deployment", "d8-cloud-instance-manager", "cluster-autoscaler")
+				Expect(clusterAutoscalerDeploy.Exists()).To(BeTrue())
+				args := clusterAutoscalerDeploy.Field("spec.template.spec.containers.0.args").AsStringSlice()
+				Expect(args).To(ContainElements("--cloud-provider=clusterapi", capiAutoDiscoveryArg))
+				Expect(args).NotTo(ContainElement(HavePrefix("--nodes")))
+				Expect(f.KubernetesResource("Deployment", "d8-cloud-instance-manager", "cluster-autoscaler-mcm").Exists()).To(BeFalse())
 			})
 		})
 
@@ -2067,7 +1992,7 @@ internal:
     ca: string
     key: string
     crt: string
-  instancePrefix: myprefix
+  deployAutoscaler: true
   clusterMasterAddresses: ["10.0.0.1:6443", "10.0.0.2:6443", "10.0.0.3:6443"]
   cloudProvider:
     type: baremetal
@@ -2079,15 +2004,8 @@ internal:
     capiMachineTemplateAPIVersion: "infrastructure.cluster.x-k8s.io/v1beta1"
     baremetal: {}
   nodeGroups:
-    - cloudInstances:
-        classReference:
-          kind: BareMetalInstanceClass
-          name: worker
-        maxPerZone: 5
-        minPerZone: 4
-        zones:
-          - default
-      name: worker
+    - name: worker
+      engine: CAPI
       nodeType: CloudEphemeral
   machineControllerManagerEnabled: false
 `
@@ -2132,7 +2050,21 @@ internal:
 	})
 })
 
-// verifyClusterAutoscalerDeploymentArgs checks the cluster-autoscaler --nodes args
+// setMCMAutoscalerValues sets what hooks/scheduling/cluster_autoscaler.go writes for a scalable MCM
+// NodeGroup whose status lists the given MachineDeployments.
+func setMCMAutoscalerValues(f *Config, mdNames ...string) {
+	nodes := make([]string, 0, len(mdNames))
+	for _, name := range mdNames {
+		nodes = append(nodes, "--nodes=2:5:d8-cloud-instance-manager."+name)
+	}
+	f.ValuesSet("nodeManager.internal.deployAutoscalerMCM", true)
+	f.ValuesSet("nodeManager.internal.autoscalerMCMNodes", nodes)
+}
+
+// capiAutoDiscoveryArg is how the clusterapi cluster-autoscaler finds its node groups instead of --nodes.
+const capiAutoDiscoveryArg = "--node-group-auto-discovery=clusterapi:namespace=d8-cloud-instance-manager"
+
+// verifyClusterAutoscalerDeploymentArgs checks the --nodes args of an mcm cluster-autoscaler
 // against the expected MachineDeployment names. The MachineDeployments themselves are
 // rendered by node-controller (capi.reconcileCloudMCMs), not helm, so the expected
 // names are passed as literals rather than read from rendered MD objects.

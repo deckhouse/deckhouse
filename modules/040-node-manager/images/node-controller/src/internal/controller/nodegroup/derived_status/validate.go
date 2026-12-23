@@ -49,6 +49,9 @@ func Validate(ng *v1.NodeGroup, snap Snapshot) CloudCheckResult {
 		KnownClassNames: snap.KnownClassNames,
 		DefaultZones:    snap.DefaultZones,
 		CapacityErr:     snap.CapacityErr,
+
+		Engine:              snap.Engine,
+		TemplateCapacityErr: snap.TemplateCapacityErr,
 	}
 	if ng.Spec.CloudInstances != nil {
 		in.ClassRefKind = ng.Spec.CloudInstances.ClassReference.Kind

@@ -26,8 +26,8 @@ import (
 	. "github.com/deckhouse/deckhouse/testing/hooks"
 )
 
-// get_crds builds the nodeManager.internal.nodeGroups blob: name, nodeType, engine, gpu and
-// the three read cloudInstances fields, with zones defaulted for CloudEphemeral.
+// get_crds builds the nodeManager.internal.nodeGroups blob: name, nodeType, engine and gpu.
+// spec.cloudInstances is read directly from the NodeGroup.
 // Everything else about a NodeGroup is owned by node-controller and is not tested here.
 var _ = Describe("Modules :: node-manager :: hooks :: get_crds ::", func() {
 	const (
@@ -116,12 +116,12 @@ metadata:
 			f.RunHook()
 		})
 
-		It("Hook must not fail; zones must be defaulted from provider secret", func() {
+		It("Hook must not fail; MachineDeployments and the provider secret add nothing to the blob", func() {
 			Expect(f).To(ExecuteSuccessfully())
-			// proper1 has no zones -> defaulted to all known zones.
-			Expect(f.ValuesGet("nodeManager.internal.nodeGroups.0.cloudInstances.zones").String()).To(MatchJSON(`["a","b","c"]`))
-			// proper2 has explicit zones -> kept as is.
-			Expect(f.ValuesGet("nodeManager.internal.nodeGroups.1.cloudInstances.zones").String()).To(MatchJSON(`["a","b"]`))
+			// Zones used to be defaulted here from the MachineDeployments and the provider
+			// secret for a hook that is gone; nothing reads cloudInstances from values now.
+			Expect(f.ValuesGet("nodeManager.internal.nodeGroups.0.cloudInstances").Exists()).To(BeFalse())
+			Expect(f.ValuesGet("nodeManager.internal.nodeGroups.1.cloudInstances").Exists()).To(BeFalse())
 		})
 	})
 
@@ -142,23 +142,17 @@ metadata:
 			f.RunHook()
 		})
 
-		It("Blob must be a thin passthrough with name, engine and zones", func() {
+		It("Blob must be a thin passthrough with name, nodeType and engine", func() {
 			Expect(f).To(ExecuteSuccessfully())
 			expectedJSON := `
 				[
 				  {
 				    "nodeType": "CloudEphemeral",
-				    "cloudInstances": {
-				      "zones": []
-				    },
 				    "engine": "None",
 				    "name": "proper1"
 				  },
 				  {
 				    "nodeType": "CloudEphemeral",
-				    "cloudInstances": {
-				      "zones": ["a","b"]
-				    },
 				    "engine": "None",
 				    "name": "proper2"
 				  }
@@ -328,9 +322,7 @@ spec:
 			Expect(f).To(ExecuteSuccessfully())
 
 			Expect(slices.Collect(maps.Keys(f.ValuesGet("nodeManager.internal.nodeGroups.0").Map()))).To(
-				ConsistOf("name", "nodeType", "engine", "gpu", "cloudInstances"))
-			Expect(slices.Collect(maps.Keys(f.ValuesGet("nodeManager.internal.nodeGroups.0.cloudInstances").Map()))).To(
-				ConsistOf("minPerZone", "maxPerZone", "zones"))
+				ConsistOf("name", "nodeType", "engine", "gpu"))
 		})
 
 		It("Static element must publish exactly the keys the consumers read", func() {

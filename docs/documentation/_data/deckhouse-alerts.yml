@@ -9257,6 +9257,64 @@ alerts:
         NAT instance {{ $labels.name }} is in a deprecated availability zone.
       severity: "9"
       markupFormat: markdown
+    - name: NodeGroupCapacityMissing
+      sourceFile: modules/040-node-manager/monitoring/prometheus-rules/node-group-capacity.yaml
+      moduleUrl: 040-node-manager
+      module: node-manager
+      edition: ce
+      description: |
+        node-controller cannot determine the CPU and memory of a node of NodeGroup `{{ $labels.name }}`
+        from {{ $labels.instance_class_kind }} `{{ $labels.instance_class_name }}`:
+        the instance type is not among the built-in types, and the InstanceClass sets no capacity.
+
+        The NodeGroup does not scale from zero, so node-controller creates its Cluster API MachineDeployments,
+        but without the capacity annotations. While none of the group's nodes is registered — its only node
+        is starting, or all of them are being replaced — cluster-autoscaler has nothing to model a node of the group on:
+
+        - cluster-autoscaler 1.34 and older fails every scale-up in the cluster with `No node info for` the group,
+          so no NodeGroup gets new nodes;
+        - cluster-autoscaler 1.35 and newer leaves this NodeGroup out of scale-up.
+
+        cluster-autoscaler reports no error metric for this.
+
+        To see the warning in the `Error` condition of the NodeGroup:
+
+        ```bash
+        d8 k get nodegroup {{ $labels.name }} -o jsonpath='{.status.conditions[?(@.type=="Error")].message}'
+        ```
+
+        To resolve the issue, set the capacity in {{ $labels.instance_class_kind }} `{{ $labels.instance_class_name }}`
+        (the `capacity` parameter, if the InstanceClass has one), or use an instance type whose capacity is known.
+      summary: |
+        The MachineDeployments of NodeGroup {{ $labels.name }} give cluster-autoscaler no node capacity.
+      severity: "4"
+      markupFormat: markdown
+    - name: NodeGroupCapacityMissing
+      sourceFile: modules/040-node-manager/monitoring/prometheus-rules/node-group-capacity.yaml
+      moduleUrl: 040-node-manager
+      module: node-manager
+      edition: ce
+      description: |
+        node-controller cannot determine the CPU and memory of a node of NodeGroup `{{ $labels.name }}`
+        from {{ $labels.instance_class_kind }} `{{ $labels.instance_class_name }}`:
+        the instance type is not among the built-in types, and the InstanceClass sets no capacity.
+
+        The NodeGroup scales from zero (`cloudInstances.minPerZone` is `0`), and cluster-autoscaler needs
+        the node capacity to start the first node of the group. So node-controller creates no MachineDeployment
+        for the NodeGroup, and the group gets no nodes.
+
+        To see the error:
+
+        ```bash
+        d8 k get nodegroup {{ $labels.name }} -o jsonpath='{.status.error}'
+        ```
+
+        To resolve the issue, set the capacity in {{ $labels.instance_class_kind }} `{{ $labels.instance_class_name }}`
+        (the `capacity` parameter, if the InstanceClass has one), or use an instance type whose capacity is known.
+      summary: |
+        NodeGroup {{ $labels.name }} cannot get nodes because the node capacity of its InstanceClass is unknown.
+      severity: "4"
+      markupFormat: markdown
     - name: NodeGroupGPUModuleDisabled
       sourceFile: modules/040-node-manager/monitoring/prometheus-rules/node-group-gpu.yaml
       moduleUrl: 040-node-manager
@@ -9290,6 +9348,37 @@ alerts:
       summary: |
         NodeGroup {{ $labels.name }} uses deprecated field spec.static.internalNetworkCIDRs.
       severity: "9"
+      markupFormat: markdown
+    - name: NodeGroupInventoryMissing
+      sourceFile: modules/040-node-manager/monitoring/prometheus-rules/nodegroup-inventory.yaml
+      moduleUrl: 040-node-manager
+      module: node-manager
+      edition: ce
+      description: |
+        `status.machineDeployments` of the CloudEphemeral NodeGroup `{{ $labels.node_group }}` is missing:
+        node-controller has not published the names of the MachineDeployments it created for the group.
+
+        For MCM, the autoscaler skips this group until node-controller publishes its list.
+        Other configured MCM groups can still scale. Deckhouse deploys `cluster-autoscaler-mcm` only when
+        at least one scalable MCM group lists a MachineDeployment that is not being deleted.
+
+        CAPI discovery continues through MachineDeployment annotations. The autoscaler cannot
+        apply this group's custom priority until the list appears.
+
+        During a Deckhouse update the field is normally missing for a minute or two: the hooks start before
+        the new node-controller image rolls out, and node-controller publishes the list on its first
+        reconcile of the NodeGroup. The alert fires when the window lasts longer, usually because the
+        node-controller rollout is stuck or node-controller keeps failing to write the status of this
+        NodeGroup. Check the rollout, the node-controller log for this NodeGroup and the field itself:
+
+        ```bash
+        d8 k -n d8-cloud-instance-manager rollout status deployment/node-controller
+        d8 k -n d8-cloud-instance-manager logs deployment/node-controller | grep '{{ $labels.node_group }}'
+        d8 k get nodegroup {{ $labels.node_group }} -o jsonpath='{.status.machineDeployments}'
+        ```
+      summary: |
+        node-controller has not published the MachineDeployment inventory of the NodeGroup {{ $labels.node_group }}.
+      severity: "5"
       markupFormat: markdown
     - name: NodeGroupMasterTaintIsAbsent
       sourceFile: modules/040-node-manager/monitoring/prometheus-rules/node-group.tpl
@@ -9519,6 +9608,30 @@ alerts:
         NodeGroup {{ $labels.node_group }} has unavailable instances.
       severity: "8"
       markupFormat: markdown
+    - name: NodeGroupStandbyInvalid
+      sourceFile: modules/040-node-manager/monitoring/prometheus-rules/standby-invalid.yaml
+      moduleUrl: 040-node-manager
+      module: node-manager
+      edition: ce
+      description: |
+        The `spec.cloudInstances.standby` field of NodeGroup `{{ $labels.node_group }}` is neither a non-negative number
+        nor a percentage (for example, `2` or `10%`), so the `discover_standby_ng` hook skips the group:
+        no standby-holder Pods run for it, no warm Nodes are kept for its workloads, and `status.standby`
+        is removed from the NodeGroup. The other NodeGroups are not affected.
+
+        To resolve the issue, set the field to the number of standby Nodes or to a percentage of the group maximum,
+        for example:
+
+        ```bash
+        d8 k patch nodegroup {{ $labels.node_group }} --type=merge -p '{"spec":{"cloudInstances":{"standby":"10%"}}}'
+        ```
+
+        The CRD rejects a negative number on write, but a NodeGroup written before the check was added
+        keeps the value until it is fixed.
+      summary: |
+        The spec.cloudInstances.standby field of NodeGroup {{ $labels.node_group }} is invalid, no standby holders run for it.
+      severity: "5"
+      markupFormat: markdown
     - name: NodeGroupUsesDeprecatedMCMEngine
       sourceFile: modules/040-node-manager/monitoring/prometheus-rules/node-group-deprecate.yaml
       moduleUrl: 040-node-manager
@@ -9541,6 +9654,25 @@ alerts:
         ```
       summary: |
         NodeGroup {{ $labels.name }} is managed by the deprecated Machine Controller Manager (MCM).
+      severity: "9"
+      markupFormat: markdown
+    - name: NodeManagerInstancePrefixMismatch
+      sourceFile: modules/040-node-manager/monitoring/prometheus-rules/instance-prefix.yaml
+      moduleUrl: 040-node-manager
+      module: node-manager
+      edition: ce
+      description: |
+        The deprecated [`instancePrefix`](https://deckhouse.io/modules/node-manager/configuration.html#parameters-instanceprefix) parameter of the `node-manager` module is set to `{{ $labels.instance_prefix }}`.
+        The module ignores this parameter. The node-controller uses the cluster prefix `{{ $labels.cluster_prefix }}` to name MachineDeployments.
+        It uses `spec.settings.prefix` from the `global` ModuleConfig if set, or `cloud.prefix` from `ClusterConfiguration` otherwise.
+
+        Remove the parameter from the `node-manager` ModuleConfig. This changes neither MachineDeployments nor nodes:
+
+        ```bash
+        d8 k patch moduleconfig node-manager --type=json -p '[{"op": "remove", "path": "/spec/settings/instancePrefix"}]'
+        ```
+      summary: |
+        The deprecated instancePrefix parameter of the node-manager module is set and differs from the cluster prefix.
       severity: "9"
       markupFormat: markdown
     - name: NodeRequiresDisruptionApprovalForUpdate

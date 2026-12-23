@@ -34,11 +34,11 @@ const moduleQueue = "/modules/node-manager"
 // writes node-manager values runs in the module queue.
 func TestValuesWritersShareModuleQueue(t *testing.T) {
 	writers := map[string]bool{
+		"cluster_autoscaler.go":  false,
 		"discover_standby_ng.go": false,
 		"get_crds.go":            false,
 		"migration_from_1_0.go":  false,
 		"node_group_modes.go":    false,
-		"set_ng_priorities.go":   false,
 	}
 	for _, hook := range sdk.Registry().Hooks() {
 		name := filepath.Base(hook.GetPath())

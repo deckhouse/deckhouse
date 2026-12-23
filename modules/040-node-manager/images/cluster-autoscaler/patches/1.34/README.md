@@ -114,6 +114,34 @@ This patch adds two guards in GetUpcomingNodes() to skip counting upcoming nodes
 
 This breaks the deadlock: pods remain unschedulable, ScaleUp() is invoked, and the priority expander can fall back to a working lower-priority node group.
 
+### 008-skip-node-groups-of-deleted-machine-deployments.patch
+
+Keeps `cluster-autoscaler-mcm` scaling the other node groups while a deleted
+MachineDeployment is still listed in `--nodes`.
+
+`--nodes` changes only when the `cluster-autoscaler-mcm` Deployment is rolled
+out with new arguments, so a MachineDeployment that is already gone stays in
+the list for a while. Without the patch every loop fails in that window, for all
+MCM node groups, until the Pod restarts:
+
+- `nodeGroup.Refresh()` returns `unable to fetch MachineDeployment object ... not found`,
+  and `RunOnce` stops with `Failed to refresh cloud provider config`;
+- even with `Refresh()` fixed, an entry with a non-zero max size keeps the group
+  in `NodeGroups()`, and `TargetSize()` stops the loop with
+  `Failed to update node registry: unable to fetch MachineDeployment object ...`.
+
+If the MachineDeployment is missing from the lister, `Refresh()` skips cleanup
+and `NodeGroups()` excludes the group. If the API returns NotFound during the
+cleanup patch from 004, the provider remembers the deleted UID and skips it
+even while the lister is stale. A replacement under the same name becomes
+eligible as soon as its new UID appears in the lister.
+
+`TestRefreshKeepsScalingAfterMachineDeploymentDeletion` covers both deletion
+orders, increases the surviving group's replicas and checks the replacement.
+
+`NodeGroupForNode()` is unchanged: a node that is still left from the deleted
+MachineDeployment keeps its node group, as with a `0:0` entry.
+
 ### 009-skip-manual-static-nodes.patch
 
 The CAPI provider excludes empty normalized provider IDs from Node, Machine and
@@ -145,3 +173,18 @@ Groups with `minSize=maxSize>0` remain eligible.
 
 Regression tests check template API access for excluded and eligible groups,
 including scale from zero and fixed positive bounds.
+
+### 012-ignore-unconfigured-machine-deployments.patch
+
+A node can belong to a MachineDeployment that is missing from the current
+`--nodes` arguments while NodeGroup status is being populated. Reporting an
+error for that node prevents the autoscaler from building templates for the
+configured groups.
+
+Backport the MCM lookup change from [Gardener 1.35](https://github.com/gardener/autoscaler/commit/0c36fcdad154641c1564daa2b6a7e3fc6154ef98).
+The provider treats nodes of unlisted deployments as unmanaged. Configured
+groups, including `0:0` entries, still resolve by name. Errors reading the
+MachineSet or finding its owner still propagate.
+
+The regression test looks up both nodes, scales the configured group and
+checks that the other deployment keeps its original replica count.

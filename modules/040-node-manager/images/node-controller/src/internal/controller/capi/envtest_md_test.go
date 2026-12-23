@@ -22,7 +22,10 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	gomegatypes "github.com/onsi/gomega/types"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
@@ -30,7 +33,10 @@ import (
 
 	capiv1beta2 "github.com/deckhouse/node-controller/api/cluster.x-k8s.io/v1beta2"
 	deckhousev1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
+	"github.com/deckhouse/node-controller/internal/clusterautoscaler/capacity"
+	autoscalercapi "github.com/deckhouse/node-controller/internal/clusterautoscaler/capi"
 	"github.com/deckhouse/node-controller/internal/common"
+	"github.com/deckhouse/node-controller/internal/controller/nodegroup/derived_status"
 	"github.com/deckhouse/node-controller/internal/testenv"
 )
 
@@ -188,6 +194,130 @@ var _ = Describe("CAPI MachineDeployment rendering", func() {
 		Entry("DeckhouseEngine", deckhousev1.SystemTypeDeckhouseEngine),
 		Entry("Immutable", deckhousev1.SystemTypeLegacyImmutable),
 	)
+
+	// Mechanism 2 of the contract: what reaches the API server is what the package returns. A
+	// golden test of the package cannot see the reconciler bypassing it, losing keys on the way to
+	// the object or overwriting them after the call; this spec holds the stored object against the
+	// package called on the same input, key by key, for a group from zero and a group with nodes.
+	It("applies to the MachineDeployment exactly what clusterautoscaler/capi.Annotations returns", func() {
+		Expect(client.IgnoreAlreadyExists(k8sClient.Create(suiteCtx, newInstanceClassNamed(diskIcName)))).To(Succeed())
+
+		for _, bounds := range []struct{ min, max int32 }{{0, 2}, {1, 3}} {
+			ng := newNodeGroup(testenv.UniqueName(fmt.Sprintf("cap-contract-%d", bounds.min)))
+			ng.Spec.CloudInstances.ClassReference.Name = diskIcName
+			ng.Spec.CloudInstances.MinPerZone = bounds.min
+			ng.Spec.CloudInstances.MaxPerZone = bounds.max
+			ng.Spec.NodeTemplate = &deckhousev1.NodeTemplate{
+				Labels: map[string]string{"team": "ml", "node.deckhouse.io/gpu": ""},
+				Taints: []corev1.Taint{
+					{Key: "dedicated", Value: "gpu", Effect: corev1.TaintEffectNoSchedule},
+					{Key: "accelerator", Effect: corev1.TaintEffectNoExecute},
+				},
+			}
+			Expect(k8sClient.Create(suiteCtx, ng)).To(Succeed())
+			DeferCleanup(func() { _ = k8sClient.Delete(suiteCtx, ng) })
+
+			// The NodeGroup as the reconciler reads it, CRD defaults included, and the class
+			// newInstanceClassNamed describes: 4 cores, 8Gi, a 30Gi root disk.
+			stored := &deckhousev1.NodeGroup{}
+			Expect(k8sClient.Get(suiteCtx, client.ObjectKeyFromObject(ng), stored)).To(Succeed())
+			nodeLabels, nodeTaints := derived_status.NodeLabelsAndTaints(stored)
+			bootDisk := resource.MustParse("30Gi")
+			storage, ok := templateEphemeralStorage(bootDisk, stored.Spec.Kubelet)
+			Expect(ok).To(BeTrue())
+			want := autoscalercapi.Annotations(autoscalercapi.NodeGroupInput{
+				MinReplicas: bounds.min,
+				MaxReplicas: bounds.max,
+				Labels:      nodeLabels,
+				Taints:      nodeTaints,
+				Capacity: &capacity.InstanceType{
+					CPU: resource.MustParse("4"), Memory: resource.MustParse("8Gi"), BootDisk: bootDisk,
+				},
+				TemplateEphemeralStorage: &storage,
+			})
+			Expect(want.CapacityMissing).To(BeFalse())
+			Expect(want.Annotations).To(HaveLen(7), "bounds, labels, taints, cpu, memory and ephemeral-disk")
+
+			matchers := make([]gomegatypes.GomegaMatcher, 0, len(want.Annotations))
+			for key, value := range want.Annotations {
+				matchers = append(matchers, HaveKeyWithValue(key, value))
+			}
+			Eventually(func(g Gomega) map[string]string {
+				mdList := &capiv1beta2.MachineDeploymentList{}
+				g.Expect(k8sClient.List(suiteCtx, mdList, client.InNamespace(common.MachineNamespace),
+					client.MatchingLabels{"node-group": ng.Name})).To(Succeed())
+				g.Expect(mdList.Items).To(HaveLen(1))
+				return mdList.Items[0].Annotations
+			}, 20*time.Second, 250*time.Millisecond).Should(SatisfyAll(matchers...), "NodeGroup %s", ng.Name)
+		}
+	})
+
+	// A class node-controller cannot size: no template node for the autoscaler. Check #3 refuses a
+	// group that scales from zero — it could never get a node — and a group with nodes is rendered
+	// without the capacity annotations; its NodeGroup carries the warning (status controller, not in
+	// this suite).
+	Context("when the node capacity does not resolve", func() {
+		var className string
+
+		BeforeEach(func() {
+			className = testenv.UniqueName("unsized")
+			ic := &unstructured.Unstructured{}
+			ic.SetAPIVersion("deckhouse.io/v1alpha1")
+			ic.SetKind("DVPInstanceClass")
+			ic.SetName(className)
+			// No memory size.
+			Expect(unstructured.SetNestedField(ic.Object, int64(4), "spec", "virtualMachine", "cpu", "cores")).To(Succeed())
+			Expect(k8sClient.Create(suiteCtx, ic)).To(Succeed())
+			DeferCleanup(func() { _ = k8sClient.Delete(suiteCtx, ic) })
+		})
+
+		listMDs := func(g Gomega, ngName string) []capiv1beta2.MachineDeployment {
+			mdList := &capiv1beta2.MachineDeploymentList{}
+			g.Expect(k8sClient.List(suiteCtx, mdList, client.InNamespace(common.MachineNamespace),
+				client.MatchingLabels{"node-group": ngName})).To(Succeed())
+			return mdList.Items
+		}
+
+		It("renders a group with nodes without the capacity annotations", func() {
+			ng := newNodeGroup(testenv.UniqueName("cap-unsized"))
+			ng.Spec.CloudInstances.ClassReference.Name = className
+			ng.Spec.CloudInstances.MaxPerZone = 3
+			Expect(k8sClient.Create(suiteCtx, ng)).To(Succeed())
+			DeferCleanup(func() { _ = k8sClient.Delete(suiteCtx, ng) })
+
+			Eventually(func(g Gomega) map[string]string {
+				mds := listMDs(g, ng.Name)
+				g.Expect(mds).To(HaveLen(1))
+				return mds[0].Annotations
+			}, 20*time.Second, 250*time.Millisecond).Should(SatisfyAll(
+				HaveKeyWithValue(autoscalercapi.MinSizeAnnotation, "1"),
+				HaveKeyWithValue(autoscalercapi.MaxSizeAnnotation, "3"),
+				Not(HaveKey(autoscalercapi.CPUAnnotation)),
+				Not(HaveKey(autoscalercapi.MemoryAnnotation)),
+				Not(HaveKey(autoscalercapi.EphemeralDiskAnnotation)),
+			))
+		})
+
+		It("renders nothing for a group that scales from zero", func() {
+			ng := newNodeGroup(testenv.UniqueName("cap-unsized-zero"))
+			ng.Spec.CloudInstances.ClassReference.Name = className
+			ng.Spec.CloudInstances.MinPerZone = 0
+			ng.Spec.CloudInstances.MaxPerZone = 3
+			Expect(k8sClient.Create(suiteCtx, ng)).To(Succeed())
+			DeferCleanup(func() { _ = k8sClient.Delete(suiteCtx, ng) })
+
+			By("waiting for the reconcile: the cleanup finalizer goes on before anything is rendered")
+			Eventually(func(g Gomega) []string {
+				got := &deckhousev1.NodeGroup{}
+				g.Expect(k8sClient.Get(suiteCtx, client.ObjectKeyFromObject(ng), got)).To(Succeed())
+				return got.Finalizers
+			}, 20*time.Second, 250*time.Millisecond).Should(ContainElement(mdCleanupFinalizer))
+
+			Consistently(func(g Gomega) {
+				g.Expect(listMDs(g, ng.Name)).To(BeEmpty())
+			}, 3*time.Second, 250*time.Millisecond).Should(Succeed())
+		})
+	})
 
 	// Before the migration helm rendered the infrastructure template and pruned it when the
 	// NodeGroup left its values. node-controller took the rendering over, and for a while

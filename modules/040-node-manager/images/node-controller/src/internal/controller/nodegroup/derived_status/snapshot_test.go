@@ -158,8 +158,9 @@ func TestBuildSnapshot_ClassDeletedMidPassIsRecorded(t *testing.T) {
 // The autoscaler needs a template NodeInfo for every node group it discovers. A group with
 // minPerZone above zero never scales from zero, but it still spends time with no registered Node —
 // while its only Node boots, or mid-churn — and with no template the clusterapi provider fails
-// ResourcesLeft with "No node info for: <group>", which aborts scale-up for every other group in
-// the cluster. So TemplateCapacity is resolved regardless of minPerZone.
+// ResourcesLeft with "No node info for: <group>", which up to cluster-autoscaler 1.34 aborts
+// scale-up for every other group in the cluster (from 1.35 only this group is skipped). So
+// TemplateCapacity is resolved regardless of minPerZone.
 //
 // What must not follow is publishing it: nodeCapacity is a top-level key of the NodeGroup element,
 // and bashible-apiserver's AddToChecksum excludes only the replica counters under cloudInstances —
@@ -215,6 +216,52 @@ func TestBuildSnapshot_TemplateCapacityIsResolvedAboveZeroMinButNotPublished(t *
 				require.Nil(t, result.NodeCapacity)
 				require.NotContains(t, element, "nodeCapacity",
 					"publishing it here changes configurationChecksum and re-runs bashible on every node")
+			}
+		})
+	}
+}
+
+// A capacity that does not resolve stops a group that scales from zero (check #3) and only warns
+// about one with nodes, whose MachineDeployments are still rendered.
+func TestBuildSnapshot_UnresolvedCapacity(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		minPerZone int32
+		wantError  bool
+	}{
+		{name: "scale from zero is an error", minPerZone: 0, wantError: true},
+		{name: "a group with nodes is a warning", minPerZone: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// No memory size: the dvp class cannot be sized.
+			s := newDVPTestService(t, "worker", 4, "")
+
+			ng := &v1.NodeGroup{}
+			ng.Name = "worker"
+			ng.Spec.NodeType = v1.NodeTypeCloudEphemeral
+			ng.Spec.CloudInstances = &v1.CloudInstancesSpec{
+				ClassReference: v1.ClassReference{Kind: "DVPInstanceClass", Name: "worker"},
+				MinPerZone:     tc.minPerZone,
+				MaxPerZone:     3,
+			}
+
+			snap, err := s.BuildSnapshot(t.Context(), ng, testProvider(t, s, ng))
+			require.NoError(t, err)
+			require.Nil(t, snap.TemplateCapacity)
+			check := Validate(ng, snap)
+
+			if tc.wantError {
+				require.Error(t, snap.CapacityErr)
+				require.NoError(t, snap.TemplateCapacityErr)
+				require.False(t, check.Processed)
+				require.Contains(t, check.Error, "ScaleFromZero will not work")
+				require.Empty(t, check.CapacityWarning)
+			} else {
+				require.NoError(t, snap.CapacityErr, "check #3 is for scale from zero only")
+				require.Error(t, snap.TemplateCapacityErr)
+				require.True(t, check.Processed)
+				require.Empty(t, check.Error)
+				require.Contains(t, check.CapacityWarning, "The MachineDeployments carry no capacity annotations")
 			}
 		})
 	}

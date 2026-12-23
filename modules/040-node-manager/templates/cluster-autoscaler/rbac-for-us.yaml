@@ -263,13 +263,9 @@ subjects:
   {{- end }}
 {{- end }}
 
-{{- if include "cluster_autoscaler_enabled" . }}
-  {{- if not (include "cluster_autoscaler_split_mode" .) }}
-{{ include "cluster_autoscaler_rbac" (list . "cluster-autoscaler" "cluster-autoscaler" true) }}
-  {{- else if include "cluster_autoscaler_mcm_enabled" . }}
+{{- if include "cluster_autoscaler_mcm_enabled" . }}
 {{ include "cluster_autoscaler_rbac" (list . "cluster-autoscaler-mcm" "cluster-autoscaler" (not (include "cluster_autoscaler_capi_enabled" .))) }}
-  {{- end }}
-  {{- if and (include "cluster_autoscaler_split_mode" .) (include "cluster_autoscaler_capi_enabled" .) }}
+{{- end }}
+{{- if include "cluster_autoscaler_capi_enabled" . }}
 {{ include "cluster_autoscaler_rbac" (list . "cluster-autoscaler" "cluster-autoscaler" true) }}
-  {{- end }}
 {{- end }}

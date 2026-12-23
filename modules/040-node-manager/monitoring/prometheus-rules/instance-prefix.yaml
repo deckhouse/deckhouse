@@ -1,0 +1,23 @@
+- name: d8.node-manager.instance-prefix
+  rules:
+    - alert: NodeManagerInstancePrefixMismatch
+      expr: |
+        max by (instance_prefix, cluster_prefix) (d8_node_manager_instance_prefix_mismatch) > 0
+      for: 10m
+      labels:
+        tier: cluster
+        severity_level: "9"
+      annotations:
+        plk_markup_format: markdown
+        plk_protocol_version: "1"
+        summary: The deprecated `instancePrefix` parameter of the `node-manager` module is set and differs from the cluster prefix.
+        description: |
+          The deprecated [`instancePrefix`](https://deckhouse.io/modules/node-manager/configuration.html#parameters-instanceprefix) parameter of the `node-manager` module is set to `{{ $labels.instance_prefix }}`.
+          The module ignores this parameter. The node-controller uses the cluster prefix `{{ $labels.cluster_prefix }}` to name MachineDeployments.
+          It uses `spec.settings.prefix` from the `global` ModuleConfig if set, or `cloud.prefix` from `ClusterConfiguration` otherwise.
+
+          Remove the parameter from the `node-manager` ModuleConfig. This changes neither MachineDeployments nor nodes:
+
+          ```bash
+          d8 k patch moduleconfig node-manager --type=json -p '[{"op": "remove", "path": "/spec/settings/instancePrefix"}]'
+          ```

@@ -19,10 +19,15 @@ package template_tests
 import (
 	"encoding/base64"
 	"fmt"
+	"os"
 
+	"github.com/flant/kube-client/manifest/releaseutil"
 	. "github.com/onsi/gomega"
+	"helm.sh/helm/v3/pkg/chart/loader"
+	"sigs.k8s.io/yaml"
 
 	"github.com/deckhouse/deckhouse/modules/040-node-manager/hooks/core"
+	libhelm "github.com/deckhouse/deckhouse/testing/library/helm"
 	"github.com/deckhouse/deckhouse/testing/library/object_store"
 )
 
@@ -71,4 +76,48 @@ func renderedNames(objs ...object_store.KubeObject) []string {
 		names = append(names, obj.Field("metadata.name").String())
 	}
 	return names
+}
+
+// renderPrometheusRules renders the module chart and returns the PrometheusRules from
+// templates/monitoring.yaml by name. A non-empty monitoringTemplate replaces that file first, the
+// way an edition build overlays it; it is the only edition file that renders PrometheusRules.
+func renderPrometheusRules(modulePath, values, monitoringTemplate string) map[string]interface{} {
+	const monitoringTemplateName = "templates/monitoring.yaml"
+
+	chart, err := loader.Load(modulePath)
+	Expect(err).ShouldNot(HaveOccurred())
+
+	if monitoringTemplate != "" {
+		data, err := os.ReadFile(monitoringTemplate)
+		Expect(err).ShouldNot(HaveOccurred())
+
+		replaced := false
+		for _, template := range chart.Templates {
+			if template.Name == monitoringTemplateName {
+				template.Data = data
+				replaced = true
+			}
+		}
+		Expect(replaced).To(BeTrue(), "the chart has no %s", monitoringTemplateName)
+	}
+
+	files, err := libhelm.Renderer{}.RenderChart(chart, values)
+	Expect(err).ShouldNot(HaveOccurred())
+
+	rules := map[string]interface{}{}
+	for _, manifest := range releaseutil.SplitManifests(files[chart.Name()+"/"+monitoringTemplateName]) {
+		var object struct {
+			Kind     string `json:"kind"`
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
+			Spec interface{} `json:"spec"`
+		}
+		Expect(yaml.Unmarshal([]byte(manifest), &object)).To(Succeed())
+		if object.Kind == "PrometheusRule" {
+			rules[object.Metadata.Name] = object.Spec
+		}
+	}
+
+	return rules
 }

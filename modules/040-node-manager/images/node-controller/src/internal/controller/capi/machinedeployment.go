@@ -20,15 +20,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
-	"sort"
-	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -494,29 +491,4 @@ func intOrDefault(ptr *int32, def int) int {
 		return int(*ptr)
 	}
 	return def
-}
-
-func serializeNodeGroupLabels(ng *deckhousev1.NodeGroup) string {
-	merged := make(map[string]string)
-	if ng.Spec.NodeTemplate != nil {
-		for k, v := range ng.Spec.NodeTemplate.Labels {
-			merged[k] = v
-		}
-	}
-	merged["node.deckhouse.io/group"] = ng.Name
-	merged["node.deckhouse.io/type"] = string(ng.Spec.NodeType)
-	merged["node-role.kubernetes.io/"+ng.Name] = ""
-	return labels.FormatLabels(merged)
-}
-
-func serializeNodeGroupTaints(ng *deckhousev1.NodeGroup) string {
-	if ng.Spec.NodeTemplate == nil || len(ng.Spec.NodeTemplate.Taints) == 0 {
-		return ""
-	}
-	res := make([]string, 0, len(ng.Spec.NodeTemplate.Taints))
-	for _, taint := range ng.Spec.NodeTemplate.Taints {
-		res = append(res, taint.ToString())
-	}
-	sort.Strings(res)
-	return strings.Join(res, ",")
 }

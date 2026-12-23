@@ -26,6 +26,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	v1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
+	"github.com/deckhouse/node-controller/internal/clusterautoscaler"
 	"github.com/deckhouse/node-controller/internal/testenv"
 )
 
@@ -142,7 +143,7 @@ var _ = Describe("NodeTemplate controller applies the NodeGroup template to its 
 			g.Expect(node.Annotations).To(HaveKey(lastAppliedNodeTemplateAnnotation))
 
 			// Static type => scale-down disabled.
-			g.Expect(node.Annotations).To(HaveKeyWithValue(scaleDownDisabledAnnotation, "true"))
+			g.Expect(node.Annotations).To(HaveKeyWithValue(clusterautoscaler.ScaleDownDisabledAnnotation, "true"))
 
 			// Template taint kept, uninitialized taint removed.
 			g.Expect(taintSliceHasKey(node.Spec.Taints, "dedicated")).To(BeTrue())

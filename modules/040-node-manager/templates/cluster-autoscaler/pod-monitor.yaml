@@ -35,12 +35,10 @@ spec:
 {{- end }}
 
 {{- if and (.Values.global.enabledModules | has "operator-prometheus") (include "cluster_autoscaler_enabled" .) (hasKey $.Values.nodeManager.internal "cloudProvider") }}
-  {{- if not (include "cluster_autoscaler_split_mode" .) }}
-{{ include "cluster_autoscaler_pod_monitor" (list . "cluster-autoscaler") }}
-  {{- else if include "cluster_autoscaler_mcm_enabled" . }}
+  {{- if include "cluster_autoscaler_mcm_enabled" . }}
 {{ include "cluster_autoscaler_pod_monitor" (list . "cluster-autoscaler-mcm") }}
   {{- end }}
-  {{- if and (include "cluster_autoscaler_split_mode" .) (include "cluster_autoscaler_capi_enabled" .) }}
+  {{- if include "cluster_autoscaler_capi_enabled" . }}
 {{ include "cluster_autoscaler_pod_monitor" (list . "cluster-autoscaler") }}
   {{- end }}
 {{- end }}

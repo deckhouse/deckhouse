@@ -33,5 +33,4 @@ const (
 	masterNodeGroupName               = "master"
 	nodeRoleLabelPrefix               = "node-role.kubernetes.io/"
 	nodeTypeLabel                     = "node.deckhouse.io/type"
-	scaleDownDisabledAnnotation       = "cluster-autoscaler.kubernetes.io/scale-down-disabled"
 )

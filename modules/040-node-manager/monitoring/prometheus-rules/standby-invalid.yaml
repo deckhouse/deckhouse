@@ -1,0 +1,28 @@
+- name: d8.node-manager.standby-invalid
+  rules:
+    - alert: NodeGroupStandbyInvalid
+      expr: |
+        max by (node_group) (d8_node_manager_standby_invalid) > 0
+      for: 5m
+      labels:
+        tier: cluster
+        severity_level: "5"
+      annotations:
+        plk_markup_format: markdown
+        plk_protocol_version: "1"
+        summary: The `spec.cloudInstances.standby` field of NodeGroup {{ $labels.node_group }} is invalid, no standby holders run for it.
+        description: |
+          The `spec.cloudInstances.standby` field of NodeGroup `{{ $labels.node_group }}` is neither a non-negative number
+          nor a percentage (for example, `2` or `10%`), so the `discover_standby_ng` hook skips the group:
+          no standby-holder Pods run for it, no warm Nodes are kept for its workloads, and `status.standby`
+          is removed from the NodeGroup. The other NodeGroups are not affected.
+
+          To resolve the issue, set the field to the number of standby Nodes or to a percentage of the group maximum,
+          for example:
+
+          ```bash
+          d8 k patch nodegroup {{ $labels.node_group }} --type=merge -p '{"spec":{"cloudInstances":{"standby":"10%"}}}'
+          ```
+
+          The CRD rejects a negative number on write, but a NodeGroup written before the check was added
+          keeps the value until it is fixed.

@@ -28,7 +28,7 @@ import (
 	sigsyaml "sigs.k8s.io/yaml"
 
 	v1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
-	"github.com/deckhouse/node-controller/internal/capacity"
+	"github.com/deckhouse/node-controller/internal/clusterautoscaler/capacity"
 )
 
 var updateGoldens = flag.Bool("update-goldens", false, "rewrite the resolved-NodeGroup goldens under testdata/resolved")

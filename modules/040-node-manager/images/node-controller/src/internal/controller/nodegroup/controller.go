@@ -18,6 +18,7 @@ package nodegroup
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -25,7 +26,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
-	"k8s.io/apimachinery/pkg/api/errors"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -132,12 +133,24 @@ func (r *Status) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, 
 
 	ng, err := nodecommon.GetNodeGroup(ctx, r.Client, req.Name)
 	if err != nil {
-		if errors.IsNotFound(err) {
+		if apierrors.IsNotFound(err) {
 			logger.V(1).Info("NodeGroup not found, skipping", "name", req.Name)
 			cloudprovider.ClearNodeGroupMetrics(req.Name)
+			derivedstatus.ClearCapacityMissing(req.Name)
 			return ctrl.Result{}, nil
 		}
 		return ctrl.Result{}, err
+	}
+
+	// The MachineDeployment list goes first and in a patch of its own: every step below can fail
+	// and return, and the MachineDeployments are created and deleted by another controller, so a
+	// status stuck on an error must not freeze the list cluster-autoscaler is configured from.
+	// The other way round too: a list that cannot be published stays as it was and does not hold
+	// back the rest of the status. Every return below hands its error back, joined to the error of
+	// the step that failed if one did, so the reconcile is retried.
+	inventoryErr := r.publishInventory(ctx, ng)
+	if inventoryErr != nil {
+		logger.Error(inventoryErr, "failed to publish nodegroup machineDeployments", "nodeGroup", ng.Name)
 	}
 
 	// One provider read per reconcile, shared by both services below: each used to fetch the
@@ -145,7 +158,7 @@ func (r *Status) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, 
 	pCatalog, err := cloudprovider.GetCatalog(ctx, r.Client)
 	if err != nil {
 		logger.Error(err, "failed to load cloud provider registrations", "nodeGroup", ng.Name)
-		return ctrl.Result{}, err
+		return ctrl.Result{}, errors.Join(err, inventoryErr)
 	}
 
 	provider := pCatalog.ByNodeGroup(ng)
@@ -156,14 +169,14 @@ func (r *Status) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, 
 	nodeResult, err := nodeService.Compute(ctx, ng)
 	if err != nil {
 		logger.Error(err, "failed to compute node status", "nodeGroup", ng.Name)
-		return ctrl.Result{}, err
+		return ctrl.Result{}, errors.Join(err, inventoryErr)
 	}
 
 	cloudService := cloudstatus.Service{Client: r.Client}
 	cloudResult, err := cloudService.Compute(ctx, ng, provider)
 	if err != nil {
 		logger.Error(err, "failed to compute cloud status", "nodeGroup", ng.Name)
-		return ctrl.Result{}, err
+		return ctrl.Result{}, errors.Join(err, inventoryErr)
 	}
 	logger.V(1).Info("status computed",
 		"nodeGroup", ng.Name,
@@ -178,8 +191,9 @@ func (r *Status) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, 
 	derivedResult, validationResult, err := ds.ComputeWithCloudChecks(ctx, ng, provider)
 	if err != nil {
 		logger.Error(err, "failed to compute derived nodegroup status", "nodeGroup", ng.Name)
-		return ctrl.Result{}, err
+		return ctrl.Result{}, errors.Join(err, inventoryErr)
 	}
+	derivedstatus.TrackCapacityMissing(ng.Name, validationResult)
 	// status.error is one line; the machine-side check owns it until a declaration verdict appears.
 	statusError := validationResult.Error
 
@@ -219,6 +233,14 @@ func (r *Status) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, 
 		Desired:                    cloudResult.Desired,
 		Instances:                  cloudResult.Instances,
 		HasFrozenMachineDeployment: cloudResult.IsFrozen,
+	}
+	// A warning goes to the Error condition only: the group works, so neither status.error, the
+	// condition summary nor an event says otherwise.
+	if validationResult.CapacityWarning != "" {
+		ngForConditions.Warnings = append(ngForConditions.Warnings, calcconditions.Warning{
+			Reason:  calcconditions.ReasonCapacityMissing,
+			Message: validationResult.CapacityWarning,
+		})
 	}
 	existingConditions := ngcommon.ConvertToCalcConditions(ng.Status.Conditions)
 	calculated := calcconditions.CalculateNodeGroupConditions(
@@ -274,15 +296,24 @@ func (r *Status) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, 
 
 	if !apiequality.Semantic.DeepEqual(statusBefore, ng.Status) {
 		if err := r.Client.Status().Patch(ctx, ng, patch); err != nil {
-			if errors.IsConflict(err) {
+			if apierrors.IsConflict(err) {
 				logger.Info("nodegroup status patch conflict, likely concurrent update", "name", ng.Name)
 			}
 			logger.Error(err, "failed to patch nodegroup status")
-			return ctrl.Result{}, err
+			return ctrl.Result{}, errors.Join(err, inventoryErr)
 		}
 		logger.V(1).Info("patched nodegroup status", "name", ng.Name)
 	} else {
 		logger.V(1).Info("nodegroup status unchanged, patch skipped", "name", ng.Name)
+	}
+
+	// The engine was unknown when the list was published at the top; publish it now, so the
+	// readers get the list together with the engine rather than on the next MachineDeployment event.
+	if statusBefore.Engine == "" && ng.Status.Engine != "" {
+		if err := r.publishInventory(ctx, ng); err != nil {
+			logger.Error(err, "failed to publish nodegroup machineDeployments", "nodeGroup", ng.Name)
+			inventoryErr = errors.Join(inventoryErr, err)
+		}
 	}
 
 	processedService := processedstatus.Service{Client: r.Client}
@@ -291,6 +322,11 @@ func (r *Status) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, 
 	}
 
 	logger.V(1).Info("updated nodegroup status", "name", ng.Name, "nodes", nodeResult.NodesCount, "ready", nodeResult.ReadyCount, "upToDate", nodeResult.UpToDateCount)
+	if inventoryErr != nil {
+		// A returned error is requeued with backoff, and controller-runtime drops RequeueAfter
+		// when one is present.
+		return ctrl.Result{}, inventoryErr
+	}
 	// The For-predicate filters this controller's own status-write echoes, which also
 	// suppresses the manager resync; the periodic requeue keeps unwatched status inputs
 	// (cluster configuration, a later-created InstanceClass) from going stale forever.

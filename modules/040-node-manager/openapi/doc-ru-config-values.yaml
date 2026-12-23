@@ -4,6 +4,8 @@ properties:
       Префикс, который следует использовать при создании инстансов в облачном провайдере.
 
       Значение по умолчанию может вычисляться из данных структуры `ClusterConfiguration`, если кластер был установлен установщиком Deckhouse.
+
+      Модуль игнорирует этот параметр. Для имён инстансов и объектов MachineDeployment используется [global.prefix](/products/kubernetes-platform/documentation/v1/reference/api/global.html#parameters-prefix). Если он не задан, используется `ClusterConfiguration.cloud.prefix`. Удалите `spec.settings.instancePrefix` из ModuleConfig `node-manager`. Имена существующих объектов MachineDeployment останутся прежними.
   mcmEmergencyBrake:
     description: |
       Флаг отключения `machine-controller-manager` для случаев, когда вносятся потенциально опасные изменения.

@@ -88,23 +88,52 @@ func TestRunCloudChecks_ScaleFromZeroCapacityFailure(t *testing.T) {
 	})
 	assert.False(t, res.Processed)
 	assert.Equal(t,
-		"Capacity calculation failed for instance class 'D8TestInstanceClass'. The instance type is not found in built-in types and no capacity is set. ScaleFromZero will not work. Please set capacity in the D8TestInstanceClass 'proper1' or use a supported instance type.",
+		"Capacity calculation failed for instance class 'proper1'. The instance type is not found in built-in types and no capacity is set. ScaleFromZero will not work. Please set capacity in the D8TestInstanceClass 'proper1' or use a supported instance type.",
 		res.Error)
+	assert.Equal(t, &CapacityMissing{InstanceClassKind: "D8TestInstanceClass", InstanceClassName: "proper1", ScaleFromZero: true},
+		res.CapacityMissing)
 }
 
-func TestRunCloudChecks_CapacityErrorIgnoredWhenNotScaleFromZero(t *testing.T) {
-	res := RunCloudChecks(CloudCheckInput{
-		NodeType:        v1.NodeTypeCloudEphemeral,
-		KindInUse:       "D8TestInstanceClass",
-		ClassRefKind:    "D8TestInstanceClass",
-		ClassRefName:    "proper1",
-		KnownClassNames: []string{"proper1"},
-		MinPerZone:      1,
-		MaxPerZone:      3,
-		CapacityErr:     errors.New("not found"),
-	})
-	assert.True(t, res.Processed)
-	assert.Empty(t, res.Error)
+// The counterpart of check #3 for a group that does not scale from zero: nothing is withheld — the
+// MachineDeployment is rendered without the capacity annotations — but on Cluster API the group has
+// no cluster-autoscaler template node, and the NodeGroup says so.
+func TestRunCloudChecks_CapacityMissingWarnsWhenMinAboveZero(t *testing.T) {
+	const warning = "Capacity calculation failed for instance class 'proper1'. The instance type is not found in built-in types and no capacity is set. The MachineDeployments carry no capacity annotations: while none of the NodeGroup's nodes is registered, cluster-autoscaler skips the NodeGroup when scaling up, and up to version 1.34 fails to scale up any NodeGroup. Please set capacity in the D8TestInstanceClass 'proper1' or use a supported instance type."
+
+	withNodes := &CapacityMissing{InstanceClassKind: "D8TestInstanceClass", InstanceClassName: "proper1"}
+
+	for _, tc := range []struct {
+		name        string
+		engine      string
+		minPerZone  int32
+		maxPerZone  int32
+		wantWarning string
+		wantMissing *CapacityMissing
+	}{
+		{name: "CAPI group with nodes", engine: EngineCAPI, minPerZone: 1, maxPerZone: 3, wantWarning: warning, wantMissing: withNodes},
+		// MCM MachineDeployments carry capacity annotations for scale from zero only, whatever the
+		// capacity, so the warning would not name a fix: it waits for step 5b with the engine condition.
+		{name: "MCM group with nodes", engine: engineMCM, minPerZone: 1, maxPerZone: 3},
+		{name: "a group that holds no node", engine: EngineCAPI, minPerZone: 0, maxPerZone: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := RunCloudChecks(CloudCheckInput{
+				NodeType:            v1.NodeTypeCloudEphemeral,
+				KindInUse:           "D8TestInstanceClass",
+				ClassRefKind:        "D8TestInstanceClass",
+				ClassRefName:        "proper1",
+				KnownClassNames:     []string{"proper1"},
+				MinPerZone:          tc.minPerZone,
+				MaxPerZone:          tc.maxPerZone,
+				Engine:              tc.engine,
+				TemplateCapacityErr: errors.New("not found"),
+			})
+			assert.True(t, res.Processed, "a warning withholds nothing")
+			assert.Empty(t, res.Error)
+			assert.Equal(t, tc.wantWarning, res.CapacityWarning)
+			assert.Equal(t, tc.wantMissing, res.CapacityMissing)
+		})
+	}
 }
 
 func TestRunCloudChecks_InvalidZones(t *testing.T) {

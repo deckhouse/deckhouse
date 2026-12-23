@@ -366,3 +366,32 @@ func (noMatchReader) List(_ context.Context, list client.ObjectList, _ ...client
 	gvk := list.GetObjectKind().GroupVersionKind()
 	return &meta.NoKindMatchError{GroupKind: gvk.GroupKind(), SearchedVersions: []string{gvk.Version}}
 }
+
+// One set feeds bashible and the autoscaler's template node (capi TestInvariant8_TemplateNodeMatchesNode).
+// The element's serialization is pinned by the checksum goldens; this pins the set.
+func TestNodeLabelsAndTaints(t *testing.T) {
+	ng := &v1.NodeGroup{}
+	ng.Name = "worker"
+	ng.Spec.NodeType = v1.NodeTypeCloudEphemeral
+
+	nodeLabels, taints := NodeLabelsAndTaints(ng)
+	assert.Equal(t, map[string]string{
+		"node.deckhouse.io/group":        "worker",
+		"node.deckhouse.io/type":         "CloudEphemeral",
+		"node-role.kubernetes.io/worker": "",
+	}, nodeLabels)
+	assert.Empty(t, taints)
+
+	ng.Spec.NodeTemplate = &v1.NodeTemplate{
+		// A NodeTemplate label cannot override the three node-manager sets.
+		Labels: map[string]string{"custom": "yes", "node.deckhouse.io/group": "other"},
+		Taints: []corev1.Taint{
+			{Key: "b", Value: "2", Effect: corev1.TaintEffectNoSchedule},
+			{Key: "a", Effect: corev1.TaintEffectNoExecute},
+		},
+	}
+	nodeLabels, taints = NodeLabelsAndTaints(ng)
+	assert.Equal(t, "yes", nodeLabels["custom"])
+	assert.Equal(t, "worker", nodeLabels["node.deckhouse.io/group"])
+	assert.Equal(t, ng.Spec.NodeTemplate.Taints, taints, "the NodeTemplate's taints, in its order")
+}

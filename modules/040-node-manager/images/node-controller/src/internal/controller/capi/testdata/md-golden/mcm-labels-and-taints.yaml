@@ -1,0 +1,51 @@
+apiVersion: machine.sapcloud.io/v1alpha1
+kind: MachineDeployment
+metadata:
+  annotations:
+    zone: ru-central1-a
+  labels:
+    heritage: deckhouse
+    module: node-manager
+    node-group: gpu
+  name: gpu-e4df8f92
+  namespace: d8-cloud-instance-manager
+spec:
+  minReadySeconds: 300
+  replicas: 1
+  selector:
+    matchLabels:
+      instance-group: gpu-ru-central1-a
+  strategy:
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+    type: RollingUpdate
+  template:
+    metadata:
+      annotations:
+        checksum/machine-class: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      labels:
+        instance-group: gpu-ru-central1-a
+    spec:
+      class:
+        kind: YandexMachineClass
+        name: gpu-e4df8f92
+      drainTimeout: 5m
+      maxEvictRetries: 9
+      nodeTemplate:
+        metadata:
+          annotations:
+            example.com/owner: ml
+          labels:
+            node-role.kubernetes.io/gpu: ""
+            node.deckhouse.io/gpu: ""
+            node.deckhouse.io/group: gpu
+            node.deckhouse.io/type: CloudEphemeral
+            team: ml
+        spec:
+          taints:
+          - effect: NoSchedule
+            key: dedicated
+            value: gpu
+          - effect: NoExecute
+            key: accelerator

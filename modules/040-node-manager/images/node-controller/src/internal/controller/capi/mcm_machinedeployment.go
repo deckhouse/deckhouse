@@ -21,6 +21,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	autoscalermcm "github.com/deckhouse/node-controller/internal/clusterautoscaler/mcm"
 	ngcommon "github.com/deckhouse/node-controller/internal/controller/nodegroup/common"
 	"github.com/deckhouse/node-controller/internal/controller/nodegroup/derived_status"
 )
@@ -46,12 +47,12 @@ func buildMCMMachineDeployment(in mcmMachineDeploymentInput) *unstructured.Unstr
 	annotations := map[string]interface{}{
 		"zone": in.zone,
 	}
+	// NodeCapacity is published for the groups that scale from zero only, and so are the template
+	// node annotations.
 	if nodeCapacity := in.resolved.NodeCapacity; nodeCapacity != nil {
-		annotations["cluster-autoscaler.kubernetes.io/scale-from-zero"] = "true"
-		annotations["cluster-autoscaler.kubernetes.io/node-region"] = in.region
-		annotations["cluster-autoscaler.kubernetes.io/node-cpu"] = nodeCapacity.CPU.String()
-		annotations["cluster-autoscaler.kubernetes.io/node-memory"] = nodeCapacity.Memory.String()
-		annotations["cluster-autoscaler.kubernetes.io/node-zone"] = in.zone
+		for key, value := range autoscalermcm.Annotations(in.zone, in.region, nodeCapacity) {
+			annotations[key] = value
+		}
 	}
 
 	labels := map[string]interface{}{

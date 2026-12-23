@@ -35,6 +35,10 @@ type CloudCheckInput struct {
 	MaxPerZone  int32
 	CapacityErr error
 
+	// Engine and TemplateCapacityErr feed the capacity warning of a CAPI group with nodes.
+	Engine              string
+	TemplateCapacityErr error
+
 	SpecZones    []string
 	DefaultZones []string
 }
@@ -42,6 +46,24 @@ type CloudCheckInput struct {
 type CloudCheckResult struct {
 	Processed bool
 	Error     string
+
+	// CapacityWarning reports a processed NodeGroup whose MachineDeployments are rendered without a
+	// cluster-autoscaler template node. Unlike Error it withholds nothing.
+	CapacityWarning string
+
+	// CapacityMissing is set with check #3's error and with CapacityWarning: either way the
+	// InstanceClass gives cluster-autoscaler no template node for the NodeGroup.
+	CapacityMissing *CapacityMissing
+}
+
+// CapacityMissing is the InstanceClass whose node capacity does not resolve, and which verdict that
+// earned the NodeGroup.
+type CapacityMissing struct {
+	InstanceClassKind string
+	InstanceClassName string
+	// ScaleFromZero is check #3: the NodeGroup gets no MachineDeployment. Otherwise its
+	// MachineDeployments carry no capacity annotations.
+	ScaleFromZero bool
 }
 
 func RunCloudChecks(in CloudCheckInput) CloudCheckResult {
@@ -65,9 +87,9 @@ func RunCloudChecks(in CloudCheckInput) CloudCheckResult {
 
 	// check #3 — scale-from-zero requires a resolvable node capacity.
 	if in.MinPerZone == 0 && in.MaxPerZone > 0 && in.CapacityErr != nil {
-		return CloudCheckResult{Error: fmt.Sprintf(
+		return CloudCheckResult{CapacityMissing: in.capacityMissing(true), Error: fmt.Sprintf(
 			"Capacity calculation failed for instance class '%s'. The instance type is not found in built-in types and no capacity is set. ScaleFromZero will not work. Please set capacity in the %s '%s' or use a supported instance type.",
-			in.ClassRefKind, in.ClassRefKind, in.ClassRefName)}
+			in.ClassRefName, in.ClassRefKind, in.ClassRefName)}
 	}
 
 	// check #4 — spec zones must all be known default zones.
@@ -89,7 +111,30 @@ func RunCloudChecks(in CloudCheckInput) CloudCheckResult {
 		}
 	}
 
-	return CloudCheckResult{Processed: true}
+	result := CloudCheckResult{Processed: true}
+	// The counterpart of check #3 for a CAPI group with nodes: its MachineDeployments are rendered
+	// all the same, without the capacity annotations, and the clusterapi provider has no template
+	// node for the group whenever none of its nodes is registered. An MCM group with minPerZone
+	// above zero is exposed the same way — the mcm provider (Deckhouse patch 003) builds the
+	// template from the MachineDeployment annotations alone, and buildMCMMachineDeployment writes
+	// them for scale from zero only — but there a resolving capacity changes nothing until step 5b
+	// writes the annotations for every MCM group, so a warning about the InstanceClass would point
+	// at a fix that does not help. The engine condition goes away together with step 5b.
+	if in.Engine == EngineCAPI && in.MinPerZone > 0 && in.MaxPerZone > 0 && in.TemplateCapacityErr != nil {
+		result.CapacityWarning = fmt.Sprintf(
+			"Capacity calculation failed for instance class '%s'. The instance type is not found in built-in types and no capacity is set. The MachineDeployments carry no capacity annotations: while none of the NodeGroup's nodes is registered, cluster-autoscaler skips the NodeGroup when scaling up, and up to version 1.34 fails to scale up any NodeGroup. Please set capacity in the %s '%s' or use a supported instance type.",
+			in.ClassRefName, in.ClassRefKind, in.ClassRefName)
+		result.CapacityMissing = in.capacityMissing(false)
+	}
+	return result
+}
+
+func (in CloudCheckInput) capacityMissing(scaleFromZero bool) *CapacityMissing {
+	return &CapacityMissing{
+		InstanceClassKind: in.ClassRefKind,
+		InstanceClassName: in.ClassRefName,
+		ScaleFromZero:     scaleFromZero,
+	}
 }
 
 func containsString(haystack []string, needle string) bool {

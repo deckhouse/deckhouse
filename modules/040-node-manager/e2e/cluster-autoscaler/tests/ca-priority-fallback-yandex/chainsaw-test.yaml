@@ -284,6 +284,88 @@ spec:
             namespace: d8-cloud-instance-manager
             selector: app in (cluster-autoscaler, cluster-autoscaler-mcm)
 
+    - name: assert-priority-expander-matches-status
+      try:
+        - description: Check that the expander ConfigMap has an exact regexp under 100 for every MachineDeployment of e2e-worker-100
+          script:
+            timeout: 330s
+            content: |
+              set -eu
+              # Without exact regexps both groups fall into the catch-all ".*", the expander chooses both,
+              # and the fallback below proves nothing. The hook writes one regexp per MachineDeployment
+              # that node-controller lists in status.machineDeployments of the NodeGroup.
+              # The mcm provider names a node group after the bare MachineDeployment name.
+              patterns_under() {
+                kubectl get configmap cluster-autoscaler-priority-expander -n d8-cloud-instance-manager \
+                  -o jsonpath='{.data.priorities}' | \
+                  awk -v key="$1:" '/^[^ -]/ { current = $1 } current == key && /^ *- / { sub(/^ *- */, ""); gsub(/^"|"$/, ""); print }'
+              }
+              for i in $(seq 1 60); do
+                NAMES=$(kubectl get nodegroup e2e-worker-100 -o json | \
+                  jq -r '.status.machineDeployments // [] | map(select(.deleting != true)) | .[].name')
+                OTHER_NAMES=$(kubectl get nodegroup e2e-worker-50 -o json | \
+                  jq -r '.status.machineDeployments // [] | .[].name')
+                MISSING=""
+                if [ -z "$NAMES" ]; then
+                  MISSING="the MachineDeployments of e2e-worker-100 in its status"
+                fi
+                for NAME in $NAMES; do
+                  if ! patterns_under 100 | grep -qxF "^${NAME}$"; then
+                    MISSING="$MISSING ^${NAME}$"
+                  fi
+                done
+                for NAME in $OTHER_NAMES; do
+                  if patterns_under 100 | grep -qxF "^${NAME}$"; then
+                    MISSING="$MISSING (e2e-worker-50 is under 100: $NAME)"
+                  fi
+                done
+                if [ -z "$MISSING" ]; then
+                  exit 0
+                fi
+                sleep 5
+              done
+              echo "Priority 100 of the expander ConfigMap lacks:$MISSING"
+              exit 1
+            check:
+              ($error == null): true
+        - description: Check that the expander did not choose e2e-worker-50 before e2e-worker-100 backed off
+          script:
+            timeout: 60s
+            content: |
+              set -eu
+              CA_DEPLOY=$(kubectl get deployments -n d8-cloud-instance-manager -o json | \
+                jq -r '[.items[] | select([.spec.template.spec.containers[].args[]?] | index("--cloud-provider=mcm"))][0].metadata.name // empty')
+              CA_POD=$(kubectl get pods -n d8-cloud-instance-manager -l app="$CA_DEPLOY" \
+                --no-headers -o custom-columns=':metadata.name' \
+                --field-selector=status.phase=Running 2>/dev/null | head -1)
+              LOGS=$(kubectl logs -n d8-cloud-instance-manager "$CA_POD" --all-containers 2>/dev/null || true)
+              BEFORE_BACKOFF=$(echo "$LOGS" | awk '/e2e-worker-100.*not ready for scaleup/ { exit } { print }')
+              if ! echo "$BEFORE_BACKOFF" | grep -q "e2e-worker-100.*chosen as the highest available"; then
+                echo "The logs of $CA_POD do not show the selection of e2e-worker-100, nothing to check against"
+                exit 1
+              fi
+              # With a regexp that matches e2e-worker-50 under 100 the expander would choose both groups.
+              if echo "$BEFORE_BACKOFF" | grep -q "e2e-worker-50.*chosen as the highest available"; then
+                echo "The expander chose e2e-worker-50 before e2e-worker-100 backed off:"
+                echo "$BEFORE_BACKOFF" | grep "chosen as the highest available" | tail -5
+                exit 1
+              fi
+            check:
+              ($error == null): true
+      catch:
+        - description: Show the expander ConfigMap and the MachineDeployments in the NodeGroup status
+          script:
+            timeout: 30s
+            content: |
+              kubectl get configmap cluster-autoscaler-priority-expander -n d8-cloud-instance-manager \
+                -o jsonpath='{.data.priorities}{"\n"}' 2>/dev/null || true
+              kubectl get nodegroups e2e-worker-100 e2e-worker-50 \
+                -o custom-columns='NAME:.metadata.name,ENGINE:.status.engine,MACHINEDEPLOYMENTS:.status.machineDeployments[*].name' 2>/dev/null || true
+        - description: Collect CA logs on failure
+          podLogs:
+            namespace: d8-cloud-instance-manager
+            selector: app in (cluster-autoscaler, cluster-autoscaler-mcm)
+
     - name: wait-for-ca-backoff-and-fallback
       try:
         - description: Poll CA logs for backoff on e2e-worker-100 and selection of e2e-worker-50

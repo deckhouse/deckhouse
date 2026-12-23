@@ -37,6 +37,7 @@ import (
 	capiv1beta2 "github.com/deckhouse/node-controller/api/cluster.x-k8s.io/v1beta2"
 	deckhousev1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
 	"github.com/deckhouse/node-controller/internal/cloudprovider"
+	autoscalercapi "github.com/deckhouse/node-controller/internal/clusterautoscaler/capi"
 	"github.com/deckhouse/node-controller/internal/common"
 	ngcommon "github.com/deckhouse/node-controller/internal/controller/nodegroup/common"
 	"github.com/deckhouse/node-controller/internal/controller/nodegroup/derived_status"
@@ -59,32 +60,13 @@ type capiMDInput struct {
 	drainTimeout        int
 }
 
-func buildCAPIMachineDeployment(in capiMDInput) *unstructured.Unstructured {
-	annotations := map[string]interface{}{
-		"cluster.x-k8s.io/cluster-api-autoscaler-node-group-min-size": fmt.Sprintf("%d", in.minReplicas),
-		"cluster.x-k8s.io/cluster-api-autoscaler-node-group-max-size": fmt.Sprintf("%d", in.maxReplicas),
-	}
-	if s := serializeNodeGroupLabels(in.ng); s != "" {
-		annotations["capacity.cluster-autoscaler.kubernetes.io/labels"] = s
-	}
-	if s := serializeNodeGroupTaints(in.ng); s != "" {
-		annotations["capacity.cluster-autoscaler.kubernetes.io/taints"] = s
-	}
-	// TemplateCapacity, not NodeCapacity: the autoscaler's clusterapi provider builds its template
-	// NodeInfo from these two annotations and needs one for every group it discovers, including the
-	// groups that never scale from zero. A discovered group with neither a registered Node nor a
-	// template makes ResourcesLeft fail with "No node info for: <group>", which aborts scale-up for
-	// every other group in the cluster as well.
-	if nodeCapacity := in.resolved.TemplateCapacity; nodeCapacity != nil {
-		annotations["capacity.cluster-autoscaler.kubernetes.io/cpu"] = nodeCapacity.CPU.String()
-		annotations["capacity.cluster-autoscaler.kubernetes.io/memory"] = nodeCapacity.Memory.String()
-		// Without it the template node has no ephemeral-storage at all: a pod requesting any fails
-		// NodeResourcesFit there, and the DaemonSet pods the autoscaler adds to the template drive
-		// its free ephemeral-storage negative, which makes --balance-similar-node-groups treat
-		// identical zones as dissimilar and put a whole scale-up into one of them.
-		if storage, ok := templateEphemeralStorage(nodeCapacity.BootDisk, in.ng.Spec.Kubelet); ok {
-			annotations["capacity.cluster-autoscaler.kubernetes.io/ephemeral-disk"] = storage.String()
-		}
+// buildCAPIMachineDeployment renders one zone's MachineDeployment. The second result is what
+// clusterautoscaler/capi.Annotations made of the group, returned so the caller sees CapacityMissing.
+func buildCAPIMachineDeployment(in capiMDInput) (*unstructured.Unstructured, autoscalercapi.Result) {
+	autoscaler := autoscalercapi.Annotations(capiAutoscalerInput(in))
+	annotations := make(map[string]interface{}, len(autoscaler.Annotations))
+	for key, value := range autoscaler.Annotations {
+		annotations[key] = value
 	}
 
 	// Separate instances on purpose: the provider spec patch is deep-merged into spec below,
@@ -155,7 +137,32 @@ func buildCAPIMachineDeployment(in capiMDInput) *unstructured.Unstructured {
 				},
 			},
 		},
-	}}
+	}}, autoscaler
+}
+
+// capiAutoscalerInput is the group as cluster-autoscaler sees it through the MachineDeployment.
+//
+// TemplateCapacity, not NodeCapacity: the autoscaler's clusterapi provider builds its template
+// NodeInfo from the capacity annotations and needs one for every group it discovers, including the
+// groups that never scale from zero. A discovered group with neither a registered Node nor a
+// template makes ResourcesLeft fail with "No node info for: <group>": up to cluster-autoscaler 1.34
+// that aborts the whole scale-up, every other group in the cluster included; from 1.35 only this
+// group is skipped.
+func capiAutoscalerInput(in capiMDInput) autoscalercapi.NodeGroupInput {
+	nodeLabels, nodeTaints := derived_status.NodeLabelsAndTaints(in.ng)
+	out := autoscalercapi.NodeGroupInput{
+		MinReplicas: in.minReplicas,
+		MaxReplicas: in.maxReplicas,
+		Labels:      nodeLabels,
+		Taints:      nodeTaints,
+		Capacity:    in.resolved.TemplateCapacity,
+	}
+	if out.Capacity != nil {
+		if storage, ok := templateEphemeralStorage(out.Capacity.BootDisk, in.ng.Spec.Kubelet); ok {
+			out.TemplateEphemeralStorage = &storage
+		}
+	}
+	return out
 }
 
 // machineDeletionAnnotations hand the eviction of a deleted Machine to node-manager: CAPI waits
@@ -429,16 +436,13 @@ func (r *MachineDeploymentReconciler) reconcileCloudMDsRendered(
 	desiredTemplateNames := make(map[string]struct{}, len(zones))
 
 	for _, zone := range zones {
-		mdSuffix := fmt.Sprintf("%s-%s", ng.Name, sha256Hash(clusterUUID+zone))
-		mdName := mdSuffix
-		if instancePrefix != "" {
-			mdName = fmt.Sprintf("%s-%s", instancePrefix, mdSuffix)
-		}
+		mdSuffix := ngcommon.MachineDeploymentSuffix(ng.Name, clusterUUID, zone)
+		mdName := ngcommon.MachineDeploymentName(instancePrefix, ng.Name, clusterUUID, zone)
 		desiredMDNames[mdName] = struct{}{}
 
-		// The bootstrap Secret gets a stable per-zone name, which mdSuffix reproduces
-		// ($ng-$zone_hash). resolveBootstrapSecretName may override it to keep an
-		// already-created MachineDeployment on its legacy name.
+		// The bootstrap Secret gets a stable per-zone name, the suffix ($ng-$zone_hash).
+		// resolveBootstrapSecretName may override it to keep an already-created
+		// MachineDeployment on its legacy name.
 		existingMD, err := r.readExistingCAPIMachineDeployment(ctx, mdName)
 		if err != nil {
 			return err
@@ -480,7 +484,7 @@ func (r *MachineDeploymentReconciler) reconcileCloudMDsRendered(
 
 		desired := desiredReplicas(existingMD, minReplicas, maxReplicas)
 
-		md := buildCAPIMachineDeployment(capiMDInput{
+		md, autoscaler := buildCAPIMachineDeployment(capiMDInput{
 			ng:                  ng,
 			resolved:            resolved,
 			mdName:              mdName,
@@ -496,6 +500,12 @@ func (r *MachineDeploymentReconciler) reconcileCloudMDsRendered(
 			maxUnavailable:      int32(maxUnavailable),
 			drainTimeout:        drainTimeout,
 		})
+		if autoscaler.CapacityMissing {
+			// Check #3 keeps a group that scales from zero from getting this far; a group with nodes
+			// is applied without a template node, and its NodeGroup carries a warning about it.
+			logger.V(1).Info("CAPI MachineDeployment carries no capacity annotations: node capacity is not resolved",
+				"name", mdName, "zone", zone)
+		}
 
 		mdSpec := md.Object["spec"].(map[string]interface{})
 		if template != nil {

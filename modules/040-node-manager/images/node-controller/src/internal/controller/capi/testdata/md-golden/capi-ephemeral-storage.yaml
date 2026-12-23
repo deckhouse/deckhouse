@@ -1,0 +1,49 @@
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: MachineDeployment
+metadata:
+  annotations:
+    capacity.cluster-autoscaler.kubernetes.io/cpu: "16"
+    capacity.cluster-autoscaler.kubernetes.io/ephemeral-disk: 999806Mi
+    capacity.cluster-autoscaler.kubernetes.io/labels: node-role.kubernetes.io/storage=,node.deckhouse.io/group=storage,node.deckhouse.io/type=CloudEphemeral
+    capacity.cluster-autoscaler.kubernetes.io/memory: 64Gi
+    cluster.x-k8s.io/cluster-api-autoscaler-node-group-max-size: "2"
+    cluster.x-k8s.io/cluster-api-autoscaler-node-group-min-size: "0"
+  labels:
+    heritage: deckhouse
+    module: node-manager
+    node-group: storage
+  name: dev-storage-3e0b28c0
+  namespace: d8-cloud-instance-manager
+spec:
+  clusterName: dev
+  replicas: 0
+  rollout:
+    strategy:
+      rollingUpdate:
+        maxSurge: 1
+        maxUnavailable: 0
+      type: RollingUpdate
+  template:
+    metadata:
+      annotations:
+        machine.cluster.x-k8s.io/exclude-node-draining: ""
+        pre-drain.delete.hook.machine.cluster.x-k8s.io/node-manager: node-controller
+      labels:
+        heritage: deckhouse
+        module: node-manager
+        node-group: storage
+    spec:
+      bootstrap:
+        configRef:
+          apiGroup: bootstrap.deckhouse.io
+          kind: NodeBootstrapConfigTemplate
+          name: storage
+      clusterName: dev
+      deletion:
+        nodeDeletionTimeoutSeconds: 600
+        nodeDrainTimeoutSeconds: 600
+        nodeVolumeDetachTimeoutSeconds: 600
+      infrastructureRef:
+        apiGroup: infrastructure.cluster.x-k8s.io
+        kind: D8TestMachineTemplate
+        name: storage-3e0b28c0-0a1b2c3d

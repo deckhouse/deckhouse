@@ -357,6 +357,15 @@ func convertStatusTo(in *NodeGroupStatus, out *v1.NodeGroupStatus) error {
 	out.Error = in.Error
 	out.KubernetesVersion = in.KubernetesVersion
 
+	// nil stays nil and [] stays []: an absent list is "not published", an empty one is "no
+	// MachineDeployments", and a range-and-append would turn the second into the first.
+	if in.MachineDeployments != nil {
+		out.MachineDeployments = make([]v1.MachineDeploymentRef, 0, len(in.MachineDeployments))
+		for _, md := range in.MachineDeployments {
+			out.MachineDeployments = append(out.MachineDeployments, v1.MachineDeploymentRef{Name: md.Name, Deleting: md.Deleting})
+		}
+	}
+
 	if in.ConditionSummary != nil {
 		out.ConditionSummary = &v1.ConditionSummary{
 			StatusMessage: in.ConditionSummary.StatusMessage,
@@ -397,6 +406,14 @@ func convertStatusFrom(in *v1.NodeGroupStatus, out *NodeGroupStatus) error {
 	out.Standby = in.Standby
 	out.Error = in.Error
 	out.KubernetesVersion = in.KubernetesVersion
+
+	// nil stays nil and [] stays [], see convertStatusTo.
+	if in.MachineDeployments != nil {
+		out.MachineDeployments = make([]MachineDeploymentRef, 0, len(in.MachineDeployments))
+		for _, md := range in.MachineDeployments {
+			out.MachineDeployments = append(out.MachineDeployments, MachineDeploymentRef{Name: md.Name, Deleting: md.Deleting})
+		}
+	}
 
 	if in.ConditionSummary != nil {
 		out.ConditionSummary = &ConditionSummary{

@@ -335,6 +335,11 @@ type NodeGroupStatus struct {
 	// +optional
 	Engine string `json:"engine,omitempty"`
 
+	// MachineDeployments mirrors v1. No omitempty, as in v1: the conversion webhook answers with
+	// JSON, and an empty list dropped there would come back to v1 as an absent field.
+	// +optional
+	MachineDeployments []MachineDeploymentRef `json:"machineDeployments"`
+
 	// Ready specifies the number of ready nodes
 	Ready int32 `json:"ready,omitempty"`
 
@@ -380,6 +385,16 @@ type NodeGroupStatus struct {
 	// KubernetesVersion specifies the kubernetes version
 	// +optional
 	KubernetesVersion string `json:"kubernetesVersion,omitempty"`
+}
+
+// MachineDeploymentRef names one MachineDeployment of a NodeGroup, as in v1.
+type MachineDeploymentRef struct {
+	// Name is the name of the MachineDeployment in d8-cloud-instance-manager.
+	Name string `json:"name"`
+
+	// Deleting is true once the MachineDeployment has a deletionTimestamp.
+	// +optional
+	Deleting bool `json:"deleting,omitempty"`
 }
 
 // MachineFailure describes a machine failure

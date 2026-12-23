@@ -24,8 +24,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	v1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
-	"github.com/deckhouse/node-controller/internal/capacity"
 	"github.com/deckhouse/node-controller/internal/cloudprovider"
+	"github.com/deckhouse/node-controller/internal/clusterautoscaler/capacity"
 )
 
 func versionString(v *semver.Version) string {

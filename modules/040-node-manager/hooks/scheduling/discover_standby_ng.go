@@ -19,10 +19,11 @@ package scheduling
 import (
 	"context"
 	"fmt"
-	"regexp"
-	"strconv"
+	"log/slog"
+	"time"
 
 	"github.com/flant/addon-operator/pkg/module_manager/go_hook"
+	"github.com/flant/addon-operator/pkg/module_manager/go_hook/metrics"
 	"github.com/flant/addon-operator/sdk"
 	"github.com/flant/shell-operator/pkg/kube_events_manager/types"
 	v1 "k8s.io/api/core/v1"
@@ -33,11 +34,18 @@ import (
 
 	sdkobjectpatch "github.com/deckhouse/module-sdk/pkg/object-patch"
 
+	"github.com/deckhouse/deckhouse/modules/040-node-manager/hooks/internal/clusterautoscaler/standby"
 	ngv1 "github.com/deckhouse/deckhouse/modules/040-node-manager/hooks/internal/v1"
+	"github.com/deckhouse/deckhouse/pkg/log"
 )
 
 const (
 	standbyStatusField = "standby"
+
+	// standbyInvalidMetricName names a NodeGroup whose spec.cloudInstances.standby does not parse.
+	// The group gets no holders until the value is fixed.
+	standbyInvalidMetricName  = "d8_node_manager_standby_invalid"
+	standbyInvalidMetricGroup = "d8_node_manager_standby_invalid"
 )
 
 type StandbyNodeGroupInfo struct {
@@ -103,10 +111,7 @@ func needStandby(nodeGroup *ngv1.NodeGroup) bool {
 	if nodeGroup.Spec.NodeType != ngv1.NodeTypeCloudEphemeral {
 		return false
 	}
-	if nodeGroup.Spec.CloudInstances.Standby == nil {
-		return false
-	}
-	if nodeGroup.Spec.CloudInstances.Standby.String() == "0" {
+	if !standby.Requested(nodeGroup.Spec.CloudInstances.Standby) {
 		return false
 	}
 
@@ -125,17 +130,18 @@ func standbyStatus(obj *unstructured.Unstructured, nodeGroup *ngv1.NodeGroup) (*
 		return nil, nil
 	}
 
-	standby := int(nodeGroup.Status.Standby)
-	return &standby, nil
+	currentStandby := int(nodeGroup.Status.Standby)
+	return &currentStandby, nil
 }
 
 type StandbyNodeInfo struct {
-	Group             string
-	AllocatableCPU    *resource.Quantity
-	AllocatableMemory *resource.Quantity
+	Group string
+	// Zero when the Node does not report them.
+	AllocatableCPU    resource.Quantity
+	AllocatableMemory resource.Quantity
 	IsReady           bool
 	IsUnschedulable   bool
-	CreationTimestamp metav1.Time
+	CreationTimestamp time.Time
 }
 
 func standbyNodeFilter(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
@@ -156,11 +162,11 @@ func standbyNodeFilter(obj *unstructured.Unstructured) (go_hook.FilterResult, er
 	// .status.allocatable represents all available resources, not the only remaining.
 	return StandbyNodeInfo{
 		Group:             node.GetLabels()["node.deckhouse.io/group"],
-		AllocatableCPU:    node.Status.Allocatable.Cpu(),
-		AllocatableMemory: node.Status.Allocatable.Memory(),
+		AllocatableCPU:    node.Status.Allocatable[v1.ResourceCPU],
+		AllocatableMemory: node.Status.Allocatable[v1.ResourceMemory],
 		IsReady:           isReady,
 		IsUnschedulable:   node.Spec.Unschedulable,
-		CreationTimestamp: node.CreationTimestamp,
+		CreationTimestamp: node.CreationTimestamp.Time,
 	}, nil
 }
 
@@ -192,6 +198,14 @@ func standbyPodFilter(obj *unstructured.Unstructured) (go_hook.FilterResult, err
 
 var _ = sdk.RegisterFunc(&go_hook.HookConfig{
 	Queue: "/modules/node-manager",
+	Schedule: []go_hook.ScheduleConfig{
+		{
+			// A NotReady Node stops keeping room for a holder when it gets 15 minutes old, and no
+			// Kubernetes event tells the hook about it.
+			Name:    "standby_node_age",
+			Crontab: "*/5 * * * *",
+		},
+	},
 	Kubernetes: []go_hook.KubernetesConfig{
 		{
 			Name:       "node_groups",
@@ -239,113 +253,104 @@ type StandbyNodeGroupForValues struct {
 }
 
 func discoverStandbyNGHandler(_ context.Context, input *go_hook.HookInput) error {
+	now := time.Now()
+
+	// Expire on every run, so that a group whose standby was fixed or that was deleted drops out.
+	input.MetricsCollector.Expire(standbyInvalidMetricGroup)
+
+	nodesByGroup := make(map[string][]standby.Node)
+	for node, err := range sdkobjectpatch.SnapshotIter[StandbyNodeInfo](input.Snapshots.Get("nodes")) {
+		if err != nil {
+			return fmt.Errorf("cannot iterate over 'nodes' snapshot: %w", err)
+		}
+
+		nodesByGroup[node.Group] = append(nodesByGroup[node.Group], standby.Node{
+			Ready:         node.IsReady,
+			Unschedulable: node.IsUnschedulable,
+			CPU:           node.AllocatableCPU,
+			Memory:        node.AllocatableMemory,
+			Created:       node.CreationTimestamp,
+		})
+	}
+
+	readyHoldersByGroup := make(map[string]int)
+	for standbyPod, err := range sdkobjectpatch.SnapshotIter[StandbyPodInfo](input.Snapshots.Get("standby_pods")) {
+		if err != nil {
+			return fmt.Errorf("cannot iterate over 'standby_pods' snapshot: %w", err)
+		}
+
+		if standbyPod.IsReady {
+			readyHoldersByGroup[standbyPod.Group]++
+		}
+	}
+
+	// NodeGroups without their own zones span every zone of the cloud provider.
+	providerZonesCount := 1
+	if zones, ok := input.Values.GetOk("nodeManager.internal.cloudProvider.zones"); ok {
+		providerZonesCount = len(zones.Array())
+	}
+
 	standbyNodeGroups := make([]StandbyNodeGroupForValues, 0)
 	for nodeGroup, err := range sdkobjectpatch.SnapshotIter[StandbyNodeGroupInfo](input.Snapshots.Get("node_groups")) {
 		if err != nil {
 			return fmt.Errorf("cannot iterate over 'node_groups' snapshot: %w", err)
 		}
 
-		if !nodeGroup.NeedStandby {
+		var result standby.Result
+		if nodeGroup.NeedStandby {
+			zonesCount := nodeGroup.ZonesCount
+			if zonesCount == 0 {
+				zonesCount = providerZonesCount
+			}
+
+			result, err = standby.Compute(standby.Input{
+				Settings: standby.Settings{
+					Standby:              *nodeGroup.Standby,
+					MaxPerZone:           nodeGroup.MaxPerZone,
+					Zones:                zonesCount,
+					OverprovisioningRate: nodeGroup.OverprovisioningRate,
+				},
+				Nodes:        nodesByGroup[nodeGroup.Name],
+				ReadyHolders: readyHoldersByGroup[nodeGroup.Name],
+				Now:          now,
+			})
+			if err != nil {
+				// One misconfigured group must not stop the hook: it heads the /modules/node-manager
+				// queue, and a failing task blocks the queue for every hook behind it. The group gets
+				// no holders until spec.cloudInstances.standby is fixed; the log and the metric name it.
+				input.Logger.Error("standby of nodegroup is invalid, the group gets no holders",
+					slog.String("node_group", nodeGroup.Name), log.Err(err))
+				input.MetricsCollector.Set(
+					standbyInvalidMetricName,
+					1,
+					map[string]string{"node_group": nodeGroup.Name},
+					metrics.WithGroup(standbyInvalidMetricGroup),
+				)
+				result = standby.Result{}
+			}
+		}
+
+		if !result.Enabled {
 			if nodeGroup.CurrentStandby != nil {
 				setNodeGroupStatus(input.PatchCollector, nodeGroup.Name, standbyStatusField, nil)
 			}
 			continue
 		}
 
-		actualStandby := 0
-		for standbyPod, err := range sdkobjectpatch.SnapshotIter[StandbyPodInfo](input.Snapshots.Get("standby_pods")) {
-			if err != nil {
-				return fmt.Errorf("cannot iterate over 'standby_pods' snapshot: %w", err)
-			}
-
-			if standbyPod.Group == nodeGroup.Name && standbyPod.IsReady {
-				actualStandby++
-			}
-		}
+		actualStandby := readyHoldersByGroup[nodeGroup.Name]
 		if nodeGroup.CurrentStandby == nil || *nodeGroup.CurrentStandby != actualStandby {
 			setNodeGroupStatus(input.PatchCollector, nodeGroup.Name, standbyStatusField, &actualStandby)
 		}
 
-		readyNodesCount := 0
-		var (
-			latestNodeTimestamp   *metav1.Time
-			nodeAllocatableCPU    = resource.MustParse("4000m")
-			nodeAllocatableMemory = resource.MustParse("8Gi")
-		)
-		for standbyNode, err := range sdkobjectpatch.SnapshotIter[StandbyNodeInfo](input.Snapshots.Get("nodes")) {
-			if err != nil {
-				return fmt.Errorf("cannot iterate over 'nodes' snapshot: %w", err)
-			}
-
-			if standbyNode.Group != nodeGroup.Name {
-				continue
-			}
-			if standbyNode.IsReady && !standbyNode.IsUnschedulable {
-				readyNodesCount++
-			}
-
-			// get resources from the latest created node. handle case when nodes are reordered with a new instance class
-			if latestNodeTimestamp != nil && !latestNodeTimestamp.Before(&standbyNode.CreationTimestamp) {
-				continue
-			}
-
-			if standbyNode.AllocatableCPU != nil {
-				nodeAllocatableCPU = *standbyNode.AllocatableCPU
-			}
-			if standbyNode.AllocatableMemory != nil {
-				nodeAllocatableMemory = *standbyNode.AllocatableMemory
-			}
-		}
-
-		if nodeGroup.ZonesCount == 0 {
-			if zones, ok := input.Values.GetOk("nodeManager.internal.cloudProvider.zones"); ok {
-				nodeGroup.ZonesCount = len(zones.Array())
-			} else {
-				nodeGroup.ZonesCount = 1
-			}
-		}
-		maxInstances := nodeGroup.MaxPerZone * nodeGroup.ZonesCount
-
-		desiredStandby := intOrPercent(nodeGroup.Standby, maxInstances)
-		totalNodesCount := readyNodesCount + desiredStandby - actualStandby
-		if totalNodesCount > maxInstances {
-			excessNodesCount := totalNodesCount - maxInstances
-			desiredStandby -= excessNodesCount
-		}
-
-		// Always keep one Pending standby Pod to catch a Node on application scale down.
-		if desiredStandby <= 0 {
-			desiredStandby = 1
-		}
-
-		// calculate standby request as percent of the node
-		standbyRequestCPU := resource.NewScaledQuantity(nodeAllocatableCPU.ScaledValue(resource.Milli)/100*nodeGroup.OverprovisioningRate, resource.Milli)
-		standbyRequestMemory := resource.NewScaledQuantity(nodeAllocatableMemory.ScaledValue(resource.Milli)/100*nodeGroup.OverprovisioningRate, resource.Milli)
-		// Convert memory to Mi and format as a string. 1 Mi = 1024 * 1024 bytes.
-		reserveMemoryInMi := standbyRequestMemory.Value() / (1024 * 1024)
-		reserveMemoryMi := fmt.Sprintf("%dMi", reserveMemoryInMi)
-
 		standbyNodeGroups = append(standbyNodeGroups, StandbyNodeGroupForValues{
 			Name:          nodeGroup.Name,
-			Standby:       desiredStandby,
-			ReserveCPU:    standbyRequestCPU.String(),
-			ReserveMemory: reserveMemoryMi,
+			Standby:       result.Replicas,
+			ReserveCPU:    result.CPU,
+			ReserveMemory: result.Memory,
 			Taints:        nodeGroup.Taints,
 		})
 	}
 
 	input.Values.Set("nodeManager.internal.standbyNodeGroups", standbyNodeGroups)
 	return nil
-}
-
-var NumPercentRegex = regexp.MustCompile(`^([0-9]+)%$`)
-
-func intOrPercent(val *intstr.IntOrString, maxValue int) int {
-	matches := NumPercentRegex.FindStringSubmatch(val.StrVal)
-	if len(matches) > 1 {
-		percent, _ := strconv.Atoi(matches[1])
-		return int(float64(maxValue) * float64(percent) / 100.0)
-	}
-
-	return val.IntValue()
 }

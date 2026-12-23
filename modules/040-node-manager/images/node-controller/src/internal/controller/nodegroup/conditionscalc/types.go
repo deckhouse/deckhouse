@@ -49,6 +49,26 @@ const (
 	NodeGroupConditionTypeFrozen                       NodeGroupConditionType = "Frozen"
 )
 
+// Warning is a finding that leaves the NodeGroup working: what it reports degrades the group, but
+// nothing is withheld because of it. It is published in the message of the Error condition, which
+// stays False unless there is an error too.
+//
+// The NodeGroup CRD keeps no reason on its conditions, so the reason leads the message instead.
+type Warning struct {
+	Reason  string
+	Message string
+}
+
+func (w Warning) String() string {
+	return w.Reason + ": " + w.Message
+}
+
+// ReasonCapacityMissing is a Cluster API NodeGroup whose node capacity did not resolve and that does
+// not scale from zero: its MachineDeployments are created without the capacity annotations, so
+// cluster-autoscaler has no template node for it. One that scales from zero is an error instead
+// (check #3 in derived_status) and gets no MachineDeployment at all.
+const ReasonCapacityMissing = "CapacityMissing"
+
 type NodeGroupCondition struct {
 	Type               NodeGroupConditionType
 	Status             ConditionStatus

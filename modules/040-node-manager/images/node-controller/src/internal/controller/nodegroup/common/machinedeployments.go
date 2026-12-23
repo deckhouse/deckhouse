@@ -18,6 +18,8 @@ package common
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -43,4 +45,26 @@ func ListMachineDeployments(
 		return nil, fmt.Errorf("list %s of NodeGroup %s: %w", gvk.Kind, ngName, err)
 	}
 	return list, nil
+}
+
+// MachineDeploymentSuffix names what a NodeGroup gets per zone, without the cluster prefix:
+// <ng>-<sha256(clusterUUID+zone)[:8]>. It is the whole name of the MCM MachineClass and of its
+// Secret, the name a new CAPI bootstrap Secret gets, and the tail of the MachineDeployment name.
+//
+// The cloud-provider templates cloud-instance-manager/machine-class.yaml compute the same name on
+// their own for metadata.name and secretRef.name, so it must stay what they render byte for byte:
+// a different name rolls every node of the group.
+func MachineDeploymentSuffix(ngName, clusterUUID, zone string) string {
+	sum := sha256.Sum256([]byte(clusterUUID + zone))
+	return ngName + "-" + hex.EncodeToString(sum[:])[:8]
+}
+
+// MachineDeploymentName is the name of a NodeGroup's MachineDeployment in one zone, of either
+// engine: the suffix behind the cluster prefix, or the suffix alone when the cluster has none.
+func MachineDeploymentName(prefix, ngName, clusterUUID, zone string) string {
+	suffix := MachineDeploymentSuffix(ngName, clusterUUID, zone)
+	if prefix == "" {
+		return suffix
+	}
+	return prefix + "-" + suffix
 }

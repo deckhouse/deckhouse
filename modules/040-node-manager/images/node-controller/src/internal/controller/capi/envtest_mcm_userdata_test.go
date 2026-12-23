@@ -35,20 +35,9 @@ import (
 	"github.com/deckhouse/node-controller/internal/testenv"
 )
 
-// The MCM machine-class Secret is built from the same three inputs as the bootstrap Secrets, so
-// this controller must watch what bootstrapsecrets watches. Nothing else re-enqueues a NodeGroup
-// on them, and the resync (10 minutes) is far beyond the timeout these specs wait for.
-var _ = Describe("MCM machine-class userData freshness", func() {
-	const (
-		mcmZone = "zone-a"
-		// negativeCheck is how long "nothing brings it back" is observed; the resync that
-		// eventually would is 10 minutes away.
-		negativeCheck = 3 * time.Second
-	)
-
-	// A YandexMachineClass because that kind ships in the MCM CRD file every suite installs;
-	// the provider stays dvp, so the InstanceClass and the render fixtures of the suite hold.
-	const mcmMachineClassFixture = `apiVersion: machine.sapcloud.io/v1alpha1
+// A YandexMachineClass because that kind ships in the MCM CRD file every suite installs;
+// the provider stays dvp, so the InstanceClass and the render fixtures of the suite hold.
+const mcmMachineClassFixture = `apiVersion: machine.sapcloud.io/v1alpha1
 kind: YandexMachineClass
 metadata:
   name: {{ .nodeGroup.name }}-{{ printf "%v%v" .Values.global.discovery.clusterUUID .zoneName | sha256sum | trunc 8 }}
@@ -60,9 +49,64 @@ spec:
     namespace: d8-cloud-instance-manager
 `
 
-	const mcmProviderConfigFixture = `folderID: {{ "myfolder" | b64enc }}`
+const mcmProviderConfigFixture = `folderID: {{ "myfolder" | b64enc }}`
 
+// serveMCM lets the suite's provider serve MCM as well for the current spec: a NodeGroup with the
+// use-mcm annotation then gets its machine-class Secret, MachineClass and MCM MachineDeployment.
+func serveMCM() {
+	By("publishing the three inputs of the cloud-init render")
+	testenv.EnsureObject(suiteCtx, k8sClient, testenv.BootstrapTemplatesConfigMap())
+	testenv.EnsureObject(suiteCtx, k8sClient, &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Namespace: common.MachineNamespace, Name: bootstrap.ImagesDigestsConfigMapName},
+		Data: map[string]string{"images_digests.json": `{"registrypackages":{"jq":"sha256:jq",` +
+			`"d8Curl":"sha256:curl","tailLog":"sha256:tail","rppGet":"sha256:rpp"}}`},
+	})
+	// The app label is not decoration: the machine-namespace Secret informer selects on it
+	// (common/cache.go), so without it neither the read nor the watch sees this Secret.
+	testenv.EnsureObject(suiteCtx, k8sClient, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: common.MachineNamespace,
+			Name:      bashiblecontext.PackagesProxyTokenSecretName,
+			Labels:    map[string]string{"app": "registry-packages-proxy"},
+		},
+		Data: map[string][]byte{"token": []byte("initial-token")},
+	})
+
+	By("publishing the provider's MCM templates")
+	testenv.EnsureObject(suiteCtx, k8sClient, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Namespace: providerTemplateSecretNamespace, Name: "d8-cloud-provider-dvp-mcm"},
+		Data: map[string][]byte{
+			"machine-class.yaml":                         []byte(mcmMachineClassFixture),
+			"machine-class.checksum":                     []byte(instanceClassChecksumFixture),
+			"config-for-machine-controller-manager.yaml": []byte(mcmProviderConfigFixture),
+		},
+	})
+
+	By("letting the registration serve MCM as well, and putting it back afterwards")
 	registrationKey := types.NamespacedName{Namespace: cloudProviderSecretNamespace, Name: cloudProviderSecretName}
+	registration := &corev1.Secret{}
+	Expect(k8sClient.Get(suiteCtx, registrationKey, registration)).To(Succeed())
+	registration.Data["machineClassKind"] = []byte("YandexMachineClass")
+	Expect(k8sClient.Update(suiteCtx, registration)).To(Succeed())
+	DeferCleanup(func() {
+		restored := &corev1.Secret{}
+		Expect(k8sClient.Get(suiteCtx, registrationKey, restored)).To(Succeed())
+		delete(restored.Data, "machineClassKind")
+		Expect(k8sClient.Update(suiteCtx, restored)).To(Succeed())
+	})
+}
+
+// The MCM machine-class Secret is built from the same three inputs as the bootstrap Secrets, so
+// this controller must watch what bootstrapsecrets watches. Nothing else re-enqueues a NodeGroup
+// on them, and the resync (10 minutes) is far beyond the timeout these specs wait for.
+var _ = Describe("MCM machine-class userData freshness", func() {
+	const (
+		mcmZone = "zone-a"
+		// negativeCheck is how long "nothing brings it back" is observed; the resync that
+		// eventually would is 10 minutes away.
+		negativeCheck = 3 * time.Second
+	)
+
 	templatesKey := types.NamespacedName{Namespace: common.MachineNamespace, Name: bootstrap.TemplatesConfigMapName}
 	digestsKey := types.NamespacedName{Namespace: common.MachineNamespace, Name: bootstrap.ImagesDigestsConfigMapName}
 	tokenKey := types.NamespacedName{
@@ -85,47 +129,7 @@ spec:
 		}
 	}
 
-	BeforeEach(func() {
-		By("publishing the three inputs of the cloud-init render")
-		testenv.EnsureObject(suiteCtx, k8sClient, testenv.BootstrapTemplatesConfigMap())
-		testenv.EnsureObject(suiteCtx, k8sClient, &corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{Namespace: digestsKey.Namespace, Name: digestsKey.Name},
-			Data: map[string]string{"images_digests.json": `{"registrypackages":{"jq":"sha256:jq",` +
-				`"d8Curl":"sha256:curl","tailLog":"sha256:tail","rppGet":"sha256:rpp"}}`},
-		})
-		// The app label is not decoration: the machine-namespace Secret informer selects on it
-		// (common/cache.go), so without it neither the read nor the watch sees this Secret.
-		testenv.EnsureObject(suiteCtx, k8sClient, &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: tokenKey.Namespace,
-				Name:      tokenKey.Name,
-				Labels:    map[string]string{"app": "registry-packages-proxy"},
-			},
-			Data: map[string][]byte{"token": []byte("initial-token")},
-		})
-
-		By("publishing the provider's MCM templates")
-		testenv.EnsureObject(suiteCtx, k8sClient, &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Namespace: providerTemplateSecretNamespace, Name: "d8-cloud-provider-dvp-mcm"},
-			Data: map[string][]byte{
-				"machine-class.yaml":                         []byte(mcmMachineClassFixture),
-				"machine-class.checksum":                     []byte(instanceClassChecksumFixture),
-				"config-for-machine-controller-manager.yaml": []byte(mcmProviderConfigFixture),
-			},
-		})
-
-		By("letting the registration serve MCM as well, and putting it back afterwards")
-		registration := &corev1.Secret{}
-		Expect(k8sClient.Get(suiteCtx, registrationKey, registration)).To(Succeed())
-		registration.Data["machineClassKind"] = []byte("YandexMachineClass")
-		Expect(k8sClient.Update(suiteCtx, registration)).To(Succeed())
-		DeferCleanup(func() {
-			restored := &corev1.Secret{}
-			Expect(k8sClient.Get(suiteCtx, registrationKey, restored)).To(Succeed())
-			delete(restored.Data, "machineClassKind")
-			Expect(k8sClient.Update(suiteCtx, restored)).To(Succeed())
-		})
-	})
+	BeforeEach(serveMCM)
 
 	// createMCMNodeGroup creates a CloudEphemeral group pinned to MCM by the use-mcm annotation
 	// and waits until its machine-class Secret carries a rendered cloud-init.

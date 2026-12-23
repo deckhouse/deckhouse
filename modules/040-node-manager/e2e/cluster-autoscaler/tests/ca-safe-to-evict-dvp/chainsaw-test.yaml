@@ -112,8 +112,12 @@ spec:
     - name: apply-nodegroup
       try:
         - description: Apply NodeGroup e2e-safe-to-evict manifest
-          apply:
-            file: ../common/manifests/nodegroup-safe-to-evict-dvp.yaml
+          script:
+            timeout: 60s
+            content: |
+              bash ../common/apply-dvp-nodegroup.sh ../common/manifests/nodegroup-safe-to-evict-dvp.yaml all-zones
+            check:
+              ($error == null): true
       cleanup:
         - description: Delete NodeGroup e2e-safe-to-evict
           delete:
@@ -180,23 +184,38 @@ spec:
 
     - name: assert-pods-running
       try:
-        - description: Wait until Deployment e2e-nginx has 1 ready replica
+        - description: Wait for the test workload to stay Ready through Engine bootstrap
           script:
             timeout: 16m
             content: |
               set -u
               # Poll with kubectl instead of a chainsaw assert: an assert stops at the first failed API
               # request, so a single transient error would end a wait that lasts minutes.
-              READY=0
+              # The first Ready pod on Engine can disappear during the initial
+              # reboot. Wait for the same pod to stay Ready before placing the
+              # standalone pod, which can also run on an ordinary worker.
+              SYSTEM=$(kubectl get nodegroup e2e-safe-to-evict -o jsonpath='{.spec.systemType}') || exit 1
+              LAST=""
+              READY_SINCE=0
               for i in $(seq 1 180); do
-                READY=$(kubectl get deployment e2e-nginx -n "$NAMESPACE" \
-                  -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)
-                if [ "${READY:-0}" -ge 1 ]; then
-                  exit 0
+                UID_NOW=$(kubectl get pods -n "$NAMESPACE" -l app=e2e-nginx -o json |
+                  jq -r '.items[] | select(.metadata.deletionTimestamp == null and
+                    any(.status.conditions[]?; .type == "Ready" and .status == "True")) | .metadata.uid')
+                if [ -n "$UID_NOW" ]; then
+                  if [ "$SYSTEM" != DeckhouseEngine ]; then
+                    exit 0
+                  fi
+                  NOW=$(date +%s)
+                  if [ "$UID_NOW" != "$LAST" ]; then
+                    READY_SINCE=$NOW
+                  elif [ "$((NOW - READY_SINCE))" -ge 120 ]; then
+                    exit 0
+                  fi
                 fi
+                LAST=$UID_NOW
                 sleep 5
               done
-              echo "Deployment e2e-nginx has ${READY:-0}/1 ready replica after 15 minutes"
+              echo "The test workload did not stabilize"
               kubectl get pods -n "$NAMESPACE" -o wide || true
               exit 1
             check:

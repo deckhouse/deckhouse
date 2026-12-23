@@ -43,7 +43,6 @@ internal:
     ca: string
     key: string
     crt: string
-  instancePrefix: myprefix
   clusterMasterAddresses: ["10.0.0.1:6443"]
 `
 

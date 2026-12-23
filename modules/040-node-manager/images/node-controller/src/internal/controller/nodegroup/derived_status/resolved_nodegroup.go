@@ -21,7 +21,7 @@ import (
 	"encoding/json"
 
 	v1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
-	"github.com/deckhouse/node-controller/internal/capacity"
+	"github.com/deckhouse/node-controller/internal/clusterautoscaler/capacity"
 )
 
 var specPassthroughKeys = []string{

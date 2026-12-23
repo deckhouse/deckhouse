@@ -3,10 +3,14 @@ type: object
 properties:
   instancePrefix:
     type: string
+    deprecated: true
+    x-doc-deprecated: true
     description: |
       The prefix to use when creating instances via the corresponding cloud provider module.
 
       The default value can be calculated based on the `ClusterConfiguration` struct if the cluster is installed via the Deckhouse installer.
+
+      The module ignores this parameter. Instance and MachineDeployment names use [global.prefix](/products/kubernetes-platform/documentation/v1/reference/api/global.html#parameters-prefix). If it is unset, they use `ClusterConfiguration.cloud.prefix`. Remove `spec.settings.instancePrefix` from the `node-manager` ModuleConfig. Existing MachineDeployment names remain unchanged.
     x-examples:
       - kube
   mcmEmergencyBrake:

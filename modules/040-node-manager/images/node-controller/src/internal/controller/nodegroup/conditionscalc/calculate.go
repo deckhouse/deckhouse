@@ -23,6 +23,8 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/deckhouse/node-controller/internal/clusterautoscaler"
 )
 
 const (
@@ -37,6 +39,9 @@ type NodeGroup struct {
 	Desired   int32
 
 	HasFrozenMachineDeployment bool
+
+	// Warnings are reported in the message of the Error condition without setting it.
+	Warnings []Warning
 }
 
 type Node struct {
@@ -63,7 +68,7 @@ func NodeToConditionsNode(node *corev1.Node) *Node {
 	res.CreationTimestamp = node.GetCreationTimestamp().Time
 
 	for _, t := range node.Spec.Taints {
-		if t.Key == "ToBeDeletedByClusterAutoscaler" {
+		if t.Key == clusterautoscaler.ToBeDeletedTaint {
 			res.ShouldDeleted = true
 			break
 		}
@@ -143,7 +148,12 @@ func calcErrorCondition(ng *NodeGroup, currentConditions []NodeGroupCondition, e
 		}
 	}
 
-	errMsg := strings.TrimSpace(strings.Join(errors, "|"))
+	messages := make([]string, 0, len(errors)+len(ng.Warnings))
+	messages = append(messages, errors...)
+	for _, warning := range ng.Warnings {
+		messages = append(messages, warning.String())
+	}
+	errMsg := strings.TrimSpace(strings.Join(messages, "|"))
 	isError := len(errors) > 0
 
 	curError := &NodeGroupCondition{

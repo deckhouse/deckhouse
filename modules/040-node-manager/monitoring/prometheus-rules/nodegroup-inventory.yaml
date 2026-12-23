@@ -1,0 +1,35 @@
+- name: d8.node-manager.nodegroup-inventory
+  rules:
+    - alert: NodeGroupInventoryMissing
+      expr: |
+        max by (node_group) (d8_node_manager_nodegroup_inventory_missing) > 0
+      for: 5m
+      labels:
+        tier: cluster
+        severity_level: "5"
+      annotations:
+        plk_markup_format: markdown
+        plk_protocol_version: "1"
+        summary: node-controller has not published the MachineDeployment inventory of the NodeGroup `{{ $labels.node_group }}`.
+        description: |
+          `status.machineDeployments` of the CloudEphemeral NodeGroup `{{ $labels.node_group }}` is missing:
+          node-controller has not published the names of the MachineDeployments it created for the group.
+
+          For MCM, the autoscaler skips this group until node-controller publishes its list.
+          Other configured MCM groups can still scale. Deckhouse deploys `cluster-autoscaler-mcm` only when
+          at least one scalable MCM group lists a MachineDeployment that is not being deleted.
+
+          CAPI discovery continues through MachineDeployment annotations. The autoscaler cannot
+          apply this group's custom priority until the list appears.
+
+          During a Deckhouse update the field is normally missing for a minute or two: the hooks start before
+          the new node-controller image rolls out, and node-controller publishes the list on its first
+          reconcile of the NodeGroup. The alert fires when the window lasts longer, usually because the
+          node-controller rollout is stuck or node-controller keeps failing to write the status of this
+          NodeGroup. Check the rollout, the node-controller log for this NodeGroup and the field itself:
+
+          ```bash
+          d8 k -n d8-cloud-instance-manager rollout status deployment/node-controller
+          d8 k -n d8-cloud-instance-manager logs deployment/node-controller | grep '{{ $labels.node_group }}'
+          d8 k get nodegroup {{ $labels.node_group }} -o jsonpath='{.status.machineDeployments}'
+          ```

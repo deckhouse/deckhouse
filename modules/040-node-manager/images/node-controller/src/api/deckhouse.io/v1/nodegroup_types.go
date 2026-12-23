@@ -563,6 +563,12 @@ type NodeGroupStatus struct {
 	// +optional
 	Engine string `json:"engine,omitempty"`
 
+	// MachineDeployments lists the MachineDeployments of the engine in Engine, sorted by name; set
+	// by node-controller for CloudEphemeral groups only. No omitempty: [] (the group has none) and
+	// an absent field (node-controller does not publish it) mean different things to the readers.
+	// +optional
+	MachineDeployments []MachineDeploymentRef `json:"machineDeployments"`
+
 	// Ready specifies the number of ready nodes
 	Ready int32 `json:"ready,omitempty"`
 
@@ -612,6 +618,17 @@ type NodeGroupStatus struct {
 	// KubernetesVersion specifies the kubernetes version
 	// +optional
 	KubernetesVersion string `json:"kubernetesVersion,omitempty"`
+}
+
+// MachineDeploymentRef names one MachineDeployment of a NodeGroup.
+type MachineDeploymentRef struct {
+	// Name is the name of the MachineDeployment in d8-cloud-instance-manager.
+	Name string `json:"name"`
+
+	// Deleting is true once the MachineDeployment has a deletionTimestamp; it stays listed until
+	// the object is gone.
+	// +optional
+	Deleting bool `json:"deleting,omitempty"`
 }
 
 // MachineFailure describes a machine failure

@@ -104,8 +104,12 @@ spec:
     - name: apply-nodegroup
       try:
         - description: Apply NodeGroup e2e-worker-ephemeral (minPerZone 0)
-          apply:
-            file: manifests/nodegroup.yaml
+          script:
+            timeout: 60s
+            content: |
+              bash ../common/apply-dvp-nodegroup.sh manifests/nodegroup.yaml all-zones
+            check:
+              ($error == null): true
       cleanup:
         - description: Delete NodeGroup e2e-worker-ephemeral
           delete:
@@ -319,7 +323,9 @@ spec:
             timeout: 90s
             content: |
               set -eu
-              NODE=$(kubectl get pods -n "$NAMESPACE" -l app=e2e-nginx -o jsonpath='{.items[0].spec.nodeName}')
+              NODE=$(kubectl get pods -n "$NAMESPACE" -l app=e2e-nginx \
+                --field-selector=status.phase!=Succeeded -o json | jq -er '
+                .items | select(length == 1 and .[0].status.phase == "Running") | .[0].spec.nodeName')
               NG=$(kubectl get node "$NODE" -o jsonpath='{.metadata.labels.node\.deckhouse\.io/group}')
               if [ "$NG" != "e2e-worker-ephemeral" ]; then
                 echo "Node $NODE belongs to $NG, expected e2e-worker-ephemeral"

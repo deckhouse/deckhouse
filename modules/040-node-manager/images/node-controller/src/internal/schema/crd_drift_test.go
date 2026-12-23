@@ -29,6 +29,8 @@ import (
 	sigsyaml "sigs.k8s.io/yaml"
 
 	v1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
+	"github.com/deckhouse/node-controller/api/deckhouse.io/v1alpha1"
+	"github.com/deckhouse/node-controller/api/deckhouse.io/v1alpha2"
 )
 
 // crdPath points at the CRD this module ships with. It lives outside the Go module, so the path is
@@ -47,9 +49,8 @@ var allowedOpaquePaths = map[string]string{
 // Such a field decodes to nothing, disappears from the bashible context, shifts the node
 // configuration checksum and re-runs bashible on every node — silently.
 //
-// Note: the CRD lives outside the node_controller paths-filter, so a PR that only touches
-// crds/node_group.yaml does not run this test. The guard still fires on the next PR that touches
-// this module — which is the one that would ship the mismatch.
+// The CRD lives outside this module; tools/test-go-ci.sh includes
+// crds/ next to the module, so an MR that only touches crds/node_group.yaml runs this test too.
 func TestNodeGroupSpecMatchesCRD(t *testing.T) {
 	crdSpec := loadStoredVersionSpecSchema(t)
 	goPaths := jsonPaths(reflect.TypeOf(v1.NodeGroupSpec{}), "")
@@ -70,8 +71,80 @@ func TestNodeGroupSpecMatchesCRD(t *testing.T) {
 		strings.Join(missing, "\n"))
 }
 
+// statusTypes pairs every version the CRD serves with the Go status type node-controller decodes
+// it into: v1 is the storage version, the alpha ones go through the conversion webhook.
+var statusTypes = map[string]reflect.Type{
+	"v1alpha1": reflect.TypeOf(v1alpha1.NodeGroupStatus{}),
+	"v1alpha2": reflect.TypeOf(v1alpha2.NodeGroupStatus{}),
+	"v1":       reflect.TypeOf(v1.NodeGroupStatus{}),
+}
+
+// crdOnlyStatusPaths are status subtrees the CRD holds and the Go types do not, with the reason.
+// Such a subtree does not survive a write through an alpha version: the webhook decodes the stored
+// object into the Go types.
+var crdOnlyStatusPaths = map[string]string{
+	"deckhouse": "processed_status writes it as unstructured; a write through v1alpha1 or v1alpha2 drops it",
+}
+
+// goOnlyStatusPaths are status fields the Go types hold and the CRD does not, with the reason. The
+// apiserver prunes such a field from every status write.
+var goOnlyStatusPaths = map[string]string{
+	"conditions.observedGeneration": "metav1.Condition field the CRD does not declare; pruned on write",
+	"conditions.reason":             "metav1.Condition field the CRD does not declare; pruned on write",
+}
+
+// TestNodeGroupStatusMatchesCRD compares the status of every served version with its Go type, in
+// both directions. Unlike spec, node-controller is the writer here: a field missing from the CRD is
+// pruned from what the controller writes, and a field missing from a Go type is erased by any write
+// through that version (a GitOps manifest, `kubectl label ng.v1alpha2.deckhouse.io`), because the
+// conversion webhook decodes the stored object into it and back.
+func TestNodeGroupStatusMatchesCRD(t *testing.T) {
+	crd := loadCRD(t)
+
+	for i := range crd.Spec.Versions {
+		ver := crd.Spec.Versions[i]
+		t.Run(ver.Name, func(t *testing.T) {
+			goType, ok := statusTypes[ver.Name]
+			require.True(t, ok, "the CRD serves %s, add its NodeGroupStatus to statusTypes", ver.Name)
+			require.NotNil(t, ver.Schema, "version %s has no schema", ver.Name)
+			status, ok := ver.Schema.OpenAPIV3Schema.Properties["status"]
+			require.True(t, ok, "version %s has no status in schema", ver.Name)
+
+			crdPaths := map[string]struct{}{}
+			walkSchema(&status, "", func(path string) { crdPaths[path] = struct{}{} })
+			goPaths := jsonPaths(goType, "")
+
+			var crdOnly, goOnly []string
+			for path := range crdPaths {
+				if _, ok := goPaths[path]; !ok && !isUnder(crdOnlyStatusPaths, path) {
+					crdOnly = append(crdOnly, path)
+				}
+			}
+			for path := range goPaths {
+				if _, ok := crdPaths[path]; !ok && !isUnder(goOnlyStatusPaths, path) {
+					goOnly = append(goOnly, path)
+				}
+			}
+
+			sort.Strings(crdOnly)
+			sort.Strings(goOnly)
+			require.Empty(t, crdOnly,
+				"CRD status paths absent from %s.NodeGroupStatus — add the field and carry it in the converters, or record it in crdOnlyStatusPaths with a reason:\n%s",
+				ver.Name, strings.Join(crdOnly, "\n"))
+			require.Empty(t, goOnly,
+				"%s.NodeGroupStatus paths absent from the CRD status — the apiserver prunes them; add them to the CRD, or record them in goOnlyStatusPaths with a reason:\n%s",
+				ver.Name, strings.Join(goOnly, "\n"))
+		})
+	}
+}
+
 func isAllowed(path string) bool {
-	for allowed := range allowedOpaquePaths {
+	return isUnder(allowedOpaquePaths, path)
+}
+
+// isUnder reports whether path is one of the listed paths or lies under one of them.
+func isUnder(paths map[string]string, path string) bool {
+	for allowed := range paths {
 		if path == allowed || strings.HasPrefix(path, allowed+".") {
 			return true
 		}
@@ -79,9 +152,7 @@ func isAllowed(path string) bool {
 	return false
 }
 
-// loadStoredVersionSpecSchema returns the spec schema of the version marked storage: true — the one
-// objects are persisted as, and the only one this module decodes.
-func loadStoredVersionSpecSchema(t *testing.T) *apiextensionsv1.JSONSchemaProps {
+func loadCRD(t *testing.T) *apiextensionsv1.CustomResourceDefinition {
 	t.Helper()
 
 	raw, err := os.ReadFile(filepath.Clean(crdPath))
@@ -89,7 +160,15 @@ func loadStoredVersionSpecSchema(t *testing.T) *apiextensionsv1.JSONSchemaProps 
 
 	crd := &apiextensionsv1.CustomResourceDefinition{}
 	require.NoError(t, sigsyaml.Unmarshal(raw, crd), "decode NodeGroup CRD")
+	return crd
+}
 
+// loadStoredVersionSpecSchema returns the spec schema of the version marked storage: true — the one
+// objects are persisted as, and the only one this module decodes.
+func loadStoredVersionSpecSchema(t *testing.T) *apiextensionsv1.JSONSchemaProps {
+	t.Helper()
+
+	crd := loadCRD(t)
 	for i := range crd.Spec.Versions {
 		ver := crd.Spec.Versions[i]
 		if !ver.Storage {

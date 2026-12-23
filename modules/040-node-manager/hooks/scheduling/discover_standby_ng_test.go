@@ -21,13 +21,16 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
+	"time"
 
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/utils/ptr"
 
+	"github.com/deckhouse/deckhouse/pkg/metrics-storage/operation"
 	. "github.com/deckhouse/deckhouse/testing/hooks"
 )
 
@@ -73,6 +76,36 @@ spec:
     minPerZone: 1
     maxPerZone: 5
 status: {}
+`
+		nodeGroupWithZeroStandbyAsPercent = `
+---
+apiVersion: deckhouse.io/v1
+kind: NodeGroup
+metadata:
+  name: normal
+spec:
+  nodeType: CloudEphemeral
+  cloudInstances:
+    standby: "0%"
+    minPerZone: 1
+    maxPerZone: 5
+status:
+  standby: 1
+`
+		nodeGroupStandbyNegative = `
+---
+apiVersion: deckhouse.io/v1
+kind: NodeGroup
+metadata:
+  name: broken
+spec:
+  nodeType: CloudEphemeral
+  cloudInstances:
+    standby: -1
+    minPerZone: 1
+    maxPerZone: 5
+status:
+  standby: 1
 `
 		nodeGroupStandbyAbsolute = `
 ---
@@ -244,19 +277,51 @@ status:
     type: Ready
 `
 
+		nodeNotReady2Cpu = `
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: standby-not-ready
+  labels:
+    node.deckhouse.io/group: %s
+status:
+  allocatable:
+    cpu: 2
+    memory: 1031663002
+  conditions:
+  - status: "False"
+    type: Ready
+`
+		nodeWithoutAllocatable = `
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: standby-without-allocatable
+  labels:
+    node.deckhouse.io/group: %s
+status:
+  conditions:
+  - status: "True"
+    type: Ready
+`
+
+		// The newest Node, of a smaller instance class, sorts first by name: the hook used to take
+		// requests from the Node last in the snapshot.
 		nodesWithTimestamp = `
 ---
 apiVersion: v1
 kind: Node
 metadata:
-  creationTimestamp: "2021-01-01T06:02:26Z"
+  creationTimestamp: "2022-02-02T06:02:26Z"
   name: standby-node-1
   labels:
     node.deckhouse.io/group: %[1]s
 status:
   allocatable:
-    cpu: 4
-    memory: 8264994695
+    cpu: 2
+    memory: 4126652008
   conditions:
   - status: "True"
     type: Ready
@@ -264,14 +329,14 @@ status:
 apiVersion: v1
 kind: Node
 metadata:
-  creationTimestamp: "2022-02-02T06:02:26Z"
+  creationTimestamp: "2021-01-01T06:02:26Z"
   name: standby-node-2
   labels:
     node.deckhouse.io/group: %[1]s
 status:
   allocatable:
-    cpu: 2
-    memory: 4126652008
+    cpu: 4
+    memory: 8264994695
   conditions:
   - status: "True"
     type: Ready
@@ -309,6 +374,56 @@ status:
   allocatable:
     cpu: 6
     memory: 4126652008
+  conditions:
+  - status: "True"
+    type: Ready
+`
+
+		nodeGroupStandbyMax10 = `
+---
+apiVersion: deckhouse.io/v1
+kind: NodeGroup
+metadata:
+  name: standby-max-10
+spec:
+  nodeType: CloudEphemeral
+  cloudInstances:
+    maxPerZone: 10
+    minPerZone: 1
+    zones:
+      - zone1
+    standby: 5
+status: {}
+`
+		// The arguments are the name, the creationTimestamp and the status of the Ready condition.
+		nodeStandbyMax10Template = `
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: %s
+  creationTimestamp: "%s"
+  labels:
+    node.deckhouse.io/group: standby-max-10
+status:
+  allocatable:
+    cpu: 4
+    memory: 8Gi
+  conditions:
+  - status: "%s"
+    type: Ready
+`
+		podStandbyMax10Template = `
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: standby-holder-standby-max-10-%d
+  namespace: d8-cloud-instance-manager
+  labels:
+    app: standby-holder
+    ng: standby-max-10
+status:
   conditions:
   - status: "True"
     type: Ready
@@ -365,6 +480,24 @@ status:
 	}
 }`, `{}`)
 	f.RegisterCRD("deckhouse.io", "v1", "NodeGroup", false)
+
+	// Example D of the standby cap: a group of max 10 with 8 Ready Nodes and 3 Ready holders asks for
+	// 5 holders, and cluster-autoscaler has started 2 Nodes for the pending ones; they are NotReady
+	// and were created notReadyAge ago.
+	exampleD := func(notReadyAge time.Duration) string {
+		created := time.Now().Add(-notReadyAge).UTC().Format(time.RFC3339)
+		state := nodeGroupStandbyMax10
+		for i := range 8 {
+			state += fmt.Sprintf(nodeStandbyMax10Template, fmt.Sprintf("standby-max-10-ready-%d", i), "2026-01-01T00:00:00Z", "True")
+		}
+		for i := range 2 {
+			state += fmt.Sprintf(nodeStandbyMax10Template, fmt.Sprintf("standby-max-10-starting-%d", i), created, "False")
+		}
+		for i := range 3 {
+			state += fmt.Sprintf(podStandbyMax10Template, i)
+		}
+		return state
+	}
 
 	Context("Empty cluster", func() {
 		BeforeEach(func() {
@@ -467,6 +600,45 @@ status:
 		})
 	})
 
+	Context("Cluster with NG with zero standby as percent", func() {
+		BeforeEach(func() {
+			f.BindingContexts.Set(f.KubeStateSet(nodeGroupWithZeroStandbyAsPercent))
+			f.RunHook()
+		})
+
+		It("Hook must not fail; no standby NGs should be discovered; status standby should be reset", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet("nodeManager.internal.standbyNodeGroups").Array()).To(BeEmpty())
+			Expect(f.KubernetesGlobalResource("NodeGroup", "normal").Field("status.standby").Exists()).To(BeFalse())
+		})
+	})
+
+	Context("Cluster with a NodeGroup whose standby is negative next to a standby NG", func() {
+		BeforeEach(func() {
+			f.BindingContexts.Set(f.KubeStateSet(nodeGroupStandbyNegative + nodeGroupStandbyAbsolute))
+			f.RunHook()
+		})
+
+		It("Hook must not fail; the broken NG gets no holders and is named by the metric; the other NG is discovered", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			groups := f.ValuesGet("nodeManager.internal.standbyNodeGroups").Array()
+			Expect(groups).To(HaveLen(1))
+			Expect(groups[0].Get("name").String()).To(Equal("standby-absolute"))
+			Expect(f.KubernetesGlobalResource("NodeGroup", "broken").Field("status.standby").Exists()).To(BeFalse())
+
+			Expect(f.MetricsCollector.CollectedMetrics()).To(Equal([]operation.MetricOperation{
+				{Group: "d8_node_manager_standby_invalid", Action: operation.ActionExpireMetrics},
+				{
+					Name:   "d8_node_manager_standby_invalid",
+					Group:  "d8_node_manager_standby_invalid",
+					Action: operation.ActionGaugeSet,
+					Value:  ptr.To(1.0),
+					Labels: map[string]string{"node_group": "broken"},
+				},
+			}))
+		})
+	})
+
 	Context("Cluster with standby NG defined by absolute number and no nodes", func() {
 		BeforeEach(func() {
 			f.BindingContexts.Set(f.KubeStateSet(nodeGroupStandbyAbsolute))
@@ -475,7 +647,7 @@ status:
 
 		It("Hook must not fail; standby NG should be discovered", func() {
 			Expect(f).To(ExecuteSuccessfully())
-			Expect(f.ValuesGet("nodeManager.internal.standbyNodeGroups.0").String()).To(MatchJSON(`{"name":"standby-absolute","standby":5,"reserveCPU":"2","reserveMemory": "4096Mi","taints":[{"key":"ship-class","value":"frigate","effect":"NoExecute"}]}`))
+			Expect(f.ValuesGet("nodeManager.internal.standbyNodeGroups.0").String()).To(MatchJSON(`{"name":"standby-absolute","standby":5,"reserveCPU":"500m","reserveMemory": "1024Mi","taints":[{"key":"ship-class","value":"frigate","effect":"NoExecute"}]}`))
 		})
 	})
 
@@ -487,7 +659,22 @@ status:
 			f.RunHook()
 		})
 
-		It("Hook must not fail; standby NG should be discovered", func() {
+		It("Hook must not fail; standby NG should be discovered with requests from the smallest node", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet("nodeManager.internal.standbyNodeGroups.0").String()).To(MatchJSON(`{"name": "standby-absolute", "standby": 5, "reserveCPU": "2","reserveMemory": "983Mi","taints":[{"effect":"NoExecute","key":"ship-class","value":"frigate"}]}`))
+		})
+	})
+
+	Context("Cluster with standby NG and nodes that are NotReady or report no allocatable", func() {
+		BeforeEach(func() {
+			f.BindingContexts.Set(f.KubeStateSet(nodeGroupStandbyAbsolute +
+				fmt.Sprintf(nodeStandby6Cpu, "standby-absolute") +
+				fmt.Sprintf(nodeNotReady2Cpu, "standby-absolute") +
+				fmt.Sprintf(nodeWithoutAllocatable, "standby-absolute")))
+			f.RunHook()
+		})
+
+		It("Hook must not fail; requests should be discovered from the Ready node with allocatable", func() {
 			Expect(f).To(ExecuteSuccessfully())
 			Expect(f.ValuesGet("nodeManager.internal.standbyNodeGroups.0").String()).To(MatchJSON(`{"name": "standby-absolute", "standby": 5, "reserveCPU": "3","reserveMemory": "1967Mi","taints":[{"effect":"NoExecute","key":"ship-class","value":"frigate"}]}`))
 		})
@@ -501,9 +688,48 @@ status:
 			f.RunHook()
 		})
 
-		It("Hook must not fail; standby NG should be discovered", func() {
+		It("Hook must not fail; standby NG should be discovered with standby capped by the room left in the group", func() {
 			Expect(f).To(ExecuteSuccessfully())
-			Expect(f.ValuesGet("nodeManager.internal.standbyNodeGroups.0").String()).To(MatchJSON(`{"name": "standby-absolute", "standby": 18, "reserveCPU": "3","reserveMemory": "1967Mi","taints":[{"effect":"NoExecute","key":"ship-class","value":"frigate"}]}`))
+			Expect(f.ValuesGet("nodeManager.internal.standbyNodeGroups.0").String()).To(MatchJSON(`{"name": "standby-absolute", "standby": 18, "reserveCPU": "2","reserveMemory": "983Mi","taints":[{"effect":"NoExecute","key":"ship-class","value":"frigate"}]}`))
+		})
+	})
+
+	Context("Cluster with a standby NG at the maximum, two of its Nodes NotReady for 5 minutes", func() {
+		BeforeEach(func() {
+			f.BindingContexts.Set(f.KubeStateSet(exampleD(5 * time.Minute)))
+			f.RunHook()
+		})
+
+		It("Hook must not fail; the starting Nodes keep room for the pending holders", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet("nodeManager.internal.standbyNodeGroups.0").String()).To(MatchJSON(`{"name":"standby-max-10","standby":5,"reserveCPU":"2","reserveMemory":"4096Mi","taints":[]}`))
+			Expect(f.KubernetesGlobalResource("NodeGroup", "standby-max-10").Field("status").String()).To(MatchJSON(`{"standby":3}`))
+		})
+	})
+
+	Context("Cluster with a standby NG at the maximum, two of its Nodes NotReady for 20 minutes", func() {
+		BeforeEach(func() {
+			f.BindingContexts.Set(f.KubeStateSet(exampleD(20 * time.Minute)))
+			f.RunHook()
+		})
+
+		It("Hook must not fail; the stuck Nodes take room, only the Ready holders are kept", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet("nodeManager.internal.standbyNodeGroups.0").String()).To(MatchJSON(`{"name":"standby-max-10","standby":3,"reserveCPU":"2","reserveMemory":"4096Mi","taints":[]}`))
+		})
+	})
+
+	Context("Schedule run: two Nodes of a standby NG at the maximum stayed NotReady for 20 minutes", func() {
+		BeforeEach(func() {
+			// A Node that gets older changes no object, so only the schedule wakes the hook.
+			f.KubeStateSet(exampleD(20 * time.Minute))
+			f.BindingContexts.Set(f.GenerateScheduleContext("*/5 * * * *"))
+			f.RunHook()
+		})
+
+		It("Hook must not fail; the stuck Nodes take room", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet("nodeManager.internal.standbyNodeGroups.0").String()).To(MatchJSON(`{"name":"standby-max-10","standby":3,"reserveCPU":"2","reserveMemory":"4096Mi","taints":[]}`))
 		})
 	})
 
@@ -595,7 +821,7 @@ status:
 			f.RunHook()
 		})
 
-		It("Hook must not fail; overprovisioning resources should be discovered from the latest node", func() {
+		It("Hook must not fail; overprovisioning resources should be discovered from the smallest node, not the node last by name", func() {
 			Expect(f).To(ExecuteSuccessfully())
 			Expect(f.ValuesGet("nodeManager.internal.standbyNodeGroups.0").String()).To(MatchJSON(`{"name":"standby-absolute","standby":5,"reserveCPU":"1","reserveMemory": "1967Mi","taints": [{"key": "ship-class","value": "frigate","effect": "NoExecute"}]}`))
 

@@ -253,8 +253,9 @@ spec:
 
                         An overprovisioned node is a cluster node on which resources are reserved that are available at any time for scaling. The presence of such a node allows the cluster autoscaler not to wait for node initialization (which may take several minutes), but to immediately place a load on it.
 
-                        The value can be an absolute number (for example, 2) or a percentage of desired nodes (for example, 10%). If a percentage is specified, the absolute number is calculated based on the percentage of the maximum number of nodes (the [maxPerZone](#nodegroup-v1-spec-cloudinstances-maxperzone) parameter) rounded down, but not less than one.
+                        Specify a non-negative integer (for example, `2`) or a percentage of the maximum number of nodes in the entire group (for example, `10%`). The maximum is `maxPerZone` multiplied by the number of zones. For a positive percentage, the target is rounded down to the nearest integer, with a minimum of one. Set the value to `0` or `0%` to disable overprovisioning.
                       pattern: "^[0-9]+%?$"
+                      minimum: 0
                       x-kubernetes-int-or-string: true
                     standbyHolder:
                       description: |
@@ -621,6 +622,25 @@ spec:
                     - `None` — nodes in the group are not managed by Machine Controller Manager or CAPI.
                     - `MCM` — nodes in the group are managed by Machine Controller Manager.
                     - `CAPI` — nodes in the group are managed by Cluster API.
+                machineDeployments:
+                  type: array
+                  description: |
+                    MachineDeployment objects of the group in the `d8-cloud-instance-manager` namespace, as node-controller sees them.
+
+                    The list is kept only for groups with `nodeType: CloudEphemeral` and holds only MachineDeployment objects of the engine in `status.engine`. Names are sorted and unique.
+                    An empty list means the group has no MachineDeployment objects. The field is absent while the group has no engine (`status.engine` is empty or `None`), or if node-controller does not publish it.
+
+                    A MachineDeployment being deleted stays in the list with `deleting: true` until the object is gone.
+                  items:
+                    type: object
+                    required: [name]
+                    properties:
+                      name:
+                        type: string
+                        description: Name of the MachineDeployment.
+                      deleting:
+                        type: boolean
+                        description: "`true` if the MachineDeployment is being deleted."
                 ready:
                   type: integer
                   description: Number of ready Kubernetes nodes in the group.
@@ -955,8 +975,9 @@ spec:
 
                         An overprovisioned node is a cluster node on which resources are reserved that are available at any time for scaling. The presence of such a node allows the cluster autoscaler not to wait for node initialization (which may take several minutes), but to immediately place a load on it.
 
-                        The value can be an absolute number (for example, 2) or a percentage of desired nodes (for example, 10%). If a percentage is specified, the absolute number is calculated based on the percentage of the maximum number of nodes (the [maxPerZone](#nodegroup-v1alpha2-spec-cloudinstances-maxperzone) parameter) rounded down, but not less than one.
+                        Specify a non-negative integer (for example, `2`) or a percentage of the maximum number of nodes in the entire group (for example, `10%`). The maximum is `maxPerZone` multiplied by the number of zones. For a positive percentage, the target is rounded down to the nearest integer, with a minimum of one. Set the value to `0` or `0%` to disable overprovisioning.
                       pattern: "^[0-9]+%?$"
+                      minimum: 0
                       x-kubernetes-int-or-string: true
                     standbyHolder:
                       description: |
@@ -1292,6 +1313,25 @@ spec:
                     - `None` — nodes in the group are not managed by MCM or CAPI.
                     - `MCM` — nodes in the group are managed by machine-controller-manager.
                     - `CAPI` — nodes in the group are managed by Cluster API.
+                machineDeployments:
+                  type: array
+                  description: |
+                    MachineDeployment objects of the group in the `d8-cloud-instance-manager` namespace, as node-controller sees them.
+
+                    The list is kept only for groups with `nodeType: CloudEphemeral` and holds only MachineDeployment objects of the engine in `status.engine`. Names are sorted and unique.
+                    An empty list means the group has no MachineDeployment objects. The field is absent while the group has no engine (`status.engine` is empty or `None`), or if node-controller does not publish it.
+
+                    A MachineDeployment being deleted stays in the list with `deleting: true` until the object is gone.
+                  items:
+                    type: object
+                    required: [name]
+                    properties:
+                      name:
+                        type: string
+                        description: Name of the MachineDeployment.
+                      deleting:
+                        type: boolean
+                        description: "`true` if the MachineDeployment is being deleted."
                 ready:
                   type: integer
                   description: Number of ready Kubernetes nodes in the group.
@@ -1939,8 +1979,9 @@ spec:
 
                         An overprovisioned node is a cluster node on which resources are reserved that are available at any time for scaling. The presence of such a node allows the cluster autoscaler not to wait for node initialization (which may take several minutes), but to immediately place a load on it.
 
-                        The value can be an absolute number (for example, 2) or a percentage of desired nodes (for example, 10%). If a percentage is specified, the absolute number is calculated based on the percentage of the maximum number of nodes (the [maxPerZone](#nodegroup-v1-spec-cloudinstances-maxperzone) parameter) rounded down, but not less than one.
+                        Specify a non-negative integer (for example, `2`) or a percentage of the maximum number of nodes in the entire group (for example, `10%`). The maximum is `maxPerZone` multiplied by the number of zones. For a positive percentage, the target is rounded down to the nearest integer, with a minimum of one. Set the value to `0` or `0%` to disable overprovisioning.
                       pattern: "^[0-9]+%?$"
+                      minimum: 0
                       x-kubernetes-int-or-string: true
                     standbyHolder:
                       description: |
@@ -2546,6 +2587,25 @@ spec:
                     - `None` — nodes in the group are not managed by Machine Controller Manager or CAPI.
                     - `MCM` — nodes in the group are managed by Machine Controller Manager.
                     - `CAPI` — nodes in the group are managed by Cluster API.
+                machineDeployments:
+                  type: array
+                  description: |
+                    MachineDeployment objects of the group in the `d8-cloud-instance-manager` namespace, as node-controller sees them.
+
+                    The list is kept only for groups with `nodeType: CloudEphemeral` and holds only MachineDeployment objects of the engine in `status.engine`. Names are sorted and unique.
+                    An empty list means the group has no MachineDeployment objects. The field is absent while the group has no engine (`status.engine` is empty or `None`), or if node-controller does not publish it.
+
+                    A MachineDeployment being deleted stays in the list with `deleting: true` until the object is gone.
+                  items:
+                    type: object
+                    required: [name]
+                    properties:
+                      name:
+                        type: string
+                        description: Name of the MachineDeployment.
+                      deleting:
+                        type: boolean
+                        description: "`true` if the MachineDeployment is being deleted."
                 ready:
                   type: integer
                   description: Number of ready Kubernetes nodes in the group.

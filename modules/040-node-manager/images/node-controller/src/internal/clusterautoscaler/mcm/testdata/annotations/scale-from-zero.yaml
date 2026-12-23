@@ -1,0 +1,5 @@
+cluster-autoscaler.kubernetes.io/node-cpu: "4"
+cluster-autoscaler.kubernetes.io/node-memory: 8Gi
+cluster-autoscaler.kubernetes.io/node-region: ru-central1
+cluster-autoscaler.kubernetes.io/node-zone: ru-central1-a
+cluster-autoscaler.kubernetes.io/scale-from-zero: "true"

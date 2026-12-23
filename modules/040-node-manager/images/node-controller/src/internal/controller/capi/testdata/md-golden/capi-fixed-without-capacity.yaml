@@ -1,0 +1,43 @@
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: MachineDeployment
+metadata:
+  annotations:
+    capacity.cluster-autoscaler.kubernetes.io/labels: node-role.kubernetes.io/fixed=,node.deckhouse.io/group=fixed,node.deckhouse.io/type=CloudEphemeral
+    cluster.x-k8s.io/cluster-api-autoscaler-node-group-max-size: "4"
+    cluster.x-k8s.io/cluster-api-autoscaler-node-group-min-size: "2"
+  labels:
+    heritage: deckhouse
+    module: node-manager
+    node-group: fixed
+  name: fixed-0b2c6a63
+  namespace: d8-cloud-instance-manager
+spec:
+  clusterName: dev
+  replicas: 2
+  rollout:
+    strategy:
+      rollingUpdate:
+        maxSurge: 2
+        maxUnavailable: 1
+      type: RollingUpdate
+  template:
+    metadata:
+      annotations:
+        machine.cluster.x-k8s.io/exclude-node-draining: ""
+        pre-drain.delete.hook.machine.cluster.x-k8s.io/node-manager: node-controller
+      labels:
+        heritage: deckhouse
+        module: node-manager
+        node-group: fixed
+    spec:
+      bootstrap:
+        dataSecretName: fixed-0b2c6a63
+      clusterName: dev
+      deletion:
+        nodeDeletionTimeoutSeconds: 600
+        nodeDrainTimeoutSeconds: 300
+        nodeVolumeDetachTimeoutSeconds: 600
+      infrastructureRef:
+        apiGroup: infrastructure.cluster.x-k8s.io
+        kind: D8TestMachineTemplate
+        name: fixed-0b2c6a63-0a1b2c3d

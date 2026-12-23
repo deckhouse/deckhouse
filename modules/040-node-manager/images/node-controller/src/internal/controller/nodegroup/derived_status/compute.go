@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/Masterminds/semver/v3"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -161,26 +162,42 @@ func findMachineDeployments(ctx context.Context, reader client.Reader, ngName st
 	return machineDeployments{CAPI: len(capi.Items) > 0}, nil
 }
 
-// serializeLabels mirrors get_crds.serializeLabels.
-func serializeLabels(ng *v1.NodeGroup) string {
+// NodeLabelsAndTaints is the label set and the taints a node of the group carries. It is the one
+// source of both: bashible gets them serialized into the NodeGroup element, and the
+// cluster-autoscaler template node of a CAPI MachineDeployment is described from them — a template
+// that differs from the real node makes the autoscaler add nodes the pending pods cannot use.
+//
+// The taints are the NodeTemplate's, in its order; each consumer formats them its own way.
+func NodeLabelsAndTaints(ng *v1.NodeGroup) (map[string]string, []corev1.Taint) {
 	merged := make(map[string]string)
+	var taints []corev1.Taint
 	if ng.Spec.NodeTemplate != nil {
 		for k, v := range ng.Spec.NodeTemplate.Labels {
 			merged[k] = v
 		}
+		taints = ng.Spec.NodeTemplate.Taints
 	}
 	merged["node.deckhouse.io/group"] = ng.Name
 	merged["node.deckhouse.io/type"] = string(ng.Spec.NodeType)
 	merged["node-role.kubernetes.io/"+ng.Name] = ""
-	return labels.FormatLabels(merged)
+	return merged, taints
 }
 
+// serializeLabels mirrors get_crds.serializeLabels.
+func serializeLabels(ng *v1.NodeGroup) string {
+	nodeLabels, _ := NodeLabelsAndTaints(ng)
+	return labels.FormatLabels(nodeLabels)
+}
+
+// serializeTaints keeps the NodeTemplate's order: the string is hashed into every node's
+// configuration checksum, so sorting it would roll the nodes of every group with two taints.
 func serializeTaints(ng *v1.NodeGroup) string {
-	if ng.Spec.NodeTemplate == nil || len(ng.Spec.NodeTemplate.Taints) == 0 {
+	_, taints := NodeLabelsAndTaints(ng)
+	if len(taints) == 0 {
 		return ""
 	}
-	res := make([]string, 0, len(ng.Spec.NodeTemplate.Taints))
-	for _, taint := range ng.Spec.NodeTemplate.Taints {
+	res := make([]string, 0, len(taints))
+	for _, taint := range taints {
 		res = append(res, taint.ToString())
 	}
 	return strings.Join(res, ",")

@@ -1,0 +1,278 @@
+diff --git a/cluster-autoscaler/cloudprovider/mcm/mcm_cloud_provider.go b/cluster-autoscaler/cloudprovider/mcm/mcm_cloud_provider.go
+index 40bd23a85c9..62849643755 100644
+--- a/cluster-autoscaler/cloudprovider/mcm/mcm_cloud_provider.go
++++ b/cluster-autoscaler/cloudprovider/mcm/mcm_cloud_provider.go
+@@ -29,6 +29,7 @@ import (
+ 	"strconv"
+ 	"strings"
+ 	"sync"
++	"sync/atomic"
+ 	"time"
+ 
+ 	"github.com/gardener/machine-controller-manager/pkg/apis/machine/v1alpha1"
+@@ -129,6 +130,9 @@ func (mcm *mcmCloudProvider) NodeGroups() []cloudprovider.NodeGroup {
+ 		if ng.maxSize == 0 {
+ 			continue
+ 		}
++		if md, err := ng.cachedMachineDeployment(); err == nil && md == nil {
++			continue
++		}
+ 		result = append(result, ng)
+ 	}
+ 	return result
+@@ -242,9 +246,11 @@ type nodeGroup struct {
+ 
+ 	mcmManager *McmManager
+ 
+-	scalingMutex sync.Mutex
+-	minSize      int
+-	maxSize      int
++	// A cleanup PATCH can observe deletion before the informer does.
++	deletedDeploymentUID atomic.Pointer[types.UID]
++	scalingMutex         sync.Mutex
++	minSize              int
++	maxSize              int
+ }
+ 
+ var _ cloudprovider.NodeGroup = (*nodeGroup)(nil)
+@@ -336,14 +342,34 @@ func (ngImpl *nodeGroup) DecreaseTargetSize(delta int) error {
+ 	}, "MachineDeployment", "update", ngImpl.Name)
+ }
+ 
++// cachedMachineDeployment returns nil for a deleted MachineDeployment still configured in --nodes.
++func (ngImpl *nodeGroup) cachedMachineDeployment() (*v1alpha1.MachineDeployment, error) {
++	manager := ngImpl.mcmManager
++	md, err := manager.machineDeploymentLister.MachineDeployments(manager.namespace).Get(ngImpl.Name)
++	if apierrors.IsNotFound(err) {
++		return nil, nil
++	}
++	if err != nil {
++		return nil, fmt.Errorf("unable to fetch MachineDeployment object %q: %w", ngImpl.Name, err)
++	}
++	if deleted := ngImpl.deletedDeploymentUID.Load(); deleted != nil && *deleted == md.UID {
++		return nil, nil
++	}
++	return md, nil
++}
++
+ // Refresh removes machines that no longer wait for deletion from the trigger-deletion annotation.
+ // Deckhouse MCM deletes machines by priority instead of consuming this annotation. Keep pending
+ // entries for computeScaleDownData(), without cordoning nodes or changing the MachineDeployment spec.
+ func (ngImpl *nodeGroup) Refresh() error {
+-	mcd, err := ngImpl.mcmManager.GetMachineDeploymentObject(ngImpl.Name)
++	mcd, err := ngImpl.cachedMachineDeployment()
+ 	if err != nil {
+ 		return err
+ 	}
++	if mcd == nil {
++		klog.Warningf("MachineDeployment %q from --nodes not found, skipping its refresh", ngImpl.Name)
++		return nil
++	}
+ 	annotationValue := mcd.Annotations[machineutils.TriggerDeletionByMCM]
+ 	if annotationValue == "" {
+ 		return nil
+@@ -397,6 +423,13 @@ func (ngImpl *nodeGroup) Refresh() error {
+ 		return err
+ 	}
+ 	updatedMd, err := ngImpl.mcmManager.machineClient.MachineDeployments(mcd.Namespace).Patch(context.TODO(), mcd.Name, types.MergePatchType, patch, metav1.PatchOptions{})
++	if apierrors.IsNotFound(err) {
++		// Exclude only this incarnation. A replacement under the same name has a new UID.
++		uid := mcd.UID
++		ngImpl.deletedDeploymentUID.Store(&uid)
++		klog.Warningf("MachineDeployment %q was deleted during annotation cleanup, skipping it", mcd.Name)
++		return nil
++	}
+ 	if apierrors.IsConflict(err) {
+ 		// Cleanup is best-effort. The next refresh retries against the informer cache;
+ 		// a concurrent writer must not abort scaling the other node groups.
+diff --git a/cluster-autoscaler/cloudprovider/mcm/mcm_cloud_provider_test.go b/cluster-autoscaler/cloudprovider/mcm/mcm_cloud_provider_test.go
+index 82ef3cec4bd..587ede1b839 100644
+--- a/cluster-autoscaler/cloudprovider/mcm/mcm_cloud_provider_test.go
++++ b/cluster-autoscaler/cloudprovider/mcm/mcm_cloud_provider_test.go
+@@ -523,6 +523,19 @@ func TestRefresh(t *testing.T) {
+ 				err: nil,
+ 			},
+ 		},
++		{
++			"should not return an error if the machine deployment of a node group is not found",
++			setup{
++				nodes:              newNodes(1, "fakeID"),
++				machines:           newMachines(1, "fakeID", nil, "machinedeployment-1", "machineset-1", []string{"1"}),
++				machineDeployments: newMachineDeployments(1, 1, nil, nil, nil),
++				nodeGroups:         []string{nodeGroup2, nodeGroup3},
++				mcmDeployment:      newMCMDeployment(1),
++			},
++			expect{
++				err: nil,
++			},
++		},
+ 	}
+ 	for _, entry := range table {
+ 		entry := entry
+@@ -554,6 +567,71 @@ func TestRefresh(t *testing.T) {
+ 	}
+ }
+ 
++func TestNodeGroups(t *testing.T) {
++	clientfeaturestesting.SetFeatureDuringTest(t, clientfeatures.WatchListClient, false)
++	type expect struct {
++		nodeGroupIDs []string
++	}
++	type data struct {
++		name   string
++		setup  setup
++		expect expect
++	}
++	table := []data{
++		{
++			"should return node groups of existing machine deployments",
++			setup{
++				machineDeployments: newMachineDeployments(2, 1, nil, nil, nil),
++				nodeGroups:         []string{nodeGroup2, nodeGroup3},
++			},
++			expect{
++				nodeGroupIDs: []string{"machinedeployment-1", "machinedeployment-2"},
++			},
++		},
++		{
++			"should skip a node group with max size 0",
++			setup{
++				machineDeployments: newMachineDeployments(2, 1, nil, nil, nil),
++				nodeGroups:         []string{nodeGroup2, "0:0:" + testNamespace + ".machinedeployment-2"},
++			},
++			expect{
++				nodeGroupIDs: []string{"machinedeployment-1"},
++			},
++		},
++		{
++			"should skip a node group whose machine deployment is not found",
++			setup{
++				machineDeployments: newMachineDeployments(1, 1, nil, nil, nil),
++				nodeGroups:         []string{nodeGroup2, nodeGroup3},
++			},
++			expect{
++				nodeGroupIDs: []string{"machinedeployment-1"},
++			},
++		},
++	}
++	for _, entry := range table {
++		entry := entry
++		t.Run(entry.name, func(t *testing.T) {
++			t.Parallel()
++			g := NewWithT(t)
++			stop := make(chan struct{})
++			defer close(stop)
++			controlMachineObjects, targetCoreObjects, _ := setupEnv(&entry.setup)
++			m, trackers, hasSyncedCacheFns := createMcmManager(t, stop, testNamespace, entry.setup.nodeGroups, controlMachineObjects, targetCoreObjects, nil)
++			defer trackers.Stop()
++			waitForCacheSync(t, stop, hasSyncedCacheFns)
++
++			mcmCloudProvider, err := BuildMcmCloudProvider(m, nil)
++			g.Expect(err).To(BeNil())
++			var nodeGroupIDs []string
++			for _, ng := range mcmCloudProvider.NodeGroups() {
++				nodeGroupIDs = append(nodeGroupIDs, ng.Id())
++			}
++			g.Expect(nodeGroupIDs).To(ConsistOf(entry.expect.nodeGroupIDs))
++		})
++	}
++}
++
+ // Different kinds of cases possible and expected cloudprovider.Instance returned for them
+ // (mobj, mobjPid, nodeobj)   				    -> instance(nodeobj.pid,_)
+ // (mobj, mobjPid, _)         				    -> instance("requested://<machine-name>",_)
+diff --git a/cluster-autoscaler/cloudprovider/mcm/mcm_annotation_cleanup_test.go b/cluster-autoscaler/cloudprovider/mcm/mcm_annotation_cleanup_test.go
+index b27db8ae624..c7421e6be44 100644
+--- a/cluster-autoscaler/cloudprovider/mcm/mcm_annotation_cleanup_test.go
++++ b/cluster-autoscaler/cloudprovider/mcm/mcm_annotation_cleanup_test.go
+@@ -24,6 +24,7 @@ import (
+ 
+ 	"github.com/gardener/machine-controller-manager/pkg/apis/machine/v1alpha1"
+ 	faketyped "github.com/gardener/machine-controller-manager/pkg/client/clientset/versioned/typed/machine/v1alpha1/fake"
++	machinelisters "github.com/gardener/machine-controller-manager/pkg/client/listers/machine/v1alpha1"
+ 	"github.com/gardener/machine-controller-manager/pkg/util/provider/machineutils"
+ 	. "github.com/onsi/gomega"
+ 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+@@ -34,6 +35,7 @@ import (
+ 	clientfeatures "k8s.io/client-go/features"
+ 	clientfeaturestesting "k8s.io/client-go/features/testing"
+ 	k8stesting "k8s.io/client-go/testing"
++	"k8s.io/client-go/tools/cache"
+ )
+ 
+ func TestRefreshDeletionAnnotation(t *testing.T) {
+@@ -165,3 +167,74 @@ func TestRefreshDeletionAnnotationWriteError(t *testing.T) {
+ 		})
+ 	}
+ }
++
++func TestRefreshKeepsScalingAfterMachineDeploymentDeletion(t *testing.T) {
++	clientfeaturestesting.SetFeatureDuringTest(t, clientfeatures.WatchListClient, false)
++	for _, tc := range []struct {
++		name       string
++		staleCache bool
++	}{
++		{name: "missing from lister"},
++		{name: "not found on cleanup patch", staleCache: true},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			g := NewWithT(t)
++			mds := newMachineDeployments(2, 1, nil, nil, nil)
++			deleted, live := mds[0], mds[1]
++			deleted.UID = "deleted-md"
++			deleted.Annotations = map[string]string{machineutils.TriggerDeletionByMCM: "~old"}
++			control, target, apps := setupEnv(&setup{
++				machineDeployments: []*v1alpha1.MachineDeployment{live},
++				mcmDeployment:      newMCMDeployment(1),
++			})
++			stop := make(chan struct{})
++			defer close(stop)
++			manager, trackers, synced := createMcmManager(t, stop, testNamespace, []string{nodeGroup2, nodeGroup3}, control, target, apps)
++			defer trackers.Stop()
++			waitForCacheSync(t, stop, synced)
++
++			// The API has already deleted the first MD. Control when its watch event
++			// reaches the lister so both orders are deterministic.
++			index := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{})
++			g.Expect(index.Add(live)).To(Succeed())
++			if tc.staleCache {
++				g.Expect(index.Add(deleted)).To(Succeed())
++			}
++			manager.machineDeploymentLister = machinelisters.NewMachineDeploymentLister(index)
++			provider, err := BuildMcmCloudProvider(manager, nil)
++			g.Expect(err).NotTo(HaveOccurred())
++			g.Expect(provider.Refresh()).To(Succeed())
++			// Another cycle before the watch catches up must not repeat the PATCH.
++			g.Expect(provider.Refresh()).To(Succeed())
++
++			var patched []string
++			for _, action := range manager.machineClient.(*faketyped.FakeMachineV1alpha1).Actions() {
++				if action.Matches("patch", "machinedeployments") {
++					patched = append(patched, action.(k8stesting.PatchAction).GetName())
++				}
++			}
++			if tc.staleCache {
++				g.Expect(patched).To(Equal([]string{deleted.Name}))
++			} else {
++				g.Expect(patched).To(BeEmpty())
++			}
++			groups := provider.NodeGroups()
++			g.Expect(groups).To(HaveLen(1))
++			g.Expect(groups[0].Id()).To(Equal(live.Name))
++			g.Expect(groups[0].IncreaseSize(1)).To(Succeed())
++			client := manager.machineClient.MachineDeployments(testNamespace)
++			scaled, err := client.Get(context.Background(), live.Name, metav1.GetOptions{})
++			g.Expect(err).NotTo(HaveOccurred())
++			g.Expect(scaled.Spec.Replicas).To(Equal(int32(2)))
++
++			// A replacement MD with the same name must be eligible immediately.
++			replacement := deleted.DeepCopy()
++			replacement.UID = "replacement-md"
++			replacement.Annotations = nil
++			g.Expect(trackers.ControlMachine.Add(replacement)).To(Succeed())
++			g.Expect(index.Update(replacement)).To(Succeed())
++			g.Expect(provider.Refresh()).To(Succeed())
++			g.Expect(provider.NodeGroups()).To(HaveLen(2))
++		})
++	}
++}

@@ -56,7 +56,7 @@ The test also checks the cloud MachineHealthCheck: before anything is created, t
 
 ## How Priority Expander Works
 
-Deckhouse configures CA with `--expander=priority,least-waste`. NodeGroup priorities from `spec.cloudInstances.priority` are written to ConfigMap `cluster-autoscaler-priority-expander` by the `set_ng_priorities` hook.
+Deckhouse configures CA with `--expander=priority,least-waste`. NodeGroup priorities from `spec.cloudInstances.priority` are written to ConfigMap `cluster-autoscaler-priority-expander` by the `cluster_autoscaler` hook, one exact pattern per MachineDeployment in `status.machineDeployments` of the group.
 
 The Deployment tolerates only the `e2e-worker-100` taint, so CA must scale that group. The lower-priority group cannot schedule these pods even if scaled up.
 

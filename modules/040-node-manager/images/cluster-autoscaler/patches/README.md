@@ -131,6 +131,25 @@ This breaks the deadlock: pods remain unschedulable, ScaleUp() is invoked, and t
 
 The patch exists only for 1.33–1.35: upstream `v1.36.0` has the same two guards in `GetUpcomingNodes()`.
 
+### Skip-node-groups-of-deleted-machine-deployments.patch
+
+Keep cluster-autoscaler-mcm scaling the other node groups while a deleted MachineDeployment is still listed in `--nodes`.
+
+`--nodes` changes only when the `cluster-autoscaler-mcm` Deployment is rolled out with new arguments, so a MachineDeployment that is already gone stays in the list for a while.
+In that window every loop failed for all MCM node groups (`Failed to refresh cloud provider config: unable to fetch MachineDeployment object ... not found`,
+and with that fixed, `Failed to update node registry` for an entry with a non-zero max size), pending pods got no scale-up, and the autoscaler did not recover until the Pod restarted.
+
+If the MachineDeployment is missing from the lister, `Refresh()` skips cleanup
+and `NodeGroups()` excludes the group. If the API returns NotFound during the
+cleanup patch from 004, the provider remembers the deleted UID and skips it
+even while the lister is stale. A replacement under the same name becomes
+eligible as soon as its new UID appears in the lister.
+
+`TestRefreshKeepsScalingAfterMachineDeploymentDeletion` covers both deletion
+orders, increases the surviving group's replicas and checks the replacement.
+
+The patch is `008` in every version directory (1.33–1.36), although 1.33–1.35 have no `007` and 1.36 has no `006`.
+
 ### 009-skip-manual-static-nodes.patch
 
 The CAPI provider excludes empty normalized provider IDs from Node, Machine and

@@ -18,17 +18,15 @@ package capi
 
 import (
 	"reflect"
-	"strings"
 	"testing"
 
-	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/intstr"
 
 	capiv1beta2 "github.com/deckhouse/node-controller/api/cluster.x-k8s.io/v1beta2"
 	deckhousev1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
-	"github.com/deckhouse/node-controller/internal/capacity"
+	"github.com/deckhouse/node-controller/internal/clusterautoscaler/capacity"
 	"github.com/deckhouse/node-controller/internal/common"
 	"github.com/deckhouse/node-controller/internal/controller/nodegroup/derived_status"
 )
@@ -134,72 +132,6 @@ func TestSha256Hash(t *testing.T) {
 	}
 }
 
-func TestSerializeNodeGroupLabels(t *testing.T) {
-	t.Run("injects the three standard labels", func(t *testing.T) {
-		ng := &deckhousev1.NodeGroup{}
-		ng.Name = "worker"
-		ng.Spec.NodeType = deckhousev1.NodeTypeCloudEphemeral
-		got := serializeNodeGroupLabels(ng)
-		for _, want := range []string{
-			"node.deckhouse.io/group=worker",
-			"node.deckhouse.io/type=CloudEphemeral",
-			"node-role.kubernetes.io/worker=",
-		} {
-			if !strings.Contains(got, want) {
-				t.Fatalf("labels %q missing %q", got, want)
-			}
-		}
-	})
-
-	t.Run("merges custom NodeTemplate labels", func(t *testing.T) {
-		ng := &deckhousev1.NodeGroup{}
-		ng.Name = "worker"
-		ng.Spec.NodeType = deckhousev1.NodeTypeStatic
-		ng.Spec.NodeTemplate = &deckhousev1.NodeTemplate{
-			Labels: map[string]string{"custom": "yes"},
-		}
-		got := serializeNodeGroupLabels(ng)
-		if !strings.Contains(got, "custom=yes") {
-			t.Fatalf("labels %q missing custom=yes", got)
-		}
-	})
-}
-
-func TestSerializeNodeGroupTaints(t *testing.T) {
-	t.Run("nil NodeTemplate yields empty", func(t *testing.T) {
-		ng := &deckhousev1.NodeGroup{}
-		if got := serializeNodeGroupTaints(ng); got != "" {
-			t.Fatalf("got %q, want empty", got)
-		}
-	})
-
-	t.Run("empty taints yields empty", func(t *testing.T) {
-		ng := &deckhousev1.NodeGroup{}
-		ng.Spec.NodeTemplate = &deckhousev1.NodeTemplate{}
-		if got := serializeNodeGroupTaints(ng); got != "" {
-			t.Fatalf("got %q, want empty", got)
-		}
-	})
-
-	t.Run("taints are serialized and sorted", func(t *testing.T) {
-		ng := &deckhousev1.NodeGroup{}
-		ng.Spec.NodeTemplate = &deckhousev1.NodeTemplate{
-			Taints: []corev1.Taint{
-				{Key: "b", Value: "2", Effect: corev1.TaintEffectNoSchedule},
-				{Key: "a", Value: "1", Effect: corev1.TaintEffectNoExecute},
-			},
-		}
-		got := serializeNodeGroupTaints(ng)
-		parts := strings.Split(got, ",")
-		if len(parts) != 2 {
-			t.Fatalf("got %q, want 2 taints", got)
-		}
-		if parts[0] >= parts[1] {
-			t.Fatalf("taints not sorted: %q", got)
-		}
-	})
-}
-
 // The autoscaler's clusterapi provider builds its template NodeInfo from these annotations, and it
 // needs one for every group it discovers — not only the ones that scale from zero. TemplateCapacity
 // is resolved for every group that can hold a machine, so a fixed-size group carries them too.
@@ -215,9 +147,9 @@ func TestBuildCAPIMachineDeploymentCapacityAnnotations(t *testing.T) {
 	}
 
 	// minReplicas 1: a group that never scales from zero must still be annotated, otherwise the
-	// autoscaler fails cluster-wide with "No node info for: <group>" whenever the group's only
-	// Node is missing.
-	md := buildCAPIMachineDeployment(capiMDInput{ng: ng, resolved: resolved, minReplicas: 1, maxReplicas: 1})
+	// autoscaler up to 1.34 fails cluster-wide with "No node info for: <group>" whenever the
+	// group's only Node is missing (from 1.35 it skips only the group).
+	md, _ := buildCAPIMachineDeployment(capiMDInput{ng: ng, resolved: resolved, minReplicas: 1, maxReplicas: 1})
 	annotations := md.Object["metadata"].(map[string]interface{})["annotations"].(map[string]interface{})
 
 	for key, want := range map[string]string{
@@ -243,9 +175,10 @@ func TestMachineDeploymentsHandTheDrainToNodeManager(t *testing.T) {
 	ng := &deckhousev1.NodeGroup{}
 	ng.Name = "worker"
 	ng.Spec.StaticInstances = &deckhousev1.StaticInstancesSpec{}
+	cloudMD, _ := buildCAPIMachineDeployment(capiMDInput{ng: ng})
 
 	for name, md := range map[string]*unstructured.Unstructured{
-		"cloud":  buildCAPIMachineDeployment(capiMDInput{ng: ng}),
+		"cloud":  cloudMD,
 		"static": buildStaticMD(ng),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -279,7 +212,7 @@ func TestCAPIMachineDeploymentBootstrapFollowsTheSystemTypeClass(t *testing.T) {
 			ng.Name = "worker"
 			ng.Spec.SystemType = tt.systemType
 
-			md := buildCAPIMachineDeployment(capiMDInput{ng: ng, bootstrapSecretName: "worker-bootstrap"})
+			md, _ := buildCAPIMachineDeployment(capiMDInput{ng: ng, bootstrapSecretName: "worker-bootstrap"})
 			bootstrap, _, err := unstructured.NestedMap(md.Object, "spec", "template", "spec", "bootstrap")
 			if err != nil {
 				t.Fatalf("read spec.template.spec.bootstrap: %v", err)
@@ -314,7 +247,7 @@ func TestBuildCAPIMachineDeploymentWithoutBootDisk(t *testing.T) {
 		},
 	}
 
-	md := buildCAPIMachineDeployment(capiMDInput{ng: ng, resolved: resolved})
+	md, _ := buildCAPIMachineDeployment(capiMDInput{ng: ng, resolved: resolved})
 	annotations := md.Object["metadata"].(map[string]interface{})["annotations"].(map[string]interface{})
 
 	if got, ok := annotations["capacity.cluster-autoscaler.kubernetes.io/ephemeral-disk"]; ok {
@@ -381,7 +314,7 @@ func TestBuildCAPIMachineDeploymentIgnoresNodeCapacity(t *testing.T) {
 		},
 	}
 
-	md := buildCAPIMachineDeployment(capiMDInput{ng: ng, resolved: resolved})
+	md, _ := buildCAPIMachineDeployment(capiMDInput{ng: ng, resolved: resolved})
 	annotations := md.Object["metadata"].(map[string]interface{})["annotations"].(map[string]interface{})
 
 	for _, key := range []string{

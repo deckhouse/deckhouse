@@ -18,7 +18,6 @@ package bootstrapsecrets
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 
@@ -129,9 +128,8 @@ func readImages(ctx context.Context, r client.Reader) (map[string]any, error) {
 func (r *Reconciler) capiSecretNames(ctx context.Context, ng *deckhousev1.NodeGroup, zones []string, clusterUUID string) ([]string, error) {
 	names := make(map[string]struct{}, len(zones))
 	for _, zone := range zones {
-		// Mirrors the mdSuffix capi builds for a new MachineDeployment
-		// (internal/controller/capi/capi_cloud.go:441).
-		names[fmt.Sprintf("%s-%s", ng.Name, sha256Hash(clusterUUID+zone))] = struct{}{}
+		// The name capi gives the Secret of a new MachineDeployment.
+		names[ngcommon.MachineDeploymentSuffix(ng.Name, clusterUUID, zone)] = struct{}{}
 	}
 
 	mds := &unstructured.UnstructuredList{}
@@ -158,9 +156,4 @@ func (r *Reconciler) capiSecretNames(ctx context.Context, ng *deckhousev1.NodeGr
 		out = append(out, name)
 	}
 	return out, nil
-}
-
-func sha256Hash(input string) string {
-	h := sha256.Sum256([]byte(input))
-	return fmt.Sprintf("%x", h)[:8]
 }

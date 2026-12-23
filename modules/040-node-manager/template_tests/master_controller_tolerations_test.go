@@ -243,6 +243,7 @@ var _ = Describe("Module :: node-manager :: helm template :: master controllers"
 
 	Context("With three masters", func() {
 		BeforeEach(func() {
+			f.ValuesSet("nodeManager.internal.deployAutoscaler", true)
 			f.ValuesSet("global.discovery.clusterMasterCount", 3)
 			f.ValuesSet("global.highAvailability", true)
 			f.HelmRender()

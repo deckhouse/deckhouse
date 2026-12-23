@@ -1,0 +1,25 @@
+# The cluster-autoscaler contract node-controller and the node-manager hooks share. Neither imports
+# the other: node-controller's contract_test.go holds this file against contract.go and the
+# templates, the hooks' contract_parity_test.go against their own constants and functions. A change
+# here is a change of the contract on both sides; see README.md in this folder.
+namespace: d8-cloud-instance-manager
+# --expendable-pods-priority-cutoff of templates/cluster-autoscaler/deployment.yaml.
+expendablePodsPriorityCutoff: -10
+# value of modules/002-deckhouse/templates/priority-class/standby.yaml; above the cutoff.
+standbyPriorityClassValue: -1
+# --node-group-auto-discovery of the clusterapi Deployment.
+nodeGroupAutoDiscovery: clusterapi:namespace=d8-cloud-instance-manager
+# --max-node-startup-time of cluster-autoscaler: a registered Node may stay NotReady this long before
+# it counts as unready. templates/cluster-autoscaler/deployment.yaml does not set the flag, so this is
+# the cluster-autoscaler default; the hooks' standby cap keeps room for a NotReady Node younger than it.
+maxNodeStartupTime: 15m
+# What the hooks build for one MachineDeployment named in NodeGroup status.machineDeployments: the
+# mcm --nodes argument and the priority expander patterns of either engine.
+machineDeployment:
+  name: whatever-worker-abcd1234
+  minPerZone: 1
+  maxPerZone: 3
+  mcmNodesArg: --nodes=1:3:d8-cloud-instance-manager.whatever-worker-abcd1234
+  mcmNodesArgDeleting: --nodes=0:0:d8-cloud-instance-manager.whatever-worker-abcd1234
+  capiPriorityPattern: ^MachineDeployment/d8-cloud-instance-manager/whatever-worker-abcd1234$
+  mcmPriorityPattern: ^whatever-worker-abcd1234$

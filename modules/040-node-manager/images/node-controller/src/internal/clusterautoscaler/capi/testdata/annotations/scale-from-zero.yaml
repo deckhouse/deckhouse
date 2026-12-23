@@ -1,0 +1,6 @@
+capacity.cluster-autoscaler.kubernetes.io/cpu: "4"
+capacity.cluster-autoscaler.kubernetes.io/ephemeral-disk: 28160Mi
+capacity.cluster-autoscaler.kubernetes.io/labels: node-role.kubernetes.io/worker=,node.deckhouse.io/group=worker,node.deckhouse.io/type=CloudEphemeral
+capacity.cluster-autoscaler.kubernetes.io/memory: 8Gi
+cluster.x-k8s.io/cluster-api-autoscaler-node-group-max-size: "3"
+cluster.x-k8s.io/cluster-api-autoscaler-node-group-min-size: "0"

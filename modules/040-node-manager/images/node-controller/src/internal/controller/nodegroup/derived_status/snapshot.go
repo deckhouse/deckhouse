@@ -25,8 +25,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	v1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
-	"github.com/deckhouse/node-controller/internal/capacity"
 	"github.com/deckhouse/node-controller/internal/cloudprovider"
+	"github.com/deckhouse/node-controller/internal/clusterautoscaler/capacity"
 )
 
 // Snapshot is everything this package reads. It is built once per pass, so the derive and the
@@ -62,6 +62,11 @@ type Snapshot struct {
 	// CapacityErr is the outcome of the single capacity calculation: check #3 needs the error and
 	// Derive needs the value, and computing it twice is what the old two-pass shape did.
 	CapacityErr error
+
+	// TemplateCapacityErr is the same failure for a NodeGroup that does not scale from zero. It
+	// stops nothing: the MachineDeployment is created without the capacity annotations, and the
+	// NodeGroup gets a warning about it instead of check #3's error.
+	TemplateCapacityErr error
 
 	// StaticConfig is carried by Static NodeGroups only.
 	StaticConfig map[string]interface{}
@@ -180,8 +185,9 @@ func (s *Service) BuildSnapshot(ctx context.Context, ng *v1.NodeGroup, provider 
 	// The autoscaler needs a template NodeInfo for every node group it discovers, not only for the
 	// ones that scale from zero: while a group has no registered Node — a single-replica group whose
 	// Node is still booting, or any group mid-churn — the clusterapi provider has nothing to build a
-	// NodeInfo from, and ResourcesLeft then fails with "No node info for: <group>", which aborts
-	// scale-up for every other group in the cluster too. So the capacity is calculated for every
+	// NodeInfo from, and ResourcesLeft then fails with "No node info for: <group>": up to
+	// cluster-autoscaler 1.34 that aborts the scale-up of every other group in the cluster too,
+	// from 1.35 only this group is skipped. So the capacity is calculated for every
 	// NodeGroup that can hold a machine, and still calculated only once.
 	if classRef.MaxPerZone > 0 {
 		catalog, err := s.readInstanceTypesCatalog(ctx)
@@ -199,6 +205,7 @@ func (s *Service) BuildSnapshot(ctx context.Context, ng *v1.NodeGroup, provider 
 		if classRef.MinPerZone == 0 {
 			snap.Capacity, snap.CapacityErr = templateCapacity, capacityErr
 		} else if capacityErr != nil {
+			snap.TemplateCapacityErr = capacityErr
 			logger.V(1).Info("node capacity unresolved, MachineDeployment will carry no capacity annotations",
 				"nodeGroup", ng.Name, "kind", kind, "name", name, "err", capacityErr.Error())
 		}

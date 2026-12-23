@@ -24,7 +24,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/api/resource"
 
-	"github.com/deckhouse/node-controller/internal/capacity"
+	"github.com/deckhouse/node-controller/internal/clusterautoscaler/capacity"
 	"github.com/deckhouse/node-controller/internal/controller/nodegroup/derived_status"
 )
 

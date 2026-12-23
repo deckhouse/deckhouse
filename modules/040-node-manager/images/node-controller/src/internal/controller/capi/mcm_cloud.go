@@ -114,12 +114,9 @@ func (r *MachineDeploymentReconciler) reconcileCloudMCMs(
 	desiredClassNames := make(map[string]struct{}, len(zones))
 
 	for _, zone := range zones {
-		hash := sha256Hash(clusterUUID + zone)
-		machineClassName := fmt.Sprintf("%s-%s", ng.Name, hash)
-		mdName := machineClassName
-		if instancePrefix != "" {
-			mdName = fmt.Sprintf("%s-%s", instancePrefix, machineClassName)
-		}
+		// The provider's machine-class.yaml names the class and its secretRef the same way.
+		machineClassName := ngcommon.MachineDeploymentSuffix(ng.Name, clusterUUID, zone)
+		mdName := ngcommon.MachineDeploymentName(instancePrefix, ng.Name, clusterUUID, zone)
 		desiredMDNames[mdName] = struct{}{}
 		desiredClassNames[machineClassName] = struct{}{}
 

@@ -198,9 +198,10 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	// Minted above every guard below, for the same reason it is minted above the immutable
 	// branch in writeCAPISecrets: nodebootstrap renders the group's token into every machine's
 	// userdata (nodebootstrap/render.go:45) and mints none. A rejected CloudEphemeral group
-	// still reaches nodeManager.internal.nodeGroups and still gets a cluster-autoscaler
-	// (hooks/cluster_autoscaler_deployment_requirements.go:59), so it can be scaled while
-	// rejected — and a token that stops being refreshed dies within its 4h validity.
+	// still reaches nodeManager.internal.nodeGroups and still gets a cluster-autoscaler:
+	// hooks/scheduling/cluster_autoscaler.go reads spec and status.machineDeployments and
+	// never the validation result, so the group can be scaled while rejected — and a token
+	// that stops being refreshed dies within its 4h validity.
 	token, err := EnsureToken(ctx, r.Client, ng.Name)
 	if err != nil {
 		r.Recorder.Event(ng, corev1.EventTypeWarning, eventReasonFailed, err.Error())

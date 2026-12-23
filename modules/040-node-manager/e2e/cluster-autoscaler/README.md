@@ -66,15 +66,15 @@ kubectl cluster-info
 1. Deckhouse with the `node-manager` module and cloud nodes (`CloudEphemeral` NodeGroups).
 2. Cluster Autoscaler deployed and Ready:
    - Deployment `cluster-autoscaler` in namespace `d8-cloud-instance-manager`
-   - CA is enabled when at least one `NodeGroup` has `nodeType: CloudEphemeral` and `minPerZone < maxPerZone` (see `cluster_autoscaler_enabled` in `templates/_helpers.yaml`)
+   - CA is enabled when at least one `NodeGroup` has `nodeType: CloudEphemeral` and `minPerZone < maxPerZone` (see the `cluster_autoscaler` hook in `hooks/scheduling/`)
 3. Priority Expander configured: `--expander=priority,least-waste` in CA args (module default).
-4. NodeGroup priorities published to ConfigMap `cluster-autoscaler-priority-expander` via the `set_ng_priorities` hook from `spec.cloudInstances.priority`.
+4. NodeGroup priorities published to ConfigMap `cluster-autoscaler-priority-expander` via the `cluster_autoscaler` hook from `spec.cloudInstances.priority`: one exact pattern per MachineDeployment in `status.machineDeployments` of the group.
 5. RBAC to create/delete `NodeGroup`, `DVPInstanceClass` / `YandexInstanceClass`, and `Deployment`; restart CA; read logs and events.
 
 **DVP scenarios (`*-dvp`):**
 
 - DVP provider (or another provider with `cloud-provider=clusterapi` in CA args)
-- Existing `DVPInstanceClass` named `worker` (template for cloning)
+- Existing `DVPInstanceClass` named `worker` (template for cloning). The test NodeGroups inherit `systemType` from the groups using this class so the disk image and bootstrap mechanism agree. Without a source group, the default bootstrap applies.
 - CA container args contain `clusterapi`
 
 **Yandex scenarios (`*-yandex`):**
@@ -146,7 +146,7 @@ Per-scenario details (steps, manifests, expected outcomes): `tests/<name>/<name>
 
 **DVP vs Yandex differences (scale-from-zero / fallback):**
 
-- DVP: create instance class and NodeGroups → restart CA; read logs from `cluster-autoscaler` container only
+- DVP priority tests wait for the active MachineDeployment IDs of both groups to appear under the correct priorities in the expander ConfigMap before restarting CA and applying the workload. CAPI discovery can precede this ConfigMap update.
 - Yandex: create instance class and NodeGroups → wait for the CA Deployment with `--cloud-provider=mcm` to list them → restart it; read logs with `--all-containers --since=10m` (fallback: `--since=90m`, up to 60 min wait)
 - Priority fallback (both providers): both NodeGroups are created in one zone, the zone of a `worker` node (`topology.kubernetes.io/zone`; no pinning if nodes do not carry the label). CA sees one node group per zone, and with several zones the broken group's zones time out one after another and are never all backed off at once, so the fallback could outlast the test.
 
@@ -165,6 +165,18 @@ kubectl get events -n d8-cloud-instance-manager --field-selector reason=MachineM
 ```
 
 ## Running Tests
+
+### Run all five DVP scenarios serially
+
+Export the DVP kubeconfig for both Chainsaw and kubectl. Run the following command from the suite root.
+
+```bash
+mkdir -p reports
+chainsaw test --config chainsaw-config.yaml --parallel 1 --fail-fast=false \
+  --report-format JUNIT-STEP --report-path reports/ tests/*-dvp
+```
+
+Engine nodes can reboot during bootstrap. Placement checks exclude Succeeded pods left by shutdown. The safe-to-evict test waits for the same workload pod to stay Ready for two minutes on Engine before creating the standalone pod.
 
 ### Validate without a cluster
 

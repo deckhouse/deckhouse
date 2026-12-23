@@ -90,24 +90,15 @@ spec:
         - --namespace=d8-cloud-instance-manager
         - --cloud-provider={{ $provider }}
         - --leader-elect-resource-name={{ $name }}
-        {{- if gt (len $nodes) 0 }}
+        {{- if eq $provider "clusterapi" }}
+          {{- /* The clusterapi provider ignores --nodes and finds node groups by the min/max size annotations node-controller
+          sets on MachineDeployments; the filter limits it to their namespace. See the cluster-autoscaler contract,
+          https://fox.flant.com/deckhouse/deckhouse/-/merge_requests/494 */}}
+        - --node-group-auto-discovery=clusterapi:namespace=d8-cloud-instance-manager
+        {{- else }}
         {{- range $arg := $nodes }}
         - {{ $arg }}
         {{- end }}
-        {{- else }}
-          {{- range $ng := $ctx.Values.nodeManager.internal.nodeGroups }}
-            {{- if eq $ng.nodeType "CloudEphemeral" }}
-              {{- if or (and (eq $provider "mcm") (ne $ng.engine "CAPI")) (and (eq $provider "clusterapi") (eq $ng.engine "CAPI")) }}
-              {{- range $zone_name := $ng.cloudInstances.zones }}
-                {{- if $ctx.Values.nodeManager.internal.instancePrefix }}
-        - --nodes={{ $ng.cloudInstances.minPerZone }}:{{ $ng.cloudInstances.maxPerZone }}:d8-cloud-instance-manager.{{ $ctx.Values.nodeManager.internal.instancePrefix }}-{{ $ng.name }}-{{ printf "%v%v" $ctx.Values.global.discovery.clusterUUID $zone_name | sha256sum | trunc 8 }}
-                {{- else }}
-        - --nodes={{ $ng.cloudInstances.minPerZone }}:{{ $ng.cloudInstances.maxPerZone }}:d8-cloud-instance-manager.{{ $ng.name }}-{{ printf "%v%v" $ctx.Values.global.discovery.clusterUUID $zone_name | sha256sum | trunc 8 }}
-                {{- end }}
-              {{- end }}
-              {{- end }}
-            {{- end }}
-          {{- end }}
         {{- end }}
         - --write-status-configmap=false
         - --stderrthreshold=info
@@ -203,17 +194,9 @@ spec:
     {{- end }}
 {{- end }}
 
-{{- if include "cluster_autoscaler_enabled" . }}
-    {{- if not (include "cluster_autoscaler_split_mode" .) }}
-    {{- if include "legacy_cluster_autoscaler_uses_capi" . }}
-{{ include "cluster_autoscaler_deployment" (list . "cluster-autoscaler" "clusterapi" .Values.nodeManager.internal.autoscalerNodes "cluster-autoscaler") }}
-    {{- else }}
-{{ include "cluster_autoscaler_deployment" (list . "cluster-autoscaler" "mcm" .Values.nodeManager.internal.autoscalerMCMNodes "cluster-autoscaler") }}
-    {{- end }}
-  {{- else if include "cluster_autoscaler_mcm_enabled" . }}
+{{- if include "cluster_autoscaler_mcm_enabled" . }}
 {{ include "cluster_autoscaler_deployment" (list . "cluster-autoscaler-mcm" "mcm" .Values.nodeManager.internal.autoscalerMCMNodes "cluster-autoscaler") }}
-  {{- end }}
-  {{- if and (include "cluster_autoscaler_split_mode" .) (include "cluster_autoscaler_capi_enabled" .) }}
-{{ include "cluster_autoscaler_deployment" (list . "cluster-autoscaler" "clusterapi" .Values.nodeManager.internal.autoscalerNodes "cluster-autoscaler") }}
-  {{- end }}
+{{- end }}
+{{- if include "cluster_autoscaler_capi_enabled" . }}
+{{ include "cluster_autoscaler_deployment" (list . "cluster-autoscaler" "clusterapi" nil "cluster-autoscaler") }}
 {{- end }}

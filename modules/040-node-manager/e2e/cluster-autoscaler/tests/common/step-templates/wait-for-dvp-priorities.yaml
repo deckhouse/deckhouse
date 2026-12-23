@@ -1,0 +1,55 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: StepTemplate
+metadata:
+  name: wait-for-dvp-priorities
+spec:
+  try:
+    - description: Wait for both CAPI groups to have their exact priorities before creating demand
+      script:
+        timeout: 330s
+        content: |
+          set -eu
+          # Discovery can precede the Helm update. Compare both inventories
+          # against one ConfigMap snapshot, including the priority of each ID.
+          groups="{}"
+          config=""
+          for i in $(seq 1 60); do
+            groups=$(kubectl get nodegroups e2e-worker-100 e2e-worker-50 -o json) || { sleep 5; continue; }
+            config=$(kubectl get configmap cluster-autoscaler-priority-expander \
+              -n d8-cloud-instance-manager -o jsonpath='{.data.priorities}') || { sleep 5; continue; }
+            expected=$(printf '%s\n' "$groups" | jq -r '
+              .items[] | select(.status.engine == "CAPI")
+              | .metadata.name as $group
+              | .status.machineDeployments[]? | select(.deleting != true)
+              | [$group, .name] | @tsv')
+            if printf '%s\n%s\n' "$expected" "$config" | awk '
+              /^e2e-worker-/ {
+                sub(/^e2e-worker-/, "", $1)
+                want["^MachineDeployment/d8-cloud-instance-manager/" $2 "$"] = $1
+                groups[$1]++
+                next
+              }
+              /^[0-9]+:/ { key = $1; sub(/:$/, "", key) }
+              /^ *- / {
+                sub(/^ *- */, ""); gsub(/^"|"$/, "")
+                if ($0 in want) {
+                  if (key != want[$0]) wrong = 1
+                  seen[$0]++
+                }
+              }
+              END {
+                if (!groups[100] || !groups[50] || wrong) exit 1
+                for (id in want) if (seen[id] != 1) exit 1
+              }'; then
+              echo "Both priorities match after $i checks"
+              printf '%s\n' "$config"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Timed out waiting for priorities 100 and 50"
+          printf '%s\n' "$groups" | jq '.items[]? | {name: .metadata.name, inventory: .status.machineDeployments}'
+          printf '%s\n' "$config"
+          exit 1
+        check:
+          ($error == null): true

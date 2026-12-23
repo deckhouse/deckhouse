@@ -125,7 +125,12 @@ test_dedicated_nested_modules() {
   local envtest_bin=${ENVTEST_ASSETS_DIR:-$HOME/envtest-assets}
   mkdir -p "$envtest_bin"
 
-  if affected "$node_controller"; then
+  # The controller suites also exercise the shared renderer and read manifests owned by other modules.
+  if affected "$node_controller" "$node_manager/crds" modules/030-cloud-provider-yandex/crds \
+      go_lib/machinetemplate ':(glob)**/030-cloud-provider-*/templates/registration.yaml' \
+      ':(glob)**/030-cloud-provider-*/cloud-instance-manager/machine-class.yaml' \
+      "$node_manager/templates/cluster-autoscaler" "$node_manager/hooks/internal/clusterautoscaler" \
+      modules/002-deckhouse/templates/priority-class/standby.yaml; then
     run_suite node-controller test_node_controller "$node_controller" "$envtest_bin"
   fi
   if affected "$fencing_agent" "$fencing_controller" "$node_controller/crds" \

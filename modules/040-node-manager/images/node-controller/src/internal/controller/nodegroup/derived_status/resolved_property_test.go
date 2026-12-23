@@ -27,7 +27,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	v1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
-	"github.com/deckhouse/node-controller/internal/capacity"
+	"github.com/deckhouse/node-controller/internal/clusterautoscaler/capacity"
 )
 
 // The corpus covers the shapes a NodeGroup really takes; this covers the ones it could take.

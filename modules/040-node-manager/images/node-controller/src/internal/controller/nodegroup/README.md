@@ -57,8 +57,12 @@ what `node_status` reads only), MCM and CAPI `Machine`, MCM and CAPI `MachineDep
 kinds.
 
 **Writes:** `status.nodes`, `ready`, `upToDate`, `desired`, `min`, `max`, `instances`,
-`kubernetesVersion`, `error`, `conditions`, `conditionSummary`, `lastMachineFailures`, and — in a
-second patch through `processed_status` — `status.deckhouse.observed`, `processed` and `synced`.
+`kubernetesVersion`, `error`, `conditions`, `conditionSummary`, `lastMachineFailures`, `engine`, and
+— in a second patch through `processed_status` — `status.deckhouse.observed`, `processed` and
+`synced`. `status.machineDeployments`, the MachineDeployments of a CloudEphemeral group's engine
+that the cluster-autoscaler hooks read, goes in a patch of its own before everything else
+(`inventory.go`), so an error later in the pass does not hold it back. Nor does its own error hold
+back the rest: the field stays as it was, and the error is returned once the status is written.
 
 ```mermaid
 sequenceDiagram

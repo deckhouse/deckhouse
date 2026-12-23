@@ -37,6 +37,10 @@ NodeGroup changed (or secondary resource triggers re-enqueue)
   │
   ├─ NodeGroup not found? → done
   │
+  ├─ Publish status.machineDeployments (CloudEphemeral with engine MCM or CAPI): list the
+  │   engine's MachineDeployments, separate patch only on change; a list or patch error leaves
+  │   the field as it was, does not stop the steps below and is returned at the end of the pass
+  │
   ├─ cloudprovider.Load — one read of the registrations per reconcile, shared by every step
   │   below; a read failure aborts the reconcile instead of passing "no cloud" down
   │
@@ -65,7 +69,12 @@ NodeGroup changed (or secondary resource triggers re-enqueue)
   ├─ Compare new status with existing status
   │   └─ If different → Status().Patch() to API server
   │
-  └─ Patch processed status annotation
+  ├─ Engine written by this pass? → publish status.machineDeployments again, so the list comes
+  │   with the engine
+  │
+  ├─ Patch processed status annotation
+  │
+  └─ status.machineDeployments not published? → return its error, so the reconcile is retried
 ```
 
 ## Status Fields Updated
@@ -84,6 +93,8 @@ NodeGroup changed (or secondary resource triggers re-enqueue)
 | `status.conditionSummary` | Human-readable summary |
 | `status.lastMachineFailures` | Recent machine creation failures |
 | `status.deckhouse.observed` / `processed` / `synced` | Second patch through `processed_status` |
+| `status.engine` | Engine from `derived_status`, written once and never changed |
+| `status.machineDeployments` | Names of the engine's MachineDeployments, sorted, `deleting` from `deletionTimestamp`; `[]` when there are none (CloudEphemeral with engine MCM or CAPI only). Own patch, before the rest of the status |
 
 ## Sub-packages
 

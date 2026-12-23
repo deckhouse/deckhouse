@@ -78,10 +78,6 @@ properties:
         type: boolean
       deployAutoscalerMCM:
         type: boolean
-      autoscalerNodes:
-        type: array
-        items:
-          type: string
       autoscalerMCMNodes:
         type: array
         items:
@@ -189,12 +185,6 @@ properties:
         description: |
           Private key for API server used by bashible.
 
-      instancePrefix:
-        type: string
-        x-examples:
-          - "myprefix"
-        description: |
-          Prefix for instance name.
 
       cloudProvider:
         type: object
@@ -348,21 +338,10 @@ properties:
               # This is a copy from NodeGroup object. We trust that hook will not change it.
               type: object
               additionalProperties: true
-            cloudInstances:
-              # This is a copy from NodeGroup object. We trust that hook will not change it.
-              type: object
-              additionalProperties: true
         x-examples:
           - - name: worker
               nodeType: CloudEphemeral
-              cloudInstances:
-                classReference:
-                  kind: AWSInstanceClass
-                  name: worker
-                maxPerZone: 1
-                minPerZone: 1
-                zones:
-                  - zonea
+              engine: CAPI
       upmeterDiscovery:
         type: object
         required:

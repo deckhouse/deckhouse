@@ -1,0 +1,200 @@
+diff --git a/cluster-autoscaler/cloudprovider/mcm/mcm_cloud_provider.go b/cluster-autoscaler/cloudprovider/mcm/mcm_cloud_provider.go
+index e588f047483..08ad277050e 100644
+--- a/cluster-autoscaler/cloudprovider/mcm/mcm_cloud_provider.go
++++ b/cluster-autoscaler/cloudprovider/mcm/mcm_cloud_provider.go
+@@ -159,6 +159,9 @@ func (mcm *mcmCloudProvider) NodeGroupForNode(node *apiv1.Node) (cloudprovider.N
+ 	if err != nil {
+ 		return nil, err
+ 	}
++	if ng == nil {
++		return nil, nil
++	}
+ 
+ 	key := types.NamespacedName{Namespace: ng.Namespace, Name: ng.Name}
+ 	_, isManaged := mcm.mcmManager.nodeGroups[key]
+diff --git a/cluster-autoscaler/cloudprovider/mcm/mcm_manager.go b/cluster-autoscaler/cloudprovider/mcm/mcm_manager.go
+index f6e7a624830..24c7608bd1d 100644
+--- a/cluster-autoscaler/cloudprovider/mcm/mcm_manager.go
++++ b/cluster-autoscaler/cloudprovider/mcm/mcm_manager.go
+@@ -438,7 +438,8 @@ func (m *McmManager) getNodeGroup(machineKey types.NamespacedName) (*nodeGroup,
+ 	lookupKey := types.NamespacedName{Namespace: m.namespace, Name: machineDeploymentName}
+ 	ng, ok := m.nodeGroups[lookupKey]
+ 	if !ok {
+-		return nil, fmt.Errorf("could not find NodeGroup for MachineDeployment %q in the managed nodeGroups", machineDeploymentName)
++		klog.V(4).Infof("Could not find NodeGroup for MachineDeployment %q in the managed nodeGroups", machineDeploymentName)
++		return nil, nil
+ 	}
+ 	return ng, nil
+ }
+diff --git a/cluster-autoscaler/cloudprovider/mcm/mcm_static_node_groups_test.go b/cluster-autoscaler/cloudprovider/mcm/mcm_static_node_groups_test.go
+new file mode 100644
+index 00000000000..0894e17fa5b
+--- /dev/null
++++ b/cluster-autoscaler/cloudprovider/mcm/mcm_static_node_groups_test.go
+@@ -0,0 +1,166 @@
++// SPDX-FileCopyrightText: Contributors to the Gardener project
++//
++// SPDX-License-Identifier: Apache-2.0
++
++package mcm
++
++import (
++	"context"
++	"errors"
++	"fmt"
++	"strings"
++	"testing"
++
++	"github.com/gardener/machine-controller-manager/pkg/apis/machine/v1alpha1"
++	machinelisters "github.com/gardener/machine-controller-manager/pkg/client/listers/machine/v1alpha1"
++	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
++)
++
++// Machine inventory can lag behind a change to the static --nodes arguments.
++// Nodes of unconfigured groups are unmanaged. Configured groups must keep working.
++func TestNodeGroupForNodeIgnoresUnconfiguredMachineDeployment(t *testing.T) {
++	s := setup{
++		nodes:              newNodes(2, "fakeID"),
++		machines:           newMachines(2, "fakeID", nil, "machinedeployment-1", "machineset-1", []string{"3", "3"}),
++		machineSets:        newMachineSets(2, "machinedeployment-1"),
++		machineDeployments: newMachineDeployments(2, 1, nil, nil, nil),
++		nodeGroups:         []string{"0:3:" + testNamespace + ".machinedeployment-1"},
++	}
++	s.machineSets[1].OwnerReferences[0].Name = "machinedeployment-2"
++	s.machines[1].OwnerReferences[0].Name = "machineset-2"
++	s.machines[1].Labels["name"] = "machinedeployment-2"
++	stop := make(chan struct{})
++	defer close(stop)
++	control, target, _ := setupEnv(&s)
++	manager, trackers, synced := createMcmManager(t, stop, testNamespace, s.nodeGroups, control, target, nil)
++	defer trackers.Stop()
++	waitForCacheSync(t, stop, synced)
++	provider, err := BuildMcmCloudProvider(manager, nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	configured, err := provider.NodeGroupForNode(s.nodes[0])
++	if err != nil || configured == nil {
++		t.Fatalf("configured group lookup: group=%v error=%v", configured, err)
++	}
++	if configured.Id() != "machinedeployment-1" {
++		t.Fatalf("configured group=%s", configured.Id())
++	}
++	unconfigured, err := provider.NodeGroupForNode(s.nodes[1])
++	if err != nil || unconfigured != nil {
++		t.Fatalf("unconfigured existing MD must return (nil,nil), got (%v,%v)", unconfigured, err)
++	}
++	if err := configured.DeleteNodes(s.nodes[1:]); err == nil || !strings.Contains(err.Error(), "doesn't belong") {
++		t.Fatalf("expected unmanaged Node rejection, got %v", err)
++	}
++	groups := provider.NodeGroups()
++	if len(groups) != 1 || groups[0].Id() != "machinedeployment-1" {
++		t.Fatalf("static discovery changed: %v", groups)
++	}
++	if err := configured.IncreaseSize(1); err != nil {
++		t.Fatalf("configured group cannot grow: %v", err)
++	}
++	client := manager.machineClient.MachineDeployments(testNamespace)
++	first, err := client.Get(context.Background(), "machinedeployment-1", metav1.GetOptions{})
++	if err != nil {
++		t.Fatal(err)
++	}
++	second, err := client.Get(context.Background(), "machinedeployment-2", metav1.GetOptions{})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if first.Spec.Replicas != 2 || second.Spec.Replicas != 1 {
++		t.Fatalf("wrong scaling targets: configured=%d unconfigured=%d", first.Spec.Replicas, second.Spec.Replicas)
++	}
++}
++
++func TestNodeGroupForNodeKeepsZeroMaxStaticGroup(t *testing.T) {
++	s := setup{
++		nodes:              newNodes(1, "fakeID"),
++		machines:           newMachines(1, "fakeID", nil, "machinedeployment-1", "machineset-1", []string{"3"}),
++		machineSets:        newMachineSets(1, "machinedeployment-1"),
++		machineDeployments: newMachineDeployments(1, 1, nil, nil, nil),
++		nodeGroups:         []string{"0:0:" + testNamespace + ".machinedeployment-1"},
++	}
++	stop := make(chan struct{})
++	defer close(stop)
++	control, target, _ := setupEnv(&s)
++	manager, trackers, synced := createMcmManager(t, stop, testNamespace, s.nodeGroups, control, target, nil)
++	defer trackers.Stop()
++	waitForCacheSync(t, stop, synced)
++	provider, err := BuildMcmCloudProvider(manager, nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	group, err := provider.NodeGroupForNode(s.nodes[0])
++	if err != nil || group == nil {
++		t.Fatalf("0:0 static group must remain associated: group=%v error=%v", group, err)
++	}
++	if group.Id() != "machinedeployment-1" || group.MinSize() != 0 || group.MaxSize() != 0 {
++		t.Fatalf("wrong 0:0 group: %v", group)
++	}
++	if groups := provider.NodeGroups(); len(groups) != 0 {
++		t.Fatalf("0:0 group must not become scalable: %v", groups)
++	}
++}
++
++func TestNodeGroupForNodePreservesOwnerLookupErrors(t *testing.T) {
++	for _, scenario := range []string{"machine without owner", "missing machine set", "machine set without owner", "machine read error"} {
++		t.Run(scenario, func(t *testing.T) {
++			s := setup{
++				nodes:              newNodes(1, "fakeID"),
++				machines:           newMachines(1, "fakeID", nil, "machinedeployment-1", "machineset-1", []string{"3"}),
++				machineSets:        newMachineSets(1, "machinedeployment-1"),
++				machineDeployments: newMachineDeployments(1, 1, nil, nil, nil),
++				nodeGroups:         []string{nodeGroup1},
++			}
++			switch scenario {
++			case "machine without owner":
++				s.machines[0].OwnerReferences = nil
++			case "missing machine set":
++				s.machineSets = nil
++			case "machine set without owner":
++				s.machineSets[0].OwnerReferences = nil
++			}
++			stop := make(chan struct{})
++			defer close(stop)
++			control, target, _ := setupEnv(&s)
++			manager, trackers, synced := createMcmManager(t, stop, testNamespace, s.nodeGroups, control, target, nil)
++			defer trackers.Stop()
++			waitForCacheSync(t, stop, synced)
++			lookupErr := fmt.Errorf("machine storage unavailable")
++			if scenario == "machine read error" {
++				manager.machineLister = staticGroupFailingMachineLister{MachineLister: manager.machineLister, err: lookupErr}
++			}
++			provider, err := BuildMcmCloudProvider(manager, nil)
++			if err != nil {
++				t.Fatal(err)
++			}
++			group, err := provider.NodeGroupForNode(s.nodes[0])
++			if err == nil || group != nil {
++				t.Fatalf("lookup error swallowed: group=%v error=%v", group, err)
++			}
++			if scenario == "machine read error" && !errors.Is(err, lookupErr) {
++				t.Fatalf("original read error lost: %v", err)
++			}
++		})
++	}
++}
++
++type staticGroupFailingMachineLister struct {
++	machinelisters.MachineLister
++	err error
++}
++
++func (l staticGroupFailingMachineLister) Machines(namespace string) machinelisters.MachineNamespaceLister {
++	return staticGroupFailingMachineNamespaceLister{MachineNamespaceLister: l.MachineLister.Machines(namespace), err: l.err}
++}
++
++type staticGroupFailingMachineNamespaceLister struct {
++	machinelisters.MachineNamespaceLister
++	err error
++}
++
++func (l staticGroupFailingMachineNamespaceLister) Get(string) (*v1alpha1.Machine, error) {
++	return nil, l.err
++}

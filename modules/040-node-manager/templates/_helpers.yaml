@@ -14,37 +14,10 @@
   {{- end }}
 {{- end }}
 
+{{- /* hooks/scheduling/cluster_autoscaler.go decides whether each cluster-autoscaler Deployment runs. */}}
 {{- define "cluster_autoscaler_enabled" }}
-  {{- if include "cluster_autoscaler_split_mode" . }}
-    {{- if or (include "cluster_autoscaler_mcm_enabled" .) (include "cluster_autoscaler_capi_enabled" .) }}
-      not empty string
-    {{- end }}
-  {{- else }}
-    {{- $capi := include "legacy_cluster_autoscaler_uses_capi" . }}
-    {{- range $ng := .Values.nodeManager.internal.nodeGroups }}
-      {{- if eq $ng.nodeType "CloudEphemeral" }}
-        {{- if lt (int $ng.cloudInstances.minPerZone) (int $ng.cloudInstances.maxPerZone) }}
-          {{- /* Legacy MCM builds --nodes from zones of non-CAPI groups. */}}
-          {{- if or $capi (and (ne $ng.engine "CAPI") $ng.cloudInstances.zones) }}
-            not empty string
-          {{- end }}
-        {{- end }}
-      {{- end }}
-    {{- end }}
-  {{- end }}
-{{- end }}
-
-{{- define "cluster_autoscaler_split_mode" }}
-  {{- if or (hasKey .Values.nodeManager.internal "deployAutoscaler") (hasKey .Values.nodeManager.internal "deployAutoscalerMCM") (hasKey .Values.nodeManager.internal "autoscalerNodes") (hasKey .Values.nodeManager.internal "autoscalerMCMNodes") }}
+  {{- if or (include "cluster_autoscaler_mcm_enabled" .) (include "cluster_autoscaler_capi_enabled" .) }}
     not empty string
-  {{- end }}
-{{- end }}
-
-{{- define "legacy_cluster_autoscaler_uses_capi" }}
-  {{- if hasKey $.Values.nodeManager.internal "cloudProvider" }}
-    {{- if or (hasKey $.Values.nodeManager.internal.cloudProvider "vcd") (hasKey $.Values.nodeManager.internal.cloudProvider "zvirt") (hasKey $.Values.nodeManager.internal.cloudProvider "dynamix") (hasKey $.Values.nodeManager.internal.cloudProvider "huaweicloud") (hasKey $.Values.nodeManager.internal.cloudProvider "dvp") (hasKey $.Values.nodeManager.internal.cloudProvider "baremetal") }}
-      not empty string
-    {{- end }}
   {{- end }}
 {{- end }}
 

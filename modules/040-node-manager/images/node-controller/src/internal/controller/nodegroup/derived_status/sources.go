@@ -34,8 +34,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	sigsyaml "sigs.k8s.io/yaml"
 
-	"github.com/deckhouse/node-controller/internal/capacity"
 	"github.com/deckhouse/node-controller/internal/cloudprovider"
+	"github.com/deckhouse/node-controller/internal/clusterautoscaler/capacity"
 	nodecommon "github.com/deckhouse/node-controller/internal/common"
 	ngcommon "github.com/deckhouse/node-controller/internal/controller/nodegroup/common"
 )

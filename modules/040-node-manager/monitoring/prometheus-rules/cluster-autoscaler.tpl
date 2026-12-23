@@ -1,13 +1,9 @@
 {{- $clusterAutoscalerJobs := list -}}
-{{- if not (include "cluster_autoscaler_split_mode" .) -}}
+{{- if include "cluster_autoscaler_capi_enabled" . -}}
   {{- $clusterAutoscalerJobs = append $clusterAutoscalerJobs "cluster-autoscaler" -}}
-{{- else -}}
-  {{- if include "cluster_autoscaler_capi_enabled" . -}}
-    {{- $clusterAutoscalerJobs = append $clusterAutoscalerJobs "cluster-autoscaler" -}}
-  {{- end -}}
-  {{- if include "cluster_autoscaler_mcm_enabled" . -}}
-    {{- $clusterAutoscalerJobs = append $clusterAutoscalerJobs "cluster-autoscaler-mcm" -}}
-  {{- end -}}
+{{- end -}}
+{{- if include "cluster_autoscaler_mcm_enabled" . -}}
+  {{- $clusterAutoscalerJobs = append $clusterAutoscalerJobs "cluster-autoscaler-mcm" -}}
 {{- end -}}
 {{- $clusterAutoscalerJobsRegex := join "|" $clusterAutoscalerJobs -}}
 {{- $clusterAutoscalerTargetDownExpr := printf `max by (job) (up{job=~"%s", namespace="d8-cloud-instance-manager"} == 0)` $clusterAutoscalerJobsRegex -}}

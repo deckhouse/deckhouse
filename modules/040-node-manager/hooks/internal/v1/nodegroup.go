@@ -516,6 +516,11 @@ type NodeGroupStatus struct {
 	// Engine is machinery used to control nodes in this group.
 	Engine NodeGroupEngine `json:"engine,omitempty"`
 
+	// MachineDeployments of the group's engine, written by node-controller for CloudEphemeral
+	// groups. nil means node-controller has not published the field, [] means the group has no
+	// MachineDeployments; sdk.FromUnstructured keeps the two apart.
+	MachineDeployments []MachineDeploymentRef `json:"machineDeployments"`
+
 	// Number of ready Kubernetes nodes in the group.
 	Ready int32 `json:"ready,omitempty"`
 
@@ -554,6 +559,15 @@ type NodeGroupStatus struct {
 
 	// Current nodegroup conditions
 	Conditions []NodeGroupCondition `json:"conditions,omitempty"`
+}
+
+// MachineDeploymentRef is one element of status.machineDeployments.
+type MachineDeploymentRef struct {
+	// MachineDeployment's name in d8-cloud-instance-manager.
+	Name string `json:"name"`
+
+	// True once the MachineDeployment has a deletionTimestamp.
+	Deleting bool `json:"deleting,omitempty"`
 }
 
 type MachineFailure struct {

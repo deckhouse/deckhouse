@@ -1,0 +1,47 @@
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: MachineDeployment
+metadata:
+  annotations:
+    capacity.cluster-autoscaler.kubernetes.io/cpu: "8"
+    capacity.cluster-autoscaler.kubernetes.io/ephemeral-disk: 94Gi
+    capacity.cluster-autoscaler.kubernetes.io/labels: node-role.kubernetes.io/gpu=,node.deckhouse.io/gpu=,node.deckhouse.io/group=gpu,node.deckhouse.io/type=CloudEphemeral,team=ml,tier=b
+    capacity.cluster-autoscaler.kubernetes.io/memory: 32Gi
+    capacity.cluster-autoscaler.kubernetes.io/taints: accelerator:NoExecute,dedicated=gpu:NoSchedule
+    cluster.x-k8s.io/cluster-api-autoscaler-node-group-max-size: "5"
+    cluster.x-k8s.io/cluster-api-autoscaler-node-group-min-size: "1"
+  labels:
+    heritage: deckhouse
+    module: node-manager
+    node-group: gpu
+  name: dev-gpu-e4df8f92
+  namespace: d8-cloud-instance-manager
+spec:
+  clusterName: dev
+  replicas: 1
+  rollout:
+    strategy:
+      rollingUpdate:
+        maxSurge: 1
+        maxUnavailable: 0
+      type: RollingUpdate
+  template:
+    metadata:
+      annotations:
+        machine.cluster.x-k8s.io/exclude-node-draining: ""
+        pre-drain.delete.hook.machine.cluster.x-k8s.io/node-manager: node-controller
+      labels:
+        heritage: deckhouse
+        module: node-manager
+        node-group: gpu
+    spec:
+      bootstrap:
+        dataSecretName: gpu-e4df8f92
+      clusterName: dev
+      deletion:
+        nodeDeletionTimeoutSeconds: 600
+        nodeDrainTimeoutSeconds: 600
+        nodeVolumeDetachTimeoutSeconds: 600
+      infrastructureRef:
+        apiGroup: infrastructure.cluster.x-k8s.io
+        kind: D8TestMachineTemplate
+        name: gpu-e4df8f92-0a1b2c3d

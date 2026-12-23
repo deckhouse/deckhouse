@@ -392,6 +392,37 @@ func TestCalcErrorCondition_MachineGeneralError(t *testing.T) {
 	}
 }
 
+// A warning is in the message of the Error condition and leaves it False; next to an error it is
+// appended, and the condition is True for the error.
+func TestCalcErrorCondition_Warnings(t *testing.T) {
+	t.Setenv("TEST_CONDITIONS_CALC_NOW_TIME", nowTime)
+	warning := Warning{Reason: ReasonCapacityMissing, Message: "no template node"}
+
+	tests := []struct {
+		name       string
+		errors     []string
+		wantStatus ConditionStatus
+		wantMsg    string
+	}{
+		{name: "a warning alone", wantStatus: ConditionFalse, wantMsg: "CapacityMissing: no template node"},
+		{name: "a warning and an error", errors: []string{"quota exceeded"}, wantStatus: ConditionTrue, wantMsg: "quota exceeded|CapacityMissing: no template node"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ng := NodeGroup{Type: NodeTypeCloudEphemeral, Desired: 1, Instances: 1, Warnings: []Warning{warning}}
+			got := CalculateNodeGroupConditions(ng, []*Node{{Ready: true}}, nil, tt.errors, 1)
+
+			for _, c := range got {
+				if c.Type == NodeGroupConditionTypeError {
+					if c.Status != tt.wantStatus || c.Message != tt.wantMsg {
+						t.Fatalf("error condition = {%s, %q}, want {%s, %q}", c.Status, c.Message, tt.wantStatus, tt.wantMsg)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestNodeGroupConditionDeepCopy(t *testing.T) {
 	var nilCond *NodeGroupCondition
 	if nilCond.DeepCopy() != nil {
