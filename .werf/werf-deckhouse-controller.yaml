@@ -107,7 +107,7 @@ shell:
   - setcap "cap_sys_chroot=ep cap_sys_admin=ep cap_mknod=ep" /out/caps-deckhouse-controller
 ---
 image: deckhouse-controller-fuzz
-from: registry.flant.com/deckhouse/ssdlc/ci-images/fuzz-go:34fdc16d905326c2fd7097363059baa398c9a1c0
+from: registry.flant.com/deckhouse/ssdlc/ci-images/fuzz-go:v33
 fromLatest: true
 final: false
 import:
