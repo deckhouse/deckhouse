@@ -16,6 +16,7 @@ package nelm
 
 import (
 	"context"
+	"fmt"
 	"slices"
 
 	"github.com/werf/nelm/v2/pkg/resource/spec"
@@ -33,11 +34,8 @@ type autoscaling struct {
 	pins []resourcesize.Target
 }
 
-// renderWithFallbacks renders the chart with opts, and once more with the fallback patches when a
-// range of the package's resource requests has no autoscaler in the first render: only the render
-// tells which autoscalers the chart has. It returns the manifests, the patches they were rendered
-// with, which the install must reuse to apply the same manifests, and how the requests meet the
-// autoscalers.
+// renderWithFallbacks uses the first render to find missing autoscalers and
+// managed disks that would shrink. The install reuses the final render patches.
 func (s *Service) renderWithFallbacks(ctx context.Context, namespace string, pkg Package, opts nelm.InstallOptions) (string, []spec.Patch, autoscaling, error) {
 	rendered, err := s.client.Render(ctx, namespace, pkg.GetName(), opts)
 	if err != nil {
@@ -49,15 +47,30 @@ func (s *Service) renderWithFallbacks(ctx context.Context, namespace string, pkg
 		return "", nil, autoscaling{}, err
 	}
 
-	if len(fallbackPatches) == 0 {
+	diskPatches, err := s.serviceDiskPatches(ctx, namespace, pkg, rendered)
+	if err != nil {
+		return "", nil, autoscaling{}, err
+	}
+	if len(fallbackPatches) == 0 && len(diskPatches) == 0 {
 		return rendered, opts.RenderPatches, report, nil
 	}
 
 	opts.RenderPatches = append(slices.Clone(opts.RenderPatches), fallbackPatches...)
+	opts.RenderPatches = append(opts.RenderPatches, diskPatches...)
 
 	rendered, err = s.client.Render(ctx, namespace, pkg.GetName(), opts)
 	if err != nil {
 		return "", nil, autoscaling{}, err
+	}
+
+	// A chart may render different targets on the second pass. Fail before
+	// installing if the final render still requires a disk correction.
+	remaining, err := s.serviceDiskPatches(ctx, namespace, pkg, rendered)
+	if err != nil {
+		return "", nil, autoscaling{}, err
+	}
+	if len(remaining) != 0 {
+		return "", nil, autoscaling{}, fmt.Errorf("managed service disk size changed during render")
 	}
 
 	return rendered, opts.RenderPatches, report, nil

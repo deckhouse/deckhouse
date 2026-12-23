@@ -608,7 +608,7 @@ func BootOf(ctx context.Context, cli client.Reader, app *v1alpha1.Application) (
 	return boot, nil
 }
 
-// toResourceRequests projects the CR's per-workload overrides onto the runtime
+// toResourceRequests projects the CR's workload and service overrides onto the runtime
 // shape. Quantities are carried as canonical strings: the CR schema has already
 // validated them, and the overlay writes them straight into rendered manifests.
 //
@@ -652,24 +652,50 @@ func toResourceRequests(requests []v1alpha1.ApplicationResourceRequest) []resour
 		out = append(out, resourcesize.Request{
 			Kind:                 request.Kind,
 			Name:                 request.Name,
-			Replicas:             copyReplicas(request.Replicas),
-			MinReplicas:          copyReplicas(request.MinReplicas),
-			MaxReplicas:          copyReplicas(request.MaxReplicas),
+			Replicas:             copyInt32(request.Replicas),
+			MinReplicas:          copyInt32(request.MinReplicas),
+			MaxReplicas:          copyInt32(request.MaxReplicas),
 			Containers:           containers,
 			VolumeClaimTemplates: claimTemplates,
+			Service:              toServiceResources(request),
 		})
 	}
 
 	return out
 }
 
-// copyReplicas copies a replica count, so the result does not alias the CR.
-func copyReplicas(replicas *int32) *int32 {
-	if replicas == nil {
+func toServiceResources(request v1alpha1.ApplicationResourceRequest) *resourcesize.ServiceResources {
+	fields := request.ApplicationServiceResources
+	if request.Spec != nil && request.Spec.Instance != nil {
+		fields = *request.Spec.Instance
+	}
+	if fields == (v1alpha1.ApplicationServiceResources{}) {
 		return nil
 	}
 
-	value := *replicas
+	result := &resourcesize.ServiceResources{}
+	if cpu := fields.CPU; cpu != nil {
+		result.Cores = copyInt32(cpu.Cores)
+		if cpu.CoreFraction != nil {
+			result.CoreFraction = *cpu.CoreFraction
+		}
+	}
+	if fields.Memory != nil {
+		result.Memory = fields.Memory.Size.String()
+	}
+	if fields.PersistentVolumeClaim != nil {
+		result.Storage = fields.PersistentVolumeClaim.Size.String()
+	}
+	return result
+}
+
+// copyInt32 copies a value, so the result does not alias the CR.
+func copyInt32(n *int32) *int32 {
+	if n == nil {
+		return nil
+	}
+
+	value := *n
 
 	return &value
 }

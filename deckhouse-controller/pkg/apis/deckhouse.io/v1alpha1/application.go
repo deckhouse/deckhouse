@@ -135,11 +135,11 @@ type ApplicationSpec struct {
 	// +crd-enricher:deckhouse:documentation:examples=NoResourceReconciliation
 	Maintenance string `json:"maintenance,omitempty"`
 
-	// Resource settings, replica counts, and disk sizes for workloads deployed by the application.
+	// Resource settings for workloads and managed services deployed by the application.
 	//
 	// Specified values override the settings provided by the application package. Workloads, containers, and disks not listed in this parameter retain their settings from the package.
 	//
-	// Each workload is identified by a combination of kind (`kind`) and name (`name`). Only one entry is allowed for each combination.
+	// Each workload or service is identified by a combination of kind (`kind`) and name (`name`). Only one entry is allowed for each combination.
 	// +listType=map
 	// +listMapKey=kind
 	// +listMapKey=name
@@ -199,16 +199,19 @@ type ApplicationUpdateWindow struct {
 	Days []string `json:"days,omitempty"`
 }
 
-// Resource settings, replica count, and disk sizes for a single application workload.
+// Resource settings for one workload or managed service.
+// For managed services, specify per-instance resources either directly or under `spec.instance`.
+// The release must contain exactly one matching service in the managed-services.deckhouse.io group in the application namespace.
+// Container, replica and volume claim template settings apply only to workloads.
 // +kubebuilder:validation:XValidation:rule="has(self.replicas) ? self.kind in ['Deployment','StatefulSet','ReplicaSet'] : true",message="replicas can only be set for Deployment, StatefulSet and ReplicaSet"
 // +kubebuilder:validation:XValidation:rule="has(self.volumeClaimTemplates) ? self.kind == 'StatefulSet' : true",message="volumeClaimTemplates can only be set for StatefulSet"
 type ApplicationResourceRequest struct {
-	// Kind of workload for which resource settings are specified.
-	// +kubebuilder:validation:Enum=Deployment;StatefulSet;DaemonSet;ReplicaSet;Pod;Job;CronJob
+	// Workload or managed service kind.
+	// +kubebuilder:validation:Enum=Deployment;StatefulSet;DaemonSet;ReplicaSet;Pod;Job;CronJob;Cassandra;Clickhouse;HiveMetastore;Kafka;Memcached;Opensearch;Postgres;Rabbit;Starrocks;Trino;Valkey
 	// +crd-enricher:deckhouse:documentation:examples=Deployment
 	Kind string `json:"kind"`
 
-	// Workload name as specified in the application package.
+	// Exact object name in the rendered application package.
 	// +kubebuilder:validation:MinLength=1
 	// +crd-enricher:deckhouse:documentation:examples=controller
 	Name string `json:"name"`
@@ -260,6 +263,48 @@ type ApplicationResourceRequest struct {
 	// +listMapKey=name
 	// +optional
 	VolumeClaimTemplates []ApplicationVolumeClaimTemplateResourceRequest `json:"volumeClaimTemplates,omitempty"`
+
+	ApplicationServiceResources `json:",inline"`
+
+	// Alternative to specifying CPU, memory and disk settings directly in this entry.
+	// +optional
+	Spec *ApplicationServiceSpec `json:"spec,omitempty"`
+}
+
+type ApplicationServiceSpec struct {
+	// Resources for each instance of the managed service.
+	Instance *ApplicationServiceResources `json:"instance"`
+}
+
+type ApplicationServiceResources struct {
+	// CPU settings per instance. Specify cores, coreFraction or both.
+	// +optional
+	CPU *ApplicationServiceCPU `json:"cpu,omitempty"`
+
+	// Memory per instance. Changing CPU or memory can restart service pods.
+	// +optional
+	Memory *ApplicationServiceSize `json:"memory,omitempty"`
+
+	// Disk per instance. The package must define the disk. Removing the override does not shrink it.
+	// +optional
+	PersistentVolumeClaim *ApplicationServiceSize `json:"persistentVolumeClaim,omitempty"`
+}
+
+type ApplicationServiceCPU struct {
+	// Number of CPU cores per instance.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	Cores *int32 `json:"cores,omitempty"`
+
+	// CPU fraction as an integer percentage, for example "50%".
+	// +kubebuilder:validation:Pattern="^(0|[1-9][0-9]?|100)%$"
+	// +optional
+	CoreFraction *string `json:"coreFraction,omitempty"`
+}
+
+type ApplicationServiceSize struct {
+	// Positive Kubernetes quantity, for example 8Gi.
+	Size resource.Quantity `json:"size"`
 }
 
 // Disk size for a single volume claim template of a StatefulSet.

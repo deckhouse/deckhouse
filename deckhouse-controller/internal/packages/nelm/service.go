@@ -36,7 +36,6 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
-	"k8s.io/client-go/kubernetes"
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/metrics"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/nelm"
@@ -127,9 +126,8 @@ type Service struct {
 	client         *nelm.Client // nelm client for Helm operations
 	monitorManager *drift.Manager
 
-	// kube grows the disks of a release and recreates its StatefulSets before nelm applies it
-	// (volumes.go).
-	kube kubernetes.Interface
+	// kube reads current managed service sizes and expands StatefulSet claims.
+	kube *klient.Client
 
 	timeout time.Duration // bounds one release apply
 
@@ -239,7 +237,7 @@ func (s *Service) Render(ctx context.Context, namespace string, pkg Package) (st
 	}
 	defer os.Remove(valuesPath)
 
-	patches, err := renderPatches(pkg)
+	patches, err := renderPatches(namespace, pkg)
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
 		return "", err
@@ -407,7 +405,7 @@ func (s *Service) Upgrade(ctx context.Context, namespace string, pkg Package, ap
 	// The checksum, the absent-resources monitor and the install all have to see
 	// the same manifests, so the same patches go to the render and the install,
 	// the fallbacks of the ranges no autoscaler applies included.
-	patches, err := renderPatches(pkg)
+	patches, err := renderPatches(namespace, pkg)
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
 		return newReasonError(reasonRenderFailed, err)

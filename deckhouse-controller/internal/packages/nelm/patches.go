@@ -41,8 +41,8 @@ else . end`,
 
 // renderPatches returns the nelm render patches of the package: its resource
 // requests and, for an application, the credentials patch.
-func renderPatches(pkg Package) ([]spec.Patch, error) {
-	patches, err := resourcesize.Patches(resourceRequests(pkg))
+func renderPatches(namespace string, pkg Package) ([]spec.Patch, error) {
+	patches, err := resourcesize.Patches(namespace, resourceRequests(pkg))
 	if err != nil {
 		return nil, fmt.Errorf("build resource request patches: %w", err)
 	}

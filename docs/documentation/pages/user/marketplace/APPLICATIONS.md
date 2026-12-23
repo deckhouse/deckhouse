@@ -305,6 +305,48 @@ If no autoscaler of the application applies a range, for example, because the pa
 
 If the package doesn't allow changing the number of replicas of a workload, Deckhouse Platform doesn't apply the change: the Application conditions get the `ScalingForbidden` reason, and the message names the workload. To fix it, change or remove the replicas or the range of the workload in `spec.resourceRequests`.
 
+## Configuring managed service resources
+
+With `DECKHOUSE_ENABLE_RESOURCE_REQUESTS=true` (enabled by default), use `spec.resourceRequests` to set resources per managed service instance.
+
+| Supported `kind` values | Per-instance settings |
+|---|---|
+| `Cassandra`, `Clickhouse`, `Kafka`, `Opensearch`, `Postgres`, `Rabbit`, `Starrocks`, `Valkey` | CPU, memory, and disk size if the package defines a disk |
+| `HiveMetastore`, `Memcached`, `Trino` | CPU and memory |
+
+Use the exact `kind` and `metadata.name` from the package manifest. The release must contain exactly one matching object in the `managed-services.deckhouse.io` group in the application namespace.
+If a package renames or disables the service, update or remove the entry in the same change to prevent the release from failing.
+
+This example sets all four parameters for the primary database and changes only memory for `reports`.
+If you set `coreFraction`, specify it as a string from `"0%"` to `"100%"`. For Postgres and Memcached resources using API version `managed-services.deckhouse.io/v1alpha1`, Deckhouse Platform converts the percentage to an integer.
+
+```yaml
+spec:
+  resourceRequests:
+    - kind: Postgres
+      name: d8a-shop-primary
+      cpu:
+        cores: 4
+        coreFraction: "50%"
+      memory:
+        size: 8Gi
+      persistentVolumeClaim:
+        size: 100Gi
+    - kind: Postgres
+      name: d8a-shop-reports
+      spec:
+        instance:
+          memory:
+            size: 16Gi
+```
+
+The package supplies omitted values. To reset a value, remove the field and any empty blocks. Remove the entry when you reset the last field.
+To override the disk size, the package must define a disk. With the flag enabled, Deckhouse retains the size in the current service object if an update or reset would shrink the disk.
+Disk expansion is irreversible. Changing CPU or memory can restart service pods.
+
+The service class determines valid combinations of settings. The service webhook can reject the release update.
+After applying the release, check the service's `status.conditions` and `status.lastValidConfiguration`. With `ConfigurationValid=False`, the operator may still be using the previous settings.
+
 ## Updating an application
 
 You can change the application version manually or configure automatic updates. In both cases, transitions between versions are limited by the [version compatibility rules](#version-compatibility-rules) of the package.

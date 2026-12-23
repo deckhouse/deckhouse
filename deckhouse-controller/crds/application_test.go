@@ -25,6 +25,8 @@ import (
 	crdvalidation "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/validation"
 	structuralschema "k8s.io/apiextensions-apiserver/pkg/apiserver/schema"
 	structuralcel "k8s.io/apiextensions-apiserver/pkg/apiserver/schema/cel"
+	"k8s.io/apiextensions-apiserver/pkg/apiserver/schema/listtype"
+	openapivalidation "k8s.io/apiextensions-apiserver/pkg/apiserver/validation"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	celconfig "k8s.io/apiserver/pkg/apis/cel"
 )
@@ -142,4 +144,32 @@ func TestApplicationResourceRequestsRules(t *testing.T) {
 			assert.Contains(t, errs.ToAggregate().Error(), tt.wantErr)
 		})
 	}
+}
+
+func TestServiceRequestSchema(t *testing.T) {
+	crd := applicationCRD(t)
+	item := crd.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties["spec"].Properties["resourceRequests"].Items.Schema
+	internal := &apiextensionsinternal.JSONSchemaProps{}
+	require.NoError(t, apiextensionsv1.Convert_v1_JSONSchemaProps_To_apiextensions_JSONSchemaProps(item, internal, nil))
+	validator, _, err := openapivalidation.NewSchemaValidator(internal)
+	require.NoError(t, err)
+	for _, kind := range []string{"Cassandra", "Clickhouse", "HiveMetastore", "Kafka", "Memcached", "Opensearch", "Postgres", "Rabbit", "Starrocks", "Trino", "Valkey"} {
+		entry := map[string]any{"kind": kind, "name": "db", "cpu": map[string]any{"cores": int64(1)}}
+		require.Empty(t, openapivalidation.ValidateCustomResource(field.NewPath("request"), entry, validator), kind)
+	}
+
+	request := map[string]any{"kind": "Postgres", "name": "db"}
+	for _, tt := range []struct {
+		cores    int64
+		fraction any
+		valid    bool
+	}{
+		{1, "0%", true}, {4, "100%", true}, {0, "50%", false}, {1, 50, false}, {1, "101%", false}, {1, "0.5%", false},
+	} {
+		request["cpu"] = map[string]any{"cores": tt.cores, "coreFraction": tt.fraction}
+		errs := openapivalidation.ValidateCustomResource(field.NewPath("request"), request, validator)
+		require.Equal(t, tt.valid, len(errs) == 0, "%v: %v", tt, errs)
+	}
+	obj := map[string]any{"spec": map[string]any{"resourceRequests": []any{request, request}}}
+	require.NotEmpty(t, listtype.ValidateListSetsAndMaps(field.NewPath("application"), applicationSchema(t), obj))
 }

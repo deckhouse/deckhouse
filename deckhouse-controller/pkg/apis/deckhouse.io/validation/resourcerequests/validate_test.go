@@ -17,6 +17,7 @@ limitations under the License.
 package resourcerequests
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -193,4 +194,38 @@ func TestValidateReportsEveryProblem(t *testing.T) {
 		"DaemonSet 'd8a-shop-agent': set both minReplicas and maxReplicas: a range needs both bounds, but only minReplicas is set",
 		"Deployment 'd8a-shop-backend', container 'backend': set both min and max: a range needs both bounds, but only max is set",
 	}, problems)
+}
+
+func TestServiceRequests(t *testing.T) {
+	for _, tt := range []struct {
+		kind, fields, problem string
+	}{
+		{"Postgres", `"cpu":{"coreFraction":"0%"}`, ""},
+		{"Memcached", `"cpu":{"coreFraction":"50%"}`, ""},
+		{"HiveMetastore", `"spec":{"instance":{"memory":{"size":"8Gi"}}}`, ""},
+		{"Clickhouse", `"replicas":2,"cpu":{"cores":2}`, "replicas"},
+		{"Valkey", `"spec":{"instance":{"memory":{"size":"8Gi"}}}`, ""},
+		{"Kafka", `"persistentVolumeClaim":{"size":"1Gi"}`, ""},
+		{"Kafka", `"cpu":{}`, "cpu must set"},
+		{"Postgres", `"spec":{"instance":{}}`, "spec.instance.cpu"},
+		{"Postgres", `"cpu":{"cores":2},"spec":{"instance":{"memory":{"size":"2Gi"}}}`, "cannot be combined"},
+		{"Valkey", `"cpu":{"cores":2},"containers":[]`, "containers"},
+		{"Kafka", `"memory":{"size":"2Gi"},"minReplicas":1`, "minReplicas"},
+		{"Postgres", `"spec":{"instance":{"memory":{"size":"0"}}}`, "spec.instance.memory.size must be positive"},
+		{"Valkey", `"persistentVolumeClaim":{"size":"-1Gi"}`, "persistentVolumeClaim.size must be positive"},
+		{"Deployment", `"memory":{"size":"2Gi"}`, "only to managed services"},
+		{"Pod", `"spec":{"instance":{"cpu":{"cores":2}}}`, "only to managed services"},
+	} {
+		var request v1alpha1.ApplicationResourceRequest
+		require.NoError(t, json.Unmarshal([]byte(`{`+tt.fields+`}`), &request))
+		request.Kind, request.Name = tt.kind, "reports"
+		problems := Validate([]v1alpha1.ApplicationResourceRequest{request})
+		if tt.problem == "" {
+			require.Empty(t, problems)
+			continue
+		}
+		require.Len(t, problems, 1)
+		require.Contains(t, problems[0], tt.kind+" 'reports': ")
+		require.Contains(t, problems[0], tt.problem)
+	}
 }

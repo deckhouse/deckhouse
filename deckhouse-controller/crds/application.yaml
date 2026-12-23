@@ -109,14 +109,17 @@ spec:
                 - v1.0.0
               resourceRequests:
                 description: |-
-                  Resource settings, replica counts, and disk sizes for workloads deployed by the application.
+                  Resource settings for workloads and managed services deployed by the application.
 
                   Specified values override the settings provided by the application package. Workloads, containers, and disks not listed in this parameter retain their settings from the package.
 
-                  Each workload is identified by a combination of kind (`kind`) and name (`name`). Only one entry is allowed for each combination.
+                  Each workload or service is identified by a combination of kind (`kind`) and name (`name`). Only one entry is allowed for each combination.
                 items:
-                  description: Resource settings, replica count, and disk sizes for
-                    a single application workload.
+                  description: |-
+                    Resource settings for one workload or managed service.
+                    For managed services, specify per-instance resources either directly or under `spec.instance`.
+                    The release must contain exactly one matching service in the managed-services.deckhouse.io group in the application namespace.
+                    Container, replica and volume claim template settings apply only to workloads.
                   properties:
                     containers:
                       description: |-
@@ -261,9 +264,23 @@ spec:
                       x-kubernetes-list-map-keys:
                       - name
                       x-kubernetes-list-type: map
+                    cpu:
+                      description: CPU settings per instance. Specify cores, coreFraction
+                        or both.
+                      properties:
+                        coreFraction:
+                          description: CPU fraction as an integer percentage, for
+                            example "50%".
+                          pattern: ^(0|[1-9][0-9]?|100)%$
+                          type: string
+                        cores:
+                          description: Number of CPU cores per instance.
+                          format: int32
+                          minimum: 1
+                          type: integer
+                      type: object
                     kind:
-                      description: Kind of workload for which resource settings are
-                        specified.
+                      description: Workload or managed service kind.
                       enum:
                       - Deployment
                       - StatefulSet
@@ -272,6 +289,17 @@ spec:
                       - Pod
                       - Job
                       - CronJob
+                      - Cassandra
+                      - Clickhouse
+                      - HiveMetastore
+                      - Kafka
+                      - Memcached
+                      - Opensearch
+                      - Postgres
+                      - Rabbit
+                      - Starrocks
+                      - Trino
+                      - Valkey
                       type: string
                       x-doc-examples:
                       - Deployment
@@ -287,6 +315,20 @@ spec:
                       type: integer
                       x-doc-examples:
                       - 10
+                    memory:
+                      description: Memory per instance. Changing CPU or memory can
+                        restart service pods.
+                      properties:
+                        size:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          description: Positive Kubernetes quantity, for example 8Gi.
+                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                          x-kubernetes-int-or-string: true
+                      required:
+                      - size
+                      type: object
                     minReplicas:
                       description: |-
                         Minimum number of workload replicas for the HorizontalPodAutoscaler that the application deploys for the workload.
@@ -300,11 +342,25 @@ spec:
                       x-doc-examples:
                       - 2
                     name:
-                      description: Workload name as specified in the application package.
+                      description: Exact object name in the rendered application package.
                       minLength: 1
                       type: string
                       x-doc-examples:
                       - controller
+                    persistentVolumeClaim:
+                      description: Disk per instance. The package must define the
+                        disk. Removing the override does not shrink it.
+                      properties:
+                        size:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          description: Positive Kubernetes quantity, for example 8Gi.
+                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                          x-kubernetes-int-or-string: true
+                      required:
+                      - size
+                      type: object
                     replicas:
                       description: |-
                         Number of workload replicas.
@@ -317,6 +373,63 @@ spec:
                       type: integer
                       x-doc-examples:
                       - 3
+                    spec:
+                      description: Alternative to specifying CPU, memory and disk
+                        settings directly in this entry.
+                      properties:
+                        instance:
+                          description: Resources for each instance of the managed
+                            service.
+                          properties:
+                            cpu:
+                              description: CPU settings per instance. Specify cores,
+                                coreFraction or both.
+                              properties:
+                                coreFraction:
+                                  description: CPU fraction as an integer percentage,
+                                    for example "50%".
+                                  pattern: ^(0|[1-9][0-9]?|100)%$
+                                  type: string
+                                cores:
+                                  description: Number of CPU cores per instance.
+                                  format: int32
+                                  minimum: 1
+                                  type: integer
+                              type: object
+                            memory:
+                              description: Memory per instance. Changing CPU or memory
+                                can restart service pods.
+                              properties:
+                                size:
+                                  anyOf:
+                                  - type: integer
+                                  - type: string
+                                  description: Positive Kubernetes quantity, for example
+                                    8Gi.
+                                  pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                  x-kubernetes-int-or-string: true
+                              required:
+                              - size
+                              type: object
+                            persistentVolumeClaim:
+                              description: Disk per instance. The package must define
+                                the disk. Removing the override does not shrink it.
+                              properties:
+                                size:
+                                  anyOf:
+                                  - type: integer
+                                  - type: string
+                                  description: Positive Kubernetes quantity, for example
+                                    8Gi.
+                                  pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                  x-kubernetes-int-or-string: true
+                              required:
+                              - size
+                              type: object
+                          type: object
+                      required:
+                      - instance
+                      type: object
                     volumeClaimTemplates:
                       description: |-
                         Disk sizes for the StatefulSet's volume claim templates.

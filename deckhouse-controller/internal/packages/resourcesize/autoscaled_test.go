@@ -27,7 +27,7 @@ import (
 func renderWithFallbacks(t *testing.T, resources []*unstructured.Unstructured, requests []Request, autoscaled Autoscaled) ([]Target, error) {
 	t.Helper()
 
-	patches, err := Patches(requests)
+	patches, err := Patches(releaseNamespace, requests)
 	if err != nil {
 		return nil, err
 	}

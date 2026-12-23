@@ -48,7 +48,7 @@ import (
 // that does not use them encodes as before and the settings checksum built from
 // it does not change.
 type Request struct {
-	// Kind of the workload, one of the kinds in podSpecPaths.
+	// Kind of workload or managed service.
 	Kind string `json:"kind"`
 	// Name of the workload as the chart renders it.
 	Name string `json:"name"`
@@ -67,6 +67,7 @@ type Request struct {
 	// VolumeClaimTemplates to resize, addressed by name. Only meaningful for a
 	// StatefulSet.
 	VolumeClaimTemplates []VolumeClaimTemplate `json:"volumeClaimTemplates,omitempty"`
+	Service              *ServiceResources     `json:"service,omitempty"`
 }
 
 // VolumeClaimTemplate pins the storage one volume claim template of a
@@ -208,11 +209,20 @@ func ScalingError(err error) string {
 // A request whose name holds a slash is left out: no Kubernetes object can be
 // named that way, and nelm would read a name wrapped in slashes as a regexp,
 // resizing every workload of the kind it matches.
-func Patches(requests []Request) ([]spec.Patch, error) {
+func Patches(namespace string, requests []Request) ([]spec.Patch, error) {
 	patches := make([]spec.Patch, 0, len(requests))
 
 	for _, request := range requests {
 		if strings.Contains(request.Name, "/") {
+			continue
+		}
+
+		if IsService(request.Kind) {
+			patch, err := servicePatch(namespace, request)
+			if err != nil {
+				return nil, err
+			}
+			patches = append(patches, patch)
 			continue
 		}
 

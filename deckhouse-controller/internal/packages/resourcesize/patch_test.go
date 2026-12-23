@@ -34,7 +34,7 @@ const releaseNamespace = "d8-test"
 func apply(t *testing.T, resources []*unstructured.Unstructured, requests []Request) error {
 	t.Helper()
 
-	patches, err := Patches(requests)
+	patches, err := Patches(releaseNamespace, requests)
 	if err != nil {
 		return err
 	}
@@ -50,15 +50,16 @@ func applyPatches(t *testing.T, resources []*unstructured.Unstructured, patches 
 	compiled, err := spec.CompilePatches(patches)
 	require.NoError(t, err)
 
+	input := make([]*spec.ResourceSpec, 0, len(resources))
 	for _, resource := range resources {
-		meta := spec.NewResourceMetaFromUnstructured(resource, releaseNamespace, "chart/templates/workload.yaml")
-
-		patched, err := spec.ApplyPatches(t.Context(), compiled, meta, releaseNamespace, resource, spec.ApplyPatchesOptions{})
-		if err != nil {
-			return err
-		}
-
-		resource.Object = patched.Object
+		input = append(input, spec.NewResourceSpec(resource, releaseNamespace, spec.ResourceSpecOptions{FilePath: "chart/templates/workload.yaml"}))
+	}
+	patched, err := spec.BuildRenderPatchedResourceSpecs(t.Context(), releaseNamespace, input, compiled)
+	if err != nil {
+		return err
+	}
+	for i, resource := range patched {
+		resources[i].Object = resource.Unstruct.Object
 	}
 
 	return nil
@@ -905,7 +906,7 @@ func TestPatchesRoundVerticalPodAutoscalerBoundsUp(t *testing.T) {
 // A request that bypassed the CR schema with a malformed quantity fails the
 // patches rather than reaching a VerticalPodAutoscaler.
 func TestPatchesRejectMalformedVerticalPodAutoscalerRequest(t *testing.T) {
-	_, err := Patches([]Request{{
+	_, err := Patches(releaseNamespace, []Request{{
 		Kind:       "Deployment",
 		Name:       "controller",
 		Containers: []Container{{Name: "controller", Requests: map[string]string{"memory": "lots"}}},
@@ -1121,10 +1122,10 @@ func TestPatchesKeepHorizontalPodAutoscalerRangeUnderGuards(t *testing.T) {
 // The CR schema rejects a replicas range on a kind without replicas and next to
 // replicas; the patches refuse them too.
 func TestPatchesRejectInvalidReplicasRanges(t *testing.T) {
-	_, err := Patches([]Request{{Kind: "DaemonSet", Name: "agent", MaxReplicas: int32Ptr(3)}})
+	_, err := Patches(releaseNamespace, []Request{{Kind: "DaemonSet", Name: "agent", MaxReplicas: int32Ptr(3)}})
 	require.ErrorContains(t, err, "kind does not have replicas")
 
-	_, err = Patches([]Request{{Kind: "Deployment", Name: "controller", Replicas: int32Ptr(3), MinReplicas: int32Ptr(2)}})
+	_, err = Patches(releaseNamespace, []Request{{Kind: "Deployment", Name: "controller", Replicas: int32Ptr(3), MinReplicas: int32Ptr(2)}})
 	require.ErrorContains(t, err, "replicas are set together with a replicas range")
 }
 
@@ -1212,16 +1213,110 @@ func TestPatchesRejectFixedResourcesNextToRange(t *testing.T) {
 		{Name: "controller", Min: map[string]string{"cpu": "100m"}, Requests: map[string]string{"cpu": "200m"}},
 		{Name: "controller", Max: map[string]string{"memory": "1Gi"}, Limits: map[string]string{"cpu": "1"}},
 	} {
-		_, err := Patches([]Request{{Kind: "Deployment", Name: "controller", Containers: []Container{container}}})
+		_, err := Patches(releaseNamespace, []Request{{Kind: "Deployment", Name: "controller", Containers: []Container{container}}})
 		require.ErrorContains(t, err, "container 'controller' sets cpu or memory requests or limits together with a range")
 	}
 }
 
 func TestPatchesRejectMalformedVerticalPodAutoscalerRange(t *testing.T) {
-	_, err := Patches([]Request{{
+	_, err := Patches(releaseNamespace, []Request{{
 		Kind:       "Deployment",
 		Name:       "controller",
 		Containers: []Container{{Name: "controller", Max: map[string]string{"cpu": "lots"}}},
 	}})
 	require.ErrorContains(t, err, "container 'controller' cpu max")
+}
+
+func TestManagedServicePatches(t *testing.T) {
+	const manifest = `apiVersion: %s/%s
+kind: %s
+metadata: {name: db}
+spec:
+  instance:
+    cpu: {cores: 2, coreFraction: 100}
+    memory: {size: 4Gi}
+    persistentVolumeClaim: {size: 20Gi, storageClassName: fast}
+`
+	for _, tt := range []struct {
+		kind, version string
+		fraction      any
+	}{
+		{"Cassandra", "v1alpha1", "50%"},
+		{"Clickhouse", "v1alpha1", "50%"},
+		{"Opensearch", "v1alpha1", "50%"},
+		{"Rabbit", "v1alpha1", "50%"},
+		{"Starrocks", "v1alpha1", "50%"},
+		{"Postgres", "v1alpha1", int64(50)},
+		{"Postgres", "v1alpha2", "50%"},
+		{"Valkey", "v1alpha1", "50%"},
+		{"Kafka", "v1alpha1", "50%"},
+	} {
+		t.Run(tt.kind+tt.version, func(t *testing.T) {
+			db := parse(t, fmt.Sprintf(manifest, ServiceGroup, tt.version, tt.kind))
+			reports := db.DeepCopy()
+			reports.SetName("reports")
+			foreign := db.DeepCopy()
+			foreign.SetNamespace("other")
+			unrelated := db.DeepCopy()
+			unrelated.SetAPIVersion("other.io/v1")
+			other := foreign.DeepCopy()
+			otherGroup := unrelated.DeepCopy()
+			requests := []Request{
+				{Kind: tt.kind, Name: "db", Service: &ServiceResources{Cores: int32Ptr(4), CoreFraction: "50%", Memory: "8Gi", Storage: "100Gi"}},
+				{Kind: tt.kind, Name: "reports", Service: &ServiceResources{Memory: "16Gi"}},
+			}
+			require.NoError(t, apply(t, []*unstructured.Unstructured{db, reports, foreign, unrelated}, requests))
+			require.Equal(t, other, foreign)
+			require.Equal(t, otherGroup, unrelated)
+			instance, _, err := unstructured.NestedMap(db.Object, "spec", "instance")
+			require.NoError(t, err)
+			require.Equal(t, map[string]any{
+				"cpu":                   map[string]any{"cores": int64(4), "coreFraction": tt.fraction},
+				"memory":                map[string]any{"size": "8Gi"},
+				"persistentVolumeClaim": map[string]any{"size": "100Gi", "storageClassName": "fast"},
+			}, instance)
+			expected := parse(t, fmt.Sprintf(manifest, ServiceGroup, tt.version, tt.kind))
+			expected.SetName("reports")
+			require.NoError(t, unstructured.SetNestedField(expected.Object, "16Gi", "spec", "instance", "memory", "size"))
+			require.Equal(t, expected, reports)
+
+			unstructured.RemoveNestedField(db.Object, "spec", "instance", "persistentVolumeClaim")
+			require.ErrorContains(t, apply(t, []*unstructured.Unstructured{db}, requests), "persistentVolumeClaim")
+		})
+	}
+}
+
+func TestDisklessManagedServicePatches(t *testing.T) {
+	const manifest = `apiVersion: managed-services.deckhouse.io/%s
+kind: %s
+metadata: {name: cache}
+spec:
+  instance:
+    cpu: {cores: 2}
+    memory: {size: 4Gi}
+`
+	for _, tt := range []struct {
+		kind, version string
+		fraction      any
+	}{
+		{"HiveMetastore", "v1alpha1", "50%"},
+		{"Memcached", "v1alpha1", int64(50)},
+		{"Memcached", "v1alpha2", "50%"},
+		{"Trino", "v1alpha1", "50%"},
+	} {
+		t.Run(tt.kind+tt.version, func(t *testing.T) {
+			obj := parse(t, fmt.Sprintf(manifest, tt.version, tt.kind))
+			request := Request{Kind: tt.kind, Name: "cache", Service: &ServiceResources{CoreFraction: "50%", Memory: "8Gi"}}
+			require.NoError(t, apply(t, []*unstructured.Unstructured{obj}, []Request{request}))
+			instance, _, err := unstructured.NestedMap(obj.Object, "spec", "instance")
+			require.NoError(t, err)
+			require.Equal(t, map[string]any{
+				"cpu":    map[string]any{"cores": int64(2), "coreFraction": tt.fraction},
+				"memory": map[string]any{"size": "8Gi"},
+			}, instance)
+
+			request.Service.Storage = "100Gi"
+			require.ErrorContains(t, apply(t, []*unstructured.Unstructured{obj}, []Request{request}), "persistentVolumeClaim")
+		})
+	}
 }

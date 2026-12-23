@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package resourcerequests validates the autoscaling ranges in spec.resourceRequests of an
+// Package resourcerequests validates the managed services and autoscaling ranges in spec.resourceRequests of an
 // Application. The rules relate several fields, and the webhook checks them rather than the
 // CRD schema so that each error names the workload and says how to fix it.
 package resourcerequests
@@ -27,6 +27,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/resourcesize"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
 )
 
@@ -43,6 +44,17 @@ func Validate(requests []v1alpha1.ApplicationResourceRequest) []string {
 
 	for _, request := range requests {
 		workload := fmt.Sprintf("%s '%s'", request.Kind, request.Name)
+
+		if resourcesize.IsService(request.Kind) {
+			for _, problem := range serviceProblems(request) {
+				problems = append(problems, workload+": "+problem)
+			}
+			continue
+		}
+
+		if request.Spec != nil || request.ApplicationServiceResources != (v1alpha1.ApplicationServiceResources{}) {
+			problems = append(problems, workload+": cpu, memory, persistentVolumeClaim and spec apply only to managed services")
+		}
 
 		for _, problem := range replicasProblems(request) {
 			problems = append(problems, workload+": "+problem)
@@ -167,4 +179,37 @@ func setBound(isLower bool, lower, upper string) string {
 	}
 
 	return upper
+}
+
+func serviceProblems(request v1alpha1.ApplicationResourceRequest) []string {
+	var problems []string
+	if request.Containers != nil || request.Replicas != nil || request.MinReplicas != nil || request.MaxReplicas != nil || request.VolumeClaimTemplates != nil {
+		problems = append(problems, "containers, replicas, minReplicas, maxReplicas and volumeClaimTemplates cannot be set for managed services")
+	}
+
+	fields := request.ApplicationServiceResources
+	prefix := ""
+	if request.Spec != nil {
+		if fields != (v1alpha1.ApplicationServiceResources{}) {
+			return append(problems, "spec.instance cannot be combined with top-level cpu, memory or persistentVolumeClaim")
+		}
+		if request.Spec.Instance == nil {
+			return append(problems, "spec.instance is required")
+		}
+		fields = *request.Spec.Instance
+		prefix = "spec.instance."
+	}
+	if fields == (v1alpha1.ApplicationServiceResources{}) {
+		return append(problems, prefix+"cpu, memory or persistentVolumeClaim must be set")
+	}
+	if cpu := fields.CPU; cpu != nil && cpu.Cores == nil && cpu.CoreFraction == nil {
+		problems = append(problems, prefix+"cpu must set cores or coreFraction")
+	}
+	if fields.Memory != nil && fields.Memory.Size.Sign() <= 0 {
+		problems = append(problems, prefix+"memory.size must be positive")
+	}
+	if fields.PersistentVolumeClaim != nil && fields.PersistentVolumeClaim.Size.Sign() <= 0 {
+		problems = append(problems, prefix+"persistentVolumeClaim.size must be positive")
+	}
+	return problems
 }

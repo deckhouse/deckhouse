@@ -89,6 +89,10 @@ func Pins(requests []Request, autoscaled Autoscaled) []Target {
 	var pins []Target
 
 	for _, request := range requests {
+		if IsService(request.Kind) {
+			continue
+		}
+
 		if request.Replicas != nil && *request.Replicas > 0 && autoscaled.scales(request.Kind, request.Name) {
 			pins = append(pins, Target{Kind: request.Kind, Name: request.Name, Resource: "replicas"})
 		}
@@ -125,6 +129,10 @@ func FallbackPatches(requests []Request, autoscaled Autoscaled) ([]Target, []spe
 	)
 
 	for _, request := range requests {
+		if IsService(request.Kind) {
+			continue
+		}
+
 		// Like Patches, as nelm would read such a name as a regexp.
 		if strings.Contains(request.Name, "/") {
 			continue
