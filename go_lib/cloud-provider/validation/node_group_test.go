@@ -17,6 +17,8 @@ package validation
 import (
 	"testing"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	cpapi "github.com/deckhouse/deckhouse/go_lib/cloud-provider/api"
 	cpvalapi "github.com/deckhouse/deckhouse/go_lib/cloud-provider/validation/api"
 	testprovider "github.com/deckhouse/deckhouse/go_lib/cloud-provider/validation/internal/testprovider"
@@ -30,7 +32,7 @@ func masterNodeGroupState(nodeGroups []cpapi.NodeGroup) *testState {
 
 func validMasterNodeGroup() cpapi.NodeGroup {
 	return cpapi.NodeGroup{
-		ObjectMeta: cpapi.ObjectMeta{Name: "master"},
+		ObjectMeta: metav1.ObjectMeta{Name: "master"},
 		Spec: cpapi.NodeGroupSpec{
 			NodeType: cpapi.NodeTypeCloudPermanent,
 			CloudInstances: &cpapi.CloudInstances{
@@ -140,7 +142,7 @@ func TestValidateNodeGroupsClassReferenceSkipsNilCloudInstancesOnWorker(t *testi
 	state := masterNodeGroupState([]cpapi.NodeGroup{
 		validMasterNodeGroup(),
 		{
-			ObjectMeta: cpapi.ObjectMeta{Name: "worker"},
+			ObjectMeta: metav1.ObjectMeta{Name: "worker"},
 			Spec:       cpapi.NodeGroupSpec{NodeType: cpapi.NodeTypeCloudPermanent},
 		},
 	})
@@ -158,7 +160,7 @@ func TestValidateNodeGroupsClassReferenceSkipsNonCloudPermanentNodeGroups(t *tes
 	state := masterNodeGroupState([]cpapi.NodeGroup{
 		validMasterNodeGroup(),
 		{
-			ObjectMeta: cpapi.ObjectMeta{Name: "static-worker"},
+			ObjectMeta: metav1.ObjectMeta{Name: "static-worker"},
 			Spec:       cpapi.NodeGroupSpec{}, // NodeType not set (not CloudPermanent)
 		},
 	})
@@ -212,7 +214,7 @@ func TestValidateNodeGroupsClassReferenceIteratesAllNodeGroups(t *testing.T) {
 	state := masterNodeGroupState([]cpapi.NodeGroup{
 		validMasterNodeGroup(),
 		{
-			ObjectMeta: cpapi.ObjectMeta{Name: "worker"},
+			ObjectMeta: metav1.ObjectMeta{Name: "worker"},
 			Spec: cpapi.NodeGroupSpec{
 				NodeType: cpapi.NodeTypeCloudPermanent,
 				CloudInstances: &cpapi.CloudInstances{
@@ -247,7 +249,7 @@ func TestValidateNodeGroupsClassReferenceAllowsNonCloudPermanentWithoutCloudInst
 	state := masterNodeGroupState([]cpapi.NodeGroup{
 		validMasterNodeGroup(),
 		{
-			ObjectMeta: cpapi.ObjectMeta{Name: "static-worker"},
+			ObjectMeta: metav1.ObjectMeta{Name: "static-worker"},
 			Spec:       cpapi.NodeGroupSpec{}, // NodeType not set (not CloudPermanent)
 		},
 	})

@@ -17,24 +17,31 @@ package validation
 import (
 	"testing"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
+
 	cpapi "github.com/deckhouse/deckhouse/go_lib/cloud-provider/api"
 	testprovider "github.com/deckhouse/deckhouse/go_lib/cloud-provider/validation/internal/testprovider"
-	"k8s.io/utils/ptr"
 )
 
 func moduleConfigState(moduleConfig *cpapi.ModuleConfig[*testprovider.Settings], pcc *testprovider.ProviderClusterConfig) *testState {
-	return &testState{
+	state := &testState{
 		ModuleName:            "cloud-provider-dvp",
-		ModuleConfig:          moduleConfig,
 		ProviderClusterConfig: pcc,
 	}
+	// A nil *ModuleConfig in the interface field would not compare equal to nil.
+	if moduleConfig != nil {
+		state.Module = moduleConfig
+	}
+
+	return state
 }
 
 func TestValidateModuleConfigAllowsDisabledSubsystems(t *testing.T) {
 	t.Parallel()
 
 	state := moduleConfigState(&cpapi.ModuleConfig[*testprovider.Settings]{
-		ObjectMeta: cpapi.ObjectMeta{Name: "cloud-provider-dvp"},
+		ObjectMeta: metav1.ObjectMeta{Name: "cloud-provider-dvp"},
 		Spec: cpapi.ModuleConfigSpec[*testprovider.Settings]{
 			Enabled: ptr.To(true),
 			Version: 2,
@@ -55,7 +62,7 @@ func TestValidateModuleConfigIgnoresSensitiveSettings(t *testing.T) {
 	t.Parallel()
 
 	moduleConfig := &cpapi.ModuleConfig[*testprovider.Settings]{
-		ObjectMeta: cpapi.ObjectMeta{Name: "cloud-provider-dvp"},
+		ObjectMeta: metav1.ObjectMeta{Name: "cloud-provider-dvp"},
 		Spec: cpapi.ModuleConfigSpec[*testprovider.Settings]{
 			Settings: &testprovider.Settings{
 				Provider: testprovider.Section{Parameters: map[string]string{"token": "must-not-fail"}},
@@ -90,10 +97,44 @@ func TestValidateModuleConfigRejectsWrongName(t *testing.T) {
 	t.Parallel()
 
 	result := ValidateModuleConfig(moduleConfigState(
-		&cpapi.ModuleConfig[*testprovider.Settings]{ObjectMeta: cpapi.ObjectMeta{Name: "wrong-name"}},
+		&cpapi.ModuleConfig[*testprovider.Settings]{ObjectMeta: metav1.ObjectMeta{Name: "wrong-name"}},
 		nil,
 	))
 	if !hasViolationCode(result, "invalid_module_config_name") {
 		t.Fatalf("ValidateModuleConfig() = %q", result.Error())
+	}
+}
+
+func TestValidateModuleConfigNamesTheValidatedKind(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		module   cpapi.ModuleObject[*testprovider.Settings]
+		wantPath string
+	}{
+		"module config": {
+			module:   &cpapi.ModuleConfig[*testprovider.Settings]{ObjectMeta: metav1.ObjectMeta{Name: "wrong-name"}},
+			wantPath: "ModuleConfig.metadata.name",
+		},
+		"module": {
+			module:   &cpapi.Module[*testprovider.Settings]{ObjectMeta: metav1.ObjectMeta{Name: "wrong-name"}},
+			wantPath: "Module.metadata.name",
+		},
+		"absent": {
+			module:   nil,
+			wantPath: "Module/ModuleConfig",
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			result := ValidateModuleConfig(&testState{ModuleName: "cloud-provider-dvp", Module: tc.module})
+			errs := result.Errors()
+			if len(errs) != 1 || errs[0].Path != tc.wantPath {
+				t.Fatalf("ValidateModuleConfig() errors = %#v, want one at %s", errs, tc.wantPath)
+			}
+		})
 	}
 }

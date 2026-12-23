@@ -5,11 +5,11 @@ subsystems:
 lang: ru
 ---
 
-Переход на новую модель конфигурации через ModuleConfig поддерживается только для встроенной виртуализации, Yandex Cloud и zVirt. Если кластер использует DVPClusterConfiguration, YandexClusterConfiguration или ZvirtClusterConfiguration, перенесите конфигурацию по инструкции ниже.
+Переход на новую модель конфигурации через [ModuleConfig](reference/api/cr.html#moduleconfig) поддерживается только для встроенной виртуализации (DVP), Yandex Cloud и zVirt. Если кластер использует DVPClusterConfiguration, YandexClusterConfiguration или ZvirtClusterConfiguration, перенесите конфигурацию по инструкции ниже.
 
 Deckhouse Platform переходит от единого ресурса `<PROVIDER>ClusterConfiguration` к модели, в которой конфигурация облачного провайдера разделена между четырьмя отдельными ресурсами:
 
-- [ModuleConfig](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#moduleconfig) модуля `cloud-provider-<PROVIDER>` — настройки провайдера и схемы размещения;
+- настройки провайдера и схемы размещения [в ModuleConfig](reference/api/cr.html#moduleconfig) модуля `cloud-provider-<PROVIDER>` или [в Module](reference/api/cr.html#module) [при включённом Module v2](reference/api/global.html#parameters-modulev2enabled);
 - секрет с учётными данными типа `cloud-provider.deckhouse.io/credentials` — доступ к API облака;
 - InstanceClass провайдера (например, [DVPInstanceClass](/modules/cloud-provider-dvp/cr.html#dvpinstanceclass)) — параметры виртуальных машин;
 - [NodeGroup](/modules/node-manager/cr.html#nodegroup) — описание групп узлов.
@@ -36,7 +36,14 @@ Deckhouse Platform переходит от единого ресурса `<PROVI
    d8 k -n d8-cloud-provider-dvp get secret d8-migration-resources -o jsonpath='{.data.resources\.yaml}' | base64 -d
    ```
 
-1. Убедитесь, что манифесты соответствуют ожидаемой конфигурации кластера (ModuleConfig, секрет с учётными данными, InstanceClass и NodeGroup).
+1. Убедитесь, что манифесты соответствуют ожидаемой конфигурации кластера ([ModuleConfig](reference/api/cr.html#moduleconfig) или [Module](reference/api/cr.html#module), секрет с учётными данными, InstanceClass и NodeGroup).
+
+   {% alert level="info" %}
+   В кластерах Yandex Cloud и zVirt с включённым экспериментальным контроллером [Module v2](reference/api/global.html#parameters-modulev2enabled)
+   ([`moduleV2Enabled`](reference/api/global.html#parameters-modulev2enabled)) манифесты содержат [Module](reference/api/cr.html#module) вместо [ModuleConfig](reference/api/cr.html#moduleconfig).
+   [ModuleConfig](reference/api/cr.html#moduleconfig) отражает настройки [из Module](reference/api/cr.html#module) и недоступен для изменения пользователем.
+   Применение подготовленного [Module](reference/api/cr.html#module) сохраняет текущую версию пакета модуля.
+   {% endalert %}
 
 1. Примените ресурсы:
 
@@ -54,7 +61,7 @@ Deckhouse Platform переходит от единого ресурса `<PROVI
 
 #### Как удалить устаревший секрет
 
-После миграции кластера, развёрнутого во встроенной виртуализации, в Yandex Cloud или в zVirt, настройки провайдера задаются через ModuleConfig, а устаревший секрет `d8-provider-cluster-configuration` в неймспейсе `kube-system` можно удалить вручную.
+После миграции можно вручную удалить устаревший секрет `d8-provider-cluster-configuration` в неймспейсе `kube-system`.
 
 Чтобы удалить секрет, выполните следующие шаги:
 

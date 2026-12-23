@@ -14,6 +14,10 @@
 
 package api
 
+import (
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
 // NodeType identifies the NodeGroup provisioning model.
 type NodeType string
 
@@ -36,8 +40,8 @@ const (
 // (NodeType, CloudInstances.ClassReference) plus NodeTemplate, which the PCC-to-ModuleConfig
 // migrations project from the legacy provider cluster configuration.
 type NodeGroup struct {
-	TypeMeta   `json:",inline"`
-	ObjectMeta `json:"metadata,omitempty"`
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
 
 	Spec NodeGroupSpec `json:"spec,omitempty"`
 }

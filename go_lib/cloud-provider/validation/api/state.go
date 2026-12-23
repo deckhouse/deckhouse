@@ -22,7 +22,7 @@ import (
 
 // State holds decoded provider resources used by validation rules.
 //
-// IC, S and PCC are the provider InstanceClass, ModuleConfig settings and
+// IC, S and PCC are the provider InstanceClass, Module settings and
 // providerClusterConfiguration types; they are instantiated with pointer types.
 type State[
 	IC cpapi.InstanceClassObject,
@@ -31,10 +31,10 @@ type State[
 ] struct {
 	// NamespaceName is the module namespace used for credential Secrets and migration markers.
 	NamespaceName string
-	// ModuleName is the cloud-provider ModuleConfig name.
+	// ModuleName is the cloud-provider Module name.
 	ModuleName string
-	// ModuleConfig is the decoded cloud-provider ModuleConfig resource.
-	ModuleConfig *cpapi.ModuleConfig[S]
+	// Module is the decoded cloud-provider Module resource.
+	Module cpapi.ModuleObject[S]
 	// CredentialSecrets holds managed credential Secrets from the module namespace.
 	CredentialSecrets []cpapi.CredentialSecret
 	// NodeGroups holds the NodeGroups used for cross-resource validation.

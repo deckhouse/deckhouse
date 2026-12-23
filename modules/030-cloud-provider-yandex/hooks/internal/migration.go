@@ -27,12 +27,14 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/yaml"
 
 	sdkobjectpatch "github.com/deckhouse/module-sdk/pkg/object-patch"
 
 	deckhousev1alpha1 "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
+	deckhousev1beta1 "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1beta1"
 	clouddatav1 "github.com/deckhouse/deckhouse/go_lib/cloud-data/apis/v1"
 	cpapi "github.com/deckhouse/deckhouse/go_lib/cloud-provider/api"
 	yciccv1 "github.com/deckhouse/deckhouse/modules/030-cloud-provider-yandex/hooks/internal/api/instanceclass/v1"
@@ -131,8 +133,9 @@ func CreateMigrationResourcesSecret(
 	mc ycsettingsv1.ModuleConfigSettings,
 	discoveryData clouddatav1.YandexCloudDiscoveryData,
 	isHybrid bool,
+	useModuleV2 bool,
 ) error {
-	resources, err := buildMigrationResources(pcc, mc, isHybrid, discoveryData)
+	resources, err := buildMigrationResources(pcc, mc, isHybrid, discoveryData, useModuleV2)
 	if err != nil {
 		return fmt.Errorf("build migration resources: %w", err)
 	}
@@ -191,7 +194,64 @@ func DeleteMigrationArtifacts(input *go_hook.HookInput) {
 	input.PatchCollector.Delete("v1", "ConfigMap", Namespace, YandexMigrationConfigMapName)
 }
 
-func buildMigrationResources(pcc ycpccv1.YandexProviderClusterConfiguration, mc ycsettingsv1.ModuleConfigSettings, isHybrid bool, discoveryData clouddatav1.YandexCloudDiscoveryData) ([]any, error) {
+// buildModuleSettingsResource wraps the v2 settings into the resource the administrator applies.
+// With Module v2 it is the Module: the ModuleConfig then only mirrors the Module, and a change of
+// it by a user is rejected.
+func buildModuleSettingsResource(settings deckhousev1alpha1.MappedFields, useModuleV2 bool) (any, error) {
+	if useModuleV2 {
+		module := deckhousev1beta1.Module{
+			TypeMeta: metav1.TypeMeta{
+				APIVersion: deckhousev1beta1.SchemeGroupVersion.String(),
+				Kind:       deckhousev1beta1.ModuleKind,
+			},
+			ObjectMeta: metav1.ObjectMeta{
+				Name: ModuleName,
+			},
+			Spec: deckhousev1beta1.ModuleSpec{
+				Enabled:         ptr.To(true),
+				SettingsVersion: 2,
+				Settings:        ptr.To(settings),
+			},
+		}
+
+		obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&module)
+		if err != nil {
+			return nil, fmt.Errorf("convert Module to unstructured: %w", err)
+		}
+
+		// Applied with d8 k apply, the Module patches the one the cluster already has, so it must
+		// carry only the fields the migration sets. packageVersion is not omitempty and would be
+		// applied as "", which the schema accepts and which leaves the module without a package;
+		// the empty status is dropped along with it.
+		unstructured.RemoveNestedField(obj, "spec", "packageVersion")
+		unstructured.RemoveNestedField(obj, "status")
+
+		return obj, nil
+	}
+
+	return deckhousev1alpha1.ModuleConfig{
+		TypeMeta: metav1.TypeMeta{
+			APIVersion: deckhousev1alpha1.SchemeGroupVersion.String(),
+			Kind:       deckhousev1alpha1.ModuleConfigKind,
+		},
+		ObjectMeta: metav1.ObjectMeta{
+			Name: ModuleName,
+		},
+		Spec: deckhousev1alpha1.ModuleConfigSpec{
+			Enabled:  ptr.To(true),
+			Version:  2,
+			Settings: ptr.To(settings),
+		},
+	}, nil
+}
+
+func buildMigrationResources(
+	pcc ycpccv1.YandexProviderClusterConfiguration,
+	mc ycsettingsv1.ModuleConfigSettings,
+	isHybrid bool,
+	discoveryData clouddatav1.YandexCloudDiscoveryData,
+	useModuleV2 bool,
+) ([]any, error) {
 	resources := make([]any, 0)
 
 	// build credential secrets
@@ -211,20 +271,12 @@ func buildMigrationResources(pcc ycpccv1.YandexProviderClusterConfiguration, mc 
 		return []any{}, fmt.Errorf("unmarshal settings: %w", err)
 	}
 
-	resources = append(resources, deckhousev1alpha1.ModuleConfig{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: deckhousev1alpha1.SchemeGroupVersion.String(),
-			Kind:       "ModuleConfig",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name: ModuleName,
-		},
-		Spec: deckhousev1alpha1.ModuleConfigSpec{
-			Enabled:  ptr.To(true),
-			Version:  2,
-			Settings: ptr.To(mcSettingsV2MappedFields),
-		},
-	})
+	moduleSettingsResource, err := buildModuleSettingsResource(mcSettingsV2MappedFields, useModuleV2)
+	if err != nil {
+		return []any{}, err
+	}
+
+	resources = append(resources, moduleSettingsResource)
 
 	// build NodeGroups and YandexInstanceClasses
 	if pcc.MasterNodeGroup.Replicas > 0 && !isHybrid {

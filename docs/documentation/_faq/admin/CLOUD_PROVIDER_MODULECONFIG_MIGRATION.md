@@ -5,11 +5,11 @@ subsystems:
 lang: en
 ---
 
-Migration to the new ModuleConfig-based configuration model is supported only for built-in virtualization, Yandex Cloud, and zVirt. If the cluster uses DVPClusterConfiguration, YandexClusterConfiguration, or ZvirtClusterConfiguration, migrate its configuration using the procedure below.
+Migration to the new [ModuleConfig](reference/api/cr.html#moduleconfig)-based configuration model is supported only for built-in virtualization (DVP), Yandex Cloud, and zVirt. If the cluster uses DVPClusterConfiguration, YandexClusterConfiguration, or ZvirtClusterConfiguration, migrate its configuration using the procedure below.
 
 Deckhouse Platform is transitioning from a single `<PROVIDER>ClusterConfiguration` resource to a model where the cloud provider configuration is split across four separate resources:
 
-- [ModuleConfig](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#moduleconfig) of the `cloud-provider-<PROVIDER>` module: Provider and layout settings
+- Provider and layout settings in the [ModuleConfig](reference/api/cr.html#moduleconfig) of the `cloud-provider-<PROVIDER>` module, or in the [Module](reference/api/cr.html#module) with [Module v2](reference/api/global.html#parameters-modulev2enabled) enabled
 - Secret with credentials of the `cloud-provider.deckhouse.io/credentials` type: Access to the cloud API
 - Provider InstanceClass (for example, [DVPInstanceClass](/modules/cloud-provider-dvp/cr.html#dvpinstanceclass)): Virtual machine parameters
 - [NodeGroup](/modules/node-manager/cr.html#nodegroup): Node group configuration
@@ -36,7 +36,14 @@ The migration is safe. Applying the resources automatically prepared by Deckhous
    d8 k -n d8-cloud-provider-dvp get secret d8-migration-resources -o jsonpath='{.data.resources\.yaml}' | base64 -d
    ```
 
-1. Verify that the manifests match the expected cluster configuration (ModuleConfig, credentials Secret, InstanceClass, and NodeGroup).
+1. Verify that the manifests match the expected cluster configuration ([ModuleConfig](reference/api/cr.html#moduleconfig) or [Module](reference/api/cr.html#module), credentials Secret, InstanceClass, and NodeGroup).
+
+   {% alert level="info" %}
+   In Yandex Cloud and zVirt clusters with the experimental [Module v2](reference/api/global.html#parameters-modulev2enabled) controller enabled
+   ([`moduleV2Enabled`](reference/api/global.html#parameters-modulev2enabled)), the manifests contain a [Module](reference/api/cr.html#module) instead of a [ModuleConfig](reference/api/cr.html#moduleconfig).
+   The [ModuleConfig](reference/api/cr.html#moduleconfig) mirrors the settings in the [Module](reference/api/cr.html#module) and cannot be changed by users.
+   Applying the prepared [Module](reference/api/cr.html#module) leaves the module package version unchanged.
+   {% endalert %}
 
 1. Apply the resources:
 
@@ -54,7 +61,7 @@ The migration is safe. Applying the resources automatically prepared by Deckhous
 
 #### How to delete the legacy secret
 
-After the migration of a cluster deployed in built-in virtualization, Yandex Cloud, or zVirt, the provider settings are defined in ModuleConfig, and you can manually delete the legacy `d8-provider-cluster-configuration` Secret in the `kube-system` namespace.
+After migration, you can manually delete the legacy `d8-provider-cluster-configuration` Secret in the `kube-system` namespace.
 
 To delete the Secret, follow these steps:
 

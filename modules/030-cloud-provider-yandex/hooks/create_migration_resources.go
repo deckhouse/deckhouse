@@ -25,7 +25,6 @@ import (
 	"github.com/flant/shell-operator/pkg/kube_events_manager/types"
 	"k8s.io/utils/ptr"
 
-	deckhousev1alpha1 "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
 	cpapi "github.com/deckhouse/deckhouse/go_lib/cloud-provider/api"
 	"github.com/deckhouse/deckhouse/modules/030-cloud-provider-yandex/hooks/internal"
 	ycicv1 "github.com/deckhouse/deckhouse/modules/030-cloud-provider-yandex/hooks/internal/api/instanceclass/v1"
@@ -52,12 +51,12 @@ var _ = sdk.RegisterFunc(&go_hook.HookConfig{
 			ExecuteHookOnSynchronization: ptr.To(false),
 			FilterFunc:                   internal.FilterPCCSecret,
 		},
-		// Binding 1: ModuleConfig - read-only snapshot for State B value override.
+		// Binding 1: ModuleConfig, or Module with Module v2 - read-only snapshot for State B value override.
 		// ExecuteHookOnSynchronization=false: hook must not fire before the namespace exists (created by Helm).
 		{
 			Name:       "module_config",
-			ApiVersion: deckhousev1alpha1.SchemeGroupVersion.String(),
-			Kind:       deckhousev1alpha1.ModuleConfigKind,
+			ApiVersion: internal.ModuleSettingsGVK.GroupVersion().String(),
+			Kind:       internal.ModuleSettingsGVK.Kind,
 			NameSelector: &types.NameSelector{
 				MatchNames: []string{internal.ModuleName},
 			},
@@ -185,7 +184,7 @@ func handleMigrationResources(_ context.Context, input *go_hook.HookInput) error
 	}
 
 	isHybrid := isHybridCluster(input, "master_node_group")
-	if err := internal.CreateMigrationResourcesSecret(input, pcc, mcSettingsV1, discoveryData, isHybrid); err != nil {
+	if err := internal.CreateMigrationResourcesSecret(input, pcc, mcSettingsV1, discoveryData, isHybrid, internal.ModuleV2Enabled()); err != nil {
 		return fmt.Errorf("create migration resources: %w", err)
 	}
 

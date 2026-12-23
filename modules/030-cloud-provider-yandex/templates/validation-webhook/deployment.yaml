@@ -118,8 +118,15 @@ spec:
           - name: cert
             mountPath: /tmp/k8s-webhook-server/serving-certs
             readOnly: true
-    {{- if $bootstrapHostNetwork }}
+    {{- if or $bootstrapHostNetwork .Values.global.moduleV2Enabled }}
         env:
+    {{- end }}
+    {{- if .Values.global.moduleV2Enabled }}
+          # With Module v2 the settings live in the Module.
+          - name: DECKHOUSE_ENABLE_MODULE_V2
+            value: "true"
+    {{- end }}
+    {{- if $bootstrapHostNetwork }}
           - name: KUBERNETES_SERVICE_HOST
             valueFrom:
               fieldRef:

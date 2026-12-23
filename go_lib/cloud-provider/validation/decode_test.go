@@ -52,55 +52,111 @@ func TestDecodeInstanceClassesNilVars(t *testing.T) {
 	}
 }
 
-func TestDecodeModuleConfigEmptyRaw(t *testing.T) {
+func TestDecodeModuleEmptyRaw(t *testing.T) {
 	t.Parallel()
 
-	cfg, err := DecodeModuleConfig[*testprovider.Settings]("", nil)
-	if err != nil || cfg != nil {
-		t.Fatalf("DecodeModuleConfigForModule(nil) = %#v, err = %v", cfg, err)
+	for _, useModuleV2 := range []bool{false, true} {
+		module, err := DecodeModule[*testprovider.Settings]("", nil, useModuleV2)
+		if err != nil || module != nil {
+			t.Fatalf("DecodeModule(nil, useModuleV2=%t) = %#v, err = %v", useModuleV2, module, err)
+		}
 	}
 }
 
-func TestDecodeModuleConfigFullObject(t *testing.T) {
+func TestDecodeModuleModuleConfigObject(t *testing.T) {
 	t.Parallel()
 
-	cfg, err := DecodeModuleConfig[*testprovider.Settings]("cloud-provider-test", map[string]any{
+	module, err := DecodeModule[*testprovider.Settings]("cloud-provider-test", map[string]any{
+		"kind":     "ModuleConfig",
 		"metadata": map[string]any{"name": "cloud-provider-dvp"},
 		"spec": map[string]any{
 			"enabled": true,
 			"version": 2,
 		},
-	})
+	}, false)
 	if err != nil {
-		t.Fatalf("DecodeModuleConfigForModule() error = %v", err)
+		t.Fatalf("DecodeModule() error = %v", err)
 	}
-	if cfg.Name != "cloud-provider-dvp" {
-		t.Fatalf("DecodeModuleConfigForModule() name = %q", cfg.Name)
+	if _, ok := module.(*cpapi.ModuleConfig[*testprovider.Settings]); !ok {
+		t.Fatalf("DecodeModule() = %T, want ModuleConfig", module)
+	}
+	if module.GetName() != "cloud-provider-dvp" || !module.Enabled() || module.GetSettingsVersion() != 2 {
+		t.Fatalf("DecodeModule() = %#v, want enabled cloud-provider-dvp of version 2", module)
 	}
 }
 
-func TestDecodeModuleConfigSettingsMap(t *testing.T) {
+func TestDecodeModuleModuleObject(t *testing.T) {
 	t.Parallel()
 
-	moduleConfig, err := DecodeModuleConfig[*testprovider.Settings]("cloud-provider-test", map[string]any{
-		"provider": map[string]any{
-			"parameters": map[string]any{"namespace": "d8-cloud-provider-test"},
+	module, err := DecodeModule[*testprovider.Settings]("cloud-provider-test", map[string]any{
+		"kind": "Module",
+		"spec": map[string]any{
+			"enabled":         true,
+			"settingsVersion": 2,
+			"settings": map[string]any{
+				"provider": map[string]any{"parameters": map[string]any{"namespace": "d8-cloud-provider-test"}},
+			},
 		},
-	})
+	}, true)
 	if err != nil {
-		t.Fatalf("DecodeModuleConfigForModule() error = %v", err)
+		t.Fatalf("DecodeModule() error = %v", err)
 	}
-	if moduleConfig == nil {
-		return
+	if _, ok := module.(*cpapi.Module[*testprovider.Settings]); !ok {
+		t.Fatalf("DecodeModule() = %T, want Module", module)
 	}
-	if moduleConfig.Name != "cloud-provider-test" {
-		t.Fatalf("DecodeModuleConfigForModule() name = %q", moduleConfig.Name)
+	if module.GetName() != "cloud-provider-test" || !module.Enabled() || module.GetSettingsVersion() != 2 {
+		t.Fatalf("DecodeModule() = %#v, want enabled cloud-provider-test of settings version 2", module)
 	}
-	if moduleConfig.Spec.Version != 2 || moduleConfig.Spec.Enabled == nil || !*moduleConfig.Spec.Enabled {
-		t.Fatalf("DecodeModuleConfigForModule() spec = %#v", moduleConfig.Spec)
+	if !module.GetSettings().HasProviderSection() {
+		t.Fatalf("DecodeModule() settings = %#v, want HasProviderSection()=true", module.GetSettings())
 	}
-	if !moduleConfig.Spec.Settings.HasProviderSection() {
-		t.Fatalf("DecodeModuleConfigForModule() settings = %#v, want HasProviderSection()=true", moduleConfig.Spec.Settings)
+}
+
+func TestDecodeModuleSettingsMap(t *testing.T) {
+	t.Parallel()
+
+	for _, useModuleV2 := range []bool{false, true} {
+		module, err := DecodeModule[*testprovider.Settings]("cloud-provider-test", map[string]any{
+			"provider": map[string]any{
+				"parameters": map[string]any{"namespace": "d8-cloud-provider-test"},
+			},
+		}, useModuleV2)
+		if err != nil {
+			t.Fatalf("DecodeModule(useModuleV2=%t) error = %v", useModuleV2, err)
+		}
+		if module.GetName() != "cloud-provider-test" || !module.Enabled() || module.GetSettingsVersion() != 2 {
+			t.Fatalf("DecodeModule(useModuleV2=%t) = %#v, want enabled cloud-provider-test of version 2", useModuleV2, module)
+		}
+		if !module.GetSettings().HasProviderSection() {
+			t.Fatalf("DecodeModule(useModuleV2=%t) settings = %#v, want HasProviderSection()=true", useModuleV2, module.GetSettings())
+		}
+
+		_, isModule := module.(*cpapi.Module[*testprovider.Settings])
+		if isModule != useModuleV2 {
+			t.Fatalf("DecodeModule(useModuleV2=%t) = %T", useModuleV2, module)
+		}
+	}
+}
+
+func TestIsModuleObject(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct {
+		raw  map[string]any
+		want bool
+	}{
+		"module kind":               {raw: map[string]any{"kind": "Module", "spec": map[string]any{}}, want: true},
+		"module config kind":        {raw: map[string]any{"kind": "ModuleConfig", "spec": map[string]any{"settingsVersion": 2}}, want: false},
+		"no kind, settings version": {raw: map[string]any{"spec": map[string]any{"settingsVersion": 2}}, want: true},
+		"no kind, version":          {raw: map[string]any{"spec": map[string]any{"version": 2}}, want: false},
+		"bare settings map":         {raw: map[string]any{"provider": map[string]any{}}, want: false},
+		"empty":                     {raw: nil, want: false},
+	}
+
+	for name, tc := range cases {
+		if got := IsModuleObject(tc.raw); got != tc.want {
+			t.Errorf("%s: IsModuleObject() = %t, want %t", name, got, tc.want)
+		}
 	}
 }
 

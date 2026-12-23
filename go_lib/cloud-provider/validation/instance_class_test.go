@@ -18,6 +18,8 @@ import (
 	"strings"
 	"testing"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	cpapi "github.com/deckhouse/deckhouse/go_lib/cloud-provider/api"
 	cpvalapi "github.com/deckhouse/deckhouse/go_lib/cloud-provider/validation/api"
 	testprovider "github.com/deckhouse/deckhouse/go_lib/cloud-provider/validation/internal/testprovider"
@@ -29,7 +31,7 @@ func TestValidateInstanceClassesEtcdDiskAllowsUnattachedEtcdDisk(t *testing.T) {
 	result := ValidateInstanceClassesEtcdDisk(instanceClassState(
 		[]cpapi.NodeGroup{
 			{
-				ObjectMeta: cpapi.ObjectMeta{Name: "master"},
+				ObjectMeta: metav1.ObjectMeta{Name: "master"},
 				Spec: cpapi.NodeGroupSpec{
 					NodeType: cpapi.NodeTypeCloudPermanent,
 					CloudInstances: &cpapi.CloudInstances{
@@ -58,7 +60,7 @@ func TestValidateInstanceClassesEtcdDiskReportsAllNonMasterConsumers(t *testing.
 	result := ValidateInstanceClassesEtcdDisk(instanceClassState(
 		[]cpapi.NodeGroup{
 			{
-				ObjectMeta: cpapi.ObjectMeta{Name: "master"},
+				ObjectMeta: metav1.ObjectMeta{Name: "master"},
 				Spec: cpapi.NodeGroupSpec{
 					NodeType: cpapi.NodeTypeCloudPermanent,
 					CloudInstances: &cpapi.CloudInstances{
@@ -70,7 +72,7 @@ func TestValidateInstanceClassesEtcdDiskReportsAllNonMasterConsumers(t *testing.
 				},
 			},
 			{
-				ObjectMeta: cpapi.ObjectMeta{Name: "worker-a"},
+				ObjectMeta: metav1.ObjectMeta{Name: "worker-a"},
 				Spec: cpapi.NodeGroupSpec{
 					NodeType: cpapi.NodeTypeCloudPermanent,
 					CloudInstances: &cpapi.CloudInstances{
@@ -82,7 +84,7 @@ func TestValidateInstanceClassesEtcdDiskReportsAllNonMasterConsumers(t *testing.
 				},
 			},
 			{
-				ObjectMeta: cpapi.ObjectMeta{Name: "worker-b"},
+				ObjectMeta: metav1.ObjectMeta{Name: "worker-b"},
 				Spec: cpapi.NodeGroupSpec{
 					NodeType: cpapi.NodeTypeCloudPermanent,
 					CloudInstances: &cpapi.CloudInstances{
@@ -110,7 +112,7 @@ func TestValidateInstanceClassesEtcdDiskAllowsMasterOnly(t *testing.T) {
 	result := ValidateInstanceClassesEtcdDisk(instanceClassState(
 		[]cpapi.NodeGroup{
 			{
-				ObjectMeta: cpapi.ObjectMeta{Name: "master"},
+				ObjectMeta: metav1.ObjectMeta{Name: "master"},
 				Spec: cpapi.NodeGroupSpec{
 					NodeType: cpapi.NodeTypeCloudPermanent,
 					CloudInstances: &cpapi.CloudInstances{
@@ -138,7 +140,7 @@ func TestValidateInstanceClassesEtcdDiskSkipsOtherKinds(t *testing.T) {
 	result := ValidateInstanceClassesEtcdDisk(instanceClassState(
 		[]cpapi.NodeGroup{
 			{
-				ObjectMeta: cpapi.ObjectMeta{Name: "worker"},
+				ObjectMeta: metav1.ObjectMeta{Name: "worker"},
 				Spec: cpapi.NodeGroupSpec{
 					NodeType: cpapi.NodeTypeCloudPermanent,
 					CloudInstances: &cpapi.CloudInstances{
@@ -166,7 +168,7 @@ func TestValidateInstanceClassesEtcdDiskCountsOwnKindConsumers(t *testing.T) {
 	result := ValidateInstanceClassesEtcdDisk(instanceClassState(
 		[]cpapi.NodeGroup{
 			{
-				ObjectMeta: cpapi.ObjectMeta{Name: "worker"},
+				ObjectMeta: metav1.ObjectMeta{Name: "worker"},
 				Spec: cpapi.NodeGroupSpec{
 					NodeType: cpapi.NodeTypeCloudPermanent,
 					CloudInstances: &cpapi.CloudInstances{
@@ -191,7 +193,7 @@ func TestValidateInstanceClassesEtcdDiskRequiresMasterWhenAttached(t *testing.T)
 	result := ValidateInstanceClassesEtcdDisk(instanceClassState(
 		[]cpapi.NodeGroup{
 			{
-				ObjectMeta: cpapi.ObjectMeta{Name: "worker"},
+				ObjectMeta: metav1.ObjectMeta{Name: "worker"},
 				Spec: cpapi.NodeGroupSpec{
 					NodeType: cpapi.NodeTypeCloudPermanent,
 					CloudInstances: &cpapi.CloudInstances{
@@ -237,7 +239,7 @@ func TestValidateInstanceClassDeleteInUseByNodeGroup(t *testing.T) {
 
 	state := instanceClassState(
 		[]cpapi.NodeGroup{{
-			ObjectMeta: cpapi.ObjectMeta{Name: "master"},
+			ObjectMeta: metav1.ObjectMeta{Name: "master"},
 			Spec: cpapi.NodeGroupSpec{
 				NodeType: cpapi.NodeTypeCloudPermanent,
 				CloudInstances: &cpapi.CloudInstances{
@@ -262,7 +264,7 @@ func TestValidateInstanceClassDeleteInUseByCloudEphemeralNodeGroup(t *testing.T)
 	// pointing at the class would lose its template just as a CloudPermanent one would.
 	state := instanceClassState(
 		[]cpapi.NodeGroup{{
-			ObjectMeta: cpapi.ObjectMeta{Name: "worker"},
+			ObjectMeta: metav1.ObjectMeta{Name: "worker"},
 			Spec: cpapi.NodeGroupSpec{
 				NodeType: cpapi.NodeTypeCloudEphemeral,
 				CloudInstances: &cpapi.CloudInstances{
@@ -297,7 +299,7 @@ func TestValidateInstanceClassDeleteUsesDeletedClassName(t *testing.T) {
 
 	state := instanceClassState(
 		[]cpapi.NodeGroup{{
-			ObjectMeta: cpapi.ObjectMeta{Name: "master"},
+			ObjectMeta: metav1.ObjectMeta{Name: "master"},
 			Spec: cpapi.NodeGroupSpec{
 				NodeType: cpapi.NodeTypeCloudPermanent,
 				CloudInstances: &cpapi.CloudInstances{
@@ -320,7 +322,7 @@ func TestValidateMasterInstanceClassRequiresEtcdDisk(t *testing.T) {
 
 	state := instanceClassState(
 		[]cpapi.NodeGroup{{
-			ObjectMeta: cpapi.ObjectMeta{Name: "master"},
+			ObjectMeta: metav1.ObjectMeta{Name: "master"},
 			Spec: cpapi.NodeGroupSpec{
 				NodeType: cpapi.NodeTypeCloudPermanent,
 				CloudInstances: &cpapi.CloudInstances{
@@ -347,7 +349,7 @@ func TestValidateMasterInstanceClassRequiresExistingClass(t *testing.T) {
 
 	state := instanceClassState(
 		[]cpapi.NodeGroup{{
-			ObjectMeta: cpapi.ObjectMeta{Name: "master"},
+			ObjectMeta: metav1.ObjectMeta{Name: "master"},
 			Spec: cpapi.NodeGroupSpec{
 				NodeType: cpapi.NodeTypeCloudPermanent,
 				CloudInstances: &cpapi.CloudInstances{
@@ -374,7 +376,7 @@ func TestValidateMasterInstanceClassAllowsConfiguredMaster(t *testing.T) {
 
 	state := instanceClassState(
 		[]cpapi.NodeGroup{{
-			ObjectMeta: cpapi.ObjectMeta{Name: "master"},
+			ObjectMeta: metav1.ObjectMeta{Name: "master"},
 			Spec: cpapi.NodeGroupSpec{
 				NodeType: cpapi.NodeTypeCloudPermanent,
 				CloudInstances: &cpapi.CloudInstances{

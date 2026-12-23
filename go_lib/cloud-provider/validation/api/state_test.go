@@ -17,6 +17,8 @@ package api
 import (
 	"testing"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	cpapi "github.com/deckhouse/deckhouse/go_lib/cloud-provider/api"
 	"github.com/deckhouse/deckhouse/go_lib/cloud-provider/validation/internal/testprovider"
 )
@@ -38,15 +40,15 @@ func TestStateListCredentialSecrets(t *testing.T) {
 	state := &testState{
 		CredentialSecrets: []cpapi.CredentialSecret{
 			{
-				ObjectMeta: cpapi.ObjectMeta{Name: "d8-credentials"},
+				ObjectMeta: metav1.ObjectMeta{Name: "d8-credentials"},
 				Type:       cpapi.CredentialsSecretType,
 			},
 			{
-				ObjectMeta: cpapi.ObjectMeta{Name: "not-managed"},
+				ObjectMeta: metav1.ObjectMeta{Name: "not-managed"},
 				Type:       "kubernetes.io/tls",
 			},
 			{
-				ObjectMeta: cpapi.ObjectMeta{Name: "extra-managed"},
+				ObjectMeta: metav1.ObjectMeta{Name: "extra-managed"},
 				Type:       cpapi.CredentialsSecretType,
 			},
 		},
@@ -66,8 +68,8 @@ func TestStateExistsNodeGroup(t *testing.T) {
 
 	state := &testState{
 		NodeGroups: []cpapi.NodeGroup{
-			{ObjectMeta: cpapi.ObjectMeta{Name: "master"}},
-			{ObjectMeta: cpapi.ObjectMeta{Name: "worker"}},
+			{ObjectMeta: metav1.ObjectMeta{Name: "master"}},
+			{ObjectMeta: metav1.ObjectMeta{Name: "worker"}},
 		},
 	}
 
@@ -100,7 +102,7 @@ func TestStateListInstanceClassConsumers(t *testing.T) {
 	state := &testState{
 		NodeGroups: []cpapi.NodeGroup{
 			{
-				ObjectMeta: cpapi.ObjectMeta{Name: "master"},
+				ObjectMeta: metav1.ObjectMeta{Name: "master"},
 				Spec: cpapi.NodeGroupSpec{
 					NodeType: cpapi.NodeTypeCloudPermanent,
 					CloudInstances: &cpapi.CloudInstances{
@@ -112,7 +114,7 @@ func TestStateListInstanceClassConsumers(t *testing.T) {
 				},
 			},
 			{
-				ObjectMeta: cpapi.ObjectMeta{Name: "worker-a"},
+				ObjectMeta: metav1.ObjectMeta{Name: "worker-a"},
 				Spec: cpapi.NodeGroupSpec{
 					NodeType: cpapi.NodeTypeCloudPermanent,
 					CloudInstances: &cpapi.CloudInstances{
@@ -124,7 +126,7 @@ func TestStateListInstanceClassConsumers(t *testing.T) {
 				},
 			},
 			{
-				ObjectMeta: cpapi.ObjectMeta{Name: "worker-b"},
+				ObjectMeta: metav1.ObjectMeta{Name: "worker-b"},
 				Spec: cpapi.NodeGroupSpec{
 					NodeType: cpapi.NodeTypeCloudPermanent,
 					CloudInstances: &cpapi.CloudInstances{
@@ -137,13 +139,13 @@ func TestStateListInstanceClassConsumers(t *testing.T) {
 			},
 			{
 				// No cloudInstances: a NodeGroup without a class reference has no consumers.
-				ObjectMeta: cpapi.ObjectMeta{Name: "no-class-reference"},
+				ObjectMeta: metav1.ObjectMeta{Name: "no-class-reference"},
 				Spec:       cpapi.NodeGroupSpec{},
 			},
 			{
 				// Static NodeGroups are not consumers even with a class reference:
 				// ListInstanceClassConsumers keeps only CloudPermanent NodeGroups.
-				ObjectMeta: cpapi.ObjectMeta{Name: "static"},
+				ObjectMeta: metav1.ObjectMeta{Name: "static"},
 				Spec: cpapi.NodeGroupSpec{
 					NodeType: cpapi.NodeTypeStatic,
 					CloudInstances: &cpapi.CloudInstances{
@@ -179,7 +181,7 @@ func TestStateExistsCredentialSecretNotFound(t *testing.T) {
 	state := &testState{
 		CredentialSecrets: []cpapi.CredentialSecret{
 			{
-				ObjectMeta: cpapi.ObjectMeta{Name: "other-secret"},
+				ObjectMeta: metav1.ObjectMeta{Name: "other-secret"},
 				Type:       cpapi.CredentialsSecretType,
 			},
 		},
@@ -197,7 +199,7 @@ func TestStateExistsCredentialSecretFindsByNamespaceAndName(t *testing.T) {
 		NamespaceName: "d8-cloud-provider-test",
 		CredentialSecrets: []cpapi.CredentialSecret{
 			{
-				ObjectMeta: cpapi.ObjectMeta{Name: "d8-credentials", Namespace: "d8-cloud-provider-test"},
+				ObjectMeta: metav1.ObjectMeta{Name: "d8-credentials", Namespace: "d8-cloud-provider-test"},
 				Type:       cpapi.CredentialsSecretType,
 			},
 		},
@@ -215,7 +217,7 @@ func TestStateExistsCredentialSecretSkipsWrongNamespace(t *testing.T) {
 		NamespaceName: "d8-cloud-provider-test",
 		CredentialSecrets: []cpapi.CredentialSecret{
 			{
-				ObjectMeta: cpapi.ObjectMeta{Name: "d8-credentials", Namespace: "other-ns"},
+				ObjectMeta: metav1.ObjectMeta{Name: "d8-credentials", Namespace: "other-ns"},
 				Type:       cpapi.CredentialsSecretType,
 			},
 		},
@@ -232,7 +234,7 @@ func TestStateExistsCredentialSecretSkipsNonManaged(t *testing.T) {
 	state := &testState{
 		CredentialSecrets: []cpapi.CredentialSecret{
 			{
-				ObjectMeta: cpapi.ObjectMeta{Name: "d8-credentials"},
+				ObjectMeta: metav1.ObjectMeta{Name: "d8-credentials"},
 				Type:       "kubernetes.io/tls",
 			},
 		},
@@ -299,7 +301,7 @@ func TestIsResourceAbsent(t *testing.T) {
 	if IsResourceAbsent(testInstanceClass("master-dvp")) {
 		t.Fatal("IsResourceAbsent(non-nil pointer) = true, want false")
 	}
-	if IsResourceAbsent(cpapi.NodeGroup{ObjectMeta: cpapi.ObjectMeta{Name: "master"}}) {
+	if IsResourceAbsent(cpapi.NodeGroup{ObjectMeta: metav1.ObjectMeta{Name: "master"}}) {
 		t.Fatal("IsResourceAbsent(non-zero struct) = true, want false")
 	}
 }

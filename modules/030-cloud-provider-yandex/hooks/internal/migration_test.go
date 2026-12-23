@@ -28,6 +28,7 @@ import (
 
 	"github.com/deckhouse/module-sdk/pkg"
 
+	deckhousev1alpha1 "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
 	clouddatav1 "github.com/deckhouse/deckhouse/go_lib/cloud-data/apis/v1"
 	cpapi "github.com/deckhouse/deckhouse/go_lib/cloud-provider/api"
 	yciccv1 "github.com/deckhouse/deckhouse/modules/030-cloud-provider-yandex/hooks/internal/api/instanceclass/v1"
@@ -35,6 +36,59 @@ import (
 	ycsettingsv1 "github.com/deckhouse/deckhouse/modules/030-cloud-provider-yandex/hooks/internal/api/settings/v1"
 	ycsettingsv2 "github.com/deckhouse/deckhouse/modules/030-cloud-provider-yandex/hooks/internal/api/settings/v2"
 )
+
+// With Module v2 a user cannot change the ModuleConfig, so the migration resources carry the
+// Module, and only the fields the migration sets: d8 k apply patches the Module the cluster has.
+var _ = Describe("buildModuleSettingsResource", func() {
+	settings := func() deckhousev1alpha1.MappedFields {
+		var fields deckhousev1alpha1.MappedFields
+		Expect(json.Unmarshal([]byte(`{"provider":{"parameters":{"cloudID":"cloud-1"}}}`), &fields)).To(Succeed())
+		return fields
+	}
+
+	It("builds the ModuleConfig without Module v2", func() {
+		resource, err := buildModuleSettingsResource(settings(), false)
+		Expect(err).NotTo(HaveOccurred())
+
+		data, err := yaml.Marshal(resource)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(data)).To(MatchYAML(`
+apiVersion: deckhouse.io/v1alpha1
+kind: ModuleConfig
+metadata:
+  name: cloud-provider-yandex
+spec:
+  enabled: true
+  version: 2
+  settings:
+    provider:
+      parameters:
+        cloudID: cloud-1
+status: {}
+`))
+	})
+
+	It("builds the Module without its package fields and status with Module v2", func() {
+		resource, err := buildModuleSettingsResource(settings(), true)
+		Expect(err).NotTo(HaveOccurred())
+
+		data, err := yaml.Marshal(resource)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(data)).To(MatchYAML(`
+apiVersion: deckhouse.io/v1beta1
+kind: Module
+metadata:
+  name: cloud-provider-yandex
+spec:
+  enabled: true
+  settingsVersion: 2
+  settings:
+    provider:
+      parameters:
+        cloudID: cloud-1
+`))
+	})
+})
 
 var _ = Describe("mapPCCInstanceClassToYandexInstanceClassSpec", func() {
 	It("all fields populated", func() {
@@ -511,7 +565,7 @@ var _ = Describe("etcd disk size migration", func() {
 		var pcc ycpccv1.YandexProviderClusterConfiguration
 		Expect(yaml.Unmarshal([]byte(pccYAML), &pcc)).To(Succeed())
 
-		resources, err := buildMigrationResources(pcc, ycsettingsv1.ModuleConfigSettings{}, false, clouddatav1.YandexCloudDiscoveryData{})
+		resources, err := buildMigrationResources(pcc, ycsettingsv1.ModuleConfigSettings{}, false, clouddatav1.YandexCloudDiscoveryData{}, false)
 		Expect(err).ToNot(HaveOccurred())
 
 		for _, resource := range resources {
@@ -1046,7 +1100,7 @@ var _ = Describe("migration resources golden", func() {
 			},
 		}
 
-		resources, err := buildMigrationResources(pcc, mc, false, clouddatav1.YandexCloudDiscoveryData{})
+		resources, err := buildMigrationResources(pcc, mc, false, clouddatav1.YandexCloudDiscoveryData{}, false)
 		Expect(err).NotTo(HaveOccurred())
 
 		var payload bytes.Buffer

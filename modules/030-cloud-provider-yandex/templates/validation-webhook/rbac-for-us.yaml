@@ -15,7 +15,12 @@ rules:
 - apiGroups:
     - deckhouse.io
   resources:
+    {{- if .Values.global.moduleV2Enabled }}
+    # With Module v2 the settings live in the Module, and the ModuleConfig is not read at all.
+    - modules
+    {{- else }}
     - moduleconfigs
+    {{- end }}
   verbs:
     - get
     - list

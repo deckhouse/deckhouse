@@ -120,7 +120,7 @@ var _ = BeforeSuite(func() {
 		InstanceClassGVK: instanceClassGVK(),
 	})
 	Expect(NewCredentialSecretValidator(factory).Register(mgr)).To(Succeed())
-	Expect(NewModuleConfigValidator(factory, newWebhookTestObject(moduleConfigGVK())).Register(mgr)).To(Succeed())
+	Expect(NewModuleValidator(factory, newWebhookTestObject(moduleConfigGVK())).Register(mgr)).To(Succeed())
 	Expect(NewNodeGroupValidator(factory, newWebhookTestObject(nodeGroupGVK())).Register(mgr)).To(Succeed())
 	Expect(NewYandexInstanceClassValidator(factory, newWebhookTestObject(instanceClassGVK())).Register(mgr)).To(Succeed())
 

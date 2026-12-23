@@ -62,9 +62,6 @@ func TestInstanceClassContractNilSafe(t *testing.T) {
 	if class.GetNodeGroupConsumers() != nil {
 		t.Fatal("GetNodeGroupConsumers() on nil must be nil")
 	}
-	if class.GetName() != "" {
-		t.Fatal("GetName() on nil must be empty")
-	}
 }
 
 func TestSettingsSectionPresence(t *testing.T) {

@@ -14,8 +14,9 @@
         summary: The cloud-provider-yandex module is waiting for migration resources to be applied.
         description: |-
           The `cloud-provider-yandex` module has detected the legacy `YandexProviderClusterConfiguration` secret in the cluster
-          and is waiting for the new migration resources (ModuleConfig v2, CredentialSecret, NodeGroups, InstanceClasses)
-          to be applied before completing the migration.
+          and is waiting for the new migration resources ([ModuleConfig](https://deckhouse.io/products/kubernetes-platform/documentation/v1/reference/api/cr.html#moduleconfig) v2, CredentialSecret, NodeGroups, InstanceClasses)
+          to be applied before completing the migration. With [Module v2](https://deckhouse.io/products/kubernetes-platform/documentation/v1/reference/api/global.html#parameters-modulev2enabled) enabled, the prepared resources
+          contain a [Module](https://deckhouse.io/products/kubernetes-platform/documentation/v1/reference/api/cr.html#module) instead of a [ModuleConfig](https://deckhouse.io/products/kubernetes-platform/documentation/v1/reference/api/cr.html#moduleconfig). The [ModuleConfig](https://deckhouse.io/products/kubernetes-platform/documentation/v1/reference/api/cr.html#moduleconfig) mirrors the settings in the [Module](https://deckhouse.io/products/kubernetes-platform/documentation/v1/reference/api/cr.html#module).
 
           To complete the migration, apply the resources from the `d8-migration-resources` Secret:
 

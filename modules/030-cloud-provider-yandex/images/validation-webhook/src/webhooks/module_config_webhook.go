@@ -29,66 +29,67 @@ import (
 	ycadmission "github.com/deckhouse/deckhouse/modules/030-cloud-provider-yandex/pkg/validation/admission"
 )
 
-// ModuleConfigValidator validates the cloud-provider-yandex ModuleConfig.
-type ModuleConfigValidator struct {
+// ModuleValidator validates the resource holding the cloud-provider-yandex settings: the
+// ModuleConfig, or the Module with Module v2.
+type ModuleValidator struct {
 	factory *ycval.AdmissionStateBuilderFactory
 	object  *unstructured.Unstructured
 }
 
 var (
-	_ admission.Validator[*unstructured.Unstructured] = (*ModuleConfigValidator)(nil)
-	_ cpwebhook.Registrar                             = (*ModuleConfigValidator)(nil)
+	_ admission.Validator[*unstructured.Unstructured] = (*ModuleValidator)(nil)
+	_ cpwebhook.Registrar                             = (*ModuleValidator)(nil)
 
-	moduleConfigLog = logf.Log.WithName("module-config")
+	moduleLog = logf.Log.WithName("module")
 )
 
-func NewModuleConfigValidator(factory *ycval.AdmissionStateBuilderFactory, object *unstructured.Unstructured) *ModuleConfigValidator {
-	return &ModuleConfigValidator{
+func NewModuleValidator(factory *ycval.AdmissionStateBuilderFactory, object *unstructured.Unstructured) *ModuleValidator {
+	return &ModuleValidator{
 		factory: factory,
 		object:  object,
 	}
 }
 
-func (v *ModuleConfigValidator) Register(manager ctrl.Manager) error {
+func (v *ModuleValidator) Register(manager ctrl.Manager) error {
 	return ctrl.NewWebhookManagedBy(manager, v.object).
 		WithValidator(v).
 		Complete()
 }
 
-func (v *ModuleConfigValidator) ValidateCreate(ctx context.Context, obj *unstructured.Unstructured) (admission.Warnings, error) {
+func (v *ModuleValidator) ValidateCreate(ctx context.Context, obj *unstructured.Unstructured) (admission.Warnings, error) {
 	return v.validate(ctx, admissionv1.Create, obj)
 }
 
-func (v *ModuleConfigValidator) ValidateUpdate(ctx context.Context, _, newObj *unstructured.Unstructured) (admission.Warnings, error) {
+func (v *ModuleValidator) ValidateUpdate(ctx context.Context, _, newObj *unstructured.Unstructured) (admission.Warnings, error) {
 	return v.validate(ctx, admissionv1.Update, newObj)
 }
 
-func (v *ModuleConfigValidator) ValidateDelete(ctx context.Context, obj *unstructured.Unstructured) (admission.Warnings, error) {
+func (v *ModuleValidator) ValidateDelete(ctx context.Context, obj *unstructured.Unstructured) (admission.Warnings, error) {
 	return v.validate(ctx, admissionv1.Delete, obj)
 }
 
-// shouldValidateModuleConfig reports whether the reviewed object is the provider ModuleConfig.
-// ModuleConfig is cluster-scoped, so the name alone identifies it.
-func (v *ModuleConfigValidator) shouldValidateModuleConfig(obj *unstructured.Unstructured) bool {
+// shouldValidateModule reports whether the reviewed object belongs to the provider module.
+// ModuleConfig and Module are cluster-scoped, so the name alone identifies it.
+func (v *ModuleValidator) shouldValidateModule(obj *unstructured.Unstructured) bool {
 	return obj.GetName() == ycmeta.ModuleName
 }
 
-func (v *ModuleConfigValidator) validate(
+func (v *ModuleValidator) validate(
 	ctx context.Context,
 	operation admissionv1.Operation,
 	obj *unstructured.Unstructured,
 ) (admission.Warnings, error) {
 	name := obj.GetName()
 
-	if !v.shouldValidateModuleConfig(obj) {
-		moduleConfigLog.V(2).Info("skipping validation", "reason", "not the provider ModuleConfig", "name", name)
+	if !v.shouldValidateModule(obj) {
+		moduleLog.V(2).Info("skipping validation", "reason", "not the provider module", "name", name)
 		return nil, nil
 	}
 
-	moduleConfigLog.Info(
+	moduleLog.Info(
 		"validating resource",
 		"operation", operation,
-		"resource", "ModuleConfig",
+		"resource", obj.GetKind(),
 		"name", name,
 	)
 
@@ -102,12 +103,12 @@ func (v *ModuleConfigValidator) validate(
 
 	state, err := builder.Build(ctx)
 	if err != nil {
-		moduleConfigLog.Error(err, "failed to build validation state", "name", name)
+		moduleLog.Error(err, "failed to build validation state", "name", name)
 		return nil, internalBuildError(err)
 	}
 
 	if shouldSkipState(state) {
-		moduleConfigLog.V(1).Info("skipping validation during migration")
+		moduleLog.V(1).Info("skipping validation during migration")
 		return nil, nil
 	}
 
@@ -118,16 +119,16 @@ func (v *ModuleConfigValidator) validate(
 		errorViolations := result.Errors()
 		warningViolations := result.Warnings()
 
-		moduleConfigLog.Info("validation denied", "errors", len(errorViolations), "warnings", len(warningViolations))
-		moduleConfigLog.V(1).Info("validation errors", "errors", violationMessages(errorViolations), "warnings", violationMessages(warningViolations))
+		moduleLog.Info("validation denied", "errors", len(errorViolations), "warnings", len(warningViolations))
+		moduleLog.V(1).Info("validation errors", "errors", violationMessages(errorViolations), "warnings", violationMessages(warningViolations))
 
 		return warnings, admissionErr
 	}
 
-	moduleConfigLog.Info(
+	moduleLog.Info(
 		"validation allowed",
 		"operation", operation,
-		"resource", "ModuleConfig",
+		"resource", obj.GetKind(),
 		"name", name,
 	)
 

@@ -15,6 +15,10 @@
 // Package api defines typed Kubernetes resource models shared by cloud-provider modules.
 package api
 
+import (
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
 const (
 	// CredentialsSecretType is the Kubernetes Secret type that marks provider credentials.
 	CredentialsSecretType = "cloud-provider.deckhouse.io/credentials"
@@ -50,8 +54,8 @@ const (
 
 // CredentialSecret is a typed view of a provider credential Secret.
 type CredentialSecret struct {
-	TypeMeta   `json:",inline"`
-	ObjectMeta `json:"metadata,omitempty"`
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
 
 	// Type is the Kubernetes Secret type.
 	Type string `json:"type,omitempty"`

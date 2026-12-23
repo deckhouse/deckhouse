@@ -27,6 +27,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	deckhousev1alpha1 "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
+	deckhousev1beta1 "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1beta1"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/infrastructureprovider"
 	clouddatav1 "github.com/deckhouse/deckhouse/go_lib/cloud-data/apis/v1"
@@ -113,26 +114,28 @@ func FilterPCCSecret(obj *unstructured.Unstructured) (go_hook.FilterResult, erro
 	return result, nil
 }
 
+// FilterModuleConfig decodes the resource holding the module settings: the ModuleConfig, or the
+// Module with Module v2, see ModuleSettingsGVK.
 func FilterModuleConfig(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
-	mc := &deckhousev1alpha1.ModuleConfig{}
-	if err := sdk.FromUnstructured(obj, mc); err != nil {
-		return nil, fmt.Errorf("convert ModuleConfig from unstructured: %w", err)
+	enabled, version, rawSettings, err := decodeModuleSettings(obj)
+	if err != nil {
+		return nil, err
 	}
 
 	result := ModuleConfigFilterResult{
-		Version: int64(mc.Spec.Version),
-		Enabled: mc.Spec.Enabled != nil && *mc.Spec.Enabled,
+		Version: int64(version),
+		Enabled: enabled != nil && *enabled,
 	}
 
-	if mc.Spec.Settings != nil {
-		settings := mc.Spec.Settings.GetMap()
+	if rawSettings != nil {
+		settings := rawSettings.GetMap()
 
 		settingsJSON, err := json.Marshal(settings)
 		if err != nil {
-			return nil, fmt.Errorf("marshal ModuleConfig settings: %w", err)
+			return nil, fmt.Errorf("marshal %s settings: %w", obj.GetKind(), err)
 		}
 
-		switch mc.Spec.Version {
+		switch version {
 		case 1:
 			var mcSettings ycsettingsv1.ModuleConfigSettings
 			if err := json.Unmarshal(settingsJSON, &mcSettings); err != nil {
@@ -149,6 +152,26 @@ func FilterModuleConfig(obj *unstructured.Unstructured) (go_hook.FilterResult, e
 	}
 
 	return result, nil
+}
+
+// decodeModuleSettings returns the enabled flag, the settings version and the settings of a
+// ModuleConfig or a Module, which keeps the version in spec.settingsVersion.
+func decodeModuleSettings(obj *unstructured.Unstructured) (*bool, int, *deckhousev1alpha1.MappedFields, error) {
+	if obj.GetKind() == deckhousev1beta1.ModuleKind {
+		module := &deckhousev1beta1.Module{}
+		if err := sdk.FromUnstructured(obj, module); err != nil {
+			return nil, 0, nil, fmt.Errorf("convert Module from unstructured: %w", err)
+		}
+
+		return module.Spec.Enabled, module.Spec.SettingsVersion, module.Spec.Settings, nil
+	}
+
+	mc := &deckhousev1alpha1.ModuleConfig{}
+	if err := sdk.FromUnstructured(obj, mc); err != nil {
+		return nil, 0, nil, fmt.Errorf("convert ModuleConfig from unstructured: %w", err)
+	}
+
+	return mc.Spec.Enabled, mc.Spec.Version, mc.Spec.Settings, nil
 }
 
 func FilterCredentialSecret(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {

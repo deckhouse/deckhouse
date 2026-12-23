@@ -35,7 +35,7 @@ const (
 
 func decodeTestModuleConfigObject(name string) *unstructured.Unstructured {
 	obj := &unstructured.Unstructured{}
-	obj.SetGroupVersionKind(moduleConfigGVK)
+	obj.SetGroupVersionKind(cpapi.ModuleConfigGVK)
 	if name != "" {
 		obj.SetName(name)
 	}
@@ -43,6 +43,19 @@ func decodeTestModuleConfigObject(name string) *unstructured.Unstructured {
 		"enabled":  true,
 		"version":  int64(2),
 		"settings": map[string]any{"provider": map[string]any{"disabled": false}},
+	}
+
+	return obj
+}
+
+func decodeTestModuleV2Object(name string) *unstructured.Unstructured {
+	obj := &unstructured.Unstructured{}
+	obj.SetGroupVersionKind(cpapi.ModuleGVK)
+	obj.SetName(name)
+	obj.Object["spec"] = map[string]any{
+		"enabled":         true,
+		"settingsVersion": int64(2),
+		"settings":        map[string]any{"provider": map[string]any{"disabled": false}},
 	}
 
 	return obj
@@ -71,54 +84,83 @@ func decodeTestInstanceClassObject(name string) *unstructured.Unstructured {
 	return obj
 }
 
-func TestDecodeModuleConfigObject(t *testing.T) {
+func TestDecodeModuleObjectModuleConfig(t *testing.T) {
 	t.Parallel()
 
-	moduleConfig, err := DecodeModuleConfigObject[*testprovider.Settings](
-		decodeTestModuleName, decodeTestModuleConfigObject(decodeTestModuleName),
+	module, err := DecodeModuleObject[*testprovider.Settings](
+		decodeTestModuleName, decodeTestModuleConfigObject(decodeTestModuleName), false,
 	)
 	if err != nil {
-		t.Fatalf("DecodeModuleConfigObject() error = %v", err)
+		t.Fatalf("DecodeModuleObject() error = %v", err)
 	}
-	if moduleConfig == nil {
-		t.Fatal("DecodeModuleConfigObject() = nil, want decoded ModuleConfig")
+	if module == nil {
+		t.Fatal("DecodeModuleObject() = nil, want decoded ModuleConfig")
 	}
-	if moduleConfig.Name != decodeTestModuleName {
-		t.Fatalf("DecodeModuleConfigObject() name = %q, want %q", moduleConfig.Name, decodeTestModuleName)
+	if _, ok := module.(*cpapi.ModuleConfig[*testprovider.Settings]); !ok {
+		t.Fatalf("DecodeModuleObject() = %T, want ModuleConfig", module)
 	}
-	if moduleConfig.Spec.Version != 2 || moduleConfig.Spec.Enabled == nil || !*moduleConfig.Spec.Enabled {
-		t.Fatalf("DecodeModuleConfigObject() spec = %#v, want enabled version 2", moduleConfig.Spec)
+	if module.GetName() != decodeTestModuleName {
+		t.Fatalf("DecodeModuleObject() name = %q, want %q", module.GetName(), decodeTestModuleName)
 	}
-	if moduleConfig.Spec.Settings == nil {
-		t.Fatal("DecodeModuleConfigObject() settings = nil, want decoded settings")
+	if module.GetSettingsVersion() != 2 || !module.Enabled() {
+		t.Fatalf("DecodeModuleObject() = %#v, want enabled version 2", module)
+	}
+	if module.GetSettings() == nil {
+		t.Fatal("DecodeModuleObject() settings = nil, want decoded settings")
+	}
+}
+
+// With Module v2 the settings come from the Module, which keeps their version in spec.settingsVersion.
+func TestDecodeModuleObjectModule(t *testing.T) {
+	t.Parallel()
+
+	module, err := DecodeModuleObject[*testprovider.Settings](
+		decodeTestModuleName, decodeTestModuleV2Object(decodeTestModuleName), true,
+	)
+	if err != nil {
+		t.Fatalf("DecodeModuleObject() error = %v", err)
+	}
+	if _, ok := module.(*cpapi.Module[*testprovider.Settings]); !ok {
+		t.Fatalf("DecodeModuleObject() = %T, want Module", module)
+	}
+	if module.GetName() != decodeTestModuleName || module.GetSettingsVersion() != 2 || !module.Enabled() {
+		t.Fatalf("DecodeModuleObject() = %#v, want enabled %s of settings version 2", module, decodeTestModuleName)
+	}
+	if module.GetSettings() == nil {
+		t.Fatal("DecodeModuleObject() settings = nil, want decoded settings")
 	}
 }
 
 // An admission object without metadata.name still has to be attributed to the module: rules
 // report the ModuleConfig by name, and the reviewed object is the module's own config.
-func TestDecodeModuleConfigObjectFallsBackToModuleName(t *testing.T) {
+func TestDecodeModuleObjectFallsBackToModuleName(t *testing.T) {
 	t.Parallel()
 
-	moduleConfig, err := DecodeModuleConfigObject[*testprovider.Settings](
-		decodeTestModuleName, decodeTestModuleConfigObject(""),
+	module, err := DecodeModuleObject[*testprovider.Settings](
+		decodeTestModuleName, decodeTestModuleConfigObject(""), false,
 	)
 	if err != nil {
-		t.Fatalf("DecodeModuleConfigObject() error = %v", err)
+		t.Fatalf("DecodeModuleObject() error = %v", err)
 	}
-	if moduleConfig.Name != decodeTestModuleName {
-		t.Fatalf("DecodeModuleConfigObject() name = %q, want the module name", moduleConfig.Name)
+	if module.GetName() != decodeTestModuleName {
+		t.Fatalf("DecodeModuleObject() name = %q, want the module name", module.GetName())
 	}
 }
 
-func TestDecodeModuleConfigObjectRejectsBrokenSpec(t *testing.T) {
+func TestDecodeModuleObjectRejectsBrokenSpec(t *testing.T) {
 	t.Parallel()
 
 	broken := decodeTestModuleConfigObject(decodeTestModuleName)
 	broken.Object["spec"] = "invalid"
 
-	if _, err := DecodeModuleConfigObject[*testprovider.Settings](decodeTestModuleName, broken); err == nil ||
+	if _, err := DecodeModuleObject[*testprovider.Settings](decodeTestModuleName, broken, false); err == nil ||
 		!strings.Contains(err.Error(), "decode ModuleConfig") {
-		t.Fatalf("DecodeModuleConfigObject() error = %v, want decode error", err)
+		t.Fatalf("DecodeModuleObject() error = %v, want decode error", err)
+	}
+
+	if _, err := DecodeModuleObject[*testprovider.Settings](decodeTestModuleName, broken, true); err == nil ||
+		!strings.Contains(err.Error(), "decode Module") {
+		t.Fatalf("DecodeModuleObject(useModuleV2) error = %v, want decode error", err)
 	}
 }
 
@@ -224,9 +266,9 @@ func TestDecodeNilObjectYieldsAbsentResource(t *testing.T) {
 		t.Fatalf("runtimeObjectToMap(nil) = %#v, err = %v, want nil map without error", objMap, err)
 	}
 
-	moduleConfig, err := DecodeModuleConfigObject[*testprovider.Settings](decodeTestModuleName, nil)
-	if err != nil || moduleConfig != nil {
-		t.Fatalf("DecodeModuleConfigObject(nil) = %#v, err = %v, want absent ModuleConfig", moduleConfig, err)
+	module, err := DecodeModuleObject[*testprovider.Settings](decodeTestModuleName, nil, false)
+	if err != nil || module != nil {
+		t.Fatalf("DecodeModuleObject(nil) = %#v, err = %v, want absent ModuleConfig", module, err)
 	}
 
 	instanceClass, err := DecodeInstanceClassObject[*testprovider.InstanceClass](nil)

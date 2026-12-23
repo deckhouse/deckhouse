@@ -134,13 +134,10 @@ locals {
 
   # --- Source-of-truth detection --------------------------------------------
 
-  _mc_version = try(var.settings.spec.version, 0)
-
-  # The same three ModuleConfig conditions IsMigrationResourcesApplied() checks in
-  # hooks/internal/migration.go (Version < 2 || !Enabled || len(SettingsV2) == 0).
-  # A disabled or settings-less ModuleConfig is not a usable source of truth, and
-  # if terraform accepted one while the hook did not, the two would disagree about
-  # whether the migration is finished.
+  _settings_is_module = (
+    can(tostring(var.settings.kind)) ? var.settings.kind == "Module" : can(var.settings.spec.settingsVersion)
+  )
+  _mc_version      = local._settings_is_module ? try(var.settings.spec.settingsVersion, 0) : try(var.settings.spec.version, 0)
   _mc_enabled      = try(var.settings.spec.enabled, false) == true
   _mc_has_settings = length(try(keys(var.settings.spec.settings), [])) > 0
 

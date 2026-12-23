@@ -81,7 +81,10 @@ func (b *StateBuilder[IC, S, PCC]) Build(input validatev1.Input) (*cpvalapi.Stat
 	}
 
 	if input.CloudProviderVars != nil {
-		state.ModuleConfig, err = cpval.DecodeModuleConfig[S](b.config.ModuleName, input.CloudProviderVars.Settings)
+		// settings carries a ModuleConfig, a Module of Module v2 or a bare settings map; the last
+		// one is wrapped into a ModuleConfig, as dhctl reads the settings from ModuleConfigs.
+		rawSettings := input.CloudProviderVars.Settings
+		state.Module, err = cpval.DecodeModule[S](b.config.ModuleName, rawSettings, cpval.IsModuleObject(rawSettings))
 		if err != nil {
 			return nil, err
 		}
@@ -112,10 +115,6 @@ func (b *StateBuilder[IC, S, PCC]) Build(input validatev1.Input) (*cpvalapi.Stat
 		if err != nil {
 			return nil, err
 		}
-	}
-
-	if state.ModuleConfig != nil && state.ModuleConfig.Name == "" {
-		state.ModuleConfig.Name = b.config.ModuleName
 	}
 
 	state.MigrationStatus = cpvalapi.MigrationStatusFromState(state)

@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	admissionv1 "k8s.io/api/admission/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 
 	cpapi "github.com/deckhouse/deckhouse/go_lib/cloud-provider/api"
@@ -69,8 +70,8 @@ func TestValidateAdmissionSkipsPendingMigration(t *testing.T) {
 	state := &ycval.State{
 		ModuleName:    ycmeta.ModuleName,
 		NamespaceName: ycmeta.Namespace,
-		ModuleConfig: &cpapi.ModuleConfig[*ycsettingsv2.ModuleConfigSettings]{
-			ObjectMeta: cpapi.ObjectMeta{Name: ycmeta.ModuleName},
+		Module: &cpapi.ModuleConfig[*ycsettingsv2.ModuleConfigSettings]{
+			ObjectMeta: metav1.ObjectMeta{Name: ycmeta.ModuleName},
 			Spec: cpapi.ModuleConfigSpec[*ycsettingsv2.ModuleConfigSettings]{
 				Enabled: ptr.To(true),
 				Version: 2,
@@ -181,7 +182,7 @@ func TestValidateNodeGroupAllowsNilCloudInstancesOnCloudPermanentWorker(t *testi
 	state := validState(t)
 	state.NodeGroups = append(
 		state.NodeGroups, cpapi.NodeGroup{
-			ObjectMeta: cpapi.ObjectMeta{Name: "worker"},
+			ObjectMeta: metav1.ObjectMeta{Name: "worker"},
 			Spec: cpapi.NodeGroupSpec{
 				NodeType: cpapi.NodeTypeCloudPermanent,
 			},
@@ -225,8 +226,8 @@ func TestValidateNodeGroupRejectsTooFewExternalIPAddresses(t *testing.T) {
 	state := &ycval.State{
 		ModuleName:    ycmeta.ModuleName,
 		NamespaceName: ycmeta.Namespace,
-		ModuleConfig: &cpapi.ModuleConfig[*ycsettingsv2.ModuleConfigSettings]{
-			ObjectMeta: cpapi.ObjectMeta{Name: ycmeta.ModuleName},
+		Module: &cpapi.ModuleConfig[*ycsettingsv2.ModuleConfigSettings]{
+			ObjectMeta: metav1.ObjectMeta{Name: ycmeta.ModuleName},
 			Spec: cpapi.ModuleConfigSpec[*ycsettingsv2.ModuleConfigSettings]{
 				Enabled: &enabled,
 				Version: 2,
@@ -241,7 +242,7 @@ func TestValidateNodeGroupRejectsTooFewExternalIPAddresses(t *testing.T) {
 		},
 		NodeGroups: []cpapi.NodeGroup{
 			{
-				ObjectMeta: cpapi.ObjectMeta{Name: "worker"},
+				ObjectMeta: metav1.ObjectMeta{Name: "worker"},
 				Spec: cpapi.NodeGroupSpec{
 					NodeType: cpapi.NodeTypeCloudPermanent,
 					CloudInstances: &cpapi.CloudInstances{
@@ -266,7 +267,7 @@ func TestValidateModuleConfigRejectsRepeatedProvisionedStorageClassNames(t *test
 	t.Parallel()
 
 	state := validState(t)
-	state.ModuleConfig.Spec.Settings.Storage.Parameters.ProvisionedStorageClasses = []ycsettingsv2.ProvisionedStorageClass{
+	state.Module.GetSettings().Storage.Parameters.ProvisionedStorageClasses = []ycsettingsv2.ProvisionedStorageClass{
 		{Name: "network-ssd-64k", Type: "network-ssd", BlockSize: "64Ki"},
 		{Name: "network-ssd-64k", Type: "network-ssd", BlockSize: "128Ki"},
 	}
@@ -281,7 +282,7 @@ func TestValidateModuleConfigAllowsUniqueProvisionedStorageClassNames(t *testing
 	t.Parallel()
 
 	state := validState(t)
-	state.ModuleConfig.Spec.Settings.Storage.Parameters.ProvisionedStorageClasses = []ycsettingsv2.ProvisionedStorageClass{
+	state.Module.GetSettings().Storage.Parameters.ProvisionedStorageClasses = []ycsettingsv2.ProvisionedStorageClass{
 		{Name: "network-ssd-64k", Type: "network-ssd", BlockSize: "64Ki"},
 		{Name: "network-ssd", Type: "network-ssd", BlockSize: "128Ki"},
 	}
@@ -299,8 +300,8 @@ func TestValidateModuleConfigRejectsWithNATInstanceWithoutSubnet(t *testing.T) {
 	t.Parallel()
 
 	state := validState(t)
-	state.ModuleConfig.Spec.Settings.Nodes.Parameters.Layout = ycval.LayoutWithNATInstance
-	state.ModuleConfig.Spec.Settings.Nodes.Parameters.WithNATInstance = ycsettingsv2.NATInstanceParameters{
+	state.Module.GetSettings().Nodes.Parameters.Layout = ycval.LayoutWithNATInstance
+	state.Module.GetSettings().Nodes.Parameters.WithNATInstance = ycsettingsv2.NATInstanceParameters{
 		ExternalSubnetID: "external",
 	}
 
@@ -314,8 +315,8 @@ func TestValidateModuleConfigAllowsWithNATInstanceWithSubnet(t *testing.T) {
 	t.Parallel()
 
 	state := validState(t)
-	state.ModuleConfig.Spec.Settings.Nodes.Parameters.Layout = ycval.LayoutWithNATInstance
-	state.ModuleConfig.Spec.Settings.Nodes.Parameters.WithNATInstance = ycsettingsv2.NATInstanceParameters{
+	state.Module.GetSettings().Nodes.Parameters.Layout = ycval.LayoutWithNATInstance
+	state.Module.GetSettings().Nodes.Parameters.WithNATInstance = ycsettingsv2.NATInstanceParameters{
 		InternalSubnetID: "subnet-id",
 	}
 
@@ -330,7 +331,7 @@ func TestValidateModuleConfigSkipsDelete(t *testing.T) {
 	t.Parallel()
 
 	state := validState(t)
-	state.ModuleConfig.Spec.Settings.Storage.Parameters.ProvisionedStorageClasses = []ycsettingsv2.ProvisionedStorageClass{
+	state.Module.GetSettings().Storage.Parameters.ProvisionedStorageClasses = []ycsettingsv2.ProvisionedStorageClass{
 		{Name: "network-ssd-64k", Type: "network-ssd"},
 		{Name: "network-ssd-64k", Type: "network-ssd"},
 	}
@@ -348,8 +349,8 @@ func validState(t *testing.T) *ycval.State {
 	state := &ycval.State{
 		ModuleName:    ycmeta.ModuleName,
 		NamespaceName: ycmeta.Namespace,
-		ModuleConfig: &cpapi.ModuleConfig[*ycsettingsv2.ModuleConfigSettings]{
-			ObjectMeta: cpapi.ObjectMeta{Name: ycmeta.ModuleName},
+		Module: &cpapi.ModuleConfig[*ycsettingsv2.ModuleConfigSettings]{
+			ObjectMeta: metav1.ObjectMeta{Name: ycmeta.ModuleName},
 			Spec: cpapi.ModuleConfigSpec[*ycsettingsv2.ModuleConfigSettings]{
 				Enabled: ptr.To(true),
 				Version: 2,
@@ -367,7 +368,7 @@ func validState(t *testing.T) *ycval.State {
 		},
 		CredentialSecrets: []cpapi.CredentialSecret{
 			{
-				ObjectMeta: cpapi.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Name:      cpapi.CredentialSecretName,
 					Namespace: ycmeta.Namespace,
 				},
@@ -380,7 +381,7 @@ func validState(t *testing.T) *ycval.State {
 		},
 		NodeGroups: []cpapi.NodeGroup{
 			{
-				ObjectMeta: cpapi.ObjectMeta{Name: "master"},
+				ObjectMeta: metav1.ObjectMeta{Name: "master"},
 				Spec: cpapi.NodeGroupSpec{
 					NodeType: cpapi.NodeTypeCloudPermanent,
 					CloudInstances: &cpapi.CloudInstances{

@@ -20,6 +20,8 @@ import (
 	"strings"
 	"testing"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	cpapi "github.com/deckhouse/deckhouse/go_lib/cloud-provider/api"
 	cpvalapi "github.com/deckhouse/deckhouse/go_lib/cloud-provider/validation/api"
 	testprovider "github.com/deckhouse/deckhouse/go_lib/cloud-provider/validation/internal/testprovider"
@@ -31,7 +33,7 @@ func validTestKubeconfigB64() string {
 
 func managedCredentialSecret(name, namespace string, data cpapi.CredentialSecretStringData) cpapi.CredentialSecret {
 	return cpapi.CredentialSecret{
-		ObjectMeta: cpapi.ObjectMeta{
+		ObjectMeta: metav1.ObjectMeta{
 			Name:      name,
 			Namespace: namespace,
 		},
@@ -121,7 +123,7 @@ func TestValidateCredentialSecretContentIgnoresNonCredentialSecrets(t *testing.T
 	// when they carry the credential secret name and a bogus authScheme.
 	state := credentialContentState([]cpapi.CredentialSecret{
 		{
-			ObjectMeta: cpapi.ObjectMeta{Name: cpapi.CredentialSecretName, Namespace: testNamespace},
+			ObjectMeta: metav1.ObjectMeta{Name: cpapi.CredentialSecretName, Namespace: testNamespace},
 			Type:       "kubernetes.io/tls",
 			StringData: cpapi.CredentialSecretStringData{
 				AuthScheme: cpapi.AuthSchemeAPIToken,
@@ -286,7 +288,7 @@ func TestValidateCredentialSecretContentIgnoresOrdinaryModuleSecrets(t *testing.
 			},
 		),
 		{
-			ObjectMeta: cpapi.ObjectMeta{Name: "validation-webhook-tls", Namespace: testNamespace},
+			ObjectMeta: metav1.ObjectMeta{Name: "validation-webhook-tls", Namespace: testNamespace},
 			Type:       "kubernetes.io/tls",
 		},
 	})
@@ -597,7 +599,7 @@ func TestValidateCredentialSecretPresenceRejectsWrongType(t *testing.T) {
 	// (ExistsCredentialSecret filters by IsManaged()), so the function reports "required" instead.
 	result := ValidateCredentialSecretPresence(credentialContentState([]cpapi.CredentialSecret{
 		{
-			ObjectMeta: cpapi.ObjectMeta{Name: cpapi.CredentialSecretName, Namespace: testNamespace},
+			ObjectMeta: metav1.ObjectMeta{Name: cpapi.CredentialSecretName, Namespace: testNamespace},
 			Type:       "kubernetes.io/tls",
 		},
 	}), cpapi.CredentialSecretName)

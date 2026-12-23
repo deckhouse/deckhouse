@@ -17,6 +17,7 @@ package api
 import (
 	"testing"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 
 	cpapi "github.com/deckhouse/deckhouse/go_lib/cloud-provider/api"
@@ -83,8 +84,8 @@ func migrationBaseState() *testState {
 	state := &testState{
 		ModuleName:    moduleName,
 		NamespaceName: namespaceName,
-		ModuleConfig: &cpapi.ModuleConfig[*testprovider.Settings]{
-			ObjectMeta: cpapi.ObjectMeta{Name: moduleName},
+		Module: &cpapi.ModuleConfig[*testprovider.Settings]{
+			ObjectMeta: metav1.ObjectMeta{Name: moduleName},
 			Spec: cpapi.ModuleConfigSpec[*testprovider.Settings]{
 				Enabled: ptr.To(true),
 				Version: 2,
@@ -97,7 +98,7 @@ func migrationBaseState() *testState {
 		},
 		CredentialSecrets: []cpapi.CredentialSecret{
 			{
-				ObjectMeta: cpapi.ObjectMeta{
+				ObjectMeta: metav1.ObjectMeta{
 					Name:      cpapi.CredentialSecretName,
 					Namespace: namespaceName,
 				},
@@ -106,7 +107,7 @@ func migrationBaseState() *testState {
 		},
 		NodeGroups: []cpapi.NodeGroup{
 			{
-				ObjectMeta: cpapi.ObjectMeta{Name: "master"},
+				ObjectMeta: metav1.ObjectMeta{Name: "master"},
 				Spec: cpapi.NodeGroupSpec{
 					NodeType: cpapi.NodeTypeCloudPermanent,
 					CloudInstances: &cpapi.CloudInstances{
@@ -132,7 +133,7 @@ func newCompleteMigrationState() *testState {
 		NodeGroups:      []testprovider.NodeGroup{{Name: "worker", Replicas: 1}},
 	}
 	state.NodeGroups = append(state.NodeGroups, cpapi.NodeGroup{
-		ObjectMeta: cpapi.ObjectMeta{Name: "worker"},
+		ObjectMeta: metav1.ObjectMeta{Name: "worker"},
 		Spec: cpapi.NodeGroupSpec{
 			NodeType: cpapi.NodeTypeCloudPermanent,
 		},
@@ -145,7 +146,7 @@ func newCompleteMigrationState() *testState {
 func TestIsNewResourcesCompleteRequiresProviderSection(t *testing.T) {
 	t.Parallel()
 	state := newCompleteMigrationState()
-	state.ModuleConfig.Spec.Settings = &testprovider.Settings{}
+	migrationModuleConfig(state).Spec.Settings = &testprovider.Settings{}
 	if IsNewResourcesComplete(state) {
 		t.Fatal("IsNewResourcesComplete() = true, want false without provider section")
 	}
@@ -154,8 +155,8 @@ func TestIsNewResourcesCompleteRequiresProviderSection(t *testing.T) {
 func TestIsNewResourcesCompleteRequiresNodesSection(t *testing.T) {
 	t.Parallel()
 	state := newCompleteMigrationState()
-	state.ModuleConfig.Spec.Settings = &testprovider.Settings{
-		Provider: state.ModuleConfig.Spec.Settings.Provider,
+	migrationModuleConfig(state).Spec.Settings = &testprovider.Settings{
+		Provider: migrationModuleConfig(state).Spec.Settings.Provider,
 	}
 	if IsNewResourcesComplete(state) {
 		t.Fatal("IsNewResourcesComplete() = true, want false without nodes section")
@@ -191,7 +192,7 @@ func TestMigrationStatusIncompleteWhenModuleDisabled(t *testing.T) {
 		MasterNodeGroup: &testprovider.MasterNodeGroup{Replicas: 3},
 	}
 	disabled := false
-	state.ModuleConfig.Spec.Enabled = &disabled
+	migrationModuleConfig(state).Spec.Enabled = &disabled
 
 	got := MigrationStatusFromState(state)
 	if !got.MigrationPending {
@@ -206,7 +207,7 @@ func TestMigrationStatusIncompleteWhenModuleVersionTooLow(t *testing.T) {
 	state.ProviderClusterConfig = &testprovider.ProviderClusterConfig{
 		MasterNodeGroup: &testprovider.MasterNodeGroup{Replicas: 3},
 	}
-	state.ModuleConfig.Spec.Version = 1
+	migrationModuleConfig(state).Spec.Version = 1
 
 	got := MigrationStatusFromState(state)
 	if !got.MigrationPending {
@@ -221,7 +222,7 @@ func TestMigrationStatusIncompleteWhenProviderSettingsMissing(t *testing.T) {
 	state.ProviderClusterConfig = &testprovider.ProviderClusterConfig{
 		MasterNodeGroup: &testprovider.MasterNodeGroup{Replicas: 3},
 	}
-	state.ModuleConfig.Spec.Settings = &testprovider.Settings{
+	migrationModuleConfig(state).Spec.Settings = &testprovider.Settings{
 		Storage: testprovider.Section{Disabled: false},
 	}
 
@@ -301,4 +302,9 @@ func TestMigrationStatusIncompleteWhenWorkerInstanceClassMissing(t *testing.T) {
 	if !got.MigrationPending {
 		t.Fatalf("MigrationStatusFromState() = %#v, want pending migration", got)
 	}
+}
+
+// migrationModuleConfig returns the ModuleConfig that migrationBaseState puts into the state.
+func migrationModuleConfig(state *testState) *cpapi.ModuleConfig[*testprovider.Settings] {
+	return state.Module.(*cpapi.ModuleConfig[*testprovider.Settings])
 }

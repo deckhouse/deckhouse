@@ -71,11 +71,11 @@ func ValidateNodeGroupExternalIPAddresses(state *State) cpvalapi.Result {
 	result := cpvalapi.Result{}
 
 	// Settings is a pointer (S is *ModuleConfigSettings); a ModuleConfig with no settings forwarded decodes it as nil.
-	if state.ModuleConfig == nil || state.ModuleConfig.Spec.Settings == nil {
+	if state.Module == nil || state.Module.GetSettings() == nil {
 		return result
 	}
 
-	externalIPAddresses := state.ModuleConfig.Spec.Settings.Nodes.Parameters.ExternalIPAddresses
+	externalIPAddresses := state.Module.GetSettings().Nodes.Parameters.ExternalIPAddresses
 	if len(externalIPAddresses) == 0 {
 		return result
 	}
@@ -97,8 +97,8 @@ func ValidateNodeGroupExternalIPAddresses(state *State) cpvalapi.Result {
 
 		result.AddError(
 			fmt.Sprintf(
-				"ModuleConfig/%s.spec.settings.nodes.parameters.externalIPAddresses.%s",
-				state.ModuleName, nodeGroup.Name,
+				"%s/%s.spec.settings.nodes.parameters.externalIPAddresses.%s",
+				state.Module.GroupVersionKind().Kind, state.ModuleName, nodeGroup.Name,
 			),
 			CodeNodeGroupNodesGreaterExternalIPAddresses,
 			addresses,
@@ -120,11 +120,11 @@ func ValidateWithNATInstanceLayout(state *State) cpvalapi.Result {
 	result := cpvalapi.Result{}
 
 	// Settings is a pointer (S is *ModuleConfigSettings); a ModuleConfig with no settings forwarded decodes it as nil.
-	if state.ModuleConfig == nil || state.ModuleConfig.Spec.Settings == nil {
+	if state.Module == nil || state.Module.GetSettings() == nil {
 		return result
 	}
 
-	nodesParams := state.ModuleConfig.Spec.Settings.Nodes.Parameters
+	nodesParams := state.Module.GetSettings().Nodes.Parameters
 	if nodesParams.Layout != LayoutWithNATInstance {
 		return result
 	}
@@ -138,7 +138,7 @@ func ValidateWithNATInstanceLayout(state *State) cpvalapi.Result {
 	}
 
 	result.AddError(
-		"ModuleConfig.spec.settings.nodes.parameters.withNATInstance",
+		state.Module.GroupVersionKind().Kind+".spec.settings.nodes.parameters.withNATInstance",
 		CodeNATInstanceSubnetRequired,
 		natInstance,
 		"must provide internalSubnetCIDR or internalSubnetID for withNATInstance",
@@ -167,11 +167,11 @@ func ValidateProvisionedStorageClasses(state *State) cpvalapi.Result {
 	result := cpvalapi.Result{}
 
 	// Settings is a pointer (S is *ModuleConfigSettings); a ModuleConfig with no settings forwarded decodes it as nil.
-	if state.ModuleConfig == nil || state.ModuleConfig.Spec.Settings == nil {
+	if state.Module == nil || state.Module.GetSettings() == nil {
 		return result
 	}
 
-	storageParams := state.ModuleConfig.Spec.Settings.Storage.Parameters
+	storageParams := state.Module.GetSettings().Storage.Parameters
 	if len(storageParams.ProvisionedStorageClasses) == 0 {
 		return result
 	}
@@ -180,7 +180,7 @@ func ValidateProvisionedStorageClasses(state *State) cpvalapi.Result {
 	for _, sc := range storageParams.ProvisionedStorageClasses {
 		if _, ok := uniqueSCNames[sc.Name]; ok {
 			result.AddError(
-				"ModuleConfig.spec.settings.storage.parameters.provisionedStorageClasses",
+				state.Module.GroupVersionKind().Kind+".spec.settings.storage.parameters.provisionedStorageClasses",
 				CodeProvisionedStorageClassNamesUnique,
 				sc.Name,
 				"names of provisioned storage classes must not be repeated",

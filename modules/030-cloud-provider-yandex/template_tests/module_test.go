@@ -839,7 +839,9 @@ labels: {}
 				Expect(f.KubernetesResource("ServiceAccount", moduleNamespace, "validation-webhook").Exists()).To(BeTrue())
 				Expect(f.KubernetesResource("PodDisruptionBudget", moduleNamespace, "validation-webhook").Exists()).To(BeTrue())
 				Expect(f.KubernetesResource("VerticalPodAutoscaler", moduleNamespace, "validation-webhook").Exists()).To(BeTrue())
-				Expect(f.KubernetesGlobalResource("ClusterRole", "d8:cloud-provider-yandex:validation-webhook").Exists()).To(BeTrue())
+				validationWebhookRole := f.KubernetesGlobalResource("ClusterRole", "d8:cloud-provider-yandex:validation-webhook")
+				Expect(validationWebhookRole.Exists()).To(BeTrue())
+				Expect(validationWebhookRole.Field(`rules.#(resources.#(=="moduleconfigs")).resources`).String()).To(MatchJSON(`["moduleconfigs"]`))
 				Expect(f.KubernetesGlobalResource("ClusterRoleBinding", "d8:cloud-provider-yandex:validation-webhook").Exists()).To(BeTrue())
 
 				tlsSecret := f.KubernetesResource("Secret", moduleNamespace, "validation-webhook-tls")
@@ -924,6 +926,62 @@ labels: {}
 				Expect(exception.Field("metadata.labels.module").String()).To(Equal("cloud-provider-yandex"))
 				Expect(exception.Field("metadata.labels.app").String()).To(Equal("validation-webhook"))
 				Expect(exception.Field("spec.network.hostNetwork.allowedValue").Bool()).To(BeTrue())
+			})
+		})
+
+		Context("with Module v2", func() {
+			BeforeEach(func() {
+				f.ValuesSet("global.moduleV2Enabled", true)
+				f.HelmRender()
+			})
+
+			It("reviews the Module instead of the ModuleConfig", func() {
+				Expect(f.RenderError).ShouldNot(HaveOccurred())
+
+				deployment := f.KubernetesResource("Deployment", moduleNamespace, "validation-webhook")
+				moduleV2, found := envValue(deployment, "DECKHOUSE_ENABLE_MODULE_V2")
+				Expect(found).To(BeTrue())
+				Expect(moduleV2).To(Equal("true"))
+
+				webhookConfiguration := f.KubernetesGlobalResource("ValidatingWebhookConfiguration", "d8-cloud-provider-yandex-validation-webhook")
+				webhookNames := []string{}
+				for _, webhook := range webhookConfiguration.Field("webhooks").Array() {
+					webhookNames = append(webhookNames, webhook.Get("name").String())
+				}
+				Expect(webhookNames).To(ConsistOf(
+					"modules.cloud-provider-yandex.deckhouse.io",
+					"secrets.cloud-provider-yandex.deckhouse.io",
+					"nodegroups.cloud-provider-yandex.deckhouse.io",
+					"yandexinstanceclasses.cloud-provider-yandex.deckhouse.io-v1",
+				))
+
+				webhook := webhookConfiguration.Field(`webhooks.#(name=="modules.cloud-provider-yandex.deckhouse.io")`)
+				Expect(webhook.Get("clientConfig.service.path").String()).To(Equal("/validate-deckhouse-io-v1beta1-module"))
+				Expect(webhook.Get("rules.0.apiVersions").String()).To(MatchJSON(`["v1beta1"]`))
+				Expect(webhook.Get("rules.0.resources").String()).To(MatchJSON(`["modules"]`))
+				Expect(webhook.Get(`matchConditions.#(name=="exclude-deckhouse").expression`).String()).
+					To(Equal(`request.userInfo.username != "system:serviceaccount:d8-system:deckhouse"`))
+
+				validationWebhookRole := f.KubernetesGlobalResource("ClusterRole", "d8:cloud-provider-yandex:validation-webhook")
+				Expect(validationWebhookRole.Field(`rules.#(resources.#(=="modules")).resources`).String()).To(MatchJSON(`["modules"]`))
+				Expect(validationWebhookRole.Field(`rules.#(resources.#(=="moduleconfigs"))`).Exists()).To(BeFalse())
+			})
+
+			Context("in a cluster that is not bootstrapped yet", func() {
+				BeforeEach(func() {
+					f.ValuesSet("global.clusterIsBootstrapped", false)
+					f.HelmRender()
+				})
+
+				It("keeps both the Module v2 switch and the API server address", func() {
+					Expect(f.RenderError).ShouldNot(HaveOccurred())
+
+					deployment := f.KubernetesResource("Deployment", moduleNamespace, "validation-webhook")
+					_, moduleV2Found := envValue(deployment, "DECKHOUSE_ENABLE_MODULE_V2")
+					Expect(moduleV2Found).To(BeTrue())
+					_, hostFound := envValue(deployment, "KUBERNETES_SERVICE_HOST")
+					Expect(hostFound).To(BeTrue())
+				})
 			})
 		})
 

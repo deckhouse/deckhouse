@@ -73,12 +73,12 @@ func yandexNodeGroupWithNodes(name string, maxPerZone int64) *unstructured.Unstr
 
 // The reviewed object is the ModuleConfig, so the NodeGroups it is validated against can only
 // come from the cluster: the state builder has to load all of them.
-func TestModuleConfigValidatorLoadsNodeGroupsForExternalIPAddresses(t *testing.T) {
+func TestModuleValidatorLoadsNodeGroupsForExternalIPAddresses(t *testing.T) {
 	t.Parallel()
 
 	objects := append(validYandexClusterObjects(), yandexNodeGroupWithNodes("worker", 2))
 	factory := newWebhookAdmissionStateBuilderFactory(t, objects...)
-	validator := NewModuleConfigValidator(factory, &unstructured.Unstructured{})
+	validator := NewModuleValidator(factory, &unstructured.Unstructured{})
 
 	moduleConfig := yandexModuleConfigObject(ycmeta.ModuleName, "worker", []any{"1.2.3.4"})
 
@@ -88,12 +88,12 @@ func TestModuleConfigValidatorLoadsNodeGroupsForExternalIPAddresses(t *testing.T
 	}
 }
 
-func TestModuleConfigValidatorAllowsEnoughExternalIPAddresses(t *testing.T) {
+func TestModuleValidatorAllowsEnoughExternalIPAddresses(t *testing.T) {
 	t.Parallel()
 
 	objects := append(validYandexClusterObjects(), yandexNodeGroupWithNodes("worker", 2))
 	factory := newWebhookAdmissionStateBuilderFactory(t, objects...)
-	validator := NewModuleConfigValidator(factory, &unstructured.Unstructured{})
+	validator := NewModuleValidator(factory, &unstructured.Unstructured{})
 
 	moduleConfig := yandexModuleConfigObject(ycmeta.ModuleName, "worker", []any{"1.2.3.4", "5.6.7.8"})
 
@@ -102,12 +102,12 @@ func TestModuleConfigValidatorAllowsEnoughExternalIPAddresses(t *testing.T) {
 	}
 }
 
-func TestModuleConfigValidatorSkipsForeignModuleConfig(t *testing.T) {
+func TestModuleValidatorSkipsForeignModuleConfig(t *testing.T) {
 	t.Parallel()
 
 	objects := append(validYandexClusterObjects(), yandexNodeGroupWithNodes("worker", 2))
 	factory := newWebhookAdmissionStateBuilderFactory(t, objects...)
-	validator := NewModuleConfigValidator(factory, &unstructured.Unstructured{})
+	validator := NewModuleValidator(factory, &unstructured.Unstructured{})
 
 	moduleConfig := yandexModuleConfigObject("cloud-provider-dvp", "worker", []any{"1.2.3.4"})
 

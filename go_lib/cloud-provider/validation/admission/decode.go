@@ -25,19 +25,19 @@ import (
 	cpval "github.com/deckhouse/deckhouse/go_lib/cloud-provider/validation"
 )
 
-// DecodeModuleConfigObject decodes an admission ModuleConfig object.
-func DecodeModuleConfigObject[S cpapi.ModuleSettingsObject](moduleName string, obj runtime.Object) (*cpapi.ModuleConfig[S], error) {
+// DecodeModuleObject decodes an admission Module object.
+func DecodeModuleObject[S cpapi.ModuleSettingsObject](moduleName string, obj runtime.Object, useModuleV2 bool) (cpapi.ModuleObject[S], error) {
 	objMap, err := runtimeObjectToMap(obj)
 	if err != nil {
 		return nil, fmt.Errorf("convert runtime object to map: %w", err)
 	}
 
-	moduleConfig, err := cpval.DecodeModuleConfig[S](moduleName, objMap)
+	module, err := cpval.DecodeModule[S](moduleName, objMap, useModuleV2)
 	if err != nil {
-		return nil, fmt.Errorf("decode ModuleConfig: %w", err)
+		return nil, fmt.Errorf("decode Module or ModuleConfig: %w", err)
 	}
 
-	return moduleConfig, nil
+	return module, nil
 }
 
 // DecodeNodeGroupObject decodes an admission NodeGroup object.

@@ -38,7 +38,12 @@ import (
 var (
 	nodeGroupGVK    = schema.GroupVersionKind{Group: "deckhouse.io", Version: "v1", Kind: "NodeGroup"}
 	moduleConfigGVK = schema.GroupVersionKind{Group: "deckhouse.io", Version: "v1alpha1", Kind: "ModuleConfig"}
+	// With Module v2 the Module holds the settings and the webhook configuration points here instead.
+	moduleGVK = schema.GroupVersionKind{Group: "deckhouse.io", Version: "v1beta1", Kind: "Module"}
 )
+
+// moduleV2Env is set by the module template from global.moduleV2Enabled.
+const moduleV2Env = "DECKHOUSE_ENABLE_MODULE_V2"
 
 func main() {
 	serverConfig := cpwebhook.DefaultServerConfig()
@@ -67,6 +72,7 @@ func main() {
 				scheme,
 				nodeGroupGVK,
 				moduleConfigGVK,
+				moduleGVK,
 				ycicv1.GroupVersionKind,
 				ycicv1alpha1.GroupVersionKind,
 			))
@@ -79,14 +85,23 @@ func main() {
 				return fmt.Errorf("init webhook server: %w", err)
 			}
 
+			// With Module v2 the settings live in the Module, so it is reviewed instead of the ModuleConfig.
+			useModuleV2 := os.Getenv(moduleV2Env) == "true"
+
 			factory := ycval.NewAdmissionStateBuilderFactory(
 				server.Client(),
 				cpvaladmission.StateBuilderConfig{
 					ModuleName:       ycmeta.ModuleName,
 					NamespaceName:    ycmeta.Namespace,
 					InstanceClassGVK: ycicv1.GroupVersionKind,
+					UseModuleV2:      useModuleV2,
 				},
 			)
+
+			moduleObjectGVK := moduleConfigGVK
+			if useModuleV2 {
+				moduleObjectGVK = moduleGVK
+			}
 
 			// Only the storage version is registered. The ValidatingWebhookConfiguration uses
 			// matchPolicy: Equivalent, so the apiserver converts a v1alpha1 write to v1 and
@@ -94,7 +109,7 @@ func main() {
 			// rule always sees the v1 representation (the only one carrying spec.etcdDiskSizeGB).
 			registrars := []cpwebhook.Registrar{
 				webhooks.NewCredentialSecretValidator(factory),
-				webhooks.NewModuleConfigValidator(factory, newWebhookObject(moduleConfigGVK)),
+				webhooks.NewModuleValidator(factory, newWebhookObject(moduleObjectGVK)),
 				webhooks.NewNodeGroupValidator(factory, newWebhookObject(nodeGroupGVK)),
 				webhooks.NewYandexInstanceClassValidator(factory, newWebhookObject(ycicv1.GroupVersionKind)),
 			}

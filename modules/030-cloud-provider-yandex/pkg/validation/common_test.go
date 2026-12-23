@@ -19,6 +19,7 @@ import (
 	"strings"
 	"testing"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 
 	cpapi "github.com/deckhouse/deckhouse/go_lib/cloud-provider/api"
@@ -49,8 +50,8 @@ func externalIPState(nodeGroupName string, maxPerZone int, externalIPAddresses m
 	return &State{
 		ModuleName:    ycmeta.ModuleName,
 		NamespaceName: ycmeta.Namespace,
-		ModuleConfig: &cpapi.ModuleConfig[*ycsettingsv2.ModuleConfigSettings]{
-			ObjectMeta: cpapi.ObjectMeta{Name: ycmeta.ModuleName},
+		Module: &cpapi.ModuleConfig[*ycsettingsv2.ModuleConfigSettings]{
+			ObjectMeta: metav1.ObjectMeta{Name: ycmeta.ModuleName},
 			Spec: cpapi.ModuleConfigSpec[*ycsettingsv2.ModuleConfigSettings]{
 				Enabled: &enabled,
 				Version: 2,
@@ -65,7 +66,7 @@ func externalIPState(nodeGroupName string, maxPerZone int, externalIPAddresses m
 		},
 		NodeGroups: []cpapi.NodeGroup{
 			{
-				ObjectMeta: cpapi.ObjectMeta{Name: nodeGroupName},
+				ObjectMeta: metav1.ObjectMeta{Name: nodeGroupName},
 				Spec: cpapi.NodeGroupSpec{
 					NodeType: cpapi.NodeTypeCloudPermanent,
 					CloudInstances: &cpapi.CloudInstances{
@@ -90,8 +91,8 @@ func provisionedStorageClassesState(storageClasses ...ycsettingsv2.ProvisionedSt
 	return &State{
 		ModuleName:    ycmeta.ModuleName,
 		NamespaceName: ycmeta.Namespace,
-		ModuleConfig: &cpapi.ModuleConfig[*ycsettingsv2.ModuleConfigSettings]{
-			ObjectMeta: cpapi.ObjectMeta{Name: ycmeta.ModuleName},
+		Module: &cpapi.ModuleConfig[*ycsettingsv2.ModuleConfigSettings]{
+			ObjectMeta: metav1.ObjectMeta{Name: ycmeta.ModuleName},
 			Spec: cpapi.ModuleConfigSpec[*ycsettingsv2.ModuleConfigSettings]{
 				Enabled: &enabled,
 				Version: 2,
@@ -193,7 +194,7 @@ func TestValidateProvisionedStorageClassesWithoutModuleConfig(t *testing.T) {
 		ycsettingsv2.ProvisionedStorageClass{Name: "sc-a", Type: "network-ssd"},
 		ycsettingsv2.ProvisionedStorageClass{Name: "sc-a", Type: "network-ssd"},
 	)
-	state.ModuleConfig = nil
+	state.Module = nil
 
 	if result := ValidateProvisionedStorageClasses(state); result.HasErrors() {
 		t.Fatalf("ValidateProvisionedStorageClasses() = %q, want no errors", result.Error())
@@ -207,7 +208,7 @@ func TestValidateProvisionedStorageClassesWithNilSettings(t *testing.T) {
 		ycsettingsv2.ProvisionedStorageClass{Name: "sc-a", Type: "network-ssd"},
 		ycsettingsv2.ProvisionedStorageClass{Name: "sc-a", Type: "network-ssd"},
 	)
-	state.ModuleConfig.Spec.Settings = nil
+	state.Module.(*cpapi.ModuleConfig[*ycsettingsv2.ModuleConfigSettings]).Spec.Settings = nil
 
 	if result := ValidateProvisionedStorageClasses(state); result.HasErrors() {
 		t.Fatalf("ValidateProvisionedStorageClasses() = %q, want no errors", result.Error())
@@ -268,7 +269,7 @@ func TestValidateNodeGroupExternalIPAddressesWithoutModuleConfig(t *testing.T) {
 	t.Parallel()
 
 	state := externalIPState("master", 3, map[string][]string{"master": {"1.1.1.1"}})
-	state.ModuleConfig = nil
+	state.Module = nil
 
 	if result := ValidateNodeGroupExternalIPAddresses(state); result.HasErrors() {
 		t.Fatalf("ValidateNodeGroupExternalIPAddresses() = %q, want no errors", result.Error())
@@ -279,7 +280,7 @@ func TestValidateNodeGroupExternalIPAddressesWithNilSettings(t *testing.T) {
 	t.Parallel()
 
 	state := externalIPState("master", 3, map[string][]string{"master": {"1.1.1.1"}})
-	state.ModuleConfig.Spec.Settings = nil
+	state.Module.(*cpapi.ModuleConfig[*ycsettingsv2.ModuleConfigSettings]).Spec.Settings = nil
 
 	if result := ValidateNodeGroupExternalIPAddresses(state); result.HasErrors() {
 		t.Fatalf("ValidateNodeGroupExternalIPAddresses() = %q, want no errors", result.Error())
@@ -302,8 +303,8 @@ func natInstanceLayoutState(layout string, natInstance ycsettingsv2.NATInstanceP
 	return &State{
 		ModuleName:    ycmeta.ModuleName,
 		NamespaceName: ycmeta.Namespace,
-		ModuleConfig: &cpapi.ModuleConfig[*ycsettingsv2.ModuleConfigSettings]{
-			ObjectMeta: cpapi.ObjectMeta{Name: ycmeta.ModuleName},
+		Module: &cpapi.ModuleConfig[*ycsettingsv2.ModuleConfigSettings]{
+			ObjectMeta: metav1.ObjectMeta{Name: ycmeta.ModuleName},
 			Spec: cpapi.ModuleConfigSpec[*ycsettingsv2.ModuleConfigSettings]{
 				Enabled: &enabled,
 				Version: 2,
@@ -393,7 +394,7 @@ func TestValidateWithNATInstanceLayoutWithoutModuleConfig(t *testing.T) {
 	t.Parallel()
 
 	state := natInstanceLayoutState(LayoutWithNATInstance, ycsettingsv2.NATInstanceParameters{})
-	state.ModuleConfig = nil
+	state.Module = nil
 
 	if result := ValidateWithNATInstanceLayout(state); result.HasErrors() {
 		t.Fatalf("ValidateWithNATInstanceLayout() = %q, want no errors", result.Error())
@@ -404,7 +405,7 @@ func TestValidateWithNATInstanceLayoutWithNilSettings(t *testing.T) {
 	t.Parallel()
 
 	state := natInstanceLayoutState(LayoutWithNATInstance, ycsettingsv2.NATInstanceParameters{})
-	state.ModuleConfig.Spec.Settings = nil
+	state.Module.(*cpapi.ModuleConfig[*ycsettingsv2.ModuleConfigSettings]).Spec.Settings = nil
 
 	if result := ValidateWithNATInstanceLayout(state); result.HasErrors() {
 		t.Fatalf("ValidateWithNATInstanceLayout() = %q, want no errors", result.Error())

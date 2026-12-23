@@ -232,6 +232,42 @@ var _ = Describe("FilterModuleConfig", func() {
 	})
 })
 
+// With Module v2 the hooks subscribe to the Module, which keeps the settings version in
+// spec.settingsVersion, and FilterModuleConfig reads it into the same result.
+var _ = Describe("FilterModuleConfig with Module v2", func() {
+	It("reads the settings of a Module", func() {
+		obj := &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "deckhouse.io/v1beta1",
+			"kind":       "Module",
+			"metadata":   map[string]any{"name": "cloud-provider-yandex"},
+			"spec": map[string]any{
+				"packageVersion":  "v1.0.0",
+				"enabled":         true,
+				"settingsVersion": int64(2),
+				"settings": map[string]any{
+					"provider": map[string]any{
+						"parameters": map[string]any{"cloudID": "cloud-1", "folderID": "folder-1"},
+					},
+				},
+			},
+		}}
+
+		result, err := FilterModuleConfig(obj)
+		Expect(err).NotTo(HaveOccurred())
+		mcResult := result.(ModuleConfigFilterResult)
+		Expect(mcResult.Version).To(Equal(int64(2)))
+		Expect(mcResult.Enabled).To(BeTrue())
+		Expect(mcResult.SettingsV1).To(BeNil())
+		Expect(mcResult.SettingsV2).NotTo(BeNil())
+		Expect(mcResult.SettingsV2.Provider.Parameters.CloudID).To(Equal("cloud-1"))
+	})
+
+	It("subscribes to the Module only with Module v2", func() {
+		Expect(moduleSettingsGVK(true).String()).To(Equal("deckhouse.io/v1beta1, Kind=Module"))
+		Expect(moduleSettingsGVK(false).String()).To(Equal("deckhouse.io/v1alpha1, Kind=ModuleConfig"))
+	})
+})
+
 var _ = Describe("FilterCredentialSecret", func() {
 	newCredentialSecret := func(name string, secretType corev1.SecretType) *unstructured.Unstructured {
 		secret := &corev1.Secret{

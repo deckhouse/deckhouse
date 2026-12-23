@@ -40,20 +40,20 @@ func ValidateModuleConfig[
 
 	result := cpvalapi.Result{}
 
-	if state.ModuleConfig == nil {
+	if state.Module == nil {
 		if !state.HasProviderClusterConfig() {
-			result.AddError("ModuleConfig", CodeModuleConfigRequired, nil, "ModuleConfig is required")
+			result.AddError("Module/ModuleConfig", CodeModuleConfigRequired, nil, "Module/ModuleConfig is required")
 		}
 
 		return result
 	}
 
-	moduleConfig := state.ModuleConfig
-	if moduleConfig.Name != "" && moduleConfig.Name != state.ModuleName {
+	module := state.Module
+	if module.GetName() != "" && module.GetName() != state.ModuleName {
 		result.AddError(
-			"ModuleConfig.metadata.name",
+			module.GroupVersionKind().Kind+".metadata.name",
 			CodeInvalidModuleConfigName,
-			moduleConfig.Name,
+			module.GetName(),
 			fmt.Sprintf("must be %q", state.ModuleName),
 		)
 	}

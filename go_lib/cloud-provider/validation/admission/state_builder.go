@@ -21,6 +21,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -31,10 +32,7 @@ import (
 	cpvalapi "github.com/deckhouse/deckhouse/go_lib/cloud-provider/validation/api"
 )
 
-var (
-	nodeGroupListGVK = schema.GroupVersionKind{Group: "deckhouse.io", Version: "v1", Kind: "NodeGroupList"}
-	moduleConfigGVK  = schema.GroupVersionKind{Group: "deckhouse.io", Version: "v1alpha1", Kind: "ModuleConfig"}
-)
+var nodeGroupListGVK = schema.GroupVersionKind{Group: "deckhouse.io", Version: "v1", Kind: "NodeGroupList"}
 
 // StateBuilderConfig holds provider-specific settings shared by every state builder.
 type StateBuilderConfig struct {
@@ -42,8 +40,11 @@ type StateBuilderConfig struct {
 	InstanceClassGVK schema.GroupVersionKind
 	// NamespaceName is the module namespace used for credential Secrets and migration markers.
 	NamespaceName string
-	// ModuleName is the cloud-provider ModuleConfig name.
+	// ModuleName is the cloud-provider module name, the name of its ModuleConfig and Module.
 	ModuleName string
+	// UseModuleV2 takes the settings from the Module, which holds them with Module v2, instead of
+	// the ModuleConfig.
+	UseModuleV2 bool
 }
 
 // StateBuilderFactory produces a fresh StateBuilder per admission request.
@@ -130,7 +131,7 @@ func (b *StateBuilder[IC, S, PCC]) Build(ctx context.Context) (*cpvalapi.State[I
 	return b.state, nil
 }
 
-// SetModuleConfig puts the reviewed ModuleConfig into the state.
+// SetModuleConfig puts the reviewed ModuleConfig, or Module with Module v2, into the state.
 func (b *StateBuilder[IC, S, PCC]) SetModuleConfig(_ context.Context, obj runtime.Object) *StateBuilder[IC, S, PCC] {
 	if b.err != nil {
 		return b
@@ -140,18 +141,18 @@ func (b *StateBuilder[IC, S, PCC]) SetModuleConfig(_ context.Context, obj runtim
 		return b
 	}
 
-	moduleConfig, err := DecodeModuleConfigObject[S](b.config.ModuleName, obj)
+	moduleObject, err := DecodeModuleObject[S](b.config.ModuleName, obj, b.config.UseModuleV2)
 	if err != nil {
 		b.err = err
 		return b
 	}
 
-	b.state.ModuleConfig = moduleConfig
+	b.state.Module = moduleObject
 
 	return b
 }
 
-// AddModuleConfig reads the module ModuleConfig from the cluster.
+// AddModuleConfig reads the module ModuleConfig, or Module with Module v2, from the cluster.
 //
 // Surfaces whose reviewed object is not the ModuleConfig itself need it when a rule reads
 // settings — the NodeGroup surface, for instance, validates node counts against
@@ -162,24 +163,29 @@ func (b *StateBuilder[IC, S, PCC]) AddModuleConfig(ctx context.Context) *StateBu
 		return b
 	}
 
-	obj := newUnstructured(moduleConfigGVK)
+	gvk := cpapi.ModuleConfigGVK
+	if b.config.UseModuleV2 {
+		gvk = cpapi.ModuleGVK
+	}
+
+	obj := newUnstructured(gvk)
 	err := b.client.Get(ctx, client.ObjectKey{Name: b.config.ModuleName}, obj)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
 			return b
 		}
 
-		b.err = fmt.Errorf("get ModuleConfig %q: %w", b.config.ModuleName, err)
+		b.err = fmt.Errorf("get %s %q: %w", gvk.Kind, b.config.ModuleName, err)
 		return b
 	}
 
-	moduleConfig, err := cpval.DecodeModuleConfig[S](b.config.ModuleName, obj.Object)
+	moduleConfig, err := cpval.DecodeModule[S](b.config.ModuleName, obj.Object, b.config.UseModuleV2)
 	if err != nil {
-		b.err = fmt.Errorf("decode ModuleConfig %q: %w", b.config.ModuleName, err)
+		b.err = fmt.Errorf("decode %s %q: %w", gvk.Kind, b.config.ModuleName, err)
 		return b
 	}
 
-	b.state.ModuleConfig = moduleConfig
+	b.state.Module = moduleConfig
 
 	return b
 }
@@ -412,11 +418,11 @@ func secretToCredentialSecret(secret *corev1.Secret) cpapi.CredentialSecret {
 	}
 
 	return cpapi.CredentialSecret{
-		TypeMeta: cpapi.TypeMeta{
+		TypeMeta: metav1.TypeMeta{
 			APIVersion: secret.APIVersion,
 			Kind:       secret.Kind,
 		},
-		ObjectMeta: cpapi.ObjectMeta{
+		ObjectMeta: metav1.ObjectMeta{
 			Name:      secret.Name,
 			Namespace: secret.Namespace,
 		},

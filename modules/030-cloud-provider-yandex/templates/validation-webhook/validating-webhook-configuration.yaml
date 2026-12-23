@@ -7,6 +7,36 @@ metadata:
   name: d8-cloud-provider-yandex-validation-webhook
   {{- include "helm_lib_module_labels" (list . (dict "app" "validation-webhook")) | nindent 2 }}
 webhooks:
+  {{- if .Values.global.moduleV2Enabled }}
+  # With Module v2 the settings live in the Module.
+  - name: modules.cloud-provider-yandex.deckhouse.io
+    admissionReviewVersions: ["v1"]
+    sideEffects: None
+    failurePolicy: Fail
+    matchPolicy: Equivalent
+    timeoutSeconds: 30
+    matchConditions:
+      - name: yandex-module-name
+        expression: >-
+          (object != null && object.metadata.name == 'cloud-provider-yandex') ||
+          (oldObject != null && oldObject.metadata.name == 'cloud-provider-yandex')
+      # Deckhouse itself moves the settings to the Module from the ModuleConfig.
+      - name: exclude-deckhouse
+        expression: 'request.userInfo.username != "system:serviceaccount:d8-system:deckhouse"'
+    clientConfig:
+      service:
+        name: validation-webhook
+        namespace: d8-cloud-provider-yandex
+        path: /validate-deckhouse-io-v1beta1-module
+        port: 443
+      caBundle: {{ .Values.cloudProviderYandex.internal.validationWebhookCert.ca | b64enc | quote }}
+    rules:
+      - apiGroups: ["deckhouse.io"]
+        apiVersions: ["v1beta1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["modules"]
+        scope: "Cluster"
+  {{- else }}
   - name: moduleconfigs.cloud-provider-yandex.deckhouse.io
     admissionReviewVersions: ["v1"]
     sideEffects: None
@@ -31,6 +61,7 @@ webhooks:
         operations: ["CREATE", "UPDATE"]
         resources: ["moduleconfigs"]
         scope: "Cluster"
+  {{- end }}
   - name: secrets.cloud-provider-yandex.deckhouse.io
     admissionReviewVersions: ["v1"]
     sideEffects: None

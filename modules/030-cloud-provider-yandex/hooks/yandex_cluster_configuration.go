@@ -29,7 +29,6 @@ import (
 	"github.com/deckhouse/module-sdk/pkg"
 	sdkobjectpatch "github.com/deckhouse/module-sdk/pkg/object-patch"
 
-	deckhousev1alpha1 "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
 	cpapi "github.com/deckhouse/deckhouse/go_lib/cloud-provider/api"
 	"github.com/deckhouse/deckhouse/modules/030-cloud-provider-yandex/hooks/internal"
 	ycicv1 "github.com/deckhouse/deckhouse/modules/030-cloud-provider-yandex/hooks/internal/api/instanceclass/v1"
@@ -59,8 +58,8 @@ var _ = sdk.RegisterFunc(&go_hook.HookConfig{
 		},
 		{
 			Name:       "module_config",
-			ApiVersion: deckhousev1alpha1.SchemeGroupVersion.String(),
-			Kind:       "ModuleConfig",
+			ApiVersion: internal.ModuleSettingsGVK.GroupVersion().String(),
+			Kind:       internal.ModuleSettingsGVK.Kind,
 			NameSelector: &types.NameSelector{
 				MatchNames: []string{internal.ModuleName},
 			},

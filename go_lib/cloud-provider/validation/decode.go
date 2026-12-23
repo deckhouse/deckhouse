@@ -18,6 +18,8 @@ import (
 	"encoding/json"
 	"fmt"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	cpapi "github.com/deckhouse/deckhouse/go_lib/cloud-provider/api"
 )
 
@@ -130,37 +132,88 @@ func DecodeProviderClusterConfig[PCC cpapi.ProviderClusterConfigObject](rawProvi
 	return providerClusterConfig, nil
 }
 
-// DecodeModuleConfig decodes ModuleConfig from a full CR object or a dhctl settings map.
-func DecodeModuleConfig[S cpapi.ModuleSettingsObject](
+// IsModuleObject reports whether a full CR object is a Module of Module v2 rather than a ModuleConfig:
+// it says so in kind or, without kind, keeps the version of its settings in spec.settingsVersion.
+func IsModuleObject(rawModule map[string]any) bool {
+	if kind, ok := rawModule["kind"].(string); ok && kind != "" {
+		return kind == "Module"
+	}
+
+	spec, ok := rawModule["spec"].(map[string]any)
+	if !ok {
+		return false
+	}
+
+	_, hasSettingsVersion := spec["settingsVersion"]
+	return hasSettingsVersion
+}
+
+// DecodeModule decodes the module settings resource from a full CR object or a dhctl settings map.
+// With useModuleV2 the resource is a Module (spec.settingsVersion), otherwise a ModuleConfig (spec.version).
+func DecodeModule[S cpapi.ModuleSettingsObject](
 	moduleName string,
-	rawModuleConfig map[string]any,
-) (*cpapi.ModuleConfig[S], error) {
-	if len(rawModuleConfig) == 0 {
+	rawModule map[string]any,
+	useModuleV2 bool,
+) (cpapi.ModuleObject[S], error) {
+	if len(rawModule) == 0 {
 		return nil, nil
 	}
 
-	if _, hasSpec := rawModuleConfig["spec"]; hasSpec {
-		moduleConfig, err := decodeJSONValue[cpapi.ModuleConfig[S]](rawModuleConfig)
-		if err != nil {
-			return nil, fmt.Errorf("decode ModuleConfig: %w", err)
-		}
-
-		if moduleConfig.Name == "" && moduleName != "" {
-			moduleConfig.Name = moduleName
-		}
-
-		return &moduleConfig, nil
+	if _, hasSpec := rawModule["spec"]; !hasSpec {
+		return decodeModuleFromSettings[S](moduleName, rawModule, useModuleV2)
 	}
 
-	settings, err := decodeJSONValue[S](rawModuleConfig)
+	if useModuleV2 {
+		module, err := decodeJSONValue[*cpapi.Module[S]](rawModule)
+		if err != nil {
+			return nil, fmt.Errorf("decode Module: %w", err)
+		}
+
+		if module.Name == "" && moduleName != "" {
+			module.Name = moduleName
+		}
+
+		return module, nil
+	}
+
+	moduleConfig, err := decodeJSONValue[*cpapi.ModuleConfig[S]](rawModule)
+	if err != nil {
+		return nil, fmt.Errorf("decode ModuleConfig: %w", err)
+	}
+
+	if moduleConfig.Name == "" && moduleName != "" {
+		moduleConfig.Name = moduleName
+	}
+
+	return moduleConfig, nil
+}
+
+// decodeModuleFromSettings wraps a bare dhctl settings map into an enabled resource of settings version 2.
+func decodeModuleFromSettings[S cpapi.ModuleSettingsObject](
+	moduleName string,
+	rawModule map[string]any,
+	useModuleV2 bool,
+) (cpapi.ModuleObject[S], error) {
+	settings, err := decodeJSONValue[S](rawModule)
 	if err != nil {
 		return nil, fmt.Errorf("decode module settings: %w", err)
 	}
 
 	enabled := true
 
+	if useModuleV2 {
+		return &cpapi.Module[S]{
+			ObjectMeta: metav1.ObjectMeta{Name: moduleName},
+			Spec: cpapi.ModuleSpec[S]{
+				Enabled:         &enabled,
+				SettingsVersion: 2,
+				Settings:        settings,
+			},
+		}, nil
+	}
+
 	return &cpapi.ModuleConfig[S]{
-		ObjectMeta: cpapi.ObjectMeta{Name: moduleName},
+		ObjectMeta: metav1.ObjectMeta{Name: moduleName},
 		Spec: cpapi.ModuleConfigSpec[S]{
 			Enabled:  &enabled,
 			Version:  2,

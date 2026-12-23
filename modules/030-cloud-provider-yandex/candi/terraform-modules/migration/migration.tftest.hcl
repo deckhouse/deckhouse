@@ -2357,3 +2357,418 @@ run "state_b_adopted_five_zones_no_cap" {
     error_message = "expected all five adopted zones to be used without the four-zone cap"
   }
 }
+
+# --- Module v2 ---------------------------------------------------------------
+# With Module v2 the module settings live in the Module, which keeps the settings
+# schema version in spec.settingsVersion. The cluster resources win, as with a
+# ModuleConfig v2.
+
+run "state_b_module_takes_over_from_the_pcc" {
+  command = plan
+
+  variables {
+    providerClusterConfiguration = {
+      apiVersion      = "deckhouse.io/v1"
+      kind            = "YandexClusterConfiguration"
+      layout          = "Standard"
+      sshPublicKey    = "ssh-rsa STALE"
+      nodeNetworkCIDR = "10.60.0.0/16"
+      masterNodeGroup = {
+        replicas      = 1
+        instanceClass = { cores = 4, memory = 8192, imageID = "fd8master" }
+      }
+      provider = {
+        cloudID            = "cloud-stale"
+        folderID           = "folder-stale"
+        serviceAccountJSON = "{\"id\":\"sa-stale\"}"
+      }
+    }
+
+    nodeGroups = {
+      master = {
+        apiVersion = "deckhouse.io/v1"
+        kind       = "NodeGroup"
+        metadata   = { name = "master" }
+        spec = {
+          nodeType = "CloudPermanent"
+          cloudInstances = {
+            classReference = { kind = "YandexInstanceClass", name = "master-fc613b4dfd67" }
+            minPerZone     = 1
+            maxPerZone     = 1
+          }
+        }
+      }
+    }
+
+    instanceClasses = {
+      "master-fc613b4dfd67" = {
+        apiVersion = "deckhouse.io/v1"
+        kind       = "YandexInstanceClass"
+        metadata   = { name = "master-fc613b4dfd67" }
+        spec       = { cores = 4, memory = 8192, imageID = "fd8master", platformID = "standard-v2", diskType = "network-ssd" }
+      }
+    }
+
+    secrets = {
+      "d8-cloud-provider-yandex/d8-credentials" = {
+        apiVersion = "v1"
+        kind       = "Secret"
+        metadata   = { name = "d8-credentials", namespace = "d8-cloud-provider-yandex" }
+        stringData = { authScheme = "serviceAccount", secret = "{\"id\":\"sa-fresh\"}" }
+        type       = "cloud-provider.deckhouse.io/credentials"
+      }
+    }
+
+    settings = {
+      apiVersion = "deckhouse.io/v1beta1"
+      kind       = "Module"
+      metadata   = { name = "cloud-provider-yandex" }
+      spec = {
+        enabled         = true
+        settingsVersion = 2
+        settings = {
+          provider = { parameters = { cloudID = "cloud-fresh", folderID = "folder-fresh" } }
+          nodes    = { parameters = { sshPublicKey = "ssh-rsa FRESH", layout = "Standard", nodeNetworkCIDR = "10.60.0.0/16" } }
+        }
+      }
+    }
+  }
+
+  assert {
+    condition     = output.settings.kind == "Module" && output.settings.spec.settings.provider.parameters.cloudID == "cloud-fresh"
+    error_message = "expected provider coordinates to come from the Module, not from the stale PCC"
+  }
+
+  assert {
+    condition     = output.settings.spec.settingsVersion == 2 && output.settings.spec.settings.nodes.parameters.sshPublicKey == "ssh-rsa FRESH"
+    error_message = "expected node parameters to come from the Module, not from the stale PCC"
+  }
+
+  assert {
+    condition     = nonsensitive(output.secrets)["d8-cloud-provider-yandex/d8-credentials"].stringData.secret == "{\"id\":\"sa-fresh\"}"
+    error_message = "expected credentials to come from the Secret, not from the stale PCC"
+  }
+}
+
+# A Module on a cluster without the legacy configuration.
+run "state_b_module_only_cluster" {
+  command = plan
+
+  variables {
+    providerClusterConfiguration = null
+
+    secrets = {
+      "d8-cloud-provider-yandex/d8-credentials" = {
+        apiVersion = "v1"
+        kind       = "Secret"
+        metadata   = { name = "d8-credentials", namespace = "d8-cloud-provider-yandex" }
+        stringData = { authScheme = "serviceAccount", secret = "{\"id\":\"sa-fresh\"}" }
+        type       = "cloud-provider.deckhouse.io/credentials"
+      }
+    }
+
+    settings = {
+      apiVersion = "deckhouse.io/v1beta1"
+      kind       = "Module"
+      metadata   = { name = "cloud-provider-yandex" }
+      spec = {
+        enabled         = true
+        settingsVersion = 2
+        settings = {
+          provider = { parameters = { cloudID = "cloud-fresh", folderID = "folder-fresh" } }
+          nodes    = { parameters = { sshPublicKey = "ssh-rsa FRESH", layout = "Standard", nodeNetworkCIDR = "10.60.0.0/16" } }
+        }
+      }
+    }
+  }
+
+  assert {
+    condition     = output.settings.kind == "Module" && output.settings.spec.settings.nodes.parameters.nodeNetworkCIDR == "10.60.0.0/16"
+    error_message = "expected the node parameters to come from the Module"
+  }
+
+  assert {
+    condition     = length(output.nodeGroups) == 0 && length(output.instanceClasses) == 0
+    error_message = "expected no node groups or instance classes to be projected"
+  }
+}
+
+# The Module is detected by spec.settingsVersion as well, when the object carries
+# no kind: the Go validation reads the same object (IsModuleObject).
+run "state_b_module_without_kind_is_detected_by_settings_version" {
+  command = plan
+
+  variables {
+    providerClusterConfiguration = null
+
+    secrets = {
+      "d8-cloud-provider-yandex/d8-credentials" = {
+        apiVersion = "v1"
+        kind       = "Secret"
+        metadata   = { name = "d8-credentials", namespace = "d8-cloud-provider-yandex" }
+        stringData = { authScheme = "serviceAccount", secret = "{\"id\":\"sa-fresh\"}" }
+        type       = "cloud-provider.deckhouse.io/credentials"
+      }
+    }
+
+    settings = {
+      apiVersion = "deckhouse.io/v1beta1"
+      metadata   = { name = "cloud-provider-yandex" }
+      spec = {
+        enabled         = true
+        settingsVersion = 2
+        settings = {
+          provider = { parameters = { cloudID = "cloud-fresh", folderID = "folder-fresh" } }
+          nodes    = { parameters = { sshPublicKey = "ssh-rsa FRESH", layout = "Standard", nodeNetworkCIDR = "10.60.0.0/16" } }
+        }
+      }
+    }
+  }
+
+  assert {
+    condition     = output.settings.spec.settings.nodes.parameters.nodeNetworkCIDR == "10.60.0.0/16"
+    error_message = "expected a Module without kind to be recognised by spec.settingsVersion"
+  }
+}
+
+# The three conditions that keep the PCC authoritative for a ModuleConfig keep it
+# for a Module too: everything else about these clusters looks migrated.
+run "transition_module_v1_keeps_pcc" {
+  command = plan
+
+  variables {
+    providerClusterConfiguration = {
+      apiVersion      = "deckhouse.io/v1"
+      kind            = "YandexClusterConfiguration"
+      layout          = "Standard"
+      sshPublicKey    = "ssh-rsa AAAA"
+      nodeNetworkCIDR = "10.60.0.0/16"
+      masterNodeGroup = {
+        replicas      = 1
+        instanceClass = { cores = 4, memory = 8192, imageID = "fd8master" }
+      }
+      provider = {
+        cloudID            = "cloud-pcc"
+        folderID           = "folder-pcc"
+        serviceAccountJSON = "{\"id\":\"sa\"}"
+      }
+    }
+
+    nodeGroups = {
+      master = {
+        apiVersion = "deckhouse.io/v1"
+        kind       = "NodeGroup"
+        metadata   = { name = "master" }
+        spec = {
+          nodeType = "CloudPermanent"
+          cloudInstances = {
+            classReference = { kind = "YandexInstanceClass", name = "master-fc613b4dfd67" }
+            minPerZone     = 1
+            maxPerZone     = 1
+          }
+        }
+      }
+    }
+
+    instanceClasses = {
+      "master-fc613b4dfd67" = {
+        apiVersion = "deckhouse.io/v1"
+        kind       = "YandexInstanceClass"
+        metadata   = { name = "master-fc613b4dfd67" }
+        spec       = { cores = 4, memory = 8192, imageID = "fd8master" }
+      }
+    }
+
+    secrets = {
+      "d8-cloud-provider-yandex/d8-credentials" = {
+        apiVersion = "v1"
+        kind       = "Secret"
+        metadata   = { name = "d8-credentials", namespace = "d8-cloud-provider-yandex" }
+        stringData = { authScheme = "serviceAccount", secret = "{\"id\":\"sa\"}" }
+        type       = "cloud-provider.deckhouse.io/credentials"
+      }
+    }
+
+    settings = {
+      apiVersion = "deckhouse.io/v1beta1"
+      kind       = "Module"
+      metadata   = { name = "cloud-provider-yandex" }
+      spec = {
+        enabled         = true
+        settingsVersion = 1
+        settings = {
+          provider = { parameters = { cloudID = "cloud-mc", folderID = "folder-mc" } }
+        }
+      }
+    }
+  }
+
+  assert {
+    condition     = output.settings.spec.settings.provider.parameters.cloudID == "cloud-pcc"
+    error_message = "expected a version 1 Module to keep the PCC authoritative"
+  }
+}
+
+run "transition_module_disabled_keeps_pcc" {
+  command = plan
+
+  variables {
+    providerClusterConfiguration = {
+      apiVersion      = "deckhouse.io/v1"
+      kind            = "YandexClusterConfiguration"
+      layout          = "Standard"
+      sshPublicKey    = "ssh-rsa AAAA"
+      nodeNetworkCIDR = "10.60.0.0/16"
+      masterNodeGroup = {
+        replicas      = 1
+        instanceClass = { cores = 4, memory = 8192, imageID = "fd8master" }
+      }
+      provider = {
+        cloudID            = "cloud-pcc"
+        folderID           = "folder-pcc"
+        serviceAccountJSON = "{\"id\":\"sa\"}"
+      }
+    }
+
+    nodeGroups = {
+      master = {
+        apiVersion = "deckhouse.io/v1"
+        kind       = "NodeGroup"
+        metadata   = { name = "master" }
+        spec = {
+          nodeType = "CloudPermanent"
+          cloudInstances = {
+            classReference = { kind = "YandexInstanceClass", name = "master-fc613b4dfd67" }
+            minPerZone     = 1
+            maxPerZone     = 1
+          }
+        }
+      }
+    }
+
+    instanceClasses = {
+      "master-fc613b4dfd67" = {
+        apiVersion = "deckhouse.io/v1"
+        kind       = "YandexInstanceClass"
+        metadata   = { name = "master-fc613b4dfd67" }
+        spec       = { cores = 4, memory = 8192, imageID = "fd8master" }
+      }
+    }
+
+    secrets = {
+      "d8-cloud-provider-yandex/d8-credentials" = {
+        apiVersion = "v1"
+        kind       = "Secret"
+        metadata   = { name = "d8-credentials", namespace = "d8-cloud-provider-yandex" }
+        stringData = { authScheme = "serviceAccount", secret = "{\"id\":\"sa\"}" }
+        type       = "cloud-provider.deckhouse.io/credentials"
+      }
+    }
+
+    settings = {
+      apiVersion = "deckhouse.io/v1beta1"
+      kind       = "Module"
+      metadata   = { name = "cloud-provider-yandex" }
+      spec = {
+        enabled         = false
+        settingsVersion = 2
+        settings = {
+          provider = { parameters = { cloudID = "cloud-mc", folderID = "folder-mc" } }
+          nodes    = { parameters = { sshPublicKey = "ssh-rsa AAAA", layout = "Standard", nodeNetworkCIDR = "10.60.0.0/16" } }
+        }
+      }
+    }
+  }
+
+  assert {
+    condition     = output.settings.spec.settings.provider.parameters.cloudID == "cloud-pcc"
+    error_message = "expected a disabled Module to keep the PCC authoritative"
+  }
+}
+
+run "transition_module_without_settings_keeps_pcc" {
+  command = plan
+
+  variables {
+    providerClusterConfiguration = {
+      apiVersion      = "deckhouse.io/v1"
+      kind            = "YandexClusterConfiguration"
+      layout          = "Standard"
+      sshPublicKey    = "ssh-rsa AAAA"
+      nodeNetworkCIDR = "10.60.0.0/16"
+      masterNodeGroup = {
+        replicas      = 1
+        instanceClass = { cores = 4, memory = 8192, imageID = "fd8master" }
+      }
+      provider = {
+        cloudID            = "cloud-pcc"
+        folderID           = "folder-pcc"
+        serviceAccountJSON = "{\"id\":\"sa\"}"
+      }
+    }
+
+    nodeGroups = {
+      master = {
+        apiVersion = "deckhouse.io/v1"
+        kind       = "NodeGroup"
+        metadata   = { name = "master" }
+        spec = {
+          nodeType = "CloudPermanent"
+          cloudInstances = {
+            classReference = { kind = "YandexInstanceClass", name = "master-fc613b4dfd67" }
+            minPerZone     = 1
+            maxPerZone     = 1
+          }
+        }
+      }
+    }
+
+    instanceClasses = {
+      "master-fc613b4dfd67" = {
+        apiVersion = "deckhouse.io/v1"
+        kind       = "YandexInstanceClass"
+        metadata   = { name = "master-fc613b4dfd67" }
+        spec       = { cores = 4, memory = 8192, imageID = "fd8master" }
+      }
+    }
+
+    secrets = {
+      "d8-cloud-provider-yandex/d8-credentials" = {
+        apiVersion = "v1"
+        kind       = "Secret"
+        metadata   = { name = "d8-credentials", namespace = "d8-cloud-provider-yandex" }
+        stringData = { authScheme = "serviceAccount", secret = "{\"id\":\"sa\"}" }
+        type       = "cloud-provider.deckhouse.io/credentials"
+      }
+    }
+
+    settings = {
+      apiVersion = "deckhouse.io/v1beta1"
+      kind       = "Module"
+      metadata   = { name = "cloud-provider-yandex" }
+      spec       = { enabled = true, settingsVersion = 2 }
+    }
+  }
+
+  assert {
+    condition     = output.settings.spec.settings.provider.parameters.cloudID == "cloud-pcc"
+    error_message = "expected a Module without settings to keep the PCC authoritative"
+  }
+}
+
+# A Module that was never set to settings version 2 and no PCC: there is no
+# usable configuration at all.
+run "negative_module_v1_without_pcc" {
+  command = plan
+
+  variables {
+    settings = {
+      apiVersion = "deckhouse.io/v1beta1"
+      kind       = "Module"
+      metadata   = { name = "cloud-provider-yandex" }
+      spec       = { enabled = true, settingsVersion = 1, settings = { nodes = { parameters = { layout = "Standard", nodeNetworkCIDR = "10.60.0.0/16" } } } }
+    }
+  }
+
+  expect_failures = [output.settings]
+}

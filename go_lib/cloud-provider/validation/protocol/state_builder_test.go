@@ -101,8 +101,8 @@ func TestStateBuilderBuild(t *testing.T) {
 	if state.ModuleName != "cloud-provider-dvp" || state.NamespaceName != "d8-cloud-provider-dvp" {
 		t.Fatalf("Build() provider context = %#v", state)
 	}
-	if state.ModuleConfig == nil || state.ModuleConfig.Name != "cloud-provider-dvp" {
-		t.Fatalf("Build() module config = %#v", state.ModuleConfig)
+	if _, ok := state.Module.(*cpapi.ModuleConfig[*testprovider.Settings]); !ok || state.Module.GetName() != "cloud-provider-dvp" {
+		t.Fatalf("Build() module config = %#v", state.Module)
 	}
 	if len(state.CredentialSecrets) != 1 || state.CredentialSecrets[0].Name != cpapi.CredentialSecretName {
 		t.Fatalf("Build() credential secrets = %#v", state.CredentialSecrets)
@@ -134,8 +134,9 @@ func TestStateBuilderBuildDhctlSettingsMap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Build() error = %v", err)
 	}
-	if state.ModuleConfig == nil || state.ModuleConfig.Name != cfg.ModuleName || !state.ModuleConfig.Spec.Settings.HasProviderSection() {
-		t.Fatalf("Build() module config = %#v", state.ModuleConfig)
+	if _, ok := state.Module.(*cpapi.ModuleConfig[*testprovider.Settings]); !ok ||
+		state.Module.GetName() != cfg.ModuleName || !state.Module.GetSettings().HasProviderSection() {
+		t.Fatalf("Build() module config = %#v", state.Module)
 	}
 	if state.MigrationStatus.MigrationPending {
 		t.Fatalf("Build() migration status = %#v, want zero value when no ProviderClusterConfig is set", state.MigrationStatus)
@@ -186,6 +187,64 @@ func TestStateBuilderBuildWithCompleteResources(t *testing.T) {
 	}
 }
 
+// With Module v2 the settings arrive as a Module, which keeps their version in spec.settingsVersion.
+func TestStateBuilderBuildModule(t *testing.T) {
+	t.Parallel()
+
+	cfg := testStateBuilderConfig()
+
+	state, err := newTestBuilder(cfg).Build(validatev1.Input{
+		ProviderClusterConfig: map[string]any{
+			"masterNodeGroup": map[string]any{"replicas": 3},
+		},
+		CloudProviderVars: &validatev1.CloudProviderVars{
+			Settings: map[string]any{
+				"apiVersion": "deckhouse.io/v1beta1",
+				"kind":       "Module",
+				"metadata":   map[string]any{"name": cfg.ModuleName},
+				"spec": map[string]any{
+					"enabled":         true,
+					"settingsVersion": 2,
+					"settings": map[string]any{
+						"provider": map[string]any{
+							"parameters": map[string]any{"namespace": cfg.NamespaceName},
+						},
+						"nodes": map[string]any{"disabled": true},
+					},
+				},
+			},
+			Secrets: map[string]map[string]any{
+				cpapi.CredentialSecretName: {
+					"metadata": map[string]any{"name": cpapi.CredentialSecretName, "namespace": cfg.NamespaceName},
+					"type":     cpapi.CredentialsSecretType,
+				},
+			},
+			NodeGroups: map[string]map[string]any{
+				"master": {
+					"metadata": map[string]any{"name": "master"},
+					"spec":     map[string]any{"nodeType": "CloudPermanent"},
+				},
+			},
+			InstanceClasses: map[string]map[string]any{
+				"master-fc613b4dfd67": {
+					"metadata": map[string]any{"name": "master-fc613b4dfd67"},
+					"kind":     "TestInstanceClass",
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Build() error = %v", err)
+	}
+	if _, ok := state.Module.(*cpapi.Module[*testprovider.Settings]); !ok ||
+		state.Module.GetName() != cfg.ModuleName || state.Module.GetSettingsVersion() != 2 {
+		t.Fatalf("Build() module = %#v, want Module of settings version 2", state.Module)
+	}
+	if state.MigrationStatus.MigrationPending {
+		t.Fatalf("Build() migration status = %#v, want complete", state.MigrationStatus)
+	}
+}
+
 func TestStateBuilderBuildEmptyInput(t *testing.T) {
 	t.Parallel()
 
@@ -193,7 +252,7 @@ func TestStateBuilderBuildEmptyInput(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Build() error = %v", err)
 	}
-	if state.ModuleConfig != nil || len(state.CredentialSecrets) != 0 || len(state.NodeGroups) != 0 || len(state.InstanceClasses) != 0 {
+	if state.Module != nil || len(state.CredentialSecrets) != 0 || len(state.NodeGroups) != 0 || len(state.InstanceClasses) != 0 {
 		t.Fatalf("Build() = %#v, want empty decoded resources", state)
 	}
 }

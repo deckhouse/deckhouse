@@ -16,31 +16,33 @@ package api
 
 import (
 	"testing"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func TestCredentialSecretIsManaged(t *testing.T) {
 	t.Parallel()
 
 	if !(CredentialSecret{
-		ObjectMeta: ObjectMeta{Name: CredentialSecretName},
+		ObjectMeta: metav1.ObjectMeta{Name: CredentialSecretName},
 		Type:       CredentialsSecretType,
 	}).IsManaged() {
 		t.Fatal("IsManaged() = false for primary credential secret")
 	}
 	if !(CredentialSecret{
-		ObjectMeta: ObjectMeta{Name: "other"},
+		ObjectMeta: metav1.ObjectMeta{Name: "other"},
 		Type:       CredentialsSecretType,
 	}).IsManaged() {
 		t.Fatal("IsManaged() = false for credential secret with arbitrary name")
 	}
 	if !(CredentialSecret{
-		ObjectMeta: ObjectMeta{Name: CredentialSecretName + "-storage"},
+		ObjectMeta: metav1.ObjectMeta{Name: CredentialSecretName + "-storage"},
 		Type:       CredentialsSecretType,
 	}).IsManaged() {
 		t.Fatal("IsManaged() = false for component credential secret")
 	}
 	if (CredentialSecret{
-		ObjectMeta: ObjectMeta{Name: CredentialSecretName + "-storage"},
+		ObjectMeta: metav1.ObjectMeta{Name: CredentialSecretName + "-storage"},
 		Type:       "kubernetes.io/tls",
 	}).IsManaged() {
 		t.Fatal("IsManaged() = true for component secret with wrong type")

@@ -18,6 +18,9 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"strings"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 const (
@@ -49,10 +52,9 @@ func EtcdDiskFieldName(class any) string {
 // must be nil-safe. GetName is promoted from metav1.ObjectMeta and is not nil-safe:
 // callers must check for an absent object before using it.
 type InstanceClassObject interface {
-	// GetName returns the resource name.
-	GetName() string
-	// GroupVersionKind returns the GroupVersionKind for the resource.
-	GroupVersionKind() GroupVersionKind
+	schema.ObjectKind
+	metav1.Object
+
 	// GetEtcdDisk returns the etcd disk value for error reporting, or nil when the
 	// class defines no dedicated etcd disk. Providers may return any printable
 	// representation (the raw field, a map, etc.); the value is shown to the operator

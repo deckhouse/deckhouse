@@ -614,6 +614,57 @@ func newRuntimeBuilderTestClient(t *testing.T, objects ...runtime.Object) client
 	return clientfake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(objects...).Build()
 }
 
+// AddModuleConfig reads the settings from the Module with Module v2 and from the ModuleConfig
+// otherwise; the cluster holds both, with different settings versions, to tell them apart.
+func TestAddModuleConfigReadsTheResourceOfTheModuleVersion(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct {
+		useModuleV2 bool
+		wantVersion int
+		wantModule  bool
+	}{
+		"module config": {useModuleV2: false, wantVersion: 1, wantModule: false},
+		"module v2":     {useModuleV2: true, wantVersion: 2, wantModule: true},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg := testStateBuilderConfig()
+			cfg.UseModuleV2 = tc.useModuleV2
+
+			moduleConfig := newUnstructured(cpapi.ModuleConfigGVK)
+			moduleConfig.SetName(cfg.ModuleName)
+			moduleConfig.Object["spec"] = map[string]any{"enabled": true, "version": int64(1)}
+
+			module := newUnstructured(cpapi.ModuleGVK)
+			module.SetName(cfg.ModuleName)
+			module.Object["spec"] = map[string]any{"enabled": true, "settingsVersion": int64(2)}
+
+			scheme := runtime.NewScheme()
+			if err := corev1.AddToScheme(scheme); err != nil {
+				t.Fatalf("add corev1 scheme: %v", err)
+			}
+			scheme.AddKnownTypeWithName(cpapi.ModuleConfigGVK, &unstructured.Unstructured{})
+			scheme.AddKnownTypeWithName(cpapi.ModuleGVK, &unstructured.Unstructured{})
+			cli := clientfake.NewClientBuilder().WithScheme(scheme).WithObjects(moduleConfig, module).Build()
+
+			state, err := newTestFactory(cli, cfg).CreateBuilder().AddModuleConfig(context.Background()).Build(context.Background())
+			if err != nil {
+				t.Fatalf("Build() error = %v", err)
+			}
+			if state.Module == nil || state.Module.GetSettingsVersion() != tc.wantVersion {
+				t.Fatalf("Build() module = %#v, want settings version %d", state.Module, tc.wantVersion)
+			}
+			if _, isModule := state.Module.(*cpapi.Module[*testprovider.Settings]); isModule != tc.wantModule {
+				t.Fatalf("Build() module = %T, want Module: %t", state.Module, tc.wantModule)
+			}
+		})
+	}
+}
+
 func TestBuildForNodeGroupLeavesProviderClusterConfigAbsent(t *testing.T) {
 	t.Parallel()
 	cfg := testStateBuilderConfig()

@@ -13,7 +13,7 @@
 # limitations under the License.
 
 output "settings" {
-  description = "Resolved ModuleConfig object for cloud-provider-yandex."
+  description = "Resolved object holding the cloud-provider-yandex module settings: the ModuleConfig, the Module with Module v2, or the ModuleConfig the legacy configuration is projected onto."
   value       = local.resolved_settings
 
   # The configuration checks live on the outputs rather than in a validation block of their own:
@@ -26,7 +26,8 @@ output "settings" {
       ERROR: no cloud-provider-yandex configuration source found.
 
       Supply either a YandexClusterConfiguration (legacy flow) or a
-      ModuleConfig `cloud-provider-yandex` with `spec.version: 2`.
+      ModuleConfig `cloud-provider-yandex` with `spec.version: 2`
+      (a Module with `spec.settingsVersion: 2` when Module v2 is enabled).
     EOT
   }
 

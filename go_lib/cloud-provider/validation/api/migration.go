@@ -48,12 +48,12 @@ func IsNewResourcesComplete[
 		return false
 	}
 
-	if state.ModuleConfig == nil ||
-		state.ModuleConfig.Spec.Version < 2 ||
-		!isModuleConfigEnabled(state.ModuleConfig) ||
-		!state.ModuleConfig.Spec.Settings.HasProviderSection() ||
+	if state.Module == nil ||
+		!state.Module.Enabled() ||
+		state.Module.GetSettingsVersion() < 2 ||
+		!state.Module.GetSettings().HasProviderSection() ||
 		// The runtime hook treats migration as complete only when both provider and nodes are set.
-		!state.ModuleConfig.Spec.Settings.HasNodesSection() {
+		!state.Module.GetSettings().HasNodesSection() {
 		return false
 	}
 
@@ -104,10 +104,6 @@ func IsNewResourcesComplete[
 	}
 
 	return true
-}
-
-func isModuleConfigEnabled[S cpapi.ModuleSettingsObject](moduleConfig *cpapi.ModuleConfig[S]) bool {
-	return moduleConfig.Spec.Enabled != nil && *moduleConfig.Spec.Enabled
 }
 
 func hasNamedResource(resources map[string]struct{}, name string) bool {

@@ -20,6 +20,9 @@ package testprovider
 import (
 	"reflect"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+
 	cpapi "github.com/deckhouse/deckhouse/go_lib/cloud-provider/api"
 )
 
@@ -31,8 +34,8 @@ var (
 
 // InstanceClass is a stub provider InstanceClass resource.
 type InstanceClass struct {
-	cpapi.TypeMeta   `json:",inline"`
-	cpapi.ObjectMeta `json:"metadata,omitempty"`
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
 
 	Spec   InstanceClassSpec   `json:"spec,omitempty"`
 	Status InstanceClassStatus `json:"status,omitempty"`
@@ -53,18 +56,9 @@ type InstanceClassStatus struct {
 	NodeGroupConsumers []string `json:"nodeGroupConsumers,omitempty"`
 }
 
-// GetName returns the resource name.
-func (c *InstanceClass) GetName() string {
-	if c == nil {
-		return ""
-	}
-
-	return c.Name
-}
-
 // GroupVersionKind returns the GroupVersionKind for the resource.
-func (c *InstanceClass) GroupVersionKind() cpapi.GroupVersionKind {
-	return cpapi.GroupVersionKind{Group: "deckhouse.io", Version: "v1", Kind: "TestInstanceClass"}
+func (c *InstanceClass) GroupVersionKind() schema.GroupVersionKind {
+	return schema.GroupVersionKind{Group: "deckhouse.io", Version: "v1", Kind: "TestInstanceClass"}
 }
 
 // GetEtcdDisk returns the etcd disk value for error reporting, or nil when the

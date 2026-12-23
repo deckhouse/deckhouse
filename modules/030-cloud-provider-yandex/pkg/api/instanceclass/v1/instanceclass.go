@@ -199,8 +199,8 @@ type YandexInstanceClassStatus struct {
 }
 
 // GroupVersionKind returns the GroupVersionKind for the resource.
-func (c *YandexInstanceClass) GroupVersionKind() cpapi.GroupVersionKind {
-	return cpapi.GroupVersionKind{Group: YandexInstanceClassGroupName, Version: YandexInstanceClassVersion, Kind: YandexInstanceClassKind}
+func (c *YandexInstanceClass) GroupVersionKind() schema.GroupVersionKind {
+	return GroupVersionKind
 }
 
 // GetEtcdDisk returns the etcd disk value for error reporting, or nil when the class
