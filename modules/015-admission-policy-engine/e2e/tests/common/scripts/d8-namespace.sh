@@ -14,7 +14,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Creates or deletes a system namespace (`d8-e2e-ape-*`) for the tests.
+# Creates or deletes a test namespace for the system or legacy opt-in path.
 #
 # Only the Deckhouse service account may create a namespace named `d8-*` or label one with
 # `heritage: deckhouse`, so both operations impersonate it (see AS_DECKHOUSE in lib.sh).
@@ -29,7 +29,7 @@ action="${1:?action is required}"
 name="${2:?namespace name is required}"
 shift 2
 
-[[ "${name}" == d8-e2e-ape-* ]] || fail "refusing to manage namespace ${name}: only d8-e2e-ape-* belongs to the suite"
+[[ "${name}" == d8-e2e-ape-* || "${name}" == e2e-ape-legacy-opt-in ]] || fail "refusing to manage namespace ${name}: outside the suite"
 
 case "${action}" in
   create)

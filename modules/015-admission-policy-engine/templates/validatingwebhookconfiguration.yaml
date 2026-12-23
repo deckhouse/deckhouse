@@ -1,7 +1,7 @@
 {{/*
   validating.webhook.config renders the fields every webhook of this configuration shares.
   Usage: include "validating.webhook.config" (list $context) — failurePolicy defaults to Fail;
-  pass it explicitly as the second element to override, as the two warn-only webhooks do.
+  pass it explicitly as the second element to override, as the two system-namespace webhooks do.
 */}}
 {{- define "validating.webhook.config" }}
 {{- $context := index . 0 }}
@@ -83,6 +83,27 @@ sideEffects: None
   resources:
   - '*'
   scope: '*'
+{{- end }}
+
+{{/*
+  The Job controller must be able to finish tracking a Pod that already exists.
+  Keep validating requests that change the Pod spec or its policy-relevant metadata.
+*/}}
+{{- define "validating.webhook.system-pod-finalizer-condition" }}
+- name: validate-except-job-tracking-cleanup
+  expression: >-
+    !(({{ include "system_namespaces_cel" . }}) &&
+    request.operation == "UPDATE" &&
+    request.resource.group == "" && request.resource.resource == "pods" &&
+    request.?subResource.orValue("") == "" &&
+    request.userInfo.username in ["system:kube-controller-manager", "system:serviceaccount:kube-system:job-controller"] &&
+    object.spec == oldObject.spec &&
+    object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({}) &&
+    object.metadata.?annotations.orValue({}) == oldObject.metadata.?annotations.orValue({}) &&
+    object.metadata.?ownerReferences.orValue([]) == oldObject.metadata.?ownerReferences.orValue([]) &&
+    "batch.kubernetes.io/job-tracking" in oldObject.metadata.?finalizers.orValue([]) &&
+    object.metadata.?finalizers.orValue([]) ==
+      oldObject.metadata.finalizers.filter(f, f != "batch.kubernetes.io/job-tracking"))
 {{- end }}
 
 {{- /* Every webhook below serves the tracked resources; with none tracked there is nothing to route. */}}
@@ -173,26 +194,15 @@ webhooks:
 {{/*
   Webhook for system namespaces that have not opted into policy enforcement.
 
-  The main webhook skips every namespace named `d8-*` or `kube-*`, so without this one Gatekeeper
-  never sees their workloads. The constraints that match here run in warn mode only: Pod Security
-  Standards through `d8-pod-security-<standard>-system`, and user policies through their
-  `d8-system-default-<name>` variant. A namespace whose
-  `security.deckhouse.io/enable-security-policy-check` label is `true` is routed by
-  `system-namespaces-enforce` below instead, where the standards are enforced and the user
-  policies still only warn. The warn-only constraints match every system namespace by name, so
-  they are evaluated on that path as well.
+  The main webhook skips every namespace named `d8-*` or `kube-*`. This webhook routes those
+  namespaces to Gatekeeper unless they have the opt-in label with the value `true`. The built-in
+  Pod Security Standards deny violations. User policies scoped to system namespaces warn.
 
-  `failurePolicy: Ignore` is deliberate and follows from warn-only: an unavailable Gatekeeper must
-  never stop a system component from starting, which would otherwise deadlock cluster bootstrap and
-  recovery. The cost is that warnings are silently skipped while the webhook is down.
+  `failurePolicy: Ignore` keeps system components able to start during Gatekeeper bootstrap
+  and recovery. A webhook error or timeout admits requests that Gatekeeper could have denied.
 
-  #### TODO: The reasoning above holds while `system_namespaces_action` is `warn`. Revisit the
-  failure policy and the timeout together with that constant: once the system constraints deny,
-  an unavailable Gatekeeper admits what they would reject.
-
-  exec and attach are not routed in system namespaces at all. A user policy only warns there, and
-  the platform's own pods are guarded against exec, attach and port-forward by the
-  heritage-subresources webhook of the deckhouse module, which does not depend on this one.
+  The deckhouse module's heritage-subresources webhook handles exec, attach and port-forward
+  independently of Gatekeeper.
 */}}
 {{- if (gt (len .Values.admissionPolicyEngine.internal.trackedConstraintResources) 0) }}
 - name: system-namespaces.admission-policy-engine.deckhouse.io
@@ -222,9 +232,7 @@ webhooks:
       expression: '{{ include "system_namespaces_cel" . }}'
     - name: 'exclude-virtualization'
       expression: '!(request.userInfo.groups.exists(e, (e == "system:serviceaccounts:d8-virtualization")))'
-  {{/* Shorter than the webhooks that block: nothing here can deny a workload, so a Gatekeeper
-       that is running but hung must give the pod back quickly rather than hold every create in
-       the platform's own namespaces. */}}
+    {{- include "validating.webhook.system-pod-finalizer-condition" . | nindent 4 }}
   timeoutSeconds: 5
   {{- include "validating.webhook.config" (list . "Ignore") | nindent 2 }}
 {{- end }}
@@ -232,23 +240,12 @@ webhooks:
 {{/*
   Webhook for system namespaces that opted into policy enforcement.
 
-  A namespace whose `security.deckhouse.io/enable-security-policy-check` label is `true` is served
-  by the enforcing Pod Security Standards in addition to the warn-only ones: through
-  `d8-pod-security-<standard>-<action>-d8-default` for the module's own enforcement action and
-  `d8-pod-security-<standard>-<action>-d8` for any other. `d8-pod-security-<standard>-system`
-  matches a `d8-*` or `kube-*` namespace by name and keeps warning here too.
-  The label is matched by value, exactly as those constraints match it, so a namespace labeled with
-  anything else keeps the warn-only treatment of the webhook above rather than falling between them.
+  This webhook routes opted-in namespaces, including those outside the `d8-*` and `kube-*`
+  name patterns. Namespaces matching those patterns use the system Pod Security Standards
+  constraints. The label-based constraints apply to the other opted-in platform namespaces.
 
-  Only the platform's own standards are raised here. A user policy keeps warning in every system
-  namespace, through the same `d8-system-default-<name>` variant the webhook above serves, which
-  carries no label selector and is therefore evaluated on this path as well.
-
-  `failurePolicy: Ignore` holds here as well. Opting a system namespace into enforcement hardens it
-  while Gatekeeper is available; it must not turn an unavailable Gatekeeper into a cluster that
-  cannot start its own components.
-
-  exec and attach are not listed here for the same reason as in the webhook above.
+  The short timeout and `failurePolicy: Ignore` protect bootstrap and recovery, as on the
+  other system-namespace webhook. The deckhouse module handles exec and attach separately.
 */}}
 {{- if (gt (len .Values.admissionPolicyEngine.internal.trackedConstraintResources) 0) }}
 - name: system-namespaces-enforce.admission-policy-engine.deckhouse.io
@@ -286,11 +283,7 @@ webhooks:
          every platform namespace is named `d8-*` or `kube-*`. */}}
     - name: 'exclude-virtualization'
       expression: '!(request.userInfo.groups.exists(e, (e == "system:serviceaccounts:d8-virtualization")))'
-  {{/* Shorter than the main webhook, for the same reason as the timeout of the webhook above:
-       a Gatekeeper that is running but hung must give the pod back quickly rather than hold
-       every create in the platform's own namespaces. The enforcing constraints do deny here, and
-       with `failurePolicy: Ignore` a timed-out call admits what they would reject, the same
-       trade-off as an unavailable Gatekeeper. */}}
+    {{- include "validating.webhook.system-pod-finalizer-condition" . | nindent 4 }}
   timeoutSeconds: 5
   {{- include "validating.webhook.config" (list . "Ignore") | nindent 2 }}
 {{- end }}

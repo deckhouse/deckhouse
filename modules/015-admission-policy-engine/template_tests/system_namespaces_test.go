@@ -18,6 +18,7 @@ package template_tests
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/flant/kube-client/manifest/releaseutil"
 	. "github.com/onsi/ginkgo"
@@ -28,8 +29,7 @@ import (
 )
 
 // Pod Security Standards in system namespaces. Every namespace named `d8-*` or `kube-*`
-// is checked against Restricted in warn mode, whatever labels it carries. A namespace that also
-// carries `security.deckhouse.io/enable-security-policy-check: "true"` is enforced on top of that.
+// enforces Restricted regardless of its labels. Other platform namespaces can opt in.
 var _ = Describe("Module :: admissionPolicyEngine :: helm template :: system namespaces", func() {
 	f := SetupHelmConfig(``)
 
@@ -78,10 +78,7 @@ internal:
 			renderWith("Baseline", "Deny", "deny")
 		})
 
-		It("Carries the parameters of the standard it warns about", func() {
-			// The selectors are checked for every defaultPolicy further down; what matters here is
-			// that the warning constraint carries the same checks as the enforcing one, so that a
-			// system namespace is measured against the full restricted set.
+		It("Carries the parameters of the full Restricted standard", func() {
 			restricted := f.KubernetesGlobalResource("D8AllowedUsers", "d8-pod-security-restricted-system")
 			Expect(restricted.Field("spec.parameters.runAsUser.rule").String()).To(Equal("MustRunAsNonRoot"))
 
@@ -108,7 +105,7 @@ internal:
 		It("Renders the system constraint once, independently of the action", func() {
 			constraint := f.KubernetesGlobalResource("D8AllowedUsers", "d8-pod-security-restricted-system")
 			Expect(constraint.Exists()).To(BeTrue())
-			Expect(constraint.Field("spec.enforcementAction").String()).To(Equal("warn"))
+			Expect(constraint.Field("spec.enforcementAction").String()).To(Equal("deny"))
 			// The per-action naming of the non-system constraints must not leak into it.
 			Expect(f.KubernetesGlobalResource("D8AllowedUsers", "d8-pod-security-restricted-system-default").Exists()).To(BeFalse())
 		})
@@ -117,8 +114,7 @@ internal:
 	// defaultPolicy governs non-system namespaces only, so the constraints that serve system ones
 	// must come out the same for every value of it. Gating them on defaultPolicy used to disable a
 	// standard exactly where the namespace had asked for it: with Restricted the restricted
-	// constraint went missing, with Privileged the baseline one, and the namespace was left
-	// enforced against the weaker standard while the stronger only warned.
+	// constraint went missing, and with Privileged the baseline one did.
 	for _, defaultPolicy := range []string{"Privileged", "Baseline", "Restricted"} {
 		defaultPolicy := defaultPolicy
 
@@ -127,7 +123,7 @@ internal:
 				renderWith(defaultPolicy, "Deny", "deny")
 			})
 
-			It("Enforces both standards in opted-in namespaces", func() {
+			It("Enforces both standards through opt-in outside the system namespace patterns", func() {
 				for _, c := range []struct{ kind, standard string }{
 					{"D8HostNetwork", "baseline"},
 					{"D8AllowedUsers", "restricted"},
@@ -135,69 +131,64 @@ internal:
 					enforcing := f.KubernetesGlobalResource(c.kind, fmt.Sprintf("d8-pod-security-%s-deny-d8-default", c.standard))
 					Expect(enforcing.Exists()).To(BeTrue(), c.standard)
 					Expect(enforcing.Field("spec.enforcementAction").String()).To(Equal("deny"), c.standard)
-					// Selected by labels alone, with no name list: a namespace the platform owns
-					// and a module opted in stays enforced even if it is not named `d8-*`, which
-					// is how this constraint behaved before the names entered the picture.
 					Expect(enforcing.Field("spec.match.namespaces").Exists()).To(BeFalse(), c.standard)
+					Expect(enforcing.Field("spec.match.excludedNamespaces").String()).To(MatchJSON(systemNamespaces), c.standard)
 					Expect(enforcing.Field("spec.match.namespaceSelector.matchExpressions").String()).To(MatchJSON(
 						`[{"key":"heritage","operator":"In","values":["deckhouse"]},
 						  {"key":"security.deckhouse.io/enable-security-policy-check","operator":"In","values":["true"]}]`), c.standard)
 				}
 			})
 
-			It("Warns on both standards in every system namespace", func() {
+			It("Enforces both standards in every system namespace", func() {
 				for _, c := range []struct{ kind, standard string }{
 					{"D8HostNetwork", "baseline"},
 					{"D8AllowedUsers", "restricted"},
 				} {
-					warning := f.KubernetesGlobalResource(c.kind, fmt.Sprintf("d8-pod-security-%s-system", c.standard))
-					Expect(warning.Exists()).To(BeTrue(), c.standard)
-					Expect(warning.Field("spec.enforcementAction").String()).To(Equal("warn"), c.standard)
-					Expect(warning.Field("spec.match.namespaces").String()).To(MatchJSON(systemNamespaces), c.standard)
-					// Selected by the name alone: no namespace label, the opt-in one included,
-					// takes a system namespace out of the warning.
-					Expect(warning.Field("spec.match.namespaceSelector").Exists()).To(BeFalse(), c.standard)
+					constraint := f.KubernetesGlobalResource(c.kind, fmt.Sprintf("d8-pod-security-%s-system", c.standard))
+					Expect(constraint.Exists()).To(BeTrue(), c.standard)
+					Expect(constraint.Field("spec.enforcementAction").String()).To(Equal("deny"), c.standard)
+					Expect(constraint.Field("spec.match.namespaces").String()).To(MatchJSON(systemNamespaces), c.standard)
+					// The system namespace name is sufficient for enforcement.
+					Expect(constraint.Field("spec.match.namespaceSelector").Exists()).To(BeFalse(), c.standard)
 				}
 			})
 		})
 	}
 
-	// How the platform treats its own namespaces is decided in the chart, by the
-	// `system_namespaces_action` constant, and not in the ModuleConfig: raising the action blocks
-	// the converge of every module that does not yet comply, which is a decision to ship with a
-	// release rather than to leave to a cluster operator. The spec below pins the value the
-	// constant has now, so that changing it shows up here.
-	Context("With the constants the module ships", func() {
-		BeforeEach(func() {
-			renderWith("Baseline", "Deny", "deny")
-		})
-
-		It("Warns in every system namespace", func() {
-			expected := []string{}
-			for standard, kinds := range apeRequirements.SystemNamespacesPSSConstraints {
-				for _, kind := range kinds {
-					expected = append(expected, kind+"/d8-pod-security-"+standard+"-system")
-				}
-			}
-			actual := []string{}
-			for _, raw := range manifests {
-				for _, doc := range releaseutil.SplitManifests(raw) {
-					obj := ManifestStringToUnstructed(doc)
-					if obj == nil || (obj.GetName() != "d8-pod-security-baseline-system" && obj.GetName() != "d8-pod-security-restricted-system") {
-						continue
+	Context("With the system namespace constraints", func() {
+		for _, action := range []string{"Deny", "Warn", "Dryrun"} {
+			action := action
+			Context("With default action "+action, func() {
+				BeforeEach(func() {
+					renderWith("Baseline", action, strings.ToLower(action))
+				})
+				It("Enforces every constraint in the Restricted audit set", func() {
+					expected := []string{}
+					for standard, kinds := range apeRequirements.SystemNamespacesPSSConstraints {
+						for _, kind := range kinds {
+							expected = append(expected, kind+"/d8-pod-security-"+standard+"-system")
+						}
 					}
-					name := obj.GetKind() + "/" + obj.GetName()
-					actual = append(actual, name)
-					constraint := f.KubernetesGlobalResource(obj.GetKind(), obj.GetName())
-					Expect(constraint.Field("spec.enforcementAction").String()).To(Equal("warn"), name)
-					Expect(constraint.Field("spec.match.namespaces").String()).To(MatchJSON(systemNamespaces), name)
-					Expect(constraint.Field("spec.match.excludedNamespaces").Exists()).To(BeFalse(), name)
-					Expect(constraint.Field("spec.match.namespaceSelector").Exists()).To(BeFalse(), name)
-				}
-			}
-			Expect(actual).To(ConsistOf(expected))
-		})
-
+					actual := []string{}
+					for _, raw := range manifests {
+						for _, doc := range releaseutil.SplitManifests(raw) {
+							obj := ManifestStringToUnstructed(doc)
+							if obj == nil || (obj.GetName() != "d8-pod-security-baseline-system" && obj.GetName() != "d8-pod-security-restricted-system") {
+								continue
+							}
+							name := obj.GetKind() + "/" + obj.GetName()
+							actual = append(actual, name)
+							constraint := f.KubernetesGlobalResource(obj.GetKind(), obj.GetName())
+							Expect(constraint.Field("spec.enforcementAction").String()).To(Equal("deny"), name)
+							Expect(constraint.Field("spec.match.namespaces").String()).To(MatchJSON(systemNamespaces), name)
+							Expect(constraint.Field("spec.match.excludedNamespaces").Exists()).To(BeFalse(), name)
+							Expect(constraint.Field("spec.match.namespaceSelector").Exists()).To(BeFalse(), name)
+						}
+					}
+					Expect(actual).To(ConsistOf(expected))
+				})
+			})
+		}
 	})
 
 	Context("With the default policy left unset", func() {

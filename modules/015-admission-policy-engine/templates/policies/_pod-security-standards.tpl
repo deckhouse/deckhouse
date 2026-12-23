@@ -229,28 +229,15 @@ matchExpressions:
       action, which takes every namespace without a `security.deckhouse.io/pod-policy-action` label.
 
     - `d8-pod-security-<standard>-system` — every namespace named `d8-*` or `kube-*`, selected by
-      the name alone: no namespace label and no defaultPolicy changes it. The action comes from
-      the `system_namespaces_action` constant and is `warn`, which reports violations without
-      blocking a system component. Neither is a module setting: how the platform treats its own
-      namespaces is decided in the module, not by a cluster operator. The constraint does not
-      depend on the module's action, so it is rendered with the default action only, one object
-      per standard instead of one per action. The two standards together give system namespaces
-      the full Restricted set of checks.
-      A namespace that opted into enforcement is checked by this constraint and by the `-d8` one
-      below at once: the warning keeps every system namespace in the same report, and the
-      enforcing constraint decides whether the workload is admitted.
+      the name alone. Both standards use `deny` and together enforce the full Restricted set of
+      checks. The constraints are rendered once, independently of the configured default policy
+      and enforcement action.
 
-    - `d8-pod-security-<standard>-<action>-d8[-default]` — system namespaces that opted into
-      enforcement with `security.deckhouse.io/enable-security-policy-check: "true"`, at the
-      configured action. Rendered for both standards and for every defaultPolicy, which applies to
-      non-system namespaces only: gating it on defaultPolicy, as it once was, disabled a standard
-      exactly where the namespace had asked for it. The workloads this reaches carry a
-      SecurityPolicyException wherever they need one.
-      #### TODO: Remove after full migration to securityPolicyExceptions in all modules.
-      It is selected by the two labels alone, without the name list the system constraint uses:
-      both are written by the module that owns the namespace, so a namespace that opted in keeps
-      being enforced even if it is not called `d8-*` or `kube-*`. Drop the `heritage` expression
-      and match by name once every platform namespace is named `d8-*` or `kube-*`.
+    - `d8-pod-security-<standard>-<action>-d8[-default]` — platform namespaces outside the system
+      name patterns that opted into enforcement with
+      `security.deckhouse.io/enable-security-policy-check: "true"`. Keep these constraints for
+      modules whose namespaces still use other names. The system constraints already cover
+      namespaces that match the name patterns.
 
   Usage: include "pss_constraints" (list $context $standard $policies $settings)
 */}}
@@ -277,6 +264,7 @@ matchExpressions:
             "name" (printf "d8-pod-security-%s-%s-d8%s" $standard $action $suffix)
             "action" $action
             "selectors" (dict
+              "excludedNamespaces" $systemNamespaces
               "labelSelector" $objectSelector
               "namespaceSelector" (dict "matchExpressions" (concat
                 (list
@@ -286,7 +274,7 @@ matchExpressions:
     {{- if eq $action $defaultAction }}
       {{- $variants = append $variants (dict
             "name" (printf "d8-pod-security-%s-system" $standard)
-            "action" (include "system_namespaces_action" $context | trim)
+            "action" "deny"
             "selectors" (dict
               "namespaces" $systemNamespaces
               "labelSelector" $objectSelector)) }}

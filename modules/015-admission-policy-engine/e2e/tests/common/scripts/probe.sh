@@ -20,7 +20,7 @@
 # Usage:
 #   probe.sh --expect <deny|allow|warn|webhook-error> --namespace <NS> --name <NAME>
 #            [--kind pod|deployment] [--patch <JQ_FILTER>] [--match <ERE>]...
-#            [--timeout <SECONDS>] [--as-deckhouse]
+#            [--reject-match <ERE>]... [--timeout <SECONDS>] [--as-deckhouse]
 #
 # The workload is the Restricted-compliant Pod of lib.sh, changed by the jq filter in --patch and,
 # for --kind deployment, wrapped into a Deployment.
@@ -40,6 +40,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 expect="" namespace="" name="" kind="pod" patch="." timeout=300
 as_args=()
 matches=()
+reject_matches=()
 while (( $# > 0 )); do
   case "$1" in
     --expect) expect="$2"; shift 2 ;;
@@ -48,6 +49,7 @@ while (( $# > 0 )); do
     --kind) kind="$2"; shift 2 ;;
     --patch) patch="$2"; shift 2 ;;
     --match) matches+=("$2"); shift 2 ;;
+    --reject-match) reject_matches+=("$2"); shift 2 ;;
     --timeout) timeout="$2"; shift 2 ;;
     --as-deckhouse) as_args=("${AS_DECKHOUSE[@]}"); shift ;;
     *) fail "unknown argument $1" ;;
@@ -65,6 +67,12 @@ matches_all() {
   for m in "${matches[@]+"${matches[@]}"}"; do
     grep -Eq -- "${m}" <<<"$1" || return 1
   done
+  for m in "${reject_matches[@]+"${reject_matches[@]}"}"; do
+    if grep -Eq -- "$m" <<<"$1"; then
+      return 1
+    fi
+  done
+  return 0
 }
 
 holds() {

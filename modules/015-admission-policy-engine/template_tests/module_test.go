@@ -24,6 +24,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/cel-go/cel"
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
 
@@ -430,6 +431,77 @@ var _ = Describe("Module :: admissionPolicyEngine :: helm template ::", func() {
 			Expect(execWebhooks).To(Equal([]string{
 				"exec-attach.admission-policy-engine.deckhouse.io",
 			}))
+		})
+
+		It("Excludes only the Job controller cleanup of the tracking finalizer in system namespaces", func() {
+			config := f.KubernetesGlobalResource("ValidatingWebhookConfiguration", "d8-admission-policy-engine-config")
+			env, err := cel.NewEnv(cel.OptionalTypes(),
+				cel.Variable("request", cel.DynType),
+				cel.Variable("object", cel.DynType),
+				cel.Variable("oldObject", cel.DynType))
+			Expect(err).ShouldNot(HaveOccurred())
+
+			pod := func(finalizers ...string) map[string]interface{} {
+				metadata := map[string]interface{}{}
+				if len(finalizers) > 0 {
+					metadata["finalizers"] = finalizers
+				}
+				return map[string]interface{}{
+					"metadata": metadata,
+					"spec": map[string]interface{}{"containers": []interface{}{
+						map[string]interface{}{"name": "worker", "image": "example.invalid/worker:v1"},
+					}},
+				}
+			}
+			const jobTracking = "batch.kubernetes.io/job-tracking"
+			const jobController = "system:serviceaccount:kube-system:job-controller"
+			const extraFinalizer = "example.invalid/cleanup"
+			type cleanupCase struct {
+				scenario, namespace, user, operation, subResource string
+				oldPod, newPod                                    map[string]interface{}
+				validate                                          bool
+			}
+			cases := []cleanupCase{
+				{"job controller removes the tracking finalizer", "d8-example", jobController, "UPDATE", "", pod(jobTracking), pod(), false},
+				{"controller manager preserves unrelated finalizers", "kube-example", "system:kube-controller-manager", "UPDATE", "", pod(jobTracking, extraFinalizer), pod(extraFinalizer), false},
+				{"other identities remain subject to admission", "d8-example", "operator", "UPDATE", "", pod(jobTracking), pod(), true},
+				{"legacy namespace keeps its previous routing", "platform", jobController, "UPDATE", "", pod(jobTracking), pod(), true},
+				{"ephemeral containers remain subject to admission", "d8-example", jobController, "UPDATE", "ephemeralcontainers", pod(jobTracking), pod(), true},
+				{"create has no old Pod", "d8-example", jobController, "CREATE", "", nil, pod(), true},
+				{"removal of another finalizer is not cleanup", "d8-example", jobController, "UPDATE", "", pod(jobTracking, extraFinalizer), pod(), true},
+			}
+			changedSpec := pod()
+			changedSpec["spec"].(map[string]interface{})["activeDeadlineSeconds"] = int64(30)
+			changedLabel := pod()
+			changedLabel["metadata"].(map[string]interface{})["labels"] = map[string]interface{}{"security.deckhouse.io/security-policy-exception": "example"}
+			cases = append(cases,
+				cleanupCase{"Pod spec changes remain subject to admission", "d8-example", jobController, "UPDATE", "", pod(jobTracking), changedSpec, true},
+				cleanupCase{"SPE label changes remain subject to admission", "d8-example", jobController, "UPDATE", "", pod(jobTracking), changedLabel, true},
+			)
+
+			for _, index := range []int{2, 3} {
+				expression := config.Field(fmt.Sprintf(`webhooks.%d.matchConditions.#(name=="validate-except-job-tracking-cleanup").expression`, index)).String()
+				Expect(expression).NotTo(BeEmpty())
+				ast, issues := env.Compile(expression)
+				Expect(issues.Err()).ShouldNot(HaveOccurred())
+				program, err := env.Program(ast)
+				Expect(err).ShouldNot(HaveOccurred())
+				for _, c := range cases {
+					request := map[string]interface{}{
+						"namespace": c.namespace, "operation": c.operation,
+						"resource": map[string]interface{}{"group": "", "resource": "pods"},
+						"userInfo": map[string]interface{}{"username": c.user},
+					}
+					if c.subResource != "" {
+						request["subResource"] = c.subResource
+					}
+					result, _, err := program.Eval(map[string]interface{}{
+						"request": request, "object": c.newPod, "oldObject": c.oldPod,
+					})
+					Expect(err).ShouldNot(HaveOccurred(), c.scenario)
+					Expect(result.Value()).To(Equal(c.validate), c.scenario)
+				}
+			}
 		})
 
 		It("Guards every request.namespace reference against a cluster-scoped request", func() {

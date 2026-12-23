@@ -396,13 +396,13 @@ securityPolicies:
 		})
 
 		It("splits the denying constraints of the Pod Security Standards only", func() {
-			for _, name := range []string{"d8-pod-security-baseline-deny-default", "d8-pod-security-baseline-deny-d8-default"} {
+			for _, name := range []string{"d8-pod-security-baseline-deny-default", "d8-pod-security-baseline-deny-d8-default", "d8-pod-security-baseline-system"} {
 				Expect(kindsOf(f.KubernetesGlobalResource("D8HostNetwork", name))).To(ConsistOf("Pod"), name)
 				controllers := f.KubernetesGlobalResource("D8HostNetwork", "d8-controllers-"+name)
 				Expect(controllers.Field("spec.enforcementAction").String()).To(Equal("warn"), name)
 				Expect(controllers.Field("spec.parameters").Raw).To(Equal(f.KubernetesGlobalResource("D8HostNetwork", name).Field("spec.parameters").Raw), name)
 			}
-			for _, name := range []string{"d8-pod-security-baseline-warn", "d8-pod-security-baseline-dryrun", "d8-pod-security-baseline-system"} {
+			for _, name := range []string{"d8-pod-security-baseline-warn", "d8-pod-security-baseline-dryrun"} {
 				Expect(f.KubernetesGlobalResource("D8HostNetwork", "d8-controllers-"+name).Exists()).To(BeFalse(), name)
 			}
 		})

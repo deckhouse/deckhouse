@@ -11,29 +11,8 @@
 {{- end }}
 
 {{/*
-  system_namespaces_action is what happens to a violation in any system namespace, whether or not
-  a module opted it into enforcement. An opted-in namespace is also checked by the enforcing
-  Pod Security Standards constraints at the module's action, so raising this constant changes
-  the outcome there as well.
-
-  It is a constant rather than a module setting on purpose. How the platform treats its own
-  namespaces is not a cluster operator's decision: raising it to `deny` blocks the converge of
-  every module whose workloads do not yet comply, and lowering it would hide violations the
-  platform wants to see. Change it here, together with the exclusions below, and ship the two as
-  one release.
-
-  #### TODO: Before raising the constant to `deny`, check the following, since the constant then
-  overrides whatever action a system namespace asks for:
-    - Which system namespaces set `security.deckhouse.io/pod-policy-action` to a weaker action,
-      and whether their workloads comply or carry a SecurityPolicyException. The label stops
-      weakening the action in `d8-*` and `kube-*` namespaces.
-    - Whether the `-<action>-d8[-default]` constraints of the Pod Security Standards are still
-      needed for namespaces named `d8-*` or `kube-*`, where `-system` would decide alone, and
-      whether opted-in namespaces get two identical denials.
-    - Whether `PodSecurityStandardsViolation` should fire on violations in system namespaces: the
-      audit reports the `-system` constraints with `violation_enforcement="deny"`.
-    - The `failurePolicy` and the timeout of the system-namespace webhooks, which rest on these
-      namespaces being warn-only (see validatingwebhookconfiguration.yaml).
+  system_namespaces_action is the action used by user policy variants scoped to system
+  namespaces. The platform Pod Security Standards have their own enforcement action.
 */}}
 {{- define "system_namespaces_action" -}}
 warn

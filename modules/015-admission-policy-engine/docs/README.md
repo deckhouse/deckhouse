@@ -278,15 +278,14 @@ Configuring PSS policies for namespaces is done by setting a special label `secu
 The default policy can be overridden globally ([in the module settings](configuration.html#parameters-podsecuritystandards-defaultpolicy)).
 
 {% alert level="info" %}
-In namespaces named `d8-*` and `kube-*`, the `restricted` standard applies in the `warn` mode,
-whatever the default policy and the namespace labels.
-A violation is recorded in the audit and shown in the web interface Deckhouse Platform, and the workload still starts.
-If the module that owns the namespace has enabled policy checks for it, the standard is also applied there
-with the enforcement action configured for that namespace.
-The `security.deckhouse.io/pod-policy-action` label cannot lower the action below `warn` in these namespaces:
-with `dryrun`, the user still receives warnings.
-In such a namespace each violation is reported by both checks, so the API server response and the audit contain it twice.
-The module dashboard counts such a violation once.
+In namespaces named `d8-*` and `kube-*`, Gatekeeper denies Pods that violate the Restricted standard,
+regardless of the default policy or namespace labels. Use a `SecurityPolicyException` when a workload
+requires an exception. The `podSecurityStandards.controllerValidationEnforcement` setting governs checks
+on workload controllers. During Gatekeeper errors or timeouts, the system namespace webhooks admit
+requests so platform components can start and recover.
+
+Platform namespaces with other names can opt in through `security.deckhouse.io/enable-security-policy-check: "true"`
+and use the configured enforcement action.
 {% endalert %}
 
 {% alert level="info" %}
