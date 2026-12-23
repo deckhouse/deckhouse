@@ -1272,13 +1272,137 @@ func TestPaginationLeadsBackToThisProxy(t *testing.T) {
 			header: "</v2/other/repository/tags/list?n=1>; rel=\"next\"",
 			want:   "</v2/other/repository/tags/list?n=1>; rel=\"next\"",
 		},
+		{
+			name:   "an absolute HTTPS link drops the upstream origin so the client stays on the proxy",
+			header: "<https://registry.example:5080" + sent + cursor + ">; rel=\"next\"",
+			want:   "<" + requested + cursor + ">; rel=\"next\"",
+		},
+		{
+			name:   "an absolute HTTP link drops the upstream origin",
+			header: "<http://registry.example:5080" + sent + cursor + ">; rel=\"next\"",
+			want:   "<" + requested + cursor + ">; rel=\"next\"",
+		},
+		{
+			name:   "a scheme-relative link drops the upstream host",
+			header: "<//registry.example:5080" + sent + cursor + ">; rel=\"next\"",
+			want:   "<" + requested + cursor + ">; rel=\"next\"",
+		},
+		{
+			name: "multiple absolute links in one header are all rewritten",
+			header: "<https://registry.example:5080" + sent + "?n=100&last=prev>; rel=\"prev\", " +
+				"<https://registry.example:5080" + sent + "?n=100&last=next>; rel=\"next\"",
+			want: "<" + requested + "?n=100&last=prev>; rel=\"prev\", " +
+				"<" + requested + "?n=100&last=next>; rel=\"next\"",
+		},
+		{
+			name:   "an absolute link to another path is left alone",
+			header: "<https://registry.example:5080/v2/other/repository/tags/list?n=1>; rel=\"next\"",
+			want:   "<https://registry.example:5080/v2/other/repository/tags/list?n=1>; rel=\"next\"",
+		},
+		{
+			name:   "quoted parameter values containing angle brackets and escaped quotes are left alone",
+			header: "<https://registry.example:5080" + sent + cursor + ">; rel=\"next\"; title=\"say \\\"<https://registry.example:5080" + sent + ">\\\"\"",
+			want:   "<" + requested + cursor + ">; rel=\"next\"; title=\"say \\\"<https://registry.example:5080" + sent + ">\\\"\"",
+		},
+		{
+			name: "a comma and angle bracket in a quoted parameter do not hide the next link",
+			header: `</v2/other/repository/tags/list?n=1>; rel="prev"; title="see, <example", ` +
+				`<https://registry.example:5080` + sent + cursor + `>; rel="next"`,
+			want: `</v2/other/repository/tags/list?n=1>; rel="prev"; title="see, <example", ` +
+				`<` + requested + cursor + `>; rel="next"`,
+		},
+		{
+			name: "a comma and URL in a quoted parameter are not another link",
+			header: `<https://registry.example:5080` + sent + cursor + `>; rel="next"; ` +
+				`title="see, <https://registry.example:5080` + sent + `>"`,
+			want: `<` + requested + cursor + `>; rel="next"; ` +
+				`title="see, <https://registry.example:5080` + sent + `>"`,
+		},
+		{
+			name: "an escaped quote does not end a quoted parameter",
+			header: `<https://registry.example:5080` + sent + cursor + `>; rel="next"; ` +
+				`title="see \", <https://registry.example:5080` + sent + `>"`,
+			want: `<` + requested + cursor + `>; rel="next"; ` +
+				`title="see \", <https://registry.example:5080` + sent + `>"`,
+		},
+		{
+			name:   "percent-encoded path bytes match and opaque encoded cursor survives",
+			header: "<https://registry.example:5080/v2/sys/deckhouse-oss/modules/ingress%2Dnginx/tags/list?last=abc%2Bdef%2F1&n=100>; rel=\"next\"",
+			want:   "<" + requested + "?last=abc%2Bdef%2F1&n=100>; rel=\"next\"",
+		},
+		{
+			name:   "a malformed target URL is left alone",
+			header: "<https://registry.example:5080" + sent + "%zz?n=1>; rel=\"next\"",
+			want:   "<https://registry.example:5080" + sent + "%zz?n=1>; rel=\"next\"",
+		},
 	} {
 		t.Run(testcase.name, func(t *testing.T) {
-			if got := restorePath(testcase.header, requested, sent); got != testcase.want {
+			if got := restorePath(testcase.header, requested, sent, ""); got != testcase.want {
 				t.Fatalf("restorePath:\n  got  %s\n  want %s", got, testcase.want)
 			}
 		})
 	}
+
+	t.Run("the requested path is escaped without changing the opaque cursor", func(t *testing.T) {
+		const encodedCursor = "?last=abc%2Bdef%2F1&n=100"
+		header := `<https://registry.example:5080` + sent + encodedCursor + `>; rel="next"`
+		want := `</v2/system/deckhouse/modules/my%20repo/tags/list` + encodedCursor + `>; rel="next"`
+
+		got := restorePath(header, "/v2/system/deckhouse/modules/my repo/tags/list", sent, "")
+		assert.Equal(t, want, got)
+	})
+
+	t.Run("an absolute link drops the upstream origin even when the path did not change", func(t *testing.T) {
+		absoluteSamePath := "<https://registry.example:5080" + sent + cursor + ">; rel=\"next\""
+		wantSamePath := "<" + sent + cursor + ">; rel=\"next\""
+
+		if got := restorePath(absoluteSamePath, sent, sent, ""); got != wantSamePath {
+			t.Fatalf("restorePath:\n  got  %s\n  want %s", got, wantSamePath)
+		}
+	})
+
+	t.Run("a non-primary route keeps its namespace", func(t *testing.T) {
+		const (
+			path      = "/v2/team/app/tags/list"
+			namespace = "other.example"
+		)
+
+		for _, testcase := range []struct {
+			name   string
+			header string
+			want   string
+		}{
+			{
+				name:   "absolute link with an opaque cursor",
+				header: `<https://other.example` + path + `?last=abc%2Bdef&n=100>; rel="next"`,
+				want:   `<` + path + `?last=abc%2Bdef&n=100&ns=other.example>; rel="next"`,
+			},
+			{
+				name:   "absolute link without a query",
+				header: `<https://other.example` + path + `>; rel="next"`,
+				want:   `<` + path + `?ns=other.example>; rel="next"`,
+			},
+			{
+				name:   "relative link with the same path",
+				header: `<` + path + `?last=abc>; rel="next"`,
+				want:   `<` + path + `?last=abc&ns=other.example>; rel="next"`,
+			},
+			{
+				name:   "an existing namespace is not duplicated",
+				header: `<https://other.example` + path + `?last=abc&ns=other.example>; rel="next"`,
+				want:   `<` + path + `?last=abc&ns=other.example>; rel="next"`,
+			},
+			{
+				name:   "a link to another path stays untouched",
+				header: `</v2/other/tags/list?n=1>; rel="next"`,
+				want:   `</v2/other/tags/list?n=1>; rel="next"`,
+			},
+		} {
+			t.Run(testcase.name, func(t *testing.T) {
+				assert.Equal(t, testcase.want, restorePath(testcase.header, path, path, namespace))
+			})
+		}
+	})
 
 	// And the degenerate cases: nothing to undo means nothing is touched.
 	header := "<" + sent + cursor + ">; rel=\"next\""
@@ -1287,7 +1411,7 @@ func TestPaginationLeadsBackToThisProxy(t *testing.T) {
 		{requested: requested, sent: ""},
 		{requested: sent, sent: sent},
 	} {
-		if got := restorePath(header, testcase.requested, testcase.sent); got != header {
+		if got := restorePath(header, testcase.requested, testcase.sent, ""); got != header {
 			t.Fatalf("restorePath(%q, %q) rewrote a header it should not have: %s",
 				testcase.requested, testcase.sent, got)
 		}
@@ -1742,4 +1866,123 @@ func TestFlantPaginationLeadsBackToTheSourcesName(t *testing.T) {
 	assert.Equal(t, http.StatusOK, response.StatusCode)
 	assert.Equal(t, "</v2/flant/modules/tags/list"+cursor+`>; rel="next"`, response.Header.Get("Link"))
 	assert.Empty(t, upstream.asked())
+}
+
+func TestAbsolutePaginationLinkStaysOnThisProxy(t *testing.T) {
+	const (
+		prevCursor = "?n=1000&last=000a0001"
+		nextCursor = "?n=1000&last=001e829f"
+	)
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/v2/deckhouse/ee/modules/code/tags/list" {
+			writer.WriteHeader(http.StatusNotFound)
+			return
+		}
+
+		writer.Header().Add("Link", "<https://registry.example:5080/v2/deckhouse/ee/modules/code/tags/list"+prevCursor+`>; rel="prev"`)
+		writer.Header().Add("Link", "<https://registry.example:5080/v2/deckhouse/ee/modules/code/tags/list"+nextCursor+`>; rel="next"`)
+		_, _ = writer.Write([]byte(`{"name":"deckhouse/ee/modules/code","tags":["v1.0.0"]}`))
+	}))
+	t.Cleanup(upstream.Close)
+
+	address, err := url.Parse(upstream.URL)
+	require.NoError(t, err)
+
+	spec := &registryv1alpha1.RegistryNodeSpec{
+		Backends: []registryv1alpha1.Backend{{
+			Name: registryv1alpha1.BackendUpstream,
+			Endpoint: registryv1alpha1.Endpoint{
+				Scheme: registryv1alpha1.SchemeHTTP,
+				Host:   address.Host,
+				Path:   "/deckhouse/ee",
+			},
+		}},
+	}
+
+	response := pull(t, newServer(spec), constant.Host, "/v2/system/deckhouse/modules/code/tags/list")
+	assert.Equal(t, http.StatusOK, response.StatusCode)
+	assert.Equal(t, []string{
+		"</v2/system/deckhouse/modules/code/tags/list" + prevCursor + `>; rel="prev"`,
+		"</v2/system/deckhouse/modules/code/tags/list" + nextCursor + `>; rel="next"`,
+	}, response.Header.Values("Link"))
+}
+
+func TestAdditionalRoutePaginationStaysOnTheSameUpstream(t *testing.T) {
+	const (
+		namespace = "other.example"
+		path      = "/v2/team/app/tags/list"
+		cursor    = "n=100&last=p1"
+		pageOne   = `{"name":"team/app","tags":["p1"]}`
+		pageTwo   = `{"name":"team/app","tags":["p2"]}`
+	)
+
+	other := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != path {
+			http.NotFound(writer, request)
+			return
+		}
+
+		query := request.URL.Query()
+
+		var body string
+		switch {
+		case request.URL.RawQuery == "":
+			writer.Header().Set("Link", `<https://`+namespace+path+`?`+cursor+`>; rel="next"`)
+			body = pageOne
+		case query.Get("n") == "100" && query.Get("last") == "p1" && !query.Has("ns"):
+			body = pageTwo
+		default:
+			http.Error(writer, "unexpected query: "+request.URL.RawQuery, http.StatusBadRequest)
+			return
+		}
+
+		_, err := io.WriteString(writer, body)
+		assert.NoError(t, err)
+	}))
+	t.Cleanup(other.Close)
+
+	address, err := url.Parse(other.URL)
+	require.NoError(t, err)
+
+	primary := (&registryStub{name: "primary", body: "primary backend"}).start(t)
+	srv := newServer(&registryv1alpha1.RegistryNodeSpec{
+		Backends: []registryv1alpha1.Backend{
+			insecureBackend(registryv1alpha1.BackendUpstream, primary, t, "/deckhouse/ee", nil),
+		},
+		AdditionalRoutes: []registryv1alpha1.Route{{
+			Match:    namespace,
+			Endpoint: registryv1alpha1.Endpoint{Scheme: registryv1alpha1.SchemeHTTP, Host: address.Host},
+		}},
+	})
+
+	first := pull(t, srv, namespace, path)
+	require.Equal(t, http.StatusOK, first.StatusCode)
+	require.Equal(t, pageOne, bodyOf(t, first))
+
+	link := first.Header.Get("Link")
+	assert.Equal(t, `<`+path+`?`+cursor+`&ns=other.example>; rel="next"`, link)
+
+	target, rel, ok := strings.Cut(link, ">")
+	require.True(t, ok && strings.HasPrefix(target, "<"), "malformed Link: %q", link)
+	require.Equal(t, `; rel="next"`, rel)
+
+	next, err := url.Parse(strings.TrimPrefix(target, "<"))
+	require.NoError(t, err)
+	require.False(t, next.IsAbs())
+	require.Empty(t, next.Host)
+	require.Equal(t, path, next.Path)
+
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
+		first.Request.URL.ResolveReference(next).String(), nil)
+	require.NoError(t, err)
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	second, err := client.Do(request)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = second.Body.Close() })
+
+	assert.Equal(t, http.StatusOK, second.StatusCode)
+	assert.Equal(t, pageTwo, bodyOf(t, second))
+	assert.Empty(t, primary.asked(), "pagination should not reach the primary backend")
 }

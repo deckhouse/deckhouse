@@ -33,6 +33,7 @@ import (
 	"time"
 
 	registryv1alpha1 "github.com/deckhouse/deckhouse/go_lib/registry/apis/deckhouse.io/v1alpha1"
+	constant "github.com/deckhouse/deckhouse/go_lib/registry/const"
 
 	"github.com/deckhouse/registry-agent/internal/metrics"
 )
@@ -471,13 +472,13 @@ func (s *Server) forward(writer http.ResponseWriter, request *http.Request) {
 			_ = held.Body.Close()
 		}
 		s.count(string(decision.Kind), result(response.StatusCode))
-		s.relay(writer, response, request.URL.Path, target.Path)
+		s.relay(writer, response, request.URL.Path, target.Path, namespace)
 		return
 	}
 
 	if held != nil {
 		s.count(string(decision.Kind), result(held.StatusCode))
-		s.relay(writer, held, request.URL.Path, heldTarget.Path)
+		s.relay(writer, held, request.URL.Path, heldTarget.Path, namespace)
 		return
 	}
 
@@ -767,14 +768,14 @@ func (s *Server) idleTimeout() time.Duration {
 // Nothing is written to disk and nothing is held in memory: a layer can be gigabytes,
 // and the agent runs on every node.
 func (s *Server) relay(
-	writer http.ResponseWriter, response *http.Response, requested, sent string,
+	writer http.ResponseWriter, response *http.Response, requested, sent, namespace string,
 ) {
 	defer func() { _ = response.Body.Close() }()
 
 	for key, values := range response.Header {
 		for _, value := range values {
 			if http.CanonicalHeaderKey(key) == "Link" {
-				value = restorePath(value, requested, sent)
+				value = restorePath(value, requested, sent, namespace)
 			}
 			writer.Header().Add(key, value)
 		}
@@ -800,24 +801,72 @@ func (s *Server) relay(
 	}
 }
 
-// restorePath puts the path the client asked for back into a Link header.
-//
-// A registry paginates by handing out the URL of the next page, and the upstream builds that URL
-// from ITS OWN repository name — which is not the one the client used. This proxy rewrites the path
-// on the way out and has to undo that on the way back, or the client follows the header straight to
-// a path this proxy does not serve.
-//
-// Left alone, the header names the upstream's path, the client follows it as given, and the prefix is
-// applied a second time — `NAME_UNKNOWN` for a repository nobody asked about. Anything that pages
-// through a listing hits this, module release lists among them, so a cluster stops converging.
-//
-// Only the path is touched, and only when it is the one that was sent: the query carries the
-// upstream's own cursor, which is opaque and must survive untouched.
-func restorePath(header, requested, sent string) string {
-	if requested == "" || sent == "" || requested == sent {
+// Upstream registries may return absolute pagination URLs under their own path;
+// strip the origin and restore the request path and namespace to keep the client on this proxy.
+func restorePath(header, requested, sent, namespace string) string {
+	if requested == "" || sent == "" {
 		return header
 	}
-	return strings.ReplaceAll(header, sent, requested)
+
+	var rewritten strings.Builder
+	start, quoted := 0, false
+
+	for i := 0; i < len(header); i++ {
+		switch {
+		case quoted && header[i] == '\\':
+			i++
+			continue
+		case header[i] == '"':
+			quoted = !quoted
+			continue
+		case quoted || header[i] != '<':
+			continue
+		}
+
+		end := strings.IndexByte(header[i+1:], '>')
+		if end == -1 {
+			break
+		}
+
+		end += i + 1
+		rewritten.WriteString(header[start : i+1])
+		rewritten.WriteString(rewriteLinkTarget(header[i+1:end], requested, sent, namespace))
+		start, i = end, end
+	}
+
+	rewritten.WriteString(header[start:])
+
+	return rewritten.String()
+}
+
+func rewriteLinkTarget(raw, requested, sent, namespace string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Path != sent {
+		return raw
+	}
+
+	addNS := namespace != "" && !equalHost(namespace, constant.Host) && !parsed.Query().Has("ns")
+	if parsed.Scheme == "" && parsed.Host == "" && requested == sent && !addNS {
+		return raw
+	}
+
+	parsed.Scheme = ""
+	parsed.Opaque = ""
+	parsed.User = nil
+	parsed.Host = ""
+	parsed.Path = requested
+	parsed.RawPath = ""
+
+	if addNS {
+		// Append without re-encoding the upstream's opaque pagination cursor.
+		if parsed.RawQuery != "" {
+			parsed.RawQuery += "&"
+		}
+
+		parsed.RawQuery += "ns=" + url.QueryEscape(namespace)
+	}
+
+	return parsed.String()
 }
 
 // clientCache holds the built clients. Its own type so the whole set can be swapped when
