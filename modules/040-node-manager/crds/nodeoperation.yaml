@@ -110,6 +110,7 @@ spec:
                     - Reboot
                     - Drain
                     - Disruption
+                    - UpgradeEngine
                   description: |
                     Operation to perform on the node.
 
@@ -118,8 +119,9 @@ spec:
 
                       To cancel a running `Drain`, delete it. `node-manager` withdraws its eviction request from the node before the object is gone. The cordon the eviction placed stays: make the node schedulable again yourself.
                     * `Disruption`: Interrupt the node's work so that the node can apply a new configuration.
+                    * `UpgradeEngine`: Upgrade the Deckhouse Engine hypervisor on a node to the version of the installed `engine` module. Only nodes of a NodeGroup with `systemType: DeckhouseEngine` support this operation.
 
-                    `node-manager` creates `Disruption` operations. Creating one by hand is refused. `Reboot` and `Drain` are meant for an operator.
+                    `node-manager` creates `Disruption` operations. Creating one by hand is refused. `Reboot`, `Drain` and `UpgradeEngine` are meant for an operator.
                 nodeName:
                   type: string
                   minLength: 1
@@ -147,7 +149,7 @@ spec:
                   description: |
                     Whether the interruption may go ahead. If the field is not set, the operation is not approved.
 
-                    Only meaningful for `Disruption`. `Reboot` and `Drain` ignore it.
+                    Only meaningful for `Disruption`. Other types ignore it.
 
                     In the `Manual` approval mode of the NodeGroup (`spec.disruptions.approvalMode`), `node-manager` sets it to `false`, and an operator sets it to `true`. In the other modes, `node-manager` sets it to `true` on creation. An approval cannot be withdrawn.
                 drain:
@@ -155,7 +157,7 @@ spec:
                   description: |
                     How to evict the workload before the node is interrupted.
 
-                    Allowed for `Reboot` and `Disruption`. The API server rejects the field for `Drain`.
+                    Allowed for `Reboot`, `Disruption` and `UpgradeEngine`. The API server rejects the field for `Drain`.
                   properties:
                     skip:
                       type: boolean
@@ -174,7 +176,7 @@ spec:
                   description: |
                     Why the node is interrupted.
 
-                    For a `Disruption`, `node-manager` sets it on creation. For `Reboot` and `Drain`, an operator may set it.
+                    For a `Disruption`, `node-manager` sets it on creation. For other types, an operator may set it.
             status:
               type: object
               x-kubernetes-validations:
@@ -207,8 +209,9 @@ spec:
                     * `Pending`: `Queued` (nothing has been done yet), `WaitingForApproval`.
                     * `Approved`: `Draining` (the workload is being evicted from the node), `WaitingForOperation` (another eviction of the node is running, and `message` names who requested it).
                     * `InProgress`: `Draining` and `WaitingForOperation` (for `Drain`), `WaitingForNode` (the node has received the operation and has not reported yet), `Rebooting` (the node is rebooting and has not come back yet).
-                    * `Completed`: `Succeeded`, `Released` (the node gave up on the NodeConfig revision the `Disruption` is for), `Drained` (for `Drain`).
+                    * `Completed`: `Succeeded`, `Released` (the node gave up on the NodeConfig revision the `Disruption` is for), `Drained` (for `Drain`), `AlreadyUpToDate` (the node already runs the target Engine release).
                     * `Failed`: `NodeFailed` and `NodeRefused` (reported by the node), `PreparationTimedOut` (the workload did not leave the node in time), `NodeTimedOut` (the node did not report back or did not come back after a reboot in time), `NodeNotFound`, `NodeGroupMissing`, `MachineDeleted` (the machine of the node is being deleted).
+                    * `Failed` for `UpgradeEngine`: `UnsupportedSystemType`, `EngineModuleNotReady`, `InvalidEngineRelease`, `ReleaseChanged`, `NodeletNotReady`, `TrialInProgress`, `DowngradeForbidden`, `OSImageQuarantined`, `EngineVersionUnknown`, `EngineUpgradeRolledBack`.
                 message:
                   type: string
                   maxLength: 32768
@@ -273,6 +276,39 @@ spec:
                         type: string
                       description: |
                         Pods that have been evicted and have not stopped yet, as `<namespace>/<name>`.
+                engineUpgrade:
+                  type: object
+                  description: |
+                    Target Deckhouse Engine release resolved by `node-manager` for this operation.
+                  properties:
+                    version:
+                      type: string
+                      maxLength: 64
+                      description: |
+                        Version of the target Deckhouse Engine release.
+                    repository:
+                      type: string
+                      maxLength: 1024
+                      description: |
+                        Repository key for `registry-packages-proxy`. The controller reads `spec.registry.repo` from PackageRepository. If the object or the PackageRepository CRD is missing, the controller reads this field from ModuleSource.
+                    path:
+                      type: string
+                      maxLength: 512
+                      description: |
+                        Artifact path within the repository, for example `engine`.
+                    rootfs:
+                      type: object
+                      required:
+                        - digest
+                      description: |
+                        Root filesystem artifact of the target release.
+                      properties:
+                        digest:
+                          type: string
+                          maxLength: 128
+                          pattern: '^sha256:[a-f0-9]{64}$'
+                          description: |
+                            Digest of the root filesystem artifact.
                 conditions:
                   type: array
                   maxItems: 8

@@ -315,17 +315,15 @@ func (s *sourceReader) readReleaseImages(ctx context.Context, in *clusterInputs)
 		return err
 	}
 
-	osImage, err := digestAt(images, nodeManagerDigestsKey, osImageName)
-	if err != nil {
-		return err
-	}
-	// The root hash is what a node compares by; the digest only says where to look.
-	// Read, not resolved: the watcher holds the answer for the digest in force, so
-	// nothing here reaches the registry. Empty is a digest it has not caught up with
-	// yet, which costs that node one download and no more.
-	in.OSImage = internalv1alpha1.OSImage{
-		Digest:   osImage,
-		RootHash: s.rootHashes().known(osImage),
+	// The OS image is delivered by the external engine module and upgraded via
+	// NodeOperation (UpgradeEngine). When images_digests.json still carries a
+	// legacy nodeManager.engine entry, keep populating spec.osImage; otherwise
+	// leave it empty so NodeSpec omits spec.osImage.
+	if osImage, err := digestAt(images, nodeManagerDigestsKey, osImageName); err == nil && osImage != "" {
+		in.OSImage = internalv1alpha1.OSImage{
+			Digest:   osImage,
+			RootHash: s.rootHashes().known(osImage),
+		}
 	}
 
 	in.RegistryAgentMode, err = s.readRegistryAgentMode(ctx)

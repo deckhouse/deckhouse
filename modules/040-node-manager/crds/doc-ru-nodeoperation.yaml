@@ -27,8 +27,9 @@ spec:
 
                       Чтобы отменить выполняющийся `Drain`, удалите его. `node-manager` снимает с узла запрос на вытеснение до того, как объект будет удалён. Если вытеснение уже сделало узел недоступным для планировщика, таким он и останется: верните его в планировщик сами.
                     * `Disruption` — прервать работу узла, чтобы он мог применить новую конфигурацию.
+                    * `UpgradeEngine` — обновить гипервизор Deckhouse Engine на узле до версии установленного модуля `engine`. Операция поддерживается только на узлах NodeGroup с `systemType: DeckhouseEngine`.
 
-                    Операции `Disruption` создаёт `node-manager`. Запрос на ручное создание такой операции отклоняется. Операции `Reboot` и `Drain` предназначены для оператора.
+                    Операции `Disruption` создаёт `node-manager`. Запрос на ручное создание такой операции отклоняется. Операции `Reboot`, `Drain` и `UpgradeEngine` предназначены для оператора.
                 nodeName:
                   description: |
                     Имя узла, к которому относится операция.
@@ -46,14 +47,14 @@ spec:
                   description: |
                     Можно ли прервать работу узла. Если поле не задано, операция не одобрена.
 
-                    Имеет смысл только для `Disruption`. `Reboot` и `Drain` поле не читают.
+                    Имеет смысл только для `Disruption`. Остальные типы поле не читают.
 
                     В режиме одобрения `Manual` группы узлов (`spec.disruptions.approvalMode`) `node-manager` ставит `false`, а `true` ставит оператор. В остальных режимах `node-manager` ставит `true` при создании. Отозвать одобрение нельзя.
                 drain:
                   description: |
                     Как вытеснять рабочую нагрузку с узла перед тем, как прервать его работу.
 
-                    Допускается для `Reboot` и `Disruption`. Для `Drain` API-сервер отклоняет это поле.
+                    Допускается для `Reboot`, `Disruption` и `UpgradeEngine`. Для `Drain` API-сервер отклоняет это поле.
                   properties:
                     skip:
                       description: |
@@ -68,7 +69,7 @@ spec:
                   description: |
                     Причина, по которой прерывается работа узла.
 
-                    Для `Disruption` поле заполняет `node-manager` при создании операции. Для `Reboot` и `Drain` поле может задать оператор.
+                    Для `Disruption` поле заполняет `node-manager` при создании операции. Для остальных типов поле может задать оператор.
             status:
               properties:
                 phase:
@@ -87,8 +88,9 @@ spec:
                     * `Pending` — `Queued` (ещё ничего не сделано), `WaitingForApproval`.
                     * `Approved` — `Draining` (с узла вытесняется нагрузка), `WaitingForOperation` (с узла уже идёт другое вытеснение, и в `message` указано, кто его запросил).
                     * `InProgress` — `Draining` и `WaitingForOperation` (для `Drain`), `WaitingForNode` (операция передана узлу, и он ещё не сообщил результат), `Rebooting` (узел перезагружается и ещё не вернулся).
-                    * `Completed` — `Succeeded`, `Released` (узел отказался от ревизии NodeConfig, для которой создана операция `Disruption`), `Drained` (для `Drain`).
+                    * `Completed` — `Succeeded`, `Released` (узел отказался от ревизии NodeConfig, для которой создана операция `Disruption`), `Drained` (для `Drain`), `AlreadyUpToDate` (на узле уже работает целевой релиз Deckhouse Engine).
                     * `Failed` — `NodeFailed` и `NodeRefused` (сообщает узел), `PreparationTimedOut` (нагрузка не покинула узел вовремя), `NodeTimedOut` (узел не отчитался или не вернулся после перезагрузки вовремя), `NodeNotFound`, `NodeGroupMissing`, `MachineDeleted` (машина узла удаляется).
+                    * `Failed` для `UpgradeEngine` — `UnsupportedSystemType`, `EngineModuleNotReady`, `InvalidEngineRelease`, `ReleaseChanged`, `NodeletNotReady`, `TrialInProgress`, `DowngradeForbidden`, `OSImageQuarantined`, `EngineVersionUnknown`, `EngineUpgradeRolledBack`.
                 message:
                   description: |
                     Пояснение к `reason` для человека.
@@ -134,6 +136,26 @@ spec:
                     terminatingPods:
                       description: |
                         Поды, которые уже вытеснены, но ещё не остановились, в виде `<namespace>/<name>`.
+                engineUpgrade:
+                  description: |
+                    Целевой релиз Deckhouse Engine, выбранный `node-manager` для этой операции.
+                  properties:
+                    version:
+                      description: |
+                        Версия целевого релиза Deckhouse Engine.
+                    repository:
+                      description: |
+                        Ключ репозитория для `registry-packages-proxy`. Контроллер читает `spec.registry.repo` из PackageRepository. Если объект или CRD PackageRepository отсутствует, контроллер читает это поле из ModuleSource.
+                    path:
+                      description: |
+                        Путь к артефакту внутри репозитория, например `engine`.
+                    rootfs:
+                      description: |
+                        Артефакт корневой файловой системы целевого релиза.
+                      properties:
+                        digest:
+                          description: |
+                            Дайджест артефакта корневой файловой системы.
                 conditions:
                   description: |
                     Подробности о ходе выполнения операции:

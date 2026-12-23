@@ -48,7 +48,7 @@ type nodeSpec struct {
 	// SystemType is required by the schema, which has no default for it.
 	SystemType         string           `json:"systemType"`
 	NodeName           string           `json:"nodeName"`
-	OSImage            osImage          `json:"osImage"`
+	OSImage            *osImage         `json:"osImage,omitempty"`
 	Storage            storage          `json:"storage,omitempty"`
 	Extensions         []extension      `json:"extensions,omitempty"`
 	Kernel             kernel           `json:"kernel,omitempty"`
@@ -110,6 +110,7 @@ type mount struct {
 	// for an operator who knows the machine. Filesystem is what to create on it
 	// when it is empty.
 	Device     string `json:"device,omitempty"`
+	Directory  string `json:"directory,omitempty"`
 	Filesystem string `json:"filesystem,omitempty"`
 }
 
@@ -157,11 +158,9 @@ type kernel struct {
 // the cluster is up, so the first boot of a master steps no clock.
 type network struct {
 	Interfaces []networkInterface `json:"interfaces,omitempty"`
-	// DNS and Routes are never rendered, only carried from an operator's
-	// document: a static address is unusable without resolvers, and so is a
-	// machine whose gateway sits outside its own subnet.
-	DNS    *dns    `json:"dns,omitempty"`
-	Routes []route `json:"routes,omitempty"`
+	// DNS is never rendered, only carried from an operator's document:
+	// a static address is unusable without resolvers.
+	DNS *dns `json:"dns,omitempty"`
 }
 
 type dns struct {
@@ -176,14 +175,41 @@ type route struct {
 }
 
 type networkInterface struct {
-	Name      string   `json:"name"`
-	DHCP      bool     `json:"dhcp"`
-	Addresses []string `json:"addresses,omitempty"`
-	Gateway   string   `json:"gateway,omitempty"`
+	Name      string        `json:"name"`
+	Match     *networkMatch `json:"match,omitempty"`
+	Bond      *networkBond  `json:"bond,omitempty"`
+	VLAN      *networkVLAN  `json:"vlan,omitempty"`
+	MTU       *int32        `json:"mtu,omitempty"`
+	DHCP      bool          `json:"dhcp"`
+	DHCP4     bool          `json:"dhcp4,omitempty"`
+	DHCP6     bool          `json:"dhcp6,omitempty"`
+	AcceptRA  *bool         `json:"acceptRA,omitempty"`
+	Addresses []string      `json:"addresses,omitempty"`
+	Gateway   string        `json:"gateway,omitempty"`
 	// Cluster marks the interface the cluster reaches this node on: kubelet
 	// registers under its address and the node's PKI is issued for it. At most
 	// one interface carries it.
-	Cluster bool `json:"cluster,omitempty"`
+	Cluster bool    `json:"cluster,omitempty"`
+	Routes  []route `json:"routes,omitempty"`
+}
+
+type networkMatch struct {
+	PermanentMACAddress string `json:"permanentMACAddress"`
+}
+
+type networkBond struct {
+	Mode               string   `json:"mode"`
+	Members            []string `json:"members"`
+	LACPRate           string   `json:"lacpRate,omitempty"`
+	TransmitHashPolicy string   `json:"transmitHashPolicy,omitempty"`
+	MIIMonitorInterval string   `json:"miiMonitorInterval,omitempty"`
+	MinLinks           int32    `json:"minLinks,omitempty"`
+	Primary            string   `json:"primary,omitempty"`
+}
+
+type networkVLAN struct {
+	ID   int32  `json:"id"`
+	Link string `json:"link"`
 }
 
 type kubelet struct {

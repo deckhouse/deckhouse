@@ -73,6 +73,16 @@ rules:
   - create
   - patch
   - delete
+- apiGroups:
+  - deckhouse.io
+  resources:
+  - nodegroupoperations
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - delete
 # The manifests show what the platform runs on the nodes, so reading them stays
 # with cluster administrators. No role writes them: a creator runs any manifest
 # as root on the selected nodes.
@@ -159,6 +169,13 @@ rules:
   - create
   - patch
   - delete
+- apiGroups:
+  - deckhouse.io
+  resources:
+  - nodegroupoperations
+  verbs:
+  - create
+  - delete
 # A rendered template carries a live bootstrap token, so reading one is the
 # right to join a machine to the cluster. It belongs with the write verbs, not
 # with the read-only role.
@@ -208,7 +225,7 @@ rules: []
 ---
 # Access level: User.
 # Read access:
-# - public node-manager resources (instances, nodegroups, nodeoperations, nodeextensionrequests)
+# - public node-manager resources (instances, nodegroups, nodegroupoperations, nodeoperations, nodeextensionrequests)
 # - fencing resources (fencingfailednodestates, fencingslaprofiles)
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -223,6 +240,7 @@ rules:
   resources:
   - instances
   - nodegroups
+  - nodegroupoperations
   - nodeoperations
   - nodeextensionrequests
   verbs:

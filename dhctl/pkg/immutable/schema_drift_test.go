@@ -56,13 +56,15 @@ func TestCustomizableFieldsExistInNodeConfigCRD(t *testing.T) {
 				Size: "1Gi", Type: "SSD", Rotational: new(true), Model: "m",
 				Serial: "s", WWID: "w", Name: "n", BusPath: "b",
 			},
-			Mounts: []mount{{Name: "data", Device: "/dev/sdb1", Filesystem: "Ext4"}},
+			Mounts: []mount{{Name: "data", Device: "/dev/sdb1", Directory: "/var/lib/iscsi", Filesystem: "Ext4"}},
 		},
 		Network: network{
-			DNS:    &dns{Servers: []string{"10.0.0.1"}, Search: []string{"example.com"}},
-			Routes: []route{{Name: "r", Networks: []string{"10.1.0.0/16"}, Gateway: "10.0.0.1"}},
+			DNS: &dns{Servers: []string{"10.0.0.1"}, Search: []string{"example.com"}},
 			Interfaces: []networkInterface{
-				{Name: "eno1", Addresses: []string{"10.0.0.1/24"}, Gateway: "10.0.0.1", Cluster: true},
+				{
+					Name: "eno1", Addresses: []string{"10.0.0.1/24"}, Gateway: "10.0.0.1", Cluster: true,
+					Routes: []route{{Name: "r", Networks: []string{"10.1.0.0/16"}, Gateway: "10.0.0.1"}},
+				},
 			},
 		},
 	}

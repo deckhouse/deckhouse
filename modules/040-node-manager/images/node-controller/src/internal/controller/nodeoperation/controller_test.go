@@ -1015,6 +1015,26 @@ func TestHoldDrainSkipsFinalizerWhenNoDrainNeeded(t *testing.T) {
 	}
 }
 
+func TestAdoptKeepsGroupOperationOwner(t *testing.T) {
+	node := groupedNode("worker-0")
+	op := rebootOf(node)
+	groupOwner := metav1.OwnerReference{
+		APIVersion: v1alpha1.GroupVersion.String(), Kind: "NodeGroupOperation",
+		Name: "group-op", UID: "group-op-uid", Controller: new(true),
+	}
+	op.OwnerReferences = []metav1.OwnerReference{groupOwner}
+	r, c, _ := phaseRecordingReconciler(t, node, op)
+	want := []metav1.OwnerReference{groupOwner, {
+		APIVersion: "v1", Kind: "Node", Name: node.Name, UID: node.UID,
+	}}
+
+	reconcileOperation(t, r, op.Name)
+	require.Equal(t, want, getOp(t, c, op.Name).OwnerReferences)
+
+	reconcileOperation(t, r, op.Name)
+	require.Equal(t, want, getOp(t, c, op.Name).OwnerReferences)
+}
+
 func TestReleaseNodeSkipsRecreatedNodeWithDifferentUID(t *testing.T) {
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1.AddToScheme(scheme))

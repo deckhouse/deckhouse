@@ -50,7 +50,7 @@ const (
 )
 
 // NodeOperation is one interruption of a node's work: a reboot, an eviction of
-// its workload, or the disruption a node needs to apply a NodeConfig revision.
+// its workload, a disruption to apply a NodeConfig revision, or a Deckhouse Engine upgrade.
 // A record of intent: who asked, for what, and how it ended. The operations of
 // a deleted Cluster API Machine carry NodeOperationMachineUIDLabel.
 // +kubebuilder:object:root=true
@@ -78,6 +78,8 @@ const (
 	// NodeConfig revision that needs it. node-manager creates it, and it waits
 	// for approval.
 	NodeOperationTypeDisruption NodeOperationType = "Disruption"
+	// NodeOperationTypeUpgradeEngine upgrades the Deckhouse Engine hypervisor.
+	NodeOperationTypeUpgradeEngine NodeOperationType = "UpgradeEngine"
 )
 
 // NodeOperationSpec is immutable except Approved: a different intent is a
@@ -200,6 +202,10 @@ type NodeOperationStatus struct {
 	// +optional
 	Eviction *NodeOperationEviction `json:"eviction,omitempty"`
 
+	// EngineUpgrade is the target release resolved by node-manager.
+	// +optional
+	EngineUpgrade *NodeOperationEngineUpgradeStatus `json:"engineUpgrade,omitempty"`
+
 	// Conditions are Drained, EvictionBlocked and Retry (node-manager) and
 	// NodeReported (the node).
 	// +optional
@@ -218,6 +224,29 @@ type NodeOperationEviction struct {
 	// namespace/name.
 	// +optional
 	TerminatingPods []string `json:"terminatingPods,omitempty"`
+}
+
+// NodeOperationEngineUpgradeStatus records the selected Deckhouse Engine release.
+type NodeOperationEngineUpgradeStatus struct {
+	// Version is the resolved release version.
+	// +optional
+	Version string `json:"version,omitempty"`
+	// Repository is ModuleSource.spec.registry.repo, the key used by registry-packages-proxy.
+	// +optional
+	Repository string `json:"repository,omitempty"`
+	// Path is the artifact path within the repository, for example engine.
+	// +optional
+	Path string `json:"path,omitempty"`
+	// RootFS identifies the target root filesystem artifact.
+	// +optional
+	RootFS *NodeOperationEngineUpgradeRootFS `json:"rootfs,omitempty"`
+}
+
+// NodeOperationEngineUpgradeRootFS identifies the root filesystem independently of other release artifacts.
+type NodeOperationEngineUpgradeRootFS struct {
+	// Digest is the digest of the root filesystem artifact.
+	// +optional
+	Digest string `json:"digest,omitempty"`
 }
 
 // +kubebuilder:object:root=true

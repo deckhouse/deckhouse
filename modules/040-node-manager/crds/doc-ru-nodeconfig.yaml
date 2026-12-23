@@ -54,7 +54,7 @@ spec:
 
                     Узел сравнивает значение `digest` со значением, сохранённым при установке в `/config/os-digest`. Дайджест идентифицирует конкретную публикацию образа и может измениться при повторной публикации того же содержимого.
 
-                    Обязателен, если `systemType` равен `DeckhouseEngine` или устаревшему значению `Immutable`.
+                    Необязательное устаревшее поле, сохранённое для обратной совместимости. Обновление операционной системы Deckhouse Engine выполняется явно через `NodeOperation` (`type: UpgradeEngine`), и `nodelet` не инициирует обновление по этому полю.
                   properties:
                     digest:
                       description: |-
@@ -266,6 +266,13 @@ spec:
                     mounts:
                       items:
                         properties:
+                          directory:
+                            description: |
+                              Путь к директории на разделе данных, например `/var/lib/iscsi`. Узел создаёт её, если она отсутствует, и монтирует в `bindTo` без форматирования. Данные сохраняются после перезагрузки.
+
+                              Укажите `bindTo`. Поля `device`, `partitionSelector` и `filesystem` несовместимы с `directory`.
+
+                              В образе по пути `bindTo` должна быть пустая директория. Если путь отсутствует, узел пропускает запись. Если путь уже указывает на исходную директорию через символическую ссылку, монтирование не требуется.
                           filesystem:
                             description: |
                               Файловая система, которая создаётся на пустом разделе.
@@ -407,9 +414,37 @@ spec:
                         description: |
                           Описание одного сетевого интерфейса.
                         properties:
+                          acceptRA:
+                            description: |
+                              Управляет приёмом IPv6 Router Advertisements, включая SLAAC.
                           addresses:
                             description: |
                               Статические адреса в формате CIDR. Используются, если `dhcp` равно `false`.
+                          bond:
+                            description: |
+                              Объединяет физические порты в Linux bond.
+                            properties:
+                              lacpRate:
+                                description: |
+                                  Частота передачи LACP для режима `802.3ad`.
+                              members:
+                                description: |
+                                  Имена физических интерфейсов из того же списка, входящих в bond.
+                              miiMonitorInterval:
+                                description: |
+                                  Интервал проверки линка в миллисекундах или секундах. По умолчанию `100ms`.
+                              minLinks:
+                                description: |
+                                  Минимальное количество активных линков для наличия несущей.
+                              mode:
+                                description: |
+                                  Режим Linux bonding.
+                              primary:
+                                description: |
+                                  Предпочтительный участник в режиме `active-backup`.
+                              transmitHashPolicy:
+                                description: |
+                                  Политика хеширования для выбора исходящего порта.
                           cluster:
                             description: |
                               Помечает интерфейс как кластерный — тот, по которому идёт трафик кластера.
@@ -417,29 +452,57 @@ spec:
                               Нужно машине, адресацию которой не получается различить по `spec.internalNetworkCIDRs`: например, когда несколько интерфейсов попадают в одну и ту же внутреннюю сеть. Пометить так можно не более одного интерфейса.
                           dhcp:
                             description: |
-                              Включает DHCPv4 на интерфейсе.
+                              Включает legacy-политику networkd `DHCP=yes` и игнорирует статические адреса и шлюз.
+                          dhcp4:
+                            description: |
+                              Включает DHCPv4 совместно со статическими адресами.
+                          dhcp6:
+                            description: |
+                              Включает DHCPv6 совместно со статическими адресами.
+                          match:
+                            description: |
+                              Выбирает физический порт по заводскому MAC-адресу без переименования.
+                            properties:
+                              permanentMACAddress:
+                                description: |
+                                  Заводской MAC-адрес интерфейса до изменения текущим bond.
+                          mtu:
+                            description: |
+                              MTU в байтах. Если не задан у участника bond, наследуется от bond.
+                          vlan:
+                            description: |
+                              Создаёт интерфейс 802.1Q VLAN.
+                            properties:
+                              id:
+                                description: |
+                                  Идентификатор VLAN (1–4094).
+                              link:
+                                description: |
+                                  Имя физического интерфейса или bond, поверх которого создаётся VLAN.
                           gateway:
                             description: |
                               IP-адрес шлюза по умолчанию.
                           name:
                             description: |
-                              Имя интерфейса, например `eth0`.
-                    routes:
-                      description: |
-                        Статические маршруты. Добавляются на каждом интерфейсе из списка `interfaces`.
-                      items:
-                        description: |
-                          Статический маршрут.
-                        properties:
-                          gateway:
+                              Имя сетевого интерфейса в ядре, например `eth0`. Если задано поле `match`, имя служит для ссылок на интерфейс в конфигурации. Имя интерфейса в системе не меняется.
+                          routes:
                             description: |
-                              IP-адрес шлюза.
-                          name:
-                            description: |
-                              Метка маршрута. На применение маршрута не влияет.
-                          networks:
-                            description: |
-                              Сети назначения в формате CIDR.
+                              Статические маршруты этого интерфейса. Применяются и при включённом DHCP.
+                            items:
+                              description: |
+                                Статический маршрут.
+                              properties:
+                                gateway:
+                                  description: |
+                                    IP-адрес шлюза.
+                                name:
+                                  description: |
+                                    Метка маршрута. На применение маршрута не влияет.
+                                networks:
+                                  description: |
+                                    Сети назначения в формате CIDR.
+
+                                    Если список пуст, задаётся маршрут по умолчанию для семейства IP-адресов шлюза. В этом случае укажите `gateway`.
                 kubelet:
                   description: |
                     Параметры kubelet.
@@ -635,7 +698,8 @@ spec:
 
                       - `ApprovalPending` (`False`) — конфигурация, которая прерывает работу узла, ждёт одобрения;
                       - `AttemptsExhausted` (`False`) — попытки `node-manager` прервать работу узла не удались, и новых он пока не делает;
-                      - `Approved` (`True`) — прерывание одобрено;
+                      - `DrainPending` (`False`) — прерывание одобрено, но узел ждёт, пока `node-manager` вытеснит рабочую нагрузку. В `message` указано имя NodeOperation;
+                      - `Approved` (`True`) — прерывание одобрено, узел подготовлен;
                       - `NoDisruptionPending` (`True`) — ничего не ждёт одобрения.
                     - `AddressResolved` — определил ли узел адрес, с которым он регистрируется.
 
@@ -714,6 +778,24 @@ spec:
                           Поколение `.metadata.generation`, на основании которого установлено условие.
 
                           Если значение этого параметра меньше значения `.metadata.generation`, условие устарело относительно текущего состояния объекта.
+                engine:
+                  description: |
+                    Версии компонентов Deckhouse Engine, сообщаемые узлом.
+                  properties:
+                    rootfs:
+                      description: |
+                        Информация о версии корневой файловой системы Deckhouse Engine (если известна).
+                      properties:
+                        version:
+                          description: |
+                            Версия запущенной корневой файловой системы, прочитанная из поля `IMAGE_VERSION` файла `os-release`.
+                    uki:
+                      description: |
+                        Информация о версии унифицированного образа ядра UKI (если известна).
+                      properties:
+                        version:
+                          description: |
+                            Версия унифицированного образа ядра UKI (если известна).
                 osImage:
                   description: |
                     Состояние образа операционной системы на узле. Заполняется узлом.

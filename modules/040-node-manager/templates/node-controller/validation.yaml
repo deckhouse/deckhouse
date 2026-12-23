@@ -130,6 +130,7 @@ spec:
         object.?status.?drainDeadline == oldObject.?status.?drainDeadline &&
         object.?status.?eviction == oldObject.?status.?eviction &&
         object.?status.?bootID == oldObject.?status.?bootID &&
+        object.?status.?engineUpgrade == oldObject.?status.?engineUpgrade &&
         object.?status.?conditions.orValue([]).filter(c, c.type != "NodeReported") ==
           oldObject.?status.?conditions.orValue([]).filter(c, c.type != "NodeReported"))
     reason: Forbidden

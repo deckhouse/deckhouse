@@ -79,6 +79,8 @@ type NodeConfigStatus struct {
 	LastReconcileTime metav1.Time `json:"lastReconcileTime,omitempty"`
 	// OSImage is the state of the operating system image on the node. Filled in by the node.
 	OSImage *OSImageStatus `json:"osImage,omitempty"`
+	// Engine is the state of the Deckhouse Engine artifacts on the node. Filled in by the node.
+	Engine *EngineStatus `json:"engine,omitempty"`
 
 	// MaintenanceToken is the bearer token an operator presents to the node's :50000
 	// configuration port once the node has lost the API. The node creates it once and keeps
@@ -116,6 +118,22 @@ type OSImageStatus struct {
 	// FailedDigest is an image the node booted and rolled back from. It is never tried
 	// again: a digest names immutable content, so a fixed image has a different digest.
 	FailedDigest string `json:"failedDigest,omitempty"`
+}
+
+// EngineStatus describes the Deckhouse Engine artifacts running on the node.
+type EngineStatus struct {
+	RootFS *EngineRootFSStatus `json:"rootfs,omitempty"`
+	UKI    *EngineUKIStatus    `json:"uki,omitempty"`
+}
+
+// EngineRootFSStatus identifies the running Engine root filesystem version.
+type EngineRootFSStatus struct {
+	Version string `json:"version,omitempty"`
+}
+
+// EngineUKIStatus identifies the observed unified kernel image version.
+type EngineUKIStatus struct {
+	Version string `json:"version,omitempty"`
 }
 
 // NetworkStatus is the address the node joined the cluster on and the interface it sits on.
@@ -432,6 +450,8 @@ type Mount struct {
 	Device string `json:"device,omitempty"`
 	// PartitionSelector picks the partition by attributes instead of a fixed path.
 	PartitionSelector *PartitionSelector `json:"partitionSelector,omitempty"`
+	// Directory is a path on the data partition bind-mounted onto bindTo.
+	Directory string `json:"directory,omitempty"`
 	// BindTo mounts the filesystem at this path instead of /mnt/<name>, for a directory
 	// another component knows by name, such as /var/lib/etcd. The directory must be empty:
 	// mounting over files hides them.
@@ -578,8 +598,6 @@ type Network struct {
 	NTP NTP `json:"ntp,omitzero"`
 	// Interfaces are the network interfaces of the node.
 	Interfaces []NetworkInterface `json:"interfaces,omitempty"`
-	// Routes are static routes.
-	Routes []Route `json:"routes,omitempty"`
 }
 
 // DNS is the resolver configuration.
@@ -597,20 +615,68 @@ type NTP struct {
 	Servers []string `json:"servers,omitempty"`
 }
 
-// NetworkInterface describes one network interface.
+// NetworkInterface describes a physical port, bond or VLAN.
 type NetworkInterface struct {
-	// Name of the interface.
+	// Kernel interface name, or a logical reference when match is set.
 	Name string `json:"name"`
-	// DHCP enables DHCPv4 on the interface.
+	// Match selects a physical port without renaming it.
+	Match *NetworkMatch `json:"match,omitempty"`
+	// Bond combines physical ports.
+	Bond *NetworkBond `json:"bond,omitempty"`
+	// VLAN creates an 802.1Q interface.
+	VLAN *NetworkVLAN `json:"vlan,omitempty"`
+	// MTU in bytes. An unset member inherits the bond MTU.
+	MTU *int32 `json:"mtu,omitempty"`
+	// DHCP selects the legacy networkd DHCP=yes policy and ignores static addresses and gateway.
 	DHCP bool `json:"dhcp"`
+	// DHCP4 enables DHCPv4 alongside static addresses.
+	DHCP4 bool `json:"dhcp4,omitempty"`
+	// DHCP6 enables DHCPv6 alongside static addresses.
+	DHCP6 bool `json:"dhcp6,omitempty"`
+	// AcceptRA controls IPv6 router advertisements, including SLAAC.
+	AcceptRA *bool `json:"acceptRA,omitempty"`
+	// Cluster marks this interface as the one the cluster's traffic runs on, for a machine
+	// whose addresses spec.internalNetworkCIDRs cannot tell apart.
+	Cluster bool `json:"cluster,omitempty"`
 	// Addresses are the static addresses of the interface in CIDR notation, used when dhcp
 	// is false.
 	Addresses []string `json:"addresses,omitempty"`
 	// Gateway is the IP address of the default gateway.
 	Gateway string `json:"gateway,omitempty"`
-	// Cluster marks this interface as the one the cluster's traffic runs on, for a machine
-	// whose addresses spec.internalNetworkCIDRs cannot tell apart.
-	Cluster bool `json:"cluster,omitempty"`
+	// Routes are static routes configured on this interface.
+	Routes []Route `json:"routes,omitempty"`
+}
+
+// NetworkMatch selects one physical link by its permanent hardware address.
+type NetworkMatch struct {
+	// PermanentMACAddress is the factory MAC, before a bond changes the current MAC.
+	PermanentMACAddress string `json:"permanentMACAddress"`
+}
+
+// NetworkBond configures Linux bonding.
+type NetworkBond struct {
+	// Mode is the Linux bonding mode.
+	Mode string `json:"mode"`
+	// Members are physical entries in the same list, referenced by name.
+	Members []string `json:"members"`
+	// LACPRate is the LACP transmission rate for 802.3ad.
+	LACPRate string `json:"lacpRate,omitempty"`
+	// TransmitHashPolicy selects the outgoing port hash policy.
+	TransmitHashPolicy string `json:"transmitHashPolicy,omitempty"`
+	// MIIMonitorInterval is the link monitor interval in milliseconds or seconds.
+	MIIMonitorInterval string `json:"miiMonitorInterval,omitempty"`
+	// MinLinks is the minimum number of active links for carrier.
+	MinLinks int32 `json:"minLinks,omitempty"`
+	// Primary is the preferred member in active-backup mode.
+	Primary string `json:"primary,omitempty"`
+}
+
+// NetworkVLAN identifies an 802.1Q link.
+type NetworkVLAN struct {
+	// ID is the VLAN tag.
+	ID int32 `json:"id"`
+	// Link is the name of the physical port or bond carrying this VLAN.
+	Link string `json:"link"`
 }
 
 // NodeLabelValue is the value of a node label.

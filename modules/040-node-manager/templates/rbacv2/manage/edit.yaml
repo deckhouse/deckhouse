@@ -45,6 +45,14 @@ rules:
   - create
   - patch
   - delete
+# An operator can start or cancel a group operation, but cannot change its spec.
+- apiGroups:
+  - deckhouse.io
+  resources:
+  - nodegroupoperations
+  verbs:
+  - create
+  - delete
 # An operator approves an evacuation with an annotation on a FencingFailedNodeState.
 # The profiles stay read only: only Deckhouse changes them.
 - apiGroups:

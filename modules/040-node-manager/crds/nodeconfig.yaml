@@ -440,8 +440,13 @@ spec:
                   interfaces:
                     description: Network interfaces, keyed by name.
                     items:
-                      description: NetworkInterface describes a single NIC.
+                      description: NetworkInterface describes a physical port, bond
+                        or VLAN.
                       properties:
+                        acceptRA:
+                          description: AcceptRA controls IPv6 router advertisements,
+                            including SLAAC.
+                          type: boolean
                         addresses:
                           description: Static addresses in CIDR notation, used when
                             `dhcp` is `false`.
@@ -453,13 +458,86 @@ spec:
                           x-kubernetes-validations:
                           - message: interface addresses must be in CIDR notation
                             rule: self.all(address, isCIDR(address))
+                        bond:
+                          description: Bond combines physical ports.
+                          properties:
+                            lacpRate:
+                              description: LACP transmission rate for 802.3ad.
+                              enum:
+                              - slow
+                              - fast
+                              type: string
+                            members:
+                              description: Physical entries in the same list, referenced
+                                by name.
+                              items:
+                                maxLength: 253
+                                type: string
+                              maxItems: 16
+                              minItems: 1
+                              type: array
+                              x-kubernetes-list-type: set
+                            miiMonitorInterval:
+                              description: Link monitor interval in milliseconds or
+                                seconds. Defaults to `100ms` when unset.
+                              pattern: ^[1-9][0-9]{0,5}(ms|s)$
+                              type: string
+                            minLinks:
+                              description: Minimum number of active links for carrier.
+                              format: int32
+                              minimum: 0
+                              type: integer
+                            mode:
+                              description: Linux bonding mode.
+                              enum:
+                              - balance-rr
+                              - active-backup
+                              - balance-xor
+                              - broadcast
+                              - 802.3ad
+                              - balance-tlb
+                              - balance-alb
+                              type: string
+                            primary:
+                              description: Preferred member in active-backup mode.
+                              maxLength: 253
+                              type: string
+                            transmitHashPolicy:
+                              description: Hash policy for selecting the outgoing
+                                port.
+                              enum:
+                              - layer2
+                              - layer2+3
+                              - layer3+4
+                              - encap2+3
+                              - encap3+4
+                              type: string
+                          required:
+                          - members
+                          - mode
+                          type: object
+                          x-kubernetes-validations:
+                          - message: lacpRate requires 802.3ad
+                            rule: '!has(self.lacpRate) || self.mode == ''802.3ad'''
+                          - message: primary must be an active-backup member
+                            rule: '!has(self.primary) || (self.mode == ''active-backup''
+                              && self.primary in self.members)'
+                          - message: minLinks exceeds the member count
+                            rule: '!has(self.minLinks) || self.minLinks <= size(self.members)'
                         cluster:
                           description: |-
                             Cluster names this NIC the one the cluster's traffic runs on, for a
                             machine whose addressing spec.internalNetworkCIDRs cannot tell apart.
                           type: boolean
                         dhcp:
-                          description: DHCP enables DHCPv4 on the interface.
+                          description: DHCP selects the legacy networkd DHCP=yes policy
+                            and ignores static addresses and gateway.
+                          type: boolean
+                        dhcp4:
+                          description: DHCP4 enables DHCPv4 alongside static addresses.
+                          type: boolean
+                        dhcp6:
+                          description: DHCP6 enables DHCPv6 alongside static addresses.
                           type: boolean
                         gateway:
                           description: Default gateway IP address.
@@ -468,15 +546,104 @@ spec:
                           x-kubernetes-validations:
                           - message: the gateway must be an IP address
                             rule: isIP(self)
+                        match:
+                          description: Match a physical port without renaming it.
+                          properties:
+                            permanentMACAddress:
+                              description: PermanentMACAddress is the factory MAC,
+                                before a bond changes the current MAC.
+                              maxLength: 17
+                              pattern: ^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$
+                              type: string
+                          required:
+                          - permanentMACAddress
+                          type: object
+                        mtu:
+                          description: MTU in bytes. An unset member inherits the
+                            bond MTU.
+                          format: int32
+                          maximum: 65535
+                          minimum: 1
+                          type: integer
                         name:
-                          description: Interface name, for example `eth0`.
+                          description: Kernel interface name, or a logical reference
+                            when match is set.
                           maxLength: 253
                           minLength: 1
                           type: string
+                        routes:
+                          description: Static routes for this interface only, including
+                            when DHCP is enabled.
+                          items:
+                            description: Route is a static route.
+                            properties:
+                              gateway:
+                                description: Gateway IP address.
+                                maxLength: 45
+                                type: string
+                                x-kubernetes-validations:
+                                - message: the gateway must be an IP address
+                                  rule: isIP(self)
+                              name:
+                                description: Label for the route. It does not change
+                                  how the route is applied.
+                                maxLength: 253
+                                type: string
+                              networks:
+                                description: Destination networks in CIDR notation.
+                                  An empty list selects the default route for the
+                                  gateway's address family.
+                                items:
+                                  maxLength: 43
+                                  type: string
+                                maxItems: 16
+                                type: array
+                                x-kubernetes-validations:
+                                - message: route networks must be in CIDR notation
+                                  rule: self.all(network, isCIDR(network))
+                            type: object
+                            x-kubernetes-validations:
+                            - message: a default route requires a gateway
+                              rule: (has(self.networks) && size(self.networks) > 0)
+                                || has(self.gateway)
+                          maxItems: 64
+                          type: array
+                        vlan:
+                          description: VLAN creates an 802.1Q interface.
+                          properties:
+                            id:
+                              description: VLAN tag.
+                              format: int32
+                              maximum: 4094
+                              minimum: 1
+                              type: integer
+                            link:
+                              description: Name of the physical port or bond carrying
+                                this VLAN.
+                              maxLength: 253
+                              type: string
+                          required:
+                          - id
+                          - link
+                          type: object
                       required:
-                      - dhcp
                       - name
                       type: object
+                      x-kubernetes-validations:
+                      - message: use an exact network interface name of at most 127
+                          bytes
+                        rule: size(self.name) <= 127 && !(self.name in ['.', '..',
+                          'all', 'default']) && !self.name.startsWith('!') && !self.name.matches('^[+]?[0-9]+$')
+                          && self.name.matches(r'^[!#$&()+,.0-9;->@-Z\x5d-\x7e-]+$')
+                      - message: choose at most one of match, bond and vlan
+                        rule: '(has(self.match) ? 1 : 0) + (has(self.bond) ? 1 : 0)
+                          + (has(self.vlan) ? 1 : 0) <= 1'
+                      - message: virtual link names must fit in 15 bytes
+                        rule: (!has(self.bond) && !has(self.vlan)) || size(bytes(self.name))
+                          <= 15
+                      - message: choose dhcp or per-family DHCP
+                        rule: '!has(self.dhcp) || !self.dhcp || ((!has(self.dhcp4)
+                          || !self.dhcp4) && (!has(self.dhcp6) || !self.dhcp6))'
                     maxItems: 16
                     type: array
                     x-kubernetes-list-map-keys:
@@ -486,6 +653,39 @@ spec:
                     - message: at most one interface may be marked cluster
                       rule: self.filter(i, has(i.cluster) && i.cluster).size() <=
                         1
+                    - message: interface names must give unique network unit filenames
+                      rule: '[self.map(i, i.name.split('''', 128).map(ch, ''abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-''.indexOf(ch)))].all(names,
+                        names.all(n, names.filter(other, other == n).size() == 1))'
+                    - message: permanent MAC addresses must be unique
+                      rule: self.all(i, !has(i.match) || self.filter(j, has(j.match)
+                        && j.match.permanentMACAddress.lowerAscii() == i.match.permanentMACAddress.lowerAscii()).size()
+                        == 1)
+                    - message: each bond member must be a physical interface with
+                        compatible MTU
+                      rule: self.all(b, !has(b.bond) || b.bond.members.all(m, self.exists(i,
+                        i.name == m && !has(i.bond) && !has(i.vlan) && (!has(i.mtu)
+                        || !has(b.mtu) || i.mtu == b.mtu))))
+                    - message: a port may belong to only one bond
+                      rule: self.all(i, self.filter(b, has(b.bond) && i.name in b.bond.members).size()
+                        <= 1)
+                    - message: a bond member cannot carry addressing or the cluster
+                        mark
+                      rule: self.all(i, !self.exists(b, has(b.bond) && i.name in b.bond.members)
+                        || ((!has(i.cluster) || !i.cluster) && (!has(i.dhcp) || !i.dhcp)
+                        && (!has(i.dhcp4) || !i.dhcp4) && (!has(i.dhcp6) || !i.dhcp6)
+                        && (!has(i.acceptRA) || !i.acceptRA) && (!has(i.addresses)
+                        || size(i.addresses) == 0) && !has(i.gateway) && (!has(i.routes)
+                        || size(i.routes) == 0)))
+                    - message: VLAN parent must be a physical port outside a bond
+                        or a bond with compatible MTU
+                      rule: self.all(v, !has(v.vlan) || (self.exists(p, p.name ==
+                        v.vlan.link && !has(p.vlan) && (!has(p.mtu) || !has(v.mtu)
+                        || v.mtu <= p.mtu)) && !self.exists(b, has(b.bond) && v.vlan.link
+                        in b.bond.members)))
+                    - message: duplicate VLAN ID on the same parent
+                      rule: self.all(v, !has(v.vlan) || self.filter(i, has(i.vlan)
+                        && i.vlan.link == v.vlan.link && i.vlan.id == v.vlan.id).size()
+                        == 1)
                   ntp:
                     description: NTP time-sync configuration.
                     properties:
@@ -501,37 +701,6 @@ spec:
                         maxItems: 16
                         type: array
                     type: object
-                  routes:
-                    description: Static routes, added on every interface listed in
-                      `interfaces`.
-                    items:
-                      description: Route is a static route.
-                      properties:
-                        gateway:
-                          description: Gateway IP address.
-                          maxLength: 45
-                          type: string
-                          x-kubernetes-validations:
-                          - message: the gateway must be an IP address
-                            rule: isIP(self)
-                        name:
-                          description: Label for the route. It does not change how
-                            the route is applied.
-                          maxLength: 253
-                          type: string
-                        networks:
-                          description: Destination networks in CIDR notation.
-                          items:
-                            maxLength: 43
-                            type: string
-                          maxItems: 16
-                          type: array
-                          x-kubernetes-validations:
-                          - message: route networks must be in CIDR notation
-                            rule: self.all(network, isCIDR(network))
-                      type: object
-                    maxItems: 64
-                    type: array
                 type: object
               nodeName:
                 description: |-
@@ -551,7 +720,7 @@ spec:
 
                   To determine whether an update is required, the node compares the image `digest` with the value saved to `/config/os-digest` during installation. The digest identifies a specific image publication and may change when the same content is republished.
 
-                  Required when `systemType` is `DeckhouseEngine` or its former name `Immutable`.
+                  Optional legacy field kept for backward compatibility. Deckhouse Engine OS updates are performed explicitly through NodeOperation (type: UpgradeEngine), and nodelet does not initiate updates from this field.
                 properties:
                   digest:
                     description: |-
@@ -974,11 +1143,13 @@ spec:
                       Mounts are additional filesystems the node makes available, at /mnt/<name>
                       or wherever bindTo names. Nothing here is partitioned: only existing
                       partitions and blank whole disks are formatted (when empty) and mounted.
+                      A directory entry bind-mounts a directory of the data partition instead.
                     items:
                       description: |-
                         Mount is one additional filesystem, at /mnt/<name> unless bindTo says
-                        otherwise. Exactly one of device or partitionSelector names the partition; an
-                        empty one is formatted (label = name), an existing filesystem mounted as is.
+                        otherwise. Exactly one of device, partitionSelector or directory names the
+                        source. An empty partition is formatted (label = name), an existing filesystem
+                        mounted as is; a directory is bind-mounted onto bindTo.
                       properties:
                         bindTo:
                           description: |-
@@ -995,6 +1166,21 @@ spec:
                           maxLength: 1024
                           pattern: ^/dev/[A-Za-z0-9._/-]+$
                           type: string
+                        directory:
+                          description: |-
+                            Directory is a directory on the data partition, e.g. "/var/lib/iscsi",
+                            bind-mounted onto bindTo so that a path of the read-only root such as
+                            /etc/iscsi is writable and survives a reboot. It is created when missing;
+                            nothing is formatted. Requires bindTo.
+
+                            The image must have an empty directory at bindTo: no mount point can be
+                            created on the read-only root, so an entry whose bindTo is missing is
+                            skipped. When bindTo is a symbolic link to this directory, which is how
+                            the image made such a path writable before, the entry is satisfied as it
+                            is and nothing is mounted.
+                          maxLength: 1024
+                          pattern: ^/var(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+$
+                          type: string
                         filesystem:
                           description: |-
                             Filesystem to create on an empty partition.
@@ -1006,8 +1192,9 @@ spec:
                         mode:
                           description: |-
                             Mode is the mode of the filesystem root after mounting, as an octal string,
-                            e.g. "0700". Left alone when unset. A freshly made ext4 has its root at
-                            0755, which is a mode etcd refuses to start on.
+                            e.g. "0700", and for a directory the mode of that directory. Left alone
+                            when unset. A freshly made ext4 has its root at 0755, which is a mode etcd
+                            refuses to start on.
                           pattern: ^0[0-7]{3}$
                           type: string
                         name:
@@ -1015,6 +1202,7 @@ spec:
                             Name identifies the mount, and is both the mount point (/mnt/<name>) and
                             the filesystem label written when this node formats the partition. Capped
                             at 16 characters because that is the size of the ext4 volume label field.
+                            For a directory it only identifies the entry.
                           maxLength: 16
                           minLength: 1
                           pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
@@ -1070,9 +1258,14 @@ spec:
                       - name
                       type: object
                       x-kubernetes-validations:
-                      - message: exactly one of device or partitionSelector must be
-                          set
-                        rule: has(self.device) != has(self.partitionSelector)
+                      - message: exactly one of device, partitionSelector or directory
+                          must be set
+                        rule: '(has(self.device) ? 1 : 0) + (has(self.partitionSelector)
+                          ? 1 : 0) + (has(self.directory) ? 1 : 0) == 1'
+                      - message: directory requires bindTo
+                        rule: '!has(self.directory) || has(self.bindTo)'
+                      - message: directory cannot be combined with filesystem
+                        rule: '!has(self.directory) || !has(self.filesystem)'
                     type: array
                     x-kubernetes-list-map-keys:
                     - name
@@ -1172,8 +1365,6 @@ spec:
             - systemType
             type: object
             x-kubernetes-validations:
-            - message: spec.osImage must be set on a DeckhouseEngine node
-              rule: self.systemType in ['Mutable', 'GenericOS'] || has(self.osImage)
             - message: spec.systemType cannot move between DeckhouseEngine and GenericOS
               rule: (self.systemType in ['Immutable', 'DeckhouseEngine']) == (oldSelf.systemType
                 in ['Immutable', 'DeckhouseEngine'])
@@ -1238,16 +1429,19 @@ spec:
                     - `RollbackFailed`
                     - `PartiallyApplied`
                     - `FieldsNotApplicable`
-                  - `DisruptionApproved`: Whether the interruption that the configuration of the node
-                    needs is approved.
+                  - `DisruptionApproved`: Whether the node may carry out the interruption that its
+                    configuration needs.
 
                     Reasons:
 
                     - `ApprovalPending` (`False`): A configuration that interrupts the node waits for
                       approval.
+                    - `DrainPending` (`False`): The interruption is approved, and the node waits
+                      until `node-manager` has drained it. The message names the NodeOperation.
                     - `AttemptsExhausted` (`False`): The interruptions `node-manager` attempted
                       failed, and it makes no new attempt for now.
-                    - `Approved` (`True`): The interruption is approved.
+                    - `Approved` (`True`): The interruption is approved, and the node is prepared
+                      for it.
                     - `NoDisruptionPending` (`True`): Nothing waits for approval.
                   - `AddressResolved`: Whether the node has determined the address it registers
                     with.
@@ -1374,6 +1568,28 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              engine:
+                description: Deckhouse Engine component versions and root filesystem
+                  update progress, reported by the node.
+                properties:
+                  rootfs:
+                    description: RootFS reports the Engine root filesystem version,
+                      when known.
+                    properties:
+                      version:
+                        description: Version of the running root filesystem, from
+                          IMAGE_VERSION in the image's os-release file.
+                        type: string
+                    type: object
+                  uki:
+                    description: UKI reports the unified kernel image version, when
+                      known.
+                    properties:
+                      version:
+                        description: Version of the unified kernel image, if known.
+                        type: string
+                    type: object
+                type: object
               extensions:
                 description: |-
                   Extensions is the outcome of each configured system extension, one entry

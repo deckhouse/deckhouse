@@ -1,0 +1,213 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: nodegroupoperations.deckhouse.io
+  labels:
+    heritage: deckhouse
+    module: node-manager
+spec:
+  group: deckhouse.io
+  scope: Cluster
+  names:
+    plural: nodegroupoperations
+    singular: nodegroupoperation
+    kind: NodeGroupOperation
+    shortNames:
+      - ngop
+  preserveUnknownFields: false
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      selectableFields:
+        - jsonPath: .spec.nodeGroup
+        - jsonPath: .status.phase
+        - jsonPath: .spec.type
+      additionalPrinterColumns:
+        - name: Phase
+          jsonPath: .status.phase
+          type: string
+        - name: Type
+          jsonPath: .spec.type
+          type: string
+        - name: NodeGroup
+          jsonPath: .spec.nodeGroup
+          type: string
+        - name: Age
+          jsonPath: .metadata.creationTimestamp
+          type: date
+      schema:
+        openAPIV3Schema:
+          type: object
+          description: |
+            Runs an operation on a snapshot of the nodes in a NodeGroup, with bounded parallelism.
+
+            An operation stops starting work when a node operation fails. Deleting a running operation lets its started node operations finish without starting more.
+          required:
+            - spec
+          properties:
+            apiVersion:
+              type: string
+            kind:
+              type: string
+            metadata:
+              type: object
+            spec:
+              type: object
+              required:
+                - type
+                - nodeGroup
+              x-kubernetes-validations:
+                - rule: >-
+                    self.type == oldSelf.type && self.nodeGroup == oldSelf.nodeGroup &&
+                    self.?maxConcurrent == oldSelf.?maxConcurrent &&
+                    has(self.drain) == has(oldSelf.drain) &&
+                    (!has(self.drain) || self.drain == oldSelf.drain) &&
+                    has(self.cause) == has(oldSelf.cause) &&
+                    (!has(self.cause) || self.cause == oldSelf.cause)
+                  message: the spec of an operation is immutable. Create another operation instead
+                - rule: "self.type != 'Drain' || !has(self.drain)"
+                  message: .spec.drain is not allowed for Drain
+              properties:
+                type:
+                  type: string
+                  enum:
+                    - UpgradeEngine
+                    - Reboot
+                    - Drain
+                  description: |
+                    Operation to perform on the nodes in the group.
+
+                    - `UpgradeEngine`: Upgrade Deckhouse Engine. Only NodeGroups with `spec.systemType: DeckhouseEngine` support this operation. The controller skips nodes running the target version or a newer version.
+                    - `Reboot`: Reboot the nodes.
+                    - `Drain`: Evict workloads and leave the nodes unschedulable.
+                nodeGroup:
+                  type: string
+                  minLength: 1
+                  maxLength: 253
+                  description: |
+                    Name of the NodeGroup to operate on.
+                maxConcurrent:
+                  type: integer
+                  format: int32
+                  minimum: 1
+                  default: 1
+                  description: |
+                    Maximum number of unfinished node operations, including queued operations.
+                drain:
+                  type: object
+                  description: |
+                    How to evict the workload before an upgrade or reboot. Not allowed for `Drain`.
+                  properties:
+                    skip:
+                      type: boolean
+                      default: false
+                      description: |
+                        Interrupt the node without evicting its workload first.
+                cause:
+                  type: string
+                  maxLength: 1024
+                  description: |
+                    Why the operation is requested.
+            status:
+              type: object
+              x-kubernetes-validations:
+                - rule: "!has(oldSelf.phase) || !(oldSelf.phase in ['Completed', 'Failed']) || (has(self.phase) && self.phase == oldSelf.phase)"
+                  message: a finished operation cannot be reopened
+              properties:
+                phase:
+                  type: string
+                  enum:
+                    - Pending
+                    - InProgress
+                    - Completed
+                    - Failed
+                  description: |
+                    Current phase of the operation. Only one operation runs on a NodeGroup at a time.
+                reason:
+                  type: string
+                  description: |
+                    Reason for the current phase of the operation.
+                message:
+                  type: string
+                  description: |
+                    Human-readable explanation of the current phase.
+                startedAt:
+                  type: string
+                  format: date-time
+                  description: |
+                    When the operation started working on the NodeGroup.
+                finishedAt:
+                  type: string
+                  format: date-time
+                  description: |
+                    When the operation reached a terminal phase. It is collected a day later.
+                engineUpgrade:
+                  type: object
+                  description: |
+                    Target Deckhouse Engine release.
+                  properties:
+                    version:
+                      type: string
+                      description: |
+                        Version of the target Deckhouse Engine release.
+                summary:
+                  type: object
+                  description: |
+                    Counts of nodes in the snapshot by phase. Halted nodes did not start because the operation failed.
+                  properties:
+                    total:
+                      type: integer
+                      format: int32
+                    completed:
+                      type: integer
+                      format: int32
+                    skipped:
+                      type: integer
+                      format: int32
+                    inProgress:
+                      type: integer
+                      format: int32
+                    pending:
+                      type: integer
+                      format: int32
+                    failed:
+                      type: integer
+                      format: int32
+                    halted:
+                      type: integer
+                      format: int32
+                nodes:
+                  type: array
+                  description: |
+                    Snapshot of nodes in the NodeGroup and their outcomes, sorted by node name.
+                  items:
+                    type: object
+                    required:
+                      - name
+                      - uid
+                      - phase
+                    properties:
+                      name:
+                        type: string
+                      uid:
+                        type: string
+                      phase:
+                        type: string
+                        enum:
+                          - Pending
+                          - InProgress
+                          - Completed
+                          - Skipped
+                          - Failed
+                          - Halted
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                      operation:
+                        type: string
+                        description: |
+                          Name of the NodeOperation created for this node.

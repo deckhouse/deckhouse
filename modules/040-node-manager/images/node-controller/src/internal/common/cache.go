@@ -200,7 +200,7 @@ func stripNodeHeavyFields(obj interface{}) {
 		return
 	}
 	node.Status.Images = nil
-	node.Status.NodeInfo = corev1.NodeSystemInfo{}
+	node.Status.NodeInfo = corev1.NodeSystemInfo{BootID: node.Status.NodeInfo.BootID}
 	node.Status.Addresses = nil
 	node.Status.Capacity = nil
 	node.Status.Allocatable = nil

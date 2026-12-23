@@ -103,6 +103,10 @@ func SetupWithManager(mgr ctrl.Manager) error {
 		Handler: &NodeStaticPodRequestValidator{decoder: decoder},
 	})
 
+	hookServer.Register("/validate-deckhouse-io-v1alpha1-nodegroupoperation", &webhook.Admission{
+		Handler: &nodeGroupOperationValidator{apiReader: mgr.GetAPIReader(), decoder: decoder},
+	})
+
 	// Unified conversion webhook (NodeGroup + Instance) with cluster state access.
 	hookServer.Register("/convert", &ConversionHandler{
 		Client: mgr.GetClient(),

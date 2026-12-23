@@ -146,17 +146,17 @@ func digestGroup(images map[string]any, key string) (map[string]string, error) {
 	return group, nil
 }
 
-// osImageDigest picks the Deckhouse Engine image of this release. Absent means the
-// installer image did not ship it, and bootstrap stops here rather than at the
-// node: a config naming no OS image is one the node cannot install from.
-func osImageDigest(images map[string]any) (osImage, error) {
+// osImageDigest picks the legacy Deckhouse Engine image digest if the installer
+// image still ships it. Absent is normal once the Engine OS image is delivered
+// by the external engine module: spec.osImage is omitted from the NodeConfig.
+func osImageDigest(images map[string]any) *osImage {
 	group, err := digestGroup(images, nodeManagerDigestsKey)
 	if err != nil {
-		return osImage{}, err
+		return nil
 	}
 	digest := group[osImageName]
 	if digest == "" {
-		return osImage{}, fmt.Errorf("the installer image carries no %q OS image digest", osImageName)
+		return nil
 	}
-	return osImage{Digest: digest}, nil
+	return &osImage{Digest: digest}
 }

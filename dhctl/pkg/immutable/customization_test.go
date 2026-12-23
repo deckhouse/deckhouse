@@ -17,6 +17,7 @@ package immutable
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"log/slog"
 	"strings"
 	"testing"
@@ -156,13 +157,16 @@ func TestCustomizationPicksTheDiskBySerial(t *testing.T) {
 		"a diskSelector-only document must not take the etcd disk away")
 }
 
-func TestCustomizationRoutesOnlyKeepsTheRenderedInterfaces(t *testing.T) {
+func TestCustomizationInterfaceRoutesSurviveApply(t *testing.T) {
 	document := nodeConfigFor("master-0", `
   network:
-    routes:
-    - name: storage
-      networks: ["10.9.0.0/16"]
-      gateway: 10.0.0.254
+    interfaces:
+    - name: eth0
+      dhcp: true
+      routes:
+      - name: storage
+        networks: ["10.9.0.0/16"]
+        gateway: 10.0.0.254
 `)
 	parsed, err := ParseCustomizations(t.Context(), []string{document})
 	require.NoError(t, err)
@@ -172,9 +176,9 @@ func TestCustomizationRoutesOnlyKeepsTheRenderedInterfaces(t *testing.T) {
 	}}
 	applyCustomization(&spec, parsed[0])
 
-	require.Equal(t, []networkInterface{{Name: "eth0", DHCP: true}}, spec.Network.Interfaces,
-		"a routes-only document must not leave the machine with no interface configuration")
-	require.Len(t, spec.Network.Routes, 1)
+	require.Len(t, spec.Network.Interfaces, 1)
+	require.Len(t, spec.Network.Interfaces[0].Routes, 1)
+	require.Equal(t, "10.0.0.254", spec.Network.Interfaces[0].Routes[0].Gateway)
 }
 
 func TestCustomizationMergesMountsByName(t *testing.T) {
@@ -279,9 +283,12 @@ func TestCustomizationRefusesWhatTheSchemaRefusesInTheNetwork(t *testing.T) {
       addresses: ["192.168.0.101/24"]
       gateway: router.example.com`, "router.example.com"},
 		"route gateway by name": {`
-    routes:
-    - networks: ["10.1.0.0/16"]
-      gateway: router.example.com`, "router.example.com"},
+    interfaces:
+    - name: eno1
+      dhcp: true
+      routes:
+      - networks: ["10.1.0.0/16"]
+        gateway: router.example.com`, "router.example.com"},
 		"DHCP interface address without a prefix": {`
     interfaces:
     - name: eno1
@@ -633,4 +640,40 @@ func TestCustomizationRefusesAnInterfaceWithNeitherDHCPNorAddress(t *testing.T) 
 	require.ErrorContains(t, err, "eno1", "the interface that would come up unconfigured")
 	require.ErrorContains(t, err, "address", "one way out")
 	require.ErrorContains(t, err, "dhcp: true", "the other")
+}
+
+func TestCheckMountsAllowsDirectoryOnlyMount(t *testing.T) {
+	err := checkMounts([]mount{
+		{Name: "iscsi", Directory: "/var/lib/iscsi", BindTo: "/etc/iscsi"},
+	}, 1)
+	require.NoError(t, err)
+}
+
+func TestCheckAddressesAllowsDHCP4AndBondMembersAndVLANLinks(t *testing.T) {
+	err := checkAddresses(t.Context(), &network{
+		Interfaces: []networkInterface{
+			{Name: "eth0", DHCP4: true},
+			{Name: "eth1"},
+			{Name: "eth2"},
+			{
+				Name: "bond0",
+				Bond: &networkBond{Mode: "802.3ad", Members: []string{"eth1", "eth2"}},
+			},
+			{
+				Name:      "bond0.100",
+				VLAN:      &networkVLAN{ID: 100, Link: "bond0"},
+				Addresses: []string{"10.0.100.10/24"},
+			},
+		},
+	}, "master-0")
+	require.NoError(t, err)
+}
+
+func TestOSImageDigestOptionalWhenAbsent(t *testing.T) {
+	require.Nil(t, osImageDigest(map[string]any{}))
+	require.Nil(t, osImageDigest(map[string]any{"nodeManager": map[string]any{}}))
+
+	raw, err := json.Marshal(nodeSpec{SystemType: legacySystemTypeImmutable, NodeName: "master-0"})
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), `"osImage"`)
 }

@@ -136,6 +136,16 @@ var _ = Describe("The policy that keeps a node to its own report", Ordered, func
 			To(MatchError(ContainSubstring("writes only the NodeReported condition")))
 	})
 
+	It("refuses a node writing the selected root filesystem digest", func(ctx context.Context) {
+		op := createOperation(ctx, nodeName, v1alpha1.NodeOperationTypeReboot, &v1alpha1.NodeOperationDrainSpec{Skip: true})
+		Eventually(func(g Gomega) {
+			g.Expect(getOperation(ctx, g, op.Name).Status.Phase).To(Equal(v1alpha1.NodeOperationPhaseInProgress))
+		}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Succeed())
+
+		Expect(asNode.Status().Patch(ctx, op, mergePatch(`{"status":{"engineUpgrade":{"rootfs":{"digest":"`+testEngineDigest+`"}}}}`))).
+			To(MatchError(ContainSubstring("writes only the NodeReported condition")))
+	})
+
 	// An agent that does not remember its report reboots again on an InProgress
 	// Reboot after boot. Refusing its second report is what stops it.
 	It("lets a node report RebootStarted once", func(ctx context.Context) {

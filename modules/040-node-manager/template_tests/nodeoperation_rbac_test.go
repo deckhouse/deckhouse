@@ -24,8 +24,8 @@ import (
 	"github.com/deckhouse/deckhouse/testing/library/object_store"
 )
 
-// Reboot and Drain are an operator's tool, so both RBAC systems have to hand
-// NodeOperation out the way they hand out NodeGroup.
+// Reboot, Drain and UpgradeEngine are operator tools, so both RBAC systems have
+// to hand NodeOperation out the way they hand out NodeGroup.
 var _ = Describe("Module :: node-manager :: helm template :: NodeOperation rights", func() {
 	f := SetupHelmConfig(``)
 
@@ -74,6 +74,49 @@ var _ = Describe("Module :: node-manager :: helm template :: NodeOperation right
 		Expect(agent.Exists()).To(BeTrue())
 		Expect(nodeOperationVerbs(agent)).To(ConsistOf("get", "list", "watch"))
 		Expect(roleVerbs(agent, "deckhouse.io", "nodeoperations/status")).To(ConsistOf("update"))
+	})
+
+	It("lets operators start and cancel group operations and reserves their status for node-controller", func() {
+		Expect(f.RenderError).ShouldNot(HaveOccurred())
+
+		checks := []struct {
+			role   string
+			verbs  []string
+			status []string
+		}{
+			{role: "d8:system-capability:node-manager:view", verbs: []string{"get", "list", "watch"}},
+			{role: "d8:system-capability:node-manager:edit", verbs: []string{"create", "delete"}},
+			{role: "d8:user-authz:node-manager:user", verbs: []string{"get", "list", "watch"}},
+			{role: "d8:user-authz:node-manager:cluster-editor", verbs: []string{"create", "delete"}},
+			{role: "d8:user-authz:node-manager:cluster-admin", verbs: []string{"get", "list", "watch", "create", "delete"}},
+			{role: "d8:node-manager:node-agent"},
+			{role: "d8:node-manager:node-controller", verbs: []string{"get", "list", "watch", "patch", "delete"}, status: []string{"patch"}},
+		}
+
+		for _, check := range checks {
+			role := f.KubernetesGlobalResource("ClusterRole", check.role)
+			Expect(role.Exists()).To(BeTrue(), check.role)
+			Expect(roleVerbs(role, "deckhouse.io", "nodegroupoperations")).To(ConsistOf(check.verbs), check.role)
+			Expect(roleVerbs(role, "deckhouse.io", "nodegroupoperations/status")).To(ConsistOf(check.status), check.role)
+		}
+	})
+
+	It("prevents a node from changing the resolved Engine upgrade", func() {
+		Expect(f.RenderError).ShouldNot(HaveOccurred())
+
+		policy := f.KubernetesGlobalResource("ValidatingAdmissionPolicy", "nodeoperations-own-node-only.deckhouse.io")
+		Expect(policy.Exists()).To(BeTrue())
+		Expect(policy.Field(`spec.validations.#(messageExpression%"*writes only the NodeReported condition*").expression`).String()).
+			To(ContainSubstring("object.?status.?engineUpgrade == oldObject.?status.?engineUpgrade &&"))
+	})
+
+	It("lets node-controller read only the engine Module", func() {
+		Expect(f.RenderError).ShouldNot(HaveOccurred())
+
+		controller := f.KubernetesGlobalResource("ClusterRole", "d8:node-manager:node-controller")
+		Expect(controller.Exists()).To(BeTrue())
+		Expect(roleVerbs(controller, "deckhouse.io", "modules")).To(ConsistOf("get"))
+		Expect(controller.Field(`rules.#(resources.#(=="modules")).resourceNames`).String()).To(MatchJSON(`["engine"]`))
 	})
 
 	// Operations of one node are found by spec.nodeName, a selectable field;

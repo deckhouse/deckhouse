@@ -121,10 +121,7 @@ func buildNodeConfig(ctx context.Context, in nodeConfigInput) (*nodeConfig, erro
 		return nil, err
 	}
 
-	osImageRef, err := osImageDigest(images)
-	if err != nil {
-		return nil, err
-	}
+	osImageRef := osImageDigest(images)
 
 	internalNetworkCIDRs, err := clusterInternalNetworkCIDRs(in.MetaConfig)
 	if err != nil {

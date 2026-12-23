@@ -542,6 +542,7 @@ read:
     - deckhouse.io/instances
     - deckhouse.io/keepalivedinstances
     - deckhouse.io/nodeextensionrequests
+    - deckhouse.io/nodegroupoperations
     - deckhouse.io/nodegroups
     - deckhouse.io/nodeoperations
     - deckhouse.io/openstackinstanceclasses
@@ -757,6 +758,8 @@ write:
 {{site.data.i18n.common.role[page.lang] | capitalize }} `ClusterEditor` ({{site.data.i18n.common.includes_rules_from[page.lang]}} `User`, `PrivilegedUser`, `Editor`):
 
 ```text
+create,delete:
+    - deckhouse.io/nodegroupoperations
 create,delete,patch:
     - deckhouse.io/nodeoperations
 delete,deletecollection:

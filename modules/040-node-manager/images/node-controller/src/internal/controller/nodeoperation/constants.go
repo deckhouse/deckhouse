@@ -57,6 +57,10 @@ const (
 	// the eviction. A node silent this long is not coming back on its own.
 	operationTimeout = 30 * time.Minute
 
+	// upgradeEngineTimeout bounds an UpgradeEngine operation past worst-case
+	// 3x15m trial boots plus image download and reboot.
+	upgradeEngineTimeout = 60 * time.Minute
+
 	// waitPollInterval is how often an operation waiting on an eviction looks
 	// again: events are the normal wake-up, this only covers a dropped event
 	// and lets the deadline above fire on time.

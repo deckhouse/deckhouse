@@ -66,6 +66,7 @@ func RealCacheCRDPaths() []string {
 			testdataPath("moduleconfig-crd.yaml"),
 			testdataPath("registryupstream-crd.yaml"),
 			testdataPath("modulesource-crd.yaml"),
+			testdataPath("module-crd.yaml"),
 		},
 	)
 }

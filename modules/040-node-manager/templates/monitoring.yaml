@@ -12,6 +12,7 @@
   "monitoring/prometheus-rules/standby-deployment-unavailable.yaml"
   "monitoring/prometheus-rules/standby-invalid.yaml"
   "monitoring/prometheus-rules/node-controller.yaml"
+  "monitoring/prometheus-rules/engine-upgrade.yaml"
   "monitoring/prometheus-rules/instance-prefix.yaml"
   "monitoring/prometheus-rules/nodegroup-inventory.yaml"
   "monitoring/prometheus-rules/kubelet-checkpoint-state-reset.yaml"

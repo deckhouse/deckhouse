@@ -19,6 +19,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -69,6 +70,10 @@ type Watcher struct {
 	// when the authority changes. Without this, switching from the installer's registry to the store
 	// would leave the previous repository behind as a key nothing serves.
 	clusterRegistryKeys []string
+
+	dynamicSourceKeys        []string
+	moduleSourceConfigs      map[string]*registry.ClientConfig
+	packageRepositoryConfigs map[string]*registry.ClientConfig
 }
 
 func NewWatcher(
@@ -84,6 +89,8 @@ func NewWatcher(
 		packageRepositoryClient:       packageRepositoryClient,
 		registrySecretDiscoveryPeriod: registrySecretDiscoveryPeriod,
 		registryClientConfigs:         make(map[string]*registry.ClientConfig),
+		moduleSourceConfigs:           make(map[string]*registry.ClientConfig),
+		packageRepositoryConfigs:      make(map[string]*registry.ClientConfig),
 		logger:                        logger,
 	}
 }
@@ -191,6 +198,7 @@ func (w *Watcher) Watch(ctx context.Context) {
 		w.watchImageAddress,
 		w.watchStore,
 		w.watchModuleSources,
+		w.watchPackageRepositories,
 	} {
 		wg.Go(func() {
 			wait.UntilWithContext(ctx, follow, rewatchPeriod)
@@ -443,10 +451,48 @@ func imageAddressRegistry(base string) *registry.ClientConfig {
 //
 // Callers hold the write lock.
 func (w *Watcher) applyClusterRegistry() {
+	w.rebuildRegistryClientConfigs()
+}
+
+// rebuildRegistryClientConfigs derives w.registryClientConfigs from per-object
+// ModuleSource / PackageRepository entries and the cluster registry authority.
+// Keeping per-object ownership prevents deleting or modifying one object from
+// wiping another source's credentials for the same repository or leaving stale
+// repositories behind when an object changes its repo.
+//
+// Precedence (lowest to highest): PackageRepository < ModuleSource < cluster registry.
+// Callers hold the write lock.
+func (w *Watcher) rebuildRegistryClientConfigs() {
+	if w.registryClientConfigs == nil {
+		w.registryClientConfigs = make(map[string]*registry.ClientConfig)
+	}
 	for _, key := range w.clusterRegistryKeys {
 		delete(w.registryClientConfigs, key)
 	}
 	w.clusterRegistryKeys = nil
+	for _, key := range w.dynamicSourceKeys {
+		delete(w.registryClientConfigs, key)
+	}
+	w.dynamicSourceKeys = nil
+
+	seenDynamic := make(map[string]struct{})
+	setDynamic := func(cfg *registry.ClientConfig) {
+		if cfg == nil || cfg.Repository == "" {
+			return
+		}
+		w.registryClientConfigs[cfg.Repository] = cfg
+		if _, ok := seenDynamic[cfg.Repository]; !ok {
+			seenDynamic[cfg.Repository] = struct{}{}
+			w.dynamicSourceKeys = append(w.dynamicSourceKeys, cfg.Repository)
+		}
+	}
+
+	for _, name := range sortedConfigNames(w.packageRepositoryConfigs) {
+		setDynamic(w.packageRepositoryConfigs[name])
+	}
+	for _, name := range sortedConfigNames(w.moduleSourceConfigs) {
+		setDynamic(w.moduleSourceConfigs[name])
+	}
 
 	config := w.fromImageAddress
 	if config == nil {
@@ -460,6 +506,15 @@ func (w *Watcher) applyClusterRegistry() {
 	for _, key := range w.clusterRegistryKeys {
 		w.registryClientConfigs[key] = config
 	}
+}
+
+func sortedConfigNames(m map[string]*registry.ClientConfig) []string {
+	names := make([]string, 0, len(m))
+	for name := range m {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
 }
 
 func (w *Watcher) watchModuleSources(ctx context.Context) {
@@ -539,13 +594,110 @@ func (w *Watcher) processModuleSourceEvent(moduleSourceEvent watch.Event) error 
 		}
 
 		w.Lock()
+		if w.moduleSourceConfigs == nil {
+			w.moduleSourceConfigs = make(map[string]*registry.ClientConfig)
+		}
 		w.logger.Info("added registry config for repo", slog.String("repo", moduleSource.Spec.Registry.Repo))
-		w.registryClientConfigs[moduleSource.Spec.Registry.Repo] = clientConfig
+		w.moduleSourceConfigs[moduleSource.Name] = clientConfig
+		w.rebuildRegistryClientConfigs()
 		w.Unlock()
 	case watch.Deleted:
 		w.Lock()
 		w.logger.Info("deleted registry config for repo", slog.String("repo", moduleSource.Spec.Registry.Repo))
-		delete(w.registryClientConfigs, moduleSource.Spec.Registry.Repo)
+		delete(w.moduleSourceConfigs, moduleSource.Name)
+		w.rebuildRegistryClientConfigs()
+		w.Unlock()
+	}
+
+	return nil
+}
+
+func (w *Watcher) watchPackageRepositories(ctx context.Context) {
+	watchFunc := func(ctx context.Context, _ metav1.ListOptions) (watch.Interface, error) {
+		return w.k8sDynamicClient.Resource(PackageRepositoryGVR).Watch(ctx, metav1.ListOptions{})
+	}
+
+	prWatcher, err := toolsWatch.NewRetryWatcherWithContext(ctx, "1",
+		&cache.ListWatch{WatchFuncWithContext: watchFunc})
+	if err != nil {
+		w.logger.Error("Watch package repositories", log.Err(err))
+		return
+	}
+	defer prWatcher.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-prWatcher.Done():
+			return
+		case event, ok := <-prWatcher.ResultChan():
+			if !ok {
+				return
+			}
+
+			if err := w.processPackageRepositoryEvent(event); err != nil {
+				w.logger.Error("Process package repository event", log.Err(err))
+			}
+		}
+	}
+}
+
+func (w *Watcher) processPackageRepositoryEvent(prEvent watch.Event) error {
+	if err := eventError(prEvent); err != nil {
+		return err
+	}
+
+	object, ok := prEvent.Object.(*unstructured.Unstructured)
+	if !ok {
+		return fmt.Errorf("unexpected object %T in a %s event", prEvent.Object, prEvent.Type)
+	}
+
+	var pr PackageRepository
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, &pr); err != nil {
+		return fmt.Errorf("unmarshal package repository event: %w", err)
+	}
+
+	repo := strings.TrimSpace(pr.Spec.Registry.Repo)
+
+	w.logger.Info("event from package repository received", slog.String("event", string(prEvent.Type)), slog.String("package_repository", pr.Name))
+
+	switch prEvent.Type {
+	case watch.Added, watch.Modified:
+		if repo == "" {
+			w.Lock()
+			delete(w.packageRepositoryConfigs, pr.Name)
+			w.rebuildRegistryClientConfigs()
+			w.Unlock()
+			return nil
+		}
+
+		auth, err := resolveRegistryAuth(pr.Spec.Registry)
+		if err != nil {
+			return err
+		}
+
+		clientConfig := &registry.ClientConfig{
+			Repository:         repo,
+			Scheme:             pr.Spec.Registry.Scheme,
+			CA:                 pr.Spec.Registry.CA,
+			Auth:               auth,
+			SkipSignatureCheck: true,
+		}
+
+		w.Lock()
+		if w.packageRepositoryConfigs == nil {
+			w.packageRepositoryConfigs = make(map[string]*registry.ClientConfig)
+		}
+		w.logger.Info("added registry config for package repository", slog.String("repo", repo))
+		w.packageRepositoryConfigs[pr.Name] = clientConfig
+		w.rebuildRegistryClientConfigs()
+		w.Unlock()
+	case watch.Deleted:
+		w.Lock()
+		w.logger.Info("deleted registry config for package repository", slog.String("repo", repo))
+		delete(w.packageRepositoryConfigs, pr.Name)
+		w.rebuildRegistryClientConfigs()
 		w.Unlock()
 	}
 

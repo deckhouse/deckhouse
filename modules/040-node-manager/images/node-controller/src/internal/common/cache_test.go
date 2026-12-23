@@ -98,3 +98,14 @@ func TestRegistryBashibleConfigIsCached(t *testing.T) {
 			"d8-system is not this controller's business")
 	assert.Equal(t, "metadata.name=registry-bashible-config", d8System.FieldSelector.String())
 }
+
+func TestNodeCachePreservesBootID(t *testing.T) {
+	opts, _ := CacheOptions()
+	node := &corev1.Node{Status: corev1.NodeStatus{
+		NodeInfo: corev1.NodeSystemInfo{BootID: "boot-2", MachineID: "machine-1"},
+	}}
+
+	got, err := opts.DefaultTransform(node)
+	require.NoError(t, err)
+	require.Equal(t, corev1.NodeSystemInfo{BootID: "boot-2"}, got.(*corev1.Node).Status.NodeInfo)
+}

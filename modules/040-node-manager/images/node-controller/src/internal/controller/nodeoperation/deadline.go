@@ -32,7 +32,15 @@ import (
 // operation alone, never recomputed from the cluster: a later NodeGroup edit
 // or deletion must not cut short a drain that is still legitimately running.
 // An unlimited Drain has none, callers check unlimitedDrain first.
+func timeoutFor(op *v1alpha1.NodeOperation) time.Duration {
+	if op.Spec.Type == v1alpha1.NodeOperationTypeUpgradeEngine {
+		return upgradeEngineTimeout
+	}
+	return operationTimeout
+}
+
 func hardDeadline(op *v1alpha1.NodeOperation) time.Time {
+	timeout := timeoutFor(op)
 	switch {
 	case awaitingEviction(op) && op.Status.DrainDeadline != nil:
 		// Waiting for an eviction that was given until then, plus the margin
@@ -41,16 +49,16 @@ func hardDeadline(op *v1alpha1.NodeOperation) time.Time {
 		if machineDrain(op) {
 			return op.Status.DrainDeadline.Time
 		}
-		return op.Status.DrainDeadline.Time.Add(operationTimeout)
+		return op.Status.DrainDeadline.Time.Add(timeout)
 	case op.Status.StartedAt != nil:
 		// The node has the work and owes an answer.
-		return op.Status.StartedAt.Time.Add(operationTimeout)
+		return op.Status.StartedAt.Time.Add(timeout)
 	case op.Status.Deadline != nil:
 		// Pinned by the first write after the operation may go ahead, not by
 		// its creation: an approval given an hour late must not start expired.
 		return op.Status.Deadline.Time
 	default:
-		return time.Now().Add(operationTimeout)
+		return time.Now().Add(timeout)
 	}
 }
 

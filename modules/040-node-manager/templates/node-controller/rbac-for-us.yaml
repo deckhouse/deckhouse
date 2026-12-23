@@ -50,10 +50,21 @@ rules:
   resources:
   - registryupstreams
   - modulesources
+  - packagerepositories
   verbs:
   - get
   - list
   - watch
+# Reads the status and source of Module/engine and checks ModulePullOverride/engine for UpgradeEngine operations.
+- apiGroups:
+  - deckhouse.io
+  resources:
+  - modules
+  - modulepulloverrides
+  resourceNames:
+  - engine
+  verbs:
+  - get
 # RegistryUpstream authentication fields are marked as sensitive data and are copied into the
 # resolved NodeConfig registry settings. `patch` only keeps the response to a status patch
 # unmasked: the sensitive subresource is never served, so it grants no write of its own.
@@ -533,6 +544,24 @@ rules:
   - get
   - patch
   - update
+# NodeGroupOperations are queued by NodeGroup. The controller pins their release,
+# holds them while their children run, reports progress, and collects them.
+- apiGroups:
+  - deckhouse.io
+  resources:
+  - nodegroupoperations
+  verbs:
+  - get
+  - list
+  - watch
+  - patch
+  - delete
+- apiGroups:
+  - deckhouse.io
+  resources:
+  - nodegroupoperations/status
+  verbs:
+  - patch
 # NodeExtensionRequests - the operator's requests to merge extra system
 # extensions onto matching nodes. node-controller reads them to render the
 # per-node extension set, enforces sysext name/digest uniqueness in an admission

@@ -132,7 +132,7 @@ func checkMounts(mounts []mount, number int) error {
 					number, m.Name)
 			}
 		}
-		if m.Device == "" && m.PartitionSelector == nil {
+		if m.Device == "" && m.PartitionSelector == nil && m.Directory == "" {
 			return fmt.Errorf(
 				"node customization %d names no disk for the %s mount: the mount replaces the rendered one whole, so give it a partitionSelector or a device",
 				number, m.Name)
@@ -155,6 +155,18 @@ func checkAddresses(ctx context.Context, n *network, nodeName string) error {
 		return nil
 	}
 
+	carrierOnly := make(map[string]struct{})
+	for _, iface := range n.Interfaces {
+		if iface.Bond != nil {
+			for _, member := range iface.Bond.Members {
+				carrierOnly[member] = struct{}{}
+			}
+		}
+		if iface.VLAN != nil && iface.VLAN.Link != "" {
+			carrierOnly[iface.VLAN.Link] = struct{}{}
+		}
+	}
+
 	for _, iface := range n.Interfaces {
 		// A missing prefix means a single host to networkd, which leaves the
 		// machine off its own subnet with no way to say so. The NodeConfig schema
@@ -166,7 +178,7 @@ func checkAddresses(ctx context.Context, n *network, nodeName string) error {
 					nodeName, iface.Name, address)
 			}
 		}
-		// A DHCP interface never has its addresses read, so they are a mistake we
+		// A legacy DHCP interface never has its addresses read, so they are a mistake we
 		// survive: most likely an operator who meant dhcp: false.
 		if iface.DHCP {
 			if len(iface.Addresses) > 0 {
@@ -174,6 +186,12 @@ func checkAddresses(ctx context.Context, n *network, nodeName string) error {
 					"Node %s gives interface %s the addresses %v while leaving it on dhcp: true; the machine takes its address over DHCP and ignores them. Write dhcp: false to have them configured",
 					nodeName, iface.Name, iface.Addresses))
 			}
+			continue
+		}
+		if iface.DHCP4 || iface.DHCP6 {
+			continue
+		}
+		if _, ok := carrierOnly[iface.Name]; ok {
 			continue
 		}
 		// The interfaces replace the rendered ones wholesale, and the machine emits
@@ -205,10 +223,10 @@ func checkIPs(n *network, nodeName string) error {
 		if iface.Gateway != "" {
 			addresses = append(addresses, iface.Gateway)
 		}
-	}
-	for _, r := range n.Routes {
-		if r.Gateway != "" {
-			addresses = append(addresses, r.Gateway)
+		for _, r := range iface.Routes {
+			if r.Gateway != "" {
+				addresses = append(addresses, r.Gateway)
+			}
 		}
 	}
 
@@ -231,9 +249,6 @@ func applyCustomization(spec *nodeSpec, c Customization) {
 		}
 		if c.network.DNS != nil {
 			spec.Network.DNS = c.network.DNS
-		}
-		if len(c.network.Routes) > 0 {
-			spec.Network.Routes = c.network.Routes
 		}
 	}
 	if c.storage != nil {

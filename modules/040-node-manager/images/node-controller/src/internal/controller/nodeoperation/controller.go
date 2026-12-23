@@ -118,10 +118,10 @@ func (r *Reconciler) SetupWatches(w register.Watcher) {
 	// Named after its node, and predicated: the agent republishes its status far more
 	// often than it changes what it asks for.
 	w.Watches(&internalv1alpha1.NodeConfig{}, handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, obj client.Object) []reconcile.Request {
-		return r.disruptionsAffectedByConfig(ctx, obj.GetName())
+		return append(r.disruptionsAffectedByConfig(ctx, obj.GetName()), r.engineUpgradesAwaitingConfig(ctx, obj.GetName())...)
 	}), builder.WithPredicates(predicate.Funcs{
 		UpdateFunc: func(e event.UpdateEvent) bool {
-			return retryInputChanged(e.ObjectOld, e.ObjectNew)
+			return retryInputChanged(e.ObjectOld, e.ObjectNew) || engineUpgradeWatchChanged(e.ObjectOld, e.ObjectNew)
 		},
 	}))
 }
@@ -199,8 +199,26 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{}, err
 	}
 
+	for _, ref := range op.OwnerReferences {
+		if ref.APIVersion == "v1" && ref.Kind == "Node" && ref.UID != "" && ref.UID != node.UID {
+			return ctrl.Result{}, r.fail(ctx, op, "NodeRecreated",
+				fmt.Sprintf("node %s was recreated with UID %s (expected %s)", node.Name, node.UID, ref.UID), logger)
+		}
+	}
+
 	if err := r.adopt(ctx, op, node); err != nil {
 		return ctrl.Result{}, err
+	}
+
+	if op.Spec.Type == v1alpha1.NodeOperationTypeUpgradeEngine {
+		done, err := r.prepareEngineUpgrade(ctx, op, node, logger)
+		if err != nil || done {
+			return ctrl.Result{}, err
+		}
+
+		if op.Status.EngineUpgrade == nil {
+			return ctrl.Result{RequeueAfter: waitPollInterval}, nil
+		}
 	}
 
 	// Nothing touches the node before the approval: the cordon is recorded and
@@ -331,11 +349,21 @@ func (r *Reconciler) carryOut(ctx context.Context, op *v1alpha1.NodeOperation, n
 	// Handing the operation to the node: from here the node carries it out and
 	// reports back through its NodeReported condition.
 	if op.Status.Phase != v1alpha1.NodeOperationPhaseInProgress {
+		// For UpgradeEngine, pin the pre-reboot bootID before handing over so a fast
+		// reboot cannot beat the first reconcile after RebootStarted and overwrite the baseline.
+		if op.Spec.Type == v1alpha1.NodeOperationTypeUpgradeEngine && op.Status.BootID == "" && node.Status.NodeInfo.BootID != "" {
+			if err := r.patchStatus(ctx, op, fmt.Sprintf("pin pre-reboot bootID on %s", op.Name), func() {
+				op.Status.BootID = node.Status.NodeInfo.BootID
+			}); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
 		// The deadline this write publishes: the wait for the node starts with it.
 		// ponytail: setStatus stamps startedAt a moment later, so across a second
 		// boundary the message is a second early; pass the instant in if it matters.
-		message := handedOverMessage(op, time.Now().Add(operationTimeout))
-		return ctrl.Result{RequeueAfter: operationTimeout}, r.setStatus(ctx, op, v1alpha1.NodeOperationPhaseInProgress, "WaitingForNode",
+		timeout := timeoutFor(op)
+		message := handedOverMessage(op, time.Now().Add(timeout))
+		return ctrl.Result{RequeueAfter: timeout}, r.setStatus(ctx, op, v1alpha1.NodeOperationPhaseInProgress, "WaitingForNode",
 			message, logger, drainedCondition)
 	}
 
@@ -440,7 +468,7 @@ func waitingForApproval(op *v1alpha1.NodeOperation) bool {
 
 func knownType(t v1alpha1.NodeOperationType) bool {
 	switch t {
-	case v1alpha1.NodeOperationTypeReboot, v1alpha1.NodeOperationTypeDrain, v1alpha1.NodeOperationTypeDisruption:
+	case v1alpha1.NodeOperationTypeReboot, v1alpha1.NodeOperationTypeDrain, v1alpha1.NodeOperationTypeDisruption, v1alpha1.NodeOperationTypeUpgradeEngine:
 		return true
 	default:
 		return false
@@ -460,6 +488,10 @@ func reportedOutcome(op *v1alpha1.NodeOperation) (v1alpha1.NodeOperationPhase, s
 	}
 	switch report.Reason {
 	case "Succeeded":
+		// UpgradeEngine succeeds only after reboot and digest confirmation on NodeConfig.
+		if op.Spec.Type == v1alpha1.NodeOperationTypeUpgradeEngine {
+			return "", "", nil
+		}
 		return v1alpha1.NodeOperationPhaseCompleted, report.Reason, report
 	case reasonReleased:
 		// The node gave up on the revision, and the interruption itself went
@@ -485,13 +517,28 @@ func reportedOutcome(op *v1alpha1.NodeOperation) (v1alpha1.NodeOperationPhase, s
 func (r *Reconciler) awaitReboot(ctx context.Context, op *v1alpha1.NodeOperation, node *corev1.Node, logger logr.Logger) (ctrl.Result, error) {
 	// Being back is what the deadline waits for, so it wins over a deadline
 	// that fell due in the meantime. The bootID is recorded with the reason.
+	deadline := hardDeadline(op)
 	rebooting := op.Status.Reason == reasonRebooting
-	if rebooting && node.Status.NodeInfo.BootID != op.Status.BootID && nodecommon.NodeReady(node) {
-		return ctrl.Result{}, r.setStatus(ctx, op, v1alpha1.NodeOperationPhaseCompleted, "Succeeded",
-			fmt.Sprintf("Node %s rebooted and is Ready", node.Name), logger)
+
+	bootChanged := op.Status.BootID != "" && node.Status.NodeInfo.BootID != "" && node.Status.NodeInfo.BootID != op.Status.BootID
+	if (rebooting || op.Spec.Type == v1alpha1.NodeOperationTypeUpgradeEngine) && bootChanged && nodecommon.NodeReady(node) {
+		if op.Spec.Type == v1alpha1.NodeOperationTypeUpgradeEngine {
+			done, err := r.verifyEngineUpgradeAfterReboot(ctx, op, node, logger)
+			if done {
+				return ctrl.Result{}, err
+			}
+			if err != nil {
+				if time.Now().After(deadline) {
+					return ctrl.Result{}, r.expire(ctx, op, node, deadline, logger)
+				}
+				return ctrl.Result{}, err
+			}
+		} else {
+			return ctrl.Result{}, r.setStatus(ctx, op, v1alpha1.NodeOperationPhaseCompleted, "Succeeded",
+				fmt.Sprintf("Node %s rebooted and is Ready", node.Name), logger)
+		}
 	}
 
-	deadline := hardDeadline(op)
 	if time.Now().After(deadline) {
 		return ctrl.Result{}, r.expire(ctx, op, node, deadline, logger)
 	}
@@ -502,7 +549,9 @@ func (r *Reconciler) awaitReboot(ctx context.Context, op *v1alpha1.NodeOperation
 		err := r.patchStatus(ctx, op, fmt.Sprintf("record that the node of %s is rebooting", op.Name), func() {
 			op.Status.Reason = reasonRebooting
 			op.Status.Message = message
-			op.Status.BootID = node.Status.NodeInfo.BootID
+			if op.Status.BootID == "" {
+				op.Status.BootID = node.Status.NodeInfo.BootID
+			}
 		})
 		if err != nil {
 			return ctrl.Result{}, err
@@ -663,8 +712,14 @@ func (r *Reconciler) approvalRequest(ctx context.Context, op *v1alpha1.NodeOpera
 func handedOverMessage(op *v1alpha1.NodeOperation, deadline time.Time) string {
 	until := deadline.UTC().Format(time.RFC3339)
 	task := "reboot"
-	if op.Spec.Type == v1alpha1.NodeOperationTypeDisruption {
+	switch op.Spec.Type {
+	case v1alpha1.NodeOperationTypeDisruption:
 		task = fmt.Sprintf("apply generation %d", ptr.Deref(op.Spec.ConfigGeneration, 0))
+	case v1alpha1.NodeOperationTypeUpgradeEngine:
+		task = "upgrade Deckhouse Engine"
+		if op.Status.EngineUpgrade != nil && op.Status.EngineUpgrade.Version != "" {
+			task = fmt.Sprintf("upgrade Deckhouse Engine to %s", op.Status.EngineUpgrade.Version)
+		}
 	}
 	message := fmt.Sprintf("Waiting for node %s to %s and report, until %s", op.Spec.NodeName, task, until)
 	if !skipDrain(op) {

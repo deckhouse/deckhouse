@@ -31,16 +31,20 @@ import (
 // adopt gives an operator's operation the node owner reference the ones
 // node-manager creates carry, so deleting the node collects it too.
 func (r *Reconciler) adopt(ctx context.Context, op *v1alpha1.NodeOperation, node *corev1.Node) error {
-	if len(op.OwnerReferences) > 0 {
-		return nil
+	for _, owner := range op.OwnerReferences {
+		if owner.Kind == "Node" && owner.APIVersion == "v1" {
+			return nil
+		}
 	}
+
 	patch := client.MergeFrom(op.DeepCopy())
-	op.OwnerReferences = []metav1.OwnerReference{{
+
+	op.OwnerReferences = append(op.OwnerReferences, metav1.OwnerReference{
 		APIVersion: "v1",
 		Kind:       "Node",
 		Name:       node.Name,
 		UID:        node.UID,
-	}}
+	})
 	if err := r.Client.Patch(ctx, op, patch); err != nil {
 		return fmt.Errorf("adopt %s onto %s: %w", op.Name, node.Name, err)
 	}

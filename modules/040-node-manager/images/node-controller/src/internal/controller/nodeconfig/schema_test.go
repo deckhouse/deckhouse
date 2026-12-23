@@ -85,22 +85,16 @@ func TestMain(m *testing.M) {
 }
 
 // One CRD serves both system types, and the API server is what keeps them apart:
-// an Engine node without an OS image can never be updated, and a GenericOS document
-// carrying Engine sections is configuration bashible and the agent would both apply.
+// a GenericOS document carrying Engine sections is configuration bashible and
+// the agent would both apply, while OS updates on Engine nodes run through
+// NodeOperation (UpgradeEngine) so spec.osImage is optional on both types.
 func TestNodeConfigSchemaTellsTheSystemTypesApart(t *testing.T) {
 	c := nodeConfigAPIClient(t)
 
-	for _, systemType := range []string{"Mutable", "GenericOS"} {
+	for _, systemType := range []string{"Mutable", "GenericOS", "Immutable", "DeckhouseEngine"} {
 		t.Run("a "+systemType+" document needs no OS image", func(t *testing.T) {
 			document := rawNodeConfig(strings.ToLower(systemType)+"-0", map[string]any{"systemType": systemType})
 			require.NoError(t, c.Create(t.Context(), document))
-		})
-	}
-
-	for _, systemType := range []string{"Immutable", "DeckhouseEngine"} {
-		t.Run("a "+systemType+" document does", func(t *testing.T) {
-			err := c.Create(t.Context(), rawNodeConfig(strings.ToLower(systemType)+"-0", map[string]any{"systemType": systemType}))
-			require.ErrorContains(t, err, "spec.osImage must be set on a DeckhouseEngine node")
 		})
 	}
 

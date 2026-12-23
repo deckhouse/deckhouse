@@ -1,0 +1,38 @@
+- name: d8.engine-upgrade
+  rules:
+    - alert: DeckhouseEngineUpgradeAvailable
+      expr: count by (target_version) (max by (node, target_version) (d8_node_engine_upgrade_available == 1)) > 0
+      for: 15m
+      labels:
+        tier: cluster
+        severity_level: "9"
+      annotations:
+        plk_markup_format: markdown
+        plk_protocol_version: "1"
+        summary: "{{ $value }} Deckhouse Engine node(s) can be upgraded to {{ $labels.target_version }}."
+        description: |
+          1. List the running Engine versions and find nodes behind `{{ $labels.target_version }}`:
+
+             ```bash
+             d8 k get nodeconfig -o custom-columns='NODE:.metadata.name,GROUP:.metadata.labels.node\.deckhouse\.io/group,VERSION:.status.engine.rootfs.version'
+             ```
+
+          2. Create a NodeGroupOperation for one affected group. Replace `workers` with the group name. Choose a unique operation name and use it in both the manifest and the watch command below. Repeat these steps for each affected group.
+
+             ```bash
+             d8 k create -f - <<'EOF'
+             apiVersion: deckhouse.io/v1alpha1
+             kind: NodeGroupOperation
+             metadata:
+               name: engine-upgrade-workers
+             spec:
+               nodeGroup: workers
+               type: UpgradeEngine
+             EOF
+             ```
+
+          3. Watch the operation until it reaches `Completed` or `Failed`:
+
+             ```bash
+             d8 k get ngop engine-upgrade-workers -w
+             ```
