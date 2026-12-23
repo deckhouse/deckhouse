@@ -683,6 +683,36 @@ spec:
           - target: object.type
             source: Static
             value: DexAuthenticator
+{{- $dexLifecycleEvents := list
+  (dict "name" "dex-lifecycle-signing-keys-rotation-completed" "code" "D8_DEX_SIGNING_KEYS_ROTATION_COMPLETED" "description" "Dex completed signing key rotation" "docs" "Dex rotated the signing keys. The scheduled time of the next rotation is available in metadata.extra.nextRotation.")
+}}
+{{- range $dexLifecycleEvents }}
+{{- $ru := index $i18n .name }}
+---
+apiVersion: security.deckhouse.io/v1alpha1
+kind: SecurityEventDefinition
+metadata:
+  name: {{ .name }}
+  {{- include "helm_lib_module_labels" (list $) | nindent 2 }}
+spec:
+  code: {{ .code }}
+  category: Config
+  severity: Low
+  description: {{ .description | quote }}
+  descriptionRu: {{ $ru.description | quote }}
+  metadata:
+    docs:
+      desc:
+        en: {{ .docs | quote }}
+        ru: {{ $ru.docs | quote }}
+  source: dex
+  fields:
+    - {name: event.code, required: true}
+    - {name: source.component, required: true}
+    - {name: actor.type, required: true}
+    - {name: actor.id, required: false}
+    - {name: metadata, required: false}
+{{- end }}
 ---
 apiVersion: security.deckhouse.io/v1alpha1
 kind: ClusterSecurityEventShipper
@@ -817,4 +847,20 @@ spec:
           - {target: source.component, source: Static, value: dex}
           - {target: actor.type, source: Static, value: User}
           - {target: object.type, source: Static, value: Dex}
+      - eventCode: D8_DEX_SIGNING_KEYS_ROTATION_COMPLETED
+        extract: {field: message, operator: Regex, values: ['^\{.*"msg":"keys rotated"']}
+        transform:
+          - {key: metadata.extra.nextRotation, value: next_rotation}
+        enrich:
+          - {target: event.outcome, source: Static, value: Success}
+          - {target: source.component, source: Static, value: dex}
+          - {target: actor.type, source: Static, value: ServiceAccount}
+          - {target: object.type, source: Static, value: Dex}
+          - target: actor.id
+            source: Plugin
+            plugin: k8s-pod-info
+            value: serviceAccountName
+            args:
+              - {key: pod_name, value: '@root.pod'}
+              - {key: namespace, value: '@root.namespace'}
 {{- end }}

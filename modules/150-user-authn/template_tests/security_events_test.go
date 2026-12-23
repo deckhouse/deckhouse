@@ -144,13 +144,45 @@ var _ = Describe("Module :: user-authn :: helm template :: security events", fun
 			Expect(values).To(HaveKeyWithValue("metadata.extra.authInfo.subjectTokenType", "subject_token_type"))
 			Expect(values).To(HaveKeyWithValue("metadata.extra.authInfo.requestedTokenType", "requested_token_type"))
 
-			want := []string{
+			authCodes := []string{
 				"D8_DEX_LOGIN_SUCCEEDED", "D8_DEX_LOGIN_FAILED", "D8_DEX_ACCOUNT_LOCKED",
 				"D8_DEX_LOGIN_LOCKED", "D8_DEX_ACCESS_DENIED", "D8_DEX_PASSWORD_CHANGED",
 				"D8_DEX_TOTP_FAILED", "D8_DEX_REFRESH_TOKEN_REPLAY",
 			}
+			lifecycleDefinitions := map[string]string{
+				"D8_DEX_SIGNING_KEYS_ROTATION_COMPLETED": "dex-lifecycle-signing-keys-rotation-completed",
+			}
 			produces := shipper.Field("spec.0.produces").Array()
-			Expect(produces).To(HaveLen(len(want)))
+			Expect(produces).To(HaveLen(len(authCodes) + len(lifecycleDefinitions)))
+			for _, p := range produces {
+				if _, lifecycle := lifecycleDefinitions[p.Get("eventCode").String()]; !lifecycle {
+					continue
+				}
+				enrich := p.Get("enrich").Array()
+				var actorType, actorID bool
+				for _, rule := range enrich {
+					switch rule.Get("target").String() {
+					case "actor.type":
+						Expect(rule.Get("value").String()).To(Equal("ServiceAccount"))
+						actorType = true
+					case "actor.id":
+						Expect(rule.Get("source").String()).To(Equal("Plugin"))
+						Expect(rule.Get("plugin").String()).To(Equal("k8s-pod-info"))
+						Expect(rule.Get("value").String()).To(Equal("serviceAccountName"))
+						args := map[string]string{}
+						for _, arg := range rule.Get("args").Array() {
+							args[arg.Get("key").String()] = arg.Get("value").String()
+						}
+						Expect(args).To(Equal(map[string]string{"pod_name": "@root.pod", "namespace": "@root.namespace"}))
+						actorID = true
+					}
+				}
+				Expect(actorType && actorID).To(BeTrue(), p.Get("eventCode").String())
+				transform := p.Get("transform").Array()
+				Expect(transform).To(HaveLen(1))
+				Expect(transform[0].Get("key").String()).To(Equal("metadata.extra.nextRotation"))
+				Expect(transform[0].Get("value").String()).To(Equal("next_rotation"))
+			}
 			for _, p := range produces {
 				if p.Get("eventCode").String() == "D8_DEX_REFRESH_TOKEN_REPLAY" {
 					transform := p.Get("transform").Array()
@@ -165,14 +197,33 @@ var _ = Describe("Module :: user-authn :: helm template :: security events", fun
 					Expect(transform[0].Get("value").String()).To(Equal("username"))
 				}
 			}
-			for _, code := range want {
-				definition := hec.KubernetesGlobalResource("SecurityEventDefinition", strings.ReplaceAll(strings.ToLower(strings.TrimPrefix(code, "D8_")), "_", "-"))
+			for _, code := range authCodes {
+				name := strings.ReplaceAll(strings.ToLower(strings.TrimPrefix(code, "D8_")), "_", "-")
+				definition := hec.KubernetesGlobalResource("SecurityEventDefinition", name)
 				Expect(definition.Exists()).To(BeTrue(), code)
 				Expect(definition.Field("spec.code").String()).To(Equal(code))
 				Expect(definition.Field("spec.source").String()).To(Equal("dex"), code)
 			}
 
+			for code, name := range lifecycleDefinitions {
+				definition := hec.KubernetesGlobalResource("SecurityEventDefinition", name)
+				Expect(definition.Exists()).To(BeTrue(), code)
+				Expect(definition.Field("spec.code").String()).To(Equal(code))
+				Expect(definition.Field("spec.source").String()).To(Equal("dex"), code)
+				Expect(definition.Field("spec.descriptionRu").String()).NotTo(BeEmpty(), code)
+			}
+
 			lines := map[string]string{
+				`{"level":"INFO","msg":"keys expired, rotating"}`:                                       "",
+				`{"level":"INFO","msg":"keys rotated","next_rotation":"2026-01-01T12:00:00Z"}`:          "D8_DEX_SIGNING_KEYS_ROTATION_COMPLETED",
+				`{"level":"INFO","msg":"config connector: local passwords enabled"}`:                    "",
+				`{"level":"INFO","msg":"config refresh tokens rotation"}`:                               "",
+				`{"level":"INFO","msg":"config issuer"}`:                                                "",
+				`{"level":"INFO","msg":"listening on","server":"https","address":"0.0.0.0:5556"}`:       "",
+				`{"level":"INFO","msg":"listening on","address":"0.0.0.0:5556","server":"https"}`:       "",
+				`{"level":"INFO","msg":"listening on","server":"telemetry","address":"127.0.0.1:5558"}`: "",
+				`{"level":"INFO","msg":"listening on","server":"https","address":"127.0.0.1:5556"}`:     "",
+
 				`{"level":"INFO","msg":"login successful","user_id":"u1"}`:                                                                            "",
 				`{"level":"WARN","msg":"invalid refresh token"}`:                                                                                      "",
 				`{"level":"WARN","msg":"failed to verify subject token","reason":"not_in_allowed_groups"}`:                                            "D8_DEX_ACCESS_DENIED",

@@ -68,3 +68,8 @@ dex-refresh-token-replay:
   description: Dex обнаружил неправильное использование refresh-токена
   docs: |
     Dex обнаружил повторное использование refresh-токена или его предъявление другим OAuth-клиентом.
+
+dex-lifecycle-signing-keys-rotation-completed:
+  description: Dex завершил ротацию ключей подписи
+  docs: |
+    Dex обновил ключи подписи. Запланированное время следующей ротации указано в `metadata.extra.nextRotation`.
