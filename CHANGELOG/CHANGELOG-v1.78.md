@@ -1671,6 +1671,7 @@
  - **[deckhouse]** skip foreign nodes in cloud controller manager [#21694](https://github.com/deckhouse/deckhouse/pull/21694)
  - **[dhctl]** A new installation with `registry.mode` `Proxy` or `Local` in the `deckhouse` ModuleConfig is refused at configuration parsing, with a hint to use the `registry` module.
     The v1 registry implementation (`Proxy` and `Local` modes in the `deckhouse` ModuleConfig, used up to and including DP 1.77) can no longer be installed. Use the `registry` module instead - `mode - Managed` with `primary.upstream` (and `storage.cache - true` for an in-cluster cache), or, for an air-gapped installation, `mode - Managed` with `storage.cache` and `storage.source` and the bundle passed with `--img-bundle-path`. A cluster running `Proxy` or `Local` cannot be updated to this release either - migrate it on the current release first, as described in the `registry` module FAQ.
+ - **[dhctl]** Allow Commander-managed clusters to migrate deprecated subnet CIDRs and the cloud prefix from ClusterConfiguration to ModuleConfigs.
  - **[dhctl]** Allow scaling the master node group down to one replica. [#22479](https://github.com/deckhouse/deckhouse/pull/22479)
  - **[dhctl]** An enabled cloud provider ModuleConfig without settings is no longer ignored during external provider validation.
  - **[dhctl]** An installation from a bundle keeps the bootstrap registry until the first master can run the registry cache, and is refused before any infrastructure is created when the master NodeGroup has `systemType - Immutable`.
@@ -1970,6 +1971,8 @@
  - **[node-manager]** An interrupted bootstrap of a static node is completed on the next attempt instead of being refused. [#22944](https://github.com/deckhouse/deckhouse/pull/22944)
  - **[node-manager]** Annotate CAPI MachineDeployments with CPU/memory capacity for scale-from-zero [#21820](https://github.com/deckhouse/deckhouse/pull/21820)
  - **[node-manager]** Approve only kubelet-serving CSRs in the kubelet_csr_approver hook. [#22901](https://github.com/deckhouse/deckhouse/pull/22901)
+ - **[node-manager]** Cluster Autoscaler no longer reduces the target size of an MCM node group on a scale-up timeout, preventing this rollback from deleting registered nodes.
+    Cluster Autoscaler restarts on Kubernetes 1.36 and 1.37. MCM may continue provisioning VMs after demand subsides, which can increase cloud costs.
  - **[node-manager]** Defer OS image updates on Deckhouse Engine nodes until bootstrap finishes and the node becomes Ready, and wait for managed pods before broadcasting shutdown to kubelet (nodelet v0.1.24, Engine image v0.1.21).
     Deckhouse Engine nodes reboot into the new OS image according to their NodeGroup update rules.
  - **[node-manager]** Discover live registry-packages-proxy pods via kube-apiserver in nodelet when derived apiServerEndpoints fail (nodelet v0.1.25).
@@ -2015,6 +2018,7 @@
  - **[node-manager]** Nodes trust the registry CA from a ModuleSource that has `dockerCfg` set again.
     bashible-apiserver no longer skips such ModuleSources, so their CA is added to the node configuration. Bashible will be rerun on all nodes.
  - **[node-manager]** On a master node shutdown or reboot kubelet gives kube-apiserver, etcd and other node-critical pods 25s instead of 5s to stop.
+ - **[node-manager]** Prevent conflicting cloud prefix values during migration and accidental removal of the last configured cloud prefix.
  - **[node-manager]** Read InstanceClass through the API version published by the cloud provider instead of resolving it from discovery. [#21768](https://github.com/deckhouse/deckhouse/pull/21768)
  - **[node-manager]** Restricted bashible-apiserver to TLS 1.2 or later and modern cipher suites.
  - **[node-manager]** Revert defaultCRI migration to the node-manager ModuleConfig (#21482); ClusterConfiguration.defaultCRI is the source of truth again, fixing bootstrap hanging on "Waiting for Registry to become Ready" when defaultCRI is omitted. [#21830](https://github.com/deckhouse/deckhouse/pull/21830)
@@ -2086,8 +2090,10 @@
  - **[registry]** Leaving the Managed mode for Unmanaged no longer leaves a node with the agent's containerd drop-in pointing at the stopped agent, or without the registry configuration the agent removed.
  - **[registry]** Preserve registry mirror credentials when clients without sensitive access edit mirror lists.
  - **[registry]** Registry credentials in RegistryConfig and RegistryUpstream are now hidden from unauthorized API readers.
+ - **[registry]** Replicate and verify platform and module release-channel tags across registry storage replicas.
  - **[registry]** Require brackets around IPv6 upstream registry URL hosts and accept bracketed addresses with or without a port.
  - **[registry]** Returning to `Managed` publishes the in-cluster image address only after every node has applied the layout of the current configuration.
+ - **[registry]** Strip the upstream origin from absolute pagination Link headers in registry-agent so clients stay on the local proxy.
  - **[registry]** Switching from `Managed` to `Unmanaged` moves the cluster to `primary.upstream` only once the module has accepted that upstream and every node pulls from it, so the control plane is no longer sent to a registry it cannot pull from.
     Until then the cluster stays on the in-cluster registry and the new `D8RegistryDrainWaitsForUpstream` alert fires after 10 minutes. If the upstream never passes the check, set the module to `Managed` again with a working `primary.upstream`.
  - **[registry]** Switching the module from `Managed` to `Unmanaged` removes the `RegistryNode` objects as the agent leaves each node.

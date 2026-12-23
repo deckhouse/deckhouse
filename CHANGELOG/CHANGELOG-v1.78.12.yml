@@ -1,0 +1,29 @@
+ci:
+  fixes:
+    - summary: Prevent GitLab build jobs from accumulating duplicate SSH host keys on shared runners.
+dhctl:
+  fixes:
+    - summary: >-
+        Allow Commander-managed clusters to migrate deprecated subnet CIDRs and the cloud prefix from
+        ClusterConfiguration to ModuleConfigs.
+docs:
+  fixes:
+    - summary: >-
+        Correct replicated LVM setup and migration examples for the current sds-replicated-volume configuration.
+node-manager:
+  fixes:
+    - summary: >-
+        Cluster Autoscaler no longer reduces the target size of an MCM node group on a scale-up timeout,
+        preventing this rollback from deleting registered nodes.
+      impact: >-
+        Cluster Autoscaler restarts on Kubernetes 1.36 and 1.37. MCM may continue provisioning VMs after
+        demand subsides, which can increase cloud costs.
+    - summary: >-
+        Prevent conflicting cloud prefix values during migration and accidental removal of the last configured
+        cloud prefix.
+registry:
+  fixes:
+    - summary: Replicate and verify platform and module release-channel tags across registry storage replicas.
+    - summary: >-
+        Strip the upstream origin from absolute pagination Link headers in registry-agent so clients stay
+        on the local proxy.
