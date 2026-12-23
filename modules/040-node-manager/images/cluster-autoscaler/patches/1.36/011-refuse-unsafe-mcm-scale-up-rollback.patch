@@ -1,0 +1,91 @@
+diff --git a/cluster-autoscaler/cloudprovider/mcm/mcm_cloud_provider.go b/cluster-autoscaler/cloudprovider/mcm/mcm_cloud_provider.go
+index c26619d..a32c5c9 100644
+--- a/cluster-autoscaler/cloudprovider/mcm/mcm_cloud_provider.go
++++ b/cluster-autoscaler/cloudprovider/mcm/mcm_cloud_provider.go
+@@ -326,30 +326,13 @@ func (ngImpl *nodeGroup) IncreaseSize(delta int) error {
+ 	}, "MachineDeployment", "update", ngImpl.Name)
+ }
+ 
+-// DecreaseTargetSize decreases the target size of the node group. This function
+-// doesn't permit to delete any existing node and can be used only to reduce the
+-// request for new nodes that have not been yet fulfilled. Delta should be negative.
+-// It is assumed that cloud provider will not delete the existing nodes if the size
+-// when there is an option to just decrease the target.
++// DecreaseTargetSize refuses an untargeted rollback because MCM may delete a
++// registered node when reducing replicas, even if other machines have not joined.
+ func (ngImpl *nodeGroup) DecreaseTargetSize(delta int) error {
+-	klog.V(0).Infof("Received request to decrease target size of machine deployment %s by %d", ngImpl.Name, delta)
+ 	if delta >= 0 {
+ 		return fmt.Errorf("size decrease size must be negative")
+ 	}
+-	release := ngImpl.AcquireScalingMutex(fmt.Sprintf("DecreaseTargetSize by #%d", delta))
+-	defer release()
+-	size, err := ngImpl.mcmManager.GetMachineDeploymentSize(ngImpl.Name)
+-	if err != nil {
+-		return err
+-	}
+-	decreaseAmount := int(size) + delta
+-	if decreaseAmount < ngImpl.minSize {
+-		klog.Warningf("Cannot go below min size= %d for ngImpl %s, requested target size= %d . Setting target size to min size", ngImpl.minSize, ngImpl.Name, size+int64(delta))
+-		decreaseAmount = ngImpl.minSize
+-	}
+-	return ngImpl.mcmManager.retry(func(ctx context.Context) (bool, error) {
+-		return ngImpl.mcmManager.SetMachineDeploymentSize(ctx, ngImpl, int64(decreaseAmount))
+-	}, "MachineDeployment", "update", ngImpl.Name)
++	return fmt.Errorf("refusing to reduce MachineDeployment %s by %d: MCM may delete registered nodes", ngImpl.Name, -delta)
+ }
+ 
+ // cachedMachineDeployment returns nil for a deleted MachineDeployment still configured in --nodes.
+diff --git a/cluster-autoscaler/cloudprovider/mcm/mcm_cloud_provider_test.go b/cluster-autoscaler/cloudprovider/mcm/mcm_cloud_provider_test.go
+index f0fc3fd..3076307 100644
+--- a/cluster-autoscaler/cloudprovider/mcm/mcm_cloud_provider_test.go
++++ b/cluster-autoscaler/cloudprovider/mcm/mcm_cloud_provider_test.go
+@@ -13,7 +13,10 @@ import (
+ 	"testing"
+ 	"time"
+ 
++	machinefake "github.com/gardener/machine-controller-manager/pkg/client/clientset/versioned/fake"
++	machinelisters "github.com/gardener/machine-controller-manager/pkg/client/listers/machine/v1alpha1"
+ 	"github.com/gardener/machine-controller-manager/pkg/util/provider/machineutils"
++	"k8s.io/client-go/tools/cache"
+ 
+ 	v1 "k8s.io/api/apps/v1"
+ 
+@@ -84,6 +87,37 @@ func setupEnv(setup *setup) ([]runtime.Object, []runtime.Object, []runtime.Objec
+ 	return controlMachineObjects, targetCoreObjects, appsControlObjects
+ }
+ 
++func TestDecreaseTargetSizeRefusesUnsafeRollback(t *testing.T) {
++	g := NewWithT(t)
++	md := newMachineDeployments(1, 3, nil, nil, nil)[0]
++	md.Status.ReadyReplicas = 1
++	client := machinefake.NewSimpleClientset(md)
++	indexer := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{})
++	g.Expect(indexer.Add(md)).To(Succeed())
++	manager := &McmManager{
++		namespace:               md.Namespace,
++		machineClient:           client.MachineV1alpha1(),
++		machineDeploymentLister: machinelisters.NewMachineDeploymentLister(indexer),
++		maxRetryTimeout:         time.Second,
++		retryInterval:           time.Millisecond,
++	}
++	group := buildNodeGroup(manager, 0, 3, md.Namespace, md.Name)
++
++	// A timeout asks to undo the original increase even when one node has joined.
++	err := group.DecreaseTargetSize(-3)
++	if err == nil || !strings.Contains(err.Error(), md.Name) {
++		t.Errorf("expected a refusal identifying %s, got %v", md.Name, err)
++	}
++	for _, action := range client.Actions() {
++		if action.GetVerb() != "get" && action.GetVerb() != "list" {
++			t.Errorf("unexpected %s on %s", action.GetVerb(), action.GetResource().Resource)
++		}
++	}
++	after, err := client.MachineV1alpha1().MachineDeployments(md.Namespace).Get(t.Context(), md.Name, metav1.GetOptions{})
++	g.Expect(err).NotTo(HaveOccurred())
++	g.Expect(after.Spec.Replicas).To(Equal(int32(3)))
++}
++
+ func TestDeleteNodes(t *testing.T) {
+ 	clientfeaturestesting.SetFeatureDuringTest(t, clientfeatures.WatchListClient, false)
+ 	type action struct {
