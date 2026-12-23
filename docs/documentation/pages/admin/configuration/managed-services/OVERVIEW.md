@@ -17,6 +17,6 @@ Use this section to:
 - define available managed service classes and configurations;
 - verify that the infrastructure is ready to run managed services.
 
-For PostgreSQL administration, see [Managed PostgreSQL](postgres.html).
+For PostgreSQL administration, see ["Managed PostgreSQL"](postgres/).
 
 Instructions for creating managed services, configuring instances, and connecting to them are provided in the [Usage](../../../user/managed-services/) section.

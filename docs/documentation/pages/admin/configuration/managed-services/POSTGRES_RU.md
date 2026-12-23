@@ -15,10 +15,10 @@ lang: ru
 
 1. Убедитесь, что выполнены [требования к работе модуля `managed-postgres`](/modules/managed-postgres/configuration.html#требования).
 1. [Включите модуль `managed-postgres`](/modules/managed-postgres/configuration.html#enable) в web-интерфейсе Deckhouse или другими способами.
-1. Создайте [PostgresClass](/modules/managed-postgres/cr.html#postgresclass-v1alpha1) с необходимыми настройками, которые будут использоваться пользователями при создании объектов Postgres. Также можно использовать PostgresClass `default`, создаваемый модулем при включении. PostgresClass `default` содержит базовые настройки, чтобы пользователи могли сразу после включения Managed PostgreSQL в Deckhouse Platform создавать базы данных. Для production-окружений рекомендуется создавать отдельные PostgresClass с явными настройками и ограничениями.
+1. Создайте [PostgresClass](/modules/managed-postgres/cr.html#postgresclass-v1alpha1-spec) с необходимыми настройками, которые будут использоваться пользователями при создании объектов Postgres. Также можно использовать PostgresClass `default`, создаваемый модулем при включении. PostgresClass `default` содержит базовые настройки, чтобы пользователи могли сразу после включения Managed PostgreSQL в Deckhouse Platform создавать базы данных. Для production-окружений рекомендуется создавать отдельные PostgresClass с явными настройками и ограничениями.
 
 После включения модуля пользователи смогут сами создавать базы данных PostgreSQL. Пользовательские операции с сервисом описаны [в разделе «Использование» →
-«Managed-сервисы» → «Managed PostgreSQL»](../../../user/managed-services/postgres.html).
+«Managed-сервисы» → «Managed PostgreSQL»](../../../../user/managed-services/postgres/).
 
 ## Зависимости для отдельных функций
 
@@ -28,7 +28,7 @@ lang: ru
 |----------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | Резервное копирование (управляется [PostgresSnapshot](/modules/managed-postgres/cr.html#postgressnapshot)) | Включённый модуль [snapshot-controller](/modules/snapshot-controller/) и StorageClass с поддержкой снимков                                                                                                              |
 | TLS через `cert-manager`                                 | Включённый модуль [cert-manager](/modules/cert-manager/) и настроенный ClusterIssuer или Issuer                                                                                            |  |
-| Размещение на выделенных узлах                           | Лейблы на узлах (например, `node.deckhouse.io/group=pg`) и taints при необходимости. Подробнее — [в документации](../../../admin/configuration/platform-scaling/node/node-management.html) |
+| Размещение на выделенных узлах                           | Лейблы на узлах (например, `node.deckhouse.io/group=pg`) и taints при необходимости. Подробнее — [в документации](../../platform-scaling/node/node-management.html) |
 
 ## Пример создания PostgresClass
 

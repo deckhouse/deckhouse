@@ -191,7 +191,7 @@ d8 k label nodenetworkinterface virtlab-ap-2-nic-1c61b4a6800c nic-group=extra
 {% endalert %}
 
 {% alert level="warning" %}
-Перед созданием дополнительной сети [разметьте интерфейсы](#разметка-интерфейсов-под-организацию-дополнительных-программно-определяемых-сетей), которые будут использоваться для её подключения.
+Перед созданием дополнительной сети [разметьте интерфейсы](#разметка-интерфейсов-для-организации-дополнительных-программно-определяемых-сетей), которые будут использоваться для её подключения.
 {% endalert %}
 
 ### Создание общедоступной (кластерной) сети
@@ -283,7 +283,7 @@ spec:
 ### Создание сети проекта (пользовательской сети)
 
 Чтобы пользователи имели возможность создавать собственные выделенные сети, основанные на тегированном трафике, необходимо предварительно описать доступный им диапазон тегов и определить сетевые интерфейсы, на которых они могут быть настроены.
-Для этого используется кастомный административный ресурс [NetworkClass](/modules/sdn/cr.html#clusternetworkclass).
+Для этого используется кастомный административный ресурс [NetworkClass](/modules/sdn/cr.html#networkclass).
 
 Пример:
 
@@ -420,7 +420,7 @@ right-worker-b23d3a26-5fb4b-h2bkv-vlan-900-60f3dc    Deckhouse   right-worker-b2
            - 203.0.113.10-203.0.113.200
    ```
 
-   > Параметр [`spec.pools[].ranges`](/modules/sdn/cr.html#clusteripaddresspool-v1alpha1-spec-pools-ranges) опционален. Если он не указан, доступным считается весь CIDR из [`spec.pools[].network`](/modules/sdn/cr.html#clusteripaddresspool-v1alpha1-spec-pools-network) (за исключением network/broadcast адресов, см. поведение `/31` и `/32`).
+   > Параметр [`spec.pools[].ranges`](/modules/sdn/cr.html#clusteripaddresspool-v1alpha1-spec-pools-ranges) опционален. Если он не указан, доступным считается весь CIDR из [`spec.pools[].network`](/modules/sdn/cr.html#clusteripaddresspool-v1alpha1-spec-pools-network) (за исключением адресов сети и широковещания с учётом особенностей префиксов `/31` и `/32`).
 
 1. Включите IPAM в сети. Для этого в параметре [`spec.ipam.ipAddressPoolRef`](/modules/sdn/cr.html#clusternetwork-v1alpha1-spec-ipam-ipaddresspoolref) ресурса ClusterNetwork укажите параметры созданного на предыдущем шаге ClusterIPAddressPool.
 

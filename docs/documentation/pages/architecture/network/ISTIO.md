@@ -107,7 +107,7 @@ The module consists of the following components:
 
 1. **Istio-config-analyzer-&lt;VERSION&gt;** (Deployment): component that performs periodic [service mesh](../../glossary.html#service-mesh) configuration analysis (`istioctl analyze`) and exports the analysis results as Prometheus metrics.
 
-   The component is created by the Deckhouse controller of the [`deckhouse`](/modules/deckhouse/) module for each Istio revision if the [`.settings.configAnalysis.enabled`](/modules/istio/configuration.html#parameters-configanalysis-enabled) module parameter is set to `true` (enabled by default).
+   The component is created by the Deckhouse Platform controller of the [`deckhouse`](/modules/deckhouse/) module for each Istio revision if the [`.settings.configAnalysis.enabled`](/modules/istio/configuration.html#parameters-configanalysis-enabled) module parameter is set to `true` (enabled by default).
 
    It consists of the following containers:
 

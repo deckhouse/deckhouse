@@ -10,7 +10,7 @@ The module provides:
 
 * **Automatic Deployment**: Creates an HMS instance using a simple YAML configuration.
 * **Standalone**: Supports deployment of a standalone instance.
-* **Configuration Management**: Separate [HiveMetastoreClass](/modules/managed-hive-metastore/cr.html#hive-metastoreclass) resource for templating service creation and flexible validation of user parameters.
+* **Configuration Management**: Separate [HiveMetastoreClass](/modules/managed-hive-metastore/cr.html#hivemetastoreclass-v1alpha1-spec) resource for templating service creation and flexible validation of user parameters.
 * **Status**: Displays the current status of the deployed HMS instance.
 
 For more details about module settings and usage examples, refer to the [module documentation](/modules/managed-hive-metastore/).
@@ -35,11 +35,11 @@ The module consists of the following components:
 
 1. **Managed-hive-metastore-operator** (Deployment): Kubernetes operator consisting of a single container **manager** that performs the following operations:
 
-   * Reconciles [HiveMetastore](/modules/managed-hive-metastore/cr.html#hive-metastore) custom resources in all [user namespaces](../../glossary.html#user-namespace). The HiveMetastore and HiveMetastoreClass custom resources define the settings of the HMS instance.
+   * Reconciles [HiveMetastore](/modules/managed-hive-metastore/cr.html#hivemetastore-v1alpha1-spec) custom resources in all [user namespaces](../../glossary.html#user-namespace). The HiveMetastore and HiveMetastoreClass custom resources define the settings of the HMS instance.
 
    * Creates and manages the [Certificate](https://cert-manager.io/docs/usage/certificate/) custom resource and Deployment, Service, and Secret resources related to the HMS instance.
 
-   * Validates and mutates [HiveMetastore](/modules/managed-hive-metastore/cr.html#hive-metastore) custom resources using the [Validating/Mutating Admission Controllers](https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/) mechanism.
+   * Validates and mutates [HiveMetastore](/modules/managed-hive-metastore/cr.html#hivemetastore-v1alpha1-spec) custom resources using the [Validating/Mutating Admission Controllers](https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/) mechanism.
 
 1. **D8ms-hms-\<INSTANCE_NAME>** (Deployment): A component that starts and runs the HMS instance.
 

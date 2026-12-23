@@ -5,11 +5,11 @@ permalink: en/user/network/ingress/alb/
 extractedLinksMax: 0
 relatedLinks:
   - title: "Publishing applications using the Kubernetes Gateway API"
-    url: alb/gateway-api.html
+    url: gateway-api.html
   - title: "Publishing applications using the Ingress NGINX Controller"
-    url: alb/nginx.html
+    url: nginx.html
   - title: "Publishing applications using Istio"
-    url: alb/istio.html
+    url: istio.html
   - title: "Incoming traffic balancing"
     url: ../../../../admin/configuration/network/ingress/
   - title: "alb module documentation"
@@ -22,9 +22,9 @@ relatedLinks:
 
 Application deployment and application-level traffic balancing in Deckhouse Platform can be performed using the following tools:
 
-- [Ingress NGINX Controller](alb/nginx.html) (`ingress-nginx` module).
-- [Kubernetes Gateway API](alb/gateway-api.html) (`alb` module).
-- [Istio](alb/istio.html) (`istio` module).
+- [Ingress NGINX Controller](nginx.html) (`ingress-nginx` module).
+- [Kubernetes Gateway API](gateway-api.html) (`alb` module).
+- [Istio](istio.html) (`istio` module).
 
 ## Comparison of ALB options
 
@@ -51,7 +51,7 @@ Use this option for:
 - HTTP/HTTPS, gRPC, TCP, UDP, and TLS termination or passthrough.
 - Per-route WAF or an Istio sidecar on the gateway proxy.
 - GeoIP and OpenTelemetry on the gateway (configured by an administrator — ["Using GeoIP and GeoLite2"](/products/kubernetes-platform/documentation/v1/admin/configuration/network/ingress/alb/alb-gateway-api.html#geoip) and ["Configuring OpenTelemetry tracing"](/products/kubernetes-platform/documentation/v1/admin/configuration/network/ingress/alb/alb-gateway-api.html#tracing)).
-- Route parameters not included in the specification, via [HTTPRoute annotations](alb/gateway-api.html#supported-httproute-annotations).
+- Route parameters not included in the specification, via [HTTPRoute annotations](gateway-api.html#supported-httproute-annotations).
 
 For a comparison with `ingress-nginx` and terminology notes, read ["Comparison of the ingress-nginx and alb modules"](/products/kubernetes-platform/documentation/v1/admin/configuration/network/ingress/#comparison-of-the-ingress-nginx-and-alb-modules).
 
@@ -60,7 +60,7 @@ For a comparison with `ingress-nginx` and terminology notes, read ["Comparison o
 An ALB based on the [`istio`](/modules/istio/) module supports traffic management in a [service mesh](../../../../glossary.html#service-mesh).
 Use an Istio-based ALB for:
 
-- Routing for [canary deployment](../canary-deployment.html) and similar scenarios.
+- Routing for [canary deployment](../../canary-deployment.html) and similar scenarios.
 - Traffic distribution between application versions and microservices.
 - Mutual TLS (mTLS) for encrypting traffic between Pods.
 - Request tracing.
@@ -100,6 +100,6 @@ Ask the cluster administrator for the IngressClass, Gateway name and namespace, 
 ## Next steps
 
 Once the administrator has configured the infrastructure, you can publish the application:
-- using the [Kubernetes Gateway API](alb/gateway-api.html#publishing-with-listenerset-and-httproute) (`alb` module);
-- using the [Ingress NGINX Controller](alb/nginx.html) (the `ingress-nginx` module);
-- using [Istio](alb/istio.html) (the `istio` module).
+- using the [Kubernetes Gateway API](gateway-api.html#publishing-with-listenerset-and-httproute) (`alb` module);
+- using the [Ingress NGINX Controller](nginx.html) (the `ingress-nginx` module);
+- using [Istio](istio.html) (the `istio` module).

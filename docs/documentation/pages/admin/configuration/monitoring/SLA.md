@@ -85,7 +85,7 @@ spec:
 
 ## Authentication
 
-By default, the [`user-authn`](/modules/user-authn/) module is used for authentication. You can also configure authentication via [`externalAuthentication`](/modules/upmeter/configuration.html#parameters-auth-externalauthentication).
+By default, the [`user-authn`](/modules/user-authn/) module is used for authentication. You can also configure authentication via [`externalAuthentication`](/modules/upmeter/configuration.html#parameters-auth-webui-externalauthentication).
 If these options are disabled, the module will enable basic authentication with a generated password.
 
 You can view the generated password using the following command:

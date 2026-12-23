@@ -88,7 +88,7 @@ $item-width-lg: (variables.$container-width-lg - $item-gap*3)*0.25;
                     position: absolute;
                     left: -25px;
                     top: 3px;
-                    background: url('../images/icons/check.svg');
+                    background: url('/images/icons/check.svg');
                     background-size: contain;
                     background-repeat: no-repeat;
                 }

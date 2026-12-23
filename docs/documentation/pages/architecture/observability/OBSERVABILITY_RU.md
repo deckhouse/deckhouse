@@ -67,7 +67,7 @@ description: Архитектура модуля observability в Deckhouse Plat
 
    Состоит из единственного контейнера **enforcer**.
 
-1. **Opagent** (DaemonSet) — агент, предназначенный для сбора метрик с операционной системы и прикладного программного обеспечения, установленного на серверы. Разработан компанией «Флант» для [Deckhouse Optics](/products/observability-platform/) на основе [Okagent (агента Okmeter)](https://okmeter.ru/docs/features/), входящего в состав системы мониторинга [Okmeter](https://okmeter.ru/docs/overview/).
+1. **Opagent** (DaemonSet) — агент, предназначенный для сбора метрик с операционной системы и прикладного программного обеспечения, установленного на серверы. Разработан компанией «Флант» для [Deckhouse Optics](/products/observability-platform/) на основе [Okagent (агента Okmeter)](https://okmeter.ru/misc/docs), входящего в состав системы мониторинга [Okmeter](https://okmeter.ru/).
 
    В модуле [`observability`](/modules/observability/) opAgent подключается к [managed-сервисам](../../glossary.html#managed-service), таким как [`managed-postgres`](/modules/managed-postgres/), [`managed-memcached`](/modules/managed-memcached/), [`managed-kafka`](/modules/managed-kafka/) и другим (список поддерживаемых сервисов постоянно расширяется), собирает с них метрики, после чего отправляет их в компонент prometheus-main модуля [`prometheus`](/modules/prometheus/). Если включен модуль [`observability-platform`](/modules/observability-platform/), opAgent собирает метрики с узлов кластера и отправляет их в [Deckhouse Optics](/products/observability-platform/).
 

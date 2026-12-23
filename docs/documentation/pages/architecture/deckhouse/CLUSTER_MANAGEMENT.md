@@ -14,7 +14,7 @@ A Deckhouse Platform cluster with the `commander-agent` module installed is a *m
 
 The [`commander`](/modules/commander/) module implements a web application that allows you to create standardized Deckhouse Platform clusters and manage their configurations and lifecycle.
 
-To install the [`commander`](/modules/commander/) module, you need a PostgreSQL instance. It can be deployed inside or outside the cluster by using the [`managed-postgresql`](/modules/managed-postgresql/) module.
+To install the [`commander`](/modules/commander/) module, you need a PostgreSQL instance. It can be deployed inside or outside the cluster by using the [`managed-postgres`](/modules/managed-postgres/) module.
 
 {% alert level="warning" %}
 For `commander` in production environments, using a dedicated PostgreSQL instance is recommended.

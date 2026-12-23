@@ -341,7 +341,7 @@ You can use the `conversion.TestConvert` function to write conversion tests. It 
 - Path to the source configuration file (i.e., the version before the conversion);
 - Path to the resulting configuration file (i.e., the version after the conversion).
 
-An [example](https://github.com/deckhouse/deckhouse/blob/main/modules/300-prometheus/openapi/conversions/conversions_test.go) of a conversion test.
+An [example](https://github.com/deckhouse/deckhouse/blob/main/modules/500-openvpn/openapi/conversions/conversions_test.go) of a conversion test.
 
 ### config-values.yaml
 
@@ -587,7 +587,7 @@ Other `module.yaml` parameters:
 | `name` | String, mandatory parameter | Name of the module in Kebab Case. For example, `echo-server` |
 | `exclusiveGroup` | String | If several modules share the same value of this parameter, only one of them can be active in the system at any given time. This prevents conflicts between modules performing similar or incompatible functions |
 | `requirements` | Object | [Module dependencies](../dependencies/) — a set of conditions that must be met for Deckhouse Platform to run the module |
-| `requirements.deckhouse` | String | Dependency on the [Deckhouse Platform version](../dependencies/#deckhouse-kubernetes-platform-version-dependency) that the module is compatible with |
+| `requirements.deckhouse` | String | Dependency on the [Deckhouse Platform version](../dependencies/#deckhouse-platform-version-dependency) that the module is compatible with |
 | `requirements.kubernetes` | String | Dependency on the [Kubernetes version](../dependencies/#kubernetes-version-dependency) that the module is compatible with |
 | `requirements.modules` | Object | Dependency on the [version of other modules](../dependencies/#dependency-on-the-version-of-other-modules) |
 | `stage` | String | [Module lifecycle stage](../versioning/#definition-of-module-stability). Possible values: `Experimental`, `Preview`, `General Availability`, `Deprecated`. If `stage` is set to `Experimental`, the module cannot be enabled by default. To allow the use of such modules, set the [corresponding parameter](/modules/deckhouse/configuration.html#parameters-allowexperimentalmodules) to `true` |
