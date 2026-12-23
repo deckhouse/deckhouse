@@ -1,0 +1,18 @@
+# Generated from candi/version_map.yml. DO NOT EDIT.
+k8s:
+  "1.33":
+    status: end-of-life
+    patch: 13
+  "1.34":
+    status: available
+    patch: 13
+  "1.35":
+    default: true
+    status: available
+    patch: 12
+  "1.36":
+    status: available
+    patch: 8
+  "1.37":
+    status: preview
+    patch: 4

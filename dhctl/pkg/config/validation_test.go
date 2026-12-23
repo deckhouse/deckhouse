@@ -21,6 +21,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/deckhouse/deckhouse/go_lib/k8sversions"
+
 	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
 	dhctltests "github.com/deckhouse/deckhouse/dhctl/pkg/tests"
 )
@@ -191,7 +193,7 @@ func TestValidateClusterConfiguration(t *testing.T) {
 		expected    ClusterConfig
 		errContains string
 	}{
-		"ok, Static": {
+		"ok, Static with the default Kubernetes version pinned": {
 			config: `
 # https://deckhouse.ru/products/kubernetes-platform/documentation/v1/installing/configuration.html#clusterconfiguration
 apiVersion: deckhouse.io/v1
@@ -199,7 +201,7 @@ kind: ClusterConfiguration
 clusterType: Static
 podSubnetCIDR: 10.111.0.0/16
 serviceSubnetCIDR: 10.222.0.0/16
-kubernetesVersion: "Automatic"
+kubernetesVersion: "` + k8sversions.Default().MajorMinor + `"
 clusterDomain: "cluster.local"
 `,
 			expected: ClusterConfig{

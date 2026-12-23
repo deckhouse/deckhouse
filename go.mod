@@ -59,6 +59,7 @@ require (
 	github.com/deckhouse/deckhouse/go_lib/configtools/conversion v0.0.0-00010101000000-000000000000
 	github.com/deckhouse/deckhouse/go_lib/controlplane v0.0.0-00010101000000-000000000000
 	github.com/deckhouse/deckhouse/go_lib/dependency/vsphere v0.0.0-00010101000000-000000000000
+	github.com/deckhouse/deckhouse/go_lib/k8sversions v0.0.0-00010101000000-000000000000
 	github.com/deckhouse/deckhouse/go_lib/machinetemplate v0.0.0-00010101000000-000000000000
 	github.com/deckhouse/deckhouse/go_lib/machinetemplate/providertest v0.0.0-00010101000000-000000000000
 	github.com/deckhouse/deckhouse/go_lib/registry v0.0.0-00010101000000-000000000000
@@ -362,6 +363,8 @@ replace github.com/deckhouse/deckhouse/go_lib/dhctl-provider-protocol => ./go_li
 replace github.com/deckhouse/deckhouse/go_lib/cloud-data => ./go_lib/cloud-data
 
 replace github.com/deckhouse/deckhouse/go_lib/cloud-provider => ./go_lib/cloud-provider
+
+replace github.com/deckhouse/deckhouse/go_lib/k8sversions => ./go_lib/k8sversions
 
 replace github.com/deckhouse/deckhouse/go_lib/machinetemplate => ./go_lib/machinetemplate
 

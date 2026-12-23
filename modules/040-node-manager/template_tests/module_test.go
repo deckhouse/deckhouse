@@ -27,6 +27,7 @@ import (
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
 
+	"github.com/deckhouse/deckhouse/go_lib/k8sversions"
 	. "github.com/deckhouse/deckhouse/testing/helm"
 	"github.com/deckhouse/deckhouse/testing/library/object_store"
 )
@@ -36,7 +37,7 @@ func Test(t *testing.T) {
 	RunSpecs(t, "")
 }
 
-const globalValues = `
+var globalValues = `
 enabledModules: ["vertical-pod-autoscaler"]
 modules:
   placement: {}
@@ -44,7 +45,7 @@ discovery:
   d8SpecificNodeCountByRole:
     master: 3
   clusterUUID: f49dd1c3-a63a-4565-a06c-625e35587eab
-  kubernetesVersion: 1.33.8
+  kubernetesVersion: ` + k8sversions.Default().Full + `
 clusterConfiguration:
   apiVersion: deckhouse.io/v1
   cloud:
@@ -54,7 +55,7 @@ clusterConfiguration:
   clusterType: Cloud
   defaultCRI: Containerd
   kind: ClusterConfiguration
-  kubernetesVersion: "1.33"
+  kubernetesVersion: "` + k8sversions.Default().MajorMinor + `"
   podSubnetCIDR: 10.111.0.0/16
   podSubnetNodeCIDRPrefix: "24"
   serviceSubnetCIDR: 10.222.0.0/16

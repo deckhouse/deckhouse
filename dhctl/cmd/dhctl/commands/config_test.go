@@ -15,12 +15,15 @@
 package commands
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/deckhouse/deckhouse/go_lib/k8sversions"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
@@ -60,7 +63,7 @@ const staticClusterConfig = `
 apiVersion: deckhouse.io/v1
 kind: ClusterConfiguration
 clusterType: Static
-kubernetesVersion: "1.33"
+kubernetesVersion: %q
 podSubnetCIDR: 10.222.0.0/16
 serviceSubnetCIDR: 10.111.0.0/16
 ---
@@ -78,7 +81,8 @@ func TestRenderBashibleBundleSeedsTheFirstMastersAgent(t *testing.T) {
 	globalOpts := tests.GlobalOptions(t)
 	candiDir := globalOpts.CandiDir
 	t.Chdir(filepath.Dir(candiDir))
-	metaConfig, err := config.ParseConfigFromData(t.Context(), staticClusterConfig, config.DummyValidatorProvider(), globalOpts)
+	clusterConfig := fmt.Sprintf(staticClusterConfig, k8sversions.Default().MajorMinor)
+	metaConfig, err := config.ParseConfigFromData(t.Context(), clusterConfig, config.DummyValidatorProvider(), globalOpts)
 	require.NoError(t, err)
 	require.NoError(t, metaConfig.LoadVersionMap(filepath.Join(candiDir, "version_map.yml")))
 	mingetPath := filepath.Join(t.TempDir(), "minget")

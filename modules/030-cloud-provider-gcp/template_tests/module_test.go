@@ -35,6 +35,7 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/tidwall/gjson"
 
+	"github.com/deckhouse/deckhouse/go_lib/k8sversions"
 	. "github.com/deckhouse/deckhouse/testing/helm"
 	"github.com/deckhouse/deckhouse/testing/library/object_store"
 )
@@ -55,7 +56,7 @@ const registrationLabelKey = "cloud-provider\\.deckhouse\\.io/registration"
 const ephemeralNodesTemplatesLabelKey = "cloud-provider\\.deckhouse\\.io/ephemeral-nodes-templates"
 const bashibleLabelKey = "cloud-provider\\.deckhouse\\.io/bashible"
 
-const globalValues = `
+var globalValues = `
   clusterIsBootstrapped: true
   clusterConfiguration:
     apiVersion: deckhouse.io/v1
@@ -66,7 +67,7 @@ const globalValues = `
     clusterType: "Cloud"
     defaultCRI: Containerd
     kind: ClusterConfiguration
-    kubernetesVersion: "1.33"
+    kubernetesVersion: "` + k8sversions.Default().MajorMinor + `"
     podSubnetCIDR: 10.111.0.0/16
     podSubnetNodeCIDRPrefix: "24"
     serviceSubnetCIDR: 10.222.0.0/16
@@ -78,7 +79,7 @@ const globalValues = `
       worker: 1
       master: 3
     podSubnet: 10.0.1.0/16
-    kubernetesVersion: 1.33.0
+    kubernetesVersion: ` + k8sversions.Default().Full + `
 `
 
 const moduleValues = `

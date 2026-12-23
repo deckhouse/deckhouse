@@ -57,6 +57,13 @@ func init() {
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
 }
 
+// These minors belong to testdata/cases and testdata/golden, not the release window.
+func setFixtureVersionMap(t *testing.T) {
+	t.Helper()
+	t.Setenv("ALLOWED_KUBERNETES_VERSIONS", "1.33,1.34,1.35,1.36,1.37")
+	t.Setenv("AUTOMATIC_KUBERNETES_VERSION", "1.35")
+}
+
 func TestControllerTestSuite(t *testing.T) {
 	suite.Run(t, new(ControllerTestSuite))
 }
@@ -97,8 +104,7 @@ func (suite *ControllerTestSuite) TestConfigMapIsValid() {
 	suite.T().Cleanup(func() { featuregates.ByVersion = originalByVersion })
 
 	synctest.Test(suite.T(), func(*testing.T) {
-		suite.T().Setenv("ALLOWED_KUBERNETES_VERSIONS", "1.33,1.34,1.35,1.36,1.37")
-		suite.T().Setenv("AUTOMATIC_KUBERNETES_VERSION", "1.35")
+		setFixtureVersionMap(suite.T())
 
 		// The ConfigMap in this fixture is the dhctl seed: data.spec and the identifying labels only,
 		// which is what makes this pass the "init" trigger.
@@ -282,8 +288,7 @@ func readClusterConfigMap(t *testing.T, ctx context.Context, c client.Client) *c
 // A guessed value would be indistinguishable from a declared one to every reader.
 func TestReconcileWritesNothingOnBrokenEnvironment(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		t.Setenv("ALLOWED_KUBERNETES_VERSIONS", "1.33,1.34,1.35,1.36,1.37")
-		t.Setenv("AUTOMATIC_KUBERNETES_VERSION", "1.35")
+		setFixtureVersionMap(t)
 		t.Setenv("DESIRED_KUBERNETES_VERSION", "")
 		t.Setenv("KUBERNETES_UPDATE_MODE", "Automatic")
 		t.Setenv("MAX_USED_KUBERNETES_VERSION", "1.36")
@@ -304,8 +309,7 @@ func TestReconcileWritesNothingOnBrokenEnvironment(t *testing.T) {
 // The controller writes data.spec and watches it, so its own write produces one more event.
 func TestReconcileSelfTriggerConverges(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		t.Setenv("ALLOWED_KUBERNETES_VERSIONS", "1.33,1.34,1.35,1.36,1.37")
-		t.Setenv("AUTOMATIC_KUBERNETES_VERSION", "1.35")
+		setFixtureVersionMap(t)
 		t.Setenv("DESIRED_KUBERNETES_VERSION", "1.36")
 		t.Setenv("KUBERNETES_UPDATE_MODE", "Automatic")
 		t.Setenv("MAX_USED_KUBERNETES_VERSION", "1.36")
@@ -330,8 +334,7 @@ func TestReconcileSelfTriggerConverges(t *testing.T) {
 // The max-k8s-version label only moves once the cluster reaches UpToDate.
 func TestAvailableVersionsFollowTheComputedMaxUsed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		t.Setenv("ALLOWED_KUBERNETES_VERSIONS", "1.33,1.34,1.35,1.36,1.37")
-		t.Setenv("AUTOMATIC_KUBERNETES_VERSION", "1.35")
+		setFixtureVersionMap(t)
 		t.Setenv("DESIRED_KUBERNETES_VERSION", "1.36")
 		t.Setenv("KUBERNETES_UPDATE_MODE", "Automatic")
 		t.Setenv("MAX_USED_KUBERNETES_VERSION", "1.36")

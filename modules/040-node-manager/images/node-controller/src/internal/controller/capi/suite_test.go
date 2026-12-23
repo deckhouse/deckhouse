@@ -162,7 +162,7 @@ var _ = BeforeSuite(func() {
 	// The derived-status service and the pod-subnet reader resolve this secret by its
 	// production name, so the fixture name must match exactly.
 	clusterCfg.Data = map[string][]byte{
-		"cluster-configuration.yaml": []byte("kubernetesVersion: \"1.31\"\ndefaultCRI: Containerd\npodSubnetCIDR: 10.111.0.0/16\nserviceSubnetCIDR: 10.222.0.0/16\nclusterDomain: cluster.local\n"),
+		"cluster-configuration.yaml": []byte("kubernetesVersion: \"" + testenv.TestKubernetesVersion + "\"\ndefaultCRI: Containerd\npodSubnetCIDR: 10.111.0.0/16\nserviceSubnetCIDR: 10.222.0.0/16\nclusterDomain: cluster.local\n"),
 	}
 	Expect(client.IgnoreAlreadyExists(k8sClient.Create(suiteCtx, clusterCfg))).To(Succeed())
 
@@ -200,7 +200,7 @@ template: |
 	clusterKubernetesCM.Namespace = "kube-system"
 	clusterKubernetesCM.Name = "d8-cluster-kubernetes"
 	clusterKubernetesCM.Data = map[string]string{
-		"spec": "desiredVersion: \"1.33\"\nupdateMode: Manual\n",
+		"spec": "desiredVersion: \"" + testenv.TestKubernetesVersion + "\"\nupdateMode: Manual\n",
 	}
 	Expect(client.IgnoreAlreadyExists(k8sClient.Create(suiteCtx, clusterKubernetesCM))).To(Succeed())
 

@@ -19,7 +19,7 @@ import (
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
 
-	"github.com/deckhouse/deckhouse/modules/040-control-plane-manager/hooks"
+	"github.com/deckhouse/deckhouse/go_lib/k8sversions"
 	. "github.com/deckhouse/deckhouse/testing/hooks"
 )
 
@@ -40,14 +40,18 @@ var _ = Describe("Global hooks :: discovery/clusterConfiguration ::", func() {
 		initConfigValuesString = `{}`
 	)
 
+	defaultMinor := k8sversions.Default().MajorMinor
+	pinnedMinor := k8sversions.Oldest().MajorMinor
+	if pinnedMinor == defaultMinor {
+		pinnedMinor = k8sversions.Newest().MajorMinor
+	}
 	var (
-		stateA = clusterConfigurationSecret(ccStateAClusterConfiguration)
-		stateB = clusterConfigurationSecret(ccStateBClusterConfiguration)
+		stateA = clusterConfigurationSecret(ccStateAClusterConfiguration(pinnedMinor))
+		stateB = clusterConfigurationSecret(ccStateBClusterConfiguration(pinnedMinor))
 		stateC = clusterConfigurationSecret(ccStateCClusterConfiguration)
 	)
 
-	// Set default value for test purposes. Normally this var set to specific kube version on the build stage.
-	hooks.DefaultKubernetesVersion = "1.35"
+	withDefaultKubernetesVersion(defaultMinor)
 
 	f := HookExecutionConfigInit(initValuesString, initConfigValuesString)
 	f.RegisterCRD("deckhouse.io", "v1alpha1", "ModuleConfig", false)
@@ -60,13 +64,14 @@ var _ = Describe("Global hooks :: discovery/clusterConfiguration ::", func() {
 
 		It("Should correctly fill the Values store from it", func() {
 			Expect(f).To(ExecuteSuccessfully())
+			Expect(pinnedMinor).NotTo(Equal(defaultMinor), "the pin must be distinguishable from Automatic")
 			Expect(f.ValuesGet("global.clusterConfiguration.clusterType").String()).To(Equal("Static"))
 			Expect(f.ValuesGet("global.clusterConfiguration.cloud.provider").String()).To(Equal("OpenStack"))
 			Expect(f.ValuesGet("global.clusterConfiguration.cloud.prefix").String()).To(Equal("kube"))
 			Expect(f.ValuesGet("global.clusterConfiguration.podSubnetCIDR").String()).To(Equal("10.111.0.0/16"))
 			Expect(f.ValuesGet("global.clusterConfiguration.podSubnetNodeCIDRPrefix").String()).To(Equal("24"))
 			Expect(f.ValuesGet("global.clusterConfiguration.serviceSubnetCIDR").String()).To(Equal("10.222.0.0/16"))
-			Expect(f.ValuesGet("global.clusterConfiguration.kubernetesVersion").String()).To(Equal("1.33"))
+			Expect(f.ValuesGet("global.clusterConfiguration.kubernetesVersion").String()).To(Equal(pinnedMinor))
 
 			Expect(f.ValuesGet("global.discovery.podSubnet").String()).To(Equal("10.111.0.0/16"))
 			Expect(f.ValuesGet("global.discovery.serviceSubnet").String()).To(Equal("10.222.0.0/16"))
@@ -89,7 +94,7 @@ var _ = Describe("Global hooks :: discovery/clusterConfiguration ::", func() {
 				Expect(f.ValuesGet("global.clusterConfiguration.podSubnetCIDR").String()).To(Equal("10.122.0.0/16"))
 				Expect(f.ValuesGet("global.clusterConfiguration.podSubnetNodeCIDRPrefix").String()).To(Equal("26"))
 				Expect(f.ValuesGet("global.clusterConfiguration.serviceSubnetCIDR").String()).To(Equal("10.213.0.0/16"))
-				Expect(f.ValuesGet("global.clusterConfiguration.kubernetesVersion").String()).To(Equal("1.33"))
+				Expect(f.ValuesGet("global.clusterConfiguration.kubernetesVersion").String()).To(Equal(pinnedMinor))
 
 				Expect(f.ValuesGet("global.discovery.podSubnet").String()).To(Equal("10.122.0.0/16"))
 				Expect(f.ValuesGet("global.discovery.serviceSubnet").String()).To(Equal("10.213.0.0/16"))
@@ -234,7 +239,7 @@ var _ = Describe("Global hooks :: discovery/clusterConfiguration ::", func() {
 			Expect(f.ValuesGet("global.clusterConfiguration.podSubnetCIDR").String()).To(Equal("10.122.0.0/16"))
 			Expect(f.ValuesGet("global.clusterConfiguration.podSubnetNodeCIDRPrefix").String()).To(Equal("26"))
 			Expect(f.ValuesGet("global.clusterConfiguration.serviceSubnetCIDR").String()).To(Equal("10.213.0.0/16"))
-			Expect(f.ValuesGet("global.clusterConfiguration.kubernetesVersion").String()).To(Equal(hooks.DefaultKubernetesVersion))
+			Expect(f.ValuesGet("global.clusterConfiguration.kubernetesVersion").String()).To(Equal(defaultMinor))
 
 			Expect(f.ValuesGet("global.discovery.podSubnet").String()).To(Equal("10.122.0.0/16"))
 			Expect(f.ValuesGet("global.discovery.serviceSubnet").String()).To(Equal("10.213.0.0/16"))

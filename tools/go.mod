@@ -302,6 +302,7 @@ replace (
 	github.com/deckhouse/deckhouse/go_lib/dependency/k8s/drain => ../go_lib/dependency/k8s/drain
 	github.com/deckhouse/deckhouse/go_lib/dependency/vsphere => ../go_lib/dependency/vsphere
 	github.com/deckhouse/deckhouse/go_lib/dhctl-provider-protocol => ../go_lib/dhctl-provider-protocol
+	github.com/deckhouse/deckhouse/go_lib/k8sversions => ../go_lib/k8sversions
 	github.com/deckhouse/deckhouse/go_lib/registry => ../go_lib/registry
 )
 

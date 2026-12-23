@@ -366,7 +366,7 @@ var _ = Describe("Bootstrap secrets controller", func() {
 			},
 			Spec: corev1.PodSpec{Containers: []corev1.Container{{
 				Name:  "kube-apiserver",
-				Image: "registry.k8s.io/kube-apiserver:v1.31.0",
+				Image: "registry.k8s.io/kube-apiserver:v" + testenv.TestKubernetesFullVersion,
 			}}},
 		}
 		Expect(k8sClient.Create(suiteCtx, pod)).To(Succeed())

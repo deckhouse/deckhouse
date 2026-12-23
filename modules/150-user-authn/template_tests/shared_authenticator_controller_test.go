@@ -91,7 +91,6 @@ var _ = Describe("Module :: user-authn :: helm template :: DexAuthenticator reco
 	const namespace = "d8-user-authn"
 
 	setValues := func() {
-		hec.ValuesSet("global.discovery.kubernetesVersion", "1.33.1")
 		hec.ValuesSet("global.discovery.clusterDomain", "cluster.local")
 		hec.ValuesSet("global.modules.publicDomainTemplate", "%s.example.com")
 		hec.ValuesSet("global.modules.https.mode", "CertManager")

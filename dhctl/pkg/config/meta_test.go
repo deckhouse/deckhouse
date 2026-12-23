@@ -228,7 +228,7 @@ cloud:
   prefix: cluster
 podSubnetCIDR: 10.111.0.0/16
 serviceSubnetCIDR: 10.222.0.0/16
-kubernetesVersion: "1.33"
+kubernetesVersion: "Automatic"
 clusterDomain: "cluster.local"
 {{- if .proxy }}
 proxy:
@@ -570,7 +570,7 @@ kind: ClusterConfiguration
 clusterType: Static
 podSubnetCIDR: 10.111.0.0/16
 serviceSubnetCIDR: 10.222.0.0/16
-kubernetesVersion: "1.33"
+kubernetesVersion: "Automatic"
 clusterDomain: "cluster.local"
 `
 		modes := map[string]string{
@@ -629,7 +629,7 @@ kind: ClusterConfiguration
 clusterType: Static
 podSubnetCIDR: 10.111.0.0/16
 serviceSubnetCIDR: 10.222.0.0/16
-kubernetesVersion: "1.33"
+kubernetesVersion: "Automatic"
 clusterDomain: "cluster.local"
 `
 		deckhouseMC := func(settings string) string {
@@ -861,6 +861,7 @@ func TestConfigForBashibleBundleTemplateDefaultClusterMasterEndpoints(t *testing
 	require.Equal(t, expectedMingetBytes, mingetBytes)
 }
 
+// Raw pins test source precedence, not membership in the current schema enum.
 func TestKubernetesVersionResolution(t *testing.T) {
 	mustRaw := func(v string) json.RawMessage {
 		b, err := json.Marshal(v)

@@ -99,7 +99,7 @@ var _ = BeforeSuite(func() {
 	clusterCfg.Namespace = kubeSystemNS
 	clusterCfg.Name = clusterConfigSecretName
 	clusterCfg.Data = map[string][]byte{
-		clusterConfigKey: []byte("kubernetesVersion: \"1.31\"\ndefaultCRI: Containerd\nclusterDomain: cluster.local\npodSubnetCIDR: 10.111.0.0/16\nserviceSubnetCIDR: 10.222.0.0/16\npodSubnetNodeCIDRPrefix: \"24\"\n"),
+		clusterConfigKey: []byte("kubernetesVersion: \"" + testenv.TestKubernetesVersion + "\"\ndefaultCRI: Containerd\nclusterDomain: cluster.local\npodSubnetCIDR: 10.111.0.0/16\nserviceSubnetCIDR: 10.222.0.0/16\npodSubnetNodeCIDRPrefix: \"24\"\n"),
 	}
 	Expect(client.IgnoreAlreadyExists(k8sClient.Create(suiteCtx, clusterCfg))).To(Succeed())
 
@@ -108,7 +108,7 @@ var _ = BeforeSuite(func() {
 	clusterKubernetes.Namespace = kubeSystemNS
 	clusterKubernetes.Name = "d8-cluster-kubernetes"
 	clusterKubernetes.Data = map[string]string{
-		"spec": "desiredVersion: \"1.33\"\nupdateMode: Manual\n",
+		"spec": "desiredVersion: \"" + testenv.TestKubernetesVersion + "\"\nupdateMode: Manual\n",
 	}
 	Expect(client.IgnoreAlreadyExists(k8sClient.Create(suiteCtx, clusterKubernetes))).To(Succeed())
 

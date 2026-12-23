@@ -21,6 +21,7 @@ import (
 	. "github.com/onsi/ginkgo/extensions/table"
 	. "github.com/onsi/gomega"
 
+	"github.com/deckhouse/deckhouse/go_lib/k8sversions"
 	. "github.com/deckhouse/deckhouse/testing/helm"
 )
 
@@ -30,7 +31,7 @@ var _ = Describe("Module :: user-authn :: helm template :: dex deployment", func
 	BeforeEach(func() {
 		f.ValuesSetFromYaml("global", `
 discovery:
-  kubernetesVersion: 1.33.1
+  kubernetesVersion: `+k8sversions.Default().Full+`
   d8SpecificNodeCountByRole:
     system: 2
   kubernetesCA: plainstring

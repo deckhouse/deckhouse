@@ -22,6 +22,7 @@ import (
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
 
+	"github.com/deckhouse/deckhouse/go_lib/k8sversions"
 	. "github.com/deckhouse/deckhouse/testing/helm"
 )
 
@@ -30,8 +31,7 @@ func Test(t *testing.T) {
 	RunSpecs(t, "")
 }
 
-const (
-	globalValues = `
+var globalValues = `
 deckhouseVersion: test
 enabledModules: ["vertical-pod-autoscaler", "prometheus", "operator-prometheus", "cert-manager"]
 clusterConfiguration:
@@ -39,7 +39,7 @@ clusterConfiguration:
   kind: ClusterConfiguration
   clusterDomain: cluster.local
   clusterType: Static
-  kubernetesVersion: "1.33"
+  kubernetesVersion: "` + k8sversions.Default().MajorMinor + `"
   podSubnetCIDR: 10.111.0.0/16
   podSubnetNodeCIDRPrefix: "24"
   serviceSubnetCIDR: 10.222.0.0/16
@@ -56,7 +56,6 @@ modules:
   publicDomainTemplate: "%s.example.com"
   placement: {}
 `
-)
 
 var _ = Describe("Module :: ciliumHubble :: helm template ::", func() {
 	f := SetupHelmConfig(`{ciliumHubble: {internal: {deployDexAuthenticator: true, ui: {ca: CACA, key: ZXC, cert: CERT}, relay: {serverCerts: {ca: CACA, key: ZXC, cert: CERT}, clientCerts: {ca: CACA, key: ZXC, cert: CERT}}}, auth: {}}}`)

@@ -32,6 +32,9 @@ git:
   - '**/*.go'
   - '**/*.mod'
   - '**/*.sum'
+# Only tests import k8sversions, but go mod download resolves its local replace.
+- add: /{{ $.ModulePath }}go_lib/k8sversions/go.mod
+  to: /go_lib/k8sversions/go.mod
 - add: /{{ $.ModulePath }}go_lib/machinetemplate
   to: /go_lib/machinetemplate
   includePaths:
@@ -68,6 +71,10 @@ import:
 - from: {{ .ModuleName }}/{{ $.ImageName }}-src-artifact
   add: /go_lib/dependency/k8s/drain
   to: /go_lib/dependency/k8s/drain
+  before: install
+- from: {{ .ModuleName }}/{{ $.ImageName }}-src-artifact
+  add: /go_lib/k8sversions/go.mod
+  to: /go_lib/k8sversions/go.mod
   before: install
 - from: {{ .ModuleName }}/{{ $.ImageName }}-src-artifact
   add: /go_lib/machinetemplate

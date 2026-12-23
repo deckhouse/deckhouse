@@ -39,18 +39,16 @@ import (
 func TestCheckClusterConfig(t *testing.T) {
 	tests.RequireProviderCandiDir(t, "yandex")
 	const (
-		k8sVersionOld    = "1.33"
-		k8sVersionNew    = "1.34"
 		staticClusterFmt = `
 apiVersion: deckhouse.io/v1
 kind: ClusterConfiguration
 clusterType: Static
-kubernetesVersion: "%s"
+kubernetesVersion: "Automatic"
 podSubnetCIDR: 10.222.0.0/16
 serviceSubnetCIDR: 10.111.0.0/16
 encryptionAlgorithm: RSA-2048
 defaultCRI: Containerd
-clusterDomain: cluster.local
+clusterDomain: "%s"
 podSubnetNodeCIDRPrefix: "24"
 `
 		staticClusterConfigFmt = `
@@ -67,7 +65,7 @@ clusterType: Cloud
 cloud:
   provider: Yandex
   prefix: "test"
-kubernetesVersion: "1.33"
+kubernetesVersion: "Automatic"
 podSubnetCIDR: 10.222.0.0/16
 serviceSubnetCIDR: 10.111.0.0/16
 encryptionAlgorithm: RSA-2048
@@ -100,9 +98,6 @@ provider:
 		clusterDomainNew = "new.local"
 	)
 
-	// need for prevent use same k8s version to avoid changing in drop k8s version support
-	require.NotEqual(t, k8sVersionOld, k8sVersionNew)
-
 	clusterUUIDOld, err := uuid.NewUUID()
 	require.NoError(t, err)
 	clusterUUIDNew, err := uuid.NewUUID()
@@ -117,8 +112,8 @@ provider:
 				clusterType:        config.StaticClusterType,
 			},
 
-			commanderClusterConfig: fmt.Sprintf(staticClusterFmt, k8sVersionOld),
-			inClusterClusterConfig: fmt.Sprintf(staticClusterFmt, k8sVersionOld),
+			commanderClusterConfig: fmt.Sprintf(staticClusterFmt, clusterDomainOld),
+			inClusterClusterConfig: fmt.Sprintf(staticClusterFmt, clusterDomainOld),
 
 			commanderStaticConfig: nil,
 			inClusterStaticConfig: nil,
@@ -138,8 +133,8 @@ provider:
 				clusterType:        config.StaticClusterType,
 			},
 
-			commanderClusterConfig: fmt.Sprintf(staticClusterFmt, k8sVersionOld),
-			inClusterClusterConfig: fmt.Sprintf(staticClusterFmt, k8sVersionOld),
+			commanderClusterConfig: fmt.Sprintf(staticClusterFmt, clusterDomainOld),
+			inClusterClusterConfig: fmt.Sprintf(staticClusterFmt, clusterDomainOld),
 
 			commanderStaticConfig: pointer.String(fmt.Sprintf(staticClusterConfigFmt, "")),
 			inClusterStaticConfig: pointer.String(fmt.Sprintf(staticClusterConfigFmt, "")),
@@ -159,8 +154,8 @@ provider:
 				clusterType:        config.StaticClusterType,
 			},
 
-			commanderClusterConfig: fmt.Sprintf(staticClusterFmt, k8sVersionOld),
-			inClusterClusterConfig: fmt.Sprintf(staticClusterFmt, k8sVersionOld),
+			commanderClusterConfig: fmt.Sprintf(staticClusterFmt, clusterDomainOld),
+			inClusterClusterConfig: fmt.Sprintf(staticClusterFmt, clusterDomainOld),
 
 			commanderStaticConfig: nil,
 			inClusterStaticConfig: nil,
@@ -180,8 +175,8 @@ provider:
 				clusterType:        config.StaticClusterType,
 			},
 
-			commanderClusterConfig: fmt.Sprintf(staticClusterFmt, k8sVersionOld),
-			inClusterClusterConfig: fmt.Sprintf(staticClusterFmt, k8sVersionNew),
+			commanderClusterConfig: fmt.Sprintf(staticClusterFmt, clusterDomainOld),
+			inClusterClusterConfig: fmt.Sprintf(staticClusterFmt, clusterDomainNew),
 
 			commanderStaticConfig: pointer.String(fmt.Sprintf(staticClusterConfigFmt, "")),
 			inClusterStaticConfig: pointer.String(fmt.Sprintf(staticClusterConfigFmt, "")),
@@ -201,8 +196,8 @@ provider:
 				clusterType:        config.StaticClusterType,
 			},
 
-			commanderClusterConfig: fmt.Sprintf(staticClusterFmt, k8sVersionOld),
-			inClusterClusterConfig: fmt.Sprintf(staticClusterFmt, k8sVersionNew),
+			commanderClusterConfig: fmt.Sprintf(staticClusterFmt, clusterDomainOld),
+			inClusterClusterConfig: fmt.Sprintf(staticClusterFmt, clusterDomainNew),
 
 			commanderStaticConfig: nil,
 			inClusterStaticConfig: nil,
@@ -222,8 +217,8 @@ provider:
 				clusterType:        config.StaticClusterType,
 			},
 
-			commanderClusterConfig: fmt.Sprintf(staticClusterFmt, k8sVersionOld),
-			inClusterClusterConfig: fmt.Sprintf(staticClusterFmt, k8sVersionNew),
+			commanderClusterConfig: fmt.Sprintf(staticClusterFmt, clusterDomainOld),
+			inClusterClusterConfig: fmt.Sprintf(staticClusterFmt, clusterDomainNew),
 
 			commanderStaticConfig: nil,
 			inClusterStaticConfig: nil,
@@ -243,8 +238,8 @@ provider:
 				clusterType:        config.StaticClusterType,
 			},
 
-			commanderClusterConfig: fmt.Sprintf(staticClusterFmt, k8sVersionOld),
-			inClusterClusterConfig: fmt.Sprintf(staticClusterFmt, k8sVersionNew),
+			commanderClusterConfig: fmt.Sprintf(staticClusterFmt, clusterDomainOld),
+			inClusterClusterConfig: fmt.Sprintf(staticClusterFmt, clusterDomainNew),
 
 			commanderStaticConfig: pointer.String(fmt.Sprintf(staticClusterConfigFmt, "")),
 			inClusterStaticConfig: pointer.String(fmt.Sprintf(staticClusterConfigFmt, "- 10.10.0.0/24")),
@@ -264,8 +259,8 @@ provider:
 				clusterType:        config.StaticClusterType,
 			},
 
-			commanderClusterConfig: fmt.Sprintf(staticClusterFmt, k8sVersionOld),
-			inClusterClusterConfig: fmt.Sprintf(staticClusterFmt, k8sVersionNew),
+			commanderClusterConfig: fmt.Sprintf(staticClusterFmt, clusterDomainOld),
+			inClusterClusterConfig: fmt.Sprintf(staticClusterFmt, clusterDomainNew),
 
 			commanderStaticConfig: pointer.String(fmt.Sprintf(staticClusterConfigFmt, "")),
 			inClusterStaticConfig: pointer.String(fmt.Sprintf(staticClusterConfigFmt, "- 10.10.0.0/24")),
@@ -285,8 +280,8 @@ provider:
 				clusterType:        config.StaticClusterType,
 			},
 
-			commanderClusterConfig: fmt.Sprintf(staticClusterFmt, k8sVersionOld),
-			inClusterClusterConfig: fmt.Sprintf(staticClusterFmt, k8sVersionOld),
+			commanderClusterConfig: fmt.Sprintf(staticClusterFmt, clusterDomainOld),
+			inClusterClusterConfig: fmt.Sprintf(staticClusterFmt, clusterDomainOld),
 
 			commanderStaticConfig: pointer.String(fmt.Sprintf(staticClusterConfigFmt, "")),
 			inClusterStaticConfig: pointer.String(fmt.Sprintf(staticClusterConfigFmt, "- 10.10.0.0/24")),
@@ -306,8 +301,8 @@ provider:
 				clusterType:        config.StaticClusterType,
 			},
 
-			commanderClusterConfig: fmt.Sprintf(staticClusterFmt, k8sVersionOld),
-			inClusterClusterConfig: fmt.Sprintf(staticClusterFmt, k8sVersionOld),
+			commanderClusterConfig: fmt.Sprintf(staticClusterFmt, clusterDomainOld),
+			inClusterClusterConfig: fmt.Sprintf(staticClusterFmt, clusterDomainOld),
 
 			commanderStaticConfig: pointer.String(fmt.Sprintf(staticClusterConfigFmt, "")),
 			inClusterStaticConfig: nil,
@@ -327,8 +322,8 @@ provider:
 				clusterType:        config.StaticClusterType,
 			},
 
-			commanderClusterConfig: fmt.Sprintf(staticClusterFmt, k8sVersionOld),
-			inClusterClusterConfig: fmt.Sprintf(staticClusterFmt, k8sVersionOld),
+			commanderClusterConfig: fmt.Sprintf(staticClusterFmt, clusterDomainOld),
+			inClusterClusterConfig: fmt.Sprintf(staticClusterFmt, clusterDomainOld),
 
 			commanderStaticConfig: nil,
 			inClusterStaticConfig: pointer.String(fmt.Sprintf(staticClusterConfigFmt, "")),

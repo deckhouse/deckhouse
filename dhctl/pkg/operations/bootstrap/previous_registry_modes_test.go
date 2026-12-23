@@ -33,7 +33,7 @@ kind: ClusterConfiguration
 clusterType: Static
 podSubnetCIDR: 10.111.0.0/16
 serviceSubnetCIDR: 10.222.0.0/16
-kubernetesVersion: "1.33"
+kubernetesVersion: "Automatic"
 clusterDomain: "cluster.local"
 `
 

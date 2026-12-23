@@ -389,13 +389,13 @@ func clusterInputs() []client.Object {
 		// ConfigMap, not from ClusterConfiguration (deckhouse#21828).
 		&corev1.ConfigMap{
 			ObjectMeta: metav1.ObjectMeta{Namespace: nodecommon.KubeSystemNamespace, Name: "d8-cluster-kubernetes"},
-			Data:       map[string]string{"spec": "desiredVersion: \"" + testenv.TestKubernetesVersion + ".6\"\n"},
+			Data:       map[string]string{"spec": "desiredVersion: \"" + testenv.TestKubernetesFullVersion + "\"\n"},
 		},
 		&corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{Namespace: nodecommon.KubeSystemNamespace, Name: "d8-cluster-configuration"},
 			Data: map[string][]byte{
 				"cluster-configuration.yaml": []byte("apiVersion: deckhouse.io/v1\nkind: ClusterConfiguration\nclusterDomain: cluster.local\n" +
-					"podSubnetNodeCIDRPrefix: \"23\"\nkubernetesVersion: \"" + testenv.TestKubernetesVersion + ".6\"\n"),
+					"podSubnetNodeCIDRPrefix: \"23\"\nkubernetesVersion: \"" + testenv.TestKubernetesFullVersion + "\"\n"),
 			},
 		},
 		// The networks a static cluster addresses its nodes in; the template

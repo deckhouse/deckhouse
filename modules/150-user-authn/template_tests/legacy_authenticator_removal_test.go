@@ -31,7 +31,6 @@ var _ = Describe("Module :: user-authn :: helm template :: removal of the per-ob
 	const policyName = "dexclient-controller-legacy.user-authn.deckhouse.io"
 
 	BeforeEach(func() {
-		hec.ValuesSet("global.discovery.kubernetesVersion", "1.33.1")
 		hec.ValuesSet("global.discovery.clusterDomain", "cluster.local")
 		hec.ValuesSet("global.modules.publicDomainTemplate", "%s.example.com")
 		hec.ValuesSet("global.modules.https.mode", "CertManager")

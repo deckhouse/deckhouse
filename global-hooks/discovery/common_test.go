@@ -21,6 +21,8 @@ import (
 
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
+
+	"github.com/deckhouse/deckhouse/modules/040-control-plane-manager/hooks"
 )
 
 func Test(t *testing.T) {
@@ -28,11 +30,18 @@ func Test(t *testing.T) {
 	RunSpecs(t, "")
 }
 
-// ClusterConfiguration fixtures shared by cluster_configuration_test.go (which drives the
-// ClusterConfiguration discovery hook) and target_kubernetes_version_test.go (which drives the
-// Kubernetes version hook). Both hooks watch the same Secret, so both suites need these.
-const (
-	ccStateAClusterConfiguration = `
+// Set the build-time default per spec, not while Ginkgo registers both suites.
+func withDefaultKubernetesVersion(version string) {
+	var original string
+	BeforeEach(func() {
+		original = hooks.DefaultKubernetesVersion
+		hooks.DefaultKubernetesVersion = version
+	})
+	AfterEach(func() { hooks.DefaultKubernetesVersion = original })
+}
+
+func ccStateAClusterConfiguration(version string) string {
+	return `
 apiVersion: deckhouse.io/v1
 kind: ClusterConfiguration
 clusterType: Static
@@ -42,11 +51,13 @@ cloud:
 podSubnetCIDR: 10.111.0.0/16
 podSubnetNodeCIDRPrefix: "24"
 serviceSubnetCIDR: 10.222.0.0/16
-kubernetesVersion: "1.33"
+kubernetesVersion: "` + version + `"
 clusterDomain: "test.local"
 `
+}
 
-	ccStateBClusterConfiguration = `
+func ccStateBClusterConfiguration(version string) string {
+	return `
 apiVersion: deckhouse.io/v1
 kind: ClusterConfiguration
 clusterType: Cloud
@@ -56,10 +67,12 @@ cloud:
 podSubnetCIDR: 10.122.0.0/16
 podSubnetNodeCIDRPrefix: "26"
 serviceSubnetCIDR: 10.213.0.0/16
-kubernetesVersion: "1.33"
+kubernetesVersion: "` + version + `"
 clusterDomain: "test.local"
 `
+}
 
+const (
 	ccStateCClusterConfiguration = `
 apiVersion: deckhouse.io/v1
 kind: ClusterConfiguration
@@ -84,7 +97,7 @@ clusterType: Cloud
 cloud:
   provider: AWS
   prefix: lube
-kubernetesVersion: "1.33"
+kubernetesVersion: "Automatic"
 clusterDomain: "test.local"
 `
 )

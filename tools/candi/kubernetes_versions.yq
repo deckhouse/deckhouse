@@ -1,0 +1,3 @@
+pick(["k8s"]) |
+.k8s[] |= pick(["default", "status", "patch"]) |
+. head_comment = "Generated from candi/version_map.yml. DO NOT EDIT."

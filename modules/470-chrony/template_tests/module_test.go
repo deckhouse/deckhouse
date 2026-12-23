@@ -24,6 +24,7 @@ import (
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
 
+	"github.com/deckhouse/deckhouse/go_lib/k8sversions"
 	. "github.com/deckhouse/deckhouse/testing/helm"
 )
 
@@ -32,30 +33,29 @@ func Test(t *testing.T) {
 	RunSpecs(t, "")
 }
 
-const (
-	globalValues = `
+var globalValues = `
   enabledModules: ["vertical-pod-autoscaler"]
   clusterConfiguration:
     apiVersion: deckhouse.io/v1
     kind: ClusterConfiguration
     clusterType: Static
     clusterDomain: "cluster.local"
-    kubernetesVersion: "1.33"
+    kubernetesVersion: "` + k8sversions.Default().MajorMinor + `"
     serviceSubnetCIDR: "10.222.0.0/16"
     podSubnetCIDR: "10.111.0.0/16"
   modules:
     placement: {}
   discovery:
-    kubernetesVersion: 1.33.5
+    kubernetesVersion: ` + k8sversions.Default().Full + `
     clusterDomain: "cluster.local"
     d8SpecificNodeCountByRole:
       worker: 3
       master: 3
 `
-	moduleValues = `
+
+const moduleValues = `
 ntpServers: ["pool.ntp.org", "ntp.ubuntu.com"]
 `
-)
 
 func expectValidBash(script string) {
 	cmd := exec.Command("bash", "-n")

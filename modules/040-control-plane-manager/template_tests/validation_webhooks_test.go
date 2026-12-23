@@ -112,7 +112,6 @@ var _ = Describe("Module :: control-plane-manager :: helm template :: validation
 	BeforeEach(func() {
 		// The values the publish api tests render the chart with.
 		f.ValuesSetFromYaml("global", globalValues)
-		f.ValuesSet("global.discovery.kubernetesVersion", "1.33.13")
 		f.ValuesSet("global.modules.publicDomainTemplate", "%s.example.com")
 		f.ValuesSet("global.modules.ingressClass", "nginx")
 		f.ValuesSet("global.modules.https.mode", "CertManager")
@@ -122,8 +121,8 @@ var _ = Describe("Module :: control-plane-manager :: helm template :: validation
 		f.ValuesSet("global.discovery.d8SpecificNodeCountByRole.system", 2)
 		f.ValuesSet("global.discovery.kubernetesCA", "plainstring")
 		f.ValuesSet("global.discovery.clusterDomain", "cluster.local")
-		f.ValuesSet("controlPlaneManager.internal.effectiveKubernetesVersion", "1.33")
-		f.ValuesSet("controlPlaneManager.internal.maxUsedKubernetesVersion", "1.33")
+		f.ValuesSet("controlPlaneManager.internal.effectiveKubernetesVersion", defaultK8s.MajorMinor)
+		f.ValuesSet("controlPlaneManager.internal.maxUsedKubernetesVersion", defaultK8s.MajorMinor)
 		f.ValuesSet("controlPlaneManager.internal.authn.enableBasicAuth", true)
 		f.ValuesSet("controlPlaneManager.internal.authn.publishedAPIKubeconfigGeneratorMasterCA", "publishedapica")
 		f.ValuesSet("controlPlaneManager.internal.selfSignedCA.cert", "test")

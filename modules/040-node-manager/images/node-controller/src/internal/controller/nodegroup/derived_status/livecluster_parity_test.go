@@ -26,6 +26,7 @@ import (
 
 	sigsyaml "sigs.k8s.io/yaml"
 
+	"github.com/deckhouse/deckhouse/go_lib/k8sversions"
 	"github.com/deckhouse/deckhouse/go_lib/machinetemplate/machineclass"
 	v1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
 )
@@ -161,7 +162,7 @@ func TestResolvedNodeGroup_MatchesLiveClusterElements(t *testing.T) {
 			}
 			result := Result{
 				Engine:            live.engine,
-				KubernetesVersion: "1.35",
+				KubernetesVersion: k8sversions.Default().MajorMinor,
 				CRIType:           live.criType,
 				Zones:             live.zones,
 				SerializedLabels:  serializeLabels(ng),

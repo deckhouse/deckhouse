@@ -34,18 +34,19 @@ import (
 )
 
 const (
-	kubeVersionBefore             = "1.33"
-	kubeVersionAfter              = "1.34"
+	clusterDomainBefore = "cluster.local"
+	clusterDomainAfter  = "new.local"
+
 	clusterConfigurationStaticTmp = `
 apiVersion: deckhouse.io/v1
 kind: ClusterConfiguration
 clusterType: Static
-kubernetesVersion: "%s"
+kubernetesVersion: "Automatic"
 podSubnetCIDR: 10.222.0.0/16
 serviceSubnetCIDR: 10.111.0.0/16
 encryptionAlgorithm: RSA-2048
 defaultCRI: Containerd
-clusterDomain: cluster.local
+clusterDomain: "%s"
 podSubnetNodeCIDRPrefix: "24"
 `
 	clusterConfigurationYandexTmp = `
@@ -55,12 +56,12 @@ clusterType: Cloud
 cloud:
   provider: Yandex
   prefix: "test"
-kubernetesVersion: "%s"
+kubernetesVersion: "Automatic"
 podSubnetCIDR: 10.222.0.0/16
 serviceSubnetCIDR: 10.111.0.0/16
 encryptionAlgorithm: RSA-2048
 defaultCRI: Containerd
-clusterDomain: cluster.local
+clusterDomain: "%s"
 podSubnetNodeCIDRPrefix: "24"
 `
 	clusterConfigurationYandexBeforeValid = `
@@ -89,11 +90,8 @@ provider:
 var yandexProviderClusterDataDiscovery = []byte(`{"a": "b"}`)
 
 func TestStaticClusterClusterManifestConverge(t *testing.T) {
-	// need for prevent set equal versions during add new k8s version
-	require.NotEqual(t, kubeVersionBefore, kubeVersionAfter)
-
 	paramsBefore := commander.CommanderModeParams{
-		ClusterConfigurationData: fmt.Appendf(nil, clusterConfigurationStaticTmp, kubeVersionBefore),
+		ClusterConfigurationData: fmt.Appendf(nil, clusterConfigurationStaticTmp, clusterDomainBefore),
 		ProviderClusterConfigurationData: []byte(`
 apiVersion: deckhouse.io/v1
 kind: StaticClusterConfiguration
@@ -102,7 +100,7 @@ internalNetworkCIDRs:
 `),
 	}
 	paramsAfter := commander.CommanderModeParams{
-		ClusterConfigurationData: fmt.Appendf(nil, clusterConfigurationStaticTmp, kubeVersionAfter),
+		ClusterConfigurationData: fmt.Appendf(nil, clusterConfigurationStaticTmp, clusterDomainAfter),
 		ProviderClusterConfigurationData: []byte(`
 apiVersion: deckhouse.io/v1
 kind: StaticClusterConfiguration
@@ -176,15 +174,13 @@ internalNetworkCIDRs:
 
 func TestCloudClusterManifestConverge(t *testing.T) {
 	tests.RequireProviderCandiDir(t, "yandex")
-	// need for prevent set equal versions during add new k8s version
-	require.NotEqual(t, kubeVersionBefore, kubeVersionAfter)
 
 	paramsBefore := commander.CommanderModeParams{
-		ClusterConfigurationData:         fmt.Appendf(nil, clusterConfigurationYandexTmp, kubeVersionBefore),
+		ClusterConfigurationData:         fmt.Appendf(nil, clusterConfigurationYandexTmp, clusterDomainBefore),
 		ProviderClusterConfigurationData: []byte(clusterConfigurationYandexBeforeValid),
 	}
 	paramsAfter := commander.CommanderModeParams{
-		ClusterConfigurationData: fmt.Appendf(nil, clusterConfigurationYandexTmp, kubeVersionAfter),
+		ClusterConfigurationData: fmt.Appendf(nil, clusterConfigurationYandexTmp, clusterDomainAfter),
 		ProviderClusterConfigurationData: []byte(`
 apiVersion: deckhouse.io/v1
 kind: YandexClusterConfiguration
@@ -265,9 +261,6 @@ provider:
 }
 
 func TestErrorConvergeManifests(t *testing.T) {
-	// need for prevent set equal versions during add new k8s version
-	require.NotEqual(t, kubeVersionBefore, kubeVersionAfter)
-
 	type beforeTest func(t *testing.T, params testConvergeManifestsParams, test *testConvergeManifests)
 
 	assertError := func(t *testing.T, params testConvergeManifestsParams, before beforeTest) {
@@ -280,10 +273,10 @@ func TestErrorConvergeManifests(t *testing.T) {
 
 	staticClusterConvergeParams := testConvergeManifestsParams{
 		commanderStateBefore: commander.CommanderModeParams{
-			ClusterConfigurationData: fmt.Appendf(nil, clusterConfigurationStaticTmp, kubeVersionBefore),
+			ClusterConfigurationData: fmt.Appendf(nil, clusterConfigurationStaticTmp, clusterDomainBefore),
 		},
 		commanderStateAfter: commander.CommanderModeParams{
-			ClusterConfigurationData: fmt.Appendf(nil, clusterConfigurationStaticTmp, kubeVersionBefore),
+			ClusterConfigurationData: fmt.Appendf(nil, clusterConfigurationStaticTmp, clusterDomainBefore),
 		},
 	}
 
@@ -294,11 +287,11 @@ func TestErrorConvergeManifests(t *testing.T) {
 
 	yandexClusterConvergeParams := testConvergeManifestsParams{
 		commanderStateBefore: commander.CommanderModeParams{
-			ClusterConfigurationData:         fmt.Appendf(nil, clusterConfigurationYandexTmp, kubeVersionBefore),
+			ClusterConfigurationData:         fmt.Appendf(nil, clusterConfigurationYandexTmp, clusterDomainBefore),
 			ProviderClusterConfigurationData: []byte(clusterConfigurationYandexBeforeValid),
 		},
 		commanderStateAfter: commander.CommanderModeParams{
-			ClusterConfigurationData:         fmt.Appendf(nil, clusterConfigurationYandexTmp, kubeVersionBefore),
+			ClusterConfigurationData:         fmt.Appendf(nil, clusterConfigurationYandexTmp, clusterDomainBefore),
 			ProviderClusterConfigurationData: []byte(clusterConfigurationYandexBeforeValid),
 		},
 	}

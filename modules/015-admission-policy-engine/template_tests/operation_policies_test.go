@@ -23,6 +23,7 @@ import (
 	. "github.com/onsi/gomega"
 	"gopkg.in/yaml.v3"
 
+	"github.com/deckhouse/deckhouse/go_lib/k8sversions"
 	. "github.com/deckhouse/deckhouse/testing/helm"
 )
 
@@ -35,7 +36,7 @@ var _ = Describe("Module :: admissionPolicyEngine :: helm template :: operation 
 	f := SetupHelmConfig(`
 global:
   discovery:
-    kubernetesVersion: "1.33"
+    kubernetesVersion: "` + k8sversions.Default().MajorMinor + `"
 admissionPolicyEngine:
   podSecurityStandards: {}
   internal:

@@ -31,8 +31,10 @@ import (
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/ginkgo/extensions/table"
 	. "github.com/onsi/gomega"
+	"k8s.io/apimachinery/pkg/util/version"
 
 	"github.com/deckhouse/deckhouse/go_lib/dependency/requirements"
+	"github.com/deckhouse/deckhouse/go_lib/k8sversions"
 	. "github.com/deckhouse/deckhouse/testing/hooks"
 )
 
@@ -55,6 +57,18 @@ type output struct {
 	maxUsedControlPlaneVersion string
 	effectiveVersion           string
 	minUsedVersion             string
+}
+
+func nodeVersions(minor string, patches ...int) []string {
+	versions := make([]string, len(patches))
+	for i, patch := range patches {
+		versions[i] = fmt.Sprintf("v%s.%d", minor, patch)
+	}
+	return versions
+}
+
+func controlPlaneVersions(minor string) []string {
+	return []string{minor, minor, minor}
 }
 
 func setStateFromTestCase(hec *HookExecutionConfig, caseInput input) {
@@ -211,8 +225,15 @@ serviceSubnetCIDR: 10.222.0.0/16
 }
 
 var _ = Describe("Modules :: control-plane-manager :: hooks :: effective_kubernetes_version ::", func() {
-	// set default value for kubernetes version for testing purposes
-	DefaultKubernetesVersion = "1.35"
+	// These scenarios model relative minor distances, even outside the edition's release window.
+	base := version.MustParseGeneric(k8sversions.Default().MajorMinor)
+	older := base.OffsetMinor(-2).String()
+	previous := base.OffsetMinor(-1).String()
+	current := base.String()
+	next := base.OffsetMinor(1).String()
+	newer := base.OffsetMinor(2).String()
+
+	DefaultKubernetesVersion = current
 
 	Context("Empty cluster", func() {
 		f := HookExecutionConfigInit(`{"controlPlaneManager":{"internal": {}}}`, `{}`)
@@ -261,134 +282,133 @@ var _ = Describe("Modules :: control-plane-manager :: hooks :: effective_kuberne
 			},
 			Entry("upgrade: Node version lower than control plane, do not allow to bump effective version and max used version",
 				input{
-					nodeVersions:               []string{"v1.33.3", "v1.33.1", "v1.33.5", "v1.33.2"},
-					maxUsedControlPlaneVersion: "1.34",
-					configVersion:              "1.35",
-					controlPlaneVersions:       []string{"1.34", "1.34", "1.34"},
+					nodeVersions:               nodeVersions(older, 3, 1, 5, 2),
+					maxUsedControlPlaneVersion: previous,
+					configVersion:              current,
+					controlPlaneVersions:       controlPlaneVersions(previous),
 				},
 				output{
-					maxUsedControlPlaneVersion: "1.34",
-					effectiveVersion:           "1.34",
-					minUsedVersion:             "1.33.1",
+					maxUsedControlPlaneVersion: previous,
+					effectiveVersion:           previous,
+					minUsedVersion:             older + ".1",
 				},
 			),
 			Entry("upgrade: control plane and nodes are on the same version, allow bumping effective version and max used version", input{
-				nodeVersions:               []string{"v1.33.10", "v1.33.3", "v1.33.5", "v1.33.2"},
-				maxUsedControlPlaneVersion: "1.33",
-				configVersion:              "1.34",
-				controlPlaneVersions:       []string{"1.33", "1.33", "1.33"},
+				nodeVersions:               nodeVersions(older, 10, 3, 5, 2),
+				maxUsedControlPlaneVersion: older,
+				configVersion:              previous,
+				controlPlaneVersions:       controlPlaneVersions(older),
 			},
 				output{
-					maxUsedControlPlaneVersion: "1.34",
-					effectiveVersion:           "1.34",
-					minUsedVersion:             "1.33.2",
+					maxUsedControlPlaneVersion: previous,
+					effectiveVersion:           previous,
+					minUsedVersion:             older + ".2",
 				},
 			),
 			Entry("upgrade: control plane and nodes are on the same version (but kube-scheduler is on a lower version), do not bump effective version and max used version",
 				input{
-					nodeVersions:               []string{"v1.34.10", "v1.34.3", "v1.34.5", "v1.34.2"},
-					maxUsedControlPlaneVersion: "1.34",
-					configVersion:              "1.35",
-					controlPlaneVersions:       []string{"1.34", "1.34", "1.33"},
+					nodeVersions:               nodeVersions(previous, 10, 3, 5, 2),
+					maxUsedControlPlaneVersion: previous,
+					configVersion:              current,
+					controlPlaneVersions:       []string{previous, previous, older},
 				},
 				output{
-					maxUsedControlPlaneVersion: "1.34",
-					effectiveVersion:           "1.34",
-					minUsedVersion:             "1.34.2",
+					maxUsedControlPlaneVersion: previous,
+					effectiveVersion:           previous,
+					minUsedVersion:             previous + ".2",
 				},
 			),
 			Entry("downgrade: control plane and nodes are on the same version, do not lower effective version",
 				input{
-					nodeVersions:               []string{"v1.34.10", "v1.34.3", "v1.34.5", "v1.34.2"},
-					maxUsedControlPlaneVersion: "1.34",
-					configVersion:              "1.33",
-					controlPlaneVersions:       []string{"1.34", "1.34", "1.34"},
+					nodeVersions:               nodeVersions(previous, 10, 3, 5, 2),
+					maxUsedControlPlaneVersion: previous,
+					configVersion:              older,
+					controlPlaneVersions:       controlPlaneVersions(previous),
 				},
 				output{
-					maxUsedControlPlaneVersion: "1.34",
-					effectiveVersion:           "1.34",
-					minUsedVersion:             "1.34.2",
+					maxUsedControlPlaneVersion: previous,
+					effectiveVersion:           previous,
+					minUsedVersion:             previous + ".2",
 				},
 			),
 			Entry("downgrade: nodes are downgraded already, lower effective version",
 				input{
-					nodeVersions:               []string{"v1.34.10", "v1.34.3", "v1.34.5", "v1.34.2"},
-					maxUsedControlPlaneVersion: "1.34",
-					configVersion:              "1.33",
-					controlPlaneVersions:       []string{"1.35", "1.35", "1.35"},
+					nodeVersions:               nodeVersions(previous, 10, 3, 5, 2),
+					maxUsedControlPlaneVersion: previous,
+					configVersion:              older,
+					controlPlaneVersions:       controlPlaneVersions(current),
 				},
 				output{
-					maxUsedControlPlaneVersion: "1.35",
-					effectiveVersion:           "1.35",
-					minUsedVersion:             "1.34.2",
+					maxUsedControlPlaneVersion: current,
+					effectiveVersion:           current,
+					minUsedVersion:             previous + ".2",
 				},
 			),
 			Entry("downgrade: nodes are downgraded already, but configVersion is 2 minor versions lower, lower effective version by one",
 				input{
-					nodeVersions:               []string{"v1.34.10", "v1.34.3", "v1.34.5", "v1.34.2"},
-					maxUsedControlPlaneVersion: "1.35",
-					configVersion:              "1.33",
-					controlPlaneVersions:       []string{"1.35", "1.35", "1.35"},
+					nodeVersions:               nodeVersions(previous, 10, 3, 5, 2),
+					maxUsedControlPlaneVersion: current,
+					configVersion:              older,
+					controlPlaneVersions:       controlPlaneVersions(current),
 				},
 				output{
-					maxUsedControlPlaneVersion: "1.35",
-					effectiveVersion:           "1.34",
-					minUsedVersion:             "1.34.2",
+					maxUsedControlPlaneVersion: current,
+					effectiveVersion:           previous,
+					minUsedVersion:             previous + ".2",
 				},
 			),
 			Entry("downgrade: nodes are downgraded already, but maxUsedControlPlaneVersion does not allow us to downgrade by more than 1",
 				input{
-					nodeVersions:               []string{"v1.33.4", "v1.33.3", "v1.33.5", "v1.33.2"},
-					maxUsedControlPlaneVersion: "1.35",
-					configVersion:              "1.33",
-					controlPlaneVersions:       []string{"1.34", "1.34", "1.34"},
+					nodeVersions:               nodeVersions(older, 4, 3, 5, 2),
+					maxUsedControlPlaneVersion: current,
+					configVersion:              older,
+					controlPlaneVersions:       controlPlaneVersions(previous),
 				},
 				output{
-					maxUsedControlPlaneVersion: "1.35",
-					effectiveVersion:           "1.34",
-					minUsedVersion:             "1.33.2",
+					maxUsedControlPlaneVersion: current,
+					effectiveVersion:           previous,
+					minUsedVersion:             older + ".2",
 				},
 			),
 			Entry("downgrade: nodes are downgraded already, maxUsedControlPlaneVersion does not allow us to downgrade by more than 1, but we already violating maxUsedControlPlaneVersion",
 				input{
-					nodeVersions:               []string{"v1.33.4", "v1.33.3", "v1.33.5", "v1.33.2"},
-					maxUsedControlPlaneVersion: "1.36",
-					configVersion:              "1.34",
-					controlPlaneVersions:       []string{"1.34", "1.34", "1.34"},
+					nodeVersions:               nodeVersions(older, 4, 3, 5, 2),
+					maxUsedControlPlaneVersion: next,
+					configVersion:              previous,
+					controlPlaneVersions:       controlPlaneVersions(previous),
 				},
 				output{
-					maxUsedControlPlaneVersion: "1.36",
-					effectiveVersion:           "1.34",
-					minUsedVersion:             "1.33.2",
+					maxUsedControlPlaneVersion: next,
+					effectiveVersion:           previous,
+					minUsedVersion:             older + ".2",
 				},
 			),
 			Entry("deckhouse default version should be changed",
 				input{
-					nodeVersions:               []string{"v1.33.4", "v1.33.3", "v1.33.5", "v1.33.2"},
-					maxUsedControlPlaneVersion: "1.36",
-					configVersion:              "1.34",
-					controlPlaneVersions:       []string{"1.34", "1.34", "1.34"},
-					defaultVersionInSecret:     "1.34",
+					nodeVersions:               nodeVersions(older, 4, 3, 5, 2),
+					maxUsedControlPlaneVersion: next,
+					configVersion:              previous,
+					controlPlaneVersions:       controlPlaneVersions(previous),
+					defaultVersionInSecret:     previous,
 				},
 				output{
-					maxUsedControlPlaneVersion: "1.36",
-					effectiveVersion:           "1.34",
-					minUsedVersion:             "1.33.2",
+					maxUsedControlPlaneVersion: next,
+					effectiveVersion:           previous,
+					minUsedVersion:             older + ".2",
 				},
 			),
-			// The floor is never seeded from the declared version. Declaring 1.37 on a 1.33
-			// cluster must record 1.34 (the version the cluster is actually moving onto) —
-			// recording 1.37 would raise the downgrade floor to 1.36 forever on a typo.
+			// Recording a distant target instead of the first upgrade step would permanently
+			// raise the downgrade floor on a typo.
 			Entry("no history anywhere: maxUsed follows the effective version, not the declared one",
 				input{
-					nodeVersions:         []string{"v1.33.4", "v1.33.3", "v1.33.5", "v1.33.2"},
-					configVersion:        "1.37",
-					controlPlaneVersions: []string{"1.33", "1.33", "1.33"},
+					nodeVersions:         nodeVersions(older, 4, 3, 5, 2),
+					configVersion:        newer,
+					controlPlaneVersions: controlPlaneVersions(older),
 				},
 				output{
-					maxUsedControlPlaneVersion: "1.34",
-					effectiveVersion:           "1.34",
-					minUsedVersion:             "1.33.2",
+					maxUsedControlPlaneVersion: previous,
+					effectiveVersion:           previous,
+					minUsedVersion:             older + ".2",
 				},
 			),
 			// Upgrade from a release that only ever wrote the Secret: the ConfigMap key and values
@@ -396,29 +416,29 @@ var _ = Describe("Modules :: control-plane-manager :: hooks :: effective_kuberne
 			// of collapsing onto the version the cluster happens to sit on today.
 			Entry("upgrade from the previous release: the Secret alone carries the floor",
 				input{
-					nodeVersions:               []string{"v1.34.4", "v1.34.3", "v1.34.5", "v1.34.2"},
-					maxUsedControlPlaneVersion: "1.36",
-					configVersion:              "1.34",
-					controlPlaneVersions:       []string{"1.34", "1.34", "1.34"},
+					nodeVersions:               nodeVersions(previous, 4, 3, 5, 2),
+					maxUsedControlPlaneVersion: next,
+					configVersion:              previous,
+					controlPlaneVersions:       controlPlaneVersions(previous),
 				},
 				output{
-					maxUsedControlPlaneVersion: "1.36",
-					effectiveVersion:           "1.34",
-					minUsedVersion:             "1.34.2",
+					maxUsedControlPlaneVersion: next,
+					effectiveVersion:           previous,
+					minUsedVersion:             previous + ".2",
 				},
 			),
 			Entry("the ConfigMap outranks a stale Secret",
 				input{
-					nodeVersions:               []string{"v1.34.4", "v1.34.3", "v1.34.5", "v1.34.2"},
-					maxUsedControlPlaneVersion: "1.34",
-					maxUsedInConfigMap:         "1.36",
-					configVersion:              "1.34",
-					controlPlaneVersions:       []string{"1.34", "1.34", "1.34"},
+					nodeVersions:               nodeVersions(previous, 4, 3, 5, 2),
+					maxUsedControlPlaneVersion: previous,
+					maxUsedInConfigMap:         next,
+					configVersion:              previous,
+					controlPlaneVersions:       controlPlaneVersions(previous),
 				},
 				output{
-					maxUsedControlPlaneVersion: "1.36",
-					effectiveVersion:           "1.34",
-					minUsedVersion:             "1.34.2",
+					maxUsedControlPlaneVersion: next,
+					effectiveVersion:           previous,
+					minUsedVersion:             previous + ".2",
 				},
 			),
 			// values hold what this hook published on its previous run, before the DaemonSet
@@ -426,32 +446,32 @@ var _ = Describe("Modules :: control-plane-manager :: hooks :: effective_kuberne
 			// would drop back for the duration of the rollout.
 			Entry("values outrank a ConfigMap that has not caught up yet",
 				input{
-					nodeVersions:               []string{"v1.34.4", "v1.34.3", "v1.34.5", "v1.34.2"},
-					maxUsedControlPlaneVersion: "1.34",
-					maxUsedInConfigMap:         "1.35",
-					maxUsedInValues:            "1.36",
-					configVersion:              "1.34",
-					controlPlaneVersions:       []string{"1.34", "1.34", "1.34"},
+					nodeVersions:               nodeVersions(previous, 4, 3, 5, 2),
+					maxUsedControlPlaneVersion: previous,
+					maxUsedInConfigMap:         current,
+					maxUsedInValues:            next,
+					configVersion:              previous,
+					controlPlaneVersions:       controlPlaneVersions(previous),
 				},
 				output{
-					maxUsedControlPlaneVersion: "1.36",
-					effectiveVersion:           "1.34",
-					minUsedVersion:             "1.34.2",
+					maxUsedControlPlaneVersion: next,
+					effectiveVersion:           previous,
+					minUsedVersion:             previous + ".2",
 				},
 			),
 			// The floor gates the downgrade step: standing exactly on it means the downgrade has
 			// not started yet, so one minor down is allowed.
 			Entry("the ConfigMap floor gates the downgrade step",
 				input{
-					nodeVersions:         []string{"v1.34.10", "v1.34.3", "v1.34.5", "v1.34.2"},
-					maxUsedInConfigMap:   "1.35",
-					configVersion:        "1.33",
-					controlPlaneVersions: []string{"1.35", "1.35", "1.35"},
+					nodeVersions:         nodeVersions(previous, 10, 3, 5, 2),
+					maxUsedInConfigMap:   current,
+					configVersion:        older,
+					controlPlaneVersions: controlPlaneVersions(current),
 				},
 				output{
-					maxUsedControlPlaneVersion: "1.35",
-					effectiveVersion:           "1.34",
-					minUsedVersion:             "1.34.2",
+					maxUsedControlPlaneVersion: current,
+					effectiveVersion:           previous,
+					minUsedVersion:             previous + ".2",
 				},
 			),
 		)
@@ -461,32 +481,32 @@ var _ = Describe("Modules :: control-plane-manager :: hooks :: effective_kuberne
 		f := HookExecutionConfigInit(`{"controlPlaneManager":{"internal": {}}}`, `{}`)
 
 		DescribeTable("publishes only the apiserver minimum",
-			func(controlPlaneVersions, apiserverVersions []string, want string) {
+			func(components, apiserverVersions []string, want string) {
 				setStateFromTestCase(f, input{
-					nodeVersions: []string{"v1.33.1"}, configVersion: "1.33",
-					maxUsedControlPlaneVersion: "1.34",
-					controlPlaneVersions:       controlPlaneVersions, apiserverVersions: apiserverVersions,
+					nodeVersions: nodeVersions(older, 1), configVersion: older,
+					maxUsedControlPlaneVersion: previous,
+					controlPlaneVersions:       components, apiserverVersions: apiserverVersions,
 				})
 				f.RunHook()
 				Expect(f).To(ExecuteSuccessfully())
 				Expect(f.ValuesGet("controlPlaneManager.internal.minAPIServerKubernetesVersion").String()).To(Equal(want))
 			},
-			Entry("mixed apiserver versions", []string{"1.34"}, []string{"1.34.2", "1.33.12"}, "1.33"),
-			Entry("old scheduler and controller-manager do not lower it", []string{"1.33"}, []string{"1.34.2", "1.34.1"}, "1.34"),
-			Entry("bootstrap has no observed apiserver minimum", []string{"1.33"}, []string{}, ""),
+			Entry("mixed apiserver versions", []string{previous}, []string{previous + ".2", older + ".12"}, older),
+			Entry("old scheduler and controller-manager do not lower it", []string{older}, []string{previous + ".2", previous + ".1"}, previous),
+			Entry("bootstrap has no observed apiserver minimum", []string{older}, []string{}, ""),
 		)
 
 		It("fails on an invalid observed version without publishing a new minimum", func() {
 			setStateFromTestCase(f, input{
-				nodeVersions: []string{"v1.33.1"}, configVersion: "1.34",
-				maxUsedControlPlaneVersion: "1.33",
-				controlPlaneVersions:       []string{"1.33"}, apiserverVersions: []string{"invalid-version"},
+				nodeVersions: nodeVersions(older, 1), configVersion: previous,
+				maxUsedControlPlaneVersion: older,
+				controlPlaneVersions:       []string{older}, apiserverVersions: []string{"invalid-version"},
 			})
-			f.ValuesSet("controlPlaneManager.internal.minAPIServerKubernetesVersion", "1.33")
+			f.ValuesSet("controlPlaneManager.internal.minAPIServerKubernetesVersion", older)
 			f.RunHook()
 			Expect(f).NotTo(ExecuteSuccessfully())
 			Expect(f.GoHookError.Error()).To(ContainSubstring("invalid semver"))
-			Expect(f.ValuesGet("controlPlaneManager.internal.minAPIServerKubernetesVersion").String()).To(Equal("1.33"))
+			Expect(f.ValuesGet("controlPlaneManager.internal.minAPIServerKubernetesVersion").String()).To(Equal(older))
 		})
 	})
 
@@ -496,28 +516,28 @@ var _ = Describe("Modules :: control-plane-manager :: hooks :: effective_kuberne
 		It("MC kubernetesVersion takes precedence over ClusterConfiguration", func() {
 			// Global discovery already resolved MC-over-CC into targetKubernetesVersion.
 			setStateFromTestCase(f, input{
-				nodeVersions:               []string{"v1.35.3", "v1.35.1", "v1.35.5", "v1.35.2"},
-				maxUsedControlPlaneVersion: "1.35",
-				configVersion:              "1.36",
-				controlPlaneVersions:       []string{"1.35", "1.35", "1.35"},
+				nodeVersions:               nodeVersions(current, 3, 1, 5, 2),
+				maxUsedControlPlaneVersion: current,
+				configVersion:              next,
+				controlPlaneVersions:       controlPlaneVersions(current),
 			})
 			f.RunHook()
 
 			Expect(f).To(ExecuteSuccessfully())
-			Expect(f.ValuesGet("controlPlaneManager.internal.effectiveKubernetesVersion").String()).To(Equal("1.36"))
+			Expect(f.ValuesGet("controlPlaneManager.internal.effectiveKubernetesVersion").String()).To(Equal(next))
 		})
 
 		It("Automatic target follows the resolved ClusterConfiguration version", func() {
 			setStateFromTestCase(f, input{
-				nodeVersions:               []string{"v1.35.3", "v1.35.1", "v1.35.5", "v1.35.2"},
-				maxUsedControlPlaneVersion: "1.35",
-				configVersion:              "1.35",
-				controlPlaneVersions:       []string{"1.35", "1.35", "1.35"},
+				nodeVersions:               nodeVersions(current, 3, 1, 5, 2),
+				maxUsedControlPlaneVersion: current,
+				configVersion:              current,
+				controlPlaneVersions:       controlPlaneVersions(current),
 			})
 			f.RunHook()
 
 			Expect(f).To(ExecuteSuccessfully())
-			Expect(f.ValuesGet("controlPlaneManager.internal.effectiveKubernetesVersion").String()).To(Equal("1.35"))
+			Expect(f.ValuesGet("controlPlaneManager.internal.effectiveKubernetesVersion").String()).To(Equal(current))
 		})
 	})
 })

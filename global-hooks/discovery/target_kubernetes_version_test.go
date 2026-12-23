@@ -32,14 +32,14 @@ var _ = Describe("Global hooks :: discovery/targetKubernetesVersion ::", func() 
 	)
 
 	var (
-		stateA = clusterConfigurationSecret(ccStateAClusterConfiguration)
+		stateA = clusterConfigurationSecret(ccStateAClusterConfiguration("1.33"))
 		stateC = clusterConfigurationSecret(ccStateCClusterConfiguration)
 
 		stateCClusterConfiguration = ccStateCClusterConfiguration
 	)
 
-	// Set default value for test purposes. Normally this var set to specific kube version on the build stage.
-	hooks.DefaultKubernetesVersion = "1.36"
+	// This hook reads raw settings. Keep the three sources distinct and the downgrade window fixed.
+	withDefaultKubernetesVersion("1.36")
 
 	f := HookExecutionConfigInit(initValuesString, initConfigValuesString)
 	f.RegisterCRD("deckhouse.io", "v1alpha1", "ModuleConfig", false)

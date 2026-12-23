@@ -58,6 +58,10 @@ import:
   add: /version_map_{{ $.Env }}.yml
   to: /deckhouse/candi/version_map.yml
   after: setup
+- from: version-map-artifact
+  add: /version_map_{{ $.Env }}.yml
+  to: /deckhouse/go_lib/k8sversions/versions_generated.yml
+  after: setup
 - from: golangci-lint-artifact
   add: /usr/local/bin/golangci-lint
   to: /usr/local/bin/golangci-lint

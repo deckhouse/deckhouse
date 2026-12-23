@@ -5,6 +5,7 @@ go 1.26.0
 require (
 	github.com/Masterminds/semver/v3 v3.4.0
 	github.com/deckhouse/deckhouse/go_lib/dependency/k8s/drain v0.0.0-00010101000000-000000000000
+	github.com/deckhouse/deckhouse/go_lib/k8sversions v0.0.0-00010101000000-000000000000
 	github.com/deckhouse/deckhouse/go_lib/machinetemplate v0.0.0-00010101000000-000000000000
 	github.com/deckhouse/deckhouse/pkg/kube-rbac-auth v0.1.0
 	github.com/deckhouse/deckhouse/pkg/registry v0.0.0-00010101000000-000000000000
@@ -38,6 +39,8 @@ require (
 )
 
 replace github.com/deckhouse/deckhouse/go_lib/dependency/k8s/drain => ../../../../../go_lib/dependency/k8s/drain
+
+replace github.com/deckhouse/deckhouse/go_lib/k8sversions => ../../../../../go_lib/k8sversions
 
 replace github.com/deckhouse/deckhouse/go_lib/machinetemplate => ../../../../../go_lib/machinetemplate
 

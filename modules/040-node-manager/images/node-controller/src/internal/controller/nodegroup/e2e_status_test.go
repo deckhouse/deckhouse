@@ -140,12 +140,6 @@ func createControlPlaneNode(name, kubeletVersion string) *corev1.Node {
 	return node
 }
 
-// defaultDesiredKubernetesVersion seeds every spec via BeforeEach: the target version now comes
-// from d8-cluster-kubernetes, and without the fixture it degrades to the running kube-apiserver
-// version, which most specs do not create. Specs that assert on the version override it by calling
-// the helper again.
-const defaultDesiredKubernetesVersion = "1.33"
-
 // createClusterKubernetesConfigMap upserts the ConfigMap so a spec-specific desiredVersion wins
 // over the one seeded in BeforeEach instead of silently losing to an AlreadyExists no-op.
 func createClusterKubernetesConfigMap(desiredVersion string) *corev1.ConfigMap {
@@ -289,7 +283,7 @@ var _ = Describe("NodeGroup status controller", func() {
 	// Every spec needs d8-cluster-kubernetes: AfterEach -> cleanupNodeGroupEnv deletes it, so a
 	// BeforeSuite fixture would not survive past the first spec.
 	BeforeEach(func() {
-		createClusterKubernetesConfigMap(defaultDesiredKubernetesVersion)
+		createClusterKubernetesConfigMap(testenv.TestKubernetesVersion)
 	})
 
 	Context("Static NodeGroup", func() {
@@ -667,7 +661,7 @@ var _ = Describe("NodeGroup status controller", func() {
 // recomputing names that may not match them.
 var _ = Describe("NodeGroup status controller", func() {
 	BeforeEach(func() {
-		createClusterKubernetesConfigMap(defaultDesiredKubernetesVersion)
+		createClusterKubernetesConfigMap(testenv.TestKubernetesVersion)
 	})
 
 	Context("status.machineDeployments", func() {

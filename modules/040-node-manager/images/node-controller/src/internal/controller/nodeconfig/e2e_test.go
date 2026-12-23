@@ -62,7 +62,6 @@ const terminatingPodFinalizer = "nodeconfig.test.deckhouse.io/keep-terminating"
 // What testenv.EnsureClusterInputs publishes, under the names this package's
 // specs and unit tests already use.
 const (
-	testKubernetesVersion       = testenv.TestKubernetesVersion
 	testContainerdDigest        = testenv.TestContainerdDigest
 	testContainerdRebuiltDigest = testenv.TestContainerdRebuiltDigest
 	testPauseDigest             = testenv.TestPauseDigest

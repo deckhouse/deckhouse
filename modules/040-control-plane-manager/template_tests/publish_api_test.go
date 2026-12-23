@@ -18,15 +18,20 @@ package template_tests
 
 import (
 	"fmt"
+	"strings"
 
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/ginkgo/extensions/table"
 	. "github.com/onsi/gomega"
 
+	"github.com/deckhouse/deckhouse/go_lib/k8sversions"
 	. "github.com/deckhouse/deckhouse/testing/helm"
 )
 
-const globalValues = `
+var defaultK8s = k8sversions.Default()
+var imageSuffix = strings.ReplaceAll(defaultK8s.MajorMinor, ".", "")
+
+var globalValues = `
   clusterConfiguration:
     apiVersion: deckhouse.io/v1
     cloud:
@@ -48,21 +53,9 @@ const globalValues = `
         controlPlaneManager: sha256:abcdefgh
         etcd: sha256:abcdefgh
         etcdBackup: sha256:abcdefgh
-        kubeApiserver131: sha256:abcdefgh
-        kubeApiserver132: sha256:abcdefgh
-        kubeApiserver133: sha256:abcdefgh
-        kubeApiserver134: sha256:abcdefgh
-        kubeApiserver135: sha256:abcdefgh
-        kubeControllerManager131: sha256:abcdefgh
-        kubeControllerManager132: sha256:abcdefgh
-        kubeControllerManager133: sha256:abcdefgh
-        kubeControllerManager134: sha256:abcdefgh
-        kubeControllerManager135: sha256:abcdefgh
-        kubeScheduler131: sha256:abcdefgh
-        kubeScheduler132: sha256:abcdefgh
-        kubeScheduler133: sha256:abcdefgh
-        kubeScheduler134: sha256:abcdefgh
-        kubeScheduler135: sha256:abcdefgh
+        kubeApiserver` + imageSuffix + `: sha256:abcdefgh
+        kubeControllerManager` + imageSuffix + `: sha256:abcdefgh
+        kubeScheduler` + imageSuffix + `: sha256:abcdefgh
         updateObserver: sha256:abcdefgh
   modules:
     placement: {}
@@ -72,8 +65,9 @@ const globalValues = `
       master:
         __ConstantChoices__: "3"
     podSubnet: 10.0.1.0/16
-    kubernetesVersion: 1.33.13
+    kubernetesVersion: ` + defaultK8s.Full + `
 `
+
 const publishAPIValues = (`
 publishAPI:
   ingress:
@@ -90,7 +84,6 @@ var _ = Describe("Module :: control-plane-manager :: helm template :: publish ap
 
 	BeforeEach(func() {
 		hec.ValuesSetFromYaml("global", globalValues)
-		hec.ValuesSet("global.discovery.kubernetesVersion", "1.33.13")
 		hec.ValuesSet("global.modules.publicDomainTemplate", "%s.example.com")
 		hec.ValuesSet("global.modules.ingressClass", "nginx")
 		hec.ValuesSet("global.modules.https.mode", "CertManager")
@@ -100,8 +93,8 @@ var _ = Describe("Module :: control-plane-manager :: helm template :: publish ap
 		hec.ValuesSet("global.discovery.d8SpecificNodeCountByRole.system", 2)
 		hec.ValuesSet("global.discovery.kubernetesCA", "plainstring")
 		hec.ValuesSet("global.discovery.clusterDomain", "cluster.local")
-		hec.ValuesSet("controlPlaneManager.internal.effectiveKubernetesVersion", "1.33")
-		hec.ValuesSet("controlPlaneManager.internal.maxUsedKubernetesVersion", "1.33")
+		hec.ValuesSet("controlPlaneManager.internal.effectiveKubernetesVersion", defaultK8s.MajorMinor)
+		hec.ValuesSet("controlPlaneManager.internal.maxUsedKubernetesVersion", defaultK8s.MajorMinor)
 		hec.ValuesSet("controlPlaneManager.internal.authn.enableBasicAuth", true)
 		hec.ValuesSet("controlPlaneManager.internal.authn.publishedAPIKubeconfigGeneratorMasterCA", "publishedapica")
 		hec.ValuesSet("controlPlaneManager.internal.selfSignedCA.cert", "test")

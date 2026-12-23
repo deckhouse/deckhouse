@@ -82,7 +82,7 @@ func instanceClassConsumers(g Gomega, name string) ([]string, bool) {
 
 var _ = Describe("InstanceClass consumers", func() {
 	BeforeEach(func() {
-		createClusterKubernetesConfigMap(defaultDesiredKubernetesVersion)
+		createClusterKubernetesConfigMap(testenv.TestKubernetesVersion)
 	})
 
 	It("publishes the consuming NodeGroup and clears it once the group is gone", func() {

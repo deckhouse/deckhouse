@@ -176,9 +176,6 @@ func TestProgress_UpgradeThreeHops(t *testing.T) {
 	// Upgrading from 1.33 to 1.36: 3 hops (Hops = abs(minor diff)).
 	// 1 master + 1 worker = 5 trackable components (3 CP pods + 2 node kubelets)
 	// totalSteps = 3 * 5 = 15
-	//
-	// Needs its own Configuration: defaultCfg targets 1.35, and three hops away from it would
-	// start at 1.32 — below the oldest minor this release supports.
 	threeHopsCfg := &Configuration{
 		DesiredVersion: "1.36",
 		UpdateMode:     UpdateModeAutomatic,

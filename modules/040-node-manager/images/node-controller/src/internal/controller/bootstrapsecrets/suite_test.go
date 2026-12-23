@@ -153,7 +153,7 @@ func clusterConfigurationSecret() *corev1.Secret {
 	return &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Namespace: nodecommon.KubeSystemNamespace, Name: "d8-cluster-configuration"},
 		Data: map[string][]byte{"cluster-configuration.yaml": []byte(
-			"kubernetesVersion: \"1.31\"\ndefaultCRI: Containerd\nclusterDomain: cluster.local\n" +
+			"kubernetesVersion: \"" + testenv.TestKubernetesVersion + "\"\ndefaultCRI: Containerd\nclusterDomain: cluster.local\n" +
 				"podSubnetCIDR: 10.111.0.0/16\nserviceSubnetCIDR: 10.222.0.0/16\npodSubnetNodeCIDRPrefix: \"24\"\n")},
 	}
 }
@@ -161,7 +161,7 @@ func clusterConfigurationSecret() *corev1.Secret {
 func clusterKubernetesConfigMap() *corev1.ConfigMap {
 	return &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Namespace: nodecommon.KubeSystemNamespace, Name: "d8-cluster-kubernetes"},
-		Data:       map[string]string{"spec": "desiredVersion: \"1.31\"\nupdateMode: Manual\n"},
+		Data:       map[string]string{"spec": "desiredVersion: \"" + testenv.TestKubernetesVersion + "\"\nupdateMode: Manual\n"},
 	}
 }
 

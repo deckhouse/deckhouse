@@ -29,6 +29,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	"github.com/deckhouse/deckhouse/go_lib/k8sversions"
 	v1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
 	"github.com/deckhouse/node-controller/internal/cloudprovider"
 	providermock "github.com/deckhouse/node-controller/internal/cloudprovider/mock"
@@ -55,7 +56,7 @@ func newTestScheme(t *testing.T) *runtime.Scheme {
 func newTestService(t *testing.T, objs ...client.Object) *Service {
 	t.Helper()
 	if !hasClusterKubernetesConfigMap(objs) {
-		objs = append([]client.Object{kubernetesSourceConfigMap("1.33")}, objs...)
+		objs = append([]client.Object{kubernetesSourceConfigMap(k8sversions.Default().MajorMinor)}, objs...)
 	}
 	return newTestServiceRaw(t, objs...)
 }

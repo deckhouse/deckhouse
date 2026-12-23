@@ -28,6 +28,7 @@ import (
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
 
+	"github.com/deckhouse/deckhouse/go_lib/k8sversions"
 	. "github.com/deckhouse/deckhouse/testing/helm"
 )
 
@@ -36,10 +37,9 @@ func Test(t *testing.T) {
 	RunSpecs(t, "")
 }
 
-const (
-	nsName = "d8-admission-policy-engine"
+const nsName = "d8-admission-policy-engine"
 
-	globalValues = `
+var globalValues = `
 deckhouseVersion: test
 deckhouseEdition: CSE
 enabledModules: ["vertical-pod-autoscaler", "prometheus", "operator-prometheus"]
@@ -55,13 +55,12 @@ clusterConfiguration:
 discovery:
   clusterMasterCount: 3
   prometheusScrapeInterval: 30
-  kubernetesVersion: "1.33.0"
+  kubernetesVersion: "` + k8sversions.Default().Full + `"
   d8SpecificNodeCountByRole:
     system: 1
 modules:
   placement: {}
 `
-)
 
 // moduleDir is the module directory this test file belongs to. Paths are derived from the file's
 // own location rather than from a fixed root, so the suite runs in any checkout of the repository,

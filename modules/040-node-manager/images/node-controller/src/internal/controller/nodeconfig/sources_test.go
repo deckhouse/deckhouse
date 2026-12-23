@@ -39,6 +39,7 @@ import (
 
 	internalv1alpha1 "github.com/deckhouse/node-controller/api/internal.deckhouse.io/v1alpha1"
 	"github.com/deckhouse/node-controller/internal/network"
+	"github.com/deckhouse/node-controller/internal/testenv"
 )
 
 func TestPickKubeletDigest(t *testing.T) {
@@ -205,7 +206,7 @@ func TestReadClusterState(t *testing.T) {
 	}
 
 	t.Run("a configuration that names no domain keeps the default", func(t *testing.T) {
-		s := sourceReaderOver(dnsCluster(t, append(objects, clusterConfigSecret("kubernetesVersion: \"1.35\"\n"))...))
+		s := sourceReaderOver(dnsCluster(t, append(objects, clusterConfigSecret("kubernetesVersion: \""+testenv.TestKubernetesVersion+"\"\n"))...))
 
 		in := clusterInputs{}
 		require.NoError(t, s.readClusterState(t.Context(), &in))

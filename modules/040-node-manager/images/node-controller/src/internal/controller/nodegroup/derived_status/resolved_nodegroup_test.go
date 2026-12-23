@@ -22,11 +22,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"k8s.io/apimachinery/pkg/api/resource"
 
+	"github.com/deckhouse/deckhouse/go_lib/k8sversions"
 	v1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
 	"github.com/deckhouse/node-controller/internal/clusterautoscaler/capacity"
 )
 
 func TestResolvedNodeGroup_SpecPassthrough(t *testing.T) {
+	minor := k8sversions.Default().MajorMinor
 	nodeGroupValues := resolvedMap(ResolveInput{
 		Name:     "worker",
 		NodeType: v1.NodeTypeStatic,
@@ -37,7 +39,7 @@ func TestResolvedNodeGroup_SpecPassthrough(t *testing.T) {
 		}),
 	}, Result{
 		Engine:            "None",
-		KubernetesVersion: "1.33",
+		KubernetesVersion: minor,
 		CRIType:           "Containerd",
 		SerializedLabels:  "node.deckhouse.io/group=worker",
 		SerializedTaints:  "",
@@ -49,7 +51,7 @@ func TestResolvedNodeGroup_SpecPassthrough(t *testing.T) {
 	assert.NotContains(t, nodeGroupValues, "update", "spec.update must be dropped (not in nodeGroupForValues)")
 	assert.Equal(t, "worker", nodeGroupValues["name"])
 	assert.Equal(t, "None", nodeGroupValues["engine"])
-	assert.Equal(t, "1.33", nodeGroupValues["kubernetesVersion"])
+	assert.Equal(t, minor, nodeGroupValues["kubernetesVersion"])
 	assert.Equal(t, "12345", nodeGroupValues["updateEpoch"])
 	// cri is synthesized from the resolved type even without a spec cri block.
 	assert.Equal(t, map[string]interface{}{"type": "Containerd"}, nodeGroupValues["cri"])
@@ -175,7 +177,7 @@ func TestResolvedNodeGroup_FencingPassthrough(t *testing.T) {
 		}),
 	}, Result{
 		Engine:            "None",
-		KubernetesVersion: "1.33",
+		KubernetesVersion: k8sversions.Default().MajorMinor,
 		CRIType:           "Containerd",
 		SerializedLabels:  "node.deckhouse.io/group=worker",
 	})

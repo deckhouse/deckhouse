@@ -20,6 +20,7 @@ import (
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
 
+	"github.com/deckhouse/deckhouse/go_lib/k8sversions"
 	. "github.com/deckhouse/deckhouse/testing/helm"
 )
 
@@ -41,7 +42,7 @@ clusterDomain: cluster.local
 clusterType: Cloud
 defaultCRI: Containerd
 kind: ClusterConfiguration
-kubernetesVersion: "1.33"
+kubernetesVersion: "`+k8sversions.Default().MajorMinor+`"
 podSubnetCIDR: 10.111.0.0/16
 podSubnetNodeCIDRPrefix: "24"
 serviceSubnetCIDR: 10.222.0.0/16

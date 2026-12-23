@@ -33,6 +33,7 @@ import (
 	apiserverapi "k8s.io/apiserver/pkg/apis/apiserver"
 	"sigs.k8s.io/yaml"
 
+	"github.com/deckhouse/deckhouse/go_lib/k8sversions"
 	. "github.com/deckhouse/deckhouse/testing/helm"
 	"github.com/deckhouse/deckhouse/testing/library/object_store"
 	validation "github.com/deckhouse/deckhouse/testing/library/values_validation"
@@ -103,7 +104,8 @@ func CountLinesContaining(content []byte, substring string) int {
 }
 
 var _ = Describe("Module :: control-plane-manager :: helm template :: arguments secret", func() {
-	const globalValues = `
+	k8s := k8sversions.Default()
+	globalValues := `
   clusterConfiguration:
     apiVersion: deckhouse.io/v1
     cloud:
@@ -125,16 +127,16 @@ var _ = Describe("Module :: control-plane-manager :: helm template :: arguments 
       master:
         __ConstantChoices__: "3"
     podSubnet: 10.0.1.0/16
-    kubernetesVersion: 1.15.4
+    kubernetesVersion: ` + k8s.Full + `
 `
-	const moduleValues = `
+	moduleValues := `
   apiserver:
     publishAPI:
       ingress: {}
       loadBalancer: {}
   internal:
-    effectiveKubernetesVersion: "1.33"
-    maxUsedKubernetesVersion: "1.33"
+    effectiveKubernetesVersion: "` + k8s.MajorMinor + `"
+    maxUsedKubernetesVersion: "` + k8s.MajorMinor + `"
     etcdServers:
       - https://192.168.199.186:2379
     mastersNode:
@@ -161,10 +163,12 @@ var _ = Describe("Module :: control-plane-manager :: helm template :: arguments 
 
 	const defaultAudience = "https://kubernetes.default.svc.cluster.local"
 
-	const moduleValuesOnlyIssuer = `
+	internalVersions := `
 internal:
-  effectiveKubernetesVersion: "1.33"
-  maxUsedKubernetesVersion: "1.33"
+  effectiveKubernetesVersion: "` + k8s.MajorMinor + `"
+  maxUsedKubernetesVersion: "` + k8s.MajorMinor + `"`
+
+	moduleValuesOnlyIssuer := internalVersions + `
   etcdServers:
     - https://192.168.199.186:2379
   authn: {}
@@ -176,10 +180,7 @@ apiserver:
     ingress: {}
     loadBalancer: {}
 `
-	const moduleValuesIssuerAdditionalAudiences = `
-internal:
-  effectiveKubernetesVersion: "1.33"
-  maxUsedKubernetesVersion: "1.33"
+	moduleValuesIssuerAdditionalAudiences := internalVersions + `
   etcdServers:
     - https://192.168.199.186:2379
   authn: {}
@@ -195,10 +196,7 @@ apiserver:
     loadBalancer: {}
 `
 
-	const moduleValuesAdditionalIssuerOnly = `
-internal:
-  effectiveKubernetesVersion: "1.33"
-  maxUsedKubernetesVersion: "1.33"
+	moduleValuesAdditionalIssuerOnly := internalVersions + `
   etcdServers:
     - https://192.168.199.186:2379
   authn: {}
@@ -213,10 +211,7 @@ apiserver:
       - https://api.bob.com
 `
 
-	const moduleValuesCombo = `
-internal:
-  effectiveKubernetesVersion: "1.33"
-  maxUsedKubernetesVersion: "1.33"
+	moduleValuesCombo := internalVersions + `
   etcdServers:
     - https://192.168.199.186:2379
   authn: {}
@@ -233,10 +228,7 @@ apiserver:
       - https://flant.com
 `
 
-	const moduleValuesSuperCombo = `
-internal:
-  effectiveKubernetesVersion: "1.33"
-  maxUsedKubernetesVersion: "1.33"
+	moduleValuesSuperCombo := internalVersions + `
   etcdServers:
     - https://192.168.199.186:2379
   authn: {}
@@ -255,10 +247,7 @@ apiserver:
       - https://flant.ru
 `
 
-	const additionalAPIIssuersSuperComboWithDublicates = `
-internal:
-  effectiveKubernetesVersion: "1.33"
-  maxUsedKubernetesVersion: "1.33"
+	additionalAPIIssuersSuperComboWithDublicates := internalVersions + `
   etcdServers:
     - https://192.168.199.186:2379
   authn: {}
@@ -276,10 +265,7 @@ apiserver:
       - https://kubernetes.default.svc.cluster.local
       - https://flant.ru
 `
-	const additionalAPIIssuersSuperComboWithDublicates2 = `
-internal:
-  effectiveKubernetesVersion: "1.33"
-  maxUsedKubernetesVersion: "1.33"
+	additionalAPIIssuersSuperComboWithDublicates2 := internalVersions + `
   etcdServers:
     - https://192.168.199.186:2379
   authn: {}
@@ -297,10 +283,7 @@ apiserver:
       - https://flant.com
 `
 
-	const emptyApiserverConfig = `
-internal:
-  effectiveKubernetesVersion: "1.33"
-  maxUsedKubernetesVersion: "1.33"
+	emptyApiserverConfig := internalVersions + `
   etcdServers:
     - https://192.168.199.186:2379
   authn: {}
@@ -311,10 +294,7 @@ apiserver:
     loadBalancer: {}
 `
 
-	const apiServerWithOidcFull = `
-internal:
-  effectiveKubernetesVersion: "1.33"
-  maxUsedKubernetesVersion: "1.33"
+	apiServerWithOidcFull := internalVersions + `
   etcdServers:
     - https://192.168.199.186:2379
   authn: {}
@@ -331,10 +311,7 @@ apiserver:
       ...
       -----END CERTIFICATE-----
 `
-	const apiServerWithOidcIssuerOnly = `
-internal:
-  effectiveKubernetesVersion: "1.33"
-  maxUsedKubernetesVersion: "1.33"
+	apiServerWithOidcIssuerOnly := internalVersions + `
   etcdServers:
     - https://192.168.199.186:2379
   authn: {}
@@ -348,10 +325,7 @@ apiserver:
     oidcIssuerURL: https://dex.example.com
 `
 
-	const apiServerWithOidcEmpty = `
-internal:
-  effectiveKubernetesVersion: "1.33"
-  maxUsedKubernetesVersion: "1.33"
+	apiServerWithOidcEmpty := internalVersions + `
   etcdServers:
     - https://192.168.199.186:2379
   authn: {}
@@ -1550,10 +1524,7 @@ resources:
 	})
 
 	Context("webhook configuration in apiserver", func() {
-		const webhookTestValues = `
-internal:
-  effectiveKubernetesVersion: "1.33"
-  maxUsedKubernetesVersion: "1.33"
+		webhookTestValues := internalVersions + `
   etcdServers:
     - https://192.168.199.186:2379
   mastersNode:
@@ -1576,10 +1547,7 @@ apiserver:
     webhookCacheTTL: "5m"
 `
 
-		const webhookAuthzMissingCATestValues = `
-internal:
-  effectiveKubernetesVersion: "1.33"
-  maxUsedKubernetesVersion: "1.33"
+		webhookAuthzMissingCATestValues := internalVersions + `
   etcdServers:
     - https://192.168.199.186:2379
   mastersNode:
@@ -1671,7 +1639,8 @@ apiserver:
 		// proxies on all nodes see that kube-apiserver as not ready and keep an old list of upstreams.
 		// RBAC limits the access of kubernetes-api-proxy.
 		Context("requests of kubernetes-api-proxy", func() {
-			for _, version := range []string{"1.33", "1.34", "1.35", "1.36", "1.37"} {
+			for _, k8sVersion := range k8sversions.All() {
+				version := k8sVersion.MajorMinor
 				Context("Kubernetes "+version, func() {
 					BeforeEach(func() {
 						f.ValuesSetFromYaml("controlPlaneManager", webhookTestValues)
@@ -1739,10 +1708,7 @@ apiserver:
 		// between node and user-authz-webhook, rendered only when the discover_modules hook found its
 		// URL in the ConfigMap of user-authz, and only from Kubernetes 1.34 on.
 		Context("revocation check of user-authn", func() {
-			const revocationValues = `
-internal:
-  effectiveKubernetesVersion: "1.34"
-  maxUsedKubernetesVersion: "1.34"
+			revocationValues := internalVersions + `
   etcdServers:
     - https://192.168.199.186:2379
   mastersNode:
@@ -1864,6 +1830,7 @@ apiserver:
 					BeforeEach(func() {
 						f.ValuesSetFromYaml("controlPlaneManager", revocationValues)
 						f.ValuesSet("controlPlaneManager.internal.effectiveKubernetesVersion", version)
+						f.ValuesSet("controlPlaneManager.internal.maxUsedKubernetesVersion", version)
 						f.HelmRender()
 					})
 
@@ -1916,10 +1883,7 @@ apiserver:
 		Context("terminated-pod-gc-threshold based on node count", func() {
 			testTerminatedPodGcThreshold := func(nodesCount int, expectedThreshold string) {
 				Context(fmt.Sprintf("with %d nodes", nodesCount), func() {
-					const testValuesTemplate = `
-internal:
-  effectiveKubernetesVersion: "1.33"
-  maxUsedKubernetesVersion: "1.33"
+					testValuesTemplate := internalVersions + `
   etcdServers:
     - https://192.168.199.186:2379
   mastersNode:
@@ -1961,7 +1925,7 @@ apiserver:
 				})
 			}
 
-			// Test cases for different node counts with Kubernetes-1.33
+			// Test cases for different node counts
 			testTerminatedPodGcThreshold(0, "1000") // default value
 			testTerminatedPodGcThreshold(50, "1000")
 			testTerminatedPodGcThreshold(99, "1000")

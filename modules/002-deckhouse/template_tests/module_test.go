@@ -23,9 +23,10 @@ import (
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
 
+	"github.com/deckhouse/deckhouse/go_lib/k8sversions"
 	constant "github.com/deckhouse/deckhouse/go_lib/registry/const"
 	. "github.com/deckhouse/deckhouse/testing/helm"
-	"github.com/deckhouse/deckhouse/testing/library"
+	testlib "github.com/deckhouse/deckhouse/testing/library"
 )
 
 func Test(t *testing.T) {
@@ -33,7 +34,7 @@ func Test(t *testing.T) {
 	RunSpecs(t, "")
 }
 
-const (
+var (
 	globalValues = `
 deckhouseVersion: test
 enabledModules: ["vertical-pod-autoscaler", "prometheus", "operator-prometheus"]
@@ -49,7 +50,7 @@ clusterConfiguration:
 discovery:
   clusterMasterCount: 3
   prometheusScrapeInterval: 30
-  kubernetesVersion: "1.33.0"
+  kubernetesVersion: "` + k8sversions.Default().Full + `"
   d8SpecificNodeCountByRole:
     system: 1
 modules:
@@ -71,13 +72,15 @@ clusterConfiguration:
 discovery:
   clusterMasterCount: 3
   prometheusScrapeInterval: 30
-  kubernetesVersion: "1.33.0"
+  kubernetesVersion: "` + k8sversions.Default().Full + `"
   d8SpecificNodeCountByRole:
     system: 1
 modules:
   placement: {}
 `
+)
 
+const (
 	clusterIsBootstrapped = `
 clusterIsBootstrapped: true
 `
@@ -212,7 +215,7 @@ var _ = Describe("Module :: deckhouse :: helm template ::", func() {
 			return vwc.Field(`webhooks.#(name=="modules.deckhouse-webhook.deckhouse.io")`).String()
 		}
 
-		moduleConfigsWebhook := func() library.KubeResult {
+		moduleConfigsWebhook := func() testlib.KubeResult {
 			vwc := f.KubernetesGlobalResource("ValidatingWebhookConfiguration", "deckhouse-webhook")
 			Expect(vwc.Exists()).To(BeTrue())
 

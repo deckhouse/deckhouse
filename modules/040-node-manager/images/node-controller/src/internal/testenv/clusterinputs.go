@@ -35,15 +35,21 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/deckhouse/deckhouse/go_lib/k8sversions"
+
 	deckhousev1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
 	nodecommon "github.com/deckhouse/node-controller/internal/common"
 )
 
 // The values EnsureClusterInputs publishes. A spec asserting on a rendered node
 // config compares against these, so they are the fixture's contract.
+var (
+	TestKubernetesVersion     = k8sversions.Default().MajorMinor
+	TestKubernetesFullVersion = k8sversions.Default().Full
+)
+
 const (
-	TestKubernetesVersion = "1.35"
-	TestContainerdDigest  = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+	TestContainerdDigest = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
 	// TestContainerdRebuiltDigest is what a later release ships instead.
 	TestContainerdRebuiltDigest = "sha256:5555555555555555555555555555555555555555555555555555555555555555"
 	TestCNIDigest               = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
@@ -123,10 +129,11 @@ func PlatformTemplatesConfigMap() *corev1.ConfigMap {
 // ImagesDigestsJSON is the release's images_digests.json: containerd at the given
 // digest, every other image at its Test digest.
 func ImagesDigestsJSON(containerdDigest string) string {
+	kubeletKey := "kubeletSysext" + strings.ReplaceAll(TestKubernetesFullVersion, ".", "")
 	packages := map[string]string{
 		"containerdSysext224":    containerdDigest,
 		"kubernetesCniSysext162": TestCNIDigest,
-		"kubeletSysext1356":      TestKubeletDigest,
+		kubeletKey:               TestKubeletDigest,
 		"nodeletSysext":          TestNodeletDigest,
 		"qemuGuestAgentSysext":   TestGuestAgentDigest,
 		"nodelet":                TestNodeletPackageDigest,
@@ -193,14 +200,14 @@ func EnsureClusterInputs(ctx context.Context, c client.Client) (string, []string
 	// below (deckhouse#21828 moved it out of ClusterConfiguration).
 	EnsureObject(ctx, c, &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Namespace: nodecommon.KubeSystemNamespace, Name: clusterKubernetesConfigMap},
-		Data:       map[string]string{"spec": "desiredVersion: \"" + TestKubernetesVersion + ".6\"\n"},
+		Data:       map[string]string{"spec": "desiredVersion: \"" + TestKubernetesFullVersion + "\"\n"},
 	})
 
 	EnsureObject(ctx, c, &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Namespace: nodecommon.KubeSystemNamespace, Name: clusterConfigSecret},
 		Data: map[string][]byte{
 			"cluster-configuration.yaml": []byte("apiVersion: deckhouse.io/v1\nkind: ClusterConfiguration\nclusterDomain: cluster.local\n" +
-				"podSubnetNodeCIDRPrefix: \"23\"\nkubernetesVersion: \"" + TestKubernetesVersion + ".6\"\n"),
+				"podSubnetNodeCIDRPrefix: \"23\"\nkubernetesVersion: \"" + TestKubernetesFullVersion + "\"\n"),
 		},
 	})
 

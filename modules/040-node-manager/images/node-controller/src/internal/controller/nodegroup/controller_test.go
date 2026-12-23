@@ -32,6 +32,7 @@ import (
 	v1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
 	providermock "github.com/deckhouse/node-controller/internal/cloudprovider/mock"
 	"github.com/deckhouse/node-controller/internal/register"
+	"github.com/deckhouse/node-controller/internal/testenv"
 )
 
 func newReconciler(t *testing.T, objs ...runtime.Object) (*Status, *record.FakeRecorder) {
@@ -47,7 +48,7 @@ func newReconciler(t *testing.T, objs ...runtime.Object) (*Status, *record.FakeR
 	// it the version degrades to the running kube-apiserver, which these fixtures do not have.
 	// Tests that assert a specific version pass their own ConfigMap; everyone else gets a default.
 	if !hasClusterKubernetesConfigMap(objs) {
-		objs = append([]runtime.Object{clusterKubernetesConfigMap("1.33")}, objs...)
+		objs = append([]runtime.Object{clusterKubernetesConfigMap(testenv.TestKubernetesVersion)}, objs...)
 	}
 	cl := fake.NewClientBuilder().
 		WithScheme(scheme).
@@ -297,12 +298,12 @@ func TestReconcile_StatusKubernetesVersionUpdated(t *testing.T) {
 		Spec:       v1.NodeGroupSpec{NodeType: v1.NodeTypeStatic},
 	}
 
-	r, _ := newReconciler(t, ng, clusterKubernetesConfigMap("1.33"))
+	r, _ := newReconciler(t, ng)
 	doReconcile(t, r, "worker")
 
 	updated := getNodeGroup(t, r, "worker")
-	if updated.Status.KubernetesVersion != "1.33" {
-		t.Fatalf("expected KubernetesVersion=1.33, got %q", updated.Status.KubernetesVersion)
+	if updated.Status.KubernetesVersion != testenv.TestKubernetesVersion {
+		t.Fatalf("expected KubernetesVersion=%s, got %q", testenv.TestKubernetesVersion, updated.Status.KubernetesVersion)
 	}
 }
 

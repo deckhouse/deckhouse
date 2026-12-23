@@ -107,7 +107,6 @@ func clusterConfiguration(cloudPrefix string) string {
 kind: ClusterConfiguration
 ` + clusterType + `clusterDomain: cluster.local
 defaultCRI: Containerd
-kubernetesVersion: "1.33"
 podSubnetCIDR: 10.111.0.0/16
 podSubnetNodeCIDRPrefix: "24"
 serviceSubnetCIDR: 10.222.0.0/16

@@ -104,6 +104,7 @@ else
       '*.go' \
       'go.mod' 'go.sum' \
       '**/go.mod' '**/go.sum' \
+      'go_lib/k8sversions/versions_generated.yml' \
       '**/testdata/**'
   )"
 fi

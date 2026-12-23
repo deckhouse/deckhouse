@@ -22,6 +22,7 @@ import (
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
 
+	"github.com/deckhouse/deckhouse/go_lib/k8sversions"
 	. "github.com/deckhouse/deckhouse/testing/helm"
 )
 
@@ -30,7 +31,7 @@ func Test(t *testing.T) {
 	RunSpecs(t, "")
 }
 
-const globalValues = `
+var globalValues = `
 enabledModules: ["vertical-pod-autoscaler", "prometheus", "operator-prometheus", "admission-policy-engine"]
 clusterConfiguration:
   apiVersion: deckhouse.io/v1
@@ -42,7 +43,7 @@ clusterConfiguration:
   podSubnetNodeCIDRPrefix: "24"
   serviceSubnetCIDR: 10.222.0.0/16
 discovery:
-  kubernetesVersion: "1.33.5"
+  kubernetesVersion: "` + k8sversions.Default().Full + `"
   podSubnet: 10.111.0.0/16
   d8SpecificNodeCountByRole:
     system: 1

@@ -30,6 +30,8 @@ import (
 	"gopkg.in/yaml.v3"
 	"k8s.io/apimachinery/pkg/util/version"
 	"k8s.io/apiserver/pkg/cel/environment"
+
+	"github.com/deckhouse/deckhouse/go_lib/k8sversions"
 )
 
 // These tests cover the two ValidatingAdmissionPolicies that keep the
@@ -759,11 +761,12 @@ func loadQuotaPolicy(t *testing.T, name string) quotaPolicy {
 
 // quotaCELEnvironment declares what a ValidatingAdmissionPolicy exposes to its expressions with the
 // CEL libraries of the API server. The API server compiles a new expression with the libraries of
-// the previous minor version, so 1.32 is what the oldest supported Kubernetes, 1.33, offers.
+// the previous minor version. Test against the oldest API server still shipped.
 func quotaCELEnvironment(t *testing.T) *cel.Env {
 	t.Helper()
 
-	envSet, err := environment.MustBaseEnvSet(version.MajorMinor(1, 32)).Extend(environment.VersionedOptions{
+	oldest := version.MustParseGeneric(k8sversions.Oldest().MajorMinor)
+	envSet, err := environment.MustBaseEnvSet(oldest.SubtractMinor(1)).Extend(environment.VersionedOptions{
 		IntroducedVersion: version.MajorMinor(1, 0),
 		EnvOptions: []cel.EnvOption{
 			cel.Variable("object", cel.DynType),

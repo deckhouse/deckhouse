@@ -118,7 +118,7 @@ var _ = Describe("Bashible context endpoint discovery", Ordered, func() {
 		pod.Labels = map[string]string{"component": "kube-apiserver", "tier": "control-plane"}
 		pod.Spec = corev1.PodSpec{Containers: []corev1.Container{{
 			Name:  "kube-apiserver",
-			Image: "registry.k8s.io/kube-apiserver:v1.31.0",
+			Image: "registry.k8s.io/kube-apiserver:v" + testenv.TestKubernetesFullVersion,
 		}}}
 		Expect(k8sClient.Create(suiteCtx, pod)).To(Succeed())
 		DeferCleanup(func() {

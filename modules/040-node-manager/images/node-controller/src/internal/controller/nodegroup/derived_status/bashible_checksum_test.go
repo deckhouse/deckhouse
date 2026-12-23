@@ -26,6 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"sigs.k8s.io/yaml"
 
+	"github.com/deckhouse/deckhouse/go_lib/k8sversions"
 	v1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
 )
 
@@ -80,8 +81,9 @@ func buildCloudResolvedMap(t *testing.T, kubernetesVersion string, minPerZone, m
 }
 
 func TestBashibleChecksum_UpscaleInvariance(t *testing.T) {
-	small := buildCloudResolvedMap(t, "1.33", float64(1), float64(3), []string{"a", "b"})
-	large := buildCloudResolvedMap(t, "1.33", float64(5), float64(10), []string{"a", "b", "c"})
+	minor := k8sversions.Default().MajorMinor
+	small := buildCloudResolvedMap(t, minor, 1, 3, []string{"a", "b"})
+	large := buildCloudResolvedMap(t, minor, 5, 10, []string{"a", "b", "c"})
 
 	assert.Equal(t,
 		bashibleNodeGroupChecksum(t, small),
@@ -91,12 +93,14 @@ func TestBashibleChecksum_UpscaleInvariance(t *testing.T) {
 }
 
 func TestBashibleChecksum_MeaningfulFieldChanges(t *testing.T) {
-	v134 := buildCloudResolvedMap(t, "1.34", float64(1), float64(3), []string{"a", "b"})
-	v133 := buildCloudResolvedMap(t, "1.33", float64(1), float64(3), []string{"a", "b"})
+	versions := k8sversions.All()
+	require.GreaterOrEqual(t, len(versions), 2)
+	before := buildCloudResolvedMap(t, versions[0].MajorMinor, 1, 3, []string{"a", "b"})
+	after := buildCloudResolvedMap(t, versions[1].MajorMinor, 1, 3, []string{"a", "b"})
 
 	assert.NotEqual(t,
-		bashibleNodeGroupChecksum(t, v134),
-		bashibleNodeGroupChecksum(t, v133),
+		bashibleNodeGroupChecksum(t, before),
+		bashibleNodeGroupChecksum(t, after),
 		"a non-stripped field (kubernetesVersion) must change the checksum",
 	)
 }

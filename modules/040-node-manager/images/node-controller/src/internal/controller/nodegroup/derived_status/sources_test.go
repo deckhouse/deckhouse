@@ -26,6 +26,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/deckhouse/deckhouse/go_lib/k8sversions"
 	v1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
 )
 
@@ -57,7 +58,8 @@ func degradedTarget(t *testing.T, objects ...client.Object) {
 // sources_error_test.go).
 func TestReadTargetKubernetesVersion(t *testing.T) {
 	t.Run("ConfigMap desiredVersion is the only source", func(t *testing.T) {
-		assert.Equal(t, "1.35", resolvedTarget(t, kubernetesSourceConfigMap("1.35")))
+		minor := k8sversions.Default().MajorMinor
+		assert.Equal(t, minor, resolvedTarget(t, kubernetesSourceConfigMap(minor)))
 	})
 
 	t.Run("missing ConfigMap degrades", func(t *testing.T) {
@@ -83,7 +85,7 @@ func TestReadTargetKubernetesVersion(t *testing.T) {
 	})
 
 	t.Run("unparsable ConfigMap spec degrades", func(t *testing.T) {
-		cm := kubernetesSourceConfigMap("1.35")
+		cm := kubernetesSourceConfigMap("")
 		cm.Data["spec"] = "desiredVersion: [broken\n"
 		degradedTarget(t, cm)
 	})
@@ -116,9 +118,10 @@ func TestComputeDegradesWithoutClusterKubernetesConfigMap(t *testing.T) {
 		return result
 	}
 
+	apiserver := k8sversions.Oldest()
 	t.Run("falls back to the kube-apiserver version", func(t *testing.T) {
-		result := derive(t, apiserverPod("kube-apiserver-master-0", "1.34.5"))
-		assert.Equal(t, "1.34", result.KubernetesVersion)
+		result := derive(t, apiserverPod("kube-apiserver-master-0", apiserver.Full))
+		assert.Equal(t, apiserver.MajorMinor, result.KubernetesVersion)
 		assert.Equal(t, "Containerd", result.CRIType)
 	})
 
@@ -127,9 +130,9 @@ func TestComputeDegradesWithoutClusterKubernetesConfigMap(t *testing.T) {
 	})
 
 	t.Run("a broken spec falls back too", func(t *testing.T) {
-		cm := kubernetesSourceConfigMap("1.35")
+		cm := kubernetesSourceConfigMap("")
 		cm.Data["spec"] = "desiredVersion: \"\"\n"
-		result := derive(t, cm, apiserverPod("kube-apiserver-master-0", "1.34.5"))
-		assert.Equal(t, "1.34", result.KubernetesVersion)
+		result := derive(t, cm, apiserverPod("kube-apiserver-master-0", apiserver.Full))
+		assert.Equal(t, apiserver.MajorMinor, result.KubernetesVersion)
 	})
 }
