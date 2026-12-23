@@ -119,6 +119,19 @@ Not needed since `v1.36.0`: upstream `GetUpcomingNodes()` already skips node
 groups without an active scale-up request and backed-off node groups (it came
 in with gardener's "Sync upstream v1.36.0").
 
+### 011-refuse-unsafe-mcm-scale-up-rollback.patch
+
+When a scale-up times out, CA asks the provider to undo the full increase,
+even if some nodes have already joined. Reducing MachineDeployment replicas
+can make MCM delete registered nodes. The MCM provider therefore returns an
+error from `DecreaseTargetSize` and leaves the target unchanged.
+
+CA still backs off the group. MCM may keep retrying and create extra VMs
+after demand has subsided. Normal scale-down through `DeleteNodes` is unchanged.
+
+The regression test checks that a rollback with one ready replica out of
+three returns an error and issues no writes to the MCM API.
+
 ### 007-scale-up-timeout-for-long-unregistered-nodes.patch
 
 Makes a scale-up whose machines never become nodes time out, so the node group
