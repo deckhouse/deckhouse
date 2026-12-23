@@ -143,7 +143,7 @@ description: Архитектура модуля operator-argo в Deckhouse Plat
    {% alert level="warning" %}
    Для аутентификации пользователей Argo CD в Deckhouse Platform модуль `operator-argo` поддерживает интеграцию с модулем [`user-authn`](/modules/user-authn/) (встроенная аутентификация Deckhouse Platform). Другие внешние провайдеры через Dex в данной конфигурации не используются.
 
-   Подробнее с примерами использования модуля `operator-argo` можно ознакомиться [в разделе документации модуля](/modules/operator-argo/examples.html#аутентификация).
+   Порядок настройки описан в разделе [«Настройка аутентификации и авторизации»](../../admin/configuration/delivery/argocd/authentication/).
    {% endalert %}
 
 1. **&lt;ArgoCD name&gt;-redis** (Deployment) — argocd-redis, обязательный компонент, состоящий из одного контейнера **redis** и отвечающий за хранение данных об очередях задач и состоянии сессий в Argo CD. Argocd-redis реализует отдельный экземпляр базы данных [Redis](https://github.com/redis/redis).

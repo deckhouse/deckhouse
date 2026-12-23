@@ -142,7 +142,7 @@ The module consists of the following components:
    {% alert level="warning" %}
    For Argo CD user authentication in Deckhouse Platform, the `operator-argo` module supports integration with the [`user-authn`](/modules/user-authn/) module (built-in Deckhouse Platform authentication). Other external providers via Dex are not used in this configuration.
 
-   For more details about module usage examples, refer to the [corresponding documentation section](/modules/operator-argo/examples.html#authentication).
+   For setup instructions, see [Configuring authentication and authorization](../../admin/configuration/delivery/argocd/authentication/).
    {% endalert %}
 
 1. **&lt;ArgoCD name&gt;-redis** (Deployment): Argocd-regis. Mandatory component consisting of a single **redis** container and responsible for storing task queue data and session state in Argo CD. Argocd-regis provides a dedicated [Redis](https://github.com/redis/redis) database instance.

@@ -16,7 +16,7 @@
             left: 0px;
             width: 2680px;
             height: 1572px;
-            background-image: url('../images/product-bg.svg');
+            background-image: url('/images/product-bg.svg');
             z-index: -1;
             @media (min-width: variables.$container-breakpoint-lg) {
                 left: 150px;

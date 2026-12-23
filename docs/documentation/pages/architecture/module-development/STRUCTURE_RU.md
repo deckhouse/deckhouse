@@ -339,7 +339,7 @@ description:
 - путь до исходного файла конфигурации (версия до конвертации);
 - путь до ожидаемого файла конфигурации (версия после конвертации).
 
-[Пример](https://github.com/deckhouse/deckhouse/blob/main/modules/300-prometheus/openapi/conversions/conversions_test.go) теста конверсии.
+[Пример](https://github.com/deckhouse/deckhouse/blob/main/modules/500-openvpn/openapi/conversions/conversions_test.go) теста конверсии.
 
 ### config-values.yaml
 
@@ -585,7 +585,7 @@ dependencies:
 | `name` | Строка, обязательный параметр | Имя модуля в Kebab Case. Например, `echo-server` |
 | `exclusiveGroup` | Строка | Если несколько модулей имеют одно и то же значение этого параметра, то только один из них может быть активен в системе одновременно. Это предотвращает конфликты между модулями, выполняющими схожие или несовместимые задачи |
 | `requirements` | Объект | [Зависимости](../dependencies/) модуля — условия, при которых Deckhouse Platform может запустить модуль |
-| `requirements.deckhouse` | Строка | Зависимость от [версии Deckhouse Platform](../dependencies/#зависимость-от-версии-deckhouse-kubernetes-platform) |
+| `requirements.deckhouse` | Строка | Зависимость от [версии Deckhouse Platform](../dependencies/#зависимость-от-версии-deckhouse-platform) |
 | `requirements.kubernetes` | Строка | Зависимость от [версии Kubernetes](../dependencies/#зависимость-от-версии-kubernetes) |
 | `requirements.modules` | Объект | Зависимость от [версий других модулей](../dependencies/#зависимость-от-версии-других-модулей) |
 | `stage` | Строка | [Стадия жизненного цикла модуля](../versioning/#определение-стабильности-модуля). Допустимые значения: `Experimental`, `Preview`, `General Availability`, `Deprecated`. Если `stage` установлен в `Experimental`, модуль нельзя включить по умолчанию. Чтобы разрешить использовать такие модули, установите [соответствующий параметр](/modules/deckhouse/configuration.html#parameters-allowexperimentalmodules) в `true` |

@@ -14,7 +14,7 @@ description: Архитектура модулей commander и commander-agent 
 
 Модуль [`commander`](/modules/commander/) реализует веб-приложение, позволяющее создавать однотипные кластеры на базе Deckhouse Platform, управлять их конфигурациями и жизненным циклом.
 
-Для установки модуля [`commander`](/modules/commander/) требуется экземпляр PostgreSQL, который может быть развёрнут вне кластера или в нём с помощью модуля [`managed-postgresql`](/modules/managed-postgresql/).
+Для установки модуля [`commander`](/modules/commander/) требуется экземпляр PostgreSQL, который может быть развёрнут вне кластера или в нём с помощью модуля [`managed-postgres`](/modules/managed-postgres/).
 
 {% alert level="warning" %}
 Для работы модуля `commander` в production-окружениях рекомендуется использовать выделенный экземпляр PostgreSQL.

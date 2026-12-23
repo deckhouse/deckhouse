@@ -45,7 +45,7 @@ d8 k -n d8-virtualization get pods -l app=virtualization-dra-pci -o wide
 
 ## Назначение неймспейса PCI-устройству
 
-Deckhouse Platform обнаруживает устройства на подходящих узлах и создаёт для каждого из них ресурс [NodePCIDevice](/modules/virtualization/cr.html#nodepcidevice). Шину PCI компонент сканирует при запуске и далее каждые пять минут, поэтому только что установленное устройство появляется в списке через несколько минут.
+Deckhouse Platform обнаруживает устройства на подходящих узлах и создаёт для каждого из них ресурс [NodePCIDevice](/modules/virtualization/cr.html#nodepcidevice-v1alpha2-apiversion). Шину PCI компонент сканирует при запуске и далее каждые пять минут, поэтому только что установленное устройство появляется в списке через несколько минут.
 
 Чтобы предоставить устройство проекту, выполните следующие шаги.
 
@@ -81,17 +81,17 @@ Deckhouse Platform обнаруживает устройства на подхо
    EOF
    ```
 
-1. Убедитесь, что в неймспейсе появился ресурс [PCIDevice](/modules/virtualization/cr.html#pcidevice):
+1. Убедитесь, что в неймспейсе появился ресурс [PCIDevice](/modules/virtualization/cr.html#pcidevice-v1alpha2-apiversion):
 
    ```shell
    d8 k get pcidevice -n my-project
    ```
 
-После этого владелец [проекта](../../../glossary.html#project) подключает устройство к своей машине, указав имя ресурса [PCIDevice](/modules/virtualization/cr.html#pcidevice) в параметре [`.spec.pciDevices`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-pcidevices) ресурса [VirtualMachine](/modules/virtualization/cr.html#virtualmachine).
+После этого владелец [проекта](../../../glossary.html#project) подключает устройство к своей машине, указав имя ресурса [PCIDevice](/modules/virtualization/cr.html#pcidevice-v1alpha2-apiversion) в параметре [`.spec.pciDevices`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-pcidevices) ресурса [VirtualMachine](/modules/virtualization/cr.html#virtualmachine).
 
-Чтобы сделать устройство недоступным проекту, очистите параметр [`.spec.assignedNamespace`](/modules/virtualization/cr.html#nodepcidevice-v1alpha2-spec-assignednamespace) или укажите другой неймспейс. Ресурс [PCIDevice](/modules/virtualization/cr.html#pcidevice) в прежнем неймспейсе удаляется.
+Чтобы сделать устройство недоступным проекту, очистите параметр [`.spec.assignedNamespace`](/modules/virtualization/cr.html#nodepcidevice-v1alpha2-spec-assignednamespace) или укажите другой неймспейс. Ресурс [PCIDevice](/modules/virtualization/cr.html#pcidevice-v1alpha2-apiversion) в прежнем неймспейсе удаляется.
 
-Пока устройство указано в спецификации машины, ресурс [PCIDevice](/modules/virtualization/cr.html#pcidevice) не удаляется, а сама машина продолжает работать. Попросите владельца проекта убрать устройство из спецификации. Если вместо очистки параметра вы указали другой неймспейс, ресурс появится в нём сразу, но машина нового проекта останется в фазе `Pending`, пока устройство занято прежней машиной.
+Пока устройство указано в спецификации машины, ресурс [PCIDevice](/modules/virtualization/cr.html#pcidevice-v1alpha2-apiversion) не удаляется, а сама машина продолжает работать. Попросите владельца проекта убрать устройство из спецификации. Если вместо очистки параметра вы указали другой неймспейс, ресурс появится в нём сразу, но машина нового проекта останется в фазе `Pending`, пока устройство занято прежней машиной.
 
 ## Требования и ограничения PCI-устройств
 

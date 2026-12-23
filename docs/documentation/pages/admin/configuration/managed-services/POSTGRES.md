@@ -14,9 +14,9 @@ To enable the Managed PostgreSQL service in Deckhouse Platform, complete the fol
 
 1. Make sure the [requirements for the `managed-postgres` module](/modules/managed-postgres/configuration.html#requirements) are met.
 1. [Enable the `managed-postgres` module](/modules/managed-postgres/configuration.html#enable) in the Deckhouse web interface or another way.
-1. Create a [PostgresClass](/modules/managed-postgres/cr.html#postgresclass-v1alpha1) with the settings that users will need when creating Postgres objects. You can also use the `default` PostgresClass that the module creates when enabled. The `default` PostgresClass contains baseline settings so users can start creating databases right after Managed PostgreSQL is enabled in Deckhouse Platform. For production environments, it's recommended to create separate PostgresClass resources with explicit settings and limits.
+1. Create a [PostgresClass](/modules/managed-postgres/cr.html#postgresclass-v1alpha1-spec) with the settings that users will need when creating Postgres objects. You can also use the `default` PostgresClass that the module creates when enabled. The `default` PostgresClass contains baseline settings so users can start creating databases right after Managed PostgreSQL is enabled in Deckhouse Platform. For production environments, it's recommended to create separate PostgresClass resources with explicit settings and limits.
 
-Once the module is enabled, users can create PostgreSQL databases on their own. User operations with the service are described in [Usage → Managed services → Managed PostgreSQL](../../../user/managed-services/postgres.html).
+Once the module is enabled, users can create PostgreSQL databases on their own. User operations with the service are described in ["Usage" → "Managed services" → "Managed PostgreSQL"](../../../../user/managed-services/postgres/).
 
 ## Dependencies for specific features
 
@@ -26,7 +26,7 @@ Some module features require additional configuration of Deckhouse Platform comp
 |-----------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | Backup (managed by [PostgresSnapshot](/modules/managed-postgres/cr.html#postgressnapshot)) | The [snapshot-controller](/modules/snapshot-controller/) module enabled and a StorageClass with snapshot support                                                                    |
 | TLS via `cert-manager`                                   | The [cert-manager](/modules/cert-manager/) module enabled and a configured ClusterIssuer or Issuer                                                                                          |
-| Placement on dedicated nodes                             | Node labels (for example, `node.deckhouse.io/group=pg`) and taints if needed. For more information, see [the documentation](../../../admin/configuration/platform-scaling/node/node-management.html) |
+| Placement on dedicated nodes                             | Node labels (for example, `node.deckhouse.io/group=pg`) and taints if needed. For more information, see [the documentation](../../platform-scaling/node/node-management.html) |
 
 ## Example of creating a PostgresClass
 
