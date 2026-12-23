@@ -1,27 +1,75 @@
-# Cluster autoscaler logics
+---
+title: "Cluster Autoscaler timing, flags and image builds"
+description: How node-manager configures Cluster Autoscaler and when scale-down can start.
+---
 
 ## Scale-down timings
 
-We have 2 modified arguments for scaling down:
-- `scale-down-delay-after-add`
-- `scale-down-unneeded-time`
+A Ready node can be removed only after it has stayed unneeded for **more than 5 minutes** and
+at least **15 minutes** have passed since the last successful scale-up in any group of the same
+CA process. The two clocks run concurrently. The CAPI and MCM Deployments have independent clocks.
+See the [Cluster Autoscaler contract](CLUSTER_AUTOSCALER_CONTRACT.md).
 
-They respected like this:
-- If `scale-down-delay-after-add` > `scale-down-unneeded-time` then `scale-down-delay-after-add` will be respected.
-- If `scale-down-delay-after-add` < `scale-down-unneeded-time` then `scale-down-unneeded-time` will be respected.
-  
-First of all, unneeded node will set a timestamp.
-Then `scale-down-delay-after-add` will be checked. If for current loop `lastScaleUpTS` + `scale-down-delay-after-add` < `time.Now()` — node will be skipped (cooldown reason).
-If node is not in cooldown, then `scale-down-unneeded-time` will be checked. If `nodeTS` + `scale-down-unneeded-time` > `time.Now()` — it will be removed.
+In `core/static_autoscaler.go`, CA clears unneeded nodes when the cluster health check fails.
+On a healthy pass it tries scale-up and records a success in `lastScaleUpTime`. The planner updates
+the list of unneeded nodes before CA checks cooldown. A node keeps its original `unneededSince`
+as long as it remains unneeded.
+
+- Cooldown blocks removal while `now < lastScaleUpTime + 15m` or `now < lastScaleDownFailTime + 1m`.
+  There is no extra delay after deletion. CA can also suppress removal for a single loop, for
+  example when all unschedulable pods are very new.
+- Outside cooldown, `core/scaledown/unneeded/nodes.go` requires `now > unneededSince + 5m`
+  for a Ready node or `now > unneededSince + 4m` for an unready one. Equality is too early.
+  Group minimums, `scale-down-disabled: "true"`, disruption budgets and evacuation constraints
+  can still prevent removal.
+
+| Time | Event | Earliest possible action |
+|---|---|---|
+| 12:00 | Group A scales up | Cooldown until 12:15 |
+| 12:02 | A Ready node in group B becomes unneeded | Its own timer runs during cooldown |
+| 12:07 | Exactly five minutes have elapsed | Both checks still block removal |
+| 12:15 | Cooldown expires | CA may start removing the node in this or a later loop |
+| 12:20 | Another Ready node becomes unneeded | With no further scale-up, CA must wait until strictly after 12:25 |
 
 ```mermaid
-graph TD
-    A[Start CA loop] -->|Node is marked as unneeded| B(Node set scale-up-TS, unneeded-TS)
-    B -->|scale-up-TS + scale-down-delay-after-add > time.Now| C{Continue}
-    B -->|scale-up-TS + scale-down-delay-after-add < time.Now| D{Skip node removal}
-    C -->|unneeded-TS + scale-down-unneeded-time > time.Now| F{Remove node}
-    C -->|unneeded-TS + scale-down-unneeded-time < time.Now| E{Skip node removal}
+flowchart TD
+    A{Cluster healthy?} -->|No| B[Clear unneeded nodes and stop]
+    A -->|Yes| C[Try scale-up and record success]
+    C --> D[Update unneeded nodes and preserve timestamps]
+    D --> E{Cooldown or removal disabled for this loop?}
+    E -->|Yes| F[Keep nodes and let timers run]
+    E -->|No| G{Unneeded longer than the Ready or unready threshold?}
+    G -->|No| F
+    G -->|Yes| H[Check group minimum and eviction constraints before removal]
 ```
+
+## Scaling flags that differ from Gardener defaults
+
+The table compares `templates/cluster-autoscaler/deployment.yaml` with `config/flags/flags.go`
+and `config/const.go` in gardener/autoscaler v1.33.1, v1.34.4, v1.35.2 and v1.36.1.
+Versions in the table are Gardener versions. The utilization comparison is in
+`core/scaledown/eligibility/eligibility.go`.
+
+| Flag | Deckhouse | Upstream | Effect |
+|---|---|---|---|
+| `--scale-down-unneeded-time` | `5m` | `10m` | How long a Ready node must stay unneeded before it is removed. |
+| `--scale-down-unready-time` | `4m` | `20m` | The same for a NotReady node. |
+| `--scale-down-delay-after-add` | `15m` | `10m` | How long after any successful scale-up no node is removed. |
+| `--scale-down-delay-after-failure` | `1m` | `3m` | How long after a failed scale-down no node is removed. |
+| `--scale-down-utilization-threshold` | `0.6` | `0.5` | The larger of CPU and memory requests as fractions of allocatable must be below 0.6 on 1.33–1.34 and at most 0.6 on 1.35–1.36. GPU nodes have a separate threshold. |
+| `--unremovable-node-recheck-timeout` | `30s` | `5m` | How soon CA checks again a node it found unremovable. |
+| `--skip-nodes-with-system-pods` | `false` | `true` | The `kube-system` namespace alone does not block removal. |
+| `--skip-nodes-with-local-storage` | `false` | `true` | Local storage alone does not block removal. |
+| `--min-replica-count` | `1` | `0` | A pod is evicted only if its ReplicaSet or ReplicationController has at least this many replicas. |
+| `--balance-similar-node-groups` | `true` | `false` | A scale-up is spread across similar groups, for example the zones of one NodeGroup. |
+| `--expander` | `priority,least-waste` | `least-waste` | See the priority expander in the contract. |
+| `--max-failing-time` | `120m` | `15m` | If no loop succeeds for this long, `/health-check` fails and the liveness probe restarts the container. |
+| `--write-status-configmap` | `false` | `true` | No `cluster-autoscaler-status` ConfigMap is written. |
+
+Deckhouse also sets `--expendable-pods-priority-cutoff=-10` explicitly. The defaults
+`--scan-interval=10s`, `--scale-down-delay-type-local=false` and `--scale-down-delay-after-delete=0`
+explain the loop interval and the scope of cooldown. The provisioning timeout
+`--max-node-provision-time=15m` concerns scale-up. It does not set the scale-down delay.
 
 ## Image build
 
