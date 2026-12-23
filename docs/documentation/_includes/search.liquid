@@ -1,9 +1,9 @@
 {% assign productCode = include.productCode -%}
 {"documents":[
 {%- assign glossary_page = site.pages | where: "lang", page.lang | where_exp: "item", "item.url contains '/glossary.html'" | first %}
-{%- assign searchedpages = site.pages | where: "searchable", true | where: "lang", page.lang %}
+{%- comment -%} The FAQ index has its own entry below, even when forced searchable. {%- endcomment -%}
+{%- assign searchedpages = site.pages | where: "searchable", true | where: "lang", page.lang | where_exp: "item", "item.faqIndexPage != true" %}
 {%- for page in searchedpages %}
-{%- if page.name == 'CR.md' or page.name == 'CR_RU.md' or page.name == 'CONFIGURATION.md' or page.name == 'CONFIGURATION_RU.md' or page.name == 'CLUSTER_CONFIGURATION.md' or page.name == 'CLUSTER_CONFIGURATION_RU.md' %}{% continue %}{% endif %}
 {%- assign bc_items = page | get_breadcrumb_titles: page.sidebar -%}
 {"title": {{ page.title | strip | escape | jsonify }},
 "url": "{{ page.url | remove_first: "/" | regex_replace: '^(ru/|en/)', '' }}",
