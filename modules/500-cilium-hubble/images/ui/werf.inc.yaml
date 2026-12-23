@@ -76,7 +76,7 @@ import:
 {{- include "image mount points" . }}
 imageSpec:
   config:
-    entrypoint: [ "/usr/sbin/nginx", "-g", "daemon off;" ]
+    entrypoint: [ "/usr/sbin/nginx", "-e", "stderr", "-g", "daemon off;" ]
 ---
 image: {{ $.ModuleName }}/{{ $.ImageName }}-backend
 from: common/distroless
