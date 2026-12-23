@@ -15,12 +15,16 @@
 package commander
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
+	"testing/synctest"
 
+	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -73,6 +77,150 @@ provider:
   serviceAccountJSON: "{}"
 `
 )
+
+func TestReadClusterSettingsModuleConfigs(t *testing.T) {
+	t.Parallel()
+
+	const (
+		static = "apiVersion: deckhouse.io/v1\nkind: ClusterConfiguration\nclusterType: Static\n"
+		pod    = "podSubnetCIDR: 10.112.0.0/16\n"
+		svc    = "serviceSubnetCIDR: 10.223.0.0/16\n"
+	)
+	tests := map[string]struct {
+		desired     string
+		network     map[string]any
+		prefix      string
+		wantReads   int
+		errContains string
+	}{
+		"legacy settings need no modules": {
+			desired:   clusterConfigWithPrefixYAML + pod + svc,
+			wantReads: 1,
+		},
+		"static cluster needs no prefix": {
+			desired:   static + pod + svc,
+			wantReads: 1,
+		},
+		"one subnet moves": {
+			desired:   static + svc,
+			network:   map[string]any{"podSubnetCIDR": "10.112.0.0/16"},
+			wantReads: 2,
+		},
+		"one subnet and prefix move": {
+			desired:   clusterConfigNoPrefixYAML + svc,
+			network:   map[string]any{"podSubnetCIDR": "10.112.0.0/16"},
+			prefix:    "demo",
+			wantReads: 3,
+		},
+		"network arrives before global": {
+			desired:   clusterConfigNoPrefixYAML,
+			network:   map[string]any{"podSubnetCIDR": "10.112.0.0/16", "serviceSubnetCIDR": "10.223.0.0/16"},
+			prefix:    "demo",
+			wantReads: 3,
+		},
+		"missing service subnet": {
+			desired:     static + pod,
+			errContains: "serviceSubnetCIDR",
+		},
+		"missing cloud prefix": {
+			desired:     clusterConfigNoPrefixYAML + pod + svc,
+			errContains: "spec.settings.prefix",
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				desired, err := config.ParseClusterPayload(t.Context(), tt.desired)
+				require.NoError(t, err)
+				kubeCl := client.NewFakeKubernetesClient()
+				reads := 0
+				getter := func(context.Context) (*client.KubernetesClient, error) {
+					reads++
+					if reads == 2 && tt.network != nil {
+						seedModuleConfig(t, kubeCl, "control-plane-manager", 3, map[string]any{"network": tt.network})
+					}
+					if reads == 3 && tt.prefix != "" {
+						seedModuleConfig(t, kubeCl, "global", 2, map[string]any{"prefix": tt.prefix})
+					}
+					return kubeCl, nil
+				}
+				var logs bytes.Buffer
+				ctx := dhlog.ToContext(t.Context(), dhlog.NewStreamLogger(&logs))
+				mcs, err := readClusterSettingsModuleConfigs(ctx, getter, desired)
+				const waiting = "Waiting for ModuleConfig settings"
+				if tt.errContains != "" {
+					require.ErrorContains(t, err, tt.errContains)
+					require.ErrorIs(t, err, config.ErrParseConfigTransient)
+					require.Nil(t, mcs)
+					require.Equal(t, 5, strings.Count(logs.String(), waiting))
+					require.Equal(t, 1, strings.Count(logs.String(), tt.errContains))
+					return
+				}
+				require.NoError(t, err)
+				require.Equal(t, tt.wantReads, reads)
+				require.Equal(t, reads > 1, strings.Contains(logs.String(), waiting+" (attempt 1/50)"))
+				if tt.prefix != "" {
+					require.Contains(t, logs.String(), "spec.settings.prefix")
+				}
+				require.NoError(t, desired.RequireInfrastructureSettings())
+			})
+		})
+	}
+}
+
+func TestParseMetaConfigResourceOverrides(t *testing.T) {
+	// The bundle fixture sets the process-wide image digests before subtests run.
+	base := yandexBundleOptions(t)
+	parse := func(t *testing.T, resources string) (*config.MetaConfig, error) {
+		t.Helper()
+		kubeCl := client.NewFakeKubernetesClient()
+		seedModuleConfig(t, kubeCl, "global", 2, map[string]any{"prefix": "demo"})
+		seedModuleConfig(t, kubeCl, "control-plane-manager", 3, map[string]any{
+			"network": map[string]any{"podSubnetCIDR": "10.112.0.0/16", "serviceSubnetCIDR": "10.223.0.0/16"},
+		})
+		params := NewCommanderModeParams([]byte(clusterConfigNoPrefixYAML), []byte(yandexProviderConfigYAML)).
+			WithResources([]byte(resources))
+		opts := *base
+		opts.TmpDir = t.TempDir()
+		return ParseMetaConfig(t.Context(), newStateWithUUID(t), params, infrastructureprovider.DhctlOperationConverge, getterFor(kubeCl), &opts)
+	}
+	// Establish the live values and initialize the provider tracer before parallel parses.
+	live, err := parse(t, "")
+	require.NoError(t, err)
+	require.Equal(t, "demo", live.ClusterPrefix)
+
+	const (
+		global = "apiVersion: deckhouse.io/v1alpha1\nkind: ModuleConfig\nmetadata:\n  name: global\nspec:\n  version: 2\n  settings: "
+		cpm    = "apiVersion: deckhouse.io/v1alpha1\nkind: ModuleConfig\nmetadata:\n  name: control-plane-manager\nspec:\n  version: 3\n  settings: "
+	)
+	tests := map[string]struct {
+		resources string
+		conflict  string
+	}{
+		"same prefix":         {global + "{prefix: demo}", ""},
+		"prefix missing":      {global + "{}", "prefix"},
+		"prefix changed":      {global + "{prefix: other}", "prefix"},
+		"network missing":     {cpm + "{}", "podSubnetCIDR"},
+		"pod subnet changed":  {cpm + "{network: {podSubnetCIDR: 10.117.0.0/16, serviceSubnetCIDR: 10.223.0.0/16}}", "podSubnetCIDR"},
+		"service subnet lost": {cpm + "{network: {podSubnetCIDR: 10.112.0.0/16}}", "serviceSubnetCIDR"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			mc, err := parse(t, tt.resources)
+			if tt.conflict != "" {
+				require.ErrorContains(t, err, "infrastructure setting "+tt.conflict)
+				require.NotErrorIs(t, err, config.ErrParseConfigTransient)
+				require.Nil(t, mc)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, live.ClusterPrefix, mc.ClusterPrefix)
+			require.Equal(t, live.Network(), mc.Network())
+		})
+	}
+}
 
 func seedModuleConfig(t *testing.T, kubeCl *client.KubernetesClient, name string, version int, settings map[string]interface{}) {
 	t.Helper()
@@ -191,6 +339,9 @@ func TestParseMetaConfig_ConvergeRecordsTheBundleDigest(t *testing.T) {
 	ctx := t.Context()
 	globalOptions := yandexBundleOptions(t)
 	kubeCl := client.NewFakeKubernetesClient()
+	seedModuleConfig(t, kubeCl, "control-plane-manager", 3, map[string]any{
+		"network": map[string]any{"podSubnetCIDR": "10.112.0.0/16", "serviceSubnetCIDR": "10.223.0.0/16"},
+	})
 	seedModuleConfig(t, kubeCl, "global", 2, map[string]interface{}{"prefix": "mcprefix"})
 	stateCache := newStateWithUUID(t)
 	params := NewCommanderModeParams([]byte(clusterConfigNoPrefixYAML), []byte(yandexProviderConfigYAML))
@@ -250,6 +401,9 @@ func TestParseMetaConfig_ConvergeDoesNotCache(t *testing.T) {
 	ctx := t.Context()
 	globalOptions := yandexBundleOptions(t)
 	kubeCl := client.NewFakeKubernetesClient()
+	seedModuleConfig(t, kubeCl, "control-plane-manager", 3, map[string]any{
+		"network": map[string]any{"podSubnetCIDR": "10.112.0.0/16", "serviceSubnetCIDR": "10.223.0.0/16"},
+	})
 	seedModuleConfig(t, kubeCl, "global", 2, map[string]interface{}{"prefix": "mcprefix"})
 	stateCache := newStateWithUUID(t)
 	params := NewCommanderModeParams([]byte(clusterConfigNoPrefixYAML), []byte(yandexProviderConfigYAML))

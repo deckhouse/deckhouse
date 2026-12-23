@@ -15,6 +15,7 @@
 package config
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -32,18 +33,20 @@ const (
 )
 
 const (
-	xUnsafeRuleUpdateReplicas    = "updateReplicas"
-	xUnsafeRuleDeleteZones       = "deleteZones"
-	xUnsafeRuleUpdateMasterImage = "updateMasterImage"
+	xUnsafeRuleUpdateReplicas         = "updateReplicas"
+	xUnsafeRuleDeleteZones            = "deleteZones"
+	xUnsafeRuleUpdateMasterImage      = "updateMasterImage"
+	xUnsafeRuleImmutableUnlessRemoved = "immutableUnlessRemoved"
 
 	xRulesSSHPrivateKey = "sshPrivateKey"
 	xRulesSSHPublicKey  = "sshPublicKey"
 )
 
 var xUnsafeRulesValidators = map[string]func(oldValue, newValue json.RawMessage) error{
-	xUnsafeRuleUpdateReplicas:    UpdateReplicasRule,
-	xUnsafeRuleDeleteZones:       DeleteZonesRule,
-	xUnsafeRuleUpdateMasterImage: UpdateMasterImageRule,
+	xUnsafeRuleUpdateReplicas:         UpdateReplicasRule,
+	xUnsafeRuleDeleteZones:            DeleteZonesRule,
+	xUnsafeRuleUpdateMasterImage:      UpdateMasterImageRule,
+	xUnsafeRuleImmutableUnlessRemoved: ImmutableUnlessRemovedRule,
 }
 
 var xRulesValidators = map[string]func(oldValue json.RawMessage) error{
@@ -129,6 +132,15 @@ func UpdateMasterImageRule(oldRaw, newRaw json.RawMessage) error {
 	// Image update is now allowed for both single-master and multi-master clusters.
 	// dhctl converge handles image updates correctly by automatically scaling to 3 replicas
 	// and back to 1 for single-master clusters if needed.
+	return nil
+}
+
+// ImmutableUnlessRemovedRule allows an unchanged value or an omitted key.
+// An explicit null counts as a value change.
+func ImmutableUnlessRemovedRule(oldRaw, newRaw json.RawMessage) error {
+	if newRaw != nil && !bytes.Equal(oldRaw, newRaw) {
+		return ErrUnsafeFieldChanged
+	}
 	return nil
 }
 

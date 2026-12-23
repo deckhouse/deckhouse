@@ -15,12 +15,14 @@
 package config
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/operations/phases"
+	dhctltests "github.com/deckhouse/deckhouse/dhctl/pkg/tests"
 )
 
 func TestValidateClusterSettingsChanges(t *testing.T) {
@@ -394,6 +396,59 @@ masterNodeGroup:
 				require.NoError(t, err)
 			} else {
 				require.ErrorContains(t, err, tt.errContains)
+			}
+		})
+	}
+}
+
+func TestValidateClusterSettingsMigration(t *testing.T) {
+	t.Parallel()
+
+	const (
+		header = "apiVersion: deckhouse.io/v1\nkind: ClusterConfiguration\nclusterType: Cloud\n"
+		cloud  = "cloud:\n  provider: DVP\n"
+		prefix = "  prefix: demo\n"
+		pod    = "podSubnetCIDR: 10.112.0.0/16\n"
+		svc    = "serviceSubnetCIDR: 10.223.0.0/16\n"
+	)
+
+	tests := map[string]struct {
+		old, next string
+		unsafe    string
+	}{
+		"remove both subnets and prefix":    {cloud + prefix + pod + svc, cloud, ""},
+		"remove only pod subnet":            {cloud + pod + svc, cloud + svc, ""},
+		"remove only prefix":                {cloud + prefix, cloud, ""},
+		"unchanged after migration":         {cloud, cloud, ""},
+		"change pod subnet":                 {cloud + pod, cloud + "podSubnetCIDR: 10.113.0.0/16", ".podSubnetCIDR"},
+		"null service subnet":               {cloud + svc, cloud + "serviceSubnetCIDR: null", ".serviceSubnetCIDR"},
+		"restore service subnet":            {cloud, cloud + svc, ".serviceSubnetCIDR"},
+		"change prefix":                     {cloud + prefix, cloud + "  prefix: other", ".prefix"},
+		"null prefix":                       {cloud + prefix, cloud + "  prefix: null", ".prefix"},
+		"restore prefix":                    {cloud, cloud + prefix, ".prefix"},
+		"remove prefix and change provider": {cloud + prefix, "cloud:\n  provider: Yandex", ".provider"},
+		"remove cloud":                      {cloud + prefix, "", ".provider"},
+	}
+
+	candi := dhctltests.RequireCandiDir(t)
+	for edition, dir := range map[string]string{
+		"default": candi,
+		"cse":     filepath.Join(filepath.Dir(candi), "ee/cse/candi"),
+	} {
+		t.Run(edition, func(t *testing.T) {
+			t.Parallel()
+			dhctltests.RequireDir(t, dir, "edition schemas")
+			store := newSchemaStore(&options.New().Global, []string{filepath.Join(dir, "openapi")})
+			for name, tt := range tests {
+				t.Run(name, func(t *testing.T) {
+					t.Parallel()
+					err := ValidateClusterSettingsChanges("ExecuteBashibleBundle", header+tt.old, header+tt.next, store, validateOpts...)
+					if tt.unsafe == "" {
+						require.NoError(t, err)
+						return
+					}
+					require.ErrorContains(t, err, "unsafe field has been changed: "+tt.unsafe)
+				})
 			}
 		})
 	}

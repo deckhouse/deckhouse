@@ -25,10 +25,12 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	. "github.com/onsi/ginkgo"
+	. "github.com/onsi/ginkgo/extensions/table"
 	. "github.com/onsi/gomega"
 
 	"github.com/deckhouse/deckhouse/go_lib/k8sversions"
 	. "github.com/deckhouse/deckhouse/testing/helm"
+	"github.com/deckhouse/deckhouse/testing/library/helm"
 	"github.com/deckhouse/deckhouse/testing/library/object_store"
 )
 
@@ -408,6 +410,28 @@ var _ = Describe("Module :: node-manager :: helm template ::", func() {
 		f.ValuesSetFromYaml("global", globalValues)
 		f.ValuesSet("global.modulesImages", GetModulesImages())
 	})
+
+	DescribeTable("global prefix webhook sets CLOUD_CLUSTER",
+		func(clusterType string, wantCloud bool) {
+			if clusterType == "" {
+				f.ValuesDelete("global.clusterConfiguration.clusterType")
+			} else {
+				f.ValuesSet("global.clusterConfiguration.clusterType", clusterType)
+			}
+			f.ValuesSetFromYaml("nodeManager", nodeManagerConfigValues+nodeManagerValues)
+			setBashibleAPIServerTLSValues(f)
+
+			// Render directly because the ClusterConfiguration schema requires clusterType.
+			files, err := helm.Renderer{}.RenderChartFromDir("..", f.ValuesGet("@this").Raw)
+			Expect(err).ShouldNot(HaveOccurred())
+			webhook := files["node-manager/templates/global-prefix-validation-webhook.yaml"]
+			Expect(webhook).To(ContainSubstring("CLOUD_CLUSTER = False"))
+			Expect(strings.Contains(webhook, "CLOUD_CLUSTER = True")).To(Equal(wantCloud))
+		},
+		Entry("Cloud", "Cloud", true),
+		Entry("Static", "Static", false),
+		Entry("missing clusterType", "", false),
+	)
 
 	Context("Prometheus rules", func() {
 		BeforeEach(func() {
