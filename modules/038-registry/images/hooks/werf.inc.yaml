@@ -1,6 +1,6 @@
 ---
 image: {{ $.ModuleName }}/{{ $.ImageName }}-fuzz
-from: registry.flant.com/deckhouse/ssdlc/ci-images/fuzz-go:34fdc16d905326c2fd7097363059baa398c9a1c0
+from: registry.flant.com/deckhouse/ssdlc/ci-images/fuzz-go:v33
 final: false
 git:
   - add: /
@@ -46,7 +46,7 @@ imageSpec:
       CGO_ENABLED: "0"
 ---
 image: {{ $.ModuleName }}/library-fuzz
-from: registry.flant.com/deckhouse/ssdlc/ci-images/fuzz-go:34fdc16d905326c2fd7097363059baa398c9a1c0
+from: registry.flant.com/deckhouse/ssdlc/ci-images/fuzz-go:v33
 final: false
 git:
   - add: /go_lib/registry

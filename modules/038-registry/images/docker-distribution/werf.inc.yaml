@@ -77,7 +77,7 @@ imageSpec:
     cmd: ["serve", "/config/config.yaml"]
 ---
 image: {{ $.ModuleName }}/{{ $.ImageName }}-fuzz
-from: registry.flant.com/deckhouse/ssdlc/ci-images/fuzz-go:34fdc16d905326c2fd7097363059baa398c9a1c0
+from: registry.flant.com/deckhouse/ssdlc/ci-images/fuzz-go:v33
 final: false
 # Reuse the product source artifact: the fork tag is selected once above.
 import:

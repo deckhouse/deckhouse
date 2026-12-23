@@ -76,7 +76,7 @@ imageSpec:
     entrypoint: ["/auth_server"]
 ---
 image: {{ $.ModuleName }}/{{ $.ImageName }}-fuzz
-from: registry.flant.com/deckhouse/ssdlc/ci-images/fuzz-go:34fdc16d905326c2fd7097363059baa398c9a1c0
+from: registry.flant.com/deckhouse/ssdlc/ci-images/fuzz-go:v33
 final: false
 # Keep the code under test identical to the product's release tag.
 import:
