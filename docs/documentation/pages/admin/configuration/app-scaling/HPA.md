@@ -43,7 +43,7 @@ If metrics fluctuate, wrap the metric in an aggregation function (e.g., `avg_ove
 
 ## How to enable or disable HPA
 
-HPA does not require separate activation in Deckhouse Platform. However, if you want to scale based on metrics other than CPU and memory, you must enable the [`prometheus-metrics-adapter`](/modules/prometheus-metrics-adapter/) module. See how to enable it [in the documentation](scaling-by-metrics.html#how-to-enable-prometheus-metrics-adapter).
+HPA does not require separate activation in Deckhouse Platform. However, if you want to scale based on metrics other than CPU and memory, you must enable the [`prometheus-metrics-adapter`](/modules/prometheus-metrics-adapter/) module. See how to enable it [in the documentation](scaling-by-metrics.html#configuration).
 
 ## HPA configuration
 

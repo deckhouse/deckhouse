@@ -348,7 +348,7 @@ Access checks are performed in two stages:
 
 If access is explicitly allowed or denied by the default policy, further checks are not performed.
 
-Argo CD supports two matching modes for values set in [`spec.rbac.policyMatcherMode`](/modules/operator-argo/cr.html#argocd-v1beta1-spec-rbac-policymatchmode):
+Argo CD supports two matching modes for values set in [`spec.rbac.policyMatcherMode`](/modules/operator-argo/cr.html#argocd-v1beta1-spec-rbac-policymatchermode):
 
 - `glob` — matching by glob patterns;
 - `regex` — matching by regular expressions.

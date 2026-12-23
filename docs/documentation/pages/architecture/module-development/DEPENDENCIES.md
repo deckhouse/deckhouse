@@ -11,7 +11,7 @@ Dependencies are a set of conditions (requirements) that must be met in order fo
 
 Deckhouse Platform supports the following [module dependencies](../../../glossary.html#module-dependencies):
 
-- [Deckhouse Platform version](#deckhouse-kubernetes-platform-version-dependency);
+- [Deckhouse Platform version](#deckhouse-platform-version-dependency);
 - [Kubernetes version](#kubernetes-version-dependency);
 - [version of other modules](#dependency-on-the-version-of-other-modules).
 
@@ -180,7 +180,7 @@ requirements:
 
 {% alert level="danger" %}
 Conditional dependencies for modules are available for Deckhouse Platform starting with version 1.73.
-If you need to use them for a module, [set a Deckhouse Platform version dependency](#deckhouse-kubernetes-platform-version-dependency) 1.73 or higher for that module.
+If you need to use them for a module, [set a Deckhouse Platform version dependency](#deckhouse-platform-version-dependency) 1.73 or higher for that module.
 {% endalert %}
 
 Use this when your module works alone, but integrates with another module **if it is present**.

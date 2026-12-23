@@ -229,11 +229,11 @@
   en:
     created_by: 'The [`observability`](/modules/observability/) module'
     purpose: 'External read/write access to metrics (`/metrics/main/api/v1/write`)'
-    note: 'The name is available when the [`externalMetricsAccess.enable`](/modules/observability/configuration.html#parameters-externalmetricsaccess-enable) parameter is enabled'
+    note: 'The name is available when the [`externalMetricsAccess.enabled`](/modules/observability/configuration.html#parameters-externalmetricsaccess-enabled) parameter is enabled'
   ru:
     created_by: 'Модуль [`observability`](/modules/observability/)'
     purpose: 'Внешний доступ к метрикам на чтение и запись (`/metrics/main/api/v1/write`)'
-    note: 'Имя доступно, если включён параметр [`externalMetricsAccess.enable`](/modules/observability/configuration.html#parameters-externalmetricsaccess-enable)'
+    note: 'Имя доступно, если включён параметр [`externalMetricsAccess.enabled`](/modules/observability/configuration.html#parameters-externalmetricsaccess-enabled)'
 
 - name: openvpn-admin
   gs: true

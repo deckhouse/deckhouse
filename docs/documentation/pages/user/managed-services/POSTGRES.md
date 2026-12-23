@@ -3,8 +3,8 @@ title: "Managed PostgreSQL"
 permalink: en/user/managed-services/postgres/
 description: "Creating, configuring, and operating PostgreSQL using the managed-postgres module."
 relatedLinks:
-  - title: "Frequently Asked Questions"
-    url: "faq.html"
+  - title: "managed-postgres FAQ"
+    url: "/modules/managed-postgres/faq.html"
 ---
 
 Users can create and configure PostgreSQL if this capability has been enabled in the Deckhouse Platform cluster by the administrator.
@@ -114,7 +114,7 @@ To create a Postgres object, complete the following steps:
 - [Create logical database and user](#create-logical-database-and-user);
 - [Configure PostgreSQL parameters](#configure-postgresql-parameters);
 - [Configure TLS](#configure-tls);
-- [Configure observability](#configure-observability).
+- [Configure observability](#monitoring-and-alerts).
 
 The following example shows an `app-postgres` Postgres manifest. You can apply it as is and then customize it using the steps below.
 
@@ -212,7 +212,7 @@ Where `<CLASS_NAME>` is the name of the selected PostgresClass.
 When choosing a PostgresClass, consider the allowed CPU, memory, and `coreFraction` values, available topologies, and PostgreSQL parameters that can be overridden. If the Postgres configuration doesn't meet the limits of the selected class, the API rejects it on apply.
 {% endalert %}
 
-The PostgresClass settings and limits are described in [Limit CPU and memory resources](/admin/configuration/managed-services/postgres/#limit-cpu-and-memory-resources), [Manage fault tolerance across availability zones](/admin/configuration/managed-services/postgres/#manage-fault-tolerance-across-availability-zones), and [Automatically validate PostgreSQL settings](/admin/configuration/managed-services/postgres/#automatically-validate-postgresql-settings).
+The PostgresClass settings and limits are described in ["Limit CPU and memory resources"](../../../admin/configuration/managed-services/postgres/#limit-cpu-and-memory-resources), ["Manage fault tolerance across availability zones"](../../../admin/configuration/managed-services/postgres/#manage-fault-tolerance-across-availability-zones), and ["Automatically validate PostgreSQL settings"](../../../admin/configuration/managed-services/postgres/#automatically-validate-postgresql-settings).
 
 ### Placement restrictions
 
@@ -243,7 +243,7 @@ limits.cpu:   1
 requests.cpu: 500m
 ```
 
-For more information, see [Limit CPU and memory resources](/admin/configuration/managed-services/postgres/#limit-cpu-and-memory-resources).
+For more information, see [Limit CPU and memory resources](../../../admin/configuration/managed-services/postgres/#limit-cpu-and-memory-resources).
 
 ### Change resources of an existing Postgres
 
@@ -436,7 +436,7 @@ The following values are supported:
 - `Zonal`: instances are placed within one of the allowed zones;
 - `TransZonal`: instances are placed across different availability zones.
 
-The available topology values and zones are determined by the selected PostgresClass. For `Zonal` and `TransZonal`, the cluster infrastructure must provide the corresponding availability zones. For more information, see [Manage fault tolerance across availability zones](/admin/configuration/managed-services/postgres/#manage-fault-tolerance-across-availability-zones).
+The available topology values and zones are determined by the selected PostgresClass. For `Zonal` and `TransZonal`, the cluster infrastructure must provide the corresponding availability zones. For more information, see [Manage fault tolerance across availability zones](../../../admin/configuration/managed-services/postgres/#manage-fault-tolerance-across-availability-zones).
 
 #### Placement without zone selection
 
@@ -1382,7 +1382,7 @@ spec:
       clusterIssuerName: postgres-ca
 ```
 
-The corresponding Issuer or ClusterIssuer must be prepared in advance. The administrative dependencies are described in [Dependencies for specific features](/admin/configuration/managed-services/postgres/#dependencies-for-specific-features).
+The corresponding Issuer or ClusterIssuer must be prepared in advance. The administrative dependencies are described in [Dependencies for specific features](../../../admin/configuration/managed-services/postgres/#dependencies-for-specific-features).
 
 To use existing certificates from a Secret, select `CustomCertificate` mode:
 
@@ -1759,4 +1759,4 @@ To see the details:
 d8 k get postgres app-postgres -n my-postgres -o yaml
 ```
 
-If Postgres doesn't reach the ready state, see the [Frequently Asked Questions](faq.html) section for diagnostics.
+If Postgres doesn't reach the ready state, check its status by following the instructions in [How to check the module’s operability?](/modules/managed-postgres/faq.html#how-to-check-the-modules-operability).

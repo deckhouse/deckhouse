@@ -10,7 +10,7 @@ description: Архитектура модуля managed-hive-metastore в Deckh
 
 * **Автоматическое развёртывание** — создаёт инстанс HMS при помощи простой YAML-конфигурации;
 * **Standalone** — поддерживает установку одиночного инстанса;
-* **Управление конфигурацией** — отдельный ресурс [HiveMetastoreClass](/modules/managed-hive-metastore/cr.html#hive-metastoreclass) для шаблонизации создания сервиса и гибкой валидации пользовательских параметров;
+* **Управление конфигурацией** — отдельный ресурс [HiveMetastoreClass](/modules/managed-hive-metastore/cr.html#hivemetastoreclass-v1alpha1-spec) для шаблонизации создания сервиса и гибкой валидации пользовательских параметров;
 * **Статус** — отображает текущее состояние развёрнутого инстанса HMS.
 
 Подробнее с настройками модуля и примерами его использования можно ознакомиться [в документации модуля](/modules/managed-hive-metastore/).
@@ -34,7 +34,7 @@ description: Архитектура модуля managed-hive-metastore в Deckh
 
 1. **Managed-hive-metastore-operator** (Deployment) — оператор Kubernetes, состоящий из одного контейнера **manager** и выполняющий следующие операции:
 
-   - согласование состояния кастомных ресурсов [HiveMetastore](/modules/managed-hive-metastore/cr.html#hive-metastore) во всех [пользовательских неймспейсах](../../glossary.html#user-namespace). Кастомные ресурсы HiveMetastore и HiveMetastoreClass определяют настройки инстанса HMS;
+   - согласование состояния кастомных ресурсов [HiveMetastore](/modules/managed-hive-metastore/cr.html#hivemetastore-v1alpha1-spec) во всех [пользовательских неймспейсах](../../glossary.html#user-namespace). Кастомные ресурсы HiveMetastore и HiveMetastoreClass определяют настройки инстанса HMS;
 
    - создание и управление кастомным ресурсом [Certificate](https://cert-manager.io/docs/usage/certificate/) и ресурсами Deployment, Service и Secret, относящимися к инстансу HMS;
 

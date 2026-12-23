@@ -44,7 +44,7 @@ d8 k -n d8-virtualization get pods -l app=virtualization-dra-pci -o wide
 
 ## Assigning a namespace to a PCI device
 
-Deckhouse Platform detects the devices on the suitable nodes and creates a [NodePCIDevice](/modules/virtualization/cr.html#nodepcidevice) resource for each of them. The component scans the PCI bus at startup and then every five minutes, so a newly installed device appears in the list within a few minutes.
+Deckhouse Platform detects the devices on the suitable nodes and creates a [NodePCIDevice](/modules/virtualization/cr.html#nodepcidevice-v1alpha2-apiversion) resource for each of them. The component scans the PCI bus at startup and then every five minutes, so a newly installed device appears in the list within a few minutes.
 
 To make a device available to a project, follow these steps.
 
@@ -80,17 +80,17 @@ To make a device available to a project, follow these steps.
    EOF
    ```
 
-1. Make sure that a [PCIDevice](/modules/virtualization/cr.html#pcidevice) resource has appeared in the namespace:
+1. Make sure that a [PCIDevice](/modules/virtualization/cr.html#pcidevice-v1alpha2-apiversion) resource has appeared in the namespace:
 
    ```shell
    d8 k get pcidevice -n my-project
    ```
 
-After that, the [project](../../../glossary.html#project) owner attaches the device to their machine by specifying the [PCIDevice](/modules/virtualization/cr.html#pcidevice) resource name in the [`.spec.pciDevices`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-pcidevices) parameter of the [VirtualMachine](/modules/virtualization/cr.html#virtualmachine) resource.
+After that, the [project](../../../glossary.html#project) owner attaches the device to their machine by specifying the [PCIDevice](/modules/virtualization/cr.html#pcidevice-v1alpha2-apiversion) resource name in the [`.spec.pciDevices`](/modules/virtualization/cr.html#virtualmachine-v1alpha2-spec-pcidevices) parameter of the [VirtualMachine](/modules/virtualization/cr.html#virtualmachine) resource.
 
-To make the device unavailable to the project, clear the [`.spec.assignedNamespace`](/modules/virtualization/cr.html#nodepcidevice-v1alpha2-spec-assignednamespace) parameter or set a different namespace. The [PCIDevice](/modules/virtualization/cr.html#pcidevice) resource in the previous namespace is deleted.
+To make the device unavailable to the project, clear the [`.spec.assignedNamespace`](/modules/virtualization/cr.html#nodepcidevice-v1alpha2-spec-assignednamespace) parameter or set a different namespace. The [PCIDevice](/modules/virtualization/cr.html#pcidevice-v1alpha2-apiversion) resource in the previous namespace is deleted.
 
-While the device is listed in a machine specification, the [PCIDevice](/modules/virtualization/cr.html#pcidevice) resource isn't deleted and the machine keeps running. Ask the project owner to remove the device from the specification. If you set a different namespace instead of clearing the parameter, the resource appears in it right away, but the machine of the new project stays in the `Pending` phase while the device is occupied by the previous machine.
+While the device is listed in a machine specification, the [PCIDevice](/modules/virtualization/cr.html#pcidevice-v1alpha2-apiversion) resource isn't deleted and the machine keeps running. Ask the project owner to remove the device from the specification. If you set a different namespace instead of clearing the parameter, the resource appears in it right away, but the machine of the new project stays in the `Pending` phase while the device is occupied by the previous machine.
 
 ## Requirements and limitations for PCI devices
 

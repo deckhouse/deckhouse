@@ -10,7 +10,7 @@ This helps you plan updates and prepare for them in advance.
 
 Conditions for sending notifications to external systems:
 
-- Deckhouse Platform is operating in [automatic update mode](configuration.html#automatic-update-mode).
+- Deckhouse Platform is operating in [automatic update mode](configuration.html#automatic-updates-for-all-versions-auto).
 - A [minor version](../../../glossary.html#minor-version) update is planned (notifications are not sent for [patch versions](../../../glossary.html#patch-version)).
 - A webhook for notifications is configured.
 

@@ -15,7 +15,7 @@ Devices are granted to a [project](../../glossary.html#project) by the administr
 
 ## Attaching a PCI device to a VM
 
-The devices that the administrator has made available to your project appear in the namespace as [PCIDevice](/modules/virtualization/cr.html#pcidevice) resources. To attach such a device to a machine, follow these steps.
+The devices that the administrator has made available to your project appear in the namespace as [PCIDevice](/modules/virtualization/cr.html#pcidevice-v1alpha2-apiversion) resources. To attach such a device to a machine, follow these steps.
 
 1. Choose a device among the available ones:
 

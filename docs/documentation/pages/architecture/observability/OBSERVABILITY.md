@@ -67,7 +67,7 @@ The module consists of the following components:
 
    It consists of a single container named **enforcer**.
 
-1. **Opagent** (DaemonSet): An agent designed to collect metrics from both the operating system and the application software installed on the servers. OpAgent is developed by Flant for the [Deckhouse Optics](/products/observability-platform/) based on Okagent (Okmeter agent), that is also a part of the [Okmeter](https://okmeter.io/) monitoring system.
+1. **Opagent** (DaemonSet): An agent designed to collect metrics from both the operating system and the application software installed on the servers. OpAgent is developed by Flant for the [Deckhouse Optics](/products/observability-platform/) based on [Okagent](https://okmeter.io/misc/docs), the agent used by the [Okmeter](https://okmeter.io/) monitoring system.
 
    In the [`observability`](/modules/observability/) module, opAgent connects to [managed services](../../glossary.html#managed-service), such as [`managed-postgres`](/modules/managed-postgres/), [`managed-memcached`](/modules/managed-memcached/), [`managed-kafka`](/modules/managed-kafka/), and others (the list of supported managed services is constantly expanding), collects metrics from them, and sends them to prometheus-main component of the [`prometheus`](/modules/prometheus/) module. If the [`observability-platform`](/modules/observability-platform/) module is enabled, opAgent collects metrics from the cluster nodes and sends them to [Deckhouse Optics](/products/observability-platform/).
 

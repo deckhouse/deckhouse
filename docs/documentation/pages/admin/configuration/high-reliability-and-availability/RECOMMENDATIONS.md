@@ -87,7 +87,7 @@ Available in the EE and Ultimate [editions](../../../glossary.html#edition).
 
 Deckhouse Platform supports a mechanism for delaying the shutdown or reboot of a node if it is running stateful applications or virtual machines (VMs). This is implemented by the `d8-shutdown-inhibitor` service of the [`node-manager`](/modules/node-manager/) module.
 
-The delay is triggered if pods with the label `pod.deckhouse.io/inhibit-node-shutdown` are running on the node. Deckhouse Platform delays the shutdown or restart of the node so that the user can migrate critical pods or terminate them in a controlled manner. This is useful, for example, for stateful workloads and other cases where data loss must be avoided. For information about the mechanism's principles and features, refer to the [`node-manager` module documentation](/modules/node-manager/#delaying-node-reboot-or-shutdown-while-critical-pods-are-running).
+The delay is triggered if pods with the label `pod.deckhouse.io/inhibit-node-shutdown` are running on the node. Deckhouse Platform delays the shutdown or restart of the node so that the user can migrate critical pods or terminate them in a controlled manner. This is useful, for example, for stateful workloads and other cases where data loss must be avoided. For details on how the mechanism works and its features, see the [`node-manager` module documentation](/modules/node-manager/#delaying-node-reboot-or-shutdown-while-critical-pods-are-running).
 
 ### Enabling a node shutdown delay
 

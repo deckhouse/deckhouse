@@ -106,7 +106,7 @@ description: Архитектура модуля istio в Deckhouse Platform.
 
 1. **Istio-config-analyzer-\<VERSION>** (Deployment) — компонент, выполняющий периодический анализ конфигурации [сервис-меш](../../glossary.html#service-mesh) (`istioctl analyze`) и экспортирующий результаты анализа в виде метрик Prometheus.
 
-   Компонент создаётся контроллером Deckhouse модуля [`deckhouse`](/modules/deckhouse/) для каждой ревизии Istio, если параметр [`.settings.configAnalysis.enabled`](/modules/istio/configuration.html#parameters-configanalysis-enabled) в настройках модуля принимает значение `true` (по умолчанию — `true`).
+   Компонент создаётся контроллером Deckhouse Platform модуля [`deckhouse`](/modules/deckhouse/) для каждой ревизии Istio, если параметр [`.settings.configAnalysis.enabled`](/modules/istio/configuration.html#parameters-configanalysis-enabled) в настройках модуля принимает значение `true` (по умолчанию — `true`).
 
    Состоит из следующих контейнеров:
 

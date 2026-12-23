@@ -348,7 +348,7 @@ p, example-user, extensions, invoke, httpbin, allow
 
 Если доступ явно разрешён или запрещён политикой по умолчанию, дальнейшая проверка не выполняется.
 
-Argo CD поддерживает два режима сопоставления значений, задаваемых в [`spec.rbac.policyMatcherMode`](/modules/operator-argo/cr.html#argocd-v1beta1-spec-rbac-policymatchmode):
+Argo CD поддерживает два режима сопоставления значений, задаваемых в [`spec.rbac.policyMatcherMode`](/modules/operator-argo/cr.html#argocd-v1beta1-spec-rbac-policymatchermode):
 
 - `glob` — сопоставление по glob-шаблонам;
 - `regex` — сопоставление по регулярным выражениям.

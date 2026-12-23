@@ -86,7 +86,7 @@ spec:
 
 ## Аутентификация
 
-По умолчанию для аутентификации используется модуль [`user-authn`](/modules/user-authn/). Также можно настроить аутентификацию через [`externalAuthentication`](/modules/upmeter/configuration.html#parameters-auth-externalauthentication).
+По умолчанию для аутентификации используется модуль [`user-authn`](/modules/user-authn/). Также можно настроить аутентификацию через [`externalAuthentication`](/modules/upmeter/configuration.html#parameters-auth-webui-externalauthentication).
 Если эти варианты отключены, модуль включит базовую аутентификацию со сгенерированным паролем.
 
 Посмотреть сгенерированный пароль можно с помощью команды:

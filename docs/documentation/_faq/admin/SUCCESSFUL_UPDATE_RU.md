@@ -6,7 +6,7 @@ lang: ru
 editionsNotAvailable: [cse]
 ---
 
-Если [алерт `DeckhouseUpdating`](../reference/alerts.html#deckhouse-deckhouseupdating) перестал отображаться, это означает, что обновление завершено.
+Если [алерт `DeckhouseUpdating`](reference/alerts.html#deckhouse-deckhouseupdating) перестал отображаться, это означает, что обновление завершено.
 
 Также вы можете проверить состояние релизов Deckhouse Platform в кластере, используя следующую команду:
 

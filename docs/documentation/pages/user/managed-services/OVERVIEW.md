@@ -20,6 +20,6 @@ Use this section to:
 - perform basic maintenance operations;
 - check the resource status and configuration result.
 
-For PostgreSQL creation and usage, see [Managed PostgreSQL](postgres.html).
+For PostgreSQL creation and usage, see [Managed PostgreSQL](postgres/).
 
 Details about infrastructure preparation, managed service class configuration, and other administrative settings are provided in the [Administration](../../admin/configuration/managed-services/) section.
