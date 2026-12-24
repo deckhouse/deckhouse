@@ -41,6 +41,7 @@ config:
       - CLOUD_PROVIDERS_SOURCE_REPO
       - CARGO_PROXY
       - DECKHOUSE_PRIVATE_REPO
+      - D8_VERSION
   stapel:
     allowFromLatest: true
     git:
