@@ -1,0 +1,64 @@
+cloud-provider-openstack:
+  fixes:
+    - summary: >-
+        Restore `capiMachineDeploymentSpecPatch` in the registration secret so that upgrading a cluster
+        from 1.77 to 1.78 no longer wipes `failureDomain` from CAPI MachineDeployments and rolls the nodes.
+      impact: >-
+        No effect on clusters already running 1.78 — node-controller applies the restored patch idempotently
+        over the v2 machine-template contract.
+cloud-provider-zvirt:
+  fixes:
+    - summary: >-
+        Fixes csi-driver startup crash "TLS not configured" when insecure is false and no caBundle is
+        set (fallback to the system CA pool), fixes volume resize finalizing without node filesystem expansion
+        when ControllerExpandVolume is retried, and allows the first ModuleConfig v2 enable on a running
+        cluster without manual namespace creation via dhctl.
+cni-cilium:
+  fixes:
+    - summary: Fixed a race that could leave pods sharing a security identity with incomplete network
+        policies.
+      impact: >-
+        Cilium agents restart and recalculate policies for existing pods. Previously missing traffic restrictions
+        may take effect.
+dhctl:
+  fixes:
+    - summary: Ignores comment-only fragments before the leading document separator in multi-document
+        YAML configs.
+docs:
+  fixes:
+    - summary: >-
+        Restored missing Deckhouse Platform articles in search results and fixed search indexing for pages
+        with force_searchable set to true.
+    - summary: External module documentation remains available when a page uses the module-include shortcode.
+    - summary: Fix the etcd version in the 1.78 release notes to the actual one shipped in patch releases
+        (3.6.17).
+istio:
+  features:
+    - summary: Add the `alliance.healthcheck.enabled` setting to allow disabling `alliance-healthcheck`.
+      impact: >-
+        The `metadata-exporter` pod restarts once on upgrade due to the new `ALLIANCE_HEALTHCHECK_ENABLED`
+        environment variable.
+descheduler:
+  fixed_vulnerabilities:
+    descheduler:
+      - CVE-2026-97048
+      - CVE-2026-97049
+      - CVE-2026-97050
+      - CVE-2026-97053
+vertical-pod-autoscaler:
+  fixed_vulnerabilities:
+    admissionController:
+      - CVE-2026-97048
+      - CVE-2026-97049
+      - CVE-2026-97050
+      - CVE-2026-97053
+    recommender:
+      - CVE-2026-97048
+      - CVE-2026-97049
+      - CVE-2026-97050
+      - CVE-2026-97053
+    updater:
+      - CVE-2026-97048
+      - CVE-2026-97049
+      - CVE-2026-97050
+      - CVE-2026-97053

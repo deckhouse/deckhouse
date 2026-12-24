@@ -199,6 +199,7 @@
  - Cilium agent pods are restarted to apply the fixes.
  - Cilium agent pods will be restarted.
  - Cilium agent pods will be restarted. With DSR, the DSR IPv4 option is stripped before the packet reaches the pod.
+ - Cilium agents restart and recalculate policies for existing pods. Previously missing traffic restrictions may take effect.
  - Cloud provider configuration for DKP clusters deployed in Yandex Cloud needs to be migrated from YandexClusterConfiguration to ModuleConfig settings. For migration instructions, refer to "Cluster and Infrastructure" in the DKP FAQ.
  - ClusterResourceGrantPolicy is stored as multitenancy.deckhouse.io/v1alpha2. A policy written through v1alpha1 keeps selecting the same namespaces: its projectSelector becomes the v1alpha2 namespaceSelector. To select projects by labels on the Project object, use spec.projectSelector of v1alpha2.
     When a policy manifest moves from v1alpha1 to v1alpha2, rename its projectSelector to namespaceSelector. A manifest that changes only its apiVersion keeps projectSelector, which v1alpha2 matches against the labels of the Project, so a selector by a label that only the namespace has matches nothing, and the policy stops applying to those namespaces.
@@ -929,6 +930,8 @@
  - **[docs]** On the site you can read the documentation of any version of any module, not only the versions of the release channels.
  - **[documentation]** In the cluster documentation you can read the documentation of any version of any module, enabled or not, before you enable or update it.
  - **[infra-provider-baremetal]** A new `infra-provider-baremetal` module has been added for integration with bare-metal servers.
+ - **[istio]** Add the `alliance.healthcheck.enabled` setting to allow disabling `alliance-healthcheck`.
+    The `metadata-exporter` pod restarts once on upgrade due to the new `ALLIANCE_HEALTHCHECK_ENABLED` environment variable.
  - **[istio]** Added `envoyExtAuthzHttp`, `opentelemetry` and `zipkin` types to `dataPlane.extensionProviders`.
  - **[istio]** Added support for Istio 1.29. [#21693](https://github.com/deckhouse/deckhouse/pull/21693)
  - **[istio]** Bind multicluster peer CAs to the mesh trust domain [#22441](https://github.com/deckhouse/deckhouse/pull/22441)
@@ -1425,6 +1428,8 @@
  - **[cloud-provider-openstack]** Fixes cluster bootstrap getting stuck when `capo-controller-manager` cannot reach the API server and DNS before the CNI is ready. [#23340](https://github.com/deckhouse/deckhouse/pull/23340)
  - **[cloud-provider-openstack]** Preserve provider-managed VolumeSnapshotClasses when disabling snapshot-controller after migrating to storage-foundation.
  - **[cloud-provider-openstack]** Removes the CAPO validating webhook entry for OpenStackCluster so node-manager no longer deadlocks when the OpenStackCluster spec is re-rendered (master join/replacement, upgrades).
+ - **[cloud-provider-openstack]** Restore `capiMachineDeploymentSpecPatch` in the registration secret so that upgrading a cluster from 1.77 to 1.78 no longer wipes `failureDomain` from CAPI MachineDeployments and rolls the nodes.
+    No effect on clusters already running 1.78 — node-controller applies the restored patch idempotently over the v2 machine-template contract.
  - **[cloud-provider-openstack]** Run the csi-node DaemonSet under the dedicated `csi` ServiceAccount instead of `default`. [#22862](https://github.com/deckhouse/deckhouse/pull/22862)
  - **[cloud-provider-openstack]** accept subnet UUID via new internalSubnetID in SimpleWithInternalNetwork layout
     SimpleWithInternalNetwork base-infrastructure and master-node Terraform state will drift on the next converge for clusters created before this change. The `openstack_networking_subnet_v2` data source selector moves from an unconditional `name = ...` to a conditional `subnet_id = ... / name = ...` pair (the unused side stays `null`). The data source result is identical, but Terraform will show the selector change in the plan and refresh the data block. No instance recreation or network reconfiguration is expected — review the plan before applying `dhctl converge`
@@ -1454,6 +1459,7 @@
  - **[cloud-provider-yandex]** fix no-cyrillic exclude rules in cloud provider yandex [#23200](https://github.com/deckhouse/deckhouse/pull/23200)
  - **[cloud-provider-yandex]** fix target group reconciliation [#21900](https://github.com/deckhouse/deckhouse/pull/21900)
  - **[cloud-provider-yandex]** quote label values in generated MachineClass manifests
+ - **[cloud-provider-zvirt]** Fixes csi-driver startup crash "TLS not configured" when insecure is false and no caBundle is set (fallback to the system CA pool), fixes volume resize finalizing without node filesystem expansion when ControllerExpandVolume is retried, and allows the first ModuleConfig v2 enable on a running cluster without manual namespace creation via dhctl.
  - **[cloud-provider-zvirt]** Prevent capz-controller-manager from crashlooping without diagnostics when zVirt tags cannot be created. [#22279](https://github.com/deckhouse/deckhouse/pull/22279)
  - **[cloud-provider-zvirt]** Resize the boot disk of a recreated VM, let a replaced VM actually power off, and recreate the VM when customNetworkConfig changes. [#22926](https://github.com/deckhouse/deckhouse/pull/22926)
  - **[cloud-provider-zvirt]** VMs are now actually removed from zVirt on NodeGroup scale-down and cluster destroy
@@ -1469,6 +1475,8 @@
     The Cilium agent pods, cilium-operator, and egress-gateway-agent will restart after the update.
  - **[cni-cilium]** Fixed a known vulnerability in the Cilium images.
     Cilium agent and operator pods will be restarted.
+ - **[cni-cilium]** Fixed a race that could leave pods sharing a security identity with incomplete network policies.
+    Cilium agents restart and recalculate policies for existing pods. Previously missing traffic restrictions may take effect.
  - **[cni-cilium]** Fixed file descriptor, connection and lock leaks in Cilium found by static analysis.
  - **[cni-cilium]** Fixed kernel version parsing for distribution suffixes. Upgrades requiring Linux 5.10 or later now wait for complete kernel version information from Linux nodes.
  - **[cni-cilium]** Fixed known vulnerabilities in the Cilium agent and operator images.
@@ -1726,7 +1734,9 @@
  - **[dhctl]** fixed DKP installation with registries that omit the Docker-Distribution-API-Version header by validating registry access through Deckhouse image resolution. [#22261](https://github.com/deckhouse/deckhouse/pull/22261)
  - **[dhctl]** trim grpc check response, increase grpc message size [#21757](https://github.com/deckhouse/deckhouse/pull/21757)
  - **[docs]** Documented automatic application updates and version compatibility rules, including their defaults and `upgrade.from`.
+ - **[docs]** External module documentation remains available when a page uses the module-include shortcode.
  - **[docs]** List Astra Linux Special Edition 1.8.7 as supported in all Deckhouse 1.78 editions.
+ - **[docs]** Restored missing Deckhouse Platform articles in search results and fixed search indexing for pages with force_searchable set to true.
  - **[docs]** The documentation of external cloud provider modules shows the provider cluster configuration (for example, `DVPClusterConfiguration`).
  - **[documentation]** Fix a memory leak in the documentation builder so memory is released between builds; add CPU/memory limits and an opt-in profiling endpoint. [#21816](https://github.com/deckhouse/deckhouse/pull/21816)
  - **[documentation]** Module documentation renders on licensed editions in the `Managed` registry mode docs-builder can read the upstream credentials.
