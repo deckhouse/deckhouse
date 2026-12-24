@@ -1,0 +1,98 @@
+{{/*
+Computes the version of the deckhouse-controller build (the D8_VERSION value).
+
+The result is a "CI_COMMIT_TAG":
+
+  * A tagged build (CI_COMMIT_TAG is set) keeps its tag verbatim.
+  * A development build derives a version from the CHANGELOG/CHANGELOG-vX.Y.Z.yml files.
+
+Version selection for a development build, in order:
+
+  1. CI_COMMIT_REF_SLUG is a release branch slug, i.e. it matches
+     `^release-[0-9]+-[0-9]+$` (`CI_COMMIT_REF_SLUG` of the release branch
+     `release-X.Y` is `release-X-Y`). The pipeline builds the release branch
+     itself, so the version is the first release of that branch:
+
+         vX.Y.0
+
+  2. Otherwise the pipeline belongs to a merge request. If the merge request
+     targets a release branch, i.e. CI_MERGE_REQUEST_TARGET_BRANCH_NAME matches
+     `^release-([0-9]+)[.-]([0-9]+)` (`release-X.Y`, also accepted in the slug
+     form `release-X-Y`):
+       - major and minor come from the target branch, the branch the merge
+         request is merged into;
+       - patch is the highest patch among
+         CHANGELOG/CHANGELOG-v<major>.<minor>.*.yml, incremented by one (a
+         release branch with no such changelog yet starts at 1);
+     the version is
+
+         v<major>.<minor>.<patch+1>-<prerelease>+<commit>
+
+  3. Otherwise the merge request does not target a release branch (for example
+     it targets `main`). The version is the next minor development version:
+       - major and minor come from the highest semver among the
+         CHANGELOG/CHANGELOG-vX.Y.Z.yml files;
+       - minor is incremented and patch is reset to 0;
+     the version is
+
+         v<major>.<minor+1>.0-<prerelease>+<commit>
+
+In the version above:
+  - <prerelease> is `main` when CI_MERGE_REQUEST_IID is not set, and `pr<IID>`
+    otherwise;
+  - <commit> is the first 7 characters of the build commit, i.e. WERF_COMMIT_HASH,
+    which templates expose as .Commit.Hash.
+
+The returned value must keep the shape go-build.sh matches to enable the licensing
+test key: an MR build is vX.Y.Z-pr<N>+<hash>, a main build is vX.Y.Z-main+<hash>.
+
+. is the root werf context: .Files reads the CHANGELOG files and .Commit.Hash is
+the build commit.
+*/}}
+{{- define "dev_version" -}}
+  {{- $context := . -}}
+  {{- $tag := env "CI_COMMIT_TAG" "" -}}
+  {{- if $tag -}}
+    {{- $tag -}}
+  {{- else -}}
+    {{- $prerelease := env "CI_MERGE_REQUEST_IID" "main" -}}
+    {{- if ne $prerelease "main" -}}
+      {{- $prerelease = printf "pr%s" $prerelease -}}
+    {{- end -}}
+    {{- $commit := trunc 7 $context.Commit.Hash -}}
+    {{- $refSlug := env "CI_COMMIT_REF_SLUG" "" -}}
+    {{- $targetBranch := env "CI_MERGE_REQUEST_TARGET_BRANCH_NAME" "" -}}
+    {{- if regexMatch "^release-[0-9]+-[0-9]+$" $refSlug -}}
+      {{- /* Build of a release branch itself: the first release of the branch. */ -}}
+      {{- $release := regexReplaceAll "^release-([0-9]+)-([0-9]+)$" $refSlug "${1}#${2}" | split "#" -}}
+      {{- printf "v%s.%s.0" $release._0 $release._1 -}}
+    {{- else if regexMatch "^release-([0-9]+)[.-]([0-9]+)" $targetBranch -}}
+      {{- /* Merge request into a release branch: the next patch of that branch. */ -}}
+      {{- $target := regexReplaceAll "^release-([0-9]+)[.-]([0-9]+)" $targetBranch "${1}#${2}" | split "#" -}}
+      {{- $major := $target._0 -}}
+      {{- $minor := $target._1 -}}
+      {{- $patchPattern := printf "^CHANGELOG/CHANGELOG-v%s\\.%s\\.([0-9]+)\\.yml$" $major $minor -}}
+      {{- $maxPatch := 0 -}}
+      {{- range $path, $_ := $context.Files.Glob "CHANGELOG/CHANGELOG-v*.yml" -}}
+        {{- if regexMatch $patchPattern $path -}}
+          {{- $patch := regexReplaceAll $patchPattern $path "${1}" | atoi -}}
+          {{- if gt $patch $maxPatch -}}
+            {{- $maxPatch = $patch -}}
+          {{- end -}}
+        {{- end -}}
+      {{- end -}}
+      {{- printf "v%s.%s.%d-%s+%s" $major $minor (add $maxPatch 1) $prerelease $commit -}}
+    {{- else -}}
+      {{- /* Merge request into a non-release branch: the next minor. */ -}}
+      {{- $latest := "v0.0.0" -}}
+      {{- range $path, $_ := $context.Files.Glob "CHANGELOG/CHANGELOG-v*.yml" -}}
+        {{- $version := regexReplaceAll "^CHANGELOG/CHANGELOG-(v[0-9]+\\.[0-9]+\\.[0-9]+)\\.yml$" $path "${1}" -}}
+        {{- if and (ne $version $path) (semverCompare (printf ">%s" $latest) $version) -}}
+          {{- $latest = $version -}}
+        {{- end -}}
+      {{- end -}}
+      {{- $latestParts := regexReplaceAll "^v([0-9]+)\\.([0-9]+)\\.[0-9]+$" $latest "${1}#${2}" | split "#" -}}
+      {{- printf "v%s.%d.0-%s+%s" $latestParts._0 (add (atoi $latestParts._1) 1) $prerelease $commit -}}
+    {{- end -}}
+  {{- end -}}
+{{- end }}

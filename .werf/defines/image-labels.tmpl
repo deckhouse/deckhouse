@@ -1,6 +1,6 @@
 # oci image labels with supported k8s versions
 # applies on the main deckhouse image and on the install image
-# . is dict with keys:
+# . is the root werf context: Files and Commit are used to compute the version.
 # CI_COMMIT_TAG - tag from ci, or 'dev' is not set from ci.
 # Env - edition set up from ci.
 # kubernetesVersions - set of supported kubernetes versions.
@@ -14,7 +14,7 @@ imageSpec:
   config:
     env: { "EDITOR": "vim", "LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8" }
     labels: {
-      "io.deckhouse.version": "{{ $context.CI_COMMIT_TAG }}",
+      "io.deckhouse.version": "{{ include "dev_version" $context }}",
       "io.deckhouse.edition": "{{ $context.Env }}",
       "io.deckhouse.kubernetes.versions.supported": "{{ join " " $context.kubernetesVersions }}",
       "io.deckhouse.kubernetes.versions.default": "{{ $context.defaultKubernetesVersion }}",
