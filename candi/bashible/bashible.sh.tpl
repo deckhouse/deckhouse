@@ -292,27 +292,12 @@ get_configuration_checksum() {
   echo "${checksum:0:8}"
 }
 
-function current_uptime() {
-  cat /proc/uptime | cut -d " " -f1
-}
-
-function uptime_has_increased() {
-  local stored_uptime="${1%%.*}"
-  local actual_uptime="${2%%.*}"
-
-  [[ "$stored_uptime" =~ ^[0-9]+$ ]] || return 1
-  [[ "$actual_uptime" =~ ^[0-9]+$ ]] || return 1
-
-  (( 10#$stored_uptime < 10#$actual_uptime ))
-}
-
 function main() {
   export PATH="/opt/deckhouse/bin:/usr/local/bin:$PATH"
   export HOME="/var/lib/bashible"
   export BOOTSTRAP_DIR="/var/lib/bashible"
   export BUNDLE_STEPS_DIR="$BOOTSTRAP_DIR/bundle_steps"
   export CONFIGURATION_CHECKSUM_FILE="$BOOTSTRAP_DIR/configuration_checksum"
-  export UPTIME_FILE="$BOOTSTRAP_DIR/uptime"
   export CONFIGURATION_CHECKSUM="{{ .configurationChecksum | default "" }}"
   export FIRST_BASHIBLE_RUN="no"
   export BASHIBLE_INITIALIZED_FILE="$BOOTSTRAP_DIR/bashible-fully-initialized"
@@ -439,9 +424,16 @@ function main() {
       bb-label-node-bashible-first-run-finished
     fi
   fi
-  if [[ -f $CONFIGURATION_CHECKSUM_FILE ]] && [[ "$(<$CONFIGURATION_CHECKSUM_FILE)" == "$CONFIGURATION_CHECKSUM" ]] && [[ "$REBOOT_ANNOTATION" == "null" ]] && [[ -f $UPTIME_FILE ]] && uptime_has_increased "$(<$UPTIME_FILE)" "$(current_uptime)"; then
+  local boot_id_file="$BOOTSTRAP_DIR/boot_id"
+  local boot_id
+  if ! IFS= read -r boot_id < /proc/sys/kernel/random/boot_id; then
+    boot_id=""
+  fi
+
+  if [[ -f $CONFIGURATION_CHECKSUM_FILE && "$(<"$CONFIGURATION_CHECKSUM_FILE")" == "$CONFIGURATION_CHECKSUM" ]] &&
+     [[ "$REBOOT_ANNOTATION" == "null" ]] &&
+     [[ -n "$boot_id" && -f $boot_id_file && "$(<"$boot_id_file")" == "$boot_id" ]]; then
     annotate_node node.deckhouse.io/configuration-checksum=${CONFIGURATION_CHECKSUM}
-    current_uptime > $UPTIME_FILE
 
     local converge_completion_message="converge cycle finished. Last applied configuration checksum: ${configuration_checksum}"
     bb-bashible-ready-steps-completed "noop" "${converge_completion_message}"
@@ -624,8 +616,10 @@ function main() {
 {{ if eq .runType "Normal" }}
   annotate_node node.deckhouse.io/configuration-checksum=${CONFIGURATION_CHECKSUM}
 
-  echo "$CONFIGURATION_CHECKSUM" > $CONFIGURATION_CHECKSUM_FILE
-  current_uptime > $UPTIME_FILE
+  # Older versions must run the steps after a rollback instead of trusting stale uptime.
+  rm -f "$BOOTSTRAP_DIR/uptime"
+  printf '%s\n' "$boot_id" > "$boot_id_file"
+  echo "$CONFIGURATION_CHECKSUM" > "$CONFIGURATION_CHECKSUM_FILE"
 {{ end }}
 }
 

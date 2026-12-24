@@ -198,13 +198,13 @@ directories:
           group: root
         - paths:
             - "bashible-fully-initialized"
+            - "boot_id"
             - "cgroup_config"
             - "configuration_checksum"
             - "discovered-node-ip"
             - "discovered-node-name"
             - "kubernetes_data_device_path"
             - "step.log"
-            - "uptime"
           type: file
           mode: "0644"
           owner: root
