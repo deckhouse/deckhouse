@@ -70,6 +70,9 @@ positive:
       deckhouseEdition: FE
       enabledModules: [ "cert-manager", "vertical-pod-autoscaler", "prometheus"]
       discovery:
+        publishAPI:
+          host: api.example.org
+          externalURL: https://api.example.org:6443
         clusterControlPlaneIsHighlyAvailable: true
         clusterMasterCount: 3
         podSubnet: "10.10.10.10/24"

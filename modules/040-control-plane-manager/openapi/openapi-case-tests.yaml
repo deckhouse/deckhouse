@@ -1,5 +1,14 @@
 positive:
   configValues:
+    # 267 characters including scheme and port.
+    - apiserver: {publishAPI: {ingress: {enabled: true, externalURL: "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd:65535"}}}
+    - apiserver: {publishAPI: {ingress: {enabled: false}}}
+    - apiserver: {publishAPI: {ingress: {enabled: true}}}
+    - apiserver: {publishAPI: {ingress: {enabled: true, externalURL: "http://api.example.org"}}}
+    - apiserver: {publishAPI: {ingress: {enabled: true, externalURL: "http://api.example.org:8080"}}}
+    - apiserver: {publishAPI: {ingress: {enabled: true, externalURL: "https://api.example.org"}}}
+    - apiserver: {publishAPI: {ingress: {enabled: true, externalURL: "https://api.example.org:6443"}}}
+    - apiserver: {publishAPI: {ingress: {enabled: true, externalURL: "https://api.example.org:65535"}}}
     - apiserver:
         publishAPI:
           loadBalancer:
@@ -46,6 +55,20 @@ negative:
     # Outside the supported window for this edition.
     - kubernetesVersion: "1.32"
     - kubernetesVersion: "1.38"
+    # 268 characters including scheme and port.
+    - apiserver: {publishAPI: {ingress: {enabled: true, externalURL: "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd:65535"}}}
+    - apiserver: {publishAPI: {ingress: {externalURL: "https://api.example.org:6443"}}}
+    - apiserver: {publishAPI: {ingress: {enabled: false, externalURL: "https://api.example.org:6443"}}}
+    - apiserver: {publishAPI: {ingress: {enabled: true, externalURL: "ftp://api.example.org"}}}
+    - apiserver: {publishAPI: {ingress: {enabled: true, externalURL: "https://:443"}}}
+    - apiserver: {publishAPI: {ingress: {enabled: true, externalURL: "https://api.example.org:0"}}}
+    - apiserver: {publishAPI: {ingress: {enabled: true, externalURL: "https://api.example.org:65536"}}}
+    - apiserver: {publishAPI: {ingress: {enabled: true, externalURL: "https://api.example.org:abc"}}}
+    - apiserver: {publishAPI: {ingress: {enabled: true, externalURL: "https://user@api.example.org"}}}
+    - apiserver: {publishAPI: {ingress: {enabled: true, externalURL: "https://api.example.org/"}}}
+    - apiserver: {publishAPI: {ingress: {enabled: true, externalURL: "https://api.example.org/path"}}}
+    - apiserver: {publishAPI: {ingress: {enabled: true, externalURL: "https://api.example.org?x=1"}}}
+    - apiserver: {publishAPI: {ingress: {enabled: true, externalURL: "https://api.example.org#fragment"}}}
     # Automatic stays legal in ClusterConfiguration but never in ModuleConfig.
     - kubernetesVersion: "Automatic"
     # The sentinel is case-sensitive and must not accept free-form text.

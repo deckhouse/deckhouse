@@ -131,6 +131,12 @@ properties:
             properties:
               enabled:
                 description: 'Если указать `true`, в namespace `kube-system` кластера будет создан Ingress-ресурс `kubernetes-api`, который откроет публичный доступ к API-серверу.'
+              externalURL:
+                description: |
+                  Если клиенты обращаются к API-серверу Kubernetes через внешний балансировщик по другому имени хоста или порту, укажите адрес балансировщика, например `https://api.example.org:6443`.
+                  Модули будут использовать этот адрес при формировании ссылок.
+
+                  Если параметр не задан, адрес формируется из имени хоста, указанного в Ingress-ресурсе `kubernetes-api`.
               ingressClass:
                 description: 'Ingress-класс, который будет использован для публикации API Kubernetes через Ingress.'
               whitelistSourceRanges:

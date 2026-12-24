@@ -209,11 +209,24 @@ properties:
             type: object
             default: {}
             description: 'Settings for PublishAPI type Ingress.'
+            x-deckhouse-validations:
+              - expression: "!has(self.externalURL) || (has(self.enabled) && self.enabled)"
+                message: "externalURL requires ingress.enabled to be true"
             properties:
               enabled:
                 type: boolean
                 default: false
                 description: 'Setting it to `true` will create an Ingress resource `kubernetes-api` in the `kube-system` namespace in the cluster (it exposes the Kubernetes API).'
+              externalURL:
+                type: string
+                maxLength: 267
+                pattern: '^https?://[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$'
+                x-examples: ["https://api.example.org:6443"]
+                description: |
+                  If clients connect to the Kubernetes API server through an external load balancer using a different hostname or port, specify the load balancer URL, for example `https://api.example.org:6443`.
+                  Modules use this URL when generating links.
+
+                  If omitted, the URL is built from the hostname specified in the `kubernetes-api` Ingress resource.
               ingressClass:
                 type: string
                 pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
