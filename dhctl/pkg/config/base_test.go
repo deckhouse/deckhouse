@@ -462,6 +462,66 @@ spec:
 	})
 }
 
+// A comment-only fragment between documents is not a resource: for a Cloud cluster it must not
+// reach ResourcesYAML, where ParseResourcesYAML would fail on it during MetaConfig.Prepare.
+func TestParseConfigFromDataCloudKeepsCommentOnlyFragmentsOutOfResourcesYAML(t *testing.T) {
+	cloudConfig := `
+---
+apiVersion: deckhouse.io/v1
+kind: ClusterConfiguration
+clusterType: Cloud
+cloud:
+  provider: Yandex
+  prefix: "test"
+kubernetesVersion: "1.33"
+podSubnetCIDR: 10.222.0.0/16
+serviceSubnetCIDR: 10.111.0.0/16
+`
+	initConfig := `
+---
+apiVersion: deckhouse.io/v1
+kind: InitConfiguration
+deckhouse:
+   imagesRepo: test
+   devBranch: test
+   registryDockerCfg: eyJhdXRocyI6IHsgInRlc3QiOiB7fX19
+`
+	nodeGroup := `
+---
+apiVersion: deckhouse.io/v1
+kind: NodeGroup
+metadata:
+  name: worker
+spec:
+  nodeType: CloudPermanent
+  cloudInstances:
+    classReference:
+      kind: YandexInstanceClass
+      name: worker
+    maxPerZone: 1
+    minPerZone: 1
+    zones:
+    - ru-central1-a
+`
+
+	configData := "# leading comment before the first document\n" +
+		cloudConfig +
+		"# a comment-only fragment between documents\n# it carries no manifest\n---\n" +
+		initConfig + nodeGroup
+
+	metaConfig, err := ParseConfigFromData(t.Context(), configData, DummyValidatorProvider(), nil)
+	require.NoError(t, err)
+	require.Equal(t, "Cloud", metaConfig.ClusterType)
+
+	require.NotEmpty(t, metaConfig.ResourcesYAML)
+	require.Contains(t, metaConfig.ResourcesYAML, "kind: NodeGroup")
+	require.NotContains(t, metaConfig.ResourcesYAML, "comment-only fragment")
+	require.NotContains(t, metaConfig.ResourcesYAML, "leading comment")
+
+	_, err = ParseResourcesYAML(metaConfig.ResourcesYAML)
+	require.NoError(t, err)
+}
+
 func TestParseConfigFromFiles(t *testing.T) {
 	t.Run("parse wildcard", func(t *testing.T) {
 		err := os.WriteFile("/deckhouse/version", []byte("dev"), 0o666)
@@ -1203,6 +1263,45 @@ deckhouse:
 		metaConfig, err := ParseConfigFromData(t.Context(), configWithComment, DummyValidatorProvider(), nil)
 		require.NoError(t, err)
 		require.NotNil(t, metaConfig)
+	})
+
+	t.Run("Should allow comments before the leading separator", func(t *testing.T) {
+		configWithLeadingComments := `# Provider cluster configuration.
+# Applied with dhctl bootstrap.
+---
+apiVersion: deckhouse.io/v1
+kind: InitConfiguration
+deckhouse:
+  imagesRepo: registry.deckhouse.io/deckhouse/ee
+---
+# A comment-only fragment between documents.
+---
+apiVersion: deckhouse.io/v1
+kind: ClusterConfiguration
+clusterType: Static
+kubernetesVersion: "1.33"
+podSubnetCIDR: 10.222.0.0/16
+serviceSubnetCIDR: 10.111.0.0/16
+`
+
+		metaConfig, err := ParseConfigFromData(t.Context(), configWithLeadingComments, DummyValidatorProvider(), nil)
+		require.NoError(t, err)
+		require.NotNil(t, metaConfig)
+		require.NotEmpty(t, metaConfig.InitClusterConfig)
+		require.Equal(t, "registry.deckhouse.io/deckhouse/ee", metaConfig.Registry.Settings.RemoteData.ImagesRepo)
+	})
+
+	t.Run("Should parse a comments-only config the same way as an empty one", func(t *testing.T) {
+		commentsOnly := `# Nothing but comments here.
+
+# Another comment.
+`
+
+		metaConfig, err := ParseConfigFromData(t.Context(), commentsOnly, DummyValidatorProvider(), nil)
+		require.NoError(t, err)
+		require.NotNil(t, metaConfig)
+		// The InitConfiguration defaults kick in exactly as for an empty config.
+		require.NotEmpty(t, metaConfig.InitClusterConfig)
 	})
 }
 
