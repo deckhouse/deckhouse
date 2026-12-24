@@ -432,6 +432,105 @@ var _ = Describe("shipped provider contracts", Ordered, func() {
 				eventually, poll).Should(HaveSuffix("-gen1"))
 		})
 	}
+
+	It("openstack: the restored v1 spec patch applies idempotently over the v2 template", func() {
+		var provider providerContract
+		for _, p := range providerContracts() {
+			if p.name == "openstack" {
+				provider = p
+			}
+		}
+		Expect(provider.name).To(Equal("openstack"), "the openstack contract must be registered above")
+
+		ensureCRD("deckhouse.io/v1alpha1", provider.instanceClassKind, true)
+		ensureCRD(provider.templateAPIVersion, provider.templateKind, false)
+		publishProvider(provider)
+		DeferCleanup(func() {
+			withdrawContract(provider)
+			restoreSuiteProvider(provider)
+		})
+
+		// The 1.77 -> 1.78 upgrade window: the fixed 1.78 module publishes the restored
+		// capi/machine-deployment-spec-patch.yaml while the v2 template.yaml already declares the
+		// same failureDomain under machineDeployment.additionalFields. node-controller 1.78 applies
+		// the v1 patch after the v2 fields (capi_cloud.go); both render the zone, so reconciles
+		// must be a steady state — a diff here is what rolls the machines.
+		By("the fixed 1.78 registration secret publishes the 1.77 patch next to the v2 template")
+		discovery := &corev1.Secret{}
+		Expect(k8sClient.Get(suiteCtx, types.NamespacedName{
+			Namespace: cloudprovider.RegistrationSecretNamespace, Name: cloudprovider.RegistrationSecretBaseName,
+		}, discovery)).To(Succeed())
+		// machine-deployment-spec-patch.yaml verbatim, plus the selector this suite uses instead
+		// of the CAPI defaulting webhook.
+		discovery.Data["capiMachineDeploymentSpecPatch"] = []byte(
+			"selector:\n  matchLabels:\n    node-group: ${nodeGroupName}\ntemplate:\n  spec:\n    failureDomain: ${zone}\n")
+		Expect(k8sClient.Update(suiteCtx, discovery)).To(Succeed())
+
+		ngName := testenv.UniqueName("contract-openstack-patch")
+		icName := ngName + "-ic"
+
+		By("the InstanceClass the user has")
+		ic := &unstructured.Unstructured{}
+		ic.SetAPIVersion("deckhouse.io/v1alpha1")
+		ic.SetKind(provider.instanceClassKind)
+		ic.SetName(icName)
+		ic.Object["spec"] = provider.instanceClass
+		Expect(k8sClient.Create(suiteCtx, ic)).To(Succeed())
+		DeferCleanup(func() { _ = k8sClient.Delete(suiteCtx, ic) })
+
+		ng := &deckhousev1.NodeGroup{}
+		ng.Name = ngName
+		ng.Spec.NodeType = deckhousev1.NodeTypeCloudEphemeral
+		ng.Spec.CloudInstances = &deckhousev1.CloudInstancesSpec{
+			ClassReference: deckhousev1.ClassReference{Kind: provider.instanceClassKind, Name: icName},
+			MinPerZone:     1,
+			MaxPerZone:     1,
+			Zones:          []string{zone},
+		}
+		Expect(k8sClient.Create(suiteCtx, ng)).To(Succeed())
+		DeferCleanup(func() { _ = k8sClient.Delete(suiteCtx, ng) })
+
+		machineDeployments := func(g Gomega) []unstructured.Unstructured {
+			list := &unstructured.UnstructuredList{}
+			list.SetAPIVersion("cluster.x-k8s.io/v1beta2")
+			list.SetKind("MachineDeploymentList")
+			g.Expect(k8sClient.List(suiteCtx, list, client.InNamespace(common.MachineNamespace),
+				client.MatchingLabels{"node-group": ngName})).To(Succeed())
+			return list.Items
+		}
+
+		By("the MachineDeployment gets failureDomain — from the v2 field and the v1 patch alike")
+		Eventually(func(g Gomega) string {
+			items := machineDeployments(g)
+			g.Expect(items).To(HaveLen(1))
+			value, found, err := unstructured.NestedString(items[0].Object, "spec", "template", "spec", "failureDomain")
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(found).To(BeTrue())
+			return value
+		}, eventually, poll).Should(Equal(zone))
+
+		templateSnapshot, _, err := unstructured.NestedMap(
+			machineDeployments(Default)[0].Object, "spec", "template")
+		Expect(err).NotTo(HaveOccurred())
+
+		By("a repeated reconcile changes nothing: the patch and the v2 field render the same value")
+		fresh := &deckhousev1.NodeGroup{}
+		Expect(k8sClient.Get(suiteCtx, types.NamespacedName{Name: ngName}, fresh)).To(Succeed())
+		fresh.SetAnnotations(map[string]string{"test.deckhouse.io/nudge": "1"})
+		Expect(k8sClient.Update(suiteCtx, fresh)).To(Succeed())
+
+		Consistently(func(g Gomega) {
+			items := machineDeployments(g)
+			g.Expect(items).To(HaveLen(1))
+			value, found, err := unstructured.NestedString(items[0].Object, "spec", "template", "spec", "failureDomain")
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(found).To(BeTrue())
+			g.Expect(value).To(Equal(zone))
+			template, _, err := unstructured.NestedMap(items[0].Object, "spec", "template")
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(template).To(Equal(templateSnapshot), "a template diff is what rolls the machines")
+		}, 3*time.Second, poll).Should(Succeed())
+	})
 })
 
 func jsonBytes(value any) []byte {
