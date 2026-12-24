@@ -794,7 +794,7 @@ New versions of Deckhouse Platform components:
 - Descheduler: 0.37.0
 - Dex: 2.46.0
 - Dynamix Terraform provider: 4.12.2
-- etcd: 3.6.15
+- etcd: 3.6.17
 - Gatekeeper: 3.23.1
 - Google Cloud Platform Cloud provider: ccm/v33.4.0, ccm/v34.2.0, ccm/v35.0.5
 - Google Cloud Platform CSI driver: v1.15.4, v1.27.0
