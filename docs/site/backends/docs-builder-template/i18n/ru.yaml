@@ -11,6 +11,7 @@ search_context_only_product_docs: Поиск выполняется по все�
 modules: модули
 modules2: модулей
 module: модуль
+module_include_unavailable: Эта инструкция недоступна в текущей версии документации.
 module_enabling_details_title: Как явно включить или отключить модуль…
 module_enabling_details_content: |
   <span id="enable"></span>Явно включить или выключить модуль можно одним из следующих способов:

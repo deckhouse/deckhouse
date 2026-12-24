@@ -28,7 +28,7 @@ The docs-builder takes these files from the module repository:
 
 Not published:
 
-- `docs/internal/`, `docs/internals/`, `docs/development/` and `docs/dev/`;
+- `docs/internal/`, `docs/internals/`, `docs/development/`, `docs/dev/` and `docs/partials/`;
 - subdirectories of `crds/`, which are the place for vendored or internal CRDs;
 - other files of `openapi/`, such as `values.yaml`.
 
