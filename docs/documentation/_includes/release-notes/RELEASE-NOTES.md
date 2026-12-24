@@ -1,3 +1,369 @@
+## Version 1.79
+
+### Key changes
+
+- [Application access based on Kubernetes permissions](#release-1-79-authn): DexAuthenticator can now control access to an application without a separate user list.
+- [Project access to cluster resources](#release-1-79-grants): Access policies now support IngressClass, RuntimeClass, PriorityClass, and resources managed by third-party operators.
+- [Image content policies](#release-1-79-sbom): You can block deployment of images containing specific packages even if those packages have no known vulnerabilities.
+- [Local image mirrors for node groups](#release-1-79-mirrors): RegistryMirror lets nodes pull images by digest from the nearest registry. If the mirror is unavailable or lacks the requested image, the pull continues from the in-cluster cache or upstream registry.
+- [Bootstrapping multiple static master nodes](#release-1-79-bootstrap): A single `dhctl bootstrap` run can deploy a highly available cluster on nodes running a general-purpose OS without CAPS or manually running `bootstrap.sh` on additional nodes.
+- [RegistryUpstream validation](#release-1-79-upstream): The API server rejects malformed addresses, and the controller checks registry connectivity and credentials before applying the configuration to nodes.
+- [New VMware Cloud Director capabilities](#release-1-79-vcd) include additional networks for nodes, UDP load balancing, client IP preservation, and persistent volume expansion without stopping workloads.
+- [GPU management](#release-1-79-gpu) has moved entirely to the dedicated `gpu` module. Users who rely on built-in GPU support must [enable the module before updating](#release-1-79-gpu-upgrade).
+- [Lower Kubernetes resource usage](#release-1-79-k8s-storage): Custom resources take up less space in etcd. The Core and Ultimate editions enable compression on writes to etcd by default. In the Core and Ultimate editions, kube-apiserver also uses less memory.
+
+### Updating to 1.79
+
+#### Preparing for the update {#release-1-79-before-upgrade}
+
+##### External modules
+
+- The `vertical-pod-autoscaler`, `descheduler`, and `local-path-provisioner` modules [have been moved out of the Deckhouse Platform core](#release-1-79-external-modules). If you use these modules, ensure they are available in your [module source (ModuleSource)](https://deckhouse.io/products/kubernetes-platform/documentation/v1.79/reference/api/cr.html#modulesource). In air-gapped environments, publish the modules you use to your source in advance. The cluster update will wait until Deckhouse Platform finds and downloads each enabled module.
+
+##### Cloud providers
+
+- If you use the `cloud-provider-vcd` module, first install version 1.78.7 or a later patch release in the 1.78 series. Then remove the unused [`spec.mainNetwork`](https://deckhouse.io/modules/cloud-provider-vcd/v1.78/cr.html#vcdinstanceclass-v1-spec-mainnetwork) field from all VCDInstanceClass resources in the cluster and their YAML manifests. Deckhouse Platform 1.79 removes this field. The update is blocked as long as any VCDInstanceClass contains it, even if no node group uses that resource. Removing the field does not change virtual machine network settings.
+
+- If you use the `cloud-provider-vsphere` module, check the IP address lists ([`mainNetworkIPAddresses`](https://deckhouse.io/modules/cloud-provider-vsphere/v1.79/cluster_configuration.html#vsphereclusterconfiguration-nodegroups-instanceclass-mainnetworkipaddresses)) in VsphereClusterConfiguration. Each nonempty list must contain enough static IP addresses for all nodes in the corresponding group. The `dhctl converge` and `dhctl destroy` commands now fail if there are too few addresses. Nodes still obtain addresses via DHCP if the list is empty.
+
+##### Signing in to the cluster and applications
+
+- If you use a kubeconfig file created by the previous generator, download a new file from the Deckhouse web UI (terminal icon in the upper-right corner → Kubernetes access) and verify that you can sign in. After the update, older OAuth clients will no longer be able to authenticate or refresh tokens. If the connection is named `generator` or `generator-<NUMBER>`, rename it before downloading the file or download the file after the update.
+
+- Let users of applications protected by DexAuthenticator know that they will need to [sign in again](#release-1-79-signing-in).
+
+- Check the sign-out URLs in DexAuthenticator. Set [`signOutURL`](https://deckhouse.io/modules/user-authn/v1.79/cr.html#dexauthenticator-v1-spec-signouturl) to a path that starts with `/` and contains neither `?` nor `#`. The `Served` condition in `status.conditions` of the DexAuthenticator object reports invalid URLs. Users can still sign in, but you cannot change the [`applications` list](https://deckhouse.io/modules/user-authn/v1.79/cr.html#dexauthenticator-v2alpha1-spec-applications) (`v2alpha1`) or [`additionalApplications`](https://deckhouse.io/modules/user-authn/v1.79/cr.html#dexauthenticator-v1-spec-additionalapplications) (`v1`) until you correct the URL.
+
+##### Authorization
+
+- If you manually set [`apiserver.authz.webhookURL`](https://deckhouse.io/modules/control-plane-manager/v1.79/configuration.html#parameters-apiserver-authz-webhookurl) in the `control-plane-manager` module to `https://127.0.0.1:40443/`, make sure you can edit ModuleConfig while the webhook is unavailable and keep the webhook in the authorization chain on all master nodes. Otherwise, postpone the update. Do not clear `webhookURL` or `webhookCA`, as doing so may temporarily remove namespace access restrictions. Once the webhook is listening on the new port, [update the URL](#release-1-79-after-upgrade).
+
+- Check the permissions of service accounts used by automation tools. To create or update an AuthorizationRule, a service account needs the `bind` permission on each ClusterRole it grants in the rule’s namespace. Changing `spec.roleRef.name` requires `bind` on both the old and new roles. For ProjectRoleBinding, the check runs in the project’s primary namespace. For ClusterProjectRoleBinding, it runs at the cluster level.
+
+##### Projects and namespaces
+
+- Move manually created quotas to `spec.quota` in the Project resource. Deckhouse does not migrate these ProjectQuota resources automatically.
+
+- Check Project objects for the `projects.deckhouse.io/released-from-template` annotation. After the update, users cannot set this internal annotation or modify or delete projects that carry it. Before updating, remove the annotation only if you are certain it was added by mistake. If you are unsure how it got there, contact [Deckhouse support](https://deckhouse.io/tech-support/).
+
+- Check PriorityClass references in Pod manifests and templates, including those from third-party operators. Projects now require explicit permission in ClusterResourceGrantPolicy to use `production-high` and `deployment-machinery`. The platform reserves `system-node-critical`, `system-cluster-critical`, `cluster-medium`, `cluster-low`, and `standby`. Policies cannot grant project users access to these classes. This restriction also applies to administrators signed in through Dex.
+
+- Check the default storage class. A new PVC without `storageClassName` uses the project’s default storage class even if the cluster has a default. An explicit `storageClassName: ""` is preserved.
+
+- If ClusterResourceGrantPolicy includes a rule for `storageclasses`, review `volumeClaimTemplates` in StatefulSets and PVC templates in ephemeral volumes before updating. For templates without `storageClassName`, the API server checks whether the project can use the cluster's default storage class. If the project cannot use that class, the API server rejects workload creation. In that case, specify a storage class available to the project in the template.
+
+- If the `multitenancy-manager` module is disabled, `namespace-configurator` now also applies rules to namespaces that still have the `heritage=multitenancy-manager` label. To preserve their labels and annotations, add these namespace names to [`excludeNames`](https://deckhouse.io/modules/namespace-configurator/v1.79/configuration.html#parameters-configurations-excludenames) in each matching rule before updating. Rolling back will not restore overwritten or deleted values.
+
+##### Registry access
+
+- Make sure master nodes can reach the registry specified in [`spec.upstream.host`](https://deckhouse.io/modules/registry/v1.79/cr.html#registrystorage-v1alpha1-spec-upstream-host) using the `proxy` settings in [ClusterConfiguration](https://deckhouse.io/products/kubernetes-platform/documentation/v1.79/reference/api/cr.html#clusterconfiguration). If only worker nodes can reach it, new and modified RegistryUpstream resources will fail [verification](#release-1-79-upstream). Changing `spec` on an existing resource removes its route from nodes until verification succeeds. Verification usually takes a few seconds. Previously accepted resources continue to work without revalidation.
+
+- If the `registry` module runs in `Managed` mode and `primary.upstream` is set, check that [`primary.upstream.path`](https://deckhouse.io/modules/registry/v1.79/cr.html#registryconfig-v1alpha1-spec-primary-upstream-path) is populated. If the path is empty, set it before updating. The API server now rejects an empty path in both ModuleConfig and RegistryConfig when these settings are in use.
+
+##### GPU nodes {#release-1-79-gpu-upgrade}
+
+- If [`spec.gpu`](https://deckhouse.io/modules/node-manager/v1.79/cr.html#nodegroup-v1-spec-gpu) is set in a NodeGroup, enable the [`gpu` module](https://deckhouse.io/modules/gpu/) (available in the Ultimate edition and as part of GPU Management extension in the Core edition) before updating. Otherwise, workloads will lose access to GPUs after the update. You can keep your existing NodeGroup settings.
+
+- If the `gpu` module is already enabled, no further action is required.
+
+- In the Open and Core editions, if you use the `nvidia` runtime without the `gpu` module, configure the runtime manually using a [NodeGroupConfiguration](https://deckhouse.io/modules/node-manager/v1.79/cr.html#nodegroupconfiguration) resource.
+
+##### Per-Pod process limit
+
+- Note that the `podPidsLimit` value in the kubelet configuration has been changed from `-1` (unlimited) to `32768` on all nodes, including those running [Deckhouse Engine](https://deckhouse.io/products/kubernetes-platform/documentation/v1.79/installing/deckhouse-engine.html). All containers in a Pod share the limit, which also applies to static control plane Pods. Stricter per-container limits remain in effect. Running Pods receive the new limit when they are recreated. This limit complies with section 4.2.13 of the CIS Kubernetes Benchmark.
+
+##### Network
+
+- Before updating, review the firewall rules between cluster nodes against the [changes to platform network ports](#release-1-79-network-ports).
+
+##### External metrics collection
+
+- If external systems scrape `terraform-auto-converger` and `terraform-state-exporter` metrics directly over HTTP on port `9101`, configure them to use authenticated HTTPS on port `9100`. Built-in Prometheus metrics collection is unaffected.
+
+#### Impact on the cluster
+
+##### Application sign-in and authorization {#release-1-79-signing-in}
+
+- The built-in authorization webhook of the [`user-authz` module](https://deckhouse.io/modules/user-authz/v1.79/) will move from TCP port `40443` to `21443`. With automatic configuration, the [`control-plane-manager` module](https://deckhouse.io/modules/control-plane-manager/v1.79/) will update the webhook URLs. Authorization requests may fail during the transition. In Kubernetes 1.34 and later, session revocation checks may be skipped if the `/revocation` webhook is unavailable.
+
+- Users of applications protected by DexAuthenticator outside `d8-*` namespaces will need to sign in again. In `d8-*` namespaces, users must sign in again if the previous client ID followed the `<NAME>-<NAMESPACE>-dex-authenticator` pattern.
+
+##### Node reboots and containerd restarts
+
+- When [Deckhouse Engine](https://deckhouse.io/products/kubernetes-platform/documentation/v1.79/installing/deckhouse-engine.html) updates to v0.1.24, nodes running it will reboot according to the [`disruptions`](https://deckhouse.io/modules/node-manager/v1.79/cr.html#nodegroup-v1-spec-disruptions) settings of their respective NodeGroup.
+
+- On nodes in groups with [`spec.gpu`](https://deckhouse.io/modules/node-manager/v1.79/cr.html#nodegroup-v1-spec-gpu) set, containerd will restart once without draining the nodes if the `gpu` module is disabled. If the module is enabled, the containerd configuration will remain unchanged and no restart will be required.
+
+##### Component restarts and Pod recreation
+
+All platform components will restart. The following list describes how specific components restart and how this may affect the cluster.
+
+- Metrics collection may pause briefly while the Pods for `registry-packages-proxy`, `bashible-apiserver`, `node-controller`, `node-group-exporter`, `terraform-auto-converger`, and `terraform-state-exporter` are replaced.
+
+- If `vertical-pod-autoscaler` is enabled, the switch to the external module will recreate the `admission-controller`, `recommender`, and `updater` Pods once. If `descheduler` is enabled, its Pod will also be recreated once.
+
+- Operations on VMs, load balancers, and disks in VMware Cloud Director will pause while `capcd-controller-manager`, `cloud-controller-manager`, and the CSI driver components of the [`cloud-provider-vcd` module](https://deckhouse.io/modules/cloud-provider-vcd/v1.79/) restart.
+
+- Storage driver controllers and node components in cloud provider and CSI driver modules will restart. Controllers of modules that use the updated Helm templates will also restart.
+
+- Containerd will access the registry directly while the `registry-agent` static Pods restart on all nodes. The `registry-storage` replicas will restart one at a time. The `registry-controller` will also restart.
+
+- If the [`multitenancy-manager` module](https://deckhouse.io/modules/multitenancy-manager/v1.79/) is enabled, its Pods will restart, and the webhooks will switch to the new replicas only after they are ready.
+
+- The update will replace the Dex, `dex-authenticator`, and `basic-auth-proxy` Pods and update the controller, webhook, and `cainjector` component of the [`cert-manager` module](https://deckhouse.io/modules/cert-manager/v1.79/). If image signature verification is enabled, Ratify Pods will restart.
+
+##### Removal of Node Feature Discovery components
+
+- The Node Feature Discovery (NFD) CRDs will remain in the cluster after the built-in NFD components are removed.
+
+#### Changes affecting compatibility
+
+- Two shared `dex-authenticator` instances in the `d8-user-authn` namespace now serve all applications protected by DexAuthenticator. Individual authenticator Pods and Secrets in application namespaces are removed. The `highAvailability`, `resources`, `nodeSelector`, `tolerations`, and `podMetadata` settings in DexAuthenticator no longer have any effect.
+
+- Before updating, review scripts and integrations that read DexProvider secrets, [`User.spec.password`](https://deckhouse.io/modules/user-authn/v1.79/cr.html#user-v1-spec-password), or [`UserOperation.spec.resetPassword.newPasswordHash`](https://deckhouse.io/modules/user-authn/v1.79/cr.html#useroperation-v1-spec-resetpassword-newpasswordhash). Without permission to read the `<resource>/sensitive` subresource, they now receive `<omitted>` in place of these values. Writing `<omitted>` back leaves the stored value unchanged.
+
+- Project quotas are now set in `spec.quota` of the Project resource. The [new ProjectQuotaStatus resource](https://deckhouse.io/modules/multitenancy-manager/v1.79/cr.html#projectquotastatus) is read-only. Changing a quota requires the `update` permission on `projects/quota` in the `deckhouse.io` group. The `ClusterAdmin` role and the `manage_quotas` permission set include this permission.
+
+- If you delete a project and create another with the same name, the new project does not inherit the previous project’s individual grants from [`spec.grants`](https://deckhouse.io/modules/multitenancy-manager/v1.79/cr.html#project-v1alpha3-spec-grants). Shared policies still apply if the project matches their selectors.
+
+#### After the update {#release-1-79-after-upgrade}
+
+- If you manually configured the built-in `user-authz` webhook URL, wait until the webhook is ready on port `21443` on all master nodes. In the `control-plane-manager` ModuleConfig, change only [`apiserver.authz.webhookURL`](/modules/control-plane-manager/v1.79/configuration.html#parameters-apiserver-authz-webhookurl) to `https://127.0.0.1:21443/`. Verify that each API server enforces the restrictions. Leave third-party webhook URLs unchanged.
+
+### Deckhouse subsystem
+
+During regular checks for Deckhouse Platform and module updates, `deckhouse-controller` now reuses metadata for unchanged images. This reduces the number of HTTP requests to the registry and the load on both the registry and the network.
+
+#### Migration to external modules {#release-1-79-external-modules}
+
+The `vertical-pod-autoscaler`, `descheduler`, and `local-path-provisioner` modules have moved out of the Deckhouse Platform core and are now distributed through the `deckhouse` ModuleSource.
+
+- Migration to the external [`vertical-pod-autoscaler`](https://deckhouse.io/modules/vertical-pod-autoscaler/) module preserves all VerticalPodAutoscaler resources.
+
+- Migration to the external [`descheduler`](https://deckhouse.io/modules/descheduler/) module preserves all Descheduler resources and module settings.
+
+- Migration to the external [`local-path-provisioner`](https://deckhouse.io/modules/local-path-provisioner/) module preserves all LocalPathProvisioner resources and module settings.
+
+### Kubernetes & Scheduling subsystem
+
+#### Load balancing across master nodes
+
+- In clusters with two or more master nodes, kube-apiserver starts with `--goaway-chance=0.001`. On roughly one in every thousand requests, the server sends the client an HTTP/2 `GOAWAY` message. In-flight requests, including `WATCH` requests, continue to run. For subsequent requests, the client opens a new connection through the load balancer and may reach a different kube-apiserver instance. After a restart, the load evens out across master nodes in about an hour, even if most clients initially connected to the first available node.
+
+#### Publishing the external Kubernetes API address
+
+- The `control-plane-manager` module adds the [`apiserver.publishAPI.ingress.externalURL`](https://deckhouse.io/modules/control-plane-manager/v1.79/configuration.html#parameters-apiserver-publishapi-ingress-externalurl) parameter to set the external Kubernetes API address with a scheme and port (for example, `https://api.example.org:6443`) when publishing through Ingress. The address is passed to modules via `global.discovery.publishAPI.externalURL` (by default, the HTTPS address of the Ingress host), providing a single source of the address instead of building a URL with port `443` when an external load balancer listens on port `6443`. The parameter works when [`apiserver.publishAPI.ingress.enabled`](https://deckhouse.io/modules/control-plane-manager/v1.79/configuration.html#parameters-apiserver-publishapi-ingress-enabled) is enabled; changing or removing it does not restart control plane components or the ingress controller.
+
+#### Data storage in etcd {#release-1-79-k8s-storage}
+
+- In Kubernetes 1.33–1.37, kube-apiserver enables the `CBORServingAndStorage` feature gate. Custom resources now use CBOR instead of JSON in etcd and take up 10–25% less space. Only clients that request `application/cbor` receive responses in that format. The response format stays the same for all other clients.
+
+- Starting with version 1.79, kube-apiserver in the Core and Ultimate editions uses zstd by default to compress values between 1 KiB and 1 MiB before writing them to etcd. It stores a compressed value only if compression reduces its size by at least 10%. Existing objects are compressed the next time they change. This can cut storage usage by half and speed up etcd snapshots.
+
+  All Deckhouse Platform editions can read compressed values starting with version 1.78. In the Open edition, kube-apiserver always writes values without compression. Previously stored values remain readable after you switch to Open or disable compression.
+
+  To disable compression on writes, add `D8DisableStorageCompression` to [`spec.settings.enabledFeatureGates`](https://deckhouse.io/modules/control-plane-manager/v1.79/configuration.html#parameters-enabledfeaturegates) in the ModuleConfig for `control-plane-manager`. This feature gate has no effect in the Open edition.
+
+#### Kube-apiserver memory usage
+
+The Core and Ultimate editions enable two caching modes by default. To disable either one, add the corresponding feature gate to [`spec.settings.enabledFeatureGates`](https://deckhouse.io/modules/control-plane-manager/v1.79/configuration.html#parameters-enabledfeaturegates) in the ModuleConfig for `control-plane-manager`.
+
+- In Kubernetes 1.33–1.37, kube-apiserver caches only prebuilt, gzip-compressed responses to `/openapi/v2` requests. It no longer caches parsed schemas for built-in resources and CRDs. This saves about 200 MiB of memory on each master node and speeds up repeat requests to `/openapi/v2`. To disable this mode, use the `D8DisableOpenAPIV2CompactCache` feature gate.
+
+- Starting with Kubernetes 1.35, kube-apiserver stores encoded, S2-compressed objects in the watch cache and serves `LIST` and `WATCH` requests without decoding the objects. This reduces kube-apiserver memory usage by 20–80%, depending on the number of objects in the cluster and the cache. To disable this mode, use the `D8DisableBlobWatchCache` feature gate.
+
+#### Kubernetes vulnerability fixes
+
+This release fixes CVE-2026-124275 in kube-apiserver and CVE-2026-126533 in kube-controller-manager. Kubernetes 1.35, 1.36, and 1.37 have been updated to 1.35.12 (default), 1.36.8, and 1.37.4 (preview), respectively. These releases include both upstream fixes. Deckhouse backported the fixes as patches for Kubernetes 1.33.13 (`end-of-life`) and 1.34.13, which no longer receive upstream fixes. The fixes were also backported to Deckhouse Platform 1.78 (starting with 1.78.7) and 1.77.
+
+### IAM subsystem
+
+#### Authentication {#release-1-79-authn}
+
+- DexAuthenticator can now grant access to an application based on Kubernetes permissions without a separate user list. For example, you can configure two checks for access to a project dashboard. Use [`requiredPermission`](https://deckhouse.io/modules/user-authn/v1.79/cr.html#dexauthenticator-v1-spec-requiredpermission) to check whether the user can read Pods in the DexAuthenticator’s own namespace. Setting [`requiredAccess.scope: Project`](https://deckhouse.io/modules/user-authn/v1.79/cr.html#dexauthenticator-v1-spec-requiredaccess) separately checks whether the user has access to all namespaces in the project. The user does not need permission to read Pods in the other project namespaces.
+
+  The `requiredAccess` check requires the `user-authz` module with [`enableMultiTenancy: true`](https://deckhouse.io/modules/user-authz/v1.79/configuration.html#parameters-enablemultitenancy). Otherwise, no one can sign in to the application through this DexAuthenticator.
+
+- Authentication provider checks now run automatically. Every hour and whenever the configuration changes, the controller checks enabled [DexProvider](https://deckhouse.io/modules/user-authn/v1.79/cr.html#dexprovider) and [TokenExchangeProvider](https://deckhouse.io/modules/user-authn/v1.79/cr.html#tokenexchangeprovider) resources even if no one has opened them in the Deckhouse web UI. Results are available in [DexProviderCheck](https://deckhouse.io/modules/user-authn/v1.79/cr.html#dexprovidercheck). During these checks, the controller may contact the token endpoint and perform an LDAP Bind operation.
+
+- You can preserve unprefixed names for a trusted token issuer. To reuse existing role bindings, set [`spec.identity.issuerNames`](https://deckhouse.io/modules/user-authn/v1.79/cr.html#tokenexchangeprovider-v1alpha1-spec-identity-issuernames) to `Trusted` when creating a TokenExchangeProvider. For unprefixed groups, also list their names in [`allowedIdentities.groups`](https://deckhouse.io/modules/user-authn/v1.79/cr.html#tokenexchangeprovider-v1alpha1-spec-allowedidentities-groups). This feature requires `SuperAdmin` privileges. Prefixes remain enabled by default.
+
+#### Authorization
+
+- In [`multi-tenancy` mode](https://deckhouse.io/modules/user-authz/v1.79/configuration.html#parameters-enablemultitenancy), moving the built-in `user-authz` webhook [from port `40443` to `21443`](#release-1-79-signing-in) resolves a conflict with outbound connections.
+
+- **Preparing for version 1.80.** Review RBACv2 role bindings. The `d8:manage:*` and `d8:use:role:*` aliases remain available in 1.79 and are scheduled for removal in 1.80. The `d8:namespace:*` and `d8:project:*` roles now account for permissions to use modules with legacy labels. Check effective permissions before creating additional bindings.
+
+  If your Alertmanager routes or inhibition rules depend on alert names, add the [new `D8UserAuthzModuleBindingDeprecatedRBACv2Role` alert](https://deckhouse.io/products/kubernetes-platform/documentation/v1.79/reference/alerts.html#user-authz-d8userauthzmodulebindingdeprecatedrbacv2role). It identifies the module that manages the binding to a deprecated role.
+
+#### Project management
+
+- You can still manage projects through Namespace resources. If you already manage project settings through the primary namespace, you can keep your GitOps manifests and CI jobs unchanged during the update. In this mode, deleting the primary Namespace also deletes the project. This mode also applies to new projects that the controller automatically creates for existing namespaces. Management switches to the Project resource when a user changes the Project specification or adds the first ProjectNamespace.
+
+- When you delete a project, the `Deleting` status indicates that cleanup is still in progress. Check `status.conditions` for the cause of any delay. The [`D8ProjectNamespaceLost` alert](https://deckhouse.io/products/kubernetes-platform/documentation/v1.79/reference/alerts.html#multitenancy-manager-d8projectnamespacelost) reports namespaces left behind after project deletion without an explicit request to retain them.
+
+#### Project access to cluster resources {#release-1-79-grants}
+
+- You can now use ClusterResourceGrantPolicy to restrict which IngressClass, RuntimeClass, and PriorityClass resources a project can use. Administrators with the `ClusterAdmin` role can also register third-party operator resources and [restrict their use in projects](https://deckhouse.io/modules/multitenancy-manager/v1.79/usage.html#restricting-access-to-resources-of-a-third-party-operator).
+
+- When the [`multitenancy-manager` module](https://deckhouse.io/modules/multitenancy-manager/v1.79/) is enabled, two additional replicas on control plane nodes check project permissions and supply default values when objects are created. Checks for existing grants continue if the project controller stops. For example, Pods can be recreated while the controller restarts.
+
+  Quota tracking still depends on the controller. Access checks for a newly registered resource type may also require it. If both replicas are unavailable, the API server rejects requests that require grant checks. The [`MultitenancyManagerGrantAdmissionUnavailable` alert](https://deckhouse.io/products/kubernetes-platform/documentation/v1.79/reference/alerts.html#multitenancy-manager-multitenancymanagergrantadmissionunavailable) fires after two minutes.
+
+### Security subsystem
+
+#### Image content policies {#release-1-79-sbom}
+
+The [`admission-policy-engine` module](https://deckhouse.io/modules/admission-policy-engine/v1.79/) includes a new Gatekeeper policy that can block deployment of an image if its software bill of materials (SBOM) lists a prohibited package. The check requires the [`operator-trivy` module](https://deckhouse.io/modules/operator-trivy/) v0.10.0 or later with support for blocking components. You can exclude a specific library from workloads even if no vulnerability has been reported for it. For details, see the [`operator-trivy` documentation](https://deckhouse.io/modules/operator-trivy/alpha/scanning.html#blocking-containers-by-sbom-components).
+
+#### Pod security
+
+**Preparing for version 1.80.** Review system namespaces. Deckhouse Platform 1.79 issues warnings for violations of the `Restricted` level of the Pod Security Standards. Use the following alerts to identify affected modules and user workloads.
+
+- [`D8SystemNamespaceRestrictedEOLModuleActionRequired`](https://deckhouse.io/products/kubernetes-platform/documentation/v1.79/reference/alerts.html#admission-policy-engine-d8systemnamespacerestrictedeolmoduleactionrequired)
+- [`D8SystemNamespaceRestrictedMigrationDev`](https://deckhouse.io/products/kubernetes-platform/documentation/v1.79/reference/alerts.html#admission-policy-engine-d8systemnamespacerestrictedmigrationdev)
+- [`D8SystemNamespaceRestrictedMigrationNeedsInvestigation`](https://deckhouse.io/products/kubernetes-platform/documentation/v1.79/reference/alerts.html#admission-policy-engine-d8systemnamespacerestrictedmigrationneedsinvestigation)
+- [`D8SystemNamespaceRestrictedModuleUpdateRequired`](https://deckhouse.io/products/kubernetes-platform/documentation/v1.79/reference/alerts.html#admission-policy-engine-d8systemnamespacerestrictedmoduleupdaterequired)
+- [`D8SystemNamespaceRestrictedWorkloadMigrationRequired`](https://deckhouse.io/products/kubernetes-platform/documentation/v1.79/reference/alerts.html#admission-policy-engine-d8systemnamespacerestrictedworkloadmigrationrequired)
+
+Before updating to 1.80, update external modules on your selected release channel and resolve violations in your workloads, including third-party DNS-01 webhooks.
+
+#### Certificates
+
+Fixed repeated issuance of ACME certificates caused by an outdated renewal window. After reissuing a certificate, the `cert-manager` module determines when to request a new window.
+
+### Cluster & Infrastructure subsystem
+
+#### Image storage
+
+##### Local image mirrors {#release-1-79-mirrors}
+
+When the `registry` module runs in `Managed` mode, you can configure a [RegistryMirror](https://deckhouse.io/modules/registry/v1.79/cr.html#registrymirror) for selected nodes. Use [`spec.nodeSelector`](https://deckhouse.io/modules/registry/v1.79/cr.html#registrymirror-v1alpha1-spec-nodeselector) to select the nodes and [`spec.source`](https://deckhouse.io/modules/registry/v1.79/cr.html#registrymirror-v1alpha1-spec-source) to specify where to pull images from. For example, GPU nodes in a remote region can pull large images from a local Harbor proxy cache or a registry populated using `d8 mirror push`. This speeds up startup for resource-intensive applications and reduces traffic to control plane nodes. The administrator is responsible for making the required images available on the mirror.
+
+- The agent requests only manifests and layers by digest from the mirror. The in-cluster cache or upstream registry resolves tags to digests, so the mirror does not influence which image version a node runs.
+
+- If the mirror lacks the requested data, rejects the request, returns a `5xx` error, or is unavailable, the agent automatically continues the pull from the cache or upstream registry. The agent temporarily lowers the priority of an unavailable mirror. If the digests differ, the agent stops the transfer and temporarily skips that mirror when fetching the affected digest.
+
+- Each node can use only one RegistryMirror. If two resources conflict, the controller rejects the newer one with the reason `NodeConflict`. For monitoring, use the `d8_registry_agent_mirror_requests_total` and `d8_registry_mirrors_rejected` metrics and the [`D8RegistryMirrorRejected` alert](https://deckhouse.io/products/kubernetes-platform/documentation/v1.79/reference/alerts.html#registry-d8registrymirrorrejected).
+
+##### RegistryUpstream verification {#release-1-79-upstream}
+
+You can now detect [RegistryUpstream](https://deckhouse.io/modules/registry/v1.79/cr.html#registryupstream) configuration errors before Pods encounter `ErrImagePull`.
+
+- The API server rejects [`spec.upstream.host`](https://deckhouse.io/modules/registry/v1.79/cr.html#registryupstream-v1alpha1-spec-upstream-host) and [`spec.upstream.mirrors\[\].host`](https://deckhouse.io/modules/registry/v1.79/cr.html#registryupstream-v1alpha1-spec-upstream-mirrors-host) values that contain a scheme, a path, or a colon without a port number.
+
+- When you create a resource or change its `spec`, `node-controller` checks the primary registry’s response to a `/v2/` request and verifies the Basic or Bearer credentials. Nodes receive the configuration only after verification succeeds. The `Verified` condition and the corresponding column in the output of `d8 k get rup -o wide` show the result. [`status.conflict`](https://deckhouse.io/modules/registry/v1.79/cr.html#registryupstream-v1alpha1-status-conflict) gives the reason for a delay or rejection (`VerificationPending`, `Unreachable`, or `AuthFailed`).
+
+- If the registry becomes temporarily unavailable after successful verification, the node configuration stays unchanged. For resources accepted before the update, the controller sets [`Verified=True`](https://deckhouse.io/modules/registry/v1.79/cr.html#registryupstream-v1alpha1-status-conditions) with the reason `AcceptedBeforeVerification`.
+
+##### Registry configuration and package downloads
+
+- When switching from `Unmanaged` to `Managed` mode for the first time, the `registry` module publishes the in-cluster image address only after it successfully verifies the upstream registry (`UpstreamValid=True`). If the registry configuration is incorrect, the cluster retains access to images at the previous address.
+
+- When you reorder mirrors in [RegistryConfig](https://deckhouse.io/modules/registry/v1.79/cr.html#registryconfig) and [RegistryUpstream](https://deckhouse.io/modules/registry/v1.79/cr.html#registryupstream), the API server now restores passwords masked by `x-kubernetes-sensitive-data` using the combination of `scheme`, `host`, and `path`. Passwords stay associated with their mirrors regardless of list order. The unused internal `spec.auth` field has also been removed from RegistryStorage.
+
+- Fixed widespread `unexpected EOF` errors when multiple nodes download packages concurrently in large clusters. On a cache miss, the `registry-packages-proxy` module combines concurrent requests for the same package into a single download from the upstream registry. The cache continues to fill even if the first client disconnects. The timeout now applies to the interval between data chunks instead of the entire transfer, which previously had a 300-second limit (`WriteTimeout`). The proxy reuses pooled HTTP transports and now reports interrupted streams and digest verification errors.
+
+#### Node management and Deckhouse Engine
+
+- In clusters running `nodelet`, NodeConfig objects with no `ownerReferences` and no corresponding Node object are automatically deleted if the agent has not updated them for 20 minutes. For NodeConfig updates, percentage-based `maxConcurrent` values now use the number of active nodes in the group. Records left after machine rotation no longer affect the update rate.
+
+- Bashible no longer retries loading `auditd` rules indefinitely when a third-party security agent such as BI.ZONE also manages the rules or the configuration is locked (`enabled 2`). After three failed attempts, Bashible issues a warning, continues configuring the node, and retries on the next full run.
+
+- In [Deckhouse Engine](https://deckhouse.io/products/kubernetes-platform/documentation/v1.79/installing/deckhouse-engine.html) v0.1.24, `/etc/nvme` is writable through a symbolic link to `/var/lib/nvme`. On nodes with an immutable root file system, NVMe over Fabrics (NVMe-oF) storage modules can now preserve `hostnqn`, `hostid`, and `discovery.conf` across reboots and Engine image updates.
+
+- `bashible-apiserver` now uses less memory, especially in clusters with many node groups. Benchmarks showed that memory allocations during context updates fell by a factor of 3.6–4.2 and heap size after updates decreased by 34–46%. The component now precomputes NodeGroup steps during context updates and keeps a single copy of the shared `images` and `registry` data for all groups. Rotating `bootstrapTokens` no longer triggers a context rebuild. A fix prevents nodes from receiving outdated script bundles. The component now has fewer RBAC permissions and no longer writes to `/tmp/context.yaml` by default.
+
+- To reduce memory usage, `node-controller`, `node-group-exporter`, `terraform-auto-converger`, `terraform-state-exporter`, `registry-controller`, and `registry-syncer` now check access to metrics themselves. The `kube-rbac-proxy` containers and their VPA policies have been removed.
+
+#### GPU management {#release-1-79-gpu}
+
+- The `node-manager` module no longer includes built-in GPU support, which was deprecated in version 1.77. The [`gpu` module](https://deckhouse.io/modules/gpu/) now manages GPUs. You can receive support for new hardware, new features, and fixes without updating the entire platform. In [Device Plugin mode](https://deckhouse.io/modules/gpu/architecture.html#device-plugin-mode), the module uses the existing [`spec.gpu`](https://deckhouse.io/modules/node-manager/v1.79/cr.html#nodegroup-v1-spec-gpu) settings in NodeGroup.
+
+- The `gpu` module now configures containerd on GPU nodes. This resolves configuration conflicts between the Device Plugin and Dynamic Resource Allocation (DRA) modes for GPU allocation. You can change the containerd version, including switching to `ContainerdV2`, without losing GPU settings.
+
+- The `NodeGroupUsesDeprecatedInCoreGPU` alert has been renamed to [`NodeGroupGPUModuleDisabled`](https://deckhouse.io/products/kubernetes-platform/documentation/v1.79/reference/alerts.html#node-manager-nodegroupgpumoduledisabled). It fires when a NodeGroup has [`spec.gpu`](https://deckhouse.io/modules/node-manager/v1.79/cr.html#nodegroup-v1-spec-gpu) set but the `gpu` module is disabled. If your Alertmanager routing or inhibition rules depend on the alert name, update them to use the new name.
+
+#### Cluster installation and maintenance
+
+##### Bootstrapping multiple static master nodes {#release-1-79-bootstrap}
+
+To install a static cluster on nodes running a general-purpose OS (`GenericOS`) without CAPS, specify `--ssh-host` multiple times in the `dhctl bootstrap` command or pass a list of `SSHHost` entries via `--connection-config`. You can install the cluster from the command line or through [Deckhouse Commander](https://deckhouse.io/modules/commander/).
+
+- Before installation, `dhctl` checks each prospective master node, including whether its hostname is unique.
+
+- Once the first master node is up, `dhctl` joins the remaining nodes one at a time. Before adding the next node, the installer waits for the current node to become `Ready`, for `control-plane-manager` to be ready, and for the node to join etcd as a voting member.
+
+- If you cancel installation, `dhctl bootstrap-phase abort` cleans up only the hosts where installation has started.
+
+##### CLI installer (dhctl) fixes
+
+- When deleting a cloud cluster with the [`alb` module](https://deckhouse.io/modules/alb/), `dhctl destroy` now deletes ClusterALBInstance, ALBInstance, ClusterRadiusGatewayInstance, and ClusterDiameterGatewayInstance objects before deleting Services of type `LoadBalancer`. Previously, the `alb` controller recreated deleted Services, causing the command to time out.
+
+- If you interrupt `dhctl converge` while it waits for NodeUser creation on master nodes, the next run reuses the existing NodeUser and preserves its SSH key. The `metadata.resourceVersion` error no longer occurs.
+
+- If you specify `--post-bootstrap-script-path` when installing a cluster on master nodes running [Deckhouse Engine](https://deckhouse.io/products/kubernetes-platform/documentation/v1.79/installing/deckhouse-engine.html), the installer issues a warning, skips the script, and continues installation. When Deckhouse Commander passes an empty script, `dhctl-server` no longer creates a temporary file.
+
+- With `--logger-type=json`, `dhctl`, `terraform-auto-converger`, and `terraform-state-exporter` no longer print text-based UI borders to stdout. Log collectors can parse the output as JSON again.
+
+- If the Kubernetes API connection drops (`EOF` or `reset`), `dhctl` retries reading RegistryConfig. Updating `lib-connection` to v0.18.5 fixes `kubectl proxy` port detection errors when connecting via Go SSH and addresses several vulnerabilities in `golang.org/x/net` and `golang.org/x/crypto`.
+
+- Fixed a false warning about a typo in the ModuleConfig name for loaded external cloud providers such as `cloud-provider-dvp`. Messages about `/minget` are no longer logged at the `Info` level. In the logs shown while waiting for node groups to become ready, the NodeGroup error column has been renamed from `STATUS` to `ERROR`.
+
+#### VMware Cloud Director {#release-1-79-vcd}
+
+The following changes apply to the [`cloud-provider-vcd` module](https://deckhouse.io/modules/cloud-provider-vcd/v1.79/).
+
+- If changing the [`sizingPolicy`](https://deckhouse.io/modules/cloud-provider-vcd/v1.79/cluster_configuration.html#vcdclusterconfiguration-masternodegroup-instanceclass-sizingpolicy) compute policy fails, the module now sends a command to power the VM back on. This applies only to VMs that the module powered off before the change and that are configured to run. Previously, administrators had to power these VMs back on manually.
+
+- Services of type `LoadBalancer` now [support UDP ports](https://deckhouse.io/products/kubernetes-platform/documentation/v1.79/admin/integrations/virtualization/vcd/load-balancing-and-storage.html#using-udp-ports). UDP load balancing requires NSX-T, VCD API version 37.2 or later, and [`legacyMode`](https://deckhouse.io/modules/cloud-provider-vcd/v1.79/cluster_configuration.html#vcdclusterconfiguration-legacymode) disabled. The load balancer does not perform health checks on target nodes for UDP.
+
+- The new transparent load balancing mode preserves the original client IP address when forwarding traffic to nodes. To enable it, add the `vcd.cpi.flant.com/preserve-client-ip: "true"` annotation to the Service. To preserve the address all the way to the workload, set `externalTrafficPolicy: Local`. For UDP, the workload must run on every worker node included in the load balancer pool. For VCD requirements and Edge Gateway configuration, see [Preserving client IP addresses](https://deckhouse.io/products/kubernetes-platform/documentation/v1.79/admin/integrations/virtualization/vcd/load-balancing-and-storage.html#preserving-client-ip-addresses).
+
+- You can now [connect nodes in `CloudEphemeral` groups to additional networks](https://deckhouse.io/modules/cloud-provider-vcd/v1.79/examples.html#connecting-nodes-to-additional-networks). Create the networks in advance, enable DHCP on them, and list them in [`spec.additionalNetworks`](https://deckhouse.io/modules/cloud-provider-vcd/v1.79/cr.html#vcdinstanceclass-v1-spec-additionalnetworks) of the VCDInstanceClass resource. Changing the network list recreates the nodes in all groups that use this VCDInstanceClass.
+
+- Fixed node creation errors in VCD 10.6. Module components now select a compatible API version no higher than 38.1.
+
+- You can now expand [persistent volumes](https://deckhouse.io/products/kubernetes-platform/documentation/v1.79/admin/integrations/virtualization/vcd/load-balancing-and-storage.html#storage-usage) without stopping workloads. Previously, you had to detach the volume from the VM before expanding it.
+
+#### Volume snapshots
+
+- The AWS, Azure, GCP, OpenStack, and vSphere cloud provider modules now preserve VolumeSnapshotClass resources during migration to the [`storage-foundation` module](https://deckhouse.io/modules/storage-foundation/). If the snapshot API is available in the cluster, disabling `snapshot-controller` keeps these classes intact. You can use them to create new snapshots after migration.
+
+#### Bare-metal nodes
+
+When configuring nodes in groups with fencing enabled, the [`infra-provider-baremetal` module](https://deckhouse.io/modules/infra-provider-baremetal/v1.79/) checks that the `softdog` kernel module is present and the `/dev/watchdog` device is available. Previously, fencing failed if `softdog` was missing or the device was busy, and alerts did not explain why. The `baremetal.deckhouse.io/fencing-watchdog` node annotation now shows the check result. If the check fails, the node configuration log also records the reason. The check only reads node state. It does not change permissions or ports, trigger restarts, or interrupt node configuration.
+
+### Network subsystem
+
+#### Platform network ports {#release-1-79-network-ports}
+
+Updated the list of [network ports used by the platform](https://deckhouse.io/products/kubernetes-platform/documentation/v1.79/reference/network_interaction.html).
+
+The new [`enableProtectedControllerAPI`](https://deckhouse.io/modules/deckhouse/v1.79/configuration.html#parameters-enableprotectedcontrollerapi) parameter in the `deckhouse` module lets you protect the Deckhouse Platform controller API using Kubernetes authentication and authorization. This parameter determines which network ports the controller uses.
+
+- Added or updated entries:
+
+  - `4204/TCP` provides HTTPS access to the debug API through `kube-rbac-proxy` when controller API protection is disabled.
+  - `4222/TCP` serves the Deckhouse Platform controller API and metrics. The list now includes traffic between master nodes on this port so standby replicas can check the leader’s readiness. With API protection enabled, the controller accepts HTTPS requests on the node IP address.
+  - `9652/TCP` is a new entry for traffic from nodes to the protected debug API on the master node running the `addon-operator` leader. This port is used when API protection is enabled.
+
+- Removed entries:
+
+  - `4284/TCP` was a local port for `registry` storage metrics on `127.0.0.1`.
+  - `4214/TCP` (`sds-replicated-volume`), `4235/TCP` (`csi-s3`), and `4251/TCP` and `4279/TCP` (`csi-hitachi`): These modules do not bind the listed ports on nodes.
+
+### Component version updates
+
+- cert-manager: 1.21.3
+- d8: v0.34.17
+- Dex: 2.46.1
+- Kubernetes: 1.33.13, 1.34.13, 1.35.12, 1.36.8, 1.37.4
+- OAuth2 Proxy: 7.15.6
+- Ratify: 1.4.9
+
+The complete list of changes is available in the [changelog](https://github.com/deckhouse/deckhouse/blob/main/CHANGELOG/CHANGELOG-v1.79.md) for version 1.79.
+
 ## Version 1.78
 
 ### Key changes
@@ -794,7 +1160,7 @@ New versions of Deckhouse Platform components:
 - Descheduler: 0.37.0
 - Dex: 2.46.0
 - Dynamix Terraform provider: 4.12.2
-- etcd: 3.6.15
+- etcd: 3.6.17
 - Gatekeeper: 3.23.1
 - Google Cloud Platform Cloud provider: ccm/v33.4.0, ccm/v34.2.0, ccm/v35.0.5
 - Google Cloud Platform CSI driver: v1.15.4, v1.27.0
