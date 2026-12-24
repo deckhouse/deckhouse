@@ -1,0 +1,10 @@
+{{- /* Nested blocks pass through the parent's Markdown renderer, which strips
+       raw HTML. Keep their trusted template output in the parent store. */ -}}
+{{- $parent := .sc.Parent -}}
+{{- if and $parent (in (slice "tab" "details") $parent.Name) -}}
+  {{- $key := printf "APPBLOCK%dEND" .sc.Ordinal -}}
+  {{- $parent.Store.SetInMap "blocks" $key .html -}}
+  {{- printf "\n\n%s\n\n" $key -}}
+{{- else -}}
+  {{- .html -}}
+{{- end -}}

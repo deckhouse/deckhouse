@@ -1,0 +1,11 @@
+{{- .Page.Store.Add "app-tabsets" 1 -}}
+{{- $name := .Get "name" | default (.Get 0) | default "tabs" | anchorize -}}
+{{- $group := printf "app-%s-%d" $name (.Page.Store.Get "app-tabsets") -}}
+<div class="tabs-block app-tabs">
+  {{- range $i, $tab := .Store.Get "tabs" }}
+    {{- $id := printf "%s-%d" $group $i }}
+    <input type="radio" name="{{ $group }}" id="{{ $id }}" aria-controls="{{ $id }}-panel"{{ if not $i }} checked{{ end }}>
+    <label class="tabs__item tabs__item--title" for="{{ $id }}">{{ $tab.caption }}</label>
+    <div class="tabs__container tabs__container--descr" id="{{ $id }}-panel">{{ $tab.body }}</div>
+  {{- end }}
+</div>

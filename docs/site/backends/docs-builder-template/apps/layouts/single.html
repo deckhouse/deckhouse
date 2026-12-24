@@ -1,0 +1,17 @@
+{{- define "main" }}
+<div class="layout-sidebar layout-sidebar--app">
+  <div class="layout-sidebar__content">
+    <div class="docs docs-apps">
+      {{- if and .Params.showTitle (not (findRE `<h1[ >]` .Content 1)) }}
+      <div class="docs__wrap-title">
+        <h1 class="docs__title">{{ .Title }}</h1>
+      </div>
+      {{- end }}
+      <div class="post-content">
+        {{ .Content }}
+      </div>
+    </div>
+  </div>
+  {{- partial "apps/toc" . }}
+</div>
+{{- end }}

@@ -163,6 +163,12 @@ func main() {
 	if pprofSrv != nil {
 		eg.Go(pprofSrv.ListenAndServe)
 	}
+	if parts.Applications != nil {
+		eg.Go(func() error {
+			parts.Applications.Run(ctx, onDemandEvictEvery)
+			return nil
+		})
+	}
 	eg.Go(func() error {
 		store.Run(ctx, onDemandEvictEvery)
 		return nil
@@ -289,9 +295,19 @@ func newOnDemand(cfg config, logger *log.Logger, ms *metricsstorage.MetricStorag
 		pinnedBudget = size.Value() - onDemandMaxSize
 	}
 
+	// Both caches share the volume budget, but publish to separate directories.
+	var applications *cache.Store
+	var appBudget int64
+	if mode.applications != nil {
+		applications, err = newApplicationCache(cfg.cacheDir, mode.applications, logger)
+		if err != nil {
+			return onDemandParts{}, err
+		}
+		appBudget = applicationCacheBudget
+	}
 	store := cache.NewStore(cache.Config{
 		Dir:                cfg.cacheDir,
-		MaxSize:            onDemandMaxSize,
+		MaxSize:            onDemandMaxSize - appBudget,
 		PinnedBudget:       pinnedBudget,
 		MaxIdle:            onDemandMaxIdle,
 		MaxRenders:         onDemandMaxRenders,
@@ -352,7 +368,7 @@ func newOnDemand(cfg config, logger *log.Logger, ms *metricsstorage.MetricStorag
 		}
 	}
 
-	return onDemandParts{OnDemand: v1.OnDemand{Store: store, Versions: mode.versions, Site: mode.site, Embedded: mode.embedded, Live: passes.Check}, store: store, newPinner: newPinner, newFallbackPinner: newFallbackPinner, evictCold: evictCold, kube: mode.kube, watch: mode.watch}, nil
+	return onDemandParts{OnDemand: v1.OnDemand{Applications: applications, Store: store, Versions: mode.versions, Site: mode.site, Embedded: mode.embedded, Live: passes.Check}, store: store, newPinner: newPinner, newFallbackPinner: newFallbackPinner, evictCold: evictCold, kube: mode.kube, watch: mode.watch}, nil
 }
 
 // newColdBucket returns the S3 bucket of the rendered versions, its quota in

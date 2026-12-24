@@ -1,0 +1,9 @@
+{{- /* Resolve README-relative images inside this package version, with or without a trailing slash on the iframe URL. */ -}}
+{{- $url := urls.Parse .Destination -}}
+{{- $file := path.Clean $url.Path -}}
+{{- if and (not $url.Scheme) (not $url.Host) (not (hasPrefix $file "/")) (not (hasPrefix $file "../")) -}}
+  {{- $src := printf "/%s/%s/%s" .Page.Language.Lang (strings.TrimSuffix "/" .Page.File.Dir) $file -}}
+  <img src="{{ $src }}" alt="{{ .PlainText }}" loading="lazy"{{ with .Title }} title="{{ . }}"{{ end }}>
+{{- else -}}
+  {{- .PlainText -}}
+{{- end -}}

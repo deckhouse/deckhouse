@@ -27,6 +27,13 @@ location ~ ^/(ru|en)/modules/[a-z0-9-]+/(v[0-9]+\.[0-9]+\.[0-9]+[^/]*/|versions/
   try_files $uri $uri/ @ondemand_render;
 }
 
+# Console embeds a single rendered Markdown page. Never process package content as SSI.
+location ~ ^/(ru|en)/apps/ {
+  limit_except GET { deny all; }
+  ssi off;
+  proxy_pass http://127.0.0.1:8081;
+}
+
 location @ondemand_render {
   proxy_pass http://127.0.0.1:8081;
 }

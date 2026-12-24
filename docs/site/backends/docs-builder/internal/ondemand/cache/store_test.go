@@ -764,3 +764,31 @@ func TestReason(t *testing.T) {
 		}
 	}
 }
+
+func TestReadFileSharedRenderAndExpiry(t *testing.T) {
+	f := &fakeRender{size: 3, release: make(chan struct{})}
+	s, c := newTestStore(t, f, 1<<20)
+	read := func(ctx context.Context) ([]byte, error) { return s.ReadFile(ctx, "echo", "v1.0.0", "en/index.html") }
+	ctx, cancel := context.WithCancel(t.Context())
+	if _, err := s.Start("echo", "v1.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	_, err := read(ctx)
+	close(f.release)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled waiter: %v", err)
+	}
+	for i, want := range []int32{1, 1, 2} {
+		if i > 0 {
+			c.add(31 * time.Minute)
+		}
+		data, err := read(t.Context())
+		if err != nil || string(data) != "xxx" || f.calls.Load() != want {
+			t.Fatalf("read %d: %q, %v, renders %d", i, data, err, f.calls.Load())
+		}
+	}
+	if _, err := s.ReadFile(t.Context(), "echo", "v1.0.0", "../secret"); err == nil {
+		t.Fatal("accepted parent path")
+	}
+}

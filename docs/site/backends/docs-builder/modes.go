@@ -42,9 +42,10 @@ import (
 // come from, how their versions are listed and rendered, and how the target
 // of each is picked. Every mode gives the same parts.
 type modeParts struct {
-	versions *versions.Versions
-	render   ondemand.RenderFunc
-	resolver cache.Resolver
+	applications ondemand.RenderFunc
+	versions     *versions.Versions
+	render       ondemand.RenderFunc
+	resolver     cache.Resolver
 	// isBranch tells the version a ModulePullOverride pulls: a cluster only,
 	// the public site has none.
 	isBranch func(ctx context.Context, module, version string) (bool, error)
@@ -95,8 +96,9 @@ func clusterMode(logger *log.Logger, ms *metricsstorage.MetricStorage) (modePart
 	published := newVersions(registrydocs.Tags(sources, clients, logger), onDemandVersionsTTL, logger, ms)
 
 	return modeParts{
-		versions: published,
-		render:   registrydocs.Render(sources, clients, docs.HugoInitDir, logger, ms),
+		applications: registrydocs.Applications(sources, clients, docs.HugoInitDir, logger),
+		versions:     published,
+		render:       registrydocs.Render(sources, clients, docs.HugoInitDir, logger, ms),
 		resolver: cache.Resolver{
 			Modules: sources.Modules,
 			Policy:  cache.ClusterPolicy{ChannelVersion: registrydocs.ChannelVersion(sources, clients), Latest: published.Latest, Logger: logger},

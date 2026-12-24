@@ -1,0 +1,8 @@
+{{- if not (and .Parent (eq .Parent.Name "tabs")) -}}
+  {{- errorf "%s: tab requires a tabs parent" .Page.Path -}}
+{{- else -}}
+  {{- $caption := .Get "name" | default (.Get 0) | strings.TrimSpace -}}
+  {{- if not $caption }}{{ errorf "%s: tab requires a caption" .Page.Path }}{{ end -}}
+  {{- $body := partial "apps/markdown" (dict "sc" . "inner" .Inner) -}}
+  {{- .Parent.Store.Add "tabs" (slice (dict "caption" $caption "body" $body)) -}}
+{{- end -}}

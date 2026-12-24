@@ -1,0 +1,5 @@
+{{- $summary := .sc.Get "summary" | default (.sc.Get 0) | default (T "details_default_summary") -}}
+<details class="details">
+  <summary class="details__summary">{{ .sc.Page.RenderString $summary }}</summary>
+  <div class="details__content">{{ partial "apps/markdown" . }}</div>
+</details>

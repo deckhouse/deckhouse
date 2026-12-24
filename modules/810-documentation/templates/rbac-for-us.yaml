@@ -83,9 +83,10 @@ rules:
     - get
   # The search index takes one version of every module: the installed one,
   # the branch of a pull override, or a release channel. The versions of the
-  # pending module releases are rendered ahead.
+  # pending module releases are rendered ahead. Application pages resolve
+  # non-draft versions by package label, including uninstalled versions.
   - apiGroups: ["deckhouse.io"]
-    resources: ["modules", "modulepulloverrides", "modulereleases", "modulepackages"]
+    resources: ["modules", "modulepulloverrides", "modulereleases", "modulepackages", "applicationpackageversions"]
     verbs:
     - list
   # Without it kube-apiserver masks the credentials of spec.registry

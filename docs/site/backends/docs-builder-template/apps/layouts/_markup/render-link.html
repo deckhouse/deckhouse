@@ -1,0 +1,7 @@
+{{- $keep := eq .Title "keep-link" -}}
+{{- $link := partial "helpers/rewrite-href" (dict "href" .Destination "keep" $keep) -}}
+{{- if $link.strip -}}
+  {{- .Text -}}
+{{- else -}}
+  <a href="{{ $link.href }}"{{ if and .Title (not $keep) }} title="{{ .Title }}"{{ end }}>{{ .Text }}</a>
+{{- end -}}

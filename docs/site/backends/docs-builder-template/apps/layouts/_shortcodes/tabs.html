@@ -1,0 +1,2 @@
+{{- if .Inner -}}{{- /* Child tabs register their panels in this shortcode's store. */ -}}{{- end -}}
+{{- partial "apps/block" (dict "sc" . "html" (partial "apps/tabs" .)) -}}

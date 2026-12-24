@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html lang="{{ .Language.Lang }}">
+  <head>
+    {{- partial "apps/head" . }}
+  </head>
+  <body>
+    <div class="content">
+      <div class="container">
+        {{- block "main" . }}{{ end }}
+      </div>
+    </div>
+  </body>
+</html>

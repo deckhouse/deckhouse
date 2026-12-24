@@ -61,8 +61,10 @@ type Versions interface {
 
 // OnDemand renders module versions on request.
 type OnDemand struct {
-	Store    Store
-	Versions Versions
+	// Applications serves published package versions in cluster mode only.
+	Applications *cache.Store
+	Store        Store
+	Versions     Versions
 	// Site writes the links of the public site: no language in the path.
 	Site bool
 	// Ready, when set, holds /readyz back until the versions the pod serves
@@ -83,6 +85,7 @@ type OnDemand struct {
 // the address of a module without a version.
 func (h *DocsBuilderHandler) EnableOnDemand(o OnDemand) {
 	h.onDemand = o
+	h.registerApplications()
 
 	h.mux.HandleFunc("GET /{lang}/modules/{$}", h.handleModulesList)
 	h.mux.HandleFunc("GET /{lang}/modules/{module}/{$}", h.handleModuleRoot)

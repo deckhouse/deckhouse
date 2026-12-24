@@ -1,0 +1,9 @@
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{{ .Title }} | Deckhouse Platform</title>
+{{- $description := .Description | default (partial "get-description-from-content" (dict "content" .RawContent)) }}
+<meta name="description" content="{{ $description }}">
+{{- /* The Console iframe has SSI disabled and loads its styles directly. */}}
+{{- range slice "font-awesome.min" "fonts" "normalize" "syntax" "tab" "site" "docs" "apps" }}
+<link rel="stylesheet" href="/assets/css/{{ . }}.css">
+{{- end }}

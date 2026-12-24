@@ -147,10 +147,10 @@ var _ = Describe("Module :: documentation :: helm template :: on-demand module v
 			Expect(f.KubernetesResource("RoleBinding", "d8-system", "access-to-documentation-prometheus-metrics").Exists()).To(BeTrue())
 		})
 
-		It("Lets docs-builder read modules and their sources", func() {
+		It("Lets docs-builder read modules, application packages and their sources", func() {
 			role := f.KubernetesGlobalResource("ClusterRole", "d8:documentation:module-sources")
 			Expect(role.Exists()).To(BeTrue())
-			Expect(role.Field("rules").String()).To(MatchJSON(`[{"apiGroups":["deckhouse.io"],"resources":["modules","modulesources","modulepackages","packagerepositories"],"verbs":["get"]},{"apiGroups":["deckhouse.io"],"resources":["modules","modulepulloverrides","modulereleases","modulepackages"],"verbs":["list"]},{"apiGroups":["deckhouse.io"],"resources":["modulesources/sensitive","packagerepositories/sensitive"],"verbs":["get"]},{"apiGroups":["deckhouse.io"],"resources":["registryconfigs","registryconfigs/sensitive"],"resourceNames":["registry"],"verbs":["get"]}]`))
+			Expect(role.Field("rules").String()).To(MatchJSON(`[{"apiGroups":["deckhouse.io"],"resources":["modules","modulesources","modulepackages","packagerepositories"],"verbs":["get"]},{"apiGroups":["deckhouse.io"],"resources":["modules","modulepulloverrides","modulereleases","modulepackages","applicationpackageversions"],"verbs":["list"]},{"apiGroups":["deckhouse.io"],"resources":["modulesources/sensitive","packagerepositories/sensitive"],"verbs":["get"]},{"apiGroups":["deckhouse.io"],"resources":["registryconfigs","registryconfigs/sensitive"],"resourceNames":["registry"],"verbs":["get"]}]`))
 
 			binding := f.KubernetesGlobalResource("ClusterRoleBinding", "d8:documentation:module-sources")
 			Expect(binding.Exists()).To(BeTrue())
@@ -173,6 +173,12 @@ var _ = Describe("Module :: documentation :: helm template :: on-demand module v
 	for _, edition := range []string{"EE", "CSE"} {
 		Context("nginx config of the "+edition+" edition", func() {
 			BeforeEach(func() { render(edition) })
+
+			It("Proxies application pages without processing server-side includes", func() {
+				Expect(f.RenderError).ShouldNot(HaveOccurred())
+				conf := f.KubernetesResource("ConfigMap", "d8-system", "documentation-nginx-config").Field(`data.nginx\.conf`).String()
+				Expect(conf).To(MatchRegexp(`location ~ \^/\(ru\|en\)/apps/ \{\s+limit_except GET \{ deny all; \}\s+ssi off;\s+proxy_pass http://127\.0\.0\.1:8081;`))
+			})
 
 			It("Routes module version pages to the cache volume before the generic module location", func() {
 				Expect(f.RenderError).ShouldNot(HaveOccurred())

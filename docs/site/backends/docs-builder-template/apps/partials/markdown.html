@@ -1,0 +1,6 @@
+{{- $source := partial "tab-content" .inner -}}
+{{- $html := .sc.Page.RenderString (dict "display" "block") $source -}}
+{{- range $key, $block := .sc.Store.Get "blocks" -}}
+  {{- $html = replace $html (printf "<p>%s</p>" $key) $block 1 -}}
+{{- end -}}
+{{- return ($html | safeHTML) -}}

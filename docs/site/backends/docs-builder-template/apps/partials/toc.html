@@ -1,0 +1,33 @@
+{{- /* Hugo's TableOfContents can contain unexpanded shortcodes. Read both
+       the anchor and its label from the final HTML of the heading. */ -}}
+{{- $headings := findRESubmatch `(?s)<h([23])\b[^>]*?\sid="([^"]+)"[^>]*>(.*?)</h[23]>` .Content -}}
+{{- with $headings }}
+<div class="layout-sidebar__sidebar_right">
+  <div class="sidebar__wrapper-inner">
+    <div id="toc-sidebar">
+      <ul class="toc-sidebar">
+        {{- $nested := false }}
+        {{- $hasSection := false }}
+        {{- range $i, $heading := . }}
+          {{- $section := eq (index $heading 1) "2" }}
+          {{- if and $hasSection (not $section) (not $nested) }}
+            <ul class="toc-sidebar">
+            {{- $nested = true }}
+          {{- else if $i }}
+            </li>
+            {{- if and $nested $section }}
+              </ul></li>
+              {{- $nested = false }}
+            {{- end }}
+          {{- end }}
+          {{- if $section }}{{ $hasSection = true }}{{ end }}
+          <li class="toc-sidebar__item">
+            <a class="toc-sidebar__item-link" href="#{{ index $heading 2 | htmlUnescape }}">{{ index $heading 3 | plainify | htmlUnescape }}</a>
+        {{- end }}
+        </li>
+        {{- if $nested }}</ul></li>{{ end }}
+      </ul>
+    </div>
+  </div>
+</div>
+{{- end }}

@@ -1,0 +1,121 @@
+---
+---
+
+@use "sass:math";
+@use "components/common/_variables.scss";
+@use "components/common/_breakpoints.scss";
+
+$app-sidebar-width: 297px;
+$app-sidebar-width-small: 250px;
+
+// The iframe viewport must be wide enough for the fixed-width sidebar to
+// occupy at most the requested percentage. Keep the default rules otherwise.
+body[data-toc-max-percent] .layout-sidebar--app {
+  > .layout-sidebar__sidebar_right {
+    display: none;
+    width: $app-sidebar-width;
+    min-width: $app-sidebar-width;
+
+    @include breakpoints.max-w(xl) {
+      width: $app-sidebar-width-small;
+      min-width: $app-sidebar-width-small;
+    }
+  }
+
+  @include breakpoints.max-w(l) {
+    gap: 3vw;
+
+    > .layout-sidebar__content {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+  }
+}
+
+@for $percent from 1 through 100 {
+  $small: math.div($app-sidebar-width-small * 100, $percent);
+  $large: math.div($app-sidebar-width * 100, $percent);
+  $xl: breakpoints.$xl * 1px;
+
+  @media (min-width: $small) and (max-width: $xl - 1px), (min-width: max($xl, $large)) {
+    body[data-toc-max-percent="#{$percent}"] .layout-sidebar--app > .layout-sidebar__sidebar_right {
+      display: block;
+    }
+  }
+}
+
+// The Console iframe has no site header.
+.layout-sidebar--app {
+  .sidebar__wrapper-inner {
+    top: 0;
+    height: 100vh;
+  }
+
+  #toc-sidebar {
+    scroll-target-group: auto;
+
+    .toc-sidebar__item-link:target-current {
+      font-weight: normal;
+      color: variables.$primary-700;
+      border-left: 2px solid variables.$primary-700;
+    }
+  }
+}
+
+// Keep each panel next to its radio in the DOM. Flex order places the
+// selected panel below all the captions, including when they wrap.
+.docs-apps .app-tabs {
+  flex-flow: row wrap;
+  gap: 16px 8px;
+  margin-block: 1em;
+
+  > input[type="radio"] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+
+  > input:focus-visible + label {
+    outline: 2px solid variables.$primary-700;
+    outline-offset: 2px;
+  }
+
+  > input:checked + label.tabs__item {
+    color: #fff;
+    font-weight: 600;
+    background: #408bff;
+    border-radius: 8px;
+  }
+
+  > .tabs__container--descr {
+    order: 1;
+    flex: 0 0 100%;
+    box-sizing: border-box;
+    min-width: 0;
+  }
+
+  > input:checked + label + .tabs__container--descr {
+    display: block;
+  }
+}
+
+.docs-apps details.details {
+  > summary {
+    cursor: pointer;
+    color: variables.$primary-700;
+    list-style: none;
+  }
+
+  > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  &[open] > summary::before {
+    transform: rotate(0deg);
+  }
+
+  &[open] > .details__content {
+    display: block;
+  }
+}

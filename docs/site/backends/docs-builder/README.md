@@ -21,10 +21,47 @@ Modules come from one of two places:
 
 With S3 (`--ondemand-s3-dir`) rendered versions survive restarts and are shared by the replicas. The replica holding the `docs-builder-ondemand-leader` Lease reads the registry; the others follow what it recorded in S3.
 
+## Application documentation in a cluster
+
+Console can embed `/ru/apps/ai-gateway/v1.0.0` in an iframe. Use `spec.packageName` and `spec.packageVersion` from an `ApplicationPackageVersion`, including the leading `v`. The application does not need to be installed. The trailing slash is optional. Application pages are absent from navigation, search and AI exports.
+
+Include a single Markdown page per language in the package image at `docs/README.md` (English) and `docs/README.ru.md` (Russian). Russian requests fall back to English. Hugo renders the iframe with dedicated layouts in `apps/layouts/` and partials in `apps/partials/`. The application site shares the documentation styles, translation shortcode, code highlighting and selected helpers. Hugo loads application templates only for application builds. The iframe omits module navigation, release channels and search. Optional YAML front matter can set `title` and `description`. The title appears as a heading unless the Markdown already contains an H1. Without a title, the browser tab uses the package name and version. Other front matter fields are ignored. Raw HTML is disabled. Scripts and external assets are disabled. Both the Markdown file and rendered page must fit within 512 KiB each.
+
+The right sidebar links to level 2 and 3 Markdown headings. By default it hides when it occupies more than 35% of the iframe width (below 715 px for a 250 px sidebar). Browsers supporting CSS `:target-current` highlight the current section. There is no left navigation tree.
+
+Reference images relative to the README, for example `![Dashboard](images/dashboard.png)` for `docs/images/dashboard.png`. Each version can include up to 128 images totaling 8 MiB (PNG, JPEG, GIF, WebP and SVG). Files in `docs/internal`, `docs/internals`, `docs/development` and `docs/dev` are excluded. Both languages share the same images.
+
+On a cache miss the builder lists `ApplicationPackageVersion` objects by the `packages.deckhouse.io/package` label and matches the package name and version in the spec. It skips drafts (`packages.deckhouse.io/draft=true`) and versions pending deletion. A missing version, image or page returns HTTP 404. When multiple repositories publish the same version, the URL is ambiguous and returns HTTP 409.
+
+The first request waits for the builder to read `<repository>/<package>:<version>` and render both languages. Concurrent requests for the same version share that render. Each replica reserves 128 MiB of the on-demand disk cache for application pages and images in `.apps/`. Cache hits skip Kubernetes and the registry. Entries expire 15 minutes after rendering or earlier under storage pressure. A version removed or marked as a draft can remain visible until expiry. Failed requests can be retried after one minute.
+
+Set `tocMaxPercent` in the iframe URL to hide the sidebar only when its width exceeds that percentage of the iframe viewport. For example, `/ru/apps/ai-gateway/v1.0.0?tocMaxPercent=60` keeps the 250 px sidebar visible at 417 px and hides it at 416 px. The sidebar retains its standard width (297 px at viewport widths of 1200 px and above, 250 px otherwise). Use an integer from 1 to 100. Missing or invalid values use 35%. All values share the same cached page.
+
+### Tabs and collapsible sections
+
+Use the module shortcode syntax in the application README. Each tab needs a caption. The group name is optional. A details block without a summary uses "Details" in English and "Подробнее" in Russian.
+
+```markdown
+{{< tabs name="installation" >}}
+{{< tab name="Linux" >}}
+Follow the **Linux** instructions.
+{{< details summary="Example output" >}}
+The service is running.
+{{< /details >}}
+{{< /tab >}}
+{{< tab name="Windows" >}}
+Follow the **Windows** instructions.
+{{< /tab >}}
+{{< /tabs >}}
+```
+
+The iframe uses native radio buttons and disclosure controls without JavaScript. The first tab is selected by default. Tab groups are independent, including nested groups. The application does not save the selection in session storage or switch tabs when following an anchor. Place headings targeted by the sidebar outside tabs.
+
 ## API
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
+| `GET`  | `/{lang}/apps/{package}/{version}` | Application documentation for Console (cluster only) |
 | `GET`  | `/{lang}/modules/` | Page of the list of modules (a placeholder until it is built) |
 | `GET`  | `/{lang}/modules/{module}/...` | Pages of a module version, rendered on demand |
 | `GET`  | `/{lang}/modules/{module}/versions/` | Page with the versions of a module |

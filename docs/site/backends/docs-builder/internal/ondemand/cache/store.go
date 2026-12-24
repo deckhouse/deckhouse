@@ -152,6 +152,7 @@ type render struct {
 	failedAt time.Time
 	// done is closed when the render finishes, either way.
 	done chan struct{}
+	err  error // available after done closes
 }
 
 // Store keeps rendered module versions on the cache volume: it renders a
@@ -411,11 +412,48 @@ func (s *Store) Start(module, version string) (ondemand.Status, error) {
 		return ondemand.Status{}, err
 	}
 
-	k := key(module, version)
-
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.startLocked(module, version)
+}
 
+// ReadFile waits for a shared render and reads one published file. Unlike
+// Touch, reads do not extend the lifetime of a package version.
+func (s *Store) ReadFile(ctx context.Context, module, version, filename string) ([]byte, error) {
+	if err := docs.ValidateModuleVersion(module, version); err != nil {
+		return nil, err
+	}
+	if !fs.ValidPath(filename) || filename == "." {
+		return nil, fs.ErrInvalid
+	}
+	k := key(module, version)
+	s.mu.Lock()
+	if v := s.versions[k]; v != nil && s.now().Sub(v.lastAccess) > s.cfg.MaxIdle {
+		s.mu.Unlock()
+		s.evict()
+		s.mu.Lock()
+	}
+	_, err := s.startLocked(module, version)
+	r := s.renders[k]
+	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	if r != nil {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-r.done:
+			if r.err != nil {
+				return nil, r.err
+			}
+		}
+	}
+	return os.ReadFile(filepath.Join(s.cfg.Dir, module, version, filename))
+}
+
+func (s *Store) startLocked(module, version string) (ondemand.Status, error) {
+	k := key(module, version)
 	if r, ok := s.renders[k]; ok && s.retryable(r) {
 		delete(s.renders, k)
 	}
@@ -533,8 +571,11 @@ func (s *Store) Run(ctx context.Context, every time.Duration) {
 
 // run renders a version registered in s.renders as r, records the result in
 // r and closes r.done.
-func (s *Store) run(ctx context.Context, module, version string, r *render, withAI bool, rev string) error {
-	defer close(r.done)
+func (s *Store) run(ctx context.Context, module, version string, r *render, withAI bool, rev string) (err error) {
+	defer func() {
+		r.err = err
+		close(r.done)
+	}()
 
 	k := key(module, version)
 	logger := s.cfg.Logger.With(slog.String("module", module), slog.String("version", version))

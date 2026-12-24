@@ -1,0 +1,2 @@
+{{- $html := partial "alert" (dict "level" (.Get "level") "content" .InnerDeindent) -}}
+{{- partial "apps/block" (dict "sc" . "html" $html) -}}
