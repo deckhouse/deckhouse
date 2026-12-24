@@ -52,6 +52,9 @@ type clusterConfigFromCluster struct {
 
 func readClusterConfigFromCluster(ctx context.Context, kubeCl *client.KubernetesClient) (clusterConfigFromCluster, error) {
 	secret, err := kubeCl.CoreV1().Secrets(global.ConfigsNS).Get(ctx, clusterConfigSecretName, metav1.GetOptions{})
+	if kubeerrors.IsConnectionLoss(err) {
+		return clusterConfigFromCluster{}, fmt.Errorf("%w: get Secret %q: %w", ErrParseConfigTransient, clusterConfigSecretName, err)
+	}
 	if err != nil {
 		return clusterConfigFromCluster{}, err
 	}

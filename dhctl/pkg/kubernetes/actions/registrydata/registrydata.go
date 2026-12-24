@@ -17,11 +17,8 @@ package registrydata
 import (
 	"context"
 	"encoding/base64"
-	"errors"
 	"fmt"
-	"io"
 	"strings"
-	"syscall"
 	"time"
 
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
@@ -143,18 +140,6 @@ const sensitiveDataOmitted = "<omitted>"
 // ErrRegistryDataTransient marks a retryable failure reading registry data from Kubernetes.
 var ErrRegistryDataTransient = fmt.Errorf("registry data: transient error, may succeed on retry")
 
-func isRegistryConfigConnectionError(err error) bool {
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) {
-		return true
-	}
-
-	// kubectl proxy sends upstream transport errors as plain-text HTTP 500 responses.
-	// client-go preserves that text in the status cause, but the original Go error is lost.
-	cause, ok := apierrors.StatusCause(err, metav1.CauseTypeUnexpectedServerResponse)
-	return ok && apierrors.IsInternalError(err) && (cause.Message == "EOF" ||
-		cause.Message == "unexpected EOF" || strings.HasSuffix(cause.Message, "connection reset by peer"))
-}
-
 // registryDataFromConfigResource reads the upstream from the cluster's `RegistryConfig`, which is what
 // the controller-based implementation resolves its configuration into and keeps current.
 //
@@ -195,7 +180,7 @@ func registryDataFromConfigResource(
 		// caller not allowed to read it — an in-cluster one whose role predates this read gets the answer
 		// it got before rather than none.
 		return nil, "", false, nil
-	case isRegistryConfigConnectionError(err):
+	case kubeerrors.IsConnectionLoss(err):
 		return nil, "", false, fmt.Errorf("%w: reading RegistryConfig %q: %w", ErrRegistryDataTransient, registryConfigResourceName, err)
 	case err != nil:
 		return nil, "", false, err

@@ -18,6 +18,7 @@ import (
 	"context"
 	"io"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,11 +28,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	apiv1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	fakecorev1 "k8s.io/client-go/kubernetes/typed/core/v1/fake"
 	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/utils/pointer"
 	"sigs.k8s.io/yaml"
@@ -650,6 +653,48 @@ podSubnetNodeCIDRPrefix: "24"
 			metaConfig := doParseFromClusterNoError(t, tst)
 			assertStaticConfigEmpty(t, metaConfig)
 		}
+
+		t.Run("destroy reads cluster configuration after a proxy error", func(t *testing.T) {
+			for _, tc := range []struct {
+				message string
+				retry   bool
+			}{
+				{"EOF", true},
+				{"read tcp 127.0.0.1:52898->127.0.0.1:6445: read: connection reset by peer", true},
+				{"internal server error", false},
+			} {
+				t.Run(tc.message, func(t *testing.T) {
+					tst := createTestParseConfigFromCluster(t, testParams)
+					readErr := apierrors.NewGenericServerResponse(http.StatusInternalServerError, http.MethodGet,
+						apiv1.Resource("secrets"), clusterConfigSecretName, tc.message, 0, true)
+					reads := 0
+
+					tst.kubeCl.CoreV1().(*fakecorev1.FakeCoreV1).PrependReactor("get", "secrets",
+						func(action k8stesting.Action) (bool, runtime.Object, error) {
+							if action.(k8stesting.GetAction).GetName() == clusterConfigSecretName {
+								reads++
+								if reads == 1 {
+									return true, nil, readErr
+								}
+							}
+
+							return false, nil, nil
+						})
+
+					cfg, err := ParseConfigFromCluster(t.Context(), tst.kubeCl, tst.validatorProvider, globalOptions(), "destroy")
+					if !tc.retry {
+						require.ErrorIs(t, err, readErr)
+						require.Equal(t, 1, reads)
+
+						return
+					}
+
+					require.NoError(t, err)
+					require.Equal(t, StaticClusterType, cfg.ClusterType)
+					require.Equal(t, 2, reads)
+				})
+			}
+		})
 
 		t.Run("no secret", func(t *testing.T) {
 			tst := createTestParseConfigFromCluster(t, testParams)
