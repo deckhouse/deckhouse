@@ -17,6 +17,7 @@ limitations under the License.
 package template_tests
 
 import (
+	"encoding/base64"
 	"fmt"
 	"strings"
 
@@ -134,6 +135,38 @@ kubeScheduler:
 			Expect(secret.Field("data.httpsMode").String()).To(Equal("U2VsZlNpZ25lZA=="))
 
 		})
+	})
+
+	It("preserves published resources when externalURL is set", func() {
+		hec.ValuesSet("global.modules.publicDomainTemplate", "kube-%s.example.org")
+		hec.ValuesSet("global.discovery.gatewayAPIDefaultGateway.name", "shared-gateway")
+		hec.ValuesSet("global.discovery.gatewayAPIDefaultGateway.namespace", "d8-alb")
+		gatewayKinds := WithAPIVersions("gateway.networking.k8s.io/v1/HTTPRoute", "gateway.networking.k8s.io/v1/ListenerSet")
+		routingTemplates := []string{"kubernetes-api/kubernetes-api.yaml", "httproute.yaml", "listenerset.yaml", "kubernetes-api/certificate.yaml", "kubernetes-api/basic-auth-proxy.yaml"}
+		before := map[string]string{}
+		hec.HelmRender(gatewayKinds, WithFilteredRenderOutput(before, routingTemplates))
+		Expect(hec.RenderError).NotTo(HaveOccurred())
+		Expect(before).NotTo(BeEmpty())
+		secret := hec.KubernetesResource("Secret", "kube-system", "d8-publish-api-config")
+		Expect(secret.Field("data.host").String()).To(Equal(base64.StdEncoding.EncodeToString([]byte("kube-api.example.org"))))
+		Expect(secret.Field("data.externalURL").String()).To(Equal(base64.StdEncoding.EncodeToString([]byte("https://kube-api.example.org"))))
+
+		hec.ValuesSet("controlPlaneManager.apiserver.publishAPI.ingress.externalURL", "http://lb.example.org:8080")
+		after := map[string]string{}
+		hec.HelmRender(gatewayKinds, WithFilteredRenderOutput(after, routingTemplates))
+		Expect(hec.RenderError).NotTo(HaveOccurred())
+		Expect(after).To(Equal(before))
+		secret = hec.KubernetesResource("Secret", "kube-system", "d8-publish-api-config")
+		Expect(secret.Field("data.host").String()).To(Equal(base64.StdEncoding.EncodeToString([]byte("kube-api.example.org"))))
+		Expect(secret.Field("data.externalURL").String()).To(Equal(base64.StdEncoding.EncodeToString([]byte("http://lb.example.org:8080"))))
+	})
+
+	It("omits the config export Secret when both Ingress and Gateway API are disabled", func() {
+		hec.ValuesSet("global.modules.ingress.enabled", false)
+		hec.ValuesSet("global.modules.gatewayAPI.enabled", false)
+		hec.HelmRender()
+		Expect(hec.RenderError).NotTo(HaveOccurred())
+		Expect(hec.KubernetesResource("Secret", "kube-system", "d8-publish-api-config").Exists()).To(BeFalse())
 	})
 
 	Context("With SelfSigned mode, ingress disabled and Gateway API enabled", func() {
@@ -483,6 +516,8 @@ tls.key: KEYKEYKEY
 			fmt.Println(hec.KubernetesResource("Ingress", "kube-system", "kubernetes-api"))
 
 			Expect(hec.RenderError).ToNot(HaveOccurred())
+			secret := hec.KubernetesResource("Secret", "kube-system", "d8-publish-api-config")
+			Expect(secret.Field("data.externalURL").String()).To(Equal(base64.StdEncoding.EncodeToString([]byte("http://api.example.com"))))
 			ingress := hec.KubernetesResource("Ingress", "kube-system", "kubernetes-api")
 			Expect(ingress.Field("spec.tls").Exists()).To(BeFalse())
 			Expect(hec.KubernetesResource("Certificate", "kube-system", "kubernetes-tls-selfsigned").Exists()).To(BeFalse())
@@ -501,6 +536,8 @@ tls.key: KEYKEYKEY
 			fmt.Println(hec.KubernetesResource("Ingress", "kube-system", "kubernetes-api"))
 
 			Expect(hec.RenderError).ToNot(HaveOccurred())
+			secret := hec.KubernetesResource("Secret", "kube-system", "d8-publish-api-config")
+			Expect(secret.Field("data.externalURL").String()).To(Equal(base64.StdEncoding.EncodeToString([]byte("https://api.example.com"))))
 			ingress := hec.KubernetesResource("Ingress", "kube-system", "kubernetes-api")
 			Expect(ingress.Field("spec.tls").Exists()).To(BeFalse())
 			Expect(hec.KubernetesResource("Certificate", "kube-system", "kubernetes-tls-selfsigned").Exists()).To(BeFalse())

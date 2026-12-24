@@ -68,6 +68,20 @@ properties:
     type: object
     default: {}
     properties:
+      publishAPI:
+        type: object
+        additionalProperties: false
+        required: [host, externalURL]
+        description: Kubernetes API endpoint exported by control-plane-manager when publishing via Ingress or Gateway API.
+        properties:
+          host:
+            type: string
+            description: Hostname used to route requests to the Kubernetes API inside the cluster.
+            x-examples: ["api.example.org"]
+          externalURL:
+            type: string
+            description: External HTTP or HTTPS URL for Kubernetes API clients, including the port when specified.
+            x-examples: ["https://api.example.org:6443"]
       reservedHostPortRanges:
         type: array
         description: |
