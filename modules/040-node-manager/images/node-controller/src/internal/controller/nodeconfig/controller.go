@@ -396,6 +396,7 @@ func (r *Reconciler) renderNode(ctx context.Context, ng *v1.NodeGroup, node *cor
 			return internalv1alpha1.NodeSpec{}, fmt.Errorf("read the inputs of an Engine node: %w", err)
 		}
 		spec = renderSpec(ng, node, in)
+		spec.OSImage = publishedOSImage(spec, existing)
 	}
 	spec.SystemType = publishedSystemType(spec, existing)
 	return spec, nil

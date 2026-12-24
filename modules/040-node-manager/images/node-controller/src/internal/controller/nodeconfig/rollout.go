@@ -37,7 +37,7 @@ import (
 
 // nodeConfigRolloutInputsChanged reports whether a NodeConfig update touched
 // anything a pass reads: Generation stands in for the spec (status subresource),
-// the rest is what the rollout gate reads or what decides ownership.
+// the rest affects the render, the rollout gate, or ownership.
 func nodeConfigRolloutInputsChanged(before, after client.Object) bool {
 	oldConfig, okOld := before.(*internalv1alpha1.NodeConfig)
 	newConfig, okNew := after.(*internalv1alpha1.NodeConfig)
@@ -67,8 +67,26 @@ func nodeConfigRolloutInputsChanged(before, after client.Object) bool {
 	if !slices.EqualFunc(oldConfig.Status.StaticPods, newConfig.Status.StaticPods, staticPodStatusEqual) {
 		return true
 	}
+	if osImageStatusChanged(oldConfig.Status.OSImage, newConfig.Status.OSImage) {
+		return true
+	}
+
+	_, oldRefused := configRefused(oldConfig, []string{"Rejected"})
+	_, newRefused := configRefused(newConfig, []string{"Rejected"})
+	if oldRefused != newRefused {
+		return true
+	}
+
 	return !conditionEqual(oldConfig.Status.Conditions, newConfig.Status.Conditions, internalv1alpha1.NodeConfigConditionTypeConfigurationApplied) ||
 		!conditionEqual(oldConfig.Status.Conditions, newConfig.Status.Conditions, internalv1alpha1.NodeConfigConditionTypeDisruptionApproved)
+}
+
+func osImageStatusChanged(a, b *internalv1alpha1.OSImageStatus) bool {
+	if a == nil || b == nil {
+		return a != b
+	}
+
+	return a.Digest != b.Digest || a.RootHash != b.RootHash || a.TrialDigest != b.TrialDigest
 }
 
 // staticPodStatusEqual compares the fields a pass reads: the state and manifest
