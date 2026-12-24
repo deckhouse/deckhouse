@@ -25,6 +25,8 @@ import (
 	"go.opentelemetry.io/otel"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
@@ -523,66 +525,56 @@ func (c *migratedModulesCheck) Verify(ctx context.Context, dr *v1alpha1.Deckhous
 	return nil
 }
 
-// verifyV2 requires a ready ModulePackageVersion (loaded and still in the registry) in the
-// deckhouse-modules repository for every enabled migrated module: after the upgrade pkgsync moves
-// the module onto the latest one. A module the cluster does not run is not checked.
+// verifyV2 waits for enabled modules to finish switching to an external repository before upgrading Deckhouse.
 func (c *migratedModulesCheck) verifyV2(ctx context.Context, modules []string) error {
-	moduleList := new(v1beta1.ModuleList)
-	if err := c.k8sclient.List(ctx, moduleList); err != nil {
+	list := new(v1beta1.ModuleList)
+	if err := c.k8sclient.List(ctx, list); err != nil {
 		return fmt.Errorf("list modules: %w", err)
 	}
 
-	enabled := make(map[string]bool, len(moduleList.Items))
-	for i := range moduleList.Items {
-		if status := moduleList.Items[i].Status.Enabled; status != nil && *status {
-			enabled[moduleList.Items[i].Name] = true
+	enabled := make(map[string]*v1beta1.Module, len(list.Items))
+	for i := range list.Items {
+		m := &list.Items[i]
+		if m.Status.Enabled != nil && *m.Status.Enabled {
+			enabled[m.Name] = m
 		}
 	}
 
-	versions := new(v1alpha1.ModulePackageVersionList)
-	err := c.k8sclient.List(ctx, versions, client.MatchingLabels{
-		v1alpha1.PackageLabelRepository: app.PackageRepositoryDeckhouseModules,
-	})
-	if err != nil {
-		return fmt.Errorf("list module package versions: %w", err)
-	}
-
-	for _, module := range modules {
-		if !enabled[module] {
+	for _, name := range modules {
+		m := enabled[name]
+		if m == nil {
 			continue
 		}
-
-		found, ready := false, false
-
-		for i := range versions.Items {
-			if versions.Items[i].Spec.PackageName != module {
-				continue
-			}
-
-			found = true
-			if !versions.Items[i].IsDraft() && !versions.Items[i].IsMissingFromRegistry() {
-				ready = true
-				break
-			}
+		if m.IsEmbedded() || m.Spec.PackageRepositoryName == "" {
+			c.setMigratedModuleNotFoundAlert(name)
+			return fmt.Errorf("switch module %q to an external repository before upgrading Deckhouse", name)
 		}
-
-		if ready {
-			continue
+		if err := checkExternalModule(m); err != nil {
+			c.setMigratedModuleNotDownloadedAlert(name)
+			return err
 		}
-
-		if !found {
-			c.setMigratedModuleNotFoundAlert(module)
-
-			return fmt.Errorf(`migrated module '%s' has no version in the '%s' repository: publish it there before upgrading`,
-				module, app.PackageRepositoryDeckhouseModules)
-		}
-
-		c.setMigratedModuleNotDownloadedAlert(module)
-
-		return fmt.Errorf(`migrated module '%s' has no ready version in the '%s' repository yet: wait for its versions to be loaded before upgrading`,
-			module, app.PackageRepositoryDeckhouseModules)
 	}
+	return nil
+}
 
+// checkExternalModule checks activation and readiness because the previous revision can still report Ready.
+func checkExternalModule(m *v1beta1.Module) error {
+	target := m.TargetVersion()
+	current := m.InstalledVersion()
+	activated := current != "" && current == target
+	if m.IsDevMode() {
+		// Dev tags resolve to digests. Any active dev image proves the module has left the Deckhouse image.
+		activated = v1beta1.IsDevModuleVersion(current)
+	}
+	if !activated {
+		return fmt.Errorf("module %q is waiting for external version %q to activate", m.Name, target)
+	}
+	if update := apimeta.FindStatusCondition(m.Status.Conditions, "UpdateInstalled"); update != nil && update.Status != metav1.ConditionTrue {
+		return fmt.Errorf("external version %q of module %q is not yet installed", target, m.Name)
+	}
+	if !apimeta.IsStatusConditionTrue(m.Status.Conditions, "Ready") {
+		return fmt.Errorf("module %q is not ready on external version %q", m.Name, target)
+	}
 	return nil
 }
 
@@ -621,8 +613,7 @@ func (c *migratedModulesCheck) isModuleAvailableInSource(moduleName string, sour
 	return false
 }
 
-// setMigratedModuleNotFoundAlert generates a Prometheus alert for a migrated module
-// that no ModuleSource offers at all (terminal case).
+// setMigratedModuleNotFoundAlert reports a missing source in V1 or a missing external selection in V2.
 func (c *migratedModulesCheck) setMigratedModuleNotFoundAlert(moduleName string) {
 	// Set the metric value to 1 to trigger alert
 	c.metricStorage.Grouped().GaugeSet(
@@ -634,9 +625,7 @@ func (c *migratedModulesCheck) setMigratedModuleNotFoundAlert(moduleName string)
 		})
 }
 
-// setMigratedModuleNotDownloadedAlert generates a Prometheus alert for a migrated
-// module that is available in a ModuleSource but has not been pre-downloaded yet
-// (transient case).
+// setMigratedModuleNotDownloadedAlert reports a pending download in V1 or an incomplete migration in V2.
 func (c *migratedModulesCheck) setMigratedModuleNotDownloadedAlert(moduleName string) {
 	// Set the metric value to 1 to trigger alert
 	c.metricStorage.Grouped().GaugeSet(

@@ -237,10 +237,6 @@ func TestMigrateEmbeddedSelector(t *testing.T) {
 		Spec:       v1beta1.ModuleSpec{PackageRepositoryName: repositoryNameEmbedded, PackageVersion: v1beta1.EmbeddedModuleVersion},
 		Status:     v1beta1.ModuleStatus{Enabled: &enabled, CurrentVersion: &v1beta1.ModuleStatusVersion{Version: "v1.79.0"}},
 	}
-	release := &v1alpha1.DeckhouseRelease{
-		ObjectMeta: metav1.ObjectMeta{Name: "v1.80.0"},
-		Spec:       v1alpha1.DeckhouseReleaseSpec{Version: "v1.80.0", Requirements: map[string]string{"migratedModules": "echo"}},
-	}
 	version := &v1alpha1.ModulePackageVersion{
 		ObjectMeta: metav1.ObjectMeta{Name: "deckhouse-modules-echo-v1.2.3", Labels: map[string]string{
 			v1alpha1.PackageLabelRepository: repositoryNameDeckhouseModules,
@@ -248,7 +244,11 @@ func TestMigrateEmbeddedSelector(t *testing.T) {
 		}},
 		Spec: v1alpha1.ModulePackageVersionSpec{PackageName: "echo", PackageRepositoryName: repositoryNameDeckhouseModules, PackageVersion: "v1.2.3"},
 	}
-	s, cl := newTestSyncer(t, "v1.80.0", t.TempDir(), module, release, version)
+	draft := version.DeepCopy()
+	draft.Name = "deckhouse-modules-echo-v2.0.0"
+	draft.Spec.PackageVersion = "v2.0.0"
+	draft.Labels[v1alpha1.PackageLabelDraft] = "true"
+	s, cl := newTestSyncer(t, "dev", t.TempDir(), module, version, draft)
 	require.NoError(t, s.sync(ctx))
 	migrated := getModule(t, cl, "echo")
 	assert.Equal(t, repositoryNameDeckhouseModules, migrated.Spec.PackageRepositoryName)
@@ -258,6 +258,61 @@ func TestMigrateEmbeddedSelector(t *testing.T) {
 	setDeckhouseVersion(t, "v1.81.0")
 	require.NoError(t, s.sync(ctx))
 	assert.Equal(t, migrated.Spec, getModule(t, cl, "echo").Spec)
+}
+
+// TestMissingEmbeddedModule distinguishes an unavailable version from a failed catalog read.
+func TestMissingEmbeddedModule(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		enabled   bool
+		missing   bool
+		readError bool
+	}{
+		{name: "disabled with a published version"},
+		{name: "enabled with no available version", enabled: true, missing: true},
+		{name: "catalog unavailable", enabled: true, readError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &v1beta1.Module{
+				ObjectMeta: metav1.ObjectMeta{Name: "echo", Finalizers: []string{v1beta1.ModuleFinalizerStatisticRegistered}},
+				Spec:       v1beta1.ModuleSpec{PackageRepositoryName: repositoryNameEmbedded, PackageVersion: v1beta1.EmbeddedModuleVersion},
+				Status:     v1beta1.ModuleStatus{Enabled: &tc.enabled},
+			}
+			version := &v1alpha1.ModulePackageVersion{
+				ObjectMeta: metav1.ObjectMeta{Name: "deckhouse-modules-echo-v1.2.3", Labels: map[string]string{
+					v1alpha1.PackageLabelRepository: repositoryNameDeckhouseModules,
+					v1alpha1.PackageLabelPackage:    "echo",
+				}},
+				Spec: v1alpha1.ModulePackageVersionSpec{PackageName: "echo", PackageVersion: "v1.2.3"},
+			}
+			if tc.missing {
+				version.Labels[v1alpha1.PackageLabelExistInRegistry] = "false"
+			}
+			s, cl := newTestSyncer(t, "v1.81.0", t.TempDir(), m, version)
+			failure := errors.New("catalog unavailable")
+			if tc.readError {
+				s.reader = interceptor.NewClient(cl.(client.WithWatch), interceptor.Funcs{
+					List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+						if _, ok := list.(*v1alpha1.ModulePackageVersionList); ok {
+							return failure
+						}
+						return c.List(ctx, list, opts...)
+					},
+				})
+			}
+			err := s.dropStaleEmbeddedModules(t.Context(), nil)
+			got := getModule(t, cl, "echo")
+			if tc.readError {
+				require.ErrorIs(t, err, failure)
+				require.True(t, got.DeletionTimestamp.IsZero())
+				require.Empty(t, got.Annotations)
+				return
+			}
+			require.NoError(t, err)
+			require.False(t, got.DeletionTimestamp.IsZero())
+			require.Equal(t, "true", got.Annotations[v1alpha1.PackageAnnotationForceRemove])
+		})
+	}
 }
 
 func TestSyncModulesFromModuleConfig(t *testing.T) {

@@ -29,8 +29,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/app"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/metrics"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1beta1"
 	"github.com/deckhouse/deckhouse/pkg/log"
 	metricstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
 )
@@ -167,16 +169,16 @@ func TestMigratedModulesCheck_DistinctErrors(t *testing.T) {
 			// Exactly one of the two migrated-module metrics must fire, matching the
 			// error branch: the terminal "not found" metric must not be a false-positive
 			// for the transient "not downloaded yet" case and vice versa.
-			assertGaugeSet(t, metricStorage, metrics.MigratedModuleNotFoundMetricName,
+			assertGaugeSet(t, metricStorage, moduleName, metrics.MigratedModuleNotFoundMetricName,
 				tt.wantMetric == metrics.MigratedModuleNotFoundMetricName)
-			assertGaugeSet(t, metricStorage, metrics.MigratedModuleNotDownloadedMetricName,
+			assertGaugeSet(t, metricStorage, moduleName, metrics.MigratedModuleNotDownloadedMetricName,
 				tt.wantMetric == metrics.MigratedModuleNotDownloadedMetricName)
 		})
 	}
 }
 
 // assertGaugeSet asserts whether a grouped gauge metric is set to 1 for moduleName.
-func assertGaugeSet(t *testing.T, storage *metricstorage.MetricStorage, metricName string, want bool) {
+func assertGaugeSet(t *testing.T, storage *metricstorage.MetricStorage, moduleName, metricName string, want bool) {
 	t.Helper()
 
 	families, err := storage.Gather()
@@ -188,8 +190,10 @@ func assertGaugeSet(t *testing.T, storage *metricstorage.MetricStorage, metricNa
 			continue
 		}
 		for _, metric := range family.GetMetric() {
-			if metric.GetGauge().GetValue() == 1 {
-				set = true
+			for _, label := range metric.GetLabel() {
+				if label.GetName() == metrics.LabelModule && label.GetValue() == moduleName && metric.GetGauge().GetValue() == 1 {
+					set = true
+				}
 			}
 		}
 	}
@@ -290,6 +294,91 @@ func TestModuleV2Check(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
+		})
+	}
+}
+
+// TestMigratedModulesV2 checks the running module independently of catalog availability.
+func TestMigratedModulesV2(t *testing.T) {
+	t.Setenv(app.EnvEnableModuleV2, "true")
+	const target = "v0.1.0"
+	for _, tc := range []struct {
+		name                    string
+		embedded, disabled, dev bool
+		current, automatic      string
+		ready, updated          metav1.ConditionStatus
+		wantError               string
+	}{
+		{name: "still embedded", embedded: true, current: "v1.81.0", ready: metav1.ConditionTrue, wantError: "external repository"},
+		{name: "disabled embedded", embedded: true, disabled: true},
+		{name: "waiting for activation", current: "v1.81.0", ready: metav1.ConditionTrue, wantError: "v0.1.0"},
+		{name: "update in progress", current: target, ready: metav1.ConditionTrue, updated: metav1.ConditionFalse, wantError: "not yet installed"},
+		{name: "not ready", current: target, ready: metav1.ConditionFalse, wantError: "not ready"},
+		{name: "missing readiness", current: target, wantError: "not ready"},
+		{name: "dev tag still on embedded version", dev: true, current: "v1.81.0", ready: metav1.ConditionTrue, wantError: "pr-42"},
+		{name: "invalid dev digest", dev: true, current: "dev-short", ready: metav1.ConditionTrue, wantError: "pr-42"},
+		{name: "dev tag resolved", dev: true, current: "dev-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", ready: metav1.ConditionTrue},
+		{name: "custom repository", current: target, ready: metav1.ConditionTrue},
+		{name: "automatic version", automatic: "v0.2.0", current: "v0.2.0", ready: metav1.ConditionTrue, updated: metav1.ConditionTrue},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scheme := runtime.NewScheme()
+			require.NoError(t, v1alpha1.AddToScheme(scheme))
+			require.NoError(t, v1beta1.AddToScheme(scheme))
+			enabled := !tc.disabled
+			m := &v1beta1.Module{ObjectMeta: metav1.ObjectMeta{Name: "echo"}}
+			m.Spec.PackageRepositoryName, m.Spec.PackageVersion = "custom", target
+			if tc.embedded {
+				m.Spec.PackageRepositoryName, m.Spec.PackageVersion = "embedded", v1beta1.EmbeddedModuleVersion
+			}
+			if tc.dev {
+				m.Spec.PackageVersion = "pr-42"
+				m.Annotations = map[string]string{v1alpha1.PackageAnnotationDevMode: "true"}
+			}
+			m.Status.Enabled = &enabled
+			m.Status.CurrentVersion = &v1beta1.ModuleStatusVersion{Version: tc.current}
+			if tc.automatic != "" {
+				m.Status.Update = &v1beta1.ModuleStatusUpdate{AutomaticVersion: tc.automatic}
+			}
+			if tc.ready != "" {
+				m.Status.Conditions = append(m.Status.Conditions, metav1.Condition{Type: "Ready", Status: tc.ready})
+			}
+			if tc.updated != "" {
+				m.Status.Conditions = append(m.Status.Conditions, metav1.Condition{Type: "UpdateInstalled", Status: tc.updated})
+			}
+			builder := fake.NewClientBuilder().WithScheme(scheme).WithObjects(m)
+			if tc.embedded {
+				builder.WithObjects(&v1alpha1.ModulePackageVersion{
+					ObjectMeta: metav1.ObjectMeta{Name: "deckhouse-modules-echo-v0.1.0", Labels: map[string]string{
+						v1alpha1.PackageLabelRepository: app.PackageRepositoryDeckhouseModules,
+					}},
+					Spec: v1alpha1.ModulePackageVersionSpec{PackageName: m.Name, PackageVersion: target},
+				})
+			}
+			cl := builder.Build()
+			storage := metricstorage.NewMetricStorage(metricstorage.WithNewRegistry())
+			require.NoError(t, metrics.RegisterDeckhouseControllerMetrics(storage))
+			check := newMigratedModulesCheck(cl, storage, log.NewNop())
+			dr := &v1alpha1.DeckhouseRelease{Spec: v1alpha1.DeckhouseReleaseSpec{Requirements: map[string]string{"migratedModules": "absent,echo"}}}
+			err := check.Verify(t.Context(), dr)
+			if tc.wantError == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tc.wantError)
+			}
+			assertGaugeSet(t, storage, m.Name, metrics.MigratedModuleNotFoundMetricName, tc.embedded && enabled)
+			assertGaugeSet(t, storage, m.Name, metrics.MigratedModuleNotDownloadedMetricName, !tc.embedded && tc.wantError != "")
+
+			if tc.wantError != "" {
+				m.Spec.PackageRepositoryName, m.Spec.PackageVersion = "custom", target
+				m.Annotations = nil
+				m.Status.CurrentVersion.Version = target
+				m.Status.Conditions = []metav1.Condition{{Type: "Ready", Status: metav1.ConditionTrue}}
+				require.NoError(t, cl.Update(t.Context(), m))
+				require.NoError(t, check.Verify(t.Context(), dr))
+				assertGaugeSet(t, storage, m.Name, metrics.MigratedModuleNotFoundMetricName, false)
+				assertGaugeSet(t, storage, m.Name, metrics.MigratedModuleNotDownloadedMetricName, false)
+			}
 		})
 	}
 }

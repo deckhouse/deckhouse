@@ -295,19 +295,16 @@ func registerModuleManagerMetrics(metricStorage metricsstorage.Storage) error {
 	_, err = metricStorage.RegisterGauge(
 		MigratedModuleNotFoundMetricName,
 		moduleLabels,
-		options.WithHelp("Gauge indicating migrated modules that were not found during startup (1.0 = not found)"),
+		options.WithHelp("Module migration blocked by a missing source (V1) or missing external repository selection (V2)."),
 	)
 	if err != nil {
 		return fmt.Errorf("failed to register %s: %w", MigratedModuleNotFoundMetricName, err)
 	}
 
-	// Register migrated module not-downloaded metric. Unlike the not-found metric,
-	// this tracks the transient case where the module is offered by a ModuleSource
-	// but has not been pre-staged on the filesystem yet.
 	_, err = metricStorage.RegisterGauge(
 		MigratedModuleNotDownloadedMetricName,
 		moduleLabels,
-		options.WithHelp("Gauge indicating migrated modules that are available in a ModuleSource but not downloaded yet (1.0 = not downloaded)"),
+		options.WithHelp("Module migration waiting for download (V1) or external module activation and readiness (V2)."),
 	)
 	if err != nil {
 		return fmt.Errorf("failed to register %s: %w", MigratedModuleNotDownloadedMetricName, err)

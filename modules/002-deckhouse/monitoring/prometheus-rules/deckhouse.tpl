@@ -912,35 +912,12 @@
       plk_grouped_by__d8_deckhouse_malfunctioning: "D8DeckhouseMalfunctioning,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
       plk_labels_as_annotations: "module"
       {{- if $moduleV2 }}
-      summary: Migrated module {{`{{ $labels.module }}`}} has no version in the `deckhouse-modules` package repository.
+      summary: Select an external repository for module {{`{{ $labels.module }}`}}.
       description: |
-        Module `{{`{{ $labels.module }}`}}` specified in DeckhouseRelease was moved to an external source, and the `deckhouse-modules` PackageRepository has no version of it. DeckhouseRelease will be locked until a version of the module appears in this repository.
+        The next Deckhouse release requires an external version of `{{`{{ $labels.module }}`}}`. The enabled module still has no external repository selected.
 
-        This may indicate:
-
-        - The `deckhouse-modules` PackageRepository is misconfigured.
-        - The module has not been published to the registry yet.
-        - A network issue is preventing access to the registry.
-
-        To investigate the issue, do the following:
-
-        - Check the `deckhouse-modules` PackageRepository and its conditions:
-
-          ```bash
-          d8 k get packagerepository deckhouse-modules -o yaml
-          ```
-
-        - List the versions of the module found in the repository:
-
-          ```bash
-          d8 k get modulepackageversions -l packages.deckhouse.io/repository=deckhouse-modules,packages.deckhouse.io/package={{`{{ $labels.module }}`}}
-          ```
-
-        - Check the `deckhouse` logs for more details:
-
-          ```bash
-          d8 k -n d8-system logs -f -l app=deckhouse
-          ```
+        List available versions with `d8 k get modulepackageversions -l packages.deckhouse.io/package={{`{{ $labels.module }}`}}`.
+        Set `spec.packageRepositoryName` and `spec.packageVersion` together on the Module and wait for it to become ready.
       {{- end }}
       {{- if not $moduleV2 }}
       summary: Migrated module {{`{{ $labels.module }}`}} was not found in any ModuleSource registry.
@@ -994,34 +971,11 @@
       plk_grouped_by__d8_deckhouse_malfunctioning: "D8DeckhouseMalfunctioning,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
       plk_labels_as_annotations: "module"
       {{- if $moduleV2 }}
-      summary: Migrated module {{`{{ $labels.module }}`}} has no ready version in the `deckhouse-modules` package repository yet.
+      summary: Module {{`{{ $labels.module }}`}} has not finished switching to its external version.
       description: |
-        Module `{{`{{ $labels.module }}`}}` specified in DeckhouseRelease was moved to an external source, and the `deckhouse-modules` PackageRepository has versions of it, but none of them is ready: their metadata is not loaded yet, or they are missing from the registry. DeckhouseRelease will be locked until a version of the module is ready.
+        Deckhouse is waiting for the selected external version of `{{`{{ $labels.module }}`}}` to be installed and ready.
 
-        This alert is usually temporary while Deckhouse loads the versions of the module from the registry. If the alert persists, this may indicate:
-
-        - The `deckhouse-modules` PackageRepository is misconfigured, preventing the versions from being loaded.
-        - A network issue is preventing access to the registry.
-
-        To investigate the issue, do the following:
-
-        - List the versions of the module and check whether their metadata is loaded (the `MetadataLoaded` column):
-
-          ```bash
-          d8 k get modulepackageversions -l packages.deckhouse.io/repository=deckhouse-modules,packages.deckhouse.io/package={{`{{ $labels.module }}`}}
-          ```
-
-        - Check the `deckhouse-modules` PackageRepository and its conditions:
-
-          ```bash
-          d8 k get packagerepository deckhouse-modules -o yaml
-          ```
-
-        - Check the `deckhouse` logs for more details:
-
-          ```bash
-          d8 k -n d8-system logs -f -l app=deckhouse
-          ```
+        Inspect `d8 k get module {{`{{ $labels.module }}`}} -o yaml`. Check `status.currentVersion.version`, the update plan and the `UpdateInstalled` and `Ready` conditions.
       {{- end }}
       {{- if not $moduleV2 }}
       summary: Migrated module {{`{{ $labels.module }}`}} has not been downloaded yet.

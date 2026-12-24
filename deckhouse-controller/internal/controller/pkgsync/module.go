@@ -191,18 +191,11 @@ func (s *syncer) createEmbeddedModules(ctx context.Context, shipped []string) er
 	return nil
 }
 
-// dropStaleEmbeddedModules handles every embedded Module the image no longer ships. One the release of
-// the image migrates and the cluster runs moves onto the deckhouse-modules repository; any other, a
-// disabled migrated one included, is force-removed. One already being deleted is left to its remove.
+// dropStaleEmbeddedModules migrates enabled modules with a ready external version and removes the rest.
 func (s *syncer) dropStaleEmbeddedModules(ctx context.Context, shipped []string) error {
 	modules := new(v1beta1.ModuleList)
 	if err := s.reader.List(ctx, modules); err != nil {
 		return fmt.Errorf("list modules: %w", err)
-	}
-
-	migrated, err := s.getMigratedModules(ctx)
-	if err != nil {
-		return fmt.Errorf("get migrated modules: %w", err)
 	}
 
 	for i := range modules.Items {
@@ -211,12 +204,17 @@ func (s *syncer) dropStaleEmbeddedModules(ctx context.Context, shipped []string)
 			continue
 		}
 
-		if migrated[module.Name] && isModuleEnabled(module) && module.DeletionTimestamp.IsZero() {
-			if err := s.migrateModule(ctx, module); err != nil {
-				return fmt.Errorf("migrate module %s: %w", module.Name, err)
+		if isModuleEnabled(module) && module.DeletionTimestamp.IsZero() {
+			version, err := s.getLatestModuleVersion(ctx, module.Name)
+			if err != nil {
+				return fmt.Errorf("get latest version of module %s: %w", module.Name, err)
 			}
-
-			continue
+			if version != "" {
+				if err := s.migrateModule(ctx, module, version); err != nil {
+					return fmt.Errorf("migrate module %s: %w", module.Name, err)
+				}
+				continue
+			}
 		}
 
 		if err := s.forceRemoveModule(ctx, module); err != nil {
@@ -250,49 +248,8 @@ func (s *syncer) forceRemoveModule(ctx context.Context, module *v1beta1.Module) 
 	return nil
 }
 
-// getMigratedModules reads the modules the release of the running image moves out of it, from its
-// migratedModules requirement; none without such a release, as for a dev build. The releases are
-// read from the cache, synced before the sync runs.
-func (s *syncer) getMigratedModules(ctx context.Context) (map[string]bool, error) {
-	migrated := make(map[string]bool)
-
-	current, err := semver.NewVersion(app.Version)
-	if err != nil {
-		return migrated, nil
-	}
-
-	releases := new(v1alpha1.DeckhouseReleaseList)
-	if err := s.writer.List(ctx, releases); err != nil {
-		return nil, fmt.Errorf("list deckhouse releases: %w", err)
-	}
-
-	for i := range releases.Items {
-		release := &releases.Items[i]
-		if version := release.GetVersion(); version == nil || !version.Equal(current) {
-			continue
-		}
-
-		for _, module := range release.GetMigratedModules() {
-			migrated[module] = true
-		}
-
-		break
-	}
-
-	return migrated, nil
-}
-
-// migrateModule moves a module the image no longer ships onto the deckhouse-modules repository at
-// its latest ready version; syncModuleConfigs gives it its channel. An installed module keeps
-// running: its current version becomes that version too, so Boot restores it from the repository.
-// The status goes first, so a start that fails in between finds the module still embedded and
-// migrates it again.
-func (s *syncer) migrateModule(ctx context.Context, module *v1beta1.Module) error {
-	version, err := s.getLatestModuleVersion(ctx, module.Name)
-	if err != nil {
-		return fmt.Errorf("get latest version: %w", err)
-	}
-
+// migrateModule saves the restore version first so an interrupted migration still looks embedded.
+func (s *syncer) migrateModule(ctx context.Context, module *v1beta1.Module, version string) error {
 	if module.InstalledVersion() != "" {
 		patch := client.MergeFrom(module.DeepCopy())
 		module.Status.CurrentVersion = &v1beta1.ModuleStatusVersion{Version: version}
@@ -317,9 +274,7 @@ func (s *syncer) migrateModule(ctx context.Context, module *v1beta1.Module) erro
 	return nil
 }
 
-// getLatestModuleVersion returns the highest version of the module's ready package versions (loaded
-// and still in the registry) in the deckhouse-modules repository; none is an error, the release
-// requirement guarantees one for an enabled module.
+// getLatestModuleVersion returns the highest ready version in deckhouse-modules or an empty string if none exists.
 func (s *syncer) getLatestModuleVersion(ctx context.Context, moduleName string) (string, error) {
 	versions := new(v1alpha1.ModulePackageVersionList)
 	err := s.reader.List(ctx, versions, client.MatchingLabels{
@@ -349,10 +304,6 @@ func (s *syncer) getLatestModuleVersion(ctx context.Context, moduleName string) 
 		if latestVer == nil || parsed.GreaterThan(latestVer) {
 			latest, latestVer = mpv.Spec.PackageVersion, parsed
 		}
-	}
-
-	if latest == "" {
-		return "", fmt.Errorf("no ready version in the '%s' repository", repositoryNameDeckhouseModules)
 	}
 
 	return latest, nil

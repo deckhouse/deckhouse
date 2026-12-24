@@ -17,6 +17,9 @@ limitations under the License.
 package v1beta1
 
 import (
+	"encoding/hex"
+	"strings"
+
 	"github.com/Masterminds/semver/v3"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -25,6 +28,20 @@ import (
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
 )
+
+// DevModuleVersionPrefix identifies module versions pinned to an image digest.
+const DevModuleVersionPrefix = "dev-"
+
+// IsDevModuleVersion reports whether a module version contains a pinned SHA-256 digest.
+func IsDevModuleVersion(version string) bool {
+	sum, ok := strings.CutPrefix(version, DevModuleVersionPrefix)
+	if !ok || len(sum) != 64 {
+		return false
+	}
+
+	_, err := hex.DecodeString(sum)
+	return err == nil
+}
 
 // EmbeddedModuleVersion selects the module shipped in the running Deckhouse image.
 const EmbeddedModuleVersion = "embedded"

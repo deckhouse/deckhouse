@@ -15,34 +15,22 @@
 package registry
 
 import (
-	"encoding/hex"
 	"strings"
+
+	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1beta1"
 )
 
-const (
-	// devVersionPrefix marks a version pinned from a dev tag.
-	devVersionPrefix = "dev-"
-	// sha256Prefix is the algorithm prefix of a sha256 digest.
-	sha256Prefix = "sha256:"
-	// sha256HexLen is the hex length of a sha256 digest.
-	sha256HexLen = 64
-)
+// sha256Prefix is the algorithm prefix of a sha256 digest.
+const sha256Prefix = "sha256:"
 
 // DevVersion is the immutable version of a dev image with digest "sha256:<hex>": dev-<hex>.
 func DevVersion(digest string) string {
-	return devVersionPrefix + strings.TrimPrefix(digest, sha256Prefix)
+	return v1beta1.DevModuleVersionPrefix + strings.TrimPrefix(digest, sha256Prefix)
 }
 
 // IsDevVersion reports whether version was made by DevVersion.
 func IsDevVersion(version string) bool {
-	sum, ok := strings.CutPrefix(version, devVersionPrefix)
-	if !ok || len(sum) != sha256HexLen {
-		return false
-	}
-
-	_, err := hex.DecodeString(sum)
-
-	return err == nil
+	return v1beta1.IsDevModuleVersion(version)
 }
 
 // PullTag is the tag to pull version by: a dev version pulls its digest (the client joins
@@ -52,5 +40,5 @@ func PullTag(version string) string {
 		return version
 	}
 
-	return "dev@" + sha256Prefix + strings.TrimPrefix(version, devVersionPrefix)
+	return "dev@" + sha256Prefix + strings.TrimPrefix(version, v1beta1.DevModuleVersionPrefix)
 }
