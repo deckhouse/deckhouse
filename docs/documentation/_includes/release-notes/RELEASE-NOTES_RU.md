@@ -1,3 +1,369 @@
+## Версия 1.79
+
+### Основные изменения
+
+- [Доступ к приложениям по правам Kubernetes](#release-1-79-authn) — в DexAuthenticator можно настроить доступ к приложению без отдельного списка пользователей.
+- [Управление доступом проектов к ресурсам кластера](#release-1-79-grants) — политики доступа теперь поддерживают IngressClass, RuntimeClass, PriorityClass и ресурсы сторонних операторов.
+- [Контроль состава образов](#release-1-79-sbom) — можно запретить развёртывание образов с определёнными пакетами, даже если для них ещё нет известных уязвимостей.
+- [Локальные зеркала образов для групп узлов](#release-1-79-mirrors) — с помощью RegistryMirror можно загружать образы по дайджесту из ближайшего хранилища. Если зеркало недоступно или в нём нет нужного образа, загрузка продолжится из внутрикластерного кеша или исходного хранилища.
+- [Установка нескольких статических master-узлов](#release-1-79-bootstrap) — за один запуск `dhctl bootstrap` можно развернуть отказоустойчивый кластер на узлах с ОС общего назначения без CAPS и ручного запуска `bootstrap.sh` на дополнительных узлах.
+- [Предварительная проверка RegistryUpstream](#release-1-79-upstream) — API-сервер отклоняет некорректные адреса, а контроллер проверяет доступность хранилища образов и учётные данные до применения конфигурации на узлах.
+- [Расширение возможностей использования VMware Cloud Director](#release-1-79-vcd) — добавлена поддержка дополнительных сетей для узлов, балансировки UDP-трафика, сохранения исходного IP-адреса клиента и увеличения постоянных томов без остановки рабочих нагрузок.
+- [Управление GPU](#release-1-79-gpu) полностью перенесено в отдельный модуль `gpu`. Пользователям встроенной поддержки GPU необходимо [включить модуль до обновления](#release-1-79-gpu-upgrade).
+- [Снижение потребления ресурсов Kubernetes](#release-1-79-k8s-storage) — кастомные ресурсы занимают меньше места в etcd. В коммерческих редакциях Deckhouse Platform по умолчанию включено сжатие при записи в etcd, а kube-apiserver теперь экономнее использует память.
+
+### Обновление до 1.79
+
+#### Подготовка к обновлению {#release-1-79-before-upgrade}
+
+##### Внешние модули
+
+- Модули `vertical-pod-autoscaler`, `descheduler` и `local-path-provisioner` [вынесены из ядра платформы](#release-1-79-external-modules). Если вы используете эти модули, проверьте их доступность в [источнике модулей (ModuleSource)](https://deckhouse.ru/products/kubernetes-platform/documentation/v1.79/reference/api/cr.html#modulesource). Если вы используете закрытое окружение, заранее опубликуйте используемые модули в своём источнике. Обновление кластера будет отложено, пока Deckhouse Platform не обнаружит и не скачает каждый из включённых модулей.
+
+##### Облачные провайдеры
+
+- Если вы используете модуль `cloud-provider-vcd`, сначала установите версию 1.78.7 или более поздний патч-релиз ветки 1.78. Затем удалите неиспользуемый [параметр `spec.mainNetwork`](https://deckhouse.ru/modules/cloud-provider-vcd/v1.78/cr.html#vcdinstanceclass-v1-spec-mainnetwork) из всех ресурсов VCDInstanceClass в кластере и из их YAML-манифестов. В Deckhouse Platform 1.79 этот параметр удалён. Пока он указан хотя бы в одном VCDInstanceClass, обновление будет заблокировано, даже если ни одна группа узлов не использует этот ресурс. Удаление параметра не меняет сетевые настройки виртуальных машин.
+
+- Если вы используете модуль `cloud-provider-vsphere`, проверьте списки IP-адресов ([`mainNetworkIPAddresses`](https://deckhouse.ru/modules/cloud-provider-vsphere/v1.79/cluster_configuration.html#vsphereclusterconfiguration-nodegroups-instanceclass-mainnetworkipaddresses)) в ресурсе VsphereClusterConfiguration. В каждом непустом списке должно хватать статических IP-адресов для всех узлов соответствующей группы. При нехватке адресов команды `dhctl converge` и `dhctl destroy` теперь завершаются ошибкой. При пустом списке узлы по-прежнему получают адреса по DHCP.
+
+##### Вход в кластер и приложения
+
+- Если вы используете kubeconfig, созданный прежним генератором, скачайте новый файл в веб-интерфейсе Deckhouse (иконка терминала в правом верхнем углу → «Доступ к Kubernetes») и проверьте вход. После обновления старые OAuth-клиенты не смогут авторизоваться и обновлять токены. Если подключение называется `generator` или `generator-<NUMBER>`, переименуйте его перед скачиванием файла или скачайте файл после обновления.
+
+- Предупредите пользователей приложений с DexAuthenticator о необходимости [повторного входа](#release-1-79-signing-in).
+
+- Проверьте адреса выхода в DexAuthenticator. [В параметре `signOutURL`](https://deckhouse.ru/modules/user-authn/v1.79/cr.html#dexauthenticator-v1-spec-signouturl) укажите путь, начинающийся с символа `/` и не содержащий символы `?` и `#`. Некорректный адрес отображается в условии `Served` в `status.conditions` объекта DexAuthenticator. Вход продолжит работать, но изменить [список `applications`](https://deckhouse.ru/modules/user-authn/v1.79/cr.html#dexauthenticator-v2alpha1-spec-applications) (`v2alpha1`) или [`additionalApplications`](https://deckhouse.ru/modules/user-authn/v1.79/cr.html#dexauthenticator-v1-spec-additionalapplications) (`v1`) до исправления адреса не получится.
+
+##### Авторизация
+
+- Если [в поле `apiserver.authz.webhookURL`](https://deckhouse.ru/modules/control-plane-manager/v1.79/configuration.html#parameters-apiserver-authz-webhookurl) модуля `control-plane-manager` вручную указан адрес `https://127.0.0.1:40443/`, убедитесь, что при недоступности вебхука вы сможете изменить ModuleConfig и сохранить вебхук в цепочке авторизации на всех master-узлах. Иначе отложите обновление. Не удаляйте значения полей `webhookURL` и `webhookCA`, поскольку это может временно снять ограничения доступа к неймспейсам. После запуска вебхука на новом порту [измените адрес](#release-1-79-after-upgrade).
+
+- Проверьте права сервисных аккаунтов, которые используют средства автоматизации. Для создания и обновления AuthorizationRule сервисному аккаунту нужно право `bind` на каждую выдаваемую ClusterRole в неймспейсе правила. При смене `spec.roleRef.name` нужны права `bind` на прежнюю и новую роли. Для ProjectRoleBinding проверка идёт в основном неймспейсе проекта, для ClusterProjectRoleBinding — на уровне кластера.
+
+##### Проекты и неймспейсы
+
+- Перенесите вручную созданные квоты в параметр `spec.quota` ресурса Project. Автоматическая миграция таких ProjectQuota не предусмотрена.
+
+- Проверьте аннотацию `projects.deckhouse.io/released-from-template` у объектов Project. После обновления пользователи не смогут установить эту служебную аннотацию, а также изменить или удалить отмеченный проект. До обновления снимите аннотацию только там, где она точно добавлена по ошибке. Если её происхождение неизвестно, обратитесь [в техподдержку Deckhouse](https://deckhouse.ru/tech-support/).
+
+- Проверьте PriorityClass в манифестах и шаблонах подов, в том числе у сторонних операторов. В проектах для `production-high` и `deployment-machinery` теперь требуется явное разрешение в ClusterResourceGrantPolicy. Классы `system-node-critical`, `system-cluster-critical`, `cluster-medium`, `cluster-low` и `standby` зарезервированы платформой. Выдать их пользователям проекта через политику нельзя. Это касается и администраторов, вошедших через Dex.
+
+- Проверьте класс хранения по умолчанию. Новый PVC без `storageClassName` получит класс по умолчанию из настроек проекта, даже если доступен класс по умолчанию для кластера. Явное значение `storageClassName: ""` сохраняется.
+
+- Если в ClusterResourceGrantPolicy есть правило для `storageclasses`, перед обновлением проверьте `volumeClaimTemplates` в StatefulSet и шаблоны PVC в эфемерных томах. Если в шаблоне не задан `storageClassName`, API-сервер проверяет, может ли проект использовать класс хранения кластера по умолчанию. Если нет, укажите в шаблоне доступный проекту класс хранения. Иначе API-сервер отклонит создание рабочей нагрузки.
+
+- Если модуль `multitenancy-manager` отключён, модуль `namespace-configurator` теперь применяет правила и к неймспейсам с оставшимся лейблом `heritage=multitenancy-manager`. Чтобы сохранить их лейблы и аннотации, до обновления добавьте имена таких неймспейсов [в поле `excludeNames`](https://deckhouse.ru/modules/namespace-configurator/v1.79/configuration.html#parameters-configurations-excludenames) каждого подходящего правила. Откат не восстановит перезаписанные или удалённые значения.
+
+##### Доступ к хранилищу образов
+
+- Убедитесь, что хранилище из [`spec.upstream.host`](https://deckhouse.ru/modules/registry/v1.79/cr.html#registrystorage-v1alpha1-spec-upstream-host) доступно с master-узлов с учётом настроек `proxy` в [ClusterConfiguration](https://deckhouse.ru/products/kubernetes-platform/documentation/v1.79/reference/api/cr.html#clusterconfiguration). Если хранилище доступно только с worker-узлов, новые и изменённые ресурсы RegistryUpstream не пройдут [проверку](#release-1-79-upstream). При изменении `spec` существующего ресурса его маршрут удаляется с узлов до успешного завершения проверки. Обычно проверка занимает несколько секунд. Ранее принятые ресурсы продолжат работать без повторной проверки.
+
+- Если в модуле `registry` в режиме `Managed` задан `primary.upstream`, проверьте, что заполнен [параметр `primary.upstream.path`](https://deckhouse.ru/modules/registry/v1.79/cr.html#registryconfig-v1alpha1-spec-primary-upstream-path). Если путь пуст, укажите его до обновления. Теперь API-сервер отклоняет такую конфигурацию с пустым путём и в ModuleConfig, и в RegistryConfig.
+
+##### Узлы с GPU {#release-1-79-gpu-upgrade}
+
+- Если в NodeGroup задан [параметр `spec.gpu`](https://deckhouse.ru/modules/node-manager/v1.79/cr.html#nodegroup-v1-spec-gpu), до обновления включите [модуль `gpu`](https://deckhouse.ru/modules/gpu/) (доступен в редакции Ultimate и в расширении Управление GPU редакции Core). Иначе после обновления GPU станут недоступны для рабочих нагрузок. Менять существующие настройки NodeGroup не нужно.
+
+- Если модуль `gpu` уже включён, дополнительные действия не требуются.
+
+- В редакциях Open и Core, если вы используете runtime `nvidia` без модуля `gpu`, настройте его самостоятельно с помощью ресурса [NodeGroupConfiguration](https://deckhouse.ru/modules/node-manager/v1.79/cr.html#nodegroupconfiguration).
+
+##### Ограничение числа процессов в поде
+
+- Обратите внимание, что значение `podPidsLimit` в конфигурации kubelet изменено с `-1` (без ограничения) на `32768` на всех узлах, включая узлы [Deckhouse Engine](https://deckhouse.ru/products/kubernetes-platform/documentation/v1.79/installing/deckhouse-engine.html). Лимит общий для всех контейнеров пода и действует также для статических подов компонентов control plane. Более строгие ограничения отдельных контейнеров сохранятся. Работающие поды получат новый лимит при пересоздании. Ограничение соответствует пункту 4.2.13 CIS Kubernetes Benchmark.
+
+##### Сеть
+
+- Перед обновлением проверьте правила файрволов между узлами кластера с учётом [изменений в сетевых портах платформы](#release-1-79-network-ports).
+
+##### Внешний сбор метрик
+
+- Если внешние системы собирают метрики `terraform-auto-converger` и `terraform-state-exporter` напрямую по HTTP на порту `9101`, настройте их для работы по HTTPS на порту `9100` с аутентификацией. Встроенный сбор метрик Prometheus продолжит работать без изменений.
+
+#### Влияние обновления на кластер
+
+##### Вход в приложения и авторизация {#release-1-79-signing-in}
+
+- Встроенный вебхук авторизации [модуля `user-authz`](https://deckhouse.ru/modules/user-authz/v1.79/) перейдёт с TCP-порта `40443` на `21443`. При автоматической настройке [модуль `control-plane-manager`](https://deckhouse.ru/modules/control-plane-manager/v1.79/) обновит адреса вебхука. Во время перехода возможны отказы в авторизации. В Kubernetes 1.34 и новее при недоступности вебхука `/revocation` возможен пропуск проверки отзыва сессий.
+
+- Пользователям приложений с DexAuthenticator за пределами неймспейсов `d8-*` потребуется войти заново. В неймспейсах `d8-*` повторный вход потребуется, если прежний идентификатор клиента имел вид `<NAME>-<NAMESPACE>-dex-authenticator`.
+
+##### Перезагрузка узлов и перезапуск containerd
+
+- При обновлении [Deckhouse Engine](https://deckhouse.ru/products/kubernetes-platform/documentation/v1.79/installing/deckhouse-engine.html) до версии v0.1.24 узлы под его управлением перезагрузятся в соответствии с настройками секции параметров [`disruptions`](https://deckhouse.ru/modules/node-manager/v1.79/cr.html#nodegroup-v1-spec-disruptions) соответствующей группы NodeGroup.
+
+- На узлах групп с заданным [параметром `spec.gpu`](https://deckhouse.ru/modules/node-manager/v1.79/cr.html#nodegroup-v1-spec-gpu) при выключенном модуле `gpu` один раз перезапустится containerd без вытеснения подов (drain). Если модуль включён, конфигурация containerd не изменится и перезапуск не потребуется.
+
+##### Перезапуск компонентов и пересоздание подов
+
+Будут перезапущены все компоненты платформы. Ниже перечислены особенности перезапуска отдельных компонентов и возможные последствия для работы кластера.
+
+- Возможен кратковременный перерыв в сборе метрик во время замены подов `registry-packages-proxy`, `bashible-apiserver`, `node-controller`, `node-group-exporter`, `terraform-auto-converger` и `terraform-state-exporter`.
+
+- Если включён модуль `vertical-pod-autoscaler`, при переходе на внешний модуль один раз пересоздадутся поды `admission-controller`, `recommender` и `updater`. Если включён `descheduler`, его под также пересоздастся один раз.
+
+- Операции с ВМ, балансировщиками нагрузки и дисками в VMware Cloud Director приостановятся на время перезапуска `capcd-controller-manager`, `cloud-controller-manager` и компонентов CSI-драйвера [модуля `cloud-provider-vcd`](https://deckhouse.ru/modules/cloud-provider-vcd/v1.79/).
+
+- В модулях облачных провайдеров и CSI-драйверов перезапустятся контроллеры и узловые компоненты драйверов хранилища. Также перезапустятся контроллеры модулей, которые используют обновлённые шаблоны Helm.
+
+- Containerd будет обращаться к хранилищу образов напрямую во время перезапуска статических подов `registry-agent` на всех узлах. Реплики `registry-storage` перезапустятся поочерёдно. Также перезапустится `registry-controller`.
+
+- Если включён [модуль `multitenancy-manager`](https://deckhouse.ru/modules/multitenancy-manager/v1.79/), при перезапуске его подов вебхуки переключатся на новые реплики только после их готовности.
+
+- Обновятся поды Dex, `dex-authenticator` и `basic-auth-proxy`, а также контроллер, вебхук и компонент `cainjector` [модуля `cert-manager`](https://deckhouse.ru/modules/cert-manager/v1.79/). Если включена проверка подписей образов, перезапустятся поды Ratify.
+
+##### Удаление компонентов Node Feature Discovery
+
+- После удаления встроенных компонентов Node Feature Discovery (NFD) их CRD останутся в кластере.
+
+#### Изменения, влияющие на совместимость
+
+- Все приложения с DexAuthenticator теперь обслуживают два общих экземпляра `dex-authenticator` в неймспейсе `d8-user-authn`. Отдельные поды и секреты аутентификаторов в неймспейсах приложений удаляются. Параметры `highAvailability`, `resources`, `nodeSelector`, `tolerations` и `podMetadata` в DexAuthenticator больше не действуют.
+
+- Перед обновлением проверьте скрипты и интеграции, которые читают секреты DexProvider, [`User.spec.password`](https://deckhouse.ru/modules/user-authn/v1.79/cr.html#user-v1-spec-password) или [`UserOperation.spec.resetPassword.newPasswordHash`](https://deckhouse.ru/modules/user-authn/v1.79/cr.html#useroperation-v1-spec-resetpassword-newpasswordhash). Без права на чтение подресурса `<resource>/sensitive` они теперь получают `<omitted>` вместо этих значений. При обратной записи `<omitted>` сохранённое значение не меняется.
+
+- Квоты проектов теперь задаются в `spec.quota` ресурса Project. [Новый ресурс ProjectQuotaStatus](https://deckhouse.ru/modules/multitenancy-manager/v1.79/cr.html#projectquotastatus) доступен только для чтения. Для изменения квоты требуется право `update` на `projects/quota` в группе `deckhouse.io`. Оно входит в роль `ClusterAdmin` и набор прав `manage_quotas`.
+
+- Если удалить проект и создать новый с тем же именем, новый проект не получит индивидуальные разрешения прежнего из [`spec.grants`](https://deckhouse.ru/modules/multitenancy-manager/v1.79/cr.html#project-v1alpha3-spec-grants). Общие политики продолжат действовать, если проект соответствует их селекторам.
+
+#### Действия после обновления {#release-1-79-after-upgrade}
+
+- Если вы вручную указали адрес встроенного вебхука `user-authz`, дождитесь его готовности на порту `21443` на всех master-узлах. В ModuleConfig модуля `control-plane-manager` измените только [поле `apiserver.authz.webhookURL`](/modules/control-plane-manager/v1.79/configuration.html#parameters-apiserver-authz-webhookurl) на `https://127.0.0.1:21443/`. Проверьте применение ограничений на каждом API-сервере. Адреса сторонних вебхуков менять не нужно.
+
+### Подсистема Deckhouse
+
+При регулярных проверках обновлений Deckhouse Platform и модулей компонент `deckhouse-controller` теперь повторно использует метаданные неизменившихся образов. Благодаря этому контроллер отправляет меньше HTTP-запросов к хранилищу образов, снижая нагрузку на хранилище и сеть.
+
+#### Переход на внешние модули {#release-1-79-external-modules}
+
+Модули `vertical-pod-autoscaler`, `descheduler` и `local-path-provisioner` вынесены из ядра Deckhouse Platform и теперь поставляются через ModuleSource `deckhouse`.
+
+- При переходе на внешний [модуль `vertical-pod-autoscaler`](https://deckhouse.ru/modules/vertical-pod-autoscaler/) сохраняются все ресурсы VerticalPodAutoscaler.
+
+- При переходе на внешний [модуль `descheduler`](https://deckhouse.ru/modules/descheduler/) сохраняются все ресурсы Descheduler и настройки модуля.
+
+- При переходе на внешний [модуль `local-path-provisioner`](https://deckhouse.ru/modules/local-path-provisioner/) сохраняются все ресурсы LocalPathProvisioner и настройки модуля.
+
+### Подсистема Kubernetes & Scheduling
+
+#### Распределение нагрузки между master-узлами
+
+- В кластерах с двумя и более master-узлами kube-apiserver запускается с флагом `--goaway-chance=0.001`. Примерно раз в тысячу запросов сервер отправляет клиенту HTTP/2-сообщение `GOAWAY`. Текущие запросы, включая `WATCH`, продолжают выполняться. Для следующих запросов клиент открывает новое соединение через балансировщик и может попасть на другой экземпляр kube-apiserver. После перезапуска нагрузка распределяется между master-узлами примерно за час, даже если большинство клиентов изначально подключились к первому доступному узлу.
+
+#### Публикация внешнего адреса Kubernetes API
+
+- В модуле `control-plane-manager` добавлен параметр [`apiserver.publishAPI.ingress.externalURL`](https://deckhouse.ru/modules/control-plane-manager/v1.79/configuration.html#parameters-apiserver-publishapi-ingress-externalurl) для задания внешнего адреса Kubernetes API с учётом схемы и порта (например, `https://api.example.org:6443`) при публикации через Ingress. Адрес передаётся модулям через параметр `global.discovery.publishAPI.externalURL` (по умолчанию — HTTPS-адрес хоста Ingress), что даёт единый источник адреса вместо формирования URL-адреса с портом `443` при внешнем балансировщике на порту `6443`. Параметр работает при включённом [`apiserver.publishAPI.ingress.enabled`](https://deckhouse.ru/modules/control-plane-manager/v1.79/configuration.html#parameters-apiserver-publishapi-ingress-enabled); его изменение или удаление не перезапускает компоненты control plane и ingress-контроллер.
+
+#### Хранение данных в etcd {#release-1-79-k8s-storage}
+
+- В Kubernetes 1.33–1.37 для kube-apiserver включён feature gate `CBORServingAndStorage`. Теперь кастомные ресурсы сохраняются в etcd в формате CBOR вместо JSON и занимают на 10–25% меньше места. Клиенты получают ответы в формате `application/cbor`, только если запрашивают его. Для остальных клиентов формат ответов не меняется.
+
+- Начиная с версии 1.79 в коммерческих редакциях Deckhouse Platform компонент kube-apiserver по умолчанию сжимает значения размером от 1 КиБ до 1 МиБ алгоритмом zstd перед записью в etcd. Значение сохраняется в сжатом виде, если его размер уменьшается хотя бы на 10%. Для существующих объектов сжатие применяется при следующем изменении. Объём хранимых данных может уменьшиться вдвое, а создание снимков etcd занимает меньше времени.
+
+  В редакции Open kube-apiserver всегда записывает значения без сжатия. При переходе на Open или отключении сжатия ранее записанные значения остаются доступны.
+
+  Чтобы отключить сжатие при записи, добавьте `D8DisableStorageCompression` в [параметр `spec.settings.enabledFeatureGates`](https://deckhouse.ru/modules/control-plane-manager/v1.79/configuration.html#parameters-enabledfeaturegates) ресурса ModuleConfig модуля `control-plane-manager`. В редакции Open этот feature gate не действует.
+
+#### Потребление памяти kube-apiserver
+
+В коммерческих редакциях Deckhouse Platform по умолчанию включены два режима кеширования. Чтобы отключить любой из них, добавьте соответствующий feature gate [в поле `spec.settings.enabledFeatureGates`](https://deckhouse.ru/modules/control-plane-manager/v1.79/configuration.html#parameters-enabledfeaturegates) ресурса ModuleConfig модуля `control-plane-manager`.
+
+- В Kubernetes 1.33–1.37 kube-apiserver кеширует только готовые ответы на запросы к `/openapi/v2`, сжатые с помощью gzip. Разобранные схемы встроенных ресурсов и CRD больше не хранятся в кеше. Это экономит около 200 МиБ памяти на каждом master-узле и ускоряет повторные запросы к `/openapi/v2`. Для отключения используйте feature gate `D8DisableOpenAPIV2CompactCache`.
+
+- Начиная с Kubernetes 1.35 kube-apiserver хранит объекты в кеше наблюдения (watch cache) в закодированном виде со сжатием S2 и отвечает на запросы `LIST` и `WATCH` без декодирования объектов. В зависимости от количества объектов в кластере и кеше потребление памяти kube-apiserver снижается на 20–80%. Для отключения используйте feature gate `D8DisableBlobWatchCache`.
+
+#### Исправления уязвимостей Kubernetes
+
+Устранены уязвимости CVE-2026-124275 в kube-apiserver и CVE-2026-126533 в kube-controller-manager. Версии Kubernetes 1.35, 1.36 и 1.37 обновлены до 1.35.12 (версия по умолчанию), 1.36.8 и 1.37.4 (preview), в которых оба исправления включены разработчиками Kubernetes. Для Kubernetes 1.33.13 (`end-of-life`) и 1.34.13, для которых команда Kubernetes больше не выпускает исправлений, они перенесены в виде патчей. Исправления также перенесены в ветки Deckhouse Platform 1.78 (начиная с 1.78.7) и 1.77.
+
+### Подсистема IAM
+
+#### Аутентификация {#release-1-79-authn}
+
+- Доступ к приложению теперь можно настроить в DexAuthenticator на основе прав в Kubernetes без отдельного списка пользователей. Например, для входа в панель проекта можно задать две проверки. С помощью [`requiredPermission`](https://deckhouse.ru/modules/user-authn/v1.79/cr.html#dexauthenticator-v1-spec-requiredpermission) можно проверить право на чтение подов в неймспейсе самого DexAuthenticator. При [`requiredAccess.scope: Project`](https://deckhouse.ru/modules/user-authn/v1.79/cr.html#dexauthenticator-v1-spec-requiredaccess) отдельно проверяется доступ ко всем неймспейсам проекта. Право на чтение подов в остальных неймспейсах проекта не требуется.
+
+  Для работы `requiredAccess` нужен модуль `user-authz` с [параметром `enableMultiTenancy: true`](https://deckhouse.ru/modules/user-authz/v1.79/configuration.html#parameters-enablemultitenancy). Иначе никто не сможет войти в приложение через этот DexAuthenticator.
+
+- Проверки провайдеров аутентификации теперь запускаются автоматически. Каждый час и при изменении конфигурации контроллер проверяет включённые [DexProvider](https://deckhouse.ru/modules/user-authn/v1.79/cr.html#dexprovider) и [TokenExchangeProvider](https://deckhouse.ru/modules/user-authn/v1.79/cr.html#tokenexchangeprovider), даже если никто не открывал их в веб-интерфейсе Deckhouse. Результат доступен в [DexProviderCheck](https://deckhouse.ru/modules/user-authn/v1.79/cr.html#dexprovidercheck). В ходе проверок контроллер может обращаться к эндпоинту выдачи токенов и выполнять операцию аутентификации на LDAP-сервере (LDAP Bind).
+
+- Для доверенного источника токенов можно сохранять имена без префиксов. Чтобы использовать прежние привязки ролей, при создании TokenExchangeProvider задайте [в поле `spec.identity.issuerNames`](https://deckhouse.ru/modules/user-authn/v1.79/cr.html#tokenexchangeprovider-v1alpha1-spec-identity-issuernames) значение `Trusted`. Для групп без префикса дополнительно укажите их имена [в поле `allowedIdentities.groups`](https://deckhouse.ru/modules/user-authn/v1.79/cr.html#tokenexchangeprovider-v1alpha1-spec-allowedidentities-groups). Для использования этой возможности требуется уровень прав `SuperAdmin`. По умолчанию префиксы сохраняются.
+
+#### Авторизация
+
+- [В режиме `multi-tenancy`](https://deckhouse.ru/modules/user-authz/v1.79/configuration.html#parameters-enablemultitenancy) смена порта встроенного вебхука `user-authz` [с `40443` на `21443`](#release-1-79-signing-in) устраняет конфликт с исходящими соединениями.
+
+- **Подготовка к версии 1.80.** Проверьте привязки ролей RBACv2. Псевдонимы `d8:manage:*` и `d8:use:role:*` сохраняются в 1.79, но они запланированы к удалению в 1.80. Роли `d8:namespace:*` и `d8:project:*` теперь учитывают права на использование модулей с устаревшими лейблами. Проверьте фактические права перед созданием дополнительных привязок.
+
+  Если маршруты или правила подавления уведомлений Alertmanager зависят от имени алерта, добавьте в них [новый алерт `D8UserAuthzModuleBindingDeprecatedRBACv2Role`](https://deckhouse.ru/products/kubernetes-platform/documentation/v1.79/reference/alerts.html#user-authz-d8userauthzmodulebindingdeprecatedrbacv2role). Он указывает, какой модуль управляет привязкой к устаревшей роли.
+
+#### Управление проектами
+
+- Управление через Namespace сохраняется. Если вы уже меняете параметры проекта через основной неймспейс, менять манифесты GitOps и задания CI при обновлении не нужно. Удаление основного Namespace в этом режиме удаляет и проект. Режим включается и для новых проектов, которые контроллер автоматически создаёт для существующих неймспейсов. Когда пользователь меняет спецификацию Project или добавляет первый ProjectNamespace, управление переходит к Project.
+
+- При удалении проекта статус `Deleting` показывает, что очистка ещё идёт. Причину задержки можно найти в `status.conditions`. [Алерт `D8ProjectNamespaceLost`](https://deckhouse.ru/products/kubernetes-platform/documentation/v1.79/reference/alerts.html#multitenancy-manager-d8projectnamespacelost) сообщает о неймспейсе, оставшемся после удаления проекта без отметки о намеренном сохранении.
+
+#### Доступ проектов к ресурсам кластера {#release-1-79-grants}
+
+- Через ClusterResourceGrantPolicy теперь можно ограничить доступные проекту IngressClass, RuntimeClass и PriorityClass. Администратор с ролью `ClusterAdmin` также может зарегистрировать ресурсы стороннего оператора и [ограничить их использование в проектах](https://deckhouse.ru/modules/multitenancy-manager/v1.79/usage.html#ограничение-доступа-к-ресурсам-стороннего-оператора).
+
+- При включённом [модуле `multitenancy-manager`](https://deckhouse.ru/modules/multitenancy-manager/v1.79/) две дополнительные реплики на узлах control plane проверяют права проектов на ресурсы и подставляют значения по умолчанию при создании объектов. Если контроллер проектов остановится, проверка ранее выданных прав продолжит работать. Это позволяет, например, пересоздавать поды во время перезапуска контроллера.
+
+  Учёт квот по-прежнему зависит от контроллера. Он также может понадобиться для проверки доступа к недавно зарегистрированному типу ресурса. Если недоступны обе реплики, API-сервер отклоняет запросы, требующие проверки грантов. Через две минуты срабатывает [алерт `MultitenancyManagerGrantAdmissionUnavailable`](https://deckhouse.ru/products/kubernetes-platform/documentation/v1.79/reference/alerts.html#multitenancy-manager-multitenancymanagergrantadmissionunavailable).
+
+### Подсистема Security
+
+#### Контроль состава образов {#release-1-79-sbom}
+
+[В модуль `admission-policy-engine`](https://deckhouse.ru/modules/admission-policy-engine/v1.79/) добавлена политика Gatekeeper, которая позволяет отклонять развёртывание образа, если в перечне его компонентов (SBOM) есть запрещённый пакет. Для проверки требуется [модуль `operator-trivy`](https://deckhouse.ru/modules/operator-trivy/) v0.10.0 или новее с поддержкой запрета компонентов. Это позволяет исключить конкретную библиотеку из рабочих нагрузок, даже если для неё ещё нет записи об уязвимости. Подробнее — [в документации модуля `operator-trivy`](https://deckhouse.ru/modules/operator-trivy/alpha/scanning.html#запрет-запуска-контейнеров-по-компонентам-sbom).
+
+#### Безопасность подов
+
+**Подготовка к версии 1.80.** Проверьте системные неймспейсы. В Deckhouse Platform 1.79 при нарушениях Pod Security Standards уровня `Restricted` выводятся предупреждения. Следующие алерты помогут найти затронутые модули и пользовательские нагрузки:
+
+- [`D8SystemNamespaceRestrictedEOLModuleActionRequired`](https://deckhouse.ru/products/kubernetes-platform/documentation/v1.79/reference/alerts.html#admission-policy-engine-d8systemnamespacerestrictedeolmoduleactionrequired);
+- [`D8SystemNamespaceRestrictedMigrationDev`](https://deckhouse.ru/products/kubernetes-platform/documentation/v1.79/reference/alerts.html#admission-policy-engine-d8systemnamespacerestrictedmigrationdev);
+- [`D8SystemNamespaceRestrictedMigrationNeedsInvestigation`](https://deckhouse.ru/products/kubernetes-platform/documentation/v1.79/reference/alerts.html#admission-policy-engine-d8systemnamespacerestrictedmigrationneedsinvestigation);
+- [`D8SystemNamespaceRestrictedModuleUpdateRequired`](https://deckhouse.ru/products/kubernetes-platform/documentation/v1.79/reference/alerts.html#admission-policy-engine-d8systemnamespacerestrictedmoduleupdaterequired);
+- [`D8SystemNamespaceRestrictedWorkloadMigrationRequired`](https://deckhouse.ru/products/kubernetes-platform/documentation/v1.79/reference/alerts.html#admission-policy-engine-d8systemnamespacerestrictedworkloadmigrationrequired).
+
+До перехода на 1.80 обновите внешние модули в выбранном канале обновлений и устраните нарушения в собственных нагрузках, включая сторонние вебхуки DNS-01.
+
+#### Сертификаты
+
+Исправлен повторный выпуск ACME-сертификатов из-за устаревшего окна продления. После перевыпуска модуль `cert-manager` определяет, когда нужно запросить новое окно.
+
+### Подсистема Cluster & Infrastructure
+
+#### Хранение образов
+
+##### Локальные зеркала образов {#release-1-79-mirrors}
+
+В режиме `Managed` модуля `registry` можно настроить [RegistryMirror](https://deckhouse.ru/modules/registry/v1.79/cr.html#registrymirror) для выбранных узлов. В [`spec.nodeSelector`](https://deckhouse.ru/modules/registry/v1.79/cr.html#registrymirror-v1alpha1-spec-nodeselector) укажите, какие узлы будут использовать зеркало, а в [`spec.source`](https://deckhouse.ru/modules/registry/v1.79/cr.html#registrymirror-v1alpha1-spec-source) — откуда загружать образы. Например, узлы с GPU в удалённом регионе могут загружать большие образы из местного кеширующего прокси Harbor или хранилища, заполненного с помощью `d8 mirror push`. Это ускоряет запуск ресурсоёмких приложений и снижает нагрузку на канал связи с узлами control plane. За размещение необходимых образов в зеркале отвечает администратор.
+
+- Агент запрашивает у зеркала только манифесты и слои по дайджесту. Дайджест по тегу определяет внутрикластерный кеш или исходное хранилище, поэтому зеркало не влияет на выбор версии образа.
+
+- Если в зеркале нет нужных данных, оно отклоняет запрос, возвращает ошибку `5xx` или недоступно, агент автоматически продолжает загрузку из кеша или исходного хранилища. Приоритет недоступного зеркала временно снижается. Если дайджесты не совпадают, агент прерывает передачу и временно не запрашивает данные с этим дайджестом у данного зеркала.
+
+- Узел может использовать только один RegistryMirror. При конфликте контроллер отклоняет более новый ресурс с причиной `NodeConflict`. Для мониторинга доступны метрики `d8_registry_agent_mirror_requests_total` и `d8_registry_mirrors_rejected`, а также [алерт `D8RegistryMirrorRejected`](https://deckhouse.ru/products/kubernetes-platform/documentation/v1.79/reference/alerts.html#registry-d8registrymirrorrejected).
+
+##### Проверка RegistryUpstream {#release-1-79-upstream}
+
+Ошибки настройки [RegistryUpstream](https://deckhouse.ru/modules/registry/v1.79/cr.html#registryupstream) теперь можно обнаружить до того, как поды столкнутся с ошибкой `ErrImagePull`.
+
+- API-сервер отклоняет значения [`spec.upstream.host`](https://deckhouse.ru/modules/registry/v1.79/cr.html#registryupstream-v1alpha1-spec-upstream-host) и [`spec.upstream.mirrors\[\].host`](https://deckhouse.ru/modules/registry/v1.79/cr.html#registryupstream-v1alpha1-spec-upstream-mirrors-host), если они содержат схему, путь или двоеточие без номера порта.
+
+- При создании ресурса и каждом изменении `spec` контроллер `node-controller` проверяет ответ основного хранилища на запрос к `/v2/` и учётные данные для аутентификации Basic или Bearer. Пока проверка не пройдена, конфигурация не применяется на узлах. Результат виден в условии `Verified` и одноимённой колонке вывода команды `d8 k get rup -o wide`. В [`status.conflict`](https://deckhouse.ru/modules/registry/v1.79/cr.html#registryupstream-v1alpha1-status-conflict) указана причина задержки или отказа — `VerificationPending`, `Unreachable` или `AuthFailed`.
+
+- Временная недоступность хранилища после успешной проверки не меняет конфигурацию узлов. Для ресурсов, принятых до обновления, контроллер устанавливает [`Verified=True`](https://deckhouse.ru/modules/registry/v1.79/cr.html#registryupstream-v1alpha1-status-conditions) с причиной `AcceptedBeforeVerification`.
+
+##### Настройка хранилища и загрузка пакетов
+
+- При первом переходе из режима `Unmanaged` в `Managed` модуль `registry` публикует внутрикластерный адрес образов только после успешной проверки исходного хранилища (`UpstreamValid=True`). Если в настройках хранилища есть ошибка, кластер сохраняет доступ к образам по прежнему адресу.
+
+- При изменении порядка зеркал в [RegistryConfig](https://deckhouse.ru/modules/registry/v1.79/cr.html#registryconfig) и [RegistryUpstream](https://deckhouse.ru/modules/registry/v1.79/cr.html#registryupstream) API-сервер теперь восстанавливает скрытые с помощью `x-kubernetes-sensitive-data` пароли по сочетанию полей `scheme`, `host` и `path`. Пароли остаются привязаны к своим зеркалам независимо от позиции в списке. Также из ресурса RegistryStorage удалено неиспользуемое служебное поле `spec.auth`.
+
+- В крупных кластерах устранены массовые ошибки `unexpected EOF` при одновременной загрузке пакетов с нескольких узлов. Если пакета нет в кеше, модуль `registry-packages-proxy` объединяет одновременные запросы этого пакета в одну загрузку из исходного хранилища образов. Даже если первый клиент отключится, заполнение кеша продолжится. Вместо общего ограничения в 300 секунд (`WriteTimeout`) теперь учитывается время между передачами блоков данных. Прокси повторно использует HTTP-транспорты из пула и больше не скрывает ошибки обрыва потока и проверки дайджеста.
+
+#### Управление узлами и Deckhouse Engine
+
+- В кластерах с `nodelet` объекты NodeConfig без `ownerReferences` и соответствующего объекта Node автоматически удаляются, если агент не обновлял их 20 минут. При обновлении NodeConfig процентное значение `maxConcurrent` теперь рассчитывается по числу действующих узлов группы. Записи, оставшиеся после ротации машин, больше не влияют на скорость обновления.
+
+- Если правилами `auditd` одновременно управляет сторонний агент безопасности (например, BI.ZONE) или конфигурация заблокирована (`enabled 2`), Bashible больше не пытается загрузить правила бесконечно. После трёх неудачных попыток Bashible выводит предупреждение, продолжает настройку узла и повторяет загрузку при следующем полном проходе.
+
+- В [Deckhouse Engine](https://deckhouse.ru/products/kubernetes-platform/documentation/v1.79/installing/deckhouse-engine.html) v0.1.24 каталог `/etc/nvme` доступен для записи через символическую ссылку на `/var/lib/nvme`. На узлах с неизменяемой корневой файловой системой модули хранения NVMe over Fabrics (NVMe-oF) теперь могут сохранять `hostnqn`, `hostid` и `discovery.conf` между перезагрузками и обновлениями образа Engine.
+
+- Снижено потребление памяти `bashible-apiserver`, особенно в кластерах с большим числом групп узлов. По результатам сравнительных тестов объём памяти, выделяемой при обновлении контекста, уменьшился в 3,6–4,2 раза, а размер кучи (heap) после обновления — на 34–46%. Компонент заранее формирует шаги для NodeGroup при обновлении контекста и хранит одну копию общих данных `images` и `registry` для всех групп. Ротация `bootstrapTokens` больше не вызывает пересборку контекста. Исправлена ошибка, из-за которой узел мог получить устаревший набор скриптов. Права RBAC компонента сокращены, запись в `/tmp/context.yaml` по умолчанию отключена.
+
+- Для снижения потребления памяти компоненты `node-controller`, `node-group-exporter`, `terraform-auto-converger`, `terraform-state-exporter`, `registry-controller` и `registry-syncer` теперь самостоятельно проверяют права доступа к метрикам. Удалены контейнеры `kube-rbac-proxy` и соответствующие VPA-политики.
+
+#### Управление GPU {#release-1-79-gpu}
+
+- Из модуля `node-manager` удалена встроенная поддержка GPU, объявленная устаревшей в версии 1.77. Теперь за управление GPU отвечает [модуль `gpu`](https://deckhouse.ru/modules/gpu/). Поддержку нового оборудования, новые возможности и исправления можно получать без обновления всей платформы. [В режиме Device Plugin](https://deckhouse.ru/modules/gpu/architecture.html#режим-device-plugin) модуль использует прежние [настройки `spec.gpu`](https://deckhouse.ru/modules/node-manager/v1.79/cr.html#nodegroup-v1-spec-gpu) ресурса NodeGroup.
+
+- Модуль `gpu` теперь самостоятельно настраивает containerd на узлах с GPU. Это устраняет конфликты настроек для режимов выделения GPU Device Plugin и Dynamic Resource Allocation (DRA). Версию containerd можно менять, в том числе переходить на `ContainerdV2`, с сохранением настроек GPU.
+
+- Алерт `NodeGroupUsesDeprecatedInCoreGPU` переименован в [`NodeGroupGPUModuleDisabled`](https://deckhouse.ru/products/kubernetes-platform/documentation/v1.79/reference/alerts.html#node-manager-nodegroupgpumoduledisabled). Он срабатывает, если в NodeGroup заданы [настройки `spec.gpu`](https://deckhouse.ru/modules/node-manager/v1.79/cr.html#nodegroup-v1-spec-gpu), а модуль `gpu` отключён. Если правила маршрутизации или подавления уведомлений в Alertmanager зависят от имени алерта, обновите их.
+
+#### Установка и обслуживание кластера
+
+##### Установка нескольких статических master-узлов {#release-1-79-bootstrap}
+
+При установке статического кластера на узлах с ОС общего назначения (`GenericOS`) без CAPS укажите несколько параметров `--ssh-host` в команде `dhctl bootstrap` или передайте список `SSHHost` в `--connection-config`. Установка доступна из командной строки и через [Deckhouse Commander](https://deckhouse.ru/modules/commander/).
+
+- Перед установкой `dhctl` проверяет каждый будущий master-узел, в том числе уникальность имени хоста.
+
+- После запуска первого master-узла `dhctl` поочерёдно подключает остальные. Перед подключением следующего узла установщик дожидается перехода текущего узла в состояние `Ready`, готовности `control-plane-manager` и включения узла в состав etcd с правом голоса.
+
+- При отмене установки команда `dhctl bootstrap-phase abort` очищает только те хосты, на которых уже запускалась установка.
+
+##### Исправления в CLI-установщике (dhctl)
+
+- При удалении облачного кластера [с модулем `alb`](https://deckhouse.ru/modules/alb/) команда `dhctl destroy` сначала удаляет объекты ClusterALBInstance, ALBInstance, ClusterRadiusGatewayInstance и ClusterDiameterGatewayInstance, затем — ресурсы Service типа `LoadBalancer`. Ранее контроллер `alb` заново создавал удалённые сервисы, из-за чего время ожидания завершения команды истекало.
+
+- Если прервать `dhctl converge` во время ожидания создания NodeUser на master-узлах, при повторном запуске команда использует существующий NodeUser и сохраняет его SSH-ключ. Ошибка `metadata.resourceVersion` больше не возникает.
+
+- Если при установке кластера на master-узлах под управлением [Deckhouse Engine](https://deckhouse.ru/products/kubernetes-platform/documentation/v1.79/installing/deckhouse-engine.html) указан параметр `--post-bootstrap-script-path`, установщик выводит предупреждение, пропускает выполнение скрипта и продолжает установку. Если Deckhouse Commander передаёт пустой скрипт, `dhctl-server` больше не создаёт временный файл.
+
+- При `--logger-type=json` компоненты `dhctl`, `terraform-auto-converger` и `terraform-state-exporter` больше не выводят в stdout текстовые рамки интерфейса. Системы сбора логов снова могут разбирать вывод как JSON.
+
+- При обрыве соединения с Kubernetes API (`EOF` или `reset`) `dhctl` повторяет чтение RegistryConfig. Обновление `lib-connection` до v0.18.5 исправляет ошибки определения порта `kubectl proxy` при подключении через Go SSH и устраняет ряд уязвимостей в `golang.org/x/net` и `golang.org/x/crypto`.
+
+- Устранено ложное предупреждение об опечатке в имени ModuleConfig для загруженных внешних облачных провайдеров, например `cloud-provider-dvp`. Сообщения о `/minget` больше не выводятся на уровне `Info`. В журнале ожидания готовности групп узлов колонка с ошибками NodeGroup переименована из `STATUS` в `ERROR`.
+
+#### VMware Cloud Director {#release-1-79-vcd}
+
+Изменения [в модуле `cloud-provider-vcd`](https://deckhouse.ru/modules/cloud-provider-vcd/v1.79/):
+
+- После ошибки при изменении политики вычислительных ресурсов [`sizingPolicy`](https://deckhouse.ru/modules/cloud-provider-vcd/v1.79/cluster_configuration.html#vcdclusterconfiguration-masternodegroup-instanceclass-sizingpolicy) модуль теперь отправляет команду повторного включения ВМ. Это касается только тех ВМ, которые модуль выключил перед изменением и которые должны быть включены по конфигурации. Ранее в этом случае ВМ приходилось включать вручную.
+
+- В ресурсах Service типа `LoadBalancer` добавлена [поддержка UDP-портов](https://deckhouse.ru/products/kubernetes-platform/documentation/v1.79/admin/integrations/virtualization/vcd/load-balancing-and-storage.html#использование-udp-портов). Для балансировки UDP-трафика требуются NSX-T, API VCD версии 37.2 или выше и отключённый [режим `legacyMode`](https://deckhouse.ru/modules/cloud-provider-vcd/v1.79/cluster_configuration.html#vcdclusterconfiguration-legacymode). Для UDP балансировщик не проверяет работоспособность целевых узлов.
+
+- В новом «прозрачном» режиме балансировки исходный IP-адрес клиента сохраняется при передаче трафика к узлам. Чтобы включить этот режим, добавьте к ресурсу Service аннотацию `vcd.cpi.flant.com/preserve-client-ip: "true"`. Чтобы адрес сохранялся и при передаче трафика к рабочей нагрузке, укажите `externalTrafficPolicy: Local`. Для UDP рабочая нагрузка должна работать на всех worker-узлах, включённых в балансировку. Требования к VCD и настройка Edge Gateway описаны [в разделе «Сохранение IP-адресов клиентов»](https://deckhouse.ru/products/kubernetes-platform/documentation/v1.79/admin/integrations/virtualization/vcd/load-balancing-and-storage.html#сохранение-ip-адресов-клиентов).
+
+- Узлы групп типа `CloudEphemeral` теперь можно [подключать к дополнительным сетям](https://deckhouse.ru/modules/cloud-provider-vcd/v1.79/examples.html#подключение-узлов-к-дополнительным-сетям). Заранее создайте сети, настройте в них DHCP и укажите их [в параметре `spec.additionalNetworks`](https://deckhouse.ru/modules/cloud-provider-vcd/v1.79/cr.html#vcdinstanceclass-v1-spec-additionalnetworks) ресурса VCDInstanceClass. При изменении списка сетей пересоздаются узлы всех групп, использующих этот VCDInstanceClass.
+
+- Исправлены ошибки при создании узлов в VCD 10.6. Компоненты модуля теперь выбирают совместимую версию API не выше 38.1.
+
+- [Постоянные тома](https://deckhouse.ru/products/kubernetes-platform/documentation/v1.79/admin/integrations/virtualization/vcd/load-balancing-and-storage.html#использование-хранилища) теперь можно увеличивать без остановки рабочей нагрузки. Ранее перед увеличением тома его требовалось отключить от ВМ.
+
+#### Снимки томов
+
+- В модулях облачных провайдеров AWS, Azure, GCP, OpenStack и vSphere исправлена потеря классов снимков VolumeSnapshotClass при переходе на [модуль `storage-foundation`](https://deckhouse.ru/modules/storage-foundation/). Если в кластере доступен API снимков, при отключении `snapshot-controller` классы сохраняются. После перехода их можно использовать для создания новых снимков.
+
+#### Физические узлы
+
+При настройке узлов в группах с включённым механизмом изоляции неисправных узлов (fencing) [модуль `infra-provider-baremetal`](https://deckhouse.ru/modules/infra-provider-baremetal/v1.79/) проверяет наличие модуля ядра `softdog` и доступность устройства `/dev/watchdog`. Ранее при отсутствии `softdog` или занятом устройстве изоляция узла не работала, а в алертах не указывалась причина. Теперь результат проверки доступен в аннотации узла `baremetal.deckhouse.io/fencing-watchdog`. Если проверка не пройдена, причина также записывается в журнал настройки узла. Проверка только считывает состояние узла, не меняет права доступа и порты, не вызывает перезапусков и не прерывает настройку узла.
+
+### Подсистема Network
+
+#### Сетевые порты платформы {#release-1-79-network-ports}
+
+Обновлён состав [сетевых портов, используемых платформой](https://deckhouse.ru/products/kubernetes-platform/documentation/v1.79/reference/network_interaction.html).
+
+В модуле `deckhouse` добавлен параметр [`enableProtectedControllerAPI`](https://deckhouse.ru/modules/deckhouse/v1.79/configuration.html#parameters-enableprotectedcontrollerapi), который позволяет включить защиту API контроллера Deckhouse Platform с использованием аутентификации и авторизации Kubernetes. От значения параметра зависит набор используемых сетевых портов.
+
+- Добавлены или обновлены записи:
+
+  - `4204/TCP` — доступ к API отладки по HTTPS через `kube-rbac-proxy` при отключённой защите API контроллера;
+  - `4222/TCP` — API и метрики контроллера Deckhouse Platform. Добавлена запись о трафике между master-узлами. Резервные реплики проверяют готовность лидера на этом порту. При включённой защите API контроллер принимает HTTPS-запросы на IP-адресе узла;
+  - `9652/TCP` — доступ с узлов к защищённому API отладки на master-узле, где работает лидер `addon-operator`. Порт используется при включённой защите API.
+
+- Удалены записи:
+
+  - `4284/TCP` — локальный порт метрик хранилища модуля `registry` на `127.0.0.1`;
+  - `4214/TCP` (`sds-replicated-volume`), `4235/TCP` (`csi-s3`), `4251/TCP` и `4279/TCP` (`csi-hitachi`) — указанные модули не занимают перечисленные порты на узлах.
+
+### Обновление версий компонентов
+
+- cert-manager: 1.21.3
+- d8: v0.34.17
+- Dex: 2.46.1
+- Kubernetes: 1.33.13, 1.34.13, 1.35.12, 1.36.8, 1.37.4
+- OAuth2 Proxy: 7.15.6
+- Ratify: 1.4.9
+
+Полный перечень изменений доступен [в журнале изменений (changelog) версии 1.79](https://github.com/deckhouse/deckhouse/blob/main/CHANGELOG/CHANGELOG-v1.79.md).
+
 ## Версия 1.78
 
 ### Основные изменения
@@ -794,7 +1160,7 @@ ClusterMesh в модуле `cni-cilium` (доступен в редакциях
 - Descheduler: 0.37.0
 - Dex: 2.46.0
 - Dynamix Terraform provider: 4.12.2
-- etcd: 3.6.15
+- etcd: 3.6.17
 - Gatekeeper: 3.23.1
 - Google Cloud Platform Cloud provider: ccm/v33.4.0, ccm/v34.2.0, ccm/v35.0.5
 - Google Cloud Platform CSI driver: v1.15.4, v1.27.0
