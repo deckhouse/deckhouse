@@ -18,7 +18,12 @@ limitations under the License.
 
 package verity
 
+import "context"
+
 // removeIncompleteMapper is a no-op on non-Linux platforms: go-dmverity builds the device mapper ioctls only for Linux.
 func removeIncompleteMapper(string) (bool, error) {
 	return false, nil
 }
+
+// closeUnusedMapper is a no-op outside Linux.
+func closeUnusedMapper(context.Context, string, string) error { return nil }

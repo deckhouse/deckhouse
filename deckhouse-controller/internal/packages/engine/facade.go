@@ -163,6 +163,11 @@ func (e *Engine) DiskCleanup(ctx context.Context, apps, modules []disk.PreserveP
 		errs = errors.Join(errs, fmt.Errorf("cleanup module packages: %w", err))
 	}
 
+	// TODO: Remove legacy cleanup once the Module V1 to V2 migration is complete.
+	if err := disk.CleanupLegacyModules(ctx, app.DownloadedModulesDir()); err != nil {
+		errs = errors.Join(errs, fmt.Errorf("cleanup legacy modules: %w", err))
+	}
+
 	return errs
 }
 

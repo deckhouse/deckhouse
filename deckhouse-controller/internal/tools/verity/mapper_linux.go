@@ -19,6 +19,7 @@ limitations under the License.
 package verity
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -29,9 +30,6 @@ import (
 
 	"github.com/deckhouse/deckhouse/pkg/log"
 )
-
-// verityUUIDPrefix starts the uuid veritysetup sets on the devices it creates
-const verityUUIDPrefix = "CRYPT-VERITY-"
 
 // removeIncompleteMapper removes the device mapper that an interrupted veritysetup open left
 // without a live table, as 'dmsetup remove' does. It reports false and keeps any other device.
@@ -69,4 +67,23 @@ func removeIncompleteMapper(name string) (bool, error) {
 // the veritysetup uuid isn't created by Deckhouse.
 func isIncompleteMapper(status dm.DeviceStatus) bool {
 	return !status.ActivePresent && status.OpenCount == 0 && strings.HasPrefix(status.UUID, verityUUIDPrefix)
+}
+
+// closeUnusedMapper rechecks identity and open count before closing a deleted image.
+func closeUnusedMapper(ctx context.Context, name, uuid string) error {
+	control, err := dm.Open()
+	if err != nil {
+		return err
+	}
+
+	status, err := control.DeviceStatus(name)
+	if err = errors.Join(err, control.Close()); err != nil {
+		return err
+	}
+
+	if status.UUID != uuid || status.OpenCount != 0 || !status.ActivePresent {
+		return nil
+	}
+
+	return CloseMapper(ctx, name)
 }
