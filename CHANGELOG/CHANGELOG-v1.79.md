@@ -60,6 +60,7 @@
  - **[cloud-provider-dynamix]** Support selecting a storage endpoint and pool for Dynamix node disks and persistent volumes.
  - **[cloud-provider-vcd]** Builds capcd, CCM and CSI from Flant-maintained forks with VCD API negotiation capped at 38.1; adds UDP LoadBalancer support, client-IP preservation via the vcd.cpi.flant.com/preserve-client-ip annotation with NSX-T firewall groups, batched cloud-init VM configuration to reduce VCD API contention during scale-out, and VCDInstanceClass.spec.additionalNetworks for attaching extra org VDC networks (changing it recreates CloudEphemeral nodes).
  - **[cni-cilium]** Added an upgrade check and the `CNICiliumPolicyWithRemovedL7RulesFound` alert to block upgrading to Cilium 1.20 while policies use removed Kafka or proxylib L7 rules (`rules.kafka`, `rules.l7proto`, `rules.l7`).
+ - **[cni-cilium]** NetworkPeering now supports IPAM for Main network.
  - **[control-plane-manager]** Audit Deckhouse Group changes and UserOperation creation at Metadata level when no earlier audit rule matches.
  - **[control-plane-manager]** Audit platform releases and changes to module overrides, log delivery, and security event configuration.
  - **[control-plane-manager]** Enable compact pre-compressed /openapi/v2 caching in kube-apiserver in EE editions to reduce memory usage, with the D8DisableOpenAPIV2CompactCache feature gate to opt out.
@@ -170,6 +171,8 @@
  - **[candi]** Restore node bootstrap on Astra Linux SE 1.8.3 and 1.8.5 with mandatory integrity control enabled.
     On affected nodes, Bashible restarts containerd and kubelet after removing the service overrides.
  - **[cert-manager]** Update cert-manager to 1.21.3 to fix repeated ACME renewals and enforce certificate ownership of private key Secrets.
+ - **[cert-manager]** Validate IngressClass grants when saving an Issuer with ACME HTTP-01 solvers.
+    If a new or recreated Issuer references a restricted IngressClass, choose a class available to the project. Existing unchanged references remain valid on update.
  - **[cloud-provider-aws]** AWS spot nodes stuck in `Ready,SchedulingDisabled` after a `REBALANCE_RECOMMENDATION` from AWS are now drained and replaced, matching the `spot-itn` path
  - **[cloud-provider-aws]** Preserve provider-managed VolumeSnapshotClasses when disabling snapshot-controller after migrating to storage-foundation.
  - **[cloud-provider-azure]** Disable the node-ipam controller in the cloud-controller-manager to prevent duplicate pod CIDRs and conflicting routes.
@@ -196,8 +199,11 @@
  - **[cloud-provider-vsphere]** Preserve provider-managed VolumeSnapshotClasses when disabling snapshot-controller after migrating to storage-foundation.
  - **[cloud-provider-vsphere]** fix NodeGroup teardown hang caused by premature deletion of an override VSphereDeploymentZone while a CAPI Machine still references it
  - **[cloud-provider-yandex]** quote label values in generated MachineClass manifests
+ - **[cloud-provider-zvirt]** Fixes csi-driver startup crash "TLS not configured" when insecure is false and no caBundle is set (fallback to the system CA pool), fixes volume resize finalizing without node filesystem expansion when ControllerExpandVolume is retried, and allows the first ModuleConfig v2 enable on a running cluster without manual namespace creation via dhctl.
  - **[cloud-provider-zvirt]** zVirt CSI driver NodeUnpublishVolume now verifies that the unmount actually succeeded
     Pods using zVirt CSI volumes could hang in Terminating or Completed forever - the driver reported a successful unmount while the mount point stayed alive, and kubelet waited indefinitely during pod cleanup. The driver now detects a stale mount entry and returns an error so kubelet can retry.
+ - **[cni-cilium]** Fixed a loss of cross-node connectivity caused by Cilium restoring stale internal IP addresses after a node was recreated with a different Pod CIDR.
+    Cilium agents will restart. Nodes that need a new router IP may briefly lose connectivity while Cilium regenerates endpoints.
  - **[cni-cilium]** Fixed kernel version parsing for distribution suffixes. Upgrades requiring Linux 5.10 or later now wait until Deckhouse can determine the minimum kernel version across nodes.
  - **[cni-cilium]** Fixed packet loss caused by Cilium overwriting the MTU of interfaces managed by other network plugins.
     Cilium agents restart during the update. Cilium skips MTU updates for
@@ -272,8 +278,10 @@
  - **[dhctl]** dhctl opens the SSH connection to the cluster's registry storage only when it needs the storage, reaches it with `--ssh-legacy-mode` too, and does so in `terraform check` and in commander converge's check.
  - **[dhctl]** dhctl reads an external cloud provider module from the cluster's own registry storage through the SSH tunnel when the cluster has no upstream registry, so `config edit`, `converge` and `check` work on air-gapped clusters.
  - **[docs]** Documented automatic application updates and version compatibility rules, including their defaults and `upgrade.from`.
+ - **[docs]** External module documentation remains available when a page uses the module-include shortcode.
  - **[docs]** List Astra Linux Special Edition 1.8.7 for all editions in the supported OS table.
  - **[docs]** Remove the Bitrix24 chat widget from the Russian and English documentation.
+ - **[docs]** Restored missing Deckhouse Platform articles in search results and fixed search indexing for pages with force_searchable set to true.
  - **[documentation]** Module documentation renders on licensed editions in the `Managed` registry mode: docs-builder can read the upstream credentials.
  - **[documentation]** The documentation builder uses Hugo v0.172.3 and patched zstd and Go networking libraries.
     Documentation pods restart during the upgrade.
@@ -331,6 +339,8 @@
  - **[network-gateway]** Disable privilege escalation for SNAT pods so they pass Restricted pod security enforcement.
  - **[network-policy-engine]** Allow kube-router to enforce NetworkPolicy when system namespaces use the Restricted pod security profile.
  - **[node-local-dns]** Allow node-local DNS and its metrics endpoint to run on the host network under Restricted pod security enforcement.
+ - **[node-manager]** Cluster Autoscaler no longer reduces the target size of an MCM node group on a scale-up timeout, preventing this rollback from deleting registered nodes.
+    Cluster Autoscaler restarts on Kubernetes 1.36 and 1.37. MCM may continue provisioning VMs after demand subsides, which can increase cloud costs.
  - **[node-manager]** Collect orphaned ownerless NodeConfig objects without a Node after a 20m silence grace period and base rollout maxConcurrent percentage on live Nodes.
  - **[node-manager]** Defer OS image updates on Deckhouse Engine nodes until bootstrap finishes and the node becomes Ready, and wait for managed pods before broadcasting shutdown to kubelet (nodelet v0.1.24, Engine image v0.1.21).
     Deckhouse Engine nodes reboot into the new OS image according to their NodeGroup update rules.
@@ -374,7 +384,9 @@
     Single-master clusters will roll out registry-controller, registry-storage and registry-storage-image-holder once on update.
  - **[registry]** Leaving the Managed mode for Unmanaged no longer leaves a node with the agent's containerd drop-in pointing at the stopped agent, or without the registry configuration the agent removed.
  - **[registry]** Match masked mirror credentials to their registry endpoints when mirror lists are reordered.
+ - **[registry]** Replicate and verify platform and module release-channel tags across registry storage replicas.
  - **[registry]** Returning to `Managed` publishes the in-cluster image address only after every node has applied the layout of the current configuration.
+ - **[registry]** Strip the upstream origin from absolute pagination Link headers in registry-agent so clients stay on the local proxy.
  - **[registry]** Switching from `Managed` to `Unmanaged` moves the cluster to `primary.upstream` only once the module has accepted that upstream and every node pulls from it, so the control plane is no longer sent to a registry it cannot pull from.
     Until then the cluster stays on the in-cluster registry and the new `D8RegistryDrainWaitsForUpstream` alert fires after 10 minutes. If the upstream never passes the check, set the module to `Managed` again with a working `primary.upstream`.
  - **[registry]** Switching the module from `Managed` to `Unmanaged` removes the `RegistryNode` objects as the agent leaves each node.
@@ -425,6 +437,7 @@
     Dex pods restart.
  - **[user-authn]** Fixed CVE-2026-128085 in `go.opentelemetry.io/otel/trace`.
  - **[user-authn]** Fixed CVE-2026-97044 and CVE-2026-97047 in `golang.org/x/net`.
+ - **[user-authn]** Prevent false client table alerts when the shared dex-authenticator loads the Secret before its volume is ready.
  - **[user-authn]** Raise the AuthRequest quota of Dex from 10000 to 25000.
  - **[user-authn]** Removed alerts about the internal state of user-authn-controller and dex-authenticator, and stopped alerting on the DexProvider of Deckhouse Commander.
     Alerts removed: D8UserAuthnIdentityMigrationIncomplete, D8UserAuthnRevocationFeedLagging, D8UserAuthnRevocationFeedNotConsumed, D8UserAuthnControllerReconcileErrorsHigh. Routes and silences that match these names no longer match anything.

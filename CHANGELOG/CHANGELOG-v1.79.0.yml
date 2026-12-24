@@ -84,6 +84,10 @@ cert-manager:
     - summary: >-
         Update cert-manager to 1.21.3 to fix repeated ACME renewals and enforce certificate ownership
         of private key Secrets.
+    - summary: Validate IngressClass grants when saving an Issuer with ACME HTTP-01 solvers.
+      impact: >-
+        If a new or recreated Issuer references a restricted IngressClass, choose a class available to
+        the project. Existing unchanged references remain valid on update.
   fixed_vulnerabilities:
     certManagerAcmeSolver:
       - CVE-2026-128085
@@ -116,6 +120,7 @@ ci:
     - summary: Fix broken nested Go unit tests on main and shard the modules test suite across parallel
         jobs.
     - summary: Prevent Gitleaks from flagging the Kubernetes PriorityClass API group in the apiGroup field.
+    - summary: Prevent GitLab build jobs from accumulating duplicate SSH host keys on shared runners.
 cilium-hubble:
   fixes:
     - summary: Clarify Hubble enablement, UI deployment and node-local CLI access.
@@ -259,6 +264,11 @@ cloud-provider-zvirt:
         Pods using zVirt CSI volumes could hang in Terminating or Completed forever - the driver reported
         a successful unmount while the mount point stayed alive, and kubelet waited indefinitely during
         pod cleanup. The driver now detects a stale mount entry and returns an error so kubelet can retry.
+    - summary: >-
+        Fixes csi-driver startup crash "TLS not configured" when insecure is false and no caBundle is
+        set (fallback to the system CA pool), fixes volume resize finalizing without node filesystem expansion
+        when ControllerExpandVolume is retried, and allows the first ModuleConfig v2 enable on a running
+        cluster without manual namespace creation via dhctl.
 cni-cilium:
   features:
     - summary: NetworkPeering refactoring.
@@ -266,6 +276,7 @@ cni-cilium:
         Added an upgrade check and the `CNICiliumPolicyWithRemovedL7RulesFound` alert to block upgrading
         to Cilium 1.20 while policies use removed Kafka or proxylib L7 rules (`rules.kafka`, `rules.l7proto`,
         `rules.l7`).
+    - summary: NetworkPeering now supports IPAM for Main network.
   fixes:
     - summary: Got rid of unwanted alerts if CVE-2026-98432 mitigation is Disabled in CM.
     - summary: >-
@@ -285,6 +296,12 @@ cni-cilium:
     - summary: >-
         Fixed kernel version parsing for distribution suffixes. Upgrades requiring Linux 5.10 or later
         now wait until Deckhouse can determine the minimum kernel version across nodes.
+    - summary: >-
+        Fixed a loss of cross-node connectivity caused by Cilium restoring stale internal IP addresses
+        after a node was recreated with a different Pod CIDR.
+      impact: >-
+        Cilium agents will restart. Nodes that need a new router IP may briefly lose connectivity while
+        Cilium regenerates endpoints.
 common:
   fixes:
     - summary: >-
@@ -697,6 +714,8 @@ dhctl:
         Retry requests when Kubernetes admission is temporarily unavailable so dhctl can save infrastructure
         state after the API recovers.
     - summary: Report intermediate progress while deleting Deckhouse resources during cluster destruction.
+    - summary: Ignores comment-only fragments before the leading document separator in multi-document
+        YAML configs.
 docs:
   features:
     - summary: >-
@@ -746,6 +765,10 @@ docs:
         releases (1.35.12, 1.36.8, 1.37.4).
     - summary: >-
         Correct replicated LVM setup and migration examples for the current sds-replicated-volume configuration.
+    - summary: >-
+        Restored missing Deckhouse Platform articles in search results and fixed search indexing for pages
+        with force_searchable set to true.
+    - summary: External module documentation remains available when a page uses the module-include shortcode.
 documentation:
   fixes:
     - summary: Fix a performance regression in external module documentation rendering. Update Hugo to
@@ -1330,6 +1353,12 @@ node-manager:
     - summary: Exclude CAPI groups disabled by autoscaling bounds before reading infrastructure templates.
       impact: Cluster Autoscaler will restart.
     - summary: Prevent CAPI autoscaling from blocking on missing StaticMachineTemplate read permissions.
+    - summary: >-
+        Cluster Autoscaler no longer reduces the target size of an MCM node group on a scale-up timeout,
+        preventing this rollback from deleting registered nodes.
+      impact: >-
+        Cluster Autoscaler restarts on Kubernetes 1.36 and 1.37. MCM may continue provisioning VMs after
+        demand subsides, which can increase cloud costs.
   fixed_vulnerabilities:
     bashibleApiserver:
       - CVE-2026-97048
@@ -1519,6 +1548,10 @@ registry:
       impact: '`registry-agent` pods will be restarted on all nodes.'
     - summary: Account for the node-local registry proxy's required host access in Pod Security Standards
         checks.
+    - summary: Replicate and verify platform and module release-channel tags across registry storage replicas.
+    - summary: >-
+        Strip the upstream origin from absolute pagination Link headers in registry-agent so clients stay
+        on the local proxy.
 registry-packages-proxy:
   fixes:
     - summary: >-
@@ -1814,6 +1847,9 @@ user-authn:
     - summary: >-
         DexAuthenticator no longer refreshes a refresh token that Dex has refused, so a page that polls
         its backend after the sign-in has ended no longer sends a refusal to Dex every few seconds.
+    - summary: >-
+        Prevent false client table alerts when the shared dex-authenticator loads the Secret before its
+        volume is ready.
   fixed_vulnerabilities:
     basicAuthProxy:
       - CVE-2026-97044
