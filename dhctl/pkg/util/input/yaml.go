@@ -21,6 +21,18 @@ import (
 
 var YAMLSplitRegexp = regexp.MustCompile(`(?:^|\s*\n)---\s*`)
 
+// IsBlankOrCommentOnly reports whether a split YAML fragment carries no content:
+// every non-blank line is a comment.
+func IsBlankOrCommentOnly(doc string) bool {
+	for line := range strings.Lines(strings.TrimSpace(doc)) {
+		if trimmed := strings.TrimSpace(line); trimmed != "" && !strings.HasPrefix(trimmed, "#") {
+			return false
+		}
+	}
+
+	return true
+}
+
 func CombineYAMLs(yamls ...string) string {
 	var res string
 	for _, yaml := range yamls {
@@ -33,7 +45,7 @@ func CombineYAMLs(yamls ...string) string {
 		for _, doc := range docs {
 			trimmedDoc := strings.TrimSpace(doc)
 
-			if trimmedDoc == "" || trimmedDoc == "---" {
+			if trimmedDoc == "" || trimmedDoc == "---" || IsBlankOrCommentOnly(trimmedDoc) {
 				continue
 			}
 
