@@ -389,6 +389,11 @@ func parseDocument(ctx context.Context, doc string, metaConfig *MetaConfig, sche
 		return false, nil
 	}
 
+	// Comment lines before the leading `---` form a fragment of their own; it is not a document.
+	if input.IsBlankOrCommentOnly(doc) {
+		return false, nil
+	}
+
 	options := applyOptions(opts...)
 	docData := []byte(doc)
 
@@ -565,7 +570,7 @@ func ParseConfigFromData(
 			errs.Append(ErrKindValidationFailed, Error{Messages: []string{err.Error()}})
 			continue
 		}
-		if !found && strings.TrimSpace(doc) != "" {
+		if !found && strings.TrimSpace(doc) != "" && !input.IsBlankOrCommentOnly(doc) {
 			var index SchemaIndex
 			_ = yaml.Unmarshal([]byte(doc), &index)
 			if index.Kind != "" && index.Version != "" {

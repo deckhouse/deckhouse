@@ -158,12 +158,69 @@ kind: ModuleConfig`},
 			out: `apiVersion: deckhouse.io/v1alpha1
 kind: ModuleConfig
 `},
+		"comment-only fragments are dropped": {
+			in: []string{`# a comment before the leading separator
+# another comment
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: ModuleConfig
+metadata:
+  name: first
+---
+# a comment-only fragment between documents
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: ModuleConfig
+metadata:
+  name: second
+`},
+			out: `apiVersion: deckhouse.io/v1alpha1
+kind: ModuleConfig
+metadata:
+  name: first
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: ModuleConfig
+metadata:
+  name: second
+`},
+		"comments attached to a document are kept": {
+			in: []string{`# a comment belonging to the document
+apiVersion: deckhouse.io/v1alpha1
+kind: ModuleConfig
+`},
+			out: `# a comment belonging to the document
+apiVersion: deckhouse.io/v1alpha1
+kind: ModuleConfig
+`},
 	}
 
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			out := input.CombineYAMLs(tt.in...)
 			assert.Equal(t, tt.out, out)
+		})
+	}
+}
+
+func TestIsBlankOrCommentOnly(t *testing.T) {
+	tests := map[string]struct {
+		in  string
+		out bool
+	}{
+		"empty":                     {in: ``, out: true},
+		"blank lines":               {in: "\n  \n\t\n", out: true},
+		"single comment":            {in: `# comment`, out: true},
+		"comments and blank lines":  {in: "# one\n\n  # two\n", out: true},
+		"content after a comment":   {in: "# comment\napiVersion: v1", out: false},
+		"content before a comment":  {in: "kind: A\n# trailing", out: false},
+		"yaml directive is content": {in: "%YAML 1.2\n# comment", out: false},
+		"indented content":          {in: "  key: value", out: false},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tt.out, input.IsBlankOrCommentOnly(tt.in))
 		})
 	}
 }
