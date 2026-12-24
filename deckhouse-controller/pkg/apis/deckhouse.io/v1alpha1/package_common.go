@@ -104,12 +104,33 @@ const (
 	// PackageAnnotationDevMode selects an image tag in spec.packageVersion when set to "true".
 	PackageAnnotationDevMode = "packages.deckhouse.io/dev-mode"
 
-	// PackageAnnotationApplyNow skips the update windows of an Application or a Module for one version: its value is
-	// the version to apply now, and it takes effect only while TargetVersion equals it exactly, as a string ("v1.2.3"
-	// does not match "1.2.3"). Bound to a version rather than "true" because a package, unlike a release, lives across
-	// versions: the next update obeys the windows again without anyone removing the annotation.
+	// PackageAnnotationApplyNow skips update windows for upgrades through the annotated version inclusive.
 	PackageAnnotationApplyNow = "packages.deckhouse.io/apply-now"
 )
+
+// ShouldApplyNow reports whether the target is an upgrade within the apply-now limit.
+func ShouldApplyNow(current, target, limit string) bool {
+	if limit == "" {
+		return false
+	}
+
+	maxVersion, err := semver.NewVersion(limit)
+	if err != nil {
+		return false
+	}
+
+	installed, err := semver.NewVersion(current)
+	if err != nil {
+		return false
+	}
+
+	next, err := semver.NewVersion(target)
+	if err != nil {
+		return false
+	}
+
+	return installed.LessThan(next) && next.LessThanEqual(maxVersion)
+}
 
 // IsForceRemoved reports whether obj is being deleted with PackageAnnotationForceRemove set to "true".
 func IsForceRemoved(obj metav1.Object) bool {

@@ -301,7 +301,7 @@ func (r *reconciler) handleDefault(ctx context.Context, module, original *v1beta
 	}
 
 	// In an automatic mode the update windows hold the switch to a new version, also of a version the user set,
-	// unless the apply-now annotation names the version the engine runs.
+	// unless apply-now covers the upgrade.
 	r.manager.ApplyModule(engine.Module{
 		Name:            module.Name,
 		Version:         version,
