@@ -488,12 +488,9 @@ func (a *Application) UpdateMode() v1alpha2.UpdateMode {
 	return ParseApplicationUpdateMode(a.Spec.Update.Mode)
 }
 
-// ApplyNow reports whether the application asks to skip the update windows for the version the engine runs
-// (v1alpha1.PackageAnnotationApplyNow).
+// ApplyNow reports whether the application upgrade can skip update windows.
 func (a *Application) ApplyNow() bool {
-	version := a.Annotations[PackageAnnotationApplyNow]
-
-	return version != "" && version == a.TargetVersion()
+	return ShouldApplyNow(a.InstalledVersion(), a.TargetVersion(), a.Annotations[PackageAnnotationApplyNow])
 }
 
 // InstalledVersion returns status.currentVersion, the version activated last; empty before the first activation.

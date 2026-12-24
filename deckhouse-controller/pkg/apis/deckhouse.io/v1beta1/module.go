@@ -350,12 +350,9 @@ func (m *Module) IsDevMode() bool {
 	return m.Name != "global" && !m.IsEmbedded() && m.Annotations[v1alpha1.PackageAnnotationDevMode] == "true"
 }
 
-// ApplyNow reports whether the module asks to skip the update windows for the version the engine runs
-// (v1alpha1.PackageAnnotationApplyNow).
+// ApplyNow reports whether the module upgrade can skip update windows.
 func (m *Module) ApplyNow() bool {
-	version := m.Annotations[v1alpha1.PackageAnnotationApplyNow]
-
-	return version != "" && version == m.TargetVersion()
+	return v1alpha1.ShouldApplyNow(m.InstalledVersion(), m.TargetVersion(), m.Annotations[v1alpha1.PackageAnnotationApplyNow])
 }
 
 // DisabledAtRest reports whether an explicitly disabled module has finished disabling and needs no restore.

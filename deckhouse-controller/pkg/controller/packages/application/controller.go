@@ -303,7 +303,7 @@ func (r *reconciler) handleCreateOrUpdate(ctx context.Context, app *v1alpha1.App
 	}
 
 	// In an automatic mode the windows of spec.update hold the switch to a new version, also of a
-	// version the user set, unless the apply-now annotation names the version the engine runs.
+	// version the user set, unless apply-now covers the upgrade.
 	r.manager.ApplyApplication(engine.Application{
 		Namespace:        app.Namespace,
 		Name:             app.Name,
