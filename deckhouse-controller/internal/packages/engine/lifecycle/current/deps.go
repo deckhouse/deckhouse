@@ -56,6 +56,7 @@ type Config struct {
 
 // reportWriter is the only part of the Report Current may write.
 type reportWriter interface {
+	SetStep(name string)
 	// UpdateCurrent is atomic: the loop and the apply step in the worker both call it.
 	UpdateCurrent(f func(*model.CurrentReport))
 }

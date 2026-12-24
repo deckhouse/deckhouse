@@ -275,14 +275,14 @@ func (s *SchedulerSuite) TestOrderTierGate() {
 	s.Contains(gated(s.collectEvents()), "functional")
 }
 
-// TestUnconvergedNamesRevisionAndBlocker confirms the debug view of the convergence: every
-// unconverged module with the revision being converged and what holds its gate, a tier named by the
-// nodes of the nearest unconverged one below, so a functional module names the tier it waits on
-// directly and not the one that tier waits on.
-func (s *SchedulerSuite) TestUnconvergedNamesRevisionAndBlocker() {
+// TestUnconvergedTree checks tier ordering and dependencies hidden by the global barrier.
+func (s *SchedulerSuite) TestUnconvergedTree() {
 	s.activateGlobal()
+	s.versions["console"] = mustVersion("2.0.0")
 
 	for _, p := range []*testPackage{
+		{name: "api", version: mustVersion("1.0.0"), module: true, revision: "v1.0.0",
+			constraints: schedule.Constraints{Order: schedule.FunctionalOrder, Dependencies: map[string]schedule.Dependency{"console": {}}}},
 		{name: "deckhouse", version: mustVersion("1.0.0"), module: true, revision: "v1.0.0", constraints: schedule.Constraints{Order: 2}},
 		{name: "cni", version: mustVersion("1.0.0"), module: true, revision: "v1.0.0", constraints: schedule.Constraints{Order: 2}},
 		{name: "node-manager", version: mustVersion("1.0.0"), module: true, revision: "v1.0.0", constraints: schedule.Constraints{Order: 40}},
@@ -292,19 +292,48 @@ func (s *SchedulerSuite) TestUnconvergedNamesRevisionAndBlocker() {
 	}
 
 	// The modules' revisions are Global's inputs: it is the barrier again until it runs.
-	s.Equal("global", s.sched.Unconverged().Nodes["console"].WaitsFor)
+	nodes := s.sched.Unconverged().Nodes
+	s.Require().Contains(nodes, globalName)
+	s.Empty(nodes[globalName].WaitsFor)
+	s.Equal([]string{globalName}, nodes["console"].WaitsFor)
+	s.Equal([]string{"console"}, nodes["api"].WaitsFor)
 	s.converge(globalName)
 
 	s.Equal(map[string]schedule.UnconvergedNode{
 		"deckhouse":    {Revision: "v1.0.0"},
 		"cni":          {Revision: "v1.0.0"},
-		"node-manager": {Revision: "v1.0.0", WaitsFor: "cni, deckhouse"},
-		"console":      {Revision: "v2.0.0", WaitsFor: "node-manager"},
+		"node-manager": {Revision: "v1.0.0", WaitsFor: []string{"cni", "deckhouse"}},
+		"console":      {Revision: "v2.0.0", WaitsFor: []string{"node-manager"}},
+		"api":          {Revision: "v1.0.0", WaitsFor: []string{"console"}},
 	}, s.sched.Unconverged().Nodes)
 
 	s.converge("deckhouse")
 	s.converge("cni")
-	s.Equal("node-manager", s.sched.Unconverged().Nodes["console"].WaitsFor)
+	s.Equal([]string{"node-manager"}, s.sched.Unconverged().Nodes["console"].WaitsFor)
+}
+
+// TestUnconvergedBlockers checks full tiers, overlapping AnyOf members and completed parents.
+func (s *SchedulerSuite) TestUnconvergedBlockers() {
+	s.activateGlobal()
+	for _, name := range []string{"a", "b", "c", "d"} {
+		s.versions[name] = mustVersion("1.0.0")
+		s.Require().NoError(s.addNode(&testPackage{name: name, module: true, version: s.versions[name], constraints: schedule.Constraints{Order: 2}}))
+	}
+	s.Require().NoError(s.addNode(&testPackage{name: "child", module: true, version: mustVersion("1.0.0"),
+		constraints: schedule.Constraints{
+			Order:        2,
+			Dependencies: map[string]schedule.Dependency{"a": {}, "b": {}},
+			AnyOf: []schedule.AnyOfGroup{{Name: "providers", Members: map[string]*semver.Constraints{
+				"b": mustConstraint(">=1.0.0"), "c": mustConstraint(">=1.0.0"),
+			}}},
+		}}))
+	s.Require().NoError(s.addNode(&testPackage{name: "next", module: true, version: mustVersion("1.0.0"), constraints: schedule.Constraints{Order: 40}}))
+	s.converge(globalName)
+	nodes := s.sched.Unconverged().Nodes
+	s.Equal([]string{"a", "b", "c"}, nodes["child"].WaitsFor)
+	s.Equal([]string{"a", "b", "c", "child", "d"}, nodes["next"].WaitsFor)
+	s.converge("b")
+	s.Equal([]string{"a", "c"}, s.sched.Unconverged().Nodes["child"].WaitsFor)
 }
 
 // TestDisabledNodeUnblocksHigherTier exercises "a disabled node is converged":

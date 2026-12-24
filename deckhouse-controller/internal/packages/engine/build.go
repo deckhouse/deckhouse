@@ -118,8 +118,6 @@ type Engine struct {
 	// ownsOperatorMetrics: without addon-operator the engine emits deckhouse_live_ticks and the
 	// convergence metrics, which addon-operator emits otherwise.
 	ownsOperatorMetrics bool
-	// convergence writes the convergence metrics; nil when addon-operator owns them.
-	convergence *convergence
 
 	// stopOnce: the core's Shutdown must run exactly once. done ends the goroutines Start runs;
 	// stopped waits for them.
@@ -194,10 +192,9 @@ func Build(cli kclient.Client, moduleManager moduleManager, metricStorage metric
 		return nil, fmt.Errorf("new edition: %w", err)
 	}
 
-	var onConvergence func(converged bool)
+	var onConvergence func(time.Duration)
 	if e.ownsOperatorMetrics {
-		e.convergence = &convergence{metrics: metricStorage}
-		onConvergence = e.convergence.changed
+		onConvergence = e.recordConvergence
 	}
 
 	e.scheduler = buildScheduler(cli, moduleManager, e.global, edit, onConvergence, logger)

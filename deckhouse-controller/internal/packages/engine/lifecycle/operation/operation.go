@@ -14,7 +14,7 @@
 
 // Package operation runs one operation of Current, Global or the package Reconciler (the
 // preparation of a candidate): its steps, in order, in a worker goroutine that the owner's loop
-// starts and cancels. It decides nothing and reports nothing; the steps are closures over a
+// starts and cancels. It makes no lifecycle decisions; the steps are closures over a
 // per-operation state the owner keeps, so this package knows nothing of its owners.
 package operation
 
@@ -87,6 +87,12 @@ type Operation struct {
 // Start runs steps in order in a new goroutine under a child of ctx and stops at the first
 // failure; name is the package the spans carry. Non-blocking.
 func Start(ctx context.Context, name string, kind Kind, key string, steps []Step) *Operation {
+	return StartTracked(ctx, name, kind, key, steps, nil)
+}
+
+// StartTracked runs an operation like Start and reports each step from the worker.
+// The worker clears the step before delivering the result, including on failure or cancellation.
+func StartTracked(ctx context.Context, name string, kind Kind, key string, steps []Step, setStep func(string)) *Operation {
 	ctx, cancel := context.WithCancel(ctx)
 
 	o := &Operation{Kind: kind, Key: key, cancel: cancel, done: make(chan Result, 1)}
@@ -94,7 +100,7 @@ func Start(ctx context.Context, name string, kind Kind, key string, steps []Step
 	go func() {
 		defer cancel()
 
-		o.done <- run(ctx, name, kind, key, steps)
+		o.done <- run(ctx, name, kind, key, steps, setStep)
 	}()
 
 	return o
@@ -116,14 +122,22 @@ func (o *Operation) Done() <-chan Result {
 }
 
 // run executes steps and builds the result, under one span with a child span per step.
-func run(ctx context.Context, name string, kind Kind, key string, steps []Step) Result {
+func run(ctx context.Context, name string, kind Kind, key string, steps []Step, setStep func(string)) Result {
 	ctx, span := otel.Tracer(tracerName).Start(ctx, string(kind), trace.WithAttributes(
 		attribute.String("package", name),
 		attribute.String("kind", string(kind)),
 		attribute.String("key", key)))
 	defer span.End()
 
+	if setStep != nil {
+		defer setStep("")
+	}
+
 	for i := range steps {
+		if setStep != nil {
+			setStep(steps[i].Name)
+		}
+
 		if err := runStep(ctx, &steps[i]); err != nil {
 			res := Result{Kind: kind, Key: key, Failed: &steps[i], Err: err, Canceled: ctx.Err() != nil}
 			span.SetAttributes(attribute.String("failed_step", steps[i].Name), attribute.Bool("canceled", res.Canceled))

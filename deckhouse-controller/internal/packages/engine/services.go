@@ -85,9 +85,8 @@ func buildDisks(reg *registry.Service, logger *log.Logger) (diskBackend, diskBac
 // buildScheduler creates the paused scheduler with its rule getters. The gate inputs come from the
 // global values (the engine's global module, else addon-operator's); the hooks' enable signal
 // exists only with the engine's global module; dependencies are asked from addon-operator only
-// while modules live there; onConvergence, when set, is told every change of the graph's
-// convergence.
-func buildScheduler(cli kclient.Client, moduleManager moduleManager, globalModule *globalmodule.Module, edit *edition.Edition, onConvergence func(converged bool), logger *log.Logger) *schedule.Scheduler {
+// while modules live there; onConvergence receives the duration of each completed convergence.
+func buildScheduler(cli kclient.Client, moduleManager moduleManager, globalModule *globalmodule.Module, edit *edition.Edition, onConvergence func(time.Duration), logger *log.Logger) *schedule.Scheduler {
 	// globalValue reads one global value: the getters run for every node on every computation, so
 	// they must not copy the whole global values the way a render does.
 	var globalValue func(key string) (any, bool)

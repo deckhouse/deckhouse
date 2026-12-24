@@ -211,6 +211,7 @@ func (r *Reconciler) reconcile(ctx context.Context, in reconcilerInput) {
 		r.reporter.SetCandidate(model.CandidateReport{
 			Version: desired.Version,
 			Step:    d.Step,
+			RetryAt: r.candidate.backoff.Until(),
 			Reason:  d.Reason,
 			Message: d.Message,
 		})

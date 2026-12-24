@@ -87,6 +87,7 @@ func failureReason(step *operation.Step, err error) string {
 // left as it is: a failure never uninstalls.
 func (r *Reconciler) reportFailure(res operation.Result, steps []operation.Step) {
 	failure := model.FalseCondition(failureReason(res.Failed, res.Err), fmt.Sprintf("%s: %v", res.Failed.Name, res.Err))
+	failure.RetryAt = r.state.operations.Until()
 
 	r.reporter.UpdateCurrent(func(cr *model.CurrentReport) {
 		*cr = operationConditions(*cr, r.state.version, steps, res.Failed, failure)

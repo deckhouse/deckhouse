@@ -20,6 +20,8 @@ package engine
 import (
 	"context"
 	"errors"
+	"math"
+	"time"
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/app"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/apps"
@@ -136,41 +138,61 @@ func (e *Engine) DumpSchedulerByName(name string) any {
 
 // ConvergeDump is what the convergence waits for; Packages is empty once Converged.
 type ConvergeDump struct {
-	Converged bool                           `json:"converged" yaml:"converged"`
-	Paused    bool                           `json:"paused,omitempty" yaml:"paused,omitempty"` // Paused: before the boot gate or stopped.
-	Packages  map[string]ConvergePackageDump `json:"packages,omitempty" yaml:"packages,omitempty"`
+	// DurationSeconds is present only while the scheduler is converging.
+	DurationSeconds *float64                       `json:"durationSeconds,omitempty" yaml:"durationSeconds,omitempty"`
+	Converged       bool                           `json:"converged" yaml:"converged"`
+	Paused          bool                           `json:"paused,omitempty" yaml:"paused,omitempty"` // Paused: before the boot gate or stopped.
+	Packages        map[string]ConvergePackageDump `json:"packages,omitempty" yaml:"packages,omitempty"`
 }
 
-// ConvergePackageDump is one unconverged node: what it waits for and the failure its report holds.
+// ConvergePackageDump describes a pending node. Step is the active worker step.
+// RetryInSeconds rounds up the remaining delay for Error and is omitted when no retry is pending.
 type ConvergePackageDump struct {
-	Version  string `json:"version,omitempty" yaml:"version,omitempty"` // Version is the revision being converged.
-	WaitsFor string `json:"waitsFor,omitempty" yaml:"waitsFor,omitempty"`
-	Error    string `json:"error,omitempty" yaml:"error,omitempty"`
+	Step            string   `json:"step,omitempty" yaml:"step,omitempty"`
+	RetryInSeconds  int64    `json:"retryInSeconds,omitempty" yaml:"retryInSeconds,omitempty"`
+	Version         string   `json:"version,omitempty" yaml:"version,omitempty"`   // Version is the revision being converged.
+	WaitsFor        []string `json:"waitsFor,omitempty" yaml:"waitsFor,omitempty"` // WaitsFor lists blockers sorted by name.
+	WaitingForHooks bool     `json:"waitingForHooks,omitempty" yaml:"waitingForHooks,omitempty"`
+	Error           string   `json:"error,omitempty" yaml:"error,omitempty"`
 }
 
 // Converge returns the global and module nodes core.Engine.Converged waits for, each with its
 // failure; the scheduler and the reports are read apart, so it is not one snapshot.
 func (e *Engine) Converge() any {
+	return e.converge(time.Now())
+}
+
+// converge uses the same reference time for all retry countdowns in the snapshot.
+func (e *Engine) converge(now time.Time) ConvergeDump {
 	unconverged := e.scheduler.Unconverged()
 	synced := e.core.GlobalSynced()
 
-	d := ConvergeDump{Paused: unconverged.Paused, Packages: make(map[string]ConvergePackageDump)}
-	for name, n := range unconverged.Nodes {
-		w := ConvergePackageDump{Version: n.Revision, WaitsFor: n.WaitsFor}
-		if report, ok := e.core.Report(name); ok {
-			w.Error = failureOf(report)
-		}
-
-		d.Packages[name] = w
+	d := ConvergeDump{
+		Paused:          unconverged.Paused,
+		DurationSeconds: unconverged.DurationSeconds,
+		Packages:        make(map[string]ConvergePackageDump),
 	}
 
-	if !synced {
-		w := d.Packages[schedule.GlobalNode]
-		if w.WaitsFor == "" {
-			w.WaitsFor = "hooks synchronization"
-		}
+	// Before Resume the scheduler is paused, but global hooks may already be running or retrying.
+	if _, ok := unconverged.Nodes[schedule.GlobalNode]; !synced && !ok {
+		unconverged.Nodes[schedule.GlobalNode] = schedule.UnconvergedNode{}
+	}
 
-		d.Packages[schedule.GlobalNode] = w
+	for name, n := range unconverged.Nodes {
+		w := ConvergePackageDump{
+			Version:         n.Revision,
+			WaitsFor:        n.WaitsFor,
+			WaitingForHooks: name == schedule.GlobalNode && !synced,
+		}
+		if report, ok := e.core.Report(name); ok {
+			w.Step = report.Step
+			failure, retryAt := failureOf(report)
+			w.Error = failure
+			if w.Step == "" && retryAt.After(now) {
+				w.RetryInSeconds = int64(math.Ceil(retryAt.Sub(now).Seconds()))
+			}
+		}
+		d.Packages[name] = w
 	}
 
 	d.Converged = !d.Paused && len(d.Packages) == 0
@@ -178,24 +200,24 @@ func (e *Engine) Converge() any {
 	return d
 }
 
-// failureOf is the first failure of the report as "reason: message"; "" when nothing failed.
-func failureOf(r model.Report) string {
+// failureOf returns the first reported failure and its own retry deadline, if scheduled.
+func failureOf(r model.Report) (string, time.Time) {
 	for _, c := range []model.Condition{r.Current.Configured, r.Current.HooksProcessed, r.Current.ManifestsApplied} {
 		// ApplyingManifests is a release in progress, not a failure.
 		if c.Status == model.ConditionFalse && c.Reason != model.ReasonApplyingManifests {
-			return c.Reason + ": " + c.Message
+			return c.Reason + ": " + c.Message, c.RetryAt
 		}
 	}
 
 	if r.Candidate.Step != "" {
-		return r.Candidate.Reason + ": " + r.Candidate.Message
+		return r.Candidate.Reason + ": " + r.Candidate.Message, r.Candidate.RetryAt
 	}
 
 	if r.RemoveError != "" {
-		return model.ReasonReleaseDeleteFailed + ": " + r.RemoveError
+		return model.ReasonReleaseDeleteFailed + ": " + r.RemoveError, time.Time{}
 	}
 
-	return ""
+	return "", time.Time{}
 }
 
 func (e *Engine) dumpKind(kind model.Kind) map[string]packageDump {

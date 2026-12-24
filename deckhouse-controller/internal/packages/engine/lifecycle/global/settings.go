@@ -48,6 +48,7 @@ func (g *Global) accept(ctx context.Context, settings *model.Settings, checksum 
 
 		g.reporter.UpdateCurrent(func(r *model.CurrentReport) {
 			r.Configured = model.FalseCondition(model.ReasonSettingsInvalid, out.Err.Error())
+			r.Configured.RetryAt = out.Until
 		})
 
 		g.logger.Warn("global settings not accepted, the last accepted ones stay in force",

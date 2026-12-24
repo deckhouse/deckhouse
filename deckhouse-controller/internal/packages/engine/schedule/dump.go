@@ -15,10 +15,9 @@
 package schedule
 
 import (
-	"fmt"
 	"maps"
 	"slices"
-	"strings"
+	"time"
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/schedule/rule"
 )
@@ -103,15 +102,15 @@ func (s *Scheduler) DumpByName(name string) any {
 
 // Unconverged is what Converged waits for in the scheduler.
 type Unconverged struct {
-	Paused bool                       // Paused: paused or stopped, nothing is computed.
-	Nodes  map[string]UnconvergedNode // Nodes are the unconverged global and module nodes; empty while Paused.
+	DurationSeconds *float64
+	Paused          bool                       // Paused: paused or stopped, nothing is computed.
+	Nodes           map[string]UnconvergedNode // Nodes are the unconverged global and module nodes; empty while Paused.
 }
 
-// UnconvergedNode is one unconverged node; WaitsFor is empty while its gate is open.
+// UnconvergedNode describes a pending module or global and its immediate blockers.
 type UnconvergedNode struct {
-	Revision string // Revision is the node's revision, the one its Current runs.
-	// WaitsFor is global, the nodes of the nearest unconverged tier below, or a dependency or AnyOf member.
-	WaitsFor string
+	Revision string
+	WaitsFor []string
 }
 
 // Unconverged returns the global and module nodes Converged waits for; applications never hold it.
@@ -124,62 +123,80 @@ func (s *Scheduler) Unconverged() Unconverged {
 		return res
 	}
 
-	unconverged := s.lowestUnconverged()
-	fronts := make(map[Order]string)
+	if !s.convergingSince.IsZero() {
+		res.DurationSeconds = new(time.Since(s.convergingSince).Seconds())
+	}
 
-	for _, n := range s.nodes {
-		if (n.module || n.name == GlobalNode) && !n.converged {
-			waitsFor := s.blockerOf(n, unconverged)
-			// The tier rule held it (blockerOf checks it right after the barrier): name the nodes of
-			// the nearest unconverged tier below instead of the tier, so the chain of tiers reads
-			// from the dump; that tier in turn names the one below it.
-			if waitsFor != GlobalNode && unconverged < n.effectiveOrder {
-				below := s.nearestUnconvergedBelow(n.effectiveOrder)
-				if _, ok := fronts[below]; !ok {
-					fronts[below] = s.tierFront(below)
-				}
+	var fronts map[Order][]string
 
-				waitsFor = fronts[below]
-			}
+	global := s.nodes[GlobalNode]
+	globalPending := global != nil && !global.converged
+	if globalPending {
+		res.Nodes[GlobalNode] = UnconvergedNode{Revision: global.revision}
+	} else {
+		fronts = s.previousTiers()
+	}
 
-			res.Nodes[n.name] = UnconvergedNode{Revision: n.revision, WaitsFor: waitsFor}
+	for _, name := range s.enabled {
+		n := s.nodes[name]
+		if n.converged {
+			continue
 		}
+
+		// Keep dependency chains visible even when a shared barrier blocks the whole chain.
+		waits := s.pendingDependencies(n)
+		if len(waits) == 0 {
+			if globalPending {
+				waits = []string{GlobalNode}
+			} else {
+				waits = fronts[n.effectiveOrder]
+			}
+		}
+
+		res.Nodes[name] = UnconvergedNode{Revision: n.revision, WaitsFor: waits}
 	}
 
 	return res
 }
 
-// nearestUnconvergedBelow returns the highest order of an unconverged node below order: s.mu held.
-func (s *Scheduler) nearestUnconvergedBelow(order Order) Order {
-	var nearest Order
-
-	for _, n := range s.nodes {
-		if !n.converged && n.effectiveOrder < order && n.effectiveOrder > nearest {
-			nearest = n.effectiveOrder
+// pendingDependencies lists unfinished dependencies and AnyOf members retained by computeOrdering.
+// The caller holds s.mu.
+func (s *Scheduler) pendingDependencies(n *node) []string {
+	var names []string
+	for name := range n.dependencies {
+		if dep := s.nodes[name]; dep != nil && !dep.converged {
+			names = append(names, name)
 		}
 	}
 
-	return nearest
-}
-
-// frontLimit bounds the names tierFront lists; the rest are counted.
-const frontLimit = 3
-
-// tierFront names the unconverged nodes of the tier, sorted: what the nodes of the next higher tier wait for.
-func (s *Scheduler) tierFront(unconverged Order) string {
-	var names []string
-
-	for _, n := range s.nodes {
-		if !n.converged && n.effectiveOrder == unconverged {
-			names = append(names, n.name)
+	for name := range n.anyOfWaits {
+		if !s.nodes[name].converged {
+			names = append(names, name)
 		}
 	}
 
 	slices.Sort(names)
 
-	if len(names) > frontLimit {
-		return fmt.Sprintf("%s +%d", strings.Join(names[:frontLimit], ", "), len(names)-frontLimit)
+	return slices.Compact(names)
+}
+
+// previousTiers maps each unfinished tier to all unfinished nodes in the tier just below it.
+// The caller holds s.mu.
+func (s *Scheduler) previousTiers() map[Order][]string {
+	tiers := make(map[Order][]string)
+	for _, n := range s.nodes {
+		if !n.converged {
+			tiers[n.effectiveOrder] = append(tiers[n.effectiveOrder], n.name)
+		}
 	}
 
-	return strings.Join(names, ", ")
+	previous := make(map[Order][]string, len(tiers))
+	var below []string
+	for _, order := range slices.Sorted(maps.Keys(tiers)) {
+		previous[order] = below
+		below = tiers[order]
+		slices.Sort(below)
+	}
+
+	return previous
 }

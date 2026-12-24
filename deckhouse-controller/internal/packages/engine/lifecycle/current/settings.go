@@ -54,6 +54,7 @@ func (r *Reconciler) accept(ctx context.Context, config *model.Configuration, ch
 
 		r.reporter.UpdateCurrent(func(r *model.CurrentReport) {
 			r.Configured = model.FalseCondition(model.ReasonSettingsInvalid, out.Err.Error())
+			r.Configured.RetryAt = out.Until
 		})
 
 		r.logger.Warn("configuration not accepted, the last accepted one stays in force",

@@ -127,12 +127,16 @@ func (s *tracingSuite) TestCanceledOperationIsMarked() {
 		return ctx.Err()
 	}}
 
-	op := operation.Start(context.Background(), "echo", operation.Run, "inputs", []operation.Step{blocking})
+	var steps []string
+	op := operation.StartTracked(context.Background(), "echo", operation.Run, "inputs", []operation.Step{blocking}, func(step string) {
+		steps = append(steps, step)
+	})
 	<-started
 	op.Cancel()
 
 	res := <-op.Done()
 	s.Require().True(res.Canceled)
+	s.Equal([]string{"wait", ""}, steps)
 
 	s.Contains(s.spans()[string(operation.Run)].Attributes(), attribute.Bool("canceled", true))
 }

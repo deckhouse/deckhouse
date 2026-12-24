@@ -83,6 +83,7 @@ func (g *Global) reportSuccess(a *configstate.Accepted) {
 // reason.
 func (g *Global) reportFailure(res operation.Result) {
 	cond := model.FalseCondition(res.Failed.Reason, fmt.Sprintf("%s: %v", res.Failed.Name, res.Err))
+	cond.RetryAt = g.state.operations.Until()
 
 	g.reporter.UpdateCurrent(func(r *model.CurrentReport) {
 		switch res.Failed.Condition {

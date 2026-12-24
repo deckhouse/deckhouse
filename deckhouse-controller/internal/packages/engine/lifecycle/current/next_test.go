@@ -479,6 +479,9 @@ type sectionWriter struct {
 	writes  int
 }
 
+// SetStep ignores worker progress in tests of the Current section.
+func (*sectionWriter) SetStep(string) {}
+
 func (w *sectionWriter) UpdateCurrent(f func(*model.CurrentReport)) {
 	w.writes++
 	f(&w.section)

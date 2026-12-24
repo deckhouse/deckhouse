@@ -24,6 +24,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Masterminds/semver/v3"
 
@@ -89,9 +90,9 @@ type Scheduler struct {
 	// inputs, since a Recheck is the signal that something outside the facts changed.
 	rechecks uint64
 
-	// onConvergence is WithConvergenceHook's hook; converged is what it was last told.
-	onConvergence func(converged bool)
-	converged     bool
+	// convergingSince is zero when no convergence is in progress.
+	convergingSince time.Time
+	onConvergence   func(time.Duration)
 
 	logger *log.Logger
 }
@@ -144,10 +145,9 @@ func WithBundleChecker(getter bundle.BundleChecker) Option {
 	}
 }
 
-// WithConvergenceHook sets the function told when the graph's convergence changes (Converged):
-// false at Resume and whenever a computation leaves the graph unconverged, true when one converges
-// it. Called under the scheduler's lock: it must not block.
-func WithConvergenceHook(hook func(converged bool)) Option {
+// WithConvergenceHook receives each completed convergence duration, including startup.
+// The hook runs under the scheduler's lock and must not block.
+func WithConvergenceHook(hook func(time.Duration)) Option {
 	return func(s *Scheduler) {
 		s.onConvergence = hook
 	}
@@ -188,11 +188,8 @@ func (s *Scheduler) Resume() {
 
 	s.paused = false
 
-	// The startup period opens here: the graph was never told converged while paused.
-	if s.onConvergence != nil {
-		s.onConvergence(false)
-	}
-
+	// Include the first computation even when the graph is already converged.
+	s.convergingSince = time.Now()
 	s.compute()
 }
 
@@ -445,14 +442,26 @@ func (s *Scheduler) allConverged() bool {
 	return true
 }
 
-// reportConvergence tells the hook a convergence other than the last one it was told; s.mu held.
+// reportConvergence tracks transitions under s.mu, independently of metric ownership.
 func (s *Scheduler) reportConvergence(converged bool) {
-	if s.onConvergence == nil || converged == s.converged {
+	if !converged {
+		if s.convergingSince.IsZero() {
+			s.convergingSince = time.Now()
+		}
+
 		return
 	}
 
-	s.converged = converged
-	s.onConvergence(converged)
+	if s.convergingSince.IsZero() {
+		return
+	}
+
+	elapsed := time.Since(s.convergingSince)
+	s.convergingSince = time.Time{}
+
+	if s.onConvergence != nil {
+		s.onConvergence(elapsed)
+	}
 }
 
 // compute is the one computation, in topological order, under s.mu:
@@ -671,43 +680,35 @@ func (s *Scheduler) lowestUnconverged() Order {
 	return lowest
 }
 
-// gateOf reports whether n may run now: it is enabled and nothing blocks it (blockerOf). A disabled
-// node counts as converged, so it holds nobody back.
+// gateOf allows an enabled node to run once global, lower tiers, dependencies
+// and retained AnyOf members have converged.
 func (s *Scheduler) gateOf(n *node, unconverged Order) bool {
-	return n.enabled() && s.blockerOf(n, unconverged) == ""
-}
+	if !n.enabled() {
+		return false
+	}
 
-// blockerOf is what n waits for, "" when nothing: the global node, every node of a lower effective
-// tier (none below unconverged, lowestUnconverged; named by n's own order, "critical" for a
-// functional node), every dependency present in the graph and every kept AnyOf member must be
-// converged.
-func (s *Scheduler) blockerOf(n *node, unconverged Order) string {
 	// The global barrier is a rule of its own, not a consequence of the order: every node renders
 	// against what the global run provides, and a node declared at order 0 would otherwise run next
 	// to it.
 	if g, ok := s.nodes[GlobalNode]; ok && n.name != GlobalNode && !g.converged {
-		return GlobalNode
+		return false
 	}
 
 	if unconverged < n.effectiveOrder {
-		if n.effectiveOrder >= FunctionalOrder {
-			return "critical"
-		}
-
-		return fmt.Sprintf("order %d", n.effectiveOrder)
+		return false
 	}
 
 	for name := range n.dependencies {
 		if dep, ok := s.nodes[name]; ok && !dep.converged {
-			return "dependency " + name
+			return false
 		}
 	}
 
 	for name := range n.anyOfWaits {
 		if member, ok := s.nodes[name]; ok && !member.converged {
-			return "anyOf " + name
+			return false
 		}
 	}
 
-	return ""
+	return true
 }

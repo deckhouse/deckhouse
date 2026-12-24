@@ -15,7 +15,6 @@
 package debug
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -25,6 +24,8 @@ import (
 	"slices"
 	"strings"
 	"text/tabwriter"
+	"time"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
@@ -95,7 +96,7 @@ func DefinePackagesCommands(rootCmd *cobra.Command) {
 
 		convergeCmd := &cobra.Command{
 			Use:   "converge",
-			Short: "Show the modules convergence waits for and their errors.",
+			Short: "Show the module convergence tree.",
 			RunE: func(_ *cobra.Command, _ []string) error {
 				switch output {
 				case "table":
@@ -258,7 +259,7 @@ func printLanes(name string) error {
 	return w.Flush()
 }
 
-// printConverge prints Converged, or one row per node the convergence waits for, as a queue.
+// printConverge fetches the convergence tree from the debug socket.
 func printConverge() error {
 	client, err := newSocketClient(packagesDebugSocket)
 	if err != nil {
@@ -271,73 +272,168 @@ func printConverge() error {
 		return err
 	}
 
+	tree, err := formatConverge(out)
+	if err != nil {
+		return err
+	}
+
+	_, err = fmt.Print(tree)
+
+	return err
+}
+
+// formatConverge prints each module under its deepest visible blocker and lists all blockers.
+func formatConverge(out []byte) (string, error) {
 	var dump engine.ConvergeDump
 	if err := json.Unmarshal(out, &dump); err != nil {
-		return fmt.Errorf("decode the convergence: %w", err)
+		return "", fmt.Errorf("decode the convergence: %w", err)
 	}
 
 	if dump.Converged {
-		fmt.Println("Converged")
-
-		return nil
+		return "Converged\n", nil
 	}
 
+	var tree strings.Builder
 	if dump.Paused {
-		fmt.Println("Not started: the scheduler waits for the boot gate")
+		tree.WriteString("Not started: the scheduler waits for the boot gate\n")
 	}
 
-	if len(dump.Packages) == 0 {
-		return nil
+	children := convergeChildren(dump.Packages)
+
+	// row keeps the label and status separate so waiting nodes need no trailing padding.
+	type row struct{ label, status string }
+	rows := make([]row, 0, len(dump.Packages))
+	width := 0
+
+	var visit func(string, string)
+	visit = func(parent, indent string) {
+		siblings := children[parent]
+		for i, name := range siblings {
+			branch, nextIndent := "", indent
+			if parent != "" {
+				if i == len(siblings)-1 {
+					branch, nextIndent = "└ ", indent+"  "
+				} else {
+					branch, nextIndent = "├ ", indent+"│ "
+				}
+			}
+
+			pkg := dump.Packages[name]
+			label := indent + branch + name
+			if pkg.Version != "" {
+				label += ":" + pkg.Version
+			}
+
+			status := convergeStatus(pkg)
+			if status != "" {
+				width = max(width, utf8.RuneCountInString(label))
+			}
+
+			rows = append(rows, row{label, status})
+			visit(name, nextIndent)
+		}
 	}
 
-	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "PACKAGE\tVERSION\tSTATE\tWAITS-FOR\tERROR")
+	visit("", "")
 
-	for _, r := range convergeRows(dump.Packages) {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", r.name, r.version, r.state, r.waitsFor, r.failure)
+	for _, r := range rows {
+		if r.status == "" {
+			fmt.Fprintln(&tree, r.label)
+		} else {
+			fmt.Fprintf(&tree, "%-*s  %s\n", width, r.label, r.status)
+		}
 	}
 
-	return w.Flush()
+	return tree.String(), nil
 }
 
-// convergeRow is one printed node of the convergence.
-type convergeRow struct {
-	name, version, state, waitsFor, failure string
-}
-
-// convergeRows lists the nodes as a queue: the running ones first, then the failed, then the
-// waiting grouped by what they wait for, each group by name.
-func convergeRows(packages map[string]engine.ConvergePackageDump) []convergeRow {
-	rows := make([]convergeRow, 0, len(packages))
-
-	for name, p := range packages {
-		r := convergeRow{name: name, version: "-", state: "running", waitsFor: "-", failure: "-"}
-		if p.Version != "" {
-			r.version = p.Version
-		}
-
-		if p.WaitsFor != "" {
-			r.state, r.waitsFor = "waiting", p.WaitsFor
-		}
-
-		if p.Error != "" {
-			r.state, r.failure = "error", p.Error
-		}
-
-		rows = append(rows, r)
+// convergeStatus leaves waiting nodes unlabelled. A live step supersedes the last attempt's error.
+func convergeStatus(pkg engine.ConvergePackageDump) string {
+	if pkg.Step != "" {
+		return stepLabel(pkg.Step)
 	}
 
-	rank := map[string]int{"running": 0, "error": 1, "waiting": 2}
+	if len(pkg.WaitsFor) > 0 {
+		return ""
+	}
 
-	slices.SortFunc(rows, func(a, b convergeRow) int {
-		return cmp.Or(
-			cmp.Compare(rank[a.state], rank[b.state]),
-			strings.Compare(a.waitsFor, b.waitsFor),
-			strings.Compare(a.name, b.name),
-		)
-	})
+	if pkg.Error != "" {
+		message := strings.Join(strings.Fields(pkg.Error), " ")
+		if pkg.RetryInSeconds > 0 {
+			return fmt.Sprintf("error (retry in %s): %s", time.Duration(pkg.RetryInSeconds)*time.Second, message)
+		}
 
-	return rows
+		return "error: " + message
+	}
+
+	if pkg.WaitingForHooks {
+		return ""
+	}
+
+	return "running"
+}
+
+// stepLabel renders the worker's step name without hiding unfamiliar steps.
+func stepLabel(step string) string {
+	switch step {
+	case "startHooks":
+		return "synchronizing hooks"
+	case "onStartup", "beforeHelm", "afterHelm", "beforeAll":
+		return "running hooks (" + step + ")"
+	case "apply":
+		return "applying manifests"
+	case "reapply":
+		return "reapplying manifests"
+	case "ensureCRDs":
+		return "ensuring CRDs"
+	case "publish":
+		return "publishing global values"
+	case "ensureWebhooks":
+		return "ensuring webhooks"
+	default:
+		return step
+	}
+}
+
+// convergeChildren groups modules by their deepest visible blocker in the scheduler's acyclic graph.
+// The empty parent holds the roots. Blockers outside the dump appear only in the status.
+func convergeChildren(packages map[string]engine.ConvergePackageDump) map[string][]string {
+	children := make(map[string][]string)
+	depths := make(map[string]int, len(packages))
+
+	var visit func(string) int
+	visit = func(name string) int {
+		if depth, ok := depths[name]; ok {
+			return depth
+		}
+
+		parent := ""
+		maxDepth := 0
+		for _, blocker := range packages[name].WaitsFor {
+			if _, visible := packages[blocker]; !visible {
+				continue
+			}
+
+			// WaitsFor is sorted by name, so the first blocker wins ties.
+			if depth := visit(blocker); depth > maxDepth {
+				parent = blocker
+				maxDepth = depth
+			}
+		}
+
+		children[parent] = append(children[parent], name)
+		depths[name] = maxDepth + 1
+		return depths[name]
+	}
+
+	for name := range packages {
+		visit(name)
+	}
+	for _, names := range children {
+		slices.Sort(names)
+	}
+
+	return children
 }
 
 // namedURL narrows a dump to a single package; an empty name means every package.

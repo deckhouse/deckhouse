@@ -99,7 +99,7 @@ func (g *Global) act(ctx context.Context, want action, ev *schedule.Event) {
 func (g *Global) startOperation(ctx context.Context, kind operation.Kind, key string, st *operationState, steps func(*operationState) []operation.Step) {
 	g.state.busy = true
 	g.operationState = st
-	g.operation = operation.Start(ctx, schedule.GlobalNode, kind, key, steps(st))
+	g.operation = operation.StartTracked(ctx, schedule.GlobalNode, kind, key, steps(st), g.reporter.SetStep)
 }
 
 func (g *Global) collectOperation() *operationState {
@@ -129,10 +129,9 @@ func (g *Global) finishOperation(res operation.Result) {
 		}
 
 		if !res.Canceled {
-			g.reportFailure(res)
-
 			now := g.clock.Now()
 			until := g.state.operations.Failed(operationKey(res.Kind, res.Key), now)
+			g.reportFailure(res)
 
 			g.logger.Warn("global operation failed", slog.String("operation", string(res.Kind)),
 				slog.String("step", res.Failed.Name), slog.Duration("retry_in", until.Sub(now)), log.Err(res.Err))

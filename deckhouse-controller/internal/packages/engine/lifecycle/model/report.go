@@ -15,6 +15,8 @@
 package model
 
 import (
+	"time"
+
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/nelm"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/addonutils"
 )
@@ -24,6 +26,8 @@ import (
 // Each section has exactly one writer, and the blocking Stop keeps a stopped writer from writing
 // again.
 type Report struct {
+	// Step is the active Current or Global worker step, for convergence diagnostics only.
+	Step string `json:"-" yaml:"-"`
 	// Kind identifies the owner of the snapshot returned by Engine.Report.
 	Kind Kind `json:"-" yaml:"-"`
 	// CurrentVersion is the activated version (status.currentVersion), written at activation, the
@@ -48,7 +52,9 @@ type Report struct {
 // (and every other condition) never reads False for a moment after a restart. Build values with
 // TrueCondition and FalseCondition.
 type Condition struct {
-	Status ConditionStatus `json:"status" yaml:"status"`
+	// RetryAt is the deadline for this failure, excluded from status and diagnostic dumps of the report.
+	RetryAt time.Time       `json:"-" yaml:"-"`
+	Status  ConditionStatus `json:"status" yaml:"status"`
 	// Reason is empty unless False. For a failed step it is the reason its error names, else the
 	// step's own. Which condition is false is always the step's, so the projection derives the
 	// external reason from the condition and reads this one as detail.
@@ -170,7 +176,9 @@ type Decision struct {
 // failures (the UpdateInstalled condition). Written only by the package Reconciler and cleared when
 // no update is needed or at activation. At most one of Blocked and Step is set.
 type CandidateReport struct {
-	Version string `json:"version" yaml:"version"` // Version is the desired version being evaluated.
+	// RetryAt is set for a failed preparation waiting for its next attempt.
+	RetryAt time.Time `json:"-" yaml:"-"`
+	Version string    `json:"version" yaml:"version"` // Version is the desired version being evaluated.
 	// Blocked is the reason of the gate that blocks: ReasonSettingsInvalid,
 	// ReasonRequirementsNotMet, ReasonWaitingNotification or ReasonWaitingWindow. Nothing is broken; the world must change.
 	Blocked string `json:"blocked" yaml:"blocked"`

@@ -127,7 +127,7 @@ func (r *Reconciler) startOperation(ctx context.Context, kind operation.Kind, in
 
 	r.state.busy = true
 	r.operationState = st
-	r.operation = operation.Start(ctx, r.name, kind, inputs, st.steps)
+	r.operation = operation.StartTracked(ctx, r.name, kind, inputs, st.steps, r.reporter.SetStep)
 }
 
 func (r *Reconciler) collectOperation() *operationState {
@@ -158,10 +158,9 @@ func (r *Reconciler) finishOperation(res operation.Result) bool {
 		}
 
 		if !res.Canceled {
-			r.reportFailure(res, st.steps)
-
 			now := r.clock.Now()
 			until := r.state.operations.Failed(operationKey(res.Kind, res.Key), now)
+			r.reportFailure(res, st.steps)
 
 			r.logger.Warn("operation failed", slog.String("operation", string(res.Kind)),
 				slog.String("step", res.Failed.Name), slog.Duration("retry_in", until.Sub(now)), log.Err(res.Err))
