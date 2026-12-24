@@ -1,0 +1,86 @@
+diff --git a/deckhouse_client_table.go b/deckhouse_client_table.go
+--- a/deckhouse_client_table.go
++++ b/deckhouse_client_table.go
+@@ -2,6 +2,7 @@
+ 
+ import (
+ 	"bytes"
++	"compress/gzip"
+ 	"context"
+ 	"crypto/hmac"
+ 	"crypto/sha256"
+@@ -225,6 +226,22 @@
+ // two records with one cookie secret, the first in the file keeps it. Only a file that is not a
+ // table at all, an unknown field included, is refused as a whole.
+ func parseClientTable(data []byte, needsProviderLogout bool, served servedNames) (*parsedTable, error) {
++	// Both the mounted file and the Secret watch carry either legacy JSON or
++	// concatenated gzip members. Read through EOF to verify every trailer.
++	if bytes.HasPrefix(data, []byte{0x1f, 0x8b}) {
++		reader, err := gzip.NewReader(bytes.NewReader(data))
++		if err != nil {
++			return nil, fmt.Errorf("open compressed client table: %w", err)
++		}
++		defer reader.Close()
++		data, err = io.ReadAll(io.LimitReader(reader, maxClientTableBytes+1))
++		if err != nil {
++			return nil, fmt.Errorf("decompress client table: %w", err)
++		}
++		if len(data) > maxClientTableBytes {
++			return nil, errors.New("decompressed client table exceeds the size limit")
++		}
++	}
+ 	var file clientTableFile
+ 	decoder := json.NewDecoder(bytes.NewReader(data))
+ 	decoder.DisallowUnknownFields()
+@@ -1326,3 +1343,6 @@
+ 
+ 	return m, nil
+ }
++
++// Bound decompression even when the Secret itself is small.
++const maxClientTableBytes = 4 << 20
+diff --git a/deckhouse_client_table_test.go b/deckhouse_client_table_test.go
+--- a/deckhouse_client_table_test.go
++++ b/deckhouse_client_table_test.go
+@@ -2,6 +2,7 @@
+ 
+ import (
+ 	"bytes"
++	"compress/gzip"
+ 	"context"
+ 	"encoding/base64"
+ 	"encoding/json"
+@@ -2292,3 +2293,33 @@
+ 	require.True(t, ok)
+ 	assert.Nil(t, proxy.revocationFeed)
+ }
++
++func TestClientTableGzip(t *testing.T) {
++	raw := encodeTable(t, testSpec("app", "app.example.com"))
++	var buf bytes.Buffer
++	write := func(data []byte) {
++		w := gzip.NewWriter(&buf)
++		if _, err := w.Write(data); err != nil {
++			t.Fatal(err)
++		}
++		if err := w.Close(); err != nil {
++			t.Fatal(err)
++		}
++	}
++	write(raw[:20])
++	write(raw[20:])
++	got, err := parseClientTable(buf.Bytes(), false, servedNames{})
++	if err != nil || len(got.clients) != 1 || got.clients[0].Name != "app" {
++		t.Fatalf("compressed table: %+v, %v", got, err)
++	}
++	buf.Truncate(buf.Len() - 1)
++	if _, err := parseClientTable(buf.Bytes(), false, servedNames{}); err == nil {
++		t.Fatal("accepted a truncated trailer")
++	}
++	buf.Reset()
++	write(raw)
++	write(bytes.Repeat([]byte(" "), maxClientTableBytes))
++	if _, err := parseClientTable(buf.Bytes(), false, servedNames{}); err == nil {
++		t.Fatal("accepted an oversized table")
++	}
++}

@@ -6903,9 +6903,12 @@ alerts:
       module: user-authn
       edition: ce
       description: |-
-        The table of clients of the shared dex-authenticator instance `{{ $labels.instance_name }}` is {{ $value | humanizePercentage }} full. New DexAuthenticator objects are not served once it is full.
+        The client table for the shared dex-authenticator instance `{{ $labels.instance_name }}` is {{ $value | humanizePercentage }} full.
+        When compression is enabled, the module calculates the percentage of each limit used (compressed and uncompressed) and reports the higher value.
+        If a new entry would exceed either limit, the module skips it and can still accept smaller entries.
+        If an update does not fit, the previous access settings may remain in effect.
 
-        Delete the DexAuthenticator objects that are no longer needed:
+        Use the following command to list DexAuthenticator objects across all namespaces. Delete any objects you no longer need.
 
         ```bash
         d8 k get dexauthenticators -A

@@ -71,6 +71,7 @@ spec:
   template:
     metadata:
       labels:
+        user-authn.deckhouse.io/client-table-format: gzip
         {{- include "shared_dex_authenticator_pod_labels" $instance | nindent 8 }}
       annotations:
         {{- /* oauth2-proxy reads the CA of dex once, at startup, and Redis its configuration. */}}

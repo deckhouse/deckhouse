@@ -179,6 +179,18 @@ dex-authenticator: dh-test-secret-0123456789abcdef3
 				hec.HelmRender()
 			})
 
+			It("marks readers and writers for the client table format transition", func() {
+				Expect(hec.RenderError).ShouldNot(HaveOccurred())
+				config := hec.KubernetesResource("ConfigMap", namespace, "shared-dex-authenticator")
+				Expect(gjson.Get(config.Field(`data.settings\.json`).String(), "compressTables").Bool()).To(BeTrue())
+				for _, name := range []string{"dexclient-controller", "dex-authenticator", "dex-authenticator-system"} {
+					d := hec.KubernetesResource("Deployment", namespace, name)
+					const marker = `user-authn\.deckhouse\.io/client-table-format`
+					Expect(d.Field("spec.template.metadata.labels."+marker).String()).To(Equal("gzip"), name)
+					Expect(d.Field("spec.selector.matchLabels."+marker).Exists()).To(BeFalse(), name)
+				}
+			})
+
 			It("gives each instance its own pods, Services and table", func() {
 				Expect(hec.RenderError).ShouldNot(HaveOccurred())
 

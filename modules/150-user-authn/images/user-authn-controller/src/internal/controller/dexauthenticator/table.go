@@ -47,9 +47,8 @@ const (
 	// one namespace may take: 30% of TableLimit, about 270 KiB. The table is one for all the
 	// namespaces of users, and a domain is not checked against anything, so without a share whoever
 	// may create DexAuthenticator objects in one namespace could fill the table with records of
-	// long made-up domains and leave the objects of every other namespace unserved. A record with
-	// one domain takes 350 to 450 bytes, by the length of the names: 600 to 780 such objects of one
-	// namespace fit.
+	// long made-up domains and leave the objects of every other namespace unserved.
+	// Compressed tables charge both keys by namespace.
 	NamespaceShare = TableLimit * 3 / 10
 
 	clientSecretLength = 20
@@ -139,30 +138,65 @@ type tableFile struct {
 
 // table is a table Secret as it was read: the file and the owners of its records.
 type table struct {
-	file   tableFile
-	owners map[string]types.UID
+	compressed bool
+	file       tableFile
+	owners     map[string]types.UID
+}
+
+func compareRecords(a, b Record) int {
+	return cmp.Or(cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Name, b.Name))
 }
 
 func (t table) record(key types.NamespacedName) (Record, bool) {
-	for _, r := range t.file.Clients {
-		if r.key() == key {
-			return r, true
-		}
+	// The writer sorts by namespace and name. Lookups run several times per client.
+	i, found := slices.BinarySearchFunc(t.file.Clients, key, func(r Record, k types.NamespacedName) int {
+		return cmp.Or(cmp.Compare(r.Namespace, k.Namespace), cmp.Compare(r.Name, k.Name))
+	})
+	if !found {
+		return Record{}, false
 	}
-	return Record{}, false
+	return t.file.Clients[i], true
 }
 
-// parseTable reads the two keys of a table Secret. A key that is missing gives an empty table.
+// Legacy tables may lack a key. Compressed tables must have both complete streams.
 func parseTable(data map[string][]byte) (table, error) {
 	t := table{owners: map[string]types.UID{}}
+	if isGzip(data[TableKey]) || isGzip(data[OwnersKey]) {
+		t.compressed = true
+		decoded := make(map[string][]byte, 2)
+		remaining := maxDecodedBytes
+		for _, key := range []string{TableKey, OwnersKey} {
+			raw, err := decodeMember(data[key], remaining)
+			if err != nil {
+				return table{}, fmt.Errorf("%s: %w", key, err)
+			}
+			decoded[key] = raw
+			remaining -= len(raw)
+		}
+		data = decoded
+	}
 	if raw := data[TableKey]; len(raw) > 0 {
 		if err := json.Unmarshal(raw, &t.file); err != nil {
 			return table{}, fmt.Errorf("%s: %w", TableKey, err)
 		}
 	}
-	if raw := data[OwnersKey]; len(raw) > 0 {
+	if raw := data[OwnersKey]; t.compressed || len(raw) > 0 {
 		if err := json.Unmarshal(raw, &t.owners); err != nil {
 			return table{}, fmt.Errorf("%s: %w", OwnersKey, err)
+		}
+	}
+	// Older or restored Secrets must also meet the binary lookup invariant.
+	if !slices.IsSortedFunc(t.file.Clients, compareRecords) {
+		slices.SortFunc(t.file.Clients, compareRecords)
+	}
+	if t.compressed {
+		if t.file.Clients == nil || t.owners == nil || len(t.file.Clients) != len(t.owners) {
+			return table{}, fmt.Errorf("incomplete compressed table")
+		}
+		for _, record := range t.file.Clients {
+			if t.owners[record.key().String()] == "" {
+				return table{}, fmt.Errorf("missing owner for %s", record.key())
+			}
 		}
 	}
 	return t, nil
@@ -224,6 +258,8 @@ type Entry struct {
 
 // buildInput is what the tables of the instances are built from.
 type buildInput struct {
+	compress map[string]bool // instances whose readers and writers support gzip
+
 	// authenticators are the objects that could be decoded; invalid maps the others to the error.
 	authenticators []Authenticator
 	invalid        map[types.NamespacedName]invalidObject
@@ -312,11 +348,13 @@ func (o invalidObject) entryMessage(kept, restricted bool) string {
 
 // builtTable is the next table of an instance.
 type builtTable struct {
+	packed compressedTable // both gzip keys as measured for admission
 	table
 	// changed tells that the table differs from the previous one and has a new generation.
 	changed bool
 	// size is how many bytes the two keys take.
-	size int
+	size        int
+	decodedSize int // bytes charged against the decoded admission budget
 }
 
 type buildResult struct {
@@ -360,14 +398,33 @@ type buildResult struct {
 // while the object it was made for lives; an object created again under the name of a deleted one
 // has another UID and gets new secrets, so no session of the old object comes back to it.
 func buildTables(in buildInput) (buildResult, error) {
+	// All admission attempts must measure the same generated credentials.
+	if len(in.compress) > 0 {
+		in.imported = maps.Clone(in.imported)
+		if in.imported == nil {
+			in.imported = map[types.NamespacedName]migration.DexAuthenticatorSecrets{}
+		}
+	}
 	in.onRecord = make(map[types.NamespacedName]struct{})
 	in.overShare = make(map[types.NamespacedName]struct{})
+	var decoded []fullRecord
 	for {
 		result, full, err := buildTablesOnce(in)
 		if err != nil || len(full) == 0 {
 			return result, err
 		}
-		// Every pass puts at least one more object on its record, so the passes end.
+		// The encoded check runs only after decoded admission settles.
+		// Its refusals free decoded capacity, so retry all provisional
+		// refusals. Each round permanently excludes another gzip change.
+		if full[0].encoded {
+			for _, f := range decoded {
+				delete(in.onRecord, f.key)
+				delete(in.overShare, f.key)
+			}
+			decoded = decoded[:0]
+		} else {
+			decoded = append(decoded, full...)
+		}
 		for _, f := range full {
 			in.onRecord[f.key] = struct{}{}
 			if f.overShare {
@@ -395,6 +452,7 @@ func keepsChecks(old Record, a Authenticator) bool {
 // fullRecord is an object whose record did not fit, and whether it was the share of its
 // namespace that it did not fit into.
 type fullRecord struct {
+	encoded   bool
 	key       types.NamespacedName
 	overShare bool
 }
@@ -432,6 +490,24 @@ func buildTablesOnce(in buildInput) (buildResult, []fullRecord, error) {
 	// is not known, so no object begins to share such a host.
 	kept := make(map[string]struct{})
 
+	type candidate struct {
+		authenticator Authenticator
+		denial        bool // a retained record with a compact access denial
+		record        Record
+		hasPrevious   bool
+		// grew tells that the record takes more room than the one the object has in the table.
+		grew bool
+		// onRecord tells that the record of the object did not fit: record is the one the table
+		// has, or an empty one.
+		onRecord bool
+		// lacksChecks tells that the object did not stay on the record the table has because that
+		// record lacks a check the object asks for.
+		lacksChecks   bool
+		lost, refused []string
+	}
+	candidates := make([]candidate, 0, len(in.authenticators))
+
+	changes := map[string][]types.NamespacedName{}
 	// The records that stay as they are: of a gone object whose routes are still there, and of an
 	// object that cannot be read any more.
 	for _, instance := range naming.AuthenticatorInstances() {
@@ -444,10 +520,26 @@ func buildTablesOnce(in buildInput) (buildResult, []fullRecord, error) {
 			if !keep {
 				continue
 			}
-			if isInvalid && broken.denyAll != nil {
-				record.RequiredAccess = cloneRecordAccess(broken.denyAll)
+			if isInvalid && broken.denyAll != nil && in.compress[instance] {
+				if _, refused := in.onRecord[key]; refused {
+					// Never restore a usable record when the denial cannot fit.
+					continue
+				}
+				// Empty anyOf denies access even if the API recovers before the
+				// next reconcile. The unavailable flag can make this record grow.
+				// Keep its hosts now, but let unchanged clients take space first.
+				oldSize := recordSize(record, uid)
+				record.RequiredAccess = &recordAccess{AnyOf: [][]string{}, Unavailable: broken.denyAll.Unavailable}
+				candidates = append(candidates, candidate{
+					record: record, denial: true, hasPrevious: true,
+					grew: recordSize(record, uid) > oldSize,
+				})
+			} else {
+				if isInvalid && broken.denyAll != nil {
+					record.RequiredAccess = cloneRecordAccess(broken.denyAll)
+				}
+				add(instance, record, uid)
 			}
-			add(instance, record, uid)
 			for _, host := range record.Hosts {
 				taken[host] = struct{}{}
 			}
@@ -548,21 +640,6 @@ func buildTablesOnce(in buildInput) (buildResult, []fullRecord, error) {
 		}
 	}
 
-	type candidate struct {
-		authenticator Authenticator
-		record        Record
-		hasPrevious   bool
-		// grew tells that the record takes more room than the one the object has in the table.
-		grew bool
-		// onRecord tells that the record of the object did not fit: record is the one the table
-		// has, or an empty one.
-		onRecord bool
-		// lacksChecks tells that the object did not stay on the record the table has because that
-		// record lacks a check the object asks for.
-		lacksChecks   bool
-		lost, refused []string
-	}
-	candidates := make([]candidate, 0, len(ordered))
 	for _, a := range ordered {
 		c := candidate{authenticator: a}
 		var hosts, shared []string
@@ -657,6 +734,19 @@ func buildTablesOnce(in buildInput) (buildResult, []fullRecord, error) {
 
 	var full []fullRecord
 	for _, c := range candidates {
+		if c.denial {
+			key := c.record.key()
+			entry := result.entries[key]
+			size := recordSize(c.record, entry.UID)
+			overShare := namespaceSizes[namespaceOf{entry.Instance, key.Namespace}]+size > in.namespaceShare*expansionFactor
+			if sizes[entry.Instance]+size > in.limit*expansionFactor || overShare {
+				full = append(full, fullRecord{key: key, overShare: overShare})
+				continue
+			}
+			add(entry.Instance, c.record, entry.UID)
+			changes[entry.Instance] = append(changes[entry.Instance], key)
+			continue
+		}
 		a := c.authenticator
 		key, instance := a.Key(), a.Instance()
 		entry := Entry{UID: a.UID, ObjectGeneration: a.Generation, Instance: instance}
@@ -698,22 +788,35 @@ func buildTablesOnce(in buildInput) (buildResult, []fullRecord, error) {
 					return buildResult{}, nil, err
 				}
 			}
+			if in.compress[instance] && !c.hasPrevious {
+				in.imported[key] = migration.DexAuthenticatorSecrets{Client: c.record.ClientSecret, Cookie: c.record.CookieSecret}
+			}
 			size := recordSize(c.record, a.UID)
+			limit, share := in.limit, in.namespaceShare
+			if in.compress[instance] {
+				limit *= expansionFactor
+				share *= expansionFactor
+			}
 			// A record the table has and that did not grow is never taken out for the share, nor
 			// is the record an object stays on: the share stops a namespace from taking more,
 			// whatever it took before the share was there.
 			checksShare := !c.onRecord && (!c.hasPrevious || c.grew)
 			switch {
-			case sizes[instance]+size > in.limit:
+			case sizes[instance]+size > limit:
 				entry.Reason, entry.Message, overShareServed = ReasonTableFull, notServed, ""
 				if !c.onRecord {
 					full = append(full, fullRecord{key: key})
 				}
-			case checksShare && namespaceSizes[namespaceOf{instance, a.Namespace}]+size > in.namespaceShare:
+			case checksShare && namespaceSizes[namespaceOf{instance, a.Namespace}]+size > share:
 				entry.Reason, entry.OverNamespaceShare, overShareServed = ReasonTableFull, true, "the object is not served."
 				full = append(full, fullRecord{key: key, overShare: true})
 			default:
 				add(instance, c.record, a.UID)
+				if in.compress[instance] && !c.onRecord {
+					if old, ok := previousOf(a); !ok || !reflect.DeepEqual(old, c.record) {
+						changes[instance] = append(changes[instance], key)
+					}
+				}
 				record := c.record
 				entry.Record = &record
 				if c.onRecord {
@@ -729,12 +832,6 @@ func buildTablesOnce(in buildInput) (buildResult, []fullRecord, error) {
 		if overShareServed != "" {
 			shareMessages = append(shareMessages, shareMessage{key: key, of: namespaceOf{instance, a.Namespace}, served: overShareServed})
 		}
-	}
-	for _, m := range shareMessages {
-		entry := result.entries[m.key]
-		entry.Message = fmt.Sprintf("The DexAuthenticator objects of the namespace %s take %d of the %d bytes one namespace may have "+
-			"in the table of the %s instance: %s", m.of.namespace, namespaceSizes[m.of], in.namespaceShare, m.of.instance, m.served)
-		result.entries[m.key] = entry
 	}
 
 	// The hosts an object shares: it is chosen for them by its Service only, so its Ingress
@@ -753,19 +850,29 @@ func buildTablesOnce(in buildInput) (buildResult, []fullRecord, error) {
 	for _, instance := range naming.AuthenticatorInstances() {
 		previous := in.previous[instance]
 		t := next[instance]
-		slices.SortFunc(t.file.Clients, func(a, b Record) int {
-			return cmp.Or(cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Name, b.Name))
-		})
+		slices.SortFunc(t.file.Clients, compareRecords)
 
-		built := builtTable{table: *t, size: sizes[instance]}
+		built := builtTable{table: *t, size: sizes[instance], decodedSize: sizes[instance]}
 		built.file.Generation = previous.file.Generation
-		built.changed = !slices.EqualFunc(t.file.Clients, previous.file.Clients, func(a, b Record) bool { return reflect.DeepEqual(a, b) }) ||
+		built.compressed = in.compress[instance]
+		built.changed = built.compressed != previous.compressed ||
+			!slices.EqualFunc(t.file.Clients, previous.file.Clients, func(a, b Record) bool { return reflect.DeepEqual(a, b) }) ||
 			!maps.Equal(t.owners, previous.owners)
 		if built.changed {
 			// Not below the clock, nor below what the reconciler has seen: a table written after
 			// its Secret was lost still gets a generation above the one the pods have loaded, also
 			// when a run of writes within a second had put the generations ahead of the clock.
 			built.file.Generation = max(previous.file.Generation+1, in.now.Unix(), in.floor+1)
+		}
+		if built.compressed && len(full) == 0 {
+			refused, err := built.encodeCompressed(changes[instance], in.limit, in.namespaceShare)
+			if err != nil {
+				return buildResult{}, nil, err
+			}
+			for i := range refused {
+				refused[i].encoded = true
+			}
+			full = append(full, refused...)
 		}
 		result.tables[instance] = built
 
@@ -776,7 +883,7 @@ func buildTablesOnce(in buildInput) (buildResult, []fullRecord, error) {
 				continue
 			}
 			old, found := previous.record(key)
-			if found && reflect.DeepEqual(old, record) {
+			if built.compressed == previous.compressed && found && reflect.DeepEqual(old, record) {
 				entry.Generation = in.generation(key, previous)
 			} else {
 				entry.Generation = built.file.Generation
@@ -785,6 +892,18 @@ func buildTablesOnce(in buildInput) (buildResult, []fullRecord, error) {
 		}
 	}
 
+	for _, m := range shareMessages {
+		entry := result.entries[m.key]
+		if built := result.tables[m.of.instance]; built.compressed {
+			entry.Message = fmt.Sprintf("The DexAuthenticator objects of namespace %s take %d of %d compressed bytes "+
+				"and %d of %d decoded bytes in the table of the %s instance: %s", m.of.namespace,
+				built.packed.shares[m.of.namespace], in.namespaceShare, namespaceSizes[m.of], in.namespaceShare*expansionFactor, m.of.instance, m.served)
+		} else {
+			entry.Message = fmt.Sprintf("The DexAuthenticator objects of the namespace %s take %d of the %d bytes one namespace may have "+
+				"in the table of the %s instance: %s", m.of.namespace, namespaceSizes[m.of], in.namespaceShare, m.of.instance, m.served)
+		}
+		result.entries[m.key] = entry
+	}
 	return result, full, nil
 }
 

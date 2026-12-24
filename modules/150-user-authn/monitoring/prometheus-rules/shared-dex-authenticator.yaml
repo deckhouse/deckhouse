@@ -71,11 +71,8 @@
   - alert: D8SharedDexAuthenticatorClientTableAlmostFull
     expr: |
       max by (instance_name) (
-        d8_user_authn_shared_dex_authenticator_table_bytes{namespace="d8-user-authn", job="dexclient-controller"}
-      )
-      / on () group_left ()
-      max(d8_user_authn_shared_dex_authenticator_table_limit_bytes{namespace="d8-user-authn", job="dexclient-controller"})
-      > 0.8
+        d8_user_authn_shared_dex_authenticator_table_usage_ratio{namespace="d8-user-authn", job="dexclient-controller"}
+      ) > 0.8
     for: 10m
     labels:
       severity_level: "6"
@@ -89,9 +86,12 @@
       plk_grouped_by__d8_shared_dex_authenticator_malfunctioning: "D8SharedDexAuthenticatorMalfunctioning,tier=cluster,prometheus=deckhouse,kubernetes=~kubernetes"
       summary: The table of clients of the shared dex-authenticator `{{ $labels.instance_name }}` is {{ $value | humanizePercentage }} full.
       description: |-
-        The table of clients of the shared dex-authenticator instance `{{ $labels.instance_name }}` is {{ $value | humanizePercentage }} full. New DexAuthenticator objects are not served once it is full.
+        The client table for the shared dex-authenticator instance `{{ $labels.instance_name }}` is {{ $value | humanizePercentage }} full.
+        When compression is enabled, the module calculates the percentage of each limit used (compressed and uncompressed) and reports the higher value.
+        If a new entry would exceed either limit, the module skips it and can still accept smaller entries.
+        If an update does not fit, the previous access settings may remain in effect.
 
-        Delete the DexAuthenticator objects that are no longer needed:
+        Use the following command to list DexAuthenticator objects across all namespaces. Delete any objects you no longer need.
 
         ```bash
         d8 k get dexauthenticators -A

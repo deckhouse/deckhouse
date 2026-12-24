@@ -44,6 +44,8 @@ const (
 // Settings are the settings of the module and of the cluster that the table records and the
 // objects of every DexAuthenticator are built from. The chart used to read them from its values.
 type Settings struct {
+	// CompressTables requests gzip once all readers and writers have rolled out.
+	CompressTables bool `json:"compressTables"`
 	// ClusterDomain is the DNS domain of the cluster, such as cluster.local.
 	ClusterDomain string `json:"clusterDomain"`
 	// HTTPSMode is the HTTPS mode of the module: CertManager, CustomCertificate, OnlyInURI or Disabled.
