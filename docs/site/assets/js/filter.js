@@ -35,7 +35,7 @@ document.addEventListener('DOMContentLoaded', () => {
       allSelected: 'Выбраны все',
       experimental: 'Экспериментальная версия. Функциональность модуля может сильно измениться. Совместимость с будущими версиями не гарантируется.',
       preview: 'Предварительная версия. Функциональность модуля может измениться, но основные возможности сохранятся. Совместимость с будущими версиями обеспечивается, но может потребоваться миграция.',
-      deprecated: 'Модуль устарел. Дальнейшее развитие и поддержка модуля прекращены.'
+      deprecated: 'Модуль устарел. Дальнейшее развитие прекращено, но уязвимости (CVE) по-прежнему устраняются.'
     },
     en: {
       search: "Search",
@@ -43,7 +43,7 @@ document.addEventListener('DOMContentLoaded', () => {
       allSelected: 'All selected',
       experimental: "Experimental version. The module's functionality may change significantly. Compatibility with future versions is not guaranteed.",
       preview: "Preliminary version. The module's functionality may change, but the core features remain. Compatibility with future versions is ensured, but migration may be required.",
-      deprecated: 'The module is deprecated. Further development and support for this module have been discontinued.'
+      deprecated: 'The module is deprecated. Further development has stopped, but security vulnerabilities (CVEs) are still addressed.'
     }
   };
 
