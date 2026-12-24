@@ -357,19 +357,16 @@ var _ = Describe("Module :: admissionPolicyEngine :: helm template ::", func() {
 			Expect(f.RenderError).ShouldNot(HaveOccurred())
 		})
 
-		It("Renders ValidatingWebhookConfiguration with main, exec-attach and the two system-namespace webhooks", func() {
+		It("Renders ValidatingWebhookConfiguration with main, exec-attach and one system-namespace webhook", func() {
 			mainRules := `[{"apiGroups":[""],"apiVersions":["*"],"operations":["CREATE","UPDATE","DELETE"],"resources":["pods"]},{"apiGroups":["rbac.authorization.k8s.io"],"apiVersions":["*"],"operations":["CREATE","UPDATE","DELETE"],"resources":["roles","rolebindings"]},{"apiGroups":["constraints.gatekeeper.sh"],"apiVersions":["*"],"operations":["CREATE","UPDATE","DELETE"],"resources":["*"],"scope":"*"},{"apiGroups":[""],"apiVersions":["*"],"resources":["pods/ephemeralcontainers"],"operations":["UPDATE"]}]`
-			// The system-namespace webhooks leave out exec and attach: nothing routes them in system namespaces.
+			// The system-namespace webhook leaves out exec and attach: nothing routes them in system namespaces.
 			systemNamespacesRules := `[{"apiGroups":[""],"apiVersions":["*"],"operations":["CREATE","UPDATE","DELETE"],"resources":["pods"]},{"apiGroups":["rbac.authorization.k8s.io"],"apiVersions":["*"],"operations":["CREATE","UPDATE","DELETE"],"resources":["roles","rolebindings"]},{"apiGroups":["constraints.gatekeeper.sh"],"apiVersions":["*"],"operations":["CREATE","UPDATE","DELETE"],"resources":["*"],"scope":"*"},{"apiGroups":[""],"apiVersions":["*"],"resources":["pods/ephemeralcontainers"],"operations":["UPDATE"]}]`
 			execAttachRules := `[{"apiGroups":[""],"apiVersions":["*"],"resources":["pods/exec","pods/attach"],"operations":["CONNECT"]}]`
-			checkVWC(f, 4, mainRules, execAttachRules, systemNamespacesRules, systemNamespacesRules)
+			checkVWC(f, 3, mainRules, execAttachRules, systemNamespacesRules)
 
 			vw := f.KubernetesGlobalResource("ValidatingWebhookConfiguration", "d8-admission-policy-engine-config")
 			systemNamespacesExpr := `has(request.namespace) && (request.namespace.startsWith("d8-") || request.namespace.startsWith("kube-"))`
 
-			// The main webhook must leave the system namespaces to the two below it: those named
-			// `d8-*` or `kube-*` by the match condition, and one the platform labels as its own
-			// whatever it is called by the namespace selector.
 			Expect(vw.Field("webhooks.0.namespaceSelector.matchExpressions").String()).To(MatchJSON(
 				`[{"key":"heritage","operator":"NotIn","values":["deckhouse"]}]`))
 			Expect(vw.Field("webhooks.0.matchConditions.0.expression").String()).To(Equal("!(" + systemNamespacesExpr + ")"))
@@ -386,27 +383,10 @@ var _ = Describe("Module :: admissionPolicyEngine :: helm template ::", func() {
 
 			Expect(vw.Field("webhooks.2.name").String()).To(Equal("system-namespaces.admission-policy-engine.deckhouse.io"))
 			Expect(vw.Field("webhooks.2.matchConditions.0.expression").String()).To(Equal(systemNamespacesExpr))
-			// The enforce webhook routes by the opt-in label alone, with no name condition, so a
-			// namespace a module opted in reaches Gatekeeper even if it is not named `d8-*`. It does
-			// carry the namespaced-only condition: a namespaceSelector never keeps a cluster-scoped
-			// object out, and the main webhook already validates those.
-			Expect(vw.Field("webhooks.3.name").String()).To(Equal("system-namespaces-enforce.admission-policy-engine.deckhouse.io"))
-			Expect(vw.Field("webhooks.3.matchConditions.0.expression").String()).To(Equal("has(request.namespace)"))
-			Expect(vw.Field("webhooks.3.matchConditions.1.name").String()).To(Equal("exclude-virtualization"))
-
-			// Neither system-namespace webhook may block a workload while Gatekeeper is unavailable,
-			// nor hold up a pod create for long while Gatekeeper is running but hung.
+			Expect(vw.Field("webhooks.2.namespaceSelector").Exists()).To(BeFalse())
+			Expect(vw.Field("webhooks.2.matchConditions.1.name").String()).To(Equal("exclude-virtualization"))
 			Expect(vw.Field("webhooks.2.failurePolicy").String()).To(Equal("Ignore"))
-			Expect(vw.Field("webhooks.3.failurePolicy").String()).To(Equal("Ignore"))
 			Expect(vw.Field("webhooks.2.timeoutSeconds").Int()).To(BeNumerically("<=", 5))
-			Expect(vw.Field("webhooks.3.timeoutSeconds").Int()).To(BeNumerically("<=", 5))
-
-			// Both select on the label VALUE, exactly as the constraints they serve do, so a
-			// namespace labeled with anything but "true" cannot fall between them.
-			Expect(vw.Field("webhooks.2.namespaceSelector.matchExpressions").String()).To(MatchJSON(
-				`[{"key":"security.deckhouse.io/enable-security-policy-check","operator":"NotIn","values":["true"]}]`))
-			Expect(vw.Field("webhooks.3.namespaceSelector.matchExpressions").String()).To(MatchJSON(
-				`[{"key":"security.deckhouse.io/enable-security-policy-check","operator":"In","values":["true"]}]`))
 		})
 
 		It("Routes exec and attach only through webhooks without an objectSelector", func() {
@@ -464,7 +444,7 @@ var _ = Describe("Module :: admissionPolicyEngine :: helm template ::", func() {
 				{"job controller removes the tracking finalizer", "d8-example", jobController, "UPDATE", "", pod(jobTracking), pod(), false},
 				{"controller manager preserves unrelated finalizers", "kube-example", "system:kube-controller-manager", "UPDATE", "", pod(jobTracking, extraFinalizer), pod(extraFinalizer), false},
 				{"other identities remain subject to admission", "d8-example", "operator", "UPDATE", "", pod(jobTracking), pod(), true},
-				{"legacy namespace keeps its previous routing", "platform", jobController, "UPDATE", "", pod(jobTracking), pod(), true},
+				{"the finalizer exemption only applies to system namespace names", "platform", jobController, "UPDATE", "", pod(jobTracking), pod(), true},
 				{"ephemeral containers remain subject to admission", "d8-example", jobController, "UPDATE", "ephemeralcontainers", pod(jobTracking), pod(), true},
 				{"create has no old Pod", "d8-example", jobController, "CREATE", "", nil, pod(), true},
 				{"removal of another finalizer is not cleanup", "d8-example", jobController, "UPDATE", "", pod(jobTracking, extraFinalizer), pod(), true},
@@ -478,28 +458,26 @@ var _ = Describe("Module :: admissionPolicyEngine :: helm template ::", func() {
 				cleanupCase{"SPE label changes remain subject to admission", "d8-example", jobController, "UPDATE", "", pod(jobTracking), changedLabel, true},
 			)
 
-			for _, index := range []int{2, 3} {
-				expression := config.Field(fmt.Sprintf(`webhooks.%d.matchConditions.#(name=="validate-except-job-tracking-cleanup").expression`, index)).String()
-				Expect(expression).NotTo(BeEmpty())
-				ast, issues := env.Compile(expression)
-				Expect(issues.Err()).ShouldNot(HaveOccurred())
-				program, err := env.Program(ast)
-				Expect(err).ShouldNot(HaveOccurred())
-				for _, c := range cases {
-					request := map[string]interface{}{
-						"namespace": c.namespace, "operation": c.operation,
-						"resource": map[string]interface{}{"group": "", "resource": "pods"},
-						"userInfo": map[string]interface{}{"username": c.user},
-					}
-					if c.subResource != "" {
-						request["subResource"] = c.subResource
-					}
-					result, _, err := program.Eval(map[string]interface{}{
-						"request": request, "object": c.newPod, "oldObject": c.oldPod,
-					})
-					Expect(err).ShouldNot(HaveOccurred(), c.scenario)
-					Expect(result.Value()).To(Equal(c.validate), c.scenario)
+			expression := config.Field(`webhooks.2.matchConditions.#(name=="validate-except-job-tracking-cleanup").expression`).String()
+			Expect(expression).NotTo(BeEmpty())
+			ast, issues := env.Compile(expression)
+			Expect(issues.Err()).ShouldNot(HaveOccurred())
+			program, err := env.Program(ast)
+			Expect(err).ShouldNot(HaveOccurred())
+			for _, c := range cases {
+				request := map[string]interface{}{
+					"namespace": c.namespace, "operation": c.operation,
+					"resource": map[string]interface{}{"group": "", "resource": "pods"},
+					"userInfo": map[string]interface{}{"username": c.user},
 				}
+				if c.subResource != "" {
+					request["subResource"] = c.subResource
+				}
+				result, _, err := program.Eval(map[string]interface{}{
+					"request": request, "object": c.newPod, "oldObject": c.oldPod,
+				})
+				Expect(err).ShouldNot(HaveOccurred(), c.scenario)
+				Expect(result.Value()).To(Equal(c.validate), c.scenario)
 			}
 		})
 
@@ -644,7 +622,6 @@ var _ = Describe("Module :: admissionPolicyEngine :: helm template ::", func() {
 				"admission-policy-engine.deckhouse.io",
 				"exec-attach.admission-policy-engine.deckhouse.io",
 				"system-namespaces.admission-policy-engine.deckhouse.io",
-				"system-namespaces-enforce.admission-policy-engine.deckhouse.io",
 			}))
 		})
 	})

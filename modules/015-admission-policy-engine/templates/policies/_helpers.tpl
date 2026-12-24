@@ -59,11 +59,8 @@
       `system_namespaces_action` constant — `warn`, so a policy written for application namespaces
       cannot block a platform component by accident.
 
-  No label of the namespace changes any of this. A module opting its own namespace into
-  enforcement raises the Pod Security Standards there and nothing else: the platform declares its
-  own namespace compliant with its own standards, which says nothing about a policy a cluster
-  operator wrote for application workloads. A user policy therefore never blocks in a system
-  namespace unless the constant above says so, for every system namespace at once.
+  Namespace labels can narrow the policy match. The system action is independent of
+  those labels and of the built-in Pod Security Standards.
 
   The generated names carry a prefix rather than a suffix so that none can collide with another,
   and the validating webhook `reserved_policy_names.py` keeps the prefixes free by rejecting
@@ -156,9 +153,6 @@
     {{- $_ := set $labelSelector "matchExpressions" (append ($labelSelector.matchExpressions | default list)
           (dict "key" "heritage" "operator" "NotIn" "values" (list "deckhouse"))) }}
   {{- else if eq $scope "system" }}
-    {{- /* A system-scoped constraint carries no label of its own. The opt-in label a module puts on
-           its namespace raises the Pod Security Standards there, and a user policy is not one of
-           them. */}}
     {{- $namespaces = index . 3 }}
   {{- end }}
   {{- $selectors := dict }}

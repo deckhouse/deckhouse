@@ -2,7 +2,6 @@
 extended-monitoring.deckhouse.io/enabled: ""
 prometheus.deckhouse.io/rules-watcher-enabled: "true"
 security.deckhouse.io/pod-policy: "restricted"
-security.deckhouse.io/enable-security-policy-check: "true"
 {{- end }}
 ---
 # Unconditional: the namespace holds user-authz-controller, which reconciles rule

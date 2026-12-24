@@ -29,7 +29,7 @@ import (
 )
 
 // Pod Security Standards in system namespaces. Every namespace named `d8-*` or `kube-*`
-// enforces Restricted regardless of its labels. Other platform namespaces can opt in.
+// enforces Restricted regardless of its labels.
 var _ = Describe("Module :: admissionPolicyEngine :: helm template :: system namespaces", func() {
 	f := SetupHelmConfig(``)
 
@@ -123,22 +123,6 @@ internal:
 				renderWith(defaultPolicy, "Deny", "deny")
 			})
 
-			It("Enforces both standards through opt-in outside the system namespace patterns", func() {
-				for _, c := range []struct{ kind, standard string }{
-					{"D8HostNetwork", "baseline"},
-					{"D8AllowedUsers", "restricted"},
-				} {
-					enforcing := f.KubernetesGlobalResource(c.kind, fmt.Sprintf("d8-pod-security-%s-deny-d8-default", c.standard))
-					Expect(enforcing.Exists()).To(BeTrue(), c.standard)
-					Expect(enforcing.Field("spec.enforcementAction").String()).To(Equal("deny"), c.standard)
-					Expect(enforcing.Field("spec.match.namespaces").Exists()).To(BeFalse(), c.standard)
-					Expect(enforcing.Field("spec.match.excludedNamespaces").String()).To(MatchJSON(systemNamespaces), c.standard)
-					Expect(enforcing.Field("spec.match.namespaceSelector.matchExpressions").String()).To(MatchJSON(
-						`[{"key":"heritage","operator":"In","values":["deckhouse"]},
-						  {"key":"security.deckhouse.io/enable-security-policy-check","operator":"In","values":["true"]}]`), c.standard)
-				}
-			})
-
 			It("Enforces both standards in every system namespace", func() {
 				for _, c := range []struct{ kind, standard string }{
 					{"D8HostNetwork", "baseline"},
@@ -146,6 +130,7 @@ internal:
 				} {
 					constraint := f.KubernetesGlobalResource(c.kind, fmt.Sprintf("d8-pod-security-%s-system", c.standard))
 					Expect(constraint.Exists()).To(BeTrue(), c.standard)
+					Expect(f.KubernetesGlobalResource(c.kind, fmt.Sprintf("d8-pod-security-%s-deny-d8-default", c.standard)).Exists()).To(BeFalse())
 					Expect(constraint.Field("spec.enforcementAction").String()).To(Equal("deny"), c.standard)
 					Expect(constraint.Field("spec.match.namespaces").String()).To(MatchJSON(systemNamespaces), c.standard)
 					// The system namespace name is sufficient for enforcement.

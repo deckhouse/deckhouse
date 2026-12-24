@@ -222,7 +222,7 @@ matchExpressions:
 
 {{/*
   pss_constraints renders the constraints of one standard for every enforcement action in use.
-  Each rule group of the standard becomes up to three constraints of its kind:
+  Each rule group produces one constraint per application action and one system constraint.
 
     - `d8-pod-security-<standard>-<action>[-default]` — application namespaces, selected by the
       `security.deckhouse.io/pod-policy` label and defaultPolicy. `-default` marks the module's own
@@ -232,12 +232,6 @@ matchExpressions:
       the name alone. Both standards use `deny` and together enforce the full Restricted set of
       checks. The constraints are rendered once, independently of the configured default policy
       and enforcement action.
-
-    - `d8-pod-security-<standard>-<action>-d8[-default]` — platform namespaces outside the system
-      name patterns that opted into enforcement with
-      `security.deckhouse.io/enable-security-policy-check: "true"`. Keep these constraints for
-      modules whose namespaces still use other names. The system constraints already cover
-      namespaces that match the name patterns.
 
   Usage: include "pss_constraints" (list $context $standard $policies $settings)
 */}}
@@ -259,18 +253,7 @@ matchExpressions:
             "selectors" (dict
               "excludedNamespaces" $systemNamespaces
               "labelSelector" $objectSelector
-              "namespaceSelector" (include "pss_user_namespace_selector" (list $context $standard $action) | fromYaml)))
-          (dict
-            "name" (printf "d8-pod-security-%s-%s-d8%s" $standard $action $suffix)
-            "action" $action
-            "selectors" (dict
-              "excludedNamespaces" $systemNamespaces
-              "labelSelector" $objectSelector
-              "namespaceSelector" (dict "matchExpressions" (concat
-                (list
-                  (dict "key" "heritage" "operator" "In" "values" (list "deckhouse"))
-                  (dict "key" "security.deckhouse.io/enable-security-policy-check" "operator" "In" "values" (list "true")))
-                (include "pss_action_expressions" (list $context $action) | fromYamlArray))))) }}
+              "namespaceSelector" (include "pss_user_namespace_selector" (list $context $standard $action) | fromYaml))) }}
     {{- if eq $action $defaultAction }}
       {{- $variants = append $variants (dict
             "name" (printf "d8-pod-security-%s-system" $standard)

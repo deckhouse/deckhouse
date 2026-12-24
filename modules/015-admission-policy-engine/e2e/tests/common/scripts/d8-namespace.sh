@@ -14,7 +14,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Creates or deletes a test namespace for the system or legacy opt-in path.
+# Creates or deletes a test namespace for system namespace checks.
 #
 # Only the Deckhouse service account may create a namespace named `d8-*` or label one with
 # `heritage: deckhouse`, so both operations impersonate it (see AS_DECKHOUSE in lib.sh).

@@ -96,7 +96,7 @@ var _ = Describe("Module :: admissionPolicyEngine :: helm template :: controller
 		})
 
 		It("checks the excluded rule group on Pods only, in every variant of the standard", func() {
-			for _, name := range []string{"d8-pod-security-baseline-deny-default", "d8-pod-security-baseline-system", "d8-pod-security-baseline-deny-d8-default"} {
+			for _, name := range []string{"d8-pod-security-baseline-deny-default", "d8-pod-security-baseline-system"} {
 				Expect(matchesControllers(f, "D8HostProcesses", name)).To(BeFalse(), name)
 			}
 		})
@@ -271,7 +271,7 @@ podSecurityStandards:
 		It("excludes the rule in every action", func() {
 			for _, name := range []string{
 				"d8-pod-security-restricted-deny-default", "d8-pod-security-restricted-warn", "d8-pod-security-restricted-dryrun",
-				"d8-pod-security-restricted-warn-d8", "d8-pod-security-restricted-system",
+				"d8-pod-security-restricted-system",
 			} {
 				Expect(matchesControllers(f, "D8AllowPrivilegeEscalation", name)).To(BeFalse(), name)
 			}
@@ -396,7 +396,7 @@ securityPolicies:
 		})
 
 		It("splits the denying constraints of the Pod Security Standards only", func() {
-			for _, name := range []string{"d8-pod-security-baseline-deny-default", "d8-pod-security-baseline-deny-d8-default", "d8-pod-security-baseline-system"} {
+			for _, name := range []string{"d8-pod-security-baseline-deny-default", "d8-pod-security-baseline-system"} {
 				Expect(kindsOf(f.KubernetesGlobalResource("D8HostNetwork", name))).To(ConsistOf("Pod"), name)
 				controllers := f.KubernetesGlobalResource("D8HostNetwork", "d8-controllers-"+name)
 				Expect(controllers.Field("spec.enforcementAction").String()).To(Equal("warn"), name)

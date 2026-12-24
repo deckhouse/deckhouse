@@ -434,9 +434,7 @@ admissionPolicyEngine:
 
 			Expect(systemWarn.Field("spec.match.namespaces").String()).To(MatchJSON(`["d8-*","kube-*"]`))
 
-			// No label of the namespace narrows the system constraint, and none raises the action
-			// there: a module opting its namespace into enforcement raises the Pod Security
-			// Standards, not a policy a cluster operator wrote for application workloads.
+			// The system constraint keeps the original namespace selector and warns on violations.
 			Expect(systemWarn.Field("spec.match.namespaceSelector.matchExpressions").String()).To(MatchJSON(
 				`[{"key":"env","operator":"In","values":["prod"]}]`))
 			Expect(f.KubernetesGlobalResource("D8PrivilegedContainer", "d8-system-enforce-exprpolicy").Exists()).To(BeFalse())

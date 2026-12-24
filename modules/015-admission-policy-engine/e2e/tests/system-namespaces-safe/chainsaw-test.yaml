@@ -5,7 +5,7 @@ metadata:
 spec:
   description: >-
     Platform workloads remain healthy. The Pod Security Standards deny violations in system
-    namespaces with or without the opt-in label. A user SecurityPolicy that spans every
+    namespaces with or without the legacy opt-in label. A user SecurityPolicy that spans every
     namespace denies in user namespaces and warns in system namespaces.
   timeouts:
     exec: 20m
@@ -47,16 +47,14 @@ spec:
 
     - name: create-system-namespaces
       description: >-
-        Create a plain system namespace and one that opted into enforcement the way a module does
-        it. Both are created on behalf of the Deckhouse service account, the only identity allowed
-        to create d8-* namespaces and to set the heritage label.
+        Create two system namespaces as the Deckhouse service account. One retains labels from an earlier release.
       try:
         - description: Create d8-e2e-ape-plain without labels
           script:
             content: bash ../common/scripts/d8-namespace.sh create d8-e2e-ape-plain
             check:
               ($error == null): true
-        - description: Create d8-e2e-ape-enforce with the opt-in labels
+        - description: Create d8-e2e-ape-enforce with the legacy opt-in labels
           script:
             content: >-
               bash ../common/scripts/d8-namespace.sh create d8-e2e-ape-enforce
@@ -75,7 +73,7 @@ spec:
 
     - name: system-namespace-enforces
       description: >-
-        In a system namespace without the opt-in label the Pod Security Standards are evaluated by
+        In a system namespace without the legacy opt-in label the Pod Security Standards are evaluated by
         the d8-pod-security-*-system constraints, which deny violations
       try:
         - description: A privileged container is denied by the Baseline standard
@@ -101,10 +99,8 @@ spec:
             check:
               ($error == null): true
 
-    - name: opted-in-system-namespace-enforces
-      description: >-
-        security.deckhouse.io/enable-security-policy-check=true routes the namespace to the
-        opt-in webhook, where the system constraints also deny violations
+    - name: system-namespace-with-legacy-label-enforces
+      description: Legacy labels must not bypass the system webhook or weaken Restricted enforcement.
       try:
         - description: A privileged container is denied
           script:
@@ -136,14 +132,14 @@ spec:
             check:
               ($error == null): true
       catch:
-        - description: Show the constraints for opted-in system namespaces
+        - description: Show the constraints for labeled system namespaces
           script:
             content: kubectl get d8privilegedcontainer,d8allowedusers -o custom-columns=KIND:.kind,NAME:.metadata.name,ACTION:.spec.enforcementAction,NS_SELECTOR:.spec.match.namespaceSelector.matchExpressions
 
-    - name: legacy-opt-in-enforces
-      description: An opted-in platform namespace outside the system name patterns still enforces PSS
+    - name: legacy-namespace-outside-system-prefixes
+      description: Legacy labels alone must not route a platform namespace to Gatekeeper.
       try:
-        - description: Create e2e-ape-legacy-opt-in with the opt-in labels
+        - description: Create a platform namespace with the old opt-in labels
           script:
             content: >-
               bash ../common/scripts/d8-namespace.sh create e2e-ape-legacy-opt-in
@@ -151,26 +147,67 @@ spec:
               security.deckhouse.io/pod-policy-action=deny
             check:
               ($error == null): true
-        - description: The label-based Restricted constraint denies a root container
+        - description: Verify the labels that previously enabled admission in the legacy namespace
+          assert:
+            resource:
+              apiVersion: v1
+              kind: Namespace
+              metadata:
+                name: e2e-ape-legacy-opt-in
+                labels:
+                  heritage: deckhouse
+                  security.deckhouse.io/enable-security-policy-check: "true"
+        - description: Require a read-only root filesystem for probes in both namespaces
+          create:
+            resource:
+              apiVersion: constraints.gatekeeper.sh/v1beta1
+              kind: D8ReadOnlyRootFilesystem
+              metadata:
+                name: e2e-ape-direct-ro
+              spec:
+                enforcementAction: deny
+                match:
+                  kinds:
+                    - apiGroups: [""]
+                      kinds: ["Pod"]
+                  namespaces: [d8-e2e-ape-enforce, e2e-ape-legacy-opt-in]
+                  labelSelector:
+                    matchLabels:
+                      e2e-ape-direct-ro: "true"
+        - description: Wait for Gatekeeper to load the direct constraint
+          script:
+            content: bash ../common/scripts/wait-constraints.sh 600 d8readonlyrootfilesystem/e2e-ape-direct-ro
+            check:
+              ($error == null): true
+        - description: Verify the direct constraint denies the control Pod in a system namespace
           script:
             content: >-
-              bash ../common/scripts/probe.sh --expect deny --namespace e2e-ape-legacy-opt-in
-              --name root-user --timeout 120
-              --patch '.spec.securityContext |= (.runAsUser = 0 | .runAsNonRoot = false)'
-              --match 'd8-pod-security-restricted-deny-d8'
-              --reject-match 'd8-pod-security-restricted-system'
-              --match 'is attempting to run as disallowed user'
+              bash ../common/scripts/probe.sh --expect deny --namespace d8-e2e-ape-enforce
+              --name writable-root --timeout 120
+              --patch '.metadata.labels["e2e-ape-direct-ro"] = "true" | .spec.containers[0].securityContext.readOnlyRootFilesystem = false'
+              --match 'e2e-ape-direct-ro'
+              --match 'only read-only root filesystem container is allowed'
+            check:
+              ($error == null): true
+        - description: Check that neither the direct constraint nor Restricted intercepts the legacy namespace
+          script:
+            content: >-
+              bash ../common/scripts/probe.sh --expect allow --namespace e2e-ape-legacy-opt-in
+              --name writable-root --timeout 0
+              --patch '.metadata.labels["e2e-ape-direct-ro"] = "true" | .spec.containers[0].securityContext.readOnlyRootFilesystem = false
+              | .spec.securityContext |= (.runAsUser = 0 | .runAsNonRoot = false)'
+              --reject-match 'e2e-ape-direct-ro|d8-pod-security-'
             check:
               ($error == null): true
       cleanup:
-        - description: Delete e2e-ape-legacy-opt-in
+        - description: Delete the legacy platform namespace
           script:
             content: bash ../common/scripts/d8-namespace.sh delete e2e-ape-legacy-opt-in
 
     - name: user-policy-only-warns-in-system-namespaces
       description: >-
         A denying SecurityPolicy that spans every namespace is split: it denies in user namespaces
-        and warns, through d8-system-default-<name>, in every system namespace, opted in or not
+        and warns, through d8-system-default-<name>, in every system namespace, with or without legacy labels
       try:
         - description: Create the SecurityPolicy
           apply:
@@ -206,7 +243,7 @@ spec:
               --match 'only read-only root filesystem container is allowed'
             check:
               ($error == null): true
-        - description: The same pod only warns in the opted-in system namespace
+        - description: The same pod only warns in the labeled system namespace
           script:
             content: >-
               bash ../common/scripts/probe.sh --expect warn --namespace d8-e2e-ape-enforce

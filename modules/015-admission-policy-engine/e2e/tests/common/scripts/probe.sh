@@ -27,7 +27,7 @@
 #
 # Expectations:
 #   deny           the request is rejected and the output matches every --match;
-#   allow          the request is admitted;
+#   allow          the request is admitted and the output satisfies the requested matches;
 #   warn           the request is admitted with a `Warning:` and the output matches every --match;
 #   webhook-error  the request is rejected because the API server could not call a webhook.
 #
@@ -79,7 +79,7 @@ holds() {
   local rc="$1" out="$2"
   case "${expect}" in
     deny) (( rc != 0 )) && ! grep -q "failed calling webhook" <<<"${out}" && matches_all "${out}" ;;
-    allow) (( rc == 0 )) ;;
+    allow) (( rc == 0 )) && matches_all "${out}" ;;
     warn) (( rc == 0 )) && grep -q "Warning:" <<<"${out}" && matches_all "${out}" ;;
     webhook-error) (( rc != 0 )) && grep -q "failed calling webhook" <<<"${out}" && matches_all "${out}" ;;
     *) fail "unknown expectation ${expect}" ;;

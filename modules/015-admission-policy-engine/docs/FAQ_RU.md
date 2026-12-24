@@ -768,7 +768,9 @@ init-контейнеров и ephemeral-контейнеров пода. Рес
 
 ## Что делать, если validating-вебхук недоступен?
 
-Пока у Deployment `gatekeeper-controller-manager` нет доступных реплик, API-сервер отклоняет все запросы, которые перехватывает его вебхук, и кластер не может создавать и удалять рабочую нагрузку. Об этом состоянии сообщает [алерт `D8AdmissionPolicyEngineWebhookUnavailable`](/products/kubernetes-platform/documentation/v1/reference/alerts.html#admission-policy-engine-d8admissionpolicyenginewebhookunavailable). Перечень того, что перестаёт работать, приведён в разделе [о критичности компонента](./#почему-validating-вебхук-критичен-для-кластера).
+Если у Deployment `gatekeeper-controller-manager` нет доступных реплик, API-сервер отклоняет запросы, которые обслуживают основной вебхук и вебхук `exec-attach` (`failurePolicy: Fail`).
+В неймспейсах `d8-*` и `kube-*` при ошибке вызова или тайм-ауте системного вебхука API-сервер пропускает запрос без проверки Gatekeeper (`failurePolicy: Ignore`).
+О недоступности Gatekeeper сообщает [алерт `D8AdmissionPolicyEngineWebhookUnavailable`](/products/kubernetes-platform/documentation/v1/reference/alerts.html#admission-policy-engine-d8admissionpolicyenginewebhookunavailable). Перечень того, что перестаёт работать, приведён в разделе [о критичности компонента](./#почему-validating-вебхук-критичен-для-кластера).
 
 Убедитесь, что причина в этом Deployment, и проведите диагностику:
 
@@ -779,7 +781,8 @@ d8 k -n d8-admission-policy-engine describe pods -l app=gatekeeper,control-plane
 d8 k -n d8-admission-policy-engine logs deploy/gatekeeper-controller-manager -c manager --all-pods=true --tail=200
 ```
 
-Поды этого Deployment исключены из проверки по лейблу `gatekeeper.sh/operation: webhook`, поэтому ReplicaSet создаёт замещающий под даже при неработающем вебхуке. Чтобы получить новый под, удалите текущий:
+Лейбл `gatekeeper.sh/operation: webhook` исключает поды этого Deployment из проверки даже при работающем Gatekeeper.
+Чтобы ReplicaSet создал замещающий под, удалите текущий под.
 
 ```bash
 d8 k -n d8-admission-policy-engine delete pod -l app=gatekeeper,control-plane=controller-manager

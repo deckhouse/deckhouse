@@ -83,37 +83,36 @@ The platform also labels the namespaces it creates with `heritage: deckhouse`. A
 
 Every namespace named `d8-*` or `kube-*` is checked against the `restricted` standard.
 The `security.deckhouse.io/pod-policy` label and the [`settings.podSecurityStandards.defaultPolicy`](/modules/admission-policy-engine/configuration.html#parameters-podsecuritystandards-defaultpolicy) parameter do not apply there.
-A violation is recorded in the audit and shown in the Deckhouse web UI, and the workload still starts.
-The exception is a namespace whose module has hardened it: there the standards are enforced and a violating workload is denied.
+Gatekeeper denies requests to create Pods that violate this standard, regardless of the `security.deckhouse.io/pod-policy-action` label or the `settings.podSecurityStandards.enforcementAction` parameter.
+If the call to the system webhook fails or times out, the API server lets the request proceed without this check so that platform components can recover.
+A module can allow its Pods or containers to use specific settings that the `restricted` standard prohibits.
+The SecurityPolicyException object included with the module defines these exceptions.
 
-These checks cannot be tuned from outside the platform.
-The labels that govern them, and the workloads they cover, belong to the module that owns the namespace, and Deckhouse Platform returns both to their declared state the next time it applies the configuration.
-A module exempts its own workloads where necessary with a SecurityPolicyException that it ships with the module.
+In system namespaces, user-defined OperationPolicy and SecurityPolicy resources with `enforcementAction: Deny` issue a warning when a workload violates the policy.
+Policies set to `Warn` or `Dryrun` keep their configured action.
+Gatekeeper constraints created directly retain their configured action. A matching constraint with `enforcementAction: deny` can block Pod creation in `d8-*` and `kube-*` namespaces.
 
-OperationPolicy and SecurityPolicy resources also apply to system namespaces in `warn` mode.
-A policy with `enforcementAction: Deny` blocks workloads in application namespaces and only reports violations in a system namespace.
-No label of the namespace changes that: a module that hardens its own namespace raises the Pod Security Standards there, which has no effect on a policy written for application workloads.
-
-A denying policy that reaches system namespaces is therefore rendered as two Gatekeeper constraints, both visible in the audit and in the Deckhouse web UI:
+When a policy with `enforcementAction: Deny` applies to both application and system namespaces, the module creates separate Gatekeeper constraints for each rule group.
+You can identify the constraints by name in audit reports and in the Deckhouse web UI.
 
 - The policy's own name: For application namespaces, with the action the policy asks for.
 - `d8-system-default-<policy>`: For system namespaces, in `warn` mode.
 
-For the transition to controller-level validation, a denying policy only warns about pod-creating controllers by default.
-It checks them in one more constraint, `d8-controllers-<policy>`, in `warn` mode, and the constraint with the policy's own name checks Pods only.
-The `podSecurityStandards.controllerValidationEnforcement: Policy` module parameter, or `spec.controllerValidation.mode: Enforce` of the policy,
-checks controllers with the action of the policy in the single constraint instead.
+By default, the module splits checks in application namespaces for rule groups that cover both Pods and pod-creating controllers.
+Constraints with the policy name deny Pods that violate the policy, while `d8-controllers-<policy>` constraints warn about violations in controllers.
+Set `podSecurityStandards.controllerValidationEnforcement: Policy` in the module settings or `spec.controllerValidation.mode: Enforce` in the policy
+to apply the same action to controllers and Pods.
 
 The `d8-system-default-`, `d8-pod-security-` and `d8-controllers-` prefixes are reserved: a policy whose name starts with one of them is rejected on creation.
 A policy name is limited to 235 characters for the same reason, so that the derived constraint names stay within the 253-character limit for a Kubernetes object name.
 
-A policy is rendered as a single constraint when the split would change nothing:
+The module keeps a single namespace scope for each rule group in the following cases.
 
 - The policy uses the `Warn` or the `Dryrun` action.
 - The namespaces the policy selects include no system namespace.
 - The policy already excludes every system namespace it selects.
-- The namespace list uses a leading glob, such as `*-system`, which cannot be intersected with `d8-*` exactly. The single constraint then keeps the policy's action and excludes system namespaces outright.
-- The policy selects system namespaces only, in which case the single constraint keeps the policy's name and warns.
+- The namespace list uses a leading glob, such as `*-system`, which cannot be intersected with `d8-*` exactly. The module keeps the policy's action and excludes system namespaces.
+- The policy selects system namespaces only, in which case the constraints keep the policy's name and warn.
 
 Gatekeeper mutations do not apply in system namespaces, whatever labels the namespace carries.
 The platform sets the parameters of its own components, so an `Assign` or a `ModifySet` resource is not allowed to change them there.

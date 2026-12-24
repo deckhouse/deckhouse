@@ -767,7 +767,9 @@ in the `spec.resourceClaims` field are not extended resources, and the policy do
 
 ## What to do if the validating webhook is unavailable?
 
-While the `gatekeeper-controller-manager` Deployment has no available replicas, the API server rejects every request its webhook intercepts, and the cluster cannot create or delete workloads. The [`D8AdmissionPolicyEngineWebhookUnavailable`](/products/kubernetes-platform/documentation/v1/reference/alerts.html#admission-policy-engine-d8admissionpolicyenginewebhookunavailable) alert reports this state. Read [why the component is critical](./#why-the-validating-webhook-is-a-critical-component) for the list of what stops working.
+When the `gatekeeper-controller-manager` Deployment has no available replicas, the API server rejects requests handled by the main and `exec-attach` webhooks (`failurePolicy: Fail`).
+In `d8-*` and `kube-*` namespaces, the API server admits requests without Gatekeeper validation if the system webhook call fails or times out (`failurePolicy: Ignore`).
+The [`D8AdmissionPolicyEngineWebhookUnavailable`](/products/kubernetes-platform/documentation/v1/reference/alerts.html#admission-policy-engine-d8admissionpolicyenginewebhookunavailable) alert reports this state. Read [why the component is critical](./#why-the-validating-webhook-is-a-critical-component) for the list of what stops working.
 
 Confirm that the Deployment is the cause and collect the reason:
 
@@ -778,7 +780,8 @@ d8 k -n d8-admission-policy-engine describe pods -l app=gatekeeper,control-plane
 d8 k -n d8-admission-policy-engine logs deploy/gatekeeper-controller-manager -c manager --all-pods=true --tail=200
 ```
 
-The pods of this Deployment are excluded from validation by their `gatekeeper.sh/operation: webhook` label, so the ReplicaSet creates a replacement pod even while the webhook is down. To get a fresh pod, delete the current one:
+The `gatekeeper.sh/operation: webhook` label excludes the Pods of this Deployment from validation even when Gatekeeper is available.
+Delete the current Pod to let the ReplicaSet create a replacement.
 
 ```bash
 d8 k -n d8-admission-policy-engine delete pod -l app=gatekeeper,control-plane=controller-manager

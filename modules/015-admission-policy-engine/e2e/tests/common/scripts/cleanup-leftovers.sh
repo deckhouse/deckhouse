@@ -47,6 +47,10 @@ kubectl --request-timeout=10s -n d8-system delete rolebinding e2e-ape-deckhouse-
   --ignore-not-found --wait=true --timeout=20s
 
 # Gatekeeper objects go first, while their namespaces and the webhook still exist.
+constraints="$(list_names d8readonlyrootfilesystem.constraints.gatekeeper.sh)"
+if grep -Fxq e2e-ape-direct-ro <<<"${constraints}"; then
+  kubectl delete d8readonlyrootfilesystem e2e-ape-direct-ro --ignore-not-found --wait=true --timeout=2m
+fi
 for resource in \
     securitypolicies.deckhouse.io \
     operationpolicies.deckhouse.io \
@@ -62,8 +66,8 @@ for resource in \
 done
 
 namespaces_json="$(kubectl get namespaces -o json)"
-user_namespaces="$(jq -r '.items[].metadata.name | select(startswith("e2e-ape-"))' <<<"${namespaces_json}")"
-system_namespaces="$(jq -r '.items[].metadata.name | select(startswith("d8-e2e-ape-"))' <<<"${namespaces_json}")"
+user_namespaces="$(jq -r '.items[].metadata.name | select(startswith("e2e-ape-") and . != "e2e-ape-legacy-opt-in")' <<<"${namespaces_json}")"
+system_namespaces="$(jq -r '.items[].metadata.name | select(startswith("d8-e2e-ape-") or . == "e2e-ape-legacy-opt-in")' <<<"${namespaces_json}")"
 if [[ -n "${user_namespaces}" ]]; then
   log "Deleting the leftover namespaces: $(tr '\n' ' ' <<<"${user_namespaces}")"
   # shellcheck disable=SC2086

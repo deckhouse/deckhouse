@@ -215,7 +215,7 @@
           count by (violating_kind, violating_name, kind, violation_msg) (
             d8_gatekeeper_exporter_constraint_violations{
               source_type="{{ $labels.source_type }}",
-              name=~"d8-controllers-{{ $labels.policy }}{{ if match "^d8-pod-security-" $labels.policy }}-(system|deny(-d8)?(-default)?){{ end }}",
+              {{ if match "^d8-pod-security-" $labels.policy }}name=~"d8-controllers-{{ $labels.policy }}-(system|deny(-default)?)"{{ else }}name="d8-controllers-{{ $labels.policy }}"{{ end }},
               violating_namespace="{{ $labels.violating_namespace }}"
             }
           )

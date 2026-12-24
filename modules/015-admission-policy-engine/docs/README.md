@@ -278,15 +278,27 @@ Configuring PSS policies for namespaces is done by setting a special label `secu
 The default policy can be overridden globally ([in the module settings](configuration.html#parameters-podsecuritystandards-defaultpolicy)).
 
 {% alert level="info" %}
-In namespaces named `d8-*` and `kube-*`, Gatekeeper denies Pods that violate the Restricted standard,
-regardless of the default policy or namespace labels. Use a `SecurityPolicyException` when a workload
-requires an exception. The `podSecurityStandards.controllerValidationEnforcement` setting governs checks
-on workload controllers. During Gatekeeper errors or timeouts, the system namespace webhooks admit
-requests so platform components can start and recover.
-
-Platform namespaces with other names can opt in through `security.deckhouse.io/enable-security-policy-check: "true"`
-and use the configured enforcement action.
+In `d8-*` and `kube-*` namespaces, Gatekeeper denies requests to create Pods that violate the `Restricted` profile, regardless of the default settings or namespace labels.
+To exempt a specific workload, create a SecurityPolicyException.
+If the call to the system webhook fails or times out, the API server lets the request proceed without this check.
 {% endalert %}
+
+The `podSecurityStandards.controllerValidationEnforcement` parameter determines how the module handles violations when it checks pod-creating controllers.
+In system namespaces, the module issues a warning when a workload violates a SecurityPolicy or OperationPolicy set to `Deny`. Policies set to `Warn` or `Dryrun` keep their configured action.
+Constraints created directly in Gatekeeper retain their configured action. A constraint with `enforcementAction: deny` can block Pod creation.
+
+{% alert level="warning" %}
+Before upgrading to version 1.80, check namespaces with both the `heritage=deckhouse` and `security.deckhouse.io/enable-security-policy-check=true` labels.
+If the namespace name starts with neither `d8-` nor `kube-`, the module stops sending admission requests to Gatekeeper. Gatekeeper can then no longer block Pod creation in that namespace, for example when an image comes from a prohibited registry.
+{% endalert %}
+
+The module selects system namespaces by name. Before upgrading, replace conditions on the `security.deckhouse.io/enable-security-policy-check` label in namespace selectors with explicit namespace names.
+Removing the label can change which namespaces match, including `d8-*` and `kube-*` namespaces.
+For SecurityPolicy and OperationPolicy, set `matchNames` or `excludeNames` under `spec.match.namespaceSelector`.
+For Gatekeeper constraints, set `namespaces` or `excludedNamespaces` under `spec.match`.
+
+To retain admission checks for workloads in namespaces with both labels and neither prefix, move module components to the module’s system namespace and user applications to an application namespace without the `heritage: deckhouse` label.
+Verify that the constraints match the new namespace and take the intended action on violations.
 
 {% alert level="info" %}
 When the [`multitenancy-manager` module](/modules/multitenancy-manager/) is enabled, it creates its own OperationPolicy objects (for example, in the `default` namespace). These are not affected by the [`podSecurityStandards`](configuration.html#parameters-podsecuritystandards) settings.
@@ -626,15 +638,15 @@ You can read more about the available options in the [gatekeeper](https://open-p
 
 ## Availability of the module components
 
-The module is on the critical path of the cluster: while its validating webhook is unavailable, the API server rejects the requests the webhook intercepts.
+The API server rejects requests it cannot deliver to the main or `exec-attach` webhook.
 
 ### Why the validating webhook is a critical component
 
 The `gatekeeper-controller-manager` deployment serves the ValidatingWebhookConfiguration named `d8-admission-policy-engine-config`. Its main webhook is configured with `failurePolicy: Fail`, which means that a request the API server cannot deliver to the webhook is rejected rather than admitted.
 
-While the webhook is unavailable, no object bypasses the policies, but the objects the webhook intercepts cannot be created or changed during that time either.
+The system webhook uses `failurePolicy: Ignore`. If Gatekeeper is unavailable, requests to `d8-*` and `kube-*` namespaces can proceed without Gatekeeper validation.
 
-While no replica of `gatekeeper-controller-manager` is available, the following stops working in the namespaces the webhook covers:
+While no replica of `gatekeeper-controller-manager` is available, the following stops working in the namespaces covered by the main webhook:
 
 - Operations on the objects listed in [Controller-level validation](#controller-level-validation), including `d8 k exec` and `d8 k attach`, as well as `d8 k debug`
 - Creation, modification and deletion of Role, RoleBinding and Gatekeeper constraints
@@ -649,12 +661,12 @@ The exclusions define which objects can be created and changed while the webhook
 
 The webhooks of the module do not validate the following:
 
-- Objects in namespaces with the `heritage: deckhouse` label, which the main webhook excludes through `namespaceSelector`
+- Objects in namespaces labeled `heritage: deckhouse` whose names start with neither `d8-` nor `kube-`
 - Objects with the `gatekeeper.sh/operation: webhook` label that Gatekeeper sets on its own pods, which the webhooks exclude through `objectSelector`
 - Requests from service accounts of the `d8-virtualization` namespace
 
-Namespaces that also carry the `security.deckhouse.io/enable-security-policy-check` label, including `d8-admission-policy-engine`, are validated by a separate webhook.
-
-The exclusion by the `gatekeeper.sh/operation: webhook` label is required in the namespace of the module. Without this exclusion, the webhook could not recover from its own outage. Once the last replica is gone, the API server would reject the creation of a replacement pod, since no replica is available to validate it.
+In `d8-*` and `kube-*` namespaces, including `d8-admission-policy-engine`, a dedicated webhook validates workloads subject to these exclusions.
+The `gatekeeper.sh/operation: webhook` label exempts the webhook’s own Pods from validation even when Gatekeeper is available.
+If all replicas are unavailable, the API server lets requests to the system webhook proceed without validation because its `failurePolicy` is `Ignore`.
 
 `d8 k exec` and `d8 k attach` are not covered by the exclusion by label. The object of such a request cannot have labels, and the API server never calls a webhook with `objectSelector` for it. These requests are intercepted by a separate webhook without `objectSelector`, which excludes the same namespaces as the main webhook. In the `d8-*` and `kube-*` namespaces they do not reach Gatekeeper at all.
