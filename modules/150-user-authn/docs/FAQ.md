@@ -158,7 +158,29 @@ d8 k -n <NAMESPACE> get dexauthenticator <NAME> -o jsonpath='{.status.conditions
 
 Here `<NAMESPACE>` is the namespace of the DexAuthenticator and `<NAME>` is its name.
 
-One namespace may have about 600 DexAuthenticator objects. Limit their number with a ResourceQuota:
+The number of DexAuthenticator objects the module can serve depends on the number and length of domain names and on the access settings.
+The module compresses client table entries separately for each namespace and checks their total size both before and after compression.
+
+| Scope | Before compression | After compression |
+| --- | --- | --- |
+| One namespace | 1080 KiB | 270 KiB |
+| All user namespaces combined | 3600 KiB | 900 KiB |
+
+During an upgrade, the module enables compression once all pods of `dexclient-controller` and the corresponding `dex-authenticator` instance have been updated.
+Until then, the uncompressed size limit is 270 KiB per namespace and 900 KiB for the entire table.
+
+{% alert level="warning" %}
+Once the module has compressed the table, roll back only to a Deckhouse Platform version that supports gzip-compressed client tables.
+Otherwise, the controller may recreate the table, forcing users to sign in again.
+{% endalert %}
+
+If a new or updated entry does not fit, the module sets the `Served` condition to `False` and its `reason` field to `TableFull`.
+Check the `message` field to find out which limit the entry would exceed and whether the module still serves the DexAuthenticator with its previous settings.
+
+- If the table has too little space for the entry, the `D8SharedDexAuthenticatorClientTableFull` alert fires after 5 minutes.
+- If a user-created DexAuthenticator would exceed the namespace limit, the `D8DexAuthenticatorNotServed` alert fires after 10 minutes with the label `reason="NamespaceShareFull"`.
+
+To limit the number of DexAuthenticator objects in a namespace, use a ResourceQuota. This example allows up to 20 DexAuthenticator objects.
 
 ```yaml
 apiVersion: v1
@@ -170,8 +192,6 @@ spec:
   hard:
     count/dexauthenticators.deckhouse.io: "20"
 ```
-
-A DexAuthenticator that stays not served raises the `D8DexAuthenticatorNotServed` alert after 10 minutes.
 
 ### When does a permission change take effect?
 

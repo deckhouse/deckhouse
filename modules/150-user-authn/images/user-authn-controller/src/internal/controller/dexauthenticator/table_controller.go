@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -187,6 +188,18 @@ func (r *TableReconciler) Reconcile(ctx context.Context, _ reconcile.Request) (r
 	// recheckSupport tells that an object waits for the pods of its instance to apply its checks:
 	// they report it when they are replaced, which no object of the cluster tells the reconciler.
 	recheckSupport := false
+	in.compress = make(map[string]bool)
+	for instance, previous := range in.previous {
+		in.compress[instance] = previous.compressed
+		if !previous.compressed && settings.CompressTables {
+			ready, err := r.compressionReady(ctx, instance)
+			if err != nil {
+				return reconcile.Result{}, err
+			}
+			in.compress[instance] = ready
+			recheckSupport = recheckSupport || !ready
+		}
+	}
 	// recheckScope tells that an object asks for requiredPermission: the scope of its resource comes
 	// from discovery, which no object of the cluster tells the reconciler about.
 	recheckScope := false
@@ -259,6 +272,12 @@ func (r *TableReconciler) Reconcile(ctx context.Context, _ reconcile.Request) (r
 			}
 			if keep {
 				in.retained[key] = true
+				// A legacy record can outlive its owner while its routes drain.
+				// Keep JSON until the record can be removed with the routes.
+				if in.previous[instance].owners[key.String()] == "" {
+					in.compress[instance] = false
+					recheckSupport = true
+				}
 			}
 			if lagging {
 				result.RequeueAfter = laggingCacheRecheck
@@ -436,8 +455,7 @@ func (r *TableReconciler) importSecrets(ctx context.Context, in buildInput) (map
 }
 
 // readTable reads the table Secret of an instance; nil and an empty table when there is none. A
-// table that cannot be read is written anew: nothing else holds its secrets, and an instance
-// without a table serves nobody.
+// corrupt legacy table is rebuilt as before. Never rotate credentials on a gzip decode error.
 func (r *TableReconciler) readTable(ctx context.Context, instance string) (*corev1.Secret, table, error) {
 	secret := &corev1.Secret{}
 	key := types.NamespacedName{Namespace: naming.DexNamespace, Name: TableSecretName(instance)}
@@ -448,8 +466,14 @@ func (r *TableReconciler) readTable(ctx context.Context, instance string) (*core
 	if err != nil {
 		return nil, table{}, fmt.Errorf("get Secret %s: %w", key, err)
 	}
+	if secret.Annotations[tableFormatKey] == "gzip" && !isGzip(secret.Data[TableKey]) {
+		return nil, table{}, fmt.Errorf("missing gzip data for table %s", key)
+	}
 	previous, err := parseTable(secret.Data)
 	if err != nil {
+		if isGzip(secret.Data[TableKey]) || isGzip(secret.Data[OwnersKey]) {
+			return nil, table{}, fmt.Errorf("read compressed table %s: %w", key, err)
+		}
 		r.log.Error(err, "the table cannot be read, writing it anew: the sessions of its clients are lost", "secret", key.Name)
 		return secret, table{owners: map[string]types.UID{}}, nil
 	}
@@ -541,9 +565,13 @@ func tableLabels(instance string) map[string]string {
 }
 
 func (r *TableReconciler) writeTable(ctx context.Context, instance string, current *corev1.Secret, next builtTable) error {
-	data, err := next.data()
-	if err != nil {
-		return err
+	data := next.packed.data
+	if !next.compressed {
+		var err error
+		data, err = next.data()
+		if err != nil {
+			return err
+		}
 	}
 	name := TableSecretName(instance)
 
@@ -552,6 +580,9 @@ func (r *TableReconciler) writeTable(ctx context.Context, instance string, curre
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: naming.DexNamespace, Labels: tableLabels(instance)},
 			Type:       corev1.SecretTypeOpaque,
 			Data:       data,
+		}
+		if next.compressed {
+			secret.Annotations = map[string]string{tableFormatKey: "gzip"}
 		}
 		if err := r.client.Create(ctx, secret); err != nil {
 			return fmt.Errorf("create Secret %s: %w", name, err)
@@ -566,6 +597,12 @@ func (r *TableReconciler) writeTable(ctx context.Context, instance string, curre
 	}
 	maps.Copy(updated.Labels, tableLabels(instance))
 	updated.Data = data
+	if next.compressed {
+		if updated.Annotations == nil {
+			updated.Annotations = map[string]string{}
+		}
+		updated.Annotations[tableFormatKey] = "gzip"
+	}
 	// The resourceVersion of the Secret that was read makes a write over a newer table fail.
 	if err := r.client.Update(ctx, updated); err != nil {
 		return fmt.Errorf("update Secret %s: %w", name, err)
@@ -653,3 +690,43 @@ func (noProjects) GrantBindings(context.Context, string, string) ([]metav1.Parti
 }
 
 func (noProjects) Enabled() bool { return false }
+
+const tableFormatKey = "user-authn.deckhouse.io/client-table-format"
+
+// compressionReady checks both sides of the format change. A previous leader
+// can still write JSON and would replace a gzip table with fresh secrets.
+// Read directly from the API: the pod informer only sees the proxies.
+func (r *TableReconciler) compressionReady(ctx context.Context, instance string) (bool, error) {
+	for _, name := range []string{"dexclient-controller", instance} {
+		var deployment appsv1.Deployment
+		key := types.NamespacedName{Namespace: naming.DexNamespace, Name: name}
+		if err := r.reader.Get(ctx, key, &deployment); err != nil {
+			if apierrors.IsNotFound(err) {
+				return false, nil
+			}
+			return false, fmt.Errorf("check table format on %s: %w", key, err)
+		}
+		desired := deployment.Spec.Replicas
+		status := deployment.Status
+		if deployment.Spec.Selector == nil || len(deployment.Spec.Selector.MatchLabels) == 0 ||
+			deployment.DeletionTimestamp != nil || deployment.Spec.Template.Labels[tableFormatKey] != "gzip" ||
+			desired == nil || *desired == 0 || status.ObservedGeneration < deployment.Generation ||
+			status.UpdatedReplicas != *desired || status.AvailableReplicas != *desired || status.Replicas != *desired {
+			return false, nil
+		}
+		var pods corev1.PodList
+		if err := r.reader.List(ctx, &pods, client.InNamespace(naming.DexNamespace), client.MatchingLabels(deployment.Spec.Selector.MatchLabels)); err != nil {
+			return false, fmt.Errorf("list pods of %s: %w", key, err)
+		}
+		if len(pods.Items) != int(*desired) {
+			return false, nil
+		}
+		for i := range pods.Items {
+			pod := &pods.Items[i]
+			if pod.DeletionTimestamp != nil || pod.Labels[tableFormatKey] != "gzip" || !isReady(pod) {
+				return false, nil
+			}
+		}
+	}
+	return true, nil
+}

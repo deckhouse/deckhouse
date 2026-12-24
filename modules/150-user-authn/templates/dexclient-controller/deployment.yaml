@@ -47,6 +47,7 @@ spec:
   template:
     metadata:
       labels:
+        user-authn.deckhouse.io/client-table-format: gzip
         app: dexclient-controller
     spec:
       {{- include "helm_lib_node_selector" (tuple . "system") | nindent 6 }}

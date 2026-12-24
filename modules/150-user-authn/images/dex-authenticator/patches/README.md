@@ -984,6 +984,16 @@ The security events of `templates/security-events.yaml` are built from these lin
 - **Upstream:** not proposed.
 - **Order:** after 002, whose loader and memory it extends, and 018, whose shared memory it uses.
 
+### 024-gzip-client-table.patch
+
+- **Zone:** `parseClientTable` in `deckhouse_client_table.go` (patch 018).
+- **Consumer in Deckhouse:** both shared dex-authenticator instances.
+- **What it does:** reads legacy JSON and gzip from the mounted Secret and the watch (patch 020).
+  The controller compresses each namespace separately. Decode all members and verify the trailers
+  before replacing the active table. Limit decoded input to 4 MiB.
+- **Tests:** `TestClientTableGzip` covers multiple members, a truncated trailer and the decoded size limit.
+- **Upstream:** specific to the Deckhouse client table.
+
 ### 998-fix-cve.patch
 
 Upgrade `golang.org/x/crypto` to v0.59.0, which no longer ships the deprecated

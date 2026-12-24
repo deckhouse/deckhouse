@@ -31,6 +31,7 @@ const (
 	telemetryObjectsMetric      = "d8_telemetry_user_authn_dex_authenticators"
 	telemetryApplicationsMetric = "d8_telemetry_user_authn_dex_authenticator_applications"
 
+	tableUsageMetric = "d8_user_authn_shared_dex_authenticator_table_usage_ratio"
 	tableBytesMetric = "d8_user_authn_shared_dex_authenticator_table_bytes"
 	tableLimitMetric = "d8_user_authn_shared_dex_authenticator_table_limit_bytes"
 	notServedMetric  = "d8_user_authn_shared_dex_authenticator_objects_not_served"
@@ -54,6 +55,7 @@ const (
 type Metrics struct {
 	objects         *prometheus.GaugeVec
 	applications    *prometheus.GaugeVec
+	tableUsage      *prometheus.GaugeVec
 	tableBytes      *prometheus.GaugeVec
 	tableLimit      prometheus.Gauge
 	notServed       *prometheus.GaugeVec
@@ -71,6 +73,10 @@ func NewMetrics(registry prometheus.Registerer) (*Metrics, error) {
 			Name: telemetryApplicationsMetric,
 			Help: "Applications (domains) of the DexAuthenticator objects by who created the object. Set by the leader only.",
 		}, []string{"origin"}),
+		tableUsage: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: tableUsageMetric,
+			Help: "Larger of the stored and decoded fractions of the shared client table limits. Set by the leader only.",
+		}, []string{"instance_name"}),
 		tableBytes: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: tableBytesMetric,
 			Help: "Size of the table of clients of a shared dex-authenticator instance, in bytes. Set by the leader only.",
@@ -94,7 +100,7 @@ func NewMetrics(registry prometheus.Registerer) (*Metrics, error) {
 				"Set by the leader only.",
 		}, []string{objectNamespaceLabel, objectNameLabel, "instance_name", "reason", originLabel}),
 	}
-	for _, collector := range []prometheus.Collector{m.objects, m.applications, m.tableBytes, m.tableLimit, m.notServed, m.objectNotServed} {
+	for _, collector := range []prometheus.Collector{m.objects, m.applications, m.tableBytes, m.tableUsage, m.tableLimit, m.notServed, m.objectNotServed} {
 		if err := registry.Register(collector); err != nil {
 			return nil, err
 		}
@@ -135,6 +141,11 @@ func (m *Metrics) observe(authenticators []Authenticator, result buildResult, li
 	m.tableLimit.Set(float64(limit))
 	for instance, built := range result.tables {
 		m.tableBytes.WithLabelValues(instance).Set(float64(built.size))
+		usage := float64(built.size) / float64(limit)
+		if built.compressed {
+			usage = max(usage, float64(built.decodedSize)/float64(limit*expansionFactor))
+		}
+		m.tableUsage.WithLabelValues(instance).Set(usage)
 	}
 
 	type reasonKey struct{ instance, reason string }

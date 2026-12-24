@@ -2,6 +2,7 @@
        reconcilers of dexclient-controller build the table of clients, the Dex clients, the Services and the routes
        from them, and build them again when the settings change. */}}
   {{- $settings := dict
+        "compressTables" true
         "clusterDomain" .Values.global.discovery.clusterDomain
         "httpsMode" (include "helm_lib_module_https_mode" .)
         "ingressEnabled" (eq (include "helm_lib_module_ingress_enabled" .) "true")

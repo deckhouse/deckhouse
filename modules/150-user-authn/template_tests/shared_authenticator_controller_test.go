@@ -163,6 +163,7 @@ dex-authenticator: dh-test-secret-0123456789abcdef1
 
 			Expect(settings().String()).To(MatchJSON(`{
 				"clusterDomain": "cluster.local",
+				"compressTables": true,
 				"httpsMode": "CertManager",
 				"ingressEnabled": true,
 				"ingressNginxHSTSAnnotation": false,
@@ -390,6 +391,7 @@ dex-authenticator: dh-test-secret-0123456789abcdef1
 
 			Expect(settings().String()).To(MatchJSON(`{
 				"clusterDomain": "cluster.local",
+				"compressTables": true,
 				"httpsMode": "OnlyInURI",
 				"ingressEnabled": true,
 				"ingressNginxHSTSAnnotation": true,
