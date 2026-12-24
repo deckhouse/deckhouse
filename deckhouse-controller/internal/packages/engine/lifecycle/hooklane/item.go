@@ -60,33 +60,44 @@ type item struct {
 	delivered    time.Time
 	seq          uint64 // seq is the lane's number of the item.
 
-	// Of a synchronization: the binding (its monitor, executeHookOnSynchronization) and, when Start
-	// waits for it, done, closed once the item left the lane.
-	binding *hookcontroller.BindingExecutionInfo
-	done    chan struct{}
+	// One synchronization unlocks all its monitors, even when group compaction drops contexts.
+	monitors []string
+	execute  bool
+	done     chan struct{} // Closed when the item leaves the lane, nil when Start does not wait.
 	// parent is the span of the Start that enabled the binding: its run is that span's child, so
 	// one trace shows a package's startup with its synchronizations.
 	parent trace.SpanContext
 }
 
-// syncItem is the synchronization of one binding of hook; parent is the span of the Start.
-func syncItem(hook string, info hookcontroller.BindingExecutionInfo, parent trace.SpanContext) *item {
-	it := &item{
-		hook:     hook,
-		queue:    info.QueueName,
-		kind:     KindSync,
-		contexts: appendCompact(nil, info.BindingContext...),
-		binding:  &info,
-		parent:   parent,
+// appendSyncItems combines adjacent compatible bindings of one hook before any lane can run them.
+func appendSyncItems(dst []*item, hook string, infos []hookcontroller.BindingExecutionInfo, parent trace.SpanContext) []*item {
+	var last *item
+	for _, info := range infos {
+		b := info.KubernetesBinding
+		combine := last != nil && last.execute && b.ExecuteHookOnSynchronization &&
+			last.queue == info.QueueName && last.allowFailure == info.AllowFailure &&
+			(last.done != nil) == b.WaitForSynchronization
+		if !combine {
+			last = &item{
+				hook:         hook,
+				queue:        info.QueueName,
+				kind:         KindSync,
+				execute:      b.ExecuteHookOnSynchronization,
+				allowFailure: info.AllowFailure,
+				parent:       parent,
+			}
+			if b.WaitForSynchronization {
+				last.done = make(chan struct{})
+			}
 
-		allowFailure: info.AllowFailure,
+			dst = append(dst, last)
+		}
+
+		last.contexts = appendCompact(last.contexts, info.BindingContext...)
+		last.monitors = append(last.monitors, b.Monitor.Metadata.MonitorId)
 	}
 
-	if info.KubernetesBinding.WaitForSynchronization {
-		it.done = make(chan struct{})
-	}
-
-	return it
+	return dst
 }
 
 // eventItem is the run of hook for an event or a schedule tick.
@@ -107,12 +118,7 @@ func (it *item) key() string {
 
 // runsHook reports whether running it runs the hook: not a synchronization that only unlocks.
 func (it *item) runsHook() bool {
-	return it.kind != KindSync || it.binding.KubernetesBinding.ExecuteHookOnSynchronization
-}
-
-// monitor is the monitor a synchronization unlocks.
-func (it *item) monitor() string {
-	return it.binding.KubernetesBinding.Monitor.Metadata.MonitorId
+	return it.kind != KindSync || it.execute
 }
 
 // bindings are the names of the item's binding contexts, in order and without repeats.
@@ -137,7 +143,7 @@ func (it *item) leave() {
 }
 
 // exec runs it: the hook (unless a synchronization does not execute it), then, for a
-// synchronization, the unlock of its monitor. A failure is recorded in the observations unless ctx
+// synchronization, the unlock of its monitors. A failure is recorded in the observations unless ctx
 // ended (the lane stops, which is no failure of the hook); one the item allows (allowFailure) is
 // returned as an allowedFailure, and the item counts as done.
 func (l *Lanes) exec(ctx context.Context, it *item) error {
@@ -146,7 +152,7 @@ func (l *Lanes) exec(ctx context.Context, it *item) error {
 	logger := l.logger.With(slog.String("hook", it.hook), slog.String("kind", string(it.kind)))
 
 	if !it.runsHook() {
-		l.object.UnlockKubernetesMonitors(it.hook, it.monitor())
+		l.object.UnlockKubernetesMonitors(it.hook, it.monitors...)
 		return nil
 	}
 
@@ -177,7 +183,7 @@ func (l *Lanes) exec(ctx context.Context, it *item) error {
 	}
 
 	if it.kind == KindSync {
-		l.object.UnlockKubernetesMonitors(it.hook, it.monitor())
+		l.object.UnlockKubernetesMonitors(it.hook, it.monitors...)
 	}
 
 	return allowed

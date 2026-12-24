@@ -152,6 +152,77 @@ func (s *lanesSuite) TestStartWaitsOnlyForTheWaitingSynchronization() {
 	s.Less(s.index("initialize"), s.index("add-monitor:waits-0"))
 }
 
+// TestCombinedSynchronization runs adjacent bindings once and unlocks even the compacted monitor.
+func (s *lanesSuite) TestCombinedSynchronization() {
+	b := binding{queue: "main", wait: true, group: "main", snapshots: []string{"h-0", "h-1"}}
+	events := &kubeEvents{calls: s.calls, snapshots: true}
+	h := kubeHookOver(events, "h", b, b, binding{queue: "main", wait: true})
+	var contexts []bctx.BindingContext
+	o := &object{name: "app", calls: s.calls, queues: []string{"main"},
+		kube: []hooks.ControllableHook{h},
+		run: func(_ context.Context, _ string, bc []bctx.BindingContext) error {
+			contexts = h.ctrl.UpdateSnapshots(bc)
+			return nil
+		}}
+
+	s.mustStart(o)
+
+	s.Equal(1, s.calls.count("run:h:sync,sync"))
+	s.Require().Len(contexts, 2)
+	s.Equal("h-1", contexts[0].Binding)
+	for _, id := range b.snapshots {
+		s.Require().Len(contexts[0].Snapshots[id], 1)
+		s.Equal(id, contexts[0].Snapshots[id][0].FilterResult)
+	}
+	s.Equal("h-2", contexts[1].Binding)
+	s.Equal(1, s.calls.count("unlock:h:h-0,h-1,h-2"))
+}
+
+// TestSynchronizationBoundaries keeps incompatible bindings separate and waiting items first.
+func (s *lanesSuite) TestSynchronizationBoundaries() {
+	b := binding{queue: "main", wait: true}
+	o := &object{name: "app", calls: s.calls, queues: []string{"main", "other"},
+		kube: []hooks.ControllableHook{kubeHook(s.calls, "h",
+			b, binding{queue: "main", noSync: true, wait: true}, b,
+			binding{queue: "main", allowErr: true, wait: true}, b,
+			binding{queue: "other", wait: true}, b, binding{queue: "main"}, b)}}
+
+	s.mustStart(o)
+	s.Require().True(s.calls.waitFor("unlock:h:h-7"))
+	for i := range 9 {
+		s.Equal(1, s.calls.count(fmt.Sprintf("unlock:h:h-%d", i)))
+	}
+	s.Equal(8, s.calls.count("run:h:sync"))
+	s.Less(s.index("unlock:h:h-8"), s.index("unlock:h:h-7"))
+}
+
+// TestCombinedSynchronizationRetry keeps every monitor locked until the retry succeeds.
+func (s *lanesSuite) TestCombinedSynchronizationRetry() {
+	b := binding{queue: "main", wait: true}
+	o := &object{name: "app", calls: s.calls, queues: []string{"main"},
+		kube: []hooks.ControllableHook{kubeHook(s.calls, "h", b, b)},
+		run: func(context.Context, string, []bctx.BindingContext) error {
+			if s.calls.count("run:h:sync,sync") == 1 {
+				return errors.New("retry")
+			}
+			return nil
+		}}
+
+	done := s.start(s.T().Context(), o, func() {})
+	delay := s.armedRetry(0)
+	s.Empty(done)
+	for _, call := range s.calls.list() {
+		s.NotContains(call, "unlock:h:")
+	}
+	s.clock.Advance(delay)
+
+	res := s.receive(done)
+	s.Require().NoError(res.err)
+	s.T().Cleanup(res.stop)
+	s.Equal(2, s.calls.count("run:h:sync,sync"))
+	s.Equal(1, s.calls.count("unlock:h:h-0,h-1"))
+}
+
 // D2: synchronizations go into their hook's own lane, the waiting ones first.
 func (s *lanesSuite) TestWaitingSynchronizationRunsFirstInItsLane() {
 	o := &object{name: "app", calls: s.calls, queues: []string{"main"},
@@ -381,13 +452,14 @@ func (s *lanesSuite) TestAllowedFailureLeavesTheLane() {
 
 // D4: a synchronization that fails but allows it unlocks its monitor and lets Start return.
 func (s *lanesSuite) TestAllowedSynchronizationFailureUnlocks() {
+	b := binding{queue: "main", wait: true, allowErr: true}
 	o := &object{name: "app", calls: s.calls, queues: []string{"main"},
-		kube: []hooks.ControllableHook{kubeHook(s.calls, "h", binding{queue: "main", wait: true, allowErr: true})},
+		kube: []hooks.ControllableHook{kubeHook(s.calls, "h", b, b)},
 		run:  func(context.Context, string, []bctx.BindingContext) error { return errors.New("boom") }}
 
 	s.mustStart(o)
 
-	s.Contains(s.calls.list(), "unlock:h:h-0")
+	s.Contains(s.calls.list(), "unlock:h:h-0,h-1")
 }
 
 // A stop while the head waits for its retry returns at once, without the retry.

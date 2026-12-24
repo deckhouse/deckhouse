@@ -18,14 +18,19 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/app"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
@@ -276,4 +281,72 @@ func TestSyncIsIdempotent(t *testing.T) {
 		assert.Equal(t, rv, getModulePackageVersion(t, cl, name).ResourceVersion, name)
 	}
 	assert.Equal(t, repositoryRV, getPackageRepository(t, cl, "external").ResourceVersion)
+}
+
+// TestSyncTrace checks that each pass appears under its caller in the startup trace.
+func TestSyncTrace(t *testing.T) {
+	recorder := tracetest.NewSpanRecorder()
+	previous := otel.GetTracerProvider()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder)))
+	t.Cleanup(func() { otel.SetTracerProvider(previous) })
+
+	s, _ := newTestSyncer(t, "v1.80.0", t.TempDir())
+	ctx, parent := otel.Tracer("test").Start(t.Context(), "Controller.Start")
+	err := s.sync(ctx)
+	parent.End()
+	require.NoError(t, err)
+
+	spans := make(map[string]sdktrace.ReadOnlySpan)
+	for _, span := range recorder.Ended() {
+		spans[span.Name()] = span
+	}
+
+	for caller, children := range map[string][]string{
+		"Controller.Start":          {"PackageSync"},
+		"PackageSync":               {"SyncPackageRepositories", "SyncModulePackageVersions", "SyncModules"},
+		"SyncModulePackageVersions": {"SyncModulePackageVersionsFromFS", "SyncModulePackageVersionsFromModuleReleases", "SyncGlobalModulePackageVersion"},
+		"SyncEmbeddedModules":       {"CreateEmbeddedModules", "DropStaleEmbeddedModules"},
+		"SyncModules": {"DeleteUnresolvableModules", "SyncDeployedModules", "SyncEmbeddedModules",
+			"SyncGlobalModule", "SyncDevModules", "SyncModuleConfigs", "DropLegacyConditions"},
+	} {
+		require.Contains(t, spans, caller)
+		for _, child := range children {
+			require.Contains(t, spans, child)
+			assert.Equal(t, spans[caller].SpanContext().SpanID(), spans[child].Parent().SpanID(), child)
+		}
+	}
+}
+
+// TestEmbeddedRestartReads ensures a warm restart reads each collection once regardless of module count.
+func TestEmbeddedRestartReads(t *testing.T) {
+	dir := t.TempDir()
+	names := []string{"echo", "bravo"}
+	for _, name := range names {
+		writeModuleYAML(t, filepath.Join(dir, "900-"+name), "name: "+name+"\nstage: General Availability\n")
+	}
+	s, cl := newTestSyncer(t, "v1.80.0", dir)
+	require.NoError(t, s.sync(t.Context()))
+
+	var lists []reflect.Type
+	s.reader = interceptor.NewClient(cl.(client.WithWatch), interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			t.Errorf("unexpected GET %T %s", obj, key.Name)
+			return c.Get(ctx, key, obj, opts...)
+		},
+		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			lists = append(lists, reflect.TypeOf(list))
+			if _, ok := list.(*v1alpha1.ModulePackageVersionList); ok {
+				options := (&client.ListOptions{}).ApplyOptions(opts)
+				require.NotNil(t, options.LabelSelector)
+				assert.Equal(t, v1alpha1.PackageLabelRepository+"=embedded", options.LabelSelector.String())
+			}
+			return c.List(ctx, list, opts...)
+		},
+	})
+
+	require.NoError(t, s.createEmbeddedModules(t.Context(), names))
+	require.NoError(t, s.syncModulePackageVersionsFromFS(t.Context(), nil))
+	assert.ElementsMatch(t, []reflect.Type{
+		reflect.TypeFor[*v1beta1.ModuleList](), reflect.TypeFor[*v1alpha1.ModulePackageList](), reflect.TypeFor[*v1alpha1.ModulePackageVersionList](),
+	}, lists)
 }

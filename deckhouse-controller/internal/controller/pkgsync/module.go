@@ -27,6 +27,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metautils "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
@@ -50,6 +51,9 @@ var legacyModuleConditions = []string{
 
 // syncModules migrates deployed modules and synchronizes embedded modules on every start.
 func (s *syncer) syncModules(ctx context.Context) error {
+	ctx, span := startSpan(ctx, "SyncModules")
+	defer span.End()
+
 	// the released modules the passes below place; syncModuleConfigs gives them their channel
 	s.placed = make(map[string]bool)
 
@@ -108,6 +112,9 @@ func (s *syncer) getModuleConfigs(ctx context.Context) (map[string]*v1alpha1.Mod
 // syncGlobalModule writes the Module of the global module, which the image ships at a reserved
 // name and a dir of its own, so nothing is read from disk to name it.
 func (s *syncer) syncGlobalModule(ctx context.Context) error {
+	ctx, span := startSpan(ctx, "SyncGlobalModule")
+	defer span.End()
+
 	embeddedPackageVersion := v1beta1.EmbeddedModuleVersion
 
 	if err := s.ensureModule(ctx, packageNameGlobal, repositoryNameEmbedded, embeddedPackageVersion); err != nil {
@@ -120,6 +127,9 @@ func (s *syncer) syncGlobalModule(ctx context.Context) error {
 // syncEmbeddedModules brings the Modules in line with the modules the running image ships: a shipped
 // module without a Module gets one, and a stale embedded Module is migrated or removed.
 func (s *syncer) syncEmbeddedModules(ctx context.Context) error {
+	ctx, span := startSpan(ctx, "SyncEmbeddedModules")
+	defer span.End()
+
 	shipped, err := s.readEmbeddedModules()
 	if err != nil {
 		return fmt.Errorf("read embedded modules: %w", err)
@@ -167,32 +177,70 @@ func (s *syncer) readEmbeddedModules() ([]string, error) {
 
 // createEmbeddedModules creates missing Modules and sets the embedded version selector on existing embedded Modules.
 func (s *syncer) createEmbeddedModules(ctx context.Context, shipped []string) error {
-	embeddedPackageVersion := v1beta1.EmbeddedModuleVersion
+	ctx, span := startSpan(ctx, "CreateEmbeddedModules")
+	defer span.End()
 
-	for _, module := range shipped {
-		existing := new(v1beta1.Module)
-		if err := s.reader.Get(ctx, client.ObjectKey{Name: module}, existing); err == nil {
-			if existing.IsEmbedded() {
-				if err := s.ensureModule(ctx, module, repositoryNameEmbedded, embeddedPackageVersion); err != nil {
-					return fmt.Errorf("sync embedded module %s: %w", module, err)
-				}
+	modules := new(v1beta1.ModuleList)
+	if err := s.reader.List(ctx, modules); err != nil {
+		return fmt.Errorf("list modules: %w", err)
+	}
+
+	byName := make(map[string]*v1beta1.Module, len(modules.Items))
+	for i := range modules.Items {
+		m := &modules.Items[i]
+		byName[m.Name] = m
+	}
+
+	for _, name := range shipped {
+		module := byName[name]
+		if module == nil {
+			if err := s.createModule(ctx, name, repositoryNameEmbedded, v1beta1.EmbeddedModuleVersion); err != nil {
+				return fmt.Errorf("create embedded module %s: %w", name, err)
 			}
 
 			continue
-		} else if !apierrors.IsNotFound(err) {
-			return fmt.Errorf("get embedded module %s: %w", module, err)
 		}
 
-		if err := s.createModule(ctx, module, repositoryNameEmbedded, embeddedPackageVersion); err != nil {
-			return fmt.Errorf("create embedded module %s: %w", module, err)
+		if !module.IsEmbedded() || module.Spec.PackageVersion == v1beta1.EmbeddedModuleVersion {
+			continue
+		}
+
+		if err := s.restoreEmbeddedSelector(ctx, name); err != nil {
+			return fmt.Errorf("sync embedded module %s: %w", name, err)
 		}
 	}
 
 	return nil
 }
 
+// restoreEmbeddedSelector rechecks ownership on every attempt since the module may have moved to an external repository.
+func (s *syncer) restoreEmbeddedSelector(ctx context.Context, name string) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		module := new(v1beta1.Module)
+		if err := s.reader.Get(ctx, client.ObjectKey{Name: name}, module); err != nil {
+			if apierrors.IsNotFound(err) {
+				return s.createModule(ctx, name, repositoryNameEmbedded, v1beta1.EmbeddedModuleVersion)
+			}
+
+			return err
+		}
+
+		if !module.IsEmbedded() || module.Spec.PackageVersion == v1beta1.EmbeddedModuleVersion {
+			return nil
+		}
+
+		patch := client.MergeFromWithOptions(module.DeepCopy(), client.MergeFromWithOptimisticLock{})
+		module.Spec.PackageVersion = v1beta1.EmbeddedModuleVersion
+
+		return s.writer.Patch(ctx, module, patch)
+	})
+}
+
 // dropStaleEmbeddedModules migrates enabled modules with a ready external version and removes the rest.
 func (s *syncer) dropStaleEmbeddedModules(ctx context.Context, shipped []string) error {
+	ctx, span := startSpan(ctx, "DropStaleEmbeddedModules")
+	defer span.End()
+
 	modules := new(v1beta1.ModuleList)
 	if err := s.reader.List(ctx, modules); err != nil {
 		return fmt.Errorf("list modules: %w", err)
@@ -312,6 +360,9 @@ func (s *syncer) getLatestModuleVersion(ctx context.Context, moduleName string) 
 // syncDeployedModules writes a Module for every module running a deployed release;
 // syncModuleConfigs gives it its channel.
 func (s *syncer) syncDeployedModules(ctx context.Context) error {
+	ctx, span := startSpan(ctx, "SyncDeployedModules")
+	defer span.End()
+
 	deployed, err := s.getDeployedModuleReleases(ctx)
 	if err != nil {
 		return fmt.Errorf("get deployed module releases: %w", err)
@@ -535,6 +586,9 @@ func setModuleAnnotation(module *v1beta1.Module, key string) {
 // controller marks it migrated when it first mirrors the module, so the start never waits on the
 // ModuleConfig webhook. A module being deleted is left as is.
 func (s *syncer) syncModuleConfigs(ctx context.Context) error {
+	ctx, span := startSpan(ctx, "SyncModuleConfigs")
+	defer span.End()
+
 	configs, err := s.getModuleConfigs(ctx)
 	if err != nil {
 		return fmt.Errorf("get module configs: %w", err)
@@ -648,6 +702,9 @@ func applyModuleConfig(module *v1beta1.Module, config *v1alpha1.ModuleConfig) {
 // repository and no version. It runs before the passes that place modules, so a shipped or released
 // module is recreated with its coordinates, and one never downloaded is gone: nothing can install it.
 func (s *syncer) deleteUnresolvableModules(ctx context.Context) error {
+	ctx, span := startSpan(ctx, "DeleteUnresolvableModules")
+	defer span.End()
+
 	modules := new(v1beta1.ModuleList)
 	if err := s.reader.List(ctx, modules); err != nil {
 		return fmt.Errorf("list modules: %w", err)
@@ -672,6 +729,9 @@ func (s *syncer) deleteUnresolvableModules(ctx context.Context) error {
 
 // syncDevModules transfers each override before releasing its finalizer.
 func (s *syncer) syncDevModules(ctx context.Context) error {
+	ctx, span := startSpan(ctx, "SyncDevModules")
+	defer span.End()
+
 	overrides := new(v1alpha2.ModulePullOverrideList)
 	if err := s.reader.List(ctx, overrides); err != nil {
 		return fmt.Errorf("list module pull overrides: %w", err)
@@ -745,6 +805,9 @@ func (s *syncer) deleteModulePullOverride(ctx context.Context, override *v1alpha
 
 // dropLegacyConditions removes the conditions of the old module stack from all modules.
 func (s *syncer) dropLegacyConditions(ctx context.Context) error {
+	ctx, span := startSpan(ctx, "DropLegacyConditions")
+	defer span.End()
+
 	modules := new(v1beta1.ModuleList)
 	if err := s.reader.List(ctx, modules); err != nil {
 		return fmt.Errorf("list modules: %w", err)

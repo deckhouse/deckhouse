@@ -28,6 +28,7 @@ import (
 	klient "github.com/flant/kube-client/client"
 	"github.com/go-logr/logr"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel"
 	appsv1 "k8s.io/api/apps/v1"
 	coordv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -366,6 +367,10 @@ func (c *Controller) Start(ctx context.Context) error {
 
 	defer c.sync.Done()
 
+	tracer := otel.Tracer("deckhouse-controller")
+	bootCtx, span := tracer.Start(ctx, "Controller.Start")
+	defer span.End()
+
 	// start the engine's services; the hook event loop must run before Boot
 	c.engine.Start()
 
@@ -376,8 +381,10 @@ func (c *Controller) Start(ctx context.Context) error {
 		}
 	}()
 
-	// wait for cache sync
-	if ok := c.ctrl.GetCache().WaitForCacheSync(ctx); !ok {
+	cacheCtx, cacheSpan := tracer.Start(bootCtx, "WaitForCacheSync")
+	ok := c.ctrl.GetCache().WaitForCacheSync(cacheCtx)
+	cacheSpan.End()
+	if !ok {
 		return fmt.Errorf("wait for cache sync")
 	}
 
@@ -385,20 +392,27 @@ func (c *Controller) Start(ctx context.Context) error {
 	// image ships the embedded modules; give each of them a package version
 	// object, and the user module sources their repositories, while the
 	// controllers still wait for the sync.
-	if err := pkgsync.Sync(ctx, c.ctrl.GetAPIReader(), c.ctrl.GetClient(), c.dc, c.engine.PrepareGlobalCheckpoint, c.logger); err != nil {
+	if err := pkgsync.Sync(bootCtx, c.ctrl.GetAPIReader(), c.ctrl.GetClient(), c.dc, c.engine.PrepareGlobalCheckpoint, c.logger); err != nil {
 		return fmt.Errorf("sync package objects: %w", err)
 	}
 
 	// Global's OnStartup hook labels the leader for the webhook Service while packages restore.
 	global := new(v1beta1.Module)
-	if err := c.ctrl.GetAPIReader().Get(ctx, client.ObjectKey{Name: "global"}, global); client.IgnoreNotFound(err) != nil {
+	globalCtx, getSpan := tracer.Start(bootCtx, "GetGlobalModule")
+	err := c.ctrl.GetAPIReader().Get(globalCtx, client.ObjectKey{Name: "global"}, global)
+	getSpan.End()
+	if client.IgnoreNotFound(err) != nil {
 		return fmt.Errorf("get global module: %w", err)
 	}
-	if err := c.engine.StartGlobal(moduleCheckpoint(global)); err != nil {
+
+	_, startSpan := tracer.Start(bootCtx, "StartGlobal")
+	err = c.engine.StartGlobal(moduleCheckpoint(global))
+	startSpan.End()
+	if err != nil {
 		return fmt.Errorf("start global: %w", err)
 	}
 
-	if err := c.bootPackagesWithRetry(ctx); err != nil {
+	if err := c.bootPackagesWithRetry(bootCtx); err != nil {
 		return fmt.Errorf("boot packages: %w", err)
 	}
 
@@ -429,6 +443,9 @@ func (c *Controller) bootPackagesWithRetry(ctx context.Context) error {
 
 // bootFromCluster reads a fresh package snapshot for one boot attempt.
 func (c *Controller) bootFromCluster(ctx context.Context) error {
+	ctx, span := otel.Tracer("deckhouse-controller").Start(ctx, "BootFromCluster")
+	defer span.End()
+
 	// this list decides what is deleted and what is restored, so a lagging watch would read as a
 	// package gone
 	applications := new(v1alpha1.ApplicationList)

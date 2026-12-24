@@ -750,3 +750,23 @@ func getModule(t *testing.T, cl client.Client, name string) *v1beta1.Module {
 
 	return module
 }
+
+// TestEmbeddedSelectorConflict preserves an external version selected between the read and patch.
+func TestEmbeddedSelectorConflict(t *testing.T) {
+	m := &v1beta1.Module{ObjectMeta: metav1.ObjectMeta{Name: "echo"}}
+	applyModuleVersion(m, repositoryNameEmbedded, "v1.79.0")
+	s, cl := newTestSyncer(t, "v1.80.0", t.TempDir(), m)
+	s.writer = interceptor.NewClient(cl.(client.WithWatch), interceptor.Funcs{
+		Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+			current := getModule(t, cl, m.Name)
+			applyModuleVersion(current, "external", "v2.0.0")
+			require.NoError(t, cl.Update(ctx, current))
+			return c.Patch(ctx, obj, patch, opts...)
+		},
+	})
+
+	require.NoError(t, s.createEmbeddedModules(t.Context(), []string{m.Name}))
+	after := getModule(t, cl, m.Name)
+	assert.Equal(t, "external", after.Spec.PackageRepositoryName)
+	assert.Equal(t, "v2.0.0", after.Spec.PackageVersion)
+}

@@ -186,6 +186,19 @@ func (e *Engine) bootPackages(ctx context.Context, packages []model.BootPackage,
 		return nil
 	}
 
+	if err := e.waitGlobalSync(ctx, g); err != nil {
+		return err
+	}
+
+	_, resumeSpan := otel.Tracer(tracerName).Start(ctx, "Scheduler.Resume")
+	e.scheduler.Resume()
+	resumeSpan.End()
+
+	return nil
+}
+
+// waitGlobalSync measures only the remaining wait after restore, excluding the first scheduler computation.
+func (e *Engine) waitGlobalSync(ctx context.Context, g *global.Global) error {
 	// The deadline counts from here, not from the start of Boot: a restore that downloads images on
 	// a cold node may take long on its own.
 	deadline := retry.OrWall(e.deps.Global.Clock).NewTimer(globalSyncTimeout)
@@ -196,15 +209,12 @@ func (e *Engine) bootPackages(ctx context.Context, packages []model.BootPackage,
 
 	select {
 	case <-g.Synced():
+		return nil
 	case <-deadline.C():
 		return fmt.Errorf("%w within %s", ErrGlobalNotSynced, globalSyncTimeout)
 	case <-ctx.Done():
 		return fmt.Errorf("%w before boot ended: %w", ErrGlobalNotSynced, context.Cause(ctx))
 	}
-
-	e.scheduler.Resume()
-
-	return nil
 }
 
 // Resume ends the boot gate of an Engine without a Global; the wiring calls it when addon-operator

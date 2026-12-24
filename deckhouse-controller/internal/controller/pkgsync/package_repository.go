@@ -48,6 +48,9 @@ var excludedModuleSources = []string{moduleSourceNameDeckhouse, moduleSourceName
 // except the excluded ones, so the repositories are in place before the
 // version sync leaves its draft stubs. A source being deleted gets none.
 func (s *syncer) syncPackageRepositories(ctx context.Context) error {
+	ctx, span := startSpan(ctx, "SyncPackageRepositories")
+	defer span.End()
+
 	sources := new(v1alpha1.ModuleSourceList)
 	if err := s.reader.List(ctx, sources); err != nil {
 		return fmt.Errorf("list module sources: %w", err)

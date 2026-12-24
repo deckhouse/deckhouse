@@ -27,6 +27,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metautils "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -41,6 +42,9 @@ import (
 // with the disk metadata and schemas, deployed and pending releases become
 // draft stubs.
 func (s *syncer) syncModulePackageVersions(ctx context.Context) error {
+	ctx, span := startSpan(ctx, "SyncModulePackageVersions")
+	defer span.End()
+
 	// one list serves every catalog entry below, which seeds its available repositories
 	moduleSources := new(v1alpha1.ModuleSourceList)
 	if err := s.reader.List(ctx, moduleSources); err != nil {
@@ -65,9 +69,33 @@ func (s *syncer) syncModulePackageVersions(ctx context.Context) error {
 // syncModulePackageVersionsFromFS walks the embedded modules dir and ensures a complete
 // version for every module the running image ships.
 func (s *syncer) syncModulePackageVersionsFromFS(ctx context.Context, moduleSources []v1alpha1.ModuleSource) error {
+	ctx, span := startSpan(ctx, "SyncModulePackageVersionsFromFS")
+	defer span.End()
+
 	entries, err := os.ReadDir(s.embeddedModulesDir)
 	if err != nil {
 		return fmt.Errorf("read embedded modules dir: %w", err)
+	}
+
+	packages := new(v1alpha1.ModulePackageList)
+	if err := s.reader.List(ctx, packages); err != nil {
+		return fmt.Errorf("list module packages: %w", err)
+	}
+
+	versions := new(v1alpha1.ModulePackageVersionList)
+	if err := s.reader.List(ctx, versions, client.MatchingLabels{v1alpha1.PackageLabelRepository: repositoryNameEmbedded}); err != nil {
+		return fmt.Errorf("list embedded module package versions: %w", err)
+	}
+
+	names := sets.New[string]()
+	for i := range packages.Items {
+		names.Insert(packages.Items[i].Name)
+	}
+
+	byName := make(map[string]*v1alpha1.ModulePackageVersion, len(versions.Items))
+	for i := range versions.Items {
+		v := &versions.Items[i]
+		byName[v.Name] = v
 	}
 
 	for _, entry := range entries {
@@ -75,7 +103,7 @@ func (s *syncer) syncModulePackageVersionsFromFS(ctx context.Context, moduleSour
 			continue
 		}
 
-		if err := s.ensureEmbeddedModulePackageVersion(ctx, entry.Name(), moduleSources); err != nil {
+		if err := s.ensureEmbeddedModulePackageVersion(ctx, entry.Name(), moduleSources, names, byName); err != nil {
 			return err
 		}
 	}
@@ -86,7 +114,9 @@ func (s *syncer) syncModulePackageVersionsFromFS(ctx context.Context, moduleSour
 // ensureEmbeddedModulePackageVersion ensures the complete version of one module shipped in
 // the image; the metadata and the settings/values schemas come from the
 // module files on disk.
-func (s *syncer) ensureEmbeddedModulePackageVersion(ctx context.Context, dirName string, moduleSources []v1alpha1.ModuleSource) error {
+func (s *syncer) ensureEmbeddedModulePackageVersion(ctx context.Context, dirName string, moduleSources []v1alpha1.ModuleSource,
+	packages sets.Set[string], versions map[string]*v1alpha1.ModulePackageVersion,
+) error {
 	moduleDir := filepath.Join(s.embeddedModulesDir, dirName)
 
 	def, err := loader.LoadEmbeddedDefinition(moduleDir)
@@ -104,8 +134,10 @@ func (s *syncer) ensureEmbeddedModulePackageVersion(ctx context.Context, dirName
 
 	// an embedded package is available in no repository, so no scan ever
 	// creates its catalog entry; the sync does
-	if err := s.ensureModulePackage(ctx, def.Name, moduleSources); err != nil {
-		return err
+	if !packages.Has(def.Name) {
+		if err := s.ensureModulePackage(ctx, def.Name, moduleSources); err != nil {
+			return err
+		}
 	}
 
 	meta := def.ConvertToStatusMetadata()
@@ -132,6 +164,11 @@ func (s *syncer) ensureEmbeddedModulePackageVersion(ctx context.Context, dirName
 		PackageVersion:        app.EmbeddedPackageVersion(),
 	}
 
+	// Only skip unchanged versions. The existing path re-reads drafts, drift and legacy objects without the label.
+	if v := versions[name]; v != nil && v.Spec.PackageVersion == spec.PackageVersion && matchesStatus(v, meta, schemas) {
+		return nil
+	}
+
 	return s.ensureFilledModulePackageVersion(ctx, name, spec, meta, schemas)
 }
 
@@ -150,6 +187,9 @@ func (s *syncer) ensureEmbeddedModulePackageVersion(ctx context.Context, dirName
 // global Module without settings, so Global would hold every package behind
 // its barrier with nothing failing; deckhouse must not start on it.
 func (s *syncer) syncGlobalModulePackageVersion(ctx context.Context, moduleSources []v1alpha1.ModuleSource) error {
+	ctx, span := startSpan(ctx, "SyncGlobalModulePackageVersion")
+	defer span.End()
+
 	name := fmt.Sprintf("%s-%s", repositoryNameEmbedded, packageNameGlobal)
 	if !s.validModulePackageVersionName(name, packageNameGlobal) {
 		return nil
@@ -181,6 +221,9 @@ func (s *syncer) syncGlobalModulePackageVersion(ctx context.Context, moduleSourc
 
 // syncModulePackageVersionsFromModuleReleases ensures a draft stub for every deployed or pending release.
 func (s *syncer) syncModulePackageVersionsFromModuleReleases(ctx context.Context) error {
+	ctx, span := startSpan(ctx, "SyncModulePackageVersionsFromModuleReleases")
+	defer span.End()
+
 	releases := new(v1alpha1.ModuleReleaseList)
 	if err := s.reader.List(ctx, releases); err != nil {
 		return fmt.Errorf("list module releases: %w", err)
@@ -256,6 +299,13 @@ func (s *syncer) validModulePackageVersionName(name, moduleName string) bool {
 	return true
 }
 
+// matchesStatus reports whether a complete version already carries the metadata and schemas from disk.
+func matchesStatus(mpv *v1alpha1.ModulePackageVersion, meta *v1alpha1.ModulePackageVersionStatusMetadata, schemas *v1alpha1.PackageVersionStatusSchemas) bool {
+	return !mpv.IsDraft() &&
+		equality.Semantic.DeepEqual(mpv.Status.PackageMetadata, meta) &&
+		equality.Semantic.DeepEqual(mpv.Status.PackageSchemas, schemas)
+}
+
 // ensureFilledModulePackageVersion converges the version to the disk content: created if missing,
 // the metadata and schemas brought to what the module files hold, no draft
 // label. One version name spans every rebuild of a release, so a complete
@@ -287,9 +337,7 @@ func (s *syncer) ensureFilledModulePackageVersion(ctx context.Context, name stri
 		}
 	}
 
-	if !mpv.IsDraft() &&
-		equality.Semantic.DeepEqual(mpv.Status.PackageMetadata, meta) &&
-		equality.Semantic.DeepEqual(mpv.Status.PackageSchemas, schemas) {
+	if matchesStatus(mpv, meta, schemas) {
 		return nil
 	}
 

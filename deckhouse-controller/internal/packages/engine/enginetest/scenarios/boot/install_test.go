@@ -23,6 +23,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/suite"
+	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/core"
 	et "github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/enginetest"
@@ -279,4 +282,27 @@ func (s *installSuite) TestA5BootGateFailsAfterTenMinutes() {
 	}
 
 	s.False(k.Engine.Converged())
+}
+
+// TestBootTraceSeparatesResume keeps the scheduler's first computation out of the Global wait.
+func (s *installSuite) TestBootTraceSeparatesResume() {
+	recorder := tracetest.NewSpanRecorder()
+	previous := otel.GetTracerProvider()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder)))
+	s.T().Cleanup(func() { otel.SetTracerProvider(previous) })
+
+	k := et.New(s.T(), et.WithGlobal())
+	k.MustBoot()
+
+	spans := make(map[string]sdktrace.ReadOnlySpan)
+	for _, span := range recorder.Ended() {
+		spans[span.Name()] = span
+	}
+
+	s.Require().Contains(spans, "BootPackages")
+	for _, name := range []string{"waitGlobalSync", "Scheduler.Resume"} {
+		s.Require().Contains(spans, name)
+		s.Equal(spans["BootPackages"].SpanContext().SpanID(), spans[name].Parent().SpanID())
+	}
+	s.False(spans["waitGlobalSync"].EndTime().After(spans["Scheduler.Resume"].StartTime()))
 }

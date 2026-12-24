@@ -31,6 +31,8 @@ import (
 	shmetrics "github.com/flant/shell-operator/pkg/metrics"
 	"github.com/shirou/gopsutil/v3/process"
 	"github.com/spf13/cobra"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/trace"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/leaderelection"
 	"k8s.io/client-go/tools/leaderelection/resourcelock"
@@ -120,11 +122,18 @@ func startV2(logger *log.Logger) func(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("register deckhouse controller metrics: %w", err)
 		}
 
-		if err := d8apis.EnsureCRDs(ctx, client); err != nil {
+		tracer := otel.Tracer("deckhouse-controller")
+		crdCtx, crdSpan := tracer.Start(ctx, "EnsureCRDs")
+		err := d8apis.EnsureCRDs(crdCtx, client)
+		crdSpan.End()
+		if err != nil {
 			return ignoreCanceled(ctx, fmt.Errorf("ensure crds: %w", err))
 		}
 
+		// Build passes ctx to long-lived services. Keep their lifetime independent of the startup span.
+		_, buildSpan := tracer.Start(ctx, "Controller.Build")
 		deckhouse, err := controller.Build(ctx, client, ms, logger)
+		buildSpan.End()
 		if err != nil {
 			return fmt.Errorf("create deckhouse controller: %w", err)
 		}
@@ -195,6 +204,7 @@ func runV2WithLeaderElection(ctx context.Context, shutdown func(), server *apise
 	var leading atomic.Bool
 	runDone := make(chan struct{})
 
+	electionStart := time.Now()
 	elector, err := leaderelection.NewLeaderElector(leaderelection.LeaderElectionConfig{
 		// Create a leaderElectionConfig for leader election
 		Lock: &resourcelock.LeaseLock{
@@ -214,6 +224,9 @@ func runV2WithLeaderElection(ctx context.Context, shutdown func(), server *apise
 			OnStartedLeading: func(leaderCtx context.Context) {
 				leading.Store(true)
 				defer close(runDone)
+
+				_, election := otel.Tracer("deckhouse-controller").Start(leaderCtx, "WaitForLeadership", trace.WithTimestamp(electionStart))
+				election.End()
 
 				if err := runV2(leaderCtx, deckhouse, client, logger); err != nil && leaderCtx.Err() == nil {
 					logger.Error("run", log.Err(err))
@@ -253,7 +266,10 @@ func runV2WithLeaderElection(ctx context.Context, shutdown func(), server *apise
 // runV2 starts the controller and blocks until ctx is canceled; a cancel during startup is not an error.
 func runV2(ctx context.Context, deckhouse *controller.Controller, client *klient.Client, logger *log.Logger) error {
 	// we have to lock the controller run if dhctl lock configmap exists
-	if err := lockUntilClusterBootstraped(ctx, client, logger); err != nil {
+	lockCtx, span := otel.Tracer("deckhouse-controller").Start(ctx, "WaitForBootstrapLock")
+	err := lockUntilClusterBootstraped(lockCtx, client, logger)
+	span.End()
+	if err != nil {
 		return ignoreCanceled(ctx, fmt.Errorf("lock until cluster bootstraped: %w", err))
 	}
 

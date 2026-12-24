@@ -205,11 +205,22 @@ func (t *timer) Stop() bool {
 	return was
 }
 
-// kubeEvents is a kube events manager without a cluster: monitors are accepted (rejected when
-// fail) and never exist.
+// snapshotMonitor identifies the source of each snapshot by its monitor ID.
+type snapshotMonitor struct {
+	kubeeventsmanager.Monitor
+	id string
+}
+
+// Snapshot returns one distinct filter result per monitor.
+func (m snapshotMonitor) Snapshot() []kemtypes.ObjectAndFilterResult {
+	return []kemtypes.ObjectAndFilterResult{{FilterResult: m.id}}
+}
+
+// kubeEvents accepts monitors without a cluster and optionally serves their snapshots.
 type kubeEvents struct {
-	calls *calls
-	fail  bool
+	snapshots bool
+	calls     *calls
+	fail      bool
 }
 
 func (k *kubeEvents) AddMonitor(cfg *kubeeventsmanager.MonitorConfig) error {
@@ -221,11 +232,16 @@ func (k *kubeEvents) AddMonitor(cfg *kubeeventsmanager.MonitorConfig) error {
 
 	return nil
 }
-func (k *kubeEvents) HasMonitor(string) bool                      { return false }
-func (k *kubeEvents) GetMonitor(string) kubeeventsmanager.Monitor { return nil }
-func (k *kubeEvents) StartMonitor(string)                         {}
-func (k *kubeEvents) StopMonitor(string) error                    { return nil }
-func (k *kubeEvents) Ch() chan kemtypes.KubeEvent                 { return nil }
+func (k *kubeEvents) HasMonitor(string) bool { return k.snapshots }
+func (k *kubeEvents) GetMonitor(id string) kubeeventsmanager.Monitor {
+	if !k.snapshots {
+		return nil
+	}
+	return snapshotMonitor{id: id}
+}
+func (k *kubeEvents) StartMonitor(string)         {}
+func (k *kubeEvents) StopMonitor(string) error    { return nil }
+func (k *kubeEvents) Ch() chan kemtypes.KubeEvent { return nil }
 
 // schedules accepts schedule entries; nothing fires.
 type schedules struct{}
@@ -249,11 +265,12 @@ func (h hook) GetHookConfig() *addonhooks.ModuleHookConfig {
 
 // binding describes one Kubernetes binding of a fake hook.
 type binding struct {
-	queue    string
-	wait     bool
-	noSync   bool // noSync: executeHookOnSynchronization false
-	group    string
-	allowErr bool
+	queue     string
+	wait      bool
+	noSync    bool // noSync: executeHookOnSynchronization false
+	group     string
+	snapshots []string
+	allowErr  bool
 }
 
 // kubeHook is a hook with Kubernetes bindings over a cluster-less events manager; its monitor ids
@@ -275,6 +292,7 @@ func kubeHookOver(events *kubeEvents, name string, bindings ...binding) hook {
 			Monitor:                      cfg,
 			Queue:                        b.queue,
 			Group:                        b.group,
+			IncludeSnapshotsFrom:         b.snapshots,
 			ExecuteHookOnSynchronization: !b.noSync,
 			WaitForSynchronization:       b.wait,
 		})

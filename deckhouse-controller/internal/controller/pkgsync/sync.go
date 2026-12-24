@@ -18,6 +18,8 @@ import (
 	"context"
 	"fmt"
 
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/trace"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/app"
@@ -102,6 +104,9 @@ func newSyncer(reader client.Reader, writer client.Client, dc dependency.Contain
 // sync runs the passes in order: the repositories first, so the version stubs find them in place,
 // and the modules last, so the packages they name exist.
 func (s *syncer) sync(ctx context.Context) error {
+	ctx, span := startSpan(ctx, "PackageSync")
+	defer span.End()
+
 	if err := s.syncPackageRepositories(ctx); err != nil {
 		return fmt.Errorf("sync package repositories: %w", err)
 	}
@@ -127,4 +132,9 @@ func packageRepositoryNameForModuleSource(sourceName string) string {
 	}
 
 	return sourceName
+}
+
+// startSpan traces a synchronization pass independently of the number of packages.
+func startSpan(ctx context.Context, name string) (context.Context, trace.Span) {
+	return otel.Tracer("package-sync").Start(ctx, name)
 }

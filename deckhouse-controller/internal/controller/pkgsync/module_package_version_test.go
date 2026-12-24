@@ -302,7 +302,10 @@ func TestSyncModulePackageVersionsFromImage(t *testing.T) {
 		writeOpenAPI(t, filepath.Join(dir, "900-echo"), "type: object\n", "")
 
 		existing := &v1alpha1.ModulePackageVersion{
-			ObjectMeta: metav1.ObjectMeta{Name: "embedded-echo"},
+			ObjectMeta: metav1.ObjectMeta{
+				Name:   "embedded-echo",
+				Labels: map[string]string{v1alpha1.PackageLabelRepository: repositoryNameEmbedded},
+			},
 			Spec: v1alpha1.ModulePackageVersionSpec{
 				PackageName:           "echo",
 				PackageRepositoryName: "embedded",

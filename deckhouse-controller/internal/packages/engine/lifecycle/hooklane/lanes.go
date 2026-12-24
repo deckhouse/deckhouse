@@ -183,8 +183,8 @@ func (l *Lanes) start(ctx, lifetime context.Context) error {
 	return nil
 }
 
-// enableKubernetes enables the Kubernetes bindings of the hooks one after another and returns one
-// synchronization item per binding, in hook order. Not in parallel: enables of many hooks contend in
+// enableKubernetesHooks enables hooks in order and groups their synchronizations.
+// Parallel enables of many hooks contend in
 // shell-operator's factory store (a handler added to a running informer gets its whole store under
 // the store's lock), and in parallel every enable took seconds.
 func (l *Lanes) enableKubernetesHooks(ctx context.Context) ([]*item, error) {
@@ -198,9 +198,7 @@ func (l *Lanes) enableKubernetesHooks(ctx context.Context) ([]*item, error) {
 			return nil, err
 		}
 
-		for i := range infos {
-			syncs = append(syncs, syncItem(hook.GetName(), infos[i], parent))
-		}
+		syncs = appendSyncItems(syncs, hook.GetName(), infos, parent)
 	}
 
 	return syncs, nil
