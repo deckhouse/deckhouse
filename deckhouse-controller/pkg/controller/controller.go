@@ -70,7 +70,6 @@ import (
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/objectkeeper"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/packages/application"
 	applicationpackageversion "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/packages/application-package-version"
-	modulepackageversion "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/packages/module-package-version"
 	packagerepository "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/packages/package-repository"
 	packagerepositoryoperation "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/packages/package-repository-operation"
 	d8edition "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/edition"
@@ -400,11 +399,6 @@ func NewDeckhouseController(
 		err = application.RegisterController(new(sync.WaitGroup), runtimeManager, pkgEngine, operator.ModuleManager, settingsContainer, operator.MetricStorage, logger)
 		if err != nil {
 			return nil, fmt.Errorf("register application controller: %w", err)
-		}
-
-		err = modulepackageversion.RegisterController(runtimeManager, nil, dc, logger)
-		if err != nil {
-			return nil, fmt.Errorf("register module package version controller: %w", err)
 		}
 	}
 
