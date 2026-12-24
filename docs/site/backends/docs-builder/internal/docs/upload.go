@@ -242,6 +242,7 @@ func hasBlockedPrefix(path string) bool {
 		"/internals",
 		"/development",
 		"/dev",
+		"/partials",
 	}
 	for _, prefix := range blockedDocPathPrefixes {
 		if !strings.HasPrefix(path, prefix) {

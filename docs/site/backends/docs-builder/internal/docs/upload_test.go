@@ -193,6 +193,10 @@ func TestLoadHandlerGetLocalPath(t *testing.T) {
 			true,
 		},
 		// Test cases for internal directories exclusion
+		{"docs/partials/", "", false},
+		{"./docs/partials/setup-prometheus.ru.md", "", false},
+		{"docs/partials/static/storage.png", "", false},
+		{"docs/partials-guide.md", "/app/hugo/content/modules/moduleName/stable/partials-guide.md", true},
 		{
 			"docs/internal/README.md",
 			"",
@@ -264,10 +268,7 @@ func TestUploadCreatesRootFiles(t *testing.T) {
 	// module.yaml and oss.yaml come first, before any directory entry — this
 	// is what filepath.Walk produces for a module (crds < docs < module.yaml <
 	// oss.yaml < openapi), and modules without a crds/ dir hit this ordering.
-	entries := []struct {
-		name string
-		body string
-	}{
+	entries := []archiveEntry{
 		{"module.yaml", "name: test\n"},
 		{"oss.yaml", "- name: lib\n"},
 		{"docs/README.md", "# doc\n"},
@@ -275,21 +276,7 @@ func TestUploadCreatesRootFiles(t *testing.T) {
 		{"openapi/config-values.yaml", "type: object\n"},
 	}
 
-	buf := new(bytes.Buffer)
-	tw := tar.NewWriter(buf)
-	for _, e := range entries {
-		if err := tw.WriteHeader(&tar.Header{Name: e.name, Mode: 0o644, Size: int64(len(e.body))}); err != nil {
-			t.Fatalf("write header %q: %v", e.name, err)
-		}
-		if _, err := tw.Write([]byte(e.body)); err != nil {
-			t.Fatalf("write body %q: %v", e.name, err)
-		}
-	}
-	if err := tw.Close(); err != nil {
-		t.Fatalf("close tar: %v", err)
-	}
-
-	if err := svc.Upload(io.NopCloser(buf), "test-module", "v1.0.0", []string{"stable"}); err != nil {
+	if err := svc.Upload(testArchive(t, entries), "test-module", "v1.0.0", []string{"stable"}); err != nil {
 		t.Fatalf("Upload() error = %v", err)
 	}
 
@@ -308,6 +295,80 @@ func TestUploadCreatesRootFiles(t *testing.T) {
 		}
 		if string(got) != body {
 			t.Errorf("file %q = %q, want %q", path, got, body)
+		}
+	}
+}
+
+type archiveEntry struct {
+	name string
+	body string
+}
+
+func testArchive(t *testing.T, entries []archiveEntry) io.ReadCloser {
+	t.Helper()
+	buf := new(bytes.Buffer)
+	tw := tar.NewWriter(buf)
+	for _, e := range entries {
+		if err := tw.WriteHeader(&tar.Header{Name: e.name, Mode: 0o644, Size: int64(len(e.body))}); err != nil {
+			t.Fatalf("write header %q: %v", e.name, err)
+		}
+		if _, err := tw.Write([]byte(e.body)); err != nil {
+			t.Fatalf("write body %q: %v", e.name, err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatalf("close tar: %v", err)
+	}
+
+	return io.NopCloser(buf)
+}
+
+func TestRenderModuleInclude(t *testing.T) {
+	baseDir := t.TempDir()
+	if err := os.CopyFS(baseDir, os.DirFS("../../../docs-builder-template")); err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{
+		baseDir:              baseDir,
+		destDir:              t.TempDir(),
+		channelMappingEditor: newChannelMappingEditor(baseDir),
+		buildSem:             make(chan struct{}, 1),
+		logger:               log.NewNop(),
+		metrics:              metricsstorage.NewMetricStorage(metricsstorage.WithNewRegistry()),
+	}
+	const faq = "---\ntitle: FAQ\n---\n\n## Prometheus\n\n{{< module-include \"setup-prometheus\" >}}\n"
+	archive := testArchive(t, []archiveEntry{
+		{"module.yaml", "name: echo\n"},
+		{"docs/README.md", "---\ntitle: Echo\n---\n\nEcho answers.\n"},
+		{"docs/README.ru.md", "---\ntitle: Echo\n---\n\nОтвет Echo.\n"},
+		{"docs/FAQ.md", faq},
+		{"docs/FAQ.ru.md", faq},
+		{"docs/partials/setup-prometheus.md", "Partial content."},
+		{"docs/partials/setup-prometheus.ru.md", "Текст фрагмента."},
+	})
+	if err := svc.Upload(archive, "echo", "v1.0.0", []string{"stable"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Build(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	for lang, want := range map[string]string{
+		"en": "This procedure is unavailable in the current version of the documentation.",
+		"ru": "Эта инструкция недоступна в текущей версии документации.",
+	} {
+		out := filepath.Join(svc.destDir, "public", lang, "modules", "echo", "stable")
+		page, err := os.ReadFile(filepath.Join(out, "faq.html"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, answer, found := bytes.Cut(page, []byte(`<h2 id="prometheus">Prometheus</h2>`))
+		answer, _, closed := bytes.Cut(answer, []byte("</div>"))
+		if !found || !closed || string(bytes.TrimSpace(answer)) != want {
+			t.Errorf("%s FAQ: want only %q after the heading, got %q", lang, want, answer)
+		}
+		if _, err := os.Stat(filepath.Join(out, "partials")); !os.IsNotExist(err) {
+			t.Errorf("%s: expected no published partials directory, stat error = %v", lang, err)
 		}
 	}
 }

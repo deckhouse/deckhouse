@@ -137,6 +137,8 @@ module-archive.tar
 └── oss.yaml                   # OSS metadata → data/modules/{module}/{channel}/
 ```
 
+The builder skips `docs/partials/` during upload so that Hugo does not publish reusable fragments as standalone pages.
+
 ### Language Support
 - **English:** Default documentation files (`.md`)
 - **Russian:** Files with `_RU.md` suffix (converted to `.ru.md`)
