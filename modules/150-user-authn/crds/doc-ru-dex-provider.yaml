@@ -217,7 +217,7 @@ spec:
                       description: |
                         Включает базовую аутентификацию в API-сервере Kubernetes по логину и паролю пользователя Crowd.
 
-                        Работает только при включённом параметре [`apiserver.publishAPI`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi) модуля `control-plane-manager`. Параметр `enableBasicAuth` может быть включён только в одном DexProvider кластера.
+                        Работает только при включённом параметре [`apiserver.publishAPI.ingress.enabled`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-enabled) модуля `control-plane-manager`. Параметр [`enableBasicAuth`](/modules/user-authn/cr.html#dexprovider-v1-spec-crowd-enablebasicauth) может быть включён только в одном DexProvider кластера.
 
                         Параметр нельзя включить, пока `twoFactor.providerTypes` содержит `Crowd`, потому что у базовой аутентификации нет страницы для второго фактора.
 
@@ -314,7 +314,7 @@ spec:
                       description: |
                         Включает базовую аутентификацию в API-сервере Kubernetes по логину и паролю пользователя OIDC-провайдера.
 
-                        Работает только при включённом параметре [`apiserver.publishAPI`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi) модуля `control-plane-manager`. Параметр `enableBasicAuth` может быть включён только в одном DexProvider кластера.
+                        Работает только при включённом параметре [`apiserver.publishAPI.ingress.enabled`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-enabled) модуля `control-plane-manager`. Параметр [`enableBasicAuth`](/modules/user-authn/cr.html#dexprovider-v1-spec-oidc-enablebasicauth) может быть включён только в одном DexProvider кластера.
 
                         Базовая аутентификация выполняется в обход `spec.allowedIdentities`. Поэтому создать провайдер с включённым параметром или включить параметр в существующем провайдере может только `SuperAdmin`.
 
@@ -431,7 +431,7 @@ spec:
                       description: |
                         Включает базовую аутентификацию в API-сервере Kubernetes по логину и паролю пользователя LDAP.
 
-                        Работает только при включённом параметре [`apiserver.publishAPI`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi) модуля `control-plane-manager`. Параметр `enableBasicAuth` может быть включён только в одном DexProvider кластера.
+                        Работает только при включённом параметре [`apiserver.publishAPI.ingress.enabled`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-enabled) модуля `control-plane-manager`. Параметр [`enableBasicAuth`](/modules/user-authn/cr.html#dexprovider-v1-spec-ldap-enablebasicauth) может быть включён только в одном DexProvider кластера.
 
                         Параметр нельзя включить, пока `twoFactor.providerTypes` содержит `LDAP`, потому что у базовой аутентификации нет страницы для второго фактора.
 

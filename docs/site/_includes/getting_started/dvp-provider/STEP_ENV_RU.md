@@ -54,17 +54,19 @@
    EOF
    ```
 
-1. Включите выдачу kubeconfig через API. Откройте настройки модуля `user-authn` (создайте ресурс [ModuleConfig](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#moduleconfig) `user-authn`, если его нет):
+1. Опубликуйте API Kubernetes кластера виртуализации через Ingress-контроллер. Откройте настройки модуля `control-plane-manager`:
 
    ```shell
-   d8 k edit mc user-authn
+   d8 k edit mc control-plane-manager
    ```
 
-1. Добавьте следующую секцию в блок `settings` и сохраните изменения:
+1. Добавьте следующую секцию в блок [`spec.settings`](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#moduleconfig-v1alpha1-spec-settings) и сохраните изменения:
 
    ```yaml
-   publishAPI:
-     enabled: true
+   apiserver:
+     publishAPI:
+       ingress:
+         enabled: true
    ```
 
 1. Сгенерируйте kubeconfig, который будет использоваться в файле первичной конфигурации кластера на следующем шаге:

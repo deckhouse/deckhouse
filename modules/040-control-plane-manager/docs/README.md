@@ -154,7 +154,7 @@ The kube-apiserver component is only available within the internal cluster netwo
 
 ### Via Ingress
 
-By configuring the [`apiserver.publishAPI.ingress`](configuration.html#parameters-apiserver-publishapi-ingress) parameters, you can publish the API server on a dedicated domain (for more details, see the [section on service domains in the documentation](/products/kubernetes-platform/documentation/v1/reference/api/global.html)).
+To publish the API server on a [service domain](/products/kubernetes-platform/documentation/v1/reference/api/global.html#parameters-modules-publicdomaintemplate), set [`apiserver.publishAPI.ingress.enabled`](configuration.html#parameters-apiserver-publishapi-ingress-enabled) to `true`.
 
 During configuration, you can specify:
 
@@ -162,7 +162,7 @@ During configuration, you can specify:
 * The Ingress controller on which the publication occurs;
 * Whether to use a manually provided TLS certificate, one obtained via cert-manager, or an automatic self-signed certificate.
 
-By default, a special CA certificate will be generated and a kubeconfig generator will be automatically configured.
+The default HTTPS mode is `SelfSigned`. If the [`user-authn`](/modules/user-authn/) module is enabled, the published API endpoint is added to the kubeconfig generator. This is controlled by [`apiserver.publishAPI.ingress.addKubeconfigGeneratorEntry`](configuration.html#parameters-apiserver-publishapi-ingress-addkubeconfiggeneratorentry), which is enabled by default.
 
 ### Via Gateway API
 
@@ -170,7 +170,7 @@ If the [`alb`](/modules/alb/) module is enabled in the cluster and a Gateway can
 
 This publication method:
 
-* Is controlled by the same [`apiserver.publishAPI.ingress.enabled`](configuration.html#parameters-apiserver-publishapi-ingress) parameter. There is no separate parameter to enable it.
+* Is controlled by the same [`apiserver.publishAPI.ingress.enabled`](configuration.html#parameters-apiserver-publishapi-ingress-enabled) parameter. There is no separate parameter to enable it.
 * Requires the `global.modules.publicDomainTemplate` parameter to be set (for more details, see the [section on service domains in the API documentation](/products/kubernetes-platform/documentation/v1/reference/api/global.html)).
 * Does not depend on whether the Ingress controller is enabled — it works as a fully independent mechanism alongside it.
 
@@ -180,25 +180,13 @@ If the Ingress controller and the `alb` module (with a resolvable Gateway) are e
 
 ### Via a Service of type LoadBalancer
 
-By configuring the [`apiserver.publishAPI.loadBalancer`](configuration.html#parameters-apiserver-publishapi-loadbalancer) parameters, you can create a service of type LoadBalancer named `kube-system/d8-control-plane-apiserver`.
+To create a Service of type LoadBalancer named `kube-system/d8-control-plane-apiserver`, set [`apiserver.publishAPI.loadBalancer.enabled`](configuration.html#parameters-apiserver-publishapi-loadbalancer-enabled) to `true`.
 
 During configuration, you can specify:
 
 * The list of network addresses and subnets from which connections are allowed;
 * The external port of the service;
 * Annotations on the service for load balancer provider settings.
-
-## Exposing the Kubernetes API over Ingress
-
-The kube-apiserver component (without advanced configuration) is only accessible in the internal cluster network. This module enables easy and secure access to Kubernetes API from outside the cluster. The API server is exposed on a dedicated domain (for more details, see the [section on service domains in the documentation](/products/kubernetes-platform/documentation/v1/reference/api/global.html)).
-
-When configuring, you can:
-
-* list network addresses from which connection is allowed;
-* list groups that are allowed to access the API server;
-* specify Ingress-controller to authenticate on.
-
-By default, a special CA certificate will be generated and the kubeconfig generator will be automatically configured.
 
 ## Auditing
 

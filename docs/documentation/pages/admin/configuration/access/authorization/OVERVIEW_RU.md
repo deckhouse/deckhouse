@@ -131,7 +131,7 @@ lang: ru
         ```
 
    * Если прямого доступа до API-сервера нет, используйте один из следующих вариантов:
-      * включите доступ к API-серверу через [Ingress-контроллер](../../../../glossary.html#ingress-controller) (параметр [apiserver.publishAPI](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi) модуля `control-plane-manager`) и укажите адреса, с которых будут идти запросы (параметр [whitelistSourceRanges](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-whitelistsourceranges));
+      * включите доступ к API-серверу через [Ingress-контроллер](../../../../glossary.html#ingress-controller) (параметр [`apiserver.publishAPI.ingress.enabled`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-enabled) модуля `control-plane-manager`) и укажите адреса, с которых будут идти запросы (параметр [`whitelistSourceRanges`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-whitelistsourceranges));
       * укажите адреса, с которых будут идти запросы, в отдельном Ingress-контроллере (параметр [acceptRequestsFrom](/modules/ingress-nginx/cr.html#ingressnginxcontroller-v1-spec-acceptrequestsfrom)).
 
    * Если используется непубличный CA:

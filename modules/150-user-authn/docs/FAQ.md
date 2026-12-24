@@ -371,7 +371,7 @@ Dex will mount the `keytab` automatically and start accepting SPNEGO. A serverâ€
 
 Use the `control-plane-manager` module settings:
 
-1. Enable the [`apiserver.publishAPI`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi) parameter in the `control-plane-manager` module configuration.
+1. Enable the [`apiserver.publishAPI.ingress.enabled`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-enabled) parameter in the `control-plane-manager` module configuration.
 1. Create a [DexProvider](cr.html#dexprovider) of type `LDAP` and set [`enableBasicAuth: true`](cr.html#dexprovider-v1-spec-ldap-enablebasicauth).
 1. Grant the LDAP groups access with a RoleBinding or ClusterRoleBinding of the [granular role-based model](/modules/user-authz/#granular-role-based-model).
 1. Provide users with a kubeconfig configured for Basic Authentication (LDAP username and password).

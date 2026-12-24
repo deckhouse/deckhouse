@@ -482,7 +482,7 @@ Dex выполняет ещё один поиск для каждой групп
 
 Чтобы включить доступ к Kubernetes API с использованием базовой аутентификации (Basic Authentication) по учетным записям LDAP:
 
-1. Убедитесь, что в конфигурации модуля `control-plane-manager` включен параметр [`apiserver.publishAPI`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi).
+1. Убедитесь, что в конфигурации модуля `control-plane-manager` включен параметр [`apiserver.publishAPI.ingress.enabled`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-enabled).
 1. Установите [`enableBasicAuth: true`](cr.html#dexprovider-v1-spec-ldap-enablebasicauth) в DexProvider типа LDAP.
 
 {% alert level="info" %}

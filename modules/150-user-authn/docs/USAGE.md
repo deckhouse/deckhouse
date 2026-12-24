@@ -482,7 +482,7 @@ The following `userSearch` lets users sign in with `sAMAccountName` or `userPrin
 
 To enable Basic Authentication for the Kubernetes API using LDAP credentials:
 
-1. Ensure that the [`apiserver.publishAPI`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi) parameter is enabled in the `control-plane-manager` module configuration.
+1. Ensure that the [`apiserver.publishAPI.ingress.enabled`](/modules/control-plane-manager/configuration.html#parameters-apiserver-publishapi-ingress-enabled) parameter is enabled in the `control-plane-manager` module configuration.
 1. Set [`enableBasicAuth: true`](cr.html#dexprovider-v1-spec-ldap-enablebasicauth) in the LDAP DexProvider.
 
 {% alert level="info" %}
