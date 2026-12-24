@@ -3,7 +3,7 @@ title: "Switching CNI from Flannel or Simple bridge to Cilium"
 permalink: en/admin/configuration/network/internal/flannel-simple-to-cilium.html
 ---
 
-{% alert level="info" %}
+{% alert level="warning" %}
 This guide is applicable to Deckhouse Platform version 1.75 and earlier.
 
 For Deckhouse Platform version 1.76 and later, use the [Switching CNI in the cluster](../../../../guides/cni-migration.html) guide.

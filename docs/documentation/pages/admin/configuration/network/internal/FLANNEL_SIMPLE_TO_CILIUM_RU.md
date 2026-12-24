@@ -4,7 +4,7 @@ permalink: ru/admin/configuration/network/internal/flannel-simple-to-cilium.html
 lang: ru
 ---
 
-{% alert level="info" %}
+{% alert level="warning" %}
 Инструкция актуальна для Deckhouse Platform версии 1.75 и ниже.
 
 Для Deckhouse Platform версии 1.76 и выше используйте руководство [«Переключение CNI в кластере»](../../../../guides/cni-migration.html).
