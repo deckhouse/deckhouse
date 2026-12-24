@@ -216,7 +216,7 @@ func certificateHandlerWithRequests(_ context.Context, input *go_hook.HookInput,
 func IssueCertificate(input *go_hook.HookInput, dc dependency.Container, request OrderCertificateRequest) (*CertificateInfo, error) {
 	k8, err := dc.GetK8sClient()
 	if err != nil {
-		return nil, fmt.Errorf("can't init Kubernetes client: %v", err)
+		return nil, fmt.Errorf("can't init Kubernetes client: %w", err)
 	}
 
 	if request.WaitTimeout == 0 {

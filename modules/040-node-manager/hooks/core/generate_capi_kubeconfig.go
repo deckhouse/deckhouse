@@ -24,22 +24,17 @@ import (
 	"github.com/flant/addon-operator/sdk"
 	"github.com/pkg/errors"
 	certificatesv1 "k8s.io/api/certificates/v1"
-	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/deckhouse/deckhouse/go_lib/dependency"
-	"github.com/deckhouse/deckhouse/go_lib/dependency/k8s"
 	"github.com/deckhouse/deckhouse/go_lib/hooks/tls_certificate"
 	"github.com/deckhouse/deckhouse/modules/040-node-manager/hooks/internal/kubeconfig"
 )
 
 const (
-	clusterAPINamespace          = "d8-cloud-instance-manager"
-	clusterAPIStaticClusterName  = "static"
-	clusterAPIServiceAccountName = "capi-controller-manager"
+	clusterAPINamespace         = "d8-cloud-instance-manager"
+	clusterAPIStaticClusterName = "static"
 )
 
 var _ = sdk.RegisterFunc(&go_hook.HookConfig{
@@ -59,10 +54,7 @@ func handleCreateCAPIStaticKubeconfig(_ context.Context, input *go_hook.HookInpu
 	if capiEnabledRaw.Exists() && capiEnabledRaw.Bool() {
 		capiClusterName := input.Values.Get("nodeManager.internal.cloudProvider.capiClusterName").String()
 		if capiClusterName != "" {
-			err := generateKubeconfigSecret(input, dc, hookParam{
-				serviceAccount: clusterAPIServiceAccountName,
-				cluster:        capiClusterName,
-			})
+			err := generateKubeconfigSecret(input, dc, capiClusterName)
 			if err != nil {
 				return err
 			}
@@ -72,10 +64,7 @@ func handleCreateCAPIStaticKubeconfig(_ context.Context, input *go_hook.HookInpu
 	capsEnabledRaw := input.Values.Get("nodeManager.internal.capsControllerManagerEnabled")
 
 	if capsEnabledRaw.Exists() && capsEnabledRaw.Bool() {
-		err := generateKubeconfigSecret(input, dc, hookParam{
-			serviceAccount: clusterAPIServiceAccountName,
-			cluster:        clusterAPIStaticClusterName,
-		})
+		err := generateKubeconfigSecret(input, dc, clusterAPIStaticClusterName)
 		if err != nil {
 			return err
 		}
@@ -84,20 +73,10 @@ func handleCreateCAPIStaticKubeconfig(_ context.Context, input *go_hook.HookInpu
 	return nil
 }
 
-func generateKubeconfigSecret(input *go_hook.HookInput, dc dependency.Container, params hookParam) error {
+func generateKubeconfigSecret(input *go_hook.HookInput, dc dependency.Container, cluster string) error {
 	restConfig, err := dc.GetClientConfig()
 	if err != nil {
 		return errors.Wrap(err, "failed to get kubeconfig")
-	}
-
-	k8sClient, err := dc.GetK8sClient()
-	if err != nil {
-		return errors.Wrap(err, "failed to get k8s client")
-	}
-
-	err = createCAPIServiceAccount(k8sClient, params.serviceAccount)
-	if err != nil {
-		return errors.Wrap(err, "failed to create Cluster API service account")
 	}
 
 	certExirationSeconds := int32((180 * 24 * time.Hour).Seconds())
@@ -116,7 +95,7 @@ func generateKubeconfigSecret(input *go_hook.HookInput, dc dependency.Container,
 		return errors.Wrap(err, "failed to issue certificate")
 	}
 
-	config, err := kubeconfig.New(params.cluster, restConfig.Host, restConfig.CAData, []byte(cert.Key), []byte(cert.Certificate))
+	config, err := kubeconfig.New(cluster, restConfig.Host, restConfig.CAData, []byte(cert.Key), []byte(cert.Certificate))
 	if err != nil {
 		return errors.Wrap(err, "failed to generate a kubeconfig")
 	}
@@ -126,7 +105,7 @@ func generateKubeconfigSecret(input *go_hook.HookInput, dc dependency.Container,
 		return errors.Wrap(err, "failed to serialize kubeconfig to yaml")
 	}
 
-	secret := kubeconfig.GenerateSecret(params.cluster, clusterAPINamespace, configYAML)
+	secret := kubeconfig.GenerateSecret(cluster, clusterAPINamespace, configYAML)
 
 	secretUnstructured, err := runtime.DefaultUnstructuredConverter.ToUnstructured(secret)
 	if err != nil {
@@ -134,57 +113,6 @@ func generateKubeconfigSecret(input *go_hook.HookInput, dc dependency.Container,
 	}
 
 	input.PatchCollector.CreateOrUpdate(secretUnstructured)
-
-	return nil
-}
-
-func createCAPIServiceAccount(k8sClient k8s.Client, saName string) error {
-	namespace := &corev1.Namespace{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: "v1",
-			Kind:       "Namespace",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "d8-cloud-instance-manager",
-			Annotations: map[string]string{
-				"meta.helm.sh/release-name":      "node-manager",
-				"meta.helm.sh/release-namespace": "d8-system",
-			},
-			Labels: map[string]string{
-				"app.kubernetes.io/managed-by": "Helm",
-			},
-		},
-	}
-
-	_, err := k8sClient.CoreV1().Namespaces().Create(context.TODO(), namespace, metav1.CreateOptions{})
-	if err != nil && !apierrors.IsAlreadyExists(err) {
-		return err
-	}
-
-	serviceAccount := &corev1.ServiceAccount{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: "v1",
-			Kind:       "ServiceAccount",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      saName,
-			Namespace: clusterAPINamespace,
-			Annotations: map[string]string{
-				"meta.helm.sh/release-name":      "node-manager",
-				"meta.helm.sh/release-namespace": "d8-system",
-			},
-			Labels: map[string]string{
-				"app.kubernetes.io/managed-by": "Helm",
-			},
-		},
-	}
-
-	_, err = k8sClient.CoreV1().ServiceAccounts(serviceAccount.Namespace).Create(context.TODO(), serviceAccount, metav1.CreateOptions{})
-	if err != nil {
-		if !apierrors.IsAlreadyExists(err) {
-			return errors.Wrap(err, "failed to create service account")
-		}
-	}
 
 	return nil
 }
