@@ -245,6 +245,46 @@ func TestRenderBuildsThePagesOfTheModule(t *testing.T) {
 	}
 }
 
+func TestRenderModuleInclude(t *testing.T) {
+	dir := t.TempDir()
+	files := echoFiles()
+	const faq = "---\ntitle: FAQ\n---\n\n## Prometheus\n\n{{< module-include \"setup-prometheus\" >}}\n"
+	files["docs/FAQ.md"] = faq
+	files["docs/FAQ.ru.md"] = faq
+	files["docs/partials/setup-prometheus.md"] = "Partial content."
+	files["docs/partials/setup-prometheus.ru.md"] = "Текст фрагмента."
+	writeFiles(t, filepath.Join(dir, "echo"), files)
+
+	s, err := New(dir, "v0.0.0-local", log.NewNop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	render := s.Render("../../../docs-builder-template")
+	work := t.TempDir()
+	out := filepath.Join(work, "out")
+	if err := render(context.Background(), "echo", "v0.0.0-local", work, out, false, func(ondemand.Stage) {}); err != nil {
+		t.Fatal(err)
+	}
+
+	for lang, want := range map[string]string{
+		"en": "This procedure is unavailable in the current version of the documentation.",
+		"ru": "Эта инструкция недоступна в текущей версии документации.",
+	} {
+		page, err := os.ReadFile(filepath.Join(out, lang, "faq.html"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, answer, found := bytes.Cut(page, []byte(`<h2 id="prometheus">Prometheus</h2>`))
+		answer, _, closed := bytes.Cut(answer, []byte("</div>"))
+		if !found || !closed || string(bytes.TrimSpace(answer)) != want {
+			t.Errorf("%s FAQ: want only %q after the heading, got %q", lang, want, answer)
+		}
+		if _, err := os.Stat(filepath.Join(out, lang, "partials")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s: expected no published partials directory, stat error = %v", lang, err)
+		}
+	}
+}
+
 func TestWatchReportsAChange(t *testing.T) {
 	dir := t.TempDir()
 	writeFiles(t, filepath.Join(dir, "echo"), echoFiles())

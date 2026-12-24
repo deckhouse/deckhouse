@@ -199,6 +199,10 @@ func TestLoadHandlerGetLocalPath(t *testing.T) {
 		{"candi/openapi/README.md", "", false},
 		{"candi/terraform/main.tf", "", false},
 		// Test cases for internal directories exclusion
+		{"docs/partials/", "", false},
+		{"./docs/partials/setup-prometheus.ru.md", "", false},
+		{"docs/partials/static/storage.png", "", false},
+		{"docs/partials-guide.md", "/app/hugo/content/modules/moduleName/stable/partials-guide.md", true},
 		{
 			"docs/internal/README.md",
 			"",

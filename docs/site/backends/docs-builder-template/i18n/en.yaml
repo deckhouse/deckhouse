@@ -11,6 +11,7 @@ search_context_only_product_docs: The search is performed throughout the product
 modules: modules
 modules2: modules
 module: module
+module_include_unavailable: This procedure is unavailable in the current version of the documentation.
 module_enabling_details_title: How to explicitly enable or disable the module…
 module_enabling_details_content: |
   <span id="enable"></span>You may explicitly enable or disable the module in one of the following ways:
