@@ -7,6 +7,13 @@
     If nothing ever ran on the host, the bootstrap timeout returns the instance to the pool after 20 minutes as before.
     If the host was already bootstrapped in part, the instance returns only through MachineHealthCheck remediation (nodeStartupTimeoutSeconds: 1200) plus the cleanup timeout, so it becomes available again roughly 20 + 10 minutes after the failure, and remediation reboots the host as part of the cleanup.
  - A cluster still on 1.76 whose user-authn ModuleConfig sets idTokenTTL to 6h or more updates to this release without Deckhouse crash-looping, and stays on it until idTokenTTL is lowered below 6h. A cluster already crash-looping on 1.77.0 or 1.77.1 does not recover by itself, since the release controller runs in the pod that is down; set failurePolicy Ignore on the module-configs.deckhouse-webhook.deckhouse.io webhook of the deckhouse-webhook ValidatingWebhookConfiguration, lower idTokenTTL below 6h, and restart the deckhouse pod.
+ - A subject who can manage Users or Groups cannot delete or recreate an identity
+    whose email or group name already carries roles they cannot assign. The same
+    subject cannot create or update a ClusterAuthorizationRule whose accessLevel
+    or additionalRoles sit outside their can-assign range. A security subsystem
+    manager can still assign ClusterAdmin and cannot assign SuperAdmin.
+    The collision annotation does not bypass this check. GitOps ServiceAccounts
+    that are not exempt cannot create a User after a SuperAdmin CAR for that email.
  - Affects clusters where `publishAPI` is enabled together with `enableBasicAuth` on a
     Crowd, OIDC or LDAP `DexProvider`. Both are disabled by default, so a default
     installation is not affected.
@@ -34,6 +41,7 @@
  - All control plane components will be restarted.
  - All the `ingress-nginx` module Pods will be restarted.
  - Applying this change restarts control-plane components.
+ - Before updating, review Alertmanager routes and silences for `D8NamespaceToBeAdopted`. The alert drops the `target_namespace` label, so filters for specific namespaces stop matching it. To match the cluster-wide alert, use `alertname="D8NamespaceToBeAdopted"` and `d8_module="multitenancy-manager"`. The `d8_multitenancy_manager_namespace_to_be_adopted` metric retains `target_namespace`.
  - Before updating, review SecurityPolicy resources that set allowHostNetwork: false without allowedHostPorts.
     In releases 1.77.0–1.77.10, these policies did not reject pods using hostNetwork.
     After updating, creating or recreating such pods is denied. Existing running pods are not evicted.
@@ -65,6 +73,7 @@
     will not work in user namespaces. System namespaces are excluded from the webhook and are
     not affected.
  - Control plane components and kubelet will be restarted.
+ - Control plane components restart on all master nodes, and kubelet restarts on all nodes.
  - CoreDNS pods will be restarted.
  - Creating a `Group` or a `User`, or renaming an existing one, so that `Group.spec.name` matches a group subject or `User.spec.email` matches a user subject of an existing AuthorizationRule or ClusterAuthorizationRule is now rejected, preventing an unintended privilege grant. The email is compared after lowercasing, since that is the form that reaches the token. Set the `user-authz.deckhouse.io/allow-authorization-rule-collision` annotation to `"true"` on the object if the collision is intentional. Already existing objects keep working and only produce a warning. Any declarative flow that manages both the rule and the identity is affected, not only one that deletes and recreates the identity: a first-time apply denies the `Group` or `User` whenever the rule happens to be applied first, and nothing guarantees the order. Add the annotation to such objects before upgrading. Deleting a `Group` or a `User` whose name is still a subject of a rule now produces a warning, since the rule keeps granting that name.
  - Custom roles of the legacy experimental RBACv2 scheme must be migrated to the new `d8:custom:*` scheme before upgrading to DKP 1.78. The `D8UserAuthzLegacyRBACv2CustomRoleFound` alert identifies affected roles. Refer to the `user-authz` module FAQ for migration instructions.
@@ -83,6 +92,7 @@
  - Fixes recreation of all CloudEphemeral nodes on upgrade to 1.76.9. The MachineDeployment
     replica count was dropped and the MachineDeployment was scaled to zero.
  - Flannel pods will be restarted.
+ - If `multitenancy-manager` is disabled, existing rules can now overwrite or remove labels and annotations on namespaces that retain `heritage=multitenancy-manager`. Rolling back does not restore previous values. To keep these namespaces excluded, add their names to `excludeNames` in every matching rule before upgrading.
  - If your cluster was previously upgraded to DKP 1.76.0 from a version earlier than 1.76 and was not patched, `kubectl logs` and `kubectl exec` may fail cluster-wide for all users. Apply the manual workaround from the [PR description](https://github.com/deckhouse/deckhouse/pull/20877) before upgrading.
  - In a cluster with the `proxy` parameter of `ClusterConfiguration` set, the `cert-manager` controller
     sends requests to the ACME server, HashiCorp Vault and the DNS provider APIs through the proxy server.
@@ -198,6 +208,7 @@
     `d8 k delete mutatingwebhookconfiguration cluster-objects-grants-defaulting`
     `d8 k delete validatingwebhookconfiguration cluster-objects-grants-validator`
     Nothing has to be done on clusters where the module is enabled.
+ - The kube-apiserver restarts on control plane nodes during the update.
  - The metallb components (controller, speaker, l2lb) will restart after the update.
  - The minimum supported version of Kubernetes is now 1.32. All control plane components will be restarted.
  - The next minor release turns each namespace outside a project into a project, after which the namespace is deleted only through its Project and the labels the module sets on it are changed only through the project, so tools that create and delete namespaces by themselves, for example, Argo CD, stop working. The update to that release stays pending while such a namespace is left. Before updating, choose one of two options, not both: disable the module if the cluster does not use projects (check with `d8 k get projects`, the default and deckhouse projects do not count), or change these tools to manage projects and only then add the projects.deckhouse.io/adopt annotation to the namespaces.
@@ -389,6 +400,7 @@
  - **[deckhouse]** Rework D8DeckhouseQueueIsHung alert with queue head info and severity based on module criticality. [#20476](https://github.com/deckhouse/deckhouse/pull/20476)
  - **[deckhouse]** Surface scan results on PackageRepository status. [#20279](https://github.com/deckhouse/deckhouse/pull/20279)
  - **[deckhouse]** The PackageRepositoryOperation type field now uses an enum. [#19951](https://github.com/deckhouse/deckhouse/pull/19951)
+ - **[deckhouse]** Until an Application or a Module is installed, `Installed` is the only condition it reports; the other conditions appear once `Installed` becomes `True`.
  - **[deckhouse]** Webhook-handler will reload exited shell-operator now. [#19592](https://github.com/deckhouse/deckhouse/pull/19592)
  - **[descheduler]** Added a DRS-Lens Grafana dashboard showing the workload happiness score. [#21143](https://github.com/deckhouse/deckhouse/pull/21143)
  - **[dhctl]** Add global flag dhctl, improve interactive logging. [#19879](https://github.com/deckhouse/deckhouse/pull/19879)
@@ -469,6 +481,14 @@
     Custom roles of the legacy experimental RBACv2 scheme must be migrated to the new `d8:custom:*` scheme before upgrading to DKP 1.78. The `D8UserAuthzLegacyRBACv2CustomRoleFound` alert identifies affected roles. Refer to the `user-authz` module FAQ for migration instructions.
  - **[user-authz]** Grant kubeadm:cluster-admins group granular full access to module CRDs via dedicated ClusterRole d8:user-authz:admin-kubeconfig. [#19420](https://github.com/deckhouse/deckhouse/pull/19420)
  - **[user-authz]** New `D8UserAuthzLimitNamespacesEntryNeedsRewrite` and `D8UserAuthzLimitNamespacesEntryInvalid` alerts report ClusterAuthorizationRule `limitNamespaces` entries that are anchored only in part or are not valid regular expressions.
+ - **[user-authz]** Occupying an identity that already carries a grant, or writing a ClusterAuthorizationRule, now requires covering permissions or an explicit can-assign range.
+    A subject who can manage Users or Groups cannot delete or recreate an identity
+    whose email or group name already carries roles they cannot assign. The same
+    subject cannot create or update a ClusterAuthorizationRule whose accessLevel
+    or additionalRoles sit outside their can-assign range. A security subsystem
+    manager can still assign ClusterAdmin and cannot assign SuperAdmin.
+    The collision annotation does not bypass this check. GitOps ServiceAccounts
+    that are not exempt cannot create a User after a SuperAdmin CAR for that email.
  - **[user-authz]** The new `D8UserAuthzLegacyRBACv2CapabilityBindingFound` alert lists the bindings to built-in capabilities that the next minor release renames without aliases, and names the new name of each capability.
  - **[user-authz]** The new `D8UserAuthzLegacyRBACv2CustomCapabilityFound` alert lists custom capabilities that extend the namespace roles only through labels the next role scheme does not select.
  - **[vertical-pod-autoscaler]** Upgrade Vertical Pod Autoscaler to v1.7.0. [#21387](https://github.com/deckhouse/deckhouse/pull/21387)
@@ -506,6 +526,8 @@
  - **[admission-policy-engine]** Fixed CVE-2026-116585, CVE-2026-116586 and CVE-2026-116587 in `github.com/go-jose/go-jose/v4` and CVE-2026-78661 and CVE-2026-97045 in `golang.org/x/net`.
  - **[admission-policy-engine]** Fixed CVE-2026-128085 in `go.opentelemetry.io/otel/sdk` and CVE-2026-128085 in `go.opentelemetry.io/otel/trace`.
  - **[admission-policy-engine]** Fixed CVE-2026-78659, CVE-2026-78660, CVE-2026-78663, CVE-2026-78669 and CVE-2026-97032 in `golang.org/x/net` and CVE-2026-56851 in `golang.org/x/text`.
+ - **[admission-policy-engine]** Fixed CVE-2026-85280 in `github.com/go-openapi/swag/yamlutils` and CVE-2026-116591 in `github.com/klauspost/compress`.
+ - **[admission-policy-engine]** Fixed CVE-2026-97044 and CVE-2026-97047 in `golang.org/x/net`.
  - **[admission-policy-engine]** Fixed CVEs in the `gatekeeper` and `ratify` images. [#23321](https://github.com/deckhouse/deckhouse/pull/23321)
  - **[admission-policy-engine]** Fixed Gatekeeper policies for `kubectl exec` and `kubectl attach` being skipped in user namespaces.
     Exec and attach requests in user namespaces reach Gatekeeper again, as in Deckhouse 1.73 and 1.74.
@@ -539,12 +561,16 @@
  - **[candi]** Fix containerd and kubelet startup during node bootstrap on Astra Linux with mandatory integrity control enabled.
     On Astra Linux nodes, bashible restarts Deckhouse-managed containerd and kubelet when it first applies the integrity labels.
  - **[candi]** Fix hanging sysctl tuner on nodes with many loop and dm devices [#22756](https://github.com/deckhouse/deckhouse/pull/22756)
+ - **[candi]** Fix kubelet and containerd startup failures caused by low-integrity systemd drop-in files on Astra Linux SE 1.8.7 and later with mandatory integrity control enabled.
+    Bashible schedules kubelet or containerd for restart when it installs, replaces, or removes the corresponding integrity drop-in.
  - **[candi]** Fixed 01-bootstrap-prerequisites.sh. [#20367](https://github.com/deckhouse/deckhouse/pull/20367)
  - **[candi]** Fixed an intermittent bootstrap hang where kube-apiserver never started because kubelet read its manifest while it was being written.
  - **[candi]** Fixed containerd credential escaping by rendering username and password into the auth string. [#20589](https://github.com/deckhouse/deckhouse/pull/20589)
  - **[candi]** Fixed static node cleanup to wipe data on externally mounted volumes before unmounting, preventing stale data from causing re-bootstrap failures. [#20066](https://github.com/deckhouse/deckhouse/pull/20066)
  - **[candi]** GPU compute capability check no longer requires `bc`.
  - **[candi]** Install kubernetes-cni 1.9.1 on nodes. [#21963](https://github.com/deckhouse/deckhouse/pull/21963)
+ - **[candi]** Kubernetes is updated to 1.35.12 and 1.36.8, and 1.32, 1.33 and 1.34 are patched, to fix CVE-2026-124275 in kube-apiserver and CVE-2026-126533 in kube-controller-manager.
+    Control plane components restart on all master nodes, and kubelet restarts on all nodes.
  - **[candi]** Made the `005_integrate_kubernetes_data_device.sh.tpl` step idempotent. [#21168](https://github.com/deckhouse/deckhouse/pull/21168)
  - **[candi]** New nodes reboot on the first bashible run again when a step requests it. Only the first master skips this reboot.
  - **[candi]** Persist `net.core.bpf_jit_harden` for GPU nodes in an own sysctl drop-in instead of editing distribution files that may be absent.
@@ -562,6 +588,7 @@
     kube-apiserver static pod is reconfigured and restarts on the next control-plane sync.
  - **[cert-manager]** Fixed CVE-2026-128085 in `go.opentelemetry.io/otel/sdk` and CVE-2026-128085 in `go.opentelemetry.io/otel/trace`.
  - **[cert-manager]** Fixed CVE-2026-78659, CVE-2026-78660, CVE-2026-78663, CVE-2026-78669 and CVE-2026-97032 in `golang.org/x/net`.
+ - **[cert-manager]** Fixed CVE-2026-97044 and CVE-2026-97047 in `golang.org/x/net`.
  - **[cert-manager]** Fixed CVEs in the cert-manager images. [#23333](https://github.com/deckhouse/deckhouse/pull/23333)
  - **[cert-manager]** Restore the `cert-manager` and `cainjector` permissions that were lost against the upstream chart, including access to `ListenerSet` resources. [#23075](https://github.com/deckhouse/deckhouse/pull/23075)
  - **[cert-manager]** The `spec.certificateOwnerRef` field of a certificate no longer causes an endless Secret update loop when it differs from the global owner reference setting that `cleanupOrphanSecrets` enables in the `CertManager` HTTPS mode, and is applied to an already issued Secret.
@@ -575,17 +602,20 @@
  - **[cilium-hubble]** Fixed CVE-2026-29181 in hubble-ui-backend by bumping OpenTelemetry Go to v1.41.0. [#20087](https://github.com/deckhouse/deckhouse/pull/20087)
  - **[cilium-hubble]** Fixed CVE-2026-41520 in hubble-ui-backend. [#20359](https://github.com/deckhouse/deckhouse/pull/20359)
  - **[cilium-hubble]** Fixed a known vulnerability in the Hubble relay image.
+ - **[cilium-hubble]** Fixed known vulnerabilities in the Hubble Relay and Hubble UI images.
  - **[cilium-hubble]** Fixed known vulnerabilities in the Hubble relay and UI images.
  - **[cloud-provider-aws]** Added a new Bashible step to install `linux-modules-extra` on Ubuntu nodes. [#19415](https://github.com/deckhouse/deckhouse/pull/19415)
  - **[cloud-provider-aws]** Adds SecurityPolicyException for CCM and CSI components, fixes VPA and PodMonitor module guards, migrates hand-written templates to helm_lib helpers. [#21397](https://github.com/deckhouse/deckhouse/pull/21397)
  - **[cloud-provider-aws]** Bumped Go module dependencies to fix known CVEs in terraform-manager, cloud-data-discoverer; documented GO-2026-5932 vulnerability via VEX. [#20780](https://github.com/deckhouse/deckhouse/pull/20780)
  - **[cloud-provider-aws]** Bumped helm_lib with liveness probe parameters for the CSI controller. [#19694](https://github.com/deckhouse/deckhouse/pull/19694)
  - **[cloud-provider-aws]** Do not fail the node bootstrap or update when `linux-modules-extra` is unavailable for the running kernel. [#21955](https://github.com/deckhouse/deckhouse/pull/21955)
+ - **[cloud-provider-aws]** Preserve provider-managed VolumeSnapshotClasses when disabling snapshot-controller after migrating to storage-foundation.
  - **[cloud-provider-aws]** fix GetCapacity not implemented error spam in logs [#22903](https://github.com/deckhouse/deckhouse/pull/22903)
  - **[cloud-provider-azure]** Bumped Go module dependencies to fix known CVEs in azuredisk-csi, cloud-data-discoverer. [#20780](https://github.com/deckhouse/deckhouse/pull/20780)
  - **[cloud-provider-azure]** Bumped helm_lib with liveness probe parameters for the CSI controller. [#19694](https://github.com/deckhouse/deckhouse/pull/19694)
  - **[cloud-provider-azure]** Disable the node-ipam controller in the cloud-controller-manager to prevent duplicate pod CIDRs and conflicting routes.
  - **[cloud-provider-azure]** Fix multimaster bootstrap by falling back to the `d8-masters-kubernetes-data-device-path` Secret when the master data device LUN is not provided via cloud-init. [#23090](https://github.com/deckhouse/deckhouse/pull/23090)
+ - **[cloud-provider-azure]** Preserve provider-managed VolumeSnapshotClasses when disabling snapshot-controller after migrating to storage-foundation.
  - **[cloud-provider-azure]** fix GetCapacity not implemented error spam in logs [#22903](https://github.com/deckhouse/deckhouse/pull/22903)
  - **[cloud-provider-dvp]** Add skip storage class annotation handling to skip discovery of some storage classes from parent clusters, e.g., local disks. [#19696](https://github.com/deckhouse/deckhouse/pull/19696)
  - **[cloud-provider-dvp]** Added mount points for the validation-webhook image so serving certificates persist correctly. [#21526](https://github.com/deckhouse/deckhouse/pull/21526)
@@ -596,6 +626,7 @@
  - **[cloud-provider-dvp]** Clusters with `networkPolicy - None` in the provider configuration no longer get NetworkPolicies created for LoadBalancer Services.
  - **[cloud-provider-dvp]** Creates ModuleConfig/cloud-provider-dvp automatically when it is missing.
  - **[cloud-provider-dvp]** Fix CVEs [#22319](https://github.com/deckhouse/deckhouse/pull/22319)
+ - **[cloud-provider-dvp]** Fix a race that could prevent pods from starting after a DVP volume is reattached on the same node.
  - **[cloud-provider-dvp]** Fixed CVEs in the cloud-provider-dvp module. [#20796](https://github.com/deckhouse/deckhouse/pull/20796)
  - **[cloud-provider-dvp]** Fixed LoadBalancer stuck in pending by retrying on conflict when updating ServiceWithHealthchecks and propagating IP to the child cluster service status. [#19590](https://github.com/deckhouse/deckhouse/pull/19590)
  - **[cloud-provider-dvp]** Fixed ModuleConfig access for users with the d8:manage:infrastructure:viewer and d8:manage:infrastructure:manager roles. [#21487](https://github.com/deckhouse/deckhouse/pull/21487)
@@ -619,6 +650,7 @@
  - **[cloud-provider-dynamix]** Bumped helm_lib with liveness probe parameters for the CSI controller. [#19694](https://github.com/deckhouse/deckhouse/pull/19694)
  - **[cloud-provider-gcp]** Bumped Go module dependencies to fix known CVEs in terraform-manager, cloud-controller-manager, cloud-data-discoverer; documented GO-2026-5932 vulnerability via VEX. [#20780](https://github.com/deckhouse/deckhouse/pull/20780)
  - **[cloud-provider-gcp]** Bumped helm_lib with liveness probe parameters for the CSI controller. [#19694](https://github.com/deckhouse/deckhouse/pull/19694)
+ - **[cloud-provider-gcp]** Preserve provider-managed VolumeSnapshotClasses when disabling snapshot-controller after migrating to storage-foundation.
  - **[cloud-provider-gcp]** fix GetCapacity not implemented error spam in logs [#22903](https://github.com/deckhouse/deckhouse/pull/22903)
  - **[cloud-provider-huaweicloud]** Adds patches to the upstream version to make it ignore static nodes [#21351](https://github.com/deckhouse/deckhouse/pull/21351)
  - **[cloud-provider-huaweicloud]** Bumped helm_lib with liveness probe parameters for the CSI controller. [#19694](https://github.com/deckhouse/deckhouse/pull/19694)
@@ -632,6 +664,7 @@
  - **[cloud-provider-openstack]** Fixed a permanent cinder-csi-plugin failure after re-authentication in long-running pods. [#20394](https://github.com/deckhouse/deckhouse/pull/20394)
  - **[cloud-provider-openstack]** Fixes cluster bootstrap getting stuck when `capo-controller-manager` cannot reach the API server and DNS before the CNI is ready. [#23357](https://github.com/deckhouse/deckhouse/pull/23357)
  - **[cloud-provider-openstack]** Fixes creation of nodes with `rootDiskSize` when the node availability zone does not exist in Cinder.
+ - **[cloud-provider-openstack]** Preserve provider-managed VolumeSnapshotClasses when disabling snapshot-controller after migrating to storage-foundation.
  - **[cloud-provider-openstack]** Prevented the OpenStack CCM from deleting Kubernetes nodes when OpenStack temporarily reports an instance as not found. [#20743](https://github.com/deckhouse/deckhouse/pull/20743)
  - **[cloud-provider-openstack]** Removes the CAPO validating webhook entry for OpenStackCluster so node-manager no longer deadlocks when the OpenStackCluster spec is re-rendered (master join/replacement, upgrades).
  - **[cloud-provider-openstack]** fix CloudEphemeral node creation in non-default availability zones via automatic Cinder-AZ discovery and new OpenStackInstanceClass.volumeTypeMap field
@@ -653,6 +686,7 @@
  - **[cloud-provider-vsphere]** Bumped Go module dependencies to fix known CVEs in terraform-manager, cloud-data-discoverer. [#20780](https://github.com/deckhouse/deckhouse/pull/20780)
  - **[cloud-provider-vsphere]** Bumped helm_lib with liveness probe parameters for the CSI controller. [#19694](https://github.com/deckhouse/deckhouse/pull/19694)
  - **[cloud-provider-vsphere]** Fixed master node creation when the datastore is set as a path with parent folders.
+ - **[cloud-provider-vsphere]** Preserve provider-managed VolumeSnapshotClasses when disabling snapshot-controller after migrating to storage-foundation.
  - **[cloud-provider-vsphere]** Upgraded CSI plugin versions and fixed CVEs in cloud-provider-vsphere. [#18159](https://github.com/deckhouse/deckhouse/pull/18159)
  - **[cloud-provider-vsphere]** fix missing default StorageClass annotation when a DatastoreCluster entry sorts before all Datastore entries [#21111](https://github.com/deckhouse/deckhouse/pull/21111)
  - **[cloud-provider-vsphere]** normalizes new paths and makes bashible resolve existing paths case-insensitively [#19653](https://github.com/deckhouse/deckhouse/pull/19653)
@@ -689,11 +723,14 @@
     Cilium agent and operator pods will be restarted.
  - **[cni-cilium]** Fixed file descriptor, connection and lock leaks in Cilium found by static analysis.
  - **[cni-cilium]** Fixed infinite reconciliation of EgressGateway objects and improved status reporting. [#19219](https://github.com/deckhouse/deckhouse/pull/19219)
+ - **[cni-cilium]** Fixed known vulnerabilities in the Cilium agent and operator images.
+    Cilium agent pods will be restarted on all nodes.
  - **[cni-cilium]** Fixed known vulnerabilities in the Cilium images.
     Cilium agent and operator pods will be restarted.
  - **[cni-cilium]** Fixed packet loss caused by Cilium overwriting the MTU of interfaces managed by other network plugins.
     Cilium agents restart during the update. Cilium skips MTU updates for
     existing unmarked pod interfaces until their pod sandboxes are recreated.
+ - **[cni-cilium]** Restore Cilium agent startup on nodes running Kaspersky Endpoint Security for Linux.
  - **[cni-cilium]** Restore cilium-agent startup on nodes with BPF JIT hardening enabled by tolerating ErrRestrictedKernel in the eBPF probe. [#22646](https://github.com/deckhouse/deckhouse/pull/22646)
     cilium-agent pods are restarted on all nodes.
  - **[cni-cilium]** The ipv4-options-guard sidecar no longer writes to the host `/etc`, so Cilium agents start on Deckhouse Engine nodes.
@@ -717,6 +754,7 @@
  - **[common]** Fixed CVE-2026-29181 in CoreDNS. [#20038](https://github.com/deckhouse/deckhouse/pull/20038)
  - **[common]** Fixed CVE-2026-40898 in CoreDNS by updating the quic-go dependency. [#20736](https://github.com/deckhouse/deckhouse/pull/20736)
  - **[common]** Fixed CVE-2026-78659, CVE-2026-78660, CVE-2026-78663, CVE-2026-78669 and CVE-2026-97032 in `golang.org/x/net` in kube-rbac-proxy.
+ - **[common]** Fixed CVE-2026-97044 and CVE-2026-97047 in `golang.org/x/net`.
  - **[common]** Fixed CVEs in the `events-exporter`, `extended-monitoring-exporter`, `image-availability-exporter`, and `x509-certificate-exporter` images. [#20395](https://github.com/deckhouse/deckhouse/pull/20395)
     The corresponding exporter Pods will be restarted.
  - **[common]** Fixed CVEs in the `k8s-prometheus-adapter` and `prometheus-reverse-proxy` images by bumping grpc to v1.79.3 and otel/sdk to v1.43.0. [#20395](https://github.com/deckhouse/deckhouse/pull/20395)
@@ -780,6 +818,7 @@
  - **[control-plane-manager]** Allowed admins to manage ModuleReleases, ModuleDocumentations, and ModuleSettingsDefinitions. [#19931](https://github.com/deckhouse/deckhouse/pull/19931)
  - **[control-plane-manager]** Bumped vulnerable Go dependencies in control-plane components to close known CVEs. [#21417](https://github.com/deckhouse/deckhouse/pull/21417)
  - **[control-plane-manager]** Control plane components are no longer restarted in parallel when a node is NotReady or after a certificate renewal.
+ - **[control-plane-manager]** Fix CVEs in Kubernetes 1.31 components.
  - **[control-plane-manager]** Fix dhctl bootstrap failing on CSE clusters with 'apiserver.signature Enforce' on control-plane-manager moduleConfig [#21962](https://github.com/deckhouse/deckhouse/pull/21962)
  - **[control-plane-manager]** Fix kubectl exec through Kubernetes API published with Gateway API.
  - **[control-plane-manager]** Fix the `high-node-utilization` kube-scheduler profile, which spread pods across nodes instead of packing them onto the most loaded ones. [#22527](https://github.com/deckhouse/deckhouse/pull/22527)
@@ -800,14 +839,19 @@
  - **[control-plane-manager]** Improved recovery and convergence of interrupted etcd member joins. [#21467](https://github.com/deckhouse/deckhouse/pull/21467)
     New and recreated control-plane nodes now retry partially completed etcd joins and learner promotion automatically. Existing healthy etcd members are unaffected.
  - **[control-plane-manager]** Keep `resource.k8s.io/v1beta1` enabled in `kube-apiserver` 1.34.
+ - **[control-plane-manager]** Kubernetes API clients now receive a warning when a custom resource response contains masked sensitive fields, including during dry-run.
+    The kube-apiserver restarts on control plane nodes during the update.
  - **[control-plane-manager]** Preserve custom TLS certificates when enabling a default Gateway.
  - **[control-plane-manager]** Removed upmeter from the AUDIT-RULES file. [#21169](https://github.com/deckhouse/deckhouse/pull/21169)
     go generation tests
  - **[control-plane-manager]** Skip rebind of ClusterRoleBinding/kubeadm:cluster-admins until the cluster is fully bootstrapped; harden the reconciliation hook. Fixes "cannot change roleRef" on fresh clusters. [#19667](https://github.com/deckhouse/deckhouse/pull/19667)
  - **[control-plane-manager]** The basic audit policy records an exec into a pod (`pods/exec`) in all namespaces again, as it did before Deckhouse 1.77.
+ - **[control-plane-manager]** The helm releases scan hook now really paginates the list of helm release secrets instead of fetching all of them at once, removing ~1 GB memory spikes of the deckhouse pod on clusters with many helm releases.
  - **[control-plane-manager]** The migration hook for the api listener is added.
  - **[control-plane-manager]** The publish API certificate hook no longer deletes the active TLS secret (kube-system/kubernetes-tls) on deckhouse restart. [#22269](https://github.com/deckhouse/deckhouse/pull/22269)
  - **[control-plane-manager]** Update Go dependencies of `control-plane-manager` and `etcd` images and record VEX statements for `GO-2026-5932`. [#22152](https://github.com/deckhouse/deckhouse/pull/22152)
+ - **[control-plane-manager]** Update google.golang.org/grpc to v1.85.0 in Kubernetes 1.31-1.36 to prevent a kubelet-to-containerd gRPC deadlock under heavy concurrent API load.
+    Control plane components (kube-apiserver, kube-controller-manager, kube-scheduler), kube-proxy, and kubelet will be restarted.
  - **[control-plane-manager]** Updated Go dependencies of Kubernetes control plane components to fix known vulnerabilities.
     Control plane components and kubelet will be restarted.
  - **[csi-vsphere]** Migrated storage policy support  from the `cloud-provider-vsphere` module. [#19965](https://github.com/deckhouse/deckhouse/pull/19965)
@@ -830,6 +874,7 @@
  - **[deckhouse-controller]** Module sources now scan the registry every 30 minutes by default, reducing registry load
  - **[deckhouse-controller]** ModuleDocumentation will not be created for embedded modules. [#21682](https://github.com/deckhouse/deckhouse/pull/21682)
  - **[deckhouse-controller]** Prevent module hooks from running with unavailable snapshots while waiting for Deckhouse to restart after a module update
+ - **[deckhouse-controller]** Reduced registry traffic during module scans and Deckhouse release checks by reusing unchanged metadata and downloading each image layer once per extraction.
  - **[deckhouse-controller]** Releases of a still-embedded module no longer raise manual approval alerts once the module has a deployed release.
  - **[deckhouse-controller]** Stop the module source registry fan-out from replaying and flooding the main queue with duplicate moduleRun tasks. [#23126](https://github.com/deckhouse/deckhouse/pull/23126)
  - **[deckhouse-controller]** add werf dependency to webhook [#20968](https://github.com/deckhouse/deckhouse/pull/20968)
@@ -847,6 +892,8 @@
  - **[deckhouse]** Deleted module documentation when a module is disabled. [#20434](https://github.com/deckhouse/deckhouse/pull/20434)
  - **[deckhouse]** Drive the webhook-handler hook reload's kubernetes-binding enable to completion with retry so validating webhooks are not left denying requests due to empty snapshots. [#21247](https://github.com/deckhouse/deckhouse/pull/21247)
  - **[deckhouse]** Fix ModuleConfig admission rejecting a module with a disabled conditional dependency [#22642](https://github.com/deckhouse/deckhouse/pull/22642)
+ - **[deckhouse]** Fix OpenTelemetry attribute length limits in the Deckhouse controller and webhook handler and update d8 to v0.33.34 with patched Docker and OpenTelemetry dependencies.
+    The Deckhouse controller and webhook-handler pods restart during the update.
  - **[deckhouse]** Fix RBAC permissions for deckhouse user. [#22287](https://github.com/deckhouse/deckhouse/pull/22287)
  - **[deckhouse]** Fix a minor Deckhouse release being auto-applied as a patch when no Deployed release object is present. [#21984](https://github.com/deckhouse/deckhouse/pull/21984)
  - **[deckhouse]** Fix an empty package status after a successful install [#22651](https://github.com/deckhouse/deckhouse/pull/22651)
@@ -858,6 +905,7 @@
  - **[deckhouse]** Fixed deletion of load balancers backed by ServiceWithHealthchecks, which failed because the child Service is protected by the `heritage - deckhouse` label in the parent cluster.
  - **[deckhouse]** Fixed image extraction to respect opaque whiteouts. [#20502](https://github.com/deckhouse/deckhouse/pull/20502)
  - **[deckhouse]** Forbid Application instance names longer than 24 characters [#22542](https://github.com/deckhouse/deckhouse/pull/22542)
+ - **[deckhouse]** Keep the CNI configuration source priority annotation on Secret kube-system/d8-cni-configuration owned by the deckhouse-hook field manager, so nelm no longer prunes it on cloud-provider converges
  - **[deckhouse]** Made module installation atomic and re-download incomplete versions. [#21462](https://github.com/deckhouse/deckhouse/pull/21462)
  - **[deckhouse]** Made validation webhooks return the Invalid reason. [#19904](https://github.com/deckhouse/deckhouse/pull/19904)
  - **[deckhouse]** Prevent NELM resource monitor reflector retries and handle resource namespaces correctly. [#22099](https://github.com/deckhouse/deckhouse/pull/22099)
@@ -872,6 +920,8 @@
  - **[deckhouse]** Show the Terminating phase while package repositories are being deleted
  - **[deckhouse]** Stop reserving platform public hostnames at admission; keep the ModuleConfig field so existing settings still validate. [#22534](https://github.com/deckhouse/deckhouse/pull/22534)
     ValidatingAdmissionPolicy reserved-public-hosts-* is removed. Ingresses that were denied because they matched publicDomainTemplate are allowed again. settings.reservedPublicHosts in ModuleConfig deckhouse remains accepted and is ignored. Enforcement returns in a later release.
+ - **[deckhouse]** The d8 CLI, Deckhouse controller and webhook handler use patched compression, YAML and networking dependencies.
+    Deckhouse and webhook-handler pods restart during the upgrade.
  - **[deckhouse]** The reserved public hosts policies no longer make every aggregated apiserver in the cluster watch all ConfigMaps, which left permission-browser-apiserver permanently unready and stopped namespace deletion cluster-wide. [#22462](https://github.com/deckhouse/deckhouse/pull/22462)
  - **[deckhouse]** Update d8 CLI and scoped runtime VEX exceptions for known vulnerabilities.
  - **[deckhouse]** Update runtime libraries and VEX exceptions for known vulnerabilities
@@ -899,6 +949,7 @@
  - **[dhctl]** Fixed a panic in Commander Attach options. [#20894](https://github.com/deckhouse/deckhouse/pull/20894)
  - **[dhctl]** Fixed a panic in static preflight. [#20392](https://github.com/deckhouse/deckhouse/pull/20392)
  - **[dhctl]** Fixed a panic in the dhctl converge command. [#19753](https://github.com/deckhouse/deckhouse/pull/19753)
+ - **[dhctl]** Fixed an issue where resuming a multi-master cloud installation could run first-node setup on another control-plane node.
  - **[dhctl]** Fixed bootstrap in the `Local` registry mode. [#20516](https://github.com/deckhouse/deckhouse/pull/20516)
  - **[dhctl]** Fixed confirmation in dhctl. [#19917](https://github.com/deckhouse/deckhouse/pull/19917)
  - **[dhctl]** Fixed progress bar behavior in dhctl. [#20219](https://github.com/deckhouse/deckhouse/pull/20219)
@@ -919,10 +970,14 @@
  - **[dhctl]** Restoring of handling api_server_url and api_server_token in dhctl [#23293](https://github.com/deckhouse/deckhouse/pull/23293)
  - **[dhctl]** The bootstrap terminal no longer shows glued lines, FAILED for bashible step attempts that recovered, or "Unhandled Error" from client-go.
  - **[dhctl]** Wait for stronghold cluster sync before node deletion [#19643](https://github.com/deckhouse/deckhouse/pull/19643)
+ - **[dhctl]** trim grpc check response, increase grpc message size
  - **[docs]** Add info about kernel requirement for containerdv2 migration. [#19437](https://github.com/deckhouse/deckhouse/pull/19437)
  - **[docs]** Change security events docs [#20993](https://github.com/deckhouse/deckhouse/pull/20993)
+ - **[docs]** External module documentation remains available when a page uses the module-include shortcode.
  - **[docs]** List Astra Linux Special Edition 1.8.7 with mandatory integrity control disabled for all Deckhouse 1.77 editions.
  - **[documentation]** Fix a memory leak in the documentation builder so memory is released between builds; add CPU/memory limits and an opt-in profiling endpoint. [#21934](https://github.com/deckhouse/deckhouse/pull/21934)
+ - **[documentation]** The documentation builder uses patched versions of Hugo and the Go networking library.
+    Documentation pods restart during the upgrade.
  - **[helm_lib]** Size the resources of a module whose `resourcesManagement` names a fractional quantity, instead of rendering a zero limit.
     Bumping `deckhouse_lib_helm` from `1.72.11` to `1.72.24` also drops the `drbd.linbit.com` taint
     tolerations from `helm_lib_tolerations`, so pods rendered through it no longer tolerate
@@ -937,8 +992,10 @@
  - **[istio]** Deckhouse update requirements now take into account Istio control planes that are still being removed.
  - **[istio]** Excluded Istio v1.27 images from the CSE build. [#20296](https://github.com/deckhouse/deckhouse/pull/20296)
  - **[istio]** Fix graceful draining of established HTTP connections when application pods terminate. [#22067](https://github.com/deckhouse/deckhouse/pull/22067)
+ - **[istio]** Fix injected sidecars and gateways not getting a seccompProfile and an istio-proxy livenessProbe in some configurations.
  - **[istio]** Fix leaking istiod control plane after removing an Istio version or disabling the module.
  - **[istio]** Fix operator 1.25 startup with containerd v2 and RO rootfs [#21795](https://github.com/deckhouse/deckhouse/pull/21795)
+ - **[istio]** Fix the istio module release failing for Istio 1.25 after `sidecar.resourcesManagement.static` is removed.
  - **[istio]** Fixed CVEs in Istio as part of the July security update. [#21548](https://github.com/deckhouse/deckhouse/pull/21548)
  - **[istio]** Fixed CVEs in istioctl. [#21496](https://github.com/deckhouse/deckhouse/pull/21496)
  - **[istio]** Fixed `alliance-healthcheck` keeping the sidecar of the previous Istio version after a `globalVersion` change.
@@ -953,6 +1010,7 @@
  - **[istio]** Fixed werf files for Istio v1.27. [#20285](https://github.com/deckhouse/deckhouse/pull/20285)
  - **[istio]** More stable switching between Istio revisions. [#21034](https://github.com/deckhouse/deckhouse/pull/21034)
  - **[istio]** Restore Istiod pod anti-affinity for Istio 1.25 installations managed by the Sail Operator. [#22167](https://github.com/deckhouse/deckhouse/pull/22167)
+ - **[istio]** Restore upstream sidecar injector defaults (HTTP probe rewriting under STRICT mTLS and default istio-proxy resources) for operator-free Istio revision v1x27.
  - **[istio]** Reverted setting readOnlyRootFilesystem to true in istio-init. [#21601](https://github.com/deckhouse/deckhouse/pull/21601)
  - **[istio]** Switching back to Istio 1.21 no longer removes the `networking.istio.io/v1` API from the Istio CRDs and no longer breaks the istio release.
  - **[istio]** The Istio operator now recovers Helm releases stuck in the `pending-*` or `uninstalling` state.
@@ -1000,6 +1058,8 @@
     or into YAML, which is refused when the project is created, edited, or reconciled with a change to
     apply. The module's admission policy now also matches CREATE, so objects labelled
     `heritage: multitenancy-manager` can only be created by the module itself.
+ - **[multitenancy-manager]** D8NamespaceToBeAdopted now fires once per cluster and shows the number of affected namespaces and a command to list them.
+    Before updating, review Alertmanager routes and silences for `D8NamespaceToBeAdopted`. The alert drops the `target_namespace` label, so filters for specific namespaces stop matching it. To match the cluster-wide alert, use `alertname="D8NamespaceToBeAdopted"` and `d8_module="multitenancy-manager"`. The `d8_multitenancy_manager_namespace_to_be_adopted` metric retains `target_namespace`.
  - **[multitenancy-manager]** Disabling the module now removes the cluster-objects grant webhooks, which used to stay behind and block writes in project namespaces.
     The grant webhooks are now removed together with the module. On a cluster where `multitenancy-manager` is already disabled at the update, the `cluster-objects-grants-defaulting` and `cluster-objects-grants-validator` webhook configurations left by earlier versions stay, and writes to grantable resources in project namespaces (for example, removing a PVC finalizer) keep failing with `service "multitenancy-manager" not found`. Delete them by hand:
     `d8 k delete mutatingwebhookconfiguration cluster-objects-grants-defaulting`
@@ -1008,6 +1068,9 @@
  - **[multitenancy-manager]** Fixed CVE-2026-116585, CVE-2026-116586 and CVE-2026-116587 in `github.com/go-jose/go-jose/v4` and CVE-2026-78661 and CVE-2026-97045 in `golang.org/x/net`.
  - **[multitenancy-manager]** Fixed CVE-2026-63209 in `github.com/klauspost/compress`.
  - **[multitenancy-manager]** Fixed CVE-2026-78659, CVE-2026-78660, CVE-2026-78663, CVE-2026-78669 and CVE-2026-97032 in `golang.org/x/net`.
+ - **[multitenancy-manager]** Fixed CVE-2026-85280 in `github.com/go-openapi/swag/yamlutils` and CVE-2026-116591 in `github.com/klauspost/compress`.
+ - **[multitenancy-manager]** Fixed CVE-2026-97044 and CVE-2026-97047 in `golang.org/x/net`.
+ - **[multitenancy-manager]** Fixed a vulnerability in the `multitenancy-manager` image.
  - **[multitenancy-manager]** Fixed vulnerabilities in the `multitenancy-manager` image. [#23361](https://github.com/deckhouse/deckhouse/pull/23361)
  - **[multitenancy-manager]** Grant and project admission webhooks no longer deadlock the Deckhouse queue when the multitenancy-manager backend denies, is slow, or is unreachable. [#20700](https://github.com/deckhouse/deckhouse/pull/20700)
  - **[multitenancy-manager]** Harden authn/authz validations and quote digit-only Project administrator names. [#22083](https://github.com/deckhouse/deckhouse/pull/22083)
@@ -1031,6 +1094,8 @@
  - **[multitenancy-manager]** The rollback of an interrupted first install of a project no longer deletes the namespace the project was made for.
  - **[multitenancy-manager]** The webhooks no longer leave zombie processes in webhook-handler until it runs out of pids.
  - **[multitenancy-manager]** fix cve [#21986](https://github.com/deckhouse/deckhouse/pull/21986)
+ - **[namespace-configurator]** The namespace-configurator module now applies configured labels and annotations to matching namespaces after multitenancy-manager is disabled, even if they retain the heritage=multitenancy-manager label.
+    If `multitenancy-manager` is disabled, existing rules can now overwrite or remove labels and annotations on namespaces that retain `heritage=multitenancy-manager`. Rolling back does not restore previous values. To keep these namespaces excluded, add their names to `excludeNames` in every matching rule before upgrading.
  - **[network-gateway]** Fix dnsmasq (DHCP) and snat containers crash-loop. [#22150](https://github.com/deckhouse/deckhouse/pull/22150)
  - **[network-gateway]** Fixed user and group in ConfigMap [#22296](https://github.com/deckhouse/deckhouse/pull/22296)
     network-gateway pod's will be restarted
@@ -1057,12 +1122,14 @@
  - **[node-manager]** CAPI crd served version fix [#19665](https://github.com/deckhouse/deckhouse/pull/19665)
  - **[node-manager]** Creating or re-applying an already-existing StaticInstance no longer fails address validation. [#21108](https://github.com/deckhouse/deckhouse/pull/21108)
  - **[node-manager]** Deployed `node-group-exporter` only after the cluster is bootstrapped. [#21008](https://github.com/deckhouse/deckhouse/pull/21008)
+ - **[node-manager]** Detect integrity-enabled containerd v2 builds from their version on CSE nodes.
  - **[node-manager]** Disable HTTP keep-alives in kubernetes-api-proxy `/readyz` probes so connections close immediately after each check.
     Static pods and DaemonSet pods of `kubernetes-api-proxy` will restart.
  - **[node-manager]** Enabled hostNetwork for node-controller during bootstrap. [#19974](https://github.com/deckhouse/deckhouse/pull/19974)
  - **[node-manager]** Filled empty Instance.spec.nodeRef when the linked Machine reports a node name. [#20432](https://github.com/deckhouse/deckhouse/pull/20432)
     <what to expect for users, possibly MULTI-LINE>, required if impact_level is high ↓
  - **[node-manager]** Fix CVEs in fencing-agent and cluster-autoscaler images (CVE-2026-56852, GHSA-hrxh-6v49-42gf, CVE-2026-46600). [#22374](https://github.com/deckhouse/deckhouse/pull/22374)
+ - **[node-manager]** Fix MCM autoscaler failures during deletion annotation cleanup and startup without node groups, and keep CAPI autoscaling working in clusters with manually joined Static nodes.
  - **[node-manager]** Fix NodeCapacity calculation. [#22719](https://github.com/deckhouse/deckhouse/pull/22719)
  - **[node-manager]** Fix `StaticInstance` getting stuck in a bootstrap loop after cleanup, and status patches failing on legacy conditions.
  - **[node-manager]** Fix create_rbac_and_certificate_for_kubernetes_api_proxy hook behavior. [#22419](https://github.com/deckhouse/deckhouse/pull/22419)
@@ -1162,6 +1229,8 @@
     TLS connections from nodes to hosts whose certificates chain to `emSign ECC Root CA - G3` or Comodo `AAA Certificate Services` (eMudhra / emSign issued) will fail. Reissue such certificates from another CA before the update.
  - **[registrypackages]** Support rebuilding legacy image layers and preserve verity data in CSE.
  - **[registrypackages]** Update containerdv2 patch
+ - **[registrypackages]** Update google.golang.org/grpc to v1.85.0 in containerd 1.7.36 and 2.2.10 to prevent a CRI gRPC deadlock under heavy concurrent load.
+    containerd will be restarted on all nodes.
  - **[registrypackages]** Updated `registrypackages/docker-registry` image Go dependencies to fix Go CVEs. [#20377](https://github.com/deckhouse/deckhouse/pull/20377)
  - **[registrypackages]** Updated the Mozilla CA snapshot used by d8-ca-updater and made the build fail on trusted expired certificates. [#20939](https://github.com/deckhouse/deckhouse/pull/20939)
  - **[registrypackages]** rpp-get tries every registry-packages-proxy endpoint before an attempt fails and retries connection timeouts, so a node that reaches only the master of its own zone during bootstrap joins the cluster.
@@ -1221,13 +1290,16 @@
     `kubectl get dexclient,dexauthenticator -A -o json | jq -r '.items[] | select(.metadata.annotations | to_entries[]? | select(.key | endswith("deckhouse.io/allow-access-to-kubernetes")) | .value | ascii_downcase | IN("1","t","true") | not) | "\(.kind)/\(.metadata.namespace)/\(.metadata.name)"'`
     and, for every object listed, either set the annotation to "true" if it genuinely needs
     Kubernetes API access, or remove the annotation to confirm it does not.
+ - **[user-authn]** DexProviderCheck accepts corporate `.local` names and private IP addresses when checking sign-in URLs.
  - **[user-authn]** Drop the dead per-DexAuthenticator redirect URI from the privileged kubernetes OAuth2 client. [#22360](https://github.com/deckhouse/deckhouse/pull/22360)
  - **[user-authn]** Fix Dex token refresh with upstream providers that rotate refresh tokens (GitLab), which logged users out every `idTokenTTL`. [#21685](https://github.com/deckhouse/deckhouse/pull/21685)
  - **[user-authn]** Fixed CVE-2026-116585, CVE-2026-116586 and CVE-2026-116587 in `github.com/go-jose/go-jose/v4` and CVE-2026-78661 and CVE-2026-97045 in `golang.org/x/net`.
  - **[user-authn]** Fixed CVE-2026-128085 in `go.opentelemetry.io/otel/trace`.
  - **[user-authn]** Fixed CVE-2026-78659, CVE-2026-78660, CVE-2026-78663, CVE-2026-78669 and CVE-2026-97032 in `golang.org/x/net`.
+ - **[user-authn]** Fixed CVE-2026-97044 and CVE-2026-97047 in `golang.org/x/net`.
  - **[user-authn]** Fixed CVEs in the module images. [#23373](https://github.com/deckhouse/deckhouse/pull/23373)
  - **[user-authn]** Fixed DexAuthenticator pod creation under ResourceQuota by setting init container CPU/memory limits to the sum of main container limits. [#21313](https://github.com/deckhouse/deckhouse/pull/21313)
+ - **[user-authn]** Fixed vulnerabilities in the `kubeconfig-generator` image.
  - **[user-authn]** Harden authn/authz validations and quote digit-only Project administrator names. [#22083](https://github.com/deckhouse/deckhouse/pull/22083)
     Existing ModuleConfigs with idTokenTTL >= 6h raise D8UserAuthnIDTokenTTLTooLong until lowered.
     User.spec.password patches after create are rejected; reset via UserOperation or d8 iam user reset-password.
@@ -1329,6 +1401,7 @@
  - **[user-authz]** Fixed CVE-2026-128085 in `go.opentelemetry.io/otel/sdk` and CVE-2026-128085 in `go.opentelemetry.io/otel/trace`.
  - **[user-authz]** Fixed CVE-2026-78659, CVE-2026-78660, CVE-2026-78663, CVE-2026-78669 and CVE-2026-97032 in `golang.org/x/net` and CVE-2026-56851 in `golang.org/x/text`.
  - **[user-authz]** Fixed CVE-2026-78661 and CVE-2026-97045 in `golang.org/x/net`.
+ - **[user-authz]** Fixed CVE-2026-97044 and CVE-2026-97047 in `golang.org/x/net`.
  - **[user-authz]** Fixed CVEs in the `permission-browser-apiserver` image. [#23324](https://github.com/deckhouse/deckhouse/pull/23324)
  - **[user-authz]** Grant custom ClusterRoles (annotated with `user-authz.deckhouse.io/access-level`) through one aggregated ClusterRole per access level, so the number of bindings per ClusterAuthorizationRule/AuthorizationRule no longer depends on the number of such roles. [#22967](https://github.com/deckhouse/deckhouse/pull/22967)
     During the first `user-authz` release after the update the per-role bindings are protected from the release engine, the aggregated ones are created, and the per-role bindings are deleted right after the release. Permissions granted through annotated ClusterRoles stay in place throughout.
@@ -1375,7 +1448,7 @@
 
  - **[admission-policy-engine]** Adapt e2e tests to release-1.77.
  - **[candi]** Base images updated to v3.1.24
- - **[candi]** Bump patch versions of Kubernetes images. [#19778](https://github.com/deckhouse/deckhouse/pull/19778)
+ - **[candi]** Bump patch versions of Kubernetes images.
     Kubernetes control-plane components will restart, kubelet will restart
  - **[candi]** Enable the `DRADeviceTaints` feature gate by default for Kubernetes 1.34+. [#21708](https://github.com/deckhouse/deckhouse/pull/21708)
     kube-apiserver, kube-scheduler, and kube-controller-manager will restart on clusters running Kubernetes 1.34 or newer.
@@ -1383,6 +1456,7 @@
  - **[candi]** Removed the default for encryptionAlgorithm in the ClusterConfiguration OpenAPI spec. [#20975](https://github.com/deckhouse/deckhouse/pull/20975)
  - **[candi]** Set kubelet `serializeImagePulls` to `false` to allow parallel image pulls on nodes. [#20415](https://github.com/deckhouse/deckhouse/pull/20415)
     Kubelet configuration changes on nodes and is applied through the normal node reconfiguration flow.
+ - **[candi]** Update d8 to v0.33.22 and remove obsolete ELF build dependencies.
  - **[candi]** Updated base images to v1.3.22 to address yq CVEs. [#21864](https://github.com/deckhouse/deckhouse/pull/21864)
  - **[candi]** base images updated to 3.1.23
  - **[candi]** base images updated to v3.1.27
@@ -1471,6 +1545,7 @@
  - **[docs]** Added ability to to specify localized title and description in OpenAPI example to render them in the documentation. [#21688](https://github.com/deckhouse/deckhouse/pull/21688)
  - **[docs]** Info about editions for egressgateway has been edited. [#19545](https://github.com/deckhouse/deckhouse/pull/19545)
  - **[docs]** List Astra Linux SE 1.8.7 as supported for Deckhouse EE with mandatory integrity control disabled.
+ - **[docs]** Listed the d8 dist command group in the Deckhouse CLI overview.
  - **[docs]** Local authentication article in product documentation updated via [#20187](https://github.com/deckhouse/deckhouse/pull/20187)
  - **[docs]** Upgrade Hugo to v0.161.1. [#20131](https://github.com/deckhouse/deckhouse/pull/20131)
  - **[documentation]** Fix CVEs. Upgrade Hugo to v0.161.1 in documentation builder. [#20131](https://github.com/deckhouse/deckhouse/pull/20131)
