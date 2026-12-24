@@ -930,8 +930,8 @@
   stageDependencies:
     install:
         - '**/*'
-- add: /ee/modules/110-istio/monitoring/prometheus-rules/alliance-dataplane-health.yaml
-  to: /deckhouse/modules/110-istio/monitoring/prometheus-rules/alliance-dataplane-health.yaml
+- add: /ee/modules/110-istio/monitoring/prometheus-rules/alliance-dataplane-health.tpl
+  to: /deckhouse/modules/110-istio/monitoring/prometheus-rules/alliance-dataplane-health.tpl
   stageDependencies:
     install:
         - '**/*'

@@ -238,6 +238,12 @@ positive:
         enabled: true
     - configAnalysis:
         enabled: false
+    - alliance:
+        healthcheck:
+          enabled: false
+    - alliance:
+        healthcheck:
+          enabled: true
     - jwksResolverAdditionalRootCA: |
         -----BEGIN CERTIFICATE-----
         MIIDXTCCAkWgAwIBAgIJAN...
@@ -549,6 +555,10 @@ negative:
           advertise:
           - address: "172.16.0.5/32"
             port: 15008
+
+    - alliance:
+        healthcheck:
+          enabled: "false"
 
     - dataPlane:
         extensionProviders:

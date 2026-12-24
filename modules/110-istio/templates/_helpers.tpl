@@ -95,6 +95,12 @@
   {{- end -}}
 {{- end -}}
 
+{{- define "istioAllianceHealthcheckEnabled" -}}
+  {{- if and (or .Values.istio.federation.enabled .Values.istio.multicluster.enabled) .Values.istio.alliance.healthcheck.enabled -}}
+    true
+  {{- end -}}
+{{- end -}}
+
 {{- define "istioTracingProvider" -}}
   {{- $telemetryAPI := $.Values.istio.telemetryAPI | default dict -}}
   {{- if and $.Values.istio.tracing.enabled $telemetryAPI.enabled -}}
