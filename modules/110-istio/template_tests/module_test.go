@@ -154,8 +154,10 @@ func symlinkEEIntoCE(eeDir, ceDir string) ([]string, error) {
 }
 
 const (
-	istioEETemplatesPath = "/deckhouse/ee/modules/110-istio/templates"
-	istioCETemplatesPath = "/deckhouse/modules/110-istio/templates"
+	istioEETemplatesPath      = "/deckhouse/ee/modules/110-istio/templates"
+	istioCETemplatesPath      = "/deckhouse/modules/110-istio/templates"
+	istioEEPrometheusRulesDir = "/deckhouse/ee/modules/110-istio/monitoring/prometheus-rules"
+	istioCEPrometheusRulesDir = "/deckhouse/modules/110-istio/monitoring/prometheus-rules"
 )
 
 var istioEECESymlinks []string
@@ -164,7 +166,11 @@ var _ = Describe("Module :: istio :: helm template :: main", func() {
 	BeforeSuite(func() {
 		created, err := symlinkEEIntoCE(istioEETemplatesPath, istioCETemplatesPath)
 		Expect(err).ShouldNot(HaveOccurred())
-		istioEECESymlinks = created
+		istioEECESymlinks = append(istioEECESymlinks, created...)
+
+		createdRules, err := symlinkEEIntoCE(istioEEPrometheusRulesDir, istioCEPrometheusRulesDir)
+		Expect(err).ShouldNot(HaveOccurred())
+		istioEECESymlinks = append(istioEECESymlinks, createdRules...)
 	})
 
 	AfterSuite(func() {
@@ -1018,6 +1024,7 @@ podAntiAffinity:
 	Context("There is one federation", func() {
 		BeforeEach(func() {
 			f.ValuesSetFromYaml("global", globalValues)
+			f.ValuesSetFromYaml("global.enabledModules", `["operator-prometheus","operator-prometheus-crd","cert-manager","vertical-pod-autoscaler","cni-cilium"]`)
 			f.ValuesSet("global.modulesImages", GetModulesImages())
 			f.ValuesSetFromYamlWithOpenAPIDefaults("istio", istioValues)
 			f.ValuesSetFromYaml("istio.internal.versionsToInstall", `["1.25"]`)
@@ -1089,6 +1096,7 @@ test.deckhouse.io/annotation: test-value
 			Expect(f.KubernetesGlobalResource("ClusterRoleBinding", "d8:istio:alliance:metadata-exporter").Exists()).To(BeTrue())
 			Expect(exporterEnv(f, "INGRESS_GATEWAY_ENABLED")).To(Equal("true"))
 			Expect(exporterEnv(f, "AMBIENT_GATEWAY_ENABLED")).To(BeEmpty())
+			Expect(exporterEnv(f, "ALLIANCE_HEALTHCHECK_ENABLED")).To(Equal("true"))
 
 			ingressgatewayDaemonSet := f.KubernetesResource("DaemonSet", "d8-istio", "ingressgateway")
 			Expect(ingressgatewayDaemonSet.Exists()).To(BeTrue())
@@ -1118,6 +1126,7 @@ test.deckhouse.io/annotation: test-value
 `))
 			Expect(istio.Field("spec.values.global.meshNetworks").Exists()).To(BeFalse())
 			Expect(f.KubernetesResource("PodMonitor", "d8-monitoring", "istio-ingressgateway").Exists()).To(BeTrue())
+			Expect(f.KubernetesResource("PrometheusRule", "d8-istio", "istio-alliance-dataplane-health").Exists()).To(BeTrue())
 		})
 
 		It("alliance-healthcheck must be deployed after the global sidecar injector", func() {
@@ -1129,6 +1138,42 @@ test.deckhouse.io/annotation: test-value
 				"state=present,kind=MutatingWebhookConfiguration,group=admissionregistration.k8s.io,version=v1,name=d8-istio-sidecar-injector-global",
 			))
 			Expect(f.KubernetesGlobalResource("MutatingWebhookConfiguration", "d8-istio-sidecar-injector-global").Exists()).To(BeTrue())
+		})
+	})
+
+	Context("Federation enabled with alliance.healthcheck.enabled set to false", func() {
+		BeforeEach(func() {
+			f.ValuesSetFromYaml("global", globalValues+`
+  apiVersions:
+    - deckhouse.io/v1alpha1/SecurityPolicyException
+`)
+			f.ValuesSetFromYaml("global.enabledModules", `["operator-prometheus","operator-prometheus-crd","cert-manager","vertical-pod-autoscaler","cni-cilium"]`)
+			f.ValuesSet("global.modulesImages", GetModulesImages())
+			f.ValuesSetFromYamlWithOpenAPIDefaults("istio", istioValues)
+			f.ValuesSetFromYaml("istio.internal.versionsToInstall", `["1.25"]`)
+			f.ValuesSetFromYaml("istio.internal.operatorVersionsToInstall", `["1.25"]`)
+			f.ValuesSet("istio.federation.enabled", true)
+			f.ValuesSet("istio.alliance.healthcheck.enabled", false)
+			f.HelmRender()
+		})
+
+		It("Does not render alliance-healthcheck resources and disables capability env in metadata-exporter", func() {
+			Expect(f.RenderError).ShouldNot(HaveOccurred())
+
+			Expect(f.KubernetesResource("Deployment", "d8-istio", "alliance-healthcheck").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("VerticalPodAutoscaler", "d8-istio", "alliance-healthcheck").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("Service", "d8-istio", "alliance-healthcheck-aa-bb-cc").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("ServiceAccount", "d8-istio", "alliance-healthcheck").Exists()).To(BeFalse())
+			Expect(f.KubernetesGlobalResource("ClusterRole", "d8:istio:alliance:healthcheck").Exists()).To(BeFalse())
+			Expect(f.KubernetesGlobalResource("ClusterRoleBinding", "d8:istio:alliance:healthcheck").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("PodMonitor", "d8-monitoring", "alliance-healthcheck").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("PodDisruptionBudget", "d8-istio", "alliance-healthcheck").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("SecurityPolicyException", "d8-istio", "alliance-healthcheck-istio-init").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("PrometheusRule", "d8-istio", "istio-alliance-dataplane-health").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("PrometheusRule", "d8-istio", "istio-alliance").Exists()).To(BeTrue())
+
+			Expect(f.KubernetesResource("Deployment", "d8-istio", "metadata-exporter").Exists()).To(BeTrue())
+			Expect(exporterEnv(f, "ALLIANCE_HEALTHCHECK_ENABLED")).To(BeEmpty())
 		})
 	})
 

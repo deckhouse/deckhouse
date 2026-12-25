@@ -147,6 +147,16 @@ properties:
               tolerations для DaemonSet'а ambient east-west-шлюза.
 
               Структура, аналогичная `spec.tolerations` пода Kubernetes.
+      healthcheck:
+        description: Параметры проверки связности data plane для федерации и мультикластера.
+        properties:
+          enabled:
+            description: |
+              Разворачивать компонент `alliance-healthcheck` для проверки межкластерной связности data plane и публиковать возможность `alliance-healthcheck` для соседних кластеров.
+
+              Отключите этот параметр, если межкластерный трафик data plane намеренно односторонний или заблокирован в одном из направлений.
+
+              > Примечание: соседние кластеры с версией Deckhouse ниже `1.77.13` / `1.78.5` могут поднимать алерт `D8IstioAllianceDataPlaneNotConnected`, когда этот параметр равен `false`.
   tracing:
     description: |
       Параметры трассировки.

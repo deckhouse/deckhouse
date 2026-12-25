@@ -379,6 +379,27 @@ properties:
                   type: string
             x-examples:
             - [{"operator": "Exists"}]
+      healthcheck:
+        type: object
+        description: Data-plane connectivity healthcheck settings for federation and multicluster.
+        x-doc-d8Editions:
+          - ee
+          - cse-pro
+        default: {}
+        properties:
+          enabled:
+            type: boolean
+            description: |
+              Deploy the `alliance-healthcheck` component to probe cross-cluster data-plane connectivity and advertise the `alliance-healthcheck` capability to peer clusters.
+
+              Disable this parameter when cross-cluster data-plane traffic is intentionally one-way or blocked in one direction.
+
+              > Note: Peer clusters running Deckhouse older than `1.77.13` / `1.78.5` may raise the `D8IstioAllianceDataPlaneNotConnected` alert when this parameter is `false`.
+            x-doc-d8Editions:
+              - ee
+              - cse-pro
+            default: true
+            x-examples: [false]
   tracing:
     type: object
     description: |
