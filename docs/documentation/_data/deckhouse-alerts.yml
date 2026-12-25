@@ -3351,7 +3351,7 @@ alerts:
       severity: "6"
       markupFormat: markdown
     - name: D8IstioAllianceDataPlaneNotConnected
-      sourceFile: ee/modules/110-istio/monitoring/prometheus-rules/alliance-dataplane-health.yaml
+      sourceFile: ee/modules/110-istio/monitoring/prometheus-rules/alliance-dataplane-health.tpl
       moduleUrl: 110-istio
       module: istio
       edition: ee
