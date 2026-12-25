@@ -2,6 +2,7 @@
 {{- if include "fencing_enabled" . }}
 {{- range $name, $ng := .Values.nodeManager.internal.fencing.nodeGroups }}
   {{- $armed := ne $ng.mode "Disabled" }}
+{{- $speRu := $.Files.Get "i18n/security-policy-exceptions/fencing-agent.yaml" | fromYaml }}
 ---
 apiVersion: deckhouse.io/v1alpha1
 kind: SecurityPolicyException
@@ -16,12 +17,14 @@ spec:
     runAsNonRoot:
       allowedValue: false
       metadata:
-        description: The Engine init container prepares the root-owned runtime directories; the agent still runs as uid 64535.
+        description: The Deckhouse Engine init container prepares the root-owned runtime directories; the agent still runs as UID `64535`.
+        descriptionRu: {{ $speRu.runAsNonRoot | quote }}
     runAsUser:
       allowedValues:
         - 0
       metadata:
-        description: UID 0 is used only by the Engine runtime preparation init container.
+        description: UID `0` is used only by the Deckhouse Engine runtime preparation init container.
+        descriptionRu: {{ $speRu.runAsUser | quote }}
     {{- end }}
     {{- if $armed }}
     appArmorProfile:
@@ -29,24 +32,28 @@ spec:
         - unconfined
       metadata:
         description: |
-          The fencing agent needs the unconfined AppArmor profile to interact with host watchdog and socket resources
+          The fencing agent needs the `unconfined` AppArmor profile to interact with host watchdog and socket resources.
+        descriptionRu: {{ $speRu.appArmorProfile | quote }}
     seLinuxOptions:
       allowedValues:
         - level: s0
           type: spc_t
       metadata:
         description: |
-          Allow the SELinux label used by the privileged fencing agent container
+          Allow the SELinux label used by the privileged fencing agent container.
+        descriptionRu: {{ $speRu.seLinuxOptions | quote }}
     privileged:
       allowedValue: true
       metadata:
         description: |
-          Privileged mode required for watchdog device access
+          Privileged mode required for watchdog device access.
+        descriptionRu: {{ $speRu.privileged | quote }}
     allowPrivilegeEscalation:
       allowedValue: true
       metadata:
         description: |
-          Required because the container runs in privileged mode
+          Required because the container runs in privileged mode.
+        descriptionRu: {{ $speRu.allowPrivilegeEscalation | quote }}
     {{- end }}
     capabilities:
       allowedValues:
@@ -66,45 +73,52 @@ spec:
           - ALL
       metadata:
         description: |
-          The armed agent uses NET_RAW. Engine runtime preparation uses CHOWN, FOWNER
-          and DAC_OVERRIDE for the mounted directories, and MKNOD only in armed groups
+          The armed agent uses `NET_RAW`. Deckhouse Engine runtime preparation uses `CHOWN`, `FOWNER`
+          and `DAC_OVERRIDE` for the mounted directories, and `MKNOD` only in armed groups
           to publish a softdog alias without opening it. All other capabilities are dropped.
+        descriptionRu: {{ $speRu.capabilities | quote }}
   {{- end }}
   network:
     hostNetwork:
       allowedValue: true
       metadata:
         description: |
-          The fencing agent talks to the agents of the other nodes on the node IP
+          The fencing agent talks to the agents of the other nodes on the node IP.
+        descriptionRu: {{ $speRu.hostNetwork | quote }}
     hostPorts:
       - port: 4250
         protocol: TCP
         metadata:
-          description: HTTPS metrics endpoint exposed through kube-rbac-proxy
+          description: HTTPS metrics endpoint exposed through kube-rbac-proxy.
+          descriptionRu: {{ $speRu.hostPorts.tcp4250 | quote }}
   volumes:
     types:
       allowedValues:
         - hostPath
       metadata:
-        description: hostPath volumes needed for watchdog and socket access
+        description: "`hostPath` volumes needed for watchdog and socket access."
+        descriptionRu: {{ $speRu.types | quote }}
     hostPath:
       allowedValues:
         {{- if $ng.engine }}
         - path: /sys
           readOnly: true
           metadata:
-            description: Read-only host sysfs for softdog identity, device number and safety checks on Engine.
+            description: Read-only host sysfs for softdog identity, device number and safety checks on Deckhouse Engine.
+            descriptionRu: {{ $speRu.hostPath.sys | quote }}
         {{- end }}
         {{- if $armed }}
         - path: /dev/fencing
           readOnly: false
           metadata:
             description: The directory of the softdog device node for node fencing.
+            descriptionRu: {{ $speRu.hostPath.devFencing | quote }}
         {{- end }}
         - path: /var/run/fencing-agent
           readOnly: false
           metadata:
             description: Shared host socket directory used by the fencing agent.
+            descriptionRu: {{ $speRu.hostPath.varRunFencingAgent | quote }}
   {{- end }}
 {{- end }}
 {{- end }}

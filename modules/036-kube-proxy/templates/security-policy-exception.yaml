@@ -1,4 +1,5 @@
 {{- if (.Values.global.enabledModules | has "admission-policy-engine") }}
+{{- $speRu := $.Files.Get "i18n/security-policy-exceptions/kube-proxy.yaml" | fromYaml }}
 ---
 apiVersion: deckhouse.io/v1alpha1
 kind: SecurityPolicyException
@@ -12,25 +13,29 @@ spec:
       allowedValue: true
       metadata:
         description: |
-          kube-proxy must run privileged to write host network sysctls under /proc/sys
-          (conntrack timeouts, route_localnet) and to manage iptables/nftables rules
-          for ClusterIP/NodePort services.
+          kube-proxy must run privileged to write host network `sysctls` under `/proc/sys`
+          (`conntrack` timeouts, `route_localnet`) and to manage `iptables`/`nftables` rules
+          for `ClusterIP`/`NodePort` services.
+        descriptionRu: {{ $speRu.privileged | quote }}
     allowPrivilegeEscalation:
       allowedValue: true
       metadata:
         description: Kubernetes requires this for the privileged kube-proxy container that writes host network sysctls.
+        descriptionRu: {{ $speRu.allowPrivilegeEscalation | quote }}
     runAsNonRoot:
       allowedValue: false
       metadata:
         description: |
-          kube-proxy and iptables-wrapper-init must run as root to manage iptables/nftables
-          rules for ClusterIP/NodePort services on the host network namespace.
+          kube-proxy and iptables-wrapper-init must run as root to manage `iptables`/`nftables`
+          rules for `ClusterIP`/`NodePort` services on the host network namespace.
+        descriptionRu: {{ $speRu.runAsNonRoot | quote }}
     runAsUser:
       allowedValues:
         - 0
       metadata:
         description: |
-          UID 0 is required for iptables operations and host network namespace access.
+          UID `0` is required for `iptables` operations and host network namespace access.
+        descriptionRu: {{ $speRu.runAsUser | quote }}
     capabilities:
       allowedValues:
         add:
@@ -40,8 +45,9 @@ spec:
           - ALL
       metadata:
         description: |
-          NET_ADMIN/NET_RAW are required by iptables-wrapper-init to set up the iptables
-          wrapper used by kube-proxy (mode=iptables).
+          `NET_ADMIN` and `NET_RAW` are required by iptables-wrapper-init to set up the `iptables`
+          wrapper used by kube-proxy (`mode=iptables`).
+        descriptionRu: {{ $speRu.capabilities | quote }}
   network:
     hostNetwork:
       allowedValue: true
@@ -49,27 +55,32 @@ spec:
         description: |
           kube-proxy must join the host network namespace to install and maintain
           service proxy rules for node traffic.
+        descriptionRu: {{ $speRu.hostNetwork | quote }}
     hostPorts:
       - port: 4210
         protocol: TCP
         metadata:
           description: HTTPS metrics endpoint exposed through kube-rbac-proxy.
+          descriptionRu: {{ $speRu.hostPorts.tcp4210 | quote }}
   volumes:
     types:
       allowedValues:
         - hostPath
       metadata:
         description: |
-          hostPath volumes are required to share the host xtables lock and to read
-          kernel modules used by conntrack/iptables.
+          `hostPath` volumes are required to share the host `xtables` lock and to read
+          kernel modules used by `conntrack`/`iptables`.
+        descriptionRu: {{ $speRu.types | quote }}
     hostPath:
       allowedValues:
         - path: /run/xtables.lock
           readOnly: false
           metadata:
-            description: Host xtables lock used to serialize iptables updates.
+            description: Host `xtables` lock used to serialize `iptables` updates.
+            descriptionRu: {{ $speRu.hostPath.runXtablesLock | quote }}
         - path: /lib/modules
           readOnly: true
           metadata:
-            description: Host kernel modules used for iptables/conntrack operations.
+            description: Host kernel modules used for `iptables`/`conntrack` operations.
+            descriptionRu: {{ $speRu.hostPath.libModules | quote }}
 {{- end }}

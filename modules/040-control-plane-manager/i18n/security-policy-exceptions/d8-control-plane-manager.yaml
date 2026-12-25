@@ -1,0 +1,23 @@
+runAsNonRoot: >-
+  Компонент control-plane-manager работает от имени `root`, чтобы управлять файлами control plane в
+  `/etc/kubernetes` и `/var/lib/etcd`, а также каталогами сертификатов и ключей kubelet на узле.
+runAsUser: >-
+  Компонент control-plane-manager использует UID `0` для записи файлов через тома `hostPath`. Он создаёт манифесты
+  статических подов и управляет данными etcd, сертификатами и ключами на узле.
+hostNetwork: >-
+  Компонент control-plane-manager обращается к API-серверу через локальный прокси kubernetes-api-proxy по
+  адресу `127.0.0.1`. Прокси сохраняет доступ к API-серверу во время настройки сети кластера.
+hostPorts:
+  tcp4296: >-
+    Компонент control-plane-manager публикует метрики по HTTPS. При включённом `hostNetwork` порт контейнера
+    (`containerPort`) доступен на узле.
+types: >-
+  Компонент control-plane-manager управляет файлами control plane на узле через тома `hostPath`. Локальное
+  хранилище пода не предоставляет доступа к этим файлам.
+hostPath:
+  etcKubernetes: >-
+    В этом каталоге узла находятся манифесты слоя управления, файлы kubeconfig и связанные с ними данные.
+  rootKube: >-
+    В этом каталоге на узле управления хранятся символические ссылки на файл kubeconfig администратора узла.
+  varLibEtcd: >-
+    Компонент control-plane-manager обращается к данным etcd в этом каталоге.

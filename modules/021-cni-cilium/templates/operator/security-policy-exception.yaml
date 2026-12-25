@@ -1,4 +1,5 @@
 {{- if (.Values.global.enabledModules | has "admission-policy-engine") }}
+{{- $speRu := $.Files.Get "i18n/security-policy-exceptions/operator.yaml" | fromYaml }}
 ---
 apiVersion: deckhouse.io/v1alpha1
 kind: SecurityPolicyException
@@ -14,9 +15,11 @@ spec:
         description: |
           Cilium operator runs on the host network to reach the local Kubernetes API
           proxy on control-plane nodes.
+        descriptionRu: {{ $speRu.hostNetwork | quote }}
     hostPorts:
       - port: 4242
         protocol: TCP
         metadata:
           description: HTTPS metrics endpoint exposed through kube-rbac-proxy.
+          descriptionRu: {{ $speRu.hostPorts.tcp4242 | quote }}
 {{- end }}

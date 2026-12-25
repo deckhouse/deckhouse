@@ -1,4 +1,5 @@
 {{- if or (.Values.global.discovery.apiVersions | has "deckhouse.io/v1alpha1/SecurityPolicyException") (.Capabilities.APIVersions.Has "deckhouse.io/v1alpha1/SecurityPolicyException") }}
+{{- $speRu := $.Files.Get "i18n/security-policy-exceptions/etcd.yaml" | fromYaml }}
 ---
 apiVersion: deckhouse.io/v1alpha1
 kind: SecurityPolicyException
@@ -12,14 +13,16 @@ spec:
       allowedValue: false
       metadata:
         description: |
-          etcd must run as root to manage its data directory under /var/lib/etcd and
-          read PKI material under /etc/kubernetes/pki/etcd on the master node.
+          etcd must run as root to manage its data directory under `/var/lib/etcd` and
+          read PKI material under `/etc/kubernetes/pki/etcd` on the master node.
+        descriptionRu: {{ $speRu.runAsNonRoot | quote }}
     runAsUser:
       allowedValues:
         - 0
       metadata:
         description: |
-          UID 0 is required for hostPath access to etcd data and certificates.
+          UID `0` is required for `hostPath` access to etcd data and certificates.
+        descriptionRu: {{ $speRu.runAsUser | quote }}
   network:
     hostNetwork:
       allowedValue: true
@@ -27,11 +30,13 @@ spec:
         description: |
           etcd is a static control-plane pod that advertises and listens on the node
           IP for client and peer traffic.
+        descriptionRu: {{ $speRu.hostNetwork | quote }}
     hostPorts:
       - port: 2381
         protocol: TCP
         metadata:
-          description: etcd metrics and health probe port (containerPort with hostNetwork).
+          description: etcd metrics and health probe port (`containerPort` with `hostNetwork`).
+          descriptionRu: {{ $speRu.hostPorts.tcp2381 | quote }}
   volumes:
     types:
       allowedValues:
@@ -39,14 +44,17 @@ spec:
       metadata:
         description: |
           etcd stores its database and certificates on the node filesystem.
+        descriptionRu: {{ $speRu.types | quote }}
     hostPath:
       allowedValues:
         - path: /var/lib/etcd
           readOnly: false
           metadata:
             description: etcd data directory on the master node.
+            descriptionRu: {{ $speRu.hostPath.varLibEtcd | quote }}
         - path: /etc/kubernetes/pki/etcd
           readOnly: true
           metadata:
             description: etcd TLS certificates managed by control-plane-manager.
+            descriptionRu: {{ $speRu.hostPath.etcKubernetesPkiEtcd | quote }}
 {{- end }}

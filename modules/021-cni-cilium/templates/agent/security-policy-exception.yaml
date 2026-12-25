@@ -1,4 +1,5 @@
 {{- if (.Values.global.enabledModules | has "admission-policy-engine") }}
+{{- $speRu := $.Files.Get "i18n/security-policy-exceptions/agent.yaml" | fromYaml }}
 ---
 apiVersion: deckhouse.io/v1alpha1
 kind: SecurityPolicyException
@@ -12,42 +13,49 @@ spec:
       allowedValue: true
       metadata:
         description: |
-          The mount-bpf-fs init container must run privileged to mount the BPF filesystem
-          at /sys/fs/bpf on the host, which is required for Cilium eBPF datapath operation.
+          The mount-bpf-fs init container mounts the BPF filesystem at `/sys/fs/bpf` on the host.
+          The ipv4-options-guard container enters pod network namespaces and updates their `sysctl` settings.
+          Both containers run in privileged mode to perform these operations.
+        descriptionRu: {{ $speRu.privileged | quote }}
     allowPrivilegeEscalation:
       allowedValue: true
       metadata:
         description: |
-          Privilege escalation is required together with privileged mode for mount-bpf-fs
-          to perform the host BPF filesystem mount.
+          The mount-bpf-fs and ipv4-options-guard containers enable privilege escalation as part
+          of privileged mode. They mount the BPF filesystem and update pod network settings, respectively.
+        descriptionRu: {{ $speRu.allowPrivilegeEscalation | quote }}
     runAsNonRoot:
       allowedValue: false
       metadata:
         description: |
           Cilium agent and its init containers must run as root to manage host networking,
           BPF maps, cgroup mounts and CNI binaries.
+        descriptionRu: {{ $speRu.runAsNonRoot | quote }}
     runAsUser:
       allowedValues:
         - 0
       metadata:
         description: |
-          UID 0 is required for datapath setup, nsenter into the host namespaces and
+          UID `0` is required for datapath setup, `nsenter` into the host namespaces and
           privileged host filesystem operations.
+        descriptionRu: {{ $speRu.runAsUser | quote }}
     appArmorProfile:
       allowedValues:
         - unconfined
       metadata:
         description: |
-          Several Cilium init and agent containers need the unconfined AppArmor profile
-          to perform host mounts, sysctl overwrites and CNI binary installation.
+          Several Cilium init and agent containers need the `unconfined` AppArmor profile
+          to perform host mounts, `sysctl` overwrites and CNI binary installation.
+        descriptionRu: {{ $speRu.appArmorProfile | quote }}
     seLinuxOptions:
       allowedValues:
         - level: s0
           type: spc_t
       metadata:
         description: |
-          SELinux type spc_t is required for containers that interact with host namespaces
+          SELinux type `spc_t` is required for containers that interact with host namespaces
           and privileged host resources.
+        descriptionRu: {{ $speRu.seLinuxOptions | quote }}
     capabilities:
       allowedValues:
         add:
@@ -71,8 +79,9 @@ spec:
           - ALL
       metadata:
         description: |
-          Elevated capabilities are required for eBPF datapath, routing/iptables management,
-          cgroup mounts via nsenter, and WireGuard/kernel module checks.
+          Elevated capabilities are required for eBPF datapath, routing/`iptables` management,
+          `cgroup` mounts via `nsenter`, and WireGuard/kernel module checks.
+        descriptionRu: {{ $speRu.capabilities | quote }}
   network:
     hostNetwork:
       allowedValue: true
@@ -80,71 +89,87 @@ spec:
         description: |
           Cilium agent must run on the host network to program node networking and expose
           health/metrics endpoints on the node.
+        descriptionRu: {{ $speRu.hostNetwork | quote }}
     hostPorts:
       - port: 4241
         protocol: TCP
         metadata:
           description: HTTPS metrics endpoint exposed through kube-rbac-proxy.
+          descriptionRu: {{ $speRu.hostPorts.tcp4241 | quote }}
   volumes:
     types:
       allowedValues:
         - hostPath
       metadata:
         description: |
-          hostPath volumes are required to access BPF maps, CNI paths, host procfs and
+          `hostPath` volumes are required to access BPF maps, CNI paths, host procfs and
           kernel modules on the node.
+        descriptionRu: {{ $speRu.types | quote }}
     hostPath:
       allowedValues:
         - path: /proc/sys/net
           readOnly: false
           metadata:
-            description: Host network sysctl tree used by the Cilium agent.
+            description: Host network `sysctl` tree used by the Cilium agent.
+            descriptionRu: {{ $speRu.hostPath.procSysNet | quote }}
         - path: /proc/sys/kernel
           readOnly: false
           metadata:
-            description: Host kernel sysctl tree used by the Cilium agent.
+            description: Host kernel `sysctl` tree used by the Cilium agent.
+            descriptionRu: {{ $speRu.hostPath.procSysKernel | quote }}
         - path: /var/run/cilium
           readOnly: false
           metadata:
             description: Cilium runtime state directory on the host.
+            descriptionRu: {{ $speRu.hostPath.varRunCilium | quote }}
         - path: /var/log/cilium/hubble
           readOnly: false
           metadata:
             description: Hubble log directory on the host.
+            descriptionRu: {{ $speRu.hostPath.varLogCiliumHubble | quote }}
         - path: /var/run/netns
           readOnly: false
           metadata:
             description: Host network namespaces used by Cilium socket-LB and health endpoints.
+            descriptionRu: {{ $speRu.hostPath.varRunNetns | quote }}
         - path: /sys/fs/bpf
           readOnly: false
           metadata:
             description: BPF filesystem used for eBPF maps and programs.
+            descriptionRu: {{ $speRu.hostPath.sysFsBpf | quote }}
         - path: /proc
           readOnly: false
           metadata:
-            description: Host procfs used by nsenter for cgroup and sysctl operations.
+            description: Host procfs used by `nsenter` for `cgroup` and `sysctl` operations.
+            descriptionRu: {{ $speRu.hostPath.proc | quote }}
         - path: /run/cilium/cgroupv2
           readOnly: false
           metadata:
-            description: Cilium cgroup v2 mount point on the host.
+            description: Cilium `cgroup` v2 mount point on the host.
+            descriptionRu: {{ $speRu.hostPath.runCiliumCgroupv2 | quote }}
         - path: /opt/cni/bin
           readOnly: false
           metadata:
             description: Host CNI binary directory where Cilium installs its plugin.
+            descriptionRu: {{ $speRu.hostPath.optCniBin | quote }}
         - path: /etc/cni/net.d
           readOnly: false
           metadata:
             description: Host CNI configuration directory.
+            descriptionRu: {{ $speRu.hostPath.etcCniNetD | quote }}
         - path: /lib/modules
           readOnly: true
           metadata:
-            description: Host kernel modules used for iptables and related operations.
+            description: Host kernel modules used for `iptables` and related operations.
+            descriptionRu: {{ $speRu.hostPath.libModules | quote }}
         - path: /run/xtables.lock
           readOnly: false
           metadata:
-            description: Host xtables lock used to serialize iptables updates.
+            description: Host `xtables` lock used to serialize `iptables` updates.
+            descriptionRu: {{ $speRu.hostPath.runXtablesLock | quote }}
         - path: /run/ipv4-options-guard
           readOnly: false
           metadata:
-            description: ipv4-options-guard keeps the host net.mptcp.enabled value from before it disabled MPTCP, to restore it.
+            description: ipv4-options-guard keeps the host `net.mptcp.enabled` value from before it disabled MPTCP, to restore it.
+            descriptionRu: {{ $speRu.hostPath.runIpv4OptionsGuard | quote }}
 {{- end }}

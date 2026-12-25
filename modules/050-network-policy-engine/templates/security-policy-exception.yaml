@@ -1,4 +1,5 @@
 {{- if (.Values.global.enabledModules | has "admission-policy-engine") }}
+{{- $speRu := $.Files.Get "i18n/security-policy-exceptions/kube-router.yaml" | fromYaml }}
 ---
 apiVersion: deckhouse.io/v1alpha1
 kind: SecurityPolicyException
@@ -13,23 +14,27 @@ spec:
       metadata:
         description: |
           kube-router must run privileged to enforce NetworkPolicy firewall rules
-          via iptables on the host network namespace.
+          via `iptables` on the host network namespace.
+        descriptionRu: {{ $speRu.privileged | quote }}
     allowPrivilegeEscalation:
       allowedValue: true
       metadata:
         description: Kubernetes requires this for the privileged kube-router container that programs the host firewall.
+        descriptionRu: {{ $speRu.allowPrivilegeEscalation | quote }}
     runAsNonRoot:
       allowedValue: false
       metadata:
         description: |
           kube-router and iptables-wrapper-init must run as root to enforce NetworkPolicy
           firewall rules on the host network namespace.
+        descriptionRu: {{ $speRu.runAsNonRoot | quote }}
     runAsUser:
       allowedValues:
         - 0
       metadata:
         description: |
-          UID 0 is required for iptables operations and host network namespace access.
+          UID `0` is required for iptables operations and host network namespace access.
+        descriptionRu: {{ $speRu.runAsUser | quote }}
     capabilities:
       allowedValues:
         add:
@@ -39,8 +44,9 @@ spec:
           - ALL
       metadata:
         description: |
-          NET_ADMIN/NET_RAW are required by iptables-wrapper-init to set up
-          the iptables binaries used by kube-router.
+          `NET_ADMIN` and `NET_RAW` are required by iptables-wrapper-init to set up
+          the `iptables` binaries used by kube-router.
+        descriptionRu: {{ $speRu.capabilities | quote }}
   network:
     hostNetwork:
       allowedValue: true
@@ -48,31 +54,37 @@ spec:
         description: |
           kube-router must join the host network namespace to apply NetworkPolicy
           firewall rules to node traffic.
+        descriptionRu: {{ $speRu.hostNetwork | quote }}
     hostPorts:
       - port: 4213
         protocol: TCP
         metadata:
           description: HTTP metrics endpoint exposed by kube-router.
+          descriptionRu: {{ $speRu.hostPorts.tcp4213 | quote }}
       - port: 10444
         protocol: TCP
         metadata:
           description: Health check endpoint used by the kube-router liveness probe.
+          descriptionRu: {{ $speRu.hostPorts.tcp10444 | quote }}
   volumes:
     types:
       allowedValues:
         - hostPath
       metadata:
         description: |
-          hostPath volumes are required to share the host xtables lock and to read
-          kernel modules used by iptables/conntrack.
+          `hostPath` volumes are required to share the host `xtables` lock and to read
+          kernel modules used by `iptables`/`conntrack`.
+        descriptionRu: {{ $speRu.types | quote }}
     hostPath:
       allowedValues:
         - path: /run/xtables.lock
           readOnly: false
           metadata:
-            description: Host xtables lock used to serialize iptables updates.
+            description: Host `xtables` lock used to serialize iptables updates.
+            descriptionRu: {{ $speRu.hostPath.runXtablesLock | quote }}
         - path: /lib/modules
           readOnly: true
           metadata:
-            description: Host kernel modules used for iptables/conntrack operations.
+            description: Host kernel modules used for `iptables`/`conntrack` operations.
+            descriptionRu: {{ $speRu.hostPath.libModules | quote }}
 {{- end }}

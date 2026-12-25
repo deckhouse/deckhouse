@@ -1,4 +1,5 @@
 {{- if (.Values.global.enabledModules | has "admission-policy-engine") }}
+{{- $speRu := $.Files.Get "i18n/security-policy-exceptions/safe-agent-updater.yaml" | fromYaml }}
 ---
 apiVersion: deckhouse.io/v1alpha1
 kind: SecurityPolicyException
@@ -18,15 +19,17 @@ spec:
           - ALL
       metadata:
         description: |
-          check-wg-kernel-compat needs NET_ADMIN/NET_RAW/SYS_MODULE to probe WireGuard
+          check-wg-kernel-compat needs `NET_ADMIN`, `NET_RAW`, and `SYS_MODULE` to probe WireGuard
           kernel compatibility on the node.
+        descriptionRu: {{ $speRu.capabilities | quote }}
     seLinuxOptions:
       allowedValues:
         - level: s0
           type: spc_t
       metadata:
         description: |
-          SELinux type spc_t is required for host CNI path access during kernel checks.
+          SELinux type `spc_t` is required for host CNI path access during kernel checks.
+        descriptionRu: {{ $speRu.seLinuxOptions | quote }}
   network:
     hostNetwork:
       allowedValue: true
@@ -34,17 +37,20 @@ spec:
         description: |
           safe-agent-updater runs on the host network to talk to the local Kubernetes
           API proxy while coordinating Cilium agent updates.
+        descriptionRu: {{ $speRu.hostNetwork | quote }}
   volumes:
     types:
       allowedValues:
         - hostPath
       metadata:
         description: |
-          hostPath is required to access the host CNI binary directory.
+          `hostPath` is required to access the host CNI binary directory.
+        descriptionRu: {{ $speRu.types | quote }}
     hostPath:
       allowedValues:
         - path: /opt/cni/bin
           readOnly: false
           metadata:
             description: Host CNI binary directory used during agent image pre-pull and update checks.
+            descriptionRu: {{ $speRu.hostPath.optCniBin | quote }}
 {{- end }}

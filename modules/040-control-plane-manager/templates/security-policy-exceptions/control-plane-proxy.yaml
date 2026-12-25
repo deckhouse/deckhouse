@@ -1,4 +1,5 @@
 {{- if or (.Values.global.discovery.apiVersions | has "deckhouse.io/v1alpha1/SecurityPolicyException") (.Capabilities.APIVersions.Has "deckhouse.io/v1alpha1/SecurityPolicyException") }}
+{{- $speRu := $.Files.Get "i18n/security-policy-exceptions/control-plane-proxy.yaml" | fromYaml }}
 ---
 apiVersion: deckhouse.io/v1alpha1
 kind: SecurityPolicyException
@@ -15,9 +16,11 @@ spec:
           control-plane-proxy publishes loopback endpoints of the same node: control-plane
           metrics (controller-manager, scheduler, etcd), the kube-scheduler simulate endpoint
           and decision log.
+        descriptionRu: {{ $speRu.hostNetwork | quote }}
     hostPorts:
       - port: 4209
         protocol: TCP
         metadata:
           description: HTTPS endpoint of kube-rbac-proxy (metrics, the scheduler simulate endpoint and decision log).
+          descriptionRu: {{ $speRu.hostPorts.tcp4209 | quote }}
 {{- end }}

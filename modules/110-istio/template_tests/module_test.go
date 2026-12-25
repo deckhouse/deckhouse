@@ -154,6 +154,8 @@ func symlinkEEIntoCE(eeDir, ceDir string) ([]string, error) {
 }
 
 const (
+	istioEEI18nDir            = "/deckhouse/ee/modules/110-istio/i18n"
+	istioCEI18nDir            = "/deckhouse/modules/110-istio/i18n"
 	istioEETemplatesPath      = "/deckhouse/ee/modules/110-istio/templates"
 	istioCETemplatesPath      = "/deckhouse/modules/110-istio/templates"
 	istioEEPrometheusRulesDir = "/deckhouse/ee/modules/110-istio/monitoring/prometheus-rules"
@@ -171,6 +173,10 @@ var _ = Describe("Module :: istio :: helm template :: main", func() {
 		createdRules, err := symlinkEEIntoCE(istioEEPrometheusRulesDir, istioCEPrometheusRulesDir)
 		Expect(err).ShouldNot(HaveOccurred())
 		istioEECESymlinks = append(istioEECESymlinks, createdRules...)
+
+		createdI18n, err := symlinkEEIntoCE(istioEEI18nDir, istioCEI18nDir)
+		Expect(err).ShouldNot(HaveOccurred())
+		istioEECESymlinks = append(istioEECESymlinks, createdI18n...)
 	})
 
 	AfterSuite(func() {

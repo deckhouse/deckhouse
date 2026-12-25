@@ -1,0 +1,40 @@
+privileged: >-
+  Сайдкар ipv4-options-guard входит в сетевой неймспейс каждого пода и изменяет параметр
+  `net.mptcp.enabled`. Для записи в `/proc/sys` сайдкару требуется привилегированный режим.
+allowPrivilegeEscalation: >-
+  Компонент simple-bridge использует `NET_ADMIN` и `NET_RAW` для настройки `iptables` и маршрутизации на узле. Для
+  этого параметр `allowPrivilegeEscalation` имеет значение `true`.
+runAsNonRoot: >-
+  Компоненты simple-bridge и iptables-wrapper-init работают от имени `root`, чтобы настраивать сеть узла,
+  конфигурацию CNI и правила `iptables` и `nftables`.
+runAsUser: >-
+  Для доступа к сетевому неймспейсу узла и работы с `iptables` требуется UID `0`.
+capabilities: >-
+  `NET_ADMIN` и `NET_RAW` позволяют настроить сетевой мост, маршрутизацию, маскировку IP-адресов и обёртку
+  `iptables` на узле.
+seccompProfile: >-
+  Компоненты simple-bridge и iptables-wrapper-init используют профиль seccomp `RuntimeDefault`.
+hostNetwork: >-
+  Компонент simple-bridge использует сетевой неймспейс узла для настройки маршрутов подов и передачи
+  трафика через сетевой мост узла.
+hostPorts:
+  tcp4261: >-
+    Компонент kube-rbac-proxy предоставляет доступ к метрикам ipv4-options-guard по HTTPS.
+types: >-
+  Тома `hostPath` предоставляют доступ к конфигурации и данным о состоянии CNI, сетевым параметрам sysfs и файлу
+  блокировки `xtables` на узле.
+hostPath:
+  run: >-
+    В этом каталоге на узле simple-bridge хранит данные о состоянии CNI.
+  etcCniNetD: >-
+    В этом каталоге узла simple-bridge сохраняет конфигурацию CNI.
+  runXtablesLock: >-
+    Процессы `iptables` используют общий файл блокировки `xtables` на узле, чтобы обновлять правила
+    последовательно.
+  sysClassNet: >-
+    Компонент проверяет сетевые интерфейсы узла с помощью файловой системы sysfs.
+  runNetns: >-
+    Компонент ipv4-options-guard устанавливает фильтр для защиты от CVE-2026-98432 в сетевых неймспейсах подов.
+  runIpv4OptionsGuard: >-
+    Перед отключением MPTCP компонент ipv4-options-guard сохраняет исходное значение параметра
+    `net.mptcp.enabled` на узле, чтобы затем восстановить его.

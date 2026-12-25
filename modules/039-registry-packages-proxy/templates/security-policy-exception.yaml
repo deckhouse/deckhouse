@@ -1,4 +1,5 @@
 {{- if or (.Values.global.discovery.apiVersions | has "deckhouse.io/v1alpha1/SecurityPolicyException") (.Capabilities.APIVersions.Has "deckhouse.io/v1alpha1/SecurityPolicyException") }}
+{{- $speRu := $.Files.Get "i18n/security-policy-exceptions/registry-packages-proxy.yaml" | fromYaml }}
 ---
 apiVersion: deckhouse.io/v1alpha1
 kind: SecurityPolicyException
@@ -12,16 +13,19 @@ spec:
       allowedValue: true
       metadata:
         description: |
-          Allow registry-packages-proxy to run on the host network
+          Allow registry-packages-proxy to run on the host network.
+        descriptionRu: {{ $speRu.hostNetwork | quote }}
     hostPorts:
       - port: 4219
         protocol: TCP
         metadata:
-          description: HTTPS endpoint of registry-packages-proxy exposed through kube-rbac-proxy
+          description: HTTPS endpoint of registry-packages-proxy exposed through kube-rbac-proxy.
+          descriptionRu: {{ $speRu.hostPorts.tcp4219 | quote }}
       - port: 4282
         protocol: TCP
         metadata:
-          description: HTTP endpoint of the package registry proxy server is required to download the rpp-get client during node bootstrap
+          description: HTTP endpoint of the package registry proxy server is required to download the rpp-get client during node bootstrap.
+          descriptionRu: {{ $speRu.hostPorts.tcp4282 | quote }}
   volumes:
     types:
       allowedValues:
@@ -30,6 +34,7 @@ spec:
         description: |
           The agent's CA is written on the node, outside of any pod, so it cannot be replaced
           with pod-local storage.
+        descriptionRu: {{ $speRu.types | quote }}
     hostPath:
       {{- /*
         `readOnly: true` matches the mount: the exception applies only when its value equals
@@ -42,4 +47,5 @@ spec:
             description: |
               CA of the node-local registry agent, which this proxy fetches packages through
               and has to verify.
+            descriptionRu: {{ $speRu.hostPath.etcKubernetesRegistryAgentPki | quote }}
 {{- end }}

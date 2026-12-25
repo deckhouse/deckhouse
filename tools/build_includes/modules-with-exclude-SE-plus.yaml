@@ -834,6 +834,11 @@
   stageDependencies:
     setup:
         - '**/*'
+- add: /ee/be/modules/140-user-authz/i18n/security-policy-exceptions/user-authz-webhook.yaml
+  to: /deckhouse/modules/140-user-authz/i18n/security-policy-exceptions/user-authz-webhook.yaml
+  stageDependencies:
+    install:
+        - '**/*'
 - add: /ee/be/modules/350-node-local-dns
   to: /deckhouse/modules/350-node-local-dns
   excludePaths:
@@ -1056,6 +1061,11 @@
         - '**/*'
 - add: /ee/se-plus/modules/021-cni-cilium/monitoring/prometheus-rules/egressgatewaypolicies.yaml
   to: /deckhouse/modules/021-cni-cilium/monitoring/prometheus-rules/egressgatewaypolicies.yaml
+  stageDependencies:
+    install:
+        - '**/*'
+- add: /ee/se-plus/modules/021-cni-cilium/i18n/security-policy-exceptions/egress-gateway-agent.yaml
+  to: /deckhouse/modules/021-cni-cilium/i18n/security-policy-exceptions/egress-gateway-agent.yaml
   stageDependencies:
     install:
         - '**/*'

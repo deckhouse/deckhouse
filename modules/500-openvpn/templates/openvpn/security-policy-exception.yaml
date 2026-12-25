@@ -1,4 +1,5 @@
 {{- if or (.Values.global.discovery.apiVersions | has "deckhouse.io/v1alpha1/SecurityPolicyException") (.Capabilities.APIVersions.Has "deckhouse.io/v1alpha1/SecurityPolicyException") }}
+{{- $speRu := $.Files.Get "i18n/security-policy-exceptions/openvpn.yaml" | fromYaml }}
 ---
 apiVersion: deckhouse.io/v1alpha1
 kind: SecurityPolicyException
@@ -12,14 +13,16 @@ spec:
       allowedValue: false
       metadata:
         description: |
-          OpenVPN server, admin UI and iptables init containers must run as root to
+          OpenVPN server, admin UI and `iptables` init containers must run as root to
           create TUN devices, manage routing/NAT and operate EasyRSA materials.
+        descriptionRu: {{ $speRu.runAsNonRoot | quote }}
     runAsUser:
       allowedValues:
         - 0
       metadata:
         description: |
-          UID 0 is required for TUN device creation, iptables and certificate management.
+          UID `0` is required for TUN device creation, `iptables` and certificate management.
+        descriptionRu: {{ $speRu.runAsUser | quote }}
     capabilities:
       allowedValues:
         add:
@@ -32,41 +35,47 @@ spec:
           - ALL
       metadata:
         description: |
-          NET_ADMIN/NET_RAW are required for TUN routing and iptables NAT;
-          MKNOD/SETUID/SETGID are required to create the TUN device and drop privileges after setup.
-          NET_RAW is also used by optional pmacct traffic accounting containers.
+          `NET_ADMIN` and `NET_RAW` are required for TUN routing and `iptables` NAT;
+          `MKNOD`, `SETUID`, and `SETGID` are required to create the TUN device and drop privileges after setup.
+          `NET_RAW` is also used by optional pmacct traffic accounting containers.
+        descriptionRu: {{ $speRu.capabilities | quote }}
   volumes:
     types:
       allowedValues:
         - hostPath
       metadata:
         description: |
-          hostPath is required to share the host xtables lock with other iptables users on the node.
+          `hostPath` is required to share the host `xtables` lock with other `iptables` users on the node.
+        descriptionRu: {{ $speRu.types | quote }}
     hostPath:
       allowedValues:
         - path: /run/xtables.lock
           readOnly: false
           metadata:
-            description: Host xtables lock used to serialize iptables updates.
+            description: Host `xtables` lock used to serialize `iptables` updates.
+            descriptionRu: {{ $speRu.hostPath.runXtablesLock | quote }}
   {{- if and (hasKey .Values.openvpn "inlet") (eq .Values.openvpn.inlet "HostPort") }}
   network:
     hostNetwork:
       allowedValue: false
       metadata:
         description: |
-          Allow OpenVPN to expose a node-local hostPort without joining the host network namespace.
+          Allow OpenVPN to expose a node-local `hostPort` without joining the host network namespace.
+        descriptionRu: {{ $speRu.hostNetwork | quote }}
     hostPorts:
     {{- if .Values.openvpn.tcpEnabled }}
       - port: {{ .Values.openvpn.hostPort | default 5416 }}
         protocol: TCP
         metadata:
-          description: OpenVPN TCP listener published via HostPort inlet.
+          description: OpenVPN TCP listener published via `HostPort` inlet.
+          descriptionRu: {{ $speRu.hostPorts.openvpnTcp | quote }}
     {{- end }}
     {{- if .Values.openvpn.udpEnabled }}
       - port: {{ .Values.openvpn.hostPort | default 5416 }}
         protocol: UDP
         metadata:
-          description: OpenVPN UDP listener published via HostPort inlet.
+          description: OpenVPN UDP listener published via `HostPort` inlet.
+          descriptionRu: {{ $speRu.hostPorts.openvpnUdp | quote }}
     {{- end }}
   {{- end }}
 {{- end }}

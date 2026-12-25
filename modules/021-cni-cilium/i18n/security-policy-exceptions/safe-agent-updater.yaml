@@ -1,0 +1,14 @@
+capabilities: >-
+  Компонент check-wg-kernel-compat использует `NET_ADMIN`, `NET_RAW` и `SYS_MODULE`, чтобы проверить, поддерживает
+  ли ядро узла WireGuard.
+seLinuxOptions: >-
+  Тип SELinux `spc_t` позволяет обращаться к каталогам CNI на узле при проверке ядра.
+hostNetwork: >-
+  Компонент safe-agent-updater использует сеть узла для доступа к локальному прокси API Kubernetes при
+  координации обновлений агентов Cilium.
+types: >-
+  Том `hostPath` предоставляет доступ к каталогу с исполняемыми файлами CNI на узле.
+hostPath:
+  optCniBin: >-
+    Компонент safe-agent-updater обращается к каталогу с исполняемыми файлами CNI на узле при
+    предварительной загрузке образа агента и проверке обновлений.

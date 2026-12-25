@@ -1,4 +1,5 @@
 {{- if or (.Values.global.discovery.apiVersions | has "deckhouse.io/v1alpha1/SecurityPolicyException") (.Capabilities.APIVersions.Has "deckhouse.io/v1alpha1/SecurityPolicyException") }}
+{{- $speRu := $.Files.Get "i18n/security-policy-exceptions/kube-scheduler.yaml" | fromYaml }}
 ---
 apiVersion: deckhouse.io/v1alpha1
 kind: SecurityPolicyException
@@ -12,14 +13,16 @@ spec:
       allowedValue: false
       metadata:
         description: |
-          kube-scheduler must run as root to read its kubeconfig and Deckhouse extra
+          kube-scheduler must run as root to read its kubeconfig and Deckhouse Platform extra
           files from the master node filesystem.
+        descriptionRu: {{ $speRu.runAsNonRoot | quote }}
     runAsUser:
       allowedValues:
         - 0
       metadata:
         description: |
-          UID 0 is required for hostPath access to scheduler configuration.
+          UID `0` is required for `hostPath` access to scheduler configuration.
+        descriptionRu: {{ $speRu.runAsUser | quote }}
   network:
     hostNetwork:
       allowedValue: true
@@ -27,21 +30,25 @@ spec:
         description: |
           kube-scheduler is a static control-plane pod that serves secure health and
           metrics endpoints on the node loopback/network.
+        descriptionRu: {{ $speRu.hostNetwork | quote }}
   volumes:
     types:
       allowedValues:
         - hostPath
       metadata:
         description: |
-          kube-scheduler mounts host kubeconfig and Deckhouse extra files.
+          kube-scheduler mounts host kubeconfig and Deckhouse Platform extra files.
+        descriptionRu: {{ $speRu.types | quote }}
     hostPath:
       allowedValues:
         - path: /etc/kubernetes/deckhouse/extra-files
           readOnly: true
           metadata:
-            description: Deckhouse-managed scheduler configuration snippets.
+            description: Deckhouse Platform-managed scheduler configuration snippets.
+            descriptionRu: {{ $speRu.hostPath.etcKubernetesDeckhouseExtraFiles | quote }}
         - path: /etc/kubernetes/scheduler.conf
           readOnly: true
           metadata:
             description: scheduler kubeconfig on the master node.
+            descriptionRu: {{ $speRu.hostPath.etcKubernetesSchedulerConf | quote }}
 {{- end }}

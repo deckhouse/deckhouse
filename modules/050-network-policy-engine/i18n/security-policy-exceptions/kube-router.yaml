@@ -1,0 +1,30 @@
+privileged: >-
+  Компонент kube-router работает в привилегированном режиме, чтобы применять правила файрвола из
+  NetworkPolicy с помощью `iptables` в сетевом неймспейсе узла.
+allowPrivilegeEscalation: >-
+  Контейнер kube-router настраивает файрвол узла в привилегированном режиме. В этом режиме Kubernetes
+  требует разрешить повышение привилегий.
+runAsNonRoot: >-
+  Компоненты kube-router и iptables-wrapper-init работают от имени `root`, чтобы применять правила файрвола из NetworkPolicy в сетевом неймспейсе узла.
+runAsUser: >-
+  Для работы с `iptables` и доступа к сетевому неймспейсу узла требуется UID `0`.
+capabilities: >-
+  Контейнер iptables-wrapper-init использует `NET_ADMIN` и `NET_RAW` для настройки исполняемых файлов `iptables`, с
+  которыми работает kube-router.
+hostNetwork: >-
+  Компонент kube-router использует сетевой неймспейс узла, чтобы применять правила NetworkPolicy к
+  трафику узла.
+hostPorts:
+  tcp4213: >-
+    Компонент kube-router публикует метрики по HTTP на этом порту.
+  tcp10444: >-
+    Через этот порт kubelet проверяет работоспособность kube-router.
+types: >-
+  Тома `hostPath` предоставляют доступ к общему файлу блокировки `xtables` и модулям ядра узла, которые используют
+  `iptables` и `conntrack`.
+hostPath:
+  runXtablesLock: >-
+    Процессы `iptables` используют общий файл блокировки `xtables` на узле, чтобы обновлять правила
+    последовательно.
+  libModules: >-
+    Для работы `iptables` и `conntrack` требуется доступ к модулям ядра узла.

@@ -1,4 +1,5 @@
 {{- if or (.Values.global.discovery.apiVersions | has "deckhouse.io/v1alpha1/SecurityPolicyException") (.Capabilities.APIVersions.Has "deckhouse.io/v1alpha1/SecurityPolicyException") }}
+{{- $speRu := $.Files.Get "i18n/security-policy-exceptions/kube-controller-manager.yaml" | fromYaml }}
 ---
 apiVersion: deckhouse.io/v1alpha1
 kind: SecurityPolicyException
@@ -14,13 +15,15 @@ spec:
         description: |
           kube-controller-manager must run as root to read its kubeconfig, PKI and
           CA trust stores from the master node filesystem.
+        descriptionRu: {{ $speRu.runAsNonRoot | quote }}
     runAsUser:
       allowedValues:
         - 0
       metadata:
         description: |
-          UID 0 is required for hostPath access to controller-manager configuration
+          UID `0` is required for `hostPath` access to controller-manager configuration
           and certificates.
+        descriptionRu: {{ $speRu.runAsUser | quote }}
   network:
     hostNetwork:
       allowedValue: true
@@ -28,6 +31,7 @@ spec:
         description: |
           kube-controller-manager is a static control-plane pod that serves secure
           health and metrics endpoints on the node loopback/network.
+        descriptionRu: {{ $speRu.hostNetwork | quote }}
   volumes:
     types:
       allowedValues:
@@ -36,30 +40,37 @@ spec:
         description: |
           kube-controller-manager mounts host kubeconfig, PKI, CA bundles and the
           flexvolume plugin directory.
+        descriptionRu: {{ $speRu.types | quote }}
     hostPath:
       allowedValues:
         - path: /etc/kubernetes/controller-manager.conf
           readOnly: true
           metadata:
             description: controller-manager kubeconfig on the master node.
+            descriptionRu: {{ $speRu.hostPath.etcKubernetesControllerManagerConf | quote }}
         - path: /etc/kubernetes/deckhouse/extra-files
           readOnly: true
           metadata:
-            description: Deckhouse-managed controller-manager configuration snippets.
+            description: Deckhouse Platform-managed controller-manager configuration snippets.
+            descriptionRu: {{ $speRu.hostPath.etcKubernetesDeckhouseExtraFiles | quote }}
         - path: /etc/kubernetes/pki
           readOnly: true
           metadata:
             description: Kubernetes control-plane PKI directory.
+            descriptionRu: {{ $speRu.hostPath.etcKubernetesPki | quote }}
         - path: /etc/ssl/certs
           readOnly: true
           metadata:
             description: Host SSL certificate bundle.
+            descriptionRu: {{ $speRu.hostPath.etcSslCerts | quote }}
         - path: /usr/libexec/kubernetes/kubelet-plugins/volume/exec
           readOnly: false
           metadata:
             description: FlexVolume plugin directory used by volume controllers.
+            descriptionRu: {{ $speRu.hostPath.usrLibexecKubernetesKubeletPluginsVolumeExec | quote }}
         - path: /usr/share/ca-certificates
           readOnly: true
           metadata:
             description: Distribution CA certificates.
+            descriptionRu: {{ $speRu.hostPath.usrShareCaCertificates | quote }}
 {{- end }}

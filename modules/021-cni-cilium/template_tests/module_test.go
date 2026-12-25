@@ -189,6 +189,15 @@ var (
 var _ = Describe("Module :: cniCilium :: helm template ::", func() {
 
 	BeforeSuite(func() {
+		for _, edition := range []string{"ee", "ee/se-plus"} {
+			translations := filepath.Join(repoRoot, edition, "modules/021-cni-cilium/i18n/security-policy-exceptions")
+			entries, err := os.ReadDir(translations)
+			Expect(err).ShouldNot(HaveOccurred())
+			for _, entry := range entries {
+				link := filepath.Join(repoRoot, "modules/021-cni-cilium/i18n/security-policy-exceptions", entry.Name())
+				Expect(os.Symlink(filepath.Join(translations, entry.Name()), link)).To(Succeed())
+			}
+		}
 		for _, eePath := range ciliumEETemplatesPaths {
 			subDirs, err := getSubdirs(eePath)
 			Expect(err).ShouldNot(HaveOccurred())
@@ -200,6 +209,15 @@ var _ = Describe("Module :: cniCilium :: helm template ::", func() {
 	})
 
 	AfterSuite(func() {
+		for _, edition := range []string{"ee", "ee/se-plus"} {
+			translations := filepath.Join(repoRoot, edition, "modules/021-cni-cilium/i18n/security-policy-exceptions")
+			entries, err := os.ReadDir(translations)
+			Expect(err).ShouldNot(HaveOccurred())
+			for _, entry := range entries {
+				link := filepath.Join(repoRoot, "modules/021-cni-cilium/i18n/security-policy-exceptions", entry.Name())
+				Expect(os.Remove(link)).To(Succeed())
+			}
+		}
 		for _, eePath := range ciliumEETemplatesPaths {
 			subDirs, err := getSubdirs(eePath)
 			Expect(err).ShouldNot(HaveOccurred())
