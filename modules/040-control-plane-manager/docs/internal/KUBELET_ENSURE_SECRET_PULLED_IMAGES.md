@@ -81,15 +81,18 @@ Additional nuances:
 - **Deckhouse module images are pulled with the `deckhouse-registry` secret.** Pods that
   use the same secret (directly or via a ServiceAccount) hit the fast path. Pods that use
   the same image *without* that secret — e.g. user workloads referencing a Deckhouse
-  module image, or the secrets-store-integration `env-injector` case, where a DaemonSet
-  pulls the image with the secret and user Pods then reference it without any
-  `imagePullSecrets` — fall into case 4: the kubelet attempts a re-pull, anonymous auth
-  fails, and the Pod hangs in `ImagePullBackOff` despite the image being cached locally.
+  module image — fall into case 4: the kubelet attempts a re-pull, anonymous auth fails,
+  and the Pod hangs in `ImagePullBackOff` despite the image being cached locally. Any
+  Deckhouse component that starts user Pods from module images must ensure the matching
+  pull secret is attached to the Pod or its ServiceAccount.
 - **Registry availability matters more than before.** Any credential mismatch, any first
   pull with new credentials, and any `imagePullPolicy: Always` start now require the
   registry to be reachable. Air-gapped and registry-HA-sensitive environments are affected
   the most.
-- **Pre-pulling images to nodes (DaemonSets warming the cache, "Jupyter-style" flows where
-  user Pods run a pre-pulled image without pull secrets) stops working** as soon as a pull
-  record with different credentials exists for that image. It keeps working only while the
-  image has no pull record at all.
+- **Example of what can break for users: Jupyter Notebook and similar pre-pulled-image
+  setups.** A common scheme: a DaemonSet pre-pulls the Jupyter Notebook image to every node, and
+  users create Jupyter Notebook instances in their own namespaces without any registry pull secret,
+  relying on the cached image. Once the image gets a pull record with different
+  credentials, the kubelet tries to re-pull it (anonymously for these Pods), and the
+  Jupyter Notebook Pod may hang in `ImagePullBackOff`. Such setups need a matching pull secret in
+  the Pod or its ServiceAccount.
