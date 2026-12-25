@@ -1,4 +1,5 @@
 {{- if .Values.global.enabledModules | has "admission-policy-engine-crd" }}
+{{- $speRu := $.Files.Get "i18n/security-policy-exceptions/node-termination-handler.yaml" | fromYaml }}
 ---
 apiVersion: deckhouse.io/v1alpha1
 kind: SecurityPolicyException
@@ -13,5 +14,6 @@ spec:
       metadata:
         description: |
           Allow host network access for node-termination-handler.
-          Requires host network to reach the EC2 instance metadata service at 169.254.169.254, which is accessible only from the host network namespace. Used to detect spot interruption notices, rebalance recommendations, and scheduled maintenance events.
+          Requires host network to reach the EC2 instance metadata service at `169.254.169.254`, which is accessible only from the host network namespace. Used to detect spot interruption notices, rebalance recommendations, and scheduled maintenance events.
+        descriptionRu: {{ $speRu.hostNetwork | quote }}
 {{- end }}

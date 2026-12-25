@@ -1,0 +1,15 @@
+runAsNonRoot: >-
+  Компонент kube-scheduler работает от имени `root`, чтобы читать файл kubeconfig и дополнительные файлы
+  Deckhouse Platform на узле управления.
+runAsUser: >-
+  Компонент kube-scheduler использует UID `0` для доступа к конфигурации через том `hostPath`.
+hostNetwork: >-
+  Компонент kube-scheduler работает как статический под на узле управления. Он публикует защищённые эндпоинты
+  метрик и проверок состояния в сети узла, в том числе на интерфейсе обратной связи.
+types: >-
+  Компонент kube-scheduler подключает с узла файл kubeconfig и дополнительные файлы Deckhouse Platform.
+hostPath:
+  etcKubernetesDeckhouseExtraFiles: >-
+    В этом каталоге находятся фрагменты конфигурации kube-scheduler, которыми управляет Deckhouse Platform.
+  etcKubernetesSchedulerConf: >-
+    Файл kubeconfig планировщика на узле управления.

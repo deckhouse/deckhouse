@@ -1,0 +1,7 @@
+hostNetwork: >-
+  Контроллер capi-controller-manager использует сеть узла, чтобы работать даже при недоступности плагина CNI.
+hostPorts:
+  tcp4200: >-
+    Вебхук capi-controller-manager принимает запросы на этом порту.
+  tcp4211: >-
+    Компонент kube-rbac-proxy предоставляет доступ к метрикам capi-controller-manager через этот порт.

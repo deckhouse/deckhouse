@@ -157,7 +157,10 @@ var _ = Describe("Module :: deckhouse :: CNI migration ::", func() {
 		})
 
 		It("lets the manager run in the host network", func() {
-			Expect(exception(cniMigrationManager).Field("spec.network.hostNetwork.allowedValue").Bool()).To(BeTrue())
+			hostNetwork := exception(cniMigrationManager).Field("spec.network.hostNetwork")
+			Expect(hostNetwork.Get("allowedValue").Bool()).To(BeTrue())
+			Expect(hostNetwork.Get("metadata.description").String()).NotTo(BeEmpty())
+			Expect(hostNetwork.Get("metadata.descriptionRu").String()).NotTo(BeEmpty())
 		})
 
 		It("lets the agent into the host namespaces it enters, privileged and as root", func() {
@@ -187,6 +190,8 @@ var _ = Describe("Module :: deckhouse :: CNI migration ::", func() {
 			allowed := map[string]bool{}
 			for _, entry := range exception(cniMigrationAgent).Field("spec.volumes.hostPath.allowedValues").Array() {
 				allowed[entry.Get("path").String()] = entry.Get("readOnly").Bool()
+				Expect(entry.Get("metadata.description").String()).NotTo(BeEmpty(), entry.Get("path").String())
+				Expect(entry.Get("metadata.descriptionRu").String()).NotTo(BeEmpty(), entry.Get("path").String())
 			}
 
 			hostPaths := 0

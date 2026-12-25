@@ -3,6 +3,7 @@
 {{- $version := $.Values.istio.internal.globalVersion }}
 {{- $versionInfo := get $.Values.istio.internal.versionMap $version }}
 {{- $supportsAmbient := get $versionInfo "supportsAmbient" }}
+{{- $speRu := $.Files.Get "i18n/security-policy-exceptions/istio-cni-node.yaml" | fromYaml }}
 ---
 apiVersion: deckhouse.io/v1alpha1
 kind: SecurityPolicyException
@@ -18,25 +19,29 @@ spec:
         description: |
           install-cni requires privilege escalation together with elevated capabilities
           to install the CNI plugin and repair pod networking on the node.
+        descriptionRu: {{ $speRu.allowPrivilegeEscalation | quote }}
     runAsNonRoot:
       allowedValue: false
       metadata:
         description: |
           install-cni must run as root to write CNI binaries/config on the host and
           enter pod network namespaces for repair.
+        descriptionRu: {{ $speRu.runAsNonRoot | quote }}
     runAsUser:
       allowedValues:
         - 0
       metadata:
         description: |
-          UID 0 is required for hostPath CNI install paths and network-namespace repair.
+          UID `0` is required for `hostPath` CNI install paths and network-namespace repair.
+        descriptionRu: {{ $speRu.runAsUser | quote }}
     appArmorProfile:
       allowedValues:
         - unconfined
       metadata:
         description: |
-          Istio CNI (>= 1.25) runs with AppArmor unconfined to perform host mounts and
+          Istio CNI (>= 1.25) runs with AppArmor `unconfined` to perform host mounts and
           network-namespace operations required by the plugin.
+        descriptionRu: {{ $speRu.appArmorProfile | quote }}
     capabilities:
       allowedValues:
         add:
@@ -49,9 +54,10 @@ spec:
           - ALL
       metadata:
         description: |
-          NET_ADMIN/NET_RAW are required for iptables/ipset and routing;
-          SYS_PTRACE/SYS_ADMIN are required to inspect and enter pod network namespaces;
-          DAC_OVERRIDE is required to write hostPath mounts owned by non-root.
+          `NET_ADMIN` and `NET_RAW` are required for `iptables`/`ipset` and routing;
+          `SYS_PTRACE`/`SYS_ADMIN` are required to inspect and enter pod network namespaces;
+          `DAC_OVERRIDE` is required to write `hostPath` mounts owned by non-root.
+        descriptionRu: {{ $speRu.capabilities | quote }}
   {{- if and $supportsAmbient $.Values.istio.ambient.enabled }}
   network:
     hostNetwork:
@@ -60,15 +66,18 @@ spec:
         description: |
           Ambient mode requires hostNetwork so install-cni can coordinate with ztunnel
           and manage pod network namespaces on the node.
+        descriptionRu: {{ $speRu.hostNetwork | quote }}
     hostPorts:
       - port: 15014
         protocol: TCP
         metadata:
-          description: Istio CNI metrics endpoint; with hostNetwork it is exposed as a host port.
+          description: Istio CNI metrics endpoint; with `hostNetwork` it is exposed as a host port.
+          descriptionRu: {{ $speRu.hostPorts.tcp15014 | quote }}
       - port: 4286
         protocol: TCP
         metadata:
           description: HTTPS metrics endpoint exposed through kube-rbac-proxy in ambient mode.
+          descriptionRu: {{ $speRu.hostPorts.tcp4286 | quote }}
   {{- end }}
   volumes:
     types:
@@ -76,35 +85,42 @@ spec:
         - hostPath
       metadata:
         description: |
-          hostPath volumes are required to install the CNI binary/config and share the
+          `hostPath` volumes are required to install the CNI binary/config and share the
           CNI socket and host network namespaces with the node.
+        descriptionRu: {{ $speRu.types | quote }}
     hostPath:
       allowedValues:
         - path: /opt/cni/bin
           readOnly: false
           metadata:
             description: Host CNI binary directory where install-cni places the plugin.
+            descriptionRu: {{ $speRu.hostPath.optCniBin | quote }}
         - path: /etc/cni/net.d
           readOnly: false
           metadata:
             description: Host CNI configuration directory where install-cni writes its config.
+            descriptionRu: {{ $speRu.hostPath.etcCniNetD | quote }}
         - path: /var/run/istio-cni
           readOnly: false
           metadata:
             description: Host runtime directory for the Istio CNI UDS sockets.
+            descriptionRu: {{ $speRu.hostPath.varRunIstioCni | quote }}
         - path: /var/run/netns
           readOnly: false
           metadata:
             description: Host network namespaces used by CNI repair to enter pod netns.
+            descriptionRu: {{ $speRu.hostPath.varRunNetns | quote }}
         {{- if and $supportsAmbient $.Values.istio.ambient.enabled }}
         - path: /proc
           readOnly: true
           metadata:
             description: Host procfs used in ambient mode to inspect and enter pod network namespaces.
+            descriptionRu: {{ $speRu.hostPath.proc | quote }}
         - path: /var/run/ztunnel
           readOnly: false
           metadata:
             description: Host directory shared with ztunnel for the ambient dataplane UDS socket.
+            descriptionRu: {{ $speRu.hostPath.varRunZtunnel | quote }}
         {{- end }}
 {{- end }}
 {{- end }}

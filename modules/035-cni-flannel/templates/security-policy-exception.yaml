@@ -1,4 +1,5 @@
 {{- if (.Values.global.enabledModules | has "admission-policy-engine") }}
+{{- $speRu := $.Files.Get "i18n/security-policy-exceptions/flannel.yaml" | fromYaml }}
 ---
 apiVersion: deckhouse.io/v1alpha1
 kind: SecurityPolicyException
@@ -13,23 +14,27 @@ spec:
       metadata:
         description: |
           The ipv4-options-guard sidecar switches into every pod network namespace and writes
-          net.mptcp.enabled there, which needs a privileged container (writable /proc/sys).
+          `net.mptcp.enabled` there, which needs a privileged container (writable `/proc/sys`).
+        descriptionRu: {{ $speRu.privileged | quote }}
     allowPrivilegeEscalation:
       allowedValue: true
       metadata:
         description: Implied by privileged for the ipv4-options-guard sidecar.
+        descriptionRu: {{ $speRu.allowPrivilegeEscalation | quote }}
     runAsNonRoot:
       allowedValue: false
       metadata:
         description: |
           kube-flannel and iptables-wrapper-init must run as root to manage host
           networking, CNI config and iptables/nftables rules.
+        descriptionRu: {{ $speRu.runAsNonRoot | quote }}
     runAsUser:
       allowedValues:
         - 0
       metadata:
         description: |
-          UID 0 is required for host network namespace access and iptables operations.
+          UID `0` is required for host network namespace access and iptables operations.
+        descriptionRu: {{ $speRu.runAsUser | quote }}
     capabilities:
       allowedValues:
         add:
@@ -39,8 +44,9 @@ spec:
           - ALL
       metadata:
         description: |
-          NET_ADMIN/NET_RAW are required for flannel routing/masquerading, VXLAN offload
+          `NET_ADMIN` and `NET_RAW` are required for flannel routing/masquerading, VXLAN offload
           fixes and iptables-wrapper setup on the node.
+        descriptionRu: {{ $speRu.capabilities | quote }}
   network:
     hostNetwork:
       allowedValue: true
@@ -48,11 +54,13 @@ spec:
         description: |
           Flannel must join the host network namespace to program pod routes and
           VXLAN/host-gw datapath on the node.
+        descriptionRu: {{ $speRu.hostNetwork | quote }}
     hostPorts:
       - port: 4261
         protocol: TCP
         metadata:
           description: HTTPS metrics endpoint of ipv4-options-guard exposed through kube-rbac-proxy.
+          descriptionRu: {{ $speRu.hostPorts.tcp4261 | quote }}
   volumes:
     types:
       allowedValues:
@@ -61,26 +69,32 @@ spec:
         description: |
           hostPath volumes are required for CNI config, flannel runtime state and
           the host xtables lock.
+        descriptionRu: {{ $speRu.types | quote }}
     hostPath:
       allowedValues:
         - path: /etc/cni/net.d
           readOnly: false
           metadata:
             description: Host CNI configuration directory where Flannel installs its config.
+            descriptionRu: {{ $speRu.hostPath.etcCniNetD | quote }}
         - path: /run/flannel
           readOnly: false
           metadata:
             description: Flannel runtime state directory on the host.
+            descriptionRu: {{ $speRu.hostPath.runFlannel | quote }}
         - path: /run/xtables.lock
           readOnly: false
           metadata:
-            description: Host xtables lock used to serialize iptables updates.
+            description: Host `xtables` lock used to serialize iptables updates.
+            descriptionRu: {{ $speRu.hostPath.runXtablesLock | quote }}
         - path: /run/netns
           readOnly: true
           metadata:
             description: Pod network namespaces, where ipv4-options-guard installs the CVE-2026-98432 filter.
+            descriptionRu: {{ $speRu.hostPath.runNetns | quote }}
         - path: /run/ipv4-options-guard
           readOnly: false
           metadata:
-            description: ipv4-options-guard keeps the host net.mptcp.enabled value from before it disabled MPTCP, to restore it.
+            description: ipv4-options-guard keeps the host `net.mptcp.enabled` value from before it disabled MPTCP, to restore it.
+            descriptionRu: {{ $speRu.hostPath.runIpv4OptionsGuard | quote }}
 {{- end }}

@@ -115,10 +115,8 @@ var templateComment = regexp.MustCompile(`(?s)\{\{-?\s*/\*.*?\*/\s*-?\}\}`)
 
 // readAgentException reads the exception from the module's template without Helm.
 //
-// It can, because the template is static YAML between its gates: every templated line is an
-// action of its own — a condition, its end, or the module labels — and none of them is a value
-// this test compares. A value templated into the object would be dropped here and fail the test
-// rather than pass it.
+// Skip Helm actions and translated descriptions. All values that grant permissions
+// must remain static so the test can compare them with the pod's manifest.
 func readAgentException(t *testing.T) agentExceptionObject {
 	t.Helper()
 
@@ -128,7 +126,7 @@ func readAgentException(t *testing.T) agentExceptionObject {
 	var lines []string
 	for _, line := range strings.Split(templateComment.ReplaceAllString(string(content), ""), "\n") {
 		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "{{") || trimmed == "---" {
+		if strings.HasPrefix(trimmed, "{{") || trimmed == "---" || strings.HasPrefix(trimmed, "descriptionRu: {{ $speRu.") {
 			continue
 		}
 		require.NotContains(t, line, "{{", "a templated value in the exception: %q", line)

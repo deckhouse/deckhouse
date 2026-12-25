@@ -664,6 +664,8 @@ var _ = Describe("Module :: deckhouse :: helm template ::", func() {
 			allowed := map[string]bool{}
 			for _, entry := range spe.Field("spec.volumes.hostPath.allowedValues").Array() {
 				allowed[entry.Get("path").String()] = entry.Get("readOnly").Bool()
+				Expect(entry.Get("metadata.description").String()).NotTo(BeEmpty(), entry.Get("path").String())
+				Expect(entry.Get("metadata.descriptionRu").String()).NotTo(BeEmpty(), entry.Get("path").String())
 			}
 
 			for _, volume := range dp.Field("spec.template.spec.volumes").Array() {
@@ -688,6 +690,8 @@ var _ = Describe("Module :: deckhouse :: helm template ::", func() {
 			allowedPorts := make(map[int64]bool)
 			for _, port := range spe.Field("spec.network.hostPorts").Array() {
 				allowedPorts[port.Get("port").Int()] = true
+				Expect(port.Get("metadata.description").String()).NotTo(BeEmpty(), port.Get("port").String())
+				Expect(port.Get("metadata.descriptionRu").String()).NotTo(BeEmpty(), port.Get("port").String())
 			}
 			for _, container := range dp.Field("spec.template.spec.containers").Array() {
 				for _, port := range container.Get("ports").Array() {

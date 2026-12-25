@@ -1,6 +1,7 @@
 {{- $bootstrapHostNetwork := not .Values.global.clusterIsBootstrapped }}
 
 {{- if and (.Values.global.enabledModules | has "admission-policy-engine-crd") $bootstrapHostNetwork }}
+{{- $speRu := $.Files.Get "i18n/security-policy-exceptions/validation-webhook.yaml" | fromYaml }}
 ---
 apiVersion: deckhouse.io/v1alpha1
 kind: SecurityPolicyException
@@ -16,11 +17,13 @@ spec:
         description: |
           Allow host network access for validation webhook server.
           The Yandex validation webhook server requires host network access to continue infrastructure reconciliation even if the CNI or pod network is unavailable.
+        descriptionRu: {{ $speRu.hostNetwork | quote }}
     hostPorts:
       - port: 4330
         protocol: TCP
         metadata:
           description: |
-            Allow binding TCP port 4330 for the validation webhook server.
+            Allow binding TCP port `4330` for the validation webhook server.
             This port is used by validation-webhook to serve admission webhooks via validation-webhook service.
+          descriptionRu: {{ $speRu.hostPorts.tcp4330 | quote }}
 {{- end }}

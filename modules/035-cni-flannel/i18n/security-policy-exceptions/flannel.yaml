@@ -1,0 +1,36 @@
+privileged: >-
+  Сайдкар ipv4-options-guard входит в сетевой неймспейс каждого пода и изменяет параметр
+  `net.mptcp.enabled`. Для записи в `/proc/sys` сайдкару требуется привилегированный режим.
+allowPrivilegeEscalation: >-
+  Сайдкар ipv4-options-guard работает в привилегированном режиме. В этом режиме Kubernetes требует разрешить
+  повышение привилегий.
+runAsNonRoot: >-
+  Компоненты kube-flannel и iptables-wrapper-init работают от имени `root`, чтобы настраивать сеть узла,
+  конфигурацию CNI и правила `iptables` и `nftables`.
+runAsUser: >-
+  Для доступа к сетевому нейспейсу узла и работы с `iptables` требуется UID `0`.
+capabilities: >-
+  Компоненты Flannel используют `NET_ADMIN` и `NET_RAW` для настройки маршрутизации и маскировки IP-адресов,
+  корректировки аппаратной обработки VXLAN и установки обёртки `iptables` на узле.
+hostNetwork: >-
+  Flannel использует сетевой неймспейс узла для настройки маршрутов подов и обработки трафика в
+  режимах VXLAN и host-gw.
+hostPorts:
+  tcp4261: >-
+    Компонент kube-rbac-proxy предоставляет доступ к метрикам ipv4-options-guard по HTTPS.
+types: >-
+  Тома `hostPath` предоставляют Flannel доступ к конфигурации CNI, данным о текущем состоянии Flannel и файлу
+  блокировки `xtables` на узле.
+hostPath:
+  etcCniNetD: >-
+    В этом каталоге узла Flannel сохраняет конфигурацию CNI.
+  runFlannel: >-
+    В этом каталоге на узле Flannel хранит данные о своём текущем состоянии.
+  runXtablesLock: >-
+    Процессы `iptables` используют общий файл блокировки `xtables` на узле, чтобы обновлять правила
+    последовательно.
+  runNetns: >-
+    Компонент ipv4-options-guard устанавливает фильтр для защиты от CVE-2026-98432 в сетевых неймспейсах подов.
+  runIpv4OptionsGuard: >-
+    Перед отключением MPTCP компонент ipv4-options-guard сохраняет исходное значение параметра
+    `net.mptcp.enabled` на узле, чтобы затем восстановить его.

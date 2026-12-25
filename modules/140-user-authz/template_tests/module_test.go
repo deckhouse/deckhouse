@@ -62,12 +62,15 @@ var _ = Describe("Module :: user-authz :: helm template ::", func() {
 	}
 
 	BeforeSuite(func() {
+		relink(filepath.Join(repoRoot, "ee/be/modules/140-user-authz/i18n"), filepath.Join(moduleDir, "i18n"))
 		relink(filepath.Join(repoRoot, "ee/be/modules/140-user-authz/templates/webhook"), filepath.Join(moduleDir, "templates/webhook"))
 		relink(filepath.Join(repoRoot, "ee/be/modules/140-user-authz/templates/permission-browser-apiserver"), filepath.Join(moduleDir, "templates/permission-browser-apiserver"))
 	})
 
 	AfterSuite(func() {
-		err := os.Remove(filepath.Join(moduleDir, "templates/webhook"))
+		err := os.Remove(filepath.Join(moduleDir, "i18n"))
+		Expect(err).ShouldNot(HaveOccurred())
+		err = os.Remove(filepath.Join(moduleDir, "templates/webhook"))
 		Expect(err).ShouldNot(HaveOccurred())
 		err = os.Remove(filepath.Join(moduleDir, "templates/permission-browser-apiserver"))
 		Expect(err).ShouldNot(HaveOccurred())

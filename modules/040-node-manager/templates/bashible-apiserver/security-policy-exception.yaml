@@ -1,4 +1,5 @@
 {{- if or (.Values.global.discovery.apiVersions | has "deckhouse.io/v1alpha1/SecurityPolicyException") (.Capabilities.APIVersions.Has "deckhouse.io/v1alpha1/SecurityPolicyException") }}
+{{- $speRu := $.Files.Get "i18n/security-policy-exceptions/bashible-apiserver.yaml" | fromYaml }}
 ---
 apiVersion: deckhouse.io/v1alpha1
 kind: SecurityPolicyException
@@ -12,10 +13,12 @@ spec:
       allowedValue: false
       metadata:
         description: |
-          Allow the Bashible API server to expose a node-local hostPort without joining the host network namespace.
+          Allow the Bashible API server to expose a node-local `hostPort` without joining the host network namespace.
+        descriptionRu: {{ $speRu.hostNetwork | quote }}
     hostPorts:
       - port: 4221
         protocol: TCP
         metadata:
-          description: HTTPS listener for the Bashible API server
+          description: HTTPS listener for the Bashible API server.
+          descriptionRu: {{ $speRu.hostPorts.tcp4221 | quote }}
 {{- end }}

@@ -1,0 +1,25 @@
+runAsNonRoot: >-
+  Компонент kube-controller-manager работает от имени `root`, чтобы читать файл kubeconfig, сертификаты, ключи и
+  хранилища доверенных сертификатов на узле управления.
+runAsUser: >-
+  Компонент kube-controller-manager использует UID `0` для доступа к конфигурации и сертификатам через тома
+  `hostPath`.
+hostNetwork: >-
+  Компонент kube-controller-manager работает как статический под на узле управления. Он публикует защищённые
+  адреса для сбора метрик и проверки состояния в сети узла, в том числе на интерфейсе обратной связи.
+types: >-
+  Компонент kube-controller-manager подключает с узла файл kubeconfig, сертификаты, ключи, наборы сертификатов
+  центров сертификации и каталог плагинов FlexVolume.
+hostPath:
+  etcKubernetesControllerManagerConf: >-
+    Файл kubeconfig компонента kube-controller-manager на узле управления.
+  etcKubernetesDeckhouseExtraFiles: >-
+    В этом каталоге находятся фрагменты конфигурации kube-controller-manager, которыми управляет Deckhouse Platform.
+  etcKubernetesPki: >-
+    В этом каталоге хранятся сертификаты и ключи компонентов control plane Kubernetes.
+  etcSslCerts: >-
+    В этом каталоге хранится набор SSL-сертификатов узла.
+  usrLibexecKubernetesKubeletPluginsVolumeExec: >-
+    Контроллеры томов используют этот каталог для доступа к плагинам FlexVolume.
+  usrShareCaCertificates: >-
+    В этом каталоге хранятся сертификаты центров сертификации из дистрибутива операционной системы.

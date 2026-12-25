@@ -1,0 +1,8 @@
+hostNetwork: >-
+  В режиме `HostPort` входной шлюз принимает подключения на портах узла, сохраняя собственный сетевой
+  неймспейс.
+hostPorts:
+  http: >-
+    IngressIstioController %s принимает HTTP-запросы через порт узла в режиме HostPort.
+  https: >-
+    IngressIstioController %s принимает HTTPS-запросы через порт узла в режиме HostPort.

@@ -9,6 +9,7 @@ disagree.
 {{- if eq (include "registry_v2_caches" .) "true" }}
 {{- if or (.Values.global.discovery.apiVersions | has "deckhouse.io/v1alpha1/SecurityPolicyException") (.Capabilities.APIVersions.Has "deckhouse.io/v1alpha1/SecurityPolicyException") }}
 {{- $storePath := ((.Values.registry.internal).v2).storePath | default "/opt/deckhouse/registry" }}
+{{- $speRu := $.Files.Get "i18n/security-policy-exceptions/registry-storage.yaml" | fromYaml }}
 ---
 apiVersion: deckhouse.io/v1alpha1
 kind: SecurityPolicyException
@@ -23,14 +24,16 @@ spec:
       metadata:
         description: |
           The registry reads its certificate material from a Secret mount whose files are
-          owned by root with mode 0400, and writes the store to a root-owned hostPath.
+          owned by root with mode `0400`, and writes the store to a root-owned `hostPath`.
+        descriptionRu: {{ $speRu.runAsNonRoot | quote }}
     runAsUser:
       allowedValues:
         - 0
       metadata:
         description: |
-          UID 0 for the same reason. The distroless base image would otherwise run the
-          registry as 64535, which cannot open its own token bundle.
+          UID `0` for the same reason. The distroless base image would otherwise run the
+          registry as `64535`, which cannot open its own token bundle.
+        descriptionRu: {{ $speRu.runAsUser | quote }}
   network:
     hostNetwork:
       allowedValue: true
@@ -40,15 +43,18 @@ spec:
           other replicas reach it, and that address exists only in the host network
           namespace. It also lets the storage serve before the cluster network is up, since
           the network's own images come from here.
+        descriptionRu: {{ $speRu.hostNetwork | quote }}
     hostPorts:
       - port: 4281
         protocol: TCP
         metadata:
           description: Registry, read through the cache by the node agents and replicated between replicas.
+          descriptionRu: {{ $speRu.hostPorts.tcp4281 | quote }}
       - port: 4283
         protocol: TCP
         metadata:
-          description: Registry write endpoint without the cache, used by d8 mirror push and by the fill.
+          description: Registry write endpoint without the cache, used by `d8 mirror push` and by the fill.
+          descriptionRu: {{ $speRu.hostPorts.tcp4283 | quote }}
       - port: 5051
         protocol: TCP
         metadata:
@@ -56,10 +62,12 @@ spec:
             Token service, on the loopback. Declared so that the storage is not scheduled beside the
             previous implementation's registry static pod, which declares it too and serves the same
             store directory.
+          descriptionRu: {{ $speRu.hostPorts.tcp5051 | quote }}
       - port: 4285
         protocol: TCP
         metadata:
           description: Metrics and the image index, served by the syncer.
+          descriptionRu: {{ $speRu.hostPorts.tcp4285 | quote }}
   volumes:
     types:
       allowedValues:
@@ -68,11 +76,13 @@ spec:
         description: |
           The blobs live on the node. A persistent volume claim is not an option: the
           storage has to come up before any storage provisioner, whose images come from here.
+        descriptionRu: {{ $speRu.types | quote }}
     hostPath:
       allowedValues:
         - path: {{ $storePath }}/local_data
           readOnly: false
           metadata:
             description: The store, written by the registry and garbage-collected by the syncer.
+            descriptionRu: {{ $speRu.hostPath.localData | quote }}
 {{- end }}
 {{- end }}

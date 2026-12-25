@@ -1,0 +1,30 @@
+privileged: >-
+  Компонент kube-proxy работает в привилегированном режиме, чтобы изменять сетевые параметры `sysctl` узла в
+  `/proc/sys`, включая тайм-ауты `conntrack` и `route_localnet`. Этот режим также позволяет настраивать правила
+  `iptables` и `nftables` для сервисов типов `ClusterIP` и `NodePort`.
+allowPrivilegeEscalation: >-
+  Контейнер kube-proxy изменяет сетевые параметры `sysctl` узла в привилегированном режиме. В этом режиме
+  Kubernetes требует разрешить повышение привилегий.
+runAsNonRoot: >-
+  Компоненты kube-proxy и iptables-wrapper-init работают от имени `root`, чтобы настраивать правила `iptables` и
+  `nftables` для сервисов типов `ClusterIP` и `NodePort` в сетевом неймспейсе узла.
+runAsUser: >-
+  Для работы с `iptables` и доступа к сетевому неймспейсу узла требуется UID `0`.
+capabilities: >-
+  Контейнер iptables-wrapper-init использует `NET_ADMIN` и `NET_RAW` для настройки обёртки `iptables`. Компонент
+  kube-proxy использует её, если параметр `mode` имеет значение `iptables`.
+hostNetwork: >-
+  Компонент kube-proxy использует сетевой неймспейс узла, чтобы создавать и обновлять правила
+  перенаправления трафика к сервисам.
+hostPorts:
+  tcp4210: >-
+    Компонент kube-rbac-proxy предоставляет доступ к метрикам по HTTPS.
+types: >-
+  Тома `hostPath` предоставляют доступ к общему файлу блокировки `xtables` и модулям ядра узла, которые используют
+  `conntrack` и `iptables`.
+hostPath:
+  runXtablesLock: >-
+    Процессы `iptables` используют общий файл блокировки `xtables` на узле, чтобы обновлять правила
+    последовательно.
+  libModules: >-
+    Для работы `iptables` и `conntrack` требуется доступ к модулям ядра узла.

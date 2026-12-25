@@ -1,4 +1,5 @@
 {{- if or (.Values.global.discovery.apiVersions | has "deckhouse.io/v1alpha1/SecurityPolicyException") (.Capabilities.APIVersions.Has "deckhouse.io/v1alpha1/SecurityPolicyException") }}
+{{- $speRu := $.Files.Get "i18n/security-policy-exceptions/chrony.yaml" | fromYaml }}
 ---
 apiVersion: deckhouse.io/v1alpha1
 kind: SecurityPolicyException
@@ -13,19 +14,22 @@ spec:
       metadata:
         description: |
           chronyd starts as root to adjust the node clock and bind its NTP port, then
-          switches to the deckhouse user set by the `user` directive of chrony.conf.
+          switches to the `deckhouse` user set by the `user` directive of `chrony.conf`.
+        descriptionRu: {{ $speRu.runAsNonRoot | quote }}
     runAsUser:
       allowedValues:
         - 0
       metadata:
         description: |
-          UID 0 is required to start chronyd, which drops to the deckhouse user itself.
+          UID `0` is required to start chronyd, which drops to the `deckhouse` user itself.
+        descriptionRu: {{ $speRu.runAsUser | quote }}
     allowPrivilegeEscalation:
       allowedValue: true
       metadata:
         description: |
-          The chrony container does not set allowPrivilegeEscalation, so the runtime
+          The chrony container does not set `allowPrivilegeEscalation`, so the runtime
           default applies to the root process that starts chronyd.
+        descriptionRu: {{ $speRu.allowPrivilegeEscalation | quote }}
     capabilities:
       allowedValues:
         add:
@@ -38,8 +42,9 @@ spec:
           - ALL
       metadata:
         description: |
-          SYS_TIME is required to adjust the node clock. CHOWN and DAC_OVERRIDE are required
-          to prepare /var/run/chrony, SETGID and SETUID to switch chronyd to the deckhouse user.
+          `SYS_TIME` is required to adjust the node clock. `CHOWN` and `DAC_OVERRIDE` are required
+          to prepare `/var/run/chrony`, `SETGID` and `SETUID` to switch chronyd to the `deckhouse` user.
+        descriptionRu: {{ $speRu.capabilities | quote }}
   network:
     hostNetwork:
       allowedValue: true
@@ -47,15 +52,18 @@ spec:
         description: |
           chronyd serves NTP on the node address, and chrony on the other nodes syncs
           with chrony-master through that address.
+        descriptionRu: {{ $speRu.hostNetwork | quote }}
     hostPorts:
       - port: 4234
         protocol: UDP
         metadata:
           description: NTP port chronyd listens on.
+          descriptionRu: {{ $speRu.hostPorts.udp4234 | quote }}
       - port: 4245
         protocol: TCP
         metadata:
           description: HTTPS metrics endpoint exposed through kube-rbac-proxy.
+          descriptionRu: {{ $speRu.hostPorts.tcp4245 | quote }}
   volumes:
     types:
       allowedValues:
@@ -63,14 +71,17 @@ spec:
       metadata:
         description: |
           chronyd reads the node time zone, which exists only on the host.
+        descriptionRu: {{ $speRu.types | quote }}
     hostPath:
       allowedValues:
         - path: /etc/localtime
           readOnly: true
           metadata:
             description: Node time zone file.
+            descriptionRu: {{ $speRu.hostPath.etcLocaltime | quote }}
         - path: /etc/timezone
           readOnly: true
           metadata:
             description: Node time zone name.
+            descriptionRu: {{ $speRu.hostPath.etcTimezone | quote }}
 {{- end }}

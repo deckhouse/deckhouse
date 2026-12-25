@@ -1,0 +1,13 @@
+runAsNonRoot: >-
+  Задача proxy-cert-generate-job подписывает клиентский сертификат basic-auth-proxy с помощью ключа центра
+  сертификации front-proxy. На узле control plane только пользователь `root` может прочитать этот ключ.
+runAsUser: >-
+  Задача использует UID `0` для чтения ключа центра сертификации front-proxy на узле.
+types: >-
+  Сертификат и ключ центра сертификации front-proxy хранятся только на узле control plane. Из пода эти файлы
+  доступны только через том `hostPath`.
+hostPath:
+  etcKubernetesPkiFrontProxyCaCrt: >-
+    Под подключает сертификат центра сертификации front-proxy только для чтения.
+  etcKubernetesPkiFrontProxyCaKey: >-
+    Под подключает ключ центра сертификации front-proxy только для чтения.

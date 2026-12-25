@@ -1,4 +1,5 @@
 {{- if and (or (.Values.global.discovery.apiVersions | has "deckhouse.io/v1alpha1/SecurityPolicyException") (.Capabilities.APIVersions.Has "deckhouse.io/v1alpha1/SecurityPolicyException")) (include "capi_controller_manager_enabled" .) }}
+{{- $speRu := $.Files.Get "i18n/security-policy-exceptions/capi-controller-manager.yaml" | fromYaml }}
 ---
 apiVersion: deckhouse.io/v1alpha1
 kind: SecurityPolicyException
@@ -14,14 +15,17 @@ spec:
       allowedValue: true
       metadata:
         description: |
-          Allow the CAPI controller manager to run on the host network, CAPI should not depend on the operation of CNI
+          Allow the CAPI controller manager to run on the host network, CAPI should not depend on the operation of CNI.
+        descriptionRu: {{ $speRu.hostNetwork | quote }}
     hostPorts:
       - port: 4200
         protocol: TCP
         metadata:
           description: CAPI controller manager webhook listener.
+          descriptionRu: {{ $speRu.hostPorts.tcp4200 | quote }}
       - port: 4211
         protocol: TCP
         metadata:
-          description: CAPI controller manager metrics endpoint exposed through kube-rbac-proxy
+          description: CAPI controller manager metrics endpoint exposed through kube-rbac-proxy.
+          descriptionRu: {{ $speRu.hostPorts.tcp4211 | quote }}
 {{- end }}

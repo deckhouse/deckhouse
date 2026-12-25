@@ -579,6 +579,11 @@
   stageDependencies:
     setup:
         - '**/*'
+- add: /ee/be/modules/140-user-authz/i18n/security-policy-exceptions/user-authz-webhook.yaml
+  to: /deckhouse/modules/140-user-authz/i18n/security-policy-exceptions/user-authz-webhook.yaml
+  stageDependencies:
+    install:
+        - '**/*'
 - add: /ee/be/modules/350-node-local-dns
   to: /deckhouse/modules/350-node-local-dns
   excludePaths:
@@ -804,6 +809,11 @@
   stageDependencies:
     install:
         - '**/*'
+- add: /ee/se-plus/modules/021-cni-cilium/i18n/security-policy-exceptions/egress-gateway-agent.yaml
+  to: /deckhouse/modules/021-cni-cilium/i18n/security-policy-exceptions/egress-gateway-agent.yaml
+  stageDependencies:
+    install:
+        - '**/*'
 - add: /ee/se-plus/modules/040-node-manager/cloud-providers/vsphere
   to: /deckhouse/modules/040-node-manager/cloud-providers/vsphere
   excludePaths:
@@ -881,6 +891,11 @@
         - '**/*'
 - add: /ee/modules/021-cni-cilium/monitoring/prometheus-rules/clustermesh.yaml
   to: /deckhouse/modules/021-cni-cilium/monitoring/prometheus-rules/clustermesh.yaml
+  stageDependencies:
+    install:
+        - '**/*'
+- add: /ee/modules/021-cni-cilium/i18n/security-policy-exceptions/clustermesh-apiserver.yaml
+  to: /deckhouse/modules/021-cni-cilium/i18n/security-policy-exceptions/clustermesh-apiserver.yaml
   stageDependencies:
     install:
         - '**/*'
@@ -1174,6 +1189,16 @@
   stageDependencies:
     install:
         - '**/*'
+- add: /ee/modules/110-istio/i18n/security-policy-exceptions/alliance-healthcheck-istio-init.yaml
+  to: /deckhouse/modules/110-istio/i18n/security-policy-exceptions/alliance-healthcheck-istio-init.yaml
+  stageDependencies:
+    install:
+        - '**/*'
+- add: /ee/modules/110-istio/i18n/security-policy-exceptions/ztunnel.yaml
+  to: /deckhouse/modules/110-istio/i18n/security-policy-exceptions/ztunnel.yaml
+  stageDependencies:
+    install:
+        - '**/*'
 - add: /ee/modules/380-metallb/templates/controller
   to: /deckhouse/modules/380-metallb/templates/controller
   excludePaths:
@@ -1236,6 +1261,11 @@
         - '**/*'
 - add: /ee/modules/380-metallb/monitoring/prometheus-rules/metallb.yaml
   to: /deckhouse/modules/380-metallb/monitoring/prometheus-rules/metallb.yaml
+  stageDependencies:
+    install:
+        - '**/*'
+- add: /ee/modules/380-metallb/i18n/security-policy-exceptions/speaker.yaml
+  to: /deckhouse/modules/380-metallb/i18n/security-policy-exceptions/speaker.yaml
   stageDependencies:
     install:
         - '**/*'
@@ -1431,6 +1461,11 @@
         - '**/*'
 - add: /ee/cse/modules/040-node-manager/openapi/config-values.yaml
   to: /deckhouse/modules/040-node-manager/openapi/config-values.yaml
+  stageDependencies:
+    install:
+        - '**/*'
+- add: /ee/cse/modules/040-node-manager/i18n/security-policy-exceptions/integrity-containerd-configurator.yaml
+  to: /deckhouse/modules/040-node-manager/i18n/security-policy-exceptions/integrity-containerd-configurator.yaml
   stageDependencies:
     install:
         - '**/*'

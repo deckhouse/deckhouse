@@ -12,6 +12,7 @@ manifest in node-static-pod.yaml.
 */ -}}
 {{- if eq (include "registry_v2_manages" .) "true" }}
 {{- if or (.Values.global.discovery.apiVersions | has "deckhouse.io/v1alpha1/SecurityPolicyException") (.Capabilities.APIVersions.Has "deckhouse.io/v1alpha1/SecurityPolicyException") }}
+{{- $speRu := $.Files.Get "i18n/security-policy-exceptions/registry-agent.yaml" | fromYaml }}
 ---
 apiVersion: deckhouse.io/v1alpha1
 kind: SecurityPolicyException
@@ -27,11 +28,13 @@ spec:
         description: |
           The agent writes containerd's registry configuration into a root-owned directory
           on the node and reads certificate material only root may read.
+        descriptionRu: {{ $speRu.runAsNonRoot | quote }}
     runAsUser:
       allowedValues:
         - 0
       metadata:
-        description: UID 0 for the root-owned node directories the agent reads and writes.
+        description: UID `0` for the root-owned node directories the agent reads and writes.
+        descriptionRu: {{ $speRu.runAsUser | quote }}
   network:
     hostNetwork:
       allowedValue: true
@@ -39,7 +42,8 @@ spec:
         description: |
           The container runtime reaches the agent on the node's loopback address, which
           exists only in the host network namespace. Besides it, the agent listens only on
-          127.0.0.1:4286 for its own metrics, also loopback-only.
+          `127.0.0.1:4286` for its own metrics, also loopback-only.
+        descriptionRu: {{ $speRu.hostNetwork | quote }}
   volumes:
     types:
       allowedValues:
@@ -48,35 +52,43 @@ spec:
         description: |
           Everything the agent reads and writes belongs to the node, and it runs before
           the cluster can provide any other kind of volume.
+        descriptionRu: {{ $speRu.types | quote }}
     hostPath:
       allowedValues:
         - path: /etc/containerd/registry.d
           readOnly: false
           metadata:
             description: containerd's registry drop-in directory, written by the agent alone.
+            descriptionRu: {{ $speRu.hostPath.etcContainerdRegistryD | quote }}
         - path: /etc/kubernetes/registry-agent
           readOnly: true
           metadata:
             description: The agent's certificate material, bootstrap layout and kubeconfig, written by bashible.
+            descriptionRu: {{ $speRu.hostPath.etcKubernetesRegistryAgent | quote }}
         - path: /var/lib/deckhouse/registry-agent
           readOnly: false
           metadata:
             description: The last layout the agent received, so that it can route after a reboot without the API server.
+            descriptionRu: {{ $speRu.hostPath.varLibDeckhouseRegistryAgent | quote }}
         - path: /opt/deckhouse/share/ca-certificates
           readOnly: true
           metadata:
             description: The certificate authorities the cluster accepts, staged by bashible for every registry.
+            descriptionRu: {{ $speRu.hostPath.optDeckhouseShareCaCertificates | quote }}
         - path: /var/lib/kubelet/pki
           readOnly: true
           metadata:
             description: The kubelet's rotating client certificate, which the agent reads the API server with.
+            descriptionRu: {{ $speRu.hostPath.varLibKubeletPki | quote }}
         - path: /opt/deckhouse/registry
           readOnly: true
           metadata:
             description: The store's directory on this node, measured to report data left behind.
+            descriptionRu: {{ $speRu.hostPath.optDeckhouseRegistry | quote }}
         - path: /var/run/node-exporter-textfile
           readOnly: false
           metadata:
             description: The node exporter's textfile directory, where the agent keeps its own metrics for it to report.
+            descriptionRu: {{ $speRu.hostPath.varRunNodeExporterTextfile | quote }}
 {{- end }}
 {{- end }}
