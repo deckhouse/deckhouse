@@ -353,6 +353,29 @@
   - `4284/TCP` — локальный порт метрик хранилища модуля `registry` на `127.0.0.1`;
   - `4214/TCP` (`sds-replicated-volume`), `4235/TCP` (`csi-s3`), `4251/TCP` и `4279/TCP` (`csi-hitachi`) — указанные модули не занимают перечисленные порты на узлах.
 
+### Исправления уязвимостей
+
+В модулях и компонентах исправлены следующие уязвимости (CVE):
+
+- [`admission-policy-engine`](https://deckhouse.ru/modules/admission-policy-engine/v1.79/) — CVE-2026-85747, CVE-2026-97044, CVE-2026-97047, CVE-2026-97048, CVE-2026-97049, CVE-2026-97050, CVE-2026-97053, CVE-2026-116585, CVE-2026-116586, CVE-2026-116587;
+- [`cert-manager`](https://deckhouse.ru/modules/cert-manager/v1.79/) — CVE-2026-78661, CVE-2026-97045, CVE-2026-116585, CVE-2026-116586, CVE-2026-116587, CVE-2026-128085;
+- [`cloud-provider-dynamix`](https://deckhouse.ru/modules/cloud-provider-dynamix/v1.79/) — CVE-2026-25680, CVE-2026-25681, CVE-2026-27136, CVE-2026-33814, CVE-2026-39821, CVE-2026-39824, CVE-2026-39827, CVE-2026-39828, CVE-2026-39829, CVE-2026-39830, CVE-2026-39831, CVE-2026-39832, CVE-2026-39833, CVE-2026-39834, CVE-2026-39835, CVE-2026-42502, CVE-2026-42506, CVE-2026-42508, CVE-2026-46595, CVE-2026-46597, CVE-2026-46598, CVE-2026-46600, CVE-2026-56851, CVE-2026-56852, CVE-2026-56854, CVE-2026-56855, CVE-2026-78659, CVE-2026-78660, CVE-2026-78661, CVE-2026-78662, CVE-2026-78663, CVE-2026-78669, CVE-2026-97032, CVE-2026-97044, CVE-2026-97045, CVE-2026-97047, CVE-2026-128085;
+- [`cloud-provider-vcd`](https://deckhouse.ru/modules/cloud-provider-vcd/v1.79/) — CVE-2026-128085
+- `common` (общие компоненты) — CVE-2026-85280, CVE-2026-97044, CVE-2026-97047, CVE-2026-97048, CVE-2026-97049, CVE-2026-97050, CVE-2026-97053, CVE-2026-116591;
+- [`control-plane-manager`](https://deckhouse.ru/modules/control-plane-manager/v1.79/) — CVE-2026-97048, CVE-2026-97049, CVE-2026-97050, CVE-2026-97053;
+- [`deckhouse`](https://deckhouse.ru/modules/deckhouse/v1.79/) — CVE-2026-85280, CVE-2026-92542, CVE-2026-97048, CVE-2026-97049, CVE-2026-97053, CVE-2026-97054, CVE-2026-116591, CVE-2026-128085;
+- [`deckhouse-tools`](https://deckhouse.ru/modules/deckhouse-tools/v1.79/) — CVE-2026-85280, CVE-2026-92542, CVE-2026-97044, CVE-2026-97047, CVE-2026-116591, CVE-2026-128085;
+- [`documentation`](https://deckhouse.ru/modules/documentation/v1.79/) — CVE-2026-97044, CVE-2026-97047, CVE-2026-97048, CVE-2026-97049, CVE-2026-97050, CVE-2026-97053, CVE-2026-116591;
+- [`istio`](https://deckhouse.ru/modules/istio/v1.79/) — CVE-2026-85280, CVE-2026-97044, CVE-2026-97047, CVE-2026-116591;
+- [`kube-proxy`](https://deckhouse.ru/modules/kube-proxy/v1.79/) — CVE-2026-97048, CVE-2026-97049, CVE-2026-97050, CVE-2026-97053;
+- Kubernetes — CVE-2026-124275, CVE-2026-126533;
+- [`multitenancy-manager`](https://deckhouse.ru/modules/multitenancy-manager/v1.79/) — CVE-2026-97044, CVE-2026-97047, CVE-2026-97048, CVE-2026-97049, CVE-2026-97050, CVE-2026-97053, CVE-2026-116591;
+- [`node-manager`](https://deckhouse.ru/modules/node-manager/v1.79/) — CVE-2026-78659, CVE-2026-78660, CVE-2026-78661, CVE-2026-78663, CVE-2026-78669, CVE-2026-97032, CVE-2026-97045, CVE-2026-97048, CVE-2026-97049, CVE-2026-97050, CVE-2026-97053, CVE-2026-128085;
+- `registrypackages` (пакеты в хранилище образов) — CVE-2026-85280, CVE-2026-92542, CVE-2026-97044, CVE-2026-97047, CVE-2026-97048, CVE-2026-97049, CVE-2026-97050, CVE-2026-97053, CVE-2026-116591, CVE-2026-128085;
+- [`terraform-manager`](https://deckhouse.ru/modules/terraform-manager/v1.79/) — CVE-2026-97048, CVE-2026-97049, CVE-2026-97050, CVE-2026-97053;
+- [`user-authn`](https://deckhouse.ru/modules/user-authn/v1.79/) — CVE-2026-97044, CVE-2026-97047, CVE-2026-97048, CVE-2026-97049, CVE-2026-97050, CVE-2026-97053, CVE-2026-116585, CVE-2026-116586, CVE-2026-116587, CVE-2026-128085;
+- [`user-authz`](https://deckhouse.ru/modules/user-authz/v1.79/) — CVE-2026-97044, CVE-2026-97047, CVE-2026-97048, CVE-2026-97049, CVE-2026-97050, CVE-2026-97053, CVE-2026-116591.
+
 ### Обновление версий компонентов
 
 - cert-manager: 1.21.3
