@@ -48,17 +48,16 @@ properties:
     enum: ["Netfilter", "BPF"]
     default: "BPF"
     description: |
-      Cilium masquerade work mode for pods traffic leaving the cluster.
-      - `BPF` - use cilium BPF. Basic operation mode.
+      Selects how Cilium applies source NAT (SNAT) to pod traffic leaving the cluster.
+      For IPv4 traffic with VXLAN tunneling disabled, the modes differ as follows:
 
-        In this mode, masquerade will not be used if the destination IP address is within the `podSubnetCIDR` or `InternalIP`/`ExternalIP` of any of the cluster nodes.
+      - `BPF` (default) uses Cilium's eBPF implementation.
+        It preserves the source IP address when the destination is within `podSubnetCIDR` or matches the `InternalIP` or `ExternalIP` of any cluster node.
+      - `Netfilter` uses the Linux kernel's Netfilter subsystem (iptables/nf_tables).
+        It preserves the source IP address when the destination is within `podSubnetCIDR` or matches the `InternalIP` of any cluster node.
 
-      - `Netfilter` - use kernel Netfilter(iptables/nf_tables).
-
-        In this mode, masquerade will not be used if the destination IP address is within the `podSubnetCIDR` or `InternalIP`/`ExternalIP` of any of the cluster nodes.
-
-      > In `BPF` mode, if `ExternalIP` other than `InternalIP` is specified for a cluster node, and that IP address is not currently assigned to any interface on the node, it will not be reachable from neighboring nodes from pods network.
-      > The `Netfilter` mode allows you to bypass this limitation, but some other features stop working, such as `EgressGateway`.
+      > In `BPF` mode with VXLAN tunneling disabled, pods on other nodes cannot reach a node's `ExternalIP` if it differs from the node's `InternalIP` and is not assigned to any network interface on that node.
+      > Switching to `Netfilter` can restore connectivity in this case. Features that require `BPF`, such as [EgressGateway](/modules/cni-cilium/cr.html#egressgateway), are unavailable in `Netfilter` mode.
   tunnelMode:
     type: string
     enum: ["Disabled", "VXLAN"]
