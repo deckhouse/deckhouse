@@ -581,9 +581,9 @@ func setModuleAnnotation(module *v1beta1.Module, key string) {
 // syncModuleConfigs carries what the module configs decide into the modules, after the passes above
 // created and deleted them; it is the only pass that reads the configs. A released module the sync
 // placed (from its release or out of the image) follows the channel and the update settings of the
-// update policy its config names; with none, no channel of its own, so it follows Deckhouse. A config not migrated yet is
-// migrated into the module of the same name. The config is not written here: the ModuleConfig
-// controller marks it migrated when it first mirrors the module, so the start never waits on the
+// update policy its config names; with none, no channel of its own, so it follows Deckhouse. A config
+// not migrated yet is migrated into the module of the same name, the CNI secret along with the config of
+// its CNI. The config is not written here: the ModuleConfig controller marks it migrated when it first mirrors the module, so the start never waits on the
 // ModuleConfig webhook. A module being deleted is left as is.
 func (s *syncer) syncModuleConfigs(ctx context.Context) error {
 	ctx, span := startSpan(ctx, "SyncModuleConfigs")
@@ -604,6 +604,13 @@ func (s *syncer) syncModuleConfigs(ctx context.Context) error {
 		return fmt.Errorf("get update policies: %w", err)
 	}
 
+	cniSecret, err := s.getCNISecret(ctx)
+	if err != nil {
+		return fmt.Errorf("get the CNI secret: %w", err)
+	}
+
+	cniEnabled := hasExplicitCNI(modules.Items, configs)
+
 	for i := range modules.Items {
 		module := &modules.Items[i]
 		if !module.DeletionTimestamp.IsZero() {
@@ -623,7 +630,12 @@ func (s *syncer) syncModuleConfigs(ctx context.Context) error {
 			continue
 		}
 
-		if err := s.patchModule(ctx, module, func() { applyModuleConfig(module, config) }); err != nil {
+		migrate := func() {
+			applyModuleConfig(module, config)
+			s.applyCNISecret(module, config, cniSecret, cniEnabled)
+		}
+
+		if err := s.patchModule(ctx, module, migrate); err != nil {
 			return fmt.Errorf("migrate the '%s' module config: %w", module.Name, err)
 		}
 

@@ -25,6 +25,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -769,4 +770,317 @@ func TestEmbeddedSelectorConflict(t *testing.T) {
 	after := getModule(t, cl, m.Name)
 	assert.Equal(t, "external", after.Spec.PackageRepositoryName)
 	assert.Equal(t, "v2.0.0", after.Spec.PackageVersion)
+}
+
+func TestSyncCNIConfiguration(t *testing.T) {
+	ctx := context.Background()
+
+	cniOnDisk := func(t *testing.T) string {
+		t.Helper()
+
+		dir := t.TempDir()
+		writeModuleYAML(t, filepath.Join(dir, "021-cni-cilium"), "name: cni-cilium\n")
+		writeModuleYAML(t, filepath.Join(dir, "035-cni-flannel"), "name: cni-flannel\n")
+		writeModuleYAML(t, filepath.Join(dir, "035-cni-simple-bridge"), "name: cni-simple-bridge\n")
+
+		return dir
+	}
+
+	t.Run("the cilium secret goes over the config settings", func(t *testing.T) {
+		moduleConfig := testModuleConfig("cni-cilium")
+		moduleConfig.Spec.Version = 1
+		moduleConfig.Spec.Settings = &v1alpha1.MappedFields{Raw: []byte(`{"logLevel":"Debug","tunnelMode":"VXLAN"}`)}
+
+		secret := testCNISecret("cilium", map[string]string{"cilium": `{"mode":"DirectWithNodeRoutes","masqueradeMode":"Netfilter"}`})
+
+		s, cl := newTestSyncer(t, "v1.80.0", cniOnDisk(t), moduleConfig, secret)
+		require.NoError(t, s.sync(ctx))
+
+		module := getModule(t, cl, "cni-cilium")
+		require.NotNil(t, module.Spec.Enabled)
+		assert.True(t, *module.Spec.Enabled)
+		require.NotNil(t, module.Spec.Settings)
+		assert.JSONEq(t, `{"logLevel":"Debug","tunnelMode":"Disabled","createNodeRoutes":true,"masqueradeMode":"Netfilter"}`, string(module.Spec.Settings.Raw))
+
+		assert.Empty(t, getCNISecret(t, cl).Annotations, "the secret is never written")
+		assert.Nil(t, getModule(t, cl, "cni-flannel").Spec.Enabled, "only the CNI the secret names is touched")
+	})
+
+	t.Run("the flannel secret sets the pod network mode", func(t *testing.T) {
+		secret := testCNISecret("flannel", map[string]string{"flannel": `{"podNetworkMode":"vxlan"}`})
+
+		s, cl := newTestSyncer(t, "v1.80.0", cniOnDisk(t), testModuleConfig("cni-flannel"), secret)
+		require.NoError(t, s.sync(ctx))
+
+		module := getModule(t, cl, "cni-flannel")
+		require.NotNil(t, module.Spec.Enabled)
+		assert.True(t, *module.Spec.Enabled)
+		require.NotNil(t, module.Spec.Settings)
+		assert.JSONEq(t, `{"podNetworkMode":"VXLAN"}`, string(module.Spec.Settings.Raw))
+	})
+
+	t.Run("the simple-bridge secret only enables the module", func(t *testing.T) {
+		s, cl := newTestSyncer(t, "v1.80.0", cniOnDisk(t), testModuleConfig("cni-simple-bridge"), testCNISecret("simple-bridge", nil))
+		require.NoError(t, s.sync(ctx))
+
+		module := getModule(t, cl, "cni-simple-bridge")
+		require.NotNil(t, module.Spec.Enabled)
+		assert.True(t, *module.Spec.Enabled)
+		assert.Nil(t, module.Spec.Settings)
+	})
+
+	t.Run("an annotated secret fills only the keys the config leaves unset", func(t *testing.T) {
+		moduleConfig := testModuleConfig("cni-cilium")
+		moduleConfig.Spec.Version = 1
+		moduleConfig.Spec.Settings = &v1alpha1.MappedFields{Raw: []byte(`{"tunnelMode":"VXLAN"}`)}
+
+		secret := testCNISecret("cilium", map[string]string{"cilium": `{"mode":"Direct","masqueradeMode":"Netfilter"}`})
+		secret.Annotations = map[string]string{cniSourcePriorityAnnotation: "ModuleConfig"}
+
+		s, cl := newTestSyncer(t, "v1.80.0", cniOnDisk(t), moduleConfig, secret)
+		require.NoError(t, s.sync(ctx))
+
+		module := getModule(t, cl, "cni-cilium")
+		require.NotNil(t, module.Spec.Settings)
+		assert.JSONEq(t, `{"tunnelMode":"VXLAN","masqueradeMode":"Netfilter"}`, string(module.Spec.Settings.Raw))
+	})
+
+	for _, tc := range []struct {
+		name     string
+		settings string
+		mode     string
+		priority string
+		delay    time.Duration
+		want     string
+	}{
+		{
+			name:     "a recreated Cilium secret preserves the older VXLAN config",
+			settings: `{"tunnelMode":"VXLAN"}`,
+			mode:     "DirectWithNodeRoutes",
+			delay:    time.Hour,
+			want:     `{"tunnelMode":"VXLAN","masqueradeMode":"BPF"}`,
+		},
+		{
+			name:     "direct mode from the secret clears stale node routes",
+			settings: `{"createNodeRoutes":true}`,
+			mode:     "Direct",
+			want:     `{"tunnelMode":"Disabled","createNodeRoutes":false,"masqueradeMode":"BPF"}`,
+		},
+		{
+			name:     "without tunnelMode false preserves the inherited DirectWithNodeRoutes mode",
+			settings: `{"createNodeRoutes":false}`,
+			mode:     "DirectWithNodeRoutes",
+			priority: "ModuleConfig",
+			want:     `{"tunnelMode":"Disabled","createNodeRoutes":true,"masqueradeMode":"BPF"}`,
+		},
+		{
+			name:     "unset createNodeRoutes inherits node routes from the secret",
+			settings: `{"tunnelMode":"Disabled"}`,
+			mode:     "DirectWithNodeRoutes",
+			priority: "ModuleConfig",
+			want:     `{"tunnelMode":"Disabled","createNodeRoutes":true,"masqueradeMode":"BPF"}`,
+		},
+		{
+			name:     "explicit routes override an inherited VXLAN mode",
+			settings: `{"createNodeRoutes":true}`,
+			mode:     "VXLAN",
+			priority: "ModuleConfig",
+			want:     `{"tunnelMode":"Disabled","createNodeRoutes":true,"masqueradeMode":"BPF"}`,
+		},
+		{
+			name:     "explicit VXLAN wins over routes from the secret",
+			settings: `{"tunnelMode":"VXLAN"}`,
+			mode:     "DirectWithNodeRoutes",
+			priority: "ModuleConfig",
+			want:     `{"tunnelMode":"VXLAN","masqueradeMode":"BPF"}`,
+		},
+		{
+			name:     "explicit direct mode without routes stays direct",
+			settings: `{"tunnelMode":"Disabled","createNodeRoutes":false}`,
+			mode:     "DirectWithNodeRoutes",
+			priority: "ModuleConfig",
+			want:     `{"tunnelMode":"Disabled","createNodeRoutes":false,"masqueradeMode":"BPF"}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mc := testModuleConfig("cni-cilium")
+			mc.CreationTimestamp = metav1.NewTime(time.Unix(1000, 0))
+			mc.Spec.Enabled = new(true)
+			mc.Spec.Version = 1
+			mc.Spec.Settings = &v1alpha1.MappedFields{Raw: []byte(tc.settings)}
+			secret := testCNISecret("cilium", map[string]string{"cilium": `{"mode":"` + tc.mode + `"}`})
+			secret.CreationTimestamp = metav1.NewTime(mc.CreationTimestamp.Add(tc.delay))
+			if tc.priority != "" {
+				secret.Annotations = map[string]string{cniSourcePriorityAnnotation: tc.priority}
+			}
+
+			s, cl := newTestSyncer(t, "v1.80.0", cniOnDisk(t), mc, secret)
+			require.NoError(t, s.sync(ctx))
+			module := getModule(t, cl, mc.Name)
+			require.NotNil(t, module.Spec.Settings)
+			assert.JSONEq(t, tc.want, string(module.Spec.Settings.Raw))
+		})
+	}
+
+	for _, tc := range []struct {
+		name     string
+		delay    time.Duration
+		priority string
+		want     string
+	}{
+		{"at ten minutes the secret still wins", 10 * time.Minute, "", "VXLAN"},
+		{"a recreated secret yields to the older config", 10*time.Minute + time.Second, "", "HostGW"},
+		{"explicit secret priority overrides age", time.Hour, "Secret", "VXLAN"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mc := testModuleConfig("cni-flannel")
+			mc.CreationTimestamp = metav1.NewTime(time.Unix(1000, 0))
+			mc.Spec.Enabled = new(true)
+			mc.Spec.Version = 1
+			mc.Spec.Settings = &v1alpha1.MappedFields{Raw: []byte(`{"podNetworkMode":"HostGW"}`)}
+			secret := testCNISecret("flannel", map[string]string{"flannel": `{"podNetworkMode":"vxlan"}`})
+			secret.CreationTimestamp = metav1.NewTime(mc.CreationTimestamp.Add(tc.delay))
+			if tc.priority != "" {
+				secret.Annotations = map[string]string{cniSourcePriorityAnnotation: tc.priority}
+			}
+
+			s, cl := newTestSyncer(t, "v1.80.0", cniOnDisk(t), mc, secret)
+			require.NoError(t, s.sync(ctx))
+			assert.Equal(t, tc.want, getModule(t, cl, mc.Name).Spec.Settings.GetMap()["podNetworkMode"])
+		})
+	}
+
+	for _, migrated := range []bool{false, true} {
+		name := "explicit Flannel config prevents implicit Cilium enablement"
+		if migrated {
+			name = "migrated Flannel module takes precedence over its stale config"
+		}
+
+		t.Run(name, func(t *testing.T) {
+			cilium := testModuleConfig("cni-cilium")
+			cilium.Spec.Version = 1
+			cilium.Spec.Settings = &v1alpha1.MappedFields{Raw: []byte(`{"debugLogging":false}`)}
+			flannel := testModuleConfig("cni-flannel")
+			flannel.Spec.Enabled = new(!migrated)
+			secret := testCNISecret("cilium", map[string]string{"cilium": `{"mode":"VXLAN"}`})
+			objects := []client.Object{cilium, flannel, secret}
+			if migrated {
+				flannel.Annotations = map[string]string{v1alpha1.ModuleConfigAnnotationMigrated: "true"}
+				objects = append(objects, &v1beta1.Module{
+					ObjectMeta: metav1.ObjectMeta{Name: flannel.Name},
+					Spec: v1beta1.ModuleSpec{
+						PackageRepositoryName: repositoryNameEmbedded,
+						PackageVersion:        v1beta1.EmbeddedModuleVersion,
+						Enabled:               new(true),
+					},
+				})
+			}
+
+			s, cl := newTestSyncer(t, "v1.80.0", cniOnDisk(t), objects...)
+			require.NoError(t, s.sync(ctx))
+			assert.Nil(t, getModule(t, cl, cilium.Name).Spec.Enabled)
+			assert.Equal(t, new(true), getModule(t, cl, flannel.Name).Spec.Enabled)
+		})
+	}
+
+	t.Run("two explicitly enabled CNIs stay enabled during migration", func(t *testing.T) {
+		cilium := testModuleConfig("cni-cilium")
+		cilium.Spec.Enabled = new(true)
+		flannel := testModuleConfig("cni-flannel")
+		flannel.Spec.Enabled = new(true)
+		secret := testCNISecret("cilium", map[string]string{"cilium": `{"mode":"VXLAN"}`})
+
+		s, cl := newTestSyncer(t, "v1.80.0", cniOnDisk(t), cilium, flannel, secret)
+		require.NoError(t, s.sync(ctx))
+		assert.Equal(t, new(true), getModule(t, cl, cilium.Name).Spec.Enabled)
+		assert.Equal(t, new(true), getModule(t, cl, flannel.Name).Spec.Enabled)
+	})
+
+	t.Run("a migrated config carries the secret no more", func(t *testing.T) {
+		existing := &v1beta1.Module{
+			ObjectMeta: metav1.ObjectMeta{Name: "cni-flannel"},
+			Spec: v1beta1.ModuleSpec{
+				PackageRepositoryName: repositoryNameEmbedded,
+				PackageVersion:        v1beta1.EmbeddedModuleVersion,
+				Settings:              &v1alpha1.MappedFields{Raw: []byte(`{"podNetworkMode":"HostGW"}`)},
+			},
+		}
+
+		moduleConfig := testModuleConfig("cni-flannel")
+		moduleConfig.Annotations = map[string]string{v1alpha1.ModuleConfigAnnotationMigrated: "true"}
+
+		secret := testCNISecret("flannel", map[string]string{"flannel": `{"podNetworkMode":"vxlan"}`})
+
+		s, cl := newTestSyncer(t, "v1.80.0", cniOnDisk(t), existing, moduleConfig, secret)
+		require.NoError(t, s.sync(ctx))
+
+		assert.Equal(t, existing.Spec, getModule(t, cl, "cni-flannel").Spec, "the module is the source once the config is migrated")
+	})
+
+	t.Run("a CNI with no config carries no secret", func(t *testing.T) {
+		secret := testCNISecret("flannel", map[string]string{"flannel": `{"podNetworkMode":"vxlan"}`})
+
+		s, cl := newTestSyncer(t, "v1.80.0", cniOnDisk(t), secret)
+		require.NoError(t, s.sync(ctx))
+
+		module := getModule(t, cl, "cni-flannel")
+		assert.Nil(t, module.Spec.Enabled)
+		assert.Nil(t, module.Spec.Settings)
+	})
+
+	t.Run("an explicitly disabled module stays disabled", func(t *testing.T) {
+		disabled := false
+		moduleConfig := testModuleConfig("cni-cilium")
+		moduleConfig.Spec.Enabled = &disabled
+
+		secret := testCNISecret("cilium", map[string]string{"cilium": `{"mode":"VXLAN"}`})
+
+		s, cl := newTestSyncer(t, "v1.80.0", cniOnDisk(t), moduleConfig, secret)
+		require.NoError(t, s.sync(ctx))
+
+		module := getModule(t, cl, "cni-cilium")
+		require.NotNil(t, module.Spec.Enabled)
+		assert.False(t, *module.Spec.Enabled)
+		require.NotNil(t, module.Spec.Settings)
+		assert.JSONEq(t, `{"tunnelMode":"VXLAN","masqueradeMode":"BPF"}`, string(module.Spec.Settings.Raw))
+	})
+
+	t.Run("an unreadable secret is skipped, the config is still migrated", func(t *testing.T) {
+		moduleConfig := testModuleConfig("cni-cilium")
+		moduleConfig.Spec.Version = 1
+		moduleConfig.Spec.Settings = &v1alpha1.MappedFields{Raw: []byte(`{"logLevel":"Debug"}`)}
+
+		secret := testCNISecret("cilium", map[string]string{"cilium": `{broken`})
+
+		s, cl := newTestSyncer(t, "v1.80.0", cniOnDisk(t), moduleConfig, secret)
+		require.NoError(t, s.sync(ctx))
+
+		module := getModule(t, cl, "cni-cilium")
+		assert.Nil(t, module.Spec.Enabled)
+		require.NotNil(t, module.Spec.Settings)
+		assert.JSONEq(t, `{"logLevel":"Debug"}`, string(module.Spec.Settings.Raw))
+	})
+}
+
+// testCNISecret builds the CNI secret naming the CNI, with the given keys.
+func testCNISecret(cni string, keys map[string]string) *corev1.Secret {
+	data := map[string][]byte{"cni": []byte(cni)}
+	for key, value := range keys {
+		data[key] = []byte(value)
+	}
+
+	return &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Namespace: cniSecretNamespace, Name: cniSecretName},
+		Data:       data,
+	}
+}
+
+// getCNISecret reads the CNI secret back from the client.
+func getCNISecret(t *testing.T, cl client.Client) *corev1.Secret {
+	t.Helper()
+
+	secret := new(corev1.Secret)
+	require.NoError(t, cl.Get(context.Background(), client.ObjectKey{Namespace: cniSecretNamespace, Name: cniSecretName}, secret))
+
+	return secret
 }
