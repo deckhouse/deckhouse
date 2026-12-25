@@ -353,6 +353,29 @@ The new [`enableProtectedControllerAPI`](https://deckhouse.io/modules/deckhouse/
   - `4284/TCP` was a local port for `registry` storage metrics on `127.0.0.1`.
   - `4214/TCP` (`sds-replicated-volume`), `4235/TCP` (`csi-s3`), and `4251/TCP` and `4279/TCP` (`csi-hitachi`): These modules do not bind the listed ports on nodes.
 
+### Vulnerability fixes
+
+The following vulnerabilities (CVEs) have been fixed in the modules and components:
+
+- [`admission-policy-engine`](https://deckhouse.io/modules/admission-policy-engine/v1.79/): CVE-2026-85747, CVE-2026-97044, CVE-2026-97047, CVE-2026-97048, CVE-2026-97049, CVE-2026-97050, CVE-2026-97053, CVE-2026-116585, CVE-2026-116586, CVE-2026-116587
+- [`cert-manager`](https://deckhouse.io/modules/cert-manager/v1.79/): CVE-2026-78661, CVE-2026-97045, CVE-2026-116585, CVE-2026-116586, CVE-2026-116587, CVE-2026-128085
+- [`cloud-provider-dynamix`](https://deckhouse.io/modules/cloud-provider-dynamix/v1.79/): CVE-2026-25680, CVE-2026-25681, CVE-2026-27136, CVE-2026-33814, CVE-2026-39821, CVE-2026-39824, CVE-2026-39827, CVE-2026-39828, CVE-2026-39829, CVE-2026-39830, CVE-2026-39831, CVE-2026-39832, CVE-2026-39833, CVE-2026-39834, CVE-2026-39835, CVE-2026-42502, CVE-2026-42506, CVE-2026-42508, CVE-2026-46595, CVE-2026-46597, CVE-2026-46598, CVE-2026-46600, CVE-2026-56851, CVE-2026-56852, CVE-2026-56854, CVE-2026-56855, CVE-2026-78659, CVE-2026-78660, CVE-2026-78661, CVE-2026-78662, CVE-2026-78663, CVE-2026-78669, CVE-2026-97032, CVE-2026-97044, CVE-2026-97045, CVE-2026-97047, CVE-2026-128085
+- [`cloud-provider-vcd`](https://deckhouse.io/modules/cloud-provider-vcd/v1.79/): CVE-2026-128085
+- `common` (shared components): CVE-2026-85280, CVE-2026-97044, CVE-2026-97047, CVE-2026-97048, CVE-2026-97049, CVE-2026-97050, CVE-2026-97053, CVE-2026-116591
+- [`control-plane-manager`](https://deckhouse.io/modules/control-plane-manager/v1.79/): CVE-2026-97048, CVE-2026-97049, CVE-2026-97050, CVE-2026-97053
+- [`deckhouse`](https://deckhouse.io/modules/deckhouse/v1.79/): CVE-2026-85280, CVE-2026-92542, CVE-2026-97048, CVE-2026-97049, CVE-2026-97053, CVE-2026-97054, CVE-2026-116591, CVE-2026-128085
+- [`deckhouse-tools`](https://deckhouse.io/modules/deckhouse-tools/v1.79/): CVE-2026-85280, CVE-2026-92542, CVE-2026-97044, CVE-2026-97047, CVE-2026-116591, CVE-2026-128085
+- [`documentation`](https://deckhouse.io/modules/documentation/v1.79/): CVE-2026-97044, CVE-2026-97047, CVE-2026-97048, CVE-2026-97049, CVE-2026-97050, CVE-2026-97053, CVE-2026-116591
+- [`istio`](https://deckhouse.io/modules/istio/v1.79/): CVE-2026-85280, CVE-2026-97044, CVE-2026-97047, CVE-2026-116591
+- [`kube-proxy`](https://deckhouse.io/modules/kube-proxy/v1.79/): CVE-2026-97048, CVE-2026-97049, CVE-2026-97050, CVE-2026-97053
+- Kubernetes: CVE-2026-124275, CVE-2026-126533
+- [`multitenancy-manager`](https://deckhouse.io/modules/multitenancy-manager/v1.79/): CVE-2026-97044, CVE-2026-97047, CVE-2026-97048, CVE-2026-97049, CVE-2026-97050, CVE-2026-97053, CVE-2026-116591
+- [`node-manager`](https://deckhouse.io/modules/node-manager/v1.79/): CVE-2026-78659, CVE-2026-78660, CVE-2026-78661, CVE-2026-78663, CVE-2026-78669, CVE-2026-97032, CVE-2026-97045, CVE-2026-97048, CVE-2026-97049, CVE-2026-97050, CVE-2026-97053, CVE-2026-128085
+- `registrypackages` (registry packages): CVE-2026-85280, CVE-2026-92542, CVE-2026-97044, CVE-2026-97047, CVE-2026-97048, CVE-2026-97049, CVE-2026-97050, CVE-2026-97053, CVE-2026-116591, CVE-2026-128085
+- [`terraform-manager`](https://deckhouse.io/modules/terraform-manager/v1.79/): CVE-2026-97048, CVE-2026-97049, CVE-2026-97050, CVE-2026-97053
+- [`user-authn`](https://deckhouse.io/modules/user-authn/v1.79/): CVE-2026-97044, CVE-2026-97047, CVE-2026-97048, CVE-2026-97049, CVE-2026-97050, CVE-2026-97053, CVE-2026-116585, CVE-2026-116586, CVE-2026-116587, CVE-2026-128085
+- [`user-authz`](https://deckhouse.io/modules/user-authz/v1.79/): CVE-2026-97044, CVE-2026-97047, CVE-2026-97048, CVE-2026-97049, CVE-2026-97050, CVE-2026-97053, CVE-2026-116591
+
 ### Component version updates
 
 - cert-manager: 1.21.3
