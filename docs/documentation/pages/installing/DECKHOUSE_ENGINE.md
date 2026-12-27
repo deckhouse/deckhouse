@@ -75,8 +75,17 @@ kind: ClusterConfiguration
 clusterType: Static
 podSubnetCIDR: 10.111.0.0/16
 serviceSubnetCIDR: 10.222.0.0/16
-kubernetesVersion: "Automatic"
 clusterDomain: "cluster.local"
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: ModuleConfig
+metadata:
+  name: control-plane-manager
+spec:
+  version: 3
+  enabled: true
+  settings:
+    kubernetesVersion: "Default"
 ---
 apiVersion: deckhouse.io/v1
 kind: StaticClusterConfiguration

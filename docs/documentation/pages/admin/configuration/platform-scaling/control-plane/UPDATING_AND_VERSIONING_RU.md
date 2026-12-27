@@ -65,7 +65,7 @@ lang: ru
   - `supportedVersions` — минорные версии Kubernetes, поддерживаемые в текущем [релизе Deckhouse Platform](../../../../glossary.html#dp-release);
   - `availableVersions` — версии, доступные для выбора при обновлении или понижении в *данном* кластере. Набор ограничен максимальной когда-либо установленной минорной версией и правилом одного минорного шага при откате;
 - **`maxUsedKubernetesVersion`** — максимальная минорная версия, до которой кластер когда-либо обновлялся. Значение только растёт и ограничивает глубину отката;
-- **`automaticVersion`** — минорная версия Kubernetes, которая будет использована в режиме выбора версии `Automatic`. Определяется установленной версией Deckhouse Platform и не зависит от текущего состояния кластера;
+- **`automaticVersion`** — минорная версия Kubernetes по умолчанию для установленной версии Deckhouse Platform. Автоматический выбор задаётся значением `Default` [параметра `kubernetesVersion`](/modules/control-plane-manager/configuration.html#parameters-kubernetesversion) в ModuleConfig `control-plane-manager`. Значение поля не зависит от текущей версии Kubernetes в кластере;
 - **`featureGates`** — каталог feature gates для целевой версии Kubernetes (`spec.desiredVersion`):
   - `available` — feature gates, которые можно включить с помощью [параметра `enabledFeatureGates`](/modules/control-plane-manager/configuration.html#parameters-enabledfeaturegates) модуля `control-plane-manager`. Feature gates сгруппированы по компонентам (`apiserver`, `kubeControllerManager`, `kubeScheduler`, `kubelet`);
   - `deprecated` — feature gates, устаревшие в целевой версии Kubernetes. Поле отсутствует, если список пуст;

@@ -167,10 +167,9 @@ Before applying a new release, Deckhouse Platform checks the cluster for potenti
 If any of the following incompatibilities are detected, the update is aborted:
 
 - Unsupported Kubernetes version.
-- When `kubernetesVersion: Automatic` is enabled, the update is aborted if:
-  - The release introduces a new default Kubernetes version;
-  - Monitoring is enabled;
-  - The cluster contains resources that are [deprecated](https://kubernetes.io/docs/reference/using-api/deprecation-guide/) in the new version.
+- When Kubernetes version selection is automatic, the Deckhouse Platform update may be suspended if:
+  - The check of deployed Helm release manifests has not completed successfully;
+  - The manifests contain API versions that are [deprecated](https://kubernetes.io/docs/reference/using-api/deprecation-guide/) and not supported by the default Kubernetes version in the new Deckhouse Platform release.
 - The installed [Ingress controller](../glossary.html#ingress-controller) version is incompatible with the new release.
 - Nodes are running outdated or unsupported operating systems.
 - The cluster has an enabled module that is `deprecated` or has been removed in the new release.

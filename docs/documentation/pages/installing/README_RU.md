@@ -72,7 +72,7 @@ relatedLinks:
    Начиная с версии Deckhouse Platform 1.75, используйте ModuleConfig `deckhouse` для настройки доступа к хранилищу образов Deckhouse Platform. Настройка доступа с помощью InitConfiguration (параметры `imagesRepo`, `registryDockerCfg`, `registryScheme`, `registryCA`) считается устаревшим способом.
    {% endalert %}
 
-1. [ClusterConfiguration](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#clusterconfiguration) — общие параметры кластера, такие как версия Kubernetes (компонентов control plane кластера), сетевые настройки, параметры CRI и т. д. Является **обязательным**, кроме случая, когда Deckhouse Platform устанавливается в уже существующий кластер Kubernetes.
+1. [ClusterConfiguration](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#clusterconfiguration) — общие параметры кластера, такие как сетевые настройки, параметры CRI и т. д. Является **обязательным**, кроме случая, когда Deckhouse Platform устанавливается в уже существующий кластер Kubernetes. Версия Kubernetes (компонентов control plane кластера) задаётся в ModuleConfig `control-plane-manager`.
 
 1. [StaticClusterConfiguration](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#staticclusterconfiguration) — параметры кластера, развертываемого на серверах bare-metal (в том числе гибридного кластера) или виртуальных машинах в неподдерживаемых облаках. Является **обязательным**, кроме случая, когда Deckhouse Platform устанавливается в уже существующий кластер Kubernetes.
 
@@ -128,8 +128,10 @@ relatedLinks:
 
 {% offtopic title="Пример файла конфигурации установки..." %}
 
+Примеры приведены для Deckhouse Platform 1.78 и новее.
+
 {% tabs variant %}
-{% tab "Конфигурация, применимая с версии 1.75 Deckhouse Platform" %}
+{% tab "Доступ к хранилищу через ModuleConfig" %}
 В этом примере доступ к хранилищу образов Deckhouse Platform настраивается с помощью ModuleConfig `deckhouse`.
 
 ```yaml
