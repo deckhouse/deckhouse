@@ -64,7 +64,7 @@ The `d8-cluster-kubernetes` ConfigMap displays:
   - `supportedVersions`: Lists minor Kubernetes versions supported in the current [Deckhouse Platform release](../../../../glossary.html#dp-release).
   - `availableVersions`: Lists versions that can be selected for upgrade or downgrade in the *current* cluster. The set is limited by the highest minor version ever installed on the cluster and by the rule that downgrade proceeds one minor at a time.
 - **`maxUsedKubernetesVersion`**: The highest minor version the cluster has ever converged onto. It only ever rises, and it is what limits how far the version can be rolled back.
-- **`automaticVersion`**: Minor Kubernetes version used when the version selection mode is `Automatic`. It is determined by the installed Deckhouse Platform version and does not depend on the current cluster state.
+- **`automaticVersion`**: Default Kubernetes minor version for the installed Deckhouse Platform version. Automatic selection is configured by setting [`kubernetesVersion`](/modules/control-plane-manager/configuration.html#parameters-kubernetesversion) to `Default` in the `control-plane-manager` ModuleConfig. The field value does not depend on the current Kubernetes version in the cluster.
 - **`featureGates`**: Feature gates catalog for the target Kubernetes version (`spec.desiredVersion`):
   - `available`: Feature gates that can be enabled using the [`enabledFeatureGates` parameter](/modules/control-plane-manager/configuration.html#parameters-enabledfeaturegates) of the `control-plane-manager` module, grouped by component (`apiserver`, `kubeControllerManager`, `kubeScheduler`, `kubelet`).
   - `deprecated`: Feature gates deprecated in the target Kubernetes version (omitted when empty).

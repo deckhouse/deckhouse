@@ -60,7 +60,7 @@ Required and optional objects/resources that may be needed in the installation c
    Starting with Deckhouse Platform 1.75, use the ModuleConfig `deckhouse` to configure access to the Deckhouse Platform container registry. Configuring access with InitConfiguration (via `imagesRepo`, `registryDockerCfg`, `registryScheme`, and `registryCA` parameters) is considered a legacy method.
    {% endalert %}
 
-1. [ClusterConfiguration](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#clusterconfiguration): General cluster parameters, such as Kubernetes (control plane components) version, network settings, CRI parameters, etc. **Required**, except when Deckhouse Platform is installed into an already existing Kubernetes cluster.
+1. [ClusterConfiguration](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#clusterconfiguration): General cluster parameters, such as network settings, CRI parameters, etc. **Required**, except when Deckhouse Platform is installed into an already existing Kubernetes cluster. The Kubernetes version (of the cluster's control plane components) is set in the `control-plane-manager` ModuleConfig.
 
 1. [StaticClusterConfiguration](/products/kubernetes-platform/documentation/v1/reference/api/cr.html#staticclusterconfiguration): Parameters for a cluster deployed on bare-metal servers (including hybrid clusters) or in unsupported clouds. **Required**, except when Deckhouse Platform is installed into an already existing Kubernetes cluster.
 
@@ -115,8 +115,10 @@ Required and optional objects/resources that may be needed in the installation c
 
 {% offtopic title="An example of the installation config..." %}
 
+The examples apply to Deckhouse Platform 1.78 and later.
+
 {% tabs variant %}
-{% tab "Configuration applicable since Deckhouse Platform 1.75" %}
+{% tab "Registry access using ModuleConfig" %}
 In this example, access to the Deckhouse Platform container registry is configured using ModuleConfig `deckhouse`.
 
 ```yaml
