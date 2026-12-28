@@ -456,14 +456,20 @@ func signalHandler(ctx context.Context, exitCh chan struct{}, operator *addonope
 						logger.Error("Couldn't kill child processes", log.Err(err))
 					}
 				}
-				signum := 0
-				if v, ok := sig.(syscall.Signal); ok {
-					signum = int(v)
-				}
-				os.Exit(128 + signum)
+				os.Exit(shutdownExitCode(sig))
 			}
 		}
 	}
+}
+
+func shutdownExitCode(sig os.Signal) int {
+	// Kubernetes sends SIGTERM during normal pod termination.
+	if sig == syscall.SIGTERM {
+		return 0
+	}
+
+	signum, _ := sig.(syscall.Signal)
+	return 128 + int(signum)
 }
 
 // stopAPIServer stops the packages API server if it was started; closing it unlinks the socket.

@@ -170,8 +170,8 @@ func startV2(logger *log.Logger) func(cmd *cobra.Command, args []string) error {
 		shutdown()
 
 		var sigErr signalError
-		if errors.As(context.Cause(ctx), &sigErr) {
-			os.Exit(128 + int(sigErr.sig))
+		if err == nil && errors.As(context.Cause(ctx), &sigErr) {
+			os.Exit(shutdownExitCode(sigErr.sig))
 		}
 
 		return err
