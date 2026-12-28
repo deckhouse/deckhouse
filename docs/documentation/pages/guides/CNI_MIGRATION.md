@@ -32,6 +32,16 @@ Supported CNI switching modes (rows are the current CNI, columns are the target 
 
 There are several methods to switch CNI in a Deckhouse Platform cluster, described below. Regardless of the method, prepare the [target CNI configuration](#preparing-cilium-with-native-routing) before starting the migration.
 
+## Checking compatibility before switching to Cilium
+
+{% alert level="warning" %}
+**Custom networking applications may lose connectivity after the migration.** Test them in a cluster with the intended Cilium configuration before switching production traffic.
+
+* If the [`keepalived`](/modules/keepalived/) module manages your virtual IP addresses (VIPs), arrange another way to serve those addresses before migration. The module is incompatible with [`cni-cilium`](/modules/cni-cilium/). For a custom Keepalived installation, verify that VRRP peers can communicate and that clients can reach the VIP after failover to a different node.
+* Cilium replaces [`kube-proxy`](/modules/kube-proxy/) for Service traffic and [`network-policy-engine`](/modules/network-policy-engine/) for Kubernetes network policies. Check custom firewall rules, monitoring agents, and scripts that rely on the iptables chains created by either module. For example, Cilium does not create `KUBE-SVC-*` chains for Services.
+* If a `NodePort` or `LoadBalancer` Service forwards traffic to pods with `hostNetwork: true`, use `bpfLBMode: SNAT`. The `DSR` mode does not support these endpoints. See the [module limitations](/modules/cni-cilium/#limitations) and the [Cilium documentation on replacing kube-proxy](https://docs.cilium.io/en/stable/network/kubernetes/kubeproxy-free/).
+{% endalert %}
+
 ## Preparing Cilium with native routing
 
 Use this configuration when switching from `simple-bridge` or Flannel in `HostGW` mode if all nodes share an L2 domain.

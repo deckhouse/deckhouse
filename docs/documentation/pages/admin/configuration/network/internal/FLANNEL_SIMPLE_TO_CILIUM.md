@@ -11,6 +11,8 @@ For Deckhouse Platform version 1.76 and later, use the [Switching CNI in the clu
 
 {% alert level="warning" %}
 The migration requires a **full cluster downtime**: all pods and nodes will be restarted. Estimated time to complete is **about 1 hour**.
+
+**Before migrating, [check the compatibility of networking applications](../../../../guides/cni-migration.html#checking-compatibility-before-switching-to-cilium).** The [`keepalived`](/modules/keepalived/) module is incompatible with Cilium. If you run a custom Keepalived installation, test client access to the virtual IP address after failover.
 {% endalert %}
 
 To perform the migration, follow these steps:
