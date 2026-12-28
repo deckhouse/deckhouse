@@ -41,8 +41,12 @@ data:
           type: bearer
           use_kiali_token: true
       grafana:
+{{- if .Values.global.modules.publicDomainTemplate }}
         internal_url: http://{{ include "helm_lib_module_public_domain" (list . "grafana") }}
         url: http://{{ include "helm_lib_module_public_domain" (list . "prometheus") }}
+{{- else }}
+        enabled: false
+{{- end }}
       custom_dashboards:
         enabled: true
 {{- if and .Values.istio.tracing.enabled .Values.istio.tracing.kiali }}

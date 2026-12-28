@@ -2809,4 +2809,94 @@ tls.key: dh-test-secret-0123456789abcdef
 			Expect(metadataListener.Get("tls.certificateRefs.0.name").String()).To(Equal("istio-ingress-tls-customcertificate"))
 		})
 	})
+
+	Context("publicDomainTemplate is not set", func() {
+		BeforeEach(func() {
+			f.ValuesSetFromYaml("global", globalValues)
+			f.ValuesDelete("global.modules.publicDomainTemplate")
+			f.ValuesSet("global.modulesImages", GetModulesImages())
+			f.ValuesSetFromYamlWithOpenAPIDefaults("istio", istioValues)
+			f.ValuesSet("istio.internal.deployDexAuthenticator", true)
+		})
+
+		It("renders without errors with Ingress and CertManager enabled and omits public-domain resources", func() {
+			f.HelmRender()
+			Expect(f.RenderError).ShouldNot(HaveOccurred())
+
+			kialiCM := f.KubernetesResource("ConfigMap", "d8-istio", "kiali")
+			Expect(kialiCM.Exists()).To(BeTrue())
+
+			var kialiConfig map[string]interface{}
+			Expect(yaml.Unmarshal([]byte(kialiCM.Field(`data.config\.yaml`).String()), &kialiConfig)).To(Succeed())
+			externalServices := kialiConfig["external_services"].(map[string]interface{})
+			grafana := externalServices["grafana"].(map[string]interface{})
+			Expect(grafana).To(Equal(map[string]interface{}{"enabled": false}))
+
+			Expect(f.KubernetesResource("Certificate", "d8-istio", "istio").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("Ingress", "d8-istio", "kiali").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("DexAuthenticator", "d8-istio", "istio").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("Role", "d8-istio", "access-to-kiali-http").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("Secret", "d8-istio", "kiali-basic-auth").Exists()).To(BeFalse())
+		})
+
+		It("renders without errors on a Minimal cluster without cert-manager or monitoring modules", func() {
+			f.ValuesSetFromYaml("global.enabledModules", `["cni-cilium"]`)
+			f.ValuesSet("istio.internal.deployDexAuthenticator", false)
+			f.HelmRender()
+			Expect(f.RenderError).ShouldNot(HaveOccurred())
+
+			kialiCM := f.KubernetesResource("ConfigMap", "d8-istio", "kiali")
+			Expect(kialiCM.Exists()).To(BeTrue())
+
+			var kialiConfig map[string]interface{}
+			Expect(yaml.Unmarshal([]byte(kialiCM.Field(`data.config\.yaml`).String()), &kialiConfig)).To(Succeed())
+			externalServices := kialiConfig["external_services"].(map[string]interface{})
+			grafana := externalServices["grafana"].(map[string]interface{})
+			Expect(grafana).To(Equal(map[string]interface{}{"enabled": false}))
+
+			Expect(f.KubernetesResource("Secret", "d8-istio", "kiali-basic-auth").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("Secret", "d8-istio", "istio-ingress-tls-customcertificate").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("Certificate", "d8-istio", "istio").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("Ingress", "d8-istio", "kiali").Exists()).To(BeFalse())
+		})
+
+		It("renders without errors on a Minimal cluster with externalAuthentication configured", func() {
+			f.ValuesSetFromYaml("global.enabledModules", `["cni-cilium"]`)
+			f.ValuesSet("istio.internal.deployDexAuthenticator", false)
+			f.ValuesSetFromYaml("istio.auth.externalAuthentication", `
+authURL: "https://auth.example.com/auth"
+authSignInURL: "https://auth.example.com/sign_in"
+`)
+			f.HelmRender()
+			Expect(f.RenderError).ShouldNot(HaveOccurred())
+
+			Expect(f.KubernetesResource("Secret", "d8-istio", "kiali-basic-auth").Exists()).To(BeFalse())
+		})
+
+		It("renders without errors when global.modules.ingress.enabled is false", func() {
+			f.ValuesSetFromYaml("global.enabledModules", `["cni-cilium"]`)
+			f.ValuesSet("global.modules.ingress.enabled", false)
+			f.ValuesSet("istio.internal.deployDexAuthenticator", false)
+			f.HelmRender()
+			Expect(f.RenderError).ShouldNot(HaveOccurred())
+
+			Expect(f.KubernetesResource("ConfigMap", "d8-istio", "kiali").Exists()).To(BeTrue())
+			Expect(f.KubernetesResource("Ingress", "d8-istio", "kiali").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("Secret", "d8-istio", "kiali-basic-auth").Exists()).To(BeFalse())
+		})
+
+		It("renders without errors with Gateway API and CertManager enabled and omits public-domain resources", func() {
+			f.ValuesSet("global.modules.gatewayAPI.enabled", true)
+			f.ValuesSet("global.discovery.gatewayAPIDefaultGateway.name", "shared-gateway")
+			f.ValuesSet("global.discovery.gatewayAPIDefaultGateway.namespace", "d8-alb")
+			f.HelmRender(WithAPIVersions("gateway.networking.k8s.io/v1/HTTPRoute", "gateway.networking.k8s.io/v1/ListenerSet"))
+			Expect(f.RenderError).ShouldNot(HaveOccurred())
+
+			Expect(f.KubernetesResource("Certificate", "d8-istio", "istio").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("Certificate", "d8-istio", "istio-httproute").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("ListenerSet", "d8-istio", "istio").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("HTTPRoute", "d8-istio", "kiali").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("DexAuthenticator", "d8-istio", "istio").Exists()).To(BeFalse())
+		})
+	})
 })
