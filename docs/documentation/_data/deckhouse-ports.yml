@@ -212,11 +212,6 @@ groups:
     description:
       en: "`sds-replicated-volume` agent metrics"
       ru: "Метрики агента `sds-replicated-volume`"
-  - ports: "4216"
-    protocol: TCP
-    description:
-      en: "`storage-status` agent metrics, the address the proxy forwards to"
-      ru: "Метрики агента модуля `storage-status`, адрес, на который проксируется запрос"
   - ports: "4217"
     protocol: TCP
     description:
@@ -292,11 +287,6 @@ groups:
     description:
       en: "`csi-scsi-generic` CSI node healthcheck"
       ru: "Healthcheck CSI-агентов модуля `csi-scsi-generic`"
-  - ports: "4239"
-    protocol: TCP
-    description:
-      en: "`storage-status` agent healthcheck"
-      ru: "Healthcheck агента модуля `storage-status`"
   - ports: "4240"
     protocol: TCP
     description:
