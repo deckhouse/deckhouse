@@ -160,28 +160,84 @@ func TestContainerdV1ConfigParsesWithTheUpstreamsInline(t *testing.T) {
 	withoutUpstreams := unmanagedRegistryWithUpstreams()
 	delete(withoutUpstreams, "inlineUpstreams")
 
+	dockerIOUpstream := unmanagedRegistryWithUpstreams()
+	dockerIOUpstream["inlineUpstreams"] = map[string]any{
+		"docker.io": map[string]any{"mirrors": []any{
+			map[string]any{"scheme": "https", "host": "mirror.example.com"},
+		}},
+	}
+
+	dockerIOClusterHost := unmanagedRegistryWithUpstreams()
+	delete(dockerIOClusterHost, "inlineUpstreams")
+	dockerIOClusterHost["hosts"] = map[string]any{
+		"Docker.IO": map[string]any{"mirrors": []any{
+			map[string]any{"scheme": "https", "host": "mirror.example.com"},
+		}},
+	}
+
 	for name, tc := range map[string]struct {
 		registry, moduleSourcesCA map[string]any
-		want                      []string
+		want, notWant             []string
 	}{
-		"the cluster's registry alone": {registry: withoutUpstreams, moduleSourcesCA: map[string]any{"Modules.Example.com": "SOURCE-CA"}, want: []string{
-			`[plugins."io.containerd.grpc.v1.cri".registry.configs."modules.example.com".tls]`,
-		}},
-		"the upstreams inline": {registry: unmanagedRegistryWithUpstreams(), moduleSourcesCA: map[string]any{}, want: []string{
-			`registry.configs."vendor.example.com".auth]`,
-			`ca_file = "/opt/deckhouse/share/ca-certificates/registry-vendor.example.com-ca.crt"`,
-		}},
-		"an upstream on the registry of a ModuleSource": {registry: sameRegistry, moduleSourcesCA: map[string]any{"Modules.Example.com": "SOURCE-CA"}, want: []string{
-			`ca_file = "/opt/deckhouse/share/ca-certificates/modules.example.com-ca.crt"`,
-		}},
+		"the cluster's registry alone": {
+			registry:        withoutUpstreams,
+			moduleSourcesCA: map[string]any{"Modules.Example.com": "SOURCE-CA"},
+			want: []string{
+				`[plugins."io.containerd.grpc.v1.cri".registry.mirrors."docker.io"]`,
+				`endpoint = ["https://registry-1.docker.io"]`,
+				`[plugins."io.containerd.grpc.v1.cri".registry.configs."modules.example.com".tls]`,
+			},
+		},
+		"the upstreams inline": {
+			registry:        unmanagedRegistryWithUpstreams(),
+			moduleSourcesCA: map[string]any{},
+			want: []string{
+				`registry.configs."vendor.example.com".auth]`,
+				`ca_file = "/opt/deckhouse/share/ca-certificates/registry-vendor.example.com-ca.crt"`,
+			},
+		},
+		"an upstream on the registry of a ModuleSource": {
+			registry:        sameRegistry,
+			moduleSourcesCA: map[string]any{"Modules.Example.com": "SOURCE-CA"},
+			want: []string{
+				`ca_file = "/opt/deckhouse/share/ca-certificates/modules.example.com-ca.crt"`,
+			},
+		},
+		"an upstream on docker.io replaces the default mirror": {
+			registry:        dockerIOUpstream,
+			moduleSourcesCA: map[string]any{},
+			want: []string{
+				`[plugins."io.containerd.grpc.v1.cri".registry.mirrors."docker.io"]`,
+				`endpoint = ["https://mirror.example.com"]`,
+			},
+			notWant: []string{
+				`https://registry-1.docker.io`,
+			},
+		},
+		"a cluster host on docker.io in mixed case replaces the default mirror": {
+			registry:        dockerIOClusterHost,
+			moduleSourcesCA: map[string]any{},
+			want: []string{
+				`[plugins."io.containerd.grpc.v1.cri".registry.mirrors."Docker.IO"]`,
+				`endpoint = ["https://mirror.example.com"]`,
+			},
+			notWant: []string{
+				`https://registry-1.docker.io`,
+			},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			config := containerdV1Config(t, tc.registry, tc.moduleSourcesCA)
 			_, err := gotoml.Load(config)
 			require.NoError(t, err, "config.toml:\n%s", config)
 			require.Equal(t, 1, strings.Count(config, `[plugins."io.containerd.grpc.v1.cri".registry.configs]`))
+
 			for _, want := range tc.want {
 				require.Contains(t, config, want)
+			}
+
+			for _, notWant := range tc.notWant {
+				require.NotContains(t, config, notWant)
 			}
 		})
 	}
