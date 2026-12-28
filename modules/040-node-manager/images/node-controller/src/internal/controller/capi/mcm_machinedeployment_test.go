@@ -125,6 +125,7 @@ func TestBuildMCMMachineDeployment_ScaleFromZero(t *testing.T) {
 		Memory:   resource.MustParse("8Gi"),
 		BootDisk: resource.MustParse("30Gi"),
 	}
+	resolved.TemplateCapacity = resolved.NodeCapacity
 	md := buildMCMMachineDeployment(mcmMachineDeploymentInput{
 		resolved: resolved,
 		ngName:   "worker",
@@ -143,6 +144,27 @@ func TestBuildMCMMachineDeployment_ScaleFromZero(t *testing.T) {
 	for key := range ann {
 		assert.NotContains(t, key, "disk", "MCM annotations carry no disk")
 	}
+}
+
+func TestBuildMCMMachineDeployment_PositiveMinimum(t *testing.T) {
+	resolved := resolvedFromSpecJSON(t, `{"cloudInstances":{"minPerZone":1}}`)
+	// For a positive minimum, only TemplateCapacity is populated.
+	resolved.TemplateCapacity = &capacity.InstanceType{
+		CPU:    resource.MustParse("8"),
+		Memory: resource.MustParse("16Gi"),
+	}
+	md := buildMCMMachineDeployment(mcmMachineDeploymentInput{
+		resolved: resolved,
+		ngName:   "worker",
+		region:   "eu-west-1",
+		zone:     "eu-west-1a",
+		replicas: 1,
+	})
+	assert.Equal(t, int64(1), mdSpec(t, md.Object)["replicas"])
+	ann := md.GetAnnotations()
+	assert.Equal(t, "true", ann["cluster-autoscaler.kubernetes.io/scale-from-zero"])
+	assert.Equal(t, "8", ann["cluster-autoscaler.kubernetes.io/node-cpu"])
+	assert.Equal(t, "16Gi", ann["cluster-autoscaler.kubernetes.io/node-memory"])
 }
 
 // TestBuildMCMMachineDeployment_QuickShutdown covers the 5m/9 drain tier.
