@@ -347,9 +347,6 @@ oom_score = 0
 {{- if .registry.registryModuleEnable }}
     config_path = "/etc/containerd/registry.d"
 {{- else }}
-      [plugins."io.containerd.grpc.v1.cri".registry.mirrors]
-        [plugins."io.containerd.grpc.v1.cri".registry.mirrors."docker.io"]
-          endpoint = ["https://registry-1.docker.io"]
   {{- /*
     The accepted RegistryUpstream objects ride along with the cluster's own hosts here: while
     the registry module configures no node (disabled, or in Unmanaged mode) this runtime gets
@@ -366,6 +363,17 @@ oom_score = 0
     the mirror brings none of its own) rather than into a second one.
   */}}
   {{- $inline_hosts := merge (dict) .registry.hosts (.registry.inlineUpstreams | default dict) }}
+  {{- $has_docker_io := false }}
+  {{- range $host_name, $_ := $inline_hosts }}
+    {{- if eq ($host_name | lower) "docker.io" }}
+      {{- $has_docker_io = true }}
+    {{- end }}
+  {{- end }}
+      [plugins."io.containerd.grpc.v1.cri".registry.mirrors]
+  {{- if not $has_docker_io }}
+        [plugins."io.containerd.grpc.v1.cri".registry.mirrors."docker.io"]
+          endpoint = ["https://registry-1.docker.io"]
+  {{- end }}
   {{- $module_sources_ca := dict }}
   {{- if eq .runType "Normal" }}
     {{- range $registryAddr, $ca := (.normal.moduleSourcesCA | default dict) }}
